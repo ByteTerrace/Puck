@@ -190,6 +190,23 @@ template solitaireStationPrototypes() {
   solitaireSpot(name: "solitaireSpotHidden", depth: -0.01)
 }
 
+// What every solitaire game of a room of stations shares (../../game-station-set.puck's kits), once a world: its piles'
+// outlines.
+template solitaireStationKitWorld(stations, games) {
+  prototypes {
+    solitaireStationPrototypes()
+  }
+}
+let solitaireStationKit = { id: "solitaire", world: solitaireStationKitWorld, rules: gameStationNoKit }
+
+// A solitaire game's bodies at a station: the station's deck, unless the game stands cards of its own, and its markers.
+function solitaireStationBodies(layout, station) = concat(
+  solitaireBodies(layout).own ? [] : cardStationPool(station),
+  solitaireMarkers(layout, station),
+  solitaireBodies(layout).own ? cardStationPool(station, solitaireBodies(layout).faces, solitaireBodies(layout).name) :
+    []
+)
+
 // What the world holds for a game's station at each of `stations`, at its top level where its body order wants the
 // markers: the outline of every pile (shown while the game is), the markers' pool, which stands while the game is shown,
 // and for a game over cards of its own (`layout.bodies`) their pool.
@@ -311,13 +328,13 @@ template solitaireStationState(layout, stations) {
   let away = solitaireSlots(layout)
   let markerRows = solitaireMarkerRows(layout)
 
-  table $"{rows}StationSlotBase" capacity(zones) = slice(solitaireBases(layout), 0, zones)
-  table $"{rows}StationTopSlot" capacity(zones) = map(solitaireCaps(layout), cap => maximum(cap - 1, 0))
-  table $"{rows}StationUnder" capacity(zones) = map(
+  table $"{rows}StationSlotBase" capacity(zones) ruleOwned = slice(solitaireBases(layout), 0, zones)
+  table $"{rows}StationTopSlot" capacity(zones) ruleOwned = map(solitaireCaps(layout), cap => maximum(cap - 1, 0))
+  table $"{rows}StationUnder" capacity(zones) ruleOwned = map(
     range(0, zones),
     z => (solitairePileAt(layout, z).under != "") ? 1 : 0
   )
-  table $"{rows}StationPick" capacity(zones) = map(
+  table $"{rows}StationPick" capacity(zones) ruleOwned = map(
     range(0, zones),
     z => contains(layout.draws, z) ? 2 : (contains(layout.lifts, z) ? 1 : 0)
   )

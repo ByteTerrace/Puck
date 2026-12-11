@@ -238,17 +238,6 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
             : ((value > 0.0) ? FixedQ4816.One : FixedQ4816.Zero));
 
     /// <inheritdoc/>
-    QueryCapabilities IWorldQuery.Capabilities =>
-        // Every verb below marches the EXACT field (no baked/quantized layer), so "occupancy" reads as fully present —
-        // richer than the grid QueryCapabilities.HasOccupancy's own doc describes, but the same true statement: raycast
-        // and LineOfSight see real 3D geometry, never degrading to a flat heightfield.
-        new(
-            HasBlocked: true,
-            HasHeightfield: true,
-            HasOccupancy: true
-        );
-
-    /// <inheritdoc/>
     public FieldEvaluatorCapabilities Capabilities => new(StepScale: m_stepScale, WarpFree: (m_reading == SdfFieldReading.Contact));
     /// <summary>Gets what the evaluator reads its program as.</summary>
     public SdfFieldReading Reading => m_reading;

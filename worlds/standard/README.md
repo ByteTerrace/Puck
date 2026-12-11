@@ -367,7 +367,7 @@ a file of its rules (`<game>.puck`) and one of its station (`<game>-station.puck
 | [`klondike-station.puck`](games/cards/klondike-station.puck) | Klondike on the game station: its layout, its emblem and its console commands (`klondike.deal`, `klondike.draw`, `klondike.move`). |
 | [`freecell-station.puck`](games/cards/freecell-station.puck) | FreeCell on the game station: its layout, its emblem and its console commands (`freecell.deal`, `freecell.move`). |
 | [`spider.puck`](games/cards/spider.puck) | Spider over the card tables, on two decks of 104 cards with one, two or four suits (`spiderState(suits:)`, four by default): runs of one suit moved down the ten columns, the stock dealing a card to each column but never onto an empty one, a finished king-to-ace run leaving, and the win at eight. |
-| [`spider-station.puck`](games/cards/spider-station.puck) | Spider on the game station: its layout of ten fanned columns, the stock and the eight finished runs, its own 104 card bodies, its emblem and console commands, at as many stations at once as the world's body capacity admits (`gameStationSpiderTables`). |
+| [`spider-station.puck`](games/cards/spider-station.puck) | Spider on the game station: its layout of ten fanned columns, the stock and the eight finished runs, its own 104 card bodies, its emblem and console commands, at as many stations at once as its record's `limit` (the room reserves its bodies for that many). |
 | [`poker.puck`](games/cards/poker.puck) | No-limit Texas hold'em for two to four seats over the card tables: blinds and the button, the four betting rounds with full raises reopening, all-ins with side pots, the showdown by the best five of seven (`pokerStrengthOf`), and the computer's betting from its own cards and the public ones (optional). |
 | [`poker-station.puck`](games/cards/poker-station.puck) | Poker on the game station over the card station: every chair playing its seat and the computer the empty ones, the hole cards in each seat's rack read by its player alone and shown at the showdown, the board's cards, six buttons a seat (fold, check or call, three raises, all-in), the status and score lines. |
 | [`crazy-eights.puck`](games/cards/crazy-eights.puck) | Crazy Eights over the card tables: each seat's hidden hand read by whoever sits there and kept in suit and rank order, the stock counted by every reader, eights naming a suit, the rules (`crazyEightsGame`), and the computer's play (`crazyEightsComputer`, optional). |
@@ -590,11 +590,15 @@ over `architecture.puck`'s `faceFill` and `faceText`, which the gallery's consol
 `gameStationTokenBlank`, a creation that shows nothing for a placement a game needs but draws none. Every station
 of a world plays one set of rules (`gameStationRules`, each rule sweeping the stations), and its state is a cell
 under its place in the world's list or its member of a family of rows; the board area's panels are cut into bands every
-game's paints share (`gameStationBoardPanels`). A game draws itself on a station from its own state:
-`games/chess/station.puck`, `games/cards/klondike-station.puck`, `games/cards/freecell-station.puck`,
-`games/cards/crazy-eights-station.puck`, `games/cards/hearts-station.puck`, `games/sudoku/station.puck`,
-`games/tic-tac-toe/station.puck` and `games/checkers/station.puck`, each also handing over
-its game's emblem with its prototypes. `holodeck.puck` is a pool of bodies a board materializes for the game it
+game's paints share (`gameStationBoardPanels`, over `gameStationBands`). A game draws itself on a station from its own
+state, and its station module hands a room of stations one record (`game-station-set.puck`'s `gameStationGameOf`): its
+title, description and emblem, the bodies it stands at a station, the shared kits it stands on (the cards'
+`cardStationKit`, the solitaires' `solitaireStationKit`), its board paints, and the templates of its world part, its
+rules of play and its play at the glass. `gameStationSetOf(stations:, games:)` stands every station of a world over a
+list of those records and `gameStationBodiesOf(count, games)` sizes the population from their bodies, so a new game is
+its own module and its record, with nothing in any world's set to change: `games/chess/station.puck`'s
+`chessStationGame`, `games/cards/klondike-station.puck`'s `klondikeStationGame` and the rest of `games/`.
+`holodeck.puck` is a pool of bodies a board materializes for the game it
 shows and releases when the game changes or ends: each body an inhabited placement admitted by its pool's one cell
 (`holodeckShown`, written through `holodeckShow`, so a game switch is one write) and counted by its own (`holodeckLive`,
 written through `holodeckSet`), and posed once it exists (`holodeckStands`, `holodeckMark`),

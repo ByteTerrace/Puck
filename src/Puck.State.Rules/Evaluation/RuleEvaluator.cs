@@ -65,9 +65,16 @@ public interface IRuleOwner {
 /// <para>The tick pair every read answers as of is the host's, never the evaluator's: a caller advances its host to
 /// the tick it wants and then evaluates.</para>
 /// </remarks>
-public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCounterSource {
+public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCounterSource, ILocalBinder {
     private readonly IEffectHost m_host;
     private readonly IRuleOwner? m_owner;
+
+    // The evaluation whose judged locals its gate computes on first read (PendLocals), and the first refusal one met.
+    private CompiledRule? m_lazyRule;
+    private RuleLatch.BindingMemo?[]? m_lazyMemos;
+    private RuleSchedule[]? m_lazySchedules;
+    private ulong m_lazyTick;
+    private BindingsResult m_lazyRefusal;
 
     private Puck.Abstractions.Counting.WorkCount m_evaluations;
     private Puck.Abstractions.Counting.WorkCount m_firings;
@@ -824,8 +831,8 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     private bool m_guardClosed;
 
     // Whether a sweep's guard (CompiledGate.SweepGuard) reads closed for the binding in flight, so its gate reads closed
-    // at the same conjunct and need not run. Only a binding whose gate runs first can take it: a rule with a live row
-    // to select or a local judged before its gate decides from those too. The guard's reads are the gate's own, so the
+    // at the same conjunct and need not run, nor its judged locals (RuleSweepGuard.ForRule says which rules take one: a
+    // rule with a live row to select decides from that too). The guard's reads are the gate's own, so the
     // read set, the versions a verdict captures and the latch bookkeeping are those of a judged closed verdict. A guard
     // that faults or reads open leaves the binding to its gate, which reports the fault as it always does.
     private bool GuardCloses(CompiledRule rule) {
@@ -841,7 +848,8 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         if (!ReferenceEquals(objA: m_guardRule, objB: rule) || !ReferenceEquals(objA: m_guardArena, objB: arena) ||
             (m_guardMoves != moves) || (m_guardTick != tick) || !m_guardMember.Equals(other: member)) {
             // The first binding under these inputs judges its own gate, so a member with one key (a sweep over a
-            // family of single-cell rows) never reads its guard beside its gate; the next binding reads the guard.
+            // family of single-cell rows) never reads its guard beside its gate; the next binding reads the guard. A
+            // rule judging locals before its gate reads the guard first even so, since the guard spares the locals.
             m_guardRule = rule;
             m_guardArena = arena;
             m_guardMoves = moves;
@@ -850,7 +858,9 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
             m_guardRead = false;
             m_guardClosed = false;
 
-            return false;
+            if (!JudgesLocals(rule: rule)) {
+                return false;
+            }
         }
         if (!m_guardRead) {
             var frame = new EvaluationFrame(reader: m_host);
@@ -866,6 +876,16 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         return m_guardClosed;
     }
 
+    // Whether a rule binds any local before its gate (one not deferred to the firing).
+    private static bool JudgesLocals(CompiledRule rule) {
+        for (var ordinal = 0; (ordinal < (rule.Locals?.Length ?? 0)); ordinal++) {
+            if (!rule.IsDeferred(ordinal: ordinal)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
     // The member a sweep position binds, or -1 outside a family sweep.
     private int MemberAt(int position) => ((position < m_eachMemberScratch.Count) ? m_eachMemberScratch[position] : -1);
     // The position after a member's run of keys, which EachKeys lays out contiguously.
@@ -925,42 +945,78 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     // nothing, exactly as it would have before the gate.
     private Judgement Judge(CompiledRule rule, RuleLatch.RuleState state, RuleLatch.BindingSchedule scheduling, RuleSchedule? schedule, ulong tick, RuleTraceEvaluation? trace, bool firesWhenOpen) {
         var memos = ((schedule is not null) ? Memos(scheduling: scheduling, count: (rule.Locals?.Length ?? 0)) : null);
-        var bound = EvaluateBindings(
-            deferred: false,
-            rule: rule,
-            memos: memos,
+        // A Level gate computes its judged locals on first read, so one that closes before it reads a local never
+        // computes it: `local x = e` costs what `e` written in the gate does.
+        var lazy = PendLocals(
             localSchedules: state.LocalSchedules,
-            tick: tick,
-            trace: trace
+            memos: memos,
+            pending: PendingLocals(rule: rule, trace: trace),
+            rule: rule,
+            tick: tick
         );
+        var bound = (lazy
+            ? BindingsResult.Bound
+            : EvaluateBindings(
+                deferred: false,
+                rule: rule,
+                memos: memos,
+                localSchedules: state.LocalSchedules,
+                tick: tick,
+                trace: trace
+            ));
 
         if (bound != BindingsResult.Bound) {
             return new Judgement(Decided: false, Faulted: (bound == BindingsResult.Faulted), Open: false, WakeTick: 0UL);
         }
 
-        // Every live row the rule spells must select a row, or this evaluation is simply not for these indices: the
-        // gate reads closed, nothing is refused, and the trace names what each spelling selected.
-        var rows = RowsSelected(
-            rule: rule,
-            trace: trace?.Zones
-        );
-        var verdict = (rows switch {
-            Verdict.Open => Decide(
-                gate: rule.Gate,
-                ruleName: rule.Name,
-                trace: trace?.Conjuncts
-            ),
-            _ => rows,
-        });
-        var faulted = (verdict == Verdict.Faulted);
+        bool faulted;
+        bool opens;
+        ulong wake;
+        // Whether the host still computes locals through this evaluation: a throw before SettleLocals ends it there, so
+        // no later rule on the host reads a pending slot through a binder that no longer judges it.
+        var pending = lazy;
 
-        var opens = (verdict switch {
-            Verdict.Open => true,
-            Verdict.Closed => false,
-            Verdict.Faulted => false,
-            _ => throw new System.Diagnostics.UnreachableException(),
-        });
+        try {
+            // Every live row the rule spells must select a row, or this evaluation is simply not for these indices:
+            // the gate reads closed, nothing is refused, and the trace names what each spelling selected.
+            var rows = RowsSelected(
+                rule: rule,
+                trace: trace?.Zones
+            );
+            var verdict = (rows switch {
+                Verdict.Open => Decide(
+                    gate: rule.Gate,
+                    ruleName: rule.Name,
+                    trace: trace?.Conjuncts
+                ),
+                _ => rows,
+            });
 
+            faulted = (verdict == Verdict.Faulted);
+            opens = (verdict switch {
+                Verdict.Open => true,
+                Verdict.Closed => false,
+                Verdict.Faulted => false,
+                _ => throw new System.Diagnostics.UnreachableException(),
+            });
+            // The deadline is read while the locals are still computed on first read, since its comparison may read
+            // one.
+            wake = ((!faulted && (schedule?.Deadline is { } deadline)) ? WakeTick(deadline: deadline, gate: rule.Gate, tick: tick) : ulong.MaxValue);
+            if (lazy) {
+                pending = false;
+
+                // A local the gate read that could not evaluate answers as it did when every local was computed first.
+                var settled = SettleLocals(open: opens);
+
+                if (settled != BindingsResult.Bound) {
+                    return new Judgement(Decided: false, Faulted: (settled == BindingsResult.Faulted), Open: false, WakeTick: 0UL);
+                }
+            }
+        } finally {
+            if (pending) {
+                _ = m_host.SettleLocals();
+            }
+        }
         if (opens && firesWhenOpen && (rule.Deferred is not null)) {
             var firing = EvaluateBindings(
                 deferred: true,
@@ -980,12 +1036,35 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
             Decided: !faulted,
             Faulted: faulted,
             Open: opens,
-            WakeTick: ((!faulted && (schedule?.Deadline is { } deadline)) ? WakeTick(deadline: deadline, gate: rule.Gate, tick: tick) : ulong.MaxValue)
+            WakeTick: wake
         );
     }
     private ulong WakeTick(RuleDeadline deadline, CompiledGate gate, ulong tick) {
         var frame = new EvaluationFrame(m_host);
-        return deadline.Wake(ref frame, gate[deadline.Token], tick);
+        return deadline.Wake(ref frame, gate, tick);
+    }
+    // The deadline of a binding its sweep's guard closed, whose judged locals never ran: one its comparison reads is
+    // computed on that read, and one that cannot evaluate judges the binding again next tick.
+    private ulong GuardedWake(CompiledRule rule, RuleDeadline deadline, RuleLatch.RuleState state, RuleLatch.BindingSchedule scheduling, ulong tick) {
+        var lazy = PendLocals(
+            localSchedules: state.LocalSchedules,
+            memos: Memos(scheduling: scheduling, count: (rule.Locals?.Length ?? 0)),
+            pending: PendingLocals(rule: rule, trace: null),
+            rule: rule,
+            tick: tick
+        );
+        ulong wake;
+
+        try {
+            wake = WakeTick(deadline: deadline, gate: rule.Gate, tick: tick);
+        } catch {
+            if (lazy) {
+                _ = m_host.SettleLocals();
+            }
+            throw;
+        }
+
+        return ((lazy && (SettleLocals(open: false) != BindingsResult.Bound)) ? (tick + 1UL) : wake);
     }
     private RuleOutcome EvaluateOnceCore(CompiledRule rule, RuleLatch latch, RuleLatch.RuleState state, LatchKey binding, ulong stepTicks, out bool applied) {
         ArgumentNullException.ThrowIfNull(argument: state);
@@ -1050,9 +1129,15 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
             return (refires ? RuleOutcome.Fired : RuleOutcome.Idle);
         }
 
-        var judged = (((trace is null) && GuardCloses(rule: rule))
+        var guarded = ((trace is null) && GuardCloses(rule: rule));
+
+        if (guarded) {
+            state.Spent.Guarded++;
+        }
+
+        var judged = (guarded
             ? new Judgement(Decided: true, Faulted: false, Open: false, WakeTick: ((schedule?.Deadline is { } guardDeadline)
-                ? WakeTick(deadline: guardDeadline, gate: rule.Gate, tick: tick)
+                ? GuardedWake(deadline: guardDeadline, rule: rule, scheduling: scheduling, state: state, tick: tick)
                 : ulong.MaxValue))
             : Judge(
                 firesWhenOpen: ((rule.Mode != ActionTriggerMode.Edge) || !wasOpen),
@@ -1470,73 +1555,168 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
                 continue;
             }
 
-            var bound = declared[ordinal];
-
-            if (memos is { } cached) {
-                var bindingSchedule = localSchedules[ordinal];
-
-                // A local reading a clock row is computed afresh: a memo keeps no wake of its own.
-                if (
-                    !bindingSchedule.Volatile &&
-                    (bindingSchedule.ClockRows.Length == 0) &&
-                    (cached[ordinal] is { } memo) &&
-                    ReferenceEquals(
-                    objA: memo.Owner,
-                    objB: bindingSchedule
-                ) &&
-                    VersionsMatch(
-                    cached: memo.Versions,
-                    rows: BindingRows(schedule: bindingSchedule),
-                    schedule: bindingSchedule
-                )
-                ) {
-                    m_host.Locals[ordinal] = memo.Value;
-                    trace?.Locals.Add(item: $"{bound.Name}={RuleEvaluation.DescribeFact(
-                        isForever: false,
-                        kind: bound.Kind,
-                        value: memo.Value
-                    )}");
-
-                    continue;
-                }
-            }
-
-            var local = EvaluateLocal(
-                bound: bound,
+            var local = BindLocal(
+                memos: memos,
+                localSchedules: localSchedules,
                 ordinal: ordinal,
-                ruleName: rule.Name,
+                rule: rule,
                 tick: tick,
-                value: out var value
+                trace: trace
             );
 
             if (local != BindingsResult.Bound) {
-                trace?.Locals.Add(item: $"{bound.Name}=refused");
-
                 return local;
             }
-
-            if ((memos is { } cache) && (localSchedules[ordinal].ClockRows.Length == 0)) {
-                var memo = (cache[ordinal] ??= new RuleLatch.BindingMemo());
-                var bindingSchedule = localSchedules[ordinal];
-                var versions = memo.Versions;
-
-                CaptureVersions(
-                    cache: ref versions,
-                    rows: BindingRows(schedule: bindingSchedule),
-                    schedule: bindingSchedule
-                );
-                memo.Owner = bindingSchedule;
-                memo.Value = value;
-                memo.Versions = versions;
-            }
-
-            trace?.Locals.Add(item: $"{bound.Name}={RuleEvaluation.DescribeFact(
-                isForever: false,
-                kind: bound.Kind,
-                value: value
-            )}");
         }
 
         return BindingsResult.Bound;
+    }
+    // One local into its slot: its memo's value while every version the memo captured stands, computed afresh
+    // otherwise.
+    private BindingsResult BindLocal(CompiledRule rule, int ordinal, RuleLatch.BindingMemo?[]? memos, RuleSchedule[] localSchedules, ulong tick, RuleTraceEvaluation? trace) {
+        var bound = rule.Locals![ordinal];
+
+        if (memos is { } cached) {
+            var bindingSchedule = localSchedules[ordinal];
+
+            // A local reading a clock row is computed afresh: a memo keeps no wake of its own.
+            if (
+                !bindingSchedule.Volatile &&
+                (bindingSchedule.ClockRows.Length == 0) &&
+                (cached[ordinal] is { } memo) &&
+                ReferenceEquals(
+                objA: memo.Owner,
+                objB: bindingSchedule
+            ) &&
+                VersionsMatch(
+                cached: memo.Versions,
+                rows: BindingRows(schedule: bindingSchedule),
+                schedule: bindingSchedule
+            )
+            ) {
+                m_host.Locals[ordinal] = memo.Value;
+                trace?.Locals.Add(item: $"{bound.Name}={RuleEvaluation.DescribeFact(
+                    isForever: false,
+                    kind: bound.Kind,
+                    value: memo.Value
+                )}");
+
+                return BindingsResult.Bound;
+            }
+        }
+
+        var local = EvaluateLocal(
+            bound: bound,
+            ordinal: ordinal,
+            ruleName: rule.Name,
+            tick: tick,
+            value: out var value
+        );
+
+        if (local != BindingsResult.Bound) {
+            trace?.Locals.Add(item: $"{bound.Name}=refused");
+
+            return local;
+        }
+
+        if ((memos is { } cache) && (localSchedules[ordinal].ClockRows.Length == 0)) {
+            var memo = (cache[ordinal] ??= new RuleLatch.BindingMemo());
+            var bindingSchedule = localSchedules[ordinal];
+            var versions = memo.Versions;
+
+            CaptureVersions(
+                cache: ref versions,
+                rows: BindingRows(schedule: bindingSchedule),
+                schedule: bindingSchedule
+            );
+            memo.Owner = bindingSchedule;
+            memo.Value = value;
+            memo.Versions = versions;
+        }
+
+        trace?.Locals.Add(item: $"{bound.Name}={RuleEvaluation.DescribeFact(
+            isForever: false,
+            kind: bound.Kind,
+            value: value
+        )}");
+
+        return BindingsResult.Bound;
+    }
+
+    // The judged locals a Level rule's gate computes on their first read (ILocalBinder), one bit an ordinal, or 0 for a
+    // rule that computes them first: an Edge rule, whose local that cannot evaluate holds its edge where a closed gate
+    // would reset it; a rule with more locals than the mask holds; and a traced evaluation, which wants every local.
+    private static ulong PendingLocals(CompiledRule rule, RuleTraceEvaluation? trace) {
+        if ((trace is not null) || (rule.Mode == ActionTriggerMode.Edge) || (rule.Locals is not { Length: > 0 and <= 64 } locals)) {
+            return 0UL;
+        }
+
+        var pending = 0UL;
+
+        for (var ordinal = 0; (ordinal < locals.Length); ordinal++) {
+            if (!rule.IsDeferred(ordinal: ordinal)) {
+                pending |= (1UL << ordinal);
+            }
+        }
+
+        return pending;
+    }
+    // Takes a rule's judged locals as computed on first read for the evaluation in flight, or returns false for a host
+    // that computes them first.
+    private bool PendLocals(CompiledRule rule, ulong pending, RuleLatch.BindingMemo?[]? memos, RuleSchedule[] localSchedules, ulong tick) {
+        if ((pending == 0UL) || !m_host.PendLocals(binder: this, pending: pending)) {
+            return false;
+        }
+
+        m_host.ReserveLocals(rule.Locals!.Length);
+        m_lazyRule = rule;
+        m_lazyMemos = memos;
+        m_lazySchedules = localSchedules;
+        m_lazyTick = tick;
+        m_lazyRefusal = BindingsResult.Bound;
+
+        return true;
+    }
+    // Ends PendLocals: an open gate fires over every judged local, so the ones it did not read are computed now, in
+    // declared order, as they would have been before it. Answers the first refusal any read or computed local met.
+    private BindingsResult SettleLocals(bool open) {
+        var left = m_host.SettleLocals();
+        var rule = m_lazyRule!;
+
+        while (open && (left != 0UL) && (m_lazyRefusal == BindingsResult.Bound)) {
+            var ordinal = System.Numerics.BitOperations.TrailingZeroCount(value: left);
+
+            left &= (left - 1UL);
+            m_lazyRefusal = BindLocal(
+                memos: m_lazyMemos,
+                localSchedules: m_lazySchedules!,
+                ordinal: ordinal,
+                rule: rule,
+                tick: m_lazyTick,
+                trace: null
+            );
+        }
+
+        var refusal = m_lazyRefusal;
+
+        m_lazyRule = null;
+        m_lazyMemos = null;
+        m_lazySchedules = null;
+
+        return refusal;
+    }
+    void ILocalBinder.Bind(int ordinal) {
+        var bound = BindLocal(
+            memos: m_lazyMemos,
+            localSchedules: m_lazySchedules!,
+            ordinal: ordinal,
+            rule: m_lazyRule!,
+            tick: m_lazyTick,
+            trace: null
+        );
+
+        if (m_lazyRefusal == BindingsResult.Bound) {
+            m_lazyRefusal = bound;
+        }
     }
 }

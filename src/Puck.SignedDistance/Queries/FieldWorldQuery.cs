@@ -4,9 +4,6 @@ namespace Puck.SignedDistance.Queries;
 
 /// <summary>Gameplay queries over a live field composition, using the same march as compiled SDF programs.</summary>
 public sealed class FieldWorldQuery(IFieldEvaluator field) : IWorldQuery, ISdfFieldMarcher {
-    /// <inheritdoc/>
-    public QueryCapabilities Capabilities => new(HasBlocked: true, HasHeightfield: true, HasOccupancy: true);
-
     MarchOutcome ISdfFieldMarcher.March(FixedPosition origin, FixedVector3 direction, FixedQ4816 maxDistance, FixedQ4816 radius, out RayHit hit) {
         var sampler = new SdfFieldMarch.ExactSampler(evaluator: field);
 

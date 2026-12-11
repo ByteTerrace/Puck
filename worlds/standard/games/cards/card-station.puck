@@ -14,11 +14,11 @@
 //   middle of the glass, and its pick (cardStationPlay).
 // - The status line and each seated place's score line (cardStationStatus, cardStationScoreLines).
 //
-//   import "../standard/games/cards/card-station"
-//   cardStationDeck()                              // the faces, the outlines, their looks and the cards' kit, once a world
-//   cardStationCards(station: s, index: i)         // one station's cards, a holodeck pool keyed by its place in the list
-//   state { world { cardStationState(stations) } } // the deck's rows and the racks' layout, once a world
-//   cardStationRules(games: [1, 2, 3])             // the cards stand while a station shows one of these catalog rows
+// A card game's record (../../game-station-set.puck) lists `cardStationKit` among its kits, which stands the deck once a
+// world however many card games a room holds: the faces, the outlines, their looks and the cards' kit
+// (cardStationDeck), each station's cards as a holodeck pool keyed by its place in the list (cardStationCards), the deck's
+// rows and the racks' layout (cardStationState), and the rule that stands a station's cards while it shows a game whose
+// record says `deck: true` (cardStationRules), with the cards' patterns.
 //
 // Station `index` (its place in the world's list) plays table `index` of each game. Seat s sits at the place on side
 // s - 1 (gameStationPlaces): seat 1 at the near place, seat 2 on its left, seat 3 at the far place and seat 4 on its
@@ -33,7 +33,7 @@
 // every card afresh while the cards stay standing. Each body is public: its face is its card's. A game that hides a card
 // never stands its body where the card lies hidden, but keeps every body it does not show inside the cap, whichever pile
 // the card is in, and shows a hidden card in a rack instead.
-import "../../game-station"
+import "../../game-station-set"
 import "../../holodeck"
 import "../../kits"
 import "faces"
@@ -276,7 +276,7 @@ template cardStationState(stations) {
     range(0, cardRackPlaces + 1),
     n => cardRackSpread(n)
   )
-  table cardRackPlaceOf[count] capacity(52) = range(0, 52)
+  table cardRackPlaceOf[count] capacity(52) ruleOwned = range(0, 52)
 }
 
 // The cards' showing, at the world's top level before any card game's rules: a station's cards stand while it shows one
@@ -291,13 +291,33 @@ template cardStationRules(games) {
   }
 }
 
+// The deck every card game of a room of stations stands on (../../game-station-set.puck's kits), expanded once a world:
+// the deck's faces, looks and kit, each station's cards and the deck's rows; and, before every game's rules, the rule
+// standing a station's cards while it shows a game whose record says `deck: true`, with the cards' patterns.
+template cardStationKitWorld(stations, games) {
+  cardStationDeck()
+  for (station, index) in stations {
+    cardStationCards(station: station, index: index)
+  }
+  state {
+    world {
+      cardStationState(stations: stations)
+    }
+  }
+}
+template cardStationKitRules(stations, games) {
+  cardStationRules(games: filter(range(0, length(games)), row => (games[row].deck ?? false)))
+  cardPatterns()
+}
+let cardStationKit = { id: "cards", world: cardStationKitWorld, rules: cardStationKitRules }
+
 // A card game's names (`game`): `rows`, the prefix of its rows (`crazyEights`), and `rules`, the prefix of its rules and
 // bodies (`crazy-eights`). A rack's names (`rack`) are the same pair: `{ rows: "Rack", rules: "rack" }`.
 //
 // One kind of rack of every seat, for game `game` (whose card tables are table.puck's) at `count` stations: rack `rack`
 // of seat s is the pile `<game><rack><s>Of` of the racks' slots and the card at each slot `<game><rack>Face<s>Of`, read
-// by the seat's player alone when `hidden`. Each station's `<game><rack>LaidOf` holds the slot each seat's card place was
-// last laid at (seat s's place p keyed `52 (s - 1) + p`, -1 for none), and its `<game><rack>Of` what every reader sees
+// by the seat's player alone when `hidden`. Each station's `<game><rack>Laid<s>Of` holds the slot each of seat s's card
+// places was last laid at (place p keyed `p`, as `cardRackPlaceOf` keys it; -1 for none), and its `<game><rack>Of` what every reader sees
 // of the rack: each seat's count (`count<s>`) and, for a rack with a raised card (`lifted`), the place the seat's cursor
 // raises (`lift<s>`, -1 for none, which the game's or the station's rules write) and the slot it was last laid at
 // (`liftKey<s>`).
@@ -317,8 +337,8 @@ template cardRackState(game, rack, count, seats, hidden = true, lifted = false) 
     if lifted {
       pile $"{game.rows}{rack.rows}Lift{s}Of"[count] of cardRackSlots capacity(1)
     }
+    table $"{game.rows}{rack.rows}Laid{s}Of"[count] capacity(52) = map(range(0, 52), p => -1)
   }
-  table $"{game.rows}{rack.rows}LaidOf"[count] capacity(seats * 52) = map(range(0, seats * 52), k => -1)
   table $"{game.rows}{rack.rows}Of"[count] capacity(seats * 3) {
     for s in range(1, seats + 1) {
       $"count{s}" = 0
@@ -367,8 +387,8 @@ function cardRackRaised(game, rack, m, s, p) = p == $"{game.rows}{rack.rows}Of"[
 // - card `p` of the hand lying at its slot (cardRackKey) while `laid(m, s, p)` and not raised, one binding a card's
 //   place, which reads only what every reader sees, and moves the card from the slot it last laid it at;
 // - for a rack with a raised card (`lifted`), the raised card at its slot in the raised rack;
-// - each card's face at its slot while `facing(m, s)`, from `faces(s)` (a pile holding the same cards in the order they
-//   stand, read by the seat's player alone for a hidden rack);
+// - each card's face at its slot while `facing(m, s)` and the rack (or its raised rack) holds the slot, from `faces(s)`
+//   (a pile holding the same cards in the order they stand, read by the seat's player alone for a hidden rack);
 // - and no face at a slot that holds no card, so a card that left the hand unseen (gathered back into the stock) is
 //   never read at its slot by whoever holds the hand next.
 template cardRackRules(game, rack, seats, shown, faces, laid = (m, s, p) => 1, facing = (m, s) => 1, lifted = false) {
@@ -390,10 +410,10 @@ template cardRackRules(game, rack, seats, shown, faces, laid = (m, s, p) => 1, f
       local standing = cardTablePlaying(game, $member) and p < n and laid($member, s, p)
       local raised = any(raisedRacks, raisedRack => cardRackRaised(game, rack, $member, s, p))
       local slot = (standing and not raised) ? cardRackKey(p, n) : -1
-      local was = $"{rows}LaidOf"[$member][52 * (s - 1) + p]
-      // It lays the card once each time its slot moves (an Edge), its firing writing the slot the gate compares.
-      when was != slot
-      mode: Edge
+      local was = $"{rows}Laid{s}Of"[$member][$each]
+      // Its firing writes the slot its gate compares, in the place's own cell, which closes the gate.
+      when $"{rows}Laid{s}Of"[$member][$each] != slot
+      mode: Level
       forEach: cardRackPlaceOf
       if was >= 0 {
         remove $"{rows}{s}Of"[$member][was]
@@ -401,7 +421,7 @@ template cardRackRules(game, rack, seats, shown, faces, laid = (m, s, p) => 1, f
       if slot >= 0 {
         $"{rows}{s}Of"[$member][slot] = true
       }
-      $"{rows}LaidOf"[$member][52 * (s - 1) + p] = slot
+      $"{rows}Laid{s}Of"[$member][$each] = slot
     }
   }
   if lifted {
@@ -428,8 +448,15 @@ template cardRackRules(game, rack, seats, shown, faces, laid = (m, s, p) => 1, f
   for s in range(1, seats + 1) {
     rule $"{game.rules}-{rack.rules}-face-{s}" {
       local key = cardRackKey(reduce(position, $"{faces(s)}"[$member])[$each], $"{rows}Of"[$member][$"count{s}"])
+      // Only at a slot the rack or its raised rack holds: the face-clear rule removes a face anywhere else, so a face
+      // written there would be written and removed again every tick.
+      local held = (
+        (($"{rows}{s}Of"[$member][key] ?? 0) == 1) or
+        any(raisedRacks, raisedRack => ($"{raisedRack}{s}Of"[$member][key] ?? 0) == 1)
+      )
       when (cardTablePlaying(game, $member) and
         facing($member, s) and
+        held and
         ($"{rows}Face{s}Of"[$member][key] ?? -1) != cardDeck[$each])
       mode: Level
       forEach: $"{faces(s)}"

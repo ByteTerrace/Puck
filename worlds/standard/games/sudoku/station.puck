@@ -2,13 +2,7 @@
 // either chair by the rules' one set for every station (rules.puck), station i playing table i. A module library: what a
 // world holds per station (its board's creation and placement), what it holds for every station, and the rules, which
 // sweep the stations (`$member` a station's place in the world's list) as the game's own rules sweep their tables.
-//
-//   import "../standard/games/sudoku/station"
-//   prototypes { sudokuStationPrototype(station: s, index: i)  sudokuStationPrototypes() }
-//   placements { sudokuStationBoard(station: s, index: i, game: g) }   // each station's; g the game's place in the catalog
-//   state { world { sudokuStationState(stations: ss) } }
-//   sudokuStationRules(game: g)                                        // after gameStationRules
-//   commands: sudokuCommands(ss)
+// A room of stations takes it by listing `sudokuStationGame` (../../game-station-set.puck).
 //
 // The board is a creation of its own lying a millimetre over the glass, which the station's placement wears while the
 // station shows Sudoku and swaps for a blank one otherwise, so the glass's own panels stay the other games'. Its cells
@@ -24,7 +18,7 @@
 // cell; a level deals a new puzzle of that level; NEW GAME deals another of the same. Without a pointer (a pad's stick
 // steps the cursor) a pick steps the cursor cell's digit and the cancel button clears it. The station deals its first
 // puzzle the first time it shows Sudoku. The pad and the pencil mode are the station's, shared by both chairs.
-import "../../game-station"
+import "../../game-station-set"
 import "rules"
 
 // The board's cells, the board's rectangle in the station's frame (from the near player's left edge of the board area,
@@ -556,3 +550,38 @@ function sudokuCommands(stations) = [
     ]
   }
 ]
+
+// Sudoku in a room of stations (../../game-station-set.puck): each station's board and its creation, the boards' shared
+// prototypes, each station's game, and the station's rules after the stations'.
+template sudokuStationWorld(stations, row, game, options) {
+  placements {
+    for (station, index) in stations {
+      sudokuStationBoard(station: station, index: index, game: row)
+    }
+  }
+  prototypes {
+    for (station, index) in stations {
+      sudokuStationPrototype(station: (station with { at [0, 0, 0], yaw: 0 }), index: index)
+    }
+    sudokuStationPrototypes()
+  }
+  state {
+    world {
+      sudokuStationState(stations: stations)
+    }
+  }
+}
+template sudokuStationGamePlay(stations, row, game, options) {
+  sudokuStationRules(game: row)
+}
+let sudokuStationGame = gameStationGameOf(
+  {
+    id: "sudoku"
+    title: "SUDOKU"
+    description: "Fill the grid so that every row, every column and every box\nholds each digit from 1 to 9 exactly once."
+    emblem: "sudokuEmblem"
+    world: sudokuStationWorld
+    play: sudokuStationGamePlay
+    commands: sudokuCommands
+  }
+)

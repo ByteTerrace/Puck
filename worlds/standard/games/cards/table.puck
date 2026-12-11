@@ -13,7 +13,8 @@
 // - plays while `<game>Table` is 1 and keeps everything while it is 0 (a station showing another game writes it);
 // - keeps the shared fields (`cardTableFields`): `Stage` (0 waiting for the first deal, 1 gathering the cards, 2 dealing,
 //   3 and on the game's own), the deal and match requests and their answers, the hand's number, the dealer, the cards
-//   dealt, whose turn it is, the match's winners (a bit a seat, seat s at bit s - 1) and a clock the game's pace reads;
+//   dealt, whose turn it is, the match's winners (a bit a seat, seat s at bit s - 1) and `PaceFrom`, the tick the game
+//   last marked, which its pace counts from (cardTablePaced);
 // - holds a deck of its own (`<game>CardsOf<t>`, deck.puck's cardTableDecks), so a card one table hides hides nothing at
 //   another (a table that hides nothing shares `cardDeck`), and a stock every card is gathered into, shuffled in and dealt from (`<game>StockOf`): public, sealed (read
 //   by the world alone), or counted (sealed, beside `<game>StockShownOf`, the same cards showing every reader how many);
@@ -33,7 +34,7 @@
 //   cardTableShuffle(game: heartsNames, seats: 4)                                      // shuffled, and the deal opens
 //   cardTableDeal(game: heartsNames, stock: "sealed", destinations: [...], total: (t) => 52, to: (t, dealt) => ...)
 //   ... the game's own rules ...
-//   cardSeatSort(...)  cardSeatStale(...)  cardTableClock(...)  cardSeatComputer(...)
+//   cardSeatSort(...)  cardSeatStale(...)  cardSeatComputer(...)
 //
 // A hook is a rule template taking the table (`t`) and the seat count (`seats`), passed by name: its effects splice into
 // the shared rule, so a game adds what it resets at a new match, a new deal or a shuffle without restating the rule.
@@ -53,7 +54,7 @@ let cardTableFields = [
   { name: "Dealt", value: 0 }
   { name: "Turn", value: 0 }
   { name: "Winners", value: 0 }
-  { name: "Clock", value: 0 }
+  { name: "PaceFrom", value: 0 }
 ]
 
 // How many cards a game's tables hold, and the row whose keys a public pile of them holds.
@@ -199,6 +200,9 @@ template cardTableState(
 
 // Whether table t is playing.
 function cardTablePlaying(game, t) = $"{game.rows}Table"[t] == 1
+// Whether table t's pace has passed since the game last marked it (`<game>PaceFrom`, the tick it was written at): a
+// comparison of the tick a rule's verdict wakes at, so a table that waits costs nothing until its pace comes.
+function cardTablePaced(game, t) = $tick >= $"{game.rows}PaceFrom"[t] + $"{game.rows}Pace"[t]
 
 // A new deal and a new match. The next deal is asked for by bumping `<game>Ask` (answered in `<game>Answered`, with
 // `<game>AskResult` 1 dealt or -1 refused) and is dealt while the table stands between deals (`between`) or its match is
@@ -215,7 +219,7 @@ template cardTableAsk(game, seats, between, over = t => 0, onMatch = cardTableUn
     local waiting = between($each)
     when cardTablePlaying(game, $each) and (fresh or (asked and (waiting or ended)) or (waiting and
           $"{game.rows}Auto"[$each] == 1 and
-          $"{game.rows}Clock"[$each] >= $"{game.rows}Pace"[$each]))
+          cardTablePaced(game, $each)))
     if ended or fresh {
       for s in range(1, seats + 1) {
         $"{game.rows}Score{s}"[$each] = 0
@@ -319,29 +323,18 @@ template cardTableDeal(game, destinations, total, to, stock = "public") {
   }
 }
 
-// The table's clock, counting the ticks since the game last reset it, up to its pace.
-template cardTableClock(game) {
-  rule $"{game.rules}-clock" {
-    forEach: $"{game.rows}Table"
-    when cardTablePlaying(game, $each) and $"{game.rows}Clock"[$each] < $"{game.rows}Pace"[$each]
-    $"{game.rows}Clock"[$each] += 1
-  }
-}
-
 // Each seat's hand kept in suit and rank order, as a player holds one, while `sorting(t)`: its private pile, which only
 // its holder reads, sorted whenever its count changes, which every reader sees, so whether it is sorted says nothing of
 // the cards. The hand as the table shows it is never reordered while it hides a card: where a card stood among the backs
-// would say what it is. It sorts once as the count moves (an Edge), its firing closing its own gate.
+// would say what it is. Its firing writes the count it sorted at, which closes its gate: a sort keeps the hand's count.
 template cardSeatSort(game, seats, sorting) {
   for s in range(1, seats + 1) {
     rule $"{game.rules}-sort-{s}" {
       forEach: $"{game.rows}Table"
-      mode: Edge
-      when cardTablePlaying(game, $each) and sorting($each) and $"{game.rows}Sorted{s}"[$each] != count(
-          $"{game.rows}Held{s}Of"[$each]
-        )
+      local held = count($"{game.rows}Held{s}Of"[$each])
+      when cardTablePlaying(game, $each) and sorting($each) and $"{game.rows}Sorted{s}"[$each] != held
       transform sort(row: $"{game.rows}Held{s}Of"[$each], by: [{ row: cardSuit }, { row: cardRank }])
-      $"{game.rows}Sorted{s}"[$each] = count($"{game.rows}Held{s}Of"[$each])
+      $"{game.rows}Sorted{s}"[$each] = held
     }
   }
 }

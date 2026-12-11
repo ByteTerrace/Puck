@@ -109,8 +109,10 @@ can reuse a completed expression across the two sides of one comparison.
 `RuleEvaluator.ReadSources` can reuse a completed source while gathering the
 inputs to one effect. A fresh set of source reads follows every effect, since
 proposals can change arena values before the firing commits.
-A rule `local` is a slot the evaluator fills before the gate, or when the
-firing opens, and lowering always emits it as written. A `let` read more than
+A rule `local` is a slot the evaluator fills when a Level gate first reads it
+(before an Edge gate), or when the firing opens, and lowering always emits it as
+written: `local x = e` read by a gate's later condition costs what `e` written
+there does, since a gate that closes earlier never computes it. A `let` read more than
 once, or inside a fold, keeps its binding too. The rule compiler alone places a
 *bound read* across authored locals, lexical bindings, and direct uses
 (`RuleCompiler.CompilePlaced`), because
@@ -1198,8 +1200,13 @@ dropped at any time without moving a hash.
   version moves at its one writer (`WorldPopulation.RebuildPlacementOrdinalTable`).
 - A replaced arena, or a latch whose scheduler caches were forgotten
   (`RuleLatch.SchedulerEpoch`), marks every rule due.
-- A deadline is a gate conjunct whose falsehood alone closes the gate
-  (`RuleDeadline.Find`). The affine proof bounds every varying intermediate's
+- A deadline is every gate comparison of an affine tick expression with a side
+  that reads no tick, wherever it sits in the gate (`RuleDeadline.Find`): a
+  gate is a Boolean function of its comparisons, so while none of them flips
+  and no read moves its answer stands, and the wake is the earliest flip. A
+  pace written `$tick >= since + pace` inside an `or` costs nothing until it
+  comes, where a counter a rule bumps every tick wakes every reader every
+  tick. The affine proof bounds every varying intermediate's
   carrier and keeps an absent input closed until a dependency moves or a
   carrier runs out. An unproven wake gives tick 0, which no skip trusts. An
   affine tick equality can fire for a single tick, so the firing allowance
@@ -2438,6 +2445,52 @@ live and makes deletion a difference like any other. Recipient-scoped sequence
 numbers are the only way a version can be shown to a recipient at all under
 the guarantee; the authority's counter counts hidden installs. The vector
 aliasing finding disappears with the private, shared, immutable images.
+
+### A field a recipient sees whole steps on the recipient
+
+The owner's direction, agreed by the RTX 2060 and Steam Machine sessions: a
+field grid a recipient may see whole is replicated by its inputs, not its
+outputs. Fields are deterministic fixed-point programs (rule 4), so a recipient
+holding the same state and the same inputs steps the same cells; for a diffusing
+field, where every cell changes every tick, sending outputs costs the grid each
+tick while sending inputs costs only what moved it. The rules that make it sound:
+
+- **The inputs are explicit and closed.** A tick's input record names the
+  authority's rule writes as their resulting cell writes (never re-run on the
+  recipient) and the body-coupled reactions (`Emit`, `Expose`) as cells and
+  amounts at the authority's exact tick, never body identities and never the
+  recipient's interpolated or predicted bodies. The recipient steps tick T only
+  once it holds T's whole record, an empty one included, and applies inputs in
+  the authority's order, because saturating fixed-point writes do not commute.
+  Any seeded stream position a step reads belongs to the snapshot and the hash.
+- **It follows disclosure.** A stencil reads neighbours, so stepping a field
+  reveals every cell the step reads. Only a field the recipient's view reads
+  whole goes by inputs; a field with any withheld cell keeps output delivery.
+  The mode is decided by the view, not by an author switch, and the input stream
+  is shared per disclosure class (`WorldImageClasses`), not built per recipient.
+  Inputs carrying cells and amounts reveal no more than the whole field's
+  outputs would.
+- **It is gated on equal step identity.** Rule 4 promises bit-identity at one
+  code version, so the mode needs the field's rule program hash and the engine's
+  step version to match on both sides. A mismatch past that gate is a defect to
+  count and report: the recipient is corrected once, and a field that mismatches
+  repeatedly falls back to output delivery for that recipient rather than
+  looping on corrections.
+- **The check and the correction are block-shaped.** Per-block hashes, combined,
+  on the blocks the quiescent-block stepping uses, so the periodic check costs
+  the changed blocks and a mismatch resends blocks, not the grid. A recipient
+  more than a few ticks behind takes a block snapshot instead of stepping the
+  backlog; a field entering a recipient's interest arrives as a join snapshot.
+- **The recipient never runs ahead.** Prediction keeps reading the last
+  authoritative field state, as it reads delivered cells today.
+- **The cost lands where the work is.** The step moves to every recipient, so it
+  runs on tick jobs, never the frame thread; a recipient steps only the fields of
+  regions it holds resident, which matters because every world a portal shows
+  would otherwise step its fields too; and it lands with quiescent-block
+  stepping, so a settled field costs nothing to step.
+
+Field state that goes by outputs travels as runs keyed by field ordinal and is
+applied once per delivery; both modes share that one apply path.
 
 ---
 

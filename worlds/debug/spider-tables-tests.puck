@@ -1,4 +1,4 @@
-// A room holds the bodies of Spider's 104 cards for `gameStationSpiderTables` stations at once (game-stations.puck): the
+// A room holds the bodies of Spider's 104 cards for its record's `limit` stations at once (`spiderStationGame`): the
 // second of two stations asked to show Spider, on two game stations of their own: `puck test
 // worlds/debug/spider-tables-tests.puck --reproduce`. The first plays it and the second says another table is, until the
 // first stops.

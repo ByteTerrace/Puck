@@ -116,7 +116,7 @@ template klondikeState(count, players = [], playing = 1) {
     computer: false,
     playing: playing
   )
-  table klondikeDealTo capacity(length(klondikeDealOrder)) = klondikeDealOrder
+  table klondikeDealTo capacity(length(klondikeDealOrder)) ruleOwned = klondikeDealOrder
 
   pile klondikeWasteOf[count] of cardDeck capacity(24)
   for z in concat(klondikeColumns, klondikeFoundations) {

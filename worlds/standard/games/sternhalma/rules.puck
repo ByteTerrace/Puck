@@ -118,7 +118,7 @@ let sternhalmaFields = [
   { name: "LastFrom", value: -1 }
   { name: "LastTo", value: -1 }
   { name: "Games", value: 0 }
-  { name: "Clock", value: 0 }
+  { name: "PaceFrom", value: 0 }
   { name: "Phase", value: -1 }
   { name: "Weighing", value: -1 }
   { name: "WeighingGap", value: 0 }
@@ -298,7 +298,7 @@ template sternhalmaGame() {
     sternhalmaMoves[$member] = 0
     sternhalmaLastFrom[$member] = -1
     sternhalmaLastTo[$member] = -1
-    sternhalmaClock[$member] = 0
+    sternhalmaPaceFrom[$member] = $tick
     sternhalmaPhase[$member] = -1
     sternhalmaChoice[$member] = -1
     sternhalmaGames[$member] += 1
@@ -354,7 +354,7 @@ template sternhalmaGame() {
     if legal {
       sternhalmaMoves[$member] += 1
       sternhalmaTurn[$member] = sternhalmaNext(mark)
-      sternhalmaClock[$member] = 0
+      sternhalmaPaceFrom[$member] = $tick
     }
     sternhalmaApplied[$member] = sternhalmaRequest[$member]
     sternhalmaResult[$member] = legal ? (passing ? 2 : 1) : -1
@@ -378,12 +378,6 @@ template sternhalmaGame() {
         $"sternhalmaWins{side}"[$member] += 1
       }
     }
-  }
-
-  rule "sternhalma-clock" {
-    forEach: sternhalmaGameOf
-    when sternhalmaTable[$member] == 1 and sternhalmaClock[$member] < sternhalmaPace[$member]
-    sternhalmaClock[$member] += 1
   }
 }
 
@@ -423,7 +417,7 @@ function sternhalmaWorth(side, from, to, moves, gain) = ((gain * 256) +
 // Whether side `side` may be choosing a move at the table under `$member`: a computer playing it thinks while this holds.
 function sternhalmaThinks(side) = (sternhalmaPlaying() and
   sternhalmaTurn[$member] == side and
-  sternhalmaClock[$member] >= sternhalmaPace[$member] and
+  $tick >= sternhalmaPaceFrom[$member] + sternhalmaPace[$member] and
   sternhalmaRequest[$member] == sternhalmaApplied[$member])
 // The holes the computer weighs a tick at each table where it thinks, and the steps a marble's weighing takes: one to
 // take the marble up, one to read its hops off the board, then a span of holes each.

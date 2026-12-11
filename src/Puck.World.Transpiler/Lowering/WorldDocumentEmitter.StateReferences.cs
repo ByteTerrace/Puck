@@ -22,6 +22,15 @@ public static partial class WorldDocumentEmitter {
                 byName[name] = rowObj;
             }
         }
+        // A template call's body expands into an overlay of its own (WorldDocumentView.StandIn), so a row an earlier
+        // statement declared (the document's, or an earlier call's) is read through the document's view, as a root
+        // statement lowered in place would read it.
+        foreach (var reference in pending) {
+            if (!byName.ContainsKey(key: reference.RowName) &&
+                (WorldDocumentView.Row(scope: scope, section: "state", array: "world", name: reference.RowName) is JsonObject declared)) {
+                byName[reference.RowName] = declared;
+            }
+        }
 
         foreach (var reference in pending) {
             switch (reference.Kind) {

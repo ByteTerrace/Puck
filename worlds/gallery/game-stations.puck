@@ -1,33 +1,31 @@
-// The gallery set's game stations: the catalog every station of the set offers, and what a world holds for all of them.
-// A module library over the standard's game station (../standard/game-station.puck): the gallery's board game room
-// stands twelve (building/games.puck), the debug world its first (../debug/game-station-deck.puck), the board games lab
-// one (../debug/labs/board-games.puck) and its stress mode twelve (../debug/labs/board-games-stress.puck), and the
-// isolated root one (../debug/game-station-root.puck). game-station.md says how to play and drive them.
+// The gallery set's game stations: the catalog every station of the set offers, and a small room that stands stations on
+// their own. A module library over the standard's room of stations (../standard/game-station-set.puck): the gallery's
+// board game room stands twelve (building/games.puck), the board games lab one (../debug/labs/board-games.puck) and its
+// stress mode twelve (../debug/labs/board-games-stress.puck), and the isolated root one
+// (../debug/game-station-root.puck). game-station.md says how to play and drive them.
 //
 // Every station is a game table that swaps games through its chooser, the way a display station swaps shapes, and holds
 // its own game of each. Its board is a holodeck (../standard/holodeck.puck): the game shown stands its tokens on the glass
-// as real bodies (chess's pieces, ../standard/games/chess/station.puck; the cards every card game shares,
-// ../standard/games/cards/card-station.puck; checkers' men, ../standard/games/checkers/station.puck) and the station
-// releases them when it shows another; Sudoku draws its board
-// and pad on a board creation the station wears while it shows Sudoku (../standard/games/sudoku/station.puck), Go its
-// nineteen-line board and stones (../standard/games/go/station.puck), and Crazy
-// Eights and Hearts deal their hidden hands as placements each reader is shown as it may read them
-// (../standard/games/cards/card-station.puck's racks). Every station plays one set of rules: each rule sweeps the
-// stations, `$member` (or a game table rule's `$each`) a station's place in the world's list, and each station's state is
-// a cell under its place or its member of a family of rows, so a move at one station wakes and costs that station alone,
-// its computer's search (`chessComputerSearch-<id>`) judges its own game alone, and twelve stations price as one set and each
-// station's change. A world stands its stations by
+// as real bodies (chess's pieces, the cards every card game shares, checkers' men, Sternhalma's marbles, backgammon's
+// checkers and dice) and the station releases them when it shows another; Sudoku, tic-tac-toe and Go draw their boards
+// on a creation the station wears while it shows them, and Crazy Eights, Hearts and poker deal their hidden hands as
+// placements each reader is shown as it may read them. Each game is its station module's record
+// (`chessStationGame` and the rest), so the catalog below is the whole of what the set says about its games: a new game
+// joins it as one more record.
 //
-//   - expanding the world's part over its list of stations, `gameStationSet(stations: …)` at its top level where its
-//     body order wants the cards, and a world whose stations play chess against themselves passes each station's
-//     `autoplay` (the chess station's `chessStationState`); a chair plays for whoever holds it, a local seat or a seat
-//     playing from another machine;
-//   - and sizing its population for every body its stations may stand at once: `gameStationRoomBodies(count)`.
+// Every station plays one set of rules: each rule sweeps the stations, `$member` (or a game table rule's `$each`) a
+// station's place in the world's list, and each station's state is a cell under its place or its member of a family of
+// rows, so a move at one station wakes and costs that station alone, its computer's search (`chessComputerSearch-<id>`)
+// judges its own game alone, and twelve stations cost at most twelve times one station's costliest change. A world
+// stands its stations by expanding `gameStationSet(stations: …)` at its top level, and a world whose chess stations play
+// themselves passes each one's `autoplay` (chess/station.puck's `chessStationState`); it sizes its population for every
+// body its stations may stand at once: `gameStationRoomBodies(count)`. A chair plays for whoever holds it, a local seat
+// or a seat playing from another machine.
 //
 // The console names a station by its place in the list, 0 for the first: `station.game 0 klondike`,
 // `chess.move 0 11 27`, `klondike.deal 0`, `sudoku.move 0 1 7`, `crazy-eights.play 0 1 38`, `hearts.play 0 1 27`,
 // `go.move 0 1 180`.
-import "../standard/game-station"
+import "../standard/game-station-set"
 import "../standard/inter"
 import "../standard/games/chess/station"
 import "../standard/games/cards/klondike-station"
@@ -43,453 +41,46 @@ import "../standard/games/go/station"
 import "../standard/games/sternhalma/station"
 import "../standard/games/backgammon/station"
 
-// The catalog, in the order the chooser browses it: chess, Klondike and FreeCell, Sudoku, Crazy Eights, tic-tac-toe,
-// checkers, Hearts and Go, each a game of its own as the shape catalog lists each exhibit as its own row, with the description the
-// chooser shows each seated player, broken where its two lines read best, and the hologram it turns.
+// The catalog, in the order the chooser browses it. Each record carries its game's title, the description the chooser
+// shows each seated player and the hologram it turns; a world overrides one with `with` (Spider played in two suits:
+// `spiderStationGame with { suits: 2 }`).
 let gameStationCatalog = [
-  {
-    id: "chess"
-    title: "CHESS"
-    description: "The classic game of strategy. Outthink your opponent\nand checkmate their king, against a friend or the computer."
-    emblem: "chessEmblem"
-  }
-  {
-    id: "klondike"
-    title: "KLONDIKE"
-    description: "The classic solitaire. Build each suit from ace to king\non the foundations, turning cards up from the stock as you go."
-    emblem: "klondikeEmblem"
-  }
-  {
-    id: "freecell"
-    title: "FREECELL"
-    description: "Every card is dealt face up, with four free cells to hold cards\nalong the way. Plan ahead and almost any deal can be won."
-    emblem: "freecellEmblem"
-  }
-  {
-    id: "sudoku"
-    title: "SUDOKU"
-    description: "Fill the grid so that every row, every column and every box\nholds each digit from 1 to 9 exactly once."
-    emblem: "sudokuEmblem"
-  }
-  {
-    id: "crazy-eights"
-    title: "CRAZY EIGHTS"
-    description: "Match the top card by suit or rank and be the first to empty\nyour hand. Eights are wild: play one to call the next suit."
-    emblem: "crazyEightsEmblem"
-  }
-  {
-    id: "tic-tac-toe"
-    title: "TIC-TAC-TOE"
-    description: "Take turns marking the grid. The first to line up three\nin a row, across, down or corner to corner, wins."
-    emblem: "ticTacToeEmblem"
-  }
-  {
-    id: "checkers"
-    title: "CHECKERS"
-    description: "Move diagonally and jump your opponent's pieces to capture them.\nReach the far side to crown a king."
-    emblem: "checkersEmblem"
-  }
-  {
-    id: "hearts"
-    title: "HEARTS"
-    description: "Pass three cards, then follow suit and duck the tricks that hold hearts\nand the queen of spades. The lowest score wins."
-    emblem: "heartsEmblem"
-  }
-  {
-    id: "go"
-    title: "GO"
-    description: "Place stones to surround territory and capture what you enclose.\nWhen both players pass, the larger area wins."
-    emblem: "goEmblem"
-  }
-  {
-    id: "sternhalma"
-    title: "STERNHALMA"
-    description: "Race your marbles across the star, stepping or hopping over any marble.\nThe first to fill the point opposite wins."
-    emblem: "sternhalmaEmblem"
-  }
-  {
-    id: "backgammon"
-    title: "BACKGAMMON"
-    description: "Race your fifteen checkers home by the dice and bear them off first.\nHit a lone checker to send it back; double to raise the stake."
-    emblem: "backgammonEmblem"
-  }
-  {
-    id: "spider"
-    title: "SPIDER"
-    description: "Build runs of one suit down from king to ace across ten columns.\nEach finished run leaves the table; clear all eight to win."
-    emblem: "spiderEmblem"
-  }
-  {
-    id: "poker"
-    title: "POKER"
-    description: "No-limit Texas hold'em for up to four, the computer in any empty chair.\nBet, raise or fold through four rounds; the best five of seven cards takes the pot."
-    emblem: "pokerEmblem"
-  }
+  chessStationGame
+  klondikeStationGame
+  freecellStationGame
+  sudokuStationGame
+  crazyEightsStationGame
+  ticTacToeStationGame
+  checkersStationGame
+  heartsStationGame
+  goStationGame
+  sternhalmaStationGame
+  backgammonStationGame
+  spiderStationGame
+  pokerStationGame
 ]
-// The catalog's games a world composes, named by id, in the catalog's order: a station offers only these, each at its
-// place in the list (its row), so a test world that composes one game boots that game alone.
-function gameStationGames(ids) = filter(gameStationCatalog, game => contains(ids, game.id))
-// A game's row in `games`, or -1 when the world does not compose it.
-function gameStationGameRow(games, id) = indexOf(games, game => game.id == id)
-function gameStationHas(games, id) = gameStationGameRow(games, id) >= 0
-// The card games, which share the station's deck, its cards and its card rules.
-let gameStationCardGames = ["klondike", "freecell", "spider", "crazy-eights", "hearts", "poker"]
+// The catalog's games whose ids `ids` names, in the catalog's order: what a test world composes when it plays only
+// those, each at its place in that list.
+function gameStationGames(ids) = gameStationGamesOf(gameStationCatalog, ids)
 
-// The suits Spider is dealt in at every station (1, 2 or 4), the authored table parameter of its rules and the faces of
-// its cards.
-let gameStationSpiderSuits = 4
-
-// The ticks the pieces must stay at rest after a move before the board is judged.
-let chessGameSettleTicks = 9
-
-// A station's bodies at most: its largest token game's bodies, Crazy Eights' 52 cards (the station's deck,
-// ../standard/games/cards/card-station.puck) with its stock and cursor markers
-// (../standard/games/cards/crazy-eights-station.puck), since its holodeck stands one game's tokens at a time (the
-// solitaires' and Hearts' 52 cards with their markers, chess's 32 pieces, ../standard/games/chess/station.puck,
-// checkers' 24 men with their 24 crowns, Sternhalma's 40 marbles and backgammon's 30 checkers with a body for each die's
-// face and the cube's stake are fewer). Spider's 104 cards and its two markers stand `gameStationSpiderBodies` more than
-// that, but only at the `gameStationSpiderTables` stations of a room that may show Spider at once, since every body a
-// world holds costs each rule that sweeps the bodies a binding (the time field's `time-field-body-rate` prices the whole
-// room's bodies at one field's change): a room reserves `gameStationRoomBodies(count)`.
-let gameStationBodies = 56
-let gameStationSpiderBodies = 50
-let gameStationSpiderTables = 1
-function gameStationRoomBodies(count, games = gameStationCatalog) = (any(
-  gameStationBodyGames,
-  id => gameStationHas(games, id)
-) ? (gameStationBodies * count) : 0) +
-  (gameStationHas(games, "spider") ? (gameStationSpiderBodies * minimum(count, gameStationSpiderTables)) : 0)
-// The games whose tokens are bodies; Sudoku, tic-tac-toe and Go draw theirs on the glass.
-let gameStationBodyGames = concat(["chess", "checkers", "sternhalma", "backgammon"], gameStationCardGames)
-let gameStationChessBodies = 32
+// The bodies `count` stations of `games` may stand at once.
+function gameStationRoomBodies(count, games = gameStationCatalog) = gameStationBodiesOf(count, games)
 
 // The station the isolated root stands: at the origin, its creation's floor on the root's floor.
 let rootStation = { id: "station", at [0, -0.5, 0] }
 
-// The world's part of every station it stands, in one call at the world's top level, for each game of `games` (the whole
-// catalog unless the world names fewer, `gameStationGames`): the stations' commands, the deck and each station's cards
-// while a card game is composed, each game's outlines, markers, racks, boards and bodies, the station's table, chooser
-// and hologram, its prototypes (its board panels holding chess's paints and the card games' lines, each game's emblem)
-// and its grids, every row the stations' paints and rules read, each station's computer search, and the rules one set
-// plays for every station: the cards' showing and the card games' own, then the chairs' presses first, then chess (the
-// judge reads the settled pieces, the doors and the play write the cells, and the holodeck stands the bodies where the
-// cells say), then each other game's glass, chairs and status line. A game's row is its place in `games`. Each station
-// boots choosing a game, or on the row `start` names (chess's, where the stations play chess against themselves). Size
-// the world's population for `gameStationRoomBodies` of its stations and games.
-template gameStationSet(stations, autoplay = null, start = null, games = gameStationCatalog) {
-  let first = (start != null) ? start : ((autoplay != null) ? 0 : -1)
-  let cards = any(gameStationCardGames, id => gameStationHas(games, id))
-  commands: gameStationSetCommands(stations, games)
-
-  if cards {
-    cardStationDeck()
-    for (station, index) in stations {
-      cardStationCards(station: station, index: index)
-    }
-  }
-  if gameStationHas(games, "klondike") {
-    klondikeStationSet(stations: stations)
-  }
-  if gameStationHas(games, "freecell") {
-    freecellStationSet(stations: stations)
-  }
-  if gameStationHas(games, "spider") {
-    spiderStationSet(stations: stations, suits: gameStationSpiderSuits)
-  }
-  if gameStationHas(games, "crazy-eights") {
-    crazyEightsStationSet(stations: stations)
-  }
-  if gameStationHas(games, "hearts") {
-    heartsStationSet(stations: stations)
-  }
-  if gameStationHas(games, "poker") {
-    pokerStationSet(stations: stations)
-  }
-  if gameStationHas(games, "chess") {
-    chessStationSet(stations: stations)
-  }
-  if gameStationHas(games, "checkers") {
-    checkersStationSet()
-  }
-  if gameStationHas(games, "sternhalma") {
-    sternhalmaStationSet()
-  }
-  if gameStationHas(games, "backgammon") {
-    backgammonStationSet()
-  }
-
-  placements {
-    for (station, index) in stations {
-      gameStationPlacement(station: station, index: index, catalog: games)
-      if gameStationHas(games, "chess") {
-        chessStationBoard(station: station, index: index)
-      }
-      if gameStationHas(games, "sudoku") {
-        sudokuStationBoard(station: station, index: index, game: gameStationGameRow(games, "sudoku"))
-      }
-      if gameStationHas(games, "tic-tac-toe") {
-        ticTacToeStationBoard(station: station, index: index, game: gameStationGameRow(games, "tic-tac-toe"))
-      }
-      if gameStationHas(games, "checkers") {
-        checkersStationBoard(station: station, index: index, game: gameStationGameRow(games, "checkers"))
-      }
-      if gameStationHas(games, "go") {
-        goStationBoard(station: station, index: index, game: gameStationGameRow(games, "go"))
-      }
-      if gameStationHas(games, "sternhalma") {
-        sternhalmaStationBoard(station: station, index: index, game: gameStationGameRow(games, "sternhalma"))
-      }
-      if gameStationHas(games, "backgammon") {
-        backgammonStationBoard(station: station, index: index, game: gameStationGameRow(games, "backgammon"))
-      }
-    }
-  }
-
-  prototypes {
-    for (station, index) in stations {
-      let surface = (station with { at [0, 0, 0], yaw: 0 })
-      gameStationPrototype(
-        station: surface,
-        index: index,
-        catalog: games,
-        boardPanels: gameStationBoardPanels(
-          chessStationBands,
-          concat(
-            gameStationHas(games, "chess") ? chessStationPaints(surface, index) : [],
-            gameStationHas(games, "crazy-eights") ? crazyEightsStationPaints(surface, index) : [],
-            gameStationHas(games, "hearts") ? heartsStationPaints(surface, index) : [],
-            gameStationHas(games, "spider") ? spiderStationPaints(surface, index) : [],
-            gameStationHas(games, "poker") ? pokerStationPaints(surface, index) : []
-          )
-        )
-      )
-      if gameStationHas(games, "sudoku") {
-        sudokuStationPrototype(station: surface, index: index)
-      }
-      if gameStationHas(games, "tic-tac-toe") {
-        ticTacToeStationPrototype(station: surface, index: index)
-      }
-      if gameStationHas(games, "checkers") {
-        checkersStationPrototype(station: surface, index: index)
-      }
-      if gameStationHas(games, "go") {
-        goStationPrototype(station: surface, index: index)
-      }
-      if gameStationHas(games, "sternhalma") {
-        sternhalmaStationPrototype(station: surface, index: index)
-      }
-      if gameStationHas(games, "backgammon") {
-        backgammonStationPrototype(station: surface, index: index)
-      }
-    }
-    gameStationPrototypes()
-    if gameStationHas(games, "chess") {
-      chessStationPrototypes()
-    }
-    if any(["klondike", "freecell", "spider"], id => gameStationHas(games, id)) {
-      solitaireStationPrototypes()
-    }
-    if gameStationHas(games, "sudoku") {
-      sudokuStationPrototypes()
-    }
-    if gameStationHas(games, "tic-tac-toe") {
-      ticTacToeStationPrototypes()
-    }
-    if gameStationHas(games, "checkers") {
-      checkersStationPrototypes()
-    }
-    if gameStationHas(games, "go") {
-      goStationPrototypes()
-    }
-    if gameStationHas(games, "sternhalma") {
-      sternhalmaStationPrototypes()
-    }
-    if gameStationHas(games, "backgammon") {
-      backgammonStationPrototypes()
-    }
-  }
-
-  state {
-    if gameStationHas(games, "chess") {
-      chessStationGrids(count: length(stations))
-    }
-    if gameStationHas(games, "go") {
-      goStationGrids(count: length(stations))
-    }
-    if gameStationHas(games, "sternhalma") {
-      sternhalmaStationHoles(count: length(stations))
-    }
-    if gameStationHas(games, "backgammon") {
-      backgammonStationSpots()
-    }
-    if gameStationHas(games, "klondike") {
-      klondikeSlotsGraph()
-    }
-    if gameStationHas(games, "freecell") {
-      freecellSlotsGraph()
-    }
-    if gameStationHas(games, "spider") {
-      spiderSlotsGraph()
-    }
-    if gameStationHas(games, "crazy-eights") {
-      crazyEightsSlotsGraph()
-    }
-    if gameStationHas(games, "hearts") {
-      heartsSlotsGraph()
-    }
-    if gameStationHas(games, "poker") {
-      pokerSlotsGraph()
-    }
-    world {
-      gameStationState(stations: stations, catalog: games, start: first)
-      if gameStationHas(games, "chess") {
-        chessGameState(
-          keys: map(stations, station => chessStationKeys(station)),
-          settleTicks: chessGameSettleTicks,
-          placed: true
-        )
-        chessStationState(stations: stations, autoplay: autoplay)
-        chessStationDisplayState(stations: stations)
-      }
-      if cards {
-        cardStationState(stations: stations)
-      }
-      if gameStationHas(games, "klondike") {
-        klondikeStationState(stations: stations)
-      }
-      if gameStationHas(games, "freecell") {
-        freecellStationState(stations: stations)
-      }
-      if gameStationHas(games, "spider") {
-        spiderStationState(stations: stations, suits: gameStationSpiderSuits)
-      }
-      if gameStationHas(games, "sudoku") {
-        sudokuStationState(stations: stations)
-      }
-      if gameStationHas(games, "crazy-eights") {
-        crazyEightsStationState(stations: stations)
-      }
-      if gameStationHas(games, "hearts") {
-        heartsStationState(stations: stations)
-      }
-      if gameStationHas(games, "poker") {
-        pokerStationState(stations: stations)
-      }
-      if gameStationHas(games, "tic-tac-toe") {
-        ticTacToeStationState(stations: stations)
-      }
-      if gameStationHas(games, "checkers") {
-        checkersStationState(stations: stations)
-      }
-      if gameStationHas(games, "go") {
-        goStationState(stations: stations)
-      }
-      if gameStationHas(games, "sternhalma") {
-        sternhalmaStationState(stations: stations)
-      }
-      if gameStationHas(games, "backgammon") {
-        backgammonStationState(stations: stations)
-      }
-    }
-  }
-
-  if gameStationHas(games, "chess") {
-    for (station, index) in stations {
-      chessSearch(name: $"chessComputerSearch-{station.id}", index: index)
-    }
-  }
-
-  if cards {
-    cardStationRules(
-      games: filter(
-        map(["klondike", "freecell", "crazy-eights", "hearts", "poker"], id => gameStationGameRow(games, id)),
-        row => row >= 0
-      )
-    )
-    cardPatterns()
-  }
-  if gameStationHas(games, "klondike") {
-    klondikeGame()
-  }
-  if gameStationHas(games, "freecell") {
-    freecellGame()
-  }
-  if gameStationHas(games, "spider") {
-    spiderGame()
-  }
-  if gameStationHas(games, "crazy-eights") {
-    crazyEightsGame(seats: 4)
-    crazyEightsComputer(seats: 4)
-  }
-  if gameStationHas(games, "hearts") {
-    heartsGame()
-    heartsComputer()
-  }
-  if gameStationHas(games, "poker") {
-    pokerGame(seats: 4)
-    pokerComputer(seats: 4)
-  }
-
-  gameStationRules(stations: stations, catalog: games)
-
-  if gameStationHas(games, "chess") {
-    chessJudge(settleTicks: chessGameSettleTicks)
-    chessComputer(settleTicks: chessGameSettleTicks)
-    chessMoveDoor(settleTicks: chessGameSettleTicks)
-    chessMoveDone()
-    chessStationPlay(
-      game: gameStationGameRow(games, "chess"),
-      settleTicks: chessGameSettleTicks,
-      autoplay: (autoplay != null)
-    )
-    chessPutDown(settleTicks: chessGameSettleTicks)
-    chessPutJudged(settleTicks: chessGameSettleTicks, restoresCells: true)
-    chessFreshGame()
-    chessStationHolodeck(game: gameStationGameRow(games, "chess"))
-    chessPutSettled()
-    chessStationGlass(game: gameStationGameRow(games, "chess"))
-  }
-
-  if gameStationHas(games, "klondike") {
-    klondikeStationRules(row: gameStationGameRow(games, "klondike"))
-  }
-  if gameStationHas(games, "freecell") {
-    freecellStationRules(row: gameStationGameRow(games, "freecell"))
-  }
-  if gameStationHas(games, "spider") {
-    spiderStationRules(
-      row: gameStationGameRow(games, "spider"),
-      count: length(stations),
-      tables: gameStationSpiderTables
-    )
-  }
-  if gameStationHas(games, "sudoku") {
-    sudokuStationRules(game: gameStationGameRow(games, "sudoku"))
-  }
-  if gameStationHas(games, "crazy-eights") {
-    crazyEightsStationRules(game: gameStationGameRow(games, "crazy-eights"))
-  }
-  if gameStationHas(games, "hearts") {
-    heartsStationRules(game: gameStationGameRow(games, "hearts"))
-  }
-  if gameStationHas(games, "poker") {
-    pokerStationRules(game: gameStationGameRow(games, "poker"))
-  }
-  if gameStationHas(games, "tic-tac-toe") {
-    ticTacToeStationRules(game: gameStationGameRow(games, "tic-tac-toe"))
-  }
-  if gameStationHas(games, "checkers") {
-    checkersStationRules(game: gameStationGameRow(games, "checkers"))
-  }
-  if gameStationHas(games, "go") {
-    goStationRules(game: gameStationGameRow(games, "go"), count: length(stations))
-  }
-  if gameStationHas(games, "sternhalma") {
-    sternhalmaStationRules(game: gameStationGameRow(games, "sternhalma"))
-  }
-  if gameStationHas(games, "backgammon") {
-    backgammonStationRules(game: gameStationGameRow(games, "backgammon"), count: length(stations))
-  }
+// The world's part of every station it stands, in one call at the world's top level (game-station-set.puck's
+// `gameStationSetOf` over the catalog, or `games`). Each station boots choosing a game, on the game of row `start`
+// (chess, row 0, where the stations play chess against themselves, `autoplay`), or on its own of `starts` (one id a
+// station). Size the world's population for `gameStationRoomBodies(length(stations), games)`.
+template gameStationSet(stations, autoplay = null, start = null, starts = null, games = gameStationCatalog) {
+  gameStationSetOf(
+    stations: stations,
+    games: games,
+    start: ((start != null) ? start : ((autoplay != null) ? 0 : -1)),
+    starts: ((starts != null) ? map(starts, id => gameStationGameRow(games, id)) : null),
+    options: { autoplay: autoplay }
+  )
 }
 
 // A small room holding `stations` on their own: a floor, `seats` local seats and visitors with room above them for every
@@ -497,9 +88,10 @@ template gameStationSet(stations, autoplay = null, start = null, games = gameSta
 // and the world's part of every station (`gameStationSet`, `autoplay` its). game-station-root.puck, the board games labs
 // and the stations' test worlds stand on it. Each imports the chess types. A world standing more bodies beside the
 // stations names their count in `extraBodies`, one whose later seats must stand from boot (a test seating seat 2 at
-// the far chair) names each seat's `activation`, and one whose stations boot on a game names its row in `start`. A test
-// world composes only the games it plays (`games`, `gameStationGames([...])`), each at its place in that list, so it
-// compiles and boots those games alone.
+// the far chair) names each seat's `activation`, one whose stations boot on a game names its row in `start`, and one
+// whose stations each boot on a game of their own names each one's id in `starts`. A test world composes only the games
+// it plays (`games`, `gameStationGames([...])`), each at its place in that list, so it compiles and boots those games
+// alone.
 template gameStationRoom(
   stations,
   seats = gameStationSeats,
@@ -507,6 +99,7 @@ template gameStationRoom(
   autoplay = null,
   activation = null,
   start = null,
+  starts = null,
   games = gameStationCatalog
 ) {
   bodies {
@@ -557,24 +150,5 @@ template gameStationRoom(
     }
   }
 
-  gameStationSet(stations: stations, autoplay: autoplay, start: start, games: games)
+  gameStationSet(stations: stations, autoplay: autoplay, start: start, starts: starts, games: games)
 }
-
-// The console's commands over every station: `station.game` and `station.games`, and each composed game's own
-// (`<game>Commands`).
-function gameStationSetCommands(stations, games = gameStationCatalog) = concat(
-  gameStationCommands(stations, games),
-  gameStationHas(games, "chess") ? chessCommands(stations) : [],
-  gameStationHas(games, "klondike") ? klondikeCommands(stations) : [],
-  gameStationHas(games, "freecell") ? freecellCommands(stations) : [],
-  gameStationHas(games, "spider") ? spiderCommands(stations) : [],
-  gameStationHas(games, "sudoku") ? sudokuCommands(stations) : [],
-  gameStationHas(games, "crazy-eights") ? crazyEightsCommands(stations) : [],
-  gameStationHas(games, "hearts") ? heartsCommands(stations) : [],
-  gameStationHas(games, "poker") ? pokerCommands(stations) : [],
-  gameStationHas(games, "tic-tac-toe") ? ticTacToeCommands(stations) : [],
-  gameStationHas(games, "checkers") ? checkersCommands(stations) : [],
-  gameStationHas(games, "go") ? goCommands(stations) : [],
-  gameStationHas(games, "sternhalma") ? sternhalmaCommands(stations) : [],
-  gameStationHas(games, "backgammon") ? backgammonCommands(stations) : []
-)

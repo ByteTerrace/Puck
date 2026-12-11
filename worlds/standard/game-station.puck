@@ -744,6 +744,15 @@ function gameStationPanels(boardPanels) = map(
   panel => { x0: gameStationBoard.x0, x1: gameStationBoard.x1, z0: panel.z0, z1: panel.z1, paints: panel.paints }
 )
 
+// The bands a station's board panels split the board area into: eight rows `gameStationBandStep` deep about the board's
+// middle, the outermost reaching the board's edges, so a game's squares of that size (chess's) each lie in one band.
+let gameStationBandStep = 0.15
+let gameStationBands = concat(
+  [gameStationBoard.z0],
+  map(range(1, 8), k => (gameStationBoardMid[1] + (gameStationBandStep * (k - 4)))),
+  [gameStationBoard.z1]
+)
+
 // The board area's panels for every game a station shows: the board area split along +Z at `edges` (its near edge
 // first, its far edge last), each band a panel across the glass's whole width holding the paints whose centre lies in
 // it. Every game's paints share the bands, so each game keeps its paints inside them and each band under the paints a
@@ -1174,11 +1183,12 @@ template gameStationPlacement(station, index, catalog) {
 
 // The stations' state, inside the world's `state.world` block: what their paints, the console and their rules read,
 // every row a cell a station or a family a member a station, each at the station's place in `stations`. Each station
-// boots on `start`, a game's index, or choosing (-1).
-template gameStationState(stations, catalog, start = -1) {
+// boots on `start`, a game's index, or choosing (-1); `starts`, when given, names each station's own, one a station.
+template gameStationState(stations, catalog, start = -1, starts = null) {
   let count = length(stations)
   let games = length(catalog)
-  let browse = maximum(start, 0)
+  let first = map(range(0, count), s => (starts != null) ? starts[s] : start)
+  let browsed = map(first, game => maximum(game, 0))
 
   // The stations the rules sweep: one cell a station.
   table gameStationOf[count] as s capacity(1) {
@@ -1188,12 +1198,12 @@ template gameStationState(stations, catalog, start = -1) {
   grid gameStationCells[count] dimensions(width: gameStationColumns, depth: gameStationRows) cellSize(gameStationCell) band(
     0.12
   ) origin(gameStationGlass.x0, gameStationSurface, gameStationGlass.z0)
-  table gameStationGame capacity(count) = map(range(0, count), s => start)
-  table gameStationBrowse capacity(count) = map(range(0, count), s => browse)
-  table gameStationHolo capacity(count) = map(range(0, count), s => (start < 0) ? browse : -1)
-  table gameStationStatus capacity(count) = map(range(0, count), s => (start < 0) ? "" : catalog[start].title)
-  table gameStationTitle capacity(count) = map(range(0, count), s => catalog[browse].title)
-  table gameStationDescription capacity(count) = map(range(0, count), s => catalog[browse].description)
+  table gameStationGame capacity(count) = first
+  table gameStationBrowse capacity(count) = browsed
+  table gameStationHolo capacity(count) = map(range(0, count), s => (first[s] < 0) ? browsed[s] : -1)
+  table gameStationStatus capacity(count) = map(range(0, count), s => (first[s] < 0) ? "" : catalog[first[s]].title)
+  table gameStationTitle capacity(count) = map(browsed, game => catalog[game].title)
+  table gameStationDescription capacity(count) = map(browsed, game => catalog[game].description)
   table gameStationPickOf[count] capacity(games) {
     for game in catalog {
       [game.id] = 0
@@ -1232,8 +1242,8 @@ template gameStationState(stations, catalog, start = -1) {
       }
     }
   }
-  slot gameStationShown[count] = start
-  slot gameStationBrowsed[count] = browse
+  slot gameStationShown[count] as s = first[s]
+  slot gameStationBrowsed[count] as s = browsed[s]
 }
 
 // The buttons the holder of the chair on side `side` of the board `cells` holds past half way this tick, one bit each;
