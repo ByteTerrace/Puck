@@ -346,12 +346,13 @@ public static class WorldPlacementInstances {
                 return null;
             case JsonObject members: {
                 var copy = new JsonObject();
+                var authored = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
 
                 foreach (var (name, value) in members) {
                     var stood = (Spells(text: name) ? name.Replace(oldValue: Token, newValue: ordinal, comparisonType: StringComparison.Ordinal) : name);
 
-                    if (copy.ContainsKey(propertyName: stood)) {
-                        throw new InvalidOperationException(message: $"an instanced placement's key '{name}' reads as '{stood}' at instance {ordinal}, which another key of the same map already names.");
+                    if (!authored.TryAdd(key: stood, value: name)) {
+                        throw new InvalidOperationException(message: $"an instanced placement's keys '{authored[stood]}' and '{name}' both read as '{stood}' at instance {ordinal}.");
                     }
                     copy.Add(propertyName: stood, value: Substitute(node: value, ordinal: ordinal));
                 }
