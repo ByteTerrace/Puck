@@ -7,7 +7,7 @@
 //
 //   - one game station (../game-stations.puck over ../../standard/game-station.puck) at the origin, showing every game of
 //     its catalog from its menu: chess, Klondike, FreeCell, Sudoku, Crazy Eights, tic-tac-toe, checkers, Hearts, Go,
-//     Sternhalma and backgammon. Its board is a holodeck: chess stands its 32 pieces on the glass as rigid bodies a seated
+//     Sternhalma, backgammon and hidden ranks. Its board is a holodeck: chess stands its 32 pieces on the glass as rigid bodies a seated
 //     player lifts and sets down (or anyone knocks over), and the settled board is judged; the card games stand their 52
 //     cards and deal from the station's own seeded stream once shown, and the other token games stand their pieces where
 //     their rules pose them. Switching games releases one game's bodies and stands the other's. ../game-station.md says

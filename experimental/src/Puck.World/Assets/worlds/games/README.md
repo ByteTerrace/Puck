@@ -309,68 +309,11 @@ A held move does not repeat, there is one next piece and no longer preview, ther
 is no T-spin or back-to-back bonus, and a turn cannot kick a piece above the top
 of the well.
 
-## Hidden ranks—concealed armies, and what each side has learned
+## Hidden ranks
 
-[hiddenranks.puck](hiddenranks.puck) is a module fragment, not a bootable world: the
-board, the two armies and the rules, over a 10×10 `grid` topology
-(`hiddenRanksField`, cell ordinal = row × 10 + column counting from red's back
-rank). `minimal-hiddenranks-host.puck` under
-[`tests/Puck.World.Fixtures`](../../../../../tests/Puck.World.Fixtures)
-supplies the two local seats and the `attack` channel the module's rules read.
-
-The rule set: ranks 1 Marshal through 10 Spy with a lower
-number winning, 11 Bomb and 12 Flag which never move, one 40-piece army a side,
-two 2×2 lakes, the Spy beating a Marshal it attacks, the Miner defusing a Bomb,
-equal ranks removing each other, and the Flag ending the game.
-
-`hiddenRanksOwner` is the one public board—0 empty, 1 red, 2 blue, 3 lake. Authoring
-the lakes as owner 3 is what makes a ray over that board stop at water exactly as
-it stops at a piece, so the Scout's reach is one `$match:…:distance` read rather
-than a second terrain row. Each side's ranks live on its own board
-(`hiddenRanksRedRank`, `hiddenRanksBlueRank`) whose `visibility` admits that side's
-seat alone, and whose `readersFrom` names `hiddenRanksReveal`, the keyed text row a
-flag capture writes both seats into: the armies are revealed at the end by
-widening the live audience, not by copying the boards.
-
-What a side has learned is a `knowledge` board (`hiddenRanksRedKnows`,
-`hiddenRanksBlueKnows`) over the same topology, each naming the opposing rank board
-as its source and a Bool mask (`hiddenRanksRedSeen`, `hiddenRanksBlueSeen`) as the
-squares it currently sees. A strike raises the one square each side learns about,
-fires `observe` on that side's knowledge board—which folds the source rank in
-with its own observation tick—and lowers the mask again in the same rule, so a
-later strike elsewhere cannot overwrite the memory. A remembered piece keeps its
-value and reads `visible: false` on the next refresh. Knowledge is keyed by the
-stable piece identity and resolves visibility through `hiddenRanksPosition`, so a
-revealed piece carries its remembered rank when it moves.
-
-Captured pieces are removed with `removeStateCell` rather than zeroed, so a
-side's rank board's cell count is its surviving piece count.
-
-Moves arrive through `hiddenRanksFrom`, `hiddenRanksTo` and an incremented
-`hiddenRanksRequest`. `hiddenranks-judge` states the legality of the pending request
-once—ownership, a moveable rank, a target that is neither own nor lake, an
-orthogonal line, and the Scout's own reach—and the six rules after it read that
-verdict. `hiddenRanksResult` is 1 for an accepted move and -1 for a refused one;
-`hiddenRanksApplied` catches up to `hiddenRanksRequest` either way, and a refused move
-does not end the turn. `hiddenRanksOwner` carries `phaseOf: "hiddenRanksTurnGuard"`:
-an external gameplay transform writing the board must present that row's
-generation. Setup ends when both seats hold their own `attack` control, which is
-what `hiddenRanksReady` records.
-
-Deliberate reductions, stated rather than left to be discovered: the two-squares
-and more-squares repetition restrictions are not modelled; a Scout moves any
-distance along an empty line but may only attack an adjacent square, which is the
-original rule rather than the later variant; losing by having no legal move is not
-detected, only the flag capture ends the game; and both armies' opening setups are
-authored in the document rather than chosen by the players, so the setup phase is
-a readiness handshake rather than a placement interface.
-
-`hiddenranks.state.json` under
-[`ShippedWorldStateBaselines`](../../../../../tests/Puck.World.Games.Tests/ShippedWorldStateBaselines)
-records the export after the committed sequence: twelve requests, nine of them
-accepted, three of those nine strikes—one won, one lost, one mutual—and three
-refused outright, a Bomb asked to move, a move into a lake, and a move onto one's
-own piece.
+Hidden ranks is the game station's now
+([`worlds/standard/games/hidden-ranks/`](../../../../../../worlds/standard/games/hidden-ranks/)),
+played in full, and its source here is retired.
 ## Hearts—physical cards, passing and AI
 
 [hearts.puck](../../../../../worlds/parlor/hearts.puck), in the

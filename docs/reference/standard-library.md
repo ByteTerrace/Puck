@@ -1602,6 +1602,62 @@ Values: `goRefusals`, `goFields`, `goWeighSpan`, `goEdge`, `goWeighVisits`, `goR
 
 Values: `goStationSize`, `goStationPoints`, `goStationSpacing`, `goStationMargin`, `goStationReach`, `goStationLeft`, `goStationNear`, `goStationStone`, `goStationLine`, `goStationStar`, `goStationRound`, `goStationStars`, `goStationSkin`, `goStationLift`, `goStationTop`, `goStationBlockColumns`, `goStationBlockRows`, `goStationBlocks`, `goStationNearScore`, `goStationFarScore`, `goStationLook`, `goStationMarks`, `goStationCodes`, `goStationLineTexts`, `goStationGame`.
 
+## games/hidden-ranks/rules.puck
+
+| Declaration | What it does |
+|---|---|
+| `hiddenRanksHome(p)` | The home square of piece p (0 to 79). |
+| `hiddenRanksBoards(count, cellSize = 1, origin = [0, 0, 0])` | Every table's grid, expanded inside the world's 'state' block: table t's 'hiddenRanksBoard<t>', ten squares a side, 'cellSize' a square in metres and 'origin' the grid's corner in the frame of the placement that anchors it; and the family of every table's board. |
+| `hiddenRanksState(count, players = [], computers = [], pace = 30, playing = 1, farStrikes = true, shuttles = 3, shuffled = true)` | Hidden ranks' state for 'count' tables, inside the world's 'state.world' block: the tables, each playing from the start unless 'playing' is 0; each table's state as one row a field; each side's audience row ('players', one list a table of the two seats' principals, "" for none, until a station writes its chairs' holders), ranks, army pile and draw stream, and the computer's own working cells, all read by that side's seat alone; each table's pieces (where each stands, the number each holds on the board, whether it has moved and its rank once shown) and its board; the computer's sides ('computers', the sides it plays everywhere), the ticks it waits before it moves ('pace'), whether a scout strikes at the end of a run ('farStrikes') and the two-squares limit ('shuttles'); and the lookups every table shares. |
+| `hiddenRanksAt(c, d, i)` | The square 'i' squares from square 'c' toward direction 'd' (0 toward row 9, 1 toward row 0, 2 toward column 9, 3 toward column 0), or -1 off the board. |
+| `hiddenRanksCode(c)` | The number plus one of the piece on square 'c' of the table under '$member' (0 empty). |
+| `hiddenRanksBlocked(c)` | Whether square 'c' stops a piece: off the board, a lake, or held. |
+| `hiddenRanksRun(c, d)` | The empty squares a run from square 'c' toward direction 'd' crosses before it stops. |
+| `hiddenRanksSideOfPiece(p)` | The side a piece's number belongs to. |
+| `hiddenRanksRankOf(side, k)` | The rank of piece p of side 'side' (0 to 39 within the side) at the table under '$member'. |
+| `hiddenRanksStrike(a, b)` | How a strike by rank 'a' on rank 'b' ends: 1 the striker wins, 2 the struck piece holds, 3 both leave the board. |
+| `hiddenRanksPlaying()` | Whether the table under '$member' is in play, the door open to the side to move. |
+| `hiddenRanksFree(side, c)` | Whether side 'side' may enter square 'c' at the table under '$member': on the board, no lake, and empty or the enemy's. |
+| `hiddenRanksMovable(side, c, rank)` | Whether a piece of side 'side' standing on square 'c' (-1 off the board) with rank 'rank' can move at the table under '$member': a rank that moves, and a square beside it the side may enter. |
+| `hiddenRanksGame(count)` | The game's rules for 'count' tables, once in the world, in the order a tick runs them: a rule reads what the rules before it wrote this tick. |
+| `hiddenRanksPack(worth, n, c)` |  |
+| `hiddenRanksThinks(side)` | Whether side 'side' may be choosing a move at the table under '$member': a computer playing it thinks while this holds. |
+| `hiddenRanksWorthOf(side, rank, c, n, code, shown, moved, refused)` | What side 'side''s computer makes of moving its piece of rank 'rank' from square 'c' to square 'n' (holding the piece numbered 'code' - 1, 0 empty, whose shown rank is 'shown' and which has moved when 'moved' is 1), by what its side knows: an empty square is worth the rows it gains toward the enemy; a strike on a shown rank is worth what it takes and costs what it loses; a strike on a hidden piece is worth more the less the striker is worth, and a piece that has never moved may be a bomb, which only a miner wants to strike. |
+| `hiddenRanksComputer()` | The computer's play at the sides 'hiddenRanksComputer<s>' names, expanded at the world's top level after the game's rules. |
+
+Values: `hiddenRanksRanks`, `hiddenRanksArmy`, `hiddenRanksLakes`, `hiddenRanksFields`, `hiddenRanksSideFields`, `hiddenRanksWeighPieces`, `hiddenRanksWeighSpan`, `hiddenRanksWeighSteps`, `hiddenRanksWorthOffset`.
+
+## games/hidden-ranks/station.puck
+
+| Declaration | What it does |
+|---|---|
+| `hiddenRanksStationSquareAt(cell)` |  |
+| `hiddenRanksStationRingInks(look)` |  |
+| `hiddenRanksStationButton(line, left, toward)` | The line's two buttons for a place, as rectangles of the station's frame: SHUFFLE at the player's left, READY at their right (the near player's left is +X, the far player's -X). |
+| `hiddenRanksStationRowPaints(index, row, look)` | A row's paints on station 'index''s board: each square's fill, and each square's ring. |
+| `hiddenRanksStationScore(index)` |  |
+| `hiddenRanksStationLinePaints(index, seat, line, reading)` | A place's line: the score, and SHUFFLE and READY, each in the ink its code numbers. |
+| `hiddenRanksStationPrototype(station, index, look = hiddenRanksStationLook)` | Station 'index''s board, '<id>-hidden-ranks', in the station's own frame: a panel a row of squares and one each place's line, all a millimetre over the glass. |
+| `hiddenRanksStationPiece(side)` | A piece of side 'side', 'hiddenRanksStationPiece<side>': an upright tile in the side's colour, bevelled, standing on a rim a shade darker, its two broad faces along the station's near and far edges. |
+| `hiddenRanksStationFace(id, glyph, color = hiddenRanksStationLook.plate)` | A face plate, 'id': a plate read from its own -Z side, lettered 'glyph' (none for a blank plate) in 'color'. |
+| `hiddenRanksStationMarkers(look = hiddenRanksStationLook)` | A private marker the station deals at a square for the side that may see it: a selected piece's square, outlined in the console's amber, and a square it can reach, a disc. |
+| `hiddenRanksStationPrototypes()` | What every world standing hidden ranks expands once in its prototypes: each side's piece, every face, the markers, the blank its board placement wears while it shows nothing, and the emblem the chooser turns. |
+| `hiddenRanksStationEmblem()` | The hologram the station's chooser turns for hidden ranks ('hiddenRanksEmblem'): three upright tiles in a row, the middle one turned to show its face, a flag's pennant on it in amber. |
+| `hiddenRanksStationSet()` | The pieces' looks and kit, once a world at its top level: each side's piece, built and dissolved by the holodeck's transition, and a kit that holds a body exactly where the rules pose it. |
+| `hiddenRanksStationBodies(station)` | Station 'station''s 80 bodies, '<id>-rank<p>', spawning at the board's middle just under the glass in the board placement's frame. |
+| `hiddenRanksStationFaces(station, index, p)` | Piece 'p''s two faces at station 'index', riding its body: the face toward its owner, responding to its rank over the side's ranks (which only the side's seat may read), and the face toward the other side, responding to its rank once a strike shows it. |
+| `hiddenRanksStationBoard(station, index, game)` | Station 'index''s board placement: blank, wearing its board while the station shows 'game' (hidden ranks' place in the station's catalog), anchoring the station's grid; its pieces, a holodeck pool keyed by its place in the list, and their faces; and each side's private markers, dealt at the squares its seat's row holds. |
+| `hiddenRanksStationState(stations)` | What the world holds for the stations' hidden ranks, inside its 'state.world' block: the game's tables, one a station, none playing until its station shows the game (rules.puck); each station's chair cursors (a square, or 100 plus a column on the line behind the chair's back row while the armies are arranged) and status line's last code; each side's selected square and lit squares, read by its seat alone; each square's ring code; each line's inks; each body's piece, keyed by its placement; the pool's rows; and the lines every station's rules copy from. |
+| `hiddenRanksStationStepped(chair, cursor, ahead, right, setup)` | The chair 'chair''s cursor stepped by 'ahead' and 'right' in its own frame: over the board, and while 'setup' holds onto the line behind its back row too (100 plus a column). |
+| `hiddenRanksStationShuffles(side, column)` | Which button of the line a cursor of 100 plus a column stands on for side 'side': SHUFFLE at the player's left (the near player's high columns, the far player's low), READY at their right. |
+| `hiddenRanksStationAsk(side, from, to)` | A move through a station's mailbox (rules.puck's door): side 'side' moves the piece on 'from' to 'to'. |
+| `hiddenRanksStationRules(game, count)` | The stations' hidden ranks, one set for every station after 'gameStationRules': the station's table follows what it shows, each side's audience row names its chair's holder and the computer takes the sides whose chairs stand empty; the chairs' presses; the game's own rules (rules.puck) and the computer's; then each side's private markers, the holodeck, which stands each piece on its square, and the glass. |
+| `hiddenRanksCommands(stations)` | The console's commands over every station. |
+| `hiddenRanksStationWorld(stations, row, game, options)` | Hidden ranks in a room of stations (../../game-station-set.puck): the pieces' looks and kit, each station's board, pieces, faces and markers, the boards' grids and shared prototypes, each station's game, and the station's rules after the stations'. |
+| `hiddenRanksStationGamePlay(stations, row, game, options)` |  |
+
+Values: `hiddenRanksStationSquare`, `hiddenRanksStationX0`, `hiddenRanksStationZ0`, `hiddenRanksStationSkin`, `hiddenRanksStationLift`, `hiddenRanksStationTop`, `hiddenRanksStationTile`, `hiddenRanksStationPlate`, `hiddenRanksStationLook`, `hiddenRanksStationRings`, `hiddenRanksStationInks`, `hiddenRanksStationLineInks`, `hiddenRanksStationGlyphs`, `hiddenRanksStationLineTexts`, `hiddenRanksStationSeats`, `hiddenRanksHoloRows`, `hiddenRanksStationFaceOut`, `hiddenRanksStationGame`.
+
 ## games/sternhalma/rules.puck
 
 | Declaration | What it does |

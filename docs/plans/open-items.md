@@ -4365,8 +4365,7 @@ rule VM.
    `WorldIdentityProjection`; medium).
 5. **Hidden information** at the debug world's local seats: lineup with hidden
    busts and a computer asking the best splitting question
-   (`experimental/worlds/parlor/lineup.puck`; medium); hidden ranks with
-   per-side knowledge boards (`games/hiddenranks.puck`; medium); word spy
+   (`experimental/worlds/parlor/lineup.puck`; medium); word spy
    (`games/wordspy.puck`, `wordspy.embeddings.json`; the only embeddings
    consumer; large).
 6. **Traversal course**: a kart on a closed curve with gates and a lap time

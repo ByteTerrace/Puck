@@ -106,7 +106,6 @@ with — optionally adding rows a sibling district would have supplied
 | dominoes | `games/dominoes.puck` | spliced | 600 | no |
 | freecell | `games/freecell.puck` | spliced | 610 | yes |
 | hexlines | `games/hexlines.puck` | fixture `minimal-hexlines-host.puck` | 600 | yes |
-| hiddenranks | `games/hiddenranks.puck` | fixture `minimal-hiddenranks-host.puck` | 190 | yes |
 | klondike | `games/klondike.puck` | spliced | 680 | yes |
 | lineup | `worlds/parlor/lineup.puck` | source | 135 | yes |
 | mancala | `games/mancala.puck` | spliced | 590 | yes |
@@ -138,12 +137,7 @@ second hold leaves `cue` charged where the sequence ends. `hexlines` declares no
 rules at all; its per-stone rows are derived by whatever host anchors the board,
 so the minimal host authors the one derive rule (`hexStoneCell[$each]` from
 `$board:cellOf`) the module exports `hexStoneCell` for, and the sequence poses two
-stones onto computed hex-cell centres. `hiddenranks` needs a host for the same
-reason billiards does and for one more: its ready handshake reads
-`$channel:1:attack` and `$channel:2:attack`, so the host declares the `attack`
-channel, a seat kit, and `localSeats: 2` — a seat a `$channel:<seat>:` operand
-names must exist at compile time and be human-occupied at read time, so the
-sequence joins both seats and presses both before any move is admitted.
+stones onto computed hex-cell centres.
 
 `wordspy` needs a host only for its seats: its key card, the four masks
 derived from it and every row the spymaster computes from them declare
