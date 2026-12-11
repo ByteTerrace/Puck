@@ -1,0 +1,631 @@
+// Draw dominoes, as rules over piles of tiles. A module library over the standard's sealed inboxes (../../sealed.puck),
+// needing nothing else: two to four seats a table, every table playing at once under one set of rules, each seat's hand
+// read only by whoever sits there, and the computer playing the seats it is given. A world playing it expands
+//
+//   import "../standard/games/dominoes/rules"
+//   state {
+//     world {
+//       dominoDeckState()
+//       dominoesState(count: n, seats: 4, players: [["seat1", "", "", ""]], computers: [2, 3, 4])
+//     }
+//   }
+//   dominoesGame(seats: 4)
+//   dominoesComputer(seats: 4)  // optional; after the game's rules
+//
+// The game: a double-`maxPip` set (double-six, 28 tiles, by default) is shuffled into the sealed boneyard and each seat
+// is dealt `handSize` tiles (7 for two seats, 5 for three or four by default, leaving a boneyard to draw from). Play
+// passes round the table from the hand's leader (rotating each hand so turn order never depends on hidden tiles). Any
+// tile may open an empty line; thereafter a seat plays a tile whose pips match either open end, orienting it so the
+// matching half meets the line. A seat that holds no matching tile draws from the boneyard until it can play, or passes
+// once the boneyard is empty. A hand ends when a seat plays its last tile (domino) or every seat passes in turn
+// (blocked): every remaining hand is then revealed and counted, and the winner (the seat that went out, or the sole
+// lowest pip total on a blocked hand; a tie awards nothing) scores the sum of the pips left in the other hands. The
+// first seat to reach `target` (100 by default) wins the match.
+//
+// What each reader sees is decided by which pile holds a tile (0 to tileCount - 1), never by the tile:
+//
+// - `dominoStockOf`, the shuffled boneyard, is read by the world alone (`dominoStockShownOf` discloses only its count),
+//   and the computer's working rows (`dominoBest<s>`, `dominoChoice<s>`) are world-only as well.
+// - `dominoHeld<s>Of`, seat s's hidden hand, is read only by whoever `dominoSeat<s>Of<t>.principal` names at table t;
+//   every other reader sees placeholders for `dominoHand<s>Of`, learning only the hand's count.
+// - `dominoBoardOf`, the line of play, `dominoChainSlotOf`, `dominoChainFlipOf`, the open ends and scores are public.
+// - At stage 4 (hand ended) every tile leaves `dominoHeld<s>Of` while remaining in `dominoHand<s>Of`, revealing the
+//   remaining hands to every reader for the count.
+//
+// `dominoStage`: 0 waiting for the first deal, 1 gathering, 2 dealing, 3 playing, 4 showing and counting, 5 hand over,
+// 6 match over.
+import "../../sealed"
+
+// The tile count for a double-`maxPip` set: 28 for double-six.
+function dominoTileCount(maxPip = 6) = ((maxPip + 1) * (maxPip + 2)) / 2
+
+// The default hand size for `seats` seats over a double-`maxPip` set: 7 for two players, 5 for three or four (clamped so
+// the boneyard stays non-empty on smaller sets).
+function dominoDefaultHandSize(seats = 4, maxPip = 6) = (seats <= 2) ? minimum(7, floor(dominoTileCount(maxPip) / 3)) :
+  minimum(5, floor(dominoTileCount(maxPip) / (seats + 1)))
+
+// Every tile of a double-`maxPip` set in canonical order: (0,0), (0,1), (1,1), (0,2), ..., (maxPip, maxPip).
+function dominoTilePairs(maxPip = 6) = flatMap(
+  range(0, maxPip + 1),
+  high => map(range(0, high + 1), low => { low: low, high: high })
+)
+
+// A tile's canonical key from its two pip values (in either order).
+function dominoKey(a, b) = let lo = minimum(a, b) in let hi = maximum(a, b) in (((hi * (hi + 1)) / 2) + lo)
+
+// The centre slot of the line-of-play chain for a double-`maxPip` set: room for every tile on either side.
+function dominoChainCentre(maxPip = 6) = dominoTileCount(maxPip) - 1
+function dominoChainSlots(maxPip = 6) = (2 * dominoTileCount(maxPip)) - 1
+
+// The constant rule-owned lookup tables for a double-`maxPip` set, expanded once in `state.world`: each tile's lower
+// and higher pip values, its pip total, whether it is a double, and one filter per pip value so a rule checks in O(1)
+// whether a hand holds any tile matching an open end.
+template dominoDeckState(maxPip = 6) {
+  let pairs = dominoTilePairs(maxPip)
+  let tiles = length(pairs)
+  table dominoDeck capacity(tiles) ruleOwned = range(0, tiles)
+  table dominoLow: Int domain(keysOf(row: dominoDeck)) capacity(tiles) ruleOwned {
+    for (pair, k) in pairs {
+      $"{k}" = pair.low
+    }
+  }
+  table dominoHigh: Int domain(keysOf(row: dominoDeck)) capacity(tiles) ruleOwned {
+    for (pair, k) in pairs {
+      $"{k}" = pair.high
+    }
+  }
+  table dominoPips: Int domain(keysOf(row: dominoDeck)) capacity(tiles) ruleOwned {
+    for (pair, k) in pairs {
+      $"{k}" = pair.low + pair.high
+    }
+  }
+  table dominoDouble: Int domain(keysOf(row: dominoDeck)) capacity(tiles) ruleOwned {
+    for (pair, k) in pairs {
+      $"{k}" = (pair.low == pair.high) ? 1 : 0
+    }
+  }
+  for pip in range(0, maxPip + 1) {
+    table $"dominoHasPip{pip}": Int domain(keysOf(row: dominoDeck)) capacity(tiles) ruleOwned {
+      for (pair, k) in pairs {
+        $"{k}" = (pair.low == pip or pair.high == pip) ? 1 : 0
+      }
+    }
+  }
+}
+
+// The principal seat s's player at table t starts as, or "" when absent.
+function dominoSeatPlayer(players, t, s) = (length(players) > t and length(players[t]) >= s) ? players[t][s - 1] : ""
+
+// Whether table t is playing, and whether its pace deadline has passed.
+function dominoPlaying(t) = dominoTable[t] == 1
+function dominoPaced(t) = $tick >= dominoPaceFrom[t] + dominoPace[t]
+
+// Whether tile `tile` matches open end value `endVal` (or any tile when the line is empty).
+function dominoFitsEnd(tile, endVal, boardCount) = (boardCount == 0 or
+  dominoLow[tile] == endVal or
+  dominoHigh[tile] == endVal)
+
+// How many tiles in seat s's hand at table t match `pip` (-1 matches nothing).
+function dominoHeldMatching(s, t, pip, maxPip) = sum(
+  range(0, maxPip + 1),
+  p => (pip == p) * count($"dominoHeld{s}Of"[t], where: $"dominoHasPip{p}")
+)
+
+// Whether seat s at table t holds at least one playable tile.
+function dominoCanPlay(s, t, maxPip) = ((dominoCount[t] == 0 and count($"dominoHeld{s}Of"[t]) > 0) or
+  (dominoHeldMatching(s, t, dominoLeftEnd[t], maxPip) + dominoHeldMatching(s, t, dominoRightEnd[t], maxPip)) > 0)
+
+// The grants players of standalone table t need to act through console cell writes.
+function dominoesGrants(players, t = 0, budget = 1024) = flatMap(
+  filter(range(0, length(players)), s => (players[s] != "")),
+  s => [
+    { budget: budget, capability: Mutate, grantee: players[s], subject: "section:State", kindMask: "UpsertStateCell" }
+    { budget: budget, capability: Edit, grantee: players[s], subject: $"state:dominoAct{s + 1}Of{t}" }
+    { budget: budget, capability: Edit, grantee: players[s], subject: "state:dominoAsk" }
+    { budget: budget, capability: Edit, grantee: players[s], subject: "state:dominoMatchAsk" }
+  ]
+)
+
+// The state for `count` tables of `seats` seats (2 to 4), inside `state.world` beside `dominoDeckState(maxPip)`:
+// `maxPip` sets the tile set (6 for double-six, 28 tiles), `handSize` tiles per seat (null picks 7 for 2 seats or 5 for
+// 3-4 seats), and `target` the match-winning score (100 by default).
+template dominoesState(
+  count,
+  seats = 4,
+  maxPip = 6,
+  handSize = null,
+  target = 100,
+  pace = 30,
+  playing = 1,
+  players = [],
+  computers = [],
+  auto = 0
+) {
+  let tiles = dominoTileCount(maxPip)
+  let dealtHand = (handSize != null) ? handSize : dominoDefaultHandSize(seats, maxPip)
+  let centre = dominoChainCentre(maxPip)
+
+  table dominoTable capacity(count) = map(range(0, count), t => playing)
+  table dominoStage capacity(count) = map(range(0, count), t => 0)
+  table dominoAsk capacity(count) = map(range(0, count), t => 0)
+  table dominoAnswered capacity(count) = map(range(0, count), t => 0)
+  table dominoAskResult capacity(count) = map(range(0, count), t => 0)
+  table dominoMatchAsk capacity(count) = map(range(0, count), t => 0)
+  table dominoMatchAnswered capacity(count) = map(range(0, count), t => 0)
+  table dominoHandNo capacity(count) = map(range(0, count), t => 0)
+  table dominoDealer capacity(count) = map(range(0, count), t => 0)
+  table dominoDealt capacity(count) = map(range(0, count), t => 0)
+  table dominoTurn capacity(count) = map(range(0, count), t => 0)
+  table dominoLeftEnd capacity(count) = map(range(0, count), t => -1)
+  table dominoRightEnd capacity(count) = map(range(0, count), t => -1)
+  table dominoLeftSlot capacity(count) = map(range(0, count), t => centre)
+  table dominoRightSlot capacity(count) = map(range(0, count), t => centre)
+  table dominoCount capacity(count) = map(range(0, count), t => 0)
+  table dominoPasses capacity(count) = map(range(0, count), t => 0)
+  table dominoLastTile capacity(count) = map(range(0, count), t => -1)
+  table dominoLastEnd capacity(count) = map(range(0, count), t => -1)
+  table dominoLastSeat capacity(count) = map(range(0, count), t => 0)
+  table dominoOutSeat capacity(count) = map(range(0, count), t => 0)
+  table dominoBlocked capacity(count) = map(range(0, count), t => 0)
+  table dominoWinner capacity(count) = map(range(0, count), t => 0)
+  table dominoHandPoints capacity(count) = map(range(0, count), t => 0)
+  table dominoCounted capacity(count) = map(range(0, count), t => 0)
+  table dominoWinners capacity(count) = map(range(0, count), t => 0)
+  table dominoPace capacity(count) = map(range(0, count), t => pace)
+  table dominoPaceFrom capacity(count) = map(range(0, count), t => 0)
+  table dominoAuto capacity(count) = map(range(0, count), t => auto)
+  table dominoTarget capacity(count) = map(range(0, count), t => target)
+  table dominoHandSize capacity(count) = map(range(0, count), t => dealtHand)
+
+  // Per-table tile deck so hiding a tile at one table never hides it at another.
+  table dominoTilesOf[count] capacity(tiles) = range(0, tiles)
+  pile dominoStockOf[count] as t of $"dominoTilesOf{t}" capacity(tiles) visibility(readers: []) = map(
+    range(0, tiles),
+    k => $"{k}"
+  )
+  pile dominoStockShownOf[count] as t of $"dominoTilesOf{t}" capacity(tiles) visibility(hidden: Count) = map(
+    range(0, tiles),
+    k => $"{k}"
+  )
+  pile dominoBoardOf[count] as t of $"dominoTilesOf{t}" capacity(tiles)
+  table dominoChainSlotOf[count] capacity(tiles) = map(range(0, tiles), k => -1)
+  table dominoChainFlipOf[count] capacity(tiles) = map(range(0, tiles), k => 0)
+  slot dominoStream: Int draw(generator: { source: StreamDraw }, timing: Event) visibility(readers: [])
+
+  for s in range(1, seats + 1) {
+    table $"dominoSeat{s}Of"[count] as t: Text capacity(1) {
+      principal = dominoSeatPlayer(players, t, s)
+    }
+    table $"dominoScore{s}" capacity(count) = map(range(0, count), t => 0)
+    table $"dominoCount{s}" capacity(count) = map(range(0, count), t => 0)
+    table $"dominoSorted{s}" capacity(count) = map(range(0, count), t => -1)
+    table $"dominoSortedShown{s}" capacity(count) = map(range(0, count), t => -1)
+    table $"dominoComputer{s}" capacity(count) = map(range(0, count), t => contains(computers, s) ? 1 : 0)
+    table $"dominoBest{s}" capacity(count) visibility(readers: []) = map(range(0, count), t => 0)
+    table $"dominoChoice{s}" capacity(count) visibility(readers: []) = map(range(0, count), t => -1)
+    pile $"dominoHeld{s}Of"[count] as t of $"dominoTilesOf{t}" capacity(tiles) visibility(
+      readersFrom: $"dominoSeat{s}Of{t}"
+    )
+    pile $"dominoHand{s}Of"[count] as t of $"dominoTilesOf{t}" capacity(tiles) visibility(hidden: Placeholder)
+    sealedInboxes(
+      name: $"dominoAct{s}Of",
+      count: count,
+      audience: $"dominoSeat{s}Of",
+      fields: ["play", "playLeft", "playRight", "draw", "pass", "result"],
+      empty: -1
+    )
+  }
+}
+
+// Plays tile `tile` from seat s onto end `endChoice` (0 left/first, 1 right) at table t, using precomputed locals.
+rule template dominoCommitPlay(t, s, seats, tile, empty, useRight, slot, flip, nextLeft, nextRight, centre) {
+  remove $"dominoHeld{s}Of"[t][tile]
+  remove $"dominoHand{s}Of"[t][tile]
+  dominoBoardOf[t][tile] = true
+  dominoChainSlotOf[t][tile] = slot
+  dominoChainFlipOf[t][tile] = flip
+  dominoLeftEnd[t] = nextLeft
+  dominoRightEnd[t] = nextRight
+  if empty {
+    dominoLeftSlot[t] = centre - 1
+    dominoRightSlot[t] = centre + 1
+  } else if useRight {
+    dominoRightSlot[t] += 1
+  } else {
+    dominoLeftSlot[t] -= 1
+  }
+  dominoCount[t] += 1
+  dominoPasses[t] = 0
+  dominoLastTile[t] = tile
+  dominoLastEnd[t] = useRight ? 1 : 0
+  dominoLastSeat[t] = s
+  dominoPaceFrom[t] = $tick
+  if count($"dominoHeld{s}Of"[t]) == 0 {
+    dominoOutSeat[t] = s
+    dominoBlocked[t] = 0
+    dominoWinner[t] = s
+    dominoTurn[t] = 0
+    dominoStage[t] = 4
+  } else {
+    dominoTurn[t] = (s % seats) + 1
+  }
+}
+
+// The rules of draw dominoes for tables of `seats` seats over a double-`maxPip` set, once at the world's top level.
+template dominoesGame(seats = 4, maxPip = 6) {
+  let tiles = dominoTileCount(maxPip)
+  let centre = dominoChainCentre(maxPip)
+
+  // ---- Deal and match lifecycle ----------------------------------------------------------------------------------
+  rule "domino-new-deal" {
+    forEach: dominoTable
+    local asked = dominoAsk[$each] != dominoAnswered[$each]
+    local fresh = dominoMatchAsk[$each] != dominoMatchAnswered[$each]
+    local ended = dominoStage[$each] == 6
+    local waiting = dominoStage[$each] == 0 or dominoStage[$each] == 5
+    when dominoPlaying($each) and (fresh or (asked and (waiting or ended)) or (waiting and
+          dominoAuto[$each] == 1 and
+          dominoPaced($each)))
+    if ended or fresh {
+      for s in range(1, seats + 1) {
+        $"dominoScore{s}"[$each] = 0
+      }
+      dominoHandNo[$each] = 0
+      dominoDealer[$each] = 0
+      dominoWinners[$each] = 0
+    }
+    if asked {
+      dominoAnswered[$each] = dominoAsk[$each]
+      dominoAskResult[$each] = 1
+    }
+    dominoMatchAnswered[$each] = dominoMatchAsk[$each]
+    dominoTurn[$each] = 0
+    dominoLeftEnd[$each] = -1
+    dominoRightEnd[$each] = -1
+    dominoLeftSlot[$each] = centre
+    dominoRightSlot[$each] = centre
+    dominoCount[$each] = 0
+    dominoPasses[$each] = 0
+    dominoLastTile[$each] = -1
+    dominoLastEnd[$each] = -1
+    dominoLastSeat[$each] = 0
+    dominoOutSeat[$each] = 0
+    dominoBlocked[$each] = 0
+    dominoWinner[$each] = 0
+    dominoHandPoints[$each] = 0
+    dominoCounted[$each] = 0
+    for s in range(1, seats + 1) {
+      $"dominoCount{s}"[$each] = 0
+      $"dominoSortedShown{s}"[$each] = -1
+    }
+    dominoStage[$each] = 1
+  }
+
+  rule "domino-ask-refused" {
+    forEach: dominoTable
+    when dominoPlaying($each) and dominoAsk[$each] != dominoAnswered[$each]
+    dominoAnswered[$each] = dominoAsk[$each]
+    dominoAskResult[$each] = -1
+  }
+
+  // Gathering: four tiles a tick from the line of play and every hand back into the sealed boneyard.
+  rule "domino-gather-board" {
+    forEach: dominoTable
+    when dominoPlaying($each) and dominoStage[$each] == 1 and count(dominoBoardOf[$each]) > 0
+    for i in range(0, 4) {
+      if count(dominoBoardOf[$each]) > 0 {
+        dominoStockOf[$each][zone(dominoBoardOf[$each], first)] = true
+        dominoStockShownOf[$each][zone(dominoBoardOf[$each], first)] = true
+        dominoChainSlotOf[$each][zone(dominoBoardOf[$each], first)] = -1
+        dominoChainFlipOf[$each][zone(dominoBoardOf[$each], first)] = 0
+        remove dominoBoardOf[$each][zone(dominoBoardOf[$each], first)]
+      }
+    }
+  }
+  for s in range(1, seats + 1) {
+    rule $"domino-gather-hand-{s}" {
+      forEach: dominoTable
+      when dominoPlaying($each) and dominoStage[$each] == 1 and count($"dominoHand{s}Of"[$each]) > 0
+      for i in range(0, 4) {
+        if count($"dominoHand{s}Of"[$each]) > 0 {
+          dominoStockOf[$each][zone($"dominoHand{s}Of"[$each], first)] = true
+          dominoStockShownOf[$each][zone($"dominoHand{s}Of"[$each], first)] = true
+          if ($"dominoHeld{s}Of"[$each][zone($"dominoHand{s}Of"[$each], first)] ?? 0) == 1 {
+            remove $"dominoHeld{s}Of"[$each][zone($"dominoHand{s}Of"[$each], first)]
+          }
+          remove $"dominoHand{s}Of"[$each][zone($"dominoHand{s}Of"[$each], first)]
+        }
+      }
+    }
+  }
+
+  // Every tile back in the boneyard: shuffle with the seeded stream, advance dealer and open the deal.
+  rule "domino-shuffle" {
+    forEach: dominoTable
+    when dominoPlaying($each) and dominoStage[$each] == 1 and count(dominoStockOf[$each]) == tiles
+    transaction {
+      shuffle dominoStockOf[$each] with dominoStream
+      dominoStage[$each] = 2
+      dominoDealt[$each] = 0
+      dominoHandNo[$each] += 1
+      dominoDealer[$each] = (dominoDealer[$each] % seats) + 1
+      dominoTurn[$each] = 0
+      for s in range(1, seats + 1) {
+        $"dominoSorted{s}"[$each] = -1
+      }
+    }
+  }
+
+  // Dealing: one tile per seat in round-robin order until every seat holds `dominoHandSize`.
+  for s in range(1, seats + 1) {
+    rule $"domino-deal-{s}" {
+      forEach: dominoTable
+      when (dominoPlaying($each) and
+        dominoStage[$each] == 2 and
+        dominoDealt[$each] < (seats * dominoHandSize[$each]) and
+        ((dominoDealer[$each] - 1 + dominoDealt[$each]) % seats) == (s - 1))
+      $"dominoHeld{s}Of"[$each][zone(dominoStockOf[$each], first)] = true
+      $"dominoHand{s}Of"[$each][zone(dominoStockOf[$each], first)] = true
+      remove dominoStockShownOf[$each][zone(dominoStockOf[$each], first)]
+      remove dominoStockOf[$each][zone(dominoStockOf[$each], first)]
+      dominoDealt[$each] += 1
+    }
+  }
+
+  // Dealt: open play at the hand's leader (`dominoDealer`), which depends only on public hand count.
+  rule "domino-open" {
+    forEach: dominoTable
+    when dominoPlaying($each) and dominoStage[$each] == 2 and dominoDealt[$each] >= (seats * dominoHandSize[$each])
+    dominoTurn[$each] = dominoDealer[$each]
+    dominoStage[$each] = 3
+    dominoPaceFrom[$each] = $tick
+  }
+
+  // Keep each seat's private hand ordered by (high, low); once counted, sort the revealed public hand as well.
+  for s in range(1, seats + 1) {
+    rule $"domino-sort-{s}" {
+      forEach: dominoTable
+      local held = count($"dominoHeld{s}Of"[$each])
+      when dominoPlaying($each) and dominoStage[$each] == 3 and $"dominoSorted{s}"[$each] != held
+      transform sort(row: $"dominoHeld{s}Of"[$each], by: [{ row: dominoHigh }, { row: dominoLow }])
+      $"dominoSorted{s}"[$each] = held
+    }
+    rule $"domino-sort-shown-{s}" {
+      forEach: dominoTable
+      local shown = count($"dominoHand{s}Of"[$each])
+      when dominoPlaying($each) and dominoCounted[$each] == 1 and $"dominoSortedShown{s}"[$each] != shown
+      transform sort(row: $"dominoHand{s}Of"[$each], by: [{ row: dominoHigh }, { row: dominoLow }])
+      $"dominoSortedShown{s}"[$each] = shown
+    }
+  }
+
+  // ---- Turn actions (play, draw, pass) ---------------------------------------------------------------------------
+  for s in range(1, seats + 1) {
+    rule $"domino-act-{s}" {
+      forEach: dominoTable
+      local reqPlay = $"dominoAct{s}Of"[$each].play
+      local reqLeft = $"dominoAct{s}Of"[$each].playLeft
+      local reqRight = $"dominoAct{s}Of"[$each].playRight
+      local reqDraw = $"dominoAct{s}Of"[$each].draw
+      local reqPass = $"dominoAct{s}Of"[$each].pass
+      local hasPlay = reqPlay >= 0 or reqLeft >= 0 or reqRight >= 0
+      local tile = (reqLeft >= 0) ? reqLeft : ((reqRight >= 0) ? reqRight : reqPlay)
+      local validTile = tile >= 0 and tile < tiles and ($"dominoHeld{s}Of"[$each][tile] ?? 0) == 1
+      local fitsLeft = validTile and dominoFitsEnd(tile, dominoLeftEnd[$each], dominoCount[$each])
+      local fitsRight = validTile and dominoFitsEnd(tile, dominoRightEnd[$each], dominoCount[$each])
+      local playOk = (
+        dominoTurn[$each] == s and
+        hasPlay and
+        (
+          (reqLeft >= 0 and fitsLeft) or
+            (reqRight >= 0 and fitsRight) or
+            (reqLeft < 0 and reqRight < 0 and reqPlay >= 0 and (fitsLeft or fitsRight))
+        )
+      )
+      local endChoice = (reqRight >= 0) ? 1 : ((reqLeft >= 0) ? 0 : (fitsLeft ? 0 : 1))
+      local safeTile = validTile ? tile : 0
+      local lo = dominoLow[safeTile]
+      local hi = dominoHigh[safeTile]
+      local empty = dominoCount[$each] == 0
+      local useRight = (not empty) and (endChoice == 1)
+      local slot = empty ? centre : (useRight ? dominoRightSlot[$each] : dominoLeftSlot[$each])
+      local flip = (
+        empty ? 0 : (useRight ? ((lo == dominoRightEnd[$each]) ? 0 : 1) : ((hi == dominoLeftEnd[$each]) ? 0 : 1))
+      )
+      local nextLeft = empty ? lo : (useRight ? dominoLeftEnd[$each] : ((hi == dominoLeftEnd[$each]) ? lo : hi))
+      local nextRight = empty ? hi : (useRight ? ((lo == dominoRightEnd[$each]) ? hi : lo) : dominoRightEnd[$each])
+      local blockedSeat = not dominoCanPlay(s, $each, maxPip)
+      local drawOk = (
+        dominoTurn[$each] == s and not hasPlay and reqDraw >= 0 and blockedSeat and count(dominoStockOf[$each]) > 0
+      )
+      local passOk = (
+        dominoTurn[$each] == s and
+        not hasPlay and
+        reqDraw < 0 and
+        reqPass >= 0 and
+        blockedSeat and
+        count(dominoStockOf[$each]) == 0
+      )
+      local nextPasses = dominoPasses[$each] + 1
+      when dominoPlaying($each) and dominoStage[$each] == 3 and (hasPlay or reqDraw >= 0 or reqPass >= 0)
+      if playOk {
+        dominoCommitPlay(
+          t: $each,
+          s: s,
+          seats: seats,
+          tile: tile,
+          empty: empty,
+          useRight: useRight,
+          slot: slot,
+          flip: flip,
+          nextLeft: nextLeft,
+          nextRight: nextRight,
+          centre: centre
+        )
+        $"dominoAct{s}Of"[$each].result = 1
+      } else if drawOk {
+        $"dominoHeld{s}Of"[$each][zone(dominoStockOf[$each], first)] = true
+        $"dominoHand{s}Of"[$each][zone(dominoStockOf[$each], first)] = true
+        remove dominoStockShownOf[$each][zone(dominoStockOf[$each], first)]
+        remove dominoStockOf[$each][zone(dominoStockOf[$each], first)]
+        dominoPaceFrom[$each] = $tick
+        $"dominoAct{s}Of"[$each].result = 1
+      } else if passOk {
+        dominoPasses[$each] = nextPasses
+        dominoPaceFrom[$each] = $tick
+        if nextPasses >= seats {
+          dominoOutSeat[$each] = 0
+          dominoBlocked[$each] = 1
+          dominoTurn[$each] = 0
+          dominoStage[$each] = 4
+        } else {
+          dominoTurn[$each] = (s % seats) + 1
+        }
+        $"dominoAct{s}Of"[$each].result = 1
+      } else {
+        $"dominoAct{s}Of"[$each].result = -1
+      }
+      $"dominoAct{s}Of"[$each].play = -1
+      $"dominoAct{s}Of"[$each].playLeft = -1
+      $"dominoAct{s}Of"[$each].playRight = -1
+      $"dominoAct{s}Of"[$each].draw = -1
+      $"dominoAct{s}Of"[$each].pass = -1
+      $"dominoAct{s}Of"[$each].taken += 1
+    }
+  }
+
+  // ---- Hand end: reveal remaining hands, count pips, score winner ------------------------------------------------
+  for s in range(1, seats + 1) {
+    rule $"domino-show-{s}" {
+      forEach: dominoTable
+      when dominoPlaying($each) and dominoStage[$each] == 4 and count($"dominoHeld{s}Of"[$each]) > 0
+      for i in range(0, 16) {
+        if count($"dominoHeld{s}Of"[$each]) > 0 {
+          remove $"dominoHeld{s}Of"[$each][zone($"dominoHeld{s}Of"[$each], first)]
+        }
+      }
+    }
+    rule $"domino-count-{s}" {
+      forEach: $"dominoHand{s}Of"
+      mode: Edge
+      when dominoPlaying($member) and dominoStage[$member] == 4 and dominoCounted[$member] == 0 and sum(
+          range(1, seats + 1),
+          g -> count($"dominoHeld{g}Of"[$member])
+        ) == 0
+      $"dominoCount{s}"[$member] += dominoPips[$each]
+    }
+  }
+
+  rule "domino-score" {
+    forEach: dominoTable
+    local total = sum(range(1, seats + 1), s => $"dominoCount{s}"[$each])
+    local low = minimum(range(1, seats + 1), s => $"dominoCount{s}"[$each])
+    local lowCount = sum(range(1, seats + 1), s => ($"dominoCount{s}"[$each] == low))
+    local lowSeat = sum(range(1, seats + 1), s => ($"dominoCount{s}"[$each] == low) * s)
+    local winner = (dominoBlocked[$each] == 1) ? ((lowCount == 1) ? lowSeat : 0) : dominoOutSeat[$each]
+    local points = (winner > 0) ? (total - ((dominoBlocked[$each] == 1) ? low : 0)) : 0
+    local reached = sum(
+      range(1, seats + 1),
+      s => ((s == winner) * ($"dominoScore{s}"[$each] + points >= dominoTarget[$each]))
+    )
+    when dominoPlaying($each) and dominoStage[$each] == 4 and dominoCounted[$each] == 0 and sum(
+        range(1, seats + 1),
+        g -> count($"dominoHeld{g}Of"[$each])
+      ) == 0
+    for s in range(1, seats + 1) {
+      if winner == s and points > 0 {
+        $"dominoScore{s}"[$each] += points
+      }
+    }
+    dominoWinner[$each] = winner
+    dominoHandPoints[$each] = points
+    dominoCounted[$each] = 1
+    dominoStage[$each] = (reached > 0) ? 6 : 5
+    dominoWinners[$each] = (reached > 0) ? (1 << (winner - 1)) : 0
+    dominoPaceFrom[$each] = $tick
+  }
+
+  // Clear stale inbox requests submitted outside stage 3.
+  for s in range(1, seats + 1) {
+    rule $"domino-stale-{s}" {
+      forEach: dominoTable
+      when dominoPlaying($each) and dominoStage[$each] != 3 and ($"dominoAct{s}Of"[$each].play >= 0 or
+          $"dominoAct{s}Of"[$each].playLeft >= 0 or
+          $"dominoAct{s}Of"[$each].playRight >= 0 or
+          $"dominoAct{s}Of"[$each].draw >= 0 or
+          $"dominoAct{s}Of"[$each].pass >= 0)
+      $"dominoAct{s}Of"[$each].play = -1
+      $"dominoAct{s}Of"[$each].playLeft = -1
+      $"dominoAct{s}Of"[$each].playRight = -1
+      $"dominoAct{s}Of"[$each].draw = -1
+      $"dominoAct{s}Of"[$each].pass = -1
+      $"dominoAct{s}Of"[$each].result = -1
+      $"dominoAct{s}Of"[$each].taken += 1
+    }
+  }
+}
+
+// ---- Computer player -----------------------------------------------------------------------------------------------
+// Whether the computer acts for seat s at table t this tick.
+function dominoComputerActs(s, t) = ($"dominoComputer{s}"[t] == 1 and
+  dominoStage[t] == 3 and
+  dominoTurn[t] == s and
+  dominoPaced(t) and
+  $"dominoAct{s}Of"[t].play < 0 and
+  $"dominoAct{s}Of"[t].playLeft < 0 and
+  $"dominoAct{s}Of"[t].playRight < 0 and
+  $"dominoAct{s}Of"[t].draw < 0 and
+  $"dominoAct{s}Of"[t].pass < 0)
+
+// Weighs playing `tile` on `endChoice` (0 left, 1 right) for seat s at table t: dumps heavier tiles first, sheds
+// doubles early, and prefers leaving an open end the seat still holds matches for.
+function dominoComputerWorth(s, tile, endChoice, t, maxPip) = let lo = dominoLow[tile] in
+let hi = dominoHigh[tile] in
+let empty = dominoCount[t] == 0 in
+let exposed = empty ? hi : ((endChoice == 0) ? ((hi == dominoLeftEnd[t]) ? lo : hi) : ((lo == dominoRightEnd[t]) ? hi :
+  lo)) in
+let support = dominoHeldMatching(s, t, exposed, maxPip) in
+100 + 8 * dominoPips[tile] + 15 * dominoDouble[tile] + 6 * support
+
+// Bounded per-turn computer player: reads only its own hidden hand and the public open ends, never another seat's hand.
+template dominoesComputer(seats = 4, maxPip = 6) {
+  for s in range(1, seats + 1) {
+    rule $"domino-computer-reset-{s}" {
+      forEach: dominoTable
+      when dominoPlaying($each) and dominoComputerActs(s, $each)
+      $"dominoBest{s}"[$each] = 0
+      $"dominoChoice{s}"[$each] = -1
+    }
+    rule $"domino-computer-weigh-{s}" {
+      forEach: $"dominoHeld{s}Of"
+      local tile = dominoDeck[$each]
+      local fitsL = dominoFitsEnd(tile, dominoLeftEnd[$member], dominoCount[$member])
+      local fitsR = dominoCount[$member] > 0 and dominoFitsEnd(tile, dominoRightEnd[$member], dominoCount[$member])
+      local scoreL = fitsL ? dominoComputerWorth(s, tile, 0, $member, maxPip) : 0
+      local scoreR = fitsR ? dominoComputerWorth(s, tile, 1, $member, maxPip) : 0
+      local bestHere = maximum(scoreL, scoreR)
+      local pickEnd = (scoreR > scoreL) ? 1 : 0
+      when dominoPlaying($member) and dominoComputerActs(s, $member) and bestHere > $"dominoBest{s}"[$member]
+      $"dominoBest{s}"[$member] = bestHere
+      $"dominoChoice{s}"[$member] = (tile * 2) + pickEnd
+    }
+    rule $"domino-computer-act-{s}" {
+      forEach: dominoTable
+      local choice = $"dominoChoice{s}"[$each]
+      when dominoPlaying($each) and dominoComputerActs(s, $each)
+      if choice >= 0 {
+        if (choice % 2) == 1 {
+          $"dominoAct{s}Of"[$each].playRight = floor(choice / 2)
+        } else {
+          $"dominoAct{s}Of"[$each].playLeft = floor(choice / 2)
+        }
+      } else if count(dominoStockOf[$each]) > 0 {
+        $"dominoAct{s}Of"[$each].draw = 1
+      } else {
+        $"dominoAct{s}Of"[$each].pass = 1
+      }
+      $"dominoBest{s}"[$each] = 0
+      $"dominoChoice{s}"[$each] = -1
+    }
+  }
+}

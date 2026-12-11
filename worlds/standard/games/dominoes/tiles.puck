@@ -1,0 +1,120 @@
+// Domino tile creations: warm ivory/bone tiles standing upright on their short end, centred at the origin
+// (`dominoHalfWidth` × `dominoHalfLength` × `dominoHalfThick`), their pip face looking along +Z and their back along -Z.
+// A module library over rules.puck's canonical tile order: expand `dominoTilePrototypes(maxPip: 6)` inside a world's
+// `prototypes` block to emit `domino-back` and every `domino-<low>-<high>` tile.
+//
+// Standing upright in a rack (`pitch: 0`), a tile's +Z face looks straight at the seated holder while every other seat
+// sees only `domino-back`. Laid flat on the glass (`pitchDegrees: -90`), +Z looks straight up, the high half lies at -Z
+// and the low half at +Z (before `yawDegrees`).
+import "rules"
+
+// Half-extents of a standing domino tile in metres: 4.2 cm wide, 8.4 cm long (2:1), 1.4 cm thick.
+let dominoHalfWidth = 0.021
+let dominoHalfLength = 0.042
+let dominoHalfThick = 0.007
+let dominoPipRadius = 0.0033
+let dominoPipStep = 0.0115
+
+// The tile's materials: warm ivory/bone body (matching the archived dominoes look), subtle cream bevel trim, brass
+// centre divider, and dark charcoal pips (with distinct colour accents by pip count optional, kept classic charcoal).
+let dominoTilePalette = [
+  { color: "#EDE0C8", roughness: 0.42, specular: 0.22 }
+  { color: "#C8A45D", roughness: 0.35, specular: 0.38, metal: 0.6 }
+  { color: "#1B1E24", roughness: 0.3, specular: 0.15 }
+  { color: "#D6C5A7", roughness: 0.55, specular: 0.12 }
+]
+
+// Canonical prototype name for tile k of a double-`maxPip` set.
+function dominoTilePrototype(low, high) = $"domino-{low}-{high}"
+function dominoTileNames(maxPip = 6) = map(dominoTilePairs(maxPip), pair => dominoTilePrototype(pair.low, pair.high))
+
+// Pip offsets `[x, y]` in unit grid steps (`dominoPipStep`) within one square half of a domino face, for pip counts
+// 0 to 9 (supports double-six and double-nine sets).
+let dominoPipLayouts = [
+  []
+  [[0, 0]]
+  [[-1, 1], [1, -1]]
+  [[-1, 1], [0, 0], [1, -1]]
+  [[-1, 1], [1, 1], [-1, -1], [1, -1]]
+  [[-1, 1], [1, 1], [0, 0], [-1, -1], [1, -1]]
+  [[-1, 1], [1, 1], [-1, 0], [1, 0], [-1, -1], [1, -1]]
+  [[-1, 1], [1, 1], [-1, 0], [0, 0], [1, 0], [-1, -1], [1, -1]]
+  [[-1, 1], [0, 1], [1, 1], [-1, 0], [1, 0], [-1, -1], [0, -1], [1, -1]]
+  [[-1, 1], [0, 1], [1, 1], [-1, 0], [0, 0], [1, 0], [-1, -1], [0, -1], [1, -1]]
+]
+
+// A domino face's variant map for a placement's `deal` block: maps tile index 0..tileCount-1 in `row` to its prototype.
+template dominoFaceVariants(row, maxPip = 6) {
+  let names = dominoTileNames(maxPip)
+  variants {
+    row: row
+    map {
+      for (name, k) in names {
+        $"{k}": name
+      }
+    }
+  }
+}
+
+// The base ivory slab and recessed back emblem shared by every tile and `domino-back`.
+template dominoTileBase() {
+  shape Box "slab" {
+    material: 0
+    position [0, 0, 0]
+    scale [dominoHalfWidth, dominoHalfLength, dominoHalfThick]
+    rounding: 0.0024
+  }
+  shape Box "back-inlay" {
+    material: 3
+    position [0, 0, (0 - dominoHalfThick)]
+    scale [(dominoHalfWidth - 0.0045), (dominoHalfLength - 0.005), 0.0008]
+    rounding: 0.0005
+  }
+  shape Box "back-band" {
+    material: 1
+    position [0, 0, (0 - dominoHalfThick - 0.0003)]
+    scale [(dominoHalfWidth - 0.005), 0.0014, 0.0006]
+  }
+}
+
+// One half of a domino's pip face: `halfY` is the half's centre (+0.021 for high, -0.021 for low).
+template dominoHalfPips(tag, pips, halfY) {
+  for (pt, i) in dominoPipLayouts[pips] {
+    shape Cylinder $"{tag}-pip-{i}" {
+      material: 2
+      position [(pt[0] * dominoPipStep), (halfY + (pt[1] * dominoPipStep)), (dominoHalfThick + 0.0003)]
+      rotation: rotate([1, 0, 0], 90)
+      scale [dominoPipRadius, 0.0009, dominoPipRadius]
+    }
+  }
+}
+
+// Emits `domino-back` and every `domino-<low>-<high>` prototype for a double-`maxPip` set.
+template dominoTilePrototypes(maxPip = 6) {
+  prototype "domino-back" {
+    document {
+      name: "domino-back"
+      schema: "puck.creation.v2"
+      palette: dominoTilePalette
+      dominoTileBase()
+    }
+  }
+  for pair in dominoTilePairs(maxPip) {
+    let id = dominoTilePrototype(pair.low, pair.high)
+    prototype $"{id}" {
+      document {
+        name: id
+        schema: "puck.creation.v2"
+        palette: dominoTilePalette
+        dominoTileBase()
+        shape Box "divider" {
+          material: 1
+          position [0, 0, (dominoHalfThick + 0.0002)]
+          scale [(dominoHalfWidth - 0.003), 0.0012, 0.0008]
+        }
+        dominoHalfPips(tag: "low", pips: pair.low, halfY: (0 - (dominoHalfLength / 2)))
+        dominoHalfPips(tag: "high", pips: pair.high, halfY: (dominoHalfLength / 2))
+      }
+    }
+  }
+}

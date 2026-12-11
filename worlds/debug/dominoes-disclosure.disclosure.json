@@ -1,0 +1,293 @@
+{
+  "schema": "puck.disclosure.fixture.v1",
+  "observer": "seat2",
+  "sessions": [
+    "replica",
+    "presentation",
+    "editor"
+  ],
+  "variants": [
+    {
+      "name": "hand-a",
+      "steps": [
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHeld1Of0 cells [{\"key\":\"0\",\"value\":true},{\"key\":\"1\",\"value\":true},{\"key\":\"2\",\"value\":true},{\"key\":\"3\",\"value\":true},{\"key\":\"4\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHand1Of0 cells [{\"key\":\"0\",\"value\":true},{\"key\":\"1\",\"value\":true},{\"key\":\"2\",\"value\":true},{\"key\":\"3\",\"value\":true},{\"key\":\"4\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHeld2Of0 cells [{\"key\":\"5\",\"value\":true},{\"key\":\"6\",\"value\":true},{\"key\":\"7\",\"value\":true},{\"key\":\"8\",\"value\":true},{\"key\":\"9\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHand2Of0 cells [{\"key\":\"5\",\"value\":true},{\"key\":\"6\",\"value\":true},{\"key\":\"7\",\"value\":true},{\"key\":\"8\",\"value\":true},{\"key\":\"9\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHeld3Of0 cells [{\"key\":\"10\",\"value\":true},{\"key\":\"11\",\"value\":true},{\"key\":\"12\",\"value\":true},{\"key\":\"13\",\"value\":true},{\"key\":\"14\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHand3Of0 cells [{\"key\":\"10\",\"value\":true},{\"key\":\"11\",\"value\":true},{\"key\":\"12\",\"value\":true},{\"key\":\"13\",\"value\":true},{\"key\":\"14\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHeld4Of0 cells [{\"key\":\"15\",\"value\":true},{\"key\":\"16\",\"value\":true},{\"key\":\"17\",\"value\":true},{\"key\":\"18\",\"value\":true},{\"key\":\"19\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHand4Of0 cells [{\"key\":\"15\",\"value\":true},{\"key\":\"16\",\"value\":true},{\"key\":\"17\",\"value\":true},{\"key\":\"18\",\"value\":true},{\"key\":\"19\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoStockOf0 cells [{\"key\":\"20\",\"value\":true},{\"key\":\"21\",\"value\":true},{\"key\":\"22\",\"value\":true},{\"key\":\"23\",\"value\":true},{\"key\":\"24\",\"value\":true},{\"key\":\"25\",\"value\":true},{\"key\":\"26\",\"value\":true},{\"key\":\"27\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoStockShownOf0 cells [{\"key\":\"20\",\"value\":true},{\"key\":\"21\",\"value\":true},{\"key\":\"22\",\"value\":true},{\"key\":\"23\",\"value\":true},{\"key\":\"24\",\"value\":true},{\"key\":\"25\",\"value\":true},{\"key\":\"26\",\"value\":true},{\"key\":\"27\",\"value\":true}]"
+        }
+      ]
+    },
+    {
+      "name": "swapped",
+      "steps": [
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHeld1Of0 cells [{\"key\":\"20\",\"value\":true},{\"key\":\"1\",\"value\":true},{\"key\":\"2\",\"value\":true},{\"key\":\"3\",\"value\":true},{\"key\":\"4\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHand1Of0 cells [{\"key\":\"20\",\"value\":true},{\"key\":\"1\",\"value\":true},{\"key\":\"2\",\"value\":true},{\"key\":\"3\",\"value\":true},{\"key\":\"4\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHeld2Of0 cells [{\"key\":\"5\",\"value\":true},{\"key\":\"6\",\"value\":true},{\"key\":\"7\",\"value\":true},{\"key\":\"8\",\"value\":true},{\"key\":\"9\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHand2Of0 cells [{\"key\":\"5\",\"value\":true},{\"key\":\"6\",\"value\":true},{\"key\":\"7\",\"value\":true},{\"key\":\"8\",\"value\":true},{\"key\":\"9\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHeld3Of0 cells [{\"key\":\"10\",\"value\":true},{\"key\":\"11\",\"value\":true},{\"key\":\"12\",\"value\":true},{\"key\":\"13\",\"value\":true},{\"key\":\"14\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHand3Of0 cells [{\"key\":\"10\",\"value\":true},{\"key\":\"11\",\"value\":true},{\"key\":\"12\",\"value\":true},{\"key\":\"13\",\"value\":true},{\"key\":\"14\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHeld4Of0 cells [{\"key\":\"15\",\"value\":true},{\"key\":\"16\",\"value\":true},{\"key\":\"17\",\"value\":true},{\"key\":\"18\",\"value\":true},{\"key\":\"19\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHand4Of0 cells [{\"key\":\"15\",\"value\":true},{\"key\":\"16\",\"value\":true},{\"key\":\"17\",\"value\":true},{\"key\":\"18\",\"value\":true},{\"key\":\"19\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoStockOf0 cells [{\"key\":\"0\",\"value\":true},{\"key\":\"21\",\"value\":true},{\"key\":\"22\",\"value\":true},{\"key\":\"23\",\"value\":true},{\"key\":\"24\",\"value\":true},{\"key\":\"25\",\"value\":true},{\"key\":\"26\",\"value\":true},{\"key\":\"27\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoStockShownOf0 cells [{\"key\":\"0\",\"value\":true},{\"key\":\"21\",\"value\":true},{\"key\":\"22\",\"value\":true},{\"key\":\"23\",\"value\":true},{\"key\":\"24\",\"value\":true},{\"key\":\"25\",\"value\":true},{\"key\":\"26\",\"value\":true},{\"key\":\"27\",\"value\":true}]"
+        }
+      ]
+    },
+    {
+      "name": "reordered",
+      "steps": [
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHeld1Of0 cells [{\"key\":\"4\",\"value\":true},{\"key\":\"3\",\"value\":true},{\"key\":\"2\",\"value\":true},{\"key\":\"1\",\"value\":true},{\"key\":\"0\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHand1Of0 cells [{\"key\":\"4\",\"value\":true},{\"key\":\"3\",\"value\":true},{\"key\":\"2\",\"value\":true},{\"key\":\"1\",\"value\":true},{\"key\":\"0\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHeld2Of0 cells [{\"key\":\"5\",\"value\":true},{\"key\":\"6\",\"value\":true},{\"key\":\"7\",\"value\":true},{\"key\":\"8\",\"value\":true},{\"key\":\"9\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHand2Of0 cells [{\"key\":\"5\",\"value\":true},{\"key\":\"6\",\"value\":true},{\"key\":\"7\",\"value\":true},{\"key\":\"8\",\"value\":true},{\"key\":\"9\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHeld3Of0 cells [{\"key\":\"10\",\"value\":true},{\"key\":\"11\",\"value\":true},{\"key\":\"12\",\"value\":true},{\"key\":\"13\",\"value\":true},{\"key\":\"14\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHand3Of0 cells [{\"key\":\"10\",\"value\":true},{\"key\":\"11\",\"value\":true},{\"key\":\"12\",\"value\":true},{\"key\":\"13\",\"value\":true},{\"key\":\"14\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHeld4Of0 cells [{\"key\":\"15\",\"value\":true},{\"key\":\"16\",\"value\":true},{\"key\":\"17\",\"value\":true},{\"key\":\"18\",\"value\":true},{\"key\":\"19\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHand4Of0 cells [{\"key\":\"15\",\"value\":true},{\"key\":\"16\",\"value\":true},{\"key\":\"17\",\"value\":true},{\"key\":\"18\",\"value\":true},{\"key\":\"19\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoStockOf0 cells [{\"key\":\"20\",\"value\":true},{\"key\":\"21\",\"value\":true},{\"key\":\"22\",\"value\":true},{\"key\":\"23\",\"value\":true},{\"key\":\"24\",\"value\":true},{\"key\":\"25\",\"value\":true},{\"key\":\"26\",\"value\":true},{\"key\":\"27\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoStockShownOf0 cells [{\"key\":\"20\",\"value\":true},{\"key\":\"21\",\"value\":true},{\"key\":\"22\",\"value\":true},{\"key\":\"23\",\"value\":true},{\"key\":\"24\",\"value\":true},{\"key\":\"25\",\"value\":true},{\"key\":\"26\",\"value\":true},{\"key\":\"27\",\"value\":true}]"
+        }
+      ]
+    },
+    {
+      "name": "late-swap",
+      "steps": [
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHeld1Of0 cells [{\"key\":\"0\",\"value\":true},{\"key\":\"1\",\"value\":true},{\"key\":\"2\",\"value\":true},{\"key\":\"3\",\"value\":true},{\"key\":\"4\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHand1Of0 cells [{\"key\":\"0\",\"value\":true},{\"key\":\"1\",\"value\":true},{\"key\":\"2\",\"value\":true},{\"key\":\"3\",\"value\":true},{\"key\":\"4\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHeld2Of0 cells [{\"key\":\"5\",\"value\":true},{\"key\":\"6\",\"value\":true},{\"key\":\"7\",\"value\":true},{\"key\":\"8\",\"value\":true},{\"key\":\"9\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHand2Of0 cells [{\"key\":\"5\",\"value\":true},{\"key\":\"6\",\"value\":true},{\"key\":\"7\",\"value\":true},{\"key\":\"8\",\"value\":true},{\"key\":\"9\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHeld3Of0 cells [{\"key\":\"10\",\"value\":true},{\"key\":\"11\",\"value\":true},{\"key\":\"12\",\"value\":true},{\"key\":\"13\",\"value\":true},{\"key\":\"14\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHand3Of0 cells [{\"key\":\"10\",\"value\":true},{\"key\":\"11\",\"value\":true},{\"key\":\"12\",\"value\":true},{\"key\":\"13\",\"value\":true},{\"key\":\"14\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHeld4Of0 cells [{\"key\":\"15\",\"value\":true},{\"key\":\"16\",\"value\":true},{\"key\":\"17\",\"value\":true},{\"key\":\"18\",\"value\":true},{\"key\":\"19\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoHand4Of0 cells [{\"key\":\"15\",\"value\":true},{\"key\":\"16\",\"value\":true},{\"key\":\"17\",\"value\":true},{\"key\":\"18\",\"value\":true},{\"key\":\"19\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoStockOf0 cells [{\"key\":\"20\",\"value\":true},{\"key\":\"21\",\"value\":true},{\"key\":\"22\",\"value\":true},{\"key\":\"23\",\"value\":true},{\"key\":\"24\",\"value\":true},{\"key\":\"25\",\"value\":true},{\"key\":\"26\",\"value\":true},{\"key\":\"27\",\"value\":true}]"
+        },
+        {
+          "at": 80,
+          "run": "world.row.set state dominoStockShownOf0 cells [{\"key\":\"20\",\"value\":true},{\"key\":\"21\",\"value\":true},{\"key\":\"22\",\"value\":true},{\"key\":\"23\",\"value\":true},{\"key\":\"24\",\"value\":true},{\"key\":\"25\",\"value\":true},{\"key\":\"26\",\"value\":true},{\"key\":\"27\",\"value\":true}]"
+        },
+        {
+          "at": 130,
+          "run": "world.row.set state dominoHeld1Of0 cells[key=4].key \"27\""
+        },
+        {
+          "at": 130,
+          "run": "world.row.set state dominoHand1Of0 cells[key=4].key \"27\""
+        },
+        {
+          "at": 130,
+          "run": "world.row.set state dominoStockOf0 cells[key=27].key \"4\""
+        },
+        {
+          "at": 130,
+          "run": "world.row.set state dominoStockShownOf0 cells[key=27].key \"4\""
+        },
+        {
+          "at": 130,
+          "run": "world.state.cell.set dominoPending1Of0 tile 27"
+        }
+      ]
+    }
+  ],
+  "script": [
+    {
+      "at": 121,
+      "run": "world.budget"
+    },
+    {
+      "at": 121,
+      "run": "world.placements"
+    },
+    {
+      "at": 121,
+      "run": "world.state dominoHand1Of0"
+    },
+    {
+      "at": 121,
+      "run": "world.state dominoRackFace1Of0"
+    },
+    {
+      "at": 121,
+      "run": "world.state dominoStockOf0"
+    },
+    {
+      "at": 121,
+      "run": "world.state dominoPending1Of0"
+    },
+    {
+      "at": 121,
+      "run": "world.row state dominoHand1Of0"
+    },
+    {
+      "at": 121,
+      "run": "world.projection"
+    },
+    {
+      "at": 121,
+      "run": "world.identify"
+    },
+    {
+      "at": 145,
+      "run": "world.placements"
+    },
+    {
+      "at": 145,
+      "run": "world.state dominoRack1Of0"
+    },
+    {
+      "at": 145,
+      "run": "world.budget"
+    }
+  ],
+  "fuzz": {
+    "seed": 1,
+    "lines": 64,
+    "actions": 48,
+    "from": 122,
+    "until": 148,
+    "words": [
+      "dominoStockOf0",
+      "dominoStockShownOf0",
+      "dominoHand1Of0",
+      "dominoHeld1Of0",
+      "dominoRackFace1Of0",
+      "dominoAct1Of0",
+      "dominoPending1Of0",
+      "dominoRack1Of0",
+      "play",
+      "playLeft",
+      "playRight",
+      "draw",
+      "pass",
+      "tile",
+      "0",
+      "4",
+      "11",
+      "20",
+      "27",
+      "99",
+      "true",
+      "{state.dominoRackFace1Of0.11}",
+      "station-domino-rack1/11"
+    ]
+  }
+}
