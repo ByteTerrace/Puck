@@ -319,6 +319,28 @@ public sealed partial class WorldRigidAssets {
     // Each responding row's holding as the latest PresentHoldings presented it.
     private readonly Dictionary<string, WorldResponseHolding> m_presentedHoldings = new(comparer: StringComparer.Ordinal);
 
+    /// <summary>Presents a change of the audience overlays alone (<see cref="ReconcileStatic"/>'s
+    /// <c>overlays</c>) without reconciling anything else: reconciles the static rows with the new overlays under the
+    /// definition, scope and riding the latest reconcile read, lays the copies out again, and places them over the
+    /// templates the latest emission wrote when those stand; when they do not, <see cref="StaticTemplateRevision"/> has
+    /// moved and the emission that answers it places them.
+    /// <para>The invariant: the overlays reach nothing but the static rows this reconciles. No body, registration or
+    /// template outside <see cref="ReconcileStatic"/> reads them, so the stamp pool's reconcile, which a document change
+    /// owes, owes nothing to an overlay change.</para></summary>
+    /// <param name="definition">The presentation definition the latest reconcile read.</param>
+    /// <param name="overlays">The overlays, each audience once, with their documents in the presentation's frames.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="definition"/> or <paramref name="overlays"/> is
+    /// <see langword="null"/>.</exception>
+    public void PresentOverlays(WorldDefinition definition, IReadOnlyList<WorldAudienceOverlay> overlays) {
+        ArgumentNullException.ThrowIfNull(argument: definition);
+        ArgumentNullException.ThrowIfNull(argument: overlays);
+
+        ReconcileStatic(definition: definition, overlays: overlays, placements: definition.Placements, riding: m_staticRiding, scope: m_staticScope);
+        LayCopies();
+        if (StaticTemplatesStand) {
+            PlaceStaticCopies();
+        }
+    }
     /// <summary>Presents a delivery that moved holdings alone without reconciling anything else: reconciles the static rows
     /// against the delivered definition, and while every responding row whose holding moved is a copy here, the copy count
     /// stands and the templates stand, places the copies again (<see cref="PlaceStaticCopies"/>) and answers
