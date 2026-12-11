@@ -588,7 +588,14 @@ void sdfMeshBentTriangle(uint record, uint first, SdfMeshPose pose, float clock,
     out float3 a, out float3 b, out float3 c, out float3 na, out float3 nb, out float3 nc) {
     sdfMeshBentTriangleBy(record, first, pose, sdfMeshBendOf(record, pose, clock, lanes), thin, a, b, c, na, nb, nc);
 }
-// Surface reconstruction and reprojection read a bent draw's posed lean once for the whole triangle.
+// A placed draw's corner at its thinned size `thin`, as sdfMeshWorldVertexOf places a vertex that does not bend.
+void sdfMeshPlacedCorner(uint record, uint section, uint index, SdfMeshPose pose, float thin, out float3 position, out float3 normal) {
+    uint vertex = sdfMeshIndexAt(record, index);
+
+    sdfMeshPlaced(record, pose, (sdfMeshVertexPosition(section, vertex) * thin), sdfMeshVertexNormal(section, vertex), position, normal);
+}
+// Surface reconstruction and reprojection read a draw's pose, thinning and posed lean once for the whole triangle, rather
+// than once a corner as sdfMeshWorldVertex does.
 void sdfMeshWorldTriangle(uint record, uint first, out float3 a, out float3 b, out float3 c,
     out float3 na, out float3 nb, out float3 nc) {
     uint word = sdfMeshPosedFirst(record);
@@ -596,6 +603,14 @@ void sdfMeshWorldTriangle(uint record, uint first, out float3 a, out float3 b, o
     if (sdfMeshPosedBends(word)) {
         sdfMeshBentTriangleBy(record, first, sdfMeshPoseOf(record), sdfMeshPosedBend(record, word), sdfMeshThinScale(record, SDF_THIN_VIEWER),
             a, b, c, na, nb, nc);
+    } else if ((word & SDF_MESH_POSED_BEND) != 0u) {
+        SdfMeshPose pose = sdfMeshPoseOf(record);
+        float thin = sdfMeshThinScale(record, SDF_THIN_VIEWER);
+        uint section = sdfMeshVertexSection(record);
+
+        sdfMeshPlacedCorner(record, section, first, pose, thin, a, na);
+        sdfMeshPlacedCorner(record, section, (first + 1u), pose, thin, b, nb);
+        sdfMeshPlacedCorner(record, section, (first + 2u), pose, thin, c, nc);
     } else {
         sdfMeshWorldVertex(record, first, a, na);
         sdfMeshWorldVertex(record, first + 1u, b, nb);
