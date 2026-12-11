@@ -1103,8 +1103,14 @@ public sealed partial class SdfWorldResidency : IDisposable {
         MeshPathBake.ObserveResidency(tables: tables);
         EnsureProbeWork(tables: tables);
         using (HostFrameWork.Measure(HostFrameWorkPart.Lighting)) {
+            // Only a frame whose lighting converges waits for the bake's gate to read its static meshes exactly; any other
+            // reads a held gate as meshes still owed, which paces a scene refresh rather than the frame.
+            var bakePending = (m_frame!.ConvergesLighting || m_frame.TickLocked)
+                ? StaticGeometryPending
+                : (MeshPathBake.KernelIdentityPending || MeshPathBake.IrradiancePendingUnlessHeld);
+
             MeshIrradianceParameters = MeshIrradiance.Stage(frame: m_frame!, demand: MeshDemand.Display,
-                tables: tables, tier: IndirectTier, bakePending: StaticGeometryPending);
+                tables: tables, tier: IndirectTier, bakePending: bakePending);
         }
         // Latch readiness for this whole frame. A worker finishing after preparation cannot make an image whose
         // exposure was held stand for converged lighting. The next preparation publishes and meters that result.

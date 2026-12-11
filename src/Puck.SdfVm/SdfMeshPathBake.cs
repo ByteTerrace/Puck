@@ -875,22 +875,34 @@ public sealed partial class SdfMeshPathBake {
     /// not hold its first lighting measurement or a later static-scene refresh behind unrelated work.</summary>
     public bool IrradiancePending {
         get {
-            using (EnterGate(site: BakeGate.Read)) {
-                // A floor planned on arrival stands in for its detail, which the scene would be measured again for.
-                if (DressedBefore(revision: m_staticProductRevision)) { return true; }
-                foreach (var group in m_ahead) {
-                    if (!group.Retired && group.Ahead && !group.PlacementRefused && GoesIntoStaticScene(group)) { return true; }
-                }
-                if (m_firstDetailsOwed > 0 && m_groups.Any(group => group.FirstDetailOwed && GoesIntoStaticScene(group))) { return true; }
-                // Every group before the done cursor is done, so a settled bake answers without walking its groups.
-                for (var index = DoneThrough(); (index < m_groups.Count); index++) {
-                    var group = m_groups[index];
-
-                    if (!group.Done && GoesIntoStaticScene(group)) { return true; }
-                }
-                return false;
-            }
+            using (EnterGate(site: BakeGate.Read)) { return IrradiancePendingHeld(); }
         }
+    }
+    /// <summary>Gets <see cref="IrradiancePending"/> without waiting for the bake's gate: <see langword="true"/>, as if
+    /// a static mesh were still owed, while another thread holds it. A frame whose lighting paces its scene refreshes by
+    /// it reads it, so a worker's hold delays a refresh rather than the frame; a frame whose lighting converges reads
+    /// <see cref="IrradiancePending"/>, whose answer never depends on the workers' timing.</summary>
+    internal bool IrradiancePendingUnlessHeld {
+        get {
+            if (!TryEnterGateNow(site: BakeGate.Read, scope: out var scope)) { return true; }
+            using (scope) { return IrradiancePendingHeld(); }
+        }
+    }
+    // IrradiancePending's answer, under the gate.
+    private bool IrradiancePendingHeld() {
+        // A floor planned on arrival stands in for its detail, which the scene would be measured again for.
+        if (DressedBefore(revision: m_staticProductRevision)) { return true; }
+        foreach (var group in m_ahead) {
+            if (!group.Retired && group.Ahead && !group.PlacementRefused && GoesIntoStaticScene(group)) { return true; }
+        }
+        if (m_firstDetailsOwed > 0 && m_groups.Any(group => group.FirstDetailOwed && GoesIntoStaticScene(group))) { return true; }
+        // Every group before the done cursor is done, so a settled bake answers without walking its groups.
+        for (var index = DoneThrough(); (index < m_groups.Count); index++) {
+            var group = m_groups[index];
+
+            if (!group.Done && GoesIntoStaticScene(group)) { return true; }
+        }
+        return false;
     }
 
     /// <summary>Queues a field slice, whose lattices the frame's bake dispatch takes before any group's, one reference
@@ -1420,9 +1432,13 @@ public sealed partial class SdfMeshPathBake {
 
     // A partly sampled lattice keeps its ticket until the whole answer is available, under any program sharing the field
     // the bake meshes (SdfProgram.SharesField): a presentation edit's program samples the same field.
-    internal bool CanResume(SdfMeshBakeBatch batch, SdfProgram field, out bool owed) {
-        using (EnterFrameGate(site: BakeGate.Take)) {
-            owed = false;
+    // A take never waits: with the gate held (`deferred`) it answers false, and the lattice is neither resumed nor
+    // cancelled; the hold's release offers the take again (TryEnterFrameGate).
+    internal bool CanResume(SdfMeshBakeBatch batch, SdfProgram field, out bool owed, out bool deferred) {
+        owed = false;
+        deferred = !TryEnterFrameGate(site: BakeGate.Take, scope: out var entered);
+        if (deferred) { return false; }
+        using (entered) {
             if (KernelIdentityPending || !field.SharesField(other: m_program)) { return false; }
             if (batch.Tickets[0] is Group group) {
                 owed = OwesFrame(group) && !Dormant(group);
