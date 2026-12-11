@@ -212,16 +212,23 @@ stage. The body holds its flight (`FixedWorldRigid.Flight`, a `WorldBodyStrike`
 whose window never closes) from the tick its centre moves faster than the speed to
 the tick it moves no faster, settled from the velocity it enters each tick with
 (`WorldBody.SettleFlight`), and a throw that sends it past the speed starts a fresh
-flight at once, nothing met and under the body's next serial (`WorldBody.LaunchFlight`: a carry's launch, `releaseCarried`, and a
-rule's `applyRigidImpulse`). Its thrower (the carrier, or the body whose facing the
-impulse took) is the flight's owner: the meeting's striker, never met by it; a
-flight nothing threw strikes as the body itself, and a witness names the flying
-body as the body that met (`WorldStrikeWitness.Body`). The flight is searched over
-the whole tick as a sphere of the body's bounding radius, padded by the rigid
-solver's rest band, about its centre of mass, moving the straight path its velocity
-held as the tick began: the path it was thrown along, which the solve's bounce off
-the body it met does not take back. A carry ends a flight, and a carried body never
-flies.
+flight at once, nothing met and under the body's next serial. Both doors that throw
+start it: every rigid impulse (`WorldBody.TryApplyRigidImpulse`: a rule's
+`applyRigidImpulse` and the `body.impulse` command) and a carry's launch
+(`releaseCarried`). Its thrower (the carrier, or the body whose facing the impulse
+took; none for a command) is the flight's owner (`WorldStrikeOwner`), named by its
+slot and the generation of the occupant that threw, so the owner is the meeting's
+striker and is never met by the flight only while that occupant still stands: once
+it leaves, or another body takes its slot, the flight strikes as the body itself, as
+a flight nothing threw does. A witness names the flying body as the body that met
+(`WorldStrikeWitness.Body`). The flight is searched over the whole tick as a sphere
+of the body's bounding radius, padded by the rigid solver's rest band, about its
+centre of mass, moving the straight path its velocity held as the tick began, cut
+short where static geometry stops the body's own volumes (`WorldBody.FlightPathEnd`):
+the path it was thrown along, which the solve's bounce off the body it met does not
+take back, and which never reaches through a wall. A carry ends a flight, a carried
+body never flies, and a kit change between a rigid and a walking kind, or of the
+flight a rigid kit flies with, ends the strike the body holds.
 
 A surface hold tracks its current collider by default. A positive `trackDegrees`
 allows a new normal within that angle. A positive `edgeReach` clips upward

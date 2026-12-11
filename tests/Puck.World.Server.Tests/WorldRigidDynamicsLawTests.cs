@@ -248,7 +248,7 @@ public sealed class WorldRigidDynamicsLawTests {
                 body.RecompileKit(tuning: default(FixedMotionTuning) with { Shaping = [], ShapingRecencyFacts = [], ShapingRecencyWindows = [] },
                     actions: null, actionThresholds: null, actionShapes: null, roleMask: null, roleOrdinals: default, actionState: null,
                     program: program, programs: new Dictionary<string, CompiledBodyMotionProgram> { [program.Name] = program },
-                    collider: collider, maxSmoothError: FixedQ4816.Zero,
+                    collider: collider, maxSmoothError: FixedQ4816.Zero, inertialMass: FixedQ4816.Zero,
                     rigid: FixedWorldRigid.Compile(rigid: definition.Kits[0].Rigid!, collider: collider!.Value));
                 break;
         }
@@ -310,7 +310,7 @@ public sealed class WorldRigidDynamicsLawTests {
         Assert.True(condition: ball.Resting);
         Assert.True(condition: ball.Grounded);
 
-        Assert.True(condition: ball.TryApplyRigidImpulse(
+        Assert.True(condition: ball.TryApplyRigidImpulse(thrower: default,
             impulse: new FixedVector3(X: FixedQ4816.Zero, Y: FixedQ4816.FromInteger(value: 3), Z: FixedQ4816.Zero),
             velocityCeiling: FixedQ4816.FromInteger(value: 100)));
         fixture.Step();
@@ -638,11 +638,11 @@ public sealed class WorldRigidDynamicsLawTests {
             Z: FixedQ4816.Zero
         );
 
-        Assert.True(condition: tipped.TryApplyRigidImpulse(
+        Assert.True(condition: tipped.TryApplyRigidImpulse(thrower: default,
             impulse: wake,
             velocityCeiling: FixedQ4816.FromDouble(value: 1_000d)
         ));
-        Assert.True(condition: control.TryApplyRigidImpulse(
+        Assert.True(condition: control.TryApplyRigidImpulse(thrower: default,
             impulse: wake,
             velocityCeiling: FixedQ4816.FromDouble(value: 1_000d)
         ));
@@ -762,7 +762,7 @@ public sealed class WorldRigidDynamicsLawTests {
 
         var approachVelocity = FixedQ4816.FromDouble(value: 4d);
 
-        mover.TryApplyRigidImpulse(
+        mover.TryApplyRigidImpulse(thrower: default,
             impulse: new FixedVector3(
                 X: (approachVelocity * mover.RigidMass),
                 Y: FixedQ4816.Zero,
@@ -913,7 +913,7 @@ public sealed class WorldRigidDynamicsLawTests {
             yawRadians: 0f,
             z: 0f
         );
-        ball.TryApplyRigidImpulse(
+        ball.TryApplyRigidImpulse(thrower: default,
             impulse: new FixedVector3(
                 X: FixedQ4816.FromDouble(value: 2d),
                 Y: FixedQ4816.Zero,

@@ -9,6 +9,19 @@ public sealed partial class WorldBody {
     private int m_carryingIndex = -1;
     private int m_carriedByIndex = -1;
 
+    // The one live writer of either side of a carry on this body. Each side is a body fact (Carrying, Carried) the rule
+    // host's fact scan reads, and that scan passes over a sleeping body whose facts are not marked changed, so a change
+    // marks them. A section or transfer restore writes the fields raw: it restores the image whole, and the population
+    // re-derives every body's facts after it.
+    private void SetCarrying(int index) => SetCarryParty(index: index, side: ref m_carryingIndex);
+    private void SetCarriedBy(int index) => SetCarryParty(index: index, side: ref m_carriedByIndex);
+    private void SetCarryParty(ref int side, int index) {
+        if (side != index) {
+            side = index;
+            NotifyPopulationFactChanged();
+        }
+    }
+
     /// <summary>Gets the population index of the rigid body this body is currently carrying, or
     /// <see langword="null"/> when it is carrying nothing.</summary>
     public int? Carrying => ((m_carryingIndex >= 0)
@@ -38,9 +51,10 @@ public sealed partial class WorldBody {
     internal bool TryBeginCarry(WorldBody target, int targetIndex, int selfIndex, out string reason) {
         if (!CanBeginCarry(reason: out reason, selfIndex: selfIndex, target: target, targetIndex: targetIndex)) { return false; }
 
-        m_carryingIndex = targetIndex;
-        target.NotifyPopulationWake();
-        target.m_carriedByIndex = selfIndex;
+        SetCarrying(index: targetIndex);
+        // A sleeping target wakes, so the step its release hands it a velocity for is not slept through.
+        target.WakeUp();
+        target.SetCarriedBy(index: selfIndex);
         target.m_rigidVelocity = FixedVector3.Zero;
         target.m_angularVelocity = FixedVector3.Zero;
         target.m_resting = false;
@@ -173,7 +187,9 @@ public sealed partial class WorldBody {
     /// <param name="target">The carried body — the caller resolves it from <see cref="Carrying"/>.</param>
     /// <param name="launch">The launch velocity in this body's frame, in metres a second; zero for a plain release.</param>
     /// <param name="launchTicks">How long a kinematic target's planar launch rides, in engine ticks.</param>
-    internal void EndCarry(WorldBody target, FixedVector3 launch = default, ulong launchTicks = 0UL) {
+    /// <param name="thrower">This body's identity, the thrower of a rigid target the release sends past its flight
+    /// speed.</param>
+    internal void EndCarry(WorldBody target, WorldStrikeOwner thrower, FixedVector3 launch = default, ulong launchTicks = 0UL) {
         if (m_carryingIndex < 0) {
             return;
         }
@@ -181,11 +197,14 @@ public sealed partial class WorldBody {
         var carried = ApproximateWorldVelocity();
         var thrown = m_orientation.Rotate(vector: launch);
 
-        target.m_carriedByIndex = -1;
+        target.SetCarriedBy(index: -1);
         target.m_angularVelocity = FixedVector3.Zero;
-        m_carryingIndex = -1;
+        SetCarrying(index: -1);
+        // The released body moves on its own from here, with the velocity below, so it runs this step whatever it was.
+        target.WakeUp();
         if (target.IsRigid) {
             target.m_rigidVelocity = (carried + thrown);
+            target.LaunchFlight(thrower: thrower);
             return;
         }
 
@@ -202,7 +221,6 @@ public sealed partial class WorldBody {
             target.m_overlayAccumulator.Reset();
         }
         if (target.m_verticalVelocity > FixedQ4816.Zero) { target.m_grounded = false; }
-        target.NotifyPopulationWake();
     }
     /// <summary>Returns the velocity a carried rigid target would leave with on a release launched by
     /// <paramref name="launch"/>, so a release is judged against the world's rigid speed ceiling before it lands.</summary>
@@ -214,17 +232,13 @@ public sealed partial class WorldBody {
     /// otherwise broke), applied by <see cref="WorldPopulation"/>'s per-tick sweep rather than
     /// <see cref="EndCarry"/>, which additionally hands the target a release velocity that presumes it is still a
     /// live body to hand one to.</summary>
-    internal void ForceDropCarrying() {
-        m_carryingIndex = -1;
-    }
+    internal void ForceDropCarrying() => SetCarrying(index: -1);
     /// <summary>Clears this body's own <see cref="CarriedBy"/> and re-arms it for the rigid solver — the
     /// target-side half of an orphaned relationship's cleanup (its carrier went inactive or lost its carry facet).
     /// Velocity is left at whatever <see cref="FollowCarrier"/> last wrote (typically the carrier's own, zero if it
     /// never ran this tick) rather than forced to zero, so a body orphaned mid-swing keeps falling from where it
     /// was instead of snapping to rest.</summary>
-    internal void ForceRelease() {
-        m_carriedByIndex = -1;
-    }
+    internal void ForceRelease() => SetCarriedBy(index: -1);
     /// <summary>Derives this carried body's pose and rigid velocity from <paramref name="carrier"/>'s own frame for
     /// current tick — called before body contacts and again after the rigid solve, so the solve sees the held pose
     /// and the body then follows a rigid carrier's final pose. The body-local carry point scales with the

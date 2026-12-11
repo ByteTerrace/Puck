@@ -584,7 +584,7 @@ public sealed partial class WorldBody {
     /// <param name="tether">The kit's compiled tether facet (<see cref="FixedWorldKit.Tether"/>), or
     /// <see langword="null"/> for a kit that carries no rope.</param>
     /// <param name="inertialMass">The kit's compiled inertial mass at scale one (<see cref="FixedWorldKit.InertialMass"/>).</param>
-    public void RecompileKit(FixedMotionTuning tuning, CompiledActionSpec?[]? actions, FixedQ4816[]? actionThresholds, ChannelShape[]? actionShapes, bool[]? roleMask, RoleChannelOrdinals roleOrdinals, CompiledActionStateSlot[]? actionState, CompiledBodyMotionProgram program, IReadOnlyDictionary<string, CompiledBodyMotionProgram> programs, FixedWorldCollider? collider, FixedQ4816 maxSmoothError, FixedBodyHoldList? holds = null, FixedWorldRigid? rigid = null, FixedWorldCarry? carry = null, FixedWorldTether? tether = null, WorldChannelTable? channels = null, FixedQ4816 inertialMass = default) {
+    public void RecompileKit(FixedMotionTuning tuning, CompiledActionSpec?[]? actions, FixedQ4816[]? actionThresholds, ChannelShape[]? actionShapes, bool[]? roleMask, RoleChannelOrdinals roleOrdinals, CompiledActionStateSlot[]? actionState, CompiledBodyMotionProgram program, IReadOnlyDictionary<string, CompiledBodyMotionProgram> programs, FixedWorldCollider? collider, FixedQ4816 maxSmoothError, FixedQ4816 inertialMass, FixedBodyHoldList? holds = null, FixedWorldRigid? rigid = null, FixedWorldCarry? carry = null, FixedWorldTether? tether = null, WorldChannelTable? channels = null) {
         // An idle sleeper whose program, holds or feel change would answer differently than the one it fell asleep
         // under (a hold list that no longer supports it falls), so it wakes; a rebind to the same kit leaves it asleep.
         if ((m_asleepSinceTick != 0UL) && ((m_tuning != tuning) || !ReferenceEquals(objA: m_holds, objB: (holds ?? FixedBodyHoldList.Empty)) ||
@@ -610,6 +610,7 @@ public sealed partial class WorldBody {
             right: collider
         );
         var hadRigidFacet = (m_rigid is not null);
+        var previousFlight = m_rigid?.Flight;
 
         // Before the volume or the facet changes, so the door sees the body its contacts describe: a rigidity change
         // also changes which side owns them (WorldRigidContacts.Owner).
@@ -638,6 +639,12 @@ public sealed partial class WorldBody {
             m_angularVelocity = FixedVector3.Zero;
             m_resting = false;
             m_restingHoldTicks = 0UL;
+        }
+        // A strike belongs to the kind of body that started it: a kit strike steps on the body's clock and a flight is
+        // settled from its rigid velocity, so a change between the two kinds, or of the flight a rigid kit flies with,
+        // ends the one the body holds. The serial survives, so the next strike counts on from it.
+        if (m_strike.IsActive && ((hadRigidFacet != (rigid is not null)) || (hadRigidFacet && !Nullable.Equals(n1: previousFlight, n2: rigid?.Flight)))) {
+            m_strike = m_strike.Ended();
         }
 
         // A facet loss (rigid above, carry here) leaves both carry relationship indices in place: only
