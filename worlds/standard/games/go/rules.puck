@@ -222,8 +222,8 @@ template goGame(count, size = 19, komi = 7.5) {
     local foe = 3 - mark
     local placing = point >= 0
     local onBoard = placing and point < points
-    local taken = onBoard ? ((mark == 1) ? goTaken(point, 2, points) : goTaken(point, 1, points)) : -1
-    local breath = onBoard ? ((mark == 1) ? goBreath(point, 1, points) : goBreath(point, 2, points)) : -1
+    local taken = onBoard ? goTaken(point, foe, points) : -1
+    local breath = onBoard ? goBreath(point, mark, points) : -1
     // The ko is read off the board before the stone lands, while the stone it would capture still stands.
     local n = (onBoard and taken == 1) ? goNorth(point) : -1
     local e = (onBoard and taken == 1) ? goEast(point) : -1
@@ -233,11 +233,7 @@ template goGame(count, size = 19, komi = 7.5) {
     local ve = goAt(e, goEdge)
     local vs = goAt(s, goEdge)
     local vw = goAt(w, goEdge)
-    local ko = (
-      (onBoard and taken == 1) ?
-        ((mark == 1) ? goKoOf(n, e, s, w, vn, ve, vs, vw, 2, taken) : goKoOf(n, e, s, w, vn, ve, vs, vw, 1, taken)) :
-      -1
-    )
+    local ko = (onBoard and taken == 1) ? goKoOf(n, e, s, w, vn, ve, vs, vw, foe, taken) : -1
     local turn = goLive() and (mark == goTurn[$member] or (point == -2 and (mark == 1 or mark == 2)))
     local refusal = (
       (not turn) ? goRefusals.turn :
@@ -389,31 +385,31 @@ function goThinks(side) = (goLive() and
   $tick >= goPaceFrom[$member] + goPace[$member] and
   goRequest[$member] == goApplied[$member])
 
-// The computer's play at the sides `goComputer1` and `goComputer2` name on boards of `size` lines, expanded at the world's
-// top level after the game's rules. Once the table's pace has passed on its turn it weighs every empty point, a span of
-// `goWeighSpan` points a tick in point order (`goPhase` the span, then the span count to play, -1 at rest), and plays
-// the point worth most through the table's
-// mailbox as a player does, the lowest point on a tie. It passes when nothing is worth playing, or when the other side
-// has just passed and no capture or rescue is on the board, so a finished game ends. A choice is packed as
-// worth * points + point.
-template goComputer(size = 19) {
-  goComputerSide(side: 1, foe: 2, size: size)
-  goComputerSide(side: 2, foe: 1, size: size)
-}
-// The computer's rules for side `side` against `foe`, both literal, since a board query reads its colours as numbers.
-template goComputerSide(side, foe, size) {
-  let points = (size * size)
-  let spans = (((points + goWeighSpan) - 1) - (((points + goWeighSpan) - 1) % goWeighSpan)) / goWeighSpan
+// Whether a computer plays side `side` at the table under `$member`.
+function goPlays(side) = (((side == 1) ? goComputer1[$member] : goComputer2[$member]) == 1)
 
-  rule $"go-computer-reset-{side}" {
+// The computer's play at the sides `goComputer1` and `goComputer2` name on boards of `size` lines, expanded at the world's
+// top level after the game's rules. Once the table's pace has passed on its turn it weighs every empty point for the side
+// to move, a span of `goWeighSpan` points a tick in point order (`goPhase` the span, then the span count to play, -1 at
+// rest), and plays the point worth most through the table's mailbox as a player does, the lowest point on a tie. It
+// passes when nothing is worth playing, or when the other side has just passed and no capture or rescue is on the board,
+// so a finished game ends.
+template goComputer(size = 19) {
+  let points = (size * size)
+  let spans = ceiling(points / goWeighSpan)
+
+  rule "go-computer-reset" {
     forEach: goGameOf
-    when $"goComputer{side}"[$member] == 1 and goThinks(side) and goPhase[$member] < 0
+    local side = goTurn[$member]
+    when goPlays(side) and goThinks(side) and goPhase[$member] < 0
     goPhase[$member] = 0
     goBest[$member] = -1
     goChoice[$member] = -1
   }
-  rule $"go-computer-weigh-{side}" {
+  rule "go-computer-weigh" {
     forEach: goSpanOf
+    local side = goTurn[$member]
+    local foe = 3 - side
     local point = (goPhase[$member] * goWeighSpan) + goSpanNo[$each]
     local open = goPhase[$member] >= 0 and point < points and goAt(point, 0) == 0 and point != goKo[$member]
     local taken = open ? goTaken(point, foe, goWeighVisits) : -1
@@ -437,25 +433,27 @@ template goComputerSide(side, foe, size) {
     )
     local eye = open and goOpenSides(vn, ve, vs, vw, side) == 0
     local worth = goWorthOf(point, size, goLast[$member], goMoves[$member], open, taken, breath, rescue, eye)
-    when $"goComputer{side}"[$member] == 1 and goThinks(side) and worth > goBest[$member]
+    when goPlays(side) and goThinks(side) and worth > goBest[$member]
     goBest[$member] = worth
-    goChoice[$member] = (worth * points) + point
+    goChoice[$member] = point
   }
-  rule $"go-computer-turn-{side}" {
+  rule "go-computer-turn" {
     forEach: goGameOf
-    when $"goComputer{side}"[$member] == 1 and goThinks(side) and goPhase[$member] >= 0 and goPhase[$member] < spans
+    local side = goTurn[$member]
+    when goPlays(side) and goThinks(side) and goPhase[$member] >= 0 and goPhase[$member] < spans
     goPhase[$member] += 1
   }
-  rule $"go-computer-move-{side}" {
+  rule "go-computer-move" {
     forEach: goGameOf
+    local side = goTurn[$member]
     // Quiet after the other side's pass with nothing to capture or rescue; and after the door refused its own last
     // stone (a judgement its rough visits got wrong), it passes rather than ask again.
     local quiet = (
       (goBest[$member] < 3000 and goPasses[$member] == 1) or (goResult[$member] == -1 and goMark[$member] == side)
     )
-    when $"goComputer{side}"[$member] == 1 and goThinks(side) and goPhase[$member] == spans
+    when goPlays(side) and goThinks(side) and goPhase[$member] == spans
     goMark[$member] = side
-    goPoint[$member] = (goBest[$member] <= 0 or quiet) ? -1 : (goChoice[$member] % points)
+    goPoint[$member] = (goBest[$member] <= 0 or quiet) ? -1 : goChoice[$member]
     goRequest[$member] += 1
     goChoice[$member] = -1
     goPhase[$member] = -1

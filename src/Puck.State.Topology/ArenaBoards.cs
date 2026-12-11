@@ -15,8 +15,9 @@ public static class ArenaBoards {
         return layout.IsStored;
     }
 
-    /// <summary>Evaluates a board query. Queries over the whole board use the supplied scratch span.</summary>
-    public static bool TryQuery(StateArena arena, int rowOrdinal, BoardQuery query, int source, Span<long> values, out long result, out string reason, int dynamicTarget = 0) {
+    /// <summary>Evaluates a board query. Queries over the whole board use the supplied scratch span. A flood or mask
+    /// reads <paramref name="ranges"/> when its rule computed them while it ran, else the ranges it was compiled with.</summary>
+    public static bool TryQuery(StateArena arena, int rowOrdinal, BoardQuery query, int source, Span<long> values, out long result, out string reason, int dynamicTarget = 0, BoardRanges? ranges = null) {
         ArgumentNullException.ThrowIfNull(argument: query);
         result = 0L;
 
@@ -43,7 +44,9 @@ public static class ArenaBoards {
             // The mask is one expression value, so it answers the board's first 64 cells.
             using var planes = arena.Scratch.Rent<ulong>(length: Puck.Maths.BitWords.WordsFor(members: topology.CellCount));
 
-            if (arena.TryReadBoardPlanes(rowOrdinal, mask.Lower, mask.Upper, planes.Span)) {
+            var range = (ranges ?? mask.Ranges);
+
+            if (arena.TryReadBoardPlanes(rowOrdinal, range.Lower, range.Upper, planes.Span)) {
                 result = (long)planes.Span[0];
                 return true;
             }
@@ -52,10 +55,11 @@ public static class ArenaBoards {
             // The flood reads its member and boundary cells from the board's planes, never every cell.
             using var members = arena.Scratch.Rent<ulong>(length: topology.CellWords);
             using var boundary = arena.Scratch.Rent<ulong>(length: topology.CellWords);
+            var range = (ranges ?? component.Ranges);
 
             if (
-                arena.TryReadBoardPlanes(rowOrdinal, component.Lower, component.Upper, members.Span) &&
-                arena.TryReadBoardPlanes(rowOrdinal, component.BoundaryLower, component.BoundaryUpper, boundary.Span)
+                arena.TryReadBoardPlanes(rowOrdinal, range.Lower, range.Upper, members.Span) &&
+                arena.TryReadBoardPlanes(rowOrdinal, range.BoundaryLower, range.BoundaryUpper, boundary.Span)
             ) {
                 result = BoardQueries.EvaluateComponent(component, members.Span, boundary.Span, source, arena.Scratch);
                 return true;
@@ -66,7 +70,7 @@ public static class ArenaBoards {
             return false;
         }
 
-        result = BoardQueries.Evaluate(query, values[..topology.CellCount], layout.Empty, source, dynamicTarget, arena.Scratch);
+        result = BoardQueries.Evaluate(query, values[..topology.CellCount], layout.Empty, source, dynamicTarget, arena.Scratch, ranges);
         return true;
     }
 

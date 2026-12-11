@@ -125,13 +125,13 @@ public static class BoardQueries {
         return ((settled < 0 || query.Kind == BoardQueryKind.Component) ? settled : free);
     }
     // A value span's member and boundary cells, as a board's planes would answer them, for a flood over values.
-    private static long Component(BoardComponentQuery query, ReadOnlySpan<long> values, int source, ArenaScratch scratch) {
+    private static long Component(BoardComponentQuery query, in BoardRanges ranges, ReadOnlySpan<long> values, int source, ArenaScratch scratch) {
         var words = query.Topology.CellWords;
         using var members = scratch.Rent<ulong>(words);
         using var boundary = scratch.Rent<ulong>(words);
 
-        RangeCells(cells: members.Span, lower: query.Lower, upper: query.Upper, values: values[..query.Topology.CellCount]);
-        RangeCells(cells: boundary.Span, lower: query.BoundaryLower, upper: query.BoundaryUpper, values: values[..query.Topology.CellCount]);
+        RangeCells(cells: members.Span, lower: ranges.Lower, upper: ranges.Upper, values: values[..query.Topology.CellCount]);
+        RangeCells(cells: boundary.Span, lower: ranges.BoundaryLower, upper: ranges.BoundaryUpper, values: values[..query.Topology.CellCount]);
 
         return EvaluateComponent(boundary: boundary.Span, members: members.Span, query: query, scratch: scratch, source: source);
     }
@@ -658,8 +658,10 @@ public static class BoardQueries {
     /// evaluation runs.</param>
     /// <param name="scratch">The working storage a flood or search borrows its marks, stacks and queues from, normally
     /// the owning arena's; a throwaway one is made when it is <see langword="null"/>.</param>
+    /// <param name="ranges">The value ranges a flood or mask reads, when its rule computed them while it ran;
+    /// <see langword="null"/> reads the ranges the query was compiled with.</param>
     /// <returns>The result in the query's documented integer domain.</returns>
-    public static long Evaluate(BoardQuery query, ReadOnlySpan<long> values, long empty, int source, int dynamicTarget = 0, ArenaScratch? scratch = null) {
+    public static long Evaluate(BoardQuery query, ReadOnlySpan<long> values, long empty, int source, int dynamicTarget = 0, ArenaScratch? scratch = null, BoardRanges? ranges = null) {
         var topology = query.Topology;
 
         if (query is BoardCanonicalQuery) {
@@ -675,12 +677,13 @@ public static class BoardQueries {
             );
         }
         if (query is BoardMaskQuery mask) {
+            var range = (ranges ?? mask.Ranges);
             var result = 0L;
 
             for (var ordinal = 0; ((ordinal < topology.CellCount) && (ordinal < BoardMask.MaxCells)); ordinal++) {
                 if (
-                    (values[ordinal] >= mask.Lower) &&
-                    (values[ordinal] <= mask.Upper)
+                    (values[ordinal] >= range.Lower) &&
+                    (values[ordinal] <= range.Upper)
                 ) {
                     result |= (1L << ordinal);
                 }
@@ -700,6 +703,7 @@ public static class BoardQueries {
         if (query is BoardComponentQuery component) {
             return Component(
                 query: component,
+                ranges: (ranges ?? component.Ranges),
                 scratch: scratch,
                 source: source,
                 values: values

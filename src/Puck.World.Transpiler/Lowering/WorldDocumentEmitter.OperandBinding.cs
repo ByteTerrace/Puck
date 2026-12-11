@@ -691,12 +691,13 @@ public static partial class WorldDocumentEmitter {
             }
             var arguments = new Syntax.SourceArgument[call.Arguments.Count];
             var function = Syntax.IsReservedName(ExpressionVocabulary.Canonical(call.Name));
+            var operation = (call.Arguments is [{ Value: Syntax.SourceName first }, ..]) ? first.Name : null;
             for (var index = 0; index < arguments.Length; index++) {
                 var argument = call.Arguments[index];
                 var form = (index == 0 && call.Name is "all" or "any" or "count" or "sum" or "argmin" or "argmax") ||
                     (index >= (call.Name == "boardSlide" ? 2 : 1) && call.Name is "boardShift" or "boardRay" or "boardImage" or "boardSlide") ||
                     argument.Name is "where" or "space" ? DocumentValueForm.Name : DocumentValueForm.Expression;
-                if (!function && !ChannelSpelling.TakesExpressionAt(call.Name, index) &&
+                if (!function && !ChannelSpelling.TakesExpressionAt(call.Name, index, operation) &&
                     (argument.Value is Syntax.SourceName name && IsRuntimeName(name.Name) || argument.Value is Syntax.SourceAtom)) {
                     form = DocumentValueForm.Name;
                 }

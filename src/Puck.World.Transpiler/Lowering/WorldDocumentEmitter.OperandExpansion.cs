@@ -266,7 +266,8 @@ public static partial class WorldDocumentEmitter {
             return (index == 0 && name is "all" or "any" or "count" or "sum" or "argmin" or "argmax" or "reduce") ||
                 (index >= (name == "boardSlide" ? 2 : 1) && name is "boardShift" or "boardRay" or "boardImage" or "boardSlide") ||
                 call.Arguments[index].Name is "where" or "space" ||
-                (!Syntax.IsReservedName(name) && !Puck.State.ChannelSpelling.TakesExpressionAt(call.Name, index));
+                (!Syntax.IsReservedName(name) && !Puck.State.ChannelSpelling.TakesExpressionAt(call.Name, index,
+                    (call.Arguments is [{ Value: Syntax.SourceName first }, ..]) ? first.Name : null));
         }
 
         // A computed name such as $\"along{e}\" can name a runtime rule local.

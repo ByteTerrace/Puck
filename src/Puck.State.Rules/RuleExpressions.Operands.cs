@@ -28,8 +28,8 @@ public interface IWordFoldOperand : IRuleOperand {
 }
 public static partial class RuleExpressions {
     /// <summary>The most addresses one operand declares: the interpreter resolves them into a frame of this many
-    /// entries on the machine stack.</summary>
-    public const int MaxAddresses = 4;
+    /// entries on the machine stack. A board flood takes the most: its source cell and its four value bounds.</summary>
+    public const int MaxAddresses = 5;
 
     // An address key holds a reference to its key table's identity, so the frame of resolved addresses is an inline
     // array on the machine stack rather than a stackalloc.

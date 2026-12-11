@@ -87,6 +87,7 @@ internal static class BitmapIndexClaims {
         }
 
         var actual = new ulong[(words + 1)];
+        var most = 0;
 
         foreach (var from in ends) {
             foreach (var to in ends) {
@@ -112,8 +113,15 @@ internal static class BitmapIndexClaims {
                 if (reads != ((Math.Min(val1: inside, val2: (width - inside)) + 1) * words)) {
                     return $"range {from}..{to} prices {reads} reads over {inside} of {width} planes and {words} words";
                 }
+                most = Math.Max(val1: most, val2: ((Math.Min(val1: inside, val2: (width - inside)) + 1) * words));
             }
         }
+
+        // The ranges walked cover every count of window values, so the scan's greatest price is the bound any range
+        // chosen at run time is held to.
+        var bound = BitmapIndex.MostRangeReads(width: width, lanes: copy.Length);
+
+        if (bound != most) { return $"the most any range reads is {most} over {width} planes and {words} words, not {bound}"; }
 
         return null;
     }

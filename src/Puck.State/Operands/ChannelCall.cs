@@ -109,6 +109,18 @@ public static class ChannelSpelling {
         ) &&
         (index == before)
     );
+    /// <summary>Gets a value indicating whether a channel's argument at a position is an infix expression, given the
+    /// word its first argument spells: a channel's expression tail, and every argument after a board flood's or
+    /// mask's row (its value bounds and visit budget), so a rule's local or a cell can choose the colour it floods. A
+    /// literal there still binds as the number it spells.</summary>
+    /// <param name="channel">The channel's name, without the reserved prefix.</param>
+    /// <param name="index">The argument's position, counted from zero.</param>
+    /// <param name="operation">The word the first argument spells, or <see langword="null"/> when it spells none.</param>
+    /// <returns><see langword="true"/> when that argument is an expression.</returns>
+    public static bool TakesExpressionAt(string channel, int index, string? operation) => (
+        TakesExpressionAt(channel: channel, index: index) ||
+        ((channel == "board") && (index >= 2) && (operation is "component" or "boundary" or "boundaryAt" or "enclosedAt" or "mask"))
+    );
     /// <summary>Returns the argument a piece of authored text spells.</summary>
     /// <param name="text">The text.</param>
     /// <param name="expression">Whether the text is an infix expression rather than a word.</param>
@@ -189,9 +201,13 @@ public static class ChannelSpelling {
                 tail: out var tail,
                 text: rest
             );
+            var operation = ((parts.Count > 0) ? parts[0] : null);
 
-            foreach (var part in parts) {
-                arguments.Add(item: Classify(part: part));
+            for (var index = 0; (index < parts.Count); index++) {
+                arguments.Add(item: Classify(
+                    expression: TakesExpressionAt(channel: channel, index: index, operation: operation),
+                    part: parts[index]
+                ));
             }
 
             if (tail is not null) {
@@ -209,17 +225,22 @@ public static class ChannelSpelling {
 
         return true;
     }
-    /// <summary>Writes a call in the colon spelling.</summary>
+    /// <summary>Writes a call in the colon spelling. An expression before the channel's tail is bracketed, so the
+    /// colons it may carry stay inside its argument.</summary>
     /// <param name="call">The call.</param>
     /// <returns>The spelling, reserved prefix included.</returns>
     public static string Print(ChannelCall call) {
         ArgumentNullException.ThrowIfNull(argument: call);
 
+        var tail = (ExpressionTail.TryGetValue(key: call.Channel, value: out var before) ? before : -1);
+
         return ((call.Count == 0)
             ? $"{StateRow.ReservedNamePrefix}{call.Channel}"
             : $"{StateRow.ReservedNamePrefix}{call.Channel}:{string.Join(
                 separator: ':',
-                values: call.Arguments.Select(selector: static argument => argument.Spelling)
+                values: call.Arguments.Select(selector: (argument, index) => ((argument is ChannelArgument.Expression) && (index != tail))
+                    ? $"({argument.Spelling})"
+                    : argument.Spelling)
             )}"
         );
     }

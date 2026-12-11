@@ -140,6 +140,7 @@ public static partial class RuleCompiler {
         }
 
         BoardQuery query;
+        var boundsFrom = default(BoardBoundsFrom);
 
         if (kind is (BoardQueryKind.Canonical or BoardQueryKind.Fingerprint)) {
             if (tokens.Length != 3) {
@@ -154,24 +155,16 @@ public static partial class RuleCompiler {
             if (
                 (tokens.Length != 5) ||
                 (row.Kind is not (CellKind.Int or CellKind.Bool)) ||
-                !long.TryParse(
-                tokens[3],
-                NumberStyles.AllowLeadingSign,
-                CultureInfo.InvariantCulture,
-                out var lower
-            ) ||
-                !long.TryParse(
-                tokens[4],
-                NumberStyles.AllowLeadingSign,
-                CultureInfo.InvariantCulture,
-                out var upper
-            ) ||
-                (lower > upper)
+                !TryBoardInteger(call: call, context: context, literal: out var lower, live: out var lowerFrom, ruleName: ruleName, token: 3) ||
+                !TryBoardInteger(call: call, context: context, literal: out var upper, live: out var upperFrom, ruleName: ruleName, token: 4) ||
+                ((lowerFrom is null) && (upperFrom is null) && (lower > upper))
             ) {
-                throw Invalid(detail: "mask requires <min>:<max> integer bounds, min <= max, on an integer or boolean board row");
+                throw Invalid(detail: "mask requires <min>:<max> bounds, each a whole number or a value the rule computes, min <= max when both are literal, on an integer or boolean board row");
             }
 
+            boundsFrom = new BoardBoundsFrom(BoundaryLower: null, BoundaryUpper: null, Lower: lowerFrom, Upper: upperFrom);
             query = new BoardMaskQuery(
+                liveRanges: boundsFrom.IsLive,
                 lower: lower,
                 planes: (BoardMask.TryPlaneWindow(
                     catalog: context.Catalog,
@@ -272,35 +265,22 @@ public static partial class RuleCompiler {
             );
             var boundaryLower = 0L;
             var boundaryUpper = 0L;
+            CompiledCellRef? boundaryLowerFrom = null;
+            CompiledCellRef? boundaryUpperFrom = null;
 
+            // Each bound is a literal or a value the rule computes; a literal pair must be ordered, and a computed one
+            // is ordered by the rule (an empty range floods nothing). The visit budget prices the flood, so it is a
+            // literal.
             if (
                 (tokens.Length != arity) ||
                 (row.Kind is not (CellKind.Int or CellKind.Bool)) ||
-                !long.TryParse(
-                tokens[3],
-                NumberStyles.AllowLeadingSign,
-                CultureInfo.InvariantCulture,
-                out var memberLower
-            ) ||
-                !long.TryParse(
-                tokens[4],
-                NumberStyles.AllowLeadingSign,
-                CultureInfo.InvariantCulture,
-                out var memberUpper
-            ) ||
-                (memberLower > memberUpper) ||
-                (boundary && (!long.TryParse(
-                tokens[5],
-                NumberStyles.AllowLeadingSign,
-                CultureInfo.InvariantCulture,
-                out boundaryLower
-            ) ||
-                    !long.TryParse(
-                tokens[6],
-                NumberStyles.AllowLeadingSign,
-                CultureInfo.InvariantCulture,
-                out boundaryUpper
-            ) || (boundaryLower > boundaryUpper))) ||
+                !TryBoardInteger(call: call, context: context, literal: out var memberLower, live: out var memberLowerFrom, ruleName: ruleName, token: 3) ||
+                !TryBoardInteger(call: call, context: context, literal: out var memberUpper, live: out var memberUpperFrom, ruleName: ruleName, token: 4) ||
+                ((memberLowerFrom is null) && (memberUpperFrom is null) && (memberLower > memberUpper)) ||
+                (boundary && (
+                    !TryBoardInteger(call: call, context: context, literal: out boundaryLower, live: out boundaryLowerFrom, ruleName: ruleName, token: 5) ||
+                    !TryBoardInteger(call: call, context: context, literal: out boundaryUpper, live: out boundaryUpperFrom, ruleName: ruleName, token: 6) ||
+                    ((boundaryLowerFrom is null) && (boundaryUpperFrom is null) && (boundaryLower > boundaryUpper)))) ||
                 !int.TryParse(
                 tokens[(arity - 1)],
                 NumberStyles.None,
@@ -311,14 +291,21 @@ public static partial class RuleCompiler {
                 (componentVisits > topology.CellCount)
             ) {
                 throw Invalid(detail: (boundary
-                    ? $"{tokens[1]} requires <min>:<max>:<boundaryMin>:<boundaryMax>:<maxVisits> on an integer or boolean board row"
-                    : "component requires <min>:<max>:<maxVisits> on an integer or boolean board row"));
+                    ? $"{tokens[1]} requires <min>:<max>:<boundaryMin>:<boundaryMax>:<maxVisits> on an integer or boolean board row, each bound a whole number or a value the rule computes and the visits a literal"
+                    : "component requires <min>:<max>:<maxVisits> on an integer or boolean board row, each bound a whole number or a value the rule computes and the visits a literal"));
             }
 
+            boundsFrom = new BoardBoundsFrom(
+                BoundaryLower: boundaryLowerFrom,
+                BoundaryUpper: boundaryUpperFrom,
+                Lower: memberLowerFrom,
+                Upper: memberUpperFrom
+            );
             query = new BoardComponentQuery(
                 boundaryLower: boundaryLower,
                 boundaryUpper: boundaryUpper,
                 kind: kind,
+                liveRanges: boundsFrom.IsLive,
                 lower: memberLower,
                 maxVisits: componentVisits,
                 planes: (BoardMask.TryPlaneWindow(
@@ -432,9 +419,54 @@ public static partial class RuleCompiler {
                     context: context,
                     name: row.Name.Value
                 ),
-                targetFrom: pathTargetFrom
+                targetFrom: pathTargetFrom,
+                boundsFrom: boundsFrom
             )
         );
+    }
+    // A board query's integer argument at token position `token`: a literal the query keeps, or a value the rule
+    // computes while it runs (a local, a cell, an expression), compiled to an address the operand reads as an integer
+    // every evaluation. False when the argument is neither.
+    private static bool TryBoardInteger(ChannelCall call, int token, string ruleName, RuleCompileContext context, out long literal, out CompiledCellRef? live) {
+        literal = 0L;
+        live = null;
+
+        var index = (token - 1);
+
+        if (((uint)index) >= ((uint)call.Arguments.Count)) {
+            return false;
+        }
+
+        switch (call.Arguments[index]) {
+            case ChannelArgument.Number number when ((decimal.Truncate(d: number.Value) == number.Value) && (number.Value >= long.MinValue) && (number.Value <= long.MaxValue)):
+                literal = ((long)number.Value);
+
+                return true;
+            case ChannelArgument.Word word:
+                return long.TryParse(
+                    word.Text,
+                    NumberStyles.AllowLeadingSign,
+                    CultureInfo.InvariantCulture,
+                    out literal
+                );
+            case ChannelArgument.Expression expression:
+                if (TryFoldContextFree(expression: expression.Program, kind: out var kind, raw: out var raw)) {
+                    literal = raw;
+
+                    return (kind == CellKind.Int);
+                }
+
+                live = CompileKeyExpression(
+                    context: context,
+                    expression: expression.Program,
+                    ruleName: ruleName,
+                    where: $"board {call.Arguments[0]} bound"
+                );
+
+                return true;
+            default:
+                return false;
+        }
     }
     // $match:<pattern>:<row>[:<direction>|:any][:<facet>] — a board source walks the ray from the operand key's
     // origin cell (exclusive) in the named direction, or every direction under `any`; an ordered zone reads the
