@@ -1,0 +1,656 @@
+// No-limit Texas hold'em played as cells alone, from its library on one table with no game station: `puck test
+// worlds/debug/poker-tests.puck --reproduce`. The world composes the standard's game the way an author's world that wants it
+// does (../standard/games/cards/poker.puck's header): one table of four seats, each played from its own inbox by `seat1` to
+// `seat4` (no computer), 1000 chips a seat and a blind of 10 and 20. A table is asked for a deal through its `Ask` row and
+// played through each seat's inbox, one request at a time. A hand's position is set up directly where a rule is judged in
+// it: the stage, the chips, the standings and the cards each pile holds. Card `k` is suit `k / 13` (spades, hearts, clubs,
+// diamonds) and rank `k % 13 + 1`, so 0 is the ace of spades, 12 the king of spades, 13 the ace of hearts and 51 the king
+// of diamonds. Seat s's hole cards are `pokerHeld<s>Of0`, the community cards `pokerBoardOf0`, and the hand's strength
+// `pokerStrength<s>[0]`, whose category (0 high card to 8 straight flush) is its bits from 28 on. The first hand's button
+// is seat 1, so seat 2 posts the small blind, seat 3 the big blind and seat 4 acts first.
+
+schema: "puck.world.definition.v1"
+documentId: "poker-tests"
+
+import "../standard/games/cards/poker"
+
+state {
+  world {
+    cardDeckState()
+    pokerState(count: 1, seats: 4, players: [["seat1", "seat2", "seat3", "seat4"]])
+  }
+}
+pokerGame(seats: 4)
+
+grants [
+  { budget: 64, capability: Mutate, grantee: "seat1", subject: "section:State", kindMask: "UpsertStateCell" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:pokerAsk" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:pokerMatchAsk" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:pokerAct1Of0" }
+  { budget: 64, capability: Mutate, grantee: "seat2", subject: "section:State", kindMask: "UpsertStateCell" }
+  { budget: 64, capability: Edit, grantee: "seat2", subject: "state:pokerAct2Of0" }
+  { budget: 64, capability: Mutate, grantee: "seat3", subject: "section:State", kindMask: "UpsertStateCell" }
+  { budget: 64, capability: Edit, grantee: "seat3", subject: "state:pokerAct3Of0" }
+  { budget: 64, capability: Mutate, grantee: "seat4", subject: "section:State", kindMask: "UpsertStateCell" }
+  { budget: 64, capability: Edit, grantee: "seat4", subject: "state:pokerAct4Of0" }
+]
+
+// ---- The deal ------------------------------------------------------------------------------------------------------
+
+// A deal gathers, shuffles, deals two cards to each seat, posts the blinds and gives the seat after the big blind the turn.
+test "a Poker table deals two cards to each seat and posts the blinds" {
+  when {
+    seat1: world.state.cell.set pokerAsk 0 1 add
+    ticks 80
+  }
+  expect {
+    pokerStage[0] == 3
+    pokerHandNo[0] == 1
+    pokerAskResult[0] == 1
+    pokerDealer[0] == 1
+    count(pokerHeld1Of0) == 2
+    count(pokerHeld4Of0) == 2
+    count(pokerHand3Of0) == 2
+    count(pokerStockOf0) == 44
+    count(pokerBoardOf0) == 0
+    pokerScore1[0] == 1000
+    pokerScore2[0] == 990
+    pokerScore3[0] == 980
+    pokerScore4[0] == 1000
+    pokerBet2[0] == 10
+    pokerBet3[0] == 20
+    pokerPot[0] == 30
+    pokerCurrent[0] == 20
+    pokerTurn[0] == 4
+  }
+}
+
+// Two seats left with chips play heads up: the button posts the small blind and acts first before the flop, and the
+// seats without chips are dealt nothing.
+test "two seats with chips play heads up" {
+  given {
+    pokerScore3[0] = 0
+    pokerScore4[0] = 0
+  }
+  when {
+    seat1: world.state.cell.set pokerAsk 0 1 add
+    ticks 80
+  }
+  expect {
+    pokerStage[0] == 3
+    pokerDealer[0] == 1
+    count(pokerHeld1Of0) == 2
+    count(pokerHeld2Of0) == 2
+    count(pokerHeld3Of0) == 0
+    count(pokerStockOf0) == 48
+    pokerScore1[0] == 990
+    pokerScore2[0] == 980
+    pokerPot[0] == 30
+    pokerTurn[0] == 1
+    pokerLive3[0] == 0
+  }
+}
+
+// The button passes to the next seat each hand.
+test "the button passes round the table hand by hand" {
+  when {
+    seat1: world.state.cell.set pokerAsk 0 1 add
+    ticks 80
+    seat4: world.state.cell.set pokerAct4Of0 fold 1
+    ticks 3
+    seat1: world.state.cell.set pokerAct1Of0 fold 1
+    ticks 3
+    seat2: world.state.cell.set pokerAct2Of0 fold 1
+    ticks 10
+    seat1: world.state.cell.set pokerAsk 0 1 add
+    ticks 80
+  }
+  expect {
+    pokerHandNo[0] == 2
+    pokerDealer[0] == 2
+    pokerStage[0] == 3
+    pokerBet3[0] == 10
+    pokerBet4[0] == 20
+    pokerTurn[0] == 1
+  }
+}
+
+// ---- Betting -------------------------------------------------------------------------------------------------------
+
+// Every seat calls round to the big blind, which checks: the round ends, the flop's three cards are dealt, the bets are
+// cleared and the seat left of the button acts first.
+test "a round of calls deals the flop" {
+  when {
+    seat1: world.state.cell.set pokerAsk 0 1 add
+    ticks 80
+    seat4: world.state.cell.set pokerAct4Of0 call 1
+    ticks 3
+    seat1: world.state.cell.set pokerAct1Of0 call 1
+    ticks 3
+    seat2: world.state.cell.set pokerAct2Of0 call 1
+    ticks 3
+    seat3: world.state.cell.set pokerAct3Of0 call 1
+    ticks 6
+  }
+  expect {
+    pokerStreet[0] == 1
+    count(pokerBoardOf0) == 3
+    count(pokerStockOf0) == 41
+    pokerPot[0] == 80
+    pokerCurrent[0] == 0
+    pokerBet4[0] == 0
+    pokerScore2[0] == 980
+    pokerTurn[0] == 2
+    pokerAct3Of0.result == 1
+  }
+}
+
+// The big blind keeps its option: with every seat called round, the round does not end before the big blind has acted.
+test "the big blind may raise a round of calls" {
+  when {
+    seat1: world.state.cell.set pokerAsk 0 1 add
+    ticks 80
+    seat4: world.state.cell.set pokerAct4Of0 call 1
+    ticks 3
+    seat1: world.state.cell.set pokerAct1Of0 call 1
+    ticks 3
+    seat2: world.state.cell.set pokerAct2Of0 call 1
+    ticks 3
+  }
+  expect {
+    pokerStreet[0] == 0
+    pokerTurn[0] == 3
+    pokerPot[0] == 80
+  }
+}
+
+// A raise must be a full raise: to at least the highest bet and the last raise (the big blind) over it.
+test "a raise short of the minimum is refused" {
+  when {
+    seat1: world.state.cell.set pokerAsk 0 1 add
+    ticks 80
+    seat4: world.state.cell.set pokerAct4Of0 raise 30
+    ticks 3
+  }
+  expect {
+    pokerAct4Of0.result == -1
+    pokerAct4Of0.taken == 1
+    pokerAct4Of0.raise == -1
+    pokerTurn[0] == 4
+    pokerScore4[0] == 1000
+    pokerCurrent[0] == 20
+  }
+}
+
+test "a full raise raises the bet and passes the turn" {
+  when {
+    seat1: world.state.cell.set pokerAsk 0 1 add
+    ticks 80
+    seat4: world.state.cell.set pokerAct4Of0 raise 40
+    ticks 3
+  }
+  expect {
+    pokerAct4Of0.result == 1
+    pokerCurrent[0] == 40
+    pokerLastRaise[0] == 20
+    pokerScore4[0] == 960
+    pokerBet4[0] == 40
+    pokerPot[0] == 70
+    pokerTurn[0] == 1
+  }
+}
+
+// A raise lets every seat act again: the next raise must be at least the last one's size over the new bet.
+test "a seat raises again over a raise by at least its size" {
+  when {
+    seat1: world.state.cell.set pokerAsk 0 1 add
+    ticks 80
+    seat4: world.state.cell.set pokerAct4Of0 raise 60
+    ticks 3
+    seat1: world.state.cell.set pokerAct1Of0 raise 80
+    ticks 3
+    seat1: world.state.cell.set pokerAct1Of0 raise 100
+    ticks 3
+  }
+  expect {
+    pokerAct1Of0.result == 1
+    pokerCurrent[0] == 100
+    pokerLastRaise[0] == 40
+    pokerScore1[0] == 900
+    pokerTurn[0] == 2
+  }
+}
+
+test "a seat acts only on its turn" {
+  when {
+    seat1: world.state.cell.set pokerAsk 0 1 add
+    ticks 80
+    seat1: world.state.cell.set pokerAct1Of0 call 1
+    ticks 3
+  }
+  expect {
+    pokerAct1Of0.result == -1
+    pokerTurn[0] == 4
+    pokerScore1[0] == 1000
+  }
+}
+
+// A request before the deal is answered and refused, not left waiting.
+test "a request before the deal is refused" {
+  when {
+    seat2: world.state.cell.set pokerAct2Of0 call 1
+    ticks 3
+  }
+  expect {
+    pokerAct2Of0.result == -1
+    pokerAct2Of0.call == -1
+    pokerAct2Of0.taken == 1
+  }
+}
+
+// Every seat but the big blind folds: the blind takes the pot, and no card shows.
+test "a hand every seat folds out is won without a showdown" {
+  when {
+    seat1: world.state.cell.set pokerAsk 0 1 add
+    ticks 80
+    seat4: world.state.cell.set pokerAct4Of0 fold 1
+    ticks 3
+    seat1: world.state.cell.set pokerAct1Of0 fold 1
+    ticks 3
+    seat2: world.state.cell.set pokerAct2Of0 fold 1
+    ticks 10
+  }
+  expect {
+    pokerStage[0] == 5
+    pokerScore1[0] == 1000
+    pokerScore2[0] == 990
+    pokerScore3[0] == 1010
+    pokerScore4[0] == 1000
+    pokerWinners[0] == 4
+    pokerShowdown[0] == 0
+    pokerReveal3[0] == 0
+    count(pokerBoardOf0) == 0
+  }
+}
+
+// A seat that cannot cover a call goes all in for what it has, and a round with one seat able to act and matched runs the
+// board out: the bets are called, the flop, turn and river are dealt, and the hand is awarded at a showdown.
+test "an all in is called and the hand runs out to a showdown" {
+  given {
+    pokerScore1[0] = 50
+  }
+  when {
+    seat1: world.state.cell.set pokerAsk 0 1 add
+    ticks 80
+    seat4: world.state.cell.set pokerAct4Of0 raise 100
+    ticks 3
+    seat1: world.state.cell.set pokerAct1Of0 call 1
+    ticks 3
+    seat2: world.state.cell.set pokerAct2Of0 fold 1
+    ticks 3
+    seat3: world.state.cell.set pokerAct3Of0 fold 1
+    ticks 120
+  }
+  expect {
+    pokerStage[0] == 5
+    count(pokerBoardOf0) == 5
+    pokerShowdown[0] == 1
+    pokerReveal1[0] == 1
+    pokerReveal4[0] == 1
+    pokerReveal2[0] == 0
+    pokerTotal1[0] == 50
+    pokerTotal4[0] == 100
+    (pokerScore1[0] + pokerScore2[0] + pokerScore3[0] + pokerScore4[0]) == 3050
+  }
+}
+
+// ---- The award -----------------------------------------------------------------------------------------------------
+
+// Two all in for less than the others put in: seat 1 (all in for 100) holds the best hand and wins the pot it contested,
+// 100 from each of the four seats; seat 2 (all in for 300) holds the next best and wins what seats 2 and 3 put in over
+// that; seat 4 folded with its 100 in the pot, and seat 3's 300 is called by seat 2 alone. The board is 2 of spades, 7 of
+// clubs, 9 of diamonds, jack of hearts and king of clubs: seat 1 holds a pair of aces, seat 2 a pair of kings, seat 3 a
+// high card.
+test "side pots go to the best hand each seat contested" {
+  given {
+    pokerStage[0] = 4
+    pokerSettle[0] = 3
+    pokerShowdown[0] = 1
+    pokerScore1[0] = 0
+    pokerScore2[0] = 0
+    pokerScore3[0] = 0
+    pokerScore4[0] = 0
+    pokerLive1[0] = 3
+    pokerLive2[0] = 3
+    pokerLive3[0] = 1
+    pokerLive4[0] = 2
+    pokerTotal1[0] = 100
+    pokerTotal2[0] = 300
+    pokerTotal3[0] = 300
+    pokerTotal4[0] = 100
+    pokerBoardOf0[1] = true
+    pokerBoardOf0[32] = true
+    pokerBoardOf0[47] = true
+    pokerBoardOf0[23] = true
+    pokerBoardOf0[38] = true
+    pokerHeld1Of0[13] = true
+    pokerHeld1Of0[39] = true
+    pokerHeld2Of0[12] = true
+    pokerHeld2Of0[50] = true
+    pokerHeld3Of0[30] = true
+    pokerHeld3Of0[29] = true
+    pokerHeld4Of0[0] = true
+    pokerHeld4Of0[26] = true
+  }
+  when {
+    ticks 120
+  }
+  expect {
+    pokerStage[0] == 5
+    pokerScore1[0] == 400
+    pokerScore2[0] == 400
+    pokerScore3[0] == 0
+    pokerScore4[0] == 0
+    pokerWinners[0] == 3
+    pokerReveal1[0] == 1
+    pokerReveal3[0] == 1
+    pokerReveal4[0] == 0
+  }
+}
+
+// Seats 1 and 2 tie on the board, a royal flush in spades: the pot divides, an odd chip going to the first winner left of
+// the button (seat 3's): seat 4 is next, and does not play the board, so seat 1 has it.
+test "a tie divides the pot and the odd chip goes left of the button" {
+  given {
+    pokerStage[0] = 4
+    pokerSettle[0] = 3
+    pokerShowdown[0] = 1
+    pokerDealer[0] = 3
+    pokerScore1[0] = 0
+    pokerScore2[0] = 0
+    pokerScore3[0] = 0
+    pokerScore4[0] = 0
+    pokerLive1[0] = 1
+    pokerLive2[0] = 1
+    pokerLive3[0] = 2
+    pokerLive4[0] = 0
+    pokerTotal1[0] = 50
+    pokerTotal2[0] = 50
+    pokerTotal3[0] = 25
+    pokerBoardOf0[0] = true
+    pokerBoardOf0[12] = true
+    pokerBoardOf0[11] = true
+    pokerBoardOf0[10] = true
+    pokerBoardOf0[9] = true
+    pokerHeld1Of0[14] = true
+    pokerHeld1Of0[15] = true
+    pokerHeld2Of0[40] = true
+    pokerHeld2Of0[41] = true
+    pokerHeld3Of0[29] = true
+    pokerHeld3Of0[30] = true
+  }
+  when {
+    ticks 120
+  }
+  expect {
+    pokerStage[0] == 5
+    pokerScore1[0] == 63
+    pokerScore2[0] == 62
+    pokerScore3[0] == 0
+    pokerWinners[0] == 3
+  }
+}
+
+// The match ends once one seat holds every chip: seat 1 wins the only pot, and the others have none.
+test "the match is won by the seat holding every chip" {
+  given {
+    pokerStage[0] = 4
+    pokerSettle[0] = 3
+    pokerScore1[0] = 0
+    pokerScore2[0] = 0
+    pokerScore3[0] = 0
+    pokerScore4[0] = 0
+    pokerLive1[0] = 1
+    pokerLive2[0] = 2
+    pokerLive3[0] = 0
+    pokerLive4[0] = 0
+    pokerTotal1[0] = 1000
+    pokerTotal2[0] = 1000
+  }
+  when {
+    ticks 20
+  }
+  expect {
+    pokerStage[0] == 6
+    pokerScore1[0] == 2000
+    pokerWinners[0] == 1
+  }
+}
+
+// A new match gives every seat its stack again, and the button back to no seat.
+test "a new match puts every seat back on its stack" {
+  when {
+    seat1: world.state.cell.set pokerAsk 0 1 add
+    ticks 80
+    seat4: world.state.cell.set pokerAct4Of0 fold 1
+    ticks 3
+    seat1: world.state.cell.set pokerAct1Of0 fold 1
+    ticks 3
+    seat2: world.state.cell.set pokerAct2Of0 fold 1
+    ticks 10
+    seat1: world.state.cell.set pokerMatchAsk 0 1 add
+    ticks 80
+  }
+  expect {
+    pokerStage[0] == 3
+    pokerHandNo[0] == 1
+    pokerDealer[0] == 1
+    pokerScore3[0] == 980
+    pokerScore1[0] == 1000
+    pokerScore4[0] == 1000
+  }
+}
+
+// ---- The best five of seven cards ------------------------------------------------------------------------------------
+// Each of these seats a hand against the board below, the strength read once the rules have ranked it. The categories:
+// 0 high card, 1 pair, 2 two pair, 3 three of a kind, 4 straight, 5 flush, 6 full house, 7 four of a kind, 8 straight flush.
+
+test "a royal flush is a straight flush" {
+  given {
+    pokerHeld1Of0[22] = true
+    pokerHeld1Of0[23] = true
+    pokerBoardOf0[24] = true
+    pokerBoardOf0[25] = true
+    pokerBoardOf0[13] = true
+    pokerBoardOf0[27] = true
+    pokerBoardOf0[41] = true
+  }
+  when {
+    ticks 6
+  }
+  expect {
+    (pokerStrength1[0] >> 28) == 8
+  }
+}
+
+test "four nines are four of a kind" {
+  given {
+    pokerHeld1Of0[8] = true
+    pokerHeld1Of0[21] = true
+    pokerBoardOf0[34] = true
+    pokerBoardOf0[47] = true
+    pokerBoardOf0[1] = true
+    pokerBoardOf0[38] = true
+    pokerBoardOf0[17] = true
+  }
+  when {
+    ticks 6
+  }
+  expect {
+    (pokerStrength1[0] >> 28) == 7
+  }
+}
+
+test "kings over fours are a full house" {
+  given {
+    pokerHeld1Of0[12] = true
+    pokerHeld1Of0[25] = true
+    pokerBoardOf0[38] = true
+    pokerBoardOf0[42] = true
+    pokerBoardOf0[3] = true
+    pokerBoardOf0[34] = true
+    pokerBoardOf0[14] = true
+  }
+  when {
+    ticks 6
+  }
+  expect {
+    (pokerStrength1[0] >> 28) == 6
+  }
+}
+
+test "five spades are a flush" {
+  given {
+    pokerHeld1Of0[1] = true
+    pokerHeld1Of0[8] = true
+    pokerBoardOf0[10] = true
+    pokerBoardOf0[11] = true
+    pokerBoardOf0[3] = true
+    pokerBoardOf0[25] = true
+    pokerBoardOf0[45] = true
+  }
+  when {
+    ticks 6
+  }
+  expect {
+    (pokerStrength1[0] >> 28) == 5
+  }
+}
+
+test "five ranks in a row are a straight" {
+  given {
+    pokerHeld1Of0[4] = true
+    pokerHeld1Of0[18] = true
+    pokerBoardOf0[32] = true
+    pokerBoardOf0[46] = true
+    pokerBoardOf0[8] = true
+    pokerBoardOf0[25] = true
+    pokerBoardOf0[40] = true
+  }
+  when {
+    ticks 6
+  }
+  expect {
+    (pokerStrength1[0] >> 28) == 4
+  }
+}
+
+test "three kings are three of a kind" {
+  given {
+    pokerHeld1Of0[12] = true
+    pokerHeld1Of0[25] = true
+    pokerBoardOf0[38] = true
+    pokerBoardOf0[41] = true
+    pokerBoardOf0[3] = true
+    pokerBoardOf0[34] = true
+    pokerBoardOf0[17] = true
+  }
+  when {
+    ticks 6
+  }
+  expect {
+    (pokerStrength1[0] >> 28) == 3
+  }
+}
+
+test "two pairs among three are the best two with the best kicker" {
+  given {
+    pokerHeld1Of0[0] = true
+    pokerHeld1Of0[13] = true
+    pokerHeld2Of0[39] = true
+    pokerHeld2Of0[26] = true
+    pokerBoardOf0[38] = true
+    pokerBoardOf0[51] = true
+    pokerBoardOf0[11] = true
+    pokerBoardOf0[24] = true
+    pokerBoardOf0[27] = true
+  }
+  when {
+    ticks 6
+  }
+  expect {
+    (pokerStrength1[0] >> 28) == 2
+    pokerStrength1[0] == pokerStrength2[0]
+  }
+}
+
+test "the higher kicker wins between two pairs of aces" {
+  given {
+    pokerHeld1Of0[0] = true
+    pokerHeld1Of0[25] = true
+    pokerHeld2Of0[13] = true
+    pokerHeld2Of0[50] = true
+    pokerBoardOf0[39] = true
+    pokerBoardOf0[32] = true
+    pokerBoardOf0[3] = true
+    pokerBoardOf0[22] = true
+    pokerBoardOf0[40] = true
+  }
+  when {
+    ticks 6
+  }
+  expect {
+    (pokerStrength1[0] >> 28) == 1
+    pokerStrength1[0] > pokerStrength2[0]
+  }
+}
+
+// The ace plays low in the lowest straight, five to ace, which loses to the six-high straight.
+test "the wheel is the lowest straight" {
+  given {
+    pokerHeld1Of0[0] = true
+    pokerHeld1Of0[14] = true
+    pokerHeld2Of0[18] = true
+    pokerHeld2Of0[1] = true
+    pokerBoardOf0[28] = true
+    pokerBoardOf0[42] = true
+    pokerBoardOf0[4] = true
+    pokerBoardOf0[34] = true
+    pokerBoardOf0[25] = true
+  }
+  when {
+    ticks 6
+  }
+  expect {
+    (pokerStrength1[0] >> 28) == 4
+    (pokerStrength2[0] >> 28) == 4
+    pokerStrength2[0] > pokerStrength1[0]
+  }
+}
+
+// The categories are ordered, and a flush beats a straight though it holds a lower card.
+test "a stronger category beats a weaker hand whatever the cards" {
+  given {
+    pokerHeld1Of0[1] = true
+    pokerHeld1Of0[8] = true
+    pokerHeld2Of0[34] = true
+    pokerHeld2Of0[27] = true
+    pokerHeld3Of0[12] = true
+    pokerHeld3Of0[38] = true
+    pokerBoardOf0[10] = true
+    pokerBoardOf0[11] = true
+    pokerBoardOf0[3] = true
+    pokerBoardOf0[25] = true
+    pokerBoardOf0[22] = true
+  }
+  when {
+    ticks 6
+  }
+  expect {
+    (pokerStrength1[0] >> 28) == 5
+    (pokerStrength2[0] >> 28) == 4
+    (pokerStrength3[0] >> 28) == 3
+    pokerStrength1[0] > pokerStrength2[0]
+    pokerStrength2[0] > pokerStrength3[0]
+  }
+}

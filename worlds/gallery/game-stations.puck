@@ -22,7 +22,7 @@
 //     body order wants the cards, and a world whose stations play chess against themselves passes each station's
 //     `autoplay` (the chess station's `chessStationState`); a chair plays for whoever holds it, a local seat or a seat
 //     playing from another machine;
-//   - and sizing its population for every body its stations may stand at once: `gameStationBodies` a station.
+//   - and sizing its population for every body its stations may stand at once: `gameStationRoomBodies(count)`.
 //
 // The console names a station by its place in the list, 0 for the first: `station.game 0 klondike`,
 // `chess.move 0 11 27`, `klondike.deal 0`, `sudoku.move 0 1 7`, `crazy-eights.play 0 1 38`, `hearts.play 0 1 27`,
@@ -32,8 +32,10 @@ import "../standard/inter"
 import "../standard/games/chess/station"
 import "../standard/games/cards/klondike-station"
 import "../standard/games/cards/freecell-station"
+import "../standard/games/cards/spider-station"
 import "../standard/games/cards/crazy-eights-station"
 import "../standard/games/cards/hearts-station"
+import "../standard/games/cards/poker-station"
 import "../standard/games/sudoku/station"
 import "../standard/games/tic-tac-toe/station"
 import "../standard/games/checkers/station"
@@ -111,6 +113,18 @@ let gameStationCatalog = [
     description: "Race your fifteen checkers home by the dice and bear them off first.\nHit a lone checker to send it back; double to raise the stake."
     emblem: "backgammonEmblem"
   }
+  {
+    id: "spider"
+    title: "SPIDER"
+    description: "Build runs of one suit down from king to ace across ten columns.\nEach finished run leaves the table; clear all eight to win."
+    emblem: "spiderEmblem"
+  }
+  {
+    id: "poker"
+    title: "POKER"
+    description: "No-limit Texas hold'em for up to four, the computer in any empty chair.\nBet, raise or fold through four rounds; the best five of seven cards takes the pot."
+    emblem: "pokerEmblem"
+  }
 ]
 let gameStationSudoku = 3
 let gameStationCrazyEights = 4
@@ -120,6 +134,12 @@ let gameStationHearts = 7
 let gameStationGo = 8
 let gameStationSternhalma = 9
 let gameStationBackgammon = 10
+let gameStationSpider = 11
+let gameStationPoker = 12
+
+// The suits Spider is dealt in at every station (1, 2 or 4), the authored table parameter of its rules and the faces of
+// its cards.
+let gameStationSpiderSuits = 4
 
 // The ticks the pieces must stay at rest after a move before the board is judged.
 let chessGameSettleTicks = 9
@@ -129,8 +149,15 @@ let chessGameSettleTicks = 9
 // (../standard/games/cards/crazy-eights-station.puck), since its holodeck stands one game's tokens at a time (the
 // solitaires' and Hearts' 52 cards with their markers, chess's 32 pieces, ../standard/games/chess/station.puck,
 // checkers' 24 men with their 24 crowns, Sternhalma's 40 marbles and backgammon's 30 checkers with a body for each die's
-// face and the cube's stake are fewer).
+// face and the cube's stake are fewer). Spider's 104 cards and its two markers stand `gameStationSpiderBodies` more than
+// that, but only at the `gameStationSpiderTables` stations of a room that may show Spider at once, since every body a
+// world holds costs each rule that sweeps the bodies a binding (the time field's `time-field-body-rate` prices the whole
+// room's bodies at one field's change): a room reserves `gameStationRoomBodies(count)`.
 let gameStationBodies = 56
+let gameStationSpiderBodies = 50
+let gameStationSpiderTables = 1
+function gameStationRoomBodies(count) = gameStationBodies * count +
+  gameStationSpiderBodies * minimum(count, gameStationSpiderTables)
 let gameStationChessBodies = 32
 
 // The station the isolated root stands: at the origin, its creation's floor on the root's floor.
@@ -146,7 +173,7 @@ let rootStation = { id: "station", at [0, -0.5, 0] }
 // then chess (the judge reads the settled pieces, the doors and the play write the cells, and the holodeck stands the
 // bodies where the cells say), then Klondike's and FreeCell's glass, chair and status line, Sudoku's, Crazy Eights' seats, racks and status
 // line, tic-tac-toe's and checkers'. Each station boots choosing a game, or on the game `start` names (chess, where the stations
-// play chess against themselves). Size the world's population for `gameStationBodies` per station.
+// play chess against themselves). Size the world's population for `gameStationRoomBodies` of its stations.
 template gameStationSet(stations, autoplay = null, start = null) {
   let first = (start != null) ? start : ((autoplay != null) ? 0 : -1)
   commands: gameStationSetCommands(stations)
@@ -157,8 +184,10 @@ template gameStationSet(stations, autoplay = null, start = null) {
   }
   klondikeStationSet(stations: stations)
   freecellStationSet(stations: stations)
+  spiderStationSet(stations: stations, suits: gameStationSpiderSuits)
   crazyEightsStationSet(stations: stations)
   heartsStationSet(stations: stations)
+  pokerStationSet(stations: stations)
   chessStationSet(stations: stations)
   checkersStationSet()
   sternhalmaStationSet()
@@ -189,7 +218,9 @@ template gameStationSet(stations, autoplay = null, start = null) {
           concat(
             chessStationPaints(surface, index),
             crazyEightsStationPaints(surface, index),
-            heartsStationPaints(surface, index)
+            heartsStationPaints(surface, index),
+            spiderStationPaints(surface, index),
+            pokerStationPaints(surface, index)
           )
         )
       )
@@ -218,8 +249,10 @@ template gameStationSet(stations, autoplay = null, start = null) {
     backgammonStationSpots()
     klondikeSlotsGraph()
     freecellSlotsGraph()
+    spiderSlotsGraph()
     crazyEightsSlotsGraph()
     heartsSlotsGraph()
+    pokerSlotsGraph()
     world {
       gameStationState(stations: stations, catalog: gameStationCatalog, start: first)
       chessGameState(
@@ -232,9 +265,11 @@ template gameStationSet(stations, autoplay = null, start = null) {
       cardStationState(stations: stations)
       klondikeStationState(stations: stations)
       freecellStationState(stations: stations)
+      spiderStationState(stations: stations, suits: gameStationSpiderSuits)
       sudokuStationState(stations: stations)
       crazyEightsStationState(stations: stations)
       heartsStationState(stations: stations)
+      pokerStationState(stations: stations)
       ticTacToeStationState(stations: stations)
       checkersStationState(stations: stations)
       goStationState(stations: stations)
@@ -247,14 +282,17 @@ template gameStationSet(stations, autoplay = null, start = null) {
     chessSearch(name: $"chessComputerSearch-{station.id}", index: index)
   }
 
-  cardStationRules(games: [1, 2, gameStationCrazyEights, gameStationHearts])
+  cardStationRules(games: [1, 2, gameStationCrazyEights, gameStationHearts, gameStationPoker])
   cardPatterns()
   klondikeGame()
   freecellGame()
+  spiderGame()
   crazyEightsGame(seats: 4)
   crazyEightsComputer(seats: 4)
   heartsGame()
   heartsComputer()
+  pokerGame(seats: 4)
+  pokerComputer(seats: 4)
 
   gameStationRules(stations: stations, catalog: gameStationCatalog)
 
@@ -272,9 +310,11 @@ template gameStationSet(stations, autoplay = null, start = null) {
 
   klondikeStationRules(row: 1)
   freecellStationRules(row: 2)
+  spiderStationRules(row: gameStationSpider, count: length(stations), tables: gameStationSpiderTables)
   sudokuStationRules(game: gameStationSudoku)
   crazyEightsStationRules(game: gameStationCrazyEights)
   heartsStationRules(game: gameStationHearts)
+  pokerStationRules(game: gameStationPoker)
   ticTacToeStationRules(game: gameStationTicTacToe)
   checkersStationRules(game: gameStationCheckers)
   goStationRules(game: gameStationGo, count: length(stations))
@@ -297,7 +337,7 @@ template gameStationRoom(
   start = null
 ) {
   bodies {
-    capacity: (12 + (gameStationBodies * length(stations)) + extraBodies)
+    capacity: (12 + gameStationRoomBodies(length(stations)) + extraBodies)
     localSeats: seats
     networkPlayers: 8
     seatSpawns [hero, rival]
@@ -353,9 +393,11 @@ function gameStationSetCommands(stations) = concat(
   chessCommands(stations),
   klondikeCommands(stations),
   freecellCommands(stations),
+  spiderCommands(stations),
   sudokuCommands(stations),
   crazyEightsCommands(stations),
   heartsCommands(stations),
+  pokerCommands(stations),
   ticTacToeCommands(stations),
   checkersCommands(stations),
   goCommands(stations),

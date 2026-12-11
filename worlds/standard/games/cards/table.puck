@@ -4,7 +4,9 @@
 // rules of play.
 //
 // A game is named by a record (`game`): `rows`, the prefix of its rows (`crazyEights`), and `rules`, the prefix of its
-// rules (`crazy-eights`). Every row is `<game><Name>`, one cell a table keyed 0, 1, ... and swept by
+// rules (`crazy-eights`), and for a game over more or fewer than the deck's 52 cards `cards`, how many its tables hold,
+// and `deck`, the table row whose keys 0 to `cards` - 1 its public piles hold (`cardDeck` by default; a game that hides
+// a card gives each table a deck of its own, 52 cards, as below). Every row is `<game><Name>`, one cell a table keyed 0, 1, ... and swept by
 // `forEach: <game>Table`, so one set of rules plays every table and a change at one table wakes that table's bindings
 // alone. A table:
 //
@@ -54,6 +56,10 @@ let cardTableFields = [
   { name: "Clock", value: 0 }
 ]
 
+// How many cards a game's tables hold, and the row whose keys a public pile of them holds.
+function cardTableCards(game) = game.cards ?? 52
+function cardTableDeck(game) = game.deck ?? "cardDeck"
+
 // The rows every seat keeps keyed by table: its match score, and, for a game with hands, how many cards its hand held
 // when it was last sorted (-1 for not yet this deal).
 let cardSeatFields = ["Score"]
@@ -82,7 +88,8 @@ rule template cardTableUnchanged(t, seats) {}
 // A game's state for `count` tables of `seats` seats, inside the world's `state.world` block beside the deck's
 // (cardDeckState): the tables, each playing from the start unless `playing` is 0; the shared fields and the game's own
 // (`fields`, each `{ name, value }`); the pace (`pace`, the ticks a computer or a finished trick waits), whether each hand
-// deals itself (`auto`) and the score that ends a match (`target`); each table's deck and stock (`stock`: "public",
+// deals itself (`auto`), the score that ends a match (`target`) and the one each seat's score starts a match at
+// (`score`); each table's deck and stock (`stock`: "public",
 // "sealed" or "counted"); and each seat's player (`players`, each table's principals, "" for none), rows (`seatFields`
 // beside the shared ones), computer (`computers`, the seats it plays at every table, and the rows it works in, none when
 // `computer` is false), hand of up to `hand` cards (none when 0, which leaves out the rows that sort one) and inbox
@@ -106,7 +113,8 @@ template cardTableState(
   playing = 1,
   pace = 30,
   auto = 0,
-  target = 100
+  target = 100,
+  score = 0
 ) {
   table $"{game.rows}Table" capacity(count) = map(range(0, count), t => playing)
   for field in concat(cardTableFields, fields) {
@@ -118,7 +126,10 @@ template cardTableState(
 
   let hides = stock != "public" or hand > 0
   if not hides {
-    pile $"{game.rows}StockOf"[count] of cardDeck capacity(52) = map(range(0, 52), k => $"{k}")
+    pile $"{game.rows}StockOf"[count] of $"{cardTableDeck(game)}" capacity(cardTableCards(game)) = map(
+      range(0, cardTableCards(game)),
+      k => $"{k}"
+    )
   } else {
     cardTableDecks(name: $"{game.rows}CardsOf", count: count)
     if stock == "public" {
@@ -147,7 +158,10 @@ template cardTableState(
       principal = cardSeatPlayer(players, t, s)
     }
     for field in concat(cardSeatFields, (hand > 0) ? cardHandFields : [], seatFields) {
-      table $"{game.rows}{field}{s}" capacity(count) = map(range(0, count), t => (field == "Sorted") ? -1 : 0)
+      table $"{game.rows}{field}{s}" capacity(count) = map(
+        range(0, count),
+        t => (field == "Sorted") ? -1 : ((field == "Score") ? score : 0)
+      )
     }
     if computer {
       table $"{game.rows}Computer{s}" capacity(count) = map(range(0, count), t => contains(computers, s) ? 1 : 0)
@@ -263,7 +277,9 @@ template cardTableGather(game, sources, stock = "public", perTick = 4) {
 template cardTableShuffle(game, seats, onShuffle = cardTableUnchanged, hands = true) {
   rule $"{game.rules}-shuffle" {
     forEach: $"{game.rows}Table"
-    when cardTablePlaying(game, $each) and $"{game.rows}Stage"[$each] == 1 and count($"{game.rows}StockOf"[$each]) == 52
+    when cardTablePlaying(game, $each) and $"{game.rows}Stage"[$each] == 1 and count($"{game.rows}StockOf"[$each]) == cardTableCards(
+        game
+      )
     transaction {
       shuffle $"{game.rows}StockOf"[$each] with $"{game.rows}Stream"
       $"{game.rows}Stage"[$each] = 2
