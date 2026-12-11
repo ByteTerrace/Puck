@@ -119,7 +119,7 @@ The legacy zero PRG-RAM-size convention produces a diagnostic explaining its
 
 A board sees the PPU's whole window below $3F00 with the console's nametable
 RAM, and routes nametable accesses to a page of it or to its own memory. A board
-that times on bus edges (`IHgdMapper.TimesOnEdges`: MMC1 and MMC3) also observes
+that times on bus edges (`HgdBoard.TimesOnEdges`: MMC1 and MMC3) also observes
 every PPU address and M2 edge and drives an IRQ line, and the machine calls
 those members for no other board. A board exposes the battery-backed RAM a save
 file keeps and maps its ROM banks into windows (four 8 KiB PRG, eight 1 KiB

@@ -10,6 +10,7 @@ public sealed class HgdMachine : ISnapshotableMachine {
     private readonly HgdMachineIdentity m_identity;
     private readonly ISnapshotable[] m_components;
     private readonly bool m_boardTimes;
+    private readonly bool m_wholeCycles;
 
     private readonly string[] m_componentNames = ["clock", "cpu", "dma", "bus", "ppu", "nametables", "apu", "controllers", "mapper"];
     private readonly StateWriter m_writer = new();
@@ -26,6 +27,7 @@ public sealed class HgdMachine : ISnapshotableMachine {
         m_boardTimes = mapper.TimesOnEdges;
 
         Clock = new(configuration: configuration);
+        m_wholeCycles = Clock.StepsWholeCycles;
         Nametables = new();
         Ppu = new(
             mapper: mapper,
@@ -104,14 +106,104 @@ public sealed class HgdMachine : ISnapshotableMachine {
     /// <exception cref="OverflowException">The accumulated run target exceeds <see cref="ulong.MaxValue"/>.</exception>
     public void RunCycles(ulong masterTicks) {
         Clock.AddBudget(masterTicks: masterTicks);
-        while (true) {
-            Clock.SkipQuietTicks();
-            if (Clock.MasterTicks >= Clock.RunTargetCycles) {
+        // Up to the next falling edge tick by tick, then whole CPU cycles, then the rest of the budget tick by tick.
+        while (Clock.CpuPhase != 0) {
+            if (!StepEventTick()) {
                 return;
             }
-            StepMasterTick();
+        }
+        if (m_wholeCycles) {
+            var cycles = ((Clock.RunTargetCycles - Clock.MasterTicks) / ((ulong)Clock.CpuDivider));
+
+            if (cycles != 0) {
+                if (m_boardTimes) {
+                    RunWholeCycles<TimedBoard>(cycles: cycles);
+                } else {
+                    RunWholeCycles<UntimedBoard>(cycles: cycles);
+                }
+            }
+        }
+        while (StepEventTick()) { }
+    }
+    // Steps the next tick that does anything, after the quiet ticks before it; false, having stepped nothing, when the
+    // run target is reached first.
+    private bool StepEventTick() {
+        Clock.SkipQuietTicks();
+        if (Clock.MasterTicks >= Clock.RunTargetCycles) {
+            return false;
+        }
+        StepMasterTick();
+
+        return true;
+    }
+    // Whole CPU cycles from a falling edge, each the events StepMasterTick runs over its ticks in the same order: the
+    // first dot, M2's rise, the second dot, the read point, the third dot, and the falling edge, whose board IRQ sample
+    // comes before a dot that ends on the same tick (Clock.StepsWholeCycles holds that order for every phase).
+    private void RunWholeCycles<TBoard>(ulong cycles) where TBoard : struct, IBoardTiming {
+        var apu = Apu;
+        var audio = Audio;
+        var bus = Bus;
+        var cpu = Cpu;
+        var dma = Dma;
+        var mapper = Bus.Mapper;
+        var ppu = Ppu;
+        var cpuDivider = ((ulong)Clock.CpuDivider);
+        var ppuDivider = ((ulong)Clock.PpuDivider);
+        var firstDot = (ppuDivider - ((ulong)Clock.PpuPhase));
+        var riseHalfTick = ((2 * ((ulong)Clock.RiseTickInCycle)) - ((ulong)Clock.RiseHalfTickLead));
+        var dotOnFall = (Clock.PpuPhase == 0);
+        var start = Clock.MasterTicks;
+
+        for (var cycle = 0UL; (cycle < cycles); ++cycle) {
+            var tick = (start + (cycle * cpuDivider));
+            bool boardIrq;
+
+            ppu.StepDot(masterTick: (tick + firstDot));
+            cpu.Nmi = ppu.NmiOutput;
+            if (TBoard.Times) {
+                mapper.ObserveM2(high: true, masterHalfTick: ((2 * tick) + riseHalfTick));
+            }
+            ppu.StepDot(masterTick: ((tick + firstDot) + ppuDivider));
+            cpu.Nmi = ppu.NmiOutput;
+            dma.Step(
+                apu: apu,
+                bus: bus,
+                cpu: cpu
+            );
+            if (dotOnFall) {
+                boardIrq = (TBoard.Times && mapper.Irq);
+                ppu.StepDot(masterTick: ((tick + firstDot) + (2 * ppuDivider)));
+                cpu.Nmi = ppu.NmiOutput;
+            } else {
+                ppu.StepDot(masterTick: ((tick + firstDot) + (2 * ppuDivider)));
+                cpu.Nmi = ppu.NmiOutput;
+                boardIrq = (TBoard.Times && mapper.Irq);
+            }
+            bus.CommitWrite();
+            cpu.Irq = ((boardIrq && mapper.Irq) || apu.Irq);
+            cpu.Nmi = ppu.NmiOutput;
+            cpu.CompleteCycle();
+            apu.StepCpuCycle();
+            audio.Sample(apu: apu);
+            if (TBoard.Times) {
+                mapper.ObserveM2(high: false, masterHalfTick: (2 * (tick + cpuDivider)));
+            }
+        }
+        Clock.AdvanceCycles(cycles: cycles);
+    }
+
+    private interface IBoardTiming {
+        static abstract bool Times {
+            get;
         }
     }
+    private readonly struct TimedBoard : IBoardTiming {
+        public static bool Times => true;
+    }
+    private readonly struct UntimedBoard : IBoardTiming {
+        public static bool Times => false;
+    }
+
     /// <summary>Advances the reference clock one tick. M2's rise reaches the board half a tick before a dot that ends on
     /// the same tick; the cycle's transaction (the CPU's or the DMA unit's) runs at the read point in the middle of M2's
     /// high phase, after that tick's dot, and its write, if any, lands as M2 falls, followed by the interrupt sampling,

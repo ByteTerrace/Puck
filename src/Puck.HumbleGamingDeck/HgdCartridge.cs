@@ -64,7 +64,7 @@ public sealed class HgdCartridge {
     }
     /// <summary>Creates the header's board with private writable memory over this image, at its power-on state.</summary>
     /// <returns>The independent NROM, MMC1 or MMC3 board.</returns>
-    public IHgdMapper CreateMapper() =>
+    public HgdBoard CreateMapper() =>
         Header.Mapper switch {
             1 => new HgdMmc1(cartridge: this),
             4 => new HgdMmc3(cartridge: this),

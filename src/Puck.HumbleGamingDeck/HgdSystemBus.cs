@@ -27,7 +27,7 @@ public sealed class HgdSystemBus : ISnapshotable {
     /// <param name="dma">The DMA unit a $4014 write starts.</param>
     /// <param name="workRamFill">The power-up byte for all 2 KiB of work RAM.</param>
     /// <exception cref="ArgumentNullException">Any component is <see langword="null"/>.</exception>
-    public HgdSystemBus(IHgdMapper mapper, HgdPpu ppu, HgdApu apu, HgdControllers controllers, HgdDma dma, byte workRamFill = 0) {
+    public HgdSystemBus(HgdBoard mapper, HgdPpu ppu, HgdApu apu, HgdControllers controllers, HgdDma dma, byte workRamFill = 0) {
         ArgumentNullException.ThrowIfNull(argument: mapper);
         ArgumentNullException.ThrowIfNull(argument: ppu);
         ArgumentNullException.ThrowIfNull(argument: apu);
@@ -43,7 +43,7 @@ public sealed class HgdSystemBus : ISnapshotable {
     }
 
     /// <summary>Gets the board that owns $4020-$FFFF.</summary>
-    public IHgdMapper Mapper {
+    public HgdBoard Mapper {
         get;
     }
     /// <summary>Gets the last value driven on the CPU data bus.</summary>

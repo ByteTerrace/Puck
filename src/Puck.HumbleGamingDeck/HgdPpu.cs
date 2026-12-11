@@ -27,7 +27,7 @@ public sealed partial class HgdPpu : ISnapshotable {
     // falls, two dots before the pipeline sees it. https://www.nesdev.org/wiki/PPU_registers#PPUMASK
     private const int MaskDelayDots = 2;
 
-    private readonly IHgdMapper m_mapper;
+    private readonly HgdBoard m_mapper;
     private readonly bool m_boardTimes;
     private readonly HgdNametableRam m_nametables;
 
@@ -70,7 +70,7 @@ public sealed partial class HgdPpu : ISnapshotable {
     /// <param name="nametables">The console's nametable RAM, whose pages the board selects.</param>
     /// <exception cref="ArgumentNullException"><paramref name="mapper"/> or <paramref name="nametables"/> is
     /// <see langword="null"/>.</exception>
-    public HgdPpu(IHgdMapper mapper, HgdNametableRam nametables) {
+    public HgdPpu(HgdBoard mapper, HgdNametableRam nametables) {
         ArgumentNullException.ThrowIfNull(argument: mapper);
         ArgumentNullException.ThrowIfNull(argument: nametables);
 
@@ -251,28 +251,32 @@ public sealed partial class HgdPpu : ISnapshotable {
             m_mask = m_maskWritten;
         }
         m_masterTick = masterTick;
-        if (RenderingLine) {
+
+        var line = m_line;
+
+        if (line < Height) {
             if (RenderingEnabled) {
-                StepRenderingDot();
+                StepVisibleDot();
+            } else if (((uint)(m_dot - 1)) < Width) {
+                EmitBackdrop(x: (m_dot - 1));
             }
-            if ((m_line < Height) && (m_dot >= 1) && (m_dot <= Width)) {
-                EmitPixel(x: (m_dot - 1));
+        } else if (line == PreRenderLine) {
+            if (RenderingEnabled) {
+                StepPreRenderDot();
             }
-        }
-        if (m_dot == 1) {
-            if (m_line == VblankLine) {
-                if (!m_suppressVblank) {
-                    m_vblank = true;
-                }
-                m_suppressVblank = false;
-                m_frame.CopyTo(array: m_completedFrame, index: 0);
-                ++m_frameIndex;
-            } else if (m_line == PreRenderLine) {
+            if (m_dot == 1) {
                 m_vblank = false;
                 m_spriteZeroHit = false;
                 m_spriteOverflow = false;
                 m_warmingUp = false;
             }
+        } else if ((line == VblankLine) && (m_dot == 1)) {
+            if (!m_suppressVblank) {
+                m_vblank = true;
+            }
+            m_suppressVblank = false;
+            m_frame.CopyTo(array: m_completedFrame, index: 0);
+            ++m_frameIndex;
         }
         AdvancePosition();
     }
@@ -299,6 +303,7 @@ public sealed partial class HgdPpu : ISnapshotable {
         ) {
             throw new InvalidDataException(message: "Snapshot PPU position or sprite pipeline is out of range.");
         }
+        BuildSpriteLine();
     }
 
     private byte PaletteMask => (((m_mask & 1) != 0) ? ((byte)0x30) : ((byte)0x3F));
@@ -341,13 +346,21 @@ public sealed partial class HgdPpu : ISnapshotable {
         }
     }
     private void AdvancePosition() {
+        var dot = (m_dot + 1);
+
+        if (dot < 340) {
+            m_dot = dot;
+
+            return;
+        }
         // The pre-render line's last dot is skipped on odd frames while rendering is enabled; the skip follows the value
         // last written to $2001 rather than the pipeline's delayed copy.
-        if ((m_line == PreRenderLine) && (m_dot == 339) && m_oddFrame && ((m_maskWritten & 0x18) != 0)) {
-            m_dot = 340;
+        if ((dot == 340) && (m_line == PreRenderLine) && m_oddFrame && ((m_maskWritten & 0x18) != 0)) {
+            dot = DotsPerLine;
         }
-        ++m_dot;
-        if (m_dot < DotsPerLine) {
+        if (dot < DotsPerLine) {
+            m_dot = dot;
+
             return;
         }
 

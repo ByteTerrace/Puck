@@ -63,6 +63,21 @@ public sealed class HgdClock : ISnapshotable {
     }
     /// <summary>Gets the master-tick phase within the CPU divider.</summary>
     public int CpuPhase => m_cpuPhase;
+    /// <summary>Gets the master-tick phase within the PPU divider.</summary>
+    public int PpuPhase => m_ppuPhase;
+    /// <summary>Gets whether every CPU cycle holds the same events in the same order: three dots, with M2's rise after the
+    /// first and the read point after the second, which is what <see cref="AdvanceCycles"/> lets a machine step a whole
+    /// cycle at a time by. Derived from the model's dividers and edge positions.</summary>
+    public bool StepsWholeCycles => ((m_cpuDivider == (3 * m_ppuDivider)) && (RiseTick > m_ppuDivider) && (RiseTick <= (m_ppuDivider + 1)) &&
+        (m_readTick >= (2 * m_ppuDivider)) && (m_readTick < ((2 * m_ppuDivider) + 1)));
+    /// <summary>Gets the CPU divider: master ticks per CPU cycle.</summary>
+    public int CpuDivider => m_cpuDivider;
+    /// <summary>Gets the PPU divider: master ticks per dot.</summary>
+    public int PpuDivider => m_ppuDivider;
+    /// <summary>Gets the tick within a CPU cycle, counted from 1 after the falling edge, on which M2 rises.</summary>
+    public int RiseTickInCycle => RiseTick;
+    /// <summary>Gets the rising edge's offset in half ticks before the end of its tick: 1 when it falls mid-tick.</summary>
+    public int RiseHalfTickLead => (m_m2RiseHalfTick & 1);
     /// <summary>Gets whether the tick just completed is the one after which the CPU cycle's read takes its data.</summary>
     public bool AtReadPoint => (m_cpuPhase == m_readTick);
     /// <summary>Gets the internal CPU half-cycle, distinct from the cartridge's M2 signal.</summary>
@@ -115,6 +130,13 @@ public sealed class HgdClock : ISnapshotable {
         m_masterTicks += ((ulong)skip);
         m_cpuPhase += skip;
         m_ppuPhase += skip;
+    }
+    /// <summary>Advances whole CPU cycles from a falling edge, as stepping each of their ticks through
+    /// <see cref="StepTick"/> would: both phases come back to where they stand, since the CPU divider is a multiple of the
+    /// PPU's.</summary>
+    /// <param name="cycles">The CPU cycles the caller has run, each from one falling edge to the next.</param>
+    public void AdvanceCycles(ulong cycles) {
+        m_masterTicks += (cycles * ((ulong)m_cpuDivider));
     }
     /// <inheritdoc/>
     public void SaveState(StateWriter writer) {
