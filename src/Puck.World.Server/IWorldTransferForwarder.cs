@@ -32,7 +32,13 @@ public interface IWorldTransferForwarder {
     /// <param name="mobility">The traveler credential.</param>
     /// <param name="present">Whether the source attends to the traveler.</param>
     void SetTravelerPresence(WorldServer source, in WorldMobilityIdentity mobility, bool present);
-    /// <summary>Forwards one intent addressed to a departed traveler incarnation.</summary>
+    /// <summary>Forwards one intent addressed to a departed traveler incarnation, without its stamp
+    /// (<see cref="WorldAcceptedInput.Unstamped"/>): its seat stamped it for <paramref name="source"/>'s ticks.</summary>
+    /// <param name="source">The authority whose committed onward route is followed.</param>
+    /// <param name="mobility">The traveler credential.</param>
+    /// <param name="submission">The intent as it reached <paramref name="source"/>.</param>
+    /// <param name="reason">The named refusal on failure.</param>
+    /// <returns><see langword="true"/> when the intent was accepted.</returns>
     bool TryForwardIntent(WorldServer source, in WorldMobilityIdentity mobility, in IntentSubmission submission, out string reason);
     /// <summary>Forwards one typed submission addressed to a departed traveler incarnation, preserving its caller
     /// operation id; its typed result reaches <paramref name="completion"/> exactly once when it reached an authority

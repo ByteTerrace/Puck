@@ -209,8 +209,8 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
     /// <exception cref="IndexOutOfRangeException"><paramref name="part"/> names no part.</exception>
     public long StateCorrectionsOf(int part) => m_partCorrections[part];
     /// <summary>Returns the corrections since boot whose batches differed from a replay's for one cause, whether or not
-    /// the body also differed: 0, the authority's answer named another batch held at the continuation's tick; 1, the
-    /// path scheduled a tick under another lead; 2, under the same lead a batch fell on another tick.</summary>
+    /// the body also differed: 0, the authority's answer named another batch held at the continuation's tick; 1, a batch
+    /// the path took on its stamp had not reached the authority by then, so a replay takes it later.</summary>
     /// <param name="cause">The 0-based cause.</param>
     /// <returns>The corrections.</returns>
     /// <exception cref="IndexOutOfRangeException"><paramref name="cause"/> names no cause.</exception>
@@ -218,7 +218,7 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
 
     /// <inheritdoc/>
     /// <remarks>Invariant: everything a seat holds of its prediction (the cached answer, the path, the trail of tips, the
-    /// correction, the leads, the sent batches and the clock its input is timed by) was taken in one delivery span of one authority's
+    /// correction, the sent batches with their lead and stamps, and the clock its input is read against) was taken in one delivery span of one authority's
     /// mirror, of one incarnation of the body. This is the one door every prediction passes: it binds the seat to the
     /// span and body it reads before anything is read or answered (<see cref="Bind"/>), forgets all of it when either
     /// moved, and refuses an answer whose span moved while it was computed.</remarks>

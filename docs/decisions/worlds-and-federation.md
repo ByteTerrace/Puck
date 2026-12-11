@@ -708,8 +708,9 @@ authority's mirror and the incarnation of its body: a restore, a cut or a new
 body replaces the span while the endpoint, the index and the seat clock can
 stand, and every tick of the replaced span is another timeline's, so the one
 door every prediction passes (`WorldSeatPrediction.TryPredict`) forgets the
-cached answer, the path, the trail of tips, the correction, the leads, the sent
-batches and the seat clock's anchors at that move (`WorldSeatSentInput.Restart`),
+cached answer, the path, the trail of tips, the correction, the sent batches,
+the lead, the last stamp and the seat clock's anchors at that move
+(`WorldSeatSentInput.Restart`),
 even when the seat is bound to no route between the two spans, and refuses an
 answer whose span moved while it was computed. `WorldSeatPredictionSpanLawTests`
 restores a checkpoint under a predicting traveller seat to prove it.
@@ -1491,26 +1492,59 @@ retirement across a socket. What the design leaves unbuilt or unshown is in
 A seat joined to an authority in another process plays as it plays locally,
 and each defect the headless pair showed is fixed at its cause.
 
-**Input arrives without a backlog, is re-timed at the door and is never
-dropped silently** (`WorldTick.ApplyFederatedIntents`, the one place a remote
-batch enters the tick). The client writes each batch as it is made and waits
-for no acknowledgement, since the answer returns in deliveries
+**Input arrives without a backlog, waits for the tick it was stamped for and
+is never dropped silently** (`WorldTick.ApplyFederatedIntents`, the one place a
+remote batch enters the tick). The client writes each batch as it is made and
+waits for no acknowledgement, since the answer returns in deliveries
 (`WorldInputAnswer`); batches are never merged or replaced, because one can
 carry a pointer's movement or a return to neutral with no event to mark it.
-The authority decides when a remote input happened: a claimed capture time
+
+The authority never rolls back, so a remote seat's input waits for its tick.
+The seat stamps each batch, and every event in it, for the authority tick its
+own prediction shows it at: the seat clock plus its lead, with each event's
+offset inside that tick (`WorldSeatSentInput.Stamp`, the one writer of a
+stamp). Stamps never go back while the seat sends to one span of one
+authority under one owner incarnation, so a lead that shrinks holds the stamp
+while the clock catches up, and events stamped for a held tick keep their
+order inside it. The authority queues each packet with the tick it arrived for
+(`WorldTick.PublishFederatedIntent`), holds one stamped ahead, with every
+packet behind it, until its stamped tick, and admits it there with its offsets
+intact (`world.tick.federated-held`). One that arrives after its tick is taken
+on the tick it arrives for, and the door decides its time: a claimed capture
 inside the world's lateness allowance
-(`WorldInputHistory.MaximumLatenessSeconds`) in an interval it still holds is
-kept, and any other is moved to the tick that applies it, at or after the
-stream's last event, so events stay in order. A world that wants remote timing
-honoured more exactly authors a larger allowance and accepts that a player may
-act on what it let them see. A batch naming an epoch the authority has left is
-dropped; a current-epoch batch refused for any reason but permission resets
-that input owner into a new epoch the client continues from. **Invariant:**
-every event a remote seat sends in the current epoch is applied once, in order,
-or its stream restarts and says so; the door is the only caller of the
-admission for a remote batch, and its refusal branch has no path past the
-reset. A seat submits once per delivery; the authority repeats the held image
-on each tick, so a world stepping several times per delivery loses no input.
+(`WorldInputHistory.MaximumLatenessSeconds`, zero unless authored) in an
+interval it still holds is kept, and any other is moved to the admitting tick,
+at or after the stream's last event (`world.tick.federated-retimed`). A stamp
+more than a second past the admitting tick
+(`WorldInputInterval.MaximumLeadTicks`, which the seat also never passes) is
+refused and restarts the owner's input (`world.tick.federated-ahead`), so no
+sender grows the queue or claims a time further ahead. A stamp names the ticks
+of the authority it was sent to, so an intent forwarded to a traveller's next
+authority goes without one (`WorldAcceptedInput.Unstamped`) and is taken as
+late. The tape records each tick's queue, held packets with their stamps, so a
+replay decides the same.
+
+Each answer names the tick it took a batch in and how long that batch waited
+there (`WorldInputAnswer.Wait`): the tick the batch arrived for, less the seat
+clock tick it was sent at, is its transit, the clocks' offset and the link's
+delay in one measured figure that no stamp moves. The seat's lead is the
+greatest transit among its last answered batches
+(`WorldSeatSentInput.TransitWindow`), so it rises at once to cover a late
+batch and settles as late ones leave the window; with no answer timed yet a
+batch is stamped for the tick after the latest delivered one and is taken late.
+The seat's own body answers a press at once whatever the stamp, since it is
+predicted, so stamping ahead costs no felt delay.
+
+A batch naming an epoch the authority has left is dropped; a current-epoch
+batch refused for any reason but permission resets that input owner into a new
+epoch the client continues from. **Invariant:** the authority's state is a
+function of the admitted inputs at their admitted ticks, and every event a
+remote seat sends in the current epoch is applied once, in order, or its
+stream restarts and says so. The door is the only caller of the admission for
+a remote batch, it admits a batch on its stamp or later and never before, and
+its refusal branch has no path past the reset. A seat submits once per
+delivery; the authority repeats the held image on each tick, so a world
+stepping several times per delivery loses no input.
 
 **Admission says what kind of arrival it admits.** An admission row
 (`WorldAdmissionEntry`) names the kinds it admits, windows, visitors or both,
@@ -1535,8 +1569,10 @@ follow it with no second path. A replaced path is a correction the player sees
 only where it holds another pose for the tick last presented; it reaches the
 frame as a numbered `WorldPredictionCorrection`, eased out over the seat's lead
 by the delivered bodies' render-error easer, and snaps past the world's
-`motion.maxSmoothError`. The lead is measured, not mapped: the least of the
-recent answers' authority tick less the seat-clock tick the batch was sent at.
+`motion.maxSmoothError`. The prediction takes each batch on its stamp and
+reaches the tick an input sent now is stamped for, so it infers no schedule;
+the seat's map of its clock onto the authority's (`WorldAuthorityClock`) is a
+reading of their drift for `world.prediction`, and no stamp is taken from it.
 `world.prediction` and each benchmark chapter count the presented corrections.
 A presentation-tier stream seals each delivery with a digest of what its
 recipient must hold (`WorldProjectionProvenance.Check`, `WorldProjectionDigest`,

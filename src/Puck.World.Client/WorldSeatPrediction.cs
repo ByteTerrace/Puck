@@ -69,11 +69,11 @@ public interface IWorldSeatPrediction {
 /// was sent at, is the batch's transit: the clocks' offset and the link's delay in one measured figure. The lead is the
 /// greatest transit among the last <see cref="TransitWindow"/> answered batches, so it rises at once to cover a late
 /// batch and settles only as the late ones leave the window.</para>
-/// <para>The invariant: stamps never go back while the seat sends to one span of one authority under one owner
-/// incarnation, and never pass <see cref="WorldInputInterval.MaximumLeadTicks"/> beyond the tick after the latest one
+/// <para>The invariant: stamps never go back while the seat sends to one span of one authority, across its owner
+/// incarnations, and never pass <see cref="WorldInputInterval.MaximumLeadTicks"/> beyond the tick after the latest one
 /// delivered. A lead that shrinks therefore holds the stamp while the clock catches up, and events stamped for a held
 /// tick keep their order inside it. What enforces it: <see cref="Stamp"/> is the one writer of a batch's stamp and of the
-/// last one given, and only <see cref="Clear"/> forgets them.</para>
+/// last one given, and only <see cref="Restart"/> forgets the last one.</para>
 /// </remarks>
 public sealed class WorldSeatSentInput {
     /// <summary>The batches held: two seconds at the highest simulation rate a delivery's round trip is predicted

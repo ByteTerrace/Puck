@@ -349,10 +349,10 @@ public sealed partial class WorldTick {
                 state = new(leaseId, published.Principal, default, true);
             }
             if (state.Pending.Length >= WorldFederatedIntentState.MaximumPending) {
-                // Overflow cancels the episode; it never silently drops an unobserved edge.
+                // Overflow cancels the episode, on the tick it arrives for; it never silently drops an unobserved edge.
                 published = published with {
                     Intent = default,
-                    Input = published.Input with { Image = default, Contributions = default, Events = default, CaptureLost = true },
+                    Input = published.Input with { Image = default, Contributions = default, Events = default, CaptureLost = true, Tick = published.Tick },
                 };
                 state = state with { Pending = new[] { published } };
             } else {
