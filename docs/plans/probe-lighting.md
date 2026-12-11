@@ -1,10 +1,10 @@
 # Probe lighting: what the rebuilt scheduler still owes
 
 The probe lighting system (`SdfMeshIrradiance`, its partial files and
-`SdfMeshProbeGpuWork`) is the mesh path's indirect light. Its one priced work
-list, one publication door and one readiness verdict are built, and
-[the rendering decisions](../decisions/rendering.md#the-probe-volumes-work-list-publication-door-and-readiness)
-describe them. This plan holds what is left: three checks read in a World, the
+`SdfMeshProbeGpuWork`) is the mesh path's indirect light.
+[The rendering decisions](../decisions/rendering.md#the-probe-volumes-work-list-publication-door-and-readiness)
+describe its one priced work list, one publication door and one readiness
+verdict. This plan holds what is left: three checks read in a World, the
 merges into the change record and the light grid, two bounds that are still
 unbounded, the copies the device path still makes, and the reader defects a
 review found.

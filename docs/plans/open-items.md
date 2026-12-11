@@ -1855,7 +1855,7 @@ memory attribution, GPU instance buckets, and qualification at the bars.
   source, job-pool streaming around every view, progressive thinning,
   `materialOffset`, `stateTable` overrides, hashed `jitter`) is built in
   [the highland lab](../../worlds/debug/labs/highland.puck), whose frame bar
-  on the Steam Machine is not yet read.
+  on the Steam Machine is not yet read ([its plan](highland.md)'s step 2).
 - [medium] A `stateTable` override has no gameplay path: a rule cannot learn
   an instance's id, which only `world.view.pick` reports. A pick or contact
   that hands the id to a rule closes it.

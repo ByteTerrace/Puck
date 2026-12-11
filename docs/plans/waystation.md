@@ -104,7 +104,7 @@ A research round gathered independent sources for each mechanism. Each bullet na
 
 ## Design
 
-The mechanisms the lab needed are built. Their decisions are the weather decision's
+Each mechanism the lab needed has its home. The decisions are the weather decision's
 ([particles, shelter and coatings](../decisions/engine-design.md#weather-is-a-regions-composition-of-generic-pieces));
 [the handbook](../rendering/sdf/handbook/frame-rendering.md#the-sky-once-and-a-composite-last) describes the particle
 kernel, its births and the shelter layer; the rain recipe is `worlds/standard/rainfall.puck`

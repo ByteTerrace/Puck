@@ -2,7 +2,7 @@
 
 A cold bake ran machines out of memory, refused work it had admitted, and threw away GPU work it had already done. The owner has made this the first priority on every machine.
 
-The fix is built: one authoring pool of size-classed slots carved from the machine's free memory, a job admitted once for everything it needs through to completion, nothing admitted ever refused, and every admission reading one answer. [The residency decision](../decisions/residency.md#one-selector-passive-by-default-explicit-by-choice) describes it, from "Nothing admitted is refused" on. This plan holds the readings that judge it on each machine and the work it left open.
+The answer is one authoring pool of size-classed slots carved from the machine's free memory, a job admitted once for everything it needs through to completion, nothing admitted ever refused, and every admission reading one answer; [the residency decision](../decisions/residency.md#one-selector-passive-by-default-explicit-by-choice) describes it, from "Nothing admitted is refused" on. This plan holds the readings that judge it on each machine and the work it left open.
 
 ## Open work
 
