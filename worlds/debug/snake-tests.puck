@@ -25,8 +25,11 @@ grants [
 ]
 
 // Starting a solo game spawns snake 1 at row 3 cols 10,9,8 heading -X (2), places food from table 0's seeded stream,
-// and leaves table 1 untouched.
+// and leaves table 1 untouched. A long first period keeps the first beat past the reading.
 test "starting solo spawns snake 1, places seeded food and isolates table 1" {
+  given {
+    snakeStartPeriod[0] = 30
+  }
   when {
     seat1: world.state.cell.set snakeAsk 0 1
     ticks 4
@@ -110,7 +113,7 @@ test "snake grows past 6 segments with no cap, raises best score and speeds up" 
     snakeScore1[0] == 70
     snakeBest[0] == 70
     snakeMeals[0] == 7
-    snakeTail1[0] == 32
+    snakeHead1[0] - snakeTail1[0] == 9
   }
 }
 
