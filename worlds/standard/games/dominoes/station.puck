@@ -574,13 +574,7 @@ template dominoStationRules(game, maxPip = 6) {
   let cancel = gameStationBits.cancel
 
   // Table follows station game; first deal starts automatically.
-  rule "domino-station-follow" {
-    local shown = gameStationGame[$member] == game
-    when dominoTable[$member] != shown
-    mode: Level
-    forEach: gameStationOf
-    dominoTable[$member] = shown
-  }
+  gameStationFollow(game: { rows: "domino", rules: "domino" }, row: game)
   rule "domino-station-first-deal" {
     when dominoTable[$each] == 1 and dominoStage[$each] == 0 and dominoAsk[$each] == dominoAnswered[$each]
     mode: Level

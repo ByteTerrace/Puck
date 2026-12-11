@@ -23,6 +23,7 @@
 import "../../game-station-set"
 import "../../holodeck"
 import "../../kits"
+import "../board-station"
 import "rules"
 
 // The board's squares and its near right corner in the station's frame, and a square's centre, [x, z].
@@ -322,11 +323,39 @@ template checkersStationBoard(station, index, game) {
   )
 }
 
+// The board as the station plays it (../board-station.puck): cream from the near chair and red from the far, each
+// cursor starting on a man of its own; the squares run as the step grid's (contexts/tabletop.puck's).
+let checkersStationGrid = {
+  columns: 8
+  rows: 8
+  size: checkersStationSquare
+  x0: checkersStationX0
+  z0: checkersStationZ0
+  across: 1
+  away: 1
+  turn: "none"
+}
+function checkersStationStep(m, side, cursor, ahead, right) = boardStationGridStep(
+  checkersStationGrid,
+  side,
+  cursor,
+  ahead,
+  right
+)
+function checkersStationAim(x, z, seat) = boardStationGridAim(checkersStationGrid, x, z)
+let checkersOnStation = boardStation(
+  checkersNames with {
+    chairs [{ place: gameStationPlaces[0], seat: 1, cursor: 19 }, { place: gameStationPlaces[2], seat: 2, cursor: 44 }]
+    step: checkersStationStep
+    aim: checkersStationAim
+  }
+)
+
 // What the world holds for the stations' checkers, inside its `state.world` block: the game's tables, one a station,
 // none playing until its station shows the game (rules.puck); each station's square grid, anchored by its board
-// placement; each station's chair cursors and selections (keyed `near` and `far`) and status line's last code; each dark
-// square's ring code, which numbers its ring's ink; each body's piece (its man 0 to 23, its crown 24 on), keyed by its
-// placement; the pool's rows; and the lines every station's rules copy from.
+// placement; each station's chairs, their selections and its status line (boardStationState); each dark square's ring
+// code, which numbers its ring's ink; each body's piece (its man 0 to 23, its crown 24 on), keyed by its placement; and
+// the pool's rows.
 template checkersStationState(stations) {
   let count = length(stations)
 
@@ -336,15 +365,7 @@ template checkersStationState(stations) {
     gameStationSurface,
     checkersStationZ0
   )
-  table checkersStationCursorOf[count] capacity(2) {
-    near = 19
-    far = 44
-  }
-  table checkersStationPickedOf[count] capacity(2) {
-    near = -1
-    far = -1
-  }
-  table checkersStationStatus capacity(count) = map(range(0, count), s => -1)
+  boardStationState(board: checkersOnStation, count: count, lines: checkersStationLineTexts, picks: true)
   table checkersStationRingCodeOf[count] capacity(32) {
     for cell in checkersDarkSquares {
       $"{cell}" = checkersStationRings.rest
@@ -362,128 +383,60 @@ template checkersStationState(stations) {
     rows: checkersHoloRows
   )
 
-  // A dark square's number by its key, the inks keyed by ring code, and the status lines.
+  // A dark square's number by its key.
   table checkersStationCellNo capacity(32) {
     for cell in checkersDarkSquares {
       $"{cell}" = cell
     }
   }
-  table checkersStationLines: Text capacity(length(checkersStationLineTexts)) = checkersStationLineTexts
 }
 
-// A move through a station's mailbox (rules.puck's door): side `side` moves the man on `from` to `to`.
-rule template checkersStationAsk(side, from, to) {
-  checkersMark[$member] = side
-  checkersFrom[$member] = from
-  checkersTo[$member] = to
-  checkersRequest[$member] += 1
+// A pick: it moves the cursor to the square. On the chair's turn it selects one of its own men (any while none must jump
+// again), or moves the selected man to the square; once the game is decided it starts the next.
+rule template checkersStationPicked(m, chair, seat, cell, aimed, pointed, px, pz) {
+  local held = checkersCellOf[m][cell] ?? -1
+  local own = held >= 0 and checkersSide[held] == seat
+  local picked = checkersPickedOf[m][chair]
+  checkersCursorOf[m][chair] = cell
+  if checkersWinner[m] {
+    checkersAsk[m] += 1
+  }
+  if checkersWinner[m] == 0 and checkersTurn[m] == seat and own and checkersChain[m] < 0 {
+    checkersPickedOf[m][chair] = (picked == cell) ? -1 : cell
+  }
+  if checkersWinner[m] == 0 and checkersTurn[m] == seat and not own and picked >= 0 {
+    checkersMark[m] = seat
+    checkersFrom[m] = picked
+    checkersTo[m] = cell
+    boardDoorSend(game: checkersNames, t: m)
+    checkersPickedOf[m][chair] = -1
+  }
 }
+// While a man must jump again, its chair's selection stays on it; and a selection the board no longer holds (the man
+// moved, was taken, or the game was set out again) is let go.
+function checkersStationKept(m, chair, seat, picked) = let chained = (
+  (checkersChain[m] >= 0 and checkersTurn[m] == seat) ? (checkersPieceCellOf[m][checkersChain[m]] ?? -1) : -1
+) in
+let held = (picked >= 0) ? (checkersCellOf[m][picked] ?? -1) : -1 in
+((chained >= 0) ? chained :
+  (((held >= 0) and (checkersSide[held] == seat) and (checkersTurn[m] == seat)) ? picked : -1))
+// The status line: the side to move, one that must jump again, or the game's end.
+function checkersStationCode(m) = (checkersWinner[m] == 0) ?
+  ((checkersChain[m] >= 0) ? (checkersTurn[m] + 1) : (checkersTurn[m] - 1)) :
+(checkersWinner[m] + 3)
 
 // The stations' checkers, one set for every station after `gameStationRules`: the station's table follows what it
-// shows and the computer takes the sides whose chairs stand empty; the chairs' presses; the game's own rules
-// (rules.puck) and the computer's; then the holodeck, which stands each man where its piece is and each crown on its
-// king, and the glass. A chair's press is taken only while the station's mailbox is empty, so no request overwrites one
-// the door has not answered.
+// shows and the computer takes the sides whose chairs stand empty; the chairs' steps, picks and selections; the game's
+// own rules (rules.puck) and the computer's; then the holodeck, which stands each man where its piece is and each crown
+// on its king, and the glass.
 template checkersStationRules(game) {
-  rule "checkers-station-follow" {
-    local shown = gameStationGame[$member] == game
-    when checkersTable[$member] != shown
-    mode: Level
-    forEach: gameStationOf
-    checkersTable[$member] = shown
-  }
-  rule "checkers-station-computers" {
-    local one = 1 - gameStationChairOf[$member].near
-    local two = 1 - gameStationChairOf[$member].far
-    when checkersComputer1[$member] != one or checkersComputer2[$member] != two
-    mode: Level
-    forEach: gameStationOf
-    checkersComputer1[$member] = one
-    checkersComputer2[$member] = two
-  }
-  rule "checkers-station-new" {
-    when gameStationGame[$member] == game and gameStationFresh($member)
-    mode: Level
-    forEach: gameStationOf
-    checkersAsk[$member] += 1
-  }
-
-  for chair in gameStationDuel {
-    let side = (chair.name == "near") ? 1 : 2
-
-    // A step moves the chair's cursor a square in its own frame; the step's grid is the board's own.
-    rule $"checkers-station-step-{chair.name}" {
-      local edges = gameStationEdgesOf[$member][chair.name]
-      local ahead = ((edges & gameStationBits.ahead) != 0) - ((edges & gameStationBits.behind) != 0)
-      local right = ((edges & gameStationBits.right) != 0) - ((edges & gameStationBits.left) != 0)
-      when gameStationGame[$member] == game and (ahead or right)
-      mode: Level
-      forEach: gameStationOf
-      checkersStationCursorOf[$member][chair.name] = seatStepCellOn(
-        chair.side,
-        checkersStationCursorOf[$member][chair.name],
-        8,
-        8,
-        ahead,
-        right
-      )
-    }
-
-    // A pick: on a board square it moves the cursor there, with no pointer on the board it picks the cursor's square.
-    // On the chair's turn it selects one of its own men (any while none must jump again), or moves the selected man to
-    // the square; once the game is decided it starts the next.
-    rule $"checkers-station-pick-{chair.name}" {
-      local pointed = gameStationPointerOf[$member][chair.name]
-      local bx = gameStationCellX(pointed) - checkersStationX0
-      local bz = gameStationCellZ(pointed) - checkersStationZ0
-      local onBoard = (
-        pointed >= 0 and bx >= 0 and bx < 8 * checkersStationSquare and bz >= 0 and bz < 8 * checkersStationSquare
-      )
-      local cell = (
-        onBoard ? (8 * toInt(bz / checkersStationSquare) + toInt(bx / checkersStationSquare)) :
-        checkersStationCursorOf[$member][chair.name]
-      )
-      local held = checkersCellOf[$member][cell] ?? -1
-      local own = held >= 0 and checkersSide[held] == side
-      local picked = checkersStationPickedOf[$member][chair.name]
-      when (gameStationGame[$member] == game and
-        (gameStationEdgesOf[$member][chair.name] & gameStationBits.pick) != 0 and
-        checkersRequest[$member] == checkersApplied[$member])
-      mode: Edge
-      forEach: gameStationOf
-      checkersStationCursorOf[$member][chair.name] = cell
-      if checkersWinner[$member] {
-        checkersAsk[$member] += 1
-      }
-      if checkersWinner[$member] == 0 and checkersTurn[$member] == side and own and checkersChain[$member] < 0 {
-        checkersStationPickedOf[$member][chair.name] = (picked == cell) ? -1 : cell
-      }
-      if checkersWinner[$member] == 0 and checkersTurn[$member] == side and not own and picked >= 0 {
-        checkersStationAsk(side: side, from: picked, to: cell)
-        checkersStationPickedOf[$member][chair.name] = -1
-      }
-    }
-
-    // While a man must jump again, its chair's selection stays on it; and a selection the board no longer holds (the
-    // man moved, was taken, or the game was set out again) is let go.
-    rule $"checkers-station-keep-{chair.name}" {
-      local chained = (
-        (checkersChain[$member] >= 0 and checkersTurn[$member] == side) ?
-          (checkersPieceCellOf[$member][checkersChain[$member]] ?? -1) :
-        -1
-      )
-      local picked = checkersStationPickedOf[$member][chair.name]
-      local held = (picked >= 0) ? (checkersCellOf[$member][picked] ?? -1) : -1
-      local want = (
-        (chained >= 0) ? chained :
-        (((held >= 0) and (checkersSide[held] == side) and (checkersTurn[$member] == side)) ? picked : -1)
-      )
-      when gameStationGame[$member] == game and picked != want
-      mode: Level
-      forEach: gameStationOf
-      checkersStationPickedOf[$member][chair.name] = want
-    }
-  }
+  let board = checkersOnStation with { row: game }
+  gameStationFollow(game: board, row: game)
+  boardStationComputers(board: board)
+  boardStationNew(board: board)
+  boardStationStep(board: board)
+  boardStationPick(board: board, picked: checkersStationPicked)
+  boardStationKeep(board: board, kept: checkersStationKept)
 
   checkersGame()
   checkersComputer()
@@ -549,13 +502,11 @@ template checkersStationRules(game) {
     local code = (
       (gameStationGame[$member] != game) ? checkersStationRings.rest :
       (
+        (checkersPickedOf[$member].near == cell or checkersPickedOf[$member].far == cell) ? checkersStationRings.picked :
         (
-          checkersStationPickedOf[$member].near == cell or checkersStationPickedOf[$member].far == cell
-        ) ? checkersStationRings.picked :
-        (
-          (near and checkersStationCursorOf[$member].near == cell) ? checkersStationRings.cursor :
+          (near and checkersCursorOf[$member].near == cell) ? checkersStationRings.cursor :
           (
-            (far and checkersStationCursorOf[$member].far == cell) ? checkersStationRings.rival :
+            (far and checkersCursorOf[$member].far == cell) ? checkersStationRings.rival :
             (
               (checkersLastFrom[$member] == cell or checkersLastTo[$member] == cell) ? checkersStationRings.last :
               checkersStationRings.rest
@@ -570,29 +521,7 @@ template checkersStationRules(game) {
     checkersStationRingCodeOf[$member][$each] = code
   }
 
-  // The status line while checkers is shown: the side to move, one that must jump again, or the game's end.
-  rule "checkers-station-status" {
-    local winner = checkersWinner[$member]
-    local code = (
-      (gameStationGame[$member] != game) ? -1 :
-      (
-        (winner == 0) ? ((checkersChain[$member] >= 0) ? (checkersTurn[$member] + 1) : (checkersTurn[$member] - 1)) :
-        (winner + 3)
-      )
-    )
-    when checkersStationStatus[$member] != code
-    mode: Level
-    forEach: gameStationOf
-    checkersStationStatus[$member] = code
-    if code >= 0 {
-      setState(
-        state: gameStationStatus,
-        key: $member,
-        fromState: checkersStationLines,
-        fromKey: checkersStationStatus[$member]
-      )
-    }
-  }
+  boardStationStatus(board: board, code: checkersStationCode)
 }
 
 // The console's commands over every station: `checkers.move` moves a man for a side, `checkers.new` starts a game.

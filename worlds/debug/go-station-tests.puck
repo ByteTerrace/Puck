@@ -41,7 +41,7 @@ test "a seated player plays Black and the computer answers" {
     goBoard0[180] == 1
     goMoves[0] == 2
     goTurn[0] == 1
-    goCursornear[0] == 180
+    goCursorOf0.near == 180
     goStoneCodeOf0[180] == 7
     gameStationStatus[0] == "BLACK TO MOVE  -  CANCEL TO PASS"
   }

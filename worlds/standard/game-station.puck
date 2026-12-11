@@ -66,6 +66,8 @@
 //   gameStationEdgesOf    the buttons pressed this tick, one bit each: a pick on the board area, a step, NEW GAME
 //   gameStationPointerOf  the pick cell the place's player points at, -1 off the glass
 //
+// and `gameStationSideOf`, each place's side keyed by its name, which a rule sweeping a row keyed by place reads.
+//
 // A game's rules read a place's presses as `(gameStationEdgesOf[$member].near & gameStationBits.pick) != 0` and so on,
 // its pointer as `gameStationPointerOf[$member].near`, a cell of the station's pick grid (`gameStationCellX`,
 // `gameStationCellZ`), and any place's NEW GAME as `gameStationFresh($member)`.
@@ -106,7 +108,7 @@ let gameStationColumns = 64
 let gameStationRows = 64
 let gameStationCell = ((2 * gameStationReach) / gameStationColumns)
 function gameStationColumn(cell) = (cell % gameStationColumns)
-function gameStationRow(cell) = ((cell - (cell % gameStationColumns)) / gameStationColumns)
+function gameStationRow(cell) = floorDivide(cell, gameStationColumns)
 function gameStationCellX(cell) = (gameStationGlass.x0 + (gameStationCell * (gameStationColumn(cell) + 0.5)))
 function gameStationCellZ(cell) = (gameStationGlass.z0 + (gameStationCell * (gameStationRow(cell) + 0.5)))
 
@@ -1235,6 +1237,13 @@ template gameStationState(stations, catalog, start = -1, starts = null) {
       [place.name] = -1
     }
   }
+  // Each place's side keyed by its name, rule-owned and written by no rule: a rule sweeping a row keyed by place reads
+  // the side of the place under `$each` here.
+  table gameStationSideOf capacity(4) ruleOwned {
+    for place in gameStationPlaces {
+      [place.name] = place.side
+    }
+  }
   for row in ["gameStationPressOf", "gameStationDownAtOf", "gameStationUpAtOf"] {
     table $"{row}"[count] capacity(4) {
       for place in gameStationPlaces {
@@ -1516,6 +1525,19 @@ template gameStationRules(stations, catalog) {
       setState(state: gameStationStatus, key: $member, fromState: gameStationTitles, fromKey: gameStationGame[$member])
     }
     gameStationShown[$member] = gameStationGame[$member]
+  }
+}
+
+// A game's tables follow the stations, for a game named `game` (`{ rows, rules }`) whose tables are keyed by station, at
+// catalog row `row`: station m's `<rows>Table` cell is 1 while the station shows the game and 0 while it shows another, so
+// the game plays while it is shown and keeps everything while it is not.
+template gameStationFollow(game, row) {
+  rule $"{game.rules}-station-follow" {
+    local shown = gameStationGame[$member] == row
+    when $"{game.rows}Table"[$member] != shown
+    mode: Level
+    forEach: gameStationOf
+    $"{game.rows}Table"[$member] = shown
   }
 }
 

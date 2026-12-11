@@ -24,22 +24,23 @@
 // point it plays (`point`), -1 to pass and -2 to resign, and bumps `request`; the door answers `applied`, `result` (1
 // played, 2 passed, 3 resigned, -1 refused) and, for a refusal, `refusal` (`goRefusals`). Bumping `ask` starts a new
 // game. `goWinner` is 0 while the game goes on, the side that won, or 3 a drawn count; each table counts each side's
-// wins.
+// wins. The mailbox is the standard's board door (../board-door.puck).
+import "../board-door"
+
+// The game's names, as the board door and a station name it.
+let goNames = { rows: "go", rules: "go" }
 
 // Why the door refused the last request: the game is decided or out of turn, the point lies off the board, it holds a
 // stone, the stone would have no liberty, or it retakes a ko at once.
 let goRefusals = { none: 0, turn: 1, off: 2, occupied: 3, suicide: 4, ko: 5 }
 
-// Each table's mailbox, door, game and computer, one row a field keyed by table, with the value a table starts at.
+// Each table's request, game and computer, one row a field keyed by table, with the value a table starts at.
 // `Ko` is the point the side to move may not play this turn (-1 for none), `Last` the last stone played (-1 after a pass),
 // `Scoring` the row of points the count is reading (-1 at rest), and `Phase` the row the computer is weighing (`size`
 // to play, -1 at rest).
 let goFields = [
-  { name: "Request", value: 0 }
-  { name: "Applied", value: 0 }
   { name: "Mark", value: 0 }
   { name: "Point", value: -1 }
-  { name: "Result", value: 0 }
   { name: "Refusal", value: 0 }
   { name: "Ask", value: 0 }
   { name: "Answered", value: 0 }
@@ -96,16 +97,17 @@ template goGrids(count, size = 19, cellSize = 1, origin = [0, 0, 0]) {
 }
 
 // Go's state for `count` tables of `size` lines, inside the world's `state.world` block: the tables, each playing from the
-// start unless `playing` is 0; each table's state as one row a field; each table's board and the area its last count
-// gave each side (1 Black's, 2 White's, 0 neutral or uncounted); the count's scratch boards, which every table's count
-// shares since a count reads and writes them within its one firing; a span of every table's points for the computer's
-// sweep (`goWeighSpan`); and whether the computer plays Black or White at a table (`computers`, the sides it plays
-// everywhere) and the ticks it waits before it moves (`pace`).
+// start unless `playing` is 0; each table's board door and state as one row a field; each table's board and the area
+// its last count gave each side (1 Black's, 2 White's, 0 neutral or uncounted); the count's scratch boards, which every
+// table's count shares since a count reads and writes them within its one firing; a span of every table's points for the
+// computer's sweep (`goWeighSpan`); and whether the computer plays Black or White at a table (`computers`, the sides it
+// plays everywhere) and the ticks it waits before it moves (`pace`).
 template goState(count, size = 19, computers = [], pace = 30, playing = 1) {
   table goGameOf[count] as g capacity(1) {
     at = g
   }
   table goTable capacity(count) = map(range(0, count), t => playing)
+  boardDoorState(game: goNames, count: count)
   for field in goFields {
     table $"go{field.name}" capacity(count) = map(range(0, count), t => field.value)
   }
@@ -249,7 +251,7 @@ template goGame(count, size = 19, komi = 7.5) {
       )
     )
     local legal = refusal == goRefusals.none
-    when goTable[$member] == 1 and goRequest[$member] != goApplied[$member]
+    when goTable[$member] == 1 and boardDoorAsked(goNames, $member)
     if legal and placing {
       goBoard[$member][point] = mark
       if taken > 0 {
@@ -296,8 +298,7 @@ template goGame(count, size = 19, komi = 7.5) {
       }
     }
     goPaceFrom[$member] = legal ? $tick : goPaceFrom[$member]
-    goApplied[$member] = goRequest[$member]
-    goResult[$member] = legal ? (placing ? 1 : ((point == -1) ? 2 : 3)) : -1
+    boardDoorAnswer(game: goNames, t: $member, result: legal ? (placing ? 1 : ((point == -1) ? 2 : 3)) : -1)
     goRefusal[$member] = refusal
   }
 
@@ -373,7 +374,7 @@ function goWorthOf(point, size, last, moves, open, taken, breath, rescue, eye) =
 function goThinks(side) = (goLive() and
   goTurn[$member] == side and
   $tick >= goPaceFrom[$member] + goPace[$member] and
-  goRequest[$member] == goApplied[$member])
+  boardDoorClear(goNames, $member))
 
 // Whether a computer plays side `side` at the table under `$member`.
 function goPlays(side) = (((side == 1) ? goComputer1[$member] : goComputer2[$member]) == 1)
@@ -444,7 +445,7 @@ template goComputer(size = 19) {
     when goPlays(side) and goThinks(side) and goPhase[$member] == spans
     goMark[$member] = side
     goPoint[$member] = (goBest[$member] <= 0 or quiet) ? -1 : goChoice[$member]
-    goRequest[$member] += 1
+    boardDoorSend(game: goNames, t: $member)
     goChoice[$member] = -1
     goPhase[$member] = -1
   }

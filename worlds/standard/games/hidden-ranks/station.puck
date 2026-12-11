@@ -36,6 +36,7 @@
 import "../../game-station-set"
 import "../../holodeck"
 import "../../kits"
+import "../board-station"
 import "rules"
 
 // The board's squares and its near right corner in the station's frame, and a square's centre, [x, z].
@@ -504,19 +505,15 @@ template hiddenRanksStationBoard(station, index, game) {
 }
 
 // What the world holds for the stations' hidden ranks, inside its `state.world` block: the game's tables, one a
-// station, none playing until its station shows the game (rules.puck); each station's chair cursors (a square, or 100
-// plus a column on the line behind the chair's back row while the armies are arranged) and status line's last code; each
-// side's selected square and lit squares, read by its seat alone; each square's ring code; each line's inks; each
-// body's piece, keyed by its placement; the pool's rows; and the lines every station's rules copy from.
+// station, none playing until its station shows the game (rules.puck); each station's chairs (their cursors a square, or
+// 100 plus a column on the line behind the chair's back row while the armies are arranged) and status line
+// (boardStationState); each side's selected square and lit squares, read by its seat alone; each square's ring code;
+// each line's inks; each body's piece, keyed by its placement; and the pool's rows.
 template hiddenRanksStationState(stations) {
   let count = length(stations)
 
   hiddenRanksState(count: count, pace: 30, playing: 0)
-  table hiddenRanksStationCursorOf[count] capacity(2) {
-    near = 34
-    far = 65
-  }
-  table hiddenRanksStationStatus capacity(count) = map(range(0, count), s => -1)
+  boardStationState(board: hiddenRanksOnStation, count: count, lines: hiddenRanksStationLineTexts)
   for side in [1, 2] {
     table $"hiddenRanksPicked{side}Of"[count] as t capacity(1) visibility(readersFrom: $"hiddenRanksSeat{side}Of{t}") {
       at = -1
@@ -567,121 +564,72 @@ template hiddenRanksStationState(stations) {
   // and the selection itself) and each marker's number by its key.
   table hiddenRanksStationMarksOf[count] capacity(37) = range(0, 37)
   table hiddenRanksStationMarkNo capacity(37) ruleOwned = range(0, 37)
-  table hiddenRanksStationLines: Text capacity(length(hiddenRanksStationLineTexts)) = hiddenRanksStationLineTexts
 }
 
-// The chair `chair`'s cursor stepped by `ahead` and `right` in its own frame: over the board, and while `setup` holds
-// onto the line behind its back row too (100 plus a column).
-function hiddenRanksStationStepped(chair, cursor, ahead, right, setup) = ((chair.side == 0) ? ((seatStepCellOn(
-  chair.side,
-  ((cursor >= 100) ? 0 : (floor(cursor / 10) + 1)) * 10 + ((cursor >= 100) ? (cursor - 100) : (cursor % 10)),
+// The board as the station plays it (../board-station.puck): red from the near chair and blue from the far, each cursor
+// starting on its side's own ground. A step moves a chair's cursor a square in its own frame, over the board and, while
+// the armies are arranged (phase 0), onto the line behind its back row too (100 plus a column). The step grid
+// (contexts/tabletop.puck's) counts eleven rows of ten: the near chair's line is its first row and the board its next
+// ten, the far chair's line its last.
+function hiddenRanksStationStep(m, side, cursor, ahead, right) = let stepped = seatStepCellOn(
+  side,
+  (side == 0) ? ((cursor >= 100) ? (cursor - 100) : (cursor + 10)) : cursor,
   10,
   11,
   ahead,
   right
-) < 10) ? (setup ? (100 + seatStepCellOn(
-  chair.side,
-  ((cursor >= 100) ? 0 : (floor(cursor / 10) + 1)) * 10 + ((cursor >= 100) ? (cursor - 100) : (cursor % 10)),
-  10,
-  11,
-  ahead,
-  right
-)) : (cursor % 100)) : (seatStepCellOn(
-  chair.side,
-  ((cursor >= 100) ? 0 : (floor(cursor / 10) + 1)) * 10 + ((cursor >= 100) ? (cursor - 100) : (cursor % 10)),
-  10,
-  11,
-  ahead,
-  right
-) - 10)) : ((seatStepCellOn(
-  chair.side,
-  ((cursor >= 100) ? 100 : cursor) + ((cursor >= 100) ? (cursor - 100) : 0),
-  10,
-  11,
-  ahead,
-  right
-) >= 100) ? (setup ? seatStepCellOn(
-  chair.side,
-  ((cursor >= 100) ? 100 : cursor) + ((cursor >= 100) ? (cursor - 100) : 0),
-  10,
-  11,
-  ahead,
-  right
-) : (cursor % 100)) : seatStepCellOn(
-  chair.side,
-  ((cursor >= 100) ? 100 : cursor) + ((cursor >= 100) ? (cursor - 100) : 0),
-  10,
-  11,
-  ahead,
-  right
-)))
+) in
+(((side == 0) ? (stepped < 10) : (stepped >= 100)) ?
+  ((hiddenRanksPhase[m] == 0) ? ((side == 0) ? (100 + stepped) : stepped) : (cursor % 100)) :
+  ((side == 0) ? (stepped - 10) : stepped))
+let hiddenRanksOnStation = boardStation(
+  hiddenRanksNames with {
+    chairs: map(
+      hiddenRanksStationSeats,
+      seat => { place: seat.place, seat: seat.side, cursor: (seat.side == 1) ? 34 : 65 }
+    )
+    step: hiddenRanksStationStep
+  }
+)
 // Which button of the line a cursor of 100 plus a column stands on for side `side`: SHUFFLE at the player's left (the
 // near player's high columns, the far player's low), READY at their right.
 function hiddenRanksStationShuffles(side, column) = (side == 1) ? (column >= 5) : (column < 5)
+// The status line: the arranging, the side to move, or the game's end.
+function hiddenRanksStationCode(m) = (hiddenRanksPhase[m] == 0) ?
+  ((hiddenRanksReady1[m] == 1) ? 1 : ((hiddenRanksReady2[m] == 1) ? 2 : 0)) :
+((hiddenRanksPhase[m] == 1) ? (2 + hiddenRanksTurn[m]) : (4 + hiddenRanksWinner[m]))
 
 // A move through a station's mailbox (rules.puck's door): side `side` moves the piece on `from` to `to`.
 rule template hiddenRanksStationAsk(side, from, to) {
   hiddenRanksMark[$member] = side
   hiddenRanksFrom[$member] = from
   hiddenRanksTo[$member] = to
-  hiddenRanksRequest[$member] += 1
+  boardDoorSend(game: hiddenRanksNames, t: $member)
 }
 
 // The stations' hidden ranks, one set for every station after `gameStationRules`: the station's table follows what it
 // shows, each side's audience row names its chair's holder and the computer takes the sides whose chairs stand empty;
-// the chairs' presses; the game's own rules (rules.puck) and the computer's; then each side's private markers, the
-// holodeck, which stands each piece on its square, and the glass. A chair's press is taken only while the station's
-// mailbox is empty, so no request overwrites one the door has not answered.
+// the chairs' steps and presses; the game's own rules (rules.puck) and the computer's; then each side's private markers,
+// the holodeck, which stands each piece on its square, and the glass. A chair's pick, cancel and selection read what its
+// side's seat alone may read (`audience`), so each is a rule a side: an audience is one row for a whole rule, never one
+// a swept chair. A chair's press is taken only while the board door is clear.
 template hiddenRanksStationRules(game, count) {
-  rule "hidden-ranks-station-follow" {
-    local shown = gameStationGame[$member] == game
-    when hiddenRanksTable[$member] != shown
-    mode: Level
-    forEach: gameStationOf
-    hiddenRanksTable[$member] = shown
-  }
+  let board = hiddenRanksOnStation with { row: game }
+  gameStationFollow(game: board, row: game)
   for seat in hiddenRanksStationSeats {
     rule $"hidden-ranks-station-seat-{seat.side}" {
       forEach: gameStationOf
       $"hiddenRanksSeat{seat.side}Of"[$member].principal = chairPrincipal(gameStationCells[$member], seat.place.side)
     }
-    rule $"hidden-ranks-station-computer-{seat.side}" {
-      local empty = 1 - gameStationChairOf[$member][seat.place.name]
-      when $"hiddenRanksComputer{seat.side}"[$member] != empty
-      mode: Level
-      forEach: gameStationOf
-      $"hiddenRanksComputer{seat.side}"[$member] = empty
-    }
   }
-  rule "hidden-ranks-station-new" {
-    when gameStationGame[$member] == game and gameStationFresh($member)
-    mode: Level
-    forEach: gameStationOf
-    hiddenRanksAsk[$member] += 1
-  }
+  boardStationComputers(board: board)
+  boardStationNew(board: board)
+  boardStationStep(board: board)
 
   for seat in hiddenRanksStationSeats {
     let chair = seat.place
     let side = seat.side
     let line = (side == 1) ? gameStationNearLine : gameStationFarLine
-
-    // A step moves the chair's cursor a square in its own frame, onto the line behind its back row while it arranges.
-    rule $"hidden-ranks-station-step-{chair.name}" {
-      local edges = gameStationEdgesOf[$member][chair.name]
-      local ahead = ((edges & gameStationBits.ahead) != 0) - ((edges & gameStationBits.behind) != 0)
-      local right = ((edges & gameStationBits.right) != 0) - ((edges & gameStationBits.left) != 0)
-      local cursor = hiddenRanksStationCursorOf[$member][chair.name]
-      when gameStationGame[$member] == game and (ahead or right)
-      mode: Level
-      forEach: gameStationOf
-      hiddenRanksStationCursorOf[$member][chair.name] = hiddenRanksStationStepped(
-        chair,
-        cursor,
-        ahead,
-        right,
-        hiddenRanksPhase[$member] == 0
-      )
-    }
 
     // A pick: on a board square or a line button it moves the cursor there, with no pointer on either it picks at the
     // cursor. While the armies are arranged it works the line's buttons or selects and swaps the side's own pieces; on
@@ -705,7 +653,7 @@ template hiddenRanksStationRules(game, count) {
       local lineColumn = minimum(9, maximum(0, toInt((px - hiddenRanksStationX0) / hiddenRanksStationSquare)))
       local cell = (
         onBoard ? (10 * toInt(bz / hiddenRanksStationSquare) + toInt(bx / hiddenRanksStationSquare)) :
-        (onLine ? (100 + lineColumn) : hiddenRanksStationCursorOf[$member][chair.name])
+        (onLine ? (100 + lineColumn) : hiddenRanksCursorOf[$member][chair.name])
       )
       local held = (cell < 100) ? ((hiddenRanksBoard[$member][cell] ?? 0) - 1) : -1
       local own = held >= 0 and hiddenRanksSideOfPiece(held) == side
@@ -714,12 +662,10 @@ template hiddenRanksStationRules(game, count) {
       local ready = $"hiddenRanksReady{side}"[$member] == 1
       when (gameStationGame[$member] == game and
         (gameStationEdgesOf[$member][chair.name] & gameStationBits.pick) != 0 and
-        hiddenRanksRequest[$member] == hiddenRanksApplied[$member])
+        boardDoorClear(hiddenRanksNames, $member))
       mode: Edge
       forEach: gameStationOf
-      hiddenRanksStationCursorOf[$member][chair.name] = (
-        (setup or cell < 100) ? cell : hiddenRanksStationCursorOf[$member][chair.name]
-      )
+      hiddenRanksCursorOf[$member][chair.name] = (setup or cell < 100) ? cell : hiddenRanksCursorOf[$member][chair.name]
       if hiddenRanksPhase[$member] == 2 {
         hiddenRanksAsk[$member] += 1
       }
@@ -922,9 +868,9 @@ template hiddenRanksStationRules(game, count) {
     local code = (
       (gameStationGame[$member] != game) ? hiddenRanksStationRings.rest :
       (
-        (near and hiddenRanksStationCursorOf[$member].near == cell) ? hiddenRanksStationRings.cursor :
+        (near and hiddenRanksCursorOf[$member].near == cell) ? hiddenRanksStationRings.cursor :
         (
-          (far and hiddenRanksStationCursorOf[$member].far == cell) ? hiddenRanksStationRings.rival :
+          (far and hiddenRanksCursorOf[$member].far == cell) ? hiddenRanksStationRings.rival :
           (
             (hiddenRanksLastFrom[$member] == cell or hiddenRanksLastTo[$member] == cell) ? hiddenRanksStationRings.last :
             hiddenRanksStationRings.rest
@@ -947,7 +893,7 @@ template hiddenRanksStationRules(game, count) {
       local seated = gameStationGame[$member] == game and gameStationChairOf[$member][chair.name] != 0
       local setup = hiddenRanksPhase[$member] == 0
       local ready = $"hiddenRanksReady{side}"[$member] == 1
-      local cursor = hiddenRanksStationCursorOf[$member][chair.name]
+      local cursor = hiddenRanksCursorOf[$member][chair.name]
       local onShuffle = cursor >= 100 and hiddenRanksStationShuffles(side, cursor - 100)
       local onReady = cursor >= 100 and not hiddenRanksStationShuffles(side, cursor - 100)
       local score = (seated and not setup) ? hiddenRanksStationInks.rest : hiddenRanksStationInks.off
@@ -972,29 +918,7 @@ template hiddenRanksStationRules(game, count) {
     }
   }
 
-  // The status line while the game is shown: the arranging, the side to move, or the game's end.
-  rule "hidden-ranks-station-status" {
-    local phase = hiddenRanksPhase[$member]
-    local code = (
-      (gameStationGame[$member] != game) ? -1 :
-      (
-        (phase == 0) ? ((hiddenRanksReady1[$member] == 1) ? 1 : ((hiddenRanksReady2[$member] == 1) ? 2 : 0)) :
-        ((phase == 1) ? (2 + hiddenRanksTurn[$member]) : (4 + hiddenRanksWinner[$member]))
-      )
-    )
-    when hiddenRanksStationStatus[$member] != code
-    mode: Level
-    forEach: gameStationOf
-    hiddenRanksStationStatus[$member] = code
-    if code >= 0 {
-      setState(
-        state: gameStationStatus,
-        key: $member,
-        fromState: hiddenRanksStationLines,
-        fromKey: hiddenRanksStationStatus[$member]
-      )
-    }
-  }
+  boardStationStatus(board: board, code: hiddenRanksStationCode)
 }
 
 // The console's commands over every station.

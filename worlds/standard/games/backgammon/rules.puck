@@ -31,6 +31,11 @@
 // its dice are used or none can be, when the turn passes by itself. Bumping `ask` starts a new game, which opens with
 // each side rolling one die: the higher moves first with the two. `backgammonWinner` is 0 while the game goes on and the
 // side that won once it is over; `backgammonPoints` is what the game was worth, and each table keeps each side's score.
+// The mailbox is the standard's board door (../board-door.puck).
+import "../board-door"
+
+// The game's names, as the board door and a station name it.
+let backgammonNames = { rows: "backgammon", rules: "backgammon" }
 
 // The point codes a request names besides a point: a side's bar, and borne off.
 let backgammonBar = 24
@@ -54,20 +59,18 @@ let backgammonStartSpots = concat(
 // or the cube may not be turned now.
 let backgammonRefusals = { none: 0, turn: 1, die: 2, own: 3, blocked: 4, bearing: 5, both: 6, higher: 7, cube: 8 }
 
-// Each table's mailbox, door, game, survey and computer, one row a field keyed by table, with the value a table starts
-// at: a table asks for its first game from the start, which it opens once it plays. The survey (`S…`) reads the board for the side to move whenever it changes: its checkers on the bar (`SBar`), its
-// checkers still outside its home board (`SOut`, the bar's included), its farthest point's distance and the next
-// farthest (`SHigh`, `SSecond`), the points a checker could move from by each die (`SN1`, `SN2`), whether each die can be
+// Each table's request, game, survey and computer, one row a field keyed by table, with the value a table starts at: a
+// table asks for its first game from the start, which it opens once it plays. The survey (`S…`) reads the board for the
+// side to move whenever it changes: its checkers on the bar (`SBar`), its checkers still outside its home board (`SOut`,
+// the bar's included), its farthest point's distance and the next farthest (`SHigh`, `SSecond`), the points a checker
+// could move from by each die (`SN1`, `SN2`), whether each die can be
 // played (`SP1`, `SP2`), whether some step leaves both dice playable (`SBoth`), both sides' pip counts, and whether the
 // sides' checkers still have to pass one another (`SContact`).
 let backgammonFields = [
-  { name: "Request", value: 0 }
-  { name: "Applied", value: 0 }
   { name: "Mark", value: 0 }
   { name: "Action", value: 0 }
   { name: "From", value: -1 }
   { name: "Die", value: 0 }
-  { name: "Result", value: 0 }
   { name: "Refusal", value: 0 }
   { name: "Ask", value: 1 }
   { name: "Answered", value: 0 }
@@ -121,9 +124,10 @@ let backgammonFields = [
 ]
 
 // Backgammon's state for `count` tables, inside the world's `state.world` block: the tables, each playing from the start
-// unless `playing` is 0; each table's state as one row a field, its score and its board; each table's dice, a draw site
-// of its own; the computer's sides at each table (`computers`, 1 White, 2 Black, 3 both) and the ticks it waits before it
-// rolls and between its steps (`pace`, `stepPace`); the threats the computer weighs; and the lookups every table shares.
+// unless `playing` is 0; each table's board door, its state as one row a field, its score and its board; each table's
+// dice, a draw site of its own; the computer's sides at each table (`computers`, 1 White, 2 Black, 3 both) and the ticks
+// it waits before it rolls and between its steps (`pace`, `stepPace`); the threats the computer weighs; and the lookups
+// every table shares.
 template backgammonState(count, computers = 0, pace = 30, stepPace = 10, playing = 1) {
   table backgammonGameOf[count] as g capacity(1) {
     at = g
@@ -132,6 +136,7 @@ template backgammonState(count, computers = 0, pace = 30, stepPace = 10, playing
   table backgammonComputers capacity(count) = map(range(0, count), t => computers)
   table backgammonPace capacity(count) = map(range(0, count), t => pace)
   table backgammonStepPace capacity(count) = map(range(0, count), t => stepPace)
+  boardDoorState(game: backgammonNames, count: count)
   for field in backgammonFields {
     table $"backgammon{field.name}" capacity(count) = map(range(0, count), t => field.value)
   }
@@ -463,7 +468,7 @@ template backgammonGame(count) {
       backgammonTheirs(mark, (backgammonPointOf[$member][onto] ?? 0)) == 1
     )
     when (backgammonTable[$member] == 1 and
-      backgammonRequest[$member] != backgammonApplied[$member] and
+      boardDoorAsked(backgammonNames, $member) and
       (action != backgammonActions.step or surveyed))
     if legal and action == backgammonActions.roll {
       backgammonRolling[$member] = 1
@@ -527,8 +532,7 @@ template backgammonGame(count) {
         backgammonScore1[$member] += backgammonCube[$member]
       }
     }
-    backgammonApplied[$member] = backgammonRequest[$member]
-    backgammonResult[$member] = legal ? 1 : -1
+    boardDoorAnswer(game: backgammonNames, t: $member, result: legal ? 1 : -1)
     backgammonRefusal[$member] = refusal
   }
 
@@ -676,10 +680,10 @@ template backgammonComputer() {
         backgammonOffer[$member] == 0 and
         backgammonSurveyed[$member] == backgammonVersion[$member] and
         $tick >= (backgammonPaceFrom[$member] + backgammonPace[$member]) and
-        backgammonRequest[$member] == backgammonApplied[$member])
+        boardDoorClear(backgammonNames, $member))
       backgammonMark[$member] = side
       backgammonAction[$member] = double ? backgammonActions.double : backgammonActions.roll
-      backgammonRequest[$member] += 1
+      boardDoorSend(game: backgammonNames, t: $member)
     }
     rule $"backgammon-computer-answer-{side}" {
       forEach: backgammonGameOf
@@ -687,10 +691,10 @@ template backgammonComputer() {
         backgammonPlaying() and
         backgammonOffer[$member] == (3 - side) and
         $tick >= (backgammonPaceFrom[$member] + backgammonPace[$member]) and
-        backgammonRequest[$member] == backgammonApplied[$member])
+        boardDoorClear(backgammonNames, $member))
       backgammonMark[$member] = side
       backgammonAction[$member] = backgammonWouldTake(side) ? backgammonActions.take : backgammonActions.drop
-      backgammonRequest[$member] += 1
+      boardDoorSend(game: backgammonNames, t: $member)
     }
 
     rule $"backgammon-computer-reset-{side}" {
@@ -704,7 +708,7 @@ template backgammonComputer() {
         backgammonThreatened[$member] == backgammonVersion[$member] and
         backgammonCanPlay() and
         $tick >= (backgammonPaceFrom[$member] + backgammonStepPace[$member]) and
-        backgammonRequest[$member] == backgammonApplied[$member])
+        boardDoorClear(backgammonNames, $member))
       backgammonPhase[$member] = 1
       backgammonBest[$member] = -100000
       backgammonChoiceFrom[$member] = -1
@@ -742,12 +746,12 @@ template backgammonComputer() {
       when ((backgammonComputers[$member] & side) != 0 and
         backgammonTurn[$member] == side and
         backgammonPhase[$member] == 3 and
-        backgammonRequest[$member] == backgammonApplied[$member])
+        boardDoorClear(backgammonNames, $member))
       backgammonMark[$member] = side
       backgammonAction[$member] = backgammonActions.step
       backgammonFrom[$member] = backgammonChoiceFrom[$member]
       backgammonDie[$member] = backgammonChoiceDie[$member]
-      backgammonRequest[$member] += 1
+      boardDoorSend(game: backgammonNames, t: $member)
       backgammonPhase[$member] = -1
     }
   }

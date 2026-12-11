@@ -34,6 +34,7 @@
 import "../../game-station-set"
 import "../../holodeck"
 import "../../kits"
+import "../board-station"
 import "pieces"
 import "rules"
 
@@ -60,8 +61,36 @@ function chessStationRingInks(look) = [look.off, look.last, look.picked, look.cu
 let chessStationLineTexts = [
   "WHITE TO MOVE", "BLACK TO MOVE", "WHITE IS IN CHECK", "BLACK IS IN CHECK", "THE COMPUTER IS MOVING", "DRAWN"
 ]
-// The chairs and the side each plays: the near chair White (turn 0), the far chair Black (turn 1).
-let chessStationChairs = [{ name: "near", side: 0, turn: 0 }, { name: "far", side: 2, turn: 1 }]
+// The board as the station plays it (../board-station.puck): the near chair plays White (turn 0) and the far chair Black
+// (turn 1), each cursor starting before its king's pawn; the squares run as the step grid's (contexts/tabletop.puck's),
+// the pointer moves a chair's cursor and a pick acts at the cursor. A search judges the game.
+let chessStationGrid = {
+  columns: 8
+  rows: 8
+  size: chessStationSquare
+  x0: chessStationX0
+  z0: chessStationZ0
+  across: 1
+  away: 1
+  turn: "none"
+}
+function chessStationStep(m, side, cursor, ahead, right) = boardStationGridStep(
+  chessStationGrid,
+  side,
+  cursor,
+  ahead,
+  right
+)
+function chessStationAim(x, z, seat) = boardStationGridAim(chessStationGrid, x, z)
+let chessOnStation = boardStation({
+  rows: "chess"
+  rules: "chess"
+  chairs [{ place: gameStationPlaces[0], seat: 0, cursor: 11 }, { place: gameStationPlaces[2], seat: 1, cursor: 51 }]
+  step: chessStationStep
+  aim: chessStationAim
+  door: false
+  searched: true
+})
 
 // The pieces' two sides: ivory with amber trim, charcoal with teal trim, each glowing faintly as the glass's content does.
 let chessStationPieces = [
@@ -209,14 +238,9 @@ template chessStationEmblem() {
   }
 }
 
-// What the world holds for the stations' boards: the status lines every station's rules copy from, the creation each
-// piece code wears (keyed by the code), and the pawns' looks.
+// What the world holds for the stations' boards: the creation each piece code wears (keyed by the code), and the pawns'
+// looks.
 template chessStationDisplayState(stations) {
-  table chessStationLines: Text capacity(length(chessStationLineTexts)) {
-    for code in range(0, length(chessStationLineTexts)) {
-      $"{code}" = chessStationLineTexts[code]
-    }
-  }
   table chessStationCodeLooks: Text capacity(13) {
     for code in range(-6, 7) {
       $"{code}" = chessStationPrototypeOf(code)
@@ -263,31 +287,25 @@ template chessStationGrids(count) {
 }
 
 // The stations' chess state, inside the world's `state.world` block, a member a station of each family: each chair's
-// cursor, lifted square (-1 for none) and last pointed pick cell, whether the board was last drawn shown and the status
-// line's last code; each square's ring code, keyed by cell (`chessStationCellNo` reads a key's cell); the code each piece's
-// body was last materialized wearing; the turn and start the last legal arrangement was saved at and a fresh game's
-// request to stand every body again; a station that plays itself its opening, the turn it last counted and the tick its
-// game stalls at (`autoplay`: each station's `{ start, stall, opening }`, or null when none plays itself); the turns
-// played (`chessStationPlies`, counted across fresh games) and games set up afresh (`chessStationGames`); and the pieces'
-// holodeck rows.
+// cursor, lifted square (-1 for none) and last pointed pick cell, and the status line (boardStationState); whether the
+// board was last drawn shown; each square's ring code, keyed by cell (`chessStationCellNo` reads a key's cell); the code
+// each piece's body was last materialized wearing; the turn and start the last legal arrangement was saved at and a
+// fresh game's request to stand every body again; a station that plays itself its opening, the turn it last counted and
+// the tick its game stalls at (`autoplay`: each station's `{ start, stall, opening }`, or null when none plays itself);
+// the turns played (`chessStationPlies`, counted across fresh games) and games set up afresh (`chessStationGames`); and
+// the pieces' holodeck rows.
 template chessStationState(stations, autoplay = null) {
   let count = length(stations)
 
-  table chessStationCursorOf[count] capacity(2) {
-    near = 11
-    far = 51
-  }
-  table chessStationPickedOf[count] capacity(2) {
-    near = -1
-    far = -1
-  }
-  table chessStationPointerOf[count] capacity(2) {
-    near = -1
-    far = -1
-  }
-  table chessStationShowOf[count] capacity(2) {
+  boardStationState(
+    board: chessOnStation,
+    count: count,
+    lines: chessStationLineTexts,
+    picks: true,
+    pointers: true
+  )
+  table chessStationShowOf[count] capacity(1) {
     shown = 1
-    status = -1
   }
   table chessStationCellNo capacity(64) = range(0, 64)
   table chessStationRingCodeOf[count] capacity(64) = map(range(0, 64), cell => chessStationRings.rest)
@@ -334,7 +352,7 @@ template chessStationState(stations, autoplay = null) {
 // station's start has passed, then hands each side to the computer as its turn comes. A game that passes no turn for the
 // station's stall (a draw limit, a mate) is set up afresh.
 template chessStationPlay(game, settleTicks, autoplay = false) {
-  let pick = gameStationBits.pick
+  let board = chessOnStation with { row: game }
 
   rule "chess-station-hold" {
     local held = gameStationGame[$member] != game
@@ -414,15 +432,7 @@ template chessStationPlay(game, settleTicks, autoplay = false) {
   }
 
   // NEW GAME sets every piece back and starts the game afresh.
-  rule "chess-station-new" {
-    when search(ply) == 0 and gameStationGame[$member] == game and gameStationFresh($member)
-    mode: Level
-    forEach: gameStationOf
-    chessFreshOf[$member].request = 1
-    chessStationSavedOf[$member].fresh = 1
-    chessStationPickedOf[$member].near = -1
-    chessStationPickedOf[$member].far = -1
-  }
+  boardStationNew(board: board, ask: chessStationFresh)
 
   // The last legal arrangement, saved whole each time the turn passes and when a game starts: what an arrangement judged
   // illegal is put back to (rules.puck's put-down revert reads `chessPutBeforeOf`, which a set-down also saves).
@@ -453,97 +463,62 @@ template chessStationPlay(game, settleTicks, autoplay = false) {
     chessPutDownOf[$member].revert = 1
   }
 
-  for chair in chessStationChairs {
-    // The pointer puts the chair's cursor on the square under it whenever it moves onto another pick cell over the board.
-    rule $"chess-station-point-{chair.name}" {
-      local pointed = gameStationPointerOf[$member][chair.name]
-      local x = gameStationCellX(pointed) - chessStationX0
-      local z = gameStationCellZ(pointed) - chessStationZ0
-      local onBoard = (
-        (pointed >= 0) and (x >= 0) and (x < 8 * chessStationSquare) and (z >= 0) and (z < 8 * chessStationSquare)
-      )
-      when (search(ply) == 0 and
-        gameStationGame[$member] == game and
-        pointed != chessStationPointerOf[$member][chair.name])
-      mode: Level
-      forEach: gameStationOf
-      if onBoard {
-        chessStationCursorOf[$member][chair.name] = 8 * toInt(z / chessStationSquare) + toInt(x / chessStationSquare)
-      }
-      chessStationPointerOf[$member][chair.name] = pointed
-    }
+  boardStationPoint(board: board)
+  boardStationStep(board: board)
+  boardStationPick(board: board, picked: chessStationPicked)
 
-    // A step moves the chair's cursor a square in its own frame: ahead away from the chair, right to its right.
-    rule $"chess-station-step-{chair.name}" {
-      local edges = gameStationEdgesOf[$member][chair.name]
-      local ahead = ((edges & gameStationBits.ahead) != 0) - ((edges & gameStationBits.behind) != 0)
-      local right = ((edges & gameStationBits.right) != 0) - ((edges & gameStationBits.left) != 0)
-      when search(ply) == 0 and gameStationGame[$member] == game and (ahead or right)
-      mode: Level
-      forEach: gameStationOf
-      chessStationCursorOf[$member][chair.name] = seatStepCellOn(
-        chair.side,
-        chessStationCursorOf[$member][chair.name],
-        8,
-        8,
-        ahead,
-        right
-      )
-    }
+  // The lifted piece is put back by the cancel button, by standing up, by another game taking the glass, and once its
+  // square no longer holds a piece of the side to move.
+  rule "chess-station-cancel" {
+    local picked = chessPickedOf[$member][$each]
+    when (search(ply) == 0 and
+      picked >= 0 and
+      ((gameStationEdgesOf[$member][$each] & gameStationBits.cancel) != 0 or
+        gameStationChairOf[$member][$each] == 0 or
+        gameStationGame[$member] != game or
+        (chessBoard[$member][picked] * (1 - 2 * chessTurn[$member])) <= 0))
+    mode: Level
+    forEach: chessPickedOf
+    chessPickedOf[$member][$each] = -1
+  }
+}
 
-    // On its side's turn, a pick lifts a piece of that side off a board at rest, lifts another in its place, puts the
-    // lifted piece back on its own square, or sets it down on the cursor's square: the game's apply path relocates the
-    // move (rules.puck's `chessComputerOf` cells) and the settled board is judged against what the set-down saved
-    // (`chessPutDownOf`). The pick's edge holds for the one tick its press goes past half way, and a press needs a
-    // release first, so the gate never holds two ticks running and a crossing is each pick.
-    rule $"chess-station-pick-{chair.name}" {
-      local turn = chessTurn[$member]
-      local cursor = chessStationCursorOf[$member][chair.name]
-      local picked = chessStationPickedOf[$member][chair.name]
-      local own = (chessBoard[$member][cursor] * (1 - 2 * turn)) > 0
-      local ours = (
-        (turn == chair.turn) and
-        (chessComputerSide[$member] != turn) and
-        (chessComputerOf[$member].pending == 0) and
-        (chessPutDownOf[$member].judging == 0)
-      )
-      when (search(ply) == 0 and
-        gameStationGame[$member] == game and
-        (gameStationEdgesOf[$member][chair.name] & pick) != 0)
-      mode: Edge
-      forEach: gameStationOf
-      if picked < 0 {
-        if own and ours and chessSettleHold[$member] == settleTicks {
-          chessStationPickedOf[$member][chair.name] = cursor
-        }
-      } else if cursor == picked {
-        chessStationPickedOf[$member][chair.name] = -1
-      } else if own and ours {
-        chessStationPickedOf[$member][chair.name] = cursor
-      } else if ours {
-        chessComputerOf[$member].from = picked
-        chessComputerOf[$member].to = cursor
-        chessComputerOf[$member].mover = chessBoard[$member][picked]
-        chessComputerOf[$member].pending = 1
-        chessPutDownOf[$member].judging = 1
-        chessStationPickedOf[$member][chair.name] = -1
-      }
+// NEW GAME at station `m` sets every piece back and starts the game afresh.
+rule template chessStationFresh(board, m) {
+  chessFreshOf[m].request = 1
+  chessStationSavedOf[m].fresh = 1
+  chessPickedOf[m].near = -1
+  chessPickedOf[m].far = -1
+}
+// On its side's turn, a pick lifts a piece of that side off a board at rest, lifts another in its place, puts the lifted
+// piece back on its own square, or sets it down on the cursor's square (the pointer moves the cursor, so the pick acts
+// there): the game's apply path relocates the move (rules.puck's `chessComputerOf` cells) and the settled board is judged
+// against what the set-down saved (`chessPutDownOf`). The pick's edge holds for the one tick its press goes past half
+// way, and a press needs a release first, so the gate never holds two ticks running and a crossing is each pick.
+rule template chessStationPicked(m, chair, seat, cell, aimed, pointed, px, pz) {
+  local turn = chessTurn[m]
+  local cursor = chessCursorOf[m][chair]
+  local picked = chessPickedOf[m][chair]
+  local own = (chessBoard[m][cursor] * (1 - 2 * turn)) > 0
+  local ours = (
+    (turn == seat) and (chessComputerSide[m] != turn) and (chessComputerOf[m].pending == 0) and
+      (chessPutDownOf[m].judging == 0)
+  )
+  if picked < 0 {
+    if own and ours and chessSettleHold[m] == chessStationSettleTicks {
+      chessPickedOf[m][chair] = cursor
     }
-
-    // The lifted piece is put back by the cancel button, by standing up, by another game taking the glass, and once its
-    // square no longer holds a piece of the side to move.
-    rule $"chess-station-cancel-{chair.name}" {
-      local picked = chessStationPickedOf[$member][chair.name]
-      when (search(ply) == 0 and
-        picked >= 0 and
-        ((gameStationEdgesOf[$member][chair.name] & gameStationBits.cancel) != 0 or
-          gameStationChairOf[$member][chair.name] == 0 or
-          gameStationGame[$member] != game or
-          (chessBoard[$member][picked] * (1 - 2 * chessTurn[$member])) <= 0))
-      mode: Level
-      forEach: gameStationOf
-      chessStationPickedOf[$member][chair.name] = -1
-    }
+  } else if cursor == picked {
+    chessPickedOf[m][chair] = -1
+  } else if own and ours {
+    chessPickedOf[m][chair] = cursor
+  } else if ours {
+    chessComputerOf[m].from = picked
+    chessComputerOf[m].to = cursor
+    chessComputerOf[m].mover = chessBoard[m][picked]
+    chessComputerOf[m].pending = 1
+    chessPutDownOf[m].judging = 1
+    chessPickedOf[m][chair] = -1
   }
 }
 
@@ -599,11 +574,13 @@ template chessStationHolodeck(game) {
     chessStationSavedOf[$member].fresh = 0
   }
 
-  for chair in chessStationChairs {
-    rule $"chess-station-hover-{chair.name}" {
+  // A sweep binds one family's member and key, so the hover sweeps the pieces a rule a chair rather than the pieces and the
+  // chairs together.
+  for chair in chessOnStation.chairs {
+    rule $"chess-station-hover-{chair.place.name}" {
       when (search(ply) == 0 and
-        chessStationPickedOf[$member][chair.name] >= 0 and
-        chessPieceCellOf[$member][$each] == chessStationPickedOf[$member][chair.name] and
+        chessPickedOf[$member][chair.place.name] >= 0 and
+        chessPieceCellOf[$member][$each] == chessPickedOf[$member][chair.place.name] and
         holodeckStands($member, chessLive, chessAt, chessShown, chessSince))
       forEach: chessPieceCodeOf
       mode: Level
@@ -612,7 +589,7 @@ template chessStationHolodeck(game) {
       poseCell(
         key: `placement:$each`,
         topology: chessBoard[$member],
-        expression: chessStationCursorOf[$member][chair.name],
+        expression: chessCursorOf[$member][chair.place.name],
         offset: [0, chessStationHover, 0]
       )
       holodeckTidy(at: chessAt)
@@ -622,7 +599,7 @@ template chessStationHolodeck(game) {
   rule "chess-station-place" {
     local square = chessPieceCellOf[$member][$each]
     local posed = holodeckMark($member, square + 64 * chessStationSavedOf[$member].stood, chessSince)
-    local lifted = (square == chessStationPickedOf[$member].near) or (square == chessStationPickedOf[$member].far)
+    local lifted = (square == chessPickedOf[$member].near) or (square == chessPickedOf[$member].far)
     when search(ply) == 0 and square >= 0 and chessAt[$each] != posed and lifted == 0 and holodeckStands(
         $member,
         chessLive,
@@ -662,13 +639,9 @@ template chessStationGlass(game) {
     local shown = gameStationGame[$member] == game
     local want = (
       (shown == 0) ? chessStationRings.rest :
-      (
-        (chessStationPickedOf[$member].near == cell) or (chessStationPickedOf[$member].far == cell)
-      ) ? chessStationRings.picked :
-      (
-        (gameStationChairOf[$member].near != 0) and (chessStationCursorOf[$member].near == cell)
-      ) ? chessStationRings.cursor :
-      ((gameStationChairOf[$member].far != 0) and (chessStationCursorOf[$member].far == cell)) ? chessStationRings.rival :
+      ((chessPickedOf[$member].near == cell) or (chessPickedOf[$member].far == cell)) ? chessStationRings.picked :
+      ((gameStationChairOf[$member].near != 0) and (chessCursorOf[$member].near == cell)) ? chessStationRings.cursor :
+      ((gameStationChairOf[$member].far != 0) and (chessCursorOf[$member].far == cell)) ? chessStationRings.rival :
       (
         (chessVerdict[$member] == 1) and ((chessMoveOf[$member].from == cell) or (chessMoveOf[$member].to == cell))
       ) ? chessStationRings.last :
@@ -681,29 +654,11 @@ template chessStationGlass(game) {
   }
 
   // The status line while chess is shown: whose move it is, a check, the computer at work or a draw.
-  rule "chess-station-status" {
-    local turn = chessTurn[$member]
-    local code = (
-      (gameStationGame[$member] != game) ? -1 :
-      ((chessHalfmoveClock[$member] >= 150) or (chessRepetitionCount[$member] >= 5)) ? 5 :
-      (chessComputerSide[$member] == turn) ? 4 :
-      (chessInCheckOf[$member][turn] == 1) ? (2 + turn) :
-      turn
-    )
-    when search(ply) == 0 and chessStationShowOf[$member].status != code
-    mode: Level
-    forEach: gameStationOf
-    chessStationShowOf[$member].status = code
-    if code >= 0 {
-      setState(
-        state: gameStationStatus,
-        key: $member,
-        fromState: chessStationLines,
-        fromKey: chessStationShowOf[$member].status
-      )
-    }
-  }
+  boardStationStatus(board: chessOnStation with { row: game }, code: chessStationCode)
 }
+function chessStationCode(m) = let turn = chessTurn[m] in
+(((chessHalfmoveClock[m] >= 150) or (chessRepetitionCount[m] >= 5)) ? 5 :
+  ((chessComputerSide[m] == turn) ? 4 : ((chessInCheckOf[m][turn] == 1) ? (2 + turn) : turn)))
 
 // The console's commands over every station: `chess.move` requests a move through the game's move door, which the
 // game's apply and judge take as they take a seated player's: the station's number (0 for the world's first), then the

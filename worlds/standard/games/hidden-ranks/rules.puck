@@ -43,6 +43,11 @@
 // A move goes through a table's mailbox: a request names the side moving (`mark`), the square a piece moves `from` and
 // the square it moves `to`, and bumps `request`; the door answers `applied` and `result` (1 moved, 2 struck, -1 refused).
 // `hiddenRanksWinner` is 0 while the game goes on, the side that won, or 3 for a draw; bumping `ask` starts a new game.
+// The mailbox is the standard's board door (../board-door.puck).
+import "../board-door"
+
+// The game's names, as the board door and a station name it.
+let hiddenRanksNames = { rows: "hiddenRanks", rules: "hidden-ranks" }
 
 // The ranks by strength, and each side's army: token k of an army is the rank `hiddenRanksArmy[k]`.
 let hiddenRanksRanks = { spy: 1, scout: 2, miner: 3, marshal: 10, bomb: 11, flag: 12 }
@@ -55,14 +60,11 @@ let hiddenRanksLakes = [42, 43, 46, 47, 52, 53, 56, 57]
 // The home square of piece p (0 to 79).
 function hiddenRanksHome(p) = (p < 40) ? p : (99 - (p - 40))
 
-// Each table's mailbox, door and game, one row a field keyed by table, with the value a table starts at.
+// Each table's request and game, one row a field keyed by table, with the value a table starts at.
 let hiddenRanksFields = [
-  { name: "Request", value: 0 }
-  { name: "Applied", value: 0 }
   { name: "Mark", value: 0 }
   { name: "From", value: -1 }
   { name: "To", value: -1 }
-  { name: "Result", value: 0 }
   { name: "Ask", value: 0 }
   { name: "Answered", value: 0 }
   { name: "Clearing", value: 0 }
@@ -113,12 +115,13 @@ template hiddenRanksBoards(count, cellSize = 1, origin = [0, 0, 0]) {
 }
 
 // Hidden ranks' state for `count` tables, inside the world's `state.world` block: the tables, each playing from the start
-// unless `playing` is 0; each table's state as one row a field; each side's audience row (`players`, one list a table of
-// the two seats' principals, "" for none, until a station writes its chairs' holders), ranks, army pile and draw stream,
-// and the computer's own working cells, all read by that side's seat alone; each table's pieces (where each stands, the
-// number each holds on the board, whether it has moved and its rank once shown) and its board; the computer's sides
-// (`computers`, the sides it plays everywhere), the ticks it waits before it moves (`pace`), whether a scout strikes at
-// the end of a run (`farStrikes`) and the two-squares limit (`shuttles`); and the lookups every table shares.
+// unless `playing` is 0; each table's board door and state as one row a field; each side's audience row (`players`, one
+// list a table of the two seats' principals, "" for none, until a station writes its chairs' holders), ranks, army pile
+// and draw stream, and the computer's own working cells, all read by that side's seat alone; each table's pieces (where
+// each stands, the number each holds on the board, whether it has moved and its rank once shown) and its board; the
+// computer's sides (`computers`, the sides it plays everywhere), the ticks it waits before it moves (`pace`), whether a
+// scout strikes at the end of a run (`farStrikes`) and the two-squares limit (`shuttles`); and the lookups every table
+// shares.
 template hiddenRanksState(
   count,
   players = [],
@@ -133,6 +136,7 @@ template hiddenRanksState(
     at = g
   }
   table hiddenRanksTable capacity(count) = map(range(0, count), t => playing)
+  boardDoorState(game: hiddenRanksNames, count: count)
   for field in hiddenRanksFields {
     table $"hiddenRanks{field.name}" capacity(count) = map(range(0, count), t => field.value)
   }
@@ -403,7 +407,7 @@ template hiddenRanksGame(count) {
     )
     local struckRank = (legal and onTo != 0) ? hiddenRanksRankOf(3 - mark, struck - ((2 - mark) * 40)) : 0
     local outcome = (onTo == 0) ? 0 : hiddenRanksStrike(rank, struckRank)
-    when hiddenRanksTable[$member] == 1 and hiddenRanksRequest[$member] != hiddenRanksApplied[$member]
+    when hiddenRanksTable[$member] == 1 and boardDoorAsked(hiddenRanksNames, $member)
     if legal {
       hiddenRanksMovedOf[$member][piece] = 1
       hiddenRanksLastFrom[$member] = from
@@ -445,8 +449,7 @@ template hiddenRanksGame(count) {
       hiddenRanksShuttleB2[$member] = to
       hiddenRanksShuttles2[$member] = (outcome == 0) ? count : 0
     }
-    hiddenRanksApplied[$member] = hiddenRanksRequest[$member]
-    hiddenRanksResult[$member] = legal ? ((onTo == 0) ? 1 : 2) : -1
+    boardDoorAnswer(game: hiddenRanksNames, t: $member, result: legal ? ((onTo == 0) ? 1 : 2) : -1)
   }
 
   // A side left with no piece it can move loses on its turn; neither side able to move is a draw.
@@ -507,7 +510,7 @@ function hiddenRanksPack(worth, n, c) = ((((worth + hiddenRanksWorthOffset) * 12
 function hiddenRanksThinks(side) = (hiddenRanksPlaying() and
   hiddenRanksTurn[$member] == side and
   $tick >= hiddenRanksPaceFrom[$member] + hiddenRanksPace[$member] and
-  hiddenRanksRequest[$member] == hiddenRanksApplied[$member])
+  boardDoorClear(hiddenRanksNames, $member))
 // What side `side`'s computer makes of moving its piece of rank `rank` from square `c` to square `n` (holding the piece
 // numbered `code` - 1, 0 empty, whose shown rank is `shown` and which has moved when `moved` is 1), by what its side
 // knows: an empty square is worth the rows it gains toward the enemy; a strike on a shown rank is worth what it takes and
@@ -688,7 +691,7 @@ template hiddenRanksComputer() {
         hiddenRanksMark[$member] = s
         hiddenRanksFrom[$member] = choice % 128
         hiddenRanksTo[$member] = floor(choice / 128) % 128
-        hiddenRanksRequest[$member] += 1
+        boardDoorSend(game: hiddenRanksNames, t: $member)
       }
       $"hiddenRanksThink{s}Of"[$member].step = -1
     }

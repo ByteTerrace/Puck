@@ -396,6 +396,14 @@ surface laid out portrait for the Pixel line that reads the table as its seat ma
 website's table ([`../official/tables/crazy-eights.puck`](../official/tables/crazy-eights.puck)) and the card table lab
 ([`../debug/labs/card-table.puck`](../debug/labs/card-table.puck)) both expand it.
 
+The board games below share one request door and one station layer, as the card games share their table and station
+libraries; each game's own files hold only its board, its cell mapping and its judgement:
+
+| Library | What it hands a world |
+|---|---|
+| [`board-door.puck`](games/board-door.puck) | How a board game's table takes a request, named by the game's `{ rows, rules }` record: the request, its answer and the result (`boardDoorState`), the door's gate (`boardDoorAsked`), the clear check every asker makes so no request overwrites one the door has not answered (`boardDoorClear`), the answer (`boardDoorAnswer`) and the send (`boardDoorSend`). A game's request fields and its judgement stay its own. |
+| [`board-station.puck`](games/board-station.puck) | What every board game's station shares, from a record (`boardStation`) naming the game's chairs, its step and pick mappings and whether a search judges it: each chair's cursor, selection and pointer keyed by its place (`boardStationState`), the computer at the empty chairs (`boardStationComputers`), NEW GAME (`boardStationNew`), and one rule each sweeping every chair of every station for the step, the pointer, the pick, the cancel button, a selection's upkeep and the cursors' marks, the game's own effects passed in as hooks; square-grid mappings (`boardStationGridStep`, `boardStationGridAim`); and the status line (`boardStationStatus`). A game's table following its station is [`game-station.puck`](game-station.puck)'s `gameStationFollow`. |
+
 Tic-tac-toe ([`games/tic-tac-toe/`](games/tic-tac-toe/)) is two:
 
 | Library | What it hands a world |
