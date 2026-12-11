@@ -65,7 +65,7 @@ internal static class SdfShadeSetHints {
         hint.Scope,
         hint.Ready.ToString(provider: CultureInfo.InvariantCulture),
         string.Join(separator: ',', values: hint.Identities),
-        string.Join(separator: ',', values: hint.Keys.Select(selector: static key => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{(int)key.Kernel}={key.Key}"))));
+        string.Join(separator: ',', values: hint.Keys.Select(selector: static key => $"{SdfKernelSet.StemOf(kernel: key.Kernel)}={key.Key}")));
     private static Hint? Parse(string line) {
         var fields = line.Split(separator: '\t');
 
@@ -75,12 +75,14 @@ internal static class SdfShadeSetHints {
 
         foreach (var pair in fields[3].Split(separator: ',', options: StringSplitOptions.RemoveEmptyEntries)) {
             var at = pair.IndexOf(value: '=', comparisonType: StringComparison.Ordinal);
+            // A kernel is named by its stem, which no reordering of SdfKernel moves.
+            var stem = ((at > 0) ? pair[..at] : string.Empty);
+            var kernel = SdfShadeKernels.Specialized.FirstOrDefault(predicate: candidate => string.Equals(a: SdfKernelSet.StemOf(kernel: candidate), b: stem, comparisonType: StringComparison.Ordinal), defaultValue: (SdfKernel)(-1));
 
-            if ((at <= 0) || !int.TryParse(s: pair.AsSpan(start: 0, length: at), provider: CultureInfo.InvariantCulture, result: out var kernel) ||
-                !SdfShadeKernels.Specialized.Contains(value: (SdfKernel)kernel)) {
+            if (kernel == (SdfKernel)(-1)) {
                 return null;
             }
-            keys.Add(item: ((SdfKernel)kernel, pair[(at + 1)..]));
+            keys.Add(item: (kernel, pair[(at + 1)..]));
         }
 
         var identities = fields[2].Split(separator: ',', options: StringSplitOptions.RemoveEmptyEntries);
