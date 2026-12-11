@@ -930,28 +930,40 @@ in which station's rows they read.
 yaw and a parent) is an instanced row, and a row whose id spells the instance
 token `$instance` and whose parent or attach placement names an instanced row
 or another such member is one of its members (`WorldPlacementInstances`). The
-document holds them once. `WorldPlacementInstances.Expand` is the one door from
-that form to the rows every reader meets: it runs as a document is constructed
-from its members (a load, a compile's validation, a boot), and writes one row an
-instance, in which every `$instance` any member spells (its id, its parent, a
-response's row or key, a board's topology, an inhabit's keys, a deal's rows)
-reads as the instance's ordinal, the instanced row stands at the instance's
-frame, and `instance` records the ordinal. Past that door a station's rows are
-ordinary rows, so the authority, delivery, disclosure, picks, colliders, the
-stamp pool and the deal sweep (whose children keep their template's instance)
-see exactly the rows a stamped source wrote. A member the door cannot place is
-left as written, and validation refuses it by name, as it refuses an instanced
-row a mutation adds after the load.
+document holds them once. `WorldPlacementInstances.TryStand` is the one door
+from that form to the rows every reader meets: the authored document parse
+(`WorldJsonPayload`, under a load, a compile's validation and a boot) runs it,
+and it writes one row an instance, in which every `$instance` any string or map
+key of a member spells (its id, its parent, a response's row or key, a board's
+topology, an inhabit's keys, a deal's rows, a literal text) reads as the
+instance's ordinal, the instanced row stands at the instance's frame, and
+`instance` records the ordinal. It substitutes over the row's parsed tree, so
+only strings change and two keys one ordinal makes equal are refused by name.
+It counts every row it would write before writing one and refuses past
+`WorldPlacementInstances.MaxStoodRows`, so a small source cannot ask the load
+for unbounded rows. Past that door a station's rows are ordinary rows, so the
+authority, delivery, disclosure, picks, colliders, the stamp pool and the deal
+sweep (whose children keep their template's instance, at a re-deal too) see
+exactly the rows a stamped source wrote. A document read from canonical bytes (a
+checkpoint, a replay, a delivery, a projection) was written from rows already
+stood and expands nothing, so a peer cannot make a receiver expand. A member the
+door cannot place is left as written, and validation refuses it by name, as it
+refuses an instanced row in a document read from bytes or added by a mutation.
 
-**Prototypes.** A prototype is never copied per instance. A paint's colour or
-ink cell, or a text paint's template, may spell `$instance` (a whole key,
-`state.gameStationGame.$instance`, or a family member's index at the end of a
-row name, `state.goStoneCodeOf$instance.17`), and reads the instance of the
+**Prototypes.** A prototype is never copied per instance. A palette paint's
+colour or ink cell, or a text paint's template, may spell `$instance` (a whole
+key, `state.gameStationGame.$instance`, or a family member's index at the end of
+a row name, `state.goStoneCodeOf$instance.17`), and reads the instance of the
 placement wearing it. Only a still placement (the static program's rows,
-`WorldPlacementStamp.IsStatic`) may show such a prototype, and only one standing
-for an instance; validation binds each such paint at every instance that shows
-it, in the placements partition, so the prototypes partition reads no
-placement. Presentation resolves the token in one place, the static program's
+`WorldPlacementStamp.IsStatic`, a deal template judged as the still children it
+deals) may show such a prototype, and only one standing for an instance, through
+any of the prototypes a row can show (`WorldPlacementInstances.ShownPrototypes`:
+its own, a response's, a deal or scatter variant, a contribution's slot); a look
+and an attachment stand for no instance and are refused. Validation binds each
+such paint at every instance that shows it, in the placements partition, so the
+prototypes partition reads no placement, and an edit to such a paint is never
+the prototype's alone (`WorldPrototype.DiffersInShadingAlone`), so the
+placements partition judges it again. Presentation resolves the token in one place, the static program's
 palette (`WorldPlacementStamper.InstanceOf`, a palette per prototype and
 instance, `WorldStaticPalettes`), with the presentation manifest registering
 each instance's cells and surface text (`WorldSurfaceText`, a slot per text
@@ -970,7 +982,10 @@ exactly as a stamped row was (`WorldStateDisclosure`,
 `WorldPlacementInstances.Resolve` at the wearing row's `instance`, reached only
 through the static palette and the manifest, and every cell it names is read
 through the reader's state mirror, which holds only what the reader's
-disclosure gives it. An authored `instance` that names another station's
+disclosure gives it. Every cell a palette binds, a resolved instance's
+included, is named once (`WorldPaletteReads`) for the manifest and for the
+scene's read set (`WorldSceneInputs.CreationRows`), so a stream that may not
+read one never shares a scene composed from it, and a projection observes it. An authored `instance` that names another station's
 ordinal reads that station's cells as any authored binding would, and still
 only those the reader may read.
 

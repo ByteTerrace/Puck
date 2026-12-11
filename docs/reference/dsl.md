@@ -99,11 +99,14 @@ section's names and in a prototype's paints: it stands where an instance's ordin
 world stands many times ([the decision](../decisions/engine-design.md#a-repeated-place-is-instanced-not-stamped)).
 A placement carrying `instances` (one frame each: `position`, `yawDegrees`, `parent`) is an instanced row, and a
 row whose id spells `$instance` and whose `parent` or `attach` placement names one, or another such row, is its
-member; the load writes one row an instance, every `$instance` the row spells read as the ordinal, and the row's
-`instance` records it. A prototype's paint colour, ink cell or text template may spell it too (a whole key,
-`state.gameStationTitle.$instance`, or a family member's index ending a row name,
-`state.goStoneCodeOf$instance.17`), and reads the instance of the still placement wearing it. In a key position the
-token is written bare (`key: $instance`), or computed (`key: $"{index}"` with `index` the text `"$instance"`).
+member; the load writes one row an instance, every `$instance` any string or map key of the row spells (a literal
+text included) read as the ordinal, and the row's `instance` records it. A name spelling the token must read as an
+author's name once it does (`a$b$instance` is refused as `a$b0` would be), and the load refuses an instanced row with
+no frame and placements standing more than `WorldPlacementInstances.MaxStoodRows` rows. A prototype's palette paint
+colour, ink cell or text template may spell it too (a whole key, `state.gameStationTitle.$instance`, or a family
+member's index ending a row name, `state.goStoneCodeOf$instance.17`), and reads the instance of the still placement
+wearing it; a look or an attachment, which stands for no instance, may not. In a key position the token is written
+bare (`key: $instance`), or computed (`key: $"{index}"` with `index` the text `"$instance"`).
 
 ```puck
 placements {

@@ -88,7 +88,7 @@ export type WorldDefinition = {
    */
   prototypes?: (WorldPrototype | null)[] | null;
   /**
-   * The placed creation instances and the policy for growing and moving them live.
+   * The placed creation instances and the policy for growing and moving them live. An authored document's instanced rows stand once an instance before any reader meets them (TryStand, run by the authored parse).
    */
   placements?: WorldPlacementsSection | null;
   /**
@@ -13243,13 +13243,13 @@ export type WorldPlacementGrip = {
  */
 export type WorldPlacementInhabit = {
   /**
-   * The Name the bodies move under. Null resolves the creation's own Locomotion token AS a kit name — a creation declaring "swim" inhabits the world's kit row named "swim". Neither resolving is a loud rejection naming every kit the world declares.
+   * The Name the bodies move under, authored literally or through a Text state cell (state.<row>.<key>), which is read as each body is admitted, so a pool shared by several games stands each body under the kit its game names. Null resolves the creation's own Locomotion token AS a kit name — a creation declaring "swim" inhabits the world's kit row named "swim". Neither resolving is a loud rejection naming every kit the world declares; a cell naming no kit when a body is admitted admits no body.
    */
-  kit: string | null;
+  kit: DocumentIdentifier;
   /**
-   * The Name the bodies wear, or null to wear an implicit creation look on this placement's own PrototypeId.
+   * The Name the bodies wear, authored literally or through a Text state cell read as each body is admitted, as Kit is; or null to wear an implicit creation look on this placement's own PrototypeId.
    */
-  look: string | null;
+  look: DocumentIdentifier;
   /**
    * The live, idle, or named producer source the bodies wake on.
    */

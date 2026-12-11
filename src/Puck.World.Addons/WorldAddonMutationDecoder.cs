@@ -532,8 +532,8 @@ public static class WorldAddonMutationDecoder {
         return new WorldPlacementInhabit(
             Count: new WorldPlacementInhabitCount(Literal: count),
             Distribution: distribution,
-            Kit: kit,
-            Look: look,
+            Kit: ((kit is null) ? null : new Puck.Assets.Documents.DocumentIdentifier(value: kit)),
+            Look: ((look is null) ? null : new Puck.Assets.Documents.DocumentIdentifier(value: look)),
             Source: source
         );
     }

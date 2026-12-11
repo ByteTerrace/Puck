@@ -18738,18 +18738,14 @@
       ],
       "properties": {
         "kit": {
-          "description": "The Name the bodies move under. Null resolves the creation\u0027s own Locomotion token AS a kit name \u2014 a creation declaring \u0022swim\u0022 inhabits the world\u0027s kit row named \u0022swim\u0022. Neither resolving is a loud rejection naming every kit the world declares.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "description": "The Name the bodies move under, authored literally or through a Text state cell (state.\u003Crow\u003E.\u003Ckey\u003E), which is read as each body is admitted, so a pool shared by several games stands each body under the kit its game names. Null resolves the creation\u0027s own Locomotion token AS a kit name \u2014 a creation declaring \u0022swim\u0022 inhabits the world\u0027s kit row named \u0022swim\u0022. Neither resolving is a loud rejection naming every kit the world declares; a cell naming no kit when a body is admitted admits no body.",
+          "title": "DocumentIdentifier",
+          "type": "string"
         },
         "look": {
-          "description": "The Name the bodies wear, or null to wear an implicit creation look on this placement\u0027s own PrototypeId.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "description": "The Name the bodies wear, authored literally or through a Text state cell read as each body is admitted, as Kit is; or null to wear an implicit creation look on this placement\u0027s own PrototypeId.",
+          "title": "DocumentIdentifier",
+          "type": "string"
         },
         "source": {
           "$ref": "#/$defs/IntentSource",

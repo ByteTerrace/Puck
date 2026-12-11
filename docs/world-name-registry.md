@@ -1537,6 +1537,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onPress[].effects[][upsertPlacement].placement.distribution.region[lattice].stepB` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepB` |
 | `kits.rows[].actions{*}.onPress[].effects[][upsertPlacement].placement.mirror.normal` | State | Binding | Binding | `WorldPlacementMirror.Normal` |
 | `kits.rows[].actions{*}.onPress[].effects[][upsertPlacement].placement.solid.from` | State | Binding | Binding | `WorldSolid.From` |
+| `kits.rows[].actions{*}.onPress[].effects[][upsertPlacement].placement.inhabit.kit` | State | Binding | Binding | `WorldPlacementInhabit.Kit` |
+| `kits.rows[].actions{*}.onPress[].effects[][upsertPlacement].placement.inhabit.look` | State | Binding | Binding | `WorldPlacementInhabit.Look` |
 | `kits.rows[].actions{*}.onPress[].effects[][upsertPlacement].placement.inhabit.distribution.region[points].names` | SpawnPoint | Names | Read | `WorldDistributionRegion.Points.Names` |
 | `kits.rows[].actions{*}.onPress[].effects[][upsertPlacement].placement.inhabit.distribution.region[lattice].stepA` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepA` |
 | `kits.rows[].actions{*}.onPress[].effects[][upsertPlacement].placement.inhabit.distribution.region[lattice].stepB` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepB` |
@@ -2327,6 +2329,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.distribution.region[lattice].stepB` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepB` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.mirror.normal` | State | Binding | Binding | `WorldPlacementMirror.Normal` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.solid.from` | State | Binding | Binding | `WorldSolid.From` |
+| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.inhabit.kit` | State | Binding | Binding | `WorldPlacementInhabit.Kit` |
+| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.inhabit.look` | State | Binding | Binding | `WorldPlacementInhabit.Look` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.inhabit.distribution.region[points].names` | SpawnPoint | Names | Read | `WorldDistributionRegion.Points.Names` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.inhabit.distribution.region[lattice].stepA` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepA` |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.inhabit.distribution.region[lattice].stepB` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepB` |
@@ -3117,6 +3121,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.distribution.region[lattice].stepB` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepB` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.mirror.normal` | State | Binding | Binding | `WorldPlacementMirror.Normal` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.solid.from` | State | Binding | Binding | `WorldSolid.From` |
+| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.inhabit.kit` | State | Binding | Binding | `WorldPlacementInhabit.Kit` |
+| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.inhabit.look` | State | Binding | Binding | `WorldPlacementInhabit.Look` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.inhabit.distribution.region[points].names` | SpawnPoint | Names | Read | `WorldDistributionRegion.Points.Names` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.inhabit.distribution.region[lattice].stepA` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepA` |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.inhabit.distribution.region[lattice].stepB` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepB` |
@@ -3725,6 +3731,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `placements.rows[].distribution.region[lattice].stepB` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepB` |
 | `placements.rows[].mirror.normal` | State | Binding | Binding | `WorldPlacementMirror.Normal` |
 | `placements.rows[].solid.from` | State | Binding | Binding | `WorldSolid.From` |
+| `placements.rows[].inhabit.kit` | State | Binding | Binding | `WorldPlacementInhabit.Kit` |
+| `placements.rows[].inhabit.look` | State | Binding | Binding | `WorldPlacementInhabit.Look` |
 | `placements.rows[].inhabit.distribution.region[points].names` | SpawnPoint | Names | Read | `WorldDistributionRegion.Points.Names` |
 | `placements.rows[].inhabit.distribution.region[lattice].stepA` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepA` |
 | `placements.rows[].inhabit.distribution.region[lattice].stepB` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepB` |
@@ -4673,6 +4681,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].effects[][upsertPlacement].placement.distribution.region[lattice].stepB` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepB` |
 | `rules[].effects[][upsertPlacement].placement.mirror.normal` | State | Binding | Binding | `WorldPlacementMirror.Normal` |
 | `rules[].effects[][upsertPlacement].placement.solid.from` | State | Binding | Binding | `WorldSolid.From` |
+| `rules[].effects[][upsertPlacement].placement.inhabit.kit` | State | Binding | Binding | `WorldPlacementInhabit.Kit` |
+| `rules[].effects[][upsertPlacement].placement.inhabit.look` | State | Binding | Binding | `WorldPlacementInhabit.Look` |
 | `rules[].effects[][upsertPlacement].placement.inhabit.distribution.region[points].names` | SpawnPoint | Names | Read | `WorldDistributionRegion.Points.Names` |
 | `rules[].effects[][upsertPlacement].placement.inhabit.distribution.region[lattice].stepA` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepA` |
 | `rules[].effects[][upsertPlacement].placement.inhabit.distribution.region[lattice].stepB` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepB` |
@@ -5481,6 +5491,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.options[].effects[][upsertPlacement].placement.distribution.region[lattice].stepB` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepB` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.mirror.normal` | State | Binding | Binding | `WorldPlacementMirror.Normal` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.solid.from` | State | Binding | Binding | `WorldSolid.From` |
+| `rules[].decision.options[].effects[][upsertPlacement].placement.inhabit.kit` | State | Binding | Binding | `WorldPlacementInhabit.Kit` |
+| `rules[].decision.options[].effects[][upsertPlacement].placement.inhabit.look` | State | Binding | Binding | `WorldPlacementInhabit.Look` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.inhabit.distribution.region[points].names` | SpawnPoint | Names | Read | `WorldDistributionRegion.Points.Names` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.inhabit.distribution.region[lattice].stepA` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepA` |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.inhabit.distribution.region[lattice].stepB` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepB` |
@@ -6312,6 +6324,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.distribution.region[lattice].stepB` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepB` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.mirror.normal` | State | Binding | Binding | `WorldPlacementMirror.Normal` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.solid.from` | State | Binding | Binding | `WorldSolid.From` |
+| `rules[].decision.onNoChoice[][upsertPlacement].placement.inhabit.kit` | State | Binding | Binding | `WorldPlacementInhabit.Kit` |
+| `rules[].decision.onNoChoice[][upsertPlacement].placement.inhabit.look` | State | Binding | Binding | `WorldPlacementInhabit.Look` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.inhabit.distribution.region[points].names` | SpawnPoint | Names | Read | `WorldDistributionRegion.Points.Names` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.inhabit.distribution.region[lattice].stepA` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepA` |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.inhabit.distribution.region[lattice].stepB` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepB` |
@@ -7086,6 +7100,8 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `interactions.interactions[].effects[][upsertPlacement].placement.distribution.region[lattice].stepB` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepB` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.mirror.normal` | State | Binding | Binding | `WorldPlacementMirror.Normal` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.solid.from` | State | Binding | Binding | `WorldSolid.From` |
+| `interactions.interactions[].effects[][upsertPlacement].placement.inhabit.kit` | State | Binding | Binding | `WorldPlacementInhabit.Kit` |
+| `interactions.interactions[].effects[][upsertPlacement].placement.inhabit.look` | State | Binding | Binding | `WorldPlacementInhabit.Look` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.inhabit.distribution.region[points].names` | SpawnPoint | Names | Read | `WorldDistributionRegion.Points.Names` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.inhabit.distribution.region[lattice].stepA` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepA` |
 | `interactions.interactions[].effects[][upsertPlacement].placement.inhabit.distribution.region[lattice].stepB` | State | Binding | Binding | `WorldDistributionRegion.Lattice.StepB` |
@@ -8245,8 +8261,6 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onPress[].effects[][upsertPlacement].placement.distribution.fill.name` | `WorldSequence.Name` | a sequence name |
 | `kits.rows[].actions{*}.onPress[].effects[][upsertPlacement].placement.emission.patchId` | `WorldEmission.PatchId` | a synth patch id |
 | `kits.rows[].actions{*}.onPress[].effects[][upsertPlacement].placement.solid.passes` | `WorldSolid.Passes` | a per-body slot name |
-| `kits.rows[].actions{*}.onPress[].effects[][upsertPlacement].placement.inhabit.kit` | `WorldPlacementInhabit.Kit` | a kit in the composed world |
-| `kits.rows[].actions{*}.onPress[].effects[][upsertPlacement].placement.inhabit.look` | `WorldPlacementInhabit.Look` | a look in the composed world |
 | `kits.rows[].actions{*}.onPress[].effects[][upsertPlacement].placement.inhabit.distribution.fill.name` | `WorldSequence.Name` | a sequence name |
 | `kits.rows[].actions{*}.onPress[].effects[][upsertPlacement].placement.inhabit.role` | `WorldPlacementInhabit.Role` | a role name |
 | `kits.rows[].actions{*}.onPress[].effects[][upsertPlacement].placement.faceSources[].face` | `WorldPlacementFace.Face` | a creation face name |
@@ -8830,8 +8844,6 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.distribution.fill.name` | `WorldSequence.Name` | a sequence name |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.emission.patchId` | `WorldEmission.PatchId` | a synth patch id |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.solid.passes` | `WorldSolid.Passes` | a per-body slot name |
-| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.inhabit.kit` | `WorldPlacementInhabit.Kit` | a kit in the composed world |
-| `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.inhabit.look` | `WorldPlacementInhabit.Look` | a look in the composed world |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.inhabit.distribution.fill.name` | `WorldSequence.Name` | a sequence name |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.inhabit.role` | `WorldPlacementInhabit.Role` | a role name |
 | `kits.rows[].actions{*}.onRelease.effects[][upsertPlacement].placement.faceSources[].face` | `WorldPlacementFace.Face` | a creation face name |
@@ -9415,8 +9427,6 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.distribution.fill.name` | `WorldSequence.Name` | a sequence name |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.emission.patchId` | `WorldEmission.PatchId` | a synth patch id |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.solid.passes` | `WorldSolid.Passes` | a per-body slot name |
-| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.inhabit.kit` | `WorldPlacementInhabit.Kit` | a kit in the composed world |
-| `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.inhabit.look` | `WorldPlacementInhabit.Look` | a look in the composed world |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.inhabit.distribution.fill.name` | `WorldSequence.Name` | a sequence name |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.inhabit.role` | `WorldPlacementInhabit.Role` | a role name |
 | `kits.rows[].actions{*}.onFact[].effects[][upsertPlacement].placement.faceSources[].face` | `WorldPlacementFace.Face` | a creation face name |
@@ -9886,8 +9896,6 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `placements.rows[].distribution.fill.name` | `WorldSequence.Name` | a sequence name |
 | `placements.rows[].emission.patchId` | `WorldEmission.PatchId` | a synth patch id |
 | `placements.rows[].solid.passes` | `WorldSolid.Passes` | a per-body slot name |
-| `placements.rows[].inhabit.kit` | `WorldPlacementInhabit.Kit` | a kit in the composed world |
-| `placements.rows[].inhabit.look` | `WorldPlacementInhabit.Look` | a look in the composed world |
 | `placements.rows[].inhabit.distribution.fill.name` | `WorldSequence.Name` | a sequence name |
 | `placements.rows[].inhabit.role` | `WorldPlacementInhabit.Role` | a role name |
 | `placements.rows[].faceSources[].face` | `WorldPlacementFace.Face` | a creation face name |
@@ -10384,8 +10392,6 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].effects[][upsertPlacement].placement.distribution.fill.name` | `WorldSequence.Name` | a sequence name |
 | `rules[].effects[][upsertPlacement].placement.emission.patchId` | `WorldEmission.PatchId` | a synth patch id |
 | `rules[].effects[][upsertPlacement].placement.solid.passes` | `WorldSolid.Passes` | a per-body slot name |
-| `rules[].effects[][upsertPlacement].placement.inhabit.kit` | `WorldPlacementInhabit.Kit` | a kit in the composed world |
-| `rules[].effects[][upsertPlacement].placement.inhabit.look` | `WorldPlacementInhabit.Look` | a look in the composed world |
 | `rules[].effects[][upsertPlacement].placement.inhabit.distribution.fill.name` | `WorldSequence.Name` | a sequence name |
 | `rules[].effects[][upsertPlacement].placement.inhabit.role` | `WorldPlacementInhabit.Role` | a role name |
 | `rules[].effects[][upsertPlacement].placement.faceSources[].face` | `WorldPlacementFace.Face` | a creation face name |
@@ -10986,8 +10992,6 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.options[].effects[][upsertPlacement].placement.distribution.fill.name` | `WorldSequence.Name` | a sequence name |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.emission.patchId` | `WorldEmission.PatchId` | a synth patch id |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.solid.passes` | `WorldSolid.Passes` | a per-body slot name |
-| `rules[].decision.options[].effects[][upsertPlacement].placement.inhabit.kit` | `WorldPlacementInhabit.Kit` | a kit in the composed world |
-| `rules[].decision.options[].effects[][upsertPlacement].placement.inhabit.look` | `WorldPlacementInhabit.Look` | a look in the composed world |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.inhabit.distribution.fill.name` | `WorldSequence.Name` | a sequence name |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.inhabit.role` | `WorldPlacementInhabit.Role` | a role name |
 | `rules[].decision.options[].effects[][upsertPlacement].placement.faceSources[].face` | `WorldPlacementFace.Face` | a creation face name |
@@ -11606,8 +11610,6 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.distribution.fill.name` | `WorldSequence.Name` | a sequence name |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.emission.patchId` | `WorldEmission.PatchId` | a synth patch id |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.solid.passes` | `WorldSolid.Passes` | a per-body slot name |
-| `rules[].decision.onNoChoice[][upsertPlacement].placement.inhabit.kit` | `WorldPlacementInhabit.Kit` | a kit in the composed world |
-| `rules[].decision.onNoChoice[][upsertPlacement].placement.inhabit.look` | `WorldPlacementInhabit.Look` | a look in the composed world |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.inhabit.distribution.fill.name` | `WorldSequence.Name` | a sequence name |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.inhabit.role` | `WorldPlacementInhabit.Role` | a role name |
 | `rules[].decision.onNoChoice[][upsertPlacement].placement.faceSources[].face` | `WorldPlacementFace.Face` | a creation face name |
@@ -12201,8 +12203,6 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `interactions.interactions[].effects[][upsertPlacement].placement.distribution.fill.name` | `WorldSequence.Name` | a sequence name |
 | `interactions.interactions[].effects[][upsertPlacement].placement.emission.patchId` | `WorldEmission.PatchId` | a synth patch id |
 | `interactions.interactions[].effects[][upsertPlacement].placement.solid.passes` | `WorldSolid.Passes` | a per-body slot name |
-| `interactions.interactions[].effects[][upsertPlacement].placement.inhabit.kit` | `WorldPlacementInhabit.Kit` | a kit in the composed world |
-| `interactions.interactions[].effects[][upsertPlacement].placement.inhabit.look` | `WorldPlacementInhabit.Look` | a look in the composed world |
 | `interactions.interactions[].effects[][upsertPlacement].placement.inhabit.distribution.fill.name` | `WorldSequence.Name` | a sequence name |
 | `interactions.interactions[].effects[][upsertPlacement].placement.inhabit.role` | `WorldPlacementInhabit.Role` | a role name |
 | `interactions.interactions[].effects[][upsertPlacement].placement.faceSources[].face` | `WorldPlacementFace.Face` | a creation face name |

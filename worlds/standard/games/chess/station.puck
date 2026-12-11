@@ -123,14 +123,14 @@ let chessHoloRows = { live: "chessLive", at: "chessAt", shown: "chessShown", sin
 function chessStationKeys(station) = map(range(0, 32), i => $"{station.id}-piece{i}")
 
 // The holodeck's bodies for one station: piece `n` is `<station>-piece<n>`, spawning over its starting square in the
-// board's frame. A pawn wears a look of its own named for its body, which its rules change when it is queened; every
-// other piece wears its kind's look.
+// board's frame. A pawn wears the look its body's cell of `holodeckLook` names, which its rules change when it is
+// queened; every other piece wears its kind's look.
 function chessStationBodies(station) = map(
   range(0, 32),
   i => {
     id: $"{station.id}-piece{i}"
     prototype: chessStationPrototypeOf(initialPieceCodes[i])
-    look: ((absolute(initialPieceCodes[i]) == 1) ? $"{station.id}-piece{i}" : chessStationPrototypeOf(
+    look: ((absolute(initialPieceCodes[i]) == 1) ? holodeckLookOf($"{station.id}-piece{i}") : chessStationPrototypeOf(
       initialPieceCodes[i]
     ))
     at [
@@ -141,14 +141,12 @@ function chessStationBodies(station) = map(
   }
 )
 
-// What every station of a world shares, at the world's top level: the pieces' looks (each kind's, and each station's
-// pawns', which `holodeckLook` names) and the kit every piece body moves under. A piece is a rigid body whose box stands
-// on its foot, as wide as the foot's step and as tall as a pawn, so it rests, slides and topples as a turned piece does.
+// What every station of a world shares, at the world's top level: the pieces' looks, each kind's (a pawn's body wears
+// the one its cell of `holodeckLook` names), and the kit every piece body moves under. A piece is a rigid body whose box
+// stands on its foot, as wide as the foot's step and as tall as a pawn, so it rests, slides and topples as a turned piece
+// does.
 template chessStationSet(stations) {
-  looks: concat(
-    map(stillLooks(chessStationKinds, chessStationPieceScale), look => look with { transition: holodeckTransition }),
-    holodeckLooks(looks: chessStationPawnLooks(stations), scale: chessStationPieceScale)
-  )
+  looks: map(stillLooks(chessStationKinds, chessStationPieceScale), look => look with { transition: holodeckTransition })
 
   pieceKit(
     name: "chessStationPiece",
@@ -159,13 +157,14 @@ template chessStationSet(stations) {
     rollingResistance: 0.0015
   )
 }
+// Each station's pawns' bodies with the kind look each starts wearing, the cells of `holodeckLook` their looks read.
 function chessStationPawnLooks(stations) = flatMap(
   stations,
   station => map(
     chessStationPawnSlots,
     i => {
-      name: $"{station.id}-piece{i}"
-      prototype: chessStationPrototypeOf(initialPieceCodes[i])
+      id: $"{station.id}-piece{i}"
+      look: chessStationPrototypeOf(initialPieceCodes[i])
     }
   )
 )
@@ -238,15 +237,15 @@ template chessStationEmblem() {
   }
 }
 
-// What the world holds for the stations' boards: the creation each piece code wears (keyed by the code), and the pawns'
-// looks.
+// What the world holds for the stations' boards: the look each piece code wears (keyed by the code), and the look each
+// pawn's body wears.
 template chessStationDisplayState(stations) {
   table chessStationCodeLooks: Text capacity(13) {
     for code in range(-6, 7) {
       $"{code}" = chessStationPrototypeOf(code)
     }
   }
-  holodeckLookState(looks: chessStationPawnLooks(stations))
+  holodeckLookState(bodies: chessStationPawnLooks(stations))
 }
 
 // Station `index`'s board: a placement at the station that anchors its chess board's grid (rules.puck's
@@ -542,8 +541,8 @@ template chessStationHolodeck(game) {
     holodeckSet(live: want, liveRow: chessLive, at: chessAt)
   }
 
-  // A pawn queened on the last rank (or a queen back to a pawn in a fresh game) wears its code's look: its look, named for
-  // its body, is rewritten, and the holodeck asks for its body afresh.
+  // A pawn queened on the last rank (or a queen back to a pawn in a fresh game) wears its code's look: its body's cell
+  // of `holodeckLook` is rewritten, and the holodeck asks for its body afresh, which admits it wearing that look.
   rule "chess-station-look" {
     when search(ply) == 0 and chessStationLookCodeOf[$member][$each] != chessPieceCodeOf[$member][$each]
     mode: Level

@@ -48,6 +48,16 @@ public sealed class DocumentIdentifier : IDocumentStateValue, IEquatable<Documen
         ? m_value!
         : throw new InvalidOperationException(message: $"document identifier reference '{Reference}' has not been resolved by its containing document.")
     );
+    /// <summary>Reads the identifier <see cref="Value"/> holds without throwing: the resolved one, or the live one a
+    /// bound copy reads.</summary>
+    /// <param name="value">The identifier, or <see langword="null"/> when the reference is unresolved or its cell holds
+    /// no value.</param>
+    /// <returns><see langword="true"/> when the identifier has a value.</returns>
+    public bool TryGetValue([NotNullWhen(returnValue: true)] out string? value) {
+        value = ((m_read is { } read) ? read() : (m_isResolved ? m_value : null));
+
+        return (value is not null);
+    }
     /// <inheritdoc/>
     public IDocumentStateValue Bound(object binder, Func<string?> read) {
         ArgumentNullException.ThrowIfNull(argument: binder);

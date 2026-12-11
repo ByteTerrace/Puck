@@ -1290,9 +1290,11 @@ public static partial class WorldDefinitionValidator {
         }
     }
     // The INHABIT facet: the kit must resolve (its explicit kit name OR the creation's Locomotion token as a kit name),
-    // a producer source must resolve on that kit, a named look must be declared, and count/distribution are bounded.
+    // a producer source must resolve on that kit, a named look must be declared, and count/distribution are bounded. A
+    // kit or look a Text cell names is judged by the value the cell holds now (its seed at a load); a later value is
+    // judged as each body is admitted, which admits none under a name the world does not declare.
     private static void ValidateInhabit(WorldPlacementInhabit inhabit, WorldPlacement placement, string path, WorldDefinition definition, IReadOnlyDictionary<string, WorldPrototype> creationsById, IReadOnlyDictionary<string, WorldKit> kitsByName, HashSet<string> kitNames, HashSet<string> lookNames, List<string> errors) {
-        var resolvedKit = (inhabit.Kit ?? ResolveLocomotionKit(
+        var resolvedKit = (inhabit.Kit?.Value ?? ResolveLocomotionKit(
             creationsById: creationsById,
             prototypeId: placement.PrototypeId
         ));
@@ -1324,7 +1326,7 @@ public static partial class WorldDefinitionValidator {
         }
 
         if (
-            (inhabit.Look is { Length: > 0 } lookName) &&
+            (inhabit.Look?.Value is { Length: > 0 } lookName) &&
             !lookNames.Contains(item: lookName)
         ) {
             errors.Add(item: $"{path}.look '{lookName}' names no look row.");

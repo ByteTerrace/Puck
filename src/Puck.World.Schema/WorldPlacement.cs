@@ -258,12 +258,15 @@ public sealed record WorldPlacementMirror(DocumentVector3 Normal, float Offset);
 /// kit, and is addressable as <see cref="WorldAnchor.Entity"/> like any avatar. Its stamp rides the body's pose instead
 /// of the row's static transform; the row's position/yaw become its spawn pose. Absent (null) = decoration, the
 /// unchanged furniture behaviour.</summary>
-/// <param name="Kit">The <see cref="WorldKit.Name"/> the bodies move under. Null resolves the creation's own
+/// <param name="Kit">The <see cref="WorldKit.Name"/> the bodies move under, authored literally or through a Text state
+/// cell (<c>state.&lt;row&gt;.&lt;key&gt;</c>), which is read as each body is admitted, so a pool shared by several
+/// games stands each body under the kit its game names. Null resolves the creation's own
 /// <see cref="Puck.World.Authoring.CreationBehaviorDocument.Locomotion"/> token AS a kit name — a creation declaring "swim"
 /// inhabits the world's kit row named "swim". Neither resolving is a loud rejection naming every kit the world
-/// declares.</param>
-/// <param name="Look">The <see cref="WorldLook.Name"/> the bodies wear, or null to wear an implicit creation look on
-/// this placement's own <c>PrototypeId</c>.</param>
+/// declares; a cell naming no kit when a body is admitted admits no body.</param>
+/// <param name="Look">The <see cref="WorldLook.Name"/> the bodies wear, authored literally or through a Text state cell
+/// read as each body is admitted, as <paramref name="Kit"/> is; or null to wear an implicit creation look on this
+/// placement's own <c>PrototypeId</c>.</param>
 /// <param name="Source">The live, idle, or named producer source the bodies wake on.</param>
 /// <param name="Count">How many bodies: an authored literal, or a live cell reference naming an Int
 /// <c>state.world</c> row whose value the population admits and retires bodies to track
@@ -283,8 +286,8 @@ public sealed record WorldPlacementMirror(DocumentVector3 Normal, float Offset);
 /// on one write of it (<c>WorldPopulation.ReconcileInhabitCounts</c>), however many there are. Absent: the count
 /// alone decides. Refused as a literal and beside <paramref name="Role"/>.</param>
 public sealed record WorldPlacementInhabit(
-    [property: DocumentText("a kit in the composed world")] string? Kit,
-    [property: DocumentText("a look in the composed world")] string? Look,
+    DocumentIdentifier? Kit,
+    DocumentIdentifier? Look,
     Puck.World.Protocol.IntentSource Source,
     WorldPlacementInhabitCount? Count = null,
     WorldDistribution? Distribution = null,
