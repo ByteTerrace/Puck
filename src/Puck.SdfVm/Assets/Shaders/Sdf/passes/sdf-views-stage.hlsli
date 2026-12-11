@@ -30,6 +30,36 @@ bool sdfShadeOwnsBinned(int material) {
 }
 #endif
 
+// A hit's occlusion and shadows as its light reads them, read where the light stage first needs them (after the
+// material layers), so they are not live across the layers: a binned kernel's filter record where the view filters
+// them, which its filter pass wrote (an unsplit kernel's group filtered the sample before its light lists); and in a
+// view that filters no shadow, the record's own transmitted colour wherever the cascades answer.
+void sdfViewsSurfaceShadows(SdfPixel p, inout SdfSurfaceSample s) {
+    bool shadowFilter = sdfViewsFiltersShadows(p.viewMode);
+
+#ifdef SDF_VIEWS_BINNED
+    bool ambientFilter = sdfViewsFiltersAmbient(p.viewMode);
+    uint visibilityRecord = worldVisibilityRecord(p.pixel, p.viewIndex);
+
+    // The record's own, read again here rather than held from the sample's load: read whether or not the filter record
+    // replaces them, so the sample's own values are dead after its load.
+    s.ambient = f16tof32(sdfVisibilityRecordBuffer[visibilityRecord + SdfVisibilityShadingWord] >> 16u);
+    s.shadows = sdfLoadVisibilityShadows(visibilityRecord);
+    if (or(ambientFilter, shadowFilter)) {
+        float ambient;
+        float4 shadows;
+        uint record = sdfViewsFilterRecord(p.pixel, p.viewIndex);
+
+        sdfViewsFilterUnpack(uint2(sdfViewsFilterRecords[record], sdfViewsFilterRecords[record + 1u]), ambient, shadows);
+        s.ambient = (ambientFilter ? ambient : s.ambient);
+        s.shadows = (shadowFilter ? shadows : s.shadows);
+        s.shadowTint = (shadowFilter ? sdfUnpackShadowTint(sdfViewsFilterRecords[record + 3u]) : s.shadowTint);
+    }
+#endif
+    if (!shadowFilter && (passGroup.meshShadowCount > 0u) && !worldSoftShadowsDisabled()) {
+        s.shadowTint = sdfLoadVisibilityTint(worldVisibilityRecord(p.pixel, p.viewIndex));
+    }
+}
 // Whether the view stores its samples' air (SdfWorldPackage.SampleAirWritten): its fragment resolves, so the pass binds
 // a buffer that holds every pixel of the view, where a view that composites its own samples binds the filler, which
 // holds none.
@@ -76,7 +106,13 @@ float3 sdfViewsStage(SdfPixel p, inout bool shadesPixel, out float coverage, out
     SdfMeshHit meshHit = (SdfMeshHit)0;
     if (p.active && shadesPixel) {
         s = sdfLoadSurfaceSample(worldVisibilityRecord(p.pixel, p.viewIndex));
-        if (s.hit) {
+#ifdef SDF_VIEWS_BINNED
+        // A binned kernel decides its pixels by the record's material, as its filter pass binned the tile
+        // (sdf-world-views-filter.comp.hlsl): the surface pass wrote every hit through the mesh hit door over the same
+        // frame's draws, so the door passes each one, and a pixel another kernel owns resolves no hit here.
+        shadesPixel = sdfShadeOwnsBinned(s.hit ? s.material : -1);
+#endif
+        if (s.hit && shadesPixel) {
             s.hit = sdfMeshResolveHit(s.meshDraw, s.meshTriangle, meshHit);
         }
     }
@@ -107,8 +143,13 @@ float3 sdfViewsStage(SdfPixel p, inout bool shadesPixel, out float coverage, out
     }
 #endif
     // A screen's face walks no light (sdfLightStage), so it joins neither the tile's boxes nor its seen lights; the
-    // filter pass of a binned view passes the same (sdf-world-views-filter.comp.hlsl).
+    // filter pass of a binned view passes the same (sdf-world-views-filter.comp.hlsl). A binned kernel reads its tile's
+    // lists where its light stage walks them (sdfLightStage), so they are not live across the material.
+#ifdef SDF_VIEWS_BINNED
+    SdfLightList lights = sdfViewLightList();
+#else
     SdfLightList lights = sdfViewsTileLights(p, useFinalShading, (s.hit && (material < SDF_SCREEN_MATERIAL)), surfacePoint, s.t);
+#endif
 
     // All lanes have passed the unsplit tile's barriers. Only the permutation owning this pixel may shade or store it.
 #ifdef SDF_VIEWS_BINNED
@@ -121,39 +162,21 @@ float3 sdfViewsStage(SdfPixel p, inout bool shadesPixel, out float coverage, out
         return float3(0.0, 0.0, 0.0);
     }
 
+    // The pixel's edges, which its program's edge.* members read, packed (sdfViewsEdgesUnpack) until a phase reads them:
+    // the filter record's in a binned view, the group's own search otherwise, and none in a view no program of which
+    // reads one.
 #ifdef SDF_VIEWS_BINNED
-    if ((ambientFilter || shadowFilter) && s.hit) {
-        float ambient;
-        float4 shadows;
-        uint record = sdfViewsFilterRecord(p.pixel, p.viewIndex);
-
-        sdfViewsFilterUnpack(uint2(sdfViewsFilterRecords[record], sdfViewsFilterRecords[record + 1u]), ambient, shadows);
-        s.ambient = (ambientFilter ? ambient : s.ambient);
-        s.shadows = (shadowFilter ? shadows : s.shadows);
-        s.shadowTint = (shadowFilter ? sdfUnpackShadowTint(sdfViewsFilterRecords[record + 3u]) : s.shadowTint);
-    }
-#endif
-    // A view that filters no shadow lights by the record's own, its colour included, wherever the cascades answer.
-    if (!shadowFilter && s.hit && (passGroup.meshShadowCount > 0u) && !worldSoftShadowsDisabled()) {
-        s.shadowTint = sdfLoadVisibilityTint(worldVisibilityRecord(p.pixel, p.viewIndex));
-    }
-
-    // The pixel's edges, which its program's edge.* members read: the filter record's in a binned view, the group's own
-    // search otherwise, and none in a view no program of which reads one.
-    SdfShadeEdges edges = sdfShadeNoEdges();
+    uint edgeWord = SdfViewsEdgesNone;
 
     if (edgeSearch && s.hit) {
-#ifdef SDF_VIEWS_BINNED
-        edges = sdfViewsEdgesUnpack(sdfViewsFilterRecords[sdfViewsFilterRecord(p.pixel, p.viewIndex) + 2u]);
-#else
-        edges = sdfViewsEdgesUnpack(edgeWord);
-#endif
+        edgeWord = sdfViewsFilterRecords[sdfViewsFilterRecord(p.pixel, p.viewIndex) + 2u];
     }
+#else
+    edgeWord = (s.hit ? edgeWord : SdfViewsEdgesNone);
+#endif
 
-    float3 color = sdfLightStage(p, s, meshHit, surfacePoint, useFinalShading, curvatureShading, material, lights, edges, coverage, reactivity);
-    float3 viewColor = sdfDebugView(p, s, color);
     // The atmosphere along the sample's ray to its surface, evaluated once for the transmittance below and the air the
-    // resolve reads.
+    // resolve reads, before the light stage, so neither the ray nor the atmosphere is live across its light walk.
     float transmittance = 1.0;
 
     if (s.hit) {
@@ -161,6 +184,29 @@ float3 sdfViewsStage(SdfPixel p, inout bool shadesPixel, out float coverage, out
 
         transmittance = air.transmittance;
         sampleAir = sdfPackSampleAir(air, s.t);
+    }
+
+    // A view that shades finally lights the sample (sdfLightStage) and then reads only its hit, material and frame slot:
+    // the tier views tint by them, and every other such mode keeps the shading (sdfDebugView). A debug view that replaces
+    // the shading lights nothing (worldFinalShadingMode) and draws from the sample alone, its filtered occlusion and
+    // shadows included, covering a hit as the light stage would.
+    float3 viewColor;
+
+    if (useFinalShading) {
+        SdfSurfaceSample tinted = (SdfSurfaceSample)0;
+        float3 color = sdfLightStage(p, s, meshHit, surfacePoint, curvatureShading, material, lights, edgeWord, coverage, reactivity);
+
+        tinted.hit = s.hit;
+        tinted.material = material;
+        tinted.frameSlot = s.frameSlot;
+        viewColor = sdfDebugView(p, tinted, color);
+    } else {
+        coverage = (s.hit ? 1.0 : 0.0);
+        reactivity = ((s.hit && (material >= SDF_SCREEN_MATERIAL)) ? 1.0 : 0.0);
+        if (s.hit) {
+            sdfViewsSurfaceShadows(p, s);
+        }
+        viewColor = sdfDebugView(p, s, float3(0.0, 0.0, 0.0));
     }
 
     if (!sdfDebugComposesFinal((uint)p.viewMode) && (p.viewMode != SDF_DEBUG_VIEW_SKY_COST)) {
