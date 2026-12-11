@@ -64,6 +64,10 @@ public static class SdfResidencyWork {
     /// the meshes it holds from the latest completed measure, deciding no tier and posting no measure until the running
     /// one completes.</summary>
     public static readonly WorkKind DemandFramesStood = new(name: "sdf.residency.demand.frames-stood", unit: "frames", workClass: WorkClass.Pacing);
+    /// <summary>Counts the dresses that found the bake's gate held by its workers, or its demand measure still running,
+    /// and rather than wait posed the host's draws and moved slots over the groups' and copies' rows as the latest full
+    /// dress left them, the bake's preparation of the frame waiting for a later one.</summary>
+    public static readonly WorkKind DressesHeldOver = new(name: "sdf.residency.dress.held-over", unit: "frames", workClass: WorkClass.Pacing);
     /// <summary>Counts the observations of the demand points held while a measure read the points, each applied once
     /// that measure completed.</summary>
     public static readonly WorkKind DemandObservationsHeld = new(name: "sdf.residency.demand.observations-held", unit: "observations", workClass: WorkClass.Pacing);
@@ -108,6 +112,6 @@ public static class SdfResidencyWork {
     public static readonly WorkKind SightEmptyReadbackBytes = new(name: "sdf.residency.sight.empty-readback", unit: "bytes", workClass: WorkClass.Pacing);
 
     /// <summary>Gets the process's residency counts.</summary>
-    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.residency", kinds: [Prepared, DemandGroups, DemandBoxes, DemandViews, DemandDue, DemandDueTravel, DemandDueScale, DemandWatched, DemandFramed, DemandSlots, DemandStood, DemandMoved, DemandCopied, DemandChanges, DemandReached, DemandChanged, DemandRebiased, DemandResets, DemandJoinWaits, DemandFramesStood, DemandObservationsHeld, TierGroups, TierDecisions, TierStarts, MotionRows, MotionRowsSpared, MotionReaders, MarkMeshes,
+    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.residency", kinds: [Prepared, DemandGroups, DemandBoxes, DemandViews, DemandDue, DemandDueTravel, DemandDueScale, DemandWatched, DemandFramed, DemandSlots, DemandStood, DemandMoved, DemandCopied, DemandChanges, DemandReached, DemandChanged, DemandRebiased, DemandResets, DemandJoinWaits, DemandFramesStood, DressesHeldOver, DemandObservationsHeld, TierGroups, TierDecisions, TierStarts, MotionRows, MotionRowsSpared, MotionReaders, MarkMeshes,
         TierJobsWithoutDemand, UnseenEvictionJobs, UnseenFillJobs, TierStartsWithoutDemand, SightPasses, SightQueries, SightHidden, SightEmpty, SightEmptyDepthBytes, SightEmptyReadbackBytes]);
 }

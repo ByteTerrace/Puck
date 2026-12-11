@@ -106,6 +106,7 @@ public sealed partial class ShaderPipelineRenderNode : IGpuWorkSource, IWorkCoun
             ? passes[0].KernelCounters
             : null);
 
+        m_portTurn = ((int)(m_frame % ((ulong)PortTurns)));
         WriteFrameGroup(slot: slot);
         BeginEmissions(command: command);
 
@@ -115,9 +116,16 @@ public sealed partial class ShaderPipelineRenderNode : IGpuWorkSource, IWorkCoun
             // and otherwise record only the named detail rows some consumer decides from; a frame with neither needs no
             // counter clear, copy or readback.
             m_kernelCounting = ((counters is null) || (m_submissions < Volatile.Read(location: ref m_kernelCountingUntil)));
-            var countersNeeded = (m_kernelCounting || passes.Any(predicate: static pass => (pass.WorkDetailRow != 0u)));
+            var countersNeeded = m_kernelCounting;
+
+            // An indexed loop, not a predicate: every recording of every node asks, and a predicate's enumerator allocates.
+            for (var index = 0; (!countersNeeded && (index < passes.Length)); index++) {
+                countersNeeded = (passes[index].WorkDetailRow != 0u);
+            }
+
             var countersWritten = false;
             var (recorded, stood, skipped) = (0, 0, 0);
+            var (portsResolved, portsStood) = (m_portsResolved, m_portsStood);
 
             for (var index = 0; (index < passes.Length); index++) {
                 var pass = passes[index];
@@ -179,6 +187,7 @@ public sealed partial class ShaderPipelineRenderNode : IGpuWorkSource, IWorkCoun
                 recorded++;
             }
             RenderRecordWork.Process.Passes(recorded: recorded, skipped: skipped, stood: stood);
+            RenderRecordWork.Process.Ports(resolved: (m_portsResolved - portsResolved), stood: (m_portsStood - portsStood));
             LastPassesRecorded = recorded;
 
             var tail = PlanEmissions(commands: commands, slot: slot);

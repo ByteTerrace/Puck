@@ -107,9 +107,9 @@ What is left:
    screen is in a tile whose anchor is not still, and the bits it would have
    cleared are not set. Moving bodies and screens stop reading history.
 2. *The glossy test moves to the filter.* The narrow-lobe test reads the
-   material, which the survey needs for nothing else; the filter's first lane,
+   material, which the survey needs for nothing else; the filter's verdict,
    which already reads the anchor's record and its material word to compare
-   neighbours (`sdfViewsRateDecide`), loads the material beside the
+   neighbours (`sdfViewsRateVerdictOf`), loads the material beside the
    neighbours' words and rules the tile out there. `SdfViewsRateStill` then
    means: the anchor's draw unmoved, no screen, every pixel reprojecting
    smooth. The filter's qualification is unchanged.
@@ -215,12 +215,14 @@ most for the least risk, each with its check:
      motion on Vulkan against Direct3D 12's 3 to 4, inside
      `RenderGraphRuntime.RecordWave`'s fork. It needs a frame-thread trace of
      a settled Vulkan route (`puck host samples --focus RecordWave --depth 5`)
-     on a warm mesh store. For the trace to weigh: every image transition a
-     recording makes takes a gate the whole recorder shares
-     (`VulkanGpuRecorder.BeginBarriers` and the batch lookup beside it) on
-     every thread of the fork, where a batch kept with its command buffer's
-     recording would take none. *Check:* the trace names the cause, and Record
-     is read again on both backends in motion after its fix.
+     on a warm mesh store. A run of barriers is its recording thread's own
+     (`VulkanGpuRecorder.BeginBarriers`), so the fork's threads share no gate
+     there. For the trace to weigh: the lookups every bind and dispatch still
+     make in tables the device shares (`VulkanLogicalDevice.SetGroups`, the
+     recorder's bound-pipeline labels, the loss checkpoints), and the fork's
+     own cost, two wakes of the pool a wave (`JobPool.Wake`). *Check:* the trace
+     names the cause, and Record is read again on both backends in motion
+     after its fix.
 2. **The main view in motion.** The shadow classification and the world-space
    probe cache (step 5). *Check:* `world.gpu-timing` turning at the stage
    (`player.signal gamepad.rightStick 0.03 0` holds a slow turn) and over the
@@ -262,6 +264,60 @@ most for the least risk, each with its check:
    only its own parity's buffers. Look latency stays one frame; world state
    becomes two. *Check:* `host.frames` produce falls to the larger of capture
    plus pack and prepare plus record, rather than their sum.
+8. **A recording that costs what changed in its commands.** Most frames a pass
+   records the commands it recorded the last time its ring slot came round,
+   and only the buffers they read have changed. Both backends can run a closed
+   list again: Vulkan begins every list with no one-time flag and resets it
+   only at its next begin (`VulkanNativeCommandBufferRecordingApi.BeginCommandBuffer`),
+   Direct3D 12 resets a list and its allocator only at its begin
+   (`DirectXGpuRecorder.BeginCommandBuffer`), and a slot's lists are free once
+   its fence was waited (`ShaderPipelineRenderNode.WaitSlot`). Keeping the lists
+   is not built, because what a recording costs is its walk, not its commands:
+   deciding each pass (`ShaderPipelineRenderNode.DecidePackage`,
+   `IRenderGraphPackageEmitter.Decide`) writes the pass block, takes the leases
+   and commits the plans in the same call that chooses the commands, so a frame
+   that kept its lists would still run all of it. Four things are owed, in this
+   order, before a kept list pays:
+   - *A recorder states its commands apart from its contents.* The package
+     contract gains the identity of everything a pass's commands are made from
+     (its pipelines, its sets and what they hold, its dispatch sizes or argument
+     buffer, its pushed constants) beside `Signature`, which is the identity of
+     its output, and a call that writes only what the commands read (the pass
+     block, the tables) for a frame whose identity stands. `SdfWorldPassRecorder`
+     is the recorder that decides whether it pays; a conversion
+     (`SourceConversionPackage`) records one dispatch whose identity is its slot.
+   - *The identity is the commands.* The node records through a tape under its
+     counting recorder (`GpuWorkCounting`), so the ledger counts a frame that
+     runs a kept list exactly as one that records, and keeps a list while the
+     tape it was recorded from equals the frame's. A set's contents are part of
+     the tape: a bind carries the generation of its set's last real write, which
+     one door on `IGpuBindings` moves. Vulkan requires it, since a set written
+     after a list bound it makes that list invalid; Direct3D 12's version 1.0
+     root signatures (`DirectXRootSignatures`) leave their descriptors volatile
+     and do not.
+   - *Sets that change every frame do not.* A view's screen array is written
+     again at every screen on every recording, because a host's image handle is
+     unique only among live images (`SdfWorldResidency.WriteScreenImages`), and
+     a conversion writes its three descriptors every frame. A write is skipped
+     when the set holds the same image of the same publication
+     (`RenderGraphResolvedRead.Publication`), and the arrays that still turn
+     every frame are declared update-after-bind on Vulkan where the device
+     offers it.
+   - *A list holds what stands together.* A frame's lists are cut by last
+     frame's emission times (`ShaderPipelineRenderNode.CutRun`) and a joint
+     interleaves several instances' passes in one list
+     (`ShaderPipelineRenderNode.EmitStages`), so a list's commands change with
+     the timings and with which instances render. The cut is made by pass and
+     kept while its imbalance stays under a bound, and a joint's stage is a
+     list. The mesh pass's set follows the frame slot and the tables' ring
+     together (`SdfWorldPassRecorder.MeshSetOf`), three slots against two, so a
+     slot keeps a list for each.
+
+   *Check:* over the gallery's route `render.record.record-microseconds` over
+   `render.record.frames` falls by the share its trace gives the walk; the kept
+   and re-recorded lists are counted beside `render.record.lists`; `world.counters
+   gpu` reads the same work for a frame that ran a kept list and one that
+   recorded; and a presented burst while walking shows motion in every frame.
 
 For all of them, a view's image comes from one camera and one frame of its
 residency whatever storage it shares; the lease a view holds from its

@@ -484,6 +484,8 @@ public sealed partial class RenderGraphRuntimeLawTests {
         public int Lost { get; private set; }
 
         public List<string> Parts { get; } = [];
+        // When set, each recording's part and the storage every one of its ports resolved to.
+        public List<(string Part, string Ports)>? PortLog { get; set; }
 
         public bool RetainedTainted { get; set; }
         public long Revision { get; set; }
@@ -570,10 +572,28 @@ public sealed partial class RenderGraphRuntimeLawTests {
             );
         }
         private sealed class Recorder(ViewPackage owner, string part) : IRenderGraphPackageRecorder {
+            // Every port's version and the storage it resolved to, inputs then outputs, as one comparable line.
+            private static string PortsOf(in RenderGraphPackageRecording recording) {
+                var line = new System.Text.StringBuilder();
+
+                foreach (var port in recording.Inputs) { Append(line: line, port: in port, latch: recording.Latch); }
+                _ = line.Append(value: '|');
+                foreach (var port in recording.Outputs) { Append(line: line, port: in port, latch: recording.Latch); }
+                return line.ToString();
+            }
+            private static void Append(System.Text.StringBuilder line, in RenderGraphPackageResource port, Puck.Abstractions.Presentation.DeliveryLatch latch) {
+                var image = (port.Image.TryRead(latch: in latch, image: out var read) ? read : default);
+
+                _ = line.Append(value: port.Version).Append(value: '=').Append(value: (port.Buffer?.BufferHandle ?? 0)).Append(value: '/')
+                    .Append(value: image.ImageHandle).Append(value: '/').Append(value: image.ImageViewHandle).Append(value: '/')
+                    .Append(value: (port.Owned?.ImageHandle ?? 0)).Append(value: '/').Append(value: image.Width).Append(value: 'x').Append(value: image.Height).Append(value: ';');
+            }
+
             public void Dispose() { }
             public RenderGraphPackageOutcome Record(in RenderGraphPackageRecording recording) {
                 owner.Parts.Add(item: part);
                 owner.RecordedUnread.Add(item: recording.UnreadFrames);
+                owner.PortLog?.Add(item: (part, PortsOf(recording: in recording)));
                 if ((part == SdfWorldPackage.NativeFragment.Passes[^1].Name) && (owner.Convergence.LastOrDefault() is { IsActive: true } convergence)) {
                     owner.Served.Add(item: convergence.Samples);
                 }

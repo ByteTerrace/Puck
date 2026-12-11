@@ -402,8 +402,9 @@ public sealed class SdfGpuWorkDeferredException : Exception {
 /// outside the credit; it enters the same queue, so the ordinary jobs behind it still fit the frame allowance less
 /// everything queued. Only the client's owed take hands such a job over, and the service charges it owed
 /// (<see cref="SdfGpuWorkBudget.ChargeGpu"/>) at the one submit door.</para>
-/// <para>Invariant: owed work progresses as budgeted work does. An owed job priced past what is left while work is queued
-/// holds the presentation's budget (<see cref="SdfGpuWorkBudget.Hold"/>), so no other service queues owed or budgeted
+/// <para>Invariant: owed work progresses as budgeted work does. An owed job priced past what is left, queued or not,
+/// holds the presentation's budget (<see cref="SdfGpuWorkBudget.Hold"/>, owed), and runs whole once the queue has drained
+/// and the owed credit has banked its price, so no other service queues owed or budgeted
 /// work ahead of it, and its client keeps the first offer of the service's owed takes (m_owedFirst) until it takes it,
 /// so no client ahead of it in the service's order refills the queue it waits to drain. Refill is the one place an owed
 /// take is made, and the hold is taken there.</para>
@@ -463,8 +464,10 @@ public sealed class SdfGpuWork : IDisposable {
     /// <summary>The recording time one step spends at least, whatever the wall time since the last; also the time a
     /// step inside the host's wait leaves before the wait's deadline, within which it takes no job.</summary>
     public static readonly TimeSpan HostBudget = TimeSpan.FromMilliseconds(milliseconds: 2);
-    /// <summary>The recording time one step spends at most, however long since the last.</summary>
-    public static readonly TimeSpan MostHostBudget = TimeSpan.FromMilliseconds(milliseconds: 16);
+    /// <summary>The recording time one step spends at most, however long since the last: four milliseconds, so a frame
+    /// that ran long hands the next frame's pump no longer a share of the frame thread, and a long frame never buys the
+    /// frame after it a longer one.</summary>
+    public static readonly TimeSpan MostHostBudget = TimeSpan.FromMilliseconds(milliseconds: 4);
 
     /// <summary>The wall time after which a client whose job was handed back for want of device room is offered a slot
     /// again although none has come back since: a quarter of a second, so room another holder gave up is found.</summary>
@@ -911,7 +914,9 @@ public sealed class SdfGpuWork : IDisposable {
 
         var began = m_time.GetTimestamp();
 
-        Poll(within: within);
+        // The frame's own budgeted pump answers completions for HostBudget, at least one, and leaves the rest signaled in
+        // their slots for the host's wait or the next pump: a burst of completions never lands on one frame.
+        Poll(within: within, most: (((within is null) && !m_driven) ? HostBudget : null));
         if (m_clients.Count == 0) {
             Rest(resting: true, tables: tables);
             return Stop.None;
@@ -1071,9 +1076,11 @@ public sealed class SdfGpuWork : IDisposable {
     // copied back, keeping the slot until it releases the readback.
     // Answers the jobs whose fences have signaled. Inside a time the host handed the step (`within`) it answers a job only
     // while the time left holds what a completion of its client's jobs lately took, since the completion runs on this thread
-    // whole; a signaled job it leaves stays in its slot, and the next step answers it.
-    private void Poll(TimeSpan? within) {
+    // whole; a signaled job it leaves stays in its slot, and the next step answers it. With `most` it answers one job, then
+    // others only until `most` has passed since it began.
+    private void Poll(TimeSpan? within, TimeSpan? most = null) {
         var began = m_time.GetTimestamp();
+        var answered = false;
 
         for (var index = 0; (index < SlotCount); index++) {
             var slot = m_slots[index];
@@ -1083,6 +1090,8 @@ public sealed class SdfGpuWork : IDisposable {
             var units = UnitsOf(client: slot.Client!);
 
             if ((within is { } left) && !units.Complete.Fits(remaining: (left - m_time.GetElapsedTime(startingTimestamp: began)))) { continue; }
+            if (answered && (most is { } bound) && (m_time.GetElapsedTime(startingTimestamp: began) >= bound)) { return; }
+            answered = true;
 
             var unitBegan = m_time.GetTimestamp();
 
@@ -1121,9 +1130,20 @@ public sealed class SdfGpuWork : IDisposable {
                 client.Abandon(job: job);
                 throw;
             }
-            units.Complete.Note(took: m_time.GetElapsedTime(startingTimestamp: unitBegan));
+            NoteUnit(label: units.CompleteLabel, took: m_time.GetElapsedTime(startingTimestamp: unitBegan), unit: units.Complete);
         }
     }
+    // Folds a unit's time on the recording thread into its kind's estimate, and names a unit of LongUnit or more in a
+    // `[sdf.gpu-work] long` line with its client, kind and thread, so a long pump, drive or wait step names the unit that
+    // made it long.
+    private void NoteUnit(WaitServiceUnit? unit, string label, TimeSpan took) {
+        unit?.Note(took: took);
+        if (took < LongUnit) { return; }
+        EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture,
+            handler: $"[sdf.gpu-work] long {m_name} {label} {took.TotalMilliseconds:0.0}ms on={(Thread.CurrentThread.Name ?? "unnamed")} pump={(m_driven ? "driven" : "budgeted")}"));
+    }
+    // The unit time past which NoteUnit names a unit: the LongSteps threshold.
+    private static readonly TimeSpan LongUnit = TimeSpan.FromMilliseconds(milliseconds: 10);
     // What the units of one client's work lately took on the recording thread, each kind apart since a completion and a take
     // differ widely and so do the clients' (landing a mesh, copying rows back, tracing probes). A step inside a time the host
     // handed it starts a unit only when the time left holds its kind's longest recent unit, so no unit runs past the time it
@@ -1335,15 +1355,16 @@ public sealed class SdfGpuWork : IDisposable {
 
                         var owedSubmitted = Submit(allowance: owed.Seconds, charged: true, client: owedClient, estimate: owedEstimate, index: index, job: owedJob, owed: true, slot: slot, tables: tables);
 
-                        owedUnits.Take.Note(took: m_time.GetElapsedTime(startingTimestamp: unitBegan));
+                        NoteUnit(label: owedUnits.SubmitLabelOf(job: owedJob), took: m_time.GetElapsedTime(startingTimestamp: unitBegan), unit: owedUnits.Take);
                         if (!owedSubmitted) { index--; continue; }
                         m_budget.ChargeUpload(bytes: owedUpload);
                         m_owedJobs++;
                         continue;
                     }
                     if (owedHeld) {
-                        // The queue drains for the held owed job: it is admitted whatever its price once nothing is queued.
-                        m_budget.Hold(seconds: owedEstimate, turn: m_turn);
+                        // The queue drains for the held owed job: it is admitted whatever its price once nothing is queued
+                        // and the owed credit has banked its price.
+                        m_budget.Hold(owed: true, seconds: owedEstimate, turn: m_turn);
                         m_deadlineHolds++;
                         return Stop.Deadline;
                     }
@@ -1401,7 +1422,7 @@ public sealed class SdfGpuWork : IDisposable {
 
             var submitted = Submit(allowance: fit.Seconds, charged: budgeted, client: client, estimate: estimate, index: index, job: job, owed: false, slot: slot, tables: tables);
 
-            units.Take.Note(took: m_time.GetElapsedTime(startingTimestamp: unitBegan));
+            NoteUnit(label: units.SubmitLabelOf(job: job), took: m_time.GetElapsedTime(startingTimestamp: unitBegan), unit: units.Take);
             if (!submitted) { index--; continue; }
             if (budgeted) { m_budget.ChargeUpload(bytes: uploadBytes); }
         }
@@ -1437,6 +1458,9 @@ public sealed class SdfGpuWork : IDisposable {
                 continue;
             }
             Doing(label: units.TakeLabel);
+
+            var asked = m_time.GetTimestamp();
+
             if (owed
                 ? candidate.TryTakeOwed(allowance: allowance, estimatedSeconds: out estimate, job: out job, tables: tables, uploadBytes: uploadBytes)
                 : candidate.TryTake(allowance: allowance, estimatedSeconds: out estimate, job: out job, tables: tables, uploadBytes: uploadBytes)) {
@@ -1445,6 +1469,8 @@ public sealed class SdfGpuWork : IDisposable {
                 held = false;
                 return true;
             }
+            // A take that handed over nothing is no unit of its kind, but one that ran long names itself all the same.
+            NoteUnit(label: units.TakeLabel, took: m_time.GetElapsedTime(startingTimestamp: asked), unit: null);
             if (allowance.Queued && (estimate > 0.0)) {
                 // A job that waits for room keeps its turn, and no client before it takes the room it waits for, so a
                 // client of whole-allowance jobs is not starved by another's jobs cut to what is left.
