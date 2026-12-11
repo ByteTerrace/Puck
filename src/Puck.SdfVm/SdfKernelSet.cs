@@ -137,6 +137,8 @@ public sealed class SdfKernelSet {
         SdfKernel.ViewsProbes => "sdf-world-views-probes",
         SdfKernel.GlassProbes => "sdf-glass-probes",
         SdfKernel.ViewsReflections => "sdf-world-views-reflections",
+        SdfKernel.ViewsReflectionsPrefilter => "sdf-world-views-reflections-prefilter",
+        SdfKernel.ViewsReflectionsAnswer => "sdf-world-views-reflections-answer",
         SdfKernel.Views => "sdf-world-views",
         SdfKernel.ViewsPlain => "sdf-world-views-plain",
         SdfKernel.ViewsFilter => "sdf-world-views-filter",

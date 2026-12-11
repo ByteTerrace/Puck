@@ -66,10 +66,17 @@ public enum SdfKernel {
     ViewsProbes,
     /// <summary>The spatial probe lookup at the nearest glass interfaces.</summary>
     GlassProbes,
-    /// <summary>The reflection pass: each glossy pixel's mirror ray marched through the mesh target's depth, its hit read
-    /// from the preceding frame's history colour, into the reflection records views reads. Acquired only by a temporal
-    /// view.</summary>
+    /// <summary>The reflection pass's tracing kernel: each glossy cell's mirror ray marched through the mesh target's
+    /// depth, its hit read from the preceding frame's history colour, into the reflection records. Acquired only by a
+    /// temporal view.</summary>
     ViewsReflections,
+    /// <summary>The reflection pass's prefilter, its first dispatch: the preceding frame's history colour into every level
+    /// of the reflection colour the tracing and answering kernels read a mirror ray's hit from. Acquired only by a temporal
+    /// view.</summary>
+    ViewsReflectionsPrefilter,
+    /// <summary>The reflection pass's answering kernel, its last dispatch: each glossy pixel's reflection from the records
+    /// of the cells about it, which views reads. Acquired only by a temporal view.</summary>
+    ViewsReflectionsAnswer,
     /// <summary>Shading the visibility records into the lit image, with no field query.</summary>
     Views,
     /// <summary>The views kernel with authored interpretation absent, for frames with no active program.</summary>

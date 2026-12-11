@@ -852,25 +852,29 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     return;
                 }
             case SdfWorldPackage.Parts.ViewsReflections: {
-                    // Step zero (a group a 32 by 32 block of the history colour, which follows the output extent)
-                    // prefilters the preceding frame's history colour into every level of the reflection colour; step one
-                    // (an invocation a cell of the records) traces one mirror ray a cell once every level is written; step
-                    // two (an invocation a render pixel) answers each pixel from the cells about it once every record is
-                    // written (sdf-world-views-reflections.comp.hlsl).
+                    // The prefilter (a group a 32 by 32 block of the history colour, which follows the output extent)
+                    // writes the preceding frame's history colour into every level of the reflection colour; the tracing
+                    // kernel (an invocation a cell of the records) traces one mirror ray a cell once every level is
+                    // written; the answering kernel (an invocation a render pixel) answers each pixel from the cells
+                    // about it once every record is written (sdf-views-reflections-stage.hlsli says why three kernels).
                     var colour = recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ReflectionColorWritten)].Buffer!;
                     var records = recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ViewsReflectionsWritten)].Buffer!;
-                    var pipeline = tables.Pipeline(kernel: SdfKernel.ViewsReflections);
+                    var prefilter = tables.Pipeline(kernel: SdfKernel.ViewsReflectionsPrefilter);
+                    var trace = tables.Pipeline(kernel: SdfKernel.ViewsReflections);
+                    var answer = tables.Pipeline(kernel: SdfKernel.ViewsReflectionsAnswer);
                     var block = (1u << (int)SdfWorldPackage.ReflectionColorLevels);
 
-                    BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
-                    recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: pipeline.LayoutHandle, index: 0u,
+                    BindCompute(pipeline: prefilter, recording: in recording, tables: tables, sets: m_sets!);
+                    recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: prefilter.LayoutHandle, index: 0u,
                         groupCountX: recording.FrameWidth.CeilingDivide(divisor: block), groupCountY: recording.FrameHeight.CeilingDivide(divisor: block));
                     recorder.OrderComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: colour.BufferHandle);
-                    recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: pipeline.LayoutHandle, index: 1u,
+                    BindCompute(pipeline: trace, recording: in recording, tables: tables, sets: m_sets!);
+                    recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: trace.LayoutHandle, index: 0u,
                         groupCountX: recording.Width.CeilingDivide(divisor: m_reflectionCell).CeilingDivide(divisor: SdfVisibility.GroupEdgePixels),
                         groupCountY: recording.Height.CeilingDivide(divisor: m_reflectionCell).CeilingDivide(divisor: SdfVisibility.GroupEdgePixels));
                     recorder.OrderComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: records.BufferHandle);
-                    recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: pipeline.LayoutHandle, index: 2u,
+                    BindCompute(pipeline: answer, recording: in recording, tables: tables, sets: m_sets!);
+                    recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: answer.LayoutHandle, index: 0u,
                         groupCountX: recording.Width.CeilingDivide(divisor: SdfVisibility.GroupEdgePixels),
                         groupCountY: recording.Height.CeilingDivide(divisor: SdfVisibility.GroupEdgePixels));
                     return;
