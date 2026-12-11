@@ -937,6 +937,19 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                         return;
                     }
                     BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
+                    if (m_part == SdfWorldPackage.Parts.Surface) {
+                        // The record kernel writes every record, a hit's with what the occlusion kernel answers it from in
+                        // its K word, and the occlusion kernel, over the same groups once every record is written, writes
+                        // the hits' occlusion, shadows and tint in its place (sdf-surface-stage.hlsli).
+                        var records = recording.Outputs[OutputIndexOf(member: SdfWorldPackage.VisibilityRecordsWritten)].Buffer!;
+                        var occlusion = tables.Pipeline(kernel: SdfKernel.SurfaceOcclusion);
+
+                        recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: x, groupCountY: y, groupCountZ: 1);
+                        recorder.OrderComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: records.BufferHandle);
+                        BindCompute(pipeline: occlusion, recording: in recording, tables: tables, sets: m_sets!);
+                        recorder.Dispatch(commandBufferHandle: commandBuffer, groupCountX: x, groupCountY: y, groupCountZ: 1);
+                        return;
+                    }
                     if (m_part == SdfWorldPackage.Parts.GlassProbes) {
                         // A group for each block of tiles the glass tiles pass listed, from the arguments' last record
                         // (passes/sdf-glass-tiles.comp.hlsl).
