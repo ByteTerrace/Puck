@@ -7,7 +7,7 @@ Note: interactions proven on the old debug world (`experimental/debug-world/`) m
 ## Open cross-world interactions
 
 1. **Articulated body across a joined seam (`WorldAdjacencySceneEmitter`).** Root poses resolve across a border today, but articulated part poses and sizes inside the seam band still need the neighbour's live stamp state. *Check:* capture a moving articulated body from both sides of a ground seam.
-2. **Crossing pre-start.** Hold a seam neighbour's routed residency warm while a seat is inside the adjacency approach band using `SdfFrameContent.BorrowedDemand` (handing the neighbour endpoint to the presenter before crossing and letting `WorldScreenBinder` step a demand-only scene). *Check:* `world.residency` shows the moon's routed residency planned ahead of crossing with zero residency creation on the crossing frame.
+2. **Crossing pre-start.** Hold a seam neighbour's routed residency warm while a seat is inside the adjacency approach band using `SdfFrameContent.BorrowedDemand` (handing the neighbour endpoint to the presenter before crossing and letting `WorldScreenBinder` step a demand-only scene), so the crossing frame plans no residency and the moon crossing's hitch goes. *Check:* `world.residency` shows the moon's routed residency planned ahead of crossing with zero residency creation on the crossing frame.
 3. **Pooled moving doors & remote door leases.** Static `portal.open` / `portal.gate` / followed-row agreements exist; pooled moving doors on bodies and two-process kill-mid-lease scenarios live in [portals in play](portals-in-play.md#build-order).
 4. **Addressed cross-world actions.** Followed rows handle unattributed state changes (day, beacon switch); actions carrying who acted (attacks, gifts) wait for cross-authority interaction settlement.
 5. **A seam's neighbour started by approach.** A seam is a standing read and starts nothing ([decision](../decisions/worlds-and-federation.md#who-a-follower-follows-and-what-a-read-starts)), so the moon reached from the world-link lab sees no planet across its seam until a body crosses and starts it. Item 2's approach band is where a seam should start its neighbour: a seat inside the band is about to arrive. *Check:* on the moon booted from the world-link lab, a seat descending toward the seam sees the planet appear before it crosses, and `world.instance.status` shows the debug world started by the approach, not by the moon's boot.
@@ -17,8 +17,7 @@ Note: interactions proven on the old debug world (`experimental/debug-world/`) m
 
 1. **Leave rails with velocity & fit new orbit.** Wire `FixedConicOrbit.TryFit` / `TryScalePeriod` on rejoin, store fitted orbit elements in a taped state row (so checkpoints/replays preserve them), and add a body velocity door so leaving rails preserves orbital velocity.
 2. **Valley sun dimming & eclipses.** Allow the valley's two-track key light (`day` × `altitude`) to multiply by followed `sunLight` so `sun.switch 0` dims the valley after light-travel delay; author planetary eclipse attenuation from orbital phases.
-3. **Checkpoint in-flight delayed follows.** Persist pending delayed-follow queues in authority checkpoints so a restore delivers values at the exact tick an unrestored run does.
-4. **Numeric laws.** Add `Puck.Maths.Tests` / `Puck.Physics.Tests` laws for `FixedConicOrbit` Kepler residuals, fit round-trips, and `GravityTide` against exact pull differences.
+3. **Numeric laws.** Add `Puck.Maths.Tests` / `Puck.Physics.Tests` laws for `FixedConicOrbit` Kepler residuals, fit round-trips, and `GravityTide` against exact pull differences.
 ## Stars
 
 A star is a world on a closed-form orbit whose light every world it reaches

@@ -72,14 +72,16 @@ Built mechanisms: radial terrain octants, radial `WorldGravityArea`, `InfinityVi
 
 Open gaps on the trip (in priority order):
 1. **The moon door's boot-time moon residency, and the crossing stall.** A door's glass that joins the moon's endpoint scene makes a full routed residency of the moon (`routed$<n>~global4~moon`, as large as the moon's own), which the debug world held from boot with the body at spawn, never sighted and never parked. Two mechanisms are meant to close it, neither yet checked in a run: a routed residency is judged by sight from its first frame (`SdfWorldResidency.JudgeBySight`), so one no view sees parks; and the door's glass draws the moon's far product while it stands under `farProductBelow` pixels on the display (`worlds/moon/link.puck`'s `moonDoorFarBelow`), joining the moon's scene only once it is larger. Done when a cold boot at spawn lists no moon residency in `world.residency`, walking to the door makes one once its glass passes the threshold, walking away releases it, and settled captures either side of the threshold show no pop. Unverified: whether a windowed trip still stalls on crossing; measure it on the trip before working on it.
-2. **Device allocation refusal crashes the World.** `SdfMeshRegionStore.EnsureCapacity` throws when multi-residency memory budgets fill; a refusal must shed detail rather than aborting.
-3. **Articulation across a joined seam.** Propagate neighbour part poses and sizes inside the seam band ([cross-world](cross-world.md#open-cross-world-interactions)).
-4. **Full-frame crossings (non-up-aligned).** `WorldFrameIsometry` and adjacency validation currently admit yaw only, forcing moon arrival at the far pole; carry full 3D orientation, up and angular velocity (Phase 6).
-5. **Door crossings with riders.** Portal doors do not yet carry a ship's pilot rider automatically (only adjacency crossings do).
-6. **Vehicle custody title.** Define ship ownership/recall custody under [companion custody](companion-redesign.md).
-7. **Moon terrain facet resolution.** Raise moon surface detail with [terrain pass](terrain-pass.md) so ground stops showing coarse facets underfoot.
-8. **Pre-start moon routed residency.** Warm the seam neighbour's routed residency while inside the approach band so the crossing frame does zero residency planning (removes 210–330 ms crossing hitches).
-9. **Replay tape seam content.** Record neighbour contact-band bodies and definition identity on the tape (`WorldEventFeed`) so re-driving a cross-seam contact tick is self-contained.
+2. **Full-frame crossings (non-up-aligned).** `WorldFrameIsometry` and adjacency validation currently admit yaw only, forcing moon arrival at the far pole; carry full 3D orientation, up and angular velocity (Phase 6).
+3. **Door crossings with riders.** Portal doors do not yet carry a ship's pilot rider automatically (only adjacency crossings do: `WorldInstanceHost`'s adjacency transfer collects the mount's riders and enqueues each).
+4. **Vehicle custody title.** Define ship ownership/recall custody under [companion custody](companion-redesign.md).
+5. **Moon terrain facet resolution.** Raise moon surface detail with [terrain pass](terrain-pass.md) so ground stops showing coarse facets underfoot.
+
+Articulation across a joined seam and the pre-started neighbour residency are
+[cross-world](cross-world.md#open-cross-world-interactions)'s items 1 and 2.
+Taping the seam's neighbour content, so re-driving a cross-seam contact tick
+is self-contained, is the neighbour record in
+[transfers, federation and server](open-items.md#transfers-federation-and-server).
 
 ---
 

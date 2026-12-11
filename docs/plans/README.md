@@ -61,7 +61,8 @@ Decisions: [worlds and federation](../decisions/worlds-and-federation.md),
 Architecture: [worlds](../architecture/worlds.md).
 
 - [A hosted world on a client](remote-content.md): content by pin, replicated
-  machines, relayed windows and remote seat play.
+  machines, relayed windows, remote seat play, guests and what visitors can
+  work.
 - [A multi-seat client](multi-seat-client.md): 1–4 local seats joined to one
   remote authority sharing one world replica.
 - [Replication and the wire](replication.md): generated codecs, fixed-point
@@ -78,7 +79,8 @@ Architecture: [worlds](../architecture/worlds.md).
   real moon as its own package, exact frames, merged adjacency, atmosphere and
   flight, and the round trip at the frame bar.
 - [Portals in play](portals-in-play.md): player-placed, moving, ray-followed
-  and cross-world lease-backed portals; [the evidence page](portals-in-play/evidence.md)
+  and cross-world lease-backed portals, and the static portals' panels and way
+  home; [the evidence page](portals-in-play/evidence.md)
   holds the code reading behind it.
 - [The city](city.md): bustling MMO-scale city world (~2,000 citizens, 100
   vehicles, 500 lights) behind a gallery painting.
@@ -180,8 +182,9 @@ Decisions: [runtime and delivery](../decisions/runtime-and-delivery.md),
   how the owner and the lead tune a place's looks together.
 - [Code size](code-size.md): generator replacements for duplicated families
   and keeping source size falling.
-- [Runtime and delivery](runtime-and-delivery.md): composition, `WorldShipment`,
-  Azure release, player channel and rollback.
+- [Runtime and delivery](runtime-and-delivery.md): asset packages, the player
+  channel and its mesh cache sets, deployment, the launcher and CI, the ROM
+  ledger, compiled worlds, the presentation view and release rollback.
 - [Machines and cartridges](machines-and-cartridges.md): hosted machines under
   screens and authored cartridges.
 - [Humble Gaming Deck](humble-gaming-deck.md): NES/Famicom core, shared-layer

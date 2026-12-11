@@ -218,7 +218,7 @@ verb admits an offer over a socket (step 12).
 
 ## Build order
 
-1. **Live door frames.** Latch each moving door's current and previous frame once per tick; resolve `attach` door frames from the carrier body's full orientation; route crossing scan, opening layer and in-place map through the latched table; lift the validator refusal for attached doors; make state-bound door positions live teleports. *Check:* rule-posed and state-bound doors cross cleanly on the next tick and close into walls.
+1. **Live door frames.** Latch each moving door's current and previous frame once per tick; resolve `attach` door frames from the carrier body's full orientation; route crossing scan, opening layer and in-place map through the latched table; lift the validator refusal for attached doors; make state-bound door positions live teleports. Today a door on a row whose position reads a state cell fires where the row first stood, because `WorldFaceCatalog` caches its frame; the step's lane first writes that failing scenario. *Check:* rule-posed and state-bound doors cross cleanly on the next tick and close into walls.
 2. **Relative sweep.** Sweep bodies in the door's moving frame and carry velocity relative to the door; carrier + door on one body never cross. *Check:* moving door sweeping over a still body at three speeds crosses once and imparts door velocity.
 3. **Scan broadphase.** Query body broadphase for bodies near each open door instead of scanning every body against every door; verify pair counts drop with a closed pool and two open doors.
 4. **Any two faces.** Lift the up-preserving restriction on crossings, split velocity against arrival up, and smoothly right body attitude and camera view (floor-to-wall drop turns fall speed horizontal).
@@ -234,6 +234,41 @@ verb admits an offer over a socket (step 12).
 14. **Navigation edges through open doors:** expose open door pairs as `world.navigation route` edges and remove them when closed.
 15. **Combat yard station & moon door:** sentries sighting/redirecting projectiles through pairs; valley-to-moon cross-gravity door (once owner approves content).
 16. **Dynamic destination at opening:** allow opening a door onto a world address carried in the opener's identity facts, refusing unauthorized addresses by name.
+
+## Static portals, panels and the way home
+
+These concern the gallery's authored portals and their panels
+([decision](../decisions/play.md#portals-and-their-panels)), beside the build
+order above.
+
+- [medium] Next architecture pass: route level 3's portals to the labs through
+  their panels (`galleryPortalLibrary` in `worlds/gallery/portal-library.puck`,
+  one `portalEntry` a lab), give the labs their way back, restore the portal
+  lab's library of labs (`labs/portals.puck`), and bring back the endless fall
+  and the linked portal pair
+  ([what was taken out](../../worlds/gallery/README.md#what-was-taken-out)).
+  The gallery stays isolated meanwhile, its twelve portals mirrors.
+- [medium] The rest of the way home: a `portal.return [all]` verb over the
+  same record, a way back to an origin on another machine (the record names
+  the authority, not a reference that reaches it), and the labs' way-back
+  frames as origin routes once the gallery routes its portals to the labs.
+  Check: a crossing from the world-link lab to the moon and back lands before
+  the lab's door; one from the debug world's lawn lands on the lawn.
+- [medium] A federated portal group as a library entry: a hub's membership
+  row members join and follow, expanding in a library's list. Missing: routes
+  whose entries come from a row (`WorldFaceRoutes.Entries`) and destinations
+  minted at runtime for a member's remote world. Check: a joining world
+  appears in every member portal's panel at the tick its follow adopts the
+  row, and a portal pointed at a leaving member shows the mirror.
+- [medium] A mirror's crossing turns the traveller about the face's centre
+  line (`WorldFrameIsometry.MapVector`) while the glass shows a reflection: a
+  reflected crossing needs a mirrored arrival in `WorldBody.CrossInPlace` and
+  its replay tap.
+- [medium] A routed door draws no straddle clip (`WorldPortalStraddle` skips a
+  face with routes): derive the clip per recorded route when one is authored.
+- [low] A per-viewer route (a player's worn screen pointing a portal for that
+  player alone): a viewer-keyed cell read by the presentation for its own
+  viewer's session, which needs a per-viewport session.
 
 ---
 

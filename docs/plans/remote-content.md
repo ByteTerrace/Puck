@@ -145,13 +145,13 @@ lease), and at what a stream is delivered, which is
 
 ## The build order (remaining work)
 
-- **Step 2 follow-up:** test pause under held stick on the headless pair; check whether sending seat input immediately on change (rather than waiting for the next delivery) halves the one-delivery-interval push lag.
+- **Step 2 follow-up:** a seat of an authority in another process now sends at once when its devices moved, rather than waiting for the next delivery (`WorldSeatInput.HoldsUnpublished`, read by `WorldClient`'s submission). Still to do: test pause under a held stick on the headless pair, and re-read the push lengths with a counter of the ticks between a stick movement and its applying tick (before the immediate send, a remote seat's push moved its body about nine ticks' worth per ten on a headless pair).
 - **Step 3 remainder (content by pin):**
   - Move machine content onto pin resolution through `ContentResolver` (removing inline cartridge bytes from machine replica images).
   - Have directory-loaded documents read pinned rows through `ContentResolver` too (taking no directory path) and rename `WorldProjectionPrototypeFetch` to a general content-fetch name.
   - Verify delivered text rendered on a windowed host.
   - *Check:* with the debug world staged, on the client `world.nesting` reports that the world's text resolves, and a counter reads content found in the package, found in the store and fetched, with no fetch when both processes boot one package.
-- **Step 4 remainder (row-level manifest):** refine document delivery from root-member granularity down to individual rows so `world.row.set` delivers bytes proportional to the edited row. *Check:* on the debug-world pair the first document delivery's bytes, counted per stream, are the manifest's size when both processes boot one package; a one-row edit (`world.row.set`) delivers bytes in proportion to the row; no record exceeds one row.
+- **Step 4 remainder (row-level manifest):** document delivery by row rather than by root member is [replication's step 4](replication.md#the-build-order), which carries this step's check.
 - **Step 6 remainder (machines):**
   - Replace inline cartridge bytes in `WorldMachineHost.BeginCaptureReplica` with content pins resolved through the client store.
   - Add per-viewer sight subscription (`WorldPortalVisibility`) so only watched machines relay.
@@ -165,6 +165,61 @@ lease), and at what a stream is delivered, which is
 - **Step 9 (machines shown as pictures):** encode frames and timestamped audio once on the authority for machines authored `remote: Pictures` (or unable to checkpoint/replay deterministically) and stream to all watching viewers with zero extra encodes per viewer. *Check:* a machine authored that way shows on the client with no image or input record sent, counted; a second viewer adds no encode.
 
 Order: step 8 needs step 7, and step 9 needs step 6.
+
+## Beside the steps
+
+- [high, M1] **What a visitor to the official world cannot yet work.**
+  Visitors have Control over the toybox decks, the shape displays' consoles
+  and the game stations' tables (`galleryVisitorControls` in
+  `worlds/gallery/building/root.puck`) and every rental handheld's screen; the
+  portals' panels join once the library is wired (`panelControls` in
+  `worlds/standard/panel.puck`).
+- [high] **Cross-machine `gallery-quick` prediction and authority clock
+  lag.** A Steam Machine seat against a 4070 authority serving
+  `worlds/gallery/gallery.puck` (`puck benchmark serve`, `--pair-bundle`):
+  every correction lands in the carriers, every restore is inexact, and the
+  authority's clock falls behind the seat's. Fix prediction and clock sync
+  until the counters hold on the route with `--remote`.
+- [high, M1] **A player's seat in the hosted world, seen on the deployment.**
+  A closed rewind group admits a signed-in party as a guest
+  ([decision](../decisions/worlds-and-federation.md#a-closed-rewind-group-admits-players-as-guests));
+  `WorldReleaseCutoverLawTests.AClosedGroupAdmitsAPlayerAsAGuestAndARestoreEndsIt`
+  shows it in one process. Check: the RTX 2060's player install joins the
+  hosted authority (play.puck.byteterrace.com, port 7825) and its body
+  arrives. That deploy resets the hosted store.
+- [medium] What the guest design leaves unbuilt:
+  - a client whose issuer replaces its root mid-run must restart
+    (`IssuedKeySigningOracle`); the boot authority needs to take a new
+    namespace in place. Check: a client survives a root replacement;
+  - what a hosted world's rules write on a guest's identity copy ends with its
+    body; progress outliving a visit needs a record the group owns and
+    restores;
+  - a restore taken after a guest walked on rests on each row ending what it
+    holds by the traveller's origin, which no law runs. Check: hop the guest
+    before the capture, and both restored rows hold no guest and no
+    forwarding route;
+  - a world in another process that retires a traveller's body tells upstream
+    worlds only when one next asks (`WorldFederationRefusal.TravelerUnknown`,
+    `WorldInstanceHost.RetireUnheldRoutes`). Check: a route to a traveller
+    retired two hops away is gone without a client asking twice;
+  - a presence or retire word for a route whose next hop is unbound is dropped
+    (`WorldDeferredForwardedAuthority.SetPresence`). Check: it reaches the
+    next hop when it binds;
+  - an open world answers a retired traveller `RouteUnknown`, and only a
+    closed group answers `SessionEnded`, which brings a seat home
+    (`WorldInstanceHost.ReturnSeatHome`). Decide whether an open world ends
+    the route the same way, and show the seat comes home;
+  - a refusal queued after the seat came home and joined again is closed by
+    reading only (`WorldInstanceHost.ReturnEndedSeats`). Check: a law holds a
+    route's refusal until the seat follows a new traveller;
+  - crash recovery redoes arrivals from the crossing log and no retirement
+    between them, so two arrivals with a retirement between redo as two
+    bodies. Check: read `WorldInstanceHost.RecoverCrossings` against such a
+    tail, and log the retirement if the redo cannot infer it.
+- [medium] A benchmark route's `pose` step is a teleport a visitor's Drive
+  grant allows (`WorldCommand.SnapPose` passes the Drive check). Decide
+  whether a visitor row can withhold it: the grant vocabulary cannot say
+  "drive, but never pose".
 
 ## Open questions
 
