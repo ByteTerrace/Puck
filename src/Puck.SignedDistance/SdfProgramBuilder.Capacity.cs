@@ -21,23 +21,7 @@ public sealed partial class SdfProgramBuilder {
     /// <returns>The capacity.</returns>
     public SdfProgramCapacity MeasureCapacity() {
         var instructions = m_instructions.Count;
-        // SegmentRanges' rule: a segment starts at the first instruction, at each ResetPoint, and at every instance's
-        // first and end instruction.
-        var boundaries = new bool[(instructions + 1)];
-
-        foreach (var instance in m_instances) {
-            boundaries[instance.First] = true;
-            boundaries[instance.End] = true;
-        }
-
-        var segments = 0;
-
-        for (var index = 0; (index < instructions); index++) {
-            if ((index == 0) || (m_instructions[index].Op == SdfOp.ResetPoint) || boundaries[index]) {
-                segments++;
-            }
-        }
-
+        var segments = SdfProgram.SegmentStartsOf(instances: CollectionsMarshal.AsSpan(list: m_instances), instructions: CollectionsMarshal.AsSpan(list: m_instructions));
         var layout = SdfProgram.Layout.Ceiling(
             heapVectors: SdfProgram.HeapVectorBoundOf(
                 curves: CollectionsMarshal.AsSpan(list: m_sweepCurves),

@@ -33,22 +33,24 @@ internal static class SdfEncodingTrades {
             Named(name: "path stroke") with { Emit = static (b, m, v) => b.ResetPoint().Path(halfDepth: v[2], material: m, profile: new SdfPathProfile(Contours: [new SdfPathContour(new Vector2(x: -0.4f, y: -0.3f), [new SdfPathSegment(new Vector2(x: 0.4f, y: -0.3f)), new SdfPathSegment(new Vector2(x: 0f, y: 0.35f))])], Stroke: new SdfPathStroke(RadiusEnd: v[3], RadiusStart: v[4])), scale: new Vector2(x: v[0], y: v[1])) },
         ];
     }
-    // The words of a packer that writes every rigid leaf's rotation X into Y and Y into X: the rigid-leaf plan follows the
-    // segment directory header's rigid-plan lane, one vector per segment, then three per leaf, the rotation the second.
+    // The words of a packer that writes every rigid leaf's rotation X into Y and Y into X: the rigid-leaf plan's directory
+    // stands at the segment directory header's rigid-plan lane, one vector per directory row naming its first leaf vector
+    // and its leaf slots, three vectors a slot, the rotation the second.
     public static uint[] RigidLeafRotationXySwapped(SdfProgram program) {
         var words = program.CopyWords();
-        var segmentOffset = SegmentDirectoryOf(program: program, words: words);
+        var segmentOffset = SegmentDirectoryOf(words: words);
         var segmentCount = ((int)words[((segmentOffset * 4) + SdfProgram.SegmentCountLane)]);
         var planOffset = ((int)words[((segmentOffset * 4) + SdfProgram.SegmentRigidPlanLane)]);
-        var leaves = 0;
 
         for (var segment = 0; (segment < segmentCount); segment++) {
-            leaves += ((int)words[(((planOffset + segment) * 4) + 1)]);
-        }
-        for (var leaf = 0; (leaf < leaves); leaf++) {
-            var rotation = ((((planOffset + segmentCount) + (3 * leaf)) + 1) * 4);
+            var first = ((int)words[((planOffset + segment) * 4)]);
+            var leaves = ((int)words[(((planOffset + segment) * 4) + 1)]);
 
-            (words[rotation], words[(rotation + 1)]) = (words[(rotation + 1)], words[rotation]);
+            for (var leaf = 0; (leaf < leaves); leaf++) {
+                var rotation = (((first + (3 * leaf)) + 1) * 4);
+
+                (words[rotation], words[(rotation + 1)]) = (words[(rotation + 1)], words[rotation]);
+            }
         }
 
         return words;
@@ -80,6 +82,6 @@ internal static class SdfEncodingTrades {
         return words;
     }
 
-    private static int SegmentDirectoryOf(uint[] words, SdfProgram program) =>
-        (SdfProgram.BoundsVectorOf(dataOffset: ((int)words[SdfProgram.ProgramDataOffsetLane]), instructions: ((int)words[SdfProgram.ProgramInstructionCountLane])) + (SdfProgram.BoundRecordVectors * program.InstructionCount));
+    private static int SegmentDirectoryOf(uint[] words) =>
+        (SdfProgram.BoundsVectorOf(dataOffset: ((int)words[SdfProgram.ProgramDataOffsetLane]), instructions: ((int)words[SdfProgram.ProgramInstructionCountLane])) + (SdfProgram.BoundRecordVectors * ((int)words[SdfProgram.ProgramInstructionCountLane])));
 }

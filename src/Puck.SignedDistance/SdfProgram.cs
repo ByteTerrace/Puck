@@ -1275,14 +1275,8 @@ public sealed partial class SdfProgram : ISdfFieldSource {
         }
     }
     // The heap vectors a program packed at its own counts takes for its rigid leaf slots and side tables.
-    private int OwnHeapVectors(int rigidLeaves) {
-        var vectors = (3L * rigidLeaves);
-
-        foreach (var (_, vertices) in m_convexPolygonProfiles) { vectors += vertices.Length.CeilingDivide(divisor: 2); }
-        vectors += (((long)SweepCurveVectorsPerEntry) * m_sweepCurves.Length);
-        foreach (var path in m_paths) { vectors += (2L * path.Edges.Count); }
-        return checked((int)vectors);
-    }
+    private int OwnHeapVectors(int rigidLeaves) =>
+        checked((int)((3L * rigidLeaves) + SideTableVectorsOf(curves: m_sweepCurves, paths: m_paths, polygons: m_convexPolygonProfiles)));
     // Each directory segment's row and instruction range, which the inspection readers name segments by.
     private static (int Row, int First, int End)[] DirectoryOf(Seats seats, List<BoundRecord> segments) {
         var directory = new (int Row, int First, int End)[segments.Count];

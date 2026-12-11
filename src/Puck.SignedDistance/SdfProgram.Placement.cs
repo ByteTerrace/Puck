@@ -123,10 +123,16 @@ public sealed partial class SdfProgram {
                 default: break;
             }
         }
+        return checked((int)(vectors + SideTableVectorsOf(curves: curves, paths: paths, polygons: polygons)));
+    }
+    // The heap vectors side tables take: a convex polygon's vertices two to a vector, a sweep curve's fixed record and a
+    // path's two vectors an edge.
+    private static long SideTableVectorsOf(ReadOnlySpan<(int InstructionIndex, Vector2[] Vertices)> polygons, ReadOnlySpan<SdfSweepCurve> curves, ReadOnlySpan<SdfCompiledPath> paths) {
+        var vectors = (((long)SweepCurveVectorsPerEntry) * curves.Length);
+
         foreach (var (_, vertices) in polygons) { vectors += vertices.Length.CeilingDivide(divisor: 2); }
-        vectors += (((long)SweepCurveVectorsPerEntry) * curves.Length);
         foreach (var path in paths) { vectors += (2L * path.Edges.Count); }
-        return checked((int)vectors);
+        return vectors;
     }
 
     // Where one packing writes each record: an instruction's row, a directory segment's row, and each heap record's
