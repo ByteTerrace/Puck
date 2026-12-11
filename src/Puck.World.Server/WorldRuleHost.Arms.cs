@@ -767,9 +767,13 @@ public sealed partial class WorldRuleHost {
         if (!preflight) {
             var centre = topology.CellCentre(cell: ((int)cell));
             var offset = effect.Offset;
-            if (effect.Frame is null && offset != FixedVector3.Zero && WorldTopologyCompilation.FindAnchor(Host.Definition, name!) is { } anchor) {
+            var frameYaw = FixedQ4816.Zero;
+            if (effect.Frame is null && WorldTopologyCompilation.FindAnchor(Host.Definition, name!) is { } anchor) {
                 var board = WorldDefinitionRows.ResolvedFrame(Host.Definition, anchor);
-                offset = board.FixedRotation.Rotate(offset * board.FixedScale);
+                frameYaw = board.FixedYawRadians;
+                if (offset != FixedVector3.Zero) {
+                    offset = board.FixedRotation.Rotate(offset * board.FixedScale);
+                }
             }
             var position = centre + offset;
 
@@ -781,12 +785,15 @@ public sealed partial class WorldRuleHost {
                 var frame = WorldDefinitionRows.ResolvedFrame(definition: Host.Definition, placement: framePlacement);
 
                 position = (frame.FixedPosition + frame.FixedRotation.Rotate(vector: (position * frame.FixedScale)));
+                frameYaw = frame.FixedYawRadians;
             }
 
             if (effect.Glide) {
                 body.Glide(position: position);
             } else {
-                body.Pose(position: position, yawRadians: body.FixedYaw, pitchRadians: effect.Pitch, rollRadians: effect.Roll);
+                var yaw = ((effect.Yaw is { } posedYaw) ? (frameYaw + posedYaw) : body.FixedYaw);
+
+                body.Pose(position: position, yawRadians: yaw, pitchRadians: effect.Pitch, rollRadians: effect.Roll);
             }
         }
         return true;
