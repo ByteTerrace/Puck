@@ -1,6 +1,6 @@
 // The gallery's time of day: the standard's day cycle (skies.puck) under the moon package's sun (day-system.puck's
-// `sunStar`), a day of a little over seven hours (`galleryDaySeconds`, day-system.puck, which says why that length) that
-// starts at ten in the morning, with the noon sun 46 degrees up toward +x and -z.
+// `sunStar`), a day of the standard's length, a little over seven hours (`driftingDaySeconds`, skies.puck, which says
+// why that length), that starts at ten in the morning, with the noon sun 46 degrees up toward +x and -z.
 // This document owns the gallery's sun: the hall and every other place here are lit by it. The sun turns about a
 // seventieth of a degree a second: a session of two hours sits in one part of the day and often meets its turn.
 // At night a deep-blue moon of 6 lux, brighter than a real full moon so the valley reads, lights it opposite the sun,
@@ -69,7 +69,6 @@ let sunByHeight = {
 }
 
 dayCycle(
-  daySeconds: galleryDaySeconds,
   start: galleryDayStart,
   noonElevation: galleryNoonElevation,
   heading: gallerySunHeading,
