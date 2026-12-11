@@ -10,7 +10,9 @@ namespace Puck.World.Server;
 /// <param name="Principal">The authenticated principal driving the slot.</param>
 /// <param name="Submission">The accepted held image, with transient events and relative displacement consumed.</param>
 /// <param name="Active">Whether the slot currently holds a live stream.</param>
-/// <param name="Pending">Ordered, owned packets awaiting the next authoritative interval.</param>
+/// <param name="Pending">Ordered, owned packets awaiting the interval that admits them: each packet's
+/// <see cref="IntentSubmission.Tick"/> is the tick it arrived for, and its batch's tick the one its sender stamped it for,
+/// on which it is admitted (<c>WorldTick.ApplyFederatedIntents</c>).</param>
 public readonly record struct WorldFederatedIntentState(long LeaseId, Principal Principal, IntentSubmission? Submission, bool Active,
     ReadOnlyMemory<IntentSubmission> Pending = default) {
     /// <summary>The most packets one slot queues: a delivery delayed and then bunched by a loaded host or a wide-area link

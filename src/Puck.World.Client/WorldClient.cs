@@ -1895,8 +1895,22 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
             }
             var submission = input.Publish(m_roster.PrincipalOf(slot: slot), targets[slot], tick, seat, intent);
 
-            endpoint.Submissions.SubmitIntent(submission: in submission);
-            if (!endpoint.ClockOwnedHere) { m_sentInput[slot].Record(clientTick: SeatClockTicks(rateHz: definition.SimulationRateHz), deliveredTick: endpoint.Mirror.Tick, endpoint: endpoint, incarnation: input.OwnerIncarnation, submission: in submission); }
+            if (!endpoint.ClockOwnedHere) {
+                // An authority in another process admits the batch on the tick the seat's prediction shows it at, so it
+                // is stamped for that tick, the lead sized first from every answer delivered.
+                var sent = m_sentInput[slot];
+                var clientTick = SeatClockTicks(rateHz: definition.SimulationRateHz);
+
+                sent.Bind(endpoint: endpoint, incarnation: input.OwnerIncarnation);
+                if (TrySeatInputOwner(owner: out var owner, route: out _, slot: slot) && endpoint.Mirror.TryInputAnswer(answer: out var answer, owner: owner)) {
+                    sent.Observe(answer: in answer);
+                }
+                submission = sent.Stamp(clientTick: clientTick, deliveredTick: endpoint.Mirror.Tick, stepTicks: FixedTickConversion.PerRate(ratePerSecond: ((uint)definition.SimulationRateHz)), submission: in submission);
+                endpoint.Submissions.SubmitIntent(submission: in submission);
+                sent.Record(clientTick: clientTick, deliveredTick: endpoint.Mirror.Tick, endpoint: endpoint, incarnation: input.OwnerIncarnation, submission: in submission);
+            } else {
+                endpoint.Submissions.SubmitIntent(submission: in submission);
+            }
             m_lastSubmittedIntent[slot] = intent;
             m_lastSubmissionEpoch[slot] = routes[slot]!.Epoch;
             m_lastSubmissionTick[slot] = tick;
