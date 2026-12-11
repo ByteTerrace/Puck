@@ -1,0 +1,153 @@
+// Undermoon's zone as a body meets it: every piece of footing and wall, by its bounds in the lane (x along it, y up,
+// metres). A library: it hands its importers lets and templates and emits no document. The lane's plane is world z 0
+// and every piece spans its depth (rock.puck's `laneDepth`), so a body held to the lane meets each as its outline here.
+//
+// What a body stands on or stops against is exactly what is drawn for it: a slab of the canyon's stone with worn edges,
+// or a slat of the works' metal. Everything else in the picture (the walls behind, the masses the slabs grow out of,
+// what hangs in front) is scenery a body never touches, laid by the rooms.
+//
+// The zone, left to right:
+//
+//   the slot    x -8 to 52     The way in. A ledge high on the canyon wall, two steps down, then a chimney between two
+//                              walls a body slides down and, coming back, jumps up; the floor below runs east.
+//   the works   x 52 to 122    The hall of the instrument. The dial stands on its floor. Two slats climb to a gallery
+//                              on the west wall, each clear of what hangs over it; a second gallery stands 14 m east
+//                              of the first across open air, a jump and a glide away, and past that the shaft, where
+//                              air rises out of the pit in the floor. The rim is at the shaft's top.
+//   the roost   x 114 to 150   A low chamber east of the hall's floor, past the pit, where the jet pack rests.
+//
+// A piece's `kind` is what it is made of: "stone" (a slab of the canyon), "slat" (a deck of the works, met from above
+// only and dropped through with down and jump). `grip` is whether a body can hold its faces.
+
+import "rock"
+import "../../standard/styles"
+
+// The works' metal where a body stands on it: old bronze gone teal, a value above the instrument's own
+// (works.puck), so a deck reads as footing against the machinery behind it.
+let worksMetal = celPaint({ color: "#5DB8AB", roughness: 0.5, specular: 0.25, metal: 0.55 }, rockStyle)
+
+let zonePieces = [
+  // The slot.
+  { id: "slot-start", x0: -8, x1: 10, y0: -3, y1: 0, kind: "stone", grip: false }
+  { id: "slot-west", x0: -12, x1: -8, y0: -3, y1: 16, kind: "stone", grip: false }
+  { id: "slot-step-a", x0: 13, x1: 19, y0: -5, y1: -2.2, kind: "stone", grip: false }
+  { id: "slot-step-b", x0: 22, x1: 28, y0: -17, y1: -4.6, kind: "stone", grip: true }
+  { id: "slot-chimney", x0: 31.4, x1: 33, y0: -11, y1: 2, kind: "stone", grip: true }
+  { id: "slot-floor", x0: 28, x1: 52, y0: -17, y1: -14, kind: "stone", grip: false, foot: 7 }
+  // The works.
+  { id: "works-west", x0: 50, x1: 52, y0: -11, y1: 14, kind: "stone", grip: false }
+  { id: "works-floor", x0: 52, x1: 94, y0: -17, y1: -14, kind: "stone", grip: false, foot: 7 }
+  { id: "works-slat-a", x0: 64, x1: 68, y0: -11.75, y1: -11.5, kind: "slat", grip: false }
+  { id: "works-slat-b", x0: 60.5, x1: 64.5, y0: -9.25, y1: -9, kind: "slat", grip: false }
+  { id: "works-gallery-west", x0: 52, x1: 60, y0: -7.7, y1: -6.5, kind: "stone", grip: false }
+  { id: "works-gallery-east", x0: 74, x1: 92.5, y0: -9.2, y1: -8, kind: "stone", grip: false }
+  { id: "works-shaft-west", x0: 92.5, x1: 94, y0: -5, y1: 12, kind: "stone", grip: false }
+  { id: "works-stub", x0: 97, x1: 99, y0: -20, y1: -14.4, kind: "stone", grip: false }
+  { id: "works-shaft-east", x0: 102, x1: 104, y0: -11, y1: 6.8, kind: "stone", grip: false }
+  { id: "works-east-floor", x0: 102, x1: 116, y0: -17, y1: -14, kind: "stone", grip: false, foot: 7 }
+  { id: "works-rim", x0: 102, x1: 122, y0: 6.8, y1: 8, kind: "stone", grip: false }
+  { id: "works-rim-east", x0: 122, x1: 126, y0: 6.8, y1: 22, kind: "stone", grip: false }
+  // The roost.
+  { id: "roost-floor", x0: 116, x1: 146, y0: -19, y1: -16, kind: "stone", grip: false, foot: 5 }
+  { id: "roost-roof", x0: 110, x1: 150, y0: -10, y1: -6, kind: "stone", grip: false }
+  { id: "roost-east", x0: 146, x1: 150, y0: -19, y1: -10, kind: "stone", grip: false }
+]
+
+// Where things stand in the lane: where a seat starts, the dial, the jet pack's cradle, the rim's far end, and the
+// column of rising air in the shaft (its bounds).
+let zoneStart = [2, 0]
+let zoneDial = [74, -14]
+let zonePack = [138, -16]
+let zoneRimEnd = [116, 8]
+let zoneDraft = { x0: 94, x1: 102, y0: -22, y1: 11 }
+// The height under which a body has fallen out of the zone.
+let zoneDepths = -26
+// The rectangle the picture's middle is kept in, so the view stops at the zone's ends.
+let zoneView = { x0: 3, x1: 138, y0: -12.5, y1: 10.5 }
+
+// How a stone piece's face is drawn. The piece itself is a plain slab, so that its top and its ends are exactly where
+// a body meets them; over the side of it toward the viewer lies a facing, a pile of beds (rock.puck's `bedPile`) laid
+// to cover it: no bed is narrower than the slab, and the top bed stands `facingOver` above the slab's top, so the
+// picture shows a worn lip of stone and never the slab's own straight edge. The facing is scenery: it stands in front
+// of where a body can be, and its lip is lower than the line from the view to a body's feet. Its beds are about
+// `facingRise` thick, and it stands `facingOut` proud of the slab's face.
+//
+// A piece's `foot` is how far its facing goes on under it, metres: a floor's facing runs down out of the picture, so
+// the floor reads as the top of the ground and not as a slab in the air.
+let facingRise = 1.5
+let facingOut = 0.45
+let facingOver = 0.07
+function facingHeight(piece) = (piece.y1 - piece.y0 + facingOver) + (piece.foot ?? 0)
+function facingBeds(piece) = maximum(1, round(facingHeight(piece) / facingRise))
+
+// The pieces' prototype rows: a world expands it inside its `prototypes`.
+template zonePrototypes() {
+  for (piece, index) in zonePieces {
+    prototype $"{piece.id}" {
+      document {
+        name: piece.id
+        schema: "puck.creation.v2"
+        palette [(piece.kind == "slat") ? worksMetal : laneStone]
+        shape Box "piece" {
+          material: 0
+          position [0, 0, 0]
+          scale [((piece.x1 - piece.x0) / 2), ((piece.y1 - piece.y0) / 2), laneDepth]
+          rounding: (piece.kind == "slat") ? 0.05 : 0.22
+        }
+      }
+    }
+    if piece.kind == "stone" {
+      prototype $"{piece.id}-face" {
+        document {
+          name: $"{piece.id}-face"
+          schema: "puck.creation.v2"
+          palette [laneStone]
+          shapes: bedPile(
+            "bed",
+            0,
+            0,
+            0,
+            (piece.x1 - piece.x0) / 2,
+            facingOut,
+            facingHeight(piece) / facingBeds(piece),
+            facingBeds(piece),
+            211 + (index * 13),
+            ridge: 0.14,
+            edge: 0.3,
+            slide: 0,
+            turn: 1.2
+          )
+        }
+      }
+    }
+  }
+}
+
+// The pieces' placements, each solid, and each stone piece's facing: a world expands it inside its `placements`.
+template zonePlacements() {
+  for piece in zonePieces {
+    placement $"{piece.id}" {
+      prototype: piece.id
+      position [((piece.x0 + piece.x1) / 2), ((piece.y0 + piece.y1) / 2), 0]
+      if piece.kind == "slat" {
+        solid {
+          from [0, 1, 0]
+          passes ["dropping"]
+        }
+      } else {
+        solid
+      }
+      if piece.grip {
+        grip {
+          holdable: true
+        }
+      }
+    }
+    if piece.kind == "stone" {
+      placement $"{piece.id}-face" {
+        prototype: $"{piece.id}-face"
+        position [((piece.x0 + piece.x1) / 2), piece.y0 - (piece.foot ?? 0), laneDepth]
+      }
+    }
+  }
+}

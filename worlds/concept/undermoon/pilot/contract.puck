@@ -1,0 +1,75 @@
+// Undermoon's pilot, the avatar contract: what the standard player module (../../../standard/player/player.puck) reads of
+// her here. A library: it hands its importers lets and emits no document. She is a pilot in a power suit (suit.puck), one
+// form built for a side-on game at 60 ticks a second: a 7.5 m/s run that starts and stops at once, a jump with a buffered
+// press and a grace off a ledge, a jump off a wall, a wall slide, a mantle onto a ledge, a turn-around in a tenth of a
+// second, and a glide.
+//
+// The glide is the ability the player earns: it answers only while the body register `pack` holds 1 (a world's rule
+// writes it when she finds the suit's jet pack), and the same register puts the pack on her back (pilot.puck's look
+// selection). Her suit's rig reads the timings below, so its move layers play over exactly the seconds the actions run
+// for.
+import "../../../standard/player/player"
+import "../../../standard/player/actions"
+import "../../../standard/side-on"
+
+// The seconds the mantle's pull takes, the span her suit's mantle layer plays its catch, pull and tuck over.
+let undermoonMantleSeconds = 0.3
+
+// The turn-around: no skid, a spin onto the push in a tenth of a second. The whole move is the span her suit's turn
+// layer plays over.
+let undermoonTurnSkid = 0
+let undermoonTurnSpin = 0.1
+let undermoonTurnSeconds = undermoonTurnSkid + undermoonTurnSpin
+
+// The jet pack's register: 0 before she has found it, 1 once she wears it. A form lists the registers its actions
+// declare, so a no-op action carries it.
+let packRegister = noAction with {
+  name: "packWorn"
+  registers [{ name: "pack", kind: "Counter", initial: 0, envelope { $type: "set", values [0, 1] } }]
+  hook: "pack"
+}
+
+// She falls at 70 m/s² and rises against 46, so a held jump at 16.5 m/s tops out about 3 m up in a little over a third of a
+// second, and she sinks no faster than 22 m/s.
+let undermoonGravity = { fall: 70, rise: 46 }
+
+// Her capsule is the body her suit draws: 1.96 m from her soles to the top of her helmet, and 0.35 m round, a little
+// more than the 0.31 m she stands forward of her middle and the 0.29 m the pack stands behind it, which are what meet a
+// wall in a lane she faces along.
+let undermoonPilotForm = playerForm(
+  name: "body",
+  kit: "undermoon-pilot",
+  look: "undermoon-pilot",
+  height: 1.96,
+  radius: 0.35,
+  speed: 7.5,
+  gravity: undermoonGravity,
+  sink: { sinkSpeed: 22 },
+  motion: {
+    facing { halfLife: 0.01, atOnceBelow: 100 }
+    shaping [{ along { engage: 110, release: 150 }, turnScale: 1 }]
+    plane: sideOnPlane()
+  },
+  actions: [
+    turnAroundAction(beyond: 2.5, above: 0, skid: undermoonTurnSkid, spin: undermoonTurnSpin)
+    jumpAction(
+      speed: 16.5,
+      capacity: 1,
+      buffer: 0.1,
+      coyote: 0.1,
+      wall: wallJump(speed: 15.5, push: 9.5, seconds: 0.15),
+      drop: dropThrough()
+    )
+    wallSlideAction(speed: 3, fall: 30, rise: undermoonGravity.rise)
+    glideAction(
+      speed: 2.4,
+      fall: 14,
+      rise: undermoonGravity.rise,
+      when: [compareState(state: pack, comparison: Equal, value: 1)]
+    )
+    mantleAction(height: 1.5, depth: 0.4, seconds: undermoonMantleSeconds, ground: [])
+    packRegister
+  ]
+)
+
+let undermoonPilot = playerAvatar(name: "undermoon-pilot", body: undermoonPilotForm)

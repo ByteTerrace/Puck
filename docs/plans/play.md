@@ -115,14 +115,14 @@ Own-body prediction does not cover another body or a rule's write, so a conteste
 
 The owner's ruling: "a new world in the same direction as our RTS work where you prove four player 3D arena combat
 that is modeled after PS, but very puck." The arena is the forcing artifact for this section's steps. It is a world of
-its own, shaped as [Ambertide](../../worlds/ambertide/README.md) is: Power Stone sets how it plays (four fighters in
+its own, shaped as [Ambertide](../../worlds/concept/ambertide/README.md) is: Power Stone sets how it plays (four fighters in
 compact, fully 3D, interactive arenas; props and fighters grabbed and thrown; scenery climbed; weapons that spawn;
 gems, three of which transform a fighter into a powered form until a timer runs out, a gem knocked loose by a hit;
 health and knock-outs over rounds), never its look, names or assets. The Moth leads a cast of the world's own. What
 makes it Puck's: the arena's moving scenery shows where it is going from its own motion, through the same derivation
 that makes a fighter's windup readable (the predicted sweep).
 
-[Lanternfray](../../worlds/lanternfray/README.md) is that world. It stands the court, the cast, the rounds, the gems with
+[Lanternfray](../../worlds/concept/lanternfray/README.md) is that world. It stands the court, the cast, the rounds, the gems with
 their powered form, the weapon pool and the throwable prop on the standard's `combat/` modules, with the strikes lab's jab
 and swing standing in for the fighting kit's moves until the kit is wired in. Its README names what is open: the kit's
 grab, evade and timed defense, a fighter carrying and throwing the prop, the moving scenery's path drawn from its own

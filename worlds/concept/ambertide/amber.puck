@@ -1,0 +1,177 @@
+// Ambertide's amber: what lies on a cell of a field, by how much lies there, and the lode a field grows from. A module
+// library: it hands the game its prototypes and emits no document.
+//
+//   import "amber"
+//   prototypes { tideAmberPrototypes() }
+//
+// A field is read from the strategy camera as one thing before it is read as crystals: a stain of honey on the white
+// pan, deepest where the amber is thickest, with lit crystals standing out of it. Each cell that holds amber wears one
+// of three clusters (`tide-amber-1` to `tide-amber-3`, by how much it holds): a low mound of stained crust a little
+// wider than its cell, so the mounds of neighbouring cells close into one patch, and pointed six-sided crystals on it,
+// more and taller the richer the cell. At a field's heart stands its lode (`tide-lode`): a split boulder of dark resin
+// under a crown of tall crystals, the source the field grows back from.
+//
+// Everything is authored in the creation frame, a cell's middle at the origin and the pan at y = 0.
+
+import "../../standard/styles"
+import "shore"
+
+// The amber's colours: the bright honey of a crystal's face, the deeper orange of its core, the dark resin of a lode,
+// and the crust's stain at each richness, pale to deep.
+let tideAmberBright = "#FFAE1A"
+let tideAmberDeep = "#E8780A"
+let tideAmberResin = "#7E3A08"
+let tideAmberStains = ["#E3B565", "#DA9A3C", "#CE7E1E"]
+
+// A crystal is lit from within and matte, so it holds its colour under a pale sky; the crust is banded as the ground
+// is and left unlined, so a field's mounds read as one stain and not as a grid of outlines.
+function tideAmberLit(color, nits) = celMaterial(
+  { color: color, roughness: 0.7, specular: 0.03, emissive: nits, bleed: color, wrap: 0.4 },
+  shoreStyle
+)
+function tideAmberCrust(color) = celPaint({ color: color, roughness: 0.92, specular: 0.02, wrap: 0.4 }, shoreStyle)
+
+let tideAmberCrustRow = 0
+let tideAmberBrightRow = 1
+let tideAmberDeepRow = 2
+let tideAmberResinRow = 3
+function tideAmberPalette(stain) = [
+  tideAmberCrust(stain)
+  tideAmberLit(tideAmberBright, 1500)
+  tideAmberLit(tideAmberDeep, 900)
+  tideAmberLit(tideAmberResin, 160)
+]
+
+// A crystal: a six-sided shaft under a point. `at` is where its foot meets the pan, `radius` its
+// thickness, `height` its length, `yaw` and `lean` (degrees) how it is turned and tipped. Its foot is sunk a sixth of
+// its length, so it stands out of whatever relief the flats have.
+template tideAmberCrystal(name, at, radius, height, yaw, lean, material) {
+  let turn = compose(rotate([0, 1, 0], yaw), rotate([0, 0, 1], lean), rotate([1, 0, 0], -90))
+  // The way the crystal points, as the turn above carries +Y.
+  let along = [
+    0 - (sine(lean * 1deg) * cosine(yaw * 1deg)),
+    cosine(lean * 1deg),
+    sine(lean * 1deg) * sine(yaw * 1deg)
+  ]
+  let shaft = height * 0.64
+  let point = height - shaft
+  let foot = at - (along * (height / 6))
+  shape Prism $"{name}" {
+    material: material
+    profile {
+      kind: "Polygon"
+      sides: 6
+    }
+    position: (foot + (along * (shaft / 2)))
+    rotation: turn
+    scale [radius, radius, shaft / 2]
+  }
+  // The point: a cone, which runs along its own Y, on the shaft's end.
+  shape Cone $"{name}-point" {
+    material: material
+    position: (foot + (along * (shaft + (point / 2))))
+    rotation: compose(rotate([0, 1, 0], yaw), rotate([0, 0, 1], lean))
+    scale [radius * 0.9, point / 2, radius * 0.9]
+  }
+}
+
+// The crystals of a cell's cluster: where each stands in its cell (metres from its middle), how thick and how tall,
+// how it is turned and tipped, which amber it is, and the least richness it shows at.
+let tideAmberShards = [
+  { from: 1, x: 0.05, z: 0, r: 0.16, h: 0.72, yaw: 10, lean: 8, row: tideAmberBrightRow }
+  { from: 1, x: 0.4, z: 0.24, r: 0.11, h: 0.46, yaw: 40, lean: -18, row: tideAmberDeepRow }
+  { from: 1, x: -0.36, z: 0.3, r: 0.1, h: 0.36, yaw: 75, lean: 20, row: tideAmberBrightRow }
+  { from: 2, x: -0.5, z: -0.34, r: 0.15, h: 0.66, yaw: 25, lean: 14, row: tideAmberDeepRow }
+  { from: 2, x: 0.24, z: -0.52, r: 0.11, h: 0.44, yaw: 55, lean: -12, row: tideAmberBrightRow }
+  { from: 3, x: 0.64, z: -0.3, r: 0.2, h: 1.1, yaw: 5, lean: -9, row: tideAmberBrightRow }
+  { from: 3, x: -0.68, z: 0.44, r: 0.13, h: 0.58, yaw: 35, lean: 22, row: tideAmberDeepRow }
+  { from: 3, x: 0.42, z: 0.64, r: 0.1, h: 0.38, yaw: 65, lean: -24, row: tideAmberBrightRow }
+]
+// How much taller a cluster's crystals stand at each richness.
+let tideAmberGrowth = [0.8, 1, 1.25]
+
+// The crown of a lode: tall crystals leaning out from its middle, by the way each leans (yaw), how far out its foot
+// stands, how thick, how tall and how far it tips.
+let tideAmberCrown = [
+  { yaw: 20, out: 0.2, r: 0.24, h: 2.1, lean: 6, row: tideAmberBrightRow }
+  { yaw: 95, out: 0.5, r: 0.18, h: 1.5, lean: 20, row: tideAmberDeepRow }
+  { yaw: 160, out: 0.55, r: 0.2, h: 1.7, lean: 16, row: tideAmberBrightRow }
+  { yaw: 230, out: 0.5, r: 0.16, h: 1.25, lean: 26, row: tideAmberBrightRow }
+  { yaw: 300, out: 0.55, r: 0.19, h: 1.55, lean: 18, row: tideAmberDeepRow }
+  { yaw: 350, out: 0.85, r: 0.12, h: 0.8, lean: 34, row: tideAmberBrightRow }
+  { yaw: 130, out: 0.9, r: 0.11, h: 0.7, lean: 36, row: tideAmberDeepRow }
+]
+
+template tideAmberPrototypes() {
+  for n in [1, 2, 3] {
+    prototype $"tide-amber-{n}" {
+      document {
+        name: $"tide-amber-{n}"
+        schema: "puck.creation.v2"
+        palette: tideAmberPalette(tideAmberStains[n - 1])
+        // The stained crust: a mound a little wider than the cell, thicker the richer the cell. A dealt cluster stands
+        // at the pan's level and the flats rise and fall a hand's width about it, so the mound is sunk deep and stands
+        // high enough to cover its cell on the highest of them.
+        shape Superellipsoid "crust" {
+          material: tideAmberCrustRow
+          position [0, -0.14, 0]
+          scale [1.24, 0.34 + (0.03 * n), 1.24]
+          // Squarer than a dome, so neighbouring mounds meet along their sides and a field is one sheet.
+          exponent: 3.8
+        }
+        for (shard, i) in filter(tideAmberShards, shard => shard.from <= n) {
+          tideAmberCrystal(
+            $"shard-{i}",
+            [shard.x, 0, shard.z],
+            shard.r,
+            shard.h * tideAmberGrowth[n - 1],
+            shard.yaw,
+            shard.lean,
+            shard.row
+          )
+        }
+      }
+    }
+  }
+  prototype "tide-lode" {
+    document {
+      name: "tide-lode"
+      schema: "puck.creation.v2"
+      palette: tideAmberPalette(tideAmberStains[2])
+      shape Superellipsoid "crust" {
+        material: tideAmberCrustRow
+        position [0, -0.14, 0]
+        scale [1.5, 0.46, 1.5]
+        exponent: 2.4
+      }
+      // The boulder, split in two halves that lean apart, with the amber showing in the split.
+      for (half, i) in [-1, 1] {
+        shape Superellipsoid $"boulder-{i}" {
+          material: tideAmberResinRow
+          position [half * 0.3, 0.34, half * 0.06]
+          rotation: rotate([0, 0, 1], half * -12)
+          scale [0.42, 0.5, 0.62]
+          exponent: 2.8
+        }
+      }
+      shape Superellipsoid "heart" {
+        material: tideAmberBrightRow
+        position [0, 0.4, 0]
+        scale [0.16, 0.46, 0.5]
+        exponent: 2.4
+      }
+      for (spike, i) in tideAmberCrown {
+        tideAmberCrystal(
+          $"crown-{i}",
+          [spike.out * sine(spike.yaw * 1deg), 0.3, spike.out * cosine(spike.yaw * 1deg)],
+          spike.r,
+          spike.h,
+          // Turned so its tip leans out along the way its foot stands from the middle.
+          spike.yaw - 90,
+          0 - spike.lean,
+          spike.row
+        )
+      }
+    }
+  }
+}

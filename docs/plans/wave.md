@@ -84,17 +84,17 @@ carries on.
   `.puck` alone, each a strategy genre with a shipped game as the benchmark to
   measure against and an identity wholly its own. Hearthlight is the hex
   turn-based one, with Civilization as its benchmark
-  ([worlds/hearthlight](../../worlds/hearthlight/README.md)). Ambertide is the
+  ([worlds/concept/hearthlight](../../worlds/concept/hearthlight/README.md)). Ambertide is the
   real-time one, with Tiberian Sun and Emperor: Battle for Dune as its
   benchmark and their quality as its bar, built first as one slice at that bar
-  ([worlds/ambertide](../../worlds/ambertide/README.md)). It writes on
+  ([worlds/concept/ambertide](../../worlds/concept/ambertide/README.md)). It writes on
   `pair-steam-machine`, engine fixes the world needs included, and the lead
   merges it as any pair branch.
 - **The Steam Machine builds Undermoon (owner).** The owner gave that
   machine's session a side-on exploration game as a dedicated world, apart
   from the gallery: one cohesive zone of a few rooms, the Moth restyled for
   it, one save point and one ability to unlock, with enemies, combat and
-  audio left for later ([worlds/undermoon](../../worlds/undermoon/README.md)).
+  audio left for later ([worlds/concept/undermoon](../../worlds/concept/undermoon/README.md)).
   Hollow Knight, Silksong, Metroid Dread and Ori are the benchmark for how it
   moves, and Metroid Prime and Silksong for its mood; its look is Puck's own.
   Its depth layers stand in one world, each a module in its own frame, so a

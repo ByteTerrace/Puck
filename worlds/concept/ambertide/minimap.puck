@@ -1,0 +1,46 @@
+// Ambertide's minimap: the standard's panel (../../standard/maps.puck) with this world's look. A module library: it hands
+// the game its panel and emits no document.
+//
+// The whole shore stands in it, fixed, north up, so a place on the map is always the same place on the shore. The
+// ground is painted by its height in metres in the salt coast's colours, the brine floods it to the tide's level as
+// the tide runs, and every entity on the field is a dot.
+
+import "../../standard/maps"
+import "shore"
+
+// The pan and what stands on it, by height: the crimson beds of the channel and the pools, the damp salt at the brine's
+// edge, the white pan, the rose marsh of the aprons and shoals, and basalt up to the headlands' caps. Steep ground is
+// the scarps' blue-black. No contours: the shore's heights are few and the scarps draw themselves.
+let tideMapPaint = {
+  metres: true
+  ramp [
+    { at: shoreBed, color: "#6E3B4A" }
+    { at: -0.15, color: "#C9A3A8" }
+    { at: 0.05, color: "#E4DCD7" }
+    { at: 0.45, color: "#D9C0BA" }
+    { at: 1.1, color: "#5A5562" }
+    { at: shoreTop, color: "#8A746E" }
+  ]
+  steep: "#35323B"
+  steepShare: 0.85
+  void: "#2C1722"
+  contour: -1
+  relief: 0.5
+}
+// The brine, at the height the sea's sheet stands (the game's `tideWater`).
+let tideMapLevel = { source: "state.tideWater", color: "#D25C86", share: 0.92 }
+// The entities on the field, from a row keyed by body index (an entity's number is its body's index): one or more
+// draws the body, zero leaves it off, so the bodies parked in the reserve are not on the map.
+function tideMapDots(row, colors) = { row: row, colors: colors, radius: 2.5 }
+
+// The panel: the whole shore, `shoreHalf` each way from its middle and a little of the sea round it.
+function tideMinimap(row, colors) = minimapPanel(
+  id: "tide-minimap",
+  source: mapSource(
+    span: ((2 * shoreHalf) + 8),
+    center: [0, 0],
+    paint: tideMapPaint,
+    level: tideMapLevel,
+    dots: tideMapDots(row, colors)
+  )
+)

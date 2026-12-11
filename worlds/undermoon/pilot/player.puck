@@ -1,8 +1,0 @@
-// Seats Undermoon's pilot, a document fragment: the standard player module wearing her through her contract
-// (contract.puck) and her looks (pilot.puck). It authors the player's kit, looks and registers and nothing else: no camera
-// and no controls, which the world that imports it adds (the standard's side-on seat, ../../standard/side-on.puck).
-import "../../standard/player/player"
-import "contract"
-import "pilot"
-
-player(avatar: undermoonPilot, chase: false)

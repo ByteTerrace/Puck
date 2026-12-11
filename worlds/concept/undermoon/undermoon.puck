@@ -1,0 +1,95 @@
+// Undermoon: a side-on exploration game in a slot canyon at night, a world of its own. README.md beside this file says
+// how it plays and the look it is built to. Boot it with `--world worlds/concept/undermoon`.
+
+schema: "puck.world.definition.v1"
+documentId: "undermoon"
+
+import "set" defaults
+import "sky"
+import "rock"
+import "zone"
+import "scenery"
+import "works"
+import "crystal"
+import "play"
+import "pilot/player"
+import "../../standard/place"
+import "../../standard/character"
+import "../../standard/kits"
+import "../../standard/side-on"
+import "../../standard/benchmark"
+import "../../standard/route-steps"
+
+metadata {
+  title: "Undermoon"
+  description: "A side-on exploration game: a slot canyon at night, under two moons."
+}
+
+host {
+  authorityNamespace: "undermoon"
+}
+
+bodies {
+  capacity: 4
+  localSeats: 1
+  networkPlayers: 0
+  seatSpawns [start]
+}
+
+spawnPoints [
+  { id: "start", position [zoneStart[0], zoneStart[1] + 0.1, 0], yawDegrees: -90 }
+]
+
+sideOnInputs()
+// The picture's middle stands well above her head, so the lane lies in its lower quarter and the canyon stands over it.
+sideOnCamera(distance: 14, height: 2.6, fieldOfView: 0.8, bounds: zoneView)
+bindingOverlays [sideOnControls()]
+
+undermoonPlay()
+
+// The zone as a run through it, for the frame bar (`world.benchmark run zone`): each chapter stands the body in a room
+// and runs it along the lane by the seat's own `strafe`, so the view travels and every layer moves against the lane.
+function runFor(direction, seconds) = [
+  consoleLine($"body.press strafe {direction} {seconds}")
+  stand(seconds + 0.6)
+]
+routes [
+  {
+    name: "zone"
+    program: "walker"
+    chapters [
+      {
+        name: "the way in"
+        steps: concat([poseAt([2, 0.1, 0], -90), stand(1)], runFor(1, 0.9), runFor(-1, 1.6), runFor(1, 0.7))
+      }
+      {
+        name: "down the chimney"
+        steps: concat([poseAt([25, -4.5, 0], -90), stand(1)], runFor(1, 0.5), [stand(1)], runFor(1, 2.2))
+      }
+      {
+        name: "the works"
+        steps: concat([poseAt([55, -13.9, 0], -90), stand(1)], runFor(1, 4.6), runFor(-1, 2.4))
+      }
+      {
+        name: "the rim"
+        steps: concat([poseAt([118, 8.1, 0], -90), stand(1)], runFor(-1, 1.5), runFor(1, 1.5))
+      }
+      {
+        name: "the roost"
+        steps: concat([poseAt([119, -15.9, 0], -90), stand(1)], runFor(1, 3.2), runFor(-1, 1.5))
+      }
+    ]
+  }
+]
+
+prototypes {
+  rockPieces()
+  zonePrototypes()
+  worksPieces()
+  crystalPieces()
+}
+
+placements {
+  zonePlacements()
+  zoneScenery()
+}

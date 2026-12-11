@@ -30,7 +30,8 @@ Real-time route benchmark (`world.benchmark`, `puck benchmark`, `puck.bench.v1`)
   `SdfResidencySelector.Decide` raises the bias only when no residency reports
   spare detail, and a raise may coarsen nothing. Owner: the memory campaign.
 - [medium] The four-seat route (`world.benchmark run <route> seats <n>`) plays
-  on `worlds/minimal`, not yet the debug world.
+  on the minimal lab (`worlds/debug/labs/minimal.puck`), not yet the debug
+  world.
 - [medium] A seat driver reads a stall from delivered poses, since no delivery
   carries `WorldBody.LastObstructionNormal`: publish it as a body fact
   (`ActionFact`, `BodyFacts`), carried in checkpoint and transfer sections.
@@ -65,7 +66,7 @@ Real-time route benchmark (`world.benchmark`, `puck benchmark`, `puck.bench.v1`)
 - [medium] A cold `gallery-quick` reached 217 iterations in 600 s and measured
   no chapter (a busy machine, so no verdict): read the fresh World's boot and
   first bake from a timestamped log.
-- [medium] Ambertide (`worlds/ambertide`) carries no benchmark route, so a
+- [medium] Ambertide (`worlds/concept/ambertide`) carries no benchmark route, so a
   reading mid-match is not a verdict: about 20 ms a frame on the Steam
   Machine at 1920×1080, windowed Vulkan, the authority in process, quiet, in a
   window stamped partial (a tier still baking), led by the wait on the GPU.

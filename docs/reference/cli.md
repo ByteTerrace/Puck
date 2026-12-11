@@ -3365,7 +3365,7 @@ run's start; the verb is the launcher and the comparer, holds no copy of the rou
 ```sh
 puck benchmark
 puck benchmark --route gallery-quick --backend directx
-puck benchmark --world worlds/minimal --route walk --remote local --headless
+puck benchmark --world worlds/debug/labs/minimal.puck --route walk --remote local --headless
 puck benchmark --world-artifact <player install>/Puck.World.dll --world <player install>/worlds/official --cache-dir <player install>/cache
 puck benchmark fold <state directory>/benchmarks/<run>/run.json
 puck benchmark --route gallery-quick --loops 2 --backend directx vulkan

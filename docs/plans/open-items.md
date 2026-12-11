@@ -424,7 +424,7 @@ Release run. What remains:
   `WorldPatternLawTests.ASortedHandReadsItsAttributeWordAndAStraightMatchesOnlyAfterSorting`
   (`tests/Puck.World.Server.Tests/WorldPatternLawTests.cs:356`) expects no
   straight before the hand is sorted and finds one. Cause unread.
-- **`ProjectionLawTests.AShippedSourceProjects("hearthlight/hearthlight.puck")`**
+- **`ProjectionLawTests.AShippedSourceProjects("concept/hearthlight/hearthlight.puck")`**
   fails (`rules[12]/locals[1]/expression/instructions[0]/name: kinds differ`).
 
 ### Verification debts
@@ -1495,7 +1495,7 @@ Stalls and hitches to attribute:
 - [high] **A change of the program stalls the frame** (met in Ambertide, the
   Steam Machine's real-time strategy world). A structure that rises or falls
   switches its body's look (`tideDownRig`'s selector,
-  `worlds/ambertide/rules.puck`), the stamp pool admits or releases that
+  `worlds/concept/ambertide/rules.puck`), the stamp pool admits or releases that
   look's form (`WorldCreationInstances.ReconcileBodies`), and the composition
   builds its program again: 76 times by tick 11,700 of `tide.match 7 normal
   normal`. A change emits the changed form's segment alone, moves no other
@@ -1520,13 +1520,13 @@ Stalls and hitches to attribute:
     "the look this body wore", so Ambertide's `resident ["tide-none"]` keeps
     nothing).
 
-  `worlds/ambertide/rules.puck` does not compile at present: every
+  `worlds/concept/ambertide/rules.puck` does not compile at present: every
   `tideByLevel(tidePilot[f], l => l.<field>)` refuses with PUCK002 ("A
   ObjectExpressionNode is not an operand expression", first at
   `rules.puck(3223,29)`), since the member read is not folded through the
   conditional of object literals it lands on. The reading waits on that.
 
-  To read it again: boot `worlds/ambertide/ambertide.puck` windowed on Vulkan
+  To read it again: boot `worlds/concept/ambertide/ambertide.puck` windowed on Vulkan
   at 1920×1080 for measurement and paused, `world.wait bakes`,
   `tide.match 7 normal normal`, `world.rate resume`, then `world.wait until`
   ticks 9,330, 9,920, 10,510 and 11,100 with `host.frames` after each. The
@@ -3166,7 +3166,7 @@ images (H7), battery saves (H8) and minimal identities:
 Guests seen in the look-tuning lab with a joined guest World:
 
 - [high] A visitor whose home world declares another channel set arrives and
-  takes no input. A seat of `worlds/minimal` joined the look-tuning lab: the
+  takes no input. A seat of the minimal lab joined the look-tuning lab: the
   authority minted its visitor grants and held its body, then logged
   `input source 4 has an invalid channel, kind or duplicate handle (Parameter
   'sources')`, and the guest's World answered `body.where` with `seat 1's body:4
@@ -4291,7 +4291,8 @@ The standard's own surface:
   advance above: the debug world looks as before through its skin, its real
   CRTs keep their look, other screens show their picture plainly, and a world
   with no theme import renders and is usable.
-- In `worlds/minimal` at 1280×900 the resting page draws no bar.
+- In the minimal lab (`worlds/debug/labs/minimal.puck`) at 1280×900 the
+  resting page draws no bar.
 - A windowed boot of a world with no `host` section opens a 120×1 window
   (`WorldHostDefaults.Absent`): refuse it by name, or let the standard author
   the host default.

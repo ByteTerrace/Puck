@@ -32,7 +32,9 @@ Every lab on a floor is built on the labs' stage (`import "stage" defaults`,
 Moth through the standard player module at its centre spawn `stage`), and a lab
 standing its own site (the tree's) or seating another character (the avatar
 lab's home, which seats the standard's walker) on the set itself
-(`import "../set" defaults`), which seats no one, composing its own player. A lab
+(`import "../set" defaults`), which seats no one, composing its own player. The
+minimal lab is the one exception: its subject is the standard alone, so it
+imports nothing else (below). A lab
 that declares a spawn point names where its seats boot (`bodies.seatSpawns`),
 or composition refuses it, and `puck reach` checks every lab's spawns and route
 points stand on ground and are walked to
@@ -95,6 +97,19 @@ camera sees before naming anything in a frame (`world.view.camera`,
 `world.view.pick`).
 
 ## The labs
+
+### Minimal
+
+[minimal.puck](minimal.puck): the standard's plain walker
+([walker.puck](../../standard/walker.puck)) on an 18 m floor under the engine's
+default sky, with one seat at `start`. It imports the standard and nothing
+else: no lab-standard, no stage and no gallery module. That makes it the worked
+example an author starts a world from, since everything it seats, frames, binds
+and builds with is the standard's and it declares only its floor, its spawn
+point, its seats and a route. It is also the smallest world that boots, so it
+hosts the benchmark's `walk` route, the remote pair
+(`puck benchmark --world worlds/debug/labs/minimal.puck --route walk --remote local`)
+and the four-seat run. Its body capacity of 8 leaves room for those seats.
 
 ### Climbing
 

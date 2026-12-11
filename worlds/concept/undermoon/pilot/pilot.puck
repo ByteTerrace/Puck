@@ -1,0 +1,217 @@
+// Undermoon's pilot, a document fragment: her power suit with and without its jet pack (suit.puck), the rows her suit's
+// rig reads (the gallery's pilot-rig.puck, which the gallery's suits share, so each row has one home), the look that
+// wears each creation, the rules that light the pack while she glides, and the lamp light that rides her. It authors no
+// kit, camera, seat, air or floor: the player module (player.puck) and the world that seats her do.
+//
+// Her look is chosen by the body register `pack` (the glide's unlock, which a world's rules write): at 0 she wears the
+// suit with no back item, and at 1 the same suit with the pack. While the pack is worn and the glide is open (the
+// glide's own register, `gliding`), the suit plays its flight pose and opens the pack's pods (the power suit's `flight`,
+// `cruise` and `wings` drivers read `airPose` and `airWings`), and the thrusters burn: render lane 1 lights the exhaust
+// and lane 2 the nozzles' lenses and cores. When the glide closes, they go out.
+import "../../../gallery/avatars/moth/pilot-rig"
+import "../../../standard/rig"
+import "../../../standard/equipment/power-suit/chassis" { powerSuitCurves }
+import "contract"
+import "suit"
+
+pilotRig()
+
+// The curves her suit reads beside the pilot rig's: the travel directions its stride blends between, and the power
+// suit's stride.
+curves: concat(travelCurves, powerSuitCurves)
+
+// How many bodies the rows below keep: one for each player the world seats (its `bodies.localSeats` and
+// `networkPlayers`), since every row carries its lamp's two lights whether or not a body rides it.
+let pilotRows = 1
+
+// The lamp light: a warm pool a few strides across that goes where she goes. A creation a body wears carries no light
+// of its own, and a placement does, so the light is a row that rides her (the standard torch's way,
+// ../../../standard/flashlight.puck): one row for each of the first `pilotRows` bodies, lit while a player is in that
+// body. It is two lights at the height of her chest, one a stride out from each side of her: seen from the side one of
+// them always stands between her and the viewer, so the side of her the picture sees is lit wherever she is, and the
+// other falls on the wall behind her.
+let pilotLampAt = [0, 1.3, -0.25]
+let pilotLampOut = 0.95
+
+state {
+  enums [
+    { name: "PilotStyle", members ["Plain", "Cel"] }
+  ]
+
+  world {
+    // Her suit's look (power suit's `suitStyles`): Plain shades every slot continuously, Cel her painted slots with the
+    // standard's cel look, as the canyon's stone is shaded.
+    slot pilotStyle: PilotStyle = 1
+
+    // The body each lamp light rides, by its index; -1 while no player is in that body.
+    table pilotLamp capacity(pilotRows) {
+      for row in range(0, pilotRows) {
+        $"{row}" = -1
+      }
+    }
+
+    // By body: 1 while the pack's glide is open, eased so the suit lays into its flight pose and the pods open over a
+    // few frames.
+    table airPose: Fixed capacity(pilotRows) {
+      for row in range(0, pilotRows) {
+        $"{row}" = 0 dynamics(row: `pack-pose`)
+      }
+    }
+    table airWings: Fixed capacity(pilotRows) {
+      for row in range(0, pilotRows) {
+        $"{row}" = 0 dynamics(row: `pack-open`)
+      }
+    }
+    // By body: the dash's lean and burn, which the power suit's rig reads. She has no dash, so it stays 0.
+    table dashPose: Fixed capacity(pilotRows) {
+      for row in range(0, pilotRows) {
+        $"{row}" = 0
+      }
+    }
+    // By body: the thrusters' burn, lit within a few frames of the glide opening and out within a few of its closing.
+    table packBurn: Fixed capacity(pilotRows) {
+      for row in range(0, pilotRows) {
+        $"{row}" = 0 dynamics(row: `pack-burn`)
+      }
+    }
+  }
+}
+
+dynamics [
+  // The flight pose: quick and a little underdamped, so she lays forward into the air at once and settles.
+  {
+    f: 4
+    name: "pack-pose"
+    r: 0
+    zeta: 0.8
+  }
+  // The pods opening: as quick, overshooting a little as they lock open.
+  {
+    f: 4
+    name: "pack-open"
+    r: 0
+    zeta: 0.6
+  }
+  // The burn: lit and out within a few frames, never past full.
+  {
+    f: 8
+    name: "pack-burn"
+    r: 0
+    zeta: 1
+  }
+]
+
+// The glide opens: she lays into the air, the pods open and the thrusters light.
+rule "pack-glide-on" {
+  when bodyState(each, gliding) == 1
+  mode: Edge
+  forEach: airPose
+  airPose[$each] = 1
+  airWings[$each] = 1
+  packBurn[$each] = 1
+}
+
+// The glide closes, on landing or on letting go: the pose lets go, the pods close and the thrusters go out.
+rule "pack-glide-off" {
+  when bodyState(each, gliding) == 0
+  mode: Edge
+  forEach: airPose
+  airPose[$each] = 0
+  airWings[$each] = 0
+  packBurn[$each] = 0
+}
+
+prototypes {
+  prototype "pilot-lamp-dark" {
+    document {
+      name: "pilot-lamp-dark"
+      schema: "puck.creation.v2"
+      palette [{ color: "#2B2D31" }]
+    }
+  }
+  prototype "pilot-lamp-lit" {
+    document {
+      name: "pilot-lamp-lit"
+      schema: "puck.creation.v2"
+      palette [{ color: "#2B2D31" }]
+    }
+    lights [
+      point(name: "glow-right", position: [pilotLampOut, 0, 0], color: "#FFB86A", power: 170)
+      point(name: "glow-left", position: [0 - pilotLampOut, 0, 0], color: "#FFB86A", power: 170)
+    ]
+  }
+}
+
+placements {
+  for row in range(0, pilotRows) {
+    placement $"pilot-lamp-{row}" {
+      prototype: "pilot-lamp-dark"
+      position [0, 0, 0]
+      attach {
+        state: pilotLamp
+        key: $"{row}"
+        localOffset: pilotLampAt
+      }
+      respond [
+        {
+          when: state(state: pilotLamp, key: $"{row}", comparison: GreaterOrEqual, value: 0)
+          prototypeId: "pilot-lamp-lit"
+        }
+      ]
+    }
+  }
+}
+
+rule "pilot-lamp-carried" {
+  local self = bodyIndex(each)
+  when self < pilotRows and pilotLamp[self] != self
+  forEach: $players
+  pilotLamp[self] = self
+}
+
+// Her two looks, one for each creation. Lane 0 is every weathering's default lane, and on a power suit it carries armour
+// damage (the chassis's `suitDamageLane`), which Undermoon never deals, so it stays 0. On the pack's look lane 1 is the
+// exhaust and lane 2 the thrusters' lenses and cores; lane 3, the heel jets, stays dark.
+looks [
+  {
+    motion {
+      replayFrames: false
+      secondsPerFrame: 0
+      lanes [0]
+      poses {
+        blink: "state.blink.$body"
+      }
+    }
+    name: "undermoon-pilot"
+    scale: 1
+    source: creation(prototypeId: `undermoon-pilot`)
+  }
+  {
+    motion {
+      replayFrames: false
+      secondsPerFrame: 0
+      lanes [0, packBurn[$body], packBurn[$body], 0]
+      poses {
+        blink: "state.blink.$body"
+      }
+    }
+    name: "undermoon-pilot-pack"
+    scale: 1
+    source: creation(prototypeId: `undermoon-pilot-pack`)
+  }
+]
+
+// The pack's register picks her look: a body holding 1 wears the pack's, and every other the suit she is born in. Both
+// stay resident, so finding the pack composes and bakes nothing.
+looks {
+  assignment {
+    select [
+      {
+        name: "pack"
+        bodyState: "pack"
+        cases [{ value: 1, row: "undermoon-pilot-pack" }]
+        resident ["undermoon-pilot", "undermoon-pilot-pack"]
+      }
+    ]
+  }
+}

@@ -1,0 +1,324 @@
+// Undermoon's rock: the sandstone the canyon is cut from, as a material and as the pieces the place is laid out of. A
+// library: it hands its importers lets, functions and templates and emits no document.
+//
+// The stone is bedded: laid down in beds a hand to a stride thick, each its own value of one warm colour, the beds
+// rising and dipping a little along the wall. Its masses are piles of thicker beds, each a slab a little wider or
+// narrower than the one under it and turned a few degrees, so every pile steps in and out and each step casts a line
+// of shade. Wind and water have worn every edge round. By moonlight the lit face is a pale rose-cream and the shade a
+// deep violet, which the cel band holds as two clear values with a soft edge between them.
+//
+// The pieces are scenery: a body never touches one. What a body stands on is zone.puck's. Each piece is drawn many
+// times, turned, mirrored and sized by the room that places it, so it is modelled to look right from its front (the
+// side toward the viewer, +Z in its own frame) and to tile with itself along the lane.
+
+import "../../standard/shading"
+import "../../standard/styles"
+
+// The stone's light: a soft-edged band a little past the terminator, its shade a held blue-violet that keeps some of
+// the form, and no ink of its own (the set's curvature ink draws its creases).
+let rockStyle = celStyle with {
+  threshold: 0.16
+  softness: 0.22
+  shadowTint [0.27, 0.28, 0.62]
+  restore: 0.5
+  bleed: 0.45
+  form: 0.55
+}
+
+// Bedding: the stone's bands. A bed is `thickness` metres thick; its height wanders by `wander` metres over a few
+// tens of metres along the wall, so the bands dip a few degrees instead of ruling level lines. Each bed takes a value
+// between `dark` and `pale` from three scales of one noise read up the pile, and a fine grain `grain` strong runs
+// along it. Thin dark partings fall at uneven heights. What lies level wears `dust`, which hides the bedding. Past
+// where a bed spans a pixel the bands fade to their mean, so a far wall does not shimmer.
+shade template bedding(pale, dark, dust, thickness, wander, seed, grain = 0.18, parting = 0.45) {
+  surface {
+    let p = surface.position
+    let swell = wander * lattice([p.x * 0.018, 0.37, p.z * 0.018], seed)
+    let bed = (p.y + swell) / thickness
+    let rate = surface.footprint / thickness
+    // Thick units of a few beds, the beds themselves and the laminae inside them: each a value along the pile that
+    // drifts only a little along the bed.
+    let along = [p.x * 0.012, 0, p.z * 0.012]
+    let units = lattice(along + [0.3, bed * 0.16, 0.7], seed + uint(1))
+    let beds = lattice(along + [1.9, bed * 0.9, 2.3], seed + uint(2)) * shadeFade(rate * 0.9)
+    let laminae = lattice(along * 6 + [4.1, bed * 5.3, 0.9], seed + uint(3)) * shadeFade(rate * 5.3)
+    let pile = 0.5 + 0.62 * units + 0.34 * beds + grain * laminae
+    // A parting is a thin dark line where the bed noise crosses zero.
+    let seam = (1 - smoothstep(0, 0.045, abs(beds))) * shadeFade(rate * 4)
+    let value = smoothstep(0.18, 0.82, pile)
+    let level = smoothstep(0.55, 0.9, surface.normal.y)
+    // The dust lies in drifts a stride or two across, so a level top shows its beds between them.
+    let drift = 0.5 + 0.5 * lattice([p.x * 0.42, 0.2, p.z * 0.42], seed + uint(4))
+    albedo: mix(
+      mix(dark, pale, value) * (1 - parting * seam),
+      dust,
+      level * (0.3 + 0.62 * smoothstep(0.25, 0.8, drift))
+    )
+  }
+}
+
+// The stone as a palette row: the bedding over a base response, under the rock's cel band.
+function sandstone(pale, dark, dust, thickness = 0.5, wander = 3, seed = 41, grain = 0.18) = celPaint(
+  {
+    color: pale
+    roughness: 0.92
+    specular: 0.02
+    shade [bedding(pale, dark, dust, thickness, wander, seed, grain)]
+  },
+  rockStyle
+)
+
+// The canyon's stone where the lane runs; the same stone a value down and cooler for the wall behind it; and paler
+// and bluer again, in thicker beds, for what stands in the middle distance.
+let stonePale = "#EDB78A"
+let stoneDark = "#733639"
+let stoneDust = "#EBD2B4"
+// The lane's stone is seen nearest, where the fine grain along a bed would streak a broad face: it wears little.
+let laneStone = sandstone(stonePale, stoneDark, stoneDust, grain: 0.06)
+let backStone = sandstone("#D0A08E", "#74434E", "#D8BEA8", thickness: 0.7, wander: 4, seed: 57)
+let midStone = sandstone("#BFA2A6", "#77587A", "#C6B4B4", thickness: 1.6, wander: 7, seed: 91)
+// What stands in front of the lane is seen against the light: near black, with a little of the stone's warmth.
+let lipStone = celPaint({ color: "#1E1727", roughness: 0.95, specular: 0.01 }, rockStyle)
+// Drifted sand: the dust alone, with no bedding.
+let driftSand = celPaint({ color: "#E3C6A6", roughness: 0.96, specular: 0.01 }, rockStyle)
+// The far rim: flat masses the air has already taken most of.
+let rimStone = celPaint({ color: "#6A5C86", roughness: 0.95, specular: 0.01 }, rockStyle)
+
+// The lane's depth either side of its plane, metres: what a body stands on reaches this far toward and away from the
+// viewer, and the wall behind it begins there.
+let laneDepth = 2.2
+
+// A number in [0, 1) drawn from `k` and `seed`, the same at every compile: what makes one bed differ from the next.
+function rockDraw(k, seed) = fraction(sine((k * 12.9898) + (seed * 78.233)) * 43758.5453)
+
+// A pile of beds: `count` slabs stacked from `foot` up, `rise` metres thick, about `half` wide either way along the
+// lane and `depth` either way across it, centred at `x` along the lane and `z` across it. Each bed is a little wider
+// or narrower than the pile's mean, slid a little along and across it and turned a few degrees, all drawn from
+// `seed`, so the pile steps in and out as weathered beds do. `taper` narrows the pile toward its top (0 keeps it
+// straight, 0.5 halves it), `lean` slides each bed that far along the lane past the one under it, and `ridge` is the
+// height of the fine ridging the weather cut along each bed's edge. The beds melt into each other over `smooth`
+// metres, which leaves a groove where two meet.
+//
+// A pile that faces something exact (the footing a body stands on) is laid to cover it: `edge`, when it is given, is
+// how far a bed may stand out past `half` either way, in metres, so no bed is narrower than the pile; `slide` is the
+// share of `half` a bed slides along the lane; and `turn` is the most a bed is turned, in degrees, which a long bed
+// keeps small so its ends stay in line.
+function bedPile(
+  label,
+  x,
+  foot,
+  z,
+  half,
+  depth,
+  rise,
+  count,
+  seed,
+  taper = 0,
+  lean = 0,
+  ridge = 0.16,
+  smooth = 0.28,
+  edge = null,
+  slide = 0.2,
+  turn = 14
+) = map(
+  range(0, count),
+  i => let wide = (edge == null) ? (half * (1 - (taper * (i / count))) * (0.84 + (0.3 * rockDraw((i * 7) + 4, seed)))) :
+    (half + (edge * rockDraw((i * 7) + 4, seed))) in
+  let deep = depth * (1 - (taper * (i / count))) * (0.84 + (0.3 * rockDraw((i * 7) + 6, seed))) in
+  {
+    type: "Box"
+    name: $"{label}-{i}"
+    material: 0
+    blend: "SmoothUnion"
+    smooth: smooth
+    position [
+      x + (lean * i) + (half * slide * (rockDraw((i * 7) + 1, seed) - 0.5)),
+      foot + (rise * (i + 0.5)),
+      z + (depth * 0.28 * (rockDraw((i * 7) + 2, seed) - 0.5))
+    ]
+    rotation: rotate([0, 1, 0], turn * (rockDraw((i * 7) + 3, seed) - 0.5))
+    scale [wide, (rise / 2) * (0.94 + (0.22 * rockDraw((i * 7) + 5, seed))), deep]
+    // An edge is worn as round as the bed's thickness and its least width allow.
+    rounding: minimum(minimum(0.5, rise * 0.32), minimum(wide, deep) * 0.8)
+    displace {
+      noise: true
+      frequency [0.3, 2.6, 0.3]
+      amplitude: ridge
+    }
+  }
+)
+// A hollow the water cut: a rounded void `half` in size about `at`.
+function rockHollow(label, at, half, smooth = 1.2) = {
+  type: "Superellipsoid"
+  name: label
+  material: 0
+  blend: "SmoothSubtraction"
+  smooth: smooth
+  position: at
+  scale: half
+}
+
+// The pieces the canyon is laid out of, as prototype rows: a world expands it inside its `prototypes`.
+template rockPieces() {
+  // A length of the canyon wall behind the lane, 32 m along it and 38 m tall over its origin, its face at about
+  // z = -1 in its own frame: five piles of beds standing side by side at uneven depths, so the face steps in plan as
+  // well as in height, with two tall flutes and a low alcove the water cut through them.
+  prototype "rock-wall" {
+    document {
+      name: "rock-wall"
+      schema: "puck.creation.v2"
+      palette [backStone]
+      shape Box "mass" {
+        material: 0
+        position [0, 19, -7]
+        scale [16, 19, 3]
+        rounding: 1
+      }
+      shapes: concat(
+        bedPile("pile-a", -12.6, 0, -3.4, 3.6, 2.6, 2.7, 14, 11),
+        bedPile("pile-b", -6.4, 0, -2.4, 3.4, 2.8, 3.1, 12, 23),
+        bedPile("pile-c", 0.2, 0, -3.6, 3.5, 2.5, 2.5, 15, 37),
+        bedPile("pile-d", 6.6, 0, -2.2, 3.5, 2.9, 2.9, 13, 41),
+        bedPile("pile-e", 12.8, 0, -3.2, 3.6, 2.6, 2.6, 14, 59),
+        [
+          rockHollow("flute-a", [-9.6, 12, -0.4], [1.1, 10, 2.4])
+          rockHollow("flute-b", [3.4, 20, -0.4], [1.2, 12, 2.4])
+          rockHollow("alcove", [-2.8, 2.2, -0.2], [2.6, 2.6, 3])
+        ]
+      )
+    }
+  }
+  // A low length of the same wall, 32 m along the lane, for where the canyon opens to the sky: four piles of uneven
+  // height, up to 9 m over its origin, with gaps between them down to its foot, so what stands behind shows through.
+  prototype "rock-parapet" {
+    document {
+      name: "rock-parapet"
+      schema: "puck.creation.v2"
+      palette [backStone]
+      shape Box "mass" {
+        material: 0
+        position [0, -7, -5]
+        scale [16, 7.5, 3.2]
+        rounding: 1
+      }
+      shapes: concat(
+        bedPile("pile-a", -11.6, -1, -3.6, 3.4, 2.6, 2.4, 4, 71, 0.25),
+        bedPile("pile-b", -4.2, -1, -3, 2.6, 2.4, 2.2, 2, 83, 0.2),
+        bedPile("pile-c", 3.2, -1, -4, 3.6, 2.8, 2.5, 4, 97, 0.3),
+        bedPile("pile-d", 11, -1, -3.2, 3.8, 2.6, 2.3, 3, 103, 0.2)
+      )
+    }
+  }
+  // A tower of the middle distance, about 12 m across and 38 m tall over its origin: one pile that narrows upward,
+  // under a cap bed that overhangs it.
+  prototype "rock-butte" {
+    document {
+      name: "rock-butte"
+      schema: "puck.creation.v2"
+      palette [midStone]
+      shapes: concat(
+        bedPile("pile", 0, 0, 0, 6, 5.2, 3.4, 10, 127, 0.5, 0.05, 0.18, 0.4),
+        bedPile("cap", 0.4, 34, 0, 4.4, 4, 2, 2, 131, 0, 0, 0.18, 0.4)
+      )
+    }
+  }
+  // A fin of the middle distance: a thin wall of stone 6 m across, 30 m tall and 14 m deep, with a window worn
+  // through it.
+  prototype "rock-fin" {
+    document {
+      name: "rock-fin"
+      schema: "puck.creation.v2"
+      palette [midStone]
+      shapes: concat(
+        bedPile("pile", 0, 0, 0, 2.8, 7, 3, 10, 149, 0.35, 0.06, 0.18, 0.4),
+        [rockHollow("window", [0, 15, 0.5], [3.6, 2.4, 1.8], 1)]
+      )
+    }
+  }
+  // A length of the far rim, about 100 m along the lane and 60 m tall over its origin: a mesa of great beds that
+  // narrows upward, a second step set back on it and a leaning spire beside it. Its beds are the height of a tower,
+  // so its outline steps as the near stone's does and never rules a straight line against the sky.
+  prototype "rock-rim" {
+    document {
+      name: "rock-rim"
+      schema: "puck.creation.v2"
+      palette [rimStone]
+      shapes: concat(
+        bedPile("mesa", 0, -20, 0, 50, 16, 9, 6, 223, 0.22, 0, 0.4, 3),
+        bedPile("step", -16, 34, -3, 24, 10, 7, 3, 227, 0.3, 0, 0.4, 3),
+        bedPile("spire", 34, 30, 2, 5, 5, 6, 5, 229, 0.45, 0.3, 0.4, 2)
+      )
+    }
+  }
+  // What lies in front of the lane along the picture's foot, seen against the light: a low dark shelf 8 m along the
+  // lane with two spires of thin beds leaning off it, the taller 5 m over its origin, so its outline is a broken one
+  // and never a mound.
+  prototype "rock-lip" {
+    document {
+      name: "rock-lip"
+      schema: "puck.creation.v2"
+      palette [lipStone]
+      shapes: concat(
+        bedPile("shelf", -0.4, -1.2, 0, 3.6, 1.2, 1.1, 2, 163, 0.3, 0, 0.1),
+        bedPile("spire-a", -2.1, 0.8, 0, 0.85, 0.7, 0.85, 5, 165, 0.62, 0.14, 0.08, 0.2),
+        bedPile("spire-b", 1.8, 0.7, 0.2, 0.62, 0.55, 0.75, 3, 167, 0.5, -0.12, 0.08, 0.2)
+      )
+    }
+  }
+  // Sand the wind left where a floor meets a wall or another floor: a low drift 5 m along the lane, the height of an
+  // ankle, in the dust's colour.
+  prototype "rock-drift" {
+    document {
+      name: "rock-drift"
+      schema: "puck.creation.v2"
+      palette [driftSand]
+      shape Superellipsoid "drift" {
+        material: 0
+        position [0, 0, 0]
+        scale [2.5, 0.2, 1.9]
+      }
+      shape Superellipsoid "tail" {
+        material: 0
+        blend: SmoothUnion
+        smooth: 0.3
+        position [1.6, 0, 0.5]
+        scale [1.4, 0.12, 1.1]
+      }
+    }
+  }
+  // What stands in front of the lane across the picture: a dark column of beds a stride and a half across and 26 m
+  // tall over its origin.
+  prototype "rock-pillar" {
+    document {
+      name: "rock-pillar"
+      schema: "puck.creation.v2"
+      palette [lipStone]
+      shapes: bedPile("pillar", 0, 0, 0, 0.7, 0.7, 2.2, 12, 197, 0.15, 0, 0.1)
+    }
+  }
+  // What hangs in front of the lane from above the picture: three dark teeth of thin beds under one root, the longest
+  // reaching 7 m down from its origin, each narrowing to a point.
+  prototype "rock-hang" {
+    document {
+      name: "rock-hang"
+      schema: "puck.creation.v2"
+      palette [lipStone]
+      shapes: concat(
+        bedPile("root", 0, -0.7, 0, 3.2, 1, 1, 2, 177, 0.1, 0, 0.1),
+        bedPile("tooth-a", -1.6, -4.2, 0, 0.3, 0.3, 0.7, 6, 179, -2.6, 0, 0.06, 0.2),
+        bedPile("tooth-b", 0.1, -7, 0.1, 0.34, 0.34, 1, 7, 181, -3, 0, 0.06, 0.2),
+        bedPile("tooth-c", 1.7, -4.8, -0.1, 0.28, 0.28, 0.8, 6, 183, -2.4, 0, 0.06, 0.2)
+      )
+    }
+  }
+  // What hangs under a length of the lane's footing and ties it into the wall: beds of the lane's stone 12 m along
+  // the lane that narrow downward from its origin.
+  prototype "rock-apron" {
+    document {
+      name: "rock-apron"
+      schema: "puck.creation.v2"
+      palette [laneStone]
+      shapes: concat(bedPile("under", 0, -9, -0.6, 3.2, 1.9, 1.8, 5, 191, -0.9, 0, 0.14))
+    }
+  }
+}

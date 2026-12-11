@@ -1,0 +1,78 @@
+// Ambertide: a real-time strategy game on a tidal shore, a world of its own. There is no character to walk: the seat is
+// the view over the shore (../../standard/overhead.puck), the shore is shore.puck, and the game is the world's rules
+// (rules.puck) over its state. README.md beside this file says how it plays and the look it is built to. Boot it with
+// `--world worlds/concept/ambertide`.
+
+schema: "puck.world.definition.v1"
+documentId: "ambertide"
+
+import "set" defaults
+import "skin"
+import "../../standard/gravity"
+import "../../standard/bounds"
+import "../../standard/kits"
+import "sky"
+import "shore"
+import "rules"
+import "court-units"
+import "court-structures"
+
+metadata {
+  title: "Ambertide"
+  description: "A real-time strategy game: two courts fight over the amber each tide leaves on the flats."
+}
+
+host {
+  authorityNamespace: "ambertide"
+}
+
+// The court the screen's seat plays.
+let player = 1
+
+bodies {
+  capacity: tideEntities + tideShots + 1
+  localSeats: 1
+  networkPlayers: 0
+  seatSpawns [view]
+}
+gravity: uniformGravity()
+
+// The seat's view opens over its own court's headland.
+spawnPoints [
+  { id: "view", position [-24, shoreTop + 0.3, 24], yawDegrees: 0 }
+]
+
+overheadSeat(distance: 34, nearest: 12, farthest: 90, pitch: 0.95, fieldOfView: 0.55)
+
+state {
+  tideLattice()
+  world {
+    tideState(player: player)
+  }
+}
+
+tideRules(player: player)
+tideKits()
+tidePlay()
+
+// The courts' units and structures (court-units.puck, court-structures.puck): their rig rows, their looks and their
+// prototypes, and the look of nothing a structure wears while it is down.
+tideUnitRig()
+tideDownRig()
+looks: concat(tideUnitLooks(), tideStructureLooks(), [stillLook("tide-none", creation(prototypeId: "tide-none"))])
+
+floorSlab("shore-reserve", shoreHalf + 4, shoreHalf + 4, [0, shoreReserve, 0])
+
+prototypes {
+  shorePrototypes()
+  shoreCoverPrototypes()
+  tideMarkPrototypes()
+  tideAmberPrototypes()
+  tideUnitPrototypes()
+  tideStructurePrototypes()
+}
+
+placements {
+  shorePlacements()
+  tidePlacements(player: player)
+}

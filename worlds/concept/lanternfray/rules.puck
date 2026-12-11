@@ -1,0 +1,208 @@
+// Lanternfray's game: the standard's combat modules (../../standard/combat/) composed with this court's values, the shared
+// camera over the four fighters and the screen that says how each stands. A document fragment: it composes into the world
+// their rows, rules, prototypes, camera and panel.
+//
+// What is the arena's own, chosen here and nowhere in the engine or the standard: how much a strike wounds (lantern.puck's
+// `lanternHits`), the health a round starts with and the rounds that win a match, the gems' pads, the form's length and
+// the damage it adds, the weapon's pad and how long it arms for and the prop that is thrown.
+
+import "../../standard/camera"
+import "../../standard/combat/match"
+import "../../standard/combat/gems"
+import "../../standard/combat/props"
+import "lantern"
+
+let lanternFighters = 4
+let lanternNames = ["MOTH", "TALLOW", "CINDER", "GNAT"]
+
+combatMatch(
+  fighters: lanternFighters,
+  spawns: map(lanternSpawns, spawn => spawn.id),
+  hits: lanternHits,
+  health: 100,
+  wins: 2
+)
+
+combatGems(
+  fighters: lanternFighters,
+  pads: lanternPads,
+  prototype: "lantern-gem",
+  base: lanternBase,
+  powered: lanternPowered,
+  need: 3,
+  seconds: 12,
+  bonus: 6
+)
+
+combatWeapon(
+  fighters: lanternFighters,
+  id: "pole",
+  at: lanternWeaponAt,
+  prototype: "lantern-pole",
+  seconds: 10,
+  bonus: 4,
+  respawn: 8
+)
+
+// The throwable prop: a paper lantern globe a swing sends rolling along the striker's facing.
+prototypes {
+  prototype "lantern-ball" {
+    document {
+      name: "lantern-ball"
+      schema: "puck.creation.v2"
+      palette [lanternPaper, lanternBrass, lanternBamboo]
+      shape Sphere "paper" {
+        material: 0
+        position [0, 0, 0]
+        scale [0.45, 0.45, 0.45]
+      }
+      shape Cylinder "cap" {
+        material: 1
+        position [0, 0.44, 0]
+        scale [0.14, 0.04, 0.14]
+      }
+      shape Cylinder "rib-0" {
+        material: 2
+        position [0, 0, 0]
+        scale [0.455, 0.012, 0.455]
+      }
+      shape Cylinder "rib-1" {
+        material: 2
+        position [0, 0.22, 0]
+        scale [0.4, 0.012, 0.4]
+      }
+      shape Cylinder "rib-2" {
+        material: 2
+        position [0, -0.22, 0]
+        scale [0.4, 0.012, 0.4]
+      }
+    }
+  }
+}
+looks: stillLooks(["lantern-ball", "lantern-gem", "lantern-pole"])
+
+// The gem the fighters take and the pole they arm themselves with: stones that light their pads, and a staff with a lamp.
+prototypes {
+  prototype "lantern-gem" {
+    document {
+      name: "lantern-gem"
+      schema: "puck.creation.v2"
+      palette [
+        { color: lanternGemGold, roughness: 0.2, specular: 0.4, emissive: 6000 }
+        { color: lanternGemStand, roughness: 0.6, specular: 0.04 }
+      ]
+      shape Cone "top" {
+        material: 0
+        position [0, 0.46, 0]
+        scale [0.13, 0.12, 0.13]
+      }
+      shape Cone "bottom" {
+        material: 0
+        position [0, 0.34, 0]
+        rotation: rotate([1, 0, 0], 180)
+        scale [0.13, 0.12, 0.13]
+      }
+      shape Cylinder "stem" {
+        material: 1
+        position [0, 0.1, 0]
+        scale [0.035, 0.1, 0.035]
+      }
+      shape Cylinder "foot" {
+        material: 1
+        position [0, 0.01, 0]
+        scale [0.14, 0.01, 0.14]
+      }
+    }
+  }
+  prototype "lantern-pole" {
+    document {
+      name: "lantern-pole"
+      schema: "puck.creation.v2"
+      palette [
+        { color: lanternPoleWood, roughness: 0.7, specular: 0.03 }
+        { color: lanternFlame, roughness: 0.4, emissive: 5000 }
+        { color: lanternSoot, roughness: 0.6, specular: 0.04 }
+      ]
+      shape Capsule "shaft" {
+        material: 0
+        position [0, 0.05, 0]
+        scale [0.035, 1.5, 0.035]
+      }
+      shape Sphere "lamp" {
+        material: 1
+        position [0, 1.62, 0]
+        scale [0.13, 0.13, 0.13]
+      }
+      shape Cylinder "cap" {
+        material: 2
+        position [0, 1.78, 0]
+        scale [0.1, 0.03, 0.1]
+      }
+      shape Cylinder "foot" {
+        material: 2
+        position [0, 0.02, 0]
+        scale [0.2, 0.02, 0.2]
+      }
+    }
+  }
+}
+pieceKit(name: "lanternBall", collider: sphere(radius: 0.45), mass: 3)
+placements {
+  rigidPiece(id: "lantern-ball", prototype: "lantern-ball", kit: "lanternBall", at: lanternBallAt)
+}
+combatProp(fighters: lanternFighters, id: "lantern-ball", kick: 9.0)
+
+// ---- the shared screen ------------------------------------------------------------------------------------------------
+
+// One camera over the four fighters' bodies, at a fixed heading from the south, its distance fitted each frame so every
+// fighter's whole body lies inside the view with two metres to spare, to 44 m, after which the lens opens to hold what the
+// distance cannot.
+cameras [
+  groupCamera(
+    name: "lantern-frame",
+    indices: range(0, lanternFighters),
+    yaw: 0.3,
+    pitch: 0.9,
+    aim: [0, 1.2, 0],
+    margin: 2,
+    nearest: 10,
+    farthest: 44,
+    widest: 1.4,
+    width: 1920,
+    height: 1080
+  )
+]
+
+// ---- the screen that says how each fighter stands ---------------------------------------------------------------------
+
+hud {
+  panels [
+    {
+      id: "lantern-status"
+      rect { x: 0.22, y: 0.015, width: 0.56, height: 0.17 }
+      layer: Over
+      style: Panel
+      elements: concat(
+        [
+          {
+            id: "round"
+            kind: Text
+            style: Accent
+            rect { x: 0.03, y: 0.04, width: 0.94, height: 0.16 }
+            template: "Round {state.combatRound}     winner {state.combatWinner}"
+          }
+        ],
+        map(
+          range(0, lanternFighters),
+          k => {
+            id: $"fighter-{k}"
+            kind: Text
+            style: Primary
+            rect { x: 0.03, y: 0.24 + (0.18 * k), width: 0.94, height: 0.16 }
+            template: $"{lanternNames[k]}   health {{state.combatHealth.{k}}}   gems {{state.gemCount.{k}}}   power {{state.powerFormLeft.{k}}}   rounds {{state.combatWins.{k}}}"
+          }
+        )
+      )
+    }
+  ]
+}

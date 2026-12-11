@@ -6,7 +6,7 @@ namespace Puck.World.Schema.Tests;
 /// <see cref="WorldAvatarInstall.Install"/>, named under the module's content hash, so the same claim installed any number
 /// of times adds one set; an installed kit's speed is clamped into the world's envelope; a kit over the world's extent, or
 /// a module the world's validator refuses, falls through to substitution; and the installed rows select only the bodies
-/// claiming the module. Proved over the shipped minimal world's walker and the Moth lab's Moth.</summary>
+/// claiming the module. Proved over the minimal lab's walker and the Moth lab's Moth.</summary>
 public sealed class AvatarInstallLawTests {
     private static WorldDefinition Load(string relativePath) {
         Assert.True(
@@ -31,7 +31,7 @@ public sealed class AvatarInstallLawTests {
 
     [Fact]
     public void TheSameClaimInstalledTwiceAddsOneSet_AndItsSpeedIsClampedIntoTheWorldsEnvelope() {
-        var minimal = Load(relativePath: "worlds/minimal/minimal.puck");
+        var minimal = Load(relativePath: "worlds/debug/labs/minimal.puck");
         var walker = Export(definition: minimal, name: "walker");
         var host = Admitting(world: minimal, admission: new WorldAvatarAdmission(Policies: [WorldAvatarPolicy.Accept], Speed: new MotionScalarEnvelope(Min: 0.5f, Max: 3f)));
 
@@ -58,7 +58,7 @@ public sealed class AvatarInstallLawTests {
 
     [Fact]
     public void AKitOverTheWorldsExtentFallsThroughToSubstitution_WhichIsDecidedOnce() {
-        var minimal = Load(relativePath: "worlds/minimal/minimal.puck");
+        var minimal = Load(relativePath: "worlds/debug/labs/minimal.puck");
         var walker = Export(definition: minimal, name: "walker");
         var host = Admitting(world: minimal, admission: new WorldAvatarAdmission(Policies: [WorldAvatarPolicy.Accept, WorldAvatarPolicy.Substitute], Height: 1.2f));
 
@@ -82,7 +82,7 @@ public sealed class AvatarInstallLawTests {
         Assert.Equal(expected: 4, actual: moth.Kits.Count);
         Assert.Equal(expected: 4, actual: moth.Looks.Count);
 
-        var minimal = Load(relativePath: "worlds/minimal/minimal.puck");
+        var minimal = Load(relativePath: "worlds/debug/labs/minimal.puck");
         var installation = WorldAvatarInstall.Install(current: minimal, module: moth);
 
         Assert.Equal(expected: WorldAvatarPolicy.Substitute, actual: installation.Policy);
@@ -94,7 +94,7 @@ public sealed class AvatarInstallLawTests {
 
     [Fact]
     public void AnInstallIsTapedWholeAndNamesTheSameModuleWhenReadBack() {
-        foreach (var (path, name) in new[] { ("worlds/minimal/minimal.puck", "walker"), ("worlds/debug/labs/moth.puck", "moth") }) {
+        foreach (var (path, name) in new[] { ("worlds/debug/labs/minimal.puck", "walker"), ("worlds/debug/labs/moth.puck", "moth") }) {
             var module = Export(definition: Load(relativePath: path), name: name);
 
             Assert.True(condition: Protocol.WorldSubmissionCodec.TryEncodeMutation(bytes: out var bytes, failure: out var failure, mutation: new Protocol.WorldMutation.InstallAvatar(Module: module, Principal: Commands.Principal.Console)), userMessage: failure.Detail);
@@ -138,7 +138,7 @@ public sealed class AvatarInstallLawTests {
 
     [Fact]
     public void InstalledRowsSelectOnlyTheBodiesClaimingTheModule() {
-        var minimal = Load(relativePath: "worlds/minimal/minimal.puck");
+        var minimal = Load(relativePath: "worlds/debug/labs/minimal.puck");
         var walker = Export(definition: minimal, name: "walker");
         var installed = WorldAvatarInstall.Install(current: Admitting(world: minimal, admission: new WorldAvatarAdmission(Policies: [WorldAvatarPolicy.Accept])), module: walker);
         var selectors = installed.Definition.Assignment.Selectors;

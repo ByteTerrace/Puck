@@ -3,7 +3,7 @@
 The equipment kit dresses a creation: a wearer's body takes a chassis, and the chassis takes equipment. It holds the
 power suit, and imports nothing from a world, so any avatar can wear it. The Moth's three suits are built from it in
 [suits.puck](../../gallery/avatars/moth/suits.puck), and Undermoon's pilot in
-[suit.puck](../../undermoon/pilot/suit.puck).
+[suit.puck](../../concept/undermoon/pilot/suit.puck).
 
 | Word | What it is |
 |---|---|
@@ -61,4 +61,4 @@ nothing; the exhaust stays the one the suit was built in, since a volume's ramp 
 The wearer's file builds its wearer, imports `power-suit/power-suit`, a set and a colourway, and calls `powerSuit` once
 for each suit it owns. [suits.puck](../../gallery/avatars/moth/suits.puck) is the worked example. A suit that changes
 one item by a body register is two `powerSuit` creations of one set, the look chosen by the register (Undermoon's
-pilot wears her jet pack this way: [pilot.puck](../../undermoon/pilot/pilot.puck)).
+pilot wears her jet pack this way: [pilot.puck](../../concept/undermoon/pilot/pilot.puck)).

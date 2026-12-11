@@ -1,0 +1,111 @@
+// Undermoon's set: what the world stands on before its content, with the values of its own look. The place is a slot
+// canyon at night, so the picture is exposed for moonlight: the floor of the exposure sits where a moonlit face reads as
+// a pale mid-tone and a shaded one stays a deep, coloured dark, the lamps and the moons carry the top of the range and
+// bloom a little, and the air thickens with distance toward the sky's own glow, so each wall behind the lane stands a
+// value lighter and bluer than the one before it. A world of this package imports it as its defaults.
+
+import "../../standard/inputs"
+import "../../standard/quality"
+import "../../standard/tones"
+import "../../standard/kits"
+import "../../standard/collision-policy"
+
+bodies {
+  capacity: 8
+  localSeats: 1
+  networkPlayers: 0
+  reconnectGraceSeconds: 0
+  sleepAfterSeconds: idleSleepAfter
+}
+
+collision: bodyCollision
+
+host {
+  backend: auto
+  exitAfterSeconds: 0
+  fullscreen: false
+  width: 1920
+  height: 1080
+  journalDepth: 2000
+  presentMode: Vsync
+  presentation: Windowed
+  surfaceFormat: r8g8b8a8
+  targetHertz: 60
+}
+
+// A run, a jump and a wall slide are judged in sixtieths of a second.
+simulation {
+  rateHz: 60
+}
+
+render {
+  ambientOcclusion: true
+  // The far rim of the canyon country stands a few hundred metres behind the lane.
+  farDistance: 420
+  lighting {
+    curvature {
+      cavity: 0.3
+      ink: 0.05
+      inkColor: "#1B1730"
+      inkHigh: 80
+      inkLow: 24
+      rim: 0.05
+    }
+  }
+  exposure {
+    mode: Auto
+    // The night is held: the meter may move a stop between the open rim and the chimney's foot and no further, so
+    // a dark place stays dark.
+    minimum: 3.6
+    maximum: 4.6
+    compensation: 0
+    adaptation: 1.2
+    local: 0.45
+    localReflectance: localReflectance
+    band: 0.75
+    low: 0.1
+    high: 0.92
+    center: 0.3
+  }
+  tone {
+    peak: 1
+    contrast: 1.02
+    linearStart: 0.18
+    linearLength: 0.34
+    toe: 1.25
+  }
+  bloom {
+    scatter: 0.07
+    radius: 0.1
+    cutoff: 0
+  }
+  renderScale: 1
+  shadowLights: 1
+  shadows: High
+  atmosphere {
+    // A mist lies in the canyon's depths and thins quickly upward: the lane's upper reaches stand clear of it, the
+    // hall stands in its top, and under the lane everything sinks into its glow.
+    // It is its own dim colour and takes no moonlight: the moons' glow in the air is the haze's, which the walls
+    // do not stand in.
+    fog {
+      density: 0.02
+      color: "#4A4690"
+      luminance: 1.5
+      height {
+        base: -26
+        falloff: 9
+      }
+    }
+    // The air of the canyon country takes most of the far rim and a little of what stands in the middle distance,
+    // and glows toward the pale moon.
+    haze {
+      amount: 0.07
+      anisotropy: 0.35
+    }
+  }
+  upscaleSharpness: 0
+  environment {
+    ambient: 0.5
+    reflection: 1
+  }
+}

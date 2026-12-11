@@ -99,7 +99,7 @@ first fighter in a reach, knocked back by a hit, and spent three at a time to ch
 while, through the player's `suit` register. [combat/props.puck](combat/props.puck) is a weapon that spawns from a holodeck
 pool and arms the fighter that takes it, and a rigid prop a strike throws. They read each other's rows by name
 (`downOn`, `combatPhase`, `combatEpoch`, `combatBonus`), so a world takes the match first. The Lanternfray world
-(`../lanternfray/`) composes them; its tests (`../lanternfray/lanternfray-tests.puck`) read each rule.
+(`../concept/lanternfray/`) composes them; its tests (`../concept/lanternfray/lanternfray-tests.puck`) read each rule.
 
 [agreement.puck](agreement.puck) is an agreement between two worlds, each owning
 its half: `agreementOffers` in the offering world (the offer and its lease, whom
@@ -441,9 +441,10 @@ Sudoku ([`games/sudoku/`](games/sudoku/)) is three:
 
 ## The documents
 
-Start from the worked example, [`../minimal/minimal.puck`](../minimal/minimal.puck): a world that imports the
-standard through its plain walker and declares only its floor, its spawn point and its seat count. It boots on its
-own (`--world worlds/minimal`), and everything it seats, frames, binds and builds with is the standard's.
+Start from the worked example, the minimal lab
+([`../debug/labs/minimal.puck`](../debug/labs/minimal.puck)): a world that imports the standard through its plain
+walker and declares only its floor, its spawn point and its seat count. It boots on its own
+(`--world worlds/debug/labs/minimal.puck`), and everything it seats, frames, binds and builds with is the standard's.
 
 ```puck
 import "../standard/walker"
