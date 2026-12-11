@@ -332,8 +332,13 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         // Read every frame, so each move it finds is named to the reconcile that answers it.
         var censusMoved = m_census.TryTakeMove();
         var frames = m_client.PresentationDefinition.PlacementFrames;
-        var definitionMoved = (!m_prepared || !ReferenceEquals(objA: frames, objB: m_preparedFrames) || (revision[2] != m_preparedRevision[2]) || (revision[3] != m_preparedRevision[3]) ||
-            (m_preparedCode != Puck.Abstractions.CodeRevision.Current) || (m_preparedOverlays != m_overlaysRevision) ||
+        var firstPrepare = !m_prepared;
+        var framesMoved = !ReferenceEquals(objA: frames, objB: m_preparedFrames);
+        var presentationMoved = (revision[2] != m_preparedRevision[2]);
+        var responseMoved = (revision[3] != m_preparedRevision[3]);
+        var codeMoved = (m_preparedCode != Puck.Abstractions.CodeRevision.Current);
+        var overlaysMoved = (m_preparedOverlays != m_overlaysRevision);
+        var definitionMoved = (firstPrepare || framesMoved || presentationMoved || responseMoved || codeMoved || overlaysMoved ||
             // A preview of a creation with no template yet reconciles the stamps, which admits it.
             (m_preparedPreviews != m_animator.Rigid.PreviewAssetsVersion));
         var seatsMoved = ((revision[0] != m_preparedRevision[0]) || (m_preparedPresentation != m_continuum.PresentationRevision));
@@ -353,10 +358,16 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
         m_preparedPresentation = m_continuum.PresentationRevision;
         m_preparedCode = Puck.Abstractions.CodeRevision.Current;
         m_preparedPreviews = m_animator.Rigid.PreviewAssetsVersion;
-        // A delivery that moved holdings alone, on rows the rigid catalog copies, moves those copies and nothing else.
-        if (definitionMoved || (holdingMoved && !m_animator.Rigid.TryPresentHoldingsAlone(definition: m_client.PresentationDefinition)) ||
-            (bodiesMoved && !ReconcileNamedBodies(seats: seatsMoved))) {
-            ReconcileStamps();
+        // What makes this a whole reconcile, which its long line names: the first document component that moved, in the
+        // order they are compared, else holdings the rigid catalog cannot present alone, else bodies the census cannot
+        // name. A delivery that moved holdings alone, on rows the rigid catalog copies, moves those copies and nothing else.
+        var cause = (!definitionMoved ? null : firstPrepare ? "first" : framesMoved ? "frames" : presentationMoved ? "presentation"
+            : responseMoved ? "response" : codeMoved ? "code" : overlaysMoved ? "overlays" : "previews");
+
+        if ((cause is null) && holdingMoved && !m_animator.Rigid.TryPresentHoldingsAlone(definition: m_client.PresentationDefinition)) { cause = "holdings"; }
+        if ((cause is null) && bodiesMoved && !ReconcileNamedBodies(seats: seatsMoved)) { cause = "bodies-unnamed"; }
+        if (cause is not null) {
+            ReconcileStamps(cause: cause);
             m_animator.Rigid.PresentHoldings(placements: m_client.PresentationDefinition.Placements);
         }
     }
@@ -445,8 +456,9 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     public bool CarriesAudience(byte viewAudience) => m_animator.Rigid.CarriesAudience(viewAudience: viewAudience);
 
     // Reconciles every placement, body and registration; a scene being built before its first frame prepares what its
-    // bodies wear on the calling thread (WorldBodyStampCensus.Refresh), so its capacity probe sees them.
-    private void ReconcileStamps(bool prepareNow = false) {
+    // bodies wear on the calling thread (WorldBodyStampCensus.Refresh), so its capacity probe sees them. The cause names
+    // what moved, for a long reconcile's line.
+    private void ReconcileStamps(bool prepareNow = false, string cause = "build") {
         var definition = m_client.PresentationDefinition;
         Span<long> marks = stackalloc long[(ReconcileSteps.Length + 1)];
 
@@ -472,7 +484,7 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
             lookAssignment: definition.LookAssignment
         );
         marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
-        LongSteps.Note(marks: marks, steps: ReconcileSteps, source: "Puck.World.Client", tag: "[world.scene] long reconcile", countName: "placements", count: definition.Placements.Count);
+        LongSteps.Note(marks: marks, steps: ReconcileSteps, source: "Puck.World.Client", tag: "[world.scene] long reconcile", countName: "placements", count: definition.Placements.Count, cause: cause);
     }
 
     public IReadOnlyList<int> MeshAssetSlots => m_animator.Rigid.Slots;
