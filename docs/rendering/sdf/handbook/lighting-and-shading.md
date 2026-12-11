@@ -276,11 +276,15 @@ in the frame.
   of the area the patch shows it, so a bulb far smaller than a probe ray still
   lights the floor and walls about it. The sources mask and gains of `render.indirect.sources`
   apply as described above. A probe
-  stands at its cell's centre unless that lies inside geometry or within
-  `SdfMeshIrradianceProbe.Clearance` (0.1 m) of a surface: then the trace moves
-  it to the first clear point of a fixed set of trials in its cell, nearest the
-  centre first (`PlaceBatch`), so the point is a deterministic clear one, not
-  always the nearest. It carries the offset in
+  stands at its cell's centre unless its own trace finds it inside geometry
+  (more than a quarter of its rays meet back faces) or a ray meets a surface
+  within `SdfMeshIrradianceProbe.Clearance` (0.1 m): then it moves to the first
+  clear point of a fixed set of trials in its cell, judged by each trial's own
+  trace, the point pushed past the nearest surface first and then a lattice
+  nearest the centre (`PlaceBatch`), so the point is a deterministic clear one,
+  not always the nearest. A lattice trial the centre's ray toward it finds
+  inside a solid, behind a surface the centre sees or within the clearance of
+  either is skipped untraced (`SdfMeshProbeDepth.OpenToward`). It carries the offset in
   its record, and every read (direction, distance, depth tests) uses where it
   stands while its trilinear share stays the cell's. A probe no point of its
   cell frees (its rays mostly meet back faces wherever they start) is invalid and
