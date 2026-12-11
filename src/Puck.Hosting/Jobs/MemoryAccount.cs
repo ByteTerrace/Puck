@@ -413,8 +413,7 @@ public sealed class MemoryAccount {
     /// <summary>Gets the machine-derived budget, leaving failure, cancellation and allocator headroom.</summary>
     public long DefaultBudget { get; }
     /// <summary>Returns the host budget a process's account derives on a machine of a given size: three quarters of its
-    /// installed memory, the rest left to the system and other programs. A host that admits Puck processes before they
-    /// start (the CLI's admission) expects none to plan past it.</summary>
+    /// installed memory, the rest left to the system and other programs.</summary>
     /// <param name="installedPhysicalBytes">The machine's installed physical memory, in bytes.</param>
     /// <returns>The budget, in bytes.</returns>
     public static long DefaultBudgetOf(long installedPhysicalBytes) => Math.Max(val1: 0, val2: ((installedPhysicalBytes * 3) / 4));
@@ -424,9 +423,7 @@ public sealed class MemoryAccount {
     /// <returns>The reserve, in bytes.</returns>
     public static long HeadroomOf(long installedPhysicalBytes) => Math.Clamp(max: (512L << 20), min: (16L << 20), value: (installedPhysicalBytes / 32));
     /// <summary>Returns the free physical memory authoring work leaves the machine (<see cref="AuthoringMargin"/>) on a
-    /// machine of a given size: an eighth of its installed memory, and at least <see cref="HeadroomOf"/>. It is the one
-    /// margin every admission on the machine leaves: the CLI's start admission holds the same floor
-    /// (<c>HostLoadThresholds.PressureRamGb</c>).</summary>
+    /// machine of a given size: an eighth of its installed memory, and at least <see cref="HeadroomOf"/>.</summary>
     /// <param name="installedPhysicalBytes">The machine's installed physical memory, in bytes.</param>
     /// <returns>The margin, in bytes.</returns>
     public static long AuthoringMarginOf(long installedPhysicalBytes) => Math.Max(val1: HeadroomOf(installedPhysicalBytes: installedPhysicalBytes), val2: (installedPhysicalBytes / 8));

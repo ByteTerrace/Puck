@@ -718,6 +718,11 @@ regardless of any document `let a`. A function argument that reads live state fo
 [`let … in` binding](#let--in-a-name-for-one-expression). A function argument held in its canonical unit
 (an angle in radians) reads in the unit of the field the body fills, so `yawDegrees: yawOf(30deg)` is 30.
 
+In a rule operand, a member read of a record the compiler knows reads the member's value. With
+`let levels = [{ hold: 20 }, { hold: 40 }]` and `function byLevel(level, read) = (level <= 1) ? read(levels[0]) :
+read(levels[1])`, the operand `byLevel(pilot[f], l => l.hold)` lowers to `(pilot[f] <= 1) ? 20 : 40`: choosing a record at
+run time costs the members read, never the record.
+
 ### Holding a function or a template
 
 Outside a schema position, the name of a declared `function` or `template` is a value that refers to it. A record, a

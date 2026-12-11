@@ -122,14 +122,18 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
 
     // The copies and template slots every frame publishes, rewritten in place, and the journal of the copies each pack
     // changed (another copy at an index, the copy at an index on another root slot or at another revision), which the dresser and the bake
-    // read through their own cursors instead of comparing the whole list.
+    // read through their own cursors instead of comparing the whole list. The journal keeps its rows stable across a change
+    // of the copy count: ReadCopy compares every position with the copy the composition held there and owes each one that
+    // differs, a position the roster grows into among them (it held none), so a position the journal does not name holds
+    // the copy it held, and a consumer drops the positions past a smaller count by extent. A producer that keeps its copies'
+    // positions across a change of its roster (WorldScatterView.Copies) then costs its consumers the copies it changed.
     private readonly List<SdfMeshInstance> m_meshInstances = [];
     // Each published copy's revision as this pack read it, beside m_meshInstances.
     private readonly List<long> m_meshInstanceRevisions = [];
     private readonly List<int> m_meshAssetSlots = [];
     private readonly List<SdfMeshTemplateRange> m_meshTemplateRanges = [];
     private readonly List<SdfMeshFormRange> m_meshForms = [];
-    private readonly Puck.Abstractions.Gpu.GpuChangedRows m_copyChanges = new();
+    private readonly Puck.Abstractions.Gpu.GpuChangedRows m_copyChanges = new(stableRows: true);
     private readonly SdfMovedTransforms m_moved = new();
 
     // The table as it stood before a repack, which the repack is compared with; made at the first repack.

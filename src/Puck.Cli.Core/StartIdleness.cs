@@ -3,7 +3,8 @@ using System.Globalization;
 
 namespace Puck.Cli;
 
-/// <summary>A start the host admission tracks that has used no CPU for a window, so admission no longer waits on it.</summary>
+/// <summary>A start the host tracks that has used no CPU for a window, so admission no longer waits on it for the device or the
+/// heavy lease.</summary>
 /// <param name="ProcessId">The process id.</param>
 /// <param name="StartTicks">The process's UTC start ticks, which with <paramref name="ProcessId"/> identify it.</param>
 /// <param name="Kind">What the start is.</param>
@@ -12,10 +13,11 @@ public readonly record struct IdleStart(int ProcessId, long StartTicks, HostStar
 
 /// <summary>
 /// Which tracked starts have gone idle, recorded machine-wide so every process's host admission and <c>puck lease list</c>
-/// read it. A start that has used no CPU for a window is not growing and is not running the work it holds the machine for,
-/// so admission counts only what it holds now and no longer waits for it to exit (<c>HostStartTracker</c>). The observer
-/// that sees the window pass writes the mark, and any observer that sees the start use CPU again removes it; a mark is a
-/// file under the shared lease directory (<see cref="ProcessMarks"/>) holding the idle-since time and the start's kind.
+/// read it. A start that has used no CPU for a window is not running the work it holds the machine for, so a device start
+/// no longer waits for it to give up the GPU and a quiet window no longer waits for a heavy test run that has hung
+/// (<c>HostIdleness</c>). The observer that sees the window pass writes the mark, and any observer that sees the start use
+/// CPU again removes it; a mark is a file under the shared lease directory (<see cref="ProcessMarks"/>) holding the
+/// idle-since time and the start's kind.
 /// </summary>
 public static class StartIdleness {
     private const string Folder = "start-idle";
@@ -23,7 +25,7 @@ public static class StartIdleness {
     private static string Directory(string root) => Path.Combine(path1: root, path2: Folder);
 
     /// <summary>Records that a start is idle. A failure to write leaves the start unmarked, which only makes admission wait
-    /// for it as before.</summary>
+    /// for it.</summary>
     /// <param name="root">The shared lease directory.</param>
     /// <param name="start">The idle start.</param>
     public static void Mark(string root, IdleStart start) =>

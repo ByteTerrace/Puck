@@ -36,35 +36,31 @@ reports as deferred is a protocol step the engine has not built.
 
 The [lease reference](../../../../docs/reference/cli.md#puck-leaseshared-machine-work)
 owns how leases queue, share slots and admit a start against the machine's
-memory, disk, GPU and CPU headroom; this section is what an agent does with
+disk, GPU and CPU headroom; this section is what an agent does with
 them.
 
 - Use the lead's CLI copy's `puck lease gpu --holder <leg> --wait 1200 -- <command...>`
   for one of the lead's GPU legs, and `puck lease heavy --holder <leg> --wait 7200 -- <command...>`
   for a heavy suite: a deep queue can take more than an hour. Run the request
-  in the background and keep working. Both accept `--kind Step` for bounded
-  focused checks, which selects a small expected peak. `--exclusive` waits for
+  in the background and keep working. `--exclusive` waits for
   every other holder to finish and keeps the lease to itself, for a run that
   must not share the machine (a timing leg; the bench verbs request it
-  themselves). `puck lease gpu --cold` says the command boots an empty mesh
-  store, whose cold bake peaks far higher.
+  themselves).
 - A windowed World started with `puck_world_start` takes the same GPU lease
   itself (`holder`: the leg's name) and releases it when `puck_world_stop` ends
   the World or the World exits; `timeoutSeconds` bounds the whole admitted
   start, lease and admission waits included, and the pending stage names what
-  it waits for (`waiting for memory headroom: ...`).
+  it waits for (`waiting for the GPU, held by ...`).
 - Every World process the CLI starts goes through one launch, `WorldLaunch`,
-  which admits the start before taking its lease. A lane never adds a memory
-  check or a GPU lease around a verb that boots a World; a wait prints `gate:
+  which admits the start before taking its lease. A lane never adds a GPU lease
+  around a verb that boots a World; a wait prints `gate:
   waiting for host capacity before <verb> ...` with a heartbeat, is bounded,
-  and refuses the start when it does not return. A start that could never fit
-  the machine is refused at once, by name. `puck host load` prints the same
-  readings and each profile's expected peak, so read a refusal against it.
+  and refuses the start when it does not return. Memory never holds a start
+  back. `puck host load` prints the same readings, so read a refusal against it.
 - A CPU-heavy test suite started by hand (`dotnet test`, a built test assembly)
   still needs `puck lease heavy`. A focused GPU law with a bounded small fixture
-  and no World boot uses `puck lease gpu --kind Step` alone; do not reserve a
-  heavy suite's peak for a small device check. Broader GPU suites that also do
-  heavy CPU or memory work take both leases.
+  and no World boot uses `puck lease gpu` alone. Broader GPU suites that also do
+  heavy CPU work take both leases.
 - Without `--wait` a held lease refuses at once, so a script that runs its next
   step regardless (a boot after a build) must check the lease's exit code, or
   it measures a stale binary. Read a leased command's exit code and its first
@@ -87,11 +83,9 @@ them.
 - `gate` and `affected` hold the heavy lease through each heavy suite, and
   `puck test` holds it whenever it runs more than one world; a single world
   stays unleased. The verbs that bake or trace in their own process
-  (`mesh audit`, `mesh preview`, `mesh scene`) hold it through their work,
-  sized from their selection (one creation group is a `Step`, anything more a
-  `OfflineBake`, judged by its own peak, never a measured test suite's), and take `--wait` like `puck lease heavy`, defaulting to two
-  hours. The browser engine's publish (`official engine`) holds it as an
-  `EnginePublish`, judged by its own process tree's measured peak. None of these is wrapped by hand. A child of a process that already
+  (`mesh audit`, `mesh preview`, `mesh scene`) and the browser engine's
+  publish (`official engine`) hold it through their work and take `--wait`
+  like `puck lease heavy`, defaulting to two hours. None of these is wrapped by hand. A child of a process that already
   holds a lease is admitted beside its parent's slot, so a run does not wait
   on itself.
 - A GPU lease does not reserve CPU or memory. Parallel headless replay workers

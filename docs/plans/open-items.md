@@ -3675,23 +3675,20 @@ state.
   - Next: take that five-world reading again, cold, under `puck measure`.
   - Then: move what each worker still derives afresh into the persisted kept
     store, until a cold rerun nears the warm figure.
-- [high] Check the shared GPU lease (`HostStartProfile`, slots shared by
-  measured headroom, an exclusive hold for timing): two warm windowed Worlds
-  run side by side and a third waits its turn rather than being refused. The
-  device gate (`HostGpuMeter`) does not predict a further World's take, so a
-  crowded device sets `HostLoadThresholds.DeviceFullPercent` or measures a
-  per-profile peak.
-- [high] CLI copies that drift and strand on a lease protocol bump:
-  [iteration](iteration.md)'s step 9 (one built CLI).
-- [medium] The generated shader interface files (the committed
-  `*.interface.hlsli`, `ShaderDeclarations`) conflict on every merge of two
-  kernel lanes. The kernel builds already generate them before compiling: stop
-  committing them, keeping `puck shaders generate --check` only where a build
-  does not run.
-- [low] `puck bench frames --window` names the owner rows "step 2"
-  (`FrameBenchmarks.WindowAbsents`) though step 2 has landed: wire
-  `host.memory`'s owner rows in or correct it, unless
-  [the benchmark](benchmark.md)'s stage 10 deletes the verb first.
+- [high] Check the shared GPU lease (slots shared by measured headroom, an
+  exclusive hold for timing): two warm windowed Worlds run side by side and a
+  third waits its turn rather than being refused. The device gate
+  (`HostGpuMeter`) does not predict a further World's take, so a crowded
+  device sets `HostLoadThresholds.DeviceFullPercent`.
+- [high] The CLI is built and installed in several places that drift (the
+  global tool, each lane's copy, the MCP hook's build, the Azure extension), so
+  a lease protocol bump strands stale copies: [iteration](iteration.md)'s step
+  9. Beside it, a worktree reuses the central build's outputs.
+- [medium] The generated shader interface files conflict on every merge of two
+  kernel lanes: generate them in the build and stop committing them, keeping
+  `puck shaders generate --check` only where a build does not run.
+- [low] `puck bench frames --window` names owner rows "supplied by step 2"
+  though step 2 has landed: wire `host.memory`'s owner rows in or correct it.
 - [medium] `puck integrate`: the lead's integration steps as one verb (build,
   each generator's `--check`, `puck docs links`, a headless boot, windowed D3D12
   and Vulkan boots of a gallery root or lab, named laws), reusing `GatePlan`,

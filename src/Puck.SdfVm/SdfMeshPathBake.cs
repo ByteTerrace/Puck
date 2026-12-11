@@ -7,7 +7,6 @@ using Puck.Shaders;
 using Puck.SignedDistance;
 using Puck.SignedDistance.Baking;
 using Puck.SignedDistance.Queries;
-using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
 using Puck.Hosting.Jobs;
@@ -741,7 +740,7 @@ public sealed partial class SdfMeshPathBake {
     private int m_shapeRefusedProducts;
     private int m_placementRefusedProducts;
     private long m_staticProductRevision;
-    private bool GoesIntoStaticScene(Group group) => (!group.Dynamic || m_fixedAssetSlots.Contains(item: group.Slot)) && !group.Glass;
+    private bool GoesIntoStaticScene(Group group) => (!group.Dynamic || m_fixedAssetSlots.ContainsKey(key: group.Slot)) && !group.Glass;
     internal SdfProductOutcome GeometryOutcome => StillPending || KernelIdentityPending ? SdfProductOutcome.Pending :
         Volatile.Read(ref m_failedProducts) > 0 ? SdfProductOutcome.Failed :
         Volatile.Read(ref m_shapeRefusedProducts) > 0 ? SdfProductOutcome.ShapeRefused :
@@ -915,26 +914,6 @@ public sealed partial class SdfMeshPathBake {
 
     private sealed record SliceTicket(SdfFieldSlice Slice, int Lattice, int Generation);
 
-    // The bake owns the one copy-membership index used by both demand and dressing. Its snapshot contains no poses.
-    private readonly HashSet<int> m_fixedAssetSlots = [];
-    private readonly Dictionary<int, List<int>> m_slotCopies = [];
-    private readonly Dictionary<int, List<int>> m_instanceCopies = [];
-    private CopyLayout[] m_copyLayout = [];
-    private int[] m_copyAssetSlots = [];
-    private SdfMeshTemplateRange[] m_copyTemplateRanges = [];
-    // The same slots as a set, which CopiesOf asks of every dynamic group.
-    private readonly HashSet<int> m_copyAssetSlotSet = [];
-    // The copy journal's endpoint the layout was last compared at, the runs it named, and whether they are every copy
-    // because the journal could not prove the window.
-    private readonly GpuRowCursor m_copyCursor = new();
-    private readonly GpuUploadRuns m_copyRuns = new(GpuRegion.MaxCopyRuns);
-    private bool m_copiesWhole;
-
-    private long m_copyLayoutRevision;
-
-    // A template copy's scale and motion identity are what a stand-in is matched by across layouts (StandIns).
-    private readonly record struct CopyLayout(int AssetSlot, SdfMeshTemplateRange? TemplateRange, bool IsDynamic, bool HasMesh, int[] OtherAssetSlots, object? MotionIdentity, float Scale);
-
     // A changed landed product is acknowledged only after the dresser has published its draws and ownership claims.
     private long m_productRevision;
     // The product revision at the latest change Touch made of a group that is not live geometry, or of the whole list:
@@ -1015,9 +994,8 @@ public sealed partial class SdfMeshPathBake {
             Volatile.Write(location: ref m_picks, value: frame.HostPickMap);
             ResumeReloads();
 
-            var reindexed = !SameCopyLayout(frame: frame);
+            var reindexed = (IndexCopies(frame: frame) == CopyIndexChange.Whole);
 
-            if (reindexed) { IndexCopies(frame: frame); }
             m_copyCursor.Commit();
             (m_copyChangesSeen, m_copyChangesSerialSeen) = (frame.MeshCopyChanges, frame.MeshCopyChangesSerial);
             CopyFrameInputs(frame: frame, reindexed: reindexed);
@@ -1144,12 +1122,17 @@ public sealed partial class SdfMeshPathBake {
             m_scope.Continue(site: BakeGate.Dress);
             Revision = owner.m_productRevision;
             CopyLayoutRevision = owner.m_copyLayoutRevision;
+            CopyLayoutWholeRevision = owner.m_copyLayoutWholeRevision;
             m_touched = owner.TakeTouched(whole: out var whole);
             Whole = whole;
         }
 
         internal long Revision { get; }
+        // The copy index's revision, which moves on every change of a group's copies (CopiesOf), and the revision of its
+        // changes that name no group. A change the bake can name touches every group whose copies it changed (TouchCopies)
+        // in the same hold of the gate that moves the first revision and not the second.
         internal long CopyLayoutRevision { get; }
+        internal long CopyLayoutWholeRevision { get; }
         // Whether the groups changed since the dresser last took the list are not named (the list was replaced, or a
         // change named none), so the dresser reads every group.
         internal bool Whole { get; }
@@ -1212,86 +1195,6 @@ public sealed partial class SdfMeshPathBake {
 
         private readonly SdfMeshPathBake Owner => (m_released ? throw new InvalidOperationException(message: "The bake's groups are read only while the frame access holds its gate.") : m_owner);
         private readonly Group Held(Group group) => (m_released ? throw new InvalidOperationException(message: "The bake's groups are read only while the frame access holds its gate.") : group);
-    }
-
-    // Whether the frame's copies keep the layout the index was built from: compared at the copies the producer's journal
-    // names changed since the last prepared frame, or at every copy when it cannot prove that window (a frame whose
-    // template slots moved owes every copy). It collects the cursor PrepareFrame commits.
-    private bool SameCopyLayout(SdfFrame frame) {
-        var whole = m_copyCursor.Collect(frame.MeshCopyChanges, frame.MeshCopyChangesSerial, frame.MeshInstances, frame.MeshInstances.Count, 0,
-            m_copyRuns, force: ((frame.MeshCopyChanges is null) || (m_copyLayout.Length != frame.MeshInstances.Count)));
-
-        m_copiesWhole = whole;
-        if ((m_copyLayout.Length != frame.MeshInstances.Count) || (m_copyAssetSlots.Length != frame.MeshAssetSlots.Count)) { return false; }
-        if (m_copyTemplateRanges.Length != frame.MeshTemplateRanges.Count) { return false; }
-        for (var index = 0; (index < m_copyTemplateRanges.Length); index++) { if (m_copyTemplateRanges[index] != frame.MeshTemplateRanges[index]) { return false; } }
-        if (whole) {
-            for (var index = 0; (index < m_copyAssetSlots.Length); index++) { if (m_copyAssetSlots[index] != frame.MeshAssetSlots[index]) { return false; } }
-        }
-        for (var run = 0; (run < m_copyRuns.Count); run++) {
-            SdfMeshHistory.ProcessWork.Add(kind: SdfMeshHistory.DressCopiesVisited, amount: m_copyRuns.Length(index: run));
-            for (var index = m_copyRuns.Start(index: run); (index < (m_copyRuns.Start(index: run) + m_copyRuns.Length(index: run))); index++) {
-                var old = m_copyLayout[index];
-                var copy = frame.MeshInstances[index];
-
-                if ((old.AssetSlot != copy.AssetSlot) || (old.TemplateRange != copy.TemplateRange) || (old.IsDynamic != copy.IsDynamic) || (old.HasMesh != (copy.Mesh is not null)) ||
-                    (old.OtherAssetSlots.Length != copy.OtherAssetSlots.Count) || ((copy.TemplateRange is not null) && (old.Scale != copy.Scale))) { return false; }
-                for (var surface = 0; (surface < old.OtherAssetSlots.Length); surface++) {
-                    if (old.OtherAssetSlots[surface] != copy.OtherAssetSlots[surface]) { return false; }
-                }
-            }
-        }
-        return true;
-    }
-    // The one membership index serves both pending-bake demand and landed draw dressing. It contains no poses:
-    // a moving occurrence keeps its membership and supplies its current matrix through m_copyPoses.
-    private void IndexCopies(SdfFrame frame) {
-        var previous = m_copyLayout;
-
-        m_slotCopies.Clear();
-        m_instanceCopies.Clear();
-        m_fixedAssetSlots.Clear();
-        m_copyAssetSlots = frame.MeshAssetSlots.ToArray();
-        m_copyAssetSlotSet.Clear();
-        m_copyAssetSlotSet.UnionWith(other: m_copyAssetSlots);
-        m_copyLayout = new CopyLayout[frame.MeshInstances.Count];
-        for (var index = 0; (index < m_copyLayout.Length); index++) {
-            var copy = frame.MeshInstances[index];
-
-            m_copyLayout[index] = new(copy.AssetSlot, copy.TemplateRange, copy.IsDynamic, (copy.Mesh is not null), copy.OtherAssetSlots.ToArray(), copy.MotionIdentity, copy.Scale);
-        }
-        m_copyLayoutRevision++;
-        m_demandCopyLayout = true;
-        // Every static template's instances are indexed, with no copies, before the copies that name them: CopiesOf then
-        // answers an empty list for a template nothing copies this frame, so it draws nothing rather than as itself.
-        m_copyTemplateRanges = [.. frame.MeshTemplateRanges];
-        foreach (var range in m_copyTemplateRanges) {
-            for (var instance = 0; (instance < range.InstanceCount); instance++) { _ = m_instanceCopies.TryAdd(key: (range.FirstInstance + instance), value: []); }
-        }
-        for (var index = 0; (index < frame.MeshInstances.Count); index++) {
-            var copy = frame.MeshInstances[index];
-
-            if (copy.TemplateRange is { } range) {
-                for (var instance = 0; (instance < range.InstanceCount); instance++) { AddCopyIndex(m_instanceCopies, (range.FirstInstance + instance), index); }
-                continue;
-            }
-            AddCopyIndex(m_slotCopies, copy.AssetSlot, index);
-            if (!copy.IsDynamic) { m_fixedAssetSlots.Add(item: copy.AssetSlot); }
-            foreach (var slot in copy.OtherAssetSlots) {
-                if (slot != copy.AssetSlot) { AddCopyIndex(copy: index, key: slot, table: m_slotCopies); }
-                if (!copy.IsDynamic) { m_fixedAssetSlots.Add(item: slot); }
-            }
-        }
-        PlaceStandIns(frame: frame, previous: previous);
-    }
-    private static void AddCopyIndex(Dictionary<int, List<int>> table, int key, int copy) {
-        if (!table.TryGetValue(key: key, value: out var indices)) { table.Add(key: key, value: indices = []); }
-        if ((indices.Count == 0) || (indices[^1] != copy)) { indices.Add(item: copy); }
-    }
-    private IReadOnlyList<int>? CopiesOf(SdfMeshBakeGroup group) {
-        if (!group.Dynamic) { return StandInCopiesOf(instance: group.FirstInstance, drawn: false); }
-        if (!m_copyAssetSlotSet.Contains(item: group.Slot)) { return null; }
-        return (m_slotCopies.TryGetValue(key: group.Slot, value: out var copies) ? copies : Array.Empty<int>());
     }
 
     // The lattices and their groups while TryTake chooses them, reused take to take.

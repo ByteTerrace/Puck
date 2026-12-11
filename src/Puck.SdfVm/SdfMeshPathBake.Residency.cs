@@ -766,7 +766,7 @@ public sealed partial class SdfMeshPathBake {
     private void ServeAhead(SdfWorldTables tables) {
         var floorsMoved = (m_floorsNamed != m_floorRevision);
         var dormantMoved = DormantNamesMoved();
-        var standInsMoved = m_standInsNamed != m_copyLayoutRevision ||
+        var standInsMoved = m_standInsNamed != m_standInsRevision ||
             (m_awaitedInstances.Count > 0 && m_awaitedNamedProduct != m_productRevision);
 
         if ((m_ahead.Count == 0) && !floorsMoved && !dormantMoved && !standInsMoved && (m_aheadNamed == m_aheadRevision) && ReferenceEquals(objA: tables, objB: m_aheadTables)) { return; }
@@ -797,7 +797,7 @@ public sealed partial class SdfMeshPathBake {
             NameAwaitedMeshes(m_heldSlots, dynamic: true, m_aheadMeshes);
             NameAwaitedMeshes(m_awaitedInstances, dynamic: false, m_aheadMeshes);
             m_dormantNamed = m_dormantRevision;
-            m_standInsNamed = m_copyLayoutRevision;
+            m_standInsNamed = m_standInsRevision;
             m_awaitedNamedProduct = m_productRevision;
             var products = m_aheadMeshes.Count;
             var kept = 0;
