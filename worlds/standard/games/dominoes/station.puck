@@ -640,23 +640,33 @@ template dominoStationRules(game, maxPip = 6) {
       dominoRackOf[$member][$"lift{s}"] = lift
     }
   }
+  // A rack's places shift together when its hand shrinks, each onto the slot its neighbour leaves, so every place lifts
+  // its tile off its old slot before any place lays one on a new slot: a sweep that did both per place would lift a
+  // neighbour's freshly laid tile.
   for s in range(1, 5) {
-    rule $"domino-rack-lay-{s}" {
+    rule $"domino-rack-unlay-{s}" {
       local p = dominoRackPlaceOf[$member][$each]
       local n = dominoRackOf[$member][$"count{s}"]
       local standing = dominoPlaying($member) and p < n and not dominoShown($member, s)
       local raised = p == dominoRackOf[$member][$"lift{s}"]
       local slot = (standing and not raised) ? (dominoRackStartFor[n] + p) : -1
       local was = $"dominoRackLaid{s}Of"[$member][$each]
-      when $"dominoRackLaid{s}Of"[$member][$each] != slot
+      when was >= 0 and was != slot
       mode: Level
       forEach: dominoRackPlaceOf
-      if was >= 0 {
-        remove $"dominoRack{s}Of"[$member][was]
-      }
-      if slot >= 0 {
-        $"dominoRack{s}Of"[$member][slot] = true
-      }
+      remove $"dominoRack{s}Of"[$member][was]
+      $"dominoRackLaid{s}Of"[$member][$each] = -1
+    }
+    rule $"domino-rack-lay-{s}" {
+      local p = dominoRackPlaceOf[$member][$each]
+      local n = dominoRackOf[$member][$"count{s}"]
+      local standing = dominoPlaying($member) and p < n and not dominoShown($member, s)
+      local raised = p == dominoRackOf[$member][$"lift{s}"]
+      local slot = (standing and not raised) ? (dominoRackStartFor[n] + p) : -1
+      when $"dominoRackLaid{s}Of"[$member][$each] == -1 and slot >= 0
+      mode: Level
+      forEach: dominoRackPlaceOf
+      $"dominoRack{s}Of"[$member][slot] = true
       $"dominoRackLaid{s}Of"[$member][$each] = slot
     }
     rule $"domino-rack-lift-{s}" {
@@ -695,21 +705,27 @@ template dominoStationRules(game, maxPip = 6) {
       remove $"dominoRackFace{s}Of"[$member][$each]
     }
     // Public shown rack once hand is counted.
-    rule $"domino-shown-rack-lay-{s}" {
+    rule $"domino-shown-rack-unlay-{s}" {
       local p = dominoRackPlaceOf[$member][$each]
       local n = dominoShownRackOf[$member][$"count{s}"]
       local standing = dominoPlaying($member) and p < n and dominoShown($member, s)
       local slot = standing ? (dominoRackStartFor[n] + p) : -1
       local was = $"dominoShownRackLaid{s}Of"[$member][$each]
-      when $"dominoShownRackLaid{s}Of"[$member][$each] != slot
+      when was >= 0 and was != slot
       mode: Level
       forEach: dominoRackPlaceOf
-      if was >= 0 {
-        remove $"dominoShownRack{s}Of"[$member][was]
-      }
-      if slot >= 0 {
-        $"dominoShownRack{s}Of"[$member][slot] = true
-      }
+      remove $"dominoShownRack{s}Of"[$member][was]
+      $"dominoShownRackLaid{s}Of"[$member][$each] = -1
+    }
+    rule $"domino-shown-rack-lay-{s}" {
+      local p = dominoRackPlaceOf[$member][$each]
+      local n = dominoShownRackOf[$member][$"count{s}"]
+      local standing = dominoPlaying($member) and p < n and dominoShown($member, s)
+      local slot = standing ? (dominoRackStartFor[n] + p) : -1
+      when $"dominoShownRackLaid{s}Of"[$member][$each] == -1 and slot >= 0
+      mode: Level
+      forEach: dominoRackPlaceOf
+      $"dominoShownRack{s}Of"[$member][slot] = true
       $"dominoShownRackLaid{s}Of"[$member][$each] = slot
     }
     rule $"domino-shown-rack-face-{s}" {
