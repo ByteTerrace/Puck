@@ -68,6 +68,9 @@ public static class WorldCreationWork {
     /// <summary>Changes of the audience overlays alone, which reconcile the static copies and visit no body or
     /// registration (<see cref="WorldRigidAssets.PresentOverlays"/>).</summary>
     public static WorkKind ReconcilesOverlays { get; } = new(name: "sdf.creations.reconciles.overlays", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Static reconciles whose presentation rows stood (only the overlays or the previews moved), which kept
+    /// those rows' pass in place of walking them.</summary>
+    public static WorkKind StaticPresentationKept { get; } = new(name: "sdf.creations.static.presentation-kept", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Packs that visited every pool entry: the first, one after a whole reconcile or an emission that moved
     /// the scene, one owing the whole table, another source, door set or state mirror.</summary>
     public static WorkKind PacksWhole { get; } = new(name: "sdf.creations.packs.whole", unit: "count", workClass: WorkClass.Pacing);
@@ -91,5 +94,5 @@ public static class WorldCreationWork {
     /// <summary>Process totals; read twice to measure a window. Posed, retained and the visited share of rate-held
     /// partition visited registrations; the bodies and placements among the posed and held count in
     /// <see cref="Puck.SdfVm.SdfUpdateRateCounts"/>.</summary>
-    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.creations", kinds: [Visited, Posed, Forked, Retained, RateHeld, SlotsPosed, SlotsRetained, DriverInitializations, DriverEvaluations, DriverIntegrations, DriverPhaseChanges, DriverContinuations, TermsEvaluated, StillShapesSpared, EffectorSolves, StaticTemplates, StaticCopies, StaticReconciles, StaticCopiesRebuilt, Packs, ReconcilesWhole, ReconcilesBodies, ReconciledPlacements, ReconciledBodies, ReconciledRegistrations, ReconciledTemplates, ReconcilesOverlays, PacksWhole, WokenCarried, WokenBodies, WokenState, WokenEveryPack, WokenReadBodies, WokenDue, WokenShown]);
+    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.creations", kinds: [Visited, Posed, Forked, Retained, RateHeld, SlotsPosed, SlotsRetained, DriverInitializations, DriverEvaluations, DriverIntegrations, DriverPhaseChanges, DriverContinuations, TermsEvaluated, StillShapesSpared, EffectorSolves, StaticTemplates, StaticCopies, StaticReconciles, StaticCopiesRebuilt, Packs, ReconcilesWhole, ReconcilesBodies, ReconciledPlacements, ReconciledBodies, ReconciledRegistrations, ReconciledTemplates, ReconcilesOverlays, StaticPresentationKept, PacksWhole, WokenCarried, WokenBodies, WokenState, WokenEveryPack, WokenReadBodies, WokenDue, WokenShown]);
 }

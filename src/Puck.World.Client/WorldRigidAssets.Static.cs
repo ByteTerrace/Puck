@@ -63,14 +63,17 @@ public sealed partial class WorldRigidAssets {
     /// sole admission door: visual emission skips exactly these rows; query emission never passes this catalog. A
     /// definition that replaces some rows costs those rows: a row instance met before, showing the same creation
     /// instance under the same seed and scope, keeps its verdict, and keeps its copies while its compiled stamp
-    /// stands.</summary>
+    /// stands. A reconcile whose presentation inputs all stand (the definition, its frames, rows and creations, the seed,
+    /// the scope and the riding), so that only the overlays or the previews moved, walks the overlays' rows alone.</summary>
     public void ReconcileStatic(WorldDefinition definition, IReadOnlyList<WorldPlacement> placements, string? scope = null, bool riding = false, IReadOnlyList<WorldAudienceOverlay>? overlays = null) {
-        m_staticRiding = riding;
         overlays ??= [];
         var seed = (definition.Generation?.WorldSeed ?? 0UL);
         var frames = definition.PlacementFrames;
+        var presentationSame = (ReferenceEquals(objA: m_staticFrames, objB: frames) && ReferenceEquals(objA: m_staticDefinition, objB: definition) && ReferenceEquals(objA: m_staticRows, objB: placements) &&
+            ReferenceEquals(objA: m_staticCreations, objB: definition.Creations) && (m_staticSeed == seed) && (m_staticScope == scope) && (m_staticRiding == riding));
 
-        if (ReferenceEquals(objA: m_staticFrames, objB: frames) && ReferenceEquals(objA: m_staticDefinition, objB: definition) && ReferenceEquals(objA: m_staticRows, objB: placements) && ReferenceEquals(objA: m_staticCreations, objB: definition.Creations) && (m_staticSeed == seed) && (m_staticScope == scope) && SameOverlays(overlays: overlays) && (m_previewAssetsReconciled == PreviewAssetsVersion)) { return; }
+        if (presentationSame && SameOverlays(overlays: overlays) && (m_previewAssetsReconciled == PreviewAssetsVersion)) { return; }
+        m_staticRiding = riding;
         // Copies carry the scope and the seed places them, so a change of either starts every row again.
         var keeps = ((m_staticSeed == seed) && (m_staticScope == scope));
 
@@ -89,10 +92,24 @@ public sealed partial class WorldRigidAssets {
 
         next.Clear();
         variants.Clear();
-        m_staticAssets.Clear();
-        m_staticCopies.Clear();
         m_staticUnsupported.Clear();
-        rebuilt += ReconcileRows(creations: definition, met: met, next: next, overlay: null, placements: placements, rows: definition, scope: scope, seed: seed, variants: variants);
+        if (presentationSame && m_presented.Valid) {
+            // The presentation's own rows read nothing an overlay or a preview changes, so what their pass left stands:
+            // its rows, its assets and copies (the first of each list), its variants and its refusals.
+            foreach (var (key, row) in met) {
+                if (key.Overlay == 0) { next.Add(key: key, value: row); }
+            }
+            foreach (var (key, asset) in m_presented.Variants) { variants.Add(key: key, value: asset); }
+            foreach (var (reason, count) in m_presented.Unsupported) { m_staticUnsupported.Add(key: reason, value: count); }
+            m_staticAssets.RemoveRange(index: m_presented.Assets, count: (m_staticAssets.Count - m_presented.Assets));
+            m_staticCopies.RemoveRange(index: m_presented.Copies, count: (m_staticCopies.Count - m_presented.Copies));
+            WorldCreationWork.ProcessWork.Count(kind: WorldCreationWork.StaticPresentationKept);
+        } else {
+            m_staticAssets.Clear();
+            m_staticCopies.Clear();
+            rebuilt += ReconcileRows(creations: definition, met: met, next: next, overlay: null, placements: placements, rows: definition, scope: scope, seed: seed, variants: variants);
+            m_presented.Take(assets: m_staticAssets.Count, copies: m_staticCopies.Count, unsupported: m_staticUnsupported, variants: variants);
+        }
         foreach (var overlay in overlays) {
             rebuilt += ReconcileRows(creations: definition, met: met, next: next, overlay: overlay.Audience, rows: overlay.Definition, placements: overlay.Definition.Placements, scope: scope, seed: seed, variants: variants);
         }
@@ -108,6 +125,27 @@ public sealed partial class WorldRigidAssets {
 
     // The overlays the latest reconcile placed copies for.
     private WorldAudienceOverlay[] m_staticOverlays = [];
+
+    // What the latest pass over the presentation's own rows left, which a reconcile whose presentation inputs stand
+    // (the definition, its frames, rows and creations, the seed, the scope and the riding) keeps in place of a pass:
+    // that pass reads nothing else, and it runs first, so its assets and copies are the first of their lists.
+    private readonly PresentedPass m_presented = new();
+
+    private sealed class PresentedPass {
+        public readonly Dictionary<string, StaticAsset> Variants = new(comparer: StringComparer.Ordinal);
+        public readonly Dictionary<string, int> Unsupported = new(comparer: StringComparer.Ordinal);
+        public int Assets;
+        public int Copies;
+        public bool Valid;
+
+        public void Take(int assets, int copies, Dictionary<string, int> unsupported, Dictionary<string, StaticAsset> variants) {
+            Variants.Clear();
+            foreach (var (key, asset) in variants) { Variants.Add(key: key, value: asset); }
+            Unsupported.Clear();
+            foreach (var (reason, count) in unsupported) { Unsupported.Add(key: reason, value: count); }
+            (Assets, Copies, Valid) = (assets, copies, true);
+        }
+    }
 
     // Whether the overlays are the ones the latest reconcile placed, audience by audience and document by instance.
     private bool SameOverlays(IReadOnlyList<WorldAudienceOverlay> overlays) {
