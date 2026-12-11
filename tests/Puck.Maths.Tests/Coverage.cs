@@ -377,10 +377,6 @@ internal static class Coverage {
         // tests/Puck.SignedDistance.Tests. FieldEvaluatorCapabilities is the carrier the contract hands back.
         // NOTHING is owed here; a law would become owed only if Puck.Maths ever ships a field implementation of its own.
         (new CoverRef(
-            Name: "Capabilities",
-            Type: typeof(IWorldQuery)
-        ), FieldSeamReason),
-        (new CoverRef(
             Name: "LineOfSight",
             Type: typeof(IWorldQuery)
         ), FieldSeamReason),
@@ -400,22 +396,6 @@ internal static class Coverage {
             Name: "TryGroundHeight",
             Type: typeof(IWorldQuery)
         ), FieldSeamReason),
-        (new CoverRef(
-            Name: ".ctor",
-            Type: typeof(QueryCapabilities)
-        ), FieldSeamCarrierReason),
-        (new CoverRef(
-            Name: "HasBlocked",
-            Type: typeof(QueryCapabilities)
-        ), FieldSeamCarrierReason),
-        (new CoverRef(
-            Name: "HasHeightfield",
-            Type: typeof(QueryCapabilities)
-        ), FieldSeamCarrierReason),
-        (new CoverRef(
-            Name: "HasOccupancy",
-            Type: typeof(QueryCapabilities)
-        ), FieldSeamCarrierReason),
         (new CoverRef(
             Name: ".ctor",
             Type: typeof(RayHit)

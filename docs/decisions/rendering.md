@@ -563,8 +563,11 @@ writes makes a driver specialize a pipeline the engine did not enumerate.
 behalf is either the interpreter kernel, whose per-pixel work is bounded by the
 program's static cost and which reads only the program's own slice, or a
 kernel the engine emitted from the same canonical stream through the same op
-table; every shading dispatch that may run a program is a job sized to at most
-`SdfShadeProgram.MaxWork` of predicted work; and no shadow slot a program's
+table; every group that may run a program is admitted within
+`SdfShadeProgram.MaxWork` of predicted work, and every shading dispatch of such
+groups is a job of at most `SdfShadeDispatch.MaxJobWork`, a bound on what one
+dispatch holds between preemption points, never a frame-time control, so a view
+of ordinary programs shades each bin in one dispatch a kernel; and no shadow slot a program's
 response can reach is left unqueried. Five doors enforce it, and no caller has
 a way around one:
 
@@ -1032,7 +1035,7 @@ still shades one sample a 2×2 cell ([how the rate is decided](../rendering/sdf/
   four whole tiles, so it writes one survey word a tile. What the ring and the
   edge search would say needs neighbouring tiles that another group writes, but
   the edge search's reach (`SDF_EDGE_REACH`) lies inside the eight neighbours,
-  so the filter's first lane qualifies a tile from its neighbours' surveys and
+  so the filter qualifies a tile from its neighbours' surveys and
   anchors instead of running the search. The neighbour test is stricter than
   the ring: a tile beside one holding an edge stays at full rate. The one seed
   it does not exclude outright is a draw folded back over itself whose far
@@ -1517,7 +1520,12 @@ occlusion); the light phase's door answers no light before it runs an
 authored program (`SdfLightInputs.none`, tested in the generated
 `sdfShadeLightPhase`), so a program's light phase cannot rely on running for a
 traced light its surface's probes do not see, nor for a ranged light (a point,
-spot, line or face light) whose `reach` is zero there. On that rule a tile leaves out every traced
+spot, line or face light) whose `reach` is zero there, nor for a light of no
+strength of any kind, which neither the light grid a tile's lists come from
+(`SdfLightGrid`) nor a view's selection (`SdfLightSelection.Reaches`,
+`SdfViewLights`) holds. A pixel that walks no tile list visits its view's
+selection, each side's set bits, so every light it leaves out is one a ranged
+light's reach or the view's cutoff makes add nothing anywhere the view shows. On that rule a tile leaves out every traced
 light the probes about none of its shaded pixels see (`sdfViewsTileLights`,
 `sdfViewsCellLightsSeen`, `sdfViewsPixelLightsSeen`). A directional and an
 untraced light (one that rides an anchor, or a screen a surface transform

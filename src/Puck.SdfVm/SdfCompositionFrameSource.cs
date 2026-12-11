@@ -668,48 +668,99 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     private DynamicTransform[] m_ledgerTransforms = [];
     private bool m_ledgerValid;
     private readonly List<(string Tag, int Changed)> m_ledgerTags = [];
+    // The ledger's own reading of the moved set: the runs the frames since its last note owed.
+    private readonly Puck.Abstractions.Gpu.GpuRowCursor m_ledgerCursor = new();
+    private readonly Puck.Abstractions.Gpu.GpuUploadRuns m_ledgerRuns = new(capacity: Puck.Abstractions.Gpu.GpuRegion.MaxCopyRuns);
+    // Each tag's ledger inputs by rows changed, one to eight and then more, made once a tag.
+    private readonly Dictionary<string, string[]> m_ledgerInputs = new(comparer: StringComparer.Ordinal);
 
     // Names each kind of owner (its seats' tag) whose rows differ from the frame before's, with how many rows changed, so
     // a still scene whose transforms keep moving names who moves them. Nothing is kept with no ledger to note in.
+    //
+    // Invariant: a row the moved set (m_moved) does not owe this frame holds what it held the frame before, the one the
+    // table's GPU consumers already stage by. So an incremental frame compares and copies only the seats its owed runs
+    // reach, and a frame that owes everything, repacks or lays the table again compares every seat.
     private void NoteSeatMoves() {
         if (CadenceMoves is not { } ledger) {
             m_ledgerValid = false;
             return;
         }
-        if (m_ledgerValid && (m_ledgerTransforms.Length == m_transforms.Length)) {
-            var end = Math.Min(val1: m_seats.End, val2: m_transforms.Length);
 
-            m_ledgerTags.Clear();
-            for (var row = 0; (row < end);) {
-                if (!m_seats.TrySeatAt(length: out var length, row: row, tag: out var tag)) {
-                    row++;
-                    continue;
-                }
-                var count = Math.Min(val1: length, val2: (end - row));
-                var now = m_transforms.AsSpan(start: row, length: count);
-                var before = m_ledgerTransforms.AsSpan(start: row, length: count);
+        var rows = m_transforms.Length;
+        var whole = (m_ledgerCursor.Collect(into: m_ledgerRuns, reader: m_moved.Changes, revision: 0L, rows: rows, table: m_transforms, through: m_moved.Serial) ||
+            m_moved.Everything);
 
-                row += length;
-                if (now.SequenceEqual(other: before)) { continue; }
-                // Whether a seat moved whole or a few rows did names where the repack's cost sits.
-                var changed = 0;
-
-                for (var slot = 0; (slot < count); slot++) {
-                    changed += ((now[slot] != before[slot]) ? 1 : 0);
-                }
-                var at = (m_ledgerTags.Count - 1);
-
-                while ((at >= 0) && !string.Equals(a: m_ledgerTags[at].Tag, b: tag, comparisonType: StringComparison.Ordinal)) { at--; }
-                if (at < 0) { m_ledgerTags.Add(item: (tag, changed)); } else { m_ledgerTags[at] = (tag, (m_ledgerTags[at].Changed + changed)); }
-            }
-            foreach (var (tag, changed) in m_ledgerTags) {
-                ledger.Note(input: $"slots.{tag} changed={((changed <= 8) ? changed.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) : ">8")}");
-            }
-        } else {
-            m_ledgerTransforms = new DynamicTransform[m_transforms.Length];
+        m_ledgerCursor.Commit();
+        if (!m_ledgerValid || (m_ledgerTransforms.Length != rows)) {
+            if (m_ledgerTransforms.Length != rows) { m_ledgerTransforms = new DynamicTransform[rows]; }
+            m_transforms.CopyTo(array: m_ledgerTransforms, index: 0);
+            m_ledgerValid = true;
+            return;
         }
-        m_transforms.CopyTo(array: m_ledgerTransforms, index: 0);
-        m_ledgerValid = true;
+
+        var end = Math.Min(val1: m_seats.End, val2: rows);
+
+        m_ledgerTags.Clear();
+        if (whole) {
+            _ = NoteSeats(from: 0, to: end, end: end);
+            m_transforms.CopyTo(array: m_ledgerTransforms, index: 0);
+        } else {
+            var next = 0;
+
+            for (var run = 0; (run < m_ledgerRuns.Count); run++) {
+                var start = m_ledgerRuns.Start(index: run);
+                var length = m_ledgerRuns.Length(index: run);
+                var from = Math.Max(val1: start, val2: next);
+
+                if (from < Math.Min(val1: (start + length), val2: end)) {
+                    // A run that starts inside a seat reaches that whole seat; seats disjoint from the last one visited.
+                    var seat = m_seats.SeatStartOf(row: from);
+
+                    next = NoteSeats(from: ((seat >= 0) ? seat : from), to: Math.Min(val1: (start + length), val2: end), end: end);
+                }
+                m_transforms.AsSpan(start: start, length: length).CopyTo(destination: m_ledgerTransforms.AsSpan(start: start, length: length));
+            }
+        }
+        foreach (var (tag, changed) in m_ledgerTags) {
+            if (!m_ledgerInputs.TryGetValue(key: tag, value: out var inputs)) {
+                inputs = new string[9];
+                for (var count = 1; (count <= 9); count++) {
+                    inputs[(count - 1)] = $"slots.{tag} changed={((count <= 8) ? count.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) : ">8")}";
+                }
+                m_ledgerInputs.Add(key: tag, value: inputs);
+            }
+            ledger.Note(input: inputs[(Math.Min(val1: changed, val2: 9) - 1)]);
+        }
+    }
+    // Compares each seat starting in [from, to) with the frame before's copy, clipped to end, adding its rows that differ to
+    // its tag's count, and returns the row after the last seat or row visited.
+    private int NoteSeats(int from, int to, int end) {
+        var row = from;
+
+        while (row < to) {
+            if (!m_seats.TrySeatAt(length: out var length, row: row, tag: out var tag)) {
+                row++;
+                continue;
+            }
+            var count = Math.Min(val1: length, val2: (end - row));
+            var now = m_transforms.AsSpan(start: row, length: count);
+            var before = m_ledgerTransforms.AsSpan(start: row, length: count);
+
+            row += length;
+            if (now.SequenceEqual(other: before)) { continue; }
+            // Whether a seat moved whole or a few rows did names where the repack's cost sits.
+            var changed = 0;
+
+            for (var slot = 0; (slot < count); slot++) {
+                changed += ((now[slot] != before[slot]) ? 1 : 0);
+            }
+            var at = (m_ledgerTags.Count - 1);
+
+            while ((at >= 0) && !string.Equals(a: m_ledgerTags[at].Tag, b: tag, comparisonType: StringComparison.Ordinal)) { at--; }
+            if (at < 0) { m_ledgerTags.Add(item: (tag, changed)); } else { m_ledgerTags[at] = (tag, (m_ledgerTags[at].Changed + changed)); }
+        }
+
+        return row;
     }
     // The first frame and a moved park position owe the whole table, and a frame that adopts a rebuilt program repacks
     // it, since every slot's owner may have changed, owing only the rows the repack moved (SdfMovedTransforms.BeginRepack);

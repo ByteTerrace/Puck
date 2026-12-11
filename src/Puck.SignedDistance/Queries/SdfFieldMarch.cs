@@ -43,13 +43,17 @@ internal static class SdfFieldMarch {
     internal const int BaseMarchIterations = 512;
 
     // An exact live sample, independent of whether its field is a program or a posed composition: of one field, or of the
-    // union of two (SdfFieldEvaluator.TryUnionDistance).
-    internal readonly struct ExactSampler(IFieldEvaluator evaluator, IFieldEvaluator? second = null) : ISdfMarchSampler {
+    // union of two, the lesser distance with its material, the first field's on a tie (SdfFieldEvaluator.TryUnionDistance).
+    // A program field is read through the march's own region cursor (SdfFieldEvaluator.RegionCursor), so consecutive
+    // samples in one region look it up once; the answer is the same to the bit.
+    internal struct ExactSampler(IFieldEvaluator evaluator, IFieldEvaluator? second = null) : ISdfMarchSampler {
+        private SdfFieldEvaluator.RegionCursor m_first;
+        private SdfFieldEvaluator.RegionCursor m_second;
+
         public bool TrySample(FixedPosition position, FixedQ4816 radius, out FixedQ4816 distance, out int material, out bool exact) {
             exact = true;
-            return ((second is null)
-                ? evaluator.TryDistance(distance: out distance, material: out material, position: position)
-                : SdfFieldEvaluator.TryUnionDistance(distance: out distance, first: evaluator, material: out material, position: position, second: second));
+
+            return SdfFieldEvaluator.TryUnionDistance(distance: out distance, first: evaluator, firstCursor: ref m_first, material: out material, position: position, second: second, secondCursor: ref m_second);
         }
     }
 

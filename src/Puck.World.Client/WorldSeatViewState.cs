@@ -514,10 +514,13 @@ public sealed class WorldSeatViewState {
             if (firstPerson is { } destination) {
                 var head = subject.Point(local: destination.EyePoint);
                 var probe = clearance.GetValueOrDefault();
-                var room = (m_clearance.AvailableRoom(backward: -forward, eyeRadius: probe.EyeRadius, field: field, head: head, length: authoredLength, retractionSkin: probe.RetractionSkin, scale: scale) / scale);
+                var automatic = m_viewTransition.Automatic(control: control, feel: (feel ?? WorldSeatCameraFeel.Default));
+                // The room is a sweep of the field that only the automatic pull-in reads.
+                var room = (m_viewTransition.ReadsRoom(authored: in destination, automatic: control.AutoFirstPerson, enabled: automatic)
+                    ? (m_clearance.AvailableRoom(backward: -forward, eyeRadius: probe.EyeRadius, field: field, head: head, length: authoredLength, retractionSkin: probe.RetractionSkin, scale: scale) / scale)
+                    : float.NaN);
 
-                m_viewTransition.Advance(destination, control.AutoFirstPerson,
-                    m_viewTransition.Automatic(control: control, feel: (feel ?? WorldSeatCameraFeel.Default)), room, deltaSeconds);
+                m_viewTransition.Advance(destination, control.AutoFirstPerson, automatic, room, deltaSeconds);
                 m_clearance.ApplyView(m_viewTransition, head, forward, (destination.HideRadius * scale));
                 eye = m_clearance.Eye;
             } else {

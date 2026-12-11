@@ -63,6 +63,26 @@ public sealed class HgdClock : ISnapshotable {
     }
     /// <summary>Gets the master-tick phase within the CPU divider.</summary>
     public int CpuPhase => m_cpuPhase;
+    /// <summary>Gets whether every CPU cycle holds the same events in the same order: three dots, with M2's rise after the
+    /// first and the read point after the second, the shape that lets a machine run whole cycles and account for them with
+    /// <see cref="AdvanceCycles"/>. Derived from the model's dividers and edge positions.</summary>
+    public bool StepsWholeCycles => ((m_cpuDivider == (3 * m_ppuDivider)) && (RiseTick > m_ppuDivider) && (RiseTick <= (m_ppuDivider + 1)) &&
+        (m_readTick >= (2 * m_ppuDivider)) && (m_readTick < ((2 * m_ppuDivider) + 1)));
+    /// <summary>Gets the master tick the next PPU dot ends on.</summary>
+    public ulong NextDotTick => (m_masterTicks + ((ulong)(m_ppuDivider - m_ppuPhase)));
+    /// <summary>Gets M2's period in half master ticks: one rise and one fall in each.</summary>
+    public ulong M2Period => (2UL * ((ulong)m_cpuDivider));
+    /// <summary>Gets the half master tick of M2's rising edges modulo <see cref="M2Period"/>.</summary>
+    public ulong M2RiseResidue => (((2UL * TickResidue(phase: RiseTick)) + M2Period) - ((ulong)(m_m2RiseHalfTick & 1))) % M2Period;
+    /// <summary>Gets the half master tick of M2's falling edges modulo <see cref="M2Period"/>.</summary>
+    public ulong M2FallResidue => ((2UL * TickResidue(phase: 0)) % M2Period);
+    /// <summary>Gets the CPU divider: master ticks per CPU cycle.</summary>
+    public int CpuDivider => m_cpuDivider;
+    /// <summary>Gets the PPU divider: master ticks per dot.</summary>
+    public int PpuDivider => m_ppuDivider;
+    /// <summary>Gets the tick within a CPU cycle, counted from 1 after the falling edge, after which the cycle's read takes
+    /// its data.</summary>
+    public int ReadTickInCycle => m_readTick;
     /// <summary>Gets whether the tick just completed is the one after which the CPU cycle's read takes its data.</summary>
     public bool AtReadPoint => (m_cpuPhase == m_readTick);
     /// <summary>Gets the internal CPU half-cycle, distinct from the cartridge's M2 signal.</summary>
@@ -116,6 +136,13 @@ public sealed class HgdClock : ISnapshotable {
         m_cpuPhase += skip;
         m_ppuPhase += skip;
     }
+    /// <summary>Advances whole CPU cycles from a falling edge, as stepping each of their ticks through
+    /// <see cref="StepTick"/> would: both phases come back to where they stand, since the CPU divider is a multiple of the
+    /// PPU's.</summary>
+    /// <param name="cycles">The CPU cycles the caller has run, each from one falling edge to the next.</param>
+    public void AdvanceCycles(ulong cycles) {
+        m_masterTicks += (cycles * ((ulong)m_cpuDivider));
+    }
     /// <inheritdoc/>
     public void SaveState(StateWriter writer) {
         TransferState(transfer: new StateSaveTransfer(writer: writer));
@@ -130,6 +157,13 @@ public sealed class HgdClock : ISnapshotable {
         }
     }
 
+    // The master ticks that end with the CPU divider at a phase, modulo the divider: tick t ends at phase
+    // (m_cpuPhase + t - m_masterTicks) mod m_cpuDivider.
+    private ulong TickResidue(int phase) {
+        var divider = ((ulong)m_cpuDivider);
+
+        return ((((m_masterTicks % divider) + divider) - ((ulong)m_cpuPhase) + ((ulong)phase)) % divider);
+    }
     // One tick's divider advance, the single statement of when a tick ends a dot or carries an M2 edge.
     [MethodImpl(methodImplOptions: MethodImplOptions.AggressiveInlining)]
     private static HgdM2Edge AdvancePhases(ref int cpuPhase, ref int ppuPhase, int cpuDivider, int ppuDivider, int riseTick, out bool ppuDot) {

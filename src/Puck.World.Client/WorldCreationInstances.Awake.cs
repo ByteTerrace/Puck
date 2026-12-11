@@ -1,6 +1,7 @@
 using Puck.Abstractions.Memory;
 using System.Numerics;
 using Puck.Abstractions.Collections;
+using Puck.Abstractions.Counting;
 using Puck.SdfVm;
 
 namespace Puck.World.Client;
@@ -122,6 +123,10 @@ public sealed partial class WorldCreationInstances {
 
     // Gathers this pack's visits into m_visits, in pool order. Returns whether the pack visits every entry.
     private bool CollectVisits(IWorldStampSource client, bool everything) {
+        // Each cause counts the entries it woke that nothing before it had (WorldCreationWork's woken kinds).
+        var awake = 0;
+
+        CountWoken(awake: ref awake, kind: WorldCreationWork.WokenCarried);
         // The cursor moves every pack, so a pack that visits everything leaves no body change for the next to repeat.
         m_changedBodies.Clear();
         if (m_bodyCursor.TryCollect(bodies: m_changedBodies, source: client)) {
@@ -133,13 +138,16 @@ public sealed partial class WorldCreationInstances {
                 WakeEntry(index: index);
             }
         }
+        CountWoken(awake: ref awake, kind: WorldCreationWork.WokenBodies);
 
         everything |= !m_stateWatch.Collect(mirror: client.StateMirror, woken: m_awake);
+        CountWoken(awake: ref awake, kind: WorldCreationWork.WokenState);
 
         if (!everything) {
             foreach (var index in m_everyPack) {
                 WakeEntry(index: index);
             }
+            CountWoken(awake: ref awake, kind: WorldCreationWork.WokenEveryPack);
             foreach (var body in m_bodyReaders.Keys) {
                 WakeBody(body: body);
             }
@@ -151,9 +159,14 @@ public sealed partial class WorldCreationInstances {
                     }
                 }
             }
+            CountWoken(awake: ref awake, kind: WorldCreationWork.WokenReadBodies);
 
             WakeDue();
+            CountWoken(awake: ref awake, kind: WorldCreationWork.WokenDue);
             WakeShown();
+            CountWoken(awake: ref awake, kind: WorldCreationWork.WokenShown);
+        } else {
+            WorldCreationWork.ProcessWork.Count(kind: WorldCreationWork.PacksWhole);
         }
 
         if (m_visits.Length < m_poolCount) {
@@ -184,6 +197,13 @@ public sealed partial class WorldCreationInstances {
         m_awake.Clear();
 
         return everything;
+    }
+    // Counts the entries the awake set gained since its count was last taken against a cause, and takes it again.
+    private void CountWoken(ref int awake, WorkKind kind) {
+        var now = m_awake.Count;
+
+        if (now > awake) { WorldCreationWork.ProcessWork.Add(amount: (now - awake), kind: kind); }
+        awake = now;
     }
     // Wakes what a body's change reaches: the registration it roots and the rows attached to it.
     private void WakeBody(int body) {

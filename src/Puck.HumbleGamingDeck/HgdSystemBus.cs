@@ -14,6 +14,9 @@ public sealed class HgdSystemBus : ISnapshotable {
     private readonly HgdControllers m_controllers;
     private readonly HgdDma m_dma;
 
+    private readonly int m_boardReadFloor;
+    private readonly int m_boardWriteFloor;
+
     private byte m_openBus;
     private bool m_writePending;
     private ushort m_pendingAddress;
@@ -27,7 +30,7 @@ public sealed class HgdSystemBus : ISnapshotable {
     /// <param name="dma">The DMA unit a $4014 write starts.</param>
     /// <param name="workRamFill">The power-up byte for all 2 KiB of work RAM.</param>
     /// <exception cref="ArgumentNullException">Any component is <see langword="null"/>.</exception>
-    public HgdSystemBus(IHgdMapper mapper, HgdPpu ppu, HgdApu apu, HgdControllers controllers, HgdDma dma, byte workRamFill = 0) {
+    public HgdSystemBus(HgdBoard mapper, HgdPpu ppu, HgdApu apu, HgdControllers controllers, HgdDma dma, byte workRamFill = 0) {
         ArgumentNullException.ThrowIfNull(argument: mapper);
         ArgumentNullException.ThrowIfNull(argument: ppu);
         ArgumentNullException.ThrowIfNull(argument: apu);
@@ -39,12 +42,21 @@ public sealed class HgdSystemBus : ISnapshotable {
         m_apu = apu;
         m_controllers = controllers;
         m_dma = dma;
+        m_boardReadFloor = mapper.PpuReadFloor;
+        m_boardWriteFloor = mapper.PpuWriteFloor;
         m_workRam.AsSpan().Fill(value: workRamFill);
     }
 
     /// <summary>Gets the board that owns $4020-$FFFF.</summary>
-    public IHgdMapper Mapper {
+    public HgdBoard Mapper {
         get;
+    }
+    /// <summary>Gets or sets the master tick the current transaction lands on: a read's read point, or the falling edge a
+    /// write lands on. A PPU register access, and a board access that reaches what the PPU drives, first brings the PPU
+    /// up through this tick (<see cref="HgdPpu.CatchUp"/>), and a board write brings the board's M2 edges up to it.</summary>
+    public ulong Now {
+        get;
+        set;
     }
     /// <summary>Gets the last value driven on the CPU data bus.</summary>
     public byte OpenBus => m_openBus;
@@ -53,9 +65,19 @@ public sealed class HgdSystemBus : ISnapshotable {
     /// <param name="address">The CPU address.</param>
     /// <returns>The data-bus value.</returns>
     public byte Read(ushort address) {
-        if (address < 0x2000) {
+        // The cartridge first: every opcode and operand fetch from ROM lands there.
+        if (address >= 0x4020) {
+            if (address >= m_boardReadFloor) {
+                m_ppu.CatchUp(throughTick: Now);
+            }
+            m_openBus = Mapper.CpuRead(
+                address: address,
+                openBus: m_openBus
+            );
+        } else if (address < 0x2000) {
             m_openBus = m_workRam[address & 0x7FF];
         } else if (address < 0x4000) {
+            m_ppu.CatchUp(throughTick: Now);
             m_openBus = m_ppu.ReadRegister(register: address);
         } else if (address == 0x4015) {
             return m_apu.ReadStatus(openBus: m_openBus);
@@ -69,11 +91,6 @@ public sealed class HgdSystemBus : ISnapshotable {
                 openBus: m_openBus,
                 port: 1
             );
-        } else if (address >= 0x4020) {
-            m_openBus = Mapper.CpuRead(
-                address: address,
-                openBus: m_openBus
-            );
         }
 
         return m_openBus;
@@ -86,6 +103,7 @@ public sealed class HgdSystemBus : ISnapshotable {
         if (address < 0x2000) {
             m_workRam[address & 0x7FF] = value;
         } else if (address < 0x4000) {
+            m_ppu.CatchUp(throughTick: Now);
             m_ppu.WriteRegister(
                 register: address,
                 value: value
@@ -100,11 +118,24 @@ public sealed class HgdSystemBus : ISnapshotable {
                 value: value
             );
         } else if (address >= 0x4020) {
+            // Invariant: the board's M2 edges never run ahead of the PPU's next dot, whose address observation would
+            // otherwise find edges applied at the wrong A12 level; the PPU comes up to the write before the edges do.
+            if (address >= m_boardWriteFloor) {
+                m_ppu.CatchUp(throughTick: Now);
+                Mapper.CatchUpM2(masterHalfTick: (2 * Now));
+                BoardWrites++;
+            }
             Mapper.CpuWrite(
                 address: address,
                 value: value
             );
         }
+    }
+    /// <summary>Gets or sets the count of writes that reached the board at or above its <see cref="HgdBoard.PpuWriteFloor"/>,
+    /// which a machine compares to notice one: it is not machine state.</summary>
+    public uint BoardWrites {
+        get;
+        set;
     }
     /// <summary>Holds a CPU-cycle write until M2 falls, when <see cref="CommitWrite"/> lands it; the cycle's transaction
     /// runs earlier, at the read point.</summary>

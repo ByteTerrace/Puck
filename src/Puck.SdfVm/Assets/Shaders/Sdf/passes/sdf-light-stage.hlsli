@@ -262,7 +262,7 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             // The directional lights, then the rest (SdfLightSidesDirectional).
             SDF_SHADE_LIGHT_SIDES
             for (uint sides = SdfLightSidesDirectional; sides <= SdfLightSidesRanged; sides++) {
-                SdfLightWalk walk = sdfLightWalkStart(lights);
+                SdfLightWalk walk = sdfLightWalkStart(lights, sides);
 
                 [loop]
                 while (sdfLightNext(walk, light, sides)) {

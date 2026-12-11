@@ -194,9 +194,9 @@ internal sealed class SdfWorldShadows : IDisposable {
     private long m_casterUnbounded;
     private long m_redrawSerial;
 
-    /// <summary>Initializes a new instance of the <see cref="SdfWorldShadows"/> class: the distant entry, the timestamps the
-    /// upload's shadow work is measured by, the render pass that loads a layer and the reservation its layers are held
-    /// under; anchors are made as views need them, and layers when an entry is first drawn.</summary>
+    /// <summary>Initializes a new instance of the <see cref="SdfWorldShadows"/> class: the distant entry, the render pass
+    /// that loads a layer and the reservation its layers are held under; anchors are made as views need them, and layers
+    /// when an entry is first drawn.</summary>
     /// <param name="tables">The tables whose upload draws the layers, whose device creates them and whose pipelines draw.</param>
     /// <param name="gpu">The tables' counted device services.</param>
     internal SdfWorldShadows(SdfWorldTables tables, GpuDeviceServices gpu) {
@@ -215,14 +215,9 @@ internal sealed class SdfWorldShadows : IDisposable {
             name: Name(part: "retained depth")));
         m_reservation = scope.Own(created: MemoryAccount.Shared.ReserveDevice(memoryClass: MemoryClass.Fixed, owner: Name(part: "layers").MemoryOwner(), pool: tables.ShadowPool));
         m_distant = scope.Own(created: new Entry(index: SdfMeshShadowCascades.DistantEntry, owner: this, ring: ring, anchor: 0));
-        m_timestamps = ((gpu.TimestampFactory?.Create(count: (uint)(2 * ring), name: Name(part: "timestamps")) is { } pool) ? scope.Own(created: pool) : null);
-        m_times = new IGpuReadbackBuffer[ring];
-        m_timed = new bool[ring];
+        m_drew = new bool[ring];
         m_shelterSlots = new ShelterSlot[ring];
         for (var slot = 0; (slot < ring); slot++) { m_shelterSlots[slot] = new ShelterSlot(); }
-        for (var slot = 0; (slot < ring); slot++) {
-            m_times[slot] = scope.Own(created: gpu.BufferFactory.CreateReadback(name: Name(part: "times", index: slot), sizeBytes: (2 * sizeof(ulong))));
-        }
         scope.Complete();
     }
 
@@ -772,25 +767,11 @@ internal sealed class SdfWorldShadows : IDisposable {
             m_decided = false;
         }
         Decide(frame: frame);
-
-        var timed = ((m_timestamps is not null) && AnyDraws());
-
-        if (timed) {
-            m_timestamps!.Reset(command: commandBuffer, count: 2, first: (uint)(2 * slot));
-            m_timestamps.Write(command: commandBuffer, index: (uint)(2 * slot));
-        }
+        m_drew[slot] = AnyDraws();
         foreach (var entry in Entries()) {
             entry.Record(commandBuffer: commandBuffer, frame: frame, slot: slot);
         }
         RecordShelter(frame: frame, commandBuffer: commandBuffer, slot: slot);
-        if (timed) {
-            m_timestamps!.Write(command: commandBuffer, index: (uint)((2 * slot) + 1));
-            m_timestamps.Resolve(command: commandBuffer, count: 2, destination: m_times[slot].BufferHandle, first: (uint)(2 * slot), offset: 0);
-            m_gpu.Recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: m_times[slot].BufferHandle,
-                sourceAccessMask: GpuAccess.TransferWrite, sourceStageMask: GpuStage.Transfer,
-                destinationAccessMask: GpuAccess.HostRead, destinationStageMask: GpuStage.Host);
-        }
-        m_timed[slot] = timed;
     }
     // The listener's shelter (SdfListenerShelter): per ring slot what the upload copied of a cover layer about the
     // listener and the reading it publishes once the slot is known complete; and the copies made.
@@ -910,11 +891,9 @@ internal sealed class SdfWorldShadows : IDisposable {
         }
         return false;
     }
-    // The GPU time the upload's shadow work took, measured where the device can: a timestamp pair a ring slot, read back
-    // once the slot's upload is known complete; the total, the count and the most of those measured.
-    private readonly IGpuTimestampPool? m_timestamps;
-    private readonly IGpuReadbackBuffer[] m_times;
-    private readonly bool[] m_timed;
+    // The GPU time the upload's shadow work took in the uploads whose shadows drew (each ring slot's, m_drew), as the
+    // tables' upload timing measured its shadow part (Measured); the total, the count and the most of those measured.
+    private readonly bool[] m_drew;
     private SampleSummary m_gpuAll = SampleSummaryMonoid.Empty;
     // The last RecentSamples measured uploads, so the report tells a world's steady cost from its arrival.
     private const int RecentSamples = 600;
@@ -936,26 +915,23 @@ internal sealed class SdfWorldShadows : IDisposable {
         m_decided = false;
     }
     /// <summary>Lets the selections read what an earlier upload into a ring slot read back, once the upload before the
-    /// one about to reuse the slot is known complete, and reads the shadow work's measured time.</summary>
+    /// one about to reuse the slot is known complete.</summary>
     /// <param name="slot">The ring slot about to be reused.</param>
     internal void Completed(int slot) {
         foreach (var entry in Entries()) {
             entry.Completed(slot: slot);
         }
         PublishShelter(shelter: m_shelterSlots[slot]);
-        if (m_timed[slot] && (m_timestamps is { } timestamps)) {
-            Span<byte> times = stackalloc byte[(2 * sizeof(ulong))];
-
-            m_times[slot].Read(destination: times);
-
-            var mask = ((timestamps.ValidBits >= 64) ? ulong.MaxValue : ((1UL << ((int)timestamps.ValidBits)) - 1UL));
-            var ticks = ((BitConverter.ToUInt64(value: times[sizeof(ulong)..]) - BitConverter.ToUInt64(value: times)) & mask);
-            var milliseconds = ((ticks * timestamps.NanosecondsPerTick) * 1e-6);
-
-            m_gpuAll = SampleSummaryMonoid.Combine(left: m_gpuAll, right: SampleSummaryMonoid.Unit(value: milliseconds));
-            m_gpuRecent.Push(value: milliseconds);
-            m_timed[slot] = false;
-        }
+    }
+    /// <summary>Takes the GPU time the shadow part of a completed upload took, as the tables' upload timing measured it,
+    /// and counts it when that upload's shadows drew.</summary>
+    /// <param name="slot">The completed upload's ring slot.</param>
+    /// <param name="milliseconds">The shadow part's GPU time, in milliseconds.</param>
+    internal void Measured(int slot, double milliseconds) {
+        if (!m_drew[slot]) { return; }
+        m_gpuAll = SampleSummaryMonoid.Combine(left: m_gpuAll, right: SampleSummaryMonoid.Unit(value: milliseconds));
+        m_gpuRecent.Push(value: milliseconds);
+        m_drew[slot] = false;
     }
     /// <summary>Describes the world's shadows for <c>world.residency</c>: the uploads, the measured GPU time of their shadow
     /// work, what moved and what of it the entries judged, the bytes held, the spare pairs and the layers that waited for
@@ -974,12 +950,10 @@ internal sealed class SdfWorldShadows : IDisposable {
         foreach (var entry in Entries()) { entry.Dispose(); }
         foreach (var spare in m_spares) { RetirePair(pair: spare); }
         m_spares.Clear();
-        foreach (var times in m_times) { times.Dispose(); }
         foreach (var shelter in m_shelterSlots) {
             shelter.Words?.Dispose();
             shelter.Readback?.Dispose();
         }
-        m_timestamps?.Dispose();
         m_loadPass.Dispose();
         m_counters.Dispose();
         m_reservation.Dispose();
@@ -2078,7 +2052,7 @@ internal sealed class SdfWorldShadows : IDisposable {
             var detail = ((frame.MeshDetail == SdfMeshDetailLevel.Auto) ? SdfMeshDetail.Of(cascade: in detailCamera, texels: m_texels) : SdfMeshDetail.Forced(level: (((int)frame.MeshDetail) - 1)));
 
             block.Clear();
-            SdfFrameBlock.Write(block: block, frame: frame, height: (uint)m_texels, occluderMask: tables.OccluderMaskOf(frame: frame, view: 0), tables: tables.PassValues, view: 0, width: (uint)m_texels);
+            SdfFrameBlock.Write(block: block, frame: frame, height: (uint)m_texels, selection: tables.ViewLightsOf(frame: frame, view: 0), tables: tables.PassValues, view: 0, width: (uint)m_texels);
             SdfFrameBlock.WriteShadowCamera(block: block, camera: in blockCamera, texels: m_texels, aspect: aspect);
             SdfFrameBlock.WriteWorkCounterRow(block: block, row: GpuKernelCounters.DisabledRow);
             SdfFrameBlock.WriteWorkCounterDetailRow(block: block, row: GpuKernelCounters.DisabledRow);

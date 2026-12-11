@@ -266,10 +266,12 @@ public sealed partial class ShaderPipelineRenderNode {
 
     /// <summary>Appends the node's record jobs' host time, in microseconds, as one run of <c>key=value</c> pairs: the
     /// jobs committed, the latest job's prepare, record and commit time, its walk over the passes, the lanes it emitted
-    /// passes in and its longest single piece (the walk or a lane), the mean of each phase over every job, and the
-    /// longest single recording. The one reading the live budget's instance rows and the graph inspection share, so the
+    /// passes in and its longest single piece (the walk or a lane), the mean of each phase over every job, the
+    /// longest single recording, and the package ports its recordings resolved against those whose resolution stood.
+    /// The one reading the live budget's instance rows and the graph inspection share, so the
     /// instance behind <c>render.record</c>'s critical path is named wherever the engine already reports a node.
-    /// Wall-clock readings: pacing counts, never compared between runs.</summary>
+    /// The times are wall-clock readings: pacing counts, never compared between runs. The port counts are counts of
+    /// work: over the same frames they are the same on every machine.</summary>
     /// <param name="into">The builder the pairs are appended to, each after a separating space.</param>
     public void AppendRecordTimes(StringBuilder into) {
         ArgumentNullException.ThrowIfNull(into);
@@ -286,7 +288,9 @@ public sealed partial class ShaderPipelineRenderNode {
             .Append(value: " mean-prepare-us=").Append(value: Microseconds(ticks: (m_totalPrepareTicks / jobs)))
             .Append(value: " mean-record-us=").Append(value: Microseconds(ticks: (m_totalRecordTicks / jobs)))
             .Append(value: " mean-commit-us=").Append(value: Microseconds(ticks: (m_totalCommitTicks / jobs)))
-            .Append(value: " longest-record-us=").Append(value: Microseconds(ticks: m_longestRecordTicks));
+            .Append(value: " longest-record-us=").Append(value: Microseconds(ticks: m_longestRecordTicks))
+            .Append(value: " ports-resolved=").Append(value: m_portsResolved)
+            .Append(value: " ports-stood=").Append(value: m_portsStood);
     }
     private static long Microseconds(long ticks) => ((ticks * 1_000_000L) / Stopwatch.Frequency);
 

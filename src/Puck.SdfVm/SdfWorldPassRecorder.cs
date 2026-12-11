@@ -43,8 +43,10 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     };
 
     // The surface pass's rate survey (SdfSurfaceRateDetail, sdf-views-rate.hlsli): the tiles it surveyed as steps and the hit
-    // pixels that read the history as texels.
-    private static readonly string[] SurfaceDetails = ["rate-survey"];
+    // pixels that read the history as texels; then its occlusion jobs and its shadow jobs (SdfSurfaceAmbientDetail and
+    // SdfSurfaceShadowDetail, sdf-surface-stage.hlsli): those a cell's representative took as steps and those a pixel no
+    // cell matched took as texels, and for the shadows the jobs that searched and filtered a penumbra as sky evaluations.
+    private static readonly string[] SurfaceDetails = ["rate-survey", "ambient-jobs", "shadow-jobs"];
     private static readonly string[] ProbeDetails = ["lights-rounded", "groups-without-extras"];
     private static readonly string[] GlassProbeDetails = [
         .. ProbeDetails, "near-gathers-reused", "near-gathers", "history-store-incomplete", "history-store-empty",
@@ -575,7 +577,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
             block: recording.PassBlock,
             frame: frame,
             height: height,
-            occluderMask: tables.OccluderMaskOf(frame: frame, view: view),
+            selection: tables.ViewLightsOf(frame: frame, view: view),
             tables: tables.PassValues,
             view: view,
             width: width
