@@ -30,7 +30,10 @@ public interface IMotionClearance {
 /// (<see cref="WorldCameraClearance"/>): the world's presentation query field (<see cref="WorldPresentationField"/>), its solid
 /// placements and screens, which holds no body. An eye is blocked when a sphere of
 /// the eye radius the seat framing's clearance op authors (<see cref="WorldCameraProgramOp.Clearance.EyeRadius"/>) about it overlaps geometry, and the sight line is blocked when a thin sphere swept from
-/// the eye to the aim point hits geometry before the point.
+/// the eye to the aim point hits geometry before the point. A camera whose program anchors on something other than its
+/// reference (a placement it rides, an entity, a point) stands where that subject is, which body 0's pose does not say:
+/// it is judged only at the eye the still's camera read names for it, failing an eye inside geometry, and is otherwise
+/// not judged.
 /// </summary>
 public sealed class MotionClearance : IMotionClearance {
     /// <summary>The radius, in metres, of the sphere swept along a camera's sight line.</summary>
@@ -44,6 +47,8 @@ public sealed class MotionClearance : IMotionClearance {
     private readonly WorldQueryField m_field;
     private readonly Dictionary<string, IWorldCameraProgramRig> m_rigs = new(comparer: StringComparer.Ordinal);
     private readonly IReadOnlyList<WorldPlacement> m_placements;
+    // The cameras whose program anchors on a subject other than its reference, which body 0's pose cannot place.
+    private readonly HashSet<string> m_anchoredElsewhere = new(comparer: StringComparer.Ordinal);
 
     private MotionClearance(WorldDefinition definition, WorldQueryField field, IReadOnlyList<WorldPlacement> placements, WorldClient client) {
         m_definition = definition;
@@ -56,6 +61,9 @@ public sealed class MotionClearance : IMotionClearance {
         foreach (var camera in definition.Cameras) {
             if (camera.Rig is { } rig) {
                 m_rigs[camera.Name] = WorldCameraRigCompiler.Compile(anchors: anchors, definition: definition, domains: domains, mirror: client.StateMirror, program: rig);
+                if (rig.Operations.OfType<WorldCameraProgramOp.Anchor>().Any(predicate: static op => (op.Subject is not (WorldCameraSubject.Reference or WorldCameraSubject.Seat)))) {
+                    _ = m_anchoredElsewhere.Add(item: camera.Name);
+                }
             }
         }
     }
@@ -167,6 +175,15 @@ public sealed class MotionClearance : IMotionClearance {
             }
 
             foreach (var camera in cameras) {
+                if (m_anchoredElsewhere.Contains(item: camera)) {
+                    // The read is of one view; it places this camera only when it names it.
+                    if (still.Camera.Contains(comparisonType: StringComparison.Ordinal, value: $"camera={camera} ") && MotionCameraRead.TryParse(answer: still.Camera, read: out var ridden) &&
+                        (Distance(point: ridden.Eye) is < 0f)) {
+                        problems.Add(item: $"{where}: camera '{camera}' is blocked: the eye {new VectorText(decimals: 2, padded: true, value: ridden.Eye)} is inside geometry, {NearestPlacement(point: ridden.Eye)}");
+                    }
+
+                    continue;
+                }
                 if (TryResolve(camera: camera, eye: out var eye, position: position, target: out var target, yawDegrees: yaw)) {
                     if (Blocked(eye: eye, target: target) is { } why) {
                         problems.Add(item: $"{where}: camera '{camera}' is blocked: {why}");

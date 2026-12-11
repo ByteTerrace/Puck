@@ -98,6 +98,8 @@ public sealed partial class SdfMeshIrradiance {
     // A below-bound change can wait only until its level's age deadline. Remember the earliest deadline so a sun
     // that stops between two samples still receives its final relight without spinning or listing each frame.
     private long m_nextLightCheck;
+    // What took the volume out of its settled state (Owe), for the done line. Under the gate.
+    private string m_owedBy = "none";
     private long m_listingLightCheck;
     // A drain owes every probe of the windows a relight whatever its inputs: its first pass relights each from no
     // correction, history or draw count (Process), so a lighting-converged frame's light is a function of its scene,

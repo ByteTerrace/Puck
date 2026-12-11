@@ -90,7 +90,7 @@ public sealed partial class SdfMeshIrradiance {
         m_geometrySerial = NextGeometrySerial();
         m_published = (m_published with { Geometry = m_geometrySerial, Floor = m_floor });
         DropCameraSamples();
-        Owe();
+        Owe(cause: "withdrawal");
     }
     // Drops every camera sample the volume holds, and makes the one in flight ask again as it lands; under the gate. The
     // reach moves with it, so every value a reader derived from a dropped sample and holds is refused at its one read
