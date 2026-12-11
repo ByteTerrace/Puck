@@ -281,6 +281,17 @@ public sealed partial class WorldPopulation {
             m_fieldRegions = definition.FieldRegions.Select(selector: (document, index) => new WorldFieldRegion(document.Name,
                 new FieldLattice(input: CompileFieldLatticeInput(document: document, program: definition.FieldPrograms[index]), worldSeed: (definition.Generation?.WorldSeed ?? 0UL)), document.TravelResistance)).ToArray();
             m_fieldsCompiled = true;
+
+            var addresses = new List<Puck.World.Protocol.WorldFieldAddress>();
+
+            m_fieldLattices = new FieldLattice[m_fieldRegions.Length];
+            for (var index = 0; (index < m_fieldRegions.Length); index++) {
+                var region = m_fieldRegions[index];
+
+                m_fieldLattices[index] = region.Lattice;
+                foreach (var field in region.Lattice.Input.Fields) { addresses.Add(item: new(Region: region.Name, Field: field.Name)); }
+            }
+            FieldCatalog = new Puck.World.Protocol.WorldFieldCatalog(addresses: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: addresses));
         } else {
             for (var index = 0; (index < m_fieldRegions.Length); index++) {
                 var region = m_fieldRegions[index]; var document = definition.FieldRegions[index];

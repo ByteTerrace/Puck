@@ -305,7 +305,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
 
     private int m_followedLifetime;
 
-    // The field and document rows one snapshot's cells moved (ApplyFieldCells's output), used only under m_followGate.
+    // The field and document rows one snapshot's cells moved (ApplyCells's output), used only under m_followGate.
     private readonly int[] m_movedCells = new int[StateCapacity.MaxRows];
     // The body-state rows one snapshot's entries moved (TakeMovedBodyState's output), used only under m_followGate.
     private readonly int[] m_movedBodyState = new int[WorldDocumentStateView.MaxMovedBodyState];
@@ -387,6 +387,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
         public WorldPresentationManifest Manifest { get { lock (owner.m_followGate) { return owner.m_stateView.Manifest; } } }
 
         public WorldFieldCells? FieldCells(string region, string row) => owner.m_stateView.FieldCells(region: region, row: row);
+        public ulong FieldRowsGeneration => owner.m_stateView.FieldRowsGeneration;
         public bool TryResolveRow(string rowName, out int ordinal) {
             lock (owner.m_followGate) { return owner.m_stateView.TryResolveRow(ordinal: out ordinal, rowName: rowName); }
         }
@@ -1268,7 +1269,7 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
             Authority: Authority,
             EngineTick: EngineTick,
             Entries: ReadOnlyMemory<EntitySnapshot>.Empty,
-            FieldsFull: true,
+            Fields: new WorldFieldChanges(Catalog: null, Cells: default, Full: true, Runs: default, Values: default),
             Revision: SnapshotRevision,
             StepTicks: StepTicks,
             Tick: Tick
@@ -1448,9 +1449,10 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
             }
             // Fields land before completed-delivery observers reduce the tick. The presentation mirror stays lazy.
             lock (m_followGate) {
-                if (!snapshot.FieldCells.IsEmpty) {
-                    var moved = m_stateView.ApplyFieldCells(
-                        deltas: snapshot.FieldCells.Span,
+                if (!snapshot.Fields.IsEmpty || !snapshot.DocumentCells.IsEmpty || (snapshot.Fields.Catalog is not null)) {
+                    var moved = m_stateView.ApplyCells(
+                        cells: snapshot.DocumentCells.Span,
+                        fields: snapshot.Fields,
                         moved: m_movedCells
                     );
 

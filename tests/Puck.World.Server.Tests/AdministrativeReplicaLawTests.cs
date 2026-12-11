@@ -72,6 +72,6 @@ public sealed class AdministrativeReplicaLawTests {
         }
         Assert.NotNull(@object: last);
         Assert.Equal(expected: paused, actual: last.Value.Tick);
-        Assert.Contains(collection: last.Value.FieldCells.ToArray(), filter: static delta => delta.Image.Value == CellValue.Int(value: 7));
+        Assert.Contains(collection: last.Value.DocumentCells.ToArray(), filter: static delta => delta.Image.Value == CellValue.Int(value: 7));
     }
 }

@@ -581,6 +581,7 @@ public static partial class WorldDefinitionValidator {
                 ((row.EffectiveDomain is not StateDomain.CellsOf cells) || !topologies.Any(predicate: topology => (topology.Name == cells.Topology)))) {
                 errors.Add(item: $"state row '{row.Name}' field domain names no physical topology.");
             }
+            if (row is not null) { RefuseFieldCellVisibility(definition: definition, errors: errors, row: row); }
         }
         foreach (var region in definition.FieldRegions) {
             ValidateFieldRegion(definition: definition, errors: errors, fields: region);
@@ -592,9 +593,10 @@ public static partial class WorldDefinitionValidator {
             var cells = ((((long)region.Lattice.Width) * region.Lattice.Depth) * region.Lattice.Layers);
 
             foreach (var field in region.Fields) {
-                // Cell, ordinal, raw value, document row, and two length-prefixed UTF-8 identities.
-                snapshotBytes += (cells * ((25L + System.Text.Encoding.UTF8.GetByteCount(s: region.Name)) +
-                    System.Text.Encoding.UTF8.GetByteCount(s: field.Name)));
+                // A primer's dense run: each cell's value difference at its widest variable spelling, the run's header,
+                // and the field's catalog address (two length-prefixed UTF-8 identities).
+                snapshotBytes += ((cells * Puck.Maths.Leb128.MaxByteCount) + 16L + (4L + System.Text.Encoding.UTF8.GetByteCount(s: region.Name)) +
+                    System.Text.Encoding.UTF8.GetByteCount(s: field.Name));
                 if (field.DrawsSurface) {
                     var (x, y, z) = WorldFieldCapacity.SurfaceVoxels(region: region);
 
