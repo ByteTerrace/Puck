@@ -714,7 +714,7 @@ public sealed partial class WorldStateCommandModule(IWorldConsoleAuthority autho
             audience: CommandAudience.Operator,
             bindability: CommandBindability.Unbindable,
             name: "world.search",
-            description: "Lists every search job's progress (Immediate): world.search. Each line carries whether the job is running or done, the token and target cell its walk is at, how many relocations the rules accepted so far, how many it has judged, its per-tick node quota, the work units one judge run costs, how many rules the frame evaluates, and how many times the job restarted and why it last did (started, inputs with the row that moved, clock, headroom, replay, fault, thrown); a job authoring a depth past one and a score also carries the depth it is iterative-deepening through and the negamax answer (token, target cell, score) the deepest completed pass found. A job restarts whenever a row it reads changes, its own outputs excepted.",
+            description: "Lists every search job's progress (Immediate): world.search. The header carries the job set's price against the search's budgets (resident bytes and per-tick upkeep work units, summed from the plans) and the bytes the jobs hold now (held, read from what they allocated). Each line carries whether the job is running or done, the token and target cell its walk is at, how many relocations the rules accepted so far, how many it has judged, its per-tick node quota, the work units one judge run costs, how many rules the frame evaluates, the bytes and per-tick upkeep its plan prices it at, and how many times the job restarted and why it last did (started, inputs with the row that moved, clock, headroom, replay, fault, thrown); a job authoring a depth past one and a score also carries the depth it is iterative-deepening through and the negamax answer (token, target cell, score) the deepest completed pass found. A job restarts whenever a row it reads changes, its own outputs excepted.",
             handler: (context, args) => {
                 if (!authority.TryResolveServer(
                     context: context,
@@ -728,7 +728,8 @@ public sealed partial class WorldStateCommandModule(IWorldConsoleAuthority autho
                     return refusal;
                 }
                 var jobs = server.SearchStatus();
-                var output = new List<string>(capacity: (jobs.Count + 1)) { $"[world.search: {jobs.Count} job(s)]" };
+                var price = server.SearchPrice;
+                var output = new List<string>(capacity: (jobs.Count + 1)) { $"[world.search: {jobs.Count} job(s) priced resident={price.ResidentBytes}/{Puck.State.SearchCapacity.MaxResidentBytes} upkeep={price.UpkeepUnits}/{Puck.State.SearchCapacity.MaxUpkeepUnitsPerTick} held={server.SearchResidentBytes}]" };
 
                 foreach (var job in jobs) {
                     var depth = (job.HasScore
@@ -742,7 +743,7 @@ public sealed partial class WorldStateCommandModule(IWorldConsoleAuthority autho
                         ? "done"
                         : (job.Running
                             ? "running"
-                            : "idle"))} token={job.Token}/{job.Tokens} target={job.Target}/{job.Cells} accepted={job.Count} judged={job.Nodes} nodesPerTick={job.NodesPerStep} judgeCost={job.JudgeCost} allowance={job.Allowance} peakTick={job.PeakStepWork} spent={job.Work} judgeRules={job.JudgeRules}{((job.Faults > 0) ? $" faultedSteps={job.Faults}" : string.Empty)} restarts={job.Restarts} lastRestart={job.LastRestart.ToString().ToLowerInvariant()}{((job.LastRestartRow.Length > 0) ? $":{job.LastRestartRow}" : string.Empty)}{depth}]");
+                            : "idle"))} token={job.Token}/{job.Tokens} target={job.Target}/{job.Cells} accepted={job.Count} judged={job.Nodes} nodesPerTick={job.NodesPerStep} judgeCost={job.JudgeCost} allowance={job.Allowance} peakTick={job.PeakStepWork} spent={job.Work} judgeRules={job.JudgeRules} resident={job.ResidentBytes} upkeep={job.Upkeep}{((job.Faults > 0) ? $" faultedSteps={job.Faults}" : string.Empty)} restarts={job.Restarts} lastRestart={job.LastRestart.ToString().ToLowerInvariant()}{((job.LastRestartRow.Length > 0) ? $":{job.LastRestartRow}" : string.Empty)}{depth}]");
                 }
                 return new CommandResult(Output: string.Join(
                     separator: Environment.NewLine,

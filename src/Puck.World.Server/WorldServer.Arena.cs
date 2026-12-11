@@ -314,6 +314,7 @@ public sealed partial class WorldServer {
             }
         );
         m_searchWork.Retarget(target: m_search);
+        WorldSearchMemory.Track(search: m_search);
     }
     // Rebinds everything addressed by catalog ordinal after the arena's layout moved: the draw sites the seed
     // ladder folds, the per-row version marks, the bodies' action-state slot lanes, and the host that carries them.
@@ -843,5 +844,9 @@ public sealed partial class WorldServer {
 
         return status;
     }
+    /// <summary>Gets the installed search jobs' price: their resident bytes and per-tick upkeep, summed from their plans.</summary>
+    public ArenaSearchPrice SearchPrice => m_search.Price;
+    /// <summary>Gets the bytes the installed search jobs hold resident now, read from what they allocated.</summary>
+    public long SearchResidentBytes => m_search.ResidentBytes;
 
 }

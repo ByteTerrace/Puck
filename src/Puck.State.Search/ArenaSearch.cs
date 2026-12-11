@@ -35,12 +35,16 @@ namespace Puck.State;
 /// <param name="LastRestart">Why the job last discarded its progress.</param>
 /// <param name="LastRestartRow">The input row whose change caused the last restart, when <paramref name="LastRestart"/>
 /// is <see cref="ArenaSearchRestart.Inputs"/> and a row's version moved; otherwise empty.</param>
+/// <param name="ResidentBytes">The bytes the job's plan prices it at holding resident
+/// (<see cref="ArenaSearchPlan.ResidentBytes"/>).</param>
+/// <param name="Upkeep">The work units the job's plan prices its per-tick upkeep at (<see cref="SearchWork.Upkeep"/>).</param>
 public readonly record struct ArenaSearchStatus(
     string Name, bool Running, bool Done, int Token, int Tokens, int Target, int Cells, long Count, long Nodes, int NodesPerStep, long JudgeCost,
     long Allowance, long PeakStepWork, long Work,
     bool HasScore, int Depth, int PassDepth, long BestScore, int BestToken, int BestTarget, int Iteration, int Iterations,
     int JudgeRules = 0, bool HasOutcome = false, int TreeNodes = 0, long Faults = 0,
-    long Restarts = 0, ArenaSearchRestart LastRestart = ArenaSearchRestart.None, string LastRestartRow = ""
+    long Restarts = 0, ArenaSearchRestart LastRestart = ArenaSearchRestart.None, string LastRestartRow = "",
+    long ResidentBytes = 0, long Upkeep = 0
 );
 /// <summary>Why a search job discarded its progress.</summary>
 public enum ArenaSearchRestart : byte {
@@ -118,8 +122,10 @@ public sealed partial class ArenaSearch {
         // Whether a judge rule or score faulted since the step began: the step then decides nothing and restarts.
         public bool StepFaulted;
 
+        // Every array is sized by the plan member its price reads (ArenaSearchPlan.ResidentBytes), and the token and
+        // seat counts are the arena's, which Rebuild holds within the plan's declared capacities.
         public Job(ArenaSearchPlan plan, int tokenCapacity, int cellCount, int seatCount) {
-            var scopes = ((2 * plan.Depth) + 4);
+            var scopes = plan.ScopeCapacity;
 
             Counts = new long[tokenCapacity];
             Legal = new long[tokenCapacity];
@@ -140,18 +146,12 @@ public sealed partial class ArenaSearch {
                 : null
             );
 
-            // A max-n job stores no transposition: a level folds a seat vector, and the table carries one value.
-            if (
-                plan.Scored &&
-                (plan.Method == SearchMethod.Negamax)
-            ) {
-                TtKey = new ulong[SearchCapacity.TranspositionEntries];
-                TtMeta = new long[SearchCapacity.TranspositionEntries];
-                TtValue = new long[SearchCapacity.TranspositionEntries];
+            if (plan.TranspositionEntries is > 0 and var entries) {
+                TtKey = new ulong[entries];
+                TtMeta = new long[entries];
+                TtValue = new long[entries];
             }
-            if (plan.Method == SearchMethod.MonteCarlo) {
-                var nodes = SearchCapacity.TreeNodes;
-
+            if (plan.TreeNodes is > 0 and var nodes) {
                 Path = new int[(plan.Depth + 2)];
                 TreeChildCount = new int[nodes];
                 TreeFirstChild = new int[nodes];
@@ -374,10 +374,13 @@ public sealed partial class ArenaSearch {
     /// <param name="plans">Every job's resolved plan, in section order.</param>
     /// <param name="judges">Each plan's judge, parallel to <paramref name="plans"/>.</param>
     /// <param name="reason">Why the job set was refused, or empty on success.</param>
-    /// <returns><see langword="true"/> when every plan addresses rows this arena carries and every judge is
-    /// admitted to its plan.</returns>
-    /// <remarks>Admission is asked once here and never again, so a plan whose rules need a facet the judge's host
-    /// does not serve is refused by name before any candidate is judged.</remarks>
+    /// <returns><see langword="true"/> when the job set's price fits the search's budgets (<see cref="TryAdmit"/>),
+    /// every plan addresses rows this arena carries within its declared capacities, and every judge is admitted to its
+    /// plan.</returns>
+    /// <remarks>This is the one door a job set is installed through, and admission is asked once here and never
+    /// again: a set past the resident or upkeep budget is refused by its price, and a plan whose rules need a facet the
+    /// judge's host does not serve is refused by name, before any candidate is judged. A refusal leaves the installed
+    /// set untouched.</remarks>
     /// <exception cref="ArgumentNullException"><paramref name="plans"/> or <paramref name="judges"/> is
     /// <see langword="null"/>.</exception>
     public bool Rebuild(ArenaSearchPlan[] plans, IArenaSearchJudge[] judges, out string reason) {
@@ -387,6 +390,14 @@ public sealed partial class ArenaSearch {
         if (judges.Length != plans.Length) {
             reason = $"the search was handed {judges.Length} judges for {plans.Length} plans";
 
+            return false;
+        }
+
+        if (!TryAdmit(
+            plans: plans,
+            price: out var price,
+            reason: out reason
+        )) {
             return false;
         }
 
@@ -408,6 +419,9 @@ public sealed partial class ArenaSearch {
                 plan: plan,
                 reason: out reason,
                 rows: rows
+            ) || !TryCheckCapacity(
+                plan: plan,
+                reason: out reason
             )) {
                 return false;
             }
@@ -483,6 +497,7 @@ public sealed partial class ArenaSearch {
         }
 
         m_jobs = jobs;
+        m_price = price;
         m_stepStamps = new ulong[jobs.Length];
         m_stepMoved = new bool[jobs.Length];
 
@@ -698,7 +713,9 @@ public sealed partial class ArenaSearch {
             Faults: job.Faults,
             Restarts: job.Restarts,
             LastRestart: job.LastRestart,
-            LastRestartRow: ((((uint)job.LastRestartRow) < ((uint)m_arena.Catalog.Descriptors.Count)) ? m_arena.Catalog.Descriptors[job.LastRestartRow].Name : string.Empty)
+            LastRestartRow: ((((uint)job.LastRestartRow) < ((uint)m_arena.Catalog.Descriptors.Count)) ? m_arena.Catalog.Descriptors[job.LastRestartRow].Name : string.Empty),
+            ResidentBytes: plan.ResidentBytes,
+            Upkeep: plan.Work.Upkeep
         );
     }
 

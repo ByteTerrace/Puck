@@ -91,6 +91,9 @@ internal sealed class Position {
 }
 /// <summary>The rows, plans, compilers, and runners every search law is written on.</summary>
 internal static class SearchFixture {
+    // The token and seat capacity every hand-built plan declares: above any row a law lays out.
+    public const int Capacity = 64;
+
     public static StateRow[] Board(int tokens, int cells) {
         var pieces = new (string Key, long Value)[tokens];
         var outputs = new (string Key, long Value)[tokens];

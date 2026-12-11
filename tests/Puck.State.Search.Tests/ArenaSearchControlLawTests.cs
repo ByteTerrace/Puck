@@ -16,7 +16,7 @@ public sealed class ArenaSearchControlLawTests {
         ]);
         var plan = new SearchPlan(Name: "moves", Tokens: "piece", Topology: null, Zones: [], CellCount: 4,
             Turn: "turn", Verdict: "verdict", Off: -1, Nodes: 1, Work: SearchWork.NodeBounded(judge: 1L), Depth: 1, Best: "best",
-            Shapes: [new(SearchShapeKind.Relocate, false, [], -1)], Enabled: "enabled", Revision: "revision") { Scored = true };
+            Shapes: [new(SearchShapeKind.Relocate, false, [], -1)], Enabled: "enabled", Revision: "revision") { Scored = true, SeatCapacity = Capacity, TokenCapacity = Capacity };
         var judge = RuleJudge(position, [AcceptEveryCandidate()], score: "$search:ply");
         var search = Build(position, plan, judge);
 

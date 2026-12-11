@@ -1457,7 +1457,7 @@ public static class WorldSearchCompilation {
             }
         }
 
-        if (!TryPrice(definition, row, judgeCost, allowance, position, context, shapes, cellCount, (chance?.CellCount ?? 0), score, out var work, out reason)) {
+        if (!TryPrice(definition, row, judgeCost, allowance, position, 0L, context, shapes, cellCount, chance, score, out var work, out reason)) {
             return false;
         }
 
@@ -1488,6 +1488,8 @@ public static class WorldSearchCompilation {
             Scores: row.Scores
         ) {
             Scored = (score is not null),
+            SeatCapacity = CapacityOf(context: context, row: row.Scores),
+            TokenCapacity = CapacityOf(context: context, row: row.Tokens),
         };
         reason = string.Empty;
 
@@ -1496,8 +1498,17 @@ public static class WorldSearchCompilation {
 
     // Price only after the plan's authored inputs are validated. Keeping this separate lets admission reserve every
     // job's stamp rows before giving any job the remainder, without compiling its score a second time.
-    private static bool TryPrice(WorldDefinition definition, WorldSearchRow row, long judgeCost, long allowance, long position,
-        WorldFactsCompileContext context, SearchShapePlan[] shapes, int cellCount, int chanceCells, CompiledProgram? score,
+    // The most cells a row the plan names can hold, read from declarations: what the job's per-token and per-seat state
+    // and its work are priced at. Zero for a row the plan does not name.
+    private static int CapacityOf(WorldFactsCompileContext context, string? row) => ((row is null)
+        ? 0
+        : ((int)Math.Min(
+            val1: int.MaxValue,
+            val2: context.RowCapacity(name: row)
+        ))
+    );
+    private static bool TryPrice(WorldDefinition definition, WorldSearchRow row, long judgeCost, long allowance, long position, long upkeep,
+        WorldFactsCompileContext context, SearchShapePlan[] shapes, int cellCount, SearchChancePlan? chance, CompiledProgram? score,
         out SearchWork work, out string reason) {
         work = default;
         var scoreCost = ((score is null)
@@ -1518,24 +1529,23 @@ public static class WorldSearchCompilation {
         work = SearchWork.Price(
             allowance: allowance,
             cellCount: cellCount,
-            chanceCells: chanceCells,
+            chanceCells: (chance?.CellCount ?? 0),
             depth: row.Depth,
             judge: judgeCost,
-            keyed: ((score is not null) && (row.Method == SearchMethod.Negamax)),
+            keyed: (SearchCapacity.TranspositionEntriesOf(
+                chanceAtDepth: (chance?.AtDepth ?? -1),
+                depth: row.Depth,
+                method: row.Method,
+                perSeat: (row.Scores is not null),
+                scored: (score is not null)
+            ) > 0),
             method: row.Method,
             position: position,
             score: scoreCost.Units,
-            seats: ((row.Scores is { } seatRow)
-                ? ((int)Math.Min(
-                    val1: int.MaxValue,
-                    val2: context.RowCapacity(name: seatRow)
-                ))
-                : 0),
+            seats: CapacityOf(context: context, row: row.Scores),
             shapes: shapes,
-            tokens: ((int)Math.Min(
-                val1: int.MaxValue,
-                val2: context.RowCapacity(name: row.Tokens)
-            ))
+            tokens: CapacityOf(context: context, row: row.Tokens),
+            upkeep: upkeep
         );
 
         if (
@@ -1565,9 +1575,10 @@ public static class WorldSearchCompilation {
         return TryPlanAll(compilation.Definition, compilation.Rules, out plans, out judges, out scores, out reason);
     }
 
-    // Every job's plan against the compiled rules. Each job is priced against the search lane
-    // (SearchCapacity.MaxWorkUnitsPerStep) less its own per-tick upkeep, never against what the rules' sheet or
-    // another job leaves, so no other rule or job changes whether one job is admitted.
+    // Every job's plan against the compiled rules. Each job's allowance is the step lane
+    // (SearchCapacity.MaxWorkUnitsPerStep) less its own per-tick upkeep, never what the rules' sheet or another job
+    // leaves, so no other rule or job changes what one job may spend; the set as a whole is admitted by its price
+    // (ArenaSearch.TryAdmit), its jobs' resident bytes and upkeep summed.
     internal static bool TryPlanAll(WorldDefinition definition, CompiledRule[] rules, out SearchPlan[] plans, out CompiledRule[][] judges, out CompiledProgram?[] scores, out string reason) {
         ArgumentNullException.ThrowIfNull(argument: definition);
         ArgumentNullException.ThrowIfNull(argument: rules);
@@ -1657,8 +1668,8 @@ public static class WorldSearchCompilation {
             }
             var allowance = Math.Max(val1: 0L, val2: (SearchCapacity.MaxWorkUnitsPerStep - upkeep));
 
-            if (!TryPrice(definition, rows[index], plan.Work.Judge, allowance, position, context,
-                plan.Shapes, plan.CellCount, (plan.Chance?.CellCount ?? 0), scores[index], out var work, out reason)) {
+            if (!TryPrice(definition, rows[index], plan.Work.Judge, allowance, position, upkeep, context,
+                plan.Shapes, plan.CellCount, plan.Chance, scores[index], out var work, out reason)) {
                 var priced = resolvedPlans[index].Dependencies(RuleDataflow.KeyRows(judges[index], scores[index], rows[index].Member))
                     .Append(resolvedPlans[index].TokensOrdinal).Append(resolvedPlans[index].ScoresOrdinal);
                 var uncapped = judges[index].Aggregate(
@@ -1670,10 +1681,10 @@ public static class WorldSearchCompilation {
                 return false;
             }
             plans[index] = plan with { Work = work };
+            resolvedPlans[index] = resolved with { Work = work };
         }
 
-        reason = string.Empty;
-
-        return true;
+        // The job set is admitted by its price, the question the installing search asks again of the same plans.
+        return ArenaSearch.TryAdmit(plans: resolvedPlans, price: out _, reason: out reason);
     }
 }

@@ -4394,12 +4394,11 @@ rule VM.
     (`games/hexlines.puck`; small);
     the backgammon station's computer on the `chance` search node
     (`ArenaSearch.Chance.cs`), which no world reaches now: the station weighs
-    each step by hand (`backgammonComputer`) because a world holds at most 16
-    search jobs and the gallery's chess already takes 12, one a station, so this
-    first needs jobs priced by what they search rather than capped by count
-    (`SearchCapacity`), and a job that searches a whole turn of steps under one
-    roll (medium). Reversi already authors one search job per station.
-    Chess and Reversi together need 24 jobs in the twelve-station gallery.
+    each step by hand (`backgammonComputer`). Search jobs are admitted by price
+    rather than count ([search](../reference/state/search.md#what-a-job-set-may-hold-and-spend)),
+    and the gallery's twelve chess and twelve Reversi jobs ask a small part of
+    the budgets, so what is left is a job that searches a whole turn of steps
+    under one roll, one a station (medium).
 12. **Card tables continued** ([card tables](#card-tables-in-the-board-game-room)
     owns the order): Spider and poker play at the game station; what is left is
     that packet's.

@@ -85,7 +85,8 @@ public sealed class ArenaSearchAllowanceLawTests {
         score: ScoreWork,
         seats: 0,
         shapes: Relocate(),
-        tokens: 1
+        tokens: 1,
+        upkeep: 0L
     );
     private static SearchPlan Plan(SearchWork work, int depth, int? atDepth, SearchMethod method = SearchMethod.Negamax, int cells = 4, int nodes = 256) =>
         new(
@@ -117,6 +118,8 @@ public sealed class ArenaSearchAllowanceLawTests {
             Method: method
         ) {
             Scored = true,
+            SeatCapacity = SearchFixture.Capacity,
+            TokenCapacity = SearchFixture.Capacity,
         };
     // Runs one job to its landing, holding every step to the allowance and the judge to what the allowance bought.
     private static (List<(string Row, string Key, long Value)> Landed, int Steps, ArenaSearchStatus Status) Run(SearchPlan plan, long piece = 0L) {

@@ -85,6 +85,8 @@ public sealed class ArenaSearchTreeVisitLawTests {
                 Method: SearchMethod.MonteCarlo
             ) {
                 Scored = true,
+                SeatCapacity = SearchFixture.Capacity,
+                TokenCapacity = SearchFixture.Capacity,
             },
             position: position
         );

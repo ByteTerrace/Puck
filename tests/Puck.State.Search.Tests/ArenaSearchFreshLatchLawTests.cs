@@ -185,7 +185,10 @@ public sealed class ArenaSearchFreshLatchLawTests {
         Shapes: [new SearchShapePlan(Kind: SearchShapeKind.Relocate, Displace: false, Directions: [], CompanionIndex: -1)],
         Counts: "counts",
         Legal: "legal"
-    );
+    ) {
+        SeatCapacity = SearchFixture.Capacity,
+        TokenCapacity = SearchFixture.Capacity,
+    };
     private static SearchPlan TreePlan() => new(
         Name: "tree",
         Tokens: "piece",
@@ -202,6 +205,8 @@ public sealed class ArenaSearchFreshLatchLawTests {
         Shapes: [new SearchShapePlan(Kind: SearchShapeKind.Relocate, Displace: false, Directions: [], CompanionIndex: -1)]
     ) {
         Scored = true,
+        SeatCapacity = SearchFixture.Capacity,
+        TokenCapacity = SearchFixture.Capacity,
     };
 
     private static (List<(string Row, string Key, long Value)> Writes, ulong Hash) Search(SearchPlan plan, bool fresh) {
