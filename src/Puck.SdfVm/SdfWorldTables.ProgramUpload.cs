@@ -36,9 +36,19 @@ public sealed partial class SdfWorldTables {
         SdfProgramChanges? changes = null;
 
         _ = delta?.TryChangesFrom(program: m_liveProgram, changes: out changes);
+        Puck.Abstractions.Gpu.GpuUploadRuns? runs = null;
+        var byDelta = ((delta is { } known) && ReferenceEquals(objA: known.To, objB: program) && known.TryRunsFrom(program: m_liveProgram, runs: out runs));
+
+        // A delta's runs hold every word that differs from the program held, so they answer what changed without reading
+        // either program whole on this thread; otherwise the two are compared.
         if (m_liveProgram is { } previous) {
-            geometryChanged = !SameProgramGeometry(current: program, previous: previous);
-            programChanged = (geometryChanged || !previous.ShadingWords.SequenceEqual(other: program.ShadingWords));
+            if (byDelta) {
+                geometryChanged = !SameProgramGeometry(current: program, previous: previous, runs: runs);
+                programChanged = (runs!.Count > 0);
+            } else {
+                geometryChanged = !SameProgramGeometry(current: program, previous: previous, runs: null);
+                programChanged = (geometryChanged || !previous.ShadingWords.SequenceEqual(other: program.ShadingWords));
+            }
         }
 
         marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -48,9 +58,6 @@ public sealed partial class SdfWorldTables {
         // its slot was sent. The region keeps room for the shading tail the tables last packed after it.
         EnsureProgramCapacity(program: program, tailWords: m_shadeTailWords);
         marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
-
-        Puck.Abstractions.Gpu.GpuUploadRuns? runs = null;
-        var byDelta = ((delta is { } known) && ReferenceEquals(objA: known.To, objB: program) && known.TryRunsFrom(program: m_liveProgram, runs: out runs));
 
         var copied = 0L;
 
@@ -144,9 +151,12 @@ public sealed partial class SdfWorldTables {
     // Paint and material values do not change geometry. Wrap and density have separate pass signatures.
     // The field's exact words retain every instruction material ID, compiled-part binding, shape/instance flag, bound and
     // auxiliary table; a reordered palette is not inferred. Programs that share a field share those words, so only a
-    // field rebuild compares them.
-    private static bool SameProgramGeometry(SdfProgram previous, SdfProgram current) =>
+    // field rebuild compares them, by the delta's runs where it has them: a run over the field's words is a word that
+    // may differ (runs merge across small gaps, so this may say changed where nothing did, never the reverse).
+    private static bool SameProgramGeometry(SdfProgram previous, SdfProgram current, Puck.Abstractions.Gpu.GpuUploadRuns? runs) =>
         ((previous.ShadingWords.Length == current.ShadingWords.Length) &&
         previous.Appearance.ScreenSurfaces.SequenceEqual(second: current.Appearance.ScreenSurfaces) &&
-        (current.SharesField(other: previous) || current.FieldWords.SequenceEqual(other: previous.FieldWords)));
+        (current.SharesField(other: previous) || ((runs is null)
+            ? current.FieldWords.SequenceEqual(other: previous.FieldWords)
+            : ((previous.FieldWords.Length == current.FieldWords.Length) && !runs.Overlaps(length: current.FieldWords.Length, start: 0)))));
 }

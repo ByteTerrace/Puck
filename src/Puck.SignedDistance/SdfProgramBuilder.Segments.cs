@@ -10,7 +10,14 @@ public sealed partial class SdfProgramBuilder {
     private int m_materialBase;
     private int m_instanceBase;
 
+    // The seats a composition's segments were linked at (SdfProgramSegments.Composition.Link), which the program packs
+    // their words at; null for a builder that links no composition, which packs at the program's own counts.
+    private SdfProgramPlacement? m_placement;
+
     private int MaterialEnd => (m_materialBase + m_materials.Count);
+
+    // Names the seats the segments linked so far stand at, for the program Build makes.
+    internal void Place(SdfProgramPlacement? placement) => m_placement = placement;
 
     /// <summary>A retained segment of a program: everything one emission declared (instructions, instances, materials,
     /// screens, side tables), at the material ids and instance ordinals it was emitted at
@@ -59,6 +66,14 @@ public sealed partial class SdfProgramBuilder {
                 return (m_holdsWorld != 0);
             }
         }
+
+        // What the segment takes of each lane a composition seats it in beside its instance ordinals and material ids
+        // (SdfProgramSegments): at most this many directory segments and field heap vectors in any program that links it
+        // (SdfProgram.SegmentStartsOf, HeapVectorBoundOf), and exactly this many appearance vectors after its material
+        // rows (SdfAppearance.TailVectorsOf).
+        internal int DirectoryRows { get; init; }
+        internal int HeapVectors { get; init; }
+        internal int AppearanceVectors { get; init; }
 
         internal SdfSweepCurve[] Curves { get; init; } = [];
         internal SdfScreenSurface[] EmitterFaces { get; init; } = [];
@@ -136,8 +151,12 @@ public sealed partial class SdfProgramBuilder {
         var closed = ((scopes is null) ? [] : new (int Base, int End)[scopes.Count]);
 
         for (var index = 0; (index < closed.Length); index++) { closed[index] = (scopes![index].MaterialBase, scopes[index].MaterialEnd!.Value); }
+        var instructions = CollectionsMarshal.AsSpan(list: m_instructions);
         var segment = new Segment {
+            AppearanceVectors = SdfAppearance.TailVectorsOf(materials: m_materials),
             BakeUnions = m_bakeUnions,
+            DirectoryRows = SdfProgram.SegmentStartsOf(instances: CollectionsMarshal.AsSpan(list: m_instances), instructions: instructions),
+            HeapVectors = SdfProgram.HeapVectorBoundOf(curves: CollectionsMarshal.AsSpan(list: m_sweepCurves), instructions: instructions, paths: CollectionsMarshal.AsSpan(list: m_paths), polygons: CollectionsMarshal.AsSpan(list: m_convexPolygonProfiles)),
             Curves = [.. m_sweepCurves],
             EmitterFaces = [.. m_emitterFaces],
             GlyphAtlas = m_glyphAtlas,
@@ -191,6 +210,7 @@ public sealed partial class SdfProgramBuilder {
         }
         var offset = m_instructions.Count;
 
+        m_placement = null;
         while ((segment.Instances.Length > 0) && (m_instances.Count < segment.InstanceBase)) {
             m_instances.Add(item: new SdfInstanceRange(First: offset, End: offset, IsDynamic: false, Center: Vector3.Zero, Radius: 0f, Slot: 0, Active: false));
         }

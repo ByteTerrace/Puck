@@ -2121,11 +2121,32 @@ The frame thread's CPU work, largest first:
   What a change still costs whatever it touched, each read over the switch
   with `puck bench frames worlds/debug/labs/moth.puck --plan
   worlds/debug/labs/moth.sweep.json --window` or the attachment lab's plan:
-  - The packed stream shifts. Its tables are laid out from their counts, so
-    a segment that changes size moves the words after it and the upload
-    copies what moved (`SdfProgramDelta.TryRunsFrom`,
-    `SdfWorldResidency.UploadProgram`). Each segment wants its own addressed
-    words.
+  - The build worker still walks the whole program for one segment's change,
+    though the upload writes only that segment's words
+    (`SdfProgram.TryAddRunsFrom`): the link copies every segment
+    (`SdfProgramSegments.Composition.Link`), admission keys every row
+    (`SdfFieldGraph.Admit`), the constructor validates and analyses every
+    instruction (`ValidatePackedContract`, `AnalyzeLipschitz`,
+    `ClassifyInstances`, `FindRootFrames`), the pack analyses and writes every
+    record (`SdfProgram.PackField`: `AnalyzeBounds`, `CompileRigidPlan`,
+    `CompilePartPrograms`; `SdfAppearance.Pack`), and the delta compares every
+    kept seat word for word. Each analysis kept with its segment, packed once
+    into the segment's own words, makes the worker's cost follow the change;
+    the analyses that read across segments (the root's step scales,
+    `ComposesByHardUnion`) are then the program's few words.
+  - A room that a top outgrows lays the stream again, and the next upload
+    compares and writes the program whole on the frame thread
+    (`SdfWorldTables.UploadProgram`'s write step, `GpuRegion.WriteRuns`). Rooms
+    grow by a quarter again past the top, so this is rare after boot, but a
+    boot that admits its bodies after its first program lays it twice. Laying
+    the grown stream into the region off the frame thread (the provisioning
+    thread already makes the larger region, `SdfWorldTables.TryReserveProgram`)
+    removes it.
+  - A segment's directory rows must ascend with its instance ordinals, so a
+    segment whose rows outgrow the gap between its neighbours is emitted again
+    at the top, and the directory lane fragments faster than the others; it is
+    bounded by the reseat rule (`SdfProgramSegments.MustReseat`), which costs a
+    whole emission.
   - The scene's screens and static placements are one segment
     (`WorldSceneEmitter.EmitSegments`' `SceneSegment`): a placement's
     response, a seat's route or the continuum's presentation emits every

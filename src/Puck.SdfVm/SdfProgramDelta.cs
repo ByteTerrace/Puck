@@ -110,15 +110,18 @@ public sealed class SdfProgramDelta {
             mergeGap: GpuRegion.StagedMergeGapWords
         );
 
-        // A program that shares the earlier one's field shares its field words, so only the appearance section can
-        // differ. Where the field's length moved, the appearance section starts at another word and is owed whole.
-        var field = to.FieldWords.Length;
+        // Two programs seated at the same rooms name their runs from their seats (SdfProgram.TryAddRunsFrom). Otherwise a
+        // program that shares the earlier one's field shares its field words, so only the appearance section can differ,
+        // and where the field's length moved the appearance section starts at another word and is owed whole.
+        if (!to.TryAddRunsFrom(previous: from, runs: runs)) {
+            var field = to.FieldWords.Length;
 
-        if (!to.SharesField(other: from)) { _ = runs.AddDifferences(current: to.FieldWords, previous: from.FieldWords); }
-        if (from.FieldWords.Length == field) {
-            _ = runs.AddDifferences(current: to.ShadingWords, previous: from.ShadingWords, startWord: field);
-        } else {
-            runs.Add(length: to.ShadingWords.Length, start: field);
+            if (!to.SharesField(other: from)) { _ = runs.AddDifferences(current: to.FieldWords, previous: from.FieldWords); }
+            if (from.FieldWords.Length == field) {
+                _ = runs.AddDifferences(current: to.ShadingWords, previous: from.ShadingWords, startWord: field);
+            } else {
+                runs.Add(length: to.ShadingWords.Length, start: field);
+            }
         }
 
         return new SdfProgramDelta(

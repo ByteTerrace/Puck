@@ -5,44 +5,61 @@ public sealed partial class SdfProgram {
     /// statement of the bound table's place; the kernels read the same sum as <c>SDF_PROGRAM_BOUNDS_OFFSET</c>, which
     /// <c>SdfIsaHlsl</c> generates beside the lanes and counts it adds.</summary>
     /// <param name="dataOffset">The data table's vector (the header's data offset lane).</param>
-    /// <param name="instructions">The instruction count (the header's instruction count lane).</param>
+    /// <param name="instructions">The instruction rows the header declares (its instruction count lane).</param>
     /// <returns>The bound table's first vector.</returns>
     public static int BoundsVectorOf(int dataOffset, int instructions) => (dataOffset + (InstructionDataVectors * instructions));
-    // The packed stream's field sections in vectors, from the counts that size them: the one statement of the field's
-    // layout. The constructor packs at these offsets from a program's exact counts, and SdfProgramBuilder.MeasureCapacity
-    // bounds PartCompilationWordCapacity from upper counts it reads off the builder, so a capacity probe never packs. No
-    // appearance count sizes a field section: the appearance section follows the part programs (SdfAppearance.VectorsOf).
+    // The packed stream's field sections in vectors: the one statement of the field's layout. The tables the kernels find
+    // from the header's counts (the instruction rows, their data and bounds, the segment directory, the instance directory
+    // and the world-segment list after it) stand where those counts put them; every table after them is found by an
+    // absolute vector the stream carries (the rigid plan's directory in the segment header, the part table in the
+    // instance header, every heap record in the row or entry that names it), so its place is the layout's to choose.
+    //
+    // Rows and DirectoryRows are the rows the header and the segment header declare, Instances the instance count the
+    // instance header declares, InstanceRoom the instance rows reserved after the directory (the world-segment list's
+    // header lies inside that reserve when the count is below it, and moves with the count), and HeapVectors the field
+    // heap's size. A program packed at its own counts declares its exact counts with InstanceRoom = Instances; one packed
+    // at a composition's seats declares the rooms SdfProgramSegments provisioned (SdfProgramPlacement), so a segment that
+    // comes or goes moves no table base. The appearance section follows the heap (SdfAppearance.Pack).
     internal readonly record struct Layout(
-        int Instructions,
-        int Segments,
+        int Rows,
+        int DirectoryRows,
         int Instances,
+        int InstanceRoom,
         int WorldSegments,
-        int RigidLeaves,
-        int ConvexPolygonVectors,
-        int SweepCurves,
-        int PathEdges
+        int HeapVectors
     ) {
-        public int DataOffset => (ProgramHeaderVectors + Instructions);
-        public int BoundsOffset => BoundsVectorOf(dataOffset: DataOffset, instructions: Instructions);
-        public int SegmentOffset => (BoundsOffset + (BoundRecordVectors * Instructions));
-        public int InstanceOffset => ((SegmentOffset + DirectoryHeaderVectors) + (BoundRecordVectors * Segments));
-        public int WorldSegmentOffset => ((InstanceOffset + DirectoryHeaderVectors) + (BoundRecordVectors * Instances));
-        public int RigidPlanOffset => ((WorldSegmentOffset + DirectoryHeaderVectors) + WorldSegments);
-        public int ConvexPolygonOffset => ((RigidPlanOffset + Segments) + (3 * RigidLeaves));
-        public int SweepOffset => (ConvexPolygonOffset + ConvexPolygonVectors);
-        public int PathOffset => (SweepOffset + (SweepCurveVectorsPerEntry * SweepCurves));
-        public int PartProgramOffset => checked((PathOffset + (2 * PathEdges)));
+        public int DataOffset => (ProgramHeaderVectors + Rows);
+        public int BoundsOffset => BoundsVectorOf(dataOffset: DataOffset, instructions: Rows);
+        public int SegmentOffset => checked((BoundsOffset + (BoundRecordVectors * Rows)));
+        public int InstanceOffset => checked(((SegmentOffset + DirectoryHeaderVectors) + (BoundRecordVectors * DirectoryRows)));
+        public int WorldSegmentOffset => checked(((InstanceOffset + DirectoryHeaderVectors) + (BoundRecordVectors * Instances)));
+        public int RigidPlanOffset => checked((((InstanceOffset + DirectoryHeaderVectors) + (BoundRecordVectors * InstanceRoom)) + DirectoryHeaderVectors + WorldSegments));
+        public int PartProgramOffset => checked((RigidPlanOffset + DirectoryRows));
+        public int HeapOffset => checked(((PartProgramOffset + 1) + InstanceRoom));
+        public int MaterialOffset => checked((HeapOffset + HeapVectors));
 
-        // This layout with the counts only analysis decides at their ceilings: world segments at the segments, and rigid
-        // leaves at two per shape (a leaf and its fold extension). A capacity read from it holds every emission of the
-        // same tables, however a later one's analysis falls, as the part programs' reserve below does for compilation.
-        public Layout AtAnalysisCeilings(int shapes) => (this with { RigidLeaves = checked((2 * shapes)), WorldSegments = Segments });
-
-        // A probe cannot rely on shared or ineligible parts staying that way in every later emission. Each leaf needs
-        // at least ResetPoint + ShapeBlend, so its shared record plus placement binding consume at most Instructions
-        // vectors in total, even if no two placements share geometry. The appearance section follows the part programs.
-        public int PartCompilationWordCapacity(int reservedPathWords, int appearanceVectors) => checked((((PartProgramOffset + ((Instances == 0)
-            ? 0
-            : ((1 + Instances) + Instructions)) + appearanceVectors) * WordsPerVector) + reservedPathWords));
+        // The layout of a program of this many instances packed at a placement's rooms.
+        public static Layout At(SdfProgramPlacement placement, int instances) => new(
+            DirectoryRows: placement.DirectoryRows,
+            HeapVectors: placement.HeapVectors,
+            InstanceRoom: placement.Instances,
+            Instances: instances,
+            Rows: placement.Rows,
+            WorldSegments: 0
+        );
+        // The most a program of these counts packs, with every count only analysis decides at its ceiling: a world segment
+        // per directory segment, and the heap at the bound HeapVectorBoundOf states for its instructions and side tables.
+        // A capacity read from it holds every emission of the same tables, however a later one's analysis falls.
+        public static Layout Ceiling(int instructions, int segments, int instances, int heapVectors) => new(
+            DirectoryRows: segments,
+            HeapVectors: heapVectors,
+            InstanceRoom: instances,
+            Instances: instances,
+            Rows: instructions,
+            WorldSegments: segments
+        );
+        // The words a capacity probe reserves for a stream of this layout and an appearance section of these vectors, with
+        // the path words a probe reserves beyond the paths declared.
+        public int CapacityWords(int appearanceVectors, int reservedPathWords) => checked((((MaterialOffset + appearanceVectors) * WordsPerVector) + reservedPathWords));
     }
 }
