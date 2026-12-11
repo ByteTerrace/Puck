@@ -101,8 +101,10 @@ internal sealed class SdfProgramPlacement {
             if ((left == Spans.Length) || (right == other.Spans.Length)) { return ((left == Spans.Length) && (right == other.Spans.Length)); }
             var (mine, theirs) = (Spans[left++], other.Spans[right++]);
 
-            if ((mine.InstanceBase != theirs.InstanceBase) || (mine.InstanceCount != theirs.InstanceCount) || (mine.RowBase != theirs.RowBase) ||
-                (mine.DirectoryBase != theirs.DirectoryBase) || (mine.HeapBase != theirs.HeapBase)) {
+            // The lengths are compared with the bases: a delta compares the words of a seat both programs hold exactly, so a
+            // program that took another's field must hold each field seat at the extent the field's words were packed at.
+            if ((mine.InstanceBase != theirs.InstanceBase) || (mine.InstanceCount != theirs.InstanceCount) || (mine.RowBase != theirs.RowBase) || (mine.Rows != theirs.Rows) ||
+                (mine.DirectoryBase != theirs.DirectoryBase) || (mine.DirectoryRows != theirs.DirectoryRows) || (mine.HeapBase != theirs.HeapBase) || (mine.HeapVectors != theirs.HeapVectors)) {
                 return false;
             }
         }

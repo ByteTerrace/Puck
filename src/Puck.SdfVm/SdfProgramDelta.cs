@@ -110,10 +110,24 @@ public sealed class SdfProgramDelta {
             mergeGap: GpuRegion.StagedMergeGapWords
         );
 
-        // Two programs seated at the same rooms name their runs from their seats (SdfProgram.TryAddRunsFrom). Otherwise a
-        // program that shares the earlier one's field shares its field words, so only the appearance section can differ,
-        // and where the field's length moved the appearance section starts at another word and is owed whole.
+        // Two programs seated at the same rooms name their runs from their seats (SdfProgram.TryAddRunsFrom). A seated
+        // program owes a seat it vacated nothing, so the tables keep the words a departed segment left there and the
+        // earlier program's own words are not what the tables hold: a stream that cannot name its runs from the seats (its
+        // rooms moved, the seats started over, or one side is not seated) is owed whole. Two programs packed at their own
+        // counts are compared: one that shares the earlier one's field shares its field words, so only the appearance
+        // section can differ, and where the field's length moved the appearance section starts at another word and is
+        // owed whole.
         if (!to.TryAddRunsFrom(previous: from, runs: runs)) {
+            if (from.Seated || to.Seated) {
+                runs.Add(length: to.WordCount, start: 0);
+                return new SdfProgramDelta(
+                    changes: changes,
+                    earlier: Earlier(after: after, changes: changes, from: from, runs: runs, to: to),
+                    from: from,
+                    runs: runs,
+                    to: to
+                );
+            }
             var field = to.FieldWords.Length;
 
             if (!to.SharesField(other: from)) { _ = runs.AddDifferences(current: to.FieldWords, previous: from.FieldWords); }

@@ -338,12 +338,13 @@ public sealed class SdfProgramSegments {
     }
     // The directory rows free for a segment at an instance ordinal: past the directory of every held segment with instances
     // below it and before that of every one above it, so the segment directory ascends with the instance ordinals
-    // (SdfProgramPlacement's invariant). The segment `moving` is left out. An upper end of int.MaxValue has none above.
+    // (SdfProgramPlacement's invariant). The segment `moving` is left out, and so is one that takes no directory row, which
+    // stands nowhere in the directory. An upper end of int.MaxValue has none above.
     private (int Lower, int Upper) DirectoryGap(int instanceBase, Held? moving) {
         var (lower, upper) = (0, int.MaxValue);
 
         foreach (var held in m_held.Values) {
-            if (ReferenceEquals(objA: held, objB: moving) || !held.Laned || (held.Content.InstanceCount == 0)) { continue; }
+            if (ReferenceEquals(objA: held, objB: moving) || !held.Laned || (DirectoryOf(content: held.Content) == 0)) { continue; }
             if (held.Content.InstanceBase < instanceBase) {
                 lower = Math.Max(val1: lower, val2: (held.DirectoryBase + DirectoryOf(content: held.Content)));
             } else {
