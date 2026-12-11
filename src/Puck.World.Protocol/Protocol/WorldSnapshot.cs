@@ -130,11 +130,11 @@ public readonly record struct EntitySnapshot(
 /// <param name="Entries">The active entries this tick (one <see cref="EntitySnapshot"/> per drawn body). The memory is
 /// borrowed scratch the next snapshot overwrites: a consumer copies what it keeps.</param>
 /// <param name="Authority">The authority identity every entry belongs to.</param>
-/// <param name="FieldCells">Field-lattice writes and typed document-cell values since the previous snapshot.
-/// A primer carries every streamed document cell, and every lattice cell when <paramref name="FieldsFull"/> is set.
-/// The memory is borrowed scratch the next snapshot overwrites: a consumer copies what it keeps.</param>
-/// <param name="FieldsFull"><see langword="true"/> when <paramref name="FieldCells"/> carries every cell (a primer or a
-/// resync), so a mirror replaces rather than patches.</param>
+/// <param name="Fields">The field-lattice cells moved since the previous snapshot, as runs by field ordinal; a primer or
+/// a resync carries every cell (<see cref="WorldFieldChanges.Full"/>). The columns are borrowed scratch the next snapshot
+/// overwrites: a consumer copies what it keeps.</param>
+/// <param name="DocumentCells">Typed document-cell values since the previous snapshot; a primer carries every streamed
+/// document cell. The memory is borrowed scratch the next snapshot overwrites: a consumer copies what it keeps.</param>
 /// <param name="EngineTick">The engine-tick coordinate <see cref="Tick"/> completed at — what a presentation-side
 /// reader (a HUD binding, a gait driver) must pass to evaluate a <c>StateAdvance</c> row's live value; never derived
 /// from <see cref="Tick"/> at a simulation rate.</param>
@@ -163,8 +163,8 @@ public readonly record struct WorldSnapshot(
     ulong StepTicks,
     ReadOnlyMemory<EntitySnapshot> Entries,
     string Authority = "",
-    ReadOnlyMemory<FieldCellDelta> FieldCells = default,
-    bool FieldsFull = false,
+    WorldFieldChanges Fields = default,
+    ReadOnlyMemory<DocumentCellDelta> DocumentCells = default,
     ulong EngineTick = 0UL,
     ReadOnlyMemory<WorldInputPublication> Inputs = default,
     ReadOnlyMemory<WorldSolidScale> SolidScales = default,
@@ -185,16 +185,14 @@ public readonly record struct WorldSnapshot(
         return false;
     }
 }
-/// <summary>One lattice or typed document-cell write carried on a snapshot.</summary>
-/// <param name="Cell">The lattice cell index (z, then layer, then x), or declared document-cell ordinal.</param>
-/// <param name="Field">The field's index within its named region.</param>
-/// <param name="Raw">The cell's value, raw Q48.16 bits.</param>
-/// <param name="Row">A document row ordinal for a typed state cell, or -1 for a field-lattice cell.</param>
-/// <param name="Image">The stored cell. A cell index of -1 starts a replacement row with Raw cells.</param>
-/// <param name="Region">The physical region's topology identity; empty for a document-cell write.</param>
-/// <param name="FieldName">The field's globally unique row identity; empty for a document-cell write.</param>
+/// <summary>One typed document-cell write carried on a snapshot: a stored cell of a document row, or the header that
+/// starts a replacement of the row's cells.</summary>
+/// <param name="Row">The document row's catalog ordinal.</param>
+/// <param name="Cell">The cell's position in the row, or -1 for a replacement header.</param>
+/// <param name="Raw">A replacement header's cell count; zero for a stored cell.</param>
+/// <param name="Image">The stored cell; default for a header.</param>
 /// <param name="Observation">A restricted row header's observable count, backs and cell traits.</param>
-public readonly record struct FieldCellDelta(int Cell, byte Field, long Raw, int Row = -1, ArenaCellImage Image = default, string Region = "", string FieldName = "", WorldObservedRow? Observation = null);
+public readonly record struct DocumentCellDelta(int Row, int Cell, long Raw = 0L, ArenaCellImage Image = default, WorldObservedRow? Observation = null);
 /// <summary>One entity's submitted intent for a tick — the client's inbound movement currency for a body it drives (a
 /// connection carries up to four per tick, one per local seat). The server resolves the intent against the body's live
 /// tape and server-side producer in <c>NextIntent</c> precedence. Timed admission derives the held overlay from the

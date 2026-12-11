@@ -839,48 +839,11 @@ public sealed partial class WorldDocument {
 
     private WorldSnapshot FinishSnapshot(ulong tick, ulong stepTicks, SnapshotCarrier carrier, int count, bool cells = true) {
         var consumeContinuity = carrier.ConsumesContinuity;
-        var fieldsFull = (cells && !consumeContinuity);
-        var latticeDeltas = m_latticeSnapshotDeltas;
-
-        latticeDeltas.Clear();
-        var regions = Host.Population.FieldRegions;
-
-        for (var regionIndex = 0; (cells && (regionIndex < regions.Count)); regionIndex++) {
-            var region = regions[regionIndex];
-            var deltas = region.Lattice.TakeDeltas(full: !consumeContinuity, isFull: out var regionFull);
-
-            fieldsFull |= regionFull;
-            foreach (var delta in deltas) {
-                latticeDeltas.Add(item: new FieldCellDelta(Cell: delta.Cell, Field: delta.Field, Raw: delta.Raw,
-                    Region: region.Name, FieldName: region.Lattice.Input.Fields[delta.Field].Name));
-            }
-        }
-        // FieldsFull replaces the entire physical image, so a region requesting a primer also republishes
-        // the other regions even when their cells did not move this tick.
-        if (fieldsFull && consumeContinuity && (Host.Population.FieldRegions.Count > 1)) {
-            latticeDeltas.Clear();
-            for (var regionIndex = 0; (regionIndex < regions.Count); regionIndex++) {
-                var region = regions[regionIndex];
-
-                foreach (var delta in region.Lattice.TakeDeltas(full: true, isFull: out _)) {
-                    latticeDeltas.Add(item: new FieldCellDelta(Cell: delta.Cell, Field: delta.Field, Raw: delta.Raw,
-                        Region: region.Name, FieldName: region.Lattice.Input.Fields[delta.Field].Name));
-                }
-            }
-        }
-        // The kernel's own delta shape carries no Puck.World.Protocol reference; the wire shape is minted here,
-        // the one caller that needs both.
+        var fields = (cells ? TakeFieldRuns(buffer: carrier.Fields, consumes: consumeContinuity) : default);
         var wholeCells = (cells && Host.TakeWholeCells(primer: !consumeContinuity));
-        var stateCells = (cells ? Host.PublishedCellCount(full: wholeCells) : 0);
-        var cellCount = (latticeDeltas.Count + stateCells);
+        var documentCells = carrier.ReserveCells(count: (cells ? Host.PublishedCellCount(full: wholeCells) : 0));
 
-        var fieldCells = carrier.ReserveCells(count: cellCount);
-
-        for (var index = 0; (index < latticeDeltas.Count); index++) {
-            fieldCells.Span[index] = latticeDeltas[index];
-        }
-
-        if (cells) { Host.CopyPublishedCells(fieldCells.Span[latticeDeltas.Count..], full: wholeCells); }
+        if (cells) { Host.CopyPublishedCells(documentCells.Span, full: wholeCells); }
 
         return new WorldSnapshot(
             Tick: tick,
@@ -891,8 +854,8 @@ public sealed partial class WorldDocument {
                 start: 0
             ),
             Authority: Host.AuthorityIdentity,
-            FieldCells: fieldCells,
-            FieldsFull: fieldsFull,
+            Fields: fields,
+            DocumentCells: documentCells,
             EngineTick: Host.CompletedEngineTicks,
             Inputs: Host.Input.Publish(),
             InputAnswers: Host.Input.Answers(),
@@ -998,8 +961,33 @@ public sealed partial class WorldDocument {
 
     private readonly SnapshotCarrier m_tickCarrier = new(consumesContinuity: true);
     private readonly SnapshotCarrier m_primerCarrier = new(consumesContinuity: false);
-    private readonly List<FieldCellDelta> m_latticeSnapshotDeltas = [];
     private int[] m_snapshotOffsets = [];
+    // The authority tick-stream serial of the last tick take (WorldFieldChanges.Serial), moved once a tick take, and how
+    // many primers were taken since it (WorldFieldChanges.Sequence).
+    private long m_fieldSerial = 1L;
+    private long m_fieldPrimers;
+
+    // Takes the lattice runs a snapshot carries into its carrier's columns (WorldFieldTakes.Take). A tick take moves the
+    // serial by one, so the takes a stream hands on run without a gap, and starts the primer count over; a primer carries
+    // the serial of the last tick take and its place among the primers since. Only tick takes schedule a renewal: before
+    // the serial could wrap, the population renews its catalog's identity (readers share nothing they shared before, and
+    // a stream crosses it as any catalog change) and the serial starts over.
+    private WorldFieldChanges TakeFieldRuns(WorldFieldChangeBuffer buffer, bool consumes) {
+        var population = Host.Population;
+
+        if (consumes) {
+            if (m_fieldSerial >= (long.MaxValue - 1L)) {
+                population.RenewFieldCatalog();
+                m_fieldSerial = 1L;
+            }
+            m_fieldSerial++;
+            m_fieldPrimers = 0L;
+        } else {
+            m_fieldPrimers++;
+        }
+        return WorldFieldTakes.Take(buffer: buffer, catalog: population.FieldCatalog, consumes: consumes, lattices: population.FieldLattices,
+            sequence: (consumes ? 0L : m_fieldPrimers), serial: m_fieldSerial);
+    }
 
     private SnapshotRows? m_snapshotRows;
 
@@ -1040,8 +1028,11 @@ public sealed partial class WorldDocument {
             if (storage.Entries.Length < capacity) { storage.Entries = new EntitySnapshot[capacity]; }
             if (storage.State.Length < (capacity * stateSlots)) { storage.State = new long[(capacity * stateSlots)]; }
         }
-        // Returns the first count cells of this carrier's cell storage, growing it to the next power of two when short.
-        public Memory<FieldCellDelta> ReserveCells(int count) {
+        // The columns this carrier's lattice runs are taken into.
+        public WorldFieldChangeBuffer Fields => m_storage.Fields;
+
+        // Returns the first count document cells of this carrier's storage, growing it to the next power of two when short.
+        public Memory<DocumentCellDelta> ReserveCells(int count) {
             var cells = m_storage.Cells;
 
             _ = ArrayCapacity.EnsureScratch(ref cells, count);
@@ -1052,9 +1043,7 @@ public sealed partial class WorldDocument {
         public bool Lends(ReadOnlyMemory<EntitySnapshot> entries) =>
             (System.Runtime.InteropServices.MemoryMarshal.TryGetArray(memory: entries, segment: out var segment) &&
             ReferenceEquals(objA: segment.Array, objB: m_storage.Entries));
-        public bool LendsCells(ReadOnlyMemory<FieldCellDelta> cells) =>
-            !cells.IsEmpty && System.Runtime.InteropServices.MemoryMarshal.TryGetArray(memory: cells, segment: out var segment) &&
-            ReferenceEquals(objA: segment.Array, objB: m_storage.Cells);
+        public bool LendsCells(in WorldSnapshot snapshot) => m_storage.HoldsCells(snapshot: in snapshot);
 
         public WorldSnapshotStorage Surrender() {
             var surrendered = m_storage;

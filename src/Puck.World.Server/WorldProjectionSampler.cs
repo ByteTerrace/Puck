@@ -4,12 +4,14 @@ using Puck.World.Protocol;
 namespace Puck.World.Server;
 
 /// <summary>Reduces full-rate authority snapshots to an independently authored remote-projection cadence. Skipped
-/// field writes are coalesced by cell and field, the latest write winning; one-shot teleport/correction hints are
-/// retained by entity generation. The returned image is therefore self-contained for the elapsed interval rather
-/// than merely the last tick sampled.</summary>
+/// lattice writes are coalesced per field into a value page and a bit a cell, the latest write winning, and come out in
+/// canonical order (field ordinal, then cell) with no sort; skipped document-cell writes are coalesced by row and cell;
+/// one-shot teleport/correction hints are retained by entity generation. The returned image is therefore
+/// self-contained for the elapsed interval rather than merely the last tick sampled.</summary>
 /// <remarks>One sampler is one stream generation's history: a cut replaces it, so nothing it accumulated outlives the
 /// generation it was accumulated for. Within a generation ticks never go back, and a snapshot at the tick last observed
-/// (a paused world's administrative edit) is accepted in record order, charged no time and delivered at once.</remarks>
+/// (a paused world's administrative edit) is accepted in record order, charged no time and delivered at once. The image
+/// it returns borrows the sampler's columns until its next projection.</remarks>
 public sealed class WorldProjectionSampler {
     private ulong m_accumulatedStepTicks;
     private bool m_hasDeliveredSnapshot;
@@ -18,9 +20,14 @@ public sealed class WorldProjectionSampler {
     private bool m_pendingFieldsFull;
     private ulong m_updateTicks;
 
-    private readonly Dictionary<(string Region, string Name, int Row, int Cell, byte Field), FieldCellDelta> m_pendingFields = [];
-    // The keys of m_pendingFields by row, in the order they were added.
-    private readonly Dictionary<int, List<(string Region, string Name, int Row, int Cell, byte Field)>> m_pendingRows = [];
+    // The catalog the pending fields are keyed by, and each field's writes since the last image (the latest value of each
+    // written cell) by its ordinal in it.
+    private WorldFieldCatalog? m_catalog;
+    private WorldFieldCellPage?[] m_pendingLattice = [];
+    private readonly WorldFieldChangeBuffer m_composed = new();
+    private readonly Dictionary<(int Row, int Cell), DocumentCellDelta> m_pendingCells = [];
+    // The keys of m_pendingCells by row, in the order they were added.
+    private readonly Dictionary<int, List<(int Row, int Cell)>> m_pendingRows = [];
     private readonly Dictionary<int, (int Generation, EntityContinuity Hint)> m_pendingContinuity = [];
     private float m_updateSeconds = float.NaN;
 
@@ -35,30 +42,66 @@ public sealed class WorldProjectionSampler {
 
     private void Accumulate(in WorldSnapshot snapshot, ulong elapsedTicks) {
         m_accumulatedStepTicks = m_accumulatedStepTicks.AddSaturating(right: elapsedTicks);
-
-        if (snapshot.FieldsFull) {
-            m_pendingFields.Clear();
-            ClearPendingRows();
-            m_pendingFieldsFull = true;
-        }
-        foreach (var delta in snapshot.FieldCells.Span) {
-            // A whole row's write supersedes every pending write to that row, in any region: the row's own key list
-            // names them, so a full image of many rows costs one pass over its deltas, not one over the pending set per row.
-            if ((delta.Row >= 0) && (delta.Cell == -1) && m_pendingRows.TryGetValue(key: delta.Row, value: out var superseded)) {
-                foreach (var pending in superseded) { _ = m_pendingFields.Remove(key: pending); }
+        AccumulateFields(fields: snapshot.Fields);
+        foreach (var delta in snapshot.DocumentCells.Span) {
+            // A whole row's write supersedes every pending write to that row: the row's own key list names them, so a
+            // full image of many rows costs one pass over its deltas, not one over the pending set per row.
+            if ((delta.Cell == -1) && m_pendingRows.TryGetValue(key: delta.Row, value: out var superseded)) {
+                foreach (var pending in superseded) { _ = m_pendingCells.Remove(key: pending); }
                 superseded.Clear();
             }
-            var key = (delta.Region, delta.FieldName, delta.Row, delta.Cell, delta.Field);
+            var key = (delta.Row, delta.Cell);
 
-            if (m_pendingFields.TryAdd(key: key, value: delta)) {
+            if (m_pendingCells.TryAdd(key: key, value: delta)) {
                 if (!m_pendingRows.TryGetValue(key: delta.Row, value: out var keys)) {
                     m_pendingRows[delta.Row] = keys = [];
                 }
                 keys.Add(item: key);
             } else {
-                m_pendingFields[key] = delta;
+                m_pendingCells[key] = delta;
             }
         }
+    }
+    // Coalesces one snapshot's lattice runs into the pending pages. A full image replaces every pending write; runs under
+    // another catalog than the pending writes' carry those writes over to it by address.
+    private void AccumulateFields(in WorldFieldChanges fields) {
+        if ((fields.Catalog is { } catalog) && !ReferenceEquals(objA: catalog, objB: m_catalog)) { Recatalog(catalog: catalog); }
+        if (fields.Full) {
+            ClearPendingLattice();
+            m_pendingFieldsFull = true;
+        }
+
+        var cells = fields.Cells.Span;
+        var values = fields.Values.Span;
+
+        foreach (ref readonly var run in fields.Runs.Span) {
+            if (((uint)run.Field) >= ((uint)m_pendingLattice.Length)) { continue; }
+            var pending = (m_pendingLattice[run.Field] ??= new WorldFieldCellPage());
+            var source = values.Slice(start: run.ValueStart, length: run.Count);
+
+            if (run.Dense) {
+                pending.Cells = run.Count;
+                for (var cell = 0; (cell < run.Count); cell++) { pending.Set(cell: cell, raw: source[cell]); }
+                continue;
+            }
+            for (var index = 0; (index < run.Count); index++) { pending.Set(cell: cells[(run.CellStart + index)], raw: source[index]); }
+        }
+    }
+    private void Recatalog(WorldFieldCatalog catalog) {
+        var held = m_catalog;
+        var pending = m_pendingLattice;
+
+        m_catalog = catalog;
+        m_pendingLattice = new WorldFieldCellPage?[catalog.Count];
+        if (held is null) { return; }
+        for (var ordinal = 0; (ordinal < catalog.Count); ordinal++) {
+            var before = held.Addresses.IndexOf(value: catalog[ordinal]);
+
+            if (before >= 0) { m_pendingLattice[ordinal] = pending[before]; }
+        }
+    }
+    private void ClearPendingLattice() {
+        foreach (var pending in m_pendingLattice) { pending?.Clear(); }
     }
 
     // Keeps each row's list for the next interval's writes to it.
@@ -80,7 +123,8 @@ public sealed class WorldProjectionSampler {
         }
     }
     private void ClearAccumulation() {
-        m_pendingFields.Clear();
+        ClearPendingLattice();
+        m_pendingCells.Clear();
         ClearPendingRows();
         m_pendingFieldsFull = false;
         m_pendingContinuity.Clear();
@@ -93,37 +137,49 @@ public sealed class WorldProjectionSampler {
                 : ApplyContinuity(entries, m_pendingContinuity);
         }
 
-        var fields = snapshot.FieldCells;
+        var cells = snapshot.DocumentCells;
 
-        if (m_pendingFields.Count != 0) {
-            var combined = m_pendingFields.Values.ToArray();
+        if (m_pendingCells.Count != 0) {
+            var combined = m_pendingCells.Values.ToArray();
 
             Array.Sort(
                 array: combined,
-                comparison: static (left, right) => {
-                    var region = StringComparer.Ordinal.Compare(x: left.Region, y: right.Region);
-
-                    if (region != 0) { return region; }
-                    var row = left.Row.CompareTo(value: right.Row);
-
-                    if (row != 0) { return row; }
-                    return LexicographicOrder.Compare(
-                        leftPrimary: left.Cell,
-                        leftSecondary: left.Field,
-                        rightPrimary: right.Cell,
-                        rightSecondary: right.Field
-                    );
-                }
+                comparison: static (left, right) => LexicographicOrder.Compare(
+                    leftPrimary: left.Row,
+                    leftSecondary: left.Cell,
+                    rightPrimary: right.Row,
+                    rightSecondary: right.Cell
+                )
             );
-            fields = combined;
+            cells = combined;
         }
 
         return snapshot with {
+            DocumentCells = cells,
             Entries = entries,
-            FieldCells = fields,
-            FieldsFull = m_pendingFieldsFull,
+            Fields = ComposeFields(),
             StepTicks = m_accumulatedStepTicks,
         };
+    }
+    // The pending lattice writes as runs in canonical order: a dense plane for a field whose every cell was written, and
+    // otherwise its written cells in ascending order.
+    private WorldFieldChanges ComposeFields() {
+        m_composed.Clear();
+        for (var ordinal = 0; (ordinal < m_pendingLattice.Length); ordinal++) {
+            if ((m_pendingLattice[ordinal] is not { Count: > 0 } pending)) { continue; }
+            if ((pending.Cells > 0) && (pending.Count == pending.Cells)) {
+                pending.Values[..pending.Cells].CopyTo(destination: m_composed.AppendDense(count: pending.Cells, field: ordinal));
+                continue;
+            }
+            var values = m_composed.AppendSparse(cells: out var indices, count: pending.Count, field: ordinal);
+            var index = 0;
+
+            foreach (var cell in pending.Members) {
+                indices[index] = cell;
+                values[index++] = pending.Values[cell];
+            }
+        }
+        return m_composed.ToChanges(catalog: m_catalog, full: m_pendingFieldsFull);
     }
 
     internal static ReadOnlyMemory<EntitySnapshot> ApplyContinuity(ReadOnlyMemory<EntitySnapshot> entries,
@@ -167,7 +223,8 @@ public sealed class WorldProjectionSampler {
     /// <param name="snapshot">The next full-rate snapshot, at the tick last observed or later. One at the tick last
     /// observed elapsed no time: its <see cref="WorldSnapshot.StepTicks"/> is not charged to the cadence, and it is
     /// always due, since the edit it carries would otherwise wait on time a paused world never passes.</param>
-    /// <param name="projected">The self-contained sampled image when due; otherwise the default value.</param>
+    /// <param name="projected">The self-contained sampled image when due, whose lattice runs borrow the sampler's
+    /// columns until the next call; otherwise the default value.</param>
     /// <param name="due">Whether the image is owed now whatever the cadence, as the primer of a stream's new generation
     /// is.</param>
     /// <returns><see langword="true"/> when <paramref name="projected"/> should be delivered.</returns>

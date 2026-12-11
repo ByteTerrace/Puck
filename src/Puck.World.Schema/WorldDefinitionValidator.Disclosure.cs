@@ -147,6 +147,25 @@ public static partial class WorldDefinitionValidator {
             errors.Add(item: $"state row '{row.Name}': {KnowledgeShape}");
         }
     }
+    // A field grid is disclosed whole or not at all (docs/decisions/state-and-language.md, Disclosure): a recipient's
+    // document carries a field only when it reads the row whole (WorldStateDisclosure.FieldProjection), and a stream hands
+    // on a field's cells only then (WorldFieldStream). A cell policy on a field row, or on an ordered zone keyed over it,
+    // would withhold the whole field from every reader it restricts while reading as per-cell disclosure, so it is
+    // refused here rather than closed silently. Read over the authored rows, whose field rows the compiled state section
+    // composes again from the regions.
+    private static void RefuseFieldCellVisibility(WorldDefinition definition, WorldStateRow row, List<string> errors) {
+        if (row.Field is null) { return; }
+        // A field row is host-owned, so its storage would not even hold the column (ArenaLayout.DeclaresCellVisibility):
+        // the authored declaration is what is refused, rather than ignored.
+        if (row.CellVisibility || (row.Cells?.Any(predicate: static cell => cell?.Visibility is not null) == true)) {
+            errors.Add(item: $"state row '{row.Name}': a field row is disclosed whole or not at all, so it declares no cell visibility (cellVisibility or a cell's visibility); restrict the whole row with visibility instead.");
+        }
+        foreach (var zone in (definition.StateRaw?.World ?? [])) {
+            if ((zone?.EffectiveDomain is StateDomain.KeysOf { Ordered: true } keys) && (keys.Row == row.Name) && ArenaLayout.DeclaresCellVisibility(row: zone)) {
+                errors.Add(item: $"state row '{zone.Name}': an ordered zone over field row '{row.Name}' declares cell visibility, but a field row is disclosed whole or not at all; restrict the zone or the field row whole instead.");
+            }
+        }
+    }
     // The live audience row is keyed text: each cell's text is one canonical token, and a rule rewrites it. Every
     // recipient reads it whole (no row, cell or containing-zone policy can withhold a member), since who it admits
     // is otherwise a function of cells some recipient cannot see. WorldStateDisclosure.Allows admits no one through

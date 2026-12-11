@@ -187,6 +187,8 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
     /// <param name="row">The field row's name.</param>
     /// <returns>The delivered cells, or null when the view carries no such field.</returns>
     public WorldFieldCells? FieldCells(string region, string row) => m_view.FieldCells(region: region, row: row);
+    /// <summary>Gets a count that moves whenever <see cref="FieldCells"/> may answer another row object for a name.</summary>
+    public ulong FieldRowsGeneration => m_view.FieldRowsGeneration;
     /// <summary>Marks that the world this mirror reads has been replaced by another, so nothing a holder learned about the
     /// previous world's values carries over: its next <see cref="Install"/> installs a different world's document, not the
     /// next document of the same one.</summary>
@@ -405,7 +407,7 @@ public sealed partial class WorldStateMirror : IWorkCounterSource, IWorldClockSo
     }
     /// <summary>Refreshes the slots a snapshot image moved: the slots bound to rows whose values arrive beside the
     /// document rather than in it (a field row or a document row, whose cells the snapshot carries
-    /// (<see cref="WorldDocumentStateView.ApplyFieldCells"/>), or an action-state row), and every slot whose
+    /// (<see cref="WorldDocumentStateView.ApplyCells"/>), or an action-state row), and every slot whose
     /// trait-bearing cell has not come to rest, so an eased cell follows its clock until it rests.</summary>
     /// <param name="tick">The image's completed tick.</param>
     /// <param name="engineTick">The image's completed engine tick.</param>

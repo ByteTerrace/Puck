@@ -57,6 +57,36 @@ public sealed class DeliveryReviewLawTests {
         Assert.DoesNotContain(sink.Deltas, delta => delta.FieldName == "excludedField");
     }
 
+    /// <summary>A field grid is disclosed whole or not at all, so admitting one changes the recipient's document and owes
+    /// its stream a primer that carries the field whole: every cell, in a full image, under a catalog that now names it.
+    /// Before it, the stream carries nothing of the field.</summary>
+    [Fact]
+    public void AdmittingAFieldOwesAPrimerThatCarriesItWhole() {
+        var region = new WorldFieldsSection(Name: "ground",
+            Lattice: new WorldFieldLatticeDefinition(new DocumentVector3(0, 0, 0), 1, 2, 2, 2, StepEveryTicks: 1),
+            Fields: [new WorldFieldRow(Name: "publicField", Min: 0, Max: 100), new WorldFieldRow(Name: "admittedField", Min: 0, Max: 100)],
+            Reactions: [.. new[] { "publicField", "admittedField" }.Select(name =>
+                new WorldReaction.Transform(When: [], Then: [new WorldFieldWrite(Field: name, Op: WorldFieldWriteOp.Add, Value: 1)]))]);
+        var section = WorldFieldsSection.ToStateSection([region]);
+        section = section with { World = section.World!.Select(row => (row.Name.Value == "admittedField")
+            ? row with { Visibility = new StateVisibility(ReadersFrom: "readers") } : row)
+            .Append(new WorldStateRow(Name: CellName.Parse("readers"), Kind: CellKind.Text, Domain: StateDomain.Keys.Instance,
+                Cells: [new StateCell(CellName.Parse("allowed"), CellValue.Text("session:9:9"))])).ToArray() };
+        using var fixture = Fixtures.FreshServer(Document() with { StateRaw = section });
+        var sink = new SessionReplica();
+        using var observation = Observe(fixture, sink);
+
+        fixture.Step();
+        Assert.Contains(sink.Deltas, delta => delta.FieldName == "publicField");
+        Assert.DoesNotContain(sink.Deltas, delta => delta.FieldName == "admittedField");
+        sink.Deltas.Clear();
+        sink.Fulls.Clear();
+        fixture.Server.EnqueueMutation(new WorldMutation.UpsertStateCell(Principal.Console, "readers", "allowed", 0, WorldDocumentWriteKind.Set, Text: "session:0:1"));
+        Assert.True(fixture.Server.DrainAdministrative());
+        Assert.Contains(true, sink.Fulls);
+        Assert.Equal(8, sink.Deltas.Where(delta => delta.FieldName == "admittedField").Select(delta => delta.Cell).Distinct().Count());
+    }
+
     [Fact]
     public void ARestrictedAdministrativeWriteBeforeTheFirstTickCannotPoisonTheSharedImage() {
         using var fixture = Fixtures.FreshServer(Document());
@@ -280,7 +310,7 @@ public sealed class DeliveryReviewLawTests {
         var completing = records[records.FindLastIndex(record => record.Kind == (byte)WorldFederationResponse.Definition) + 1];
         Assert.Equal((byte)WorldFederationResponse.Snapshot, completing.Kind);
         Assert.True(WorldFederationCodec.TryDecodeSnapshot(completing.Body.AsSpan(WorldFederationCodec.StreamStampBytes), out var completed, out var failure), failure.ToString());
-        Assert.Contains(completed.FieldCells.ToArray(), delta => (delta.Row == 0) && (delta.Cell == -1) && (delta.Observation is not null));
+        Assert.Contains(completed.DocumentCells.ToArray(), delta => (delta.Row == 0) && (delta.Cell == -1) && (delta.Observation is not null));
     }
 
     // Every value, motion and observation header a replica's state view reads, in row order.

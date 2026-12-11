@@ -182,17 +182,29 @@ public static class WorldDisclosureComparison {
         var text = new StringBuilder();
         var invariant = CultureInfo.InvariantCulture;
 
-        text.Append(provider: invariant, handler: $"tick={snapshot.Tick} revision={snapshot.Revision} step={snapshot.StepTicks} engineTick={snapshot.EngineTick} authority={snapshot.Authority} full={snapshot.FieldsFull}");
+        text.Append(provider: invariant, handler: $"tick={snapshot.Tick} revision={snapshot.Revision} step={snapshot.StepTicks} engineTick={snapshot.EngineTick} authority={snapshot.Authority} full={snapshot.Fields.Full}");
         foreach (var entry in snapshot.Entries.Span) {
             text.Append(provider: invariant, handler: $" | body {entry.Index}.{entry.Generation} active={entry.Active} at=({entry.Position.X:R},{entry.Position.Y:R},{entry.Position.Z:R}) q=({entry.Orientation.X:R},{entry.Orientation.Y:R},{entry.Orientation.Z:R},{entry.Orientation.W:R}) heading={entry.Heading:R} color=({entry.BodyColor.X:R},{entry.BodyColor.Y:R},{entry.BodyColor.Z:R}) kit={entry.Kit} look={entry.Look} facts={entry.Facts} continuity={entry.Continuity} placement={entry.PlacementId} state=[{string.Join(separator: ",", values: entry.State.ToArray())}] wears=[{string.Join(separator: ",", values: entry.Wears.ToArray())}]");
         }
-        foreach (var cell in snapshot.FieldCells.Span) {
+        if (snapshot.Fields.Catalog is { } catalog) {
+            foreach (var address in catalog.Addresses) { text.Append(provider: invariant, handler: $" | catalog {address.Region}/{address.Field}"); }
+        }
+        var indices = snapshot.Fields.Cells.Span;
+        var values = snapshot.Fields.Values.Span;
+
+        foreach (var run in snapshot.Fields.Runs.Span) {
+            text.Append(provider: invariant, handler: $" | field {run.Field} dense={run.Dense} cells={run.Count}");
+            for (var index = 0; (index < run.Count); index++) {
+                text.Append(provider: invariant, handler: $" {(run.Dense ? index : indices[(run.CellStart + index)])}={values[(run.ValueStart + index)]}");
+            }
+        }
+        foreach (var cell in snapshot.DocumentCells.Span) {
             var value = cell.Image.Value;
             var spelled = (!value.HasValue ? "(none)"
                 : (value.Kind == Puck.State.CellKind.Vector) ? $"[{string.Join(separator: ",", values: value.AsVector.ToArray())}]"
                 : value.ToString());
 
-            text.Append(provider: invariant, handler: $" | cell row={cell.Row} cell={cell.Cell} field={cell.Field} raw={cell.Raw} region={cell.Region} name={cell.FieldName} image={cell.Image.Key}={spelled} {cell.Image.Behavior} {cell.Image.Clock}");
+            text.Append(provider: invariant, handler: $" | cell row={cell.Row} cell={cell.Cell} raw={cell.Raw} image={cell.Image.Key}={spelled} {cell.Image.Behavior} {cell.Image.Clock}");
         }
         foreach (var input in snapshot.Inputs.Span) {
             text.Append(provider: invariant, handler: $" | input {input.Owner.Describe()} body={input.Body}.{input.Generation} revision={input.Revision} epoch={input.Epoch} mapping={input.Mapping} sources={input.Sources.Length} seats={input.SeatStates.Length}");
