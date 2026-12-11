@@ -1131,6 +1131,7 @@ public class RulePlacementLawTests {
         }
 
         public Fact Read(WorldInputOperand operand) => throw new NotSupportedException();
+        public Fact Read(BodyFiringOperand operand) => throw new NotSupportedException();
         public Fact Read(PopulationOperand operand) => throw new NotSupportedException();
         public Fact Read(PhysicsQuiescentOperand operand) => throw new NotSupportedException();
         public Fact Read(ClockOperand operand) => throw new NotSupportedException();

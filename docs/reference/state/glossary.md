@@ -184,7 +184,7 @@ The record of what each rule's gate did last time. It makes Edge mode possible a
 A trigger mode in which a rule fires on every evaluation where its gate holds. [Learn more](rules.md#choose-level-or-edge).
 
 **local**<br/>
-A value a rule computes once per evaluation, before its gate. [Learn more](rules.md#the-parts-of-a-rule).
+A value a rule computes at most once per evaluation, when its gate or firing first needs it. [Learn more](rules.md#the-parts-of-a-rule).
 
 ## M
 

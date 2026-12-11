@@ -267,7 +267,13 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
             _ = seen.Add(item: ordinal);
         }
 
-        void Reach(int ordinal, RowReach reach) => reaches[ordinal] = (reaches.GetValueOrDefault(key: ordinal) | reach);
+        // A member's row read whole covers its cells under $each, so a judgement that reads it both ways (a firing that
+        // reads one cell and writes the row) reaches the member's bindings rather than every binding.
+        void Reach(int ordinal, RowReach reach) {
+            var reached = (reaches.GetValueOrDefault(key: ordinal) | reach);
+
+            reaches[ordinal] = (((reached & RowReach.Member) != RowReach.None) ? (reached & ~RowReach.MemberEach) : reached);
+        }
 
         var members = new Dictionary<int, int>();
 
@@ -358,7 +364,7 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
             text.Append(value: "; sweeps a set no version names");
         }
         if (Deadline is { } deadline) {
-            text.Append(value: $"; wakes at its {RuleFacts.Tick} deadline (gate conjunct {deadline.Token})");
+            text.Append(value: $"; wakes at its {RuleFacts.Tick} deadline (gate comparison {string.Join(separator: ',', values: deadline.Tokens)})");
         }
         if (ClockRows.Length > 0) {
             text.Append(value: "; wakes when ");
@@ -443,12 +449,21 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
 
         for (var index = 0; (index < rows.Length); index++) {
             var name = RowName(reader: reader, rowOrdinal: rows[index]);
+            var reach = (((reaches is not null) && (index < reaches.Length)) ? (reaches[index] & ~RowReach.Members) : RowReach.Any);
 
-            names[index] = (((reaches is not null) && (index < reaches.Length) && ((reaches[index] & ~RowReach.Members) == RowReach.Each))
-                ? (name + "[$each]")
-                : (((reaches is not null) && (index < reaches.Length) && (reaches[index] == RowReach.Member)) ? (name + "(member)") : name));
+            names[index] = (name + Spelling(reach: reach));
         }
         Puck.Abstractions.Text.NameRuns.Append(names: names, text: text);
+
+        // The binding a move of the row wakes: the one under its key, the member's (whole, under $each, or keyed by
+        // $member), or every binding for a row read any other way.
+        static string Spelling(RowReach reach) => reach switch {
+            RowReach.Each => "[$each]",
+            RowReach.Member => "(member)",
+            RowReach.MemberEach => "(member)[$each]",
+            RowReach.MemberKey => "[$member]",
+            _ => string.Empty,
+        };
     }
     private static string RowName(IStateReader reader, int rowOrdinal) {
         var descriptors = reader.Catalog.Descriptors;

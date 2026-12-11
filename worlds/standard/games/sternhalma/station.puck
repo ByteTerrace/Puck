@@ -9,14 +9,7 @@
 // per station (its board's creation and placement and its pool of marbles), what it holds for every station, and the
 // rules, which sweep the stations (`$member` a station's place in the world's list) as the game's own rules sweep their
 // tables, station i playing table i.
-//
-//   import "../standard/games/sternhalma/station"
-//   sternhalmaStationSet()                                               // at the world's top level: the marbles' looks and kit
-//   prototypes { sternhalmaStationPrototype(station: s, index: i)  sternhalmaStationPrototypes() }
-//   placements { sternhalmaStationBoard(station: s, index: i, game: g) }  // each station's; g the game's catalog row
-//   state { sternhalmaStationHoles(count: n)  world { sternhalmaStationState(stations: ss) } }
-//   sternhalmaStationRules(game: g)                                       // after gameStationRules
-//   commands: sternhalmaCommands(ss)
+// A room of stations takes it by listing `sternhalmaStationGame` (../../game-station-set.puck).
 //
 // The board is a creation of its own a millimetre over the glass, which the station's board placement wears while it
 // shows Sternhalma; the placement also anchors the station's star (`sternhalmaBoard<i>`) the marbles are posed on, so the
@@ -32,7 +25,7 @@
 // another of its own, changes the selection, and the cancel button lets it go, or passes with nothing selected. A drag
 // from a marble to a hole is the same two picks. The keys step the cursor a hole in the chair's own frame. Once the game
 // is decided a pick starts the next, and NEW GAME starts one at any time.
-import "../../game-station"
+import "../../game-station-set"
 import "../../holodeck"
 import "../../kits"
 import "rules"
@@ -413,7 +406,7 @@ template sternhalmaStationState(stations) {
   )
 
   // The hole at each pair of axial coordinates, keyed (q + 8) * 17 + r + 8, -1 off the star; and the status lines.
-  table sternhalmaStationHoleAtKey capacity(289) = map(
+  table sternhalmaStationHoleAtKey capacity(289) ruleOwned = map(
     range(0, 289),
     key => sternhalmaHoleAt(floor(key / 17) - 8, (key % 17) - 8)
   )
@@ -825,3 +818,42 @@ function sternhalmaCommands(stations) = [
     ]
   }
 ]
+
+// Sternhalma in a room of stations (../../game-station-set.puck): the marbles' looks and kit, each station's board and
+// its creation, the boards' shared prototypes and holes, each station's game, and the station's rules after the
+// stations'.
+template sternhalmaStationWorld(stations, row, game, options) {
+  sternhalmaStationSet()
+  placements {
+    for (station, index) in stations {
+      sternhalmaStationBoard(station: station, index: index, game: row)
+    }
+  }
+  prototypes {
+    for (station, index) in stations {
+      sternhalmaStationPrototype(station: (station with { at [0, 0, 0], yaw: 0 }), index: index)
+    }
+    sternhalmaStationPrototypes()
+  }
+  state {
+    sternhalmaStationHoles(count: length(stations))
+    world {
+      sternhalmaStationState(stations: stations)
+    }
+  }
+}
+template sternhalmaStationGamePlay(stations, row, game, options) {
+  sternhalmaStationRules(game: row)
+}
+let sternhalmaStationGame = gameStationGameOf(
+  {
+    id: "sternhalma"
+    title: "STERNHALMA"
+    description: "Race your marbles across the star, stepping or hopping over any marble.\nThe first to fill the point opposite wins."
+    emblem: "sternhalmaEmblem"
+    bodies: sternhalmaStationBodies
+    world: sternhalmaStationWorld
+    play: sternhalmaStationGamePlay
+    commands: sternhalmaCommands
+  }
+)

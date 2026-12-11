@@ -39,7 +39,13 @@ function crazyEightsPhoneCard(id, width) = {
   ]
 }
 // A line of text at `em` in `ink`.
-function crazyEightsPhoneText(id, template, em, ink) = { id: id, kind: Text, template: template, fontSize: em, ink: ink }
+function crazyEightsPhoneText(id, template, em, ink) = {
+  id: id
+  kind: Text
+  template: template
+  fontSize: em
+  ink: ink
+}
 // A button that fills its row's share, writing `key` with `value` into the seat's inbox, lettered `label`.
 function crazyEightsPhoneButton(id, seat, key, value, label, ink, look) = {
   id: id
@@ -147,7 +153,12 @@ template crazyEightsPhone(seat = 1, look = gameStationLook) {
                       align: End
                       children [
                         crazyEightsPhoneCard(id: "back", width: 108)
-                        crazyEightsPhoneText(id: "count", template: "{count.crazyEightsStockShownOf0}", em: 20, ink: look.light) with { padding: 10 }
+                        crazyEightsPhoneText(
+                          id: "count",
+                          template: "{count.crazyEightsStockShownOf0}",
+                          em: 20,
+                          ink: look.light
+                        ) with { padding: 10 }
                       ]
                     }
                     {
@@ -156,7 +167,11 @@ template crazyEightsPhone(seat = 1, look = gameStationLook) {
                       row: crazyEightsDiscardOf0
                       across: true
                       last: 1
-                      children [crazyEightsPhoneCard(id: "card", width: 108) with { label: "Discard pile, {names[$key]} on top" }]
+                      children [
+                        crazyEightsPhoneCard(id: "card", width: 108) with {
+                          label: "Discard pile, {names[$key]} on top"
+                        }
+                      ]
                     }
                   ]
                 }
@@ -167,7 +182,12 @@ template crazyEightsPhone(seat = 1, look = gameStationLook) {
                   justify: Center
                   children: map(
                     range(0, 4),
-                    suit => crazyEightsPhoneText(id: $"suit{suit}", template: $"FOLLOW {crazyEightsPhoneSuitNames[suit]}", em: 18, ink: look.status) with {
+                    suit => crazyEightsPhoneText(
+                      id: $"suit{suit}",
+                      template: $"FOLLOW {crazyEightsPhoneSuitNames[suit]}",
+                      em: 18,
+                      ink: look.status
+                    ) with {
                       when: state(state: crazyEightsSuit, key: 0, comparison: Equal, value: suit)
                     }
                   )
@@ -225,8 +245,24 @@ template crazyEightsPhone(seat = 1, look = gameStationLook) {
                   width { sizing: Fill }
                   gap: 10
                   children [
-                    crazyEightsPhoneButton(id: "draw", seat: seat, key: "draw", value: "1", label: "DRAW", ink: look.forth, look: look)
-                    crazyEightsPhoneButton(id: "pass", seat: seat, key: "pass", value: "1", label: "PASS", ink: look.back, look: look)
+                    crazyEightsPhoneButton(
+                      id: "draw",
+                      seat: seat,
+                      key: "draw",
+                      value: "1",
+                      label: "DRAW",
+                      ink: look.forth,
+                      look: look
+                    )
+                    crazyEightsPhoneButton(
+                      id: "pass",
+                      seat: seat,
+                      key: "pass",
+                      value: "1",
+                      label: "PASS",
+                      ink: look.back,
+                      look: look
+                    )
                   ]
                 }
               ]

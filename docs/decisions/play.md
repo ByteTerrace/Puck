@@ -910,6 +910,21 @@ body where its cell says, so the station composes the rules, the pool and the
 shell, and an author can take the chess rules onto a board of their own or the
 holodeck under a game of their own.
 
+**A game joins a room of stations as one record.** A world's set of stations
+once named every game in a dozen places (its state, its placements, its
+prototypes, its board paints, its rules before and after the stations' own, its
+commands, its body count), so a new game meant editing every world's set and a
+missed place failed only when that game was shown. Each game's station module
+now hands over one record (`worlds/standard/game-station-set.puck`'s
+`gameStationGameOf`): the chooser's fields, the bodies it stands, the shared
+kits it stands on, its board paints and the templates of its world part, its
+rules of play and its play at the glass, a template held in a record as the
+language holds one. One generic set expands any list of records, each kit once,
+and sizes the population from the records' bodies. A catalog is a list of
+records a world may override field by field. A generated catalog, built by a
+tool from each module, was weighed and rejected: the record is already the one
+generating definition, written where the game is.
+
 **A holodeck body is an ordinary inhabitant whose count is a cell.** Each pool
 body is an inhabited placement whose count is a cell over a one-sample disc,
 so the population admits and retires it as the cell moves and `placement:<id>`

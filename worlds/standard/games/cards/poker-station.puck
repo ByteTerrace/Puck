@@ -1,17 +1,9 @@
 // No-limit Texas hold'em on a game station's glass (../../game-station.puck): the standard's game (poker.puck) at the
 // station's four places, SOUTH at the near place, WEST on its left, NORTH at the far place and EAST on its right, the button
 // and the play passing south, west, north, east. A module library over the game and what every card game's station shares
-// (card-station.puck): what the world holds per station and the one set of rules every station plays, beside the deck's own:
-//
-//   import "../standard/games/cards/poker-station"
-//   pokerStationSet(stations)                           // each station's racks, once a world
-//   state { pokerSlotsGraph()  world { pokerStationState(stations) } }
-//   pokerGame(seats: 4)  pokerComputer(seats: 4)
-//   pokerStationRules(game: 12)                         // after the stations' own rules; `game` is the catalog row
-//   commands: pokerCommands(stations)
-//
-// and adds `pokerStationPaints(station, index)` to the paints of the station's board panels (gameStationBoardPanels).
-// Station `index` (its place in the world's list) plays table `index` of the game.
+// (card-station.puck): what the world holds per station and the one set of rules every station plays, beside the deck's
+// own, which a room of stations takes by listing `pokerStationGame` (../../game-station-set.puck), its lines among the
+// paints of the station's board panels. Station `index` (its place in the world's list) plays table `index` of the game.
 //
 // Who plays: whoever holds a place's chair plays its seat, each seat's two hole cards read by its holder alone, since the
 // station writes the holder's principal (`chairPrincipal`) into the seat's audience row; the computer plays every seat whose
@@ -466,3 +458,39 @@ let winners = maximum(pokerWinners[t], 1) in
 (stage <= 2) ? 0 : ((stage == pokerBetting) ? (1 + 16 * (pokerTurn[t] - 1) + 4 * pokerStreet[t] + pokerDealer[t] - 1) :
   ((stage == pokerAwarding) ? ((pokerShowdown[t] == 1) ? 65 : 66) : ((stage == pokerHandOver) ? ((pokerShowdown[t] ==
     1) ? (67 + 9 * (winners - 1) + (pokerBest[t] >> 28)) : (201 + winners)) : (216 + winners))))
+
+// Poker in a room of stations (../../game-station-set.puck): each station's racks, its slots and its table's state, the
+// game's rules and its computer's, and the station's own rules after the stations'.
+template pokerStationWorld(stations, row, game, options) {
+  pokerStationSet(stations: stations)
+  state {
+    pokerSlotsGraph()
+    world {
+      pokerStationState(stations: stations)
+    }
+  }
+}
+template pokerStationGameRules(stations, row, game, options) {
+  pokerGame(seats: 4)
+  pokerComputer(seats: 4)
+}
+template pokerStationGamePlay(stations, row, game, options) {
+  pokerStationRules(game: row)
+}
+function pokerStationBodies(station) = cardStationPool(station)
+let pokerStationGame = gameStationGameOf(
+  {
+    id: "poker"
+    title: "POKER"
+    description: "No-limit Texas hold'em for up to four, the computer in any empty chair.\nBet, raise or fold through four rounds; the best five of seven cards takes the pot."
+    emblem: "pokerEmblem"
+    bodies: pokerStationBodies
+    kits [cardStationKit]
+    deck: true
+    paints: pokerStationPaints
+    world: pokerStationWorld
+    rules: pokerStationGameRules
+    play: pokerStationGamePlay
+    commands: pokerCommands
+  }
+)

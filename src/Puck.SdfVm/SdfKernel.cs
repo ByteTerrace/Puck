@@ -61,11 +61,16 @@ public enum SdfKernel {
     /// <summary>The surface pass: every pixel's visibility record from the mesh target, screen-space occlusion and the
     /// shadow cascades, with no field query.</summary>
     Surface,
-    /// <summary>The probe lookup: the irradiance volume's gather once a cell of the render extent, into the probe records
-    /// views reads.</summary>
+    /// <summary>The probe lookup: each cell's representative and each pixel's mix, every job a history entry serves
+    /// resolved into its slot of the probe records views reads, and the rest listed for <see cref="ViewsProbeGathers"/>.</summary>
     ViewsProbes,
+    /// <summary>The probe lookup's gathers: the irradiance volume's gather and resolve for each job the lookup's history
+    /// did not serve, dispatched after it.</summary>
+    ViewsProbeGathers,
     /// <summary>The spatial probe lookup at the nearest glass interfaces.</summary>
     GlassProbes,
+    /// <summary>The glass probe lookup's gathers, as <see cref="ViewsProbeGathers"/> for <see cref="GlassProbes"/>.</summary>
+    GlassProbeGathers,
     /// <summary>The reflection pass's tracing kernel: each glossy cell's mirror ray marched through the mesh target's
     /// depth, its hit read from the preceding frame's history colour, into the reflection records. Acquired only by a
     /// temporal view.</summary>

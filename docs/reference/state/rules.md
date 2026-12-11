@@ -27,7 +27,7 @@ Every rule has a name and at least one effect. The rest is optional:
 | Part | What it does | In the example |
 |---|---|---|
 | Name | Identifies the rule for compilation, tracing, latching, and group membership. It's unique in the document, and a leading `$` is refused. | `buyCard` |
-| Locals | Values computed once per evaluation, in declared order. The gate and every effect can read them. The ones the gate reads, directly or through another local, are computed before the gate; the rest only when the evaluation fires. A local is never stored; it lives for one evaluation. | `price` |
+| Locals | Values computed at most once per evaluation. The gate and every effect can read them. In a Level rule a local the gate reads, directly or through another local, is computed when the gate first reads it, so a gate that closes on an earlier condition never computes it; an Edge rule computes those before its gate, in declared order. The rest are computed only when the evaluation fires. A local is never stored; it lives for one evaluation. | `price` |
 | Gate | The predicate that must hold. A rule with no gate always holds. | `coins >= price` |
 | Mode | Whether a holding gate fires on every evaluation (`Level`, the default) or only when it opens (`Edge`). | `Edge` |
 | Iteration | `forEach: row` evaluates the rule once per key of a keyed row, `forEach: $zones` once per entry of the rule's zone table, `forEach: $bodies` once per live body, in Puck.World `forEach: $players` once per body a player holds and `forEach: region(placement)` once per body inside a placement's region, and `rule name for each x in pool` once per live pool instance. `maxFirings: n` ends an iterating sweep once `n` bindings have fired. | none |
@@ -335,8 +335,22 @@ same condition, so the evaluator records a closed verdict without running the
 rest of the gate. The verdict, the reads it captures and the latch bookkeeping
 are a judged closed gate's. A condition joins the guard only when the analysis
 can prove it free of `$each`, and only while the conditions before it stop the
-gate when false. A rule whose locals or live rows are judged before its gate
-takes no guard.
+gate when false. The guard reads no local, so while it reads closed the
+bindings skip the locals the gate reads too: a computer player's weigh,
+whose locals score a candidate move, costs nothing on the side whose turn it is
+not when its gate opens `when computer[$member] == 1 and turn[$member] == side
+and worth > best[$member]`. A rule with live rows to select takes no guard, and
+neither does an Edge rule with locals its gate reads, since a local
+that cannot evaluate holds the edge where a closed gate would reset it.
+`world.budget.rules --spent` counts the bindings a guard closed as `guarded=`.
+
+Below the guard, each binding's own gate computes a Level rule's locals as it
+reads them (`ILocalBinder`, through the host's `RuleLocalScratch`): a gate that
+closes on a condition reading no local never computes one, and an open gate
+computes the locals it did not read before it fires, in declared order. A local
+that cannot evaluate answers as before when the gate reads it, and is never
+met when the gate closes first, as a condition after a closed one is never
+read. A traced evaluation and an Edge rule compute every judged local first.
 
 ### Bound how many bindings fire
 
@@ -390,6 +404,14 @@ It becomes eligible again only after the gate reads closed.
 An always-open `Level` rule that adds a coin adds one every evaluation. An
 always-open `Edge` rule adds one coin, once. A rule that writes a row usually
 wants `Edge`, since a `Level` write lands on every tick the gate holds.
+
+A rule whose firing closes its own gate, such as `when laid[$each] != slot`
+with `laid[$each] = slot`, wants `Level`: its firing closes the gate, so it fires
+once a change, and the price model proves it ([Price by
+change](analysis.md#price-by-change)). As an `Edge` it misses a change that comes
+on the very next tick: the gate it observed open has not been observed closed
+since, so the new opening is no crossing. A hand's rack that relays a card every
+tick while a deal lands one card a tick is that case.
 
 An `Edge` rule latches its whole gate, not any one input the gate reads. A
 gate is open or closed as a unit, so the crossing that fires the rule is

@@ -1560,6 +1560,20 @@ and the scheduling between dispatches.
 [The bake procedure](../rendering/sdf/handbook/sampled-fields.md#the-mesh-bake-samples-what-it-hashed)
 says how one is reproduced and profiled.
 
+- [high] A windowed gallery's first boot on the RTX 4070 (Direct3D 12, the
+  per-user cache, beside a run compiling 163 world roots) stalled its bake:
+  for about 17 minutes 123 groups stayed pending at `next=slab0 final jobs=0`
+  with 92 first details owed, while `sdf.world$mesh` took about 98 ms of a
+  106 ms GPU frame, so the background allowance kept the bake to 0.5 ms a
+  frame (`world.residency`'s work budget: `frame-gpu:105.86ms`,
+  `over-period:yes`). The same head booted again took the meshes it had
+  stored and landed in 51 s with the mesh pass at 2.5 ms, and a cold boot from
+  an empty private cache on an idle machine landed in about two minutes with
+  the mesh pass at 0.65 ms; bisecting the heads before the band lattice
+  (`SdfLatticeBand`) found no stall either. Find which drawn state makes the
+  mesh pass a hundred times dearer (stand-ins or tier floors held while a
+  group's final tier stalls), and why a group's final stays at `jobs=0` while
+  the frame is over its period: the two feed each other.
 - [medium] The mesh store's codec is a generation behind (`SdfMeshStoreCodec`):
   16-bit octahedral normals, raw byte-plane index deltas (about 6 bytes a
   triangle per level), zlib at its fastest level. In order of cost: fewer
@@ -2690,6 +2704,27 @@ lead's presented striped-neck check is listed under
   a while: the stand-in (`SdfMeshPathBake.StandIns`) releases before the
   terminal's painted product draws. Find which product the release accepts
   that carries no paints.
+- [low] `go-station-stone` touches one station's 361 points a visit in the
+  stress lab (`world.budget.rules --spent`: about 540 evaluations a visit over
+  31 visits, with two of twelve stations showing Go). Its reads are each
+  point's own cells (`goBoard[$member][$each]` and the rest), so a stone
+  should wake its point alone; the sparse `goBoard`'s structure moves with
+  every stone placed or taken, and a structure move wakes every binding of its
+  member (`RuleDueList`'s member-each readers take a move that names no cell
+  as the member's). Key the board densely, or read its structure through a
+  row whose structure stands still.
+- [medium] The price model's dearest change for twelve stations is
+  `sudoku-clash` (3.54 ms on the RTX 2060): a cell reads its row's, column's
+  and box's use counts at keys its digit computes, so one entry opens all 81 of
+  the station's cells and the sheet charges each a firing, where an entry flips
+  a few. Either price a read at a computed key of the member by the bindings
+  that can index the moved cell, or keep each cell's clash from the use counts
+  that cross one and two.
+- [low] A station whose every chair stands empty stops after one game of
+  tic-tac-toe and one hand of poker (nobody asks for the next), where Go,
+  checkers, Sternhalma and backgammon play on. Whether an empty table keeps
+  playing as live idle play is the table author's (`Auto`); decide the
+  standard's default.
 - [held, the owner's ruling] The Moth and the swallow wait for a pair session
   with the owner, and no lane models either until then; engine limits the
   critics named proceed on their own ([bake detail](#bake-detail),
@@ -3398,6 +3433,17 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
 - [high] Compare empty-store compile wall time against the build before kept
   evaluations persisted. Run paired `compile --validate --measure` samples on
   `worlds/debug/debug.puck` in the lead's quiet window and include process exit.
+- [medium] The projection law (`ProjectionLawTests.AShippedSourceProjects`)
+  fails for the gallery, official and debug worlds, whose decompiled source is
+  about 70 million characters against the 64 million source ceiling (PUCK047).
+  The printed source is every template expanded and every fold over a
+  compile-time list unrolled; either print a world as its modules, or project
+  it in parts.
+- [low] A constant lookup table counts as unchanging to the price model only
+  when marked `ruleOwned` (`RuleCompileContext.RowChangesInPlay`); an
+  unmarked one read at a computed key opens every member's bindings. Decide
+  whether a row no rule, search, follow or grant can write is unchanging
+  without the mark, so a new game's tables cost nothing extra by default.
 
 - [low] Toggling an earlier rule with a pool binding from `if 0` to `if 1` makes
   a later, unchanged template's proof miss. `RecordPoolBinding` keys each
@@ -3936,6 +3982,16 @@ compared stop by stop with `--attach` on one World for both runs.
 Owner: the lead · ordinary · Next: the analyzer's soundness, then the grader
 validation that makes the skill suites believable.
 
+- [high] The MCP adapter follows only the main checkout's CLI build, so a
+  worktree ahead of the main checkout whose CLI moves the shared lease protocol
+  (`CliLease.Protocol`) leaves the adapter refused for every World start until
+  the main checkout's build catches up: activating the worktree's build into
+  the adapter's install root (`puck mcp --prepare-install --install-root ...
+  --build-source ...`) applies at the stub's next launch, which a running
+  session's front never asks for. Have the front follow the newest stamp among
+  the checkout's worktrees, or relaunch its backend when the install's current
+  version moves.
+
 - [high] `StaleCaptureAnalyzer` misses three shapes the hazards page states as
   covered: passing the old arena to a replacing call exempts every later read;
   the STALE003 seed misses a getter returning its field through a local, an
@@ -4434,12 +4490,13 @@ geometry, the holodeck pool and the station shell are each usable alone.
   asset's template rows carry the largest scale its copies draw at
   (`WorldRigidAssets.PackTemplates`), so its group's scale steps, demanded tiers
   and geometry key read that scale. Fix the folds at that budget.
-- [high] Spider plays at one station at a time (`gameStationSpiderTables`). The
+- [high] Spider plays at one station at a time (its record's `limit`,
+  `spiderStationGame`). The
   time field no longer prices every body at a cast as one sweep: each field's
   hold on a body is its own rule (`time-field-cover-<k>`), so a cast reopens one
   field's rule. That rule still judges every body the room holds, so a room's
   bodies still cost each cast. Re-measure Spider at all twelve stations
-  (`gameStationSpiderTables = 12`) against official's realistic tick, and give
+  (`spiderStationGame with { limit: 12 }`) against official's realistic tick, and give
   Spider's second deck the station's pool, sized to the largest game's bodies.
 - [medium] A body sweep over the bodies near a point: `forEach` over the bodies
   within a radius of a centre the rules write (a time field, an explosion, an

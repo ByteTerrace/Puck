@@ -7,14 +7,7 @@
 // whose chair stands empty. A module library: what the world holds per station (its board's creation and placement and
 // its pool of bodies), what it holds for every station, and the rules, which sweep the stations (`$member` a station's
 // place in the world's list) as the game's own rules sweep their tables, station i playing table i.
-//
-//   import "../standard/games/backgammon/station"
-//   backgammonStationSet()                                                // at the world's top level: the bodies' looks and kit
-//   prototypes { backgammonStationPrototype(station: s, index: i)  backgammonStationPrototypes() }
-//   placements { backgammonStationBoard(station: s, index: i, game: g) }  // each station's; g the game's catalog row
-//   state { backgammonStationSpots()  world { backgammonStationState(stations: ss) } }
-//   backgammonStationRules(game: g, count: n)                             // after gameStationRules
-//   commands: backgammonCommands(ss)
+// A room of stations takes it by listing `backgammonStationGame` (../../game-station-set.puck).
 //
 // The board is a creation of its own a millimetre over the glass, which the station's board placement wears while it
 // shows backgammon: fourteen columns `backgammonStationCell` wide, twelve points with the bar between the two halves of
@@ -30,7 +23,7 @@
 // it there, and a pick on another of your checkers changes the selection; the cancel button lets it go. A turn passes by
 // itself once its dice are used or none can be. The keys step the cursor round the board in the chair's own frame. Once
 // the game is decided a pick starts the next, and NEW GAME starts one at any time.
-import "../../game-station"
+import "../../game-station-set"
 import "../../holodeck"
 import "../../kits"
 import "rules"
@@ -1129,4 +1122,43 @@ function backgammonCommands(stations) = concat(
       ]
     }
   ]
+)
+
+// Backgammon in a room of stations (../../game-station-set.puck): the bodies' looks and kit, each station's board and
+// its creation, the boards' shared prototypes and spots, each station's game, and the station's rules after the
+// stations'.
+template backgammonStationWorld(stations, row, game, options) {
+  backgammonStationSet()
+  placements {
+    for (station, index) in stations {
+      backgammonStationBoard(station: station, index: index, game: row)
+    }
+  }
+  prototypes {
+    for (station, index) in stations {
+      backgammonStationPrototype(station: (station with { at [0, 0, 0], yaw: 0 }), index: index)
+    }
+    backgammonStationPrototypes()
+  }
+  state {
+    backgammonStationSpots()
+    world {
+      backgammonStationState(stations: stations)
+    }
+  }
+}
+template backgammonStationGamePlay(stations, row, game, options) {
+  backgammonStationRules(game: row, count: length(stations))
+}
+let backgammonStationGame = gameStationGameOf(
+  {
+    id: "backgammon"
+    title: "BACKGAMMON"
+    description: "Race your fifteen checkers home by the dice and bear them off first.\nHit a lone checker to send it back; double to raise the stake."
+    emblem: "backgammonEmblem"
+    bodies: backgammonStationBodies
+    world: backgammonStationWorld
+    play: backgammonStationGamePlay
+    commands: backgammonCommands
+  }
 )

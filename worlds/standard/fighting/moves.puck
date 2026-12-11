@@ -51,7 +51,15 @@ let fightingFree = [
 ]
 
 // The light strike: a jab from the right hand, 0.3 m to 1.1 m ahead at chest height.
-function lightStrike(startup = 0.08, active = 0.08, recovery = 0.15, radius = 0.25, reachFrom = [0.15, 1.25, -0.3], reachTo = [0.05, 1.25, -1.1], tell = "fightWindup") = noAction with {
+function lightStrike(
+  startup = 0.08,
+  active = 0.08,
+  recovery = 0.15,
+  radius = 0.25,
+  reachFrom = [0.15, 1.25, -0.3],
+  reachTo = [0.05, 1.25, -1.1],
+  tell = "fightWindup"
+) = noAction with {
   name: "lightStrike"
   actions {
     strikeLight {
@@ -60,7 +68,14 @@ function lightStrike(startup = 0.08, active = 0.08, recovery = 0.15, radius = 0.
           gate: all(predicates: fightingFree)
           latchSeconds: 0.1
           effects [
-            strike(name: "light", radius: radius, from: reachFrom, to: reachTo, startupSeconds: startup, activeSeconds: active)
+            strike(
+              name: "light",
+              radius: radius,
+              from: reachFrom,
+              to: reachTo,
+              startupSeconds: startup,
+              activeSeconds: active
+            )
             startTimer(state: tell, seconds: startup)
             startTimer(state: fightBusy, seconds: (startup + active + recovery))
           ]
@@ -72,7 +87,15 @@ function lightStrike(startup = 0.08, active = 0.08, recovery = 0.15, radius = 0.
 
 // The heavy strike: a swing from the right side through the front to the left, a little above the waist, eased in and
 // out, with a long windup that reads from across the arena.
-function heavyStrike(startup = 0.3, active = 0.18, recovery = 0.4, radius = 0.35, reach = [0.9, 1.05, -0.35], turnDegrees = 110, tell = "fightWindup") = noAction with {
+function heavyStrike(
+  startup = 0.3,
+  active = 0.18,
+  recovery = 0.4,
+  radius = 0.35,
+  reach = [0.9, 1.05, -0.35],
+  turnDegrees = 110,
+  tell = "fightWindup"
+) = noAction with {
   name: "heavyStrike"
   actions {
     strikeHeavy {
@@ -81,7 +104,16 @@ function heavyStrike(startup = 0.3, active = 0.18, recovery = 0.4, radius = 0.35
           gate: all(predicates: fightingFree)
           latchSeconds: 0.1
           effects [
-            strike(name: "heavy", radius: radius, from: reach, to: reach, yawDegrees: turnDegrees, startupSeconds: startup, activeSeconds: active, curve: Smoothstep)
+            strike(
+              name: "heavy",
+              radius: radius,
+              from: reach,
+              to: reach,
+              yawDegrees: turnDegrees,
+              startupSeconds: startup,
+              activeSeconds: active,
+              curve: Smoothstep
+            )
             startTimer(state: tell, seconds: startup)
             startTimer(state: fightBusy, seconds: (startup + active + recovery))
           ]
@@ -102,7 +134,14 @@ function evadeMove(distance = 1.4, seconds = 0.22, invulnerable = 0.2, recovery 
           gate: all(predicates: fightingFree)
           latchSeconds: 0.1
           effects [
-            timedMove(right: 0, forward: (0 - distance), yawDegrees: 0, durationSeconds: seconds, curve: Smoothstep, exclusive: true)
+            timedMove(
+              right: 0,
+              forward: (0 - distance),
+              yawDegrees: 0,
+              durationSeconds: seconds,
+              curve: Smoothstep,
+              exclusive: true
+            )
             startTimer(state: fightEvading, seconds: invulnerable)
             startTimer(state: fightBusy, seconds: (seconds + recovery))
           ]
@@ -116,7 +155,15 @@ function evadeMove(distance = 1.4, seconds = 0.22, invulnerable = 0.2, recovery 
 // channel the standard binds to the same button, the throw that asks fighting.puck's `fighting-throw` to release and
 // launch what it holds. Each lane's gate reads the holding register, so one button grabs with empty hands and throws
 // with full ones.
-function grabMove(startup = 0.1, active = 0.1, recovery = 0.35, radius = 0.3, reach = [0, 1.1, -0.75], throwRecovery = 0.3, tell = "fightWindup") = noAction with {
+function grabMove(
+  startup = 0.1,
+  active = 0.1,
+  recovery = 0.35,
+  radius = 0.3,
+  reach = [0, 1.1, -0.75],
+  throwRecovery = 0.3,
+  tell = "fightWindup"
+) = noAction with {
   name: "grab"
   actions {
     grab {
@@ -135,7 +182,12 @@ function grabMove(startup = 0.1, active = 0.1, recovery = 0.35, radius = 0.3, re
     throw {
       onPress [
         {
-          gate: all(predicates: [timerElapsed(state: "fightBusy"), compareState(state: fightHolding, comparison: Equal, value: 1)])
+          gate: all(
+            predicates: [
+              timerElapsed(state: "fightBusy")
+              compareState(state: fightHolding, comparison: Equal, value: 1)
+            ]
+          )
           latchSeconds: 0.1
           effects [
             setState(state: fightThrowing, value: 1)
@@ -171,7 +223,13 @@ function guardMove() = noAction with {
 // Every move, each with its default tuning.
 // `tell` names the timer register every strike's windup runs on: the kit's own `fightWindup` by default, or a hook an
 // avatar's rig and look already animate (the Moth's `dashActive`, which leans her and burns her back pods).
-function fightingActions(tell = "fightWindup") = [lightStrike(tell: tell), heavyStrike(tell: tell), evadeMove(), grabMove(tell: tell), guardMove()]
+function fightingActions(tell = "fightWindup") = [
+  lightStrike(tell: tell)
+  heavyStrike(tell: tell)
+  evadeMove()
+  grabMove(tell: tell)
+  guardMove()
+]
 
 // The carry point a fighter holds a grabbed fighter at, in its own frame, and how far it reaches to take one.
 function fightingCarry(offset = [0, 0.7, -0.95], reach = 1.6) = {

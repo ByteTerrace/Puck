@@ -13,6 +13,16 @@ internal static class DeepEqual {
     /// failed comparison to name where the two graphs diverged.</summary>
     public static string LastMismatchPath { get; private set; } = string.Empty;
 
+    // A sequence's items; a default ImmutableArray, which refuses enumeration, holds none.
+    private static object?[] ItemsOf(IEnumerable sequence) {
+        var type = sequence.GetType();
+
+        if (type.IsGenericType && (type.GetGenericTypeDefinition() == typeof(System.Collections.Immutable.ImmutableArray<>)) && ((bool)type.GetProperty(name: "IsDefault")!.GetValue(obj: sequence)!)) {
+            return [];
+        }
+        return [.. sequence.Cast<object?>()];
+    }
+
     public static bool Compare(object? a, object? b, string path = "$") {
         if (ReferenceEquals(
             objA: a,
@@ -50,8 +60,8 @@ internal static class DeepEqual {
             (a is IEnumerable enumerableA) &&
             (b is IEnumerable enumerableB)
         ) {
-            var itemsA = enumerableA.Cast<object?>().ToArray();
-            var itemsB = enumerableB.Cast<object?>().ToArray();
+            var itemsA = ItemsOf(sequence: enumerableA);
+            var itemsB = ItemsOf(sequence: enumerableB);
 
             if (itemsA.Length != itemsB.Length) {
                 LastMismatchPath = $"{path} (count {itemsA.Length} vs {itemsB.Length})";
@@ -124,8 +134,16 @@ internal static class DeepEqual {
             return equal;
         }
 
+        var viewsPrivateState = false;
+
         foreach (var property in properties) {
             if (property.GetIndexParameters().Length != 0) {
+                continue;
+            }
+            // A span-typed property cannot be read by reflection; what it views is the instance's own private state,
+            // compared below.
+            if (property.PropertyType.IsByRefLike) {
+                viewsPrivateState = true;
                 continue;
             }
 
@@ -138,6 +156,17 @@ internal static class DeepEqual {
                 path: $"{path}.{property.Name}"
             )) {
                 return false;
+            }
+        }
+        if (viewsPrivateState) {
+            foreach (var field in type.GetFields(bindingAttr: BindingFlags.NonPublic | BindingFlags.Instance)) {
+                if (!Compare(
+                    a: field.GetValue(obj: a),
+                    b: field.GetValue(obj: b),
+                    path: $"{path}.{field.Name}"
+                )) {
+                    return false;
+                }
             }
         }
 

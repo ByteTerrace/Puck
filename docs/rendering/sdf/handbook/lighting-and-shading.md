@@ -276,11 +276,15 @@ in the frame.
   of the area the patch shows it, so a bulb far smaller than a probe ray still
   lights the floor and walls about it. The sources mask and gains of `render.indirect.sources`
   apply as described above. A probe
-  stands at its cell's centre unless that lies inside geometry or within
-  `SdfMeshIrradianceProbe.Clearance` (0.1 m) of a surface: then the trace moves
-  it to the first clear point of a fixed set of trials in its cell, nearest the
-  centre first (`PlaceBatch`), so the point is a deterministic clear one, not
-  always the nearest. It carries the offset in
+  stands at its cell's centre unless its own trace finds it inside geometry
+  (more than a quarter of its rays meet back faces) or a ray meets a surface
+  within `SdfMeshIrradianceProbe.Clearance` (0.1 m): then it moves to the first
+  clear point of a fixed set of trials in its cell, judged by each trial's own
+  trace, the point pushed past the nearest surface first and then a lattice
+  nearest the centre (`PlaceBatch`), so the point is a deterministic clear one,
+  not always the nearest. A lattice trial the centre's ray toward it finds
+  inside a solid, behind a surface the centre sees or within the clearance of
+  either is skipped untraced (`SdfMeshProbeDepth.OpenToward`). It carries the offset in
   its record, and every read (direction, distance, depth tests) uses where it
   stands while its trilinear share stays the cell's. A probe no point of its
   cell frees (its rays mostly meet back faces wherever they start) is invalid and
@@ -348,7 +352,10 @@ in the frame.
   the eight probes about the shaded point once (`sdfMeshProbesAt`): the probe
   lookup pass gathers once a cell of a few pixels, and again for each pixel of the
   cell whose receiver does not match, and views reads the gather its pixel's
-  record names (`passes/sdf-views-probes.hlsli`).
+  record names (`passes/sdf-views-probes.hlsli`). The lookup resolves every
+  gather its history serves itself and lists the rest, which its second kernel
+  (`sdf-world-views-probe-gathers`) gathers and resolves a job a lane, so the
+  gather's registers bind only the lanes that gather.
   The receiver is pushed 5 cm along its normal, weighted trilinearly, by how far each lies in front of the
   surface and by its depth visibility. The sky term is each probe's sky-light
   cube, which the relight integrates from the rays that missed every surface,
@@ -608,7 +615,13 @@ cutoff wherever the frustum reaches, changes none of its pixels and is left out,
 so a pixel walking its view's selection visits each light of each side once and
 none the view leaves out, and a view pays only for the lights near what it
 shows. The masks hold the table's first 128 lights; a pixel visits every light
-past them, testing its kind. A view whose table holds more than
+past them, testing its kind. A view walking its selection still narrows its
+analytic occluders to each 8×8 tile, to those whose ambient sphere or shadow
+toward one of its ranged lights reaches the box of the tile's hit points
+(`sdfViewsNarrowSelectionOccluders`), and a binned view's filter pass resolves
+each tile's share of up to eight of the selection's traced lights once
+(`sdfViewsStoreSelectionShares`), which its pixels read in place of their
+probe slots' lists. A view whose table holds more than
 `SdfViewsTiledLights` lights builds a narrower list for each 8×8 tile
 (`sdfViewsTileLights` in `passes/sdf-views-lights.hlsli`): it bounds the tile's hit points by two boxes,
 the hits nearer than the middle of the tile's depth range and the rest, and keeps
@@ -630,6 +643,11 @@ under the default response and an authored light phase alike, so a room's
 pixels walk the fixtures, screens and emitter faces that light the room and not
 those whose range crosses its walls. A pixel then walks only the lights that can
 reach its tile, and `gpu.lights.visited` and `gpu.lights.faces` count its visits.
+The views stage walks a wave's lists one run at a time (`SdfLightVisits` in
+`shade/sdf-light.hlsli`): every lane of a view walking its selection shares one
+list, and a binned tile's near and far lists lie in one pool run, which a visit
+walks once while each lane takes its own list's entries, so the walk's position
+and the light records it reads are the wave's rather than each lane's.
 A binned
 view's filter pass decides each tile's masks and writes them into the shade
 bins, where its views kernels read them

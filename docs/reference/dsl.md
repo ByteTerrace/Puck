@@ -803,8 +803,9 @@ so `let c = count in c * c` compiles to what `count * count` does. A
 read whose key is looked up as the rule runs is read once and its answer reused at each later use in the same part of
 the expression (each side of `and`, `or` and `??`, and each branch of a choice, is a part of its own). A binding inside
 a row fold starts fresh for every member. Function parameters in rule operands follow the same rule.
-An authored rule `local` evaluates once, in the rule's binding order before its gate, and its gate and effects
-share that value, even after an effect writes the cell it read. The rule compiler places a *bound read*, one cell of a
+An authored rule `local` evaluates at most once an evaluation, from the cells as the binding found them, and its gate
+and effects share that value, even after an effect writes the cell it read. A Level rule's gate computes a local when
+it first reads it, so a gate that closes before reading it never pays for it. The rule compiler places a *bound read*, one cell of a
 fixed row under a literal key or the binding's own `$each` or `$member` key that no effect of the rule writes (nor a
 board derived from its row, nor a mint into a row that evicts), the same way whether a `local` or a `let` holds it: the
 read is written where it is read, and given one slot read by every use where that costs less (a `$each` read in every

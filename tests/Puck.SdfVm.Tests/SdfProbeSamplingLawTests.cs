@@ -145,6 +145,52 @@ public sealed class SdfProbeSamplingLawTests : SdfMeshIrradianceTestBase {
         Assert.True(condition: (Inside(probe: deep) > 0.25f));
     }
 
+    /// <summary>THE LAW: a trace's own hits answer what placement asks of an origin. Inside a solid, near its back face
+    /// and in open air, the nearest hit stands within a texel's angular spacing of the exact nearest surface the
+    /// hierarchy finds, so it judges the clearance as the hierarchy would; and the origin's ray toward a trial reads it
+    /// open exactly where a trace from the trial finds it clear of the solid: past the exit of the solid the origin
+    /// stands in, before the face of the solid it sees, and nowhere within the clearance of either.</summary>
+    [Fact]
+    public void ATracesOwnHitsAnswerClearanceAndWhichTrialsStandInTheOpen() {
+        using var scene = SdfMeshIrradianceScene.Build([Draw(mesh: Box(low: Vector3.Zero, high: new Vector3(value: 2f)))])!;
+        var clearance = SdfMeshIrradianceProbe.Clearance;
+        var hits = new uint[SdfMeshProbeDepth.HitWords];
+        var trialHits = new uint[SdfMeshProbeDepth.HitWords];
+        // The widest a texel's ray stands from a direction in it, as a cosine: a plane at d meets the ray by d over it.
+        var cosine = MathF.Cos(x: (MathF.PI / SdfMeshIrradianceProbe.DepthSize));
+
+        // (origin, offset, open): inside the solid, near its back face, and in open air beside its face.
+        (Vector3 Origin, Vector3 Offset, bool Open)[] cases = [
+            (new Vector3(x: 1f, y: 1f, z: 1f), new Vector3(x: 0.3f, y: 0f, z: 0f), false),
+            (new Vector3(x: 1f, y: 1f, z: 1f), new Vector3(x: 1.25f, y: 0f, z: 0f), true),
+            (new Vector3(x: 1.95f, y: 1f, z: 1f), new Vector3(x: 0.1f, y: 0f, z: 0f), false),
+            (new Vector3(x: 1.95f, y: 1f, z: 1f), new Vector3(x: 0.25f, y: 0f, z: 0f), true),
+            (new Vector3(x: 4f, y: 1f, z: 1f), new Vector3(x: -1.5f, y: 0f, z: 0f), true),
+            (new Vector3(x: 4f, y: 1f, z: 1f), new Vector3(x: -1.95f, y: 0f, z: 0f), false),
+            (new Vector3(x: 4f, y: 1f, z: 1f), new Vector3(x: -3f, y: 0f, z: 0f), false),
+        ];
+
+        foreach (var (origin, offset, open) in cases) {
+            _ = SdfMeshProbeDepth.TraceHits(backFaces: out _, hits: hits, maximum: 20f, origin: origin, scene: scene);
+            Assert.True(condition: scene.TryNearestSurface(origin, 20f, out var surface, out _, out _));
+            var exact = Vector3.Distance(value1: origin, value2: surface);
+            var nearest = SdfMeshProbeDepth.NearestHit(hits: hits);
+
+            Assert.InRange(actual: nearest, high: ((exact / cosine) + 1e-4f), low: (exact - 1e-4f));
+            Assert.Equal(expected: open, actual: SdfMeshProbeDepth.OpenToward(clearance: clearance, hits: hits, offset: offset));
+
+            var trial = (origin + offset);
+            _ = SdfMeshProbeDepth.TraceHits(backFaces: out var backFaces, hits: trialHits, maximum: 20f, origin: trial, scene: scene);
+            var clear = ((backFaces <= (SdfMeshIrradianceProbe.InsideShare * SdfMeshProbeDepth.HitCount)) && (SdfMeshProbeDepth.NearestHit(hits: trialHits) >= clearance));
+
+            Assert.Equal(expected: open, actual: clear);
+        }
+        // A trace whose every ray missed stands clear of everything.
+        Array.Fill(array: hits, value: BitConverter.SingleToUInt32Bits(value: float.PositiveInfinity));
+        Assert.Equal(expected: float.PositiveInfinity, actual: SdfMeshProbeDepth.NearestHit(hits: hits));
+        Assert.True(condition: SdfMeshProbeDepth.OpenToward(clearance: clearance, hits: hits, offset: Vector3.UnitY));
+    }
+
     // The probe's offset from its cell's centre, as its record carries it.
     private static Vector3 Offset(ReadOnlySpan<uint> probe) =>
         new(x: Half(high: false, word: probe[SdfMeshIrradianceProbe.OffsetWord]), y: Half(high: true, word: probe[SdfMeshIrradianceProbe.OffsetWord]), z: Half(high: false, word: probe[(SdfMeshIrradianceProbe.OffsetWord + 1)]));
