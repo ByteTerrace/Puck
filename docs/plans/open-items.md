@@ -142,12 +142,12 @@ over but this repository:
    designed for edits. The Azure release run and the push to `main` are
    checked when they come green and gate nothing else. The host release ships
    only the official package ([the release](#the-release)). Judge changes in
-   motion with the [gallery benchmark](benchmark.md#what-the-lead-runs).
+   motion with the [gallery benchmark](../development/contributing.md#frame-verdicts).
 
 **Proof.** [The debug world's standing](../../AGENTS.md#pucks-purpose) puts
 proof on the gallery, the official world, the fresh debug world and the labs.
 The
-[gallery benchmark](benchmark.md#what-the-lead-runs) supplies the routes.
+[gallery benchmark](../development/contributing.md#frame-verdicts) supplies the routes.
 
 **Lanes.** AGENTS.md sets the limit (three lanes on the lead machine, two on
 each partner), Codex and Antigravity counted with Claude and given coding
@@ -627,7 +627,7 @@ To run a release:
    readings are
    `world.device-profile`, `world.quality`, `world.iteration`, `host.frames`,
    `world.gpu-timing`, `world.rates`, `host.memory` and a `gc-verbose` trace,
-   over the [gallery benchmark route](benchmark.md#what-the-lead-runs).
+   over the [gallery benchmark route](../development/contributing.md#frame-verdicts).
 5. [Delivery](#delivery-launcher-and-ci) holds what to check on the deployed
    worker afterwards.
 
@@ -811,10 +811,8 @@ instead. Items 10 and 11 run in `Puck.SdfVm.Tests`.
      back and still converges. Direct3D 12 traced about four times slower
      than Vulkan through the same structures; a PIX and an Nsight capture of
      one trace job on each backend is owed before that gap is named.
-   - The edit loops, read with `world.iteration`: a one-colour palette edit
-     begins no bake, builds no program and makes one presentation install; a
-     form edit bakes only that creation's groups, floor first; and
-     `puck test --reproduce` passes over a scenario that reloads mid-run.
+   - The edit loops and the cold bake's quiet readings:
+     [iteration](iteration.md#3-cold-bake-checks--candidates)'s first item.
    - The background budget: `world.residency`'s `work-budget` follows the
      frame, nothing reads `over-deadline`, and lighting converges through a
      cold bake.
@@ -977,7 +975,7 @@ item below, and fixing one closes that item too.
 - **The architecture**: the climbing wall short of the ceiling, a strip left
   from an earlier layout, lifts standing off their walls, railings guarding
   nothing, and the debug world's ship showing in the gallery. One authoring
-  pass over the shell; the [gallery routes](benchmark.md#what-the-lead-runs)
+  pass over the shell; the [gallery routes](../development/contributing.md#frame-verdicts)
   walk it.
 
 **The owner's labs.** Each is a focused lab in `worlds/debug/labs/` importing
@@ -1140,7 +1138,7 @@ reads with no explanation.
    gallery root as it plays locally, with sane prediction and correction
    counters on the benchmark route with `--remote` (`steam-machine` profile:
    60 FPS at 1920×1080, 6 GiB device / 8 GiB host). Its parts keep their own
-   next steps, and the [gallery routes](benchmark.md#what-the-lead-runs) are
+   next steps, and the [gallery routes](../development/contributing.md#frame-verdicts) are
    its first benchmark:
    - [delivery](#delivery-launcher-and-ci): [the release](#the-release), then
      the consumer-class partner's hosted leg;
@@ -4376,121 +4374,9 @@ provider assumption outside its provider's project.
 
 Owner: the authoring-loop lanes · high, rapid iteration is the first
 fundamental · Next: [iteration](iteration.md)'s step 5 (narrow validation),
-read through `world.iteration`. The loop is built and timed on the lead
-machine; a player install never builds the World.
-
-The edit loop:
-
-- [high] A fresh World artifact builds for minutes before boot against the
-  half-minute figure; a live compiler stack sat in ILLink's data-flow analysis
-  and `StaleCaptureAnalyzer.CompilationState.Collect`, which builds a call
-  graph with no fast path when there are no replaceable types. Profile
-  per-project, analyzer, restore and copy costs before naming a cause.
-- [high] An edit still costs work in proportion to the whole document:
-  [iteration](iteration.md)'s steps hold it (the session emits no delta between
-  revisions, step 3's remainder; the candidate is validated whole, step 5).
-- [high] Only two kinds of edit install narrowly
-  (`WorldDocument.ReloadInstallKindOf`: state row values, or creations in what
-  shading reads), so one colour in `worlds/gallery/day.puck`, a light, an
-  exposure or a sky row rebuilds as a declaration change does. Derive what an
-  install rebuilds from the document parts each compiled product read. Check:
-  `world.iteration` after a one-colour sky edit reads no full install.
-- [medium] A reload that rebakes a creation shows its state-bound paints at
-  their authored defaults until the state they read changes again: in the
-  board games lab, after a few reloads of `worlds/standard/game-station.puck`,
-  the chess board's squares (`chessStationBoardInkOf0`, the bare glass's ink in
-  state) drew lit under tic-tac-toe; a fresh boot drew them bare. Seed a rebaked
-  paint from the mirror's current cell, not the document's initial value.
-- [medium] A reload that changes a prototype a placement wears through
-  `respond` leaves the placement showing the old prototype until its condition
-  switches it away and back: a game station's console
-  (`<id>-console-<place>-choose`, worn while `gameStationConsoleOf` reads 1)
-  kept its old prompt plate after `worlds/standard/game-station.puck` moved it,
-  and showed the new one only once its player stood up and sat down again.
-  Re-stamp a responded placement whose current prototype changed.
-- [medium] `puck decompile` writes a palette's `shade` as its table key
-  (`shade: "program/<hash>"`, PUCK126), and `world.save` prints rows through
-  the same `WorldDecompiler`; [iteration](iteration.md)'s step 8 fixes it.
-- [high] A full install costs the adopting tick in proportion to the world:
-  a declaration change settles every row in a scratch arena
-  (`WorldServer.RecompileRules`, `SettleInstalledRows`), loads every row
-  (`SyncArena`'s `LoadInPlace`), delivers the whole definition and wakes every
-  rigid body it reaches. Settle and load only rows whose declarations moved,
-  wake only bodies whose colliders moved; the session's delta removes the
-  preparation's gigabytes of parse and diff. Re-read the tick's cost.
-- A shading edit validates its one creation
-  (`WorldDefinitionValidator.TryValidateChange`) but canonicalizes and digests
-  it twice, and reload's sender serializes and diffs whole trees: capture the
-  edit's allocations.
-- Every other mutation composes over `MaterializeArena`, exporting every row:
-  export only rows whose version moved, and reload a same-catalog arena in
-  place (`StateCatalog.MatchesShape`).
-- A state-section edit builds five arenas (`world.boot.arena-builds`); read its
-  `.seed`, `.view`, `.install` and `.scratch` counters to attribute the fifth.
-- An edit to a project outside `PuckHotReload` is refused and `dotnet watch`
-  stops applying changes: reboot as a rude edit does. An applied update leaves
-  the installed SDF pipeline set, since the pass-pipeline cache is keyed by
-  bytecode.
-- Time the windowed C# loop on an idle machine: a `Puck.World.Client` edit to
-  ready under 20 s, boot to ready under 6 s; measure cold and warm builds
-  serially and read whether `MSBuildCopyContentTransitively` can be off.
-- [low] Reload delta follow-ups: the rebuilt document skips the codec's grantee
-  check, so `world.load` and `world.reload` accept different documents; the
-  "CAS resolution first" comment in `WorldDocument.Apply` is false;
-  `WorldServer.SourceRevision` is not in a checkpoint, so a replay from a
-  checkpoint after a reload can merge a row differently from the live run.
-
-State across an install:
-
-- [medium] The seeded `World` Edit grant is lost across a load or full reload:
-  authored state-writing rules refuse with `the live edit grant refuses
-  state:blink`; cause unconfirmed.
-- [medium · frame allocation] A row whose structure moves exports itself and
-  serializes its skeleton for every audience on that tick
-  (`WorldDisclosureImages.Refresh`, `WorldStateDisclosure.DiscloseRow`): take
-  the skeleton's digest from the store and build the row only when
-  `WorldDisclosureImages.Definition` is asked.
-- [medium · scale] A disclosed row image is written and digested whole when
-  one cell moves (`WorldDisclosureImages.Pass`): a per-cell digest tree.
-- [medium · determinism · unconfirmed] Latches over pools may fire again after
-  an edit if the replacement restarts generations or slot order
-  (`RuleLatch.RemapKeys`): reproduce with a latched Edge rule over a pool
-  across a state-section edit.
-- A pool-declaring world's state edit is not narrowed to its named rows
-  (`WorldDocument.NameStateEdit`), losing removed cells' per-cell traits;
-  carrying pool storage rows through `TryRelayout` lifts it.
-- A row named by a value write (`ExportComposeArena`) exports without its
-  absent cells' per-cell traits, so the next install compiles the trait away.
-- A cell written back under a per-cell `advance` trait after removal
-  (`TryApplyCellUpsert`) gets no birth clock.
-- [low] `RuleGroupState` and decision state survive a load while latches and
-  scoped replays clear (`WorldServer.ContinueArena`); clearing needs a reorder,
-  since a checkpoint restore sets group state before `RecompileRules(Load)`.
-- [low · unconfirmed] A reload raising `bodies.capacity` validates
-  `inhabit.count` against it but spawns only what the boot's entity table
-  holds: grow the table or refuse by name.
-
-Boot:
-
-- The player build is one composite ReadyToRun image (`WorldPlayerCommand`);
-  not yet read on it: a windowed World's JIT count, the first crossing's frame
-  and boot time.
-- A developer boot still lowers each `.puck` cartridge to canonical JSON
-  (`CartridgeSource.Prepare`, `CartridgeSource.Lower`); caching the lowering
-  needs `ModuleResolver.ImportModules` to report the files it read, as
-  `WorldCompileSession` keys a world compile.
-- Two boot reads resolve by reflection: `WorldSubmissionCodec` through a
-  `DefaultJsonTypeInfoResolver`, and `WorldAssetRowLoader` through
-  `DocumentJsonOptions.Shared`.
-- A strict enum converter of Puck's own would replace the family behind
-  `StrictEnumConverter<T>`, keeping the schema's `enum` lists,
-  `JsonStringEnumMemberName`, flags spellings and case rules.
-- [low] Growing the program region waits for the device to go idle
-  ([gpu cost](../../.claude/skills/rendering/SKILL.md#performance-and-cost)).
-- Recheck `WorldCodeWarmer`'s windowed cold-write cost.
-- [unconfirmed] A `--no-incremental` Release build once failed
-  `SHADERPKG_OUTPUT` with a package directory holding binaries but no
-  manifest.
+read through `world.iteration`. Every step and defect of the edit loop, of
+state across an install and of boot lives in
+[the iteration plan](iteration.md#open-work).
 
 ### CLI and lease machinery
 
@@ -4515,15 +4401,17 @@ state.
   device gate (`HostGpuMeter`) does not predict a further World's take, so a
   crowded device sets `HostLoadThresholds.DeviceFullPercent` or measures a
   per-profile peak.
-- [high] The CLI is built and installed in several places that drift (the
-  global tool, each lane's copy, the MCP hook's build, the Azure extension), so
-  a lease protocol bump strands stale copies: [iteration](iteration.md)'s step
-  9. Beside it, a worktree reuses the central build's outputs.
-- [medium] The generated shader interface files conflict on every merge of two
-  kernel lanes: generate them in the build and stop committing them, keeping
-  `puck shaders generate --check` only where a build does not run.
-- [low] `puck bench frames --window` names owner rows "supplied by step 2"
-  though step 2 has landed: wire `host.memory`'s owner rows in or correct it.
+- [high] CLI copies that drift and strand on a lease protocol bump:
+  [iteration](iteration.md)'s step 9 (one built CLI).
+- [medium] The generated shader interface files (the committed
+  `*.interface.hlsli`, `ShaderDeclarations`) conflict on every merge of two
+  kernel lanes. The kernel builds already generate them before compiling: stop
+  committing them, keeping `puck shaders generate --check` only where a build
+  does not run.
+- [low] `puck bench frames --window` names the owner rows "step 2"
+  (`FrameBenchmarks.WindowAbsents`) though step 2 has landed: wire
+  `host.memory`'s owner rows in or correct it, unless
+  [the benchmark](benchmark.md)'s stage 10 deletes the verb first.
 - [medium] `puck integrate`: the lead's integration steps as one verb (build,
   each generator's `--check`, `puck docs links`, a headless boot, windowed D3D12
   and Vulkan boots of a gallery root or lab, named laws), reusing `GatePlan`,
@@ -4692,8 +4580,6 @@ replay, machine restore, displayed source, federated commit, unsupported
 operation), an inventory rather than an order:
 
 - Law 6 (an unsupported operation changes nothing before it refuses): arrange
-  `HudRefusal.SeatPanelReplaceRefused`, which refuses only through
-  `identity.hud`, so the twins must join a seat's roster profile; arrange
   `AddonMutateRefusal.NotRequested`, which needs a guest addon whose manifest
   never requested `Mutate`; give codes and arrangements to the remaining
   checkpoint refusals (unsupported addons, screen operations, coupled links),
@@ -4717,12 +4603,15 @@ Owner: sweep follow-up, the lead scheduling the GPU slot · medium · Next: the
 tour's memory peak, then the companion overlaps, then one paired windowed tour
 compared stop by stop with `--attach` on one World for both runs.
 
-- [high] The tour's last stop does not survive a memory budget: an attached
-  D3D12 tour reaches every still through `garden`, then the memory reaper stops
-  the run during `night-field`. The crossing back re-plans the `world`
-  residency while the previous set is held, and re-bakes groups the store
-  evicted. `SdfMeshStore` now keeps held sets and bounds intermediates, so
-  whether the crossing still re-bakes needs a new reading
+- [high] A crossing back may not survive a memory budget. On the prior-art
+  debug world's tour, an attached D3D12 run reached every still through
+  `garden`, then the memory reaper stopped it during `night-field`: the
+  crossing back re-planned the `world` residency while the previous set was
+  held, and re-baked groups the store evicted. The fresh debug world's tour
+  (`worlds/debug/sweep.json`: forecourt, hall, boardroom, portals) crosses no
+  world, so this needs a tour that crosses and comes back. `SdfMeshStore` now
+  keeps held sets and bounds intermediates, so whether the crossing still
+  re-bakes needs a new reading
   ([memory](streaming-and-memory.md#defects-beside-the-build)).
 - [low] A windowed `world.debug-view report colliders --json` once threw a
   `DivideByZeroException`; read it windowed again, and if it throws, catch it
@@ -4761,62 +4650,8 @@ compared stop by stop with `--attach` on one World for both runs.
 Owner: one benchmark lane per stage · high · Next: the route against a remote
 authority (M1's verdict) and a four-seat route (M2's); then the owner's
 windowed watch of `puck benchmark --route gallery-quick --loops 2` on both
-backends, then stages 3 and 4's remainders in [the plan](benchmark.md). The
-plan owns the design; this packet holds what a stage does not.
-
-- [high] The lift chapter's steps are the route's slowest frames on both
-  backends, with isolated simulate spikes around door swaps: rigid surface
-  probes and full replica frame serialization (`WorldSessionSink.DeliverState`,
-  `WorldDeliveryCursor.FrameMoved`). Profile with `puck benchmark --headless
-  --route gallery` and its `frameThread` report, then separate cold rigid
-  contact from delivery hitches.
-- [low] A chapter's control-line refusals are counted at chapter end
-  (`WorldSeatDriver.Refused`): count each verdict as it arrives.
-- [high] The same route runner is built four times (`SweepRoute`,
-  `FrameBenchmarks`, `puck motion --route`, the motion scenarios), each with
-  its own plan format; their arrival judge is already one
-  (`WorldRouteArrival`). The plan's stage 10 folds the first three in.
-- [medium] `host.frames` reads the host loop's interval, never the displayed
-  time (`HostFrameTimeline`): stage 8 adds the displayed interval.
-- [low] An observer a full queue behind is caught up only by the next delivery
-  (`WorldFederationProjectionSink.ResumeDeliveryLimit`), so a paused authority's
-  observer shows an older tick; priming it needs a delivery composed outside a
-  tick. Check: `puck benchmark --route gallery-quick --remote local
-  --jitter-ms <n>` at a queue-filling jitter arrives with no
-  `world.observation.backpressure`, and a paused observer shows the paused
-  tick once drained.
-- [medium] A replica dealt to a recipient who may not read a cell still carries
-  the rules that read it (`WorldStateDisclosure.Disclose`): whether it should
-  is [disclosure](disclosure.md)'s.
-- [medium] A delta resolves the references its defaults import authors beside
-  the delta, not the imported document, so a delta written elsewhere is refused
-  for neighbours it cannot find: resolve beside the document that authored them
-  (`WorldDefinitionFileSource`), as its file fields are.
-- [high] `world.wait bakes` and `world.wait residency` never settle while the
-  device budget presses with the detail bias short of its most: the bake's
-  hold counts a bias below `SdfMeshTier.MaxBias` as coarsenable while
-  `SdfResidencySelector.Decide` raises the bias only when no residency reports
-  spare detail, and a raise may coarsen nothing. Owner: the memory campaign.
-- [medium] A seat driver reads a stall from delivered poses, since no delivery
-  carries `WorldBody.LastObstructionNormal`: publish it as a body fact
-  (`ActionFact`, `BodyFacts`), carried in checkpoint and transfer sections.
-- [medium] A fresh run's first chapter opens on the boot's settling (seconds of
-  `WorldPopulation.SolveRigidContacts` and session sinks composing): arm the
-  first chapter after the boot settles, or report the settling as its own span.
-- [medium] `puck benchmark --uncapped` does not lift the presentation target
-  (`PresentPacingPolicy.Resolve` caps an explicit `world.target`): add a way to
-  ask for no target (the policy's `Unbounded` basis).
-- [low] The comparer's conditions omit the driver's version and the display's
-  refresh: add both to `run.json`.
-- [medium] The four-seat route (`world.benchmark run <route> seats <n>`) plays
-  on `worlds/minimal`, not yet the debug world.
-- [low] Each windowed World prepares its navigation before its first route:
-  bake it once into a cache keyed by its inputs.
-- [low] A chapter's GPU maximum is the largest rolling window mean
-  (`SampleTicks`), not the longest pass.
-- [low] The sweep's windowed items about the tour's stills, threshold and
-  paired tour close when stage 10 deletes the tour; the garden memory peak
-  stays.
+backends, then stages 3 and 4's remainders. The stages and every defect found
+beside them live in [the benchmark plan](benchmark.md).
 
 ### Agent tooling and skills
 
@@ -4860,6 +4695,17 @@ validation that makes the skill suites believable.
 - [low] Two eval leads, not re-read: two orchestration cases grade against a
   rubric older than the code-first ruling, and the delegate suite's help text
   says a lane cannot run a verb it may now run.
+- [medium] `puck docs links` never checks a link whose text wraps across
+  lines. It matches one line at a time (`DocsLinksCommand.Citations`, called
+  per line at `src/Puck.Cli.Source/Docs/DocsLinksCommand.cs:462`), and its
+  `MarkdownLink` pattern (`\[[^\]]*\]\(([^)\s]+)\)`, line 34) needs the `[`,
+  the `](` and the target on that one line. So `[The first` / `reading](#the-prototype-as-built)`
+  in `docs/plans/streaming-and-memory.md` passed with an anchor that did not
+  exist, and a scratch count finds about 40 such wrapped internal links
+  across about 20 pages under `docs/` and `.claude/skills/`, none of them
+  checked. Match links over each paragraph outside fenced code (or carry an
+  open `[` to the next line), then fix what the wider check finds. Check: a
+  page with a wrapped link to a missing anchor fails.
 - [medium] Capability indexes in the area skills, on `maths-usage`'s Choose
   table, starting where copies were found: the world deal and placement code,
   collections and comparers.
@@ -5565,30 +5411,9 @@ owns the model.
 
 Owner: machines lane (gaming-bricks, puck-world, the job-system owner) ·
 ordinary · Next: measure a brick fleet inside a running World, then design
-step-until-change wiring and its pricing. An author uses many hosted brick
-machines as programmable logic, as builders use redstone; the circuit is the
-author's, and the engine supplies scheduling, wiring, dormancy and cost.
-
-- Measure brick machines inside a running World on the lead machine and the
-  Steam Deck, at full speed and as mostly-dormant circuits, beside the fleet's
-  throughput (`MachineFleetStepper`'s bare benchmark assumed the whole CPU).
-- Price machine work in `world.budget`, attributing a circuit's cycles to what
-  the author placed.
-- Step until change: a quiescence-driven step with a bounded cycle budget per
-  tick, on the existing snapshot, restore, fork and dormancy.
-- Wiring: one machine's output to another's input as authored data
-  (`LinkSession` connects bricks), deterministic within the tick, with a cycle
-  order under which serial and parallel agree.
-- Scheduling: independent machines in parallel through the job system, off the
-  frame thread.
-- [medium] A machine's screen judders when a frame spans several ticks
-  (`MachineVideoSourceUpload`'s pick among queued native frames): read it again
-  once the frame holds its bar.
-- [low] A running machine that has produced no frame yet refuses its readers
-  (`MachineVideoSourceUpload`).
-- [low] The Humble Gaming Deck's bus and PPU still read through the board where
-  the bank windows allow a direct table read ([its plan](humble-gaming-deck.md)),
-  and MMC1's large-ROM PRG remap has no fixture.
+step-until-change wiring and its pricing. The work lives in
+[the machines plan](machines-and-cartridges.md#machines-as-authored-logic), and
+the Humble Gaming Deck's in [its plan](humble-gaming-deck.md).
 
 ### Lock-on and marks
 
