@@ -1560,6 +1560,20 @@ and the scheduling between dispatches.
 [The bake procedure](../rendering/sdf/handbook/sampled-fields.md#the-mesh-bake-samples-what-it-hashed)
 says how one is reproduced and profiled.
 
+- [high] A windowed gallery's first boot on the RTX 4070 (Direct3D 12, the
+  per-user cache, beside a run compiling 163 world roots) stalled its bake:
+  for about 17 minutes 123 groups stayed pending at `next=slab0 final jobs=0`
+  with 92 first details owed, while `sdf.world$mesh` took about 98 ms of a
+  106 ms GPU frame, so the background allowance kept the bake to 0.5 ms a
+  frame (`world.residency`'s work budget: `frame-gpu:105.86ms`,
+  `over-period:yes`). The same head booted again took the meshes it had
+  stored and landed in 51 s with the mesh pass at 2.5 ms, and a cold boot from
+  an empty private cache on an idle machine landed in about two minutes with
+  the mesh pass at 0.65 ms; bisecting the heads before the band lattice
+  (`SdfLatticeBand`) found no stall either. Find which drawn state makes the
+  mesh pass a hundred times dearer (stand-ins or tier floors held while a
+  group's final tier stalls), and why a group's final stays at `jobs=0` while
+  the frame is over its period: the two feed each other.
 - [medium] The mesh store's codec is a generation behind (`SdfMeshStoreCodec`):
   16-bit octahedral normals, raw byte-plane index deltas (about 6 bytes a
   triangle per level), zlib at its fastest level. In order of cost: fewer
