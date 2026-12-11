@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 
 namespace Puck.World.Client;
@@ -32,6 +33,16 @@ public sealed class WorldBakedColors {
     private string[] m_tokens = [];
     private WorldStateConversion[] m_conversions = [];
     private int[] m_changed = [];
+    // Each remembered binding's slot, resolved under m_checkedGeneration: a slot the mirror answered for a registered
+    // binding keeps its index until a registration ends, which moves the generation, and an unregistered binding (-1)
+    // gains a slot only by a registration, which moves it too. So while the generation holds, the cached slot is the one
+    // SlotOf would answer, and a move check reads no string-keyed table.
+    private int[] m_slots = [];
+    // The remembered bindings by slot, one past an entry's index (0 ends a chain): the head per slot and the next entry of
+    // the same slot, so a slot the mirror's change log names finds its bindings without a walk.
+    private int[] m_firstEntryBySlot = [];
+    private int[] m_nextEntry = [];
+    private readonly List<int> m_changes = [];
     private readonly HashSet<(string Token, WorldStateConversion Conversion)> m_remembered = [];
 
     /// <summary>Initializes a new instance of the <see cref="WorldBakedColors"/> class over a state mirror.</summary>
@@ -75,6 +86,12 @@ public sealed class WorldBakedColors {
 
     /// <summary>Starts a build: forgets the colors the previous build baked.</summary>
     public void Begin() {
+        for (var index = 0; (index < m_count); index++) {
+            if (m_slots[index] >= 0) {
+                m_firstEntryBySlot[m_slots[index]] = 0;
+            }
+        }
+
         m_count = 0;
         m_remembered.Clear();
         m_hasValueBindings = false;
@@ -105,7 +122,8 @@ public sealed class WorldBakedColors {
         );
 
         Remember(
-            changed: mirror.Changed(slot: slot),
+            mirror: mirror,
+            slot: slot,
             conversion: WorldStateConversion.Color,
             token: value!
         );
@@ -133,7 +151,7 @@ public sealed class WorldBakedColors {
         var slot = mirror.SlotOf(conversion: WorldStateConversion.Number, token: token);
 
         m_hasValueBindings = true;
-        Remember(changed: mirror.Changed(slot: slot), conversion: WorldStateConversion.Number, token: token!);
+        Remember(mirror: mirror, slot: slot, conversion: WorldStateConversion.Number, token: token!);
 
         var value = mirror.Sample(slot: slot).Value;
 
@@ -203,7 +221,8 @@ public sealed class WorldBakedColors {
 
             m_hasValueBindings = true;
             Remember(
-                changed: mirror.Changed(slot: slot),
+                mirror: mirror,
+                slot: slot,
                 conversion: WorldStateConversion.Number,
                 token: segment.Text
             );
@@ -242,37 +261,110 @@ public sealed class WorldBakedColors {
     /// <summary>Returns whether a bound color or text placeholder the last build baked has moved since it was resolved,
     /// or has lost or gained its slot, answering each move once.</summary>
     /// <returns><see langword="true"/> when the builder must rebuild to follow a bound value.</returns>
+    /// <remarks>With the mirror's generation unchanged, the check visits only the bindings of the slots the mirror's
+    /// change log names since the last check (<see cref="WorldStateMirror.TryChangedSince"/>), or each binding's cached
+    /// slot when more changes happened than bindings are remembered; a generation move resolves every binding's slot
+    /// again. Every path decides by the same comparison of the slot's change revision with the one baked.</remarks>
     public bool TryTakeMove() {
-        if (
-            (m_count == 0) ||
-            (m_mirror is not { } mirror) ||
-            ((m_hasValueBindings
-                ? (mirror.Revision == m_checkedRevision)
-                : (mirror.ColorRevision == m_checkedColorRevision)) &&
-            (mirror.Generation == m_checkedGeneration))
-        ) {
+        if ((m_count == 0) || (m_mirror is not { } mirror)) {
             return false;
         }
 
-        m_checkedColorRevision = mirror.ColorRevision;
-        m_checkedRevision = mirror.Revision;
-        m_checkedGeneration = mirror.Generation;
+        var generation = mirror.Generation;
+        var revision = mirror.Revision;
 
-        var moved = false;
+        if (generation == m_checkedGeneration) {
+            if (revision == m_checkedRevision) {
+                return false;
+            }
+            // Only colour slots bound: a colour slot's change moves the colour revision, so with it unchanged no
+            // remembered slot changed, and the change log is read through the current revision.
+            if (!m_hasValueBindings && (mirror.ColorRevision == m_checkedColorRevision)) {
+                m_checkedRevision = revision;
 
-        for (var index = 0; (index < m_count); index++) {
-            var changed = mirror.Changed(slot: mirror.SlotOf(
-                conversion: m_conversions[index],
-                token: m_tokens[index]
-            ));
-
-            if (changed != m_changed[index]) {
-                m_changed[index] = changed;
-                moved = true;
+                return false;
             }
         }
 
+        var since = m_checkedRevision;
+
+        m_checkedColorRevision = mirror.ColorRevision;
+        m_checkedRevision = revision;
+
+        if (generation != m_checkedGeneration) {
+            m_checkedGeneration = generation;
+
+            return ResolveSlots(mirror: mirror);
+        }
+
+        var moved = false;
+
+        m_changes.Clear();
+
+        if (((revision - since) <= m_count) && mirror.TryChangedSince(changed: m_changes, revision: since)) {
+            foreach (var slot in m_changes) {
+                if (((uint)slot) >= ((uint)m_firstEntryBySlot.Length)) {
+                    continue;
+                }
+
+                for (var entry = (m_firstEntryBySlot[slot] - 1); (entry >= 0); entry = (m_nextEntry[entry] - 1)) {
+                    moved |= TakeChange(entry: entry, changed: mirror.Changed(slot: slot));
+                }
+            }
+
+            return moved;
+        }
+
+        for (var entry = 0; (entry < m_count); entry++) {
+            moved |= TakeChange(entry: entry, changed: mirror.Changed(slot: m_slots[entry]));
+        }
+
         return moved;
+    }
+
+    // Resolves every remembered binding's slot again after the mirror's generation moved, re-indexing them by slot, and
+    // reports whether any binding's change revision differs from the one baked.
+    private bool ResolveSlots(WorldStateMirror mirror) {
+        var moved = false;
+
+        for (var entry = 0; (entry < m_count); entry++) {
+            if (m_slots[entry] >= 0) {
+                m_firstEntryBySlot[m_slots[entry]] = 0;
+            }
+        }
+
+        for (var entry = 0; (entry < m_count); entry++) {
+            var slot = mirror.SlotOf(
+                conversion: m_conversions[entry],
+                token: m_tokens[entry]
+            );
+
+            Index(entry: entry, slot: slot);
+            moved |= TakeChange(entry: entry, changed: mirror.Changed(slot: slot));
+        }
+
+        return moved;
+    }
+    private bool TakeChange(int entry, int changed) {
+        if (changed == m_changed[entry]) {
+            return false;
+        }
+
+        m_changed[entry] = changed;
+
+        return true;
+    }
+    private void Index(int entry, int slot) {
+        m_slots[entry] = slot;
+        m_nextEntry[entry] = 0;
+
+        if (slot < 0) {
+            return;
+        }
+
+        ArrayCapacity.EnsureLength(array: ref m_firstEntryBySlot, required: (slot + 1));
+        m_nextEntry[entry] = m_firstEntryBySlot[slot];
+        m_firstEntryBySlot[slot] = (entry + 1);
     }
 
     // The mirror a bound color reads through, installed over the document on first need for colors read on their own.
@@ -295,7 +387,7 @@ public sealed class WorldBakedColors {
 
         return mirror;
     }
-    private void Remember(string token, WorldStateConversion conversion, int changed) {
+    private void Remember(WorldStateMirror mirror, string token, WorldStateConversion conversion, int slot) {
         // One entry a binding, however many emissions read it: a segment emitted alone reads its bindings again, and the
         // entry the first reading made still carries the change count every segment baked at, since a moved binding
         // starts the build anew (Begin) before any segment is emitted.
@@ -318,11 +410,20 @@ public sealed class WorldBakedColors {
                 array: ref m_changed,
                 newSize: capacity
             );
+            Array.Resize(
+                array: ref m_slots,
+                newSize: capacity
+            );
+            Array.Resize(
+                array: ref m_nextEntry,
+                newSize: capacity
+            );
         }
 
         m_tokens[m_count] = token;
         m_conversions[m_count] = conversion;
-        m_changed[m_count] = changed;
+        m_changed[m_count] = mirror.Changed(slot: slot);
+        Index(entry: m_count, slot: slot);
         m_count++;
     }
 }

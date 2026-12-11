@@ -21,7 +21,8 @@ public sealed class WorldCameraViewTransition {
     public float Blend => (m_progress * m_progress * (3f - (2f * m_progress)));
     /// <summary>Whether this frame uses first-person look semantics.</summary>
     public bool LookFirstPerson => (FirstPerson || (m_progress > 0f));
-    /// <summary>The independent room behind the authored eye, in full-size metres.</summary>
+    /// <summary>The independent room behind the authored eye, in full-size metres, as the last frame's automatic pull-in
+    /// measured it; <see cref="float.NaN"/> on a frame nothing read it (<see cref="ReadsRoom"/>).</summary>
     public float Room { get; private set; }
 
     /// <summary>Sets first or third person; null restores the program and automatic preference.</summary>
@@ -41,13 +42,28 @@ public sealed class WorldCameraViewTransition {
         RequestedFirst = false;
     }
 
+    /// <summary>Returns whether <see cref="Advance"/> reads the room this frame: only the automatic pull-in's hysteresis
+    /// does, so a caller measures the room (a sweep of the field) only when this answers <see langword="true"/>.</summary>
+    /// <param name="authored">The program's authored first-person destination.</param>
+    /// <param name="automatic">The world's automatic pull-in policy, or <see langword="null"/> for none.</param>
+    /// <param name="enabled">Whether the seat's automatic preference is on.</param>
+    /// <returns>Whether the room decides anything this frame.</returns>
+    public bool ReadsRoom(in SdfCameraFirstPerson authored, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] WorldCameraAutoFirstPerson? automatic, bool enabled) =>
+        (enabled && (automatic is not null) && !m_override.HasValue && !authored.Active);
+
     /// <summary>Steps the request and transition. Clearance is measured at the head independently of the
     /// current camera, so being in first person cannot manufacture its own reason to remain there.</summary>
+    /// <param name="authored">The program's authored first-person destination.</param>
+    /// <param name="automatic">The world's automatic pull-in policy, or <see langword="null"/> for none.</param>
+    /// <param name="enabled">Whether the seat's automatic preference is on.</param>
+    /// <param name="room">The room behind the authored eye, in full-size metres; read only where
+    /// <see cref="ReadsRoom"/> answers <see langword="true"/>, and <see cref="float.NaN"/> may stand for it elsewhere.</param>
+    /// <param name="deltaSeconds">The frame step, in seconds.</param>
     public void Advance(in SdfCameraFirstPerson authored, WorldCameraAutoFirstPerson? automatic, bool enabled,
         float room, float deltaSeconds) {
         Room = room;
         var dt = (float.IsFinite(deltaSeconds) ? MathF.Max(0f, deltaSeconds) : 0f);
-        if (!enabled || (automatic is null) || m_override.HasValue || authored.Active) {
+        if (!ReadsRoom(authored: in authored, automatic: automatic, enabled: enabled)) {
             m_automaticFirst = false;
             m_dwell = 0f;
         } else {
