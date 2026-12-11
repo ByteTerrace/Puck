@@ -99,6 +99,12 @@ public static class WorldTickWork {
     /// <summary>Gets the kind counting, tick by tick, the queued batches held for a later tick because their owner had no
     /// room for the next one's events that tick (a delivery that arrived bunched).</summary>
     public static WorkKind FederatedCarried { get; } = new(name: "world.tick.federated-carried", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the batches admitted on a later tick than they arrived for because their sender
+    /// stamped them for that tick: each held for its stamp and counted once, as it is admitted.</summary>
+    public static WorkKind FederatedHeld { get; } = new(name: "world.tick.federated-held", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the batches refused for a stamp beyond the hold window
+    /// (<see cref="WorldInputInterval.MaximumLeadTicks"/>); each also restarts its owner's input.</summary>
+    public static WorkKind FederatedAhead { get; } = new(name: "world.tick.federated-ahead", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gets the kind counting the observations of a world's own producer that ran the whole admission:
     /// the route check, the owner lookup, the mode synchronization and the batch
     /// (<see cref="WorldInputRuntime"/>).</summary>
@@ -143,7 +149,7 @@ public static class WorldTickWork {
         kinds: [
             PumpVisits, HostSteps, PumpWaits, Waves, WaveTicks, Lapses, LapsedTicks,
             InterestCandidates, InterestBodies, InterestBytes,
-            FederatedBatches, FederatedRetimed, FederatedStale, FederatedRestarts, FederatedCarried,
+            FederatedBatches, FederatedRetimed, FederatedStale, FederatedRestarts, FederatedCarried, FederatedHeld, FederatedAhead,
             InputAdmissions, InputAdmissionsStanding, InputAdmissionsSteady, InputRefreshes, InputRefreshesStanding,
             InputSynchronizations, InputSynchronizationsStanding,
             FactDerives, FactSlots, RegionSweepOverflow, RuleCarriedTicks, RuleSustainedOverrun, ContinuationFolds, ContinuationSlots, ContinuationEncodes, ContinuationBytes, PerceptionFreezes, PerceptionPoints, PerceptionGrids, PerceptionWork, NearestCells, DealRedeals,

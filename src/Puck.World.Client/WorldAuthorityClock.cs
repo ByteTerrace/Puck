@@ -22,8 +22,8 @@ namespace Puck.World.Client;
 /// one delivery, and nothing else raises it by more than a link's jitter at once. Such a rise, wider than a
 /// <see cref="Window"/>, is no drift: it is counted apart (<see cref="Shifted"/>), and drift is read from the anchor
 /// taken after it. An authority that stood still lowers the mapping at once too, as its next delivery is anchored, and
-/// that is drift. Prediction reads neither: its lead is measured from answers and the sent seat-clock ticks
-/// alone.</para>
+/// that is drift. Stamping and prediction read none of it: the lead is measured from answers and the sent seat-clock
+/// ticks alone (<see cref="WorldSeatSentInput.Lead"/>), so this mapping is a reading of the two clocks.</para>
 /// <para>Every member runs on the thread that pumps and presents.</para>
 /// </remarks>
 public sealed class WorldAuthorityClock {
@@ -43,8 +43,8 @@ public sealed class WorldAuthorityClock {
 
     /// <summary>Gets whether a delivery has anchored the mapping.</summary>
     public bool IsAnchored => (m_count > 0);
-    /// <summary>Gets the authority tick less the seat clock tick, in ticks: what <see cref="TickAt"/> adds; zero until
-    /// anchored.</summary>
+    /// <summary>Gets the authority tick less the seat clock tick, in ticks: the seat clock tick plus this is the tick the
+    /// authority stood at, as near as its deliveries show; zero until anchored.</summary>
     public long Offset { get; private set; }
     /// <summary>Gets how far, in ticks, the authority's clock has drifted against the seat clock since the mapping
     /// settled (the first anchor, or the one after its latest <see cref="Shifted"/> step): negative when the authority
@@ -99,11 +99,6 @@ public sealed class WorldAuthorityClock {
             m_first = greatest;
         }
     }
-    /// <summary>Returns the authority tick the seat clock maps to: the tick the authority stood at, as near as its
-    /// deliveries show, when the seat clock read <paramref name="clientTick"/>.</summary>
-    /// <param name="clientTick">The seat clock, in ticks of the authority's rate.</param>
-    /// <returns>The authority tick; meaningful only once <see cref="IsAnchored"/>.</returns>
-    public long TickAt(ulong clientTick) => unchecked((long)clientTick + Offset);
     /// <summary>Forgets every anchor, as the seat starts timing another authority.</summary>
     public void Reset() {
         m_head = 0;

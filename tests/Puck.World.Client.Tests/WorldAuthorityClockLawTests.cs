@@ -19,7 +19,7 @@ public sealed class WorldAuthorityClockLawTests {
     private const int Slack = ((WorldAuthorityClock.Window / 10) + 2);
 
     [Fact]
-    public void TickAt_AuthorityFallsBehindOverTheRun_TrailsItByTheLinkDelayAlone() {
+    public void Offset_AuthorityFallsBehindOverTheRun_TrailsItByTheLinkDelayAlone() {
         var authority = AuthorityTicks();
         var clock = new WorldAuthorityClock();
 
@@ -29,7 +29,7 @@ public sealed class WorldAuthorityClockLawTests {
                 continue;
             }
 
-            Assert.InRange(actual: clock.TickAt(clientTick: (ulong)client), high: (authority[client] + Slack), low: (authority[client] - Delay - Slack));
+            Assert.InRange(actual: (client + clock.Offset), high: (authority[client] + Slack), low: (authority[client] - Delay - Slack));
         }
 
         // The clocks drifted apart by every step the authority dropped (most of a hundred over the run), which a fixed
@@ -40,7 +40,7 @@ public sealed class WorldAuthorityClockLawTests {
         Assert.InRange(actual: clock.Moved, high: (dropped + Slack), low: (dropped - Slack));
     }
     [Fact]
-    public void TickAt_JitteredInOrderLink_StaysWithinTheLinksDelay() {
+    public void Offset_JitteredInOrderLink_StaysWithinTheLinksDelay() {
         var authority = AuthorityTicks();
         var arrival = new int[Run];
         var random = Pcg32XshRr.Create(state: 7UL, stream: 1UL);
@@ -68,7 +68,7 @@ public sealed class WorldAuthorityClockLawTests {
                 continue;
             }
 
-            Assert.InRange(actual: clock.TickAt(clientTick: (ulong)client), high: (authority[client] + Slack), low: (authority[client] - Delay - Jitter - Slack));
+            Assert.InRange(actual: (client + clock.Offset), high: (authority[client] + Slack), low: (authority[client] - Delay - Jitter - Slack));
         }
     }
 
