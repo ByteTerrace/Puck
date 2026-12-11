@@ -697,10 +697,10 @@ let positive = apply(abs, -5)          // a builtin passed by name
 ```
 
 Pass a lambda, a declared function or builtin by name, a binding that holds a
-function, or a call that returns a lambda over its arguments. The compiler
-inlines the call in document values, shade programs, rule operands and
-cartridge operands. Each destination applies its own rules to the expanded
-expression. A function can also fill a collection callback, as in
+function, or a call that returns a lambda over its arguments. Document values,
+shades and cartridge operands specialize the body at the call site. A rule
+operand can [share a large function body across calls](state/expressions.md#subprograms-and-calls).
+A function can also fill a collection callback, as in
 `map([-2, 3], abs)`. A call that reaches its own declaration during
 expansion draws PUCK048. Storing, comparing or printing a lambda draws PUCK042; a
 declared function or template is held by its name ([below](#holding-a-function-or-a-template)).

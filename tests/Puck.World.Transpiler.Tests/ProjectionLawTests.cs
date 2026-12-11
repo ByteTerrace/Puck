@@ -101,6 +101,29 @@ public class ProjectionLawTests {
     public static TheoryData<string> Constructs() => new(values: ConstructRegistry.Names);
     public static TheoryData<string> ShippedSources() => ShippedWorlds.Sources();
     [Fact]
+    public void ASharedRuleFunctionProjects() {
+        const string Source = """
+            schema: "puck.world.definition.v1"
+            documentId: "shared"
+            state {
+              world {
+                slot value = 2
+                slot other = 3
+                slot result = 0
+              }
+            }
+            function score(x) = (((((x * 2 + 3) * 4 + 5) * 6 + 7) * 8 + 9) * 10 + 11) * 12 + 13 + 14
+            rule "score" {
+              local combined = score(value) + score(other)
+              result = combined
+            }
+            """;
+        var document = Compile(Source, nameof(ASharedRuleFunctionProjects));
+        Assert.True(Holds(document, static node => node["op"]?.GetValue<string>() == "Call"));
+        AssertPrintsBackToItself(document, nameof(ASharedRuleFunctionProjects));
+        AssertFormattingKeepsTheDocument(Source, document, nameof(ASharedRuleFunctionProjects));
+    }
+    [Fact]
     public void TheGeneratedSetCoversEveryRegisteredConstruct() {
         var registered = ConstructRegistry.Names.ToHashSet(comparer: StringComparer.Ordinal);
         var generated = ConstructCorpus.Sources.Keys.ToHashSet(comparer: StringComparer.Ordinal);

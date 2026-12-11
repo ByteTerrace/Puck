@@ -1138,8 +1138,8 @@ engine's systems, loading them as real use does.
   token placements one definition instanced per station, a paint selecting its
   row by the placement wearing it beside `$body`, and one token pool a station
   shared by the games it shows one at a time), and **large functions lowered as
-  shared subprograms** instead of inlined (the rules compiler already steps
-  `ExpressionOp.Call`; no front end emits it). The target is the gallery back
+  shared subprograms** through [lexical calls](../reference/state/expressions.md#subprograms-and-calls).
+  The target is the gallery back
   under the original 64M work limit with `WorkLimit` returned to it, and its
   printed source under `PUCK047`'s limit. The tree shades and cel materials stay
   with the art and rendering work.
