@@ -294,7 +294,8 @@ public sealed partial class WorldDisclosureImages {
 
             moved.Clear();
             if (ReferenceEquals(m_windowPlaceArena, arena) && (m_windowVersions.Length == arena.Rows.Count) && arena.TryReadMoves(ref place, moved)) {
-                foreach (var row in moved) { m_windowVersions[row] = arena.RowVersion(row); }
+                // The feed names every layout row, lane rows past the declared ones included, which no window captures.
+                foreach (var row in moved) { if ((uint)row < (uint)m_windowVersions.Length) { m_windowVersions[row] = arena.RowVersion(row); } }
                 m_work.Add(RowVisits, moved.Count);
             } else {
                 // Read before any row: a row that moves after this place is one the next window reads again.
