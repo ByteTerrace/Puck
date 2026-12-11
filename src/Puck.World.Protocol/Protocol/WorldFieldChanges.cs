@@ -72,6 +72,9 @@ public readonly record struct WorldFieldRun(int Field, int Count, int ValueStart
 /// of the authority's own tick takes (a sampled, disclosed or decoded stream's). A tick take moves the serial once; a
 /// primer carries the serial of the last tick take its values include. Readers in one process that are handed the
 /// authority's own runs apply them once by it (<see cref="Puck.World.Client.WorldFieldImage"/>); no wire carries it.</param>
+/// <param name="Revision">The authority's count of lattice value changes when these runs were taken, which only grows:
+/// two full images at one serial (a primer after a restore, or after writes since the last tick take) are told apart
+/// and ordered by it. Zero beside a zero serial; no wire carries it.</param>
 /// <remarks>The columns are borrowed: whoever built them reuses them for its next snapshot, so a consumer copies what it
 /// keeps.</remarks>
 public readonly record struct WorldFieldChanges(
@@ -80,7 +83,8 @@ public readonly record struct WorldFieldChanges(
     ReadOnlyMemory<int> Cells,
     ReadOnlyMemory<long> Values,
     bool Full = false,
-    long Serial = 0L
+    long Serial = 0L,
+    long Revision = 0L
 ) {
     /// <summary>Gets whether the snapshot moved no lattice cell.</summary>
     public bool IsEmpty => Runs.IsEmpty;
@@ -220,11 +224,13 @@ public sealed class WorldFieldChangeBuffer {
     /// <param name="catalog">The catalog the ordinals name, or <see langword="null"/> for the stream's last.</param>
     /// <param name="full">Whether the runs carry every cell the stream discloses.</param>
     /// <param name="serial">The authority tick-stream serial, or zero.</param>
+    /// <param name="revision">The authority's lattice value-change count at the take, or zero.</param>
     /// <returns>The changes.</returns>
-    public WorldFieldChanges ToChanges(WorldFieldCatalog? catalog, bool full, long serial = 0L) => new(
+    public WorldFieldChanges ToChanges(WorldFieldCatalog? catalog, bool full, long serial = 0L, long revision = 0L) => new(
         Catalog: catalog,
         Cells: m_cells.AsMemory(start: 0, length: m_cellCount),
         Full: full,
+        Revision: revision,
         Runs: m_runs.AsMemory(start: 0, length: m_runCount),
         Serial: serial,
         Values: m_values.AsMemory(start: 0, length: m_valueCount)
@@ -244,7 +250,7 @@ public sealed class WorldFieldChangeBuffer {
         m_runCount = changes.Runs.Length;
         m_cellCount = changes.Cells.Length;
         m_valueCount = changes.Values.Length;
-        return ToChanges(catalog: changes.Catalog, full: changes.Full, serial: changes.Serial);
+        return ToChanges(catalog: changes.Catalog, full: changes.Full, revision: changes.Revision, serial: changes.Serial);
     }
     /// <summary>Returns whether changes borrow these columns.</summary>
     /// <param name="changes">The changes.</param>

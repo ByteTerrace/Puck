@@ -307,9 +307,10 @@ public sealed partial class WorldPopulation : IWorldCarriers {
     /// <summary>Gets the catalog the snapshot's lattice runs name fields by: every field of every region, region by
     /// region, made by the first field install and standing as long as the regions, which no later install changes.</summary>
     public Puck.World.Protocol.WorldFieldCatalog FieldCatalog { get; private set; } = Puck.World.Protocol.WorldFieldCatalog.Empty;
-    /// <summary>Gets the first catalog ordinal of each region's fields (<see cref="FieldCatalog"/>), by region.</summary>
-    public IReadOnlyList<int> FieldCatalogBases => m_fieldCatalogBases;
-    private int[] m_fieldCatalogBases = [];
+    /// <summary>Gets each region's lattice, in region order, whose fields <see cref="FieldCatalog"/> lists one after
+    /// another.</summary>
+    public ReadOnlySpan<FieldLattice> FieldLattices => m_fieldLattices;
+    private FieldLattice[] m_fieldLattices = [];
     /// <summary>Gets the compiled gravity declaration for read-back.</summary>
     public FixedWorldGravity CompiledGravity => (m_gravityField?.Compiled ?? FixedWorldGravity.Inert);
     /// <summary>Gets the last gravity solve's deterministic structural work counters.</summary>

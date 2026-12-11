@@ -83,6 +83,9 @@ public sealed class WorldScatterView {
     }
 
     private readonly Dictionary<WorldScatterCellKey, Shown> m_shown = [];
+    // The shown cells a restored field cell left behind their stamp, each until a cell at its new stamp replaces it or it
+    // is no longer shown.
+    private readonly HashSet<WorldScatterCellKey> m_stale = [];
     private readonly HashSet<WorldScatterCellKey> m_wanted = [];
     private readonly List<WorldScatterCellKey> m_evict = [];
     private readonly List<WorldScatterCell> m_retain = [];
@@ -264,6 +267,7 @@ public sealed class WorldScatterView {
         // The copies stand until the next lay-out vacates the cells this forgets, so Update reports their change.
         m_dropped.AddRange(collection: m_shown.Values);
         m_shown.Clear();
+        m_stale.Clear();
         m_wanted.Clear();
         m_streamedCells.Clear();
         m_streamStale = true;
@@ -421,18 +425,27 @@ public sealed class WorldScatterView {
                 WorldScatterWork.Streamed(cells: judged);
             }
         }
-        // A shown cell's stamp stands unless a cell its footprint reads was restored since the last pass: the marks hold
-        // every cell a restore changed since then, and no restore runs while a generation holds the stamps it opened with.
-        var marked = m_fieldsMarked;
-
-        m_fieldsMarked = false;
+        // A shown cell's stamp stands unless a cell its footprint reads was restored since it was shown: the marks hold every
+        // cell a restore changed since the last pass, and no restore runs while a generation holds the stamps it opened
+        // with. Every shown cell they touch, wanted or only kept, stays stale until a cell at its new stamp replaces it,
+        // however many passes the generation limit takes.
+        if (m_fieldsMarked) {
+            foreach (var key in m_shown.Keys) {
+                if (generator.StampTouches(fields: m_fields, key: key, marks: m_marks)) { _ = m_stale.Add(item: key); }
+            }
+            foreach (var delivered in m_lattices) { delivered.Marks.Clear(); }
+            m_fieldsMarked = false;
+        }
         foreach (var key in m_wanted) {
             var shown = m_shown.GetValueOrDefault(key: key);
 
-            if ((shown is not null) && (!marked || !generator.StampTouches(fields: m_fields, key: key, marks: m_marks))) { continue; }
+            if ((shown is not null) && !m_stale.Contains(item: key)) { continue; }
             var stamp = generator.Stamp(fields: m_fields, key: key);
 
-            if ((shown is not null) && (shown.Cell.Stamp == stamp)) { continue; }
+            if ((shown is not null) && (shown.Cell.Stamp == stamp)) {
+                _ = m_stale.Remove(item: key);
+                continue;
+            }
             if (store.TryPeek(cell: out var resident, key: key, stamp: stamp)) {
                 Show(cell: resident);
                 moved = true;
@@ -443,9 +456,6 @@ public sealed class WorldScatterView {
                 m_generation.Keys.Add(item: key);
                 m_generation.Stamps.Add(item: stamp);
             }
-        }
-        if (marked) {
-            foreach (var delivered in m_lattices) { delivered.Marks.Clear(); }
         }
         m_evict.Clear();
         foreach (var (key, shown) in m_shown) {
@@ -459,6 +469,7 @@ public sealed class WorldScatterView {
         }
         foreach (var key in m_evict) {
             if (m_shown.Remove(key: key, value: out var evicted)) { m_dropped.Add(item: evicted); }
+            _ = m_stale.Remove(item: key);
         }
         return (moved || (m_evict.Count > 0));
     }
@@ -666,6 +677,7 @@ public sealed class WorldScatterView {
     private void Show(WorldScatterCell cell) {
         if (m_shown.TryGetValue(key: cell.Key, value: out var replaced)) { m_dropped.Add(item: replaced); }
         m_shown[cell.Key] = new Shown(cell: cell);
+        _ = m_stale.Remove(item: cell.Key);
     }
     // Gives back the positions LayOut queued, from the last: each takes the copy at the end, whose instance's position
     // follows it. True when any was given back.

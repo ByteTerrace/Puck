@@ -966,42 +966,14 @@ public sealed partial class WorldDocument {
     // starts at one so a primer before the first tick carries a serial too.
     private long m_fieldSerial = 1L;
 
-    // Takes the lattice runs a snapshot carries into its carrier's columns, in catalog order, one run a field that moved:
-    // a sparse list of its written cells in ascending order, or a dense plane once half its cells or more were written.
-    // A tick take consumes the shared stream and moves the serial; a primer reads every cell of every field and leaves the
-    // stream as it was. A tick that owes any region a resync carries every cell of every region, since a full image
-    // replaces the whole physical image a reader holds.
+    // Takes the lattice runs a snapshot carries into its carrier's columns (WorldFieldTakes.Take). A tick take moves the
+    // serial by one, so the takes a stream hands on run without a gap; a primer carries the serial of the last tick take,
+    // and its revision tells it apart from that take when writes (a restore's included) came since.
     private WorldFieldChanges TakeFieldRuns(WorldFieldChangeBuffer buffer, bool consumes) {
         var population = Host.Population;
-        var regions = population.FieldRegions;
-        var bases = population.FieldCatalogBases;
-        var full = !consumes;
 
-        buffer.Clear();
-        for (var region = 0; (consumes && !full && (region < regions.Count)); region++) { full = regions[region].Lattice.OwesEveryCell; }
-        for (var region = 0; (region < regions.Count); region++) {
-            var lattice = regions[region].Lattice;
-            var cellCount = lattice.CellCount;
-
-            for (var field = 0; (field < lattice.FieldCount); field++) {
-                var ordinal = (bases[region] + field);
-                var changed = lattice.ChangedCellCount(field: field);
-
-                if (full || ((2L * changed) >= cellCount)) {
-                    if (!full && (changed == 0)) { continue; }
-                    lattice.CopyValues(field: field, raw: buffer.AppendDense(count: cellCount, field: ordinal));
-                } else if (changed > 0) {
-                    var values = buffer.AppendSparse(cells: out var indices, count: changed, field: ordinal);
-
-                    _ = lattice.CopyChangedCells(cells: indices, field: field, raw: values);
-                }
-            }
-            if (consumes) { lattice.SettleChanges(); }
-        }
-        // A tick take moves the serial by one, so the takes a stream hands on run without a gap; a primer carries the serial
-        // of the last tick take, whose values it holds (with any written since, which the next take repeats as values,
-        // never differences).
-        return buffer.ToChanges(catalog: population.FieldCatalog, full: full, serial: (consumes ? ++m_fieldSerial : m_fieldSerial));
+        return WorldFieldTakes.Take(buffer: buffer, catalog: population.FieldCatalog, consumes: consumes, lattices: population.FieldLattices,
+            serial: (consumes ? ++m_fieldSerial : m_fieldSerial));
     }
 
     private SnapshotRows? m_snapshotRows;

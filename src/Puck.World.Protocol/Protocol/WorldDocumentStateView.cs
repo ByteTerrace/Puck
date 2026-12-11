@@ -1,5 +1,6 @@
 using System.Globalization;
 using Puck.Abstractions.Collections;
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.Physics.Motion;
 using Puck.World.Protocol;
@@ -130,6 +131,8 @@ public sealed class WorldDocumentStateView : IWorldStateView {
     private WorldFieldCatalog? m_catalog;
     private int[]? m_fieldOfCatalog;
     private WorldFieldImage? m_image;
+    // Whether the delivery in hand advances each shared row (ApplyRuns), sized to the fields.
+    private bool[] m_advances = [];
     // The delivered action-state register file of every entity index (raw Q48.16 presented values, the slots of one
     // body contiguous), the catalog ordinal each slot's lane row holds, and which slots a delivery moved since the
     // owner last took them, all shaped for the definition last shaped for.
@@ -303,6 +306,9 @@ public sealed class WorldDocumentStateView : IWorldStateView {
         if (m_fieldOfOrdinal[ordinal] is var field and >= 0) {
             var cells = m_cells[field];
             var element = Element(index: index, indexed: indexed, key: key);
+            // A row a field image shares is written under its own lock, which a view's lock does not exclude; the read
+            // takes it after the view's, the order every writer takes them in.
+            using var read = cells.EnterRead();
 
             sample = new WorldStateSample(
                 Max: row.Max,
@@ -365,6 +371,8 @@ public sealed class WorldDocumentStateView : IWorldStateView {
             (m_fieldOfOrdinal[ordinal] is var field and >= 0)
         ) {
             var cells = m_cells[field];
+            // The whole row is read under its own lock, so it reads one delivery's values (see TryRead).
+            using var read = cells.EnterRead();
 
             for (var index = 0; (index < elements.Length); index++) {
                 var number = ((index < cells.Count)
@@ -495,20 +503,36 @@ public sealed class WorldDocumentStateView : IWorldStateView {
         }
     }
     // The one seam every lattice change reaches a view's rows through: each run's cells are written in the order the
-    // runs carry them. A shared row is written only by a full image or the take that follows its last; a row this
-    // delivery cannot extend so (runs with no serial, or a take after a gap in this stream) is first given back to the view.
+    // runs carry them. A shared row advances only to a later image: a full image ordered after the row's (by serial,
+    // then by the authority's value-change revision, so a primer taken after a restore or after writes since the last
+    // take replaces the take it shares a serial with, and an older queued primer never rolls the row back), or the take
+    // right after the row's last. A take the row already holds is not written again. A row this delivery cannot extend
+    // so (runs with no serial, or a take after a gap in this stream) is first given back to the view.
     private int ApplyRuns(in WorldFieldChanges fields, int[] resolved, long serial, Span<int> moved, int count) {
         var shares = (serial != 0L);
         var delivery = ++m_fieldDelivery;
+        var sharedDelivery = (m_image?.NextDelivery() ?? 0UL);
+        var revision = fields.Revision;
         var runs = fields.Runs.Span;
         var indices = fields.Cells.Span;
         var values = fields.Values.Span;
 
+        ArrayCapacity.EnsureLength(ref m_advances, m_bound.Length);
         for (var field = 0; (field < m_bound.Length); field++) {
+            m_advances[field] = false;
             if (!m_bound[field]) { continue; }
-            var through = m_cells[field].Through;
+            var row = m_cells[field];
+            var through = row.Through;
 
-            if (!shares || ((through < serial) && !fields.Full && (serial != (through + 1L)))) { Unbind(field: field); }
+            if (shares && fields.Full) {
+                m_advances[field] = ((serial > through) || ((serial == through) && (revision > row.ThroughRevision)));
+            } else if (shares && (serial <= through)) {
+                m_advances[field] = false;
+            } else if (shares && (serial == (through + 1L))) {
+                m_advances[field] = true;
+            } else {
+                Unbind(field: field);
+            }
         }
         foreach (ref readonly var run in runs) {
             var field = ((((uint)run.Field) < ((uint)resolved.Length)) ? resolved[run.Field] : -1);
@@ -518,11 +542,11 @@ public sealed class WorldDocumentStateView : IWorldStateView {
             var target = m_cells[field];
             bool changed;
 
-            if (m_bound[field] && (target.Through >= serial)) {
-                // Another view applied these runs already: the row holds them, and possibly later ones.
+            if (m_bound[field] && !m_advances[field]) {
+                // The row holds these runs already, or a later image: it moves for this view, its cells do not.
                 changed = true;
             } else {
-                var written = (m_bound[field] ? unchecked((ulong)serial) : delivery);
+                var written = (m_bound[field] ? sharedDelivery : delivery);
                 var slice = values.Slice(start: run.ValueStart, length: run.Count);
 
                 changed = ((run.Dense
@@ -533,10 +557,10 @@ public sealed class WorldDocumentStateView : IWorldStateView {
 
             if (changed && (ordinal >= 0) && m_movedCellRows.Add(index: ordinal)) { moved[count++] = ordinal; }
         }
-        if (shares) {
-            for (var field = 0; (field < m_bound.Length); field++) {
-                if (m_bound[field] && (m_cells[field].Through < serial)) { m_cells[field].Through = serial; }
-            }
+        for (var field = 0; (field < m_bound.Length); field++) {
+            if (!m_bound[field] || !m_advances[field]) { continue; }
+            m_cells[field].Through = serial;
+            m_cells[field].ThroughRevision = revision;
         }
         return count;
     }

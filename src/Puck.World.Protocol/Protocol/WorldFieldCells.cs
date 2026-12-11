@@ -27,9 +27,10 @@ public sealed class WorldFieldCells : IGpuFloatRows {
     public int Count => m_values.Length;
     /// <summary>Gets the revision of the exact delivered values under the read scope.</summary>
     public ulong Version { get; private set; }
-    // The authority tick-stream serial of the last delivery written, for cells a field image shares
-    // (WorldFieldImage); zero for cells one reader owns.
+    // The authority tick-stream serial and value-change revision of the last delivery written, for cells a field image
+    // shares (WorldFieldImage); zero for cells one reader owns.
     internal long Through { get; set; }
+    internal long ThroughRevision { get; set; }
     // The lock reads and writes of these cells take.
     internal Lock Gate => m_gate;
 
@@ -56,10 +57,18 @@ public sealed class WorldFieldCells : IGpuFloatRows {
         }
     }
 
-    /// <summary>Reads a cell's exact Q48.16 bits under the read scope.</summary>
+    /// <summary>Reads a cell's exact Q48.16 bits under the read scope (<see cref="EnterRead"/>), which a row several views
+    /// share is written under: a read outside it could pair a float with a correction from another delivery.</summary>
     /// <param name="cell">The lattice cell index.</param>
     /// <returns>The delivered fixed-point bits.</returns>
-    public long ReadRaw(int cell) => (((m_exact is not null) && m_exact.TryGetValue(key: cell, value: out var raw))
+    /// <exception cref="InvalidOperationException">The calling thread does not hold the read scope.</exception>
+    public long ReadRaw(int cell) {
+        if (!m_gate.IsHeldByCurrentThread) { throw new InvalidOperationException(message: "A delivered field row is read under its read scope (EnterRead)."); }
+        return Exact(cell: cell);
+    }
+
+    // A cell's exact bits, for a caller holding the scope.
+    private long Exact(int cell) => (((m_exact is not null) && m_exact.TryGetValue(key: cell, value: out var raw))
         ? raw : RoundedRaw(value: m_values[cell]));
 
     // The common exactly representable range takes a multiply by a power of two and an integer conversion.
@@ -68,6 +77,7 @@ public sealed class WorldFieldCells : IGpuFloatRows {
 
     // Writes a dense plane, value i to cell i, under the write scope; returns how many cells changed.
     internal int WriteDense(ReadOnlySpan<long> raw, ulong delivery) {
+        ThrowUnlessHeld();
         var count = Math.Min(val1: raw.Length, val2: Count);
         var changed = 0;
 
@@ -78,6 +88,7 @@ public sealed class WorldFieldCells : IGpuFloatRows {
     }
     // Writes ascending cells under the write scope, ignoring one outside the row; returns how many cells changed.
     internal int WriteSparse(ReadOnlySpan<int> cells, ReadOnlySpan<long> raw, ulong delivery) {
+        ThrowUnlessHeld();
         var changed = 0;
 
         for (var index = 0; (index < cells.Length); index++) {
@@ -96,8 +107,11 @@ public sealed class WorldFieldCells : IGpuFloatRows {
         m_delivery = 0UL;
     }
 
+    private void ThrowUnlessHeld() {
+        if (!m_gate.IsHeldByCurrentThread) { throw new InvalidOperationException(message: "A delivered field row is written under its scope."); }
+    }
     private bool Write(int cell, long raw, ulong delivery) {
-        if (ReadRaw(cell: cell) == raw) { return false; }
+        if (Exact(cell: cell) == raw) { return false; }
         var value = ((float)FixedQ4816.FromRawBits(value: raw));
 
         if (RoundedRaw(value: value) == raw) { m_exact?.Remove(key: cell); } else { (m_exact ??= [])[cell] = raw; }

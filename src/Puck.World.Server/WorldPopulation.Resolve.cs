@@ -284,11 +284,11 @@ public sealed partial class WorldPopulation {
 
             var addresses = new List<Puck.World.Protocol.WorldFieldAddress>();
 
-            m_fieldCatalogBases = new int[m_fieldRegions.Length];
+            m_fieldLattices = new FieldLattice[m_fieldRegions.Length];
             for (var index = 0; (index < m_fieldRegions.Length); index++) {
                 var region = m_fieldRegions[index];
 
-                m_fieldCatalogBases[index] = addresses.Count;
+                m_fieldLattices[index] = region.Lattice;
                 foreach (var field in region.Lattice.Input.Fields) { addresses.Add(item: new(Region: region.Name, Field: field.Name)); }
             }
             FieldCatalog = new Puck.World.Protocol.WorldFieldCatalog(addresses: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: addresses));

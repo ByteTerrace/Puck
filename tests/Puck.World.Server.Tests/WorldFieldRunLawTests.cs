@@ -70,7 +70,9 @@ public sealed class WorldFieldRunLawTests {
         Assert.Equal(expected: 999f, actual: Values(view: received, row: "flow")[70]);
         Assert.Equal(expected: (127f / 8f), actual: Values(view: received, row: "heat")[127]);
         // The value a float cannot hold exactly reads back exact.
-        Assert.Equal(expected: -1L, actual: Assert.IsType<WorldFieldCells>(@object: received.FieldCells(region: "world", row: "flow")).ReadRaw(cell: 127));
+        var flowCells = Assert.IsType<WorldFieldCells>(@object: received.FieldCells(region: "world", row: "flow"));
+
+        using (flowCells.EnterRead()) { Assert.Equal(expected: -1L, actual: flowCells.ReadRaw(cell: 127)); }
     }
     /// <summary>A snapshot without a catalog names the catalog the reader holds: runs after the first resolve through
     /// it, and a run naming an ordinal the catalog lacks is ignored.</summary>
@@ -118,6 +120,10 @@ public sealed class WorldFieldRunLawTests {
         Assert.Equal(expected: 1, actual: portal.ApplyCells(cells: [], fields: in take, moved: moved));
         Assert.Equal(expected: version, actual: shared.Version);
         Assert.Equal(expected: 5f, actual: Values(view: portal, row: "flow")[9]);
+        // A typed read of the shared row takes the row's own lock (a read outside it is refused).
+        Assert.True(condition: portal.TryResolveRow(ordinal: out var flowRow, rowName: "flow"));
+        Assert.True(condition: portal.TryRead(engineTick: 0UL, key: "9", ordinal: flowRow, sample: out var sample, target: false, tick: 0UL));
+        Assert.Equal(expected: 5L * One, actual: sample.Value.Raw);
 
         // A disclosed stream's runs carry no serial: the portal takes a row of its own before writing them.
         var disclosed = take with { Serial = 0L, Values = new[] { (6L * One) } };
@@ -134,5 +140,83 @@ public sealed class WorldFieldRunLawTests {
         Assert.NotSame(expected: shared, actual: client.FieldCells(region: "world", row: "flow"));
         Assert.Equal(expected: 8f, actual: Values(view: client, row: "flow")[9]);
         Assert.Equal(expected: 5f, actual: shared.Values[9]);
+    }
+    /// <summary>Two full images at one serial are told apart by the authority's value-change revision: a primer taken
+    /// after a restore (or after writes since the last take) replaces the shared row the take at its serial wrote, and an
+    /// older primer still queued behind it does not roll the row back.</summary>
+    [Fact]
+    public void ALaterFullImageAtTheSameSerialReplacesTheSharedRowAndAnOlderOneDoesNot() {
+        var document = Document();
+        var catalog = new WorldFieldCatalog(addresses: Catalog.Addresses);
+        var client = new WorldDocumentStateView(definition: () => document);
+        var portal = new WorldDocumentStateView(definition: () => document);
+        var moved = new int[StateCapacity.MaxRows];
+        var before = Changes(full: true) with { Catalog = catalog, Revision = 10L, Serial = 4L };
+
+        _ = client.ApplyCells(cells: [], fields: in before, moved: moved);
+        _ = portal.ApplyCells(cells: [], fields: in before, moved: moved);
+        Assert.Equal(expected: 999f, actual: Values(view: portal, row: "flow")[70]);
+
+        // The restored image: flow's cell 70 back to zero, at the serial the last take left, with a later revision.
+        var restoredValues = before.Values.ToArray();
+        var flowRun = before.Runs.Span[1];
+
+        restoredValues[(flowRun.ValueStart + 2)] = 0L;
+        var restored = before with { Revision = 12L, Values = restoredValues };
+
+        _ = client.ApplyCells(cells: [], fields: in restored, moved: moved);
+        Assert.Equal(expected: 0f, actual: Values(view: portal, row: "flow")[70]);
+        Assert.Same(expected: client.FieldCells(region: "world", row: "flow"), actual: portal.FieldCells(region: "world", row: "flow"));
+
+        // The portal's own queue still holds the image from before the restore: it finds the row ahead of it.
+        _ = portal.ApplyCells(cells: [], fields: in before, moved: moved);
+        Assert.Equal(expected: 0f, actual: Values(view: client, row: "flow")[70]);
+    }
+    /// <summary>A restricted field hands its recipient the same runs, the same bytes and the same catalog whatever was
+    /// written beside the cells it may read: 63 hidden writes and 64 (where a dense plane once began) look alike, with
+    /// and without a visible write.</summary>
+    [Fact]
+    public void HiddenWritesChangeNothingARestrictedStreamIsHanded() {
+        var document = Document();
+        var catalog = new WorldFieldCatalog(addresses: Catalog.Addresses);
+        var visibleOnly = new CellZero();
+
+        byte[] Handed(int hidden, long visible, out int catalogCount) {
+            var lattice = new Puck.Physics.Fields.FieldLattice(input: WorldPopulation.CompileFieldLatticeInput(document: document.FieldRegions[0], program: document.FieldPrograms[0]));
+            var stream = new WorldFieldStream();
+            var buffer = new WorldFieldChangeBuffer();
+
+            lattice.SettleChanges();
+            var written = new long[hidden];
+
+            Array.Fill(array: written, value: (3L * One));
+            _ = lattice.RestoreRun(field: 0, raw: written, start: 1);
+            if (visible != 0L) { _ = lattice.RestoreRun(field: 0, raw: [visible], start: 0); }
+
+            var take = WorldFieldTakes.Take(buffer: buffer, catalog: catalog, consumes: true, lattices: [lattice], serial: 2L);
+            var handed = stream.Advance(disclosure: visibleOnly, fields: in take);
+            var snapshot = new WorldSnapshot(Tick: 2UL, Revision: 0, StepTicks: 1UL, Entries: default, Authority: "wire", Fields: handed);
+
+            catalogCount = (handed.Catalog?.Count ?? 0);
+            return WorldFederationCodec.EncodeSnapshot(snapshot: in snapshot);
+        }
+
+        Assert.Equal(expected: Handed(hidden: 63, visible: 0L, catalogCount: out var quiet63), actual: Handed(hidden: 64, visible: 0L, catalogCount: out var quiet64));
+        Assert.Equal(expected: 0, actual: quiet63);
+        Assert.Equal(expected: quiet63, actual: quiet64);
+        Assert.Equal(expected: Handed(hidden: 63, visible: (5L * One), catalogCount: out var seen63), actual: Handed(hidden: 64, visible: (5L * One), catalogCount: out var seen64));
+        Assert.Equal(expected: 1, actual: seen63);
+        Assert.Equal(expected: seen63, actual: seen64);
+    }
+
+    // A recipient that reads only cell 0 of heat, and nothing of flow.
+    private sealed class CellZero : IWorldFieldDisclosure {
+        public bool ReadsWhole(string row) => false;
+        public bool ReadsWhole(int row) => false;
+        public bool TryResolveRow(string row, out int ordinal) {
+            ordinal = (row == "heat") ? 0 : ((row == "flow") ? 1 : -1);
+            return (ordinal >= 0);
+        }
+        public bool Discloses(int row, string? key) => ((row == 0) && (key == "0"));
     }
 }

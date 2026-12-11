@@ -15,9 +15,13 @@ namespace Puck.World.Client;
 /// view to apply a tick's runs writes them, and every other view handed the same runs reads what that one wrote.</para>
 /// <para><b>Invariant: a bound row holds the authority's values as of its last serial.</b> Enforced by
 /// <see cref="WorldDocumentStateView"/>'s one write seam, the only writer: it binds only on a full image, which writes
-/// every cell of a row whose serial is behind; under <see cref="Gate"/> it advances a bound row only by a full image
-/// past the row's serial or by the tick take right after it (tick takes move the serial by one, and a primer carries
-/// the serial of the last take it holds); and a delivery that cannot advance a row so (runs without a serial, a
+/// every cell of a row that is behind it; under <see cref="Gate"/> it advances a bound row only by a full image ordered
+/// after the row's (by serial, then by the authority's value-change revision, which only grows, so a primer after a
+/// restore or after writes since the last take replaces that take, and an older queued primer never rolls the row back)
+/// or by the tick take right after the row's (tick takes move the serial by one, and a primer carries the serial of the
+/// last take it holds); reads take <see cref="Gate"/> after the view's lock, the order writes take them in, and a row
+/// refuses a read or write outside it (<see cref="WorldFieldCells.ReadRaw"/>); and a delivery that cannot advance a row
+/// so (runs without a serial, a
 /// disclosed or decoded stream's, or a take after a gap in the view's own stream) first gives the view a copy of the row
 /// it owns, so the shared row is never advanced past a take it lacks.</para>
 /// <para>Where it stops: every view sharing a row reads the newest values any of them applied, so a view whose replay
@@ -43,6 +47,11 @@ public sealed class WorldFieldImage {
         ArgumentNullException.ThrowIfNull(argument: catalog);
         return Images.GetValue(key: catalog, createValueCallback: static catalog => new WorldFieldImage(fields: catalog.Count));
     }
+
+    // Numbers each delivery that writes the image's rows, which opens one frame of each row's change journal. Called
+    // under Gate.
+    internal ulong NextDelivery() => ++m_delivery;
+    private ulong m_delivery;
 
     // Returns the shared row of one catalog ordinal for a view whose field has this lattice, making it when the image
     // holds none, or null when the image's row has another shape. Called under Gate.
