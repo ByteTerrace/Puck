@@ -17,6 +17,8 @@ public abstract class HgdBoard : ISnapshotable {
     private ulong m_m2Period = 24UL;
     private ulong m_riseResidue = 9UL;
     private ulong m_fallResidue;
+    // m_m2Cursor modulo m_m2Period, kept so a catch-up needs no division for the span's start.
+    private ulong m_cursorPhase = 1UL;
 
     /// <summary>Initializes a new instance of the <see cref="HgdBoard"/> class over a fresh <see cref="HgdBoardMemory"/>,
     /// which installs a trainer at $7000 when the image has one.</summary>
@@ -146,6 +148,7 @@ public abstract class HgdBoard : ISnapshotable {
         m_m2Period = period;
         m_riseResidue = riseResidue;
         m_fallResidue = fallResidue;
+        m_cursorPhase = (m_m2Cursor % period);
     }
     /// <summary>Delivers every M2 edge before a half master tick, in order, exactly as observing each as it happened
     /// would; an edge already delivered is not delivered again.</summary>
@@ -156,48 +159,50 @@ public abstract class HgdBoard : ISnapshotable {
             return;
         }
 
-        var from = m_m2Cursor;
+        var length = (masterHalfTick - m_m2Cursor);
+        var period = m_m2Period;
+        var toRise = Wrap(value: ((m_riseResidue + period) - m_cursorPhase), period: period);
+        var toFall = Wrap(value: ((m_fallResidue + period) - m_cursorPhase), period: period);
 
         m_m2Cursor = masterHalfTick;
+        m_cursorPhase = ((length < period) ? Wrap(value: (m_cursorPhase + length), period: period) : ((m_cursorPhase + (length % period)) % period));
         AdvanceM2(
-            from: from,
-            to: masterHalfTick
+            fallFirst: (toFall < toRise),
+            falls: EdgesWithin(distance: toFall, length: length, period: period),
+            rises: EdgesWithin(distance: toRise, length: length, period: period)
         );
     }
     /// <summary>Takes every M2 edge before a half master tick as already delivered, the position a restore resumes
     /// from.</summary>
     /// <param name="masterHalfTick">The half master tick before which every edge has happened.</param>
-    public void ResumeM2(ulong masterHalfTick) =>
+    public void ResumeM2(ulong masterHalfTick) {
         m_m2Cursor = masterHalfTick;
+        m_cursorPhase = (masterHalfTick % m_m2Period);
+    }
     /// <inheritdoc/>
     public abstract void SaveState(StateWriter writer);
     /// <inheritdoc/>
     public abstract void LoadState(StateReader reader);
 
-    /// <summary>Applies the M2 edges in a span of half master ticks during which the PPU drove no address the board
-    /// observes, so any state the edges move is a closed form of the edges' counts and order there.</summary>
-    /// <param name="from">The first half tick of the span.</param>
-    /// <param name="to">The half tick after the span.</param>
-    protected virtual void AdvanceM2(ulong from, ulong to) { }
-    /// <summary>Returns the number of rising edges in a span of half master ticks.</summary>
-    /// <param name="from">The first half tick of the span.</param>
-    /// <param name="to">The half tick after the span, not below <paramref name="from"/>.</param>
-    /// <returns>The count.</returns>
-    protected ulong RisesIn(ulong from, ulong to) =>
-        (EdgesBefore(end: to, residue: m_riseResidue) - EdgesBefore(end: from, residue: m_riseResidue));
-    /// <summary>Returns the number of falling edges in a span of half master ticks.</summary>
-    /// <param name="from">The first half tick of the span.</param>
-    /// <param name="to">The half tick after the span, not below <paramref name="from"/>.</param>
-    /// <returns>The count.</returns>
-    protected ulong FallsIn(ulong from, ulong to) =>
-        (EdgesBefore(end: to, residue: m_fallResidue) - EdgesBefore(end: from, residue: m_fallResidue));
-    /// <summary>Returns whether the first edge at or after a half master tick is a fall.</summary>
-    /// <param name="from">The half tick.</param>
-    /// <returns><see langword="true"/> when a fall comes before the next rise.</returns>
-    protected bool FallComesFirst(ulong from) =>
-        (((m_fallResidue + m_m2Period) - (from % m_m2Period)) % m_m2Period) < (((m_riseResidue + m_m2Period) - (from % m_m2Period)) % m_m2Period);
+    /// <summary>Applies the M2 edges of a span of half master ticks during which the PPU drove no address the board
+    /// observes, so any state the edges move is a closed form of their counts and order: they alternate, a rise and a
+    /// fall each period.</summary>
+    /// <param name="rises">The rising edges in the span.</param>
+    /// <param name="falls">The falling edges in the span.</param>
+    /// <param name="fallFirst">Whether the span's first edge, if it holds any, is a fall.</param>
+    protected virtual void AdvanceM2(ulong rises, ulong falls, bool fallFirst) { }
 
-    // The edges at residue + k·period, k ≥ 0, below end.
-    private ulong EdgesBefore(ulong end, ulong residue) =>
-        (((end + m_m2Period) - 1UL - residue) / m_m2Period);
+    // The edges, one every period starting distance in, within a span of length half ticks.
+    private static ulong EdgesWithin(ulong distance, ulong length, ulong period) {
+        if (length <= distance) {
+            return 0UL;
+        }
+
+        var rest = ((length - 1UL) - distance);
+
+        return ((rest < period) ? 1UL : (1UL + (rest / period)));
+    }
+    // A value below twice the period, reduced below it.
+    private static ulong Wrap(ulong value, ulong period) =>
+        ((value >= period) ? (value - period) : value);
 }

@@ -197,12 +197,13 @@ public sealed partial class HgdApu : ISnapshotable {
     /// <summary>Advances one CPU cycle: the triangle, noise and DMC timers every cycle, the pulse timers every other
     /// cycle, and the frame counter.</summary>
     public void StepCpuCycle() {
-        var expired = (m_triangle.ClockTimer() | m_noise.ClockTimer() | m_dmc.ClockTimer());
+        // Each timer reports whether it moved its channel's level.
+        var moved = (m_triangle.ClockTimer() | m_noise.ClockTimer() | m_dmc.ClockTimer());
 
         if (!m_evenCycle) {
-            expired |= (m_pulseOne.ClockTimer() | m_pulseTwo.ClockTimer());
+            moved |= (m_pulseOne.ClockTimer() | m_pulseTwo.ClockTimer());
         }
-        if (expired) {
+        if (moved) {
             LevelsChanged = true;
         }
         m_evenCycle = !m_evenCycle;

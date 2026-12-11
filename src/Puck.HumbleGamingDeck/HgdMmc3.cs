@@ -180,9 +180,7 @@ public sealed class HgdMmc3 : HgdBoard {
     /// <remarks>A rise records whether A12 was low; a fall counts toward the filter when A12 was low at the rise before it
     /// and still is, up to three. With A12 held through the span, a fall before the span's first rise counts by the
     /// recorded level and every fall after it counts.</remarks>
-    protected override void AdvanceM2(ulong from, ulong to) {
-        var rises = RisesIn(from: from, to: to);
-
+    protected override void AdvanceM2(ulong rises, ulong falls, bool fallFirst) {
         if (m_ppuA12) {
             if (rises != 0) {
                 m_a12LowAtRise = false;
@@ -190,11 +188,8 @@ public sealed class HgdMmc3 : HgdBoard {
 
             return;
         }
-
-        var falls = FallsIn(from: from, to: to);
-
         if ((falls != 0) && (m_a12LowFalls < FilterFalls)) {
-            var counted = (falls - (((!m_a12LowAtRise) && FallComesFirst(from: from)) ? 1UL : 0UL));
+            var counted = (falls - (((!m_a12LowAtRise) && fallFirst) ? 1UL : 0UL));
 
             m_a12LowFalls = ((byte)Math.Min(val1: FilterFalls, val2: (m_a12LowFalls + counted)));
         }

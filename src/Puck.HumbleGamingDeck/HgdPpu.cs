@@ -21,6 +21,7 @@ public sealed partial class HgdPpu : ISnapshotable {
     public const int Height = 240;
 
     private const int DotsPerLine = 341;
+    private const int LastDot = (DotsPerLine - 1);
     private const int PreRenderLine = 261;
     private const int VblankLine = 241;
     // Toggling rendering takes effect about three to four dots after the CPU's write cycle begins; the write lands as M2
@@ -313,9 +314,9 @@ public sealed partial class HgdPpu : ISnapshotable {
             var span = 0;
 
             if (m_maskDelay == 0) {
-                if ((m_line < Height) && RenderingEnabled && (((uint)(m_dot - 1)) < Width)) {
-                    span = ((int)Math.Min(val1: count, val2: ((ulong)((Width + 1) - m_dot))));
-                    StepPictureSpan(
+                if ((m_line < Height) && RenderingEnabled && (m_dot < LastDot)) {
+                    span = ((int)Math.Min(val1: count, val2: ((ulong)(LastDot - m_dot))));
+                    StepRenderedSpan(
                         count: span,
                         tick: tick
                     );

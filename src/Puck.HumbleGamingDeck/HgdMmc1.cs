@@ -138,9 +138,9 @@ public sealed class HgdMmc1 : HgdBoard {
     private bool FollowsA12 => ((m_prgBanks > 16) || (Memory.PrgRamLength > 8192));
 
     /// <inheritdoc/>
-    protected override void AdvanceM2(ulong from, ulong to) {
+    protected override void AdvanceM2(ulong rises, ulong falls, bool fallFirst) {
         if (m_cyclesSinceWrite < 2) {
-            m_cyclesSinceWrite = ((byte)Math.Min(val1: 2UL, val2: (m_cyclesSinceWrite + FallsIn(from: from, to: to))));
+            m_cyclesSinceWrite = ((byte)Math.Min(val1: 2UL, val2: (m_cyclesSinceWrite + falls)));
         }
     }
     /// <inheritdoc/>

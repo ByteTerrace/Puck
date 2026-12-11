@@ -165,6 +165,8 @@ public sealed class HgdMachine : ISnapshotableMachine {
         var start = Clock.MasterTicks;
         var nmiTick = ppu.NextVblankEdgeTick;
         var irqSteady = (TBoard.Times ? mapper.IrqSteadyCycles : long.MaxValue);
+        // The board's IRQ line as last read with the PPU caught up, which it holds while irqSteady stays positive.
+        var irqLine = (TBoard.Times && mapper.Irq);
         var boardWrites = bus.BoardWrites;
 
         for (var cycle = 0UL; (cycle < cycles); ++cycle) {
@@ -181,8 +183,9 @@ public sealed class HgdMachine : ISnapshotableMachine {
             if (TBoard.Times) {
                 if (irqSteady <= 0) {
                     ppu.CatchUp(throughTick: (fall - 1));
+                    irqLine = mapper.Irq;
                 }
-                irqBefore = mapper.Irq;
+                irqBefore = irqLine;
             }
             bus.Now = fall;
             bus.CommitWrite();
@@ -192,9 +195,12 @@ public sealed class HgdMachine : ISnapshotableMachine {
                 if (exact) {
                     ppu.CatchUp(throughTick: fall);
                     boardWrites = bus.BoardWrites;
+                    irqLine = mapper.Irq;
+                    irqSteady = mapper.IrqSteadyCycles;
+                } else {
+                    --irqSteady;
                 }
-                cpu.Irq = ((irqBefore && mapper.Irq) || apu.Irq);
-                irqSteady = (exact ? mapper.IrqSteadyCycles : (irqSteady - 1));
+                cpu.Irq = ((irqBefore && irqLine) || apu.Irq);
             } else {
                 cpu.Irq = apu.Irq;
             }
