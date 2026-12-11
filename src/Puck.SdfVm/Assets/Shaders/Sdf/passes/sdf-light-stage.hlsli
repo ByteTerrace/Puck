@@ -60,8 +60,9 @@ float3 sdfScreenImagePoint(SdfPixel p, int material, float3 surfacePoint, out fl
 // Defined with the filter record it reads (sdf-views-stage.hlsli).
 void sdfViewsSurfaceShadows(SdfPixel p, inout SdfSurfaceSample s);
 #if defined(SDF_VIEWS_BINNED)
-// Defined with the tile lists it reads (sdf-views-lights.hlsli).
+// Defined with the tile lists they read (sdf-views-lights.hlsli).
 SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfacePoint, float t);
+uint sdfViewsTileRun(SdfPixel p, SdfLightList list);
 #endif
 
 // The stage shades a view that shades finally (worldFinalShadingMode) with what the views stage resolved before it
@@ -207,6 +208,9 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             sdfViewsSurfaceShadows(p, s);
 #if defined(SDF_VIEWS_BINNED)
             lights = sdfViewsTileLights(p, true, true, surfacePoint, s.t);
+            uint lightRun = sdfViewsTileRun(p, lights);
+#else
+            uint lightRun = lights.offset;
 #endif
 
             float4 shadowVisibility = (cascaded ? s.shadows : float4(1.0, 1.0, 1.0, 1.0));
@@ -357,7 +361,7 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             // list, so the walk and the lights it reads are the wave's, never a lane's.
             SDF_SHADE_LIGHT_SIDES
             for (uint sides = SdfLightSidesDirectional; sides <= SdfLightSidesRanged; sides++) {
-                SdfLightVisits visits = sdfLightVisitsStart(lights);
+                SdfLightVisits visits = sdfLightVisitsStart(lights, lightRun);
 
                 [loop]
                 for (uint visit = 0u; (visit < WaveGetLaneCount()); visit++) {

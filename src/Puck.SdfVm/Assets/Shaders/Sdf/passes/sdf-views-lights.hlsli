@@ -122,6 +122,14 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
 #endif
     return list;
 }
+// The run a binned pixel's tile list lies in (SdfLightVisits): its tile's pool run, which starts at its near list, so the
+// tile's near and far lanes walk it in one visit; the list's own first entry for a list of the view's selection.
+uint sdfViewsTileRun(SdfPixel p, SdfLightList list) {
+    if (list.direct != 0u) {
+        return list.offset;
+    }
+    return sdfShadeTiles[sdfShadeTileLightsWord(p.viewIndex, sdfShadeTileOf(p.pixel))];
+}
 #else
 
 // The tile's nearest and farthest hit distance, each the bits of a non-negative float.
