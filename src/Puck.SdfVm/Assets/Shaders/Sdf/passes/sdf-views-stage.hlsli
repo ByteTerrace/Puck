@@ -105,7 +105,13 @@ float3 sdfViewsStage(SdfPixel p, inout bool shadesPixel, out float coverage, out
     SdfMeshHit meshHit = (SdfMeshHit)0;
     if (p.active && shadesPixel) {
         s = sdfLoadSurfaceSample(worldVisibilityRecord(p.pixel, p.viewIndex));
-        if (s.hit) {
+#ifdef SDF_VIEWS_BINNED
+        // A binned kernel decides its pixels by the record's material, as its filter pass binned the tile
+        // (sdf-world-views-filter.comp.hlsl): the surface pass wrote every hit through the mesh hit door over the same
+        // frame's draws, so the door passes each one, and a pixel another kernel owns resolves no hit here.
+        shadesPixel = sdfShadeOwnsBinned(s.hit ? s.material : -1);
+#endif
+        if (s.hit && shadesPixel) {
             s.hit = sdfMeshResolveHit(s.meshDraw, s.meshTriangle, meshHit);
         }
     }
