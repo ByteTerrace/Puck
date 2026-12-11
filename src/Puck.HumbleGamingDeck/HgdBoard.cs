@@ -9,14 +9,26 @@ namespace Puck.HumbleGamingDeck;
 /// </summary>
 public abstract class HgdBoard : ISnapshotable {
     private readonly HgdCartridge m_cartridge;
+    private readonly bool m_readsPrgWindows;
+
+    // M2's edges: every edge with a half tick below m_m2Cursor has been applied. The NTSC Deck at alignment zero rises at
+    // half tick 9 and falls at 24 of every 24; a machine configures its own (ConfigureM2).
+    private ulong m_m2Cursor = 1UL;
+    private ulong m_m2Period = 24UL;
+    private ulong m_riseResidue = 9UL;
+    private ulong m_fallResidue;
 
     /// <summary>Initializes a new instance of the <see cref="HgdBoard"/> class over a fresh <see cref="HgdBoardMemory"/>,
     /// which installs a trainer at $7000 when the image has one.</summary>
     /// <param name="cartridge">The validated, immutable image.</param>
+    /// <param name="readsPrgWindows">Whether a read of $8000-$FFFF is the PRG byte the mapped windows hold, with no other
+    /// effect, as on every implemented board; a board that decodes that range otherwise passes <see langword="false"/>
+    /// and reads it through <see cref="CpuPeek"/>.</param>
     /// <exception cref="ArgumentNullException"><paramref name="cartridge"/> is <see langword="null"/>.</exception>
-    protected HgdBoard(HgdCartridge cartridge) {
+    protected HgdBoard(HgdCartridge cartridge, bool readsPrgWindows = true) {
         ArgumentNullException.ThrowIfNull(argument: cartridge);
         m_cartridge = cartridge;
+        m_readsPrgWindows = readsPrgWindows;
         Memory = new(cartridge: cartridge);
         Wiring = HgdBoardMemory.HeaderWiring(mirroring: cartridge.Header.Mirroring);
     }
@@ -27,12 +39,26 @@ public abstract class HgdBoard : ISnapshotable {
     public abstract bool Irq {
         get;
     }
-    /// <summary>Gets whether the board times on bus edges. A machine calls <see cref="ObserveM2"/> and
-    /// <see cref="ObservePpuAddress"/> and samples <see cref="Irq"/> only for a board that does, so one that times nothing
-    /// pays for none of them; the value never changes.</summary>
+    /// <summary>Gets whether the board times on bus edges. A machine calls <see cref="ObservePpuAddress"/> and samples
+    /// <see cref="Irq"/> only for a board that does, so one that times nothing pays for neither; the value never
+    /// changes.</summary>
     public abstract bool TimesOnEdges {
         get;
     }
+    /// <summary>Gets the lowest CPU address whose read can depend on what the PPU last drove, or $10000 when none can: a
+    /// machine that lets the PPU lag the CPU brings it up to date before such a read. The value never changes.</summary>
+    public virtual int PpuReadFloor => 0x10000;
+    /// <summary>Gets the lowest CPU address whose write can change what the PPU reads or drives, the IRQ line, or
+    /// anything that counts M2 edges, or $10000 when none can: a machine that lets the PPU lag the CPU brings it, and the
+    /// board's M2 edges, up to date before such a write. The value never changes.</summary>
+    public virtual int PpuWriteFloor => 0x4020;
+    /// <summary>Gets the number of further CPU cycles, counted in M2 falling edges, through which <see cref="Irq"/>
+    /// certainly holds its value whatever the PPU drives, as long as no CPU write reaches the board: a lower bound a
+    /// machine that lets the PPU lag uses to sample the line without bringing the PPU up to date. It is
+    /// <see cref="long.MaxValue"/> for a board whose line only a CPU write can move.</summary>
+    public virtual long IrqSteadyCycles => long.MaxValue;
+    /// <summary>Gets the half master tick before which every M2 edge has reached the board.</summary>
+    public ulong M2HalfTick => m_m2Cursor;
     /// <summary>Gets the battery-backed RAM a save file persists, empty when the board keeps none.</summary>
     /// <remarks>The save contains declared PRG NVRAM followed by CHR NVRAM; volatile RAM is excluded.</remarks>
     public Span<byte> BatteryRam => Memory.BatteryRam;
@@ -48,15 +74,18 @@ public abstract class HgdBoard : ISnapshotable {
         set;
     }
 
-    /// <summary>Reads the cartridge CPU window.</summary>
+    /// <summary>Reads the cartridge CPU window, $8000-$FFFF straight from the mapped PRG windows unless the board was
+    /// constructed to read that range through <see cref="CpuPeek"/>.</summary>
     /// <param name="address">The CPU address, from $4020 through $FFFF.</param>
     /// <param name="openBus">The previously driven CPU data bus.</param>
     /// <returns>The value driven by the board, or open bus when it drives nothing.</returns>
     public byte CpuRead(ushort address, byte openBus) =>
-        CpuPeek(
-            address: address,
-            openBus: openBus
-        );
+        (((address >= 0x8000) && m_readsPrgWindows)
+            ? Memory.ReadPrg(address: address)
+            : CpuPeek(
+                address: address,
+                openBus: openBus
+            ));
     /// <summary>Peeks the cartridge CPU window without changing board state.</summary>
     /// <param name="address">The CPU address.</param>
     /// <param name="openBus">The undriven value.</param>
@@ -98,16 +127,77 @@ public abstract class HgdBoard : ISnapshotable {
             wiring: Wiring
         );
     /// <summary>Observes each PPU address-line transition independently of a memory read, for a board with
-    /// <see cref="TimesOnEdges"/>.</summary>
+    /// <see cref="TimesOnEdges"/>. Every M2 edge before the transition reaches the board first: the rises up to and
+    /// including <paramref name="masterTick"/>'s and the falls before it, since a dot follows M2's rise on its tick and
+    /// precedes its fall.</summary>
     /// <param name="address">The new PPU address.</param>
-    /// <param name="masterTick">The transition's master tick.</param>
+    /// <param name="masterTick">The master tick of the dot, or of the CPU access, that drives the address.</param>
     public abstract void ObservePpuAddress(ushort address, ulong masterTick);
-    /// <summary>Observes each CPU M2 edge for board timing, for a board with <see cref="TimesOnEdges"/>.</summary>
-    /// <param name="high">The new M2 level.</param>
-    /// <param name="masterHalfTick">The edge's elapsed time in half master ticks.</param>
-    public abstract void ObserveM2(bool high, ulong masterHalfTick);
+    /// <summary>Sets where M2's edges fall: one rise and one fall every <paramref name="period"/> half master ticks, at
+    /// the given residues. A board starts with the NTSC Deck's edges at alignment zero.</summary>
+    /// <param name="period">The half master ticks in one CPU cycle; positive.</param>
+    /// <param name="riseResidue">The rising edges' half tick modulo the period.</param>
+    /// <param name="fallResidue">The falling edges' half tick modulo the period.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The period is zero, or a residue is not below it.</exception>
+    public void ConfigureM2(ulong period, ulong riseResidue, ulong fallResidue) {
+        ArgumentOutOfRangeException.ThrowIfZero(value: period);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: riseResidue, other: period);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value: fallResidue, other: period);
+        m_m2Period = period;
+        m_riseResidue = riseResidue;
+        m_fallResidue = fallResidue;
+    }
+    /// <summary>Delivers every M2 edge before a half master tick, in order, exactly as observing each as it happened
+    /// would; an edge already delivered is not delivered again.</summary>
+    /// <param name="masterHalfTick">The half master tick before which every edge has happened: twice the master tick
+    /// of a CPU write landing as M2 falls, or twice a completed tick plus one.</param>
+    public void CatchUpM2(ulong masterHalfTick) {
+        if (masterHalfTick <= m_m2Cursor) {
+            return;
+        }
+
+        var from = m_m2Cursor;
+
+        m_m2Cursor = masterHalfTick;
+        AdvanceM2(
+            from: from,
+            to: masterHalfTick
+        );
+    }
+    /// <summary>Takes every M2 edge before a half master tick as already delivered, the position a restore resumes
+    /// from.</summary>
+    /// <param name="masterHalfTick">The half master tick before which every edge has happened.</param>
+    public void ResumeM2(ulong masterHalfTick) =>
+        m_m2Cursor = masterHalfTick;
     /// <inheritdoc/>
     public abstract void SaveState(StateWriter writer);
     /// <inheritdoc/>
     public abstract void LoadState(StateReader reader);
+
+    /// <summary>Applies the M2 edges in a span of half master ticks during which the PPU drove no address the board
+    /// observes, so any state the edges move is a closed form of the edges' counts and order there.</summary>
+    /// <param name="from">The first half tick of the span.</param>
+    /// <param name="to">The half tick after the span.</param>
+    protected virtual void AdvanceM2(ulong from, ulong to) { }
+    /// <summary>Returns the number of rising edges in a span of half master ticks.</summary>
+    /// <param name="from">The first half tick of the span.</param>
+    /// <param name="to">The half tick after the span, not below <paramref name="from"/>.</param>
+    /// <returns>The count.</returns>
+    protected ulong RisesIn(ulong from, ulong to) =>
+        (EdgesBefore(end: to, residue: m_riseResidue) - EdgesBefore(end: from, residue: m_riseResidue));
+    /// <summary>Returns the number of falling edges in a span of half master ticks.</summary>
+    /// <param name="from">The first half tick of the span.</param>
+    /// <param name="to">The half tick after the span, not below <paramref name="from"/>.</param>
+    /// <returns>The count.</returns>
+    protected ulong FallsIn(ulong from, ulong to) =>
+        (EdgesBefore(end: to, residue: m_fallResidue) - EdgesBefore(end: from, residue: m_fallResidue));
+    /// <summary>Returns whether the first edge at or after a half master tick is a fall.</summary>
+    /// <param name="from">The half tick.</param>
+    /// <returns><see langword="true"/> when a fall comes before the next rise.</returns>
+    protected bool FallComesFirst(ulong from) =>
+        (((m_fallResidue + m_m2Period) - (from % m_m2Period)) % m_m2Period) < (((m_riseResidue + m_m2Period) - (from % m_m2Period)) % m_m2Period);
+
+    // The edges at residue + k·period, k ≥ 0, below end.
+    private ulong EdgesBefore(ulong end, ulong residue) =>
+        (((end + m_m2Period) - 1UL - residue) / m_m2Period);
 }

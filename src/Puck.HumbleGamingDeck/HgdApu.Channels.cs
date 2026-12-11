@@ -86,13 +86,18 @@ public sealed partial class HgdApu {
             (((Length == 0) || Muted(onesComplement: onesComplement) || (((DutyTable[Duty] >> (7 - Step)) & 1) == 0))
                 ? ((byte)0)
                 : Envelope.Volume);
-        public void ClockTimer() {
-            if (Timer == 0) {
-                Timer = Period;
-                Step = ((byte)((Step + 1) & 7));
-            } else {
+        // Returns whether the timer expired, the only time the clock moves the level.
+        public bool ClockTimer() {
+            if (Timer != 0) {
                 --Timer;
+
+                return false;
             }
+
+            Timer = Period;
+            Step = ((byte)((Step + 1) & 7));
+
+            return true;
         }
         public void ClockSweep(bool onesComplement) {
             var target = Target(onesComplement: onesComplement);
@@ -137,15 +142,19 @@ public sealed partial class HgdApu {
 
         // The sequencer advances only while both counters are nonzero, and it holds its level when either stops, so the
         // triangle never clicks to zero when silenced.
-        public void ClockTimer() {
-            if (Timer == 0) {
-                Timer = Period;
-                if ((Length != 0) && (LinearCounter != 0)) {
-                    Step = ((byte)((Step + 1) & 31));
-                }
-            } else {
+        public bool ClockTimer() {
+            if (Timer != 0) {
                 --Timer;
+
+                return false;
             }
+
+            Timer = Period;
+            if ((Length != 0) && (LinearCounter != 0)) {
+                Step = ((byte)((Step + 1) & 31));
+            }
+
+            return true;
         }
         public void ClockLinear() {
             if (LinearReload) {
@@ -183,11 +192,11 @@ public sealed partial class HgdApu {
         public readonly byte Output =>
             (((Length == 0) || ((Shift & 1) != 0)) ? ((byte)0) : Envelope.Volume);
 
-        public void ClockTimer() {
+        public bool ClockTimer() {
             if (Timer != 0) {
                 --Timer;
 
-                return;
+                return false;
             }
 
             Timer = ((ushort)(Period - 1));
@@ -195,6 +204,8 @@ public sealed partial class HgdApu {
             var feedback = (Shift ^ (Shift >> (ShortMode ? 6 : 1))) & 1;
 
             Shift = ((ushort)((Shift >> 1) | (feedback << 14)));
+
+            return true;
         }
         public void ClockLength() {
             if ((Length != 0) && !Envelope.Loop) {
@@ -248,11 +259,11 @@ public sealed partial class HgdApu {
                 Irq = true;
             }
         }
-        public void ClockTimer() {
+        public bool ClockTimer() {
             if (Timer != 0) {
                 --Timer;
 
-                return;
+                return false;
             }
 
             Timer = ((ushort)(Period - 1));
@@ -270,7 +281,7 @@ public sealed partial class HgdApu {
                 --BitsRemaining;
             }
             if (BitsRemaining != 0) {
-                return;
+                return true;
             }
 
             BitsRemaining = 8;
@@ -281,6 +292,8 @@ public sealed partial class HgdApu {
             } else {
                 Silence = true;
             }
+
+            return true;
         }
         public void TransferState<TTransfer>(TTransfer transfer) where TTransfer : struct, IStateTransfer {
             transfer.Byte(value: ref Control);

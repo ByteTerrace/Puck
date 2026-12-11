@@ -22,6 +22,9 @@ public sealed partial class HgdApu : ISnapshotable {
     private bool m_frameIrq;
     private int m_frameCycle;
     private int m_frameResetDelay;
+    // Derived from the frame counter's mode and count, never serialized: StepCpuCycle refreshes it after every step that
+    // runs StepFrameCounter, which every $4017 write's countdown does, and LoadState after a restore.
+    private int m_nextFrameStep = 7457;
     private bool m_pulseOneEnabled;
     private bool m_pulseTwoEnabled;
     private bool m_triangleEnabled;
@@ -48,6 +51,13 @@ public sealed partial class HgdApu : ISnapshotable {
     public byte NoiseLevel => m_noise.Output;
     /// <summary>Gets the delta-modulation channel's level, 0 through 127.</summary>
     public byte DmcLevel => m_dmc.Level;
+    /// <summary>Gets or sets whether a level may have changed since a reader last cleared this: set by every register
+    /// write, frame-counter clock, timer expiry and restore, the only events that move a level. It is presentation
+    /// state, never serialized; a reader that caches the levels clears it after reading them.</summary>
+    public bool LevelsChanged {
+        get;
+        set;
+    } = true;
     /// <summary>Gets the APU's interrupt request: the frame interrupt or the DMC's end-of-sample interrupt.</summary>
     public bool Irq => (m_frameIrq || m_dmc.Irq);
     /// <summary>Gets whether the DMC's sample buffer is empty while bytes remain, which is its DMA request.</summary>
@@ -88,6 +98,7 @@ public sealed partial class HgdApu : ISnapshotable {
     /// <param name="address">The CPU address.</param>
     /// <param name="value">The data byte.</param>
     public void WriteRegister(ushort address, byte value) {
+        LevelsChanged = true;
         switch (address) {
             case 0x4000:
                 WritePulseControl(pulse: ref m_pulseOne, value: value);
@@ -186,23 +197,34 @@ public sealed partial class HgdApu : ISnapshotable {
     /// <summary>Advances one CPU cycle: the triangle, noise and DMC timers every cycle, the pulse timers every other
     /// cycle, and the frame counter.</summary>
     public void StepCpuCycle() {
-        m_triangle.ClockTimer();
-        m_noise.ClockTimer();
-        m_dmc.ClockTimer();
+        var expired = (m_triangle.ClockTimer() | m_noise.ClockTimer() | m_dmc.ClockTimer());
+
         if (!m_evenCycle) {
-            m_pulseOne.ClockTimer();
-            m_pulseTwo.ClockTimer();
+            expired |= (m_pulseOne.ClockTimer() | m_pulseTwo.ClockTimer());
+        }
+        if (expired) {
+            LevelsChanged = true;
         }
         m_evenCycle = !m_evenCycle;
+        // Between the sequence's steps the frame counter only counts.
+        if ((m_frameResetDelay == 0) && ((m_frameCycle + 1) < m_nextFrameStep)) {
+            ++m_frameCycle;
+
+            return;
+        }
         StepFrameCounter();
+        m_nextFrameStep = NextFrameStep();
     }
     /// <inheritdoc/>
     public void SaveState(StateWriter writer) =>
         TransferState(transfer: new StateSaveTransfer(writer: writer));
     /// <inheritdoc/>
     /// <exception cref="InvalidOperationException">The reader does not contain a complete APU state.</exception>
-    public void LoadState(StateReader reader) =>
+    public void LoadState(StateReader reader) {
         TransferState(transfer: new StateLoadTransfer(reader: reader));
+        LevelsChanged = true;
+        m_nextFrameStep = NextFrameStep();
+    }
 
     private static void WritePulseControl(ref Pulse pulse, byte value) {
         pulse.Duty = ((byte)(value >> 6));
@@ -320,18 +342,33 @@ public sealed partial class HgdApu : ISnapshotable {
                 break;
         }
     }
+    // The first count after the current one at which StepFrameCounter acts in the current mode; int.MaxValue past the
+    // last, where a mode change leaves the count to run on until the next $4017 write.
+    private int NextFrameStep() {
+        ReadOnlySpan<int> steps = (m_fiveStep ? [7457, 14913, 22371, 37281, 37282] : [7457, 14913, 22371, 29828, 29829, 29830]);
+
+        foreach (var step in steps) {
+            if (step > m_frameCycle) {
+                return step;
+            }
+        }
+
+        return int.MaxValue;
+    }
     private void RaiseFrameIrq() {
         if (!m_frameIrqInhibit) {
             m_frameIrq = true;
         }
     }
     private void ClockQuarterFrame() {
+        LevelsChanged = true;
         m_pulseOne.Envelope.Clock();
         m_pulseTwo.Envelope.Clock();
         m_noise.Envelope.Clock();
         m_triangle.ClockLinear();
     }
     private void ClockHalfFrame() {
+        LevelsChanged = true;
         m_pulseOne.ClockLength();
         m_pulseTwo.ClockLength();
         m_triangle.ClockLength();

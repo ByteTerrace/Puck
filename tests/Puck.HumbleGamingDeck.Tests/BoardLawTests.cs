@@ -462,11 +462,9 @@ public sealed class BoardLawTests {
 
         return HgdCartridge.Load(image: image);
     }
-    // One CPU cycle's falling M2 edge.
-    private static void Cycle(HgdBoard mapper) {
-        mapper.ObserveM2(high: true, masterHalfTick: 0);
-        mapper.ObserveM2(high: false, masterHalfTick: 0);
-    }
+    // One CPU cycle's M2 edges, a rise and a fall: any span of one period holds one of each.
+    private static void Cycle(HgdBoard mapper) =>
+        mapper.CatchUpM2(masterHalfTick: (mapper.M2HalfTick + 24));
     // A CPU write followed by the cycle after it, so the next write is not consecutive.
     private static void Write(HgdBoard mapper, ushort address, byte value) {
         mapper.CpuWrite(address: address, value: value);

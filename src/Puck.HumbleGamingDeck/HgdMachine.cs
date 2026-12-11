@@ -50,6 +50,7 @@ public sealed class HgdMachine : ISnapshotableMachine {
         );
         m_identity = HgdMachineIdentity.Compute(configuration: configuration);
         m_components = [Clock, Cpu, Dma, Bus, Ppu, Nametables, Apu, Controllers, mapper];
+        ResumeTimelines();
     }
 
     /// <summary>Gets the machine's immutable execution inputs.</summary>
@@ -136,9 +137,21 @@ public sealed class HgdMachine : ISnapshotableMachine {
 
         return true;
     }
-    // Whole CPU cycles from a falling edge, each the events StepMasterTick runs over its ticks in the same order: the
-    // first dot, M2's rise, the second dot, the read point, the third dot, and the falling edge, whose board IRQ sample
-    // comes before a dot that ends on the same tick (Clock.StepsWholeCycles holds that order for every phase).
+    // Whole CPU cycles from a falling edge, with the PPU left behind the CPU and caught up only before what can observe
+    // or change it, which leaves every component where StepMasterTick over the same ticks would:
+    // - the bus catches the PPU up before a PPU register access and before a board access that reaches what the PPU
+    //   drives (HgdSystemBus.Now is the transaction's tick: the read point, or the falling edge a write lands on), and a
+    //   dot ending on that tick precedes the transaction there;
+    // - NMI output moves without a register access only on the dots that set and clear the vertical-blank flag, so a
+    //   falling edge at or past the next of them catches the PPU up before sampling it;
+    // - the board's IRQ is steady for HgdBoard.IrqSteadyCycles falling edges after the point the PPU last reached when it
+    //   was read, unless a CPU write reaches the board; past them it is sampled exactly, before the falling tick's dot
+    //   and after the write that lands on it, as StepMasterTick samples it;
+    // - the board receives M2's edges as closed forms (HgdBoard.CatchUpM2) when it observes an address or a write;
+    // - the falling edge sets the CPU's NMI input from the caught-up output, so the per-dot copies StepMasterTick makes
+    //   between falling edges, which only a falling edge reads, need no counterpart.
+    // The clock's whole-cycle order (Clock.StepsWholeCycles) puts the read point after the cycle's second dot and the
+    // falling edge after its third.
     private void RunWholeCycles<TBoard>(ulong cycles) where TBoard : struct, IBoardTiming {
         var apu = Apu;
         var audio = Audio;
@@ -148,47 +161,53 @@ public sealed class HgdMachine : ISnapshotableMachine {
         var mapper = Bus.Mapper;
         var ppu = Ppu;
         var cpuDivider = ((ulong)Clock.CpuDivider);
-        var ppuDivider = ((ulong)Clock.PpuDivider);
-        var firstDot = (ppuDivider - ((ulong)Clock.PpuPhase));
-        var riseHalfTick = ((2 * ((ulong)Clock.RiseTickInCycle)) - ((ulong)Clock.RiseHalfTickLead));
-        var dotOnFall = (Clock.PpuPhase == 0);
+        var readTick = ((ulong)Clock.ReadTickInCycle);
         var start = Clock.MasterTicks;
+        var nmiTick = ppu.NextVblankEdgeTick;
+        var irqSteady = (TBoard.Times ? mapper.IrqSteadyCycles : long.MaxValue);
+        var boardWrites = bus.BoardWrites;
 
         for (var cycle = 0UL; (cycle < cycles); ++cycle) {
             var tick = (start + (cycle * cpuDivider));
-            bool boardIrq;
+            var fall = (tick + cpuDivider);
+            var irqBefore = false;
 
-            ppu.StepDot(masterTick: (tick + firstDot));
-            cpu.Nmi = ppu.NmiOutput;
-            if (TBoard.Times) {
-                mapper.ObserveM2(high: true, masterHalfTick: ((2 * tick) + riseHalfTick));
-            }
-            ppu.StepDot(masterTick: ((tick + firstDot) + ppuDivider));
-            cpu.Nmi = ppu.NmiOutput;
+            bus.Now = (tick + readTick);
             dma.Step(
                 apu: apu,
                 bus: bus,
                 cpu: cpu
             );
-            if (dotOnFall) {
-                boardIrq = (TBoard.Times && mapper.Irq);
-                ppu.StepDot(masterTick: ((tick + firstDot) + (2 * ppuDivider)));
-                cpu.Nmi = ppu.NmiOutput;
-            } else {
-                ppu.StepDot(masterTick: ((tick + firstDot) + (2 * ppuDivider)));
-                cpu.Nmi = ppu.NmiOutput;
-                boardIrq = (TBoard.Times && mapper.Irq);
+            if (TBoard.Times) {
+                if (irqSteady <= 0) {
+                    ppu.CatchUp(throughTick: (fall - 1));
+                }
+                irqBefore = mapper.Irq;
             }
+            bus.Now = fall;
             bus.CommitWrite();
-            cpu.Irq = ((boardIrq && mapper.Irq) || apu.Irq);
+            if (TBoard.Times) {
+                var exact = ((irqSteady <= 0) || (bus.BoardWrites != boardWrites));
+
+                if (exact) {
+                    ppu.CatchUp(throughTick: fall);
+                    boardWrites = bus.BoardWrites;
+                }
+                cpu.Irq = ((irqBefore && mapper.Irq) || apu.Irq);
+                irqSteady = (exact ? mapper.IrqSteadyCycles : (irqSteady - 1));
+            } else {
+                cpu.Irq = apu.Irq;
+            }
+            if (fall >= nmiTick) {
+                ppu.CatchUp(throughTick: fall);
+                nmiTick = ppu.NextVblankEdgeTick;
+            }
             cpu.Nmi = ppu.NmiOutput;
             cpu.CompleteCycle();
             apu.StepCpuCycle();
             audio.Sample(apu: apu);
-            if (TBoard.Times) {
-                mapper.ObserveM2(high: false, masterHalfTick: (2 * (tick + cpuDivider)));
-            }
         }
+        ppu.CatchUp(throughTick: (start + (cycles * cpuDivider)));
         Clock.AdvanceCycles(cycles: cycles);
     }
 
@@ -204,19 +223,16 @@ public sealed class HgdMachine : ISnapshotableMachine {
         public static bool Times => false;
     }
 
-    /// <summary>Advances the reference clock one tick. M2's rise reaches the board half a tick before a dot that ends on
-    /// the same tick; the cycle's transaction (the CPU's or the DMA unit's) runs at the read point in the middle of M2's
-    /// high phase, after that tick's dot, and its write, if any, lands as M2 falls, followed by the interrupt sampling,
-    /// the APU's cycle and the board's view of the falling edge.</summary>
+    /// <summary>Advances the reference clock one tick. A dot that ends on the tick comes first; the cycle's transaction
+    /// (the CPU's or the DMA unit's) runs at the read point in the middle of M2's high phase, after that tick's dot, and
+    /// its write, if any, lands as M2 falls, followed by the interrupt sampling and the APU's cycle. The board receives
+    /// M2's edges when it next observes an address or a write (<see cref="HgdBoard.CatchUpM2"/>).</summary>
     public void StepMasterTick() {
         var edge = Clock.StepTick(
-            edgeHalfTick: out var edgeHalfTick,
+            edgeHalfTick: out _,
             ppuDot: out var ppuDot
         );
-
-        if (m_boardTimes && (edge == HgdM2Edge.Rising)) {
-            Bus.Mapper.ObserveM2(high: true, masterHalfTick: edgeHalfTick);
-        }
+        var tick = Clock.MasterTicks;
 
         // The board's IRQ output trails its inputs: a request raised by the address a dot drives, or by the write that
         // lands, on the tick M2 falls reaches the CPU's next sample, while an acknowledgement that lands then counts.
@@ -224,10 +240,11 @@ public sealed class HgdMachine : ISnapshotableMachine {
         var boardIrq = (m_boardTimes && (edge == HgdM2Edge.Falling) && Bus.Mapper.Irq);
 
         if (ppuDot) {
-            Ppu.StepDot(masterTick: Clock.MasterTicks);
+            Ppu.StepDot(masterTick: tick);
             Cpu.Nmi = Ppu.NmiOutput;
         }
         if (Clock.AtReadPoint) {
+            Bus.Now = tick;
             Dma.Step(
                 apu: Apu,
                 bus: Bus,
@@ -235,20 +252,20 @@ public sealed class HgdMachine : ISnapshotableMachine {
             );
         }
         if (edge == HgdM2Edge.Falling) {
+            Bus.Now = tick;
             Bus.CommitWrite();
             Cpu.Irq = ((boardIrq && Bus.Mapper.Irq) || Apu.Irq);
             Cpu.Nmi = Ppu.NmiOutput;
             Cpu.CompleteCycle();
             Apu.StepCpuCycle();
             Audio.Sample(apu: Apu);
-            if (m_boardTimes) {
-                Bus.Mapper.ObserveM2(high: false, masterHalfTick: edgeHalfTick);
-            }
         }
     }
     /// <summary>Captures all components, including CPU latches and the master-clock phase.</summary>
     /// <returns>An independent snapshot with a complete section table.</returns>
     public HgdMachineSnapshot Snapshot() {
+        SettleEdges();
+
         var capture = new SnapshotCapture(
             sectionCount: m_components.Length,
             writer: m_writer
@@ -276,6 +293,7 @@ public sealed class HgdMachine : ISnapshotableMachine {
     }
     /// <inheritdoc/>
     public void SerializeState(StateWriter writer) {
+        SettleEdges();
         foreach (var component in m_components) {
             component.SaveState(writer: writer);
         }
@@ -288,6 +306,25 @@ public sealed class HgdMachine : ISnapshotableMachine {
         foreach (var component in m_components) {
             component.LoadState(reader: reader);
         }
+        ResumeTimelines();
         Audio.Configure(sampleRate: Audio.SampleRate);
     }
+
+    // The board's M2 edges and the PPU's dots on the master clock are derived from the clock, never serialized: set them
+    // from it at power-on and after a restore, with every edge of the completed ticks delivered.
+    private void ResumeTimelines() {
+        Bus.Mapper.ConfigureM2(
+            fallResidue: Clock.M2FallResidue,
+            period: Clock.M2Period,
+            riseResidue: Clock.M2RiseResidue
+        );
+        Bus.Mapper.ResumeM2(masterHalfTick: ((2 * Clock.MasterTicks) + 1));
+        Ppu.ResumeDots(
+            dotTicks: Clock.PpuDivider,
+            nextDotTick: Clock.NextDotTick
+        );
+    }
+    // Delivers the board every M2 edge of the completed ticks, which its serialized state includes.
+    private void SettleEdges() =>
+        Bus.Mapper.CatchUpM2(masterHalfTick: ((2 * Clock.MasterTicks) + 1));
 }
