@@ -38,6 +38,8 @@ public sealed record WorldInputIteration(WorldInputOwnerReference Owner, int Ste
     }
 
     /// <inheritdoc/>
+    public override void CollectReads(List<CellAccess> into) => Owner.CollectReads(into: into);
+    /// <inheritdoc/>
     public override void Collect(IEffectHost host, List<CellKey> into) => ((IWorldInputEvents)host).CollectInputEvents(Owner, into);
     /// <inheritdoc/>
     public override long Generation(IEffectHost host, CellKey key) => ((IWorldInputEvents)host).InputEventGeneration(Owner, key);

@@ -353,6 +353,23 @@ public static partial class RuleCompiler {
             ? candidates[0].RowOrdinal
             : -1);
     }
+    // The ordinal a resolved transform carries for one row end: the named row's, or -1 for an end the binding selects live.
+    // A live end's first candidate answers the compile-time questions every member shares and nothing else, so no walk
+    // of the resolved transform (the arena's disclosure check, an analysis's fixed reads, a price) meets it as a row the
+    // transform reads or writes for every binding; the firing's binding supplies the row (ArenaTransformBinding).
+    private static int Fixed(LiveRow? live, int ordinal) => ((live is null) ? ordinal : -1);
+    // The rows one end of a transform can address: every row a live end's table or family names, or the named row.
+    private static int[] EndRows(LiveRow? live, int own) {
+        if (live is null) {
+            return [own];
+        }
+
+        var rows = new List<CellAccess>();
+
+        live.CollectRows(into: rows, isSet: false);
+
+        return [.. rows.Select(selector: static access => access.RowOrdinal).Distinct()];
+    }
     private static (CellKey Key, CompiledCellRef? KeyFrom, string Spelling) ResolveDestination(StateRowDeclaration row, StateChannelRef? key, string verb, string ruleName, RuleCompileContext context) {
         if (TryResolveDynamicKey(
             cell: out var dynamicKey,

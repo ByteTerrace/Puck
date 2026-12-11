@@ -63,9 +63,10 @@ public abstract record ArenaTransform {
     public sealed record Arrange(int RowOrdinal, int DomainRowOrdinal, int FromRowOrdinal, CellKey FromKey) : ArenaTransform;
     /// <summary>Rewrites a board from one or two sources over the same topology, cell by cell. A source is a board
     /// row or a declared cell set.</summary>
-    /// <param name="RowOrdinal">The board written.</param>
+    /// <param name="RowOrdinal">The board written, or <c>-1</c> when a live end supplies it.</param>
     /// <param name="Operation">What is written.</param>
-    /// <param name="LeftRowOrdinal">The first source board's catalog ordinal, or <c>-1</c>.</param>
+    /// <param name="LeftRowOrdinal">The first source board's catalog ordinal, or <c>-1</c> when there is none or a live end
+    /// supplies it.</param>
     /// <param name="RightRowOrdinal">The second source board's catalog ordinal, or <c>-1</c>.</param>
     /// <param name="Direction">The validated direction ordinal for a shift, or <c>-1</c>.</param>
     /// <param name="Element">The validated point-group element for an image, or <c>-1</c>.</param>
@@ -78,10 +79,10 @@ public abstract record ArenaTransform {
         CellSetRow? LeftSet = null, CellSetRow? RightSet = null) : ArenaTransform;
     /// <summary>Writes into an integer board every cell's cheapest path cost to the nearest goal
     /// (<see cref="StateTransform.BoardDistance"/>).</summary>
-    /// <param name="RowOrdinal">The integer board written.</param>
+    /// <param name="RowOrdinal">The integer board written, or <c>-1</c> when a live end supplies it.</param>
     /// <param name="CostRowOrdinal">The integer board of entry costs.</param>
     /// <param name="GoalsRowOrdinal">The board whose members are the goals, or <c>-1</c> when
-    /// <paramref name="GoalsSet"/> names them.</param>
+    /// <paramref name="GoalsSet"/> names them or a live end supplies it.</param>
     /// <param name="Limit">The authored greatest distance, or <see cref="long.MaxValue"/> for none; the written row's
     /// declared upper bound limits it further.</param>
     /// <param name="Unreached">The value a cell with no goal within the limit reads.</param>
@@ -89,15 +90,15 @@ public abstract record ArenaTransform {
     public sealed record BoardDistance(int RowOrdinal, int CostRowOrdinal, int GoalsRowOrdinal, long Limit, long Unreached, CellSetRow? GoalsSet = null) : ArenaTransform;
     /// <summary>Writes into an integer board every cell's fewest hops from one source cell
     /// (<see cref="StateTransform.BoardHops"/>).</summary>
-    /// <param name="RowOrdinal">The integer board written.</param>
-    /// <param name="BoardRowOrdinal">The board read for occupancy.</param>
+    /// <param name="RowOrdinal">The integer board written, or <c>-1</c> when a live end supplies it.</param>
+    /// <param name="BoardRowOrdinal">The board read for occupancy, or <c>-1</c> when a live end supplies it.</param>
     /// <param name="From">The source cell's interned key when it is literal; the default when a dynamic key supplies it.</param>
     /// <param name="Origin">The literal source cell's ordinal, or <c>-1</c> when a dynamic key supplies it.</param>
     /// <param name="Unreached">The value a cell no chain reaches reads.</param>
     public sealed record BoardHops(int RowOrdinal, int BoardRowOrdinal, CellKey From, int Origin, long Unreached) : ArenaTransform;
     /// <summary>Clears every enclosed group beside one board cell, writing the board's empty value over its
     /// members.</summary>
-    /// <param name="RowOrdinal">The board's catalog ordinal.</param>
+    /// <param name="RowOrdinal">The board's catalog ordinal, or <c>-1</c> when a live end supplies it.</param>
     /// <param name="From">The placed value's cell key; a dynamic key arrives in the binding instead.</param>
     /// <param name="Origin">The placed value's topology cell ordinal, or <c>-1</c> when a dynamic key supplies
     /// it.</param>
@@ -173,8 +174,8 @@ public abstract record ArenaTransform {
     /// <param name="Descending">Whether the greatest value comes first.</param>
     public sealed record SortKeyed(int RowOrdinal, bool Descending) : ArenaTransform;
     /// <summary>Writes every cell of a keyed numeric row into the same key of another row of its kind.</summary>
-    /// <param name="RowOrdinal">The written row's catalog ordinal.</param>
-    /// <param name="FromRowOrdinal">The read row's catalog ordinal.</param>
+    /// <param name="RowOrdinal">The written row's catalog ordinal, or <c>-1</c> when a live end supplies it.</param>
+    /// <param name="FromRowOrdinal">The read row's catalog ordinal, or <c>-1</c> when a live end supplies it.</param>
     public sealed record CopyRow(int RowOrdinal, int FromRowOrdinal) : ArenaTransform;
     /// <summary>Publishes a graph's connected components (<see cref="StateTransform.Components"/>) with its rows
     /// resolved; an optional row's ordinal is -1.</summary>

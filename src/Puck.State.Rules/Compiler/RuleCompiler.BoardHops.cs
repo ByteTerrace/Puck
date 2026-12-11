@@ -10,17 +10,6 @@ public static partial class RuleCompiler {
         string ruleName, out LiveRow? toRow, out LiveRow? fromRow, out CompiledCellRef? keyRef) {
         RuleException Invalid(string detail) => new(detail: $"boardHops {detail}", refusal: RuleRefusal.EffectKindInadmissible, ruleName: ruleName);
         StateRowDeclaration RowAt(int ordinal, string name) => (context.FindRowAt(rowOrdinal: ordinal) ?? throw Invalid(detail: $"names unknown state row '{name}'"));
-        int[] Candidates(LiveRow? live, int own) {
-            if (live is null) {
-                return [own];
-            }
-
-            var rows = new List<CellAccess>();
-
-            live.CollectRows(into: rows, isSet: false);
-
-            return [.. rows.Select(selector: static access => access.RowOrdinal).Distinct()];
-        }
 
         var rowName = hops.Row.Spelling;
         var rowOrdinal = (TryResolveLiveRow(context: context, name: rowName, row: out toRow, ruleName: ruleName, where: "boardHops 'row'")
@@ -35,7 +24,7 @@ public static partial class RuleCompiler {
         bool OverTarget(StateRowDeclaration row) => ((row.EffectiveDomain is StateDomain.CellsOf board) && (context.FindTopology(name: board.Topology) is { } other) &&
             CompiledTopology.SameShape(left: other, right: topology));
 
-        foreach (var candidate in Candidates(live: toRow, own: rowOrdinal)) {
+        foreach (var candidate in EndRows(live: toRow, own: rowOrdinal)) {
             var row = RowAt(ordinal: candidate, name: rowName);
             var (lower, upper) = row.AdmittedRange(symbols: null);
 
@@ -55,7 +44,7 @@ public static partial class RuleCompiler {
             ? FirstCandidate(row: fromRow!)
             : ResolveRowOrdinal(context: context, name: (context.FindRow(name: boardName) ?? throw Invalid(detail: $"'board' names unknown state row '{boardName}'")).Name.Value));
 
-        foreach (var candidate in Candidates(live: fromRow, own: boardOrdinal)) {
+        foreach (var candidate in EndRows(live: fromRow, own: boardOrdinal)) {
             if (!OverTarget(row: RowAt(ordinal: candidate, name: boardName))) {
                 throw Invalid(detail: $"'board' must name boards over '{targetBoard.Topology}'; '{boardName}' is not one");
             }
@@ -84,10 +73,10 @@ public static partial class RuleCompiler {
         }
 
         return new ArenaTransform.BoardHops(
-            BoardRowOrdinal: boardOrdinal,
+            BoardRowOrdinal: Fixed(live: fromRow, ordinal: boardOrdinal),
             From: ((keyRef is null) ? InternKey(context: context, name: hops.From.Spelling) : default),
             Origin: origin,
-            RowOrdinal: rowOrdinal,
+            RowOrdinal: Fixed(live: toRow, ordinal: rowOrdinal),
             Unreached: hops.Unreached
         );
     }
@@ -95,8 +84,8 @@ public static partial class RuleCompiler {
     // board's read and the row's, the search itself as the jumpDistance query prices it (each cell queued once and every
     // direction's two neighbours read from it), a compare of every cell, and an arena cell store of each that can change:
     // every cell on a first firing.
-    private static long BoardHopsWork(ArenaTransform.BoardHops hops, RuleCompileContext context) {
-        if (BoardTopology(context: context, rowOrdinal: hops.RowOrdinal) is not { } topology) {
+    private static long BoardHopsWork(RuleCompileContext context, int rowOrdinal) {
+        if (BoardTopology(context: context, rowOrdinal: rowOrdinal) is not { } topology) {
             return 0L;
         }
 

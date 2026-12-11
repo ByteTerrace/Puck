@@ -8,7 +8,7 @@ namespace Puck.World;
 public readonly record struct WorldInputOwnerReference(Principal Principal, CompiledBodyRef? Body = null) {
     /// <summary>Registers the state row that determines a dynamic owner.</summary>
     public void CollectReads(List<CellAccess> into) {
-        if (Body is { Handle.IsValid: true } body) { into.Add(item: new(body.Handle.Ordinal, default)); }
+        if (Body is { } body) { WorldBodyRefReads.Collect(body: in body, into: into); }
     }
 }
 /// <summary>Generic history facts; no game or genre enters the expression IR.</summary>

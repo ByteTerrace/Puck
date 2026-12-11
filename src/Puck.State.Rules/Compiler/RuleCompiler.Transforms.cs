@@ -81,6 +81,13 @@ public static partial class RuleCompiler {
 
                 return false;
             }
+            // Nor a binding to select a live end with: the resolved transform carries no row for one.
+            if (effect is TransformStateEffect { FromRow: not null } or TransformStateEffect { ToRow: not null }) {
+                reason = "a direct transform names each row it addresses; only a rule's binding selects a family member live";
+                resolved = null;
+
+                return false;
+            }
 
             reason = string.Empty;
 
@@ -165,123 +172,13 @@ public static partial class RuleCompiler {
         }
         return (null, null);
     }
-    /// <summary>Refuses a rule that decides for an audience (<see cref="Rule.Audience"/>) and reads a row withholding from a
-    /// reader that audience admits. The audience is the readers the named row lists, as a row declaring
-    /// <c>readersFrom</c> that row admits them, so the rule may read a public row and a row private to the same readers,
-    /// and nothing private to anyone else. A family audience pairs each member with the members the rule's binding selects
-    /// by its own key at the same family index; a read of a named row, or of a member by any other key, is judged against
-    /// every member.</summary>
-    /// <param name="rule">The authored rule.</param>
-    /// <param name="compiled">The rule as compiled, every branch included, whose reads are judged.</param>
-    /// <param name="context">The compile context.</param>
-    /// <exception cref="RuleException">The audience names no declared row or family, or a read is not enclosed.</exception>
-    public static void RequireReadsWithinAudience(Rule rule, CompiledRule compiled, RuleCompileContext context) {
-        ArgumentNullException.ThrowIfNull(argument: rule);
-        ArgumentNullException.ThrowIfNull(argument: compiled);
-        ArgumentNullException.ThrowIfNull(argument: context);
-
-        if (rule.Audience is not { } audience) {
-            return;
-        }
-
-        RuleException Unknown(string why) => new(detail: $"its audience '{audience}' {why}", refusal: RuleRefusal.AudienceUnknown, ruleName: rule.Name);
-
-        // The audience: the readers a Text row lists, as a row declaring `readersFrom` that row admits them; for a family,
-        // one such row a family index, which only a sweep over a family whose every index the audience covers pairs with.
-        var audiences = new List<(StateRowDeclaration Row, StateVisibility? Policy, int Member)>();
-
-        void Add(int ordinal, int member) {
-            if (context.FindRowAt(rowOrdinal: ordinal) is not { } row) { return; }
-            if (row.Kind != CellKind.Text) { throw Unknown(why: $"names '{row.Name}', a {row.Kind} row; an audience is a Text row listing its readers"); }
-            audiences.Add(item: (row, new StateVisibility(Readers: [], ReadersFrom: row.Name.Value), member));
-        }
-
-        var members = new HashSet<int>();
-
-        if ((context.FindRow(name: audience) is not null) && context.Catalog.TryResolve(handle: out var handle, lane: StateLane.Document, name: audience)) {
-            Add(ordinal: handle.Ordinal, member: -1);
-        } else if (CellName.TryParse(candidate: audience, name: out var familyName, reason: out _) && context.Catalog.TryGetFamily(family: out var family, name: familyName)) {
-            if (compiled.ForEachFamily is not { } swept) {
-                throw Unknown(why: "is a family, which pairs only with a rule sweeping a family (`forEach:` over a family)");
-            }
-            for (var index = 0; (index <= FamilySpan(family: family)); index++) {
-                var ordinal = ((family.Slots is { } slots) ? slots[index] : (family.FirstOrdinal + index));
-
-                if (ordinal >= 0) {
-                    Add(ordinal: ordinal, member: index);
-                    _ = members.Add(item: index);
-                }
-            }
-            for (var index = 0; (index <= FamilySpan(family: swept)); index++) {
-                var sweptOrdinal = ((swept.Slots is { } sweptSlots) ? sweptSlots[index] : (swept.FirstOrdinal + index));
-
-                if ((sweptOrdinal >= 0) && !members.Contains(item: index)) {
-                    throw Unknown(why: $"has no member at index {index}, which the sweep over '{swept.Name}' binds");
-                }
-            }
-        }
-        if (audiences.Count == 0) {
-            throw Unknown(why: "names no declared row or family");
-        }
-
-        var accesses = new List<CellAccess>();
-
-        compiled.CollectReads(into: accesses);
-
-        // Each read, with the family index its binding's own key selects: a swept family's own members are each read by
-        // the binding at their index alone. A containing ordered zone decides who may read a token's place, so each is
-        // read too, judged against every audience.
-        var reads = new List<(int Row, int Member)>();
-
-        foreach (var access in accesses) {
-            var member = (access.OwnMember ? access.Member : -1);
-
-            if ((member < 0) && (compiled.ForEachFamily is { } sweep) && sweep.Contains(ordinal: access.RowOrdinal)) {
-                member = SweptIndex(family: sweep, ordinal: access.RowOrdinal);
-            }
-            reads.Add(item: (access.RowOrdinal, member));
-            foreach (var zone in context.Catalog.ContainingZones(rowOrdinal: access.RowOrdinal)) { reads.Add(item: (zone, -1)); }
-        }
-
-        // No runtime check backs a rule's audience, so a row whose cells may carry policies of their own, which the
-        // declarations cannot judge, is refused here; and a read whose family index no audience member pairs with is
-        // never left unjudged.
-        foreach (var (row, member) in reads.Distinct()) {
-            if (context.FindRowAt(rowOrdinal: row) is not { } read) { continue; }
-            if (read.DeclaresCellVisibility) {
-                throw new RuleException(
-                    detail: $"it decides for the readers '{audiences[0].Row.Name}' lists and reads '{read.Name}', whose cells may carry visibility of their own, which no declaration can show those readers may read",
-                    refusal: RuleRefusal.ReadsPastAudience,
-                    ruleName: rule.Name
-                );
-            }
-            if ((member >= 0) && (members.Count > 0) && !members.Contains(item: member)) {
-                throw new RuleException(
-                    detail: $"it reads '{read.Name}' for family index {member}, which its audience '{audience}' has no member for",
-                    refusal: RuleRefusal.ReadsPastAudience,
-                    ruleName: rule.Name
-                );
-            }
-        }
-
-        if (FirstUnenclosed(context: context, reads: reads.Distinct().ToArray(), audiences: audiences) is ({ } target, { } source)) {
-            throw new RuleException(
-                detail: $"it decides for the readers '{target.Row.Name}' lists and reads '{source.Name}' ({DescribeAudience(visibility: source.Visibility)}), which withholds from some of them; read only rows those readers may read, or name an audience '{source.Name}' encloses",
-                refusal: RuleRefusal.ReadsPastAudience,
-                ruleName: rule.Name
-            );
-        }
-    }
-
-    // The family index a member's catalog ordinal sits at.
-    private static int SweptIndex(RowFamily family, int ordinal) => ((family.Slots is { } slots) ? Array.IndexOf(array: slots, value: ordinal) : (ordinal - family.FirstOrdinal));
-    // The rows an audience check pairs: each access with the family index its binding's own key selects (-1 for a named
-    // row or any member), and each fixed row as any.
+    // The rows an enclosure check pairs: each access with the family index of the only bindings that make it
+    // (CellAccess.Member, -1 for any binding), and each fixed row as any.
     private static IEnumerable<(int Row, int Member)> MemberScoped(IEnumerable<CellAccess> accesses, IEnumerable<int> rows) =>
-        accesses.Select(selector: static access => (access.RowOrdinal, (access.OwnMember ? access.Member : -1)))
+        accesses.Select(selector: static access => (access.RowOrdinal, access.Member))
             .Concat(second: rows.Select(selector: static row => (row, -1)))
             .Distinct();
-    private static string DescribeAudience(StateVisibility? visibility) {
+    internal static string DescribeAudience(StateVisibility? visibility) {
         if (
             (visibility is null) ||
             visibility.IsPublic
@@ -1002,8 +899,8 @@ public static partial class RuleCompiler {
                     resolved = new ArenaTransform.BoardCombine(
                         Direction: combineDirection,
                         Element: combineElement,
-                        LeftRowOrdinal: (((leftSet is null) && (combine.Left is { } leftChannel))
-                        ? ((fromRow is not null) ? FirstCandidate(row: fromRow) : Ordinal(name: leftChannel.Spelling))
+                        LeftRowOrdinal: (((leftSet is null) && (fromRow is null) && (combine.Left is { } leftChannel))
+                        ? Ordinal(name: leftChannel.Spelling)
                         : -1),
                         LeftSet: leftSet,
                         Operation: combine.Operation,
@@ -1011,7 +908,7 @@ public static partial class RuleCompiler {
                         ? Ordinal(name: rightChannel.Spelling)
                         : -1),
                         RightSet: rightSet,
-                        RowOrdinal: combineOrdinal,
+                        RowOrdinal: Fixed(live: toRow, ordinal: combineOrdinal),
                         Value: combineValue
                     );
 
@@ -1061,8 +958,8 @@ public static partial class RuleCompiler {
                         writes.Add(item: copyIntoOrdinal);
                     }
                     resolved = new ArenaTransform.CopyRow(
-                        FromRowOrdinal: copyFromOrdinal,
-                        RowOrdinal: copyIntoOrdinal
+                        FromRowOrdinal: Fixed(live: fromRow, ordinal: copyFromOrdinal),
+                        RowOrdinal: Fixed(live: toRow, ordinal: copyIntoOrdinal)
                     );
 
                     break;
@@ -1189,7 +1086,7 @@ public static partial class RuleCompiler {
                         Origin: ((keyRef is null)
                         ? enclosedOrigin
                         : -1),
-                        RowOrdinal: enclosedOrdinal,
+                        RowOrdinal: Fixed(live: toRow, ordinal: enclosedOrdinal),
                         Upper: upper
                     );
 
@@ -1356,21 +1253,8 @@ public static partial class RuleCompiler {
             context: context,
             row: context.FindRowAt(rowOrdinal: rowOrdinal)
         ));
-        // A live end can select any row its table or family names; a literal end is its own row.
-        int[] Ends(LiveRow? live, int own) {
-            if (live is null) {
-                return [own];
-            }
-
-            var rows = new List<CellAccess>();
-
-            live.CollectRows(
-                into: rows,
-                isSet: false
-            );
-
-            return [.. rows.Select(selector: static access => access.RowOrdinal).Distinct()];
-        }
+        static int[] Ends(LiveRow? live, int own) => EndRows(live: live, own: own);
+        static long Dearest(int[] rows, Func<int, long> price) => ((rows.Length == 0) ? 0L : rows.Max(selector: price));
 
         var board = TransformWork.BoardWrite;
         var door = TransformWork.Door;
@@ -1397,26 +1281,28 @@ public static partial class RuleCompiler {
                     cells: Math.Min(val1: Cells(rowOrdinal: write.RowOrdinal), val2: 64L),
                     words: 1L
                 ))),
-            ArenaTransform.BoardCombine combine => BoardCombineWork(
+            // A live end prices its dearest candidate: members of one family each stand over their own copy of one grid.
+            ArenaTransform.BoardCombine combine => Dearest(rows: Ends(live: toRow, own: combine.RowOrdinal), price: row => BoardCombineWork(
                 combine: combine,
                 context: context,
-                lefts: Ends(live: fromRow, own: combine.LeftRowOrdinal)
-            ),
-            ArenaTransform.BoardDistance distance => BoardDistanceWork(
+                lefts: Ends(live: fromRow, own: combine.LeftRowOrdinal),
+                rowOrdinal: row
+            )),
+            ArenaTransform.BoardDistance distance => Dearest(rows: Ends(live: toRow, own: distance.RowOrdinal), price: row => BoardDistanceWork(
                 context: context,
                 distance: distance,
-                goals: Ends(live: fromRow, own: distance.GoalsRowOrdinal)
-            ),
-            ArenaTransform.BoardHops hopField => BoardHopsWork(context: context, hops: hopField),
-            ArenaTransform.ClearEnclosed enclosed => ClearEnclosedWork(
+                goals: Ends(live: fromRow, own: distance.GoalsRowOrdinal),
+                rowOrdinal: row
+            )),
+            ArenaTransform.BoardHops hopField => Dearest(rows: Ends(live: toRow, own: hopField.RowOrdinal), price: row => BoardHopsWork(context: context, rowOrdinal: row)),
+            ArenaTransform.ClearEnclosed enclosed => Dearest(rows: Ends(live: toRow, own: enclosed.RowOrdinal), price: row => ClearEnclosedWork(
                 context: context,
-                enclosed: enclosed
-            ),
+                enclosed: enclosed,
+                rowOrdinal: row
+            )),
             // A read of every cell the source can hold, and a live store of each into the destination.
-            ArenaTransform.CopyRow copy => (context.RowCapacity(rowOrdinal: copy.FromRowOrdinal) * (door + TransformWork.LiveWrite(
-                context: context,
-                rowOrdinal: copy.RowOrdinal
-            ))),
+            ArenaTransform.CopyRow copy => (Dearest(rows: Ends(live: fromRow, own: copy.FromRowOrdinal), price: context.RowCapacity) *
+                Dearest(rows: Ends(live: toRow, own: copy.RowOrdinal), price: row => (door + TransformWork.LiveWrite(context: context, rowOrdinal: row)))),
             // The rank read, five leases, the domain lookup of every token, the relative order and the unranking (each
             // quadratic in at most twenty tokens), and the reorder.
             ArenaTransform.Arrange arrange => ArrangeWork(
@@ -1512,15 +1398,15 @@ public static partial class RuleCompiler {
     }
     // The flood reads its group and liberty cells from the board's planes (or every cell, for a board that keeps none)
     // and visits each cell at most once over two cell bitsets, then hands the cleared cells to one set write.
-    private static long ClearEnclosedWork(RuleCompileContext context, ArenaTransform.ClearEnclosed enclosed) {
-        var topology = BoardTopology(context: context, rowOrdinal: enclosed.RowOrdinal);
+    private static long ClearEnclosedWork(RuleCompileContext context, ArenaTransform.ClearEnclosed enclosed, int rowOrdinal) {
+        var topology = BoardTopology(context: context, rowOrdinal: rowOrdinal);
         var cells = (topology?.CellCount ?? 0);
         var directions = ((long)(topology?.DirectionCount ?? 0));
         var words = ((long)BitWords.WordsFor(members: cells));
         var reads = (enclosed.BoundsComputed
-            ? (2L * TransformWork.MostBoardRangeRead(cells: cells, context: context, rowOrdinal: enclosed.RowOrdinal))
-            : (TransformWork.BoardRangeRead(cells: cells, context: context, lower: enclosed.Lower, rowOrdinal: enclosed.RowOrdinal, upper: enclosed.Upper)
-                + TransformWork.BoardRangeRead(cells: cells, context: context, lower: enclosed.BoundaryLower, rowOrdinal: enclosed.RowOrdinal, upper: enclosed.BoundaryUpper)));
+            ? (2L * TransformWork.MostBoardRangeRead(cells: cells, context: context, rowOrdinal: rowOrdinal))
+            : (TransformWork.BoardRangeRead(cells: cells, context: context, lower: enclosed.Lower, rowOrdinal: rowOrdinal, upper: enclosed.Upper)
+                + TransformWork.BoardRangeRead(cells: cells, context: context, lower: enclosed.BoundaryLower, rowOrdinal: rowOrdinal, upper: enclosed.BoundaryUpper)));
 
         return ((((directions + (5L * words)) + reads) + (cells * (5L + (3L * directions)))) + TransformWork.BoardCellsWrite(cells: cells, words: words));
     }
@@ -1530,8 +1416,8 @@ public static partial class RuleCompiler {
     // window, then the stores of every cell once; a source that keeps no planes is read and written a cell at a time.
     // A stored value lies inside its row's declared window, since every write is admitted against it, so no cell
     // falls outside a planed source's planes.
-    private static long BoardCombineWork(RuleCompileContext context, ArenaTransform.BoardCombine combine, int[] lefts) {
-        if (BoardTopology(context: context, rowOrdinal: combine.RowOrdinal) is not { } topology) {
+    private static long BoardCombineWork(RuleCompileContext context, ArenaTransform.BoardCombine combine, int rowOrdinal, int[] lefts) {
+        if (BoardTopology(context: context, rowOrdinal: rowOrdinal) is not { } topology) {
             return 0L;
         }
 
