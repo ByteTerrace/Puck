@@ -2793,7 +2793,9 @@ the probes they can reach. The GPU keeps hit words and publishes measured
 records through fence-completed, scene/window-checked copies; old data remains
 visible until its replacement is ready. Camera exposure queries use the same
 service and shading function. CPU traversal and shading remain the diagnostic
-reference, and CPU nearest-surface and short clearance queries still place probes.
+reference. Placement judges every origin by its own trace's hits. The CPU
+hierarchy still answers the coarse levels' sheet test, and one nearest-surface
+query for each probe whose centre is not clear, which places its pushed trial.
 
 Scene updates preserve unchanged geometry addresses. The shared range allocator
 places a replacement's top hierarchy and instance records beside the published

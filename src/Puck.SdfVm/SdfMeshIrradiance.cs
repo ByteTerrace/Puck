@@ -321,6 +321,9 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     public static readonly WorkKind TrianglesBuilt = Registry.Declare(name: "sdf.mesh-gi.triangles-built", unit: "triangles", workClass: WorkClass.Pacing);
     /// <summary>Counts each probe whose hits were traced: its placement and its hit buffer.</summary>
     public static readonly WorkKind Traced = Registry.Declare(name: "sdf.mesh-gi.traced", unit: "probes", workClass: WorkClass.Pacing);
+    /// <summary>Counts each placement trial traced: an offset origin in a probe's cell whose own trace judges whether the
+    /// probe stands there (<see cref="Traced"/> counts the probes, each one first trace).</summary>
+    public static readonly WorkKind PlacementTrials = Registry.Declare(name: "sdf.mesh-gi.placement-trials", unit: "trials", workClass: WorkClass.Pacing);
     /// <summary>Counts each probe relight: its radiance cubes and light visibility shaded from its cached hits.</summary>
     public static readonly WorkKind Relit = Registry.Declare(name: "sdf.mesh-gi.relit", unit: "probes", workClass: WorkClass.Pacing);
     /// <summary>Counts landed traces whose interpolation support lay outside every camera in the selection snapshot.</summary>
@@ -470,15 +473,6 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
     /// <summary>Gets the volume's counts: its scene builds, the geometry and entries they built and reused, the prefix
     /// bytes their exports pack, its probe traces and relights, and its behind cycles.</summary>
     public WorkCounterSet Counters { get; } = new(kinds: Kinds, name: SourceName);
-
-    private static readonly Vector3[] PlacementDirections = BuildDirections(count: 32);
-
-    private static Vector3[] BuildDirections(int count) {
-        var directions = new Vector3[count];
-
-        for (var ray = 0; (ray < count); ray++) { directions[ray] = LowDiscrepancy.SphericalFibonacci(count: count, index: ray); }
-        return directions;
-    }
 
     // Each cube axis's cosine-weighted share of the sphere under the hit buffer's quadrature: the normalisation of a cube
     // axis's sky share and radiance.
@@ -4306,20 +4300,6 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             if ((change.X > bound.X) || (change.Y > bound.Y) || (change.Z > bound.Z)) { return false; }
         }
         return true;
-    }
-    // Reject a buried candidate with a few local rays before tracing its full hit buffer.
-    private static bool Blocked(Vector3 origin, SdfMeshIrradianceScene scene, float reach) {
-        const int Rays = 32;
-        var backFaces = 0;
-
-        for (var ray = 0; (ray < Rays); ray++) {
-            var direction = PlacementDirections[ray];
-
-            if (!scene.Intersect(direction: direction, distance: out _, material: out _, maximum: reach, normal: out var normal, origin: origin)) { continue; }
-            if (Vector3.Dot(vector1: normal, vector2: direction) > 0f) { backFaces++; }
-        }
-
-        return (backFaces > (SdfMeshIrradianceProbe.InsideShare * Rays));
     }
     // A probe's or a camera sample's hit buffer at full reach, and each cube axis's share of the sky its misses see under
     // the hit buffer's quadrature. `inside` receives the share of the rays that met back faces; the measurement is valid

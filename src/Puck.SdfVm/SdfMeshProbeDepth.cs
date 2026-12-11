@@ -138,6 +138,48 @@ public static class SdfMeshProbeDepth {
         normal = Normal(word: word);
         return true;
     }
+    /// <summary>Returns the texel whose ray a direction falls in: the octahedral cell it encodes into, in the hit
+    /// buffer's texel order (<see cref="RayDirections"/>).</summary>
+    /// <param name="direction">A nonzero direction, of any length.</param>
+    /// <returns>The texel.</returns>
+    public static int TexelOf(Vector3 direction) {
+        var uv = SdfOctahedral.Encode(direction: new Double3(X: direction.X, Y: direction.Y, Z: direction.Z));
+        var x = Math.Clamp(value: ((int)Math.Floor(d: (((uv.X * 0.5) + 0.5) * Size))), min: 0, max: (Size - 1));
+        var y = Math.Clamp(value: ((int)Math.Floor(d: (((uv.Y * 0.5) + 0.5) * Size))), min: 0, max: (Size - 1));
+
+        return (x + (Size * y));
+    }
+    /// <summary>Returns the distance to the nearest surface any ray of a hit buffer met, front face or back:
+    /// <see cref="float.PositiveInfinity"/> when every ray missed. It bounds the origin's distance to the surfaces about
+    /// it from above, within a texel's angular spacing of it for any surface a ray meets.</summary>
+    /// <param name="hits">A probe's hit buffer.</param>
+    /// <returns>The distance, in metres.</returns>
+    public static float NearestHit(ReadOnlySpan<uint> hits) {
+        var nearest = float.PositiveInfinity;
+
+        for (var texel = 0; (texel < HitCount); texel++) { nearest = MathF.Min(x: nearest, y: MathF.Abs(x: BitConverter.UInt32BitsToSingle(value: hits[(2 * texel)]))); }
+        return nearest;
+    }
+    /// <summary>Returns whether a hit buffer says open air reaches a point at an offset from its origin, read along the
+    /// ray of the texel the offset falls in: that ray missed; its first hit is a front face (it enters a solid) and the
+    /// point stands at least <paramref name="clearance"/> before it; or its first hit is a back face (the origin's side
+    /// of it is a solid's inside) and the point stands at least <paramref name="clearance"/> past it. A point the ray
+    /// says lies within a solid, past a surface the origin sees or within the clearance of a crossing reads closed. The
+    /// answer is the ray's, a texel's angular spacing from the offset, so it predicts a trace from the point and never
+    /// replaces one.</summary>
+    /// <param name="hits">The hit buffer traced from the origin.</param>
+    /// <param name="offset">The point less the origin.</param>
+    /// <param name="clearance">The least distance in metres the point keeps from the ray's crossing.</param>
+    /// <returns>Whether the ray leaves the point in the open.</returns>
+    public static bool OpenToward(ReadOnlySpan<uint> hits, Vector3 offset, float clearance) {
+        var length = offset.Length();
+
+        if (!(length > 0f)) { return true; }
+        var signed = BitConverter.UInt32BitsToSingle(value: hits[(2 * TexelOf(direction: offset))]);
+
+        if (float.IsPositiveInfinity(f: signed)) { return true; }
+        return ((signed < 0f) ? (length >= (clearance - signed)) : (length <= (signed - clearance)));
+    }
     /// <summary>Traces a probe's hits out to the receiver support radius and derives its surface map, as
     /// <see cref="TraceHits"/> and <see cref="Surfaces"/> do together.</summary>
     /// <param name="scene">The existing static mesh hierarchy.</param>
