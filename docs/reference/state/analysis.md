@@ -615,7 +615,11 @@ the ticks a due list left it alone (`elided=`), the evaluations, the skips and
 the firings the evaluator counted since the latches began, and the work those
 cost at the sheet's own prices: setup per sweep that snapshotted its keys,
 check per evaluation that ran, fire per firing. Every count is deterministic, so two runs of one document and
-input print the same sheet. `settled=` counts the skips that stood for a Level
+input print the same sheet. `full=` counts a keyed sweep's visits that walked every binding rather than the ones a
+move named, with why the last one did (`RuleFullCause`: a move of a row the rule reads whole, named; a family
+sweep's snapshot of its members' keys that no longer stood; a deadline; a keyed move it could not place; a host fact
+read for a literal body), which
+says why a sweep wakes every member where it should wake one. `settled=` counts the skips that stood for a Level
 firing proven to change nothing, `guarded=` the evaluations a sweep's guard
 closed (the gate's leading conjuncts that read nothing but the member, read
 once for it), which run neither the gate nor the locals it reads and are
@@ -690,11 +694,13 @@ schedule names:
   resynchronised gates, input owners or body cells;
 - for a sweep, the set it sweeps: the keyed row it iterates, or the live-body
   roster;
-- a **deadline**: a gate conjunct `$tick >= X`, `$tick > X` or `$tick == X` (or
-  the same with the tick on the right) whose falsehood alone closes the gate,
-  and where X reads no tick (`RuleDeadline`). Its tick read is not a
-  dependency: a closed verdict carries the first tick the comparison holds, and
-  is judged again then. An equality is how a rule names the tick an event
+- a **deadline**: every gate comparison of an affine tick expression with a
+  side that reads no tick (`$tick >= X`, `$tick < since + pace`,
+  `$tick != X`, either way round, anywhere in the gate's `and`, `or` and `not`
+  shape; `RuleDeadline`). Their tick reads are not dependencies: while none
+  of the comparisons changes its truth and nothing else the gate reads moves,
+  the gate answers as it did, so a verdict carries the first tick at which any
+  of them flips, and is judged again then. An equality is how a rule names the tick an event
   landed (`inputTick(seat, channel, Press, 0) == $tick`): closed, it wakes at
   X if X is ahead and never once X has passed; held open by an `Edge`, it wakes
   the next tick, when the equality stops holding. A keyed sweep keeps each
@@ -709,7 +715,8 @@ names no dependency.
 A schedule is **volatile** when it can't name a dependency, and a volatile rule
 is judged every tick. It is volatile when the judgement:
 
-- reads `$tick` anywhere but a deadline, or `$search:ply` on a host whose ply
+- reads `$tick` anywhere but a deadline comparison (in a local, an expression
+  that is not affine in it, or a comparison whose other side reads it too), or `$search:ply` on a host whose ply
   moves (`IStateReader.SearchPlyIsFixed`);
 - reads a host fact the host advertises no version for, or a host-owned row;
 - reads an ordinal the arena's layout doesn't carry.

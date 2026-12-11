@@ -68,6 +68,17 @@ public sealed partial class WorldRuleHost {
         }
     }
 
+    // Why a keyed sweep's last full visit walked every binding, and the row whose move sent it when one did.
+    private string FullCause(RuleLatch.RuleSpent spent) {
+        if (spent.FullVisits == 0L) {
+            return string.Empty;
+        }
+
+        var catalog = Host.Arena.Catalog;
+        var row = ((((uint)spent.LastFullRow) < ((uint)catalog.Count)) ? $" {catalog.Descriptors[spent.LastFullRow].Name}" : string.Empty);
+
+        return $" (last: {spent.LastFull}{row})";
+    }
     // A rule's read schedule, and beside it the schedule its Level firing stands on once it has changed nothing.
     private string DescribeSchedule(CompiledRule rule, RuleLatch latch) {
         var judged = m_evaluator.ScheduleOf(rule: rule, latch: latch).Describe(reader: this);
@@ -140,7 +151,7 @@ public sealed partial class WorldRuleHost {
         for (var index = 0; (index < shown); index++) {
             var line = lines[index];
 
-            output.Add(item: $"[world.budget.rules --spent {line.Name}{(line.IsInteraction ? " interaction" : string.Empty)} visits={line.Spent.Visits} elided={line.Spent.Elided} evaluations={line.Spent.Evaluations} skips={line.Spent.Skips} settled={line.Spent.Settled} guarded={line.Spent.Guarded} firings={line.Spent.Firings} armed={line.Spent.Armed} work={line.Work} work/tick={PerTick(total: line.Work, ticks: ticks)}; {DescribeSchedule(latch: line.Latch, rule: line.Rule)}]");
+            output.Add(item: $"[world.budget.rules --spent {line.Name}{(line.IsInteraction ? " interaction" : string.Empty)} visits={line.Spent.Visits} elided={line.Spent.Elided} full={line.Spent.FullVisits}{FullCause(spent: line.Spent)} evaluations={line.Spent.Evaluations} skips={line.Spent.Skips} settled={line.Spent.Settled} guarded={line.Spent.Guarded} firings={line.Spent.Firings} armed={line.Spent.Armed} work={line.Work} work/tick={PerTick(total: line.Work, ticks: ticks)}; {DescribeSchedule(latch: line.Latch, rule: line.Rule)}]");
         }
 
         return output;

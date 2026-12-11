@@ -274,6 +274,17 @@ public interface IEffectHost : IStateReader {
     /// <summary>Ensures <see cref="IStateReader.Locals"/> has a slot for each compiled local in the evaluation.</summary>
     /// <param name="count">The compiled local count.</param>
     void ReserveLocals(int count);
+    /// <summary>Marks the locals whose slots <paramref name="pending"/> names (bit <c>i</c> for ordinal <c>i</c>) as
+    /// computed by <paramref name="binder"/> on their first read through <see cref="IStateReader.LocalValue"/>, until
+    /// <see cref="SettleLocals"/>.</summary>
+    /// <param name="pending">The ordinals not yet computed, one bit each, all below 64.</param>
+    /// <param name="binder">The evaluation that computes them.</param>
+    /// <returns><see langword="true"/> when the host reads its locals through the binder; <see langword="false"/> for
+    /// one that does not, whose caller computes every local first.</returns>
+    bool PendLocals(ulong pending, ILocalBinder binder) => false;
+    /// <summary>Ends what <see cref="PendLocals"/> began.</summary>
+    /// <returns>The ordinals still not computed, one bit each.</returns>
+    ulong SettleLocals() => 0UL;
     /// <summary>Captures the bindings the host's arms read when they run (the participants a decision or an interaction
     /// binds), so an arm queued under one set preflights and delivers under the same set, whatever the host has bound
     /// by then.</summary>

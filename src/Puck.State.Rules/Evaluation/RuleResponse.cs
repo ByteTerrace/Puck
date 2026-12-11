@@ -135,10 +135,8 @@ public readonly record struct RuleResponse(long Judged, long Fired, RuleLatching
 
         if (deadline is not null) {
             var due = new List<CellAccess>();
-            var token = rule.Gate[deadline.Token];
 
-            (deadline.TickOnLeft ? token.RightSource : token.LeftSource).CollectReads(into: due);
-            deadline.CollectTickSide(due);
+            deadline.CollectDue(gate: rule.Gate, reads: due);
 
             var ownDue = ((due.Count > 0) && due.TrueForAll(match: static access => (access.Each || access.OwnMember || access.MemberKey)));
 
@@ -258,7 +256,7 @@ public readonly record struct RuleResponse(long Judged, long Fired, RuleLatching
             Fired: fired,
             Judged: judged,
             Latching: latching,
-            Why: $"{rest}; {fire}; one change opens {opened} of {multiplier} binding(s){((sharedBy is null) ? string.Empty : $" (shared: {sharedBy})")}{(backlog ? $"; maxFirings={rule.MaxFirings} can leave bindings due, so every binding is judged" : string.Empty)}"
+            Why: $"{rest}; {fire}; one change opens {opened} of {multiplier} binding(s){((sharedBy is null) ? string.Empty : $" (shared: {sharedBy})")}{(backlog ? $"; maxFirings={rule.MaxFirings} can leave bindings due, so every binding is judged" : string.Empty)}{Guarding(rule: rule)}"
         ) {
             IndependentChanges = (shared
                 ? 1L
@@ -270,6 +268,30 @@ public readonly record struct RuleResponse(long Judged, long Fired, RuleLatching
             RecurringFired = (motionFires ? fired : 0L),
             RecurringJudged = ((moving is not null) ? multiplier : 0L),
         };
+    }
+    // When a rule's judged locals run: as a Level gate reads them, or before an Edge gate; and how much of the gate its
+    // sweep's guard reads once a member ahead of them (RuleSweepGuard), in conjuncts of the gate's top-level
+    // conjunction. Nothing for a rule that judges no local.
+    private static string Guarding(CompiledRule rule) {
+        var judges = false;
+
+        for (var ordinal = 0; (ordinal < (rule.Locals?.Length ?? 0)); ordinal++) {
+            judges |= !rule.IsDeferred(ordinal: ordinal);
+        }
+        if (!judges) {
+            return string.Empty;
+        }
+
+        var guard = Conjuncts(gate: RuleSweepGuard.ForRule(rule: rule));
+        var when = ((rule.Mode == ActionTriggerMode.Edge) ? "its judged locals run before its gate" : "its gate computes its locals as it reads them");
+
+        return ((guard == 0)
+            ? $"; {when}"
+            : $"; its guard reads {guard} of {Conjuncts(gate: rule.Gate)} conjunct(s) once a member, and {when}");
+
+        static int Conjuncts(CompiledGate? gate) => (gate?.Tokens is { Length: > 0 } tokens)
+            ? ((tokens[^1].Op == GateOp.All) ? tokens[^1].Arity : 1)
+            : 0;
     }
     /// <summary>Returns whether a rule's gate provably never holds on the host its context describes: a host that
     /// answers one search ply (<see cref="RuleCompileContext.SearchPlyIsFixed"/>) answers the live ply, zero

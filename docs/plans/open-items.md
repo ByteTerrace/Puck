@@ -2690,21 +2690,15 @@ lead's presented striped-neck check is listed under
   a while: the stand-in (`SdfMeshPathBake.StandIns`) releases before the
   terminal's painted product draws. Find which product the release accepts
   that carries no paints.
-- [medium] `go-station-stone` touched about 3,300 bindings a visit in the
-  stress lab (`world.budget.rules --spent`: 480,130 evaluations, 441,569 of
-  them skips, over 147 visits, with two of twelve stations showing Go), about
-  nine stations' 361 points each. Its reads are each point's own cells
-  (`goBoard[$member][$each]` and the rest), so a stone should wake its point
-  alone; the suspect is the sparse `goBoard`, whose structure moves with every
-  stone placed or taken and so wakes every binding of the rows read whole.
-  Read it live (`--spent` before and after one `go.move`), and key the board
-  densely or read its structure through a row whose structure stands still.
-- [medium] The stations' pace clocks (`cardTableClock`, `go-clock`,
-  `backgammon-clock`, checkers', Sternhalma's and tic-tac-toe's) each fire once
-  a tick while a table waits (about 1% of the stress lab's spend). A due tick
-  the gate compares (`$tick >= due[$each]`, written `$tick + pace` where the
-  clock is reset) costs nothing until it comes; a table shown elsewhere would
-  then keep counting, which the waits allow.
+- [low] `go-station-stone` touches one station's 361 points a visit in the
+  stress lab (`world.budget.rules --spent`: about 540 evaluations a visit over
+  31 visits, with two of twelve stations showing Go). Its reads are each
+  point's own cells (`goBoard[$member][$each]` and the rest), so a stone
+  should wake its point alone; the sparse `goBoard`'s structure moves with
+  every stone placed or taken, and a structure move wakes every binding of its
+  member (`RuleDueList`'s member-each readers take a move that names no cell
+  as the member's). Key the board densely, or read its structure through a
+  row whose structure stands still.
 - [medium] The price model's dearest change for twelve stations is
   `sudoku-clash` (3.54 ms on the RTX 2060): a cell reads its row's, column's
   and box's use counts at keys its digit computes, so one entry opens all 81 of
@@ -3429,7 +3423,13 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
   fails for the gallery and official worlds, whose decompiled source is about
   70 million characters against the 64 million source ceiling (PUCK047); for
   every world standing backgammon's rules (`backgammon-survey`'s effect 4: a
-  key argument's program prints back two instructions short, 13 against 11);
+  key argument's program prints back two instructions short, 13 against 11:
+  the unrolled `maximum(range(1, 25), d => ...)` calls `backgammonAt(side, d)`,
+  whose body the document program carries as `(3 - 2 * side) * 1`, since the
+  residual fold (`WorldDocumentEmitter`'s `Fold`) does not enter a user
+  function's call; the printed body is folded by `ResidualFold.Identity` on
+  recompile. The rule compiler's `FoldConstants` drops the identity either way,
+  so only the document differs);
   for the tunnel lab (`rules[1]/effects[0]/then[2]/key` prints back as an
   object); and for the `transform/boardHops` construct, which the generated set
   does not cover (`TheGeneratedSetCoversEveryRegisteredConstruct`).

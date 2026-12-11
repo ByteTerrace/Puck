@@ -303,7 +303,7 @@ template pokerGame(seats = 4) {
       pokerLastRaise[$each] = 2 * pokerSmall[$each]
       pokerTurn[$each] = ((first + seats - 1) % seats) + 1
       pokerSettle[$each] = pokerSettling
-      pokerClock[$each] = 0
+      pokerPaceFrom[$each] = $tick
     }
   }
 
@@ -359,7 +359,7 @@ template pokerGame(seats = 4) {
         }
         $"pokerActed{s}"[$each] = 1
         pokerSettle[$each] = pokerSettling
-        pokerClock[$each] = 0
+        pokerPaceFrom[$each] = $tick
       }
       $"pokerAct{s}Of"[$each].fold = -1
       $"pokerAct{s}Of"[$each].call = -1
@@ -388,13 +388,13 @@ template pokerGame(seats = 4) {
     if alive == 1 or (done and pokerStreet[$each] == 3) {
       pokerStage[$each] = pokerAwarding
       pokerSettle[$each] = pokerOpening
-      pokerClock[$each] = 0
+      pokerPaceFrom[$each] = $tick
     } else if done {
       pokerSettle[$each] = pokerNextStreet
     } else {
       pokerTurn[$each] = pokerAfter(can, pokerTurn[$each] - 1, seats) + 1
       pokerSettle[$each] = 0
-      pokerClock[$each] = 0
+      pokerPaceFrom[$each] = $tick
     }
   }
 
@@ -416,7 +416,7 @@ template pokerGame(seats = 4) {
       pokerLastRaise[$each] = 2 * pokerSmall[$each]
       pokerTurn[$each] = pokerDealer[$each]
       pokerSettle[$each] = pokerSettling
-      pokerClock[$each] = 0
+      pokerPaceFrom[$each] = $tick
       for s in seatRange {
         $"pokerBet{s}"[$each] = 0
         $"pokerActed{s}"[$each] = 0
@@ -436,7 +436,7 @@ template pokerGame(seats = 4) {
       $"pokerReveal{s}"[$each] = (alive >= 2) and ($"pokerLive{s}"[$each] == 1 or $"pokerLive{s}"[$each] == 3)
     }
     pokerSettle[$each] = pokerLayering
-    pokerClock[$each] = 0
+    pokerPaceFrom[$each] = $tick
   }
 
   // A layer of the pot: the least chips any seat still has in it, from each such seat, awarded to the best hand among the
@@ -466,7 +466,7 @@ template pokerGame(seats = 4) {
     when (pokerTable[$each] == 1 and
       pokerStage[$each] == pokerAwarding and
       pokerSettle[$each] == pokerLayering and
-      (pokerShowdown[$each] == 0 or pokerClock[$each] >= pokerPace[$each]))
+      (pokerShowdown[$each] == 0 or cardTablePaced(pokerNames, $each)))
     for s in seatRange {
       $"pokerScore{s}"[$each] += (
         (((winning >> (s - 1)) & 1) * share) +
@@ -498,7 +498,7 @@ template pokerGame(seats = 4) {
     local chips = pokerChipBits(seats, $each)
     when pokerTable[$each] == 1 and pokerStage[$each] == pokerAwarding and pokerSettle[$each] == pokerLayered
     pokerSettle[$each] = 0
-    pokerClock[$each] = 0
+    pokerPaceFrom[$each] = $tick
     if setBitCount(chips) <= 1 {
       pokerStage[$each] = pokerMatchOver
       pokerWinners[$each] = chips
@@ -569,7 +569,6 @@ template pokerGame(seats = 4) {
     fields: ["fold", "call", "raise", "allin"],
     open: t => pokerStage[t] == pokerBetting
   )
-  cardTableClock(game: pokerNames)
 }
 
 // The computer's play at the seats `poker<Computer><s>` names, expanded at the world's top level after the game's rules. It
@@ -657,7 +656,7 @@ template pokerComputer(seats = 4) {
         pokerTurn[$each] == s and
         $"pokerComputer{s}"[$each] == 1 and
         $"pokerLive{s}"[$each] == 1 and
-        pokerClock[$each] >= pokerPace[$each] and
+        cardTablePaced(pokerNames, $each) and
         $"pokerAct{s}Of"[$each].fold < 0 and
         $"pokerAct{s}Of"[$each].call < 0 and
         $"pokerAct{s}Of"[$each].raise < 0 and

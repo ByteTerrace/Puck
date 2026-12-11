@@ -60,7 +60,7 @@ let goFields = [
   { name: "Games", value: 0 }
   { name: "Wins1", value: 0 }
   { name: "Wins2", value: 0 }
-  { name: "Clock", value: 0 }
+  { name: "PaceFrom", value: 0 }
   { name: "Phase", value: -1 }
   { name: "Best", value: -1 }
   { name: "Choice", value: -1 }
@@ -206,7 +206,7 @@ template goGame(count, size = 19, komi = 7.5) {
     goArea1[$member] = 0
     goArea2[$member] = 0
     goScoring[$member] = -1
-    goClock[$member] = 0
+    goPaceFrom[$member] = $tick
     goPhase[$member] = -1
     goChoice[$member] = -1
     goGames[$member] += 1
@@ -309,7 +309,7 @@ template goGame(count, size = 19, komi = 7.5) {
         goWins2[$member] += 1
       }
     }
-    goClock[$member] = legal ? 0 : goClock[$member]
+    goPaceFrom[$member] = legal ? $tick : goPaceFrom[$member]
     goApplied[$member] = goRequest[$member]
     goResult[$member] = legal ? (placing ? 1 : ((point == -1) ? 2 : 3)) : -1
     goRefusal[$member] = refusal
@@ -324,12 +324,6 @@ template goGame(count, size = 19, komi = 7.5) {
   set goCountWhiteArea: board(goCountWhiteReach, 1..1) & ~board(goCountBlackReach, 1..1)
   for t in range(0, count) {
     goCount(t: t, komiHalves: komiHalves)
-  }
-
-  rule "go-clock" {
-    forEach: goGameOf
-    when goTable[$member] == 1 and goClock[$member] < goPace[$member]
-    goClock[$member] += 1
   }
 }
 
@@ -392,7 +386,7 @@ function goWorthOf(point, size, last, moves, open, taken, breath, rescue, eye) =
 // Whether side `side` may be choosing a move at the table under `$member`: a computer playing it thinks while this holds.
 function goThinks(side) = (goLive() and
   goTurn[$member] == side and
-  goClock[$member] >= goPace[$member] and
+  $tick >= goPaceFrom[$member] + goPace[$member] and
   goRequest[$member] == goApplied[$member])
 
 // The computer's play at the sides `goComputer1` and `goComputer2` name on boards of `size` lines, expanded at the world's
