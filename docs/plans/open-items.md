@@ -1869,7 +1869,7 @@ memory attribution, GPU instance buckets, and qualification at the bars.
   source, job-pool streaming around every view, progressive thinning,
   `materialOffset`, `stateTable` overrides, hashed `jitter`) is built in
   [the highland lab](../../worlds/debug/labs/highland.puck), whose frame bar
-  on the Steam Machine is not yet read.
+  on the Steam Machine is not yet read ([its plan](highland.md)'s step 2).
 - [medium] A `stateTable` override has no gameplay path: a rule cannot learn
   an instance's id, which only `world.view.pick` reports. A pick or contact
   that hands the id to a rule closes it.
@@ -2370,17 +2370,12 @@ Next: fill the engine gaps first:
 - [medium] The curvature gate refines sharp creases as turns (toes and soles
   about twice over): a measured cell whose fine samples are two affine faces
   should take its split as its contour stride.
-- [medium] Glyphs have no CPU reference: `SdfFieldEvaluator` has no `Glyph`
-  interpreter, so `puck mesh audit --cpu` and `puck mesh preview` bake text
-  empty. Add it as `sdfGlyph` reads it, then audit a plaque.
 - [medium · unconfirmed whether new] The Humble Brick's face at close range
   shows thin red lines across the bezel and a ragged d-pad outline on both
   backends: look again, then audit the device's groups.
 - [medium] Blend groups on the static union's lattice more than doubled the
   Moth's pooled bake: measure her frame cost on the bar devices; if it misses,
   coarsen at the cause (the union's base spacing or the level budget).
-- [medium] A carve moving against the surface it cuts keeps its rest cut with
-  no diagnostic (`CreationMotionPlan.Borrows`): PUCK122 could name it.
 - [medium] A flare's field bound is loose (`SdfProgramBuilder.AxialProfile`,
   `SdfProgram.FlareOperatorNorm`; slope about 0.22), so the bake refines more
   than needed; the bound stays sound, and its home is
@@ -2429,7 +2424,8 @@ Known failures the labs show on settled scenes, each judged in its lab:
   shadow reads on the floor, probably swamped by its ceiling bounce; small
   bright smudges at wall-to-wall corners.
 - **Screen spill** (`debug.go light-night`): the test-pattern screen and cyan
-  panel cast almost no coloured light around them.
+  panel cast almost no coloured light around them, since a display's light
+  never enters the volume ([illumination](illumination.md)'s step 1).
 - **Metal reflection banding** (`labs/shapes.puck`, `gallery.show
   shape-sphere`, camera at (0,1.5,2.6) looking at (0,1,0.3)): the copper
   sphere's underside shows dark bands; next suspect the step-budget fade
@@ -2504,15 +2500,8 @@ The volume's cost and convergence:
 - [medium] A camera sample is traced and relit on the frame thread under the
   volume's gate (`SdfMeshIrradiance.CameraRadiance`), outside the budget: move
   it into the worker's batches (`camera-relights`).
-- [medium] GPU probe work duplicates memory and copies: a CPU copy of the
-  feedback region as large as the volume (`trace-feedback-shadow-bytes`);
-  `Record` reads back `SdfMeshProbeRelight.ResultWords` though the host reads
-  only each row's light list and moved flag; a relight that traces nothing
-  stages and publishes its record's surface map though it only copies it from
-  the published record (`sdf-probe-cache`), which a publish step of the lit
-  words alone would halve; with ray queries the device holds both the
-  acceleration structures and the software walk's scene (about a gigabyte):
-  keep one, after a device law judges their hits against each other.
+- [medium] GPU probe work duplicates memory and copies:
+  [probe lighting](probe-lighting.md#other-open-work) holds it.
 - [medium] `SdfMeshIrradianceScene.GpuArena` never lowers its word count, so
   Vulkan keeps its high-water mark; reclaim it safely, and unify the arena
   with `SdfMeshRegionArena`'s keyed placement over shared free ranges.
@@ -2539,20 +2528,8 @@ What the light gets wrong:
   seconds (`sdfMeshAnswers`): find which restaged volume state answers with an
   empty cube.
 - [high] Emissive faces light the world only where a probe's fixed rays meet
-  them: the hall's 0.4 m ceiling strips (`hallStrips`) leave rows of blotches.
-  Integrate an emitter over its solid angle: static emissive faces as area
-  sources in the relight's local part and, near field, in the views pass. A
-  design lane with review; it owns interior blotches and the stair stains
-  `world.probe` names an emitter for. `lightsAs: Face`
-  (`SdfProgramBuilder.EmitterFace`) can already light a near field.
-- [high] Emitter faces cover a static box's front face only. Owed: a tube form
-  for a sweep's core (the flaw's neon, `worlds/gallery/building/flaw.puck`), a
-  face on a stamp riding a slot (`PoolShapeFrame.EmitterFace`), a glyph-decal
-  screen's light, the trace's reading of paints at the hit, and a lane-driven
-  emissive's reduction re-running as lanes move. Neither a screen nor an
-  emitter face enters the relight (`SdfMeshIrradiance.Lighting.Capture`), so
-  their light bounces nowhere: trace a bound screen's light in the relight's
-  local part at its reduced mean, as a rectangle of its face's area.
+  them, and emitter faces cover a static box's front face only:
+  [illumination](illumination.md)'s step 6 holds both.
 - [high] The wrapped side's self-shadow term has failed three reviews, each in
   a new topology case. [Transmission](transmission.md) replaces it, closing:
   the exit layer doubling cascade draws, the grazing slope clearance
@@ -2593,9 +2570,9 @@ What the light gets wrong:
 - [medium] A Vulkan stairwell tread shows a dark bow-tie patch absent in its
   baseline: isolate geometry and the moving bake from probe interpolation; the
   moving-bake cap counter also rises.
-- [medium] The level table is engine data (`SdfMeshIrradiance.LevelsOf`) a
-  world cannot choose beside `render.indirect`'s tier; re-check the far-wall
-  stops (`finding-teal-roof`, `gallery-entrance`, `devices`, `desktop`,
+- [medium] Most of the level table is engine data
+  (`SdfMeshIrradiance.LevelsOf`; [illumination](illumination.md)'s step 6
+  makes it authored); re-check the far-wall stops (`finding-teal-roof`, `gallery-entrance`, `devices`, `desktop`,
   `rate-range`, `camera-course`, `stage`, `jump`, `flight`, `noclip`, the
   garden return portal).
 - [high] Attribute visible shadow samples to their casters and refine probe
@@ -2613,11 +2590,8 @@ What the light gets wrong:
   shares.
 - [low · unconfirmed] `render.indirect.bounces` is an on/off switch, so
   bounce-lit interiors may read brighter than intended.
-- Indoors a cel style tints bounced light as its shadow band, and
-  `world.debug-view shadow` paints unqueried pixels white.
-- The day cycle's hold is `world.row.set state day advance …`, which no
-  authored command may run: a rule effect writing a row's advance rate would
-  make it a `commands` row or a binding.
+- `world.debug-view shadow` paints unqueried pixels white. (A cel style's
+  band under indirect light is [illumination](illumination.md#cel-shading)'s.)
 
 Artefacts still to isolate:
 
@@ -3096,22 +3070,12 @@ lifecycle lows as one pass.
 ### The valley's terrain
 
 Owner: geometry and bake lane (sdf-authoring, rendering, physics) · ordinary ·
-Next: the engine gaps first: a sector's bound, the relief's caps and a mask for
-relief inside a basin ([the terrain pass](terrain-pass.md)'s steps 4 and 3),
-then terrain programs and far shadows (steps 6 and 7); step 2 and the sets
-(step 8) follow. Relief contact is [certified field contact](#certified-field-contact).
-
-- [medium] Noise bake detail forces whole-surface refinement: `OwnFinal`
-  clamps its factor to at least 2 (`SdfMeshPathBake`).
-- A scoped static creation's instance bound is a sphere about its origin
-  (`WorldPlacementStamper`'s scoped branch; 770 m for a sector), so the
-  coarse-axis cap, not the declared spacing, sets its cell: bound about the
-  shapes, measuring the triangles first.
-- Creation limits sized for props bound terrain:
-  `CreationNoiseDocument.MaxAmplitude` (4 m) and `ShapeDocument.MaxSmooth`
-  (0.5 m).
-- At `valley-slope` on Vulkan with bakes pending the frame once blew out to
-  white: re-check under the image meter.
+[The terrain pass](terrain-pass.md#open-order-of-work) owns the work and its
+order: the image meter, the relief's relative caps (the fixed
+`CreationNoiseDocument.MaxAmplitude` and `ShapeDocument.MaxSmooth` sized for
+props), the relief mask's remainder, terrain programs, far shadows, aerial
+perspective and the standard sets. Relief contact is
+[certified field contact](#certified-field-contact).
 
 ### The visual bar
 
@@ -3272,16 +3236,18 @@ flow following the river's course, and a moving cutter that re-carves
 ([water](water.md)'s gap 8), then the plan's lanes A3 to A5, then R3 and P1.
 The plan owns the feature; these are the defects it does not.
 
-- [high] Caustics on the submerged stones, read through the glass pass: gap G4
-  asks for them and assigns A4, whose outcome does not name them yet.
+- [high] Caustics on the submerged stones, read through the glass pass: no
+  lane of [water](water.md) names them yet; A4's pool and plunge basin is
+  where they show.
 - [high] Small stones and grooves in a wall sector bake at the sector's coarse
   cell, so the trough floor and moraine ridges read as hard facets; the lake's
   stones are their own creations at about 650,000 triangles. A near cell for
   the trough, or a creation for the cradle; the engine side is terrain baking
   coarser than it declares.
 - [high] A swimmer cannot leave a walled channel: `swimHold`
-  (`worlds/standard/kits.puck`) floats the body 1.25 m under the surface, the
-  walk steps up 0.3 m, and jump does nothing in water. Give the hold a way out
+  (`worlds/standard/kits.puck`) floats the body its `equilibriumOffset`
+  (1.2 m) under the surface, the walk steps up 0.3 m, and jump does nothing
+  in water. Give the hold a way out
   (a ledge climb or a jump from the surface), values in the standard.
 - [medium] Swimming switched the Moth into flight with `flightFuel` at 1000
   (suspected: jump reads zero for a tick across the hold change), and

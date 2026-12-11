@@ -510,7 +510,7 @@ lighting and the clock. The benchmark stamps the same answer.
 **The iteration clock and measurement share `SdfResidencyReadiness.Lighting`.**
 The clock reads `Lit`. Measurement reads `Settled`, which at rest also waits
 for history fill. The verdict reads the relight deadline live
-([probe lighting](probe-lighting.md#one-readiness-published-through-residencys-record)).
+([the decision](../decisions/rendering.md#the-probe-volumes-work-list-publication-door-and-readiness)).
 Preparation and the frame's `LightingPending` ask whether work is in flight.
 
 **The bake wait and the lighting: looks alike, with a tracked gap.**

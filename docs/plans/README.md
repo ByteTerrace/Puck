@@ -120,6 +120,9 @@ Decisions: [rendering](../decisions/rendering.md),
   [GPU streaming with feedback](streaming-and-memory/gpu-streaming.md),
   [device budgets](streaming-and-memory/device-budgets.md) and
   [Puck's own residency code](streaming-and-memory/puck-today.md).
+- [Bake memory](bake-memory.md): the readings that judge the bake's
+  authoring pool on each machine, and the work it left open (parked copies,
+  the contour's lists and chunks, the audit's tasks, slots as regions).
 - [Visibility and submission](visibility.md): retained instances, incremental
   updates and shared multi-view work.
 - [Virtual geometry](virtual-geometry.md): LOD selection (including glass),
@@ -137,9 +140,10 @@ Decisions: [rendering](../decisions/rendering.md),
   scale, face lights at night, AO and GPU probe trace gaps;
   [the settle-time record](illumination/research-settle-time.md) measures how
   long lighting takes to settle.
-- [Probe lighting](probe-lighting.md): the probe volume's scheduler,
-  publication and readiness rebuilt around one priced work list, one
-  publication door and one readiness verdict.
+- [Probe lighting](probe-lighting.md): what the probe volume's rebuilt
+  scheduler still owes: three checks read in a World, its merges into the
+  change record and the light grid, two unbounded waits, the device path's
+  copies and the reader defects a review found.
 - [Transmission and self-shadow](transmission.md): wrapped-material self-shadow
   via per-cascade-texel body identity.
 - [Author shaders](author-shaders.md): `.puck` `shade` programs, background
@@ -159,6 +163,8 @@ Decisions: [rendering](../decisions/rendering.md),
 - [The waystation lab](waystation.md): rain over a small place at night
   (generated particles, shelter, coatings, sound), its look and
   frame steps, and where each engine gap it met lives.
+- [The highland lab](highland.md): procedural terrain, ground cover, scatter
+  and paths in one upland basin; its look and its frame bar.
 
 ## Runtime, delivery and machines
 

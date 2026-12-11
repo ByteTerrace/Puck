@@ -662,6 +662,33 @@ but a disc.
   front draws nothing. Its streak ends at the landing, and the burst leaves
   along the normal of the pixel's visibility record. A landing no view can
   see throws no burst anyone could see.
+- A particle's place is exact. Its speed is the emitter's plus one of 256
+  steps of its spread, so after `n` whole crossings of its cell and a share
+  `φ` of one more it stands at `home + (n + φ)(1 + m/256)` cells, with `n`
+  known only modulo 65,536; the host integrates the drift at the presented
+  tick with `PresentedTick.Integrate`, whose rounding does not grow with the
+  run. Each crossing of the emitter's fastest axis takes a new place on the
+  other two. With no emitter nothing is drawn, and an emitter's defaults are
+  a white unlit disc of one unit that does not move. A view's budget is shared
+  out by need: an emitter that wants no more than an even share of what is
+  left takes what it wants and the rest split the remainder, and one held to
+  less keeps its density in a smaller cell or, anchored, keeps its cell at a
+  lower density.
+- Behind glass the particle light has two layers a texel: what is seen
+  directly, and what lies behind the glass the pixel shows. A step past the
+  distance where the pixel's glass starts adds into the second. The glass
+  pass writes, for every pixel it shades, where its glass starts along the
+  ray, where its refraction sends the ray, how wide its frost blurs and what
+  share it passes (`sdfGlassThroughPack`, two words a pixel of the glass
+  image), and the composite reads the behind layer there, over the frost's
+  disc, tinted by that share (`sdfCompositeParticlesBehind`). A streak behind
+  a pane is refracted, frosted and tinted with what else shows through it.
+- Particles add through a fixed-point buffer rather than a blended draw
+  because a graphics pass can only replace its target (the pipeline compiler
+  admits only `ShaderPipelineBlend.Opaque`), and the motes already added
+  their light this way. The price is the buffer's grid: at two output pixels
+  a texel a streak is at least two pixels wide and soft, and at one the
+  buffer and its atomics are four times as many, which each tier chooses.
 - An emitter that lands and whose cell follows the views draws the world's
   shelter: the cover entry of the shadow solution (`SdfMeshShadowCascades.CoverEntry`,
   `SdfWorldShadows`), a depth layer drawn along the emitter's velocity over a
@@ -677,7 +704,9 @@ but a disc.
   the frame's listener (`SdfKernel.ShadowWindow`, `SdfListenerShelter`) and
   reads back the share of its texels that hold a caster in front of the
   listener, which a speaker's feed follows (`listener.sheltered`). An anchored
-  emitter takes no shelter.
+  emitter takes no shelter. With no landing emitter no layer is drawn, a
+  particle lands on nothing, and `surface.sheltered` and `listener.sheltered`
+  read zero (open).
 
 With no authored sky layers, the sky supplies zero radiance. Import
 `worlds/standard/skies.puck` for a gradient backdrop or a more detailed sky.
@@ -1390,9 +1419,9 @@ measures the corners of its sub-cells, each two of its fine cells a side. The
 second measures the sub-cells the surface can enter, judged from the first
 round's values and their second differences, and, in a cell a gap region holds
 (an air gap narrower than a cell between two flat faces), every sub-cell the
-gap's support meets. Every other sub-cell interpolates its corners. [The sparse
-final lattice](../../../plans/field-programs.md#the-sparse-final-lattice) holds
-the test and the invariants it keeps.
+gap's support meets. Every other sub-cell interpolates its corners.
+[A region cell in two rounds](#a-region-cell-in-two-rounds) holds the test and
+the invariants it keeps.
 
 A 1.5 cm cell cannot hold what the Moth's armour is made of: shells that thin to
 a knife edge (the top of a shin, the helmet's rim), paint layers a millimetre
@@ -1802,6 +1831,144 @@ it for instanced programs too, while Vulkan on the same hardware does not, so
 every group samples the whole program. A group lying under a
 larger neighbour (an axis line on the floor, a wall of the test room) then bakes
 empty, and quads take their neighbours' materials.
+
+### Terrain source tiles
+
+A static relieved creation larger than one tile emits one static instance per
+cell of a world-axis grid (`WorldPlacementStamper.SourceTilesOf`), each the
+creation's field cut by the cell's box grown into its neighbours, so each is
+its own group, demanded, baked at the tier its demand chooses, kept and
+evicted like any group. Neighbours overlap and each tile is closed on its own
+([the seam rule](../../../plans/streaming-and-memory.md#the-source-tile-and-its-seam-rule)).
+A tile holds only the shapes whose boxes, grown by their blend's radius and
+the relief's amplitude, can change the sign of its field: an
+intersection-family shape reaches everything accumulated before it, so it is
+never left out. Its closing face takes the palette slot of the first shape
+that adds solid to it. Only a tile whose own cell can hold surface is emitted,
+its box the hull of the eighth-edge cells that can, grown by the overlap: the
+copy's drawn field's affine enclosure over a box must admit a zero, tested
+down an octree so a box proved wholly solid or wholly air drops every cell
+under it (`WorldPlacementStamper.SurfaceOf`). The same descent certifies the
+copy's solid core, the widest ball about its origin that reaches no cell left
+open (`SdfSolidCore`), which the first tile carries (`SdfInstanceRange.Core`):
+the bake's demand counts no demand point a core hides a box from, so ground
+past a body's horizon bakes nothing finer than what no view asks. A closed
+tile's planned box is its own box, not its sphere's cube (`SdfMeshBakeGroup`),
+so its demand is measured to where it is. What tiles still owe is in
+[the terrain pass](../../../plans/terrain-pass.md#what-the-bake-needs).
+
+### A region cell in two rounds
+
+A region cell is one the final lattice refines only because a region asks for
+detail there (a member's declared detail, a union member finer than the
+lattice, or a gap narrower than a cell between two members' flat faces), with
+no thin sheet or second patch the coarse samples caught in it. The surface
+crosses only a few of its fine cells, and many region cells it never enters at
+all, so a region cell measures in two rounds (`SdfSampledLattice.RefineNear`):
+
+1. **The first round** halves each axis with an even split of at least four
+   and keeps the whole split on the other axes. Its samples are the corners of
+   the resulting sub-cells.
+2. **The second round** measures, at the full split, the sub-cells the surface
+   can enter. Every other sub-cell interpolates its corners, as a cell of a
+   coarser stride interpolates its stride cells.
+
+**The sub-cell test.** Inside a sub-cell with sides hₐ, the bound on trilinear
+interpolation error is one eighth of the sum of hₐ² times the field's largest
+second derivative on each axis. The first round's second differences estimate
+these terms. A sub-cell stays interpolated only when every value measured in
+its closed box lies on one side of the surface (each below `SureInside`, or
+each above zero), and the smallest magnitude among them exceeds half the sum
+over the axes of the largest second difference about the sub-cell's corners.
+Those values are its eight corners and any finer sample a neighbouring cell
+measured on its faces.
+
+That bound is four times the smooth field's error estimate. The factor is what
+a sheet thinner than a fine cell needs. Its field kinks between two
+first-round samples at distances d₁ and d₂ from it, which gives second
+differences of 2d₁ and 2d₂ about them. Half the larger, max(d₁, d₂), is never
+less than the nearer sample's value, min(d₁, d₂) − t/2, so the sub-cell
+refines wherever such a sheet passes, as the full split's sample between the
+two samples would catch it. A plane refines only the sub-cells it crosses, and
+the test is free of the field's scale, so a scoped or flared field that is no
+true distance reads the same.
+
+**A gap region's cells.** A gap of width w between two solids' faces is the
+sheet's mirror image: between two inside samples its field rises to w/2 at the
+gap's middle plane. Alone, that kink bounds the sub-cell as a sheet's does. In
+a stack (planks, slats, panes), each solid's field kinks the other way at its
+own middle plane, and over the first round's spacing the two kinks can cancel
+in a second difference, so the sub-cell reads as flat and far from the surface
+while the gap's air crosses it. A gap region carries its support, the box
+between the two faces widened by half the gap's width on each side
+(`SdfLatticeRegion.Gap`), so a gap region's cell measures every sub-cell that
+support may meet (`GapSupport.Meets`, the same test `Plan` uses for a whole
+cell), and the second-difference test decides the rest of the cell, where only
+ordinary surfaces lie.
+
+**Invariants.**
+
+1. **`CloseSheets` never reads or closes an interpolated sample of a two-round
+   cell.** Its first pass closes measured samples only in cells `Refine` saw a
+   thin sheet cross (`m_thin`), and every such cell is essential and keeps its
+   dense grid. Its slit pass visits the measured samples of both rounds that a
+   cell of `MarkCells`' mixed plane holds (a sample no such cell holds has
+   neighbours of its own sign only), and it reads a face only when every corner
+   of the face is a coarse or measured sample, so it passes every face with a
+   corner in an interpolated sub-cell. Both passes read the values beside a
+   sample through `FineValue`, which interpolates an unmeasured place from the
+   stride cell its finest holder names: in a two-round cell, the sub-cell
+   itself where the second round left it interpolated.
+2. **Bound regions never take the two-round path** (a glyph's, whose samples
+   prove nothing between them). Neither do essential cells (a thin sheet or gap
+   the coarse samples caught, or two patches), the thin split's reach, a cell
+   sharing a face or edge with a thin cell, nor a cell whose split leaves every
+   axis in one round. One predicate in `RefinePlanned` decides it from the
+   plan's per-cell masks, and the plan marks every cell a bound region holds. A
+   gap region's cells take two rounds, and their samples are counted apart
+   (`FineCauses.Gap`).
+3. **Every fine cell the surface can enter has all its corners measured, to
+   the sub-cell test's bound, and `MarkCells`' superset stays a superset
+   whatever the test decides.** A fine cell lies in exactly one sub-cell, which
+   stays interpolated only where its measured values put the surface farther
+   away than the bound. Every fine sample's value is still a measured one, or a
+   sum of measured values in its coarse cell's closed box by weights of one
+   sign summing to one: an interpolated sub-cell's corners are first-round
+   samples of that cell. `MarkSignBlocks`' argument holds because a two-round
+   cell's sign blocks are a whole number of its first-round stride, so each
+   holds whole sub-cells.
+
+**What enforces them.** One test decides every sub-cell
+(`SdfSampledLattice.RefineNear`), and a gap region's support adds the
+sub-cells it meets. One door interpolates an unmeasured place: `StrideHolder`
+reads each holder's sub-cell mask. One shape (`NearShape`) gives a two-round
+cell's sub-cells along each axis and its mask's layout, a bit each in a run of
+words (a gap cell's split of 32 holds 4096 sub-cells), and every reader of a
+mask takes its sizes from the shape. One accessor gives the widest stride a
+cell interpolates at, and `SignBlockSide` and `ForgetSigns` both read it.
+`SurfaceRows` and `Contour` refuse a lattice whose second round is still to
+choose, so no region cell contours undecided. `MarkSignBlocks` reads every
+measured value into each interpolated sub-cell holding it as it reads the sign
+blocks, and counts a sub-cell whose closed box holds both signs as one the test
+passed over (the missed count of `SdfSampledLattice.NearCells`), whatever the
+sign blocks' size.
+
+**Admission.** `SplitOf` bounds the plan with a common-stride grid on each
+axis. The cell's local strides and both sampling rounds use subsets of that
+grid, so the reservation can narrow to the measured samples once the second
+round is chosen.
+
+**Shared faces.** Curvature sets a member region's split on its reference
+axis. `Needs` converts every request to per-axis minimum splits for both
+admission and local stride selection. `NarrowFaceGrids` decreases strides
+until the grids on each shared face are nested, including each round's grid.
+`StrideHolder` then chooses the finest available interpolation grid on the
+shared axes. `NumberPlace` assigns samples in cell and sub-cell order, and
+`FineSlot` finds them in the sparse grid of any holder that measured them.
+
+What still measures in proportion to volume (thin and patch cells, the coarse
+level, the split a plan buys, the transition ring) is open work in
+[field programs](../../../plans/field-programs.md#the-sparse-final-lattice).
 
 ### Floors, eviction and one placement per world
 

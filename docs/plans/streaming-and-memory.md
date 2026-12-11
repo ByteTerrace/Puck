@@ -1228,7 +1228,7 @@ step 10): the valley's north-west wall cannot reach the 1.56 m spacing its
 relief declares inside one lattice's fine-sample budget
 (`SdfSampledLattice.MaxFineSamples`), and splitting the sector across lattices
 is the fix at the cause, not a larger budget (the terrain pass's report on
-[what set a sector's cell](terrain-pass.md#what-set-a-sectors-cell)). The
+[what the bake needs](terrain-pass.md#what-the-bake-needs)). The
 source-tile core stands (`WorldPlacementStamper.SourceTilesOf`;
 [the terrain pass's step 2](terrain-pass.md#open-order-of-work) names what
 remains) and needs nothing below. The second is the floor (step 5), which is
