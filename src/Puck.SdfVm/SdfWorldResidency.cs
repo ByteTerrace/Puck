@@ -978,12 +978,16 @@ public sealed partial class SdfWorldResidency : IDisposable {
         device = resolved;
 
         var tables = m_tables!;
+        Span<long> marks = stackalloc long[(PrepareTablesSteps.Length + 1)];
 
+        marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
         if (Volatile.Read(location: ref m_programWanted) is { } wanted) {
             if (tables.TryReserveProgram(program: wanted)) { Volatile.Write(location: ref m_programWanted, value: null); } else { ProgramRoomWaits++; }
         }
+        marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
         ApplyPendingShaderReload();
         tables.ReconcileGlyphAtlas(atlas: m_frameSource.GlyphAtlas);
+        marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         tables.DebugMode = m_debugMode;
         tables.DebugOptions = m_debugOptions;
         tables.DebugLabel = Name;
@@ -999,12 +1003,14 @@ public sealed partial class SdfWorldResidency : IDisposable {
         foreach (var (screenIndex, decal) in m_screenDecalFrames) {
             BindScreenDecal(frame: decal, screenIndex: screenIndex, tables: tables);
         }
+        marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
 
         // Surface texts (text paints): the slots whose glyphs changed since the tables last wrote them.
         if (m_frameSource.SurfaceTexts is { } surfaceTexts) {
             surfaceTexts.Refresh();
             tables.SyncSurfaceTexts(source: surfaceTexts);
         }
+        marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
 
         if (!ReferenceEquals(
             objA: frame,
@@ -1034,6 +1040,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
             m_frame = frame;
             m_pendingFrame = null;
         }
+        marks[5] = System.Diagnostics.Stopwatch.GetTimestamp();
 
         // UploadProgram installs the authored local faces. Place them after it, including on the first presented frame.
         var localSurfaces = frame.Program.Appearance.ScreenSurfaces;
@@ -1057,9 +1064,15 @@ public sealed partial class SdfWorldResidency : IDisposable {
                 );
             }
         }
+        marks[6] = System.Diagnostics.Stopwatch.GetTimestamp();
+        LongSteps.Note(marks: marks, steps: PrepareTablesSteps, source: "Puck.SdfVm", tag: "[sdf.pack] long tables");
 
         return true;
     }
+    // The steps a long table preparation's diagnostic line names, in the order PrepareTables runs them: reserving a wanted
+    // program's room, a pending reload and the glyph atlas, the screens and their decals, the surface texts, a new frame's
+    // pipeline check and program upload, and the screen surfaces' faces.
+    private static readonly string[] PrepareTablesSteps = ["reserve", "reload", "screens", "texts", "program", "surfaces"];
     // The preparation's second half (RunPack), which keeps to the residency's own state: packs the frame, or stages the
     // meshes that landed for a frame that stands, then stages shading, the bake's view of the tables, lighting and
     // exposure. Returns whether the tables hold a frame the views can render.
@@ -1713,7 +1726,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
             MeshDemand.Observe(demand: demand);
         }
         marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
-        DressCaptured(frame);
+        // The capture never waits for the bake: a dress that would stands on the groups it read last (SdfMeshDresser.Dress).
+        DressCaptured(frame: frame, mayHoldOver: true);
         marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
         LongSteps.Note(marks: marks, steps: PublishSteps, source: "Puck.SdfVm", tag: "[sdf.capture] long publish");
 
@@ -1728,8 +1742,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
         Volatile.Write(location: ref m_meshDrawCount, value: (frame.MeshRows?.LiveCount ?? frame.MeshDraws.Count));
         Volatile.Write(location: ref m_glassDrawCount, value: glass);
     }
-    private void DressCaptured(SdfFrame frame) {
-        try { _ = m_meshDresser.Dress(frame: frame); } catch (SdfDressFaultException) {
+    private void DressCaptured(SdfFrame frame, bool mayHoldOver = false) {
+        try { _ = m_meshDresser.Dress(frame: frame, mayHoldOver: mayHoldOver); } catch (SdfDressFaultException) {
             _ = m_meshDresser.Dress(frame: frame);
         }
     }

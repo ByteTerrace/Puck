@@ -503,8 +503,9 @@ public sealed class SdfResidencySelectorLawTests {
         Assert.True(condition: budget.AllowanceOf(turn: holder).Admits(seconds: (0.5 * SdfGpuWorkBudget.LeastFrameSeconds)));
         // A held job comes back after a period, since nothing queued will wake it.
         Assert.Equal(expected: Period, actual: budget.DeadlineRetrySeconds, precision: 12);
-        // The work the frame owes is the frame's own: with nothing queued and no hold it is admitted whatever its price.
-        Assert.False(condition: budget.OwedAllowance(turn: holder).Queued);
+        // The work the frame owes fits its own allowance even with nothing queued: no owed hold has banked a price.
+        Assert.True(condition: budget.OwedAllowance(turn: holder).Queued);
+        Assert.False(condition: budget.OwedAllowance(turn: holder).Admits(seconds: price));
         // A frame over its period leaves no idle time, so awaited work takes nothing past the ordinary owed allowance and
         // never stretches the frame further.
         var ordinary = budget.OwedAllowance(turn: holder).Seconds;
@@ -519,10 +520,10 @@ public sealed class SdfResidencySelectorLawTests {
         budget.Hold(seconds: price, turn: other);
         Assert.Contains(expectedSubstring: "holding:holder/", actualString: budget.Describe());
         Assert.Equal(expected: 0.0, actual: budget.AllowanceOf(turn: other).Seconds);
-        // The hold drains the queue of owed work too: another service queues none ahead of the holder, whose own owed job
-        // is admitted whatever its price once nothing is queued.
+        // The hold drains the queue of owed work too: another service queues none ahead of the holder, whose owed job
+        // still fits the owed allowance, since an optional job's hold banks no owed credit.
         Assert.Equal(expected: new SdfGpuWorkAllowance(Queued: true, Seconds: 0.0), actual: budget.OwedAllowance(turn: other));
-        Assert.False(condition: budget.OwedAllowance(turn: holder).Queued);
+        Assert.True(condition: budget.OwedAllowance(turn: holder).Queued);
 
         var periods = 0;
         var banked = budget.GpuCredit;
@@ -558,6 +559,42 @@ public sealed class SdfResidencySelectorLawTests {
         Frames(frameSeconds: 0.002);
         Assert.False(condition: budget.FrameOver);
         Assert.False(condition: budget.AllowanceOf(turn: holder).Admits(seconds: price));
+    }
+    [Fact]
+    public void AnOwedUnitPastTheOwedAllowanceRunsWholeOnlyOnceTheOwedCreditHasPaidForIt() {
+        const double Period = (1.0 / 60.0);
+        var clock = VirtualClock.ForDevice();
+        var budget = new SdfGpuWorkBudget(time: clock);
+        var bake = budget.Join(name: "bake");
+        var owed = budget.OwedFrameSeconds;
+        var price = (3.0 * Period);
+
+        // With nothing queued the unit still has to fit the owed allowance: an empty queue alone admits nothing whole.
+        budget.Accrue();
+        Assert.Equal(expected: new SdfGpuWorkAllowance(Queued: true, Seconds: owed), actual: budget.OwedAllowance(turn: bake));
+        // An owed job within it spends the owed credit, so the unit's hold starts from what is left.
+        budget.Leave(charge: budget.ChargeGpu(owed: true, seconds: owed, turn: bake));
+        budget.Hold(owed: true, seconds: price, turn: bake);
+        Assert.True(condition: budget.OwedAllowance(turn: bake).Queued);
+
+        var periods = 0;
+
+        while (budget.OwedAllowance(turn: bake).Queued) {
+            Assert.True(condition: (++periods < 10_000), userMessage: "the owed hold never banked its price");
+            clock.Advance(by: TimeSpan.FromSeconds(value: Period));
+            budget.Accrue();
+            budget.Hold(owed: true, seconds: price, turn: bake);
+        }
+        // It waited its price at the owed allowance's rate, one owed allowance a period, never sooner.
+        Assert.True(condition: (periods >= (int)Math.Floor(price / owed)), userMessage: $"admitted after {periods} periods");
+        Assert.True(condition: (periods <= ((int)Math.Ceiling(price / owed) + 1)), userMessage: $"admitted after {periods} periods");
+        Assert.True(condition: budget.OwedAllowance(turn: bake).Admits(seconds: price));
+        // An owed hold banks no GPU credit, so the optional work's allowance is untouched by it.
+        Assert.True(condition: budget.AllowanceOf(turn: bake).Queued);
+        // Its charge ends the hold and spends the credit: the next such unit waits its price again.
+        budget.Leave(charge: budget.ChargeGpu(owed: true, seconds: price, turn: bake));
+        budget.Hold(owed: true, seconds: price, turn: bake);
+        Assert.True(condition: budget.OwedAllowance(turn: bake).Queued);
     }
     [Fact]
     public void TheJobsQueuedAheadOfAFrameFitOneFrameAllowanceWhateverTheBankHolds() {

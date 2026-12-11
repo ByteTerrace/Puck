@@ -981,6 +981,52 @@ public sealed partial class SdfMeshPathBake {
         var scope = EnterFrameGate(site: BakeGate.Frame);
 
         marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
+        return PrepareUnderGate(frame: frame, marks: marks, scope: scope);
+    }
+    /// <summary>Prepares the frame as <see cref="PrepareFrame"/> does when that waits for nothing: the frame stands while
+    /// its demand measure runs, or the measure has finished, and no other thread holds the bake's gate. Otherwise it
+    /// touches nothing and answers <see langword="false"/>, and the caller dresses from what it drew last
+    /// (<see cref="SdfMeshDresser.Dress"/>) or prepares the frame later.</summary>
+    /// <param name="frame">The frame to prepare.</param>
+    /// <param name="access">The frame's access when prepared; <see langword="default"/>, which must not be disposed,
+    /// otherwise.</param>
+    /// <returns><see langword="true"/> when the frame is prepared.</returns>
+    internal bool TryPrepareFrame(SdfFrame frame, out FrameAccess access) {
+        ArgumentNullException.ThrowIfNull(frame);
+        access = default;
+        if (StandsWhileMeasuring(frame: frame)) {
+            if (!TryEnterGateNow(site: BakeGate.Frame, scope: out var stood)) { return false; }
+            SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.DemandFramesStood);
+            access = new FrameAccess(owner: this, scope: stood);
+            return true;
+        }
+        // The measure is posted only by this thread, so one that is not running now is collected without a wait.
+        if (m_measure.Running) { return false; }
+
+        Span<long> marks = stackalloc long[(PrepareSteps.Length + 1)];
+
+        marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
+        m_measure.JoinMeasure();
+        Demand.ApplyStaged();
+        marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (!TryEnterGateNow(site: BakeGate.Frame, scope: out var scope)) { return false; }
+        marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
+        access = PrepareUnderGate(frame: frame, marks: marks, scope: scope);
+        return true;
+    }
+    // Takes the gate on the frame thread only when no other thread holds it, never waiting, and owes no offer back: the
+    // dress that asked stands on what it drew last (TryPrepareFrame).
+    private bool TryEnterGateNow(SdfMeshBakeReport.Gate site, out GateScope scope) {
+        if (!m_gate.TryEnter()) {
+            scope = default;
+            return false;
+        }
+        scope = new GateScope(owner: this, site: site, waited: 0L);
+        return true;
+    }
+    // The frame's preparation once the measure is joined and the gate entered (PrepareFrame, TryPrepareFrame): `marks`
+    // holds the join's and the gate's timestamps, and the access it answers holds the scope.
+    private FrameAccess PrepareUnderGate(SdfFrame frame, scoped Span<long> marks, GateScope scope) {
         try {
             m_preparedFrames++;
             _ = m_retiredGroups.RemoveAll(match: static retired => retired.Released);

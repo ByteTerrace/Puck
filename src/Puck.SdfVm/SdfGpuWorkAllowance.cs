@@ -17,8 +17,8 @@ namespace Puck.SdfVm;
 /// already queued, or <see cref="double.PositiveInfinity"/> for a held frame's own work, which queues no frame behind
 /// it.</param>
 /// <param name="Queued">Whether the job must fit <see cref="Seconds"/>, so a job past it must wait rather than run: true
-/// but for a held frame's own work, a holder's job the share has paid for, and owed work with nothing in flight
-/// (<see cref="SdfGpuWorkBudget.OwedAllowance"/>).</param>
+/// but for a held frame's own work, a holder's job the share has paid for, and an owed holder's job the owed credit has
+/// paid for with nothing in flight (<see cref="SdfGpuWorkBudget.OwedAllowance"/>).</param>
 /// <param name="Exact">Whether a client takes only once none of its own producers has work queued, running or unanswered,
 /// so that what a take holds never depends on when its answers happened to arrive: a measurement option of a held frame's
 /// drive (<see cref="SdfGpuWork.ExactDrive"/>), costing wall time.</param>
