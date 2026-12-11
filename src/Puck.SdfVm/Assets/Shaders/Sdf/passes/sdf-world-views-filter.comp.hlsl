@@ -31,20 +31,21 @@ void sdfViewsFilterStage(SdfPixel p) {
     uint2 lane = (p.pixel % SDF_VISIBILITY_GROUP_EDGE);
     bool first = all(lane == 0u);
     uint visibilityRecord = worldVisibilityRecord(p.pixel, p.viewIndex);
-    // Whether the pixel holds a hit, which the edge search needs before the rest of its sample is live.
+    // Whether the pixel holds a hit, which the edge search needs before the rest of its sample is live: the rest is
+    // loaded after the search, so the search's registers hold none of it.
     bool hit = (p.active && sdfVisibilityHit(sdfLoadVisibility(visibilityRecord)));
     uint record = sdfViewsFilterRecord(p.pixel, p.viewIndex);
 
     if (first) {
         sdfViewsTilePrograms = 0u;
     }
-    sdfViewsRateDecide(p, rate);
-    // This barrier publishes the tile's rate, or a phase's barriers order the initializations before any lane's bin.
-    if (or(rate, !or(windowed, edgeSearch))) {
+    // A phase's barriers order the initializations before any lane's bin, or this one does.
+    if (!or(windowed, edgeSearch)) {
         GroupMemoryBarrierWithGroupSync();
     }
 
-    bool quarter = (rate && ((sdfViewsRateVerdict & SdfViewsRateQuarter) != 0u));
+    uint verdict = sdfViewsRateVerdictOf(p, rate);
+    bool quarter = ((verdict & SdfViewsRateQuarter) != 0u);
     // Whether the pass filters this lane's pixel: every pixel of a full-rate tile, and of a quarter tile the one of each
     // 2x2 cell its quarter bin shades.
     bool filters = (!quarter || all(p.pixel == sdfShadeQuarterSample((p.pixel - lane), (((lane.y / 2u) * 4u) + (lane.x / 2u)))));
@@ -96,10 +97,10 @@ void sdfViewsFilterStage(SdfPixel p) {
         }
     }
     if (p.active && filters) {
-        // The views stage shades a hit its mesh hit door rejects as a miss, which no program shades; the pixel's owner is
-        // decided as the binned views stage decides it (sdfShadeOwnsBinned).
-        SdfMeshHit meshHit = (SdfMeshHit)0;
-        int shaded = ((s.hit && sdfMeshResolveHit(s.meshDraw, s.meshTriangle, meshHit)) ? s.material : -1);
+        // The pixel's owner is decided as the binned views stage decides it (sdfShadeOwnsBinned). Views shades a hit its
+        // mesh hit door rejects as a miss, but the surface pass wrote the hit only through the same door over the same
+        // frame's draws, so every hit of a record passes it.
+        int shaded = (s.hit ? s.material : -1);
 
         if (sdfShadeMaterialRange(shaded).y == 0u) {
             InterlockedOr(sdfViewsTilePrograms, SDF_SHADE_TILE_PLAIN);
@@ -141,7 +142,7 @@ void sdfViewsFilterStage(SdfPixel p) {
     uint opened = ((first && rate) ? 1u : 0u);
 
     if (WaveActiveAnyTrue(opened != 0u)) {
-        puckCountDetail(SdfViewsFilterRateDetail, opened, (((opened != 0u) && ((sdfViewsRateVerdict & SdfViewsRateOwn) != 0u)) ? 1u : 0u), 0u, 0u, 0u);
+        puckCountDetail(SdfViewsFilterRateDetail, opened, (((opened != 0u) && ((verdict & SdfViewsRateOwn) != 0u)) ? 1u : 0u), 0u, 0u, 0u);
     }
 }
 

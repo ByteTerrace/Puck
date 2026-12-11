@@ -198,8 +198,11 @@ public sealed partial class ShaderPipelineRenderNode {
         public bool Recorded;
         // Whether the package pass's recording this frame drew (RenderGraphPackageOutcome.Drew); cleared with Recorded.
         public bool Drew;
-        public RenderGraphPackageResource[]? PackageInputs;
-        public RenderGraphPackageResource[]? PackageOutputs;
+        // A package pass's resolved ports, by port turn (ShaderPipelineRenderNode.PortTurns): a turn's ports name the
+        // instances its recordings bind, which the frame ring and the history rings bring back together every
+        // PortTurns frames, so a resolution stands from one such frame to the next (ShaderPipelineRenderNode.PortStands).
+        public RenderGraphPackageResource[][]? PackageInputs;
+        public RenderGraphPackageResource[][]? PackageOutputs;
         public GpuImageLayout[]? PackageInputLayouts;
         public GpuImageLayout[]? PackageOutputLayouts;
         // The version an indirectly dispatched package pass reads its group counts from, or null.

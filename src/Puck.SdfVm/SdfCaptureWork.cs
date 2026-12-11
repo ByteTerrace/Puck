@@ -71,6 +71,13 @@ public static class SdfCaptureWork {
     /// stands.</summary>
     public static readonly WorkKind ContentStill = new(name: "sdf.captures.content-still", unit: "captures", workClass: WorkClass.Pacing);
 
+    /// <summary>Counts the frames whose emitter faces kept the copies' grouping by template from an earlier frame, the copy
+    /// journal naming no copy changed since (<see cref="SdfWorldResidency"/>'s screen binding).</summary>
+    public static readonly WorkKind EmitterGroupsKept = new(name: "sdf.captures.emitter-groups-kept", unit: "frames", workClass: WorkClass.Pacing);
+    /// <summary>Counts the copies the emitter faces' grouping by template visited when it was rebuilt: every copy of a
+    /// frame whose copy journal named a change or could not prove its window.</summary>
+    public static readonly WorkKind EmitterCopiesGrouped = new(name: "sdf.captures.emitter-copies-grouped", unit: "copies", workClass: WorkClass.Pacing);
+
     /// <summary>Gets the process's capture counts.</summary>
-    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.captures", kinds: [Held, Run, Minimum, MinimumHeld, CapturePacks, CapturePacksOnWorker, PackedBeside, PackedOnWorker, PackedAhead, PackAheadWaits, UploadedBeside, UploadedOnWorker, CopiesStaged, RetirementsStaged, Pumped, ContentHeld, ContentRefit, ContentStill]);
+    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.captures", kinds: [Held, Run, Minimum, MinimumHeld, CapturePacks, CapturePacksOnWorker, PackedBeside, PackedOnWorker, PackedAhead, PackAheadWaits, UploadedBeside, UploadedOnWorker, CopiesStaged, RetirementsStaged, Pumped, ContentHeld, ContentRefit, ContentStill, EmitterGroupsKept, EmitterCopiesGrouped]);
 }

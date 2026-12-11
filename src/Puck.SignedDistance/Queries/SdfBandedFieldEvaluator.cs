@@ -53,9 +53,6 @@ public sealed class SdfBandedFieldEvaluator : IWorldQuery, IFieldEvaluator, ISdf
         );
     }
 
-    /// <inheritdoc/>
-    QueryCapabilities IWorldQuery.Capabilities => ((IWorldQuery)m_exact).Capabilities;
-
     /// <summary>Gets the field value below which <see cref="TryDistance(FixedPosition, out FixedQ4816, out int)"/> always answers the exact evaluator.</summary>
     public FixedQ4816 Band { get; }
     /// <inheritdoc/>
@@ -250,8 +247,10 @@ public sealed class SdfBandedFieldEvaluator : IWorldQuery, IFieldEvaluator, ISdf
         SdfFieldMarch.GroundHeight(groundY: out groundY, marcher: this, position: position, probeDown: probeDown, probeUp: probeUp);
 
     // The march sampler over the grid: a bound wherever TryBound admits one for the sweep radius, the exact field
-    // everywhere else.
-    private readonly struct BandedSampler(SdfBandedFieldEvaluator evaluator) : ISdfMarchSampler {
+    // everywhere else, read through the march's own region cursor (SdfFieldEvaluator.RegionCursor).
+    private struct BandedSampler(SdfBandedFieldEvaluator evaluator) : ISdfMarchSampler {
+        private SdfFieldEvaluator.RegionCursor m_cursor;
+
         public bool TrySample(FixedPosition position, FixedQ4816 radius, out FixedQ4816 distance, out int material, out bool exact) {
             if (evaluator.TryBound(
                 lowerBound: out distance,
@@ -267,6 +266,7 @@ public sealed class SdfBandedFieldEvaluator : IWorldQuery, IFieldEvaluator, ISdf
             exact = true;
 
             return evaluator.m_exact.TryDistance(
+                cursor: ref m_cursor,
                 distance: out distance,
                 material: out material,
                 position: position

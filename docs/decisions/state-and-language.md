@@ -2249,7 +2249,11 @@ enforce it.
   `WorldDisclosureImages.AudienceKey`, which names the view it was taken for,
   so a caller cannot read a row for one view under another's audience. A key
   taken before the store moved is taken again where it is used, which also
-  brings the table current to a replaced arena or policy index.
+  brings the table current to a replaced arena or policy index. The policy
+  index is keyed by `StateArena.PolicyGeneration`, which every write that can
+  change a policy moves, scoped, committed or rewound, so it is walked only when
+  a policy can have changed and never describes policies the store no longer
+  holds.
   `WorldDisclosureImages.Reading` is the one place a kept mask is asked for,
   and it shares a row's composition between two audiences only when their mask
   bytes are equal; a hash of the mask only narrows the search.
@@ -2434,6 +2438,52 @@ live and makes deletion a difference like any other. Recipient-scoped sequence
 numbers are the only way a version can be shown to a recipient at all under
 the guarantee; the authority's counter counts hidden installs. The vector
 aliasing finding disappears with the private, shared, immutable images.
+
+### A field a recipient sees whole steps on the recipient
+
+The owner's direction, agreed by the RTX 2060 and Steam Machine sessions: a
+field grid a recipient may see whole is replicated by its inputs, not its
+outputs. Fields are deterministic fixed-point programs (rule 4), so a recipient
+holding the same state and the same inputs steps the same cells; for a diffusing
+field, where every cell changes every tick, sending outputs costs the grid each
+tick while sending inputs costs only what moved it. The rules that make it sound:
+
+- **The inputs are explicit and closed.** A tick's input record names the
+  authority's rule writes as their resulting cell writes (never re-run on the
+  recipient) and the body-coupled reactions (`Emit`, `Expose`) as cells and
+  amounts at the authority's exact tick, never body identities and never the
+  recipient's interpolated or predicted bodies. The recipient steps tick T only
+  once it holds T's whole record, an empty one included, and applies inputs in
+  the authority's order, because saturating fixed-point writes do not commute.
+  Any seeded stream position a step reads belongs to the snapshot and the hash.
+- **It follows disclosure.** A stencil reads neighbours, so stepping a field
+  reveals every cell the step reads. Only a field the recipient's view reads
+  whole goes by inputs; a field with any withheld cell keeps output delivery.
+  The mode is decided by the view, not by an author switch, and the input stream
+  is shared per disclosure class (`WorldImageClasses`), not built per recipient.
+  Inputs carrying cells and amounts reveal no more than the whole field's
+  outputs would.
+- **It is gated on equal step identity.** Rule 4 promises bit-identity at one
+  code version, so the mode needs the field's rule program hash and the engine's
+  step version to match on both sides. A mismatch past that gate is a defect to
+  count and report: the recipient is corrected once, and a field that mismatches
+  repeatedly falls back to output delivery for that recipient rather than
+  looping on corrections.
+- **The check and the correction are block-shaped.** Per-block hashes, combined,
+  on the blocks the quiescent-block stepping uses, so the periodic check costs
+  the changed blocks and a mismatch resends blocks, not the grid. A recipient
+  more than a few ticks behind takes a block snapshot instead of stepping the
+  backlog; a field entering a recipient's interest arrives as a join snapshot.
+- **The recipient never runs ahead.** Prediction keeps reading the last
+  authoritative field state, as it reads delivered cells today.
+- **The cost lands where the work is.** The step moves to every recipient, so it
+  runs on tick jobs, never the frame thread; a recipient steps only the fields of
+  regions it holds resident, which matters because every world a portal shows
+  would otherwise step its fields too; and it lands with quiescent-block
+  stepping, so a settled field costs nothing to step.
+
+Field state that goes by outputs travels as runs keyed by field ordinal and is
+applied once per delivery; both modes share that one apply path.
 
 ---
 

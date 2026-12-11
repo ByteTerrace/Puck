@@ -30,9 +30,11 @@ public sealed partial class SdfWorldPasses {
             SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.Forced);
             return null;
         }
-        UpdateSurfaceInputs(entry: entry, instance: instance, tables: tables, view: view, displayHertz: context.DisplayHertz);
+        // Every pass of the view asks once its frame is staged, and the views pass's inputs stand from the first ask to the
+        // last, so the first ask of the frame classifies them for all.
         if (entry.CadenceFrame != m_frame) {
             entry.CadenceFrame = m_frame;
+            UpdateSurfaceInputs(entry: entry, instance: instance, tables: tables, view: view, displayHertz: context.DisplayHertz);
             // The upload has run, so the scope's poses are the ones this frame's tables hold: the history continues
             // only while they are the poses its latest render read, which a draw moving outside the view leaves so.
             if (!entry.Temporal.Stands(epoch: EpochOf(entry: entry, view: view, width: entry.Temporal.Epoch.Width,
@@ -101,7 +103,7 @@ public sealed partial class SdfWorldPasses {
 
         SdfFrameBlock.WriteInto(passBlock: recording.PassBlock, copies: copies, tables: tables.PassValues, frame: frame, view: index,
             width: recording.RenderWidth, height: recording.RenderHeight, temporal: (temporal ?? SkyTemporalOf(instance: instance)), temporalEnabled: temporalEnabled,
-            residency: view.Residency, cascades: tables.CascadesOf(frame: frame, view: index), occluderMask: tables.OccluderMaskOf(frame: frame, view: index));
+            residency: view.Residency, cascades: tables.CascadesOf(frame: frame, view: index), selection: tables.ViewLightsOf(frame: frame, view: index));
         return index;
     }
 

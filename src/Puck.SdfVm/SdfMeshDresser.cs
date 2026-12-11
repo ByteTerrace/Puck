@@ -189,7 +189,14 @@ public sealed class SdfMeshDresser : IDisposable {
     public long ScratchBytes => ((((((((m_rows.ClipIndexBytes + m_bindingsByOwner.StorageBytes) + (m_candidates.StorageBytes + m_forced.StorageBytes)) + (((long)m_slotUnits.Length) * sizeof(float))) + m_slots.StorageBytes) + m_hostChanges.StorageBytes) + m_copyRuns.StorageBytes) + (((long)m_bindings.Length) * IntPtr.Size)) + (((long)m_copies.Length) * ((IntPtr.Size + sizeof(int)) + sizeof(long))));
 
     /// <summary>Reconciles products, copy membership and poses without moving unrelated owners.</summary>
-    public SdfFrame Dress(SdfFrame frame) {
+    /// <param name="frame">The frame to dress, which answers with the dresser's rows.</param>
+    /// <param name="mayHoldOver">Whether the dress may stand on the groups and copies it read last rather than wait for
+    /// the bake (<see cref="SdfMeshPathBake.TryPrepareFrame"/>): a frame the host loop's pump films, whose groups and
+    /// copies may land a frame later, as opposed to a dress that must show what the bake holds now (a second dress of
+    /// a frame after an exchange).</param>
+    /// <returns>The dressed frame: <paramref name="frame"/>.</returns>
+    /// <exception cref="ObjectDisposedException">The dresser is disposed.</exception>
+    public SdfFrame Dress(SdfFrame frame, bool mayHoldOver = false) {
         ObjectDisposedException.ThrowIf(condition: m_disposed, instance: this);
         // A dress that must reconcile from empty (DressHeld's `again`) gives its access back before the next: the next
         // prepares the bake's frame again, which waits for the bake's demand measure, and that takes the gate the access
@@ -200,11 +207,30 @@ public sealed class SdfMeshDresser : IDisposable {
             // A mutable local, not a using variable: the dress releases the access part way (Release), which a using
             // variable's defensive copy would do to the copy alone.
             marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
-            var access = m_bake.PrepareFrame(frame: frame);
+
+            SdfMeshPathBake.FrameAccess access;
+
+            if (mayHoldOver && MayHoldOver(frame: frame)) {
+                if (!m_bake.TryPrepareFrame(access: out access, frame: frame)) {
+                    m_heldOver++;
+                    SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.DressesHeldOver);
+                    marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
+
+                    var held = DressHeldOver(frame: frame);
+
+                    marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
+                    LongSteps.Note(marks: marks, steps: DressSteps, source: "Puck.SdfVm", tag: "[sdf.dress] long held over", countName: "groups", count: 0L);
+                    return held;
+                }
+            } else {
+                access = m_bake.PrepareFrame(frame: frame);
+            }
+            m_heldOver = 0;
             bool again;
             SdfFrame dressed;
 
             marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
+            mayHoldOver = false;
             try {
                 dressed = DressHeld(access: ref access, again: out again, frame: frame);
             } finally {
@@ -248,11 +274,7 @@ public sealed class SdfMeshDresser : IDisposable {
         var programChanged = (!sharesField && !localized);
 
         m_forced.Clear();
-        var hostNew = (m_host.Count != frame.MeshDraws.Count);
-        var hostWhole = m_hostCursor.Collect(frame.MeshDrawChanges, frame.MeshDrawChangesSerial, frame.MeshDraws,
-            frame.MeshDraws.Count, frame.MeshDrawsRevision, m_hostChanges, force: (startOver || hostNew));
-
-        if (hostWhole) { SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.HostWhole); }
+        WriteHostDraws(frame: frame, force: startOver);
         _ = m_slotCursor.Collect(frame.MovedTransforms?.Changes, frame.MovedTransformsSerial, frame.DynamicTransforms,
             frame.DynamicTransforms.Count, 0, m_slots, force: (startOver || programChanged));
         // The copies the producer's journal names changed since the last dress, or every copy when it cannot prove that
@@ -267,20 +289,6 @@ public sealed class SdfMeshDresser : IDisposable {
         var groupsVisited = 0;
         var copiesVisited = 0;
 
-        if (hostNew) {
-            var old = m_host;
-
-            m_host = m_writer.Allocate(count: frame.MeshDraws.Count);
-            m_writer.Free(run: old);
-
-        }
-        for (var r = 0; (r < m_hostChanges.Count); r++) {
-            for (var i = m_hostChanges.Start(index: r); (i < (m_hostChanges.Start(index: r) + m_hostChanges.Length(index: r))); i++) {
-                var draw = frame.MeshDraws[i];
-
-                Write(m_host, i, draw, new(Host: i));
-            }
-        }
         (m_relooked, m_laid, m_restrided, m_relaid, m_reseated, m_ownBound, m_adopted) = (0, 0, 0, 0, 0, 0, 0);
         m_sameProgram = (!startOver && ReferenceEquals(objA: frame.Program, objB: m_program));
         m_dressTag = (startOver ? "[sdf.dress] long from empty" : "[sdf.dress] long");
@@ -332,6 +340,128 @@ public sealed class SdfMeshDresser : IDisposable {
                 if (old != state.Run) { m_writer.Free(run: old); }
             }
         }
+        var slotsSpared = PoseMoved(frame: frame, copies: true, matrices: ref matrices, programChanged: programChanged, startOver: startOver, visited: ref visited);
+
+        m_writer.SetClips(clips: frame.SlotClips);
+        // If clip-copy reconciliation allocated or freed
+        // rows on an otherwise canonical locked frame, reconcile once from empty before publishing it.
+        if (frame.TickLocked && !startOver && (m_program is not null) && !m_rows.Canonical) {
+            m_pending = false;
+            again = true;
+            return frame;
+        }
+        if (SdfRowChecks.Enabled) { CheckDress(access: access, frame: frame); }
+        PublishDressed(cause: (startOver ? (retry ? SdfMeshStagingCause.Retry : SdfMeshStagingCause.Rebuild) : null), frame: frame);
+
+        // The record keeps the positions both lists hold and takes the list's count, and every answer rewrites the copies
+        // its runs name (the positions the list grew into among them), so m_copies is the list at the endpoint the cursor
+        // commits.
+        if (m_copies.Length != frame.MeshInstances.Count) {
+            Array.Resize(array: ref m_copies, newSize: frame.MeshInstances.Count);
+            Array.Resize(array: ref m_copyFrames, newSize: m_copies.Length);
+            Array.Resize(array: ref m_copyRevisions, newSize: m_copies.Length);
+        }
+        for (var run = 0; (run < m_copyRuns.Count); run++) {
+            for (var i = m_copyRuns.Start(index: run); (i < (m_copyRuns.Start(index: run) + m_copyRuns.Length(index: run))); i++) { m_copies[i] = frame.MeshInstances[i]; m_copyFrames[i] = m_copies[i].FrameSlot; m_copyRevisions[i] = m_copies[i].Revision; }
+        }
+        CommitPoses();
+        m_copyCursor.Commit();
+        (m_copyChangesSeen, m_copyChangesSerialSeen) = (frame.MeshCopyChanges, frame.MeshCopyChangesSerial);
+        m_program = frame.Program;
+        m_layout = access.CopyLayoutRevision;
+        m_layoutWhole = access.CopyLayoutWholeRevision;
+        m_product = access.Revision;
+        m_pending = false;
+        access.Acknowledge();
+
+        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressBindingsVisited, visited);
+        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressMatricesComputed, matrices);
+        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressedRecordsUpdated, updated);
+        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressGroupsVisited, groupsVisited);
+        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressCopiesVisited, copiesVisited);
+        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressSlotsSpared, slotsSpared);
+        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressEntriesRelooked, m_relooked);
+        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressRecordsLaid, m_laid);
+        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressRecordsRestrided, m_restrided);
+        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressRecordsRelaid, m_relaid);
+        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressRecordsReseated, m_reseated);
+        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressRecordsOwn, m_ownBound);
+        return frame;
+    }
+
+    // The most dresses in a row that stand on the groups and copies the dresser read last (DressHeldOver): the bake's frame
+    // is prepared at least once in this many frames however its workers hold its gate, waiting then if it must.
+    private const int MostHeldOver = 3;
+    // The dresses in a row that stood on what the dresser read last.
+    private int m_heldOver;
+    // The copy journal and its serial the latest full dress committed its copy cursor at, which a dress that stands on
+    // its copies must still name (MayHoldOver).
+    private object? m_copyChangesSeen;
+    private long m_copyChangesSerialSeen;
+
+    // Whether a dress may stand on the groups and copies it read last rather than wait for the bake's demand measure or
+    // its gate. Invariant: such a dress reads no group and draws only meshes its rows already claim, and the copies it
+    // poses are the ones its rows were bound to. Enforced here: only a frame of the host loop's pump (never a tick-locked
+    // or lighting-converged frame, whose draws must not depend on how far the bake had got), of the program the last dress
+    // read, whose copy journal names no change since the last full dress committed it and whose copy count stands, with
+    // no reconcile owed (a retry, the row checks) and fewer than MostHeldOver such dresses in a row.
+    private bool MayHoldOver(SdfFrame frame) =>
+        !frame.TickLocked && !frame.ConvergesLighting && (Puck.Abstractions.Waiting.HostWaits.PumpAllowance is not null) && !m_pending &&
+        !SdfRowChecks.Enabled && (m_heldOver < MostHeldOver) && (m_program is not null) && ReferenceEquals(objA: frame.Program, objB: m_program) &&
+        (frame.MeshCopyChanges is { } changes) && ReferenceEquals(objA: changes, objB: m_copyChangesSeen) &&
+        (frame.MeshCopyChangesSerial == m_copyChangesSerialSeen) && (frame.MeshInstances.Count == m_copies.Length);
+
+    // Dresses a frame without the bake (MayHoldOver): the host's draws and the moved slots' poses, as a full dress does,
+    // over the groups' and copies' rows as the latest full dress left them. What the bake changed meanwhile, and the
+    // bake's own preparation of the frame, wait for the next full dress, which the cursors left uncommitted here bring
+    // in: the copy cursor and the product and layout revisions stand.
+    private SdfFrame DressHeldOver(SdfFrame frame) {
+        var matrices = 0;
+        var visited = 0;
+
+        m_pending = true;
+        m_startedOver = false;
+        m_groupsVisited = 0;
+        m_forced.Clear();
+        WriteHostDraws(frame: frame, force: false);
+        _ = m_slotCursor.Collect(frame.MovedTransforms?.Changes, frame.MovedTransformsSerial, frame.DynamicTransforms,
+            frame.DynamicTransforms.Count, 0, m_slots, force: false);
+
+        var slotsSpared = PoseMoved(frame: frame, copies: false, matrices: ref matrices, programChanged: false, startOver: false, visited: ref visited);
+
+        m_writer.SetClips(clips: frame.SlotClips);
+        PublishDressed(cause: null, frame: frame);
+        CommitPoses();
+        m_pending = false;
+        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressBindingsVisited, visited);
+        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressMatricesComputed, matrices);
+        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressSlotsSpared, slotsSpared);
+        return frame;
+    }
+    // Writes the host's draws the draw journal names changed since the last commit (every draw when `force`, or when their
+    // count moved, which lays their run again).
+    private void WriteHostDraws(SdfFrame frame, bool force) {
+        var hostNew = (m_host.Count != frame.MeshDraws.Count);
+
+        if (m_hostCursor.Collect(frame.MeshDrawChanges, frame.MeshDrawChangesSerial, frame.MeshDraws, frame.MeshDraws.Count, frame.MeshDrawsRevision, m_hostChanges, force: (force || hostNew))) {
+            SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.HostWhole);
+        }
+        if (hostNew) {
+            var old = m_host;
+
+            m_host = m_writer.Allocate(count: frame.MeshDraws.Count);
+            m_writer.Free(run: old);
+        }
+        for (var r = 0; (r < m_hostChanges.Count); r++) {
+            for (var i = m_hostChanges.Start(index: r); (i < (m_hostChanges.Start(index: r) + m_hostChanges.Length(index: r))); i++) {
+                Write(m_host, i, frame.MeshDraws[i], new(Host: i));
+            }
+        }
+    }
+    // Poses again the rows whose placement moved: every bound row for a changed program, the rows m_forced names, the rows
+    // riding a slot the slot cursor collected whose units moved, and (`copies`) the rows of the copies the copy cursor
+    // collected that changed; writes those whose draw changed. Answers the slots spared.
+    private int PoseMoved(SdfFrame frame, bool copies, bool programChanged, bool startOver, ref int matrices, ref int visited) {
         m_candidates.Clear();
         if (programChanged) {
             for (var row = 0; (row < m_bindings.Length); row++) { if (m_bindings[row] is not null) { _ = m_candidates.Add(index: row); } }
@@ -355,9 +485,11 @@ public sealed class SdfMeshDresser : IDisposable {
                 AddCandidates(key: (false, slot));
             }
         }
-        for (var run = 0; (run < m_copyRuns.Count); run++) {
-            for (var i = m_copyRuns.Start(index: run); (i < (m_copyRuns.Start(index: run) + m_copyRuns.Length(index: run))); i++) {
-                if (programChanged || (i >= m_copies.Length) || !ReferenceEquals(objA: m_copies[i], objB: frame.MeshInstances[i]) || (m_copyRevisions[i] != frame.MeshInstances[i].Revision) || (m_copyFrames[i] != frame.MeshInstances[i].FrameSlot)) { AddCandidates(key: (true, i)); }
+        if (copies) {
+            for (var run = 0; (run < m_copyRuns.Count); run++) {
+                for (var i = m_copyRuns.Start(index: run); (i < (m_copyRuns.Start(index: run) + m_copyRuns.Length(index: run))); i++) {
+                    if (programChanged || (i >= m_copies.Length) || !ReferenceEquals(objA: m_copies[i], objB: frame.MeshInstances[i]) || (m_copyRevisions[i] != frame.MeshInstances[i].Revision) || (m_copyFrames[i] != frame.MeshInstances[i].FrameSlot)) { AddCandidates(key: (true, i)); }
+                }
             }
         }
         m_candidates.Sort();
@@ -371,57 +503,23 @@ public sealed class SdfMeshDresser : IDisposable {
             var (run, offset) = BindingRun(row: row);
             Write(run, offset, in binding.Draw, OwnerOf(binding: binding));
         }
-        m_writer.SetClips(clips: frame.SlotClips);
-        // If clip-copy reconciliation allocated or freed
-        // rows on an otherwise canonical locked frame, reconcile once from empty before publishing it.
-        if (frame.TickLocked && !startOver && (m_program is not null) && !m_rows.Canonical) {
-            m_pending = false;
-            again = true;
-            return frame;
-        }
-        if (SdfRowChecks.Enabled) { CheckDress(access: access, frame: frame); }
-        m_writer.Publish(cause: (startOver ? (retry ? SdfMeshStagingCause.Retry : SdfMeshStagingCause.Rebuild) : null));
+        return slotsSpared;
+    }
+    // Publishes the rows and answers the frame with them and the dressed pick map.
+    private void PublishDressed(SdfFrame frame, SdfMeshStagingCause? cause) {
+        m_writer.Publish(cause: cause);
         if ((m_map is null) || !ReferenceEquals(objA: m_map.Inner, objB: frame.HostPickMap)) { m_map = ((frame.HostPickMap is { } inner) ? new SdfDressedPickMap(inner: inner, rows: m_rows) : null); }
         // The frame answers with this dresser's rows and map by reference, so the frame handed in is the frame answered
         // and no copy is made. A frame is dressed by one dresser: a residency dresses the copy its own writer holds, which
         // carries no dressing (SdfFrame.Writer.CopyFrom).
         frame.AdoptDressing(picks: m_map, rows: m_rows);
-
-        // The record keeps the positions both lists hold and takes the list's count, and every answer rewrites the copies
-        // its runs name (the positions the list grew into among them), so m_copies is the list at the endpoint the cursor
-        // commits.
-        if (m_copies.Length != frame.MeshInstances.Count) {
-            Array.Resize(array: ref m_copies, newSize: frame.MeshInstances.Count);
-            Array.Resize(array: ref m_copyFrames, newSize: m_copies.Length);
-            Array.Resize(array: ref m_copyRevisions, newSize: m_copies.Length);
-        }
-        for (var run = 0; (run < m_copyRuns.Count); run++) {
-            for (var i = m_copyRuns.Start(index: run); (i < (m_copyRuns.Start(index: run) + m_copyRuns.Length(index: run))); i++) { m_copies[i] = frame.MeshInstances[i]; m_copyFrames[i] = m_copies[i].FrameSlot; m_copyRevisions[i] = m_copies[i].Revision; }
-        }
+    }
+    // Commits the host draw and slot cursors at the frame just dressed; the host cursor stands while the row checks ask
+    // the host's draws skipped.
+    private void CommitPoses() {
         if (SdfRowChecks.SkipHostRequested) { m_skipHostThrough = ((m_rows.Serial + SdfMovedTransforms.History) + 2); SdfRowChecks.SkipHostRequested = false; }
         if (m_rows.Serial <= m_skipHostThrough) { SdfRowChecks.ProcessWork.Count(kind: SdfRowChecks.HostSkipped); } else { m_hostCursor.Commit(); }
         m_slotCursor.Commit();
-        m_copyCursor.Commit();
-        m_program = frame.Program;
-        m_layout = access.CopyLayoutRevision;
-        m_layoutWhole = access.CopyLayoutWholeRevision;
-        m_product = access.Revision;
-        m_pending = false;
-        access.Acknowledge();
-
-        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressBindingsVisited, visited);
-        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressMatricesComputed, matrices);
-        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressedRecordsUpdated, updated);
-        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressGroupsVisited, groupsVisited);
-        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressCopiesVisited, copiesVisited);
-        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressSlotsSpared, slotsSpared);
-        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressEntriesRelooked, m_relooked);
-        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressRecordsLaid, m_laid);
-        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressRecordsRestrided, m_restrided);
-        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressRecordsRelaid, m_relaid);
-        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressRecordsReseated, m_reseated);
-        SdfMeshHistory.ProcessWork.Add(SdfMeshHistory.DressRecordsOwn, m_ownBound);
-        return frame;
     }
     // Reconciles every group the bake lists with the look it shows and its copies, and lets go of the groups the bake no
     // longer lists.

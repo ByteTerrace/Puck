@@ -289,8 +289,10 @@ public sealed partial class StateArena {
         }
 
         TColumns.Write(arena: this, column: column, index: index, value: value);
-        if ((m_journal.Scopes == 0) && !TColumns.Equal(left: previous, right: value)) {
-            MarkOutOfScope(previous: TColumns.Entry(column: column, index: index, previous: previous));
+        if (!TColumns.Equal(left: previous, right: value)) {
+            // Inside a scope a policy input changes now, long before the commit settles it (StateArena.PolicyGeneration).
+            if (!IsHeldCellColumn(column: column)) { MovePolicyGeneration(row: row); }
+            if (m_journal.Scopes == 0) { MarkOutOfScope(previous: TColumns.Entry(column: column, index: index, previous: previous)); }
         }
         BumpGeneration(
             column: column,

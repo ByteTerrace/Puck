@@ -15,10 +15,9 @@ State-of-the-art deterministic NES/Famicom core (`Puck.HumbleGamingDeck`, prefix
 
 ## Open items
 
-- **Emulation rate.** `HgdMachine.StepMasterTick` runs ~119k ticks/frame (~190k `IHgdMapper` interface calls on MMC1/MMC3, ~65k on NROM), making Decks dominate unpaced world ticks. Priority cuts (each preserving `QuietTickEquivalenceLawTests` and battery results):
-  1. Add a catch-up scheduler running CPU and PPU in spans up to the next observable edge (PPU register access, NMI, mapper IRQ, DMA, APU IRQ), mirroring `AgbScheduler`, gated by chunk-partition equivalence.
-  2. Hand PRG/CHR cached window tables directly to the bus and PPU (mirroring HGB `SystemBus`) to eliminate per-read `IHgdMapper` calls.
-  3. Move nine-bit palette conversion (`HgdPalette.Convert` + `RepackFramebuffer`) onto a GPU palette pass (widening `Indexed8` to a 512-entry index format) to cut ~1.2 MB/frame of CPU repacking.
+- **Emulation rate.** `HgdMachine.RunCycles` runs whole CPU cycles with the PPU caught up lazily, the board's M2 edges and the APU's quiet cycles as closed forms (see [CPU and timing](../emulation/hgd/cpu-and-timing.md#clock-edges-and-the-cpu)). The CPU's microsequencer is now the largest per-cycle cost: `NextAccess` and `Advance` re-decode the address mode and step on every cycle. Remaining cuts (each preserving `QuietTickEquivalenceLawTests` and battery results):
+  1. Drive the CPU from a per-opcode, per-step access table, so a cycle is one table lookup and one transaction rather than two mode switches.
+  2. Move nine-bit palette conversion (`HgdPalette.Convert` + `RepackFramebuffer`) onto a GPU palette pass (widening `Indexed8` to a 512-entry index format) to cut ~1.2 MB/frame of CPU repacking.
 - **`DeckCartridgeEmitter` gaps.** Support MMC3 scanline-IRQ raster rows and sprite-zero status panels; add banked code trampolines past the fixed 16 KiB `$C000` bank and per-stream audio banks; reduce `CartridgeCostProfile.Deck.MapWrite` attribute-update cost.
 
 ---
