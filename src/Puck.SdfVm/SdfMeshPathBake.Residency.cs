@@ -96,6 +96,16 @@ public sealed partial class SdfMeshPathBake {
         if ((waited >= LongGateWait) && (m_gateDepth == 0)) { NoteGateWait(asked: asked, site: site, waited: waited); }
         return new GateScope(owner: this, scope: scope, site: site, waited: waited);
     }
+    // Takes the gate only if no one holds it, for a section that has work to do without it: false leaves the gate alone
+    // and `scope` empty, which the caller does not dispose.
+    private bool TryEnterGate(SdfMeshBakeReport.Gate site, out GateScope scope) {
+        if (!m_gate.TryEnter()) {
+            scope = default;
+            return false;
+        }
+        scope = new GateScope(owner: this, entered: true, site: site);
+        return true;
+    }
 
     // The outermost holds of the gate most lately released, each with the site it ended at, its thread and its span.
     // A hold writes its own as it leaves and an entry that waited reads them as it enters, both under the gate, so a
@@ -126,10 +136,14 @@ public sealed partial class SdfMeshPathBake {
         private long m_entered;
         private long m_nested;
         private Lock.Scope m_scope;
+        // Whether the gate was taken by Lock.TryEnter (TryEnterGate), which Dispose leaves with Lock.Exit, not a scope.
+        private readonly bool m_tried;
 
-        public GateScope(SdfMeshPathBake owner, Lock.Scope scope, SdfMeshBakeReport.Gate site, long waited) {
+        public GateScope(SdfMeshPathBake owner, Lock.Scope scope, SdfMeshBakeReport.Gate site, long waited) : this(owner: owner, site: site, waited: waited) => m_scope = scope;
+        public GateScope(SdfMeshPathBake owner, bool entered, SdfMeshBakeReport.Gate site) : this(owner: owner, site: site, waited: 0L) => m_tried = entered;
+
+        private GateScope(SdfMeshPathBake owner, SdfMeshBakeReport.Gate site, long waited) {
             m_owner = owner;
-            m_scope = scope;
             m_site = site;
             m_entered = Stopwatch.GetTimestamp();
             m_nested = owner.m_accounts.GateNestedTicks;
@@ -159,7 +173,7 @@ public sealed partial class SdfMeshPathBake {
                 m_owner.m_gateHolds[m_owner.m_gateHoldNext] = (m_site, (Thread.CurrentThread.Name ?? "unnamed"), m_owner.m_gateHeldSince, Stopwatch.GetTimestamp());
                 m_owner.m_gateHoldNext = ((m_owner.m_gateHoldNext + 1) % m_owner.m_gateHolds.Length);
             }
-            m_scope.Dispose();
+            if (m_tried) { m_owner.m_gate.Exit(); } else { m_scope.Dispose(); }
             SdfMeshBakeReport.GateLeft();
         }
         // The ticks held by `now`, less the sections counted under a site of their own meanwhile (a new bake's accounts
@@ -196,16 +210,31 @@ public sealed partial class SdfMeshPathBake {
     // the bake's owed takes read (OwedGroups), and of those still bringing a first mesh (m_unshown), by the visits.
     private void Prioritize(bool whole = false) {
         // With every group done there is nothing to order: the done cursor makes this check constant once the bake ends.
-        using (EnterGate(site: BakeGate.Prioritize)) {
-            while ((m_doneThrough < m_groups.Count) && m_groups[m_doneThrough].Done) { m_doneThrough++; }
-            if (m_doneThrough >= m_groups.Count) {
-                m_holeEpoch++;
-                Volatile.Write(location: ref m_owedGroups, value: 0);
-                Volatile.Write(location: ref m_unshown, value: 0);
-                Volatile.Write(location: ref m_finishedOnce, value: true);
-                EndAwaited();
-                return;
-            }
+        // The frame's share runs on the measure's lane while the frame dresses under the gate, and the next frame joins
+        // the measure before it prepares: a share that waited for the gate here would have that frame wait for its own
+        // dress. So a share finding the gate held skips the check and orders the groups as a share that found some not
+        // done does, with the gate open; the next share checks again. A restart's whole measure takes the gate.
+        var gated = false;
+        GateScope scope = default;
+
+        if (whole) {
+            scope = EnterGate(site: BakeGate.Prioritize);
+            gated = true;
+        } else {
+            gated = TryEnterGate(scope: out scope, site: BakeGate.Prioritize);
+        }
+        if (gated) {
+            try {
+                while ((m_doneThrough < m_groups.Count) && m_groups[m_doneThrough].Done) { m_doneThrough++; }
+                if (m_doneThrough >= m_groups.Count) {
+                    m_holeEpoch++;
+                    Volatile.Write(location: ref m_owedGroups, value: 0);
+                    Volatile.Write(location: ref m_unshown, value: 0);
+                    Volatile.Write(location: ref m_finishedOnce, value: true);
+                    EndAwaited();
+                    return;
+                }
+            } finally { scope.Dispose(); }
         }
 
         var count = m_groups.Count;

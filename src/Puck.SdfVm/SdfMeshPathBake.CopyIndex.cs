@@ -22,7 +22,9 @@ namespace Puck.SdfVm;
 // cursor, its slot pass and its program comparison, by row, with no group walk. So the copy lists are the one group
 // input this file changes, and a list it changes names its key's groups here. A new input of DressedCopiesOf is touched
 // here or moves the whole revision; one it does not is drawn stale with no error, which the row checks
-// (SdfMeshDresser.CheckDress, world.rows check on) catch by comparing each dress with a rebuild.
+// (SdfMeshDresser.CheckDress, world.rows check on) catch by comparing each dress with a rebuild. The one lag the dresser
+// allows is a touched group's change of look, which it carries over the dresses that follow (SdfMeshDresser.RelookStep):
+// the check rebuilds a carried placement at the look its rows hold, so its copy, pose and membership are still compared.
 public sealed partial class SdfMeshPathBake {
     // Each list holds its copies in ascending order, as a rebuild from the copies' order lays them, so a tick-locked
     // dress's canonical layout reads the same list whichever way the index was brought to the copies.

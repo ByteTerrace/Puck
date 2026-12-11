@@ -90,6 +90,22 @@ public sealed class SdfMeshHistory {
     /// <summary>Counts updates of a bake's copy index confined to the copies the journal named, each of which has its
     /// dresser reconcile only the groups whose copies changed.</summary>
     public static WorkKind DressCopyIndexNarrow { get; } = Registry.Declare(name: "sdf.instances.dress.copy-index-narrow", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Counts the records a dress bound because a group's look moved (its mesh, floor, tier, material or trace)
+    /// or its rows were laid out from empty: a share of <see cref="DressedRecordsUpdated"/>.</summary>
+    public static WorkKind DressRecordsRelooked { get; } = Registry.Declare(name: "sdf.instances.dress.records-relooked", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Counts the records a dress bound because a group's placements outgrew their run or fell to a third of
+    /// it, so the run was laid again: a share of <see cref="DressedRecordsUpdated"/>.</summary>
+    public static WorkKind DressRecordsRelaid { get; } = Registry.Declare(name: "sdf.instances.dress.records-relaid", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Counts the records a dress bound for the placements a change of a group's copies moved: a share of
+    /// <see cref="DressedRecordsUpdated"/>.</summary>
+    public static WorkKind DressRecordsReseated { get; } = Registry.Declare(name: "sdf.instances.dress.records-reseated", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Counts the records a dress bound for copies that draw a mesh of their own: a share of
+    /// <see cref="DressedRecordsUpdated"/>.</summary>
+    public static WorkKind DressRecordsOwn { get; } = Registry.Declare(name: "sdf.instances.dress.records-own", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Counts the placements a group's change of look left drawing their earlier look at the end of a dress,
+    /// summed over dresses: the work the dress's per-frame budget carried to later frames
+    /// (<see cref="SdfMeshDresser.RelookRowsPerDress"/>).</summary>
+    public static WorkKind DressRelookCarried { get; } = Registry.Declare(name: "sdf.instances.dress.relook-carried", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Counts draw rows walked to refresh the staging owner's mesh claims.</summary>
     public static WorkKind StagingClaimRecords { get; } = Registry.Declare(name: "sdf.instances.staging.claim-records", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Counts draw rows submitted to the mesh placement planner.</summary>
