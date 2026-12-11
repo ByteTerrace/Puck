@@ -127,7 +127,8 @@ public sealed class FederatedInputLawTests {
 
     // A seat stamps each batch for the tick its prediction shows it at. The authority holds one stamped ahead until that
     // tick, admits its press there at the offset it claims and answers how long it waited; one stamped past the hold
-    // window restarts the owner's input, so no sender grows the queue or claims a time further ahead.
+    // window waits only the window, then is admitted with its claim moved and its owner's epoch kept, so no sender grows
+    // the queue or claims a time further ahead.
     [Fact]
     public void ABatchStampedAheadWaitsForItsTickKeepsItsOffsetAndAnswersItsWait() {
         const ulong Lead = 3UL;
@@ -170,14 +171,23 @@ public sealed class FederatedInputLawTests {
         Assert.Equal(Lead, answer.Wait);
 
         var epoch = owner.Epoch;
-        var beyond = (fixture.Server.NextInputTick + fixture.Server.Input.Interval.MaximumLeadTicks + 2UL);
+        var window = fixture.Server.Input.Interval.MaximumLeadTicks;
+        var arrived = fixture.Server.NextInputTick;
+        var beyond = (arrived + window + 2UL);
 
         Assert.True(condition: producer.Observe(0, 0, beyond, default, 1));
         var release = producer.Publish(beyond);
 
-        fixture.Server.PublishFederatedIntent(leaseId: 51, submission: new(fixture.Server.NextInputTick, Body, release.Image, actor, release));
+        fixture.Server.PublishFederatedIntent(leaseId: 51, submission: new(arrived, Body, release.Image, actor, release));
+        for (var step = 0UL; (step < window); step++) {
+            fixture.Step();
+            Assert.False(condition: owner.TryEvent(channel: tap, kind: WorldInputEventKind.Release, occurrence: 0, record: out _));
+        }
         fixture.Step();
-        Assert.NotEqual(epoch, owner.Epoch);
+        Assert.True(condition: owner.TryEvent(channel: tap, kind: WorldInputEventKind.Release, occurrence: 0, record: out var released));
+        Assert.Equal((arrived + window), released.Admission.Tick);
+        Assert.Equal(1L, owner.RetimedEvents);
+        Assert.Equal(epoch, owner.Epoch);
     }
 
     private static WorldPeerEventEntry Admitted(int body) => new(

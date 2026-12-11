@@ -708,11 +708,12 @@ authority's mirror and the incarnation of its body: a restore, a cut or a new
 body replaces the span while the endpoint, the index and the seat clock can
 stand, and every tick of the replaced span is another timeline's, so the one
 door every prediction passes (`WorldSeatPrediction.TryPredict`) forgets the
-cached answer, the path, the trail of tips, the correction, the sent batches,
-the lead, the last stamp and the seat clock's anchors at that move
-(`WorldSeatSentInput.Restart`),
+cached answer, the path, the trail of tips and the correction at that move,
 even when the seat is bound to no route between the two spans, and refuses an
-answer whose span moved while it was computed. `WorldSeatPredictionSpanLawTests`
+answer whose span moved while it was computed. The sent batches, the lead, the
+last stamp and the seat clock's anchors guard their own span
+(`WorldSeatSentInput.Follow`), which every send and every prediction passes
+first, so whichever runs first after the move forgets them. `WorldSeatPredictionSpanLawTests`
 restores a checkpoint under a predicting traveller seat to prove it.
 
 ### The wire's transport lane
@@ -1503,10 +1504,14 @@ The authority never rolls back, so a remote seat's input waits for its tick.
 The seat stamps each batch, and every event in it, for the authority tick its
 own prediction shows it at: the seat clock plus its lead, with each event's
 offset inside that tick (`WorldSeatSentInput.Stamp`, the one writer of a
-stamp). Stamps never go back while the seat sends to one span of one
-authority under one owner incarnation, so a lead that shrinks holds the stamp
-while the clock catches up, and events stamped for a held tick keep their
-order inside it. The authority queues each packet with the tick it arrived for
+stamp). Stamps never go back while the seat sends to one delivery span of one
+authority, across owner incarnations and changes of rate, so a lead that
+shrinks holds the stamp while the clock catches up, and events stamped for a
+held tick keep their order inside it. The sent history guards its own span
+(`WorldSeatSentInput.Follow`, called by every send and every prediction), so a
+restore or a cut forgets the old span's stamps and lead before either reads
+them; a change of rate forgets the lead, which counts seat clock ticks of the
+old rate, and a stopped authority is stamped with no lead. The authority queues each packet with the tick it arrived for
 (`WorldTick.PublishFederatedIntent`), holds one stamped ahead, with every
 packet behind it, until its stamped tick, and admits it there with its offsets
 intact (`world.tick.federated-held`). One that arrives after its tick is taken
@@ -1514,15 +1519,20 @@ on the tick it arrives for, and the door decides its time: a claimed capture
 inside the world's lateness allowance
 (`WorldInputHistory.MaximumLatenessSeconds`, zero unless authored) in an
 interval it still holds is kept, and any other is moved to the admitting tick,
-at or after the stream's last event (`world.tick.federated-retimed`). A stamp
-more than a second past the admitting tick
-(`WorldInputInterval.MaximumLeadTicks`, which the seat also never passes) is
-refused and restarts the owner's input (`world.tick.federated-ahead`), so no
-sender grows the queue or claims a time further ahead. A stamp names the ticks
-of the authority it was sent to, so an intent forwarded to a traveller's next
-authority goes without one (`WorldAcceptedInput.Unstamped`) and is taken as
-late. The tape records each tick's queue, held packets with their stamps, so a
-replay decides the same.
+at or after the stream's last event (`world.tick.federated-retimed`). No
+packet waits for its stamp more than a second from the tick it arrived for
+(`WorldInputInterval.MaximumLeadTicks`, past which a seat's lead also raises no
+stamp): one stamped further ahead is admitted when that hold runs out, its
+claims moved (`world.tick.federated-ahead`), so no sender grows the queue or
+claims a time further ahead, and nothing a stamp says restarts an owner's
+input. A capture loss carries no time and cancels on the tick it arrives for.
+A stamp counts the ticks of the authority whose deliveries the seat read as it
+stamped. An authority that forwards a departed traveller's input relays the
+stream of the authority the traveller stands at, so the onward door carries the
+stamp unchanged; one written before the seat saw the crossing counts the
+source's ticks, and the destination's door bounds it like any other. The tape
+records each tick's queue, held packets with their stamps and arrival ticks,
+so a replay decides the same.
 
 Each answer names the tick it took a batch in and how long that batch waited
 there (`WorldInputAnswer.Wait`): the tick the batch arrived for, less the seat
@@ -1541,8 +1551,8 @@ epoch the client continues from. **Invariant:** the authority's state is a
 function of the admitted inputs at their admitted ticks, and every event a
 remote seat sends in the current epoch is applied once, in order, or its
 stream restarts and says so. The door is the only caller of the admission for
-a remote batch, it admits a batch on its stamp or later and never before, and
-its refusal branch has no path past the reset. A seat submits once per
+a remote batch, it admits a timed batch on its stamp, or when its hold runs
+out, and never earlier, and its refusal branch has no path past the reset. A seat submits once per
 delivery; the authority repeats the held image on each tick, so a world
 stepping several times per delivery loses no input.
 

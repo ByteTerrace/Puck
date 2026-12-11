@@ -70,25 +70,6 @@ public readonly record struct WorldAcceptedInput(ulong Tick, int EntityIndex, Pl
     /// <returns>The admitted submission.</returns>
     public static IntentSubmission Admitted(in IntentSubmission packet, ulong tick, int entityIndex, Principal principal) =>
         packet with { Tick = tick, EntityIndex = entityIndex, Principal = principal, Input = packet.Input with { Tick = tick } };
-    /// <summary>Returns a remote owner's packet as it leaves the authority its stamp names for another: its batch and
-    /// every event stamped for tick zero, which no authority steps, so the next authority admits it on the tick it
-    /// arrives for and moves its claims there (<see cref="WorldInputOwner.TryAdmit"/>'s retime). A seat stamps for the
-    /// ticks of the authority it sends to, and those ticks mean nothing to another.</summary>
-    /// <param name="packet">The packet as its seat stamped it.</param>
-    /// <returns>The packet with no stamp.</returns>
-    public static IntentSubmission Unstamped(in IntentSubmission packet) {
-        var events = packet.Input.Events;
-
-        if (!events.IsEmpty) {
-            var moved = events.ToArray();
-
-            for (var index = 0; (index < moved.Length); index++) {
-                moved[index] = moved[index] with { CaptureTick = 0UL };
-            }
-            events = moved;
-        }
-        return packet with { Input = packet.Input with { Tick = 0UL, Events = events } };
-    }
     /// <summary>Returns the submission an authority takes again on each tick no newer packet of its owner arrives: the
     /// last one admitted, with every relative channel of its mapping at rest in both its held image and its intent, its
     /// events gone and every relative source at rest, since the movement and the presses it carried were already taken.
