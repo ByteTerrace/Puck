@@ -3,8 +3,8 @@
 // the tracing and answering kernels ask a pixel, sdfReflectSurfaceAt), and the view's header when any tile is listed
 // (sdfReflectTileWord, passes/sdf-views-reflections.hlsli). A tile it does not list holds no pixel either kernel
 // would trace or answer, so it writes what they would there: every cell's record traced nothing and every pixel's answer
-// is none. The prefilter then runs only for a view with a listed tile, and the tracing and answering kernels only over
-// listed tiles.
+// is none. The prefilter then runs only for a view with a listed tile or glass that reads its levels, and the tracing and
+// answering kernels only over listed tiles.
 #include "sdf-views-reflections-stage.hlsli"
 
 // Whether any pixel of the group's tile may reflect.
