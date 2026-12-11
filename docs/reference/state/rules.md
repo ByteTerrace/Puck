@@ -412,7 +412,10 @@ a row private to anyone else is refused with `ReadsPastAudience`. Naming a
 family pairs each member with the members the rule's binding selects by its own
 key, so one rule sweeping every table reads each table's private rows for that
 table's seat alone; a read of a named row, or of a member by a literal key, is
-judged against every member. What the rule writes is not judged: a decision is
+judged against every member. A family audience needs a rule sweeping a family
+whose every index it covers, and the audience row must be a Text row. Every
+ordered zone containing a read row's tokens is judged too, and a row declaring
+cell visibility is refused, since no check runs at the firing. What the rule writes is not judged: a decision is
 published as a player's move is. The rule's own working rows take the seat's
 audience too, since an authority-only row withholds from the seat
 ([the decision](../../decisions/state-and-language.md#a-rule-that-plays-for-a-reader-reads-as-that-reader)).

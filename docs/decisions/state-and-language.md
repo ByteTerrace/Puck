@@ -2523,9 +2523,15 @@ authority chose never reaches a reader who may not read the row it read. A
 revealed rank is a public row the same face, or a second face on the body's
 other side, responds to. A body's own look stays the same for every reader, and
 its collider is its kit's, so nothing a hidden cell picks moves the
-simulation. Nothing in the engine changes for this: an attached row's
-responses are drawn through the stamp pool, and `WorldPlacementAudiences.Varies`
-already counts a responding row over a withholding row as varying. **Where it
+simulation. `WorldPlacementAudiences.Varies` counts a responding row over a
+withholding row as varying. A rigid attached face draws as a riding copy
+(`WorldRigidAssets.Rides`), one copy for each audience a shared residency
+serves, each tagged with its audience at placement and at every frame's pack
+(`WorldRigidAssets.PackRiding`), so a viewer overlaid on another's residency
+draws its own face and never the host's. The setup is the seat's too: a side's
+swaps and, while it arranges, its cursor are rows its seat alone reads, and the
+seat's audience row names the chair's holder only while the station shows the
+game. **Where it
 stops:** the shown face is decided only for the reader's own stream. A local
 screen draws the operator's view until [a local screen draws as its
 seats](../plans/disclosure.md#a-local-screen-draws-as-its-seats), so two seats
@@ -2539,24 +2545,32 @@ A computer playing an empty chair in a hidden-information game must decide from
 what that chair's seat may know, never from the other side's hidden rows.
 Rules are the authority's program and read any row, so "the computer's rules
 remember not to read it" is a convention, not a guarantee. **The invariant:** a
-rule that declares `audience: <row>` reads only rows whose declared policy
-encloses that row's (`StateVisibility.Encloses`), the same judgement a
-transform's write meets.
+rule that declares `audience: <row>` (a Text row listing readers) reads nothing
+a reader that row lists may be withheld: every row it reads, and every ordered
+zone containing that row's tokens, has a declared policy enclosing the readers
+the row lists (`StateVisibility.Encloses`, the judgement a transform's write
+meets).
 
-**The door is the compiler.** `RuleCompiler.Compile` runs
-`RuleCompiler.RequireReadsWithinAudience` over the compiled rule's whole read
-set (`CompiledRule.CollectReads`, every branch and a world rule's decision
-included) and refuses `ReadsPastAudience` naming both rows. The rule is judged
-as though it wrote the audience row: an unrelated public row is read freely, a
-row private to the same seat (`readersFrom` the seat's audience row) is read,
-and the other side's private row is refused. A family audience pairs member by
-member with the members the rule's binding selects by its own key
-(`CellAccess.OwnMember`), so one rule sweeping every station decides each
-station's seat from that station's rows alone; a read of a named row or of a
-member by a literal key is judged against every member. **Where it stops:** the
-check reads declarations, so a computer's scratch rows take the seat's audience
-too (an authority-only row does not enclose a seat's), and what the rule writes
-is not judged: its move is public, as a player's is. The hidden-rank game's
+**The door is the compiler, over one read set.** `RuleCompiler.Compile` runs
+`RuleCompiler.RequireReadsWithinAudience` over the compiled rule's read set,
+`CompiledRule.CollectReads`, which every analysis shares: every branch, a world
+rule's decision, a transform's kernel rows (the rows the firing's disclosure
+walk reads, `ArenaTransforms.CollectAccesses`, folded into the effect's own
+reads when the transform resolves), an edit effect's sources and a body
+reference's row. It refuses `ReadsPastAudience` naming both rows. A family
+audience pairs member by member with the members the rule's binding selects by
+its own key and with the swept family's own members; it is admitted only for a
+rule sweeping a family whose every index it covers (`AudienceUnknown`
+otherwise), and a read whose index no member pairs with is refused rather than
+left unjudged; a read of a named row or of a member by a literal key is judged
+against every member. **Where it stops:** nothing checks a rule's audience at
+run time, so the compiler refuses outright what declarations cannot judge: a row
+declaring cell visibility, whose cells' policies are values. A computer's
+scratch rows take the seat's audience too (an authority-only row does not
+enclose a seat's), and what the rule writes is not judged: its move is public,
+as a player's is. Reads through a world fact that names no row (a placement's
+influence, a hosted screen's memory) are not judged; a rule deciding for a seat
+reads none today. The hidden-rank game's
 computer (`worlds/standard/games/hidden-ranks/rules.puck`) declares it on every
 rule that weighs or arranges for a side.
 

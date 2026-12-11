@@ -38,7 +38,12 @@ template reversiState(count, playing = 1) {
     rejected = 0
     reset = 0
   }
-  table reversiMobilityOf[count] capacity(8) = map(reversiDirections, d => 0)
+  // Each direction's moves, keyed by the direction's name, as the mobility rules write them.
+  table reversiMobilityOf[count] capacity(8) {
+    for d in reversiDirections {
+      $"{d}" = 0
+    }
+  }
   slot reversiTurn[count] = 1
   slot reversiVerdict[count] = 0
   slot reversiRevision[count] = 0

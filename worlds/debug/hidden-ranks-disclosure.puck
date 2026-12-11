@@ -23,7 +23,16 @@ gameStationRoom(
 
 // The editor session may also write the game's and the station's restricted rows.
 admission: disclosureSessions(
-  ["hiddenRanksRank1Of0", "hiddenRanksArmy1Of0", "hiddenRanksPicked1Of0", "hiddenRanksLit1Of0", "hiddenRanksThink1Of0"]
+  [
+    "hiddenRanksRank1Of0"
+    "hiddenRanksArmy1Of0"
+    "hiddenRanksPicked1Of0"
+    "hiddenRanksLit1Of0"
+    "hiddenRanksThink1Of0"
+    "hiddenRanksSwap1Of0"
+    "hiddenRanksReach1Of0"
+    "hiddenRanksMarkAt1Of0"
+  ]
 )
 
 schedule {

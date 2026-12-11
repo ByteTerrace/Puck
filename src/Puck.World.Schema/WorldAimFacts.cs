@@ -139,7 +139,7 @@ public sealed class WorldAimOperand : WorldFactOperand {
     public WorldAimField Field => m_operand.Field;
 
     /// <inheritdoc/>
-    public override void CollectReads(List<CellAccess> into) => ArgumentNullException.ThrowIfNull(argument: into);
+    public override void CollectReads(List<CellAccess> into) => WorldBodyRefReads.Collect(body: Body, into: into);
     /// <inheritdoc/>
     public override RuleWork Cost(IRuleCostContext context) => WorldAimFacts.SolveCost;
     /// <inheritdoc/>
@@ -176,7 +176,7 @@ public sealed class WorldAimNameOperand : WorldFactOperand, ITextOperand {
     public WorldAimName Name => m_operand.Name;
 
     /// <inheritdoc/>
-    public override void CollectReads(List<CellAccess> into) => ArgumentNullException.ThrowIfNull(argument: into);
+    public override void CollectReads(List<CellAccess> into) => WorldBodyRefReads.Collect(body: Body, into: into);
     /// <inheritdoc/>
     public override RuleWork Cost(IRuleCostContext context) => WorldAimFacts.SolveCost;
     /// <inheritdoc/>

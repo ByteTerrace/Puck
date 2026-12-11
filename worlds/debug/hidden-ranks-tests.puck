@@ -28,9 +28,7 @@ grants [
   { budget: 64, capability: Edit, grantee: "seat1", subject: "state:hiddenRanksShuffleAsk1" }
   { budget: 64, capability: Edit, grantee: "seat1", subject: "state:hiddenRanksReady1" }
   { budget: 64, capability: Edit, grantee: "seat1", subject: "state:hiddenRanksReady2" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:hiddenRanksSwapA1" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:hiddenRanksSwapB1" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:hiddenRanksSwapAsk1" }
+  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:hiddenRanksSwap1Of0" }
 ]
 
 test "a table opens in the setup with every piece at home" {
@@ -73,9 +71,9 @@ test "a swap exchanges two of a side's ranks and moves no piece" {
     hiddenRanksRank1Of0[30] = 2
   }
   when {
-    seat1: world.state.cell.set hiddenRanksSwapA1 0 3
-    seat1: world.state.cell.set hiddenRanksSwapB1 0 30
-    seat1: world.state.cell.set hiddenRanksSwapAsk1 0 1 add
+    seat1: world.state.cell.set hiddenRanksSwap1Of0 a 3
+    seat1: world.state.cell.set hiddenRanksSwap1Of0 b 30
+    seat1: world.state.cell.set hiddenRanksSwap1Of0 ask 1 add
     ticks 2
   }
   expect {
