@@ -253,7 +253,7 @@ public sealed class SdfMeshDresser : IDisposable {
             }
         }
         (m_relooked, m_relaid, m_reseated, m_ownBound, m_restrided, m_adopted) = (0, 0, 0, 0, 0, 0);
-        m_adopts = (!startOver && ReferenceEquals(objA: frame.Program, objB: m_program));
+        m_sameProgram = (!startOver && ReferenceEquals(objA: frame.Program, objB: m_program));
         m_dressTag = (startOver ? "[sdf.dress] long from empty" : "[sdf.dress] long");
         if (!startOver && !programChanged && (m_product == access.Revision) && (m_layout == access.CopyLayoutRevision)) {
             SdfMeshHistory.ProcessWork.Count(kind: SdfMeshHistory.DressGroupsStood);
@@ -482,7 +482,7 @@ public sealed class SdfMeshDresser : IDisposable {
         // A change of look whose placements keep their rows: the same stride, over copies as before, outside a canonical
         // dress, of a group whose rows no mesh exchange named. A group drawn once rebinds its one placement now, and so does
         // every placement of a group the exchange named: the mesh its rows draw may have no storage past this dress.
-        var carries = (relook && !fresh && !canonical && !state.Exchanged && (stride == state.Stride) && (copies is not null) && !copyless);
+        var carries = (relook && m_sameProgram && !fresh && !canonical && !state.Exchanged && (stride == state.Stride) && (copies is not null) && !copyless);
         var restrided = (relook && !fresh && (stride != state.Stride));
         var whole = (fresh || canonical || (relook && !carries));
 
@@ -546,17 +546,22 @@ public sealed class SdfMeshDresser : IDisposable {
         if (old != state.Run) { m_writer.Free(run: old); }
     }
     // Rebinds, at its group's look, each placement a change of look carried, from the first carried placement on, until
-    // RelookRowsPerDress rows are bound over every group (every row, on a tick-locked frame, whose rows are a function of
-    // the groups alone); a placement already at the look (one a change of copies bound since) is passed over unbound. A
-    // group the dress removed, or whose run a later reconcile laid again, carries nothing.
+    // RelookRowsPerDress rows are bound over every group; a placement already at the look (one a change of copies bound
+    // since) is passed over unbound. A group the dress removed, or whose run a later reconcile laid again, carries nothing.
+    // Every carry finishes in a tick-locked dress, whose rows are a function of the groups alone, and in a dress of
+    // another program than the last, so no carry spans a program (m_sameProgram).
     //
     // Invariant: a carried placement's rows draw the copy its placement names, posed as any row is (the candidate pass),
     // at a look the group or the predecessor it replaced (Adopt, the same binding) showed, whose meshes those rows claim;
-    // only the look lags, and only within the carried range.
-    // Enforced by DressGroup, which moves Carried only with the placements kept in place, and by the row checks
-    // (CheckDress), which rebuild a carried placement from the look its rows hold.
+    // only the look lags, and only within the carried range, and every other input a row reads of a group (its
+    // materials' order, glass and shadow flags, slot, displacement, first instance) is the listed group's. Enforced by
+    // DressGroup, which moves Carried only with the placements kept in place and starts a carry only within the program
+    // the last dress dressed; by this step, which finishes every carry when the program moves, since a program can move
+    // those inputs on the listed group (and not on a retired predecessor a carried row still names) and can move the
+    // material word a carried look holds; and by the row checks (CheckDress), which rebuild a carried placement from the
+    // look its rows hold and every other input from the listed group.
     private void RelookStep(SdfFrame frame, ref int matrices, ref int visited, ref int updated) {
-        var budget = (frame.TickLocked ? int.MaxValue : RelookRowsPerDress);
+        var budget = ((frame.TickLocked || !m_sameProgram) ? int.MaxValue : RelookRowsPerDress);
         var kept = 0;
 
         m_carried = 0;
@@ -604,11 +609,11 @@ public sealed class SdfMeshDresser : IDisposable {
     // PlacementCurrent rebinds a row bound for another group even where its look matches. The adoption counts as a change
     // of look (DressGroup), so every row comes to name the replacement: at once for a group drawn once, whose rows carry
     // the group as their identity, a share a dress for one drawn at copies, whose rows carry the copy's. Only within the
-    // program the dresser last dressed (m_adopts): another program's group of the same binding may read other materials.
+    // program the dresser last dressed (m_sameProgram): another program's group of the same binding may read other materials.
     private OwnerState Adopt(in SdfMeshPathBake.FrameAccess access, SdfMeshBakeGroup group, out bool adopted) {
         var key = (group.Selector, group.Dynamic);
 
-        adopted = (m_adopts && m_bySelector.TryGetValue(key: key, value: out var predecessor) && !ReferenceEquals(objA: predecessor, objB: group) &&
+        adopted = (m_sameProgram && m_bySelector.TryGetValue(key: key, value: out var predecessor) && !ReferenceEquals(objA: predecessor, objB: group) &&
             m_groups.ContainsKey(key: predecessor) && !access.Lists(group: predecessor) && predecessor.SameBinding(other: group));
         if (adopted) {
             _ = m_groups.Remove(key: m_bySelector[key], value: out var held);
@@ -624,9 +629,10 @@ public sealed class SdfMeshDresser : IDisposable {
         m_bySelector[key] = group;
         return state;
     }
-    // Whether this dress may hand a predecessor's rows to its replacement (Adopt): it dresses the program the last dress
-    // did, and reconciles from rows it holds.
-    private bool m_adopts;
+    // Whether this dress dresses the program the last dress did, from rows it holds: only then may it hand a predecessor's
+    // rows to its replacement (Adopt) or start a carry (DressGroup), and a dress that does not finishes every carry
+    // (RelookStep).
+    private bool m_sameProgram;
     // The group each state was last keyed by, by selector and kind, which a replacement finds its predecessor through
     // (Adopt); an entry may name a group the dresser has since let go of, which Adopt then passes over.
     private readonly Dictionary<(int Selector, bool Dynamic), SdfMeshBakeGroup> m_bySelector = [];
@@ -893,7 +899,7 @@ public sealed class SdfMeshDresser : IDisposable {
                     // every input but the lagging look is compared (RelookStep's invariant); any other at the group's look.
                     if ((placement >= state.Carried) && !PlacementCurrent(placement: placement, state: state)) {
                         for (var row = (state.Run.Start + (placement * state.Stride)); (row < (state.Run.Start + ((placement + 1) * state.Stride))); row++) {
-                            if ((row < m_bindings.Length) && (m_bindings[row] is { } carried)) { rebuilt.Add(item: (row, carried.WithCopy(copyIndex: state.Placed[placement]))); }
+                            if ((row < m_bindings.Length) && (m_bindings[row] is { } carried)) { rebuilt.Add(item: (row, carried.WithCopy(copyIndex: state.Placed[placement], group: group))); }
                         }
                         continue;
                     }
@@ -996,9 +1002,11 @@ public sealed class SdfMeshDresser : IDisposable {
         public bool Shows(SdfMeshBakeGroup group, SdfMesh mesh, int tier, SdfMesh? trace, int material, SdfMeshBand band) =>
             (ReferenceEquals(objA: m_group, objB: group) && ReferenceEquals(objA: m_mesh, objB: mesh) && (m_tier == tier) && ReferenceEquals(objA: m_trace, objB: trace) && (m_material == material) &&
                 (m_band.Center == band.Center) && (m_band.Radius.Equals(obj: band.Radius)) && (m_band.Pixel.Equals(obj: band.Pixel)));
-        // A binding drawing the same look for another copy, which the row checks rebuild a carried placement from.
-        public DrawBinding WithCopy(int copyIndex) =>
-            new(band: m_band, chunked: m_chunked, copyIndex: copyIndex, group: m_group, material: m_material, mesh: m_mesh, piece: m_piece, tier: m_tier, trace: m_trace);
+        // A binding drawing the same look for a copy, reading every other input of a group (materials' order, flags, slot,
+        // first instance) from the listed group, which the row checks rebuild a carried placement from: a carried row
+        // whose group inputs differ from the listed group's then fails the comparison.
+        public DrawBinding WithCopy(int copyIndex, SdfMeshBakeGroup group) =>
+            new(band: m_band, chunked: m_chunked, copyIndex: copyIndex, group: group, material: m_material, mesh: m_mesh, piece: m_piece, tier: m_tier, trace: m_trace);
 
         // The motion identity's source and the group whose selector it was made with (Repose), which it is made again only
         // when either differs from.
