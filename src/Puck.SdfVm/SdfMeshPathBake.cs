@@ -666,12 +666,9 @@ public sealed partial class SdfMeshPathBake {
     private bool m_reported;
 
     /// <summary>Gets the program the bake meshes: the one the last prepared frame carried, or
-    /// <see langword="null"/> before the first.</summary>
-    public SdfProgram? Program {
-        get {
-            using (EnterGate(site: BakeGate.Read)) { return m_program; }
-        }
-    }
+    /// <see langword="null"/> before the first. Never waits: the reference is written whole under the gate and read
+    /// whole here, as <see cref="Pending"/> reads it.</summary>
+    public SdfProgram? Program => Volatile.Read(location: ref m_program);
 
     /// <summary>Reads the mesh a group landed, whole: a chunked group's parent, whose surface concatenates the chunks
     /// <see cref="SdfMeshDresser"/> draws one by one.</summary>
