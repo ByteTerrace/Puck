@@ -1625,6 +1625,17 @@ public cell is an authored disclosure, like a screen the author binds to a
 hidden row. Search cannot widen its inputs' audiences; a reveal is an explicit
 rule write.
 
+**A field grid is disclosed whole or not at all.** A recipient's document
+carries a field only when it reads the field's row whole
+(`WorldStateDisclosure.FieldProjection`), its stream hands on that field's
+lattice runs untouched and nothing of any field it does not read whole
+(`WorldFieldStream`), and admitting or dropping a field changes the disclosed
+document, which owes the stream a primer carrying every field it now reads
+(`WorldDeliveryCursor.Completion`). Per-cell field disclosure is not offered:
+the validator refuses a cell policy on a field row or on an ordered zone over
+one. Any later need for it is designed then, with recipient-side images, so
+that what a stream hands on never depends on cells its recipient cannot read.
+
 ### One capability: the recipient's view
 
 The invariant: every recipient read derives from its live

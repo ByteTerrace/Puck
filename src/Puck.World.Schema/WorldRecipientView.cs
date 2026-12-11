@@ -107,17 +107,6 @@ public sealed partial class WorldRecipientView(Func<WorldDefinition> definition,
     public bool ReadsWhole(int row) => Includes(row) && Observer.ReadsWhole(row);
     /// <summary>Whether a named row is carried whole at this ceiling.</summary>
     public bool ReadsWhole(string row) => Arena.Catalog.TryResolve(StateLane.Document, row, out var handle) && ReadsWhole(handle.Ordinal);
-    /// <summary>Resolves a document row's name to its catalog ordinal, so a caller asking about many of its cells
-    /// resolves it once.</summary>
-    /// <param name="row">The row's name.</param>
-    /// <param name="ordinal">The row's catalog ordinal, or -1 when the store declares no such row.</param>
-    /// <returns><see langword="true"/> when the row resolves.</returns>
-    public bool TryResolveRow(string row, out int ordinal) {
-        var resolved = Arena.Catalog.TryResolve(StateLane.Document, row, out var handle);
-
-        ordinal = (resolved ? handle.Ordinal : -1);
-        return resolved;
-    }
     /// <summary>Gets the content identity of the scene inputs a replica stream through this view is handed now: the
     /// disclosed document less its state rows, and for each row a scene reads (<see cref="WorldSceneInputs"/> and the
     /// rows the placements read) whether this view reads it whole and otherwise its image. Two views with equal

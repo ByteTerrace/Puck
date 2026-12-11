@@ -172,7 +172,6 @@ internal sealed class WorldDeliveryRows {
             m_cells = [];
             m_count = 0;
         }
-        m_fields.TrimExcess(kept: ScratchKept, slack: ScratchSlack, whatever: m_first);
         m_first = false;
     }
 

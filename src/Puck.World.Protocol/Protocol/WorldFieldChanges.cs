@@ -66,20 +66,17 @@ public readonly record struct WorldFieldRun(int Field, int Count, int ValueStart
 /// <param name="Runs">The runs.</param>
 /// <param name="Cells">The sparse runs' cell indices.</param>
 /// <param name="Values">The runs' raw values.</param>
-/// <param name="Full">Whether the runs start the reader's image over: from an authority, every cell of every field (a
-/// primer or a resync); from a stream that discloses only some of what it reads, the stream's own start or restart,
-/// with every cell it discloses, whatever the authority's resyncs.</param>
+/// <param name="Full">Whether the runs carry every cell of every field the stream discloses (a primer, or a resync after
+/// construction or a reseed), so a reader holds exactly the image they describe.</param>
 /// <param name="Serial">The authority's tick-stream serial these runs were taken at, or zero for runs that are not one
 /// of the authority's own tick takes (a sampled, disclosed or decoded stream's). A tick take moves the serial once; a
 /// primer carries the serial of the last tick take its values include. Readers in one process that are handed the
 /// authority's own runs apply them once by it (<see cref="Puck.World.Client.WorldFieldImage"/>); no wire carries it.</param>
-/// <param name="Sequence">The authority's take sequence: every take, a primer's included, takes the next within the
-/// catalog's life (an authority renews its catalog before the sequence or the serial could wrap), so full images are
-/// ordered by when they were taken, and two at one serial (a primer after a restore, or after writes since the last
-/// tick take) are told apart. Zero beside a zero serial; no wire carries it.</param>
-/// <param name="Primer">Whether the runs are a primer: every cell, taken for one reader that starts its image over (an
-/// attach, a cut), as opposed to a take every reader of the stream shares. A stream that discloses only some of what
-/// it reads starts its own image over on a primer and on nothing else. No wire carries it.</param>
+/// <param name="Sequence">Zero for a tick take; for a primer, its place among the primers taken since the tick take
+/// whose serial it carries, from one. Full images are ordered by serial, then by it, so two at one serial (a primer
+/// after a restore, or after writes since the last tick take) are told apart and an older one never passes a newer. It
+/// starts over at each tick take, and the serial, which only tick takes move, is what the authority renews its catalog
+/// before wrapping. No wire carries it.</param>
 /// <remarks>The columns are borrowed: whoever built them reuses them for its next snapshot, so a consumer copies what it
 /// keeps.</remarks>
 public readonly record struct WorldFieldChanges(
@@ -89,8 +86,7 @@ public readonly record struct WorldFieldChanges(
     ReadOnlyMemory<long> Values,
     bool Full = false,
     long Serial = 0L,
-    long Sequence = 0L,
-    bool Primer = false
+    long Sequence = 0L
 ) {
     /// <summary>Gets whether the snapshot moved no lattice cell.</summary>
     public bool IsEmpty => Runs.IsEmpty;
@@ -167,8 +163,8 @@ public sealed class WorldFieldChangeBuffer {
         m_valueCount += count;
         return values;
     }
-    /// <summary>Appends a sparse run of at most <paramref name="count"/> cells and returns its columns for the caller to
-    /// fill in ascending cell order; <see cref="TrimLast"/> shortens it when fewer are written.</summary>
+    /// <summary>Appends a sparse run of <paramref name="count"/> cells and returns its columns for the caller to fill in
+    /// ascending cell order.</summary>
     /// <param name="field">The field ordinal, which no run appended since the last <see cref="Clear"/> names.</param>
     /// <param name="count">The most cells the run carries.</param>
     /// <param name="cells">The run's cell indices.</param>
@@ -185,68 +181,16 @@ public sealed class WorldFieldChangeBuffer {
         m_valueCount += count;
         return values;
     }
-    /// <summary>Shortens the last run appended, which is sparse, to its first <paramref name="count"/> cells, dropping it
-    /// when none remain.</summary>
-    /// <param name="count">The cells the run keeps, no more than it holds.</param>
-    /// <exception cref="InvalidOperationException">No run was appended, or the last is dense.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is negative or more than the run
-    /// holds.</exception>
-    public void TrimLast(int count) {
-        ref var run = ref LastSparse();
-        var dropped = (run.Count - count);
-
-        if ((dropped < 0) || (count < 0)) { throw new ArgumentOutOfRangeException(paramName: nameof(count)); }
-        m_valueCount -= dropped;
-        m_cellCount -= dropped;
-        if (count == 0) {
-            m_runCount--;
-            return;
-        }
-        run = run with { Count = count };
-    }
-    /// <summary>Turns the last run appended, a sparse run whose cells are every cell of its field in order, into a dense
-    /// plane of the same values.</summary>
-    /// <exception cref="InvalidOperationException">No run was appended, or the last is dense.</exception>
-    public void DensifyLast() {
-        ref var run = ref LastSparse();
-
-        m_cellCount -= run.Count;
-        run = run with { CellStart = -1 };
-    }
-    /// <summary>Gives the last run appended, which is sparse, another field ordinal.</summary>
-    /// <param name="field">The field ordinal.</param>
-    /// <exception cref="InvalidOperationException">No run was appended, or the last is dense.</exception>
-    public void RenameLast(int field) {
-        ref var run = ref LastSparse();
-
-        run = run with { Field = field };
-    }
-    /// <summary>Lets the columns go when they stand past <paramref name="kept"/> cells and the runs appended since the last
-    /// <see cref="Clear"/> filled less than one part in <paramref name="slack"/> of them, so a buffer that once carried a
-    /// whole image does not hold one for the life of its owner.</summary>
-    /// <param name="kept">The cells the columns may stand at whatever their use.</param>
-    /// <param name="slack">The fraction of the columns the last use must fill to keep them.</param>
-    /// <param name="whatever">Whether to let columns past <paramref name="kept"/> go however full the last use left
-    /// them, as after a first use that carried a whole image.</param>
-    public void TrimExcess(int kept, int slack, bool whatever = false) {
-        if ((m_values.Length <= kept) || (!whatever && (m_valueCount >= (m_values.Length / slack)))) { return; }
-        m_runs = [];
-        m_cells = [];
-        m_values = [];
-        Clear();
-    }
     /// <summary>Returns the runs appended since the last <see cref="Clear"/>, borrowing the columns until then.</summary>
     /// <param name="catalog">The catalog the ordinals name, or <see langword="null"/> for the stream's last.</param>
     /// <param name="full">Whether the runs carry every cell the stream discloses.</param>
     /// <param name="serial">The authority tick-stream serial, or zero.</param>
-    /// <param name="sequence">The authority's take sequence, or zero.</param>
-    /// <param name="primer">Whether the runs are a primer for one reader starting over.</param>
+    /// <param name="sequence">The authority's primer sequence within the serial, or zero.</param>
     /// <returns>The changes.</returns>
-    public WorldFieldChanges ToChanges(WorldFieldCatalog? catalog, bool full, long serial = 0L, long sequence = 0L, bool primer = false) => new(
+    public WorldFieldChanges ToChanges(WorldFieldCatalog? catalog, bool full, long serial = 0L, long sequence = 0L) => new(
         Catalog: catalog,
         Cells: m_cells.AsMemory(start: 0, length: m_cellCount),
         Full: full,
-        Primer: primer,
         Sequence: sequence,
         Runs: m_runs.AsMemory(start: 0, length: m_runCount),
         Serial: serial,
@@ -267,7 +211,7 @@ public sealed class WorldFieldChangeBuffer {
         m_runCount = changes.Runs.Length;
         m_cellCount = changes.Cells.Length;
         m_valueCount = changes.Values.Length;
-        return ToChanges(catalog: changes.Catalog, full: changes.Full, primer: changes.Primer, sequence: changes.Sequence, serial: changes.Serial);
+        return ToChanges(catalog: changes.Catalog, full: changes.Full, sequence: changes.Sequence, serial: changes.Serial);
     }
     /// <summary>Returns whether changes borrow these columns.</summary>
     /// <param name="changes">The changes.</param>
@@ -279,9 +223,5 @@ public sealed class WorldFieldChangeBuffer {
     private void AddRun(in WorldFieldRun run) {
         ArrayCapacity.EnsureLength(ref m_runs, (m_runCount + 1));
         m_runs[m_runCount++] = run;
-    }
-    private ref WorldFieldRun LastSparse() {
-        if ((m_runCount == 0) || m_runs[(m_runCount - 1)].Dense) { throw new InvalidOperationException(message: "The last run appended is not a sparse run."); }
-        return ref m_runs[(m_runCount - 1)];
     }
 }

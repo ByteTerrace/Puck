@@ -581,6 +581,7 @@ public static partial class WorldDefinitionValidator {
                 ((row.EffectiveDomain is not StateDomain.CellsOf cells) || !topologies.Any(predicate: topology => (topology.Name == cells.Topology)))) {
                 errors.Add(item: $"state row '{row.Name}' field domain names no physical topology.");
             }
+            if (row is not null) { RefuseFieldCellVisibility(definition: definition, errors: errors, row: row); }
         }
         foreach (var region in definition.FieldRegions) {
             ValidateFieldRegion(definition: definition, errors: errors, fields: region);

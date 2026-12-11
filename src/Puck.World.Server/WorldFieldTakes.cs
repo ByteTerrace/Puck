@@ -9,7 +9,7 @@ public static class WorldFieldTakes {
     /// <summary>Takes the runs of a set of lattices into a buffer, in catalog order, one run a field that moved. A run
     /// that is not a full image lists exactly the cells written since the last take: a sparse run of them in ascending
     /// order, or a dense plane when every cell was written, so no run carries a cell that did not move beside one that
-    /// did (<see cref="WorldFieldStream"/> rests on it). A full image (a primer, or a take after any lattice owed a
+    /// did. A full image (a primer, or a take after any lattice owed a
     /// resync, since a full image replaces the whole physical image a reader holds) carries a dense plane of every field.
     /// </summary>
     /// <param name="lattices">The lattices, in region order, whose fields the catalog lists one after another.</param>
@@ -18,8 +18,9 @@ public static class WorldFieldTakes {
     /// <param name="consumes">Whether the take consumes the shared stream (a tick's take, which forgets the written cells
     /// and any owed resync); a primer reads every cell and leaves the stream as it was.</param>
     /// <param name="serial">The tick-stream serial the runs carry (<see cref="WorldFieldChanges.Serial"/>).</param>
-    /// <param name="sequence">The take sequence the runs carry (<see cref="WorldFieldChanges.Sequence"/>).</param>
-    /// <returns>The runs, borrowing the buffer's columns; a take that does not consume is a primer.</returns>
+    /// <param name="sequence">The primer sequence the runs carry (<see cref="WorldFieldChanges.Sequence"/>): zero for a
+    /// tick take.</param>
+    /// <returns>The runs, borrowing the buffer's columns.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="catalog"/> or <paramref name="buffer"/> is
     /// <see langword="null"/>.</exception>
     public static WorldFieldChanges Take(ReadOnlySpan<FieldLattice> lattices, WorldFieldCatalog catalog, WorldFieldChangeBuffer buffer, bool consumes, long serial, long sequence) {
@@ -46,6 +47,6 @@ public static class WorldFieldTakes {
             }
             if (consumes) { lattice.SettleChanges(); }
         }
-        return buffer.ToChanges(catalog: catalog, full: full, primer: !consumes, sequence: sequence, serial: serial);
+        return buffer.ToChanges(catalog: catalog, full: full, sequence: sequence, serial: serial);
     }
 }

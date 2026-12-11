@@ -503,8 +503,8 @@ public sealed class WorldDocumentStateView : IWorldStateView {
         }
     }
     // The one seam every lattice change reaches a view's rows through: each run's cells are written in the order the
-    // runs carry them. A shared row advances only to a later image: a full image taken after the row's last (by the
-    // authority's take sequence, so a primer taken after a restore or after writes since the last take replaces the take
+    // runs carry them. A shared row advances only to a later image: a full image taken after the row's last (by serial,
+    // then by its primer sequence, so a primer taken after a restore or after writes since the last take replaces the take
     // it shares a serial with, and an older queued primer never rolls the row back), or the take right after the row's
     // last. A take the row already holds is not written again. A row this delivery cannot extend
     // so (runs with no serial, or a take after a gap in this stream) is first given back to the view.
@@ -525,7 +525,7 @@ public sealed class WorldDocumentStateView : IWorldStateView {
             var through = row.Through;
 
             if (shares && fields.Full) {
-                m_advances[field] = (sequence > row.ThroughSequence);
+                m_advances[field] = ((serial > through) || ((serial == through) && (sequence > row.ThroughSequence)));
             } else if (shares && (serial <= through)) {
                 m_advances[field] = false;
             } else if (shares && (serial == (through + 1L))) {

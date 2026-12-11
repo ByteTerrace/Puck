@@ -16,9 +16,9 @@ namespace Puck.World.Client;
 /// <para><b>Invariant: a bound row holds the authority's values as of its last serial.</b> Enforced by
 /// <see cref="WorldDocumentStateView"/>'s one write seam, the only writer: it binds only on a full image, which writes
 /// every cell of a row that is behind it; under <see cref="Gate"/> it advances a bound row only by a full image ordered
-/// after the row's (by the authority's take sequence, so a primer after a restore or after writes since the last take
+/// after the row's (by serial, then by primer sequence, so a primer after a restore or after writes since the last take
 /// replaces that take, and an older queued primer never rolls the row back; the authority renews its catalog, and so
-/// this image, before the sequence could wrap)
+/// this image, before the serial could wrap)
 /// or by the tick take right after the row's (tick takes move the serial by one, and a primer carries the serial of the
 /// last take it holds); reads take <see cref="Gate"/> after the view's lock, the order writes take them in, and a row
 /// refuses a read or write outside it (<see cref="WorldFieldCells.ReadRaw"/>); and a delivery that cannot advance a row

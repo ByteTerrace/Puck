@@ -962,25 +962,31 @@ public sealed partial class WorldDocument {
     private readonly SnapshotCarrier m_tickCarrier = new(consumesContinuity: true);
     private readonly SnapshotCarrier m_primerCarrier = new(consumesContinuity: false);
     private int[] m_snapshotOffsets = [];
-    // The authority tick-stream serial of the last tick take (WorldFieldChanges.Serial), moved once a tick take, and the
-    // take sequence (WorldFieldChanges.Sequence), moved once every take; both start over under a renewed catalog.
+    // The authority tick-stream serial of the last tick take (WorldFieldChanges.Serial), moved once a tick take, and how
+    // many primers were taken since it (WorldFieldChanges.Sequence).
     private long m_fieldSerial = 1L;
-    private long m_fieldSequence;
+    private long m_fieldPrimers;
 
     // Takes the lattice runs a snapshot carries into its carrier's columns (WorldFieldTakes.Take). A tick take moves the
-    // serial by one, so the takes a stream hands on run without a gap; a primer carries the serial of the last tick take,
-    // and its sequence orders it after that take. Before either counter could wrap, the population renews its catalog, a
-    // fresh identity under which readers share nothing they shared before, and both start over.
+    // serial by one, so the takes a stream hands on run without a gap, and starts the primer count over; a primer carries
+    // the serial of the last tick take and its place among the primers since. Only tick takes schedule a renewal: before
+    // the serial could wrap, the population renews its catalog's identity (readers share nothing they shared before, and
+    // a stream crosses it as any catalog change) and the serial starts over.
     private WorldFieldChanges TakeFieldRuns(WorldFieldChangeBuffer buffer, bool consumes) {
         var population = Host.Population;
 
-        if (m_fieldSequence >= (long.MaxValue - 1L)) {
-            population.RenewFieldCatalog();
-            m_fieldSerial = 1L;
-            m_fieldSequence = 0L;
+        if (consumes) {
+            if (m_fieldSerial >= (long.MaxValue - 1L)) {
+                population.RenewFieldCatalog();
+                m_fieldSerial = 1L;
+            }
+            m_fieldSerial++;
+            m_fieldPrimers = 0L;
+        } else {
+            m_fieldPrimers++;
         }
         return WorldFieldTakes.Take(buffer: buffer, catalog: population.FieldCatalog, consumes: consumes, lattices: population.FieldLattices,
-            sequence: ++m_fieldSequence, serial: (consumes ? ++m_fieldSerial : m_fieldSerial));
+            sequence: (consumes ? 0L : m_fieldPrimers), serial: m_fieldSerial);
     }
 
     private SnapshotRows? m_snapshotRows;

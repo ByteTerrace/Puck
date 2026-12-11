@@ -2,9 +2,8 @@ using Puck.Maths;
 
 namespace Puck.World.Server;
 
-// One field's cells as a stream holds them between deliveries: each held cell's raw value and a bit a held cell, grown to
-// the highest cell set. A sampler holds the cells written over an interval in one; a restricted stream holds what it
-// last handed its recipient in another.
+// One field's cells a sampler holds over an interval: each written cell's latest raw value and a bit a written cell,
+// grown to the highest cell set, read back in ascending cell order.
 internal sealed class WorldFieldCellPage {
     private long[] m_values = [];
     private ulong[] m_held = [];
@@ -16,8 +15,8 @@ internal sealed class WorldFieldCellPage {
     public ReadOnlySpan<long> Values => m_values;
     public BitWords.WordMembers Members => BitWords.Members(words: m_held);
 
-    // Holds a cell's value; true when the cell was not held or held another value.
-    public bool Set(int cell, long raw) {
+    // Holds a cell's latest value.
+    public void Set(int cell, long raw) {
         if (cell >= m_values.Length) {
             var length = Math.Max(val1: (cell + 1), val2: (2 * m_values.Length));
 
@@ -30,11 +29,8 @@ internal sealed class WorldFieldCellPage {
         if ((word & bit) == 0UL) {
             word |= bit;
             Count++;
-        } else if (m_values[cell] == raw) {
-            return false;
         }
         m_values[cell] = raw;
-        return true;
     }
     // Lets every cell go, keeping the storage.
     public void Clear() {

@@ -18,8 +18,6 @@ public sealed class WorldProjectionSampler {
     private bool m_hasObservedSnapshot;
     private ulong m_lastObservedTick;
     private bool m_pendingFieldsFull;
-    // Whether a primer (WorldFieldChanges.Primer) reached the interval, which the image keeps saying.
-    private bool m_pendingPrimer;
     private ulong m_updateTicks;
 
     // The catalog the pending fields are keyed by, and each field's writes since the last image (the latest value of each
@@ -71,7 +69,6 @@ public sealed class WorldProjectionSampler {
         if (fields.Full) {
             ClearPendingLattice();
             m_pendingFieldsFull = true;
-            m_pendingPrimer |= fields.Primer;
         }
 
         var cells = fields.Cells.Span;
@@ -84,10 +81,10 @@ public sealed class WorldProjectionSampler {
 
             if (run.Dense) {
                 pending.Cells = run.Count;
-                for (var cell = 0; (cell < run.Count); cell++) { _ = pending.Set(cell: cell, raw: source[cell]); }
+                for (var cell = 0; (cell < run.Count); cell++) { pending.Set(cell: cell, raw: source[cell]); }
                 continue;
             }
-            for (var index = 0; (index < run.Count); index++) { _ = pending.Set(cell: cells[(run.CellStart + index)], raw: source[index]); }
+            for (var index = 0; (index < run.Count); index++) { pending.Set(cell: cells[(run.CellStart + index)], raw: source[index]); }
         }
     }
     private void Recatalog(WorldFieldCatalog catalog) {
@@ -130,7 +127,6 @@ public sealed class WorldProjectionSampler {
         m_pendingCells.Clear();
         ClearPendingRows();
         m_pendingFieldsFull = false;
-        m_pendingPrimer = false;
         m_pendingContinuity.Clear();
     }
     private WorldSnapshot Compose(in WorldSnapshot snapshot, WorldBodyView? view) {
@@ -183,7 +179,7 @@ public sealed class WorldProjectionSampler {
                 values[index++] = pending.Values[cell];
             }
         }
-        return m_composed.ToChanges(catalog: m_catalog, full: m_pendingFieldsFull, primer: m_pendingPrimer);
+        return m_composed.ToChanges(catalog: m_catalog, full: m_pendingFieldsFull);
     }
 
     internal static ReadOnlyMemory<EntitySnapshot> ApplyContinuity(ReadOnlyMemory<EntitySnapshot> entries,
