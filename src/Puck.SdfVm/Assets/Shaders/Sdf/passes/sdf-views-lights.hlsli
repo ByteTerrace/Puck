@@ -3,7 +3,8 @@
 // (sdfLightGrid, frame/sdf-lights.hlsli) for each non-empty box, culls against reach, photometric cutoff, indirect-light
 // floor and tile-wide probe occlusion, and compacts two ascending light-index lists (sdfLightWalkStart). Every light kind
 // — directional, rim, point, spot, line, and screen or emitter face area light (SDF_LIGHT_FACE) — is an index in one
-// table, with no fixed-width bitmask anywhere in the tile or walk.
+// table, with no table-width mask anywhere in the tile; a pixel that walks no tile list walks its view's selection, the
+// pass block's light masks (sdfViewLightList).
 //
 // One workgroup decides a tile (sdfViewsTileLights): the unsplit views kernels hold the two cluster lists in the tile's
 // group memory (sdf-views-tile.hlsli), and for a binned view the filter pass allocates slices in the view's light-index pool in
@@ -11,8 +12,8 @@
 // there (SDF_VIEWS_BINNED) with no barrier and no group state of their own. The pool holds a light both lists keep once: a
 // tile's run is the near list's other lights, the lights both keep, then the far list's other lights, each part ascending,
 // and the near header names the run's first nearCount words and the far header its last farCount. A tile the pool has no
-// room for walks the view's whole light table instead (SdfShadeTileUnpooled), and the host grows the pool to what the
-// tiles asked for.
+// room for walks the view's selection instead (SdfShadeTileUnpooled), and the host grows the pool to what the tiles asked
+// for.
 //
 // A tile also leaves out a traced ranged light (sdfLightTraces) that every answering probe slot blended by the tile's lit
 // pixels marks completely occluded: a slot's occluded-light list holds every reaching light whose share is zero at a
@@ -47,12 +48,16 @@ static const uint SdfViewsFilterRateDetail = 3u;
 #error A tile's shares are four packed-ID words and four words for each of the four by four cells its pixels blend.
 #endif
 
-// The most lights a view's table may hold for its pixels to walk the whole table rather than its tiles' lists. Building a
-// tile's lists costs about the same whatever the lights (about 1 ms of the filter pass at 1920x1080 on the RTX 4070, and
-// 0.3 ms of views reading them, at the waystation's five lights), while a pixel walking a light that cannot reach it costs
-// about 34 µs a light at full coverage (the lights lab's 512 lamps, walked whole: views 1.1 against 9.5 ms over its lit
-// half), so the walk costs less below about 38 lights. The count is the pass block's, uniform across a dispatch, so every
-// lane of a group takes the same side of the tile's barriers.
+// The most lights a view's table may hold for its pixels to walk their view's selection rather than their tiles' lists.
+// Without tiles a pixel visits each light its view selects (sdfViewLightList: the pass block's masks, every light that
+// may reach what the view shows), one visit a light of each side and none for a light the view leaves out; its tile's
+// lists would narrow that to the lights reaching the tile's near or far box and seen by its probes. Building a tile's
+// lists costs about the same whatever the lights (about 1 ms of the filter pass at 1920x1080 on the RTX 4070, and 0.3 ms
+// of views reading them, at the waystation's five lights), so tiles pay only where the selected lights that cannot reach
+// a tile's points cost a pixel more than that: a visit to such a light costs about 34 µs a light at full coverage (the
+// lights lab's 512 lamps, walked whole: views 1.1 against 9.5 ms over its lit half). The threshold counts the table, not
+// the selection, which the host knows but the kernel's group decision does not yet read. The count is the pass block's,
+// uniform across a dispatch, so every lane of a group takes the same side of the tile's barriers.
 static const uint SdfViewsTiledLights = 32u;
 
 // Whether the view's pixels walk their tiles' light lists (sdfViewsTileLights): only a table past SdfViewsTiledLights.

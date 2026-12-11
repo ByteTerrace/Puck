@@ -225,7 +225,7 @@ void sdfGlassDirect(SdfMaterialData material, float3 position, float3 normal, fl
     // The directional lights, then the rest (SdfLightSidesDirectional).
     SDF_SHADE_LIGHT_SIDES
     for (uint sides = SdfLightSidesDirectional; sides <= SdfLightSidesRanged; sides++) {
-        SdfLightWalk walk = sdfLightWalkStart(lights);
+        SdfLightWalk walk = sdfLightWalkStart(lights, sides);
 
         [loop]
         while (sdfLightNext(walk, light, sides)) {
@@ -253,7 +253,7 @@ float3 sdfGlassSpecularHighlights(SdfMaterialData material, float3 position, flo
     // The directional lights, then the rest (SdfLightSidesDirectional).
     [unroll]
     for (uint sides = SdfLightSidesDirectional; sides <= SdfLightSidesRanged; sides++) {
-        SdfLightWalk walk = sdfLightWalkStart(lights);
+        SdfLightWalk walk = sdfLightWalkStart(lights, sides);
 
         [loop]
         while (sdfLightNext(walk, light, sides)) {

@@ -1387,7 +1387,12 @@ occlusion); the light phase's door answers no light before it runs an
 authored program (`SdfLightInputs.none`, tested in the generated
 `sdfShadeLightPhase`), so a program's light phase cannot rely on running for a
 traced light its surface's probes do not see, nor for a ranged light (a point,
-spot, line or face light) whose `reach` is zero there. On that rule a tile leaves out every traced
+spot, line or face light) whose `reach` is zero there, nor for a light of no
+strength of any kind, which neither the light grid a tile's lists come from
+(`SdfLightGrid`) nor a view's selection (`SdfLightSelection.Reaches`,
+`SdfViewLights`) holds. A pixel that walks no tile list visits its view's
+selection, each side's set bits, so every light it leaves out is one a ranged
+light's reach or the view's cutoff makes add nothing anywhere the view shows. On that rule a tile leaves out every traced
 light the probes about none of its shaded pixels see (`sdfViewsTileLights`,
 `sdfViewsCellLightsSeen`, `sdfViewsPixelLightsSeen`). A directional and an
 untraced light (one that rides an anchor, or a screen a surface transform

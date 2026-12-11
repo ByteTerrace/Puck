@@ -329,25 +329,30 @@ struct SdfLightResponse {
 };
 
 // The lights a shading walk visits: a list of indices into `sdfLights` (ascending, except that a binned view's pool run is
-// ascending in three parts, sdf-views-lights.hlsli), screens' and emitter faces' area
-// lights among them (`SDF_LIGHT_FACE`), so one list culls every kind without a table-width mask. In a binned view
-// (`SDF_VIEWS_BINNED`) `offset..offset + count` addresses the view's light-index pool in `sdfShadeTiles`; in an unsplit
-// view or glass tile (`SDF_CLUSTER_LIGHTS_BUFFER`) it addresses the workgroup's compacted cluster list; and when `direct`
-// is non-zero (unfiltered diagnostic fallback) the walk visits table indices `offset..offset + count` directly. Beside it
-// the analytic occluders reaching the same points (`occluders`, one bit a record of `sdfOccluders`,
-// `frame/sdf-occluders.hlsli`).
+// ascending in three parts, sdf-views-lights.hlsli), screens' and emitter faces' area lights among them
+// (`SDF_LIGHT_FACE`). In a binned view (`SDF_VIEWS_BINNED`) `offset..offset + count` addresses the view's light-index pool
+// in `sdfShadeTiles`; in an unsplit view or glass tile (`SDF_CLUSTER_LIGHTS_BUFFER`) it addresses the workgroup's
+// compacted cluster list. When `direct` is non-zero the list is the view's own selection (sdfViewLightList): the walk
+// visits the set bits of the pass block's mask for its side (directionalLightMask, rangedLightMask, SdfViewLights), then
+// the table indices `offset..offset + count` directly, the lights past the masks. Beside it the analytic occluders
+// reaching the same points (`occluders`, one bit a record of `sdfOccluders`, `frame/sdf-occluders.hlsli`).
 struct SdfLightList {
     uint offset;
     uint count;
     uint direct;
     uint4 occluders;
 };
-// The view's whole light range and occluder mask, for modes that omit per-tile light clustering.
+// The lights the pass block's light masks hold, the bits of a uint4: the table's first SdfViewLights holds
+// (BitWords.MaskBits).
+static const uint SdfLightMaskLights = 128u;
+// The view's selection and occluder mask, for a pixel that walks no tile list: the masks' lights, then every light of the
+// table past them.
 SdfLightList sdfViewLightList() {
     SdfLightList list;
+    uint tableCount = worldLightCount();
 
-    list.offset = 0u;
-    list.count = worldLightCount();
+    list.offset = SdfLightMaskLights;
+    list.count = ((tableCount > SdfLightMaskLights) ? (tableCount - SdfLightMaskLights) : 0u);
     list.direct = 1u;
     list.occluders = passGroup.occluderMask;
     return list;
@@ -511,23 +516,6 @@ uint4 sdfClusterNarrowOccluders(uint lane, uint4 viewOccluders,
     return uint4(sdfClusterOccluders[0], sdfClusterOccluders[1], sdfClusterOccluders[2], sdfClusterOccluders[3]);
 }
 #endif
-struct SdfLightWalk {
-    uint cursor;
-    uint end;
-    uint direct;
-};
-SdfLightWalk sdfLightWalkStart(SdfLightList list) {
-    SdfLightWalk walk;
-
-    walk.cursor = list.offset;
-    walk.end = (list.offset + list.count);
-    walk.direct = list.direct;
-    return walk;
-}
-// A walk over the view's whole light table.
-SdfLightWalk sdfLightWalkStart() {
-    return sdfLightWalkStart(sdfViewLightList());
-}
 // Which lights a walk visits (sdfLightNext): the directional lights, or every other kind. A shading walk visits its list
 // twice, its directional lights and then the rest, so the state only one side reads (a directional's cascade lanes and
 // transmission, a ranged light's analytic occluders) is not live while the other side's light is evaluated: in one walk
@@ -535,18 +523,62 @@ SdfLightWalk sdfLightWalkStart() {
 // do not depend on the order it visits its lights in.
 static const uint SdfLightSidesDirectional = 0u;
 static const uint SdfLightSidesRanged = 1u;
-// The walk's next light of `sides` in `light`, or false once every light in the list is visited.
+// One side's walk of a list: for the view's selection (`direct`), the set bits `bits` of word `word` of the side's mask,
+// whose later words it reads as it reaches them; then the list's entries `cursor..end`.
+struct SdfLightWalk {
+    uint cursor;
+    uint end;
+    uint direct;
+    uint word;
+    uint bits;
+};
+// Word `word` of the view's mask for `sides` (SdfViewLights): bit `b` is light `32 * word + b` of the table.
+uint sdfLightMaskWord(uint sides, uint word) {
+    return puckComponent(((sides == SdfLightSidesDirectional) ? passGroup.directionalLightMask : passGroup.rangedLightMask), word);
+}
+// The mask words that can hold a light of the table, one for every 32 lights below SdfLightMaskLights.
+uint sdfLightMaskWords() {
+    return ((min(worldLightCount(), SdfLightMaskLights) + 31u) / 32u);
+}
+SdfLightWalk sdfLightWalkStart(SdfLightList list, uint sides) {
+    SdfLightWalk walk;
+
+    walk.cursor = list.offset;
+    walk.end = (list.offset + list.count);
+    walk.direct = list.direct;
+    walk.word = 0u;
+    walk.bits = (and((list.direct != 0u), (sdfLightMaskWords() > 0u)) ? sdfLightMaskWord(sides, 0u) : 0u);
+    return walk;
+}
+// The walk's next light of `sides` in `light`, or false once every light in the list is visited. A light of the view's
+// selection is of its mask's side, so it takes no kind test; a list entry is tested. Each pass of the loop clears a bit
+// of the selection, steps to its next mask word, or takes a list entry, so the loop ends after at most the selection's
+// lights, its mask words and the list's entries.
 bool sdfLightNext(inout SdfLightWalk walk, out SdfLightSource light, uint sides) {
     light = (SdfLightSource)0;
     light.index = -1;
 
     uint tableCount = worldLightCount();
+    uint maskWords = ((walk.direct != 0u) ? sdfLightMaskWords() : 0u);
 
     [loop]
-    while (walk.cursor < walk.end) {
-        uint index = sdfLightListAt(walk.cursor, walk.direct);
+    for (;;) {
+        uint index = 0u;
+        bool selected = (walk.bits != 0u);
 
-        walk.cursor++;
+        if (selected) {
+            index = ((walk.word * 32u) + firstbitlow(walk.bits));
+            walk.bits &= (walk.bits - 1u);
+        } else if ((walk.word + 1u) < maskWords) {
+            walk.word++;
+            walk.bits = sdfLightMaskWord(sides, walk.word);
+            continue;
+        } else if (walk.cursor < walk.end) {
+            index = sdfLightListAt(walk.cursor, walk.direct);
+            walk.cursor++;
+        } else {
+            return false;
+        }
         if (index >= tableCount) {
             continue;
         }
@@ -555,7 +587,7 @@ bool sdfLightNext(inout SdfLightWalk walk, out SdfLightSource light, uint sides)
         bool face = (record.Kind == SDF_LIGHT_FACE);
         bool directional = (record.Kind == SDF_LIGHT_DIRECTIONAL);
 
-        if ((sides == SdfLightSidesDirectional) != directional) {
+        if (!selected && ((sides == SdfLightSidesDirectional) != directional)) {
             continue;
         }
         light.kind = record.Kind;
@@ -572,11 +604,11 @@ bool sdfLightNext(inout SdfLightWalk walk, out SdfLightSource light, uint sides)
 
         return true;
     }
-    return false;
 }
-// Whether `light`, which sdfLightNext gave for `sides`, is of that side; it always is. A walk tests it where it evaluates
-// the light, since the compiler drops the other side's branches only where it sees the test, not through the test
-// inside sdfLightNext's loop; a directional light's kind becomes the constant.
+// Whether `light`, which sdfLightNext gave for `sides`, is of that side; it always is, a list entry by sdfLightNext's test
+// and a light of the view's selection by its mask (SdfViewLights splits the selection by the record's kind). A walk tests
+// it where it evaluates the light, since the compiler drops the other side's branches only where it sees the test, not
+// through the test inside sdfLightNext's loop; a directional light's kind becomes the constant.
 bool sdfLightOnSide(inout SdfLightSource light, uint sides) {
     bool directional = (light.kind == SDF_LIGHT_DIRECTIONAL);
 

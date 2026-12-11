@@ -1,6 +1,5 @@
 using System.Buffers;
 using System.Buffers.Binary;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Puck.Abstractions;
 using Puck.Abstractions.Counting;
@@ -58,7 +57,15 @@ public sealed partial class WorldDisclosureImages {
     /// <summary>Gets the kind counting placement projections composed for a view's door (<see cref="WorldRecipientView.Placements"/>);
     /// a reading whose inputs stand is answered from the table and counts nothing.</summary>
     public static WorkKind PlacementReadings { get; } = new(name: "world.disclosure.placement-readings", unit: "count", workClass: WorkClass.Pacing);
-    private static readonly WorkKind[] WorkKindOrder = [RowCompositions, RowBytes, RowSkips, IndexRebuilds, DefinitionCompositions, DefinitionBytes, IdentityBytes, RowVisits, RowImages, FullScans, HoldingRows, PlacementReadings];
+    /// <summary>Gets the kind counting walks of every arena row to derive the policy dependency index again.</summary>
+    public static WorkKind IndexWalks { get; } = new(name: "world.disclosure.index-walks", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting reads of the table made while a journal scope is open on its store, each of which
+    /// keeps nothing it reads.</summary>
+    public static WorkKind UnsettledReads { get; } = new(name: "world.disclosure.unsettled-reads", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting scene identities read again from their rows because something they were taken
+    /// at moved; an identity whose inputs stand is answered from the table and counts nothing.</summary>
+    public static WorkKind SceneReadings { get; } = new(name: "world.disclosure.scene-readings", unit: "count", workClass: WorkClass.Pacing);
+    private static readonly WorkKind[] WorkKindOrder = [RowCompositions, RowBytes, RowSkips, IndexRebuilds, DefinitionCompositions, DefinitionBytes, IdentityBytes, RowVisits, RowImages, FullScans, HoldingRows, PlacementReadings, IndexWalks, UnsettledReads, SceneReadings];
 
     // One audience's disclosed definition. Between whole compositions it changes only row by row: a keyed write changes
     // a row's cells, which its image carries, and every other write moves the arena's DisclosureRevision, after which a
@@ -221,7 +228,8 @@ public sealed partial class WorldDisclosureImages {
     /// <summary>Gets the table's monotonic work totals, an operator measurement like <see cref="Describe"/>.</summary>
     public IWorkCounterSource Work => m_work;
     private StateArena? m_arena;
-    private long m_policyRevision = -1;
+    // The store's StateArena.PolicyGeneration the policy index was walked at; -1 before any walk.
+    private long m_indexGeneration = -1;
     private long m_policyGeneration;
     // The generation of the policies the audience keys answer (one bit a policy, AudienceText), which a policy edit
     // advances; read after a view's audience is taken, which brings it current (WorldRecipientView.DisclosureClass).
@@ -229,11 +237,11 @@ public sealed partial class WorldDisclosureImages {
     private StateVisibility[] m_policies = [];
     private int[] m_policyReaderRows = [];
     private int[][] m_dependencies = [];
-    // Prepare's scratch, refilled on every revision: each row's own policies, and one row's policies and dependencies.
+    // Prepare's scratch, refilled on every walk: each row's own policies, and one row's policies and dependencies.
     private HashSet<StateVisibility>?[] m_rowPolicies = [];
     private readonly HashSet<StateVisibility> m_policyScratch = [];
     private readonly HashSet<StateVisibility> m_rowPolicyScratch = [];
-    private readonly List<int> m_dependencyScratch = [];
+    private readonly Puck.Abstractions.Collections.MarkedIndexSet m_dependencyScratch = new();
     private int[][] m_dependents = [];
     private readonly Dictionary<(int Row, string Audience), Entry> m_rows = [];
     // Per row of the arena the table is current to: the composition every whole reader shares, the compositions of the
@@ -277,13 +285,32 @@ public sealed partial class WorldDisclosureImages {
         m_changes = changes; m_windowArena = m_arena; Compositions = 0; ComposedBytes = 0; Skipped = 0; DefinitionsComposed = 0;
         m_window++;
         // Capture each row once, independently of audience count. Only an image at least this current is covered
-        // by the new window's key proof; a throttled stream may have missed a write whose keys were just cleared.
+        // by the new window's key proof; a throttled stream may have missed a write whose keys were just cleared. A
+        // row whose version has not moved since the last capture holds the version captured then, so only the rows
+        // the arena names as moved since are read again.
         if (m_windowArena is { } arena) {
-            if (m_windowVersions.Length != arena.Rows.Count) { m_windowVersions = new ulong[arena.Rows.Count]; }
-            for (var row = 0; row < m_windowVersions.Length; row++) { m_windowVersions[row] = arena.RowVersion(row); }
-            m_work.Add(RowVisits, m_windowVersions.Length);
+            var moved = m_windowMoved;
+            var place = m_windowPlace;
+
+            moved.Clear();
+            if (ReferenceEquals(m_windowPlaceArena, arena) && (m_windowVersions.Length == arena.Rows.Count) && arena.TryReadMoves(ref place, moved)) {
+                // The feed names every layout row, lane rows past the declared ones included, which no window captures.
+                foreach (var row in moved) { if ((uint)row < (uint)m_windowVersions.Length) { m_windowVersions[row] = arena.RowVersion(row); } }
+                m_work.Add(RowVisits, moved.Count);
+            } else {
+                // Read before any row: a row that moves after this place is one the next window reads again.
+                place = arena.MoveSequence;
+                if (m_windowVersions.Length != arena.Rows.Count) { m_windowVersions = new ulong[arena.Rows.Count]; }
+                for (var row = 0; row < m_windowVersions.Length; row++) { m_windowVersions[row] = arena.RowVersion(row); }
+                m_work.Add(RowVisits, m_windowVersions.Length);
+            }
+            m_windowPlace = place;
+            m_windowPlaceArena = arena;
         }
     }
+    private readonly List<int> m_windowMoved = [];
+    private long m_windowPlace = -1L;
+    private StateArena? m_windowPlaceArena;
     /// <summary>Reports live shared image storage and current tick work, for the operator's budget.</summary>
     /// <returns>The one-line report.</returns>
     public string Describe() {
@@ -299,21 +326,24 @@ public sealed partial class WorldDisclosureImages {
         }
         return $"disclosure images {images}, bytes {bytes}, tick compositions {Compositions}, composed bytes {ComposedBytes}, skipped {Skipped}, definitions {DefinitionsComposed}";
     }
-    // Whether no journal scope is open on a store. Row versions and the policy revision settle when the outermost
+    // Whether no journal scope is open on a store. Row versions and the disclosure revision settle when the outermost
     // scope commits, so while one is open the table reads the store as it stands and keeps nothing: no mask, digest,
     // image, definition, scene or placement reading it holds can be told current, and none is written, so a rewind
-    // leaves the table as the scope found it.
+    // leaves the table as the scope found it. The policy index alone is exact inside a scope (Prepare).
     private static bool Settled(StateArena arena) => (arena.Journal.Scopes == 0);
+    // Brings the policy index current to the view's store. The index is a function of the store's declared and cell
+    // policies, the zones containing each row and the rows a policy reads its readers from, every one of which moves
+    // StateArena.PolicyGeneration when it can change, inside an open scope and on a rewind as on a commit, and the
+    // generation never repeats: an index taken at the store's current generation is the index a walk would derive now,
+    // so a recipient is never judged by policies the store no longer holds, and the walk runs only when one could have
+    // changed.
     private void Prepare(WorldRecipientView view) {
-        PrepareIndex(view);
-        // An index read inside an open scope describes policies a rewind may take back: the next read builds it again.
-        if (!Settled(view.Arena)) { m_policyRevision = -1; }
-    }
-    private void PrepareIndex(WorldRecipientView view) {
+        if (!Settled(view.Arena)) { m_work.Count(UnsettledReads); }
         var arena = view.Arena;
-        if (ReferenceEquals(m_arena, arena) && m_policyRevision == arena.DisclosureRevision) { return; }
+        if (ReferenceEquals(m_arena, arena) && (m_indexGeneration == arena.PolicyGeneration)) { return; }
         var sameArena = ReferenceEquals(m_arena, arena);
-        m_arena = arena; m_policyRevision = arena.DisclosureRevision;
+        m_arena = arena; m_indexGeneration = arena.PolicyGeneration;
+        m_work.Count(IndexWalks);
         var count = arena.Rows.Count;
         // What the table holds per row describes one arena's rows: another arena, or another number of rows, starts it
         // empty. A relayout that keeps the count restarts every version, which every per-row record is checked against.
@@ -333,41 +363,41 @@ public sealed partial class WorldDisclosureImages {
             var cursor = 0;
             while (arena.TryNextCell(row, ref cursor, out var key)) { if (arena.Visibility(row, key) is { } cell) { (set ??= m_rowPolicies[row] = []).Add(cell); } }
         }
-        // The revision moves on every membership, order, cursor and audience write. Cached images and definitions are
-        // keyed by policy bit positions and checked against row and dependency versions, so they hold while the index
-        // they were built under is the same; a row whose dependencies stand keeps its array, so a revision that changes
-        // no policy allocates nothing.
+        // Cached images and definitions are keyed by policy bit positions and checked against row and dependency
+        // versions, so they hold while the index they were built under is the same; a row whose dependencies stand
+        // keeps its array, so a walk that changes no policy allocates nothing. Each row's dependencies are gathered in
+        // a marked set, so the walk costs the zones and policies it reads, never their square.
         var policies = m_policyScratch;
         policies.Clear();
         var dependencies = (sameArena && (m_dependencies.Length == count)) ? m_dependencies : new int[count][];
+        var rowSet = m_rowPolicyScratch;
+        var rowDependencies = m_dependencyScratch;
         for (var row = 0; row < count; row++) {
-            var rowSet = m_rowPolicyScratch;
-            var rowDependencies = m_dependencyScratch;
             rowSet.Clear(); rowDependencies.Clear();
-            if (m_rowPolicies[row] is { } own) { foreach (var policy in own) { rowSet.Add(policy); } }
+            if (m_rowPolicies[row] is { } own) { rowSet.UnionWith(own); }
             var zones = arena.Catalog.ContainingZones(row);
             for (var index = 0; index < zones.Length; index++) {
                 var zone = zones[index];
-                if (!rowDependencies.Contains(zone)) { rowDependencies.Add(zone); }
-                if (m_rowPolicies[zone] is { } zonePolicies) { foreach (var policy in zonePolicies) { rowSet.Add(policy); } }
+                _ = rowDependencies.Add(zone);
+                if (m_rowPolicies[zone] is { } zonePolicies) { rowSet.UnionWith(zonePolicies); }
             }
             foreach (var policy in rowSet) {
                 policies.Add(policy);
-                if (policy.ReadersFrom is { } readers && arena.Catalog.TryResolve(StateLane.Document, readers, out var source) &&
-                    !rowDependencies.Contains(source.Ordinal)) { rowDependencies.Add(source.Ordinal); }
+                if (policy.ReadersFrom is { } readers && arena.Catalog.TryResolve(StateLane.Document, readers, out var source)) { _ = rowDependencies.Add(source.Ordinal); }
             }
             rowDependencies.Sort();
-            if (ReferenceEquals(dependencies, m_dependencies) && CollectionsMarshal.AsSpan(rowDependencies).SequenceEqual(m_dependencies[row])) { continue; }
+            if (ReferenceEquals(dependencies, m_dependencies) && rowDependencies.Members.SequenceEqual(m_dependencies[row])) { continue; }
             if (ReferenceEquals(dependencies, m_dependencies)) { dependencies = [.. m_dependencies]; }
-            dependencies[row] = [.. rowDependencies];
+            dependencies[row] = rowDependencies.Members.ToArray();
         }
+        // A policy keeps its bit while the set of policies is the same, whatever order the walk met them in, so a walk
+        // after members only moved within a row answers every audience with the key it held.
         var samePolicies = sameArena && (policies.Count == m_policies.Length);
         if (samePolicies) {
-            var index = 0;
-            foreach (var policy in policies) { if (!policy.Equals(m_policies[index++])) { samePolicies = false; break; } }
+            foreach (var policy in m_policies) { if (!policies.Contains(policy)) { samePolicies = false; break; } }
         }
         if (samePolicies && ReferenceEquals(dependencies, m_dependencies)) { return; }
-        m_policies = [.. policies];
+        if (!samePolicies) { m_policies = [.. policies]; }
         m_policyGeneration++;
         var readerRows = new SortedSet<int>();
         foreach (var policy in m_policies) {

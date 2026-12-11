@@ -102,6 +102,14 @@ public static partial class SdfWorldPackage {
     /// table, which <c>SdfLightSelection</c> chooses by whether each occluder's reach meets what the view shows
     /// (<c>uint4</c>).</summary>
     public const string OccluderMask = "occluderMask";
+    /// <summary>The pass-group value holding the directional lights the view shades among the lights table's first 128,
+    /// one bit a light, which <c>SdfLightSelection</c> chooses (<c>SdfViewLights</c>) and a pixel walking its view's
+    /// selection visits (<c>sdfLightNext</c>) (<c>uint4</c>).</summary>
+    public const string DirectionalLightMask = "directionalLightMask";
+    /// <summary>The pass-group value holding the lights of every other kind the view shades among the lights table's first
+    /// 128, one bit a light: the shading walk's ranged side (<c>SdfLightSidesRanged</c>), rim lights among them
+    /// (<c>uint4</c>).</summary>
+    public const string RangedLightMask = "rangedLightMask";
     /// <summary>The pass-group value holding the view's exposure: the multiplier, per nit, its composite maps the
     /// luminance it shades to the display by before its display pass, and the display-referred terms (an ink line, the editor
     /// grid, an unbound screen's glass) are divided by (<c>float</c>).</summary>
@@ -472,6 +480,8 @@ public static partial class SdfWorldPackage {
         Value(name: FrameLightCount, type: ShaderValueType.Uint),
         Value(name: OccluderCount, type: ShaderValueType.Uint),
         Value(name: OccluderMask, type: ShaderValueType.Uint4),
+        Value(name: DirectionalLightMask, type: ShaderValueType.Uint4),
+        Value(name: RangedLightMask, type: ShaderValueType.Uint4),
         Value(name: Exposure, type: ShaderValueType.Float),
         Value(name: LightScale, type: ShaderValueType.Float),
         Value(name: ShadePrograms, type: ShaderValueType.Uint),
