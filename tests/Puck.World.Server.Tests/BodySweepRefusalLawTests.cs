@@ -218,7 +218,7 @@ public sealed class BodySweepRefusalLawTests {
         var ball = fixture.JoinSeat();
 
         ball.Pose(pitchRadians: FixedQ4816.Zero, position: new FixedVector3(X: FixedQ4816.Zero, Y: (FixedQ4816.MaxValue - FixedQ4816.FromDouble(value: 0.1)), Z: FixedQ4816.Zero), rollRadians: FixedQ4816.Zero, yawRadians: FixedQ4816.Zero);
-        Assert.True(condition: ball.TryApplyRigidImpulse(impulse: new FixedVector3(X: FixedQ4816.Zero, Y: FixedQ4816.FromDouble(value: 4.5), Z: FixedQ4816.Zero), velocityCeiling: FixedQ4816.FromInteger(value: 1000L)));
+        Assert.True(condition: ball.TryApplyRigidImpulse(thrower: default,impulse: new FixedVector3(X: FixedQ4816.Zero, Y: FixedQ4816.FromDouble(value: 4.5), Z: FixedQ4816.Zero), velocityCeiling: FixedQ4816.FromInteger(value: 1000L)));
 
         var before = State(body: ball, fixture: fixture);
         var velocity = ball.RigidVelocity;

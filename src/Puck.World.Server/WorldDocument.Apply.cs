@@ -1816,8 +1816,10 @@ public sealed partial class WorldDocument {
                     !float.IsFinite(f: impulse.Impulse.X) ||
                     !float.IsFinite(f: impulse.Impulse.Y) ||
                     !float.IsFinite(f: impulse.Impulse.Z) ||
+                    // A commanded impulse has no thrower: a flight it starts strikes as the body itself.
                     !body.TryApplyRigidImpulse(
                         impulse: FixedVector3.FromVector3(value: impulse.Impulse),
+                        thrower: default,
                         velocityCeiling: Host.Population.RigidVelocityCeiling
                     )
                 ) {

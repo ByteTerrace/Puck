@@ -94,6 +94,7 @@ public sealed class BodyBroadphaseRadiusLawTests {
             program: program,
             programs: programs,
             maxSmoothError: FixedQ4816.Zero,
+            inertialMass: FixedQ4816.Zero,
             collider: (replaceKit ? null : collider)
         );
 
@@ -109,7 +110,8 @@ public sealed class BodyBroadphaseRadiusLawTests {
                 program: program,
                 programs: programs,
                 collider: collider,
-                maxSmoothError: FixedQ4816.Zero
+                maxSmoothError: FixedQ4816.Zero,
+                inertialMass: FixedQ4816.Zero
             );
         }
 

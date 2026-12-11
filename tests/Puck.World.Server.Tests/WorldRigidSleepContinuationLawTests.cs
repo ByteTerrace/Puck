@@ -382,7 +382,7 @@ public sealed class WorldRigidSleepContinuationLawTests {
         var speed = (((start - touching) + FixedQ4816.FromDouble(value: .2)) * FixedQ4816.FromInteger(value: 30));
 
         ball.Pose(position: (sleeper.FixedPosition - (FixedVector3.UnitX * start)), yawRadians: FixedQ4816.Zero, pitchRadians: FixedQ4816.Zero, rollRadians: FixedQ4816.Zero);
-        Assert.True(condition: ball.TryApplyRigidImpulse(impulse: (FixedVector3.UnitX * speed), velocityCeiling: FixedQ4816.FromInteger(value: 1000)));
+        Assert.True(condition: ball.TryApplyRigidImpulse(thrower: default,impulse: (FixedVector3.UnitX * speed), velocityCeiling: FixedQ4816.FromInteger(value: 1000)));
         Assert.Equal(1, population.SleepingRigidBodies);
         Step(definition: definition, population: population, tick: 1200);
         var separation = (sleeper.FixedPosition - ball.FixedPosition).Length;
