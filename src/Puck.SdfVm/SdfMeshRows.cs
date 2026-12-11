@@ -166,6 +166,28 @@ public sealed class SdfMeshRows {
     /// <param name="row">A row <see cref="FirstRowOf"/> or this method returned.</param>
     /// <returns>The row, or -1.</returns>
     public int NextRowOf(int row) => m_rowsByEntry.Next(row: row);
+    /// <summary>Adds every row whose draw may read one of a set of dynamic-transform slots: each row set with one as its
+    /// frame slot, each live row whose look's mesh has members (which read slots offset from its frame slot), and each
+    /// row a clip carries a copy of a row into. A superset: a reader judges each row it adds.</summary>
+    /// <param name="slots">The slots.</param>
+    /// <param name="slotEnd">One past the highest slot read.</param>
+    /// <param name="rows">The set the rows are added to.</param>
+    internal void AddRowsReading(GpuUploadRuns slots, int slotEnd, Puck.Abstractions.Collections.MarkedIndexSet rows) {
+        for (var run = 0; (run < slots.Count); run++) {
+            var end = Math.Min(val1: slotEnd, val2: (slots.Start(index: run) + slots.Length(index: run)));
+
+            for (var slot = Math.Max(val1: 0, val2: slots.Start(index: run)); (slot < end); slot++) {
+                for (var row = m_rowsBySlot.First(key: slot); (row >= 0); row = m_rowsBySlot.Next(row: row)) { _ = rows.Add(index: row); }
+            }
+        }
+        for (var entry = 0; (entry < EntryCount); entry++) {
+            if (!m_entries[entry].Live || (m_entries[entry].Look.Mesh is not { Members.IsEmpty: false })) { continue; }
+            for (var row = m_rowsByEntry.First(key: entry); (row >= 0); row = m_rowsByEntry.Next(row: row)) { _ = rows.Add(index: row); }
+        }
+        foreach (var clip in m_clips) {
+            for (var row = clip.Copies.Start; (row < (clip.Copies.Start + clip.Copies.Count)); row++) { _ = rows.Add(index: row); }
+        }
+    }
 
     /// <summary>Gets a row's allocation incarnation; zero means free.</summary>
     public ulong Occupancy(int row) => ((((uint)row) < ((uint)Count)) ? m_cells[row].Occupancy : 0);
