@@ -90,6 +90,14 @@ Read registers and spills from the driver's own statistics:
 
 Occupancy is a capacity measure. Compare dispatch time and work on the target device before changing a register budget or workgroup shape. For bake diagnosis, use `puck mesh audit` and a private cache to reproduce a cold run. [GPU measurement](../../../docs/rendering/sdf/handbook/performance.md)
 
+Comparing two kernel trees or two builds:
+
+- Swap kernels on one World with `world.shaders.reload <tree>`, where the tree is a copy of `src/Puck.SdfVm/Assets/Shaders` and `src/Puck.Shaders/Assets/Shaders` under one root (`git archive <commit> <both paths> | tar -x -C <root>`), and read only once `pgrep -x dxc` prints nothing: a reload compiles every shade unit again, and until they land the views pass runs its interpreted fallback, far slower.
+- The gallery's day moves the light, and a still view's lighting keeps settling after a reload. Set the day (`world.state.cell.set day $value 0.5`), wait a few hundred ticks, and judge a look only after the lighting has had its time.
+- A preset that runs dynamic resolution holds the frame by its grid, which hides a pass's gain. Take a pass or frame verdict with `world.render-scale auto off` (the benchmark's `--setting`), and read `world.render-scale` for the grid a frame time was bought at.
+- Arm compared benchmark runs at one tick (`--at 4800`): a warm store arms a route seconds after boot, and a checkout World's first forty seconds cost several times the CPU.
+- `world.residency`'s shadows line splits the shadows' GPU time by step (`gpu-steps`).
+
 For PIX or RenderDoc, select the capture tool before device creation and use `gpu.capture <path>`. Use a presented frame sequence for temporal defects and a settled capture for still comparisons. Name pass, view and resource in the lead's run request. [Verification](../verification/SKILL.md#readings-and-measurement)
 
 ## Other pages that own the detail
