@@ -249,11 +249,17 @@ public static partial class ExpressionSpelling {
             (arguments.Count == 1 || arguments[1].Name == "space")) {
             return new EmbedLiteral(embed.Value, arguments.Count == 2 ? ArgumentWord(arguments[1].Value) : null);
         }
-        if (IsFoldName(name) && arguments is [{ Name: null, Value: SourceName family }, { Name: null, Value: SourceLambda lambda }]) {
+        if (IsFoldName(name) && arguments is [{ Name: null, Value: SourceName family }, { Name: null, Value: SourceLambda lambda }, ..] &&
+            ((arguments.Count == 2) || ((arguments.Count == 3) && (arguments[2].Name == PerTickOption)))) {
             if (binder is not null || lambda.AdditionalParameters.Count != 0 || !IsBinderName(lambda.Binder)) {
                 throw new SyntaxException($"'{name}' binds one member and nests at most once");
             }
-            return new FoldCall(name, family.Name, lambda.Binder, ResolveSyntax(lambda.Body, lambda.Binder));
+            var perTick = ((arguments.Count == 3)
+                ? ((Ungrouped(arguments[2].Value) is Literal { Value: var members })
+                    ? PacedMembers(name: name, value: members)
+                    : throw new SyntaxException($"'{PerTickOption}:' takes a whole number of members, written as a number or a name bound to one"))
+                : 0);
+            return new FoldCall(name, family.Name, lambda.Binder, ResolveSyntax(lambda.Body, lambda.Binder), perTick);
         }
         if (IsReduceSugar(name) && arguments.Count >= 1) {
             return ResolveSyntaxReduction(name, arguments, binder);

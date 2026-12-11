@@ -13,10 +13,13 @@ public sealed partial class StateArena {
     /// A host-owned row exports its declaration alone, because its facet owns its values.
     /// <para>A cell whose five clock columns are all zero exports no <see cref="StateCellClock"/>, which is the
     /// same encoding <see cref="TryLoad"/> reads back.</para>
+    /// <para>A row the catalog generates (a pool's, a paced row's walk, <see cref="StatePace"/>) is not a section's
+    /// row: a pool travels in its own declaration, and a section reloaded from the export begins its walks afresh.
+    /// The arena's own snapshot and relayout carry them.</para>
     /// </remarks>
-    public IReadOnlyList<StateRow> ToRows() => ExportRows(includePoolRows: false);
+    public IReadOnlyList<StateRow> ToRows() => ExportRows(includeGenerated: false);
 
-    private IReadOnlyList<StateRow> ExportRows(bool includePoolRows) {
+    private IReadOnlyList<StateRow> ExportRows(bool includeGenerated) {
         var exported = new List<StateRow>(capacity: m_rows.Count);
 
         for (var rowOrdinal = 0; (rowOrdinal < m_layout.RowCount); rowOrdinal++) {
@@ -25,7 +28,7 @@ public sealed partial class StateArena {
             if (descriptor.Lane != StateLane.Document) {
                 continue;
             }
-            if (!includePoolRows && m_catalog.IsPoolRow(rowOrdinal: rowOrdinal)) {
+            if (!includeGenerated && (descriptor.Generated || m_catalog.IsPoolRow(rowOrdinal: rowOrdinal))) {
                 continue;
             }
 

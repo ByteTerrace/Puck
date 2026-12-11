@@ -49,12 +49,14 @@ public sealed record Instruction(ExpressionOp Operation, InstructionPayload? Pay
     /// <param name="family">The family or keyed row whose members are folded.</param>
     /// <param name="binder">The name the subprogram reads the current member by.</param>
     /// <param name="subprogram">The subprogram's index in <see cref="ExpressionProgram.Subprograms"/>.</param>
+    /// <param name="perTick">The most members a paced arg fold weighs a tick, or zero for a fold weighed at once.</param>
     /// <returns>The instruction.</returns>
-    public static Instruction Fold(ExpressionOp operation, string family, string binder, int subprogram) => new(
+    public static Instruction Fold(ExpressionOp operation, string family, string binder, int subprogram, int perTick = 0) => new(
         Operation: operation,
         Payload: new InstructionPayload.Fold(
             Binder: binder,
             Family: family,
+            PerTick: perTick,
             Subprogram: subprogram
         )
     );
@@ -172,10 +174,13 @@ public abstract record InstructionPayload {
     /// <param name="Binder">The name the subprogram reads the current member by, kept so the fold prints back
     /// in the spelling it was authored in.</param>
     /// <param name="Subprogram">The subprogram's index in <see cref="ExpressionProgram.Subprograms"/>.</param>
+    /// <param name="PerTick">For an arg fold, the most members it weighs a tick, its answer landing once the walk
+    /// completes (a paced fold, the whole source of a write into a paced row); zero weighs every member at once.</param>
     public sealed record Fold(
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Names)] string Family,
         [property: DocumentText("a lexical fold binding")] string Binder,
-        int Subprogram
+        int Subprogram,
+        int PerTick = 0
     ) : InstructionPayload;
     /// <summary>A live state cell or reserved rule channel.</summary>
     /// <param name="Name">The state row or reserved-channel name.</param>

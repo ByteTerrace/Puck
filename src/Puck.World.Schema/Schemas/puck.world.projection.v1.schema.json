@@ -17053,6 +17053,9 @@
         },
         "subprogram": {
           "type": "integer"
+        },
+        "perTick": {
+          "type": "integer"
         }
       },
       "required": [

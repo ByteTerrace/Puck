@@ -43,6 +43,7 @@ public sealed class ExpressionProgramJsonConverter : JsonConverter<ExpressionPro
                 result["family"] = fold.Family;
                 result["binder"] = fold.Binder;
                 result["subprogram"] = fold.Subprogram;
+                if (fold.PerTick != 0) { result["perTick"] = fold.PerTick; }
                 break;
             case InstructionPayload.State state:
                 result["name"] = StateChannelRefJsonConverter.ToNode(value: state.Name);
@@ -142,7 +143,8 @@ public sealed class ExpressionProgramJsonConverter : JsonConverter<ExpressionPro
                 Subprogram: Number(
                     node: obj["subprogram"],
                     member: "subprogram"
-                )
+                ),
+                PerTick: ((obj["perTick"] is { } perTick) ? Number(node: perTick, member: "perTick") : 0)
             ),
                 PayloadShape.State => StatePayload(
                 key: ((obj["key"] is { } key)
@@ -173,7 +175,7 @@ public sealed class ExpressionProgramJsonConverter : JsonConverter<ExpressionPro
         PayloadShape.Board => ["topology", "index"],
         PayloadShape.Call => ["subprogram"],
         PayloadShape.Constant => ["value"],
-        PayloadShape.Fold => ["family", "binder", "subprogram"],
+        PayloadShape.Fold => ["family", "binder", "subprogram", "perTick"],
         PayloadShape.State => ["name", "key"],
         PayloadShape.Vector => ["left", "right"],
         _ => [],
@@ -183,15 +185,16 @@ public sealed class ExpressionProgramJsonConverter : JsonConverter<ExpressionPro
     private static JsonNode MemberSchema(PayloadShape shape, string member, Func<Type, JsonNode> exportType) => ((shape, member) switch {
         (PayloadShape.Argument or PayloadShape.LetRead, "index") or (PayloadShape.Let, _) => new JsonObject { ["type"] = "integer" },
         (PayloadShape.State, "name" or "key") => exportType(arg: typeof(StateChannelRef)),
-        (_, "subprogram") => new JsonObject { ["type"] = "integer" },
+        (_, "subprogram") or (PayloadShape.Fold, "perTick") => new JsonObject { ["type"] = "integer" },
         (_, "value") => new JsonObject { ["type"] = "number" },
         (_, "left" or "right") => VectorOperandSchema(exportType: exportType),
         _ => new JsonObject { ["type"] = "string" },
     });
-    private static string[] RequiredMembers(PayloadShape shape) => ((shape == PayloadShape.State)
-        ? ["name"]
-        : PayloadMembers(shape: shape)
-    );
+    private static string[] RequiredMembers(PayloadShape shape) => shape switch {
+        PayloadShape.State => ["name"],
+        PayloadShape.Fold => ["family", "binder", "subprogram"],
+        _ => PayloadMembers(shape: shape),
+    };
     private static JsonObject VectorOperandSchema(Func<Type, JsonNode> exportType) => new() {
         ["type"] = "object",
         ["title"] = "ExpressionVectorOperand",

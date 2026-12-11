@@ -75,6 +75,52 @@ public sealed partial class StateArena {
         PrepareDigestCache();
         return CachedRowDigest(rowOrdinal: rowOrdinal);
     }
+    /// <summary>Returns one row's digest as the row stands now, inside an open scope as outside one: the value
+    /// <see cref="RowDigest"/> answers once the row's bytes settle, cached by the row's <see cref="RowGeneration"/>,
+    /// which moves on every mutation and rewind of the row, so a cached digest is the row's for as long as its
+    /// generation stands. What a reader keeps to prove later that a row's content is unchanged, in state that must
+    /// mean the same on every machine: the digest is a function of the row's content alone.</summary>
+    /// <param name="rowOrdinal">The row's catalog ordinal.</param>
+    /// <returns>The digest.</returns>
+    /// <remarks>A miss folds the row afresh and counts in <see cref="RowDigestFolds"/>; the cache belongs to one layout
+    /// and one key table, as <see cref="RowDigest"/>'s does.</remarks>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="rowOrdinal"/> addresses no row.</exception>
+    public ulong LiveRowDigest(int rowOrdinal) {
+        if (((uint)rowOrdinal) >= ((uint)m_layout.RowCount)) {
+            throw new ArgumentOutOfRangeException(actualValue: rowOrdinal, message: "The arena carries no row at that ordinal.", paramName: nameof(rowOrdinal));
+        }
+        if (!ReferenceEquals(objA: m_liveDigestLayout, objB: m_layout) || !ReferenceEquals(objA: m_liveDigestKeys, objB: m_keys)) {
+            m_liveDigestGenerations = new ulong[m_layout.RowCount];
+            m_liveDigests = new ulong[m_layout.RowCount];
+            m_liveDigestKnown = new bool[m_layout.RowCount];
+            m_liveDigestLayout = m_layout;
+            m_liveDigestKeys = m_keys;
+        }
+
+        var generation = m_rowGenerations[rowOrdinal];
+
+        if (m_liveDigestKnown[rowOrdinal] && (m_liveDigestGenerations[rowOrdinal] == generation)) {
+            return m_liveDigests[rowOrdinal];
+        }
+
+        var digest = FreshRowDigest(rowOrdinal: rowOrdinal);
+
+        RowDigestFolds++;
+        m_liveDigests[rowOrdinal] = digest;
+        m_liveDigestGenerations[rowOrdinal] = generation;
+        m_liveDigestKnown[rowOrdinal] = true;
+        return digest;
+    }
+    // Drops LiveRowDigest's cache: called by the two whole-arena resets that restart or adopt every row's generation
+    // (construction and Adopt), after which a cached generation no longer names the bytes it was folded from.
+    private void ForgetLiveDigests() => m_liveDigestLayout = null;
+    // LiveRowDigest's cache: a digest per row beside the generation it was folded at.
+    private ulong[] m_liveDigestGenerations = [];
+    private ulong[] m_liveDigests = [];
+    private bool[] m_liveDigestKnown = [];
+    private ArenaLayout? m_liveDigestLayout;
+    private CellKeyTable? m_liveDigestKeys;
+
     /// <summary>Samples the digest cache against the stored bytes, right after a <see cref="ComputeHash"/>: refolds
     /// the next row in rotation and compares it with its cached digest and version, and refolds the next segment in
     /// rotation from its rows' cached digests and compares it with the segment's own. A mismatch means a write moved

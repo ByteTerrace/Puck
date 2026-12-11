@@ -42,7 +42,7 @@ public sealed partial class StateArena {
 
         var carried = new List<StateRow>(capacity: m_rows.Count);
 
-        foreach (var row in ExportRows(includePoolRows: true)) {
+        foreach (var row in ExportRows(includeGenerated: true)) {
             if (catalog.TryResolve(
                 handle: out _,
                 lane: StateLane.Document,
@@ -227,5 +227,6 @@ public sealed partial class StateArena {
         ReleaseLaneTouches();
         ResetRowVersions(version: next);
         InstallBoardPlanes();
+        ForgetLiveDigests();
     }
 }

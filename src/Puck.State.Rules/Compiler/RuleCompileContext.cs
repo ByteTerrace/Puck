@@ -331,6 +331,9 @@ public class RuleCompileContext : IRuleCostContext {
     // The kind of the member the fold whose body is compiling visits, or null outside a fold body: what a key spelled
     // RuleFacts.FoldMemberKey reads.
     internal CellKind? FoldMember { get; set; }
+    // Whether the program compiling is the paced fold a paced write lands (RuleCompiler.ResolvePacedWrite): the one
+    // place a fold carrying `perTick` compiles, so a paced fold anywhere else is refused where it is compiled.
+    internal bool PacedFold { get; set; }
     internal RuleCompiler.LexicalBinding? LexicalBinding { get; set; }
 
     private ProgramGraph? m_programs;

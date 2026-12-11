@@ -1021,6 +1021,9 @@ public static partial class RuleCompiler {
             if (memberKind is not null) {
                 throw Malformed(detail: $"nests the fold '{fold.Family}' inside another; a fold nests at most once");
             }
+            if ((fold.PerTick != 0) && !context.PacedFold) {
+                throw Malformed(detail: $"paces the fold '{fold.Family}' ({PacedFoldShape}) where no paced row receives it: a paced fold is the whole source of a write into a paced row");
+            }
             if (((uint)fold.Subprogram) >= ((uint)expression.Subprograms.Count)) {
                 throw Malformed(detail: $"folds '{fold.Family}' through subprogram {fold.Subprogram}, which the program does not carry");
             }

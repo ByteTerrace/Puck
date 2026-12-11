@@ -782,6 +782,10 @@ public static partial class RuleCompiler {
                 verb: verb, window: window, write: write);
         }
 
+        if (IsPacedSource(expression: expression)) {
+            return ResolvePacedWrite(context: context, expression: expression!, key: key, liveRow: liveRow, row: row, rowName: rowName, ruleName: ruleName, verb: verb, write: write);
+        }
+
         var hasText = (text is not null);
         var isTextRow = (row.Kind == CellKind.Text);
 
