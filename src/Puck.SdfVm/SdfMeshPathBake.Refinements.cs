@@ -1,3 +1,5 @@
+using Puck.SignedDistance.Baking;
+
 namespace Puck.SdfVm;
 
 public sealed partial class SdfMeshPathBake {
@@ -195,8 +197,8 @@ public sealed partial class SdfMeshPathBake {
     });
 
     // What a final lattice holds while its slabs are sampled, before Prepare builds anything from them: a value and a
-    // material a sample (FinalLattice's two buffers), which is what a group's admission promises.
-    private static long SampledPeakOf(FinalLattice final) => checked(((long)final.Lattice.Samples) * (sizeof(float) + sizeof(int)));
+    // material a sample its band stores (FinalLattice.Samples), which is what a group's admission promises.
+    private static long SampledPeakOf(FinalLattice final) => SdfLatticeSamples.BytesOf(band: final.Band);
 
     // Ends a group's wait for its first stage (SdfMeshBakeBacklog counts the groups still on their way): at the stage's
     // queueing, or its refinement's, so a refinement waiting for room never reads as the pool's.
