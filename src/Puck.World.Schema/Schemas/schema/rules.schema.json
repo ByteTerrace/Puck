@@ -275,6 +275,14 @@
           "null"
         ],
         "default": null
+      },
+      "audience": {
+        "description": "The row whose readers the rule decides for, or null for a rule that decides for the authority. A rule that plays a seat\u0027s part (a computer at an empty chair) names that seat\u0027s row, and the compiler judges it as though it wrote that row: it refuses any read whose row withholds from a reader the named row admits (ReadsPastAudience). A family name pairs member by member with the members the rule\u0027s binding selects by its own key, so a sweep over every table reads each table\u0027s private rows for that table\u0027s seat alone.",
+        "type": [
+          "string",
+          "null"
+        ],
+        "default": null
       }
     },
     "required": [

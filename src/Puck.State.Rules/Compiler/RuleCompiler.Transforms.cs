@@ -126,27 +126,88 @@ public static partial class RuleCompiler {
         ArgumentNullException.ThrowIfNull(argument: writes);
         ArgumentNullException.ThrowIfNull(argument: context);
 
-        foreach (var (written, writtenMember) in writes) {
-            if (context.FindRowAt(rowOrdinal: written) is not { } target) {
-                continue;
-            }
+        var audiences = new List<(StateRowDeclaration Row, StateVisibility? Policy, int Member)>(capacity: writes.Count);
 
+        foreach (var (written, member) in writes) {
+            if (context.FindRowAt(rowOrdinal: written) is { } target) { audiences.Add(item: (target, target.Visibility, member)); }
+        }
+        if (FirstUnenclosed(context: context, reads: reads, audiences: audiences) is ({ } audience, { } source)) {
+            throw new RuleException(
+                detail: $"it writes '{audience.Row.Name}' ({DescribeAudience(visibility: audience.Policy)}) from '{source.Name}' ({DescribeAudience(visibility: source.Visibility)}), so what it writes would show '{source.Name}' to readers it withholds from; give '{audience.Row.Name}' an audience '{source.Name}' encloses, or disclose through a rule's own write",
+                refusal: code,
+                ruleName: ruleName
+            );
+        }
+    }
+    // The first pair of an audience and a read row one firing can reach together whose read policy does not enclose the
+    // audience's policy (StateVisibility.Encloses), or none. A member a binding's own key selects (a non-negative member)
+    // meets only the audience members of the same family index; a named row, or any member, meets them all.
+    private static ((StateRowDeclaration Row, StateVisibility? Policy, int Member)? Audience, StateRowDeclaration? Read) FirstUnenclosed(IReadOnlyList<(int Row, int Member)> reads, IReadOnlyList<(StateRowDeclaration Row, StateVisibility? Policy, int Member)> audiences, RuleCompileContext context) {
+        foreach (var audience in audiences) {
             foreach (var (read, readMember) in reads) {
-                if ((writtenMember >= 0) && (readMember >= 0) && (writtenMember != readMember)) {
+                if ((audience.Member >= 0) && (readMember >= 0) && (audience.Member != readMember)) {
                     continue;
                 }
                 if (context.FindRowAt(rowOrdinal: read) is not { } source) {
                     continue;
                 }
-
-                if (!StateVisibility.Encloses(audience: target.Visibility, policy: source.Visibility)) {
-                    throw new RuleException(
-                        detail: $"it writes '{target.Name}' ({DescribeAudience(visibility: target.Visibility)}) from '{source.Name}' ({DescribeAudience(visibility: source.Visibility)}), so what it writes would show '{source.Name}' to readers it withholds from; give '{target.Name}' an audience '{source.Name}' encloses, or disclose through a rule's own write",
-                        refusal: code,
-                        ruleName: ruleName
-                    );
+                if (!StateVisibility.Encloses(audience: audience.Policy, policy: source.Visibility)) {
+                    return (audience, source);
                 }
             }
+        }
+        return (null, null);
+    }
+    /// <summary>Refuses a rule that decides for an audience (<see cref="Rule.Audience"/>) and reads a row withholding from a
+    /// reader that audience admits. The audience is the readers the named row lists, as a row declaring
+    /// <c>readersFrom</c> that row admits them, so the rule may read a public row and a row private to the same readers,
+    /// and nothing private to anyone else. A family audience pairs each member with the members the rule's binding selects
+    /// by its own key at the same family index; a read of a named row, or of a member by any other key, is judged against
+    /// every member.</summary>
+    /// <param name="rule">The authored rule.</param>
+    /// <param name="compiled">The rule as compiled, every branch included, whose reads are judged.</param>
+    /// <param name="context">The compile context.</param>
+    /// <exception cref="RuleException">The audience names no declared row or family, or a read is not enclosed.</exception>
+    public static void RequireReadsWithinAudience(Rule rule, CompiledRule compiled, RuleCompileContext context) {
+        ArgumentNullException.ThrowIfNull(argument: rule);
+        ArgumentNullException.ThrowIfNull(argument: compiled);
+        ArgumentNullException.ThrowIfNull(argument: context);
+
+        if (rule.Audience is not { } audience) {
+            return;
+        }
+
+        var audiences = new List<(StateRowDeclaration Row, StateVisibility? Policy, int Member)>();
+
+        void Add(int ordinal, int member) {
+            if (context.FindRowAt(rowOrdinal: ordinal) is { } row) { audiences.Add(item: (row, new StateVisibility(Readers: [], ReadersFrom: row.Name.Value), member)); }
+        }
+
+        if ((context.FindRow(name: audience) is not null) && context.Catalog.TryResolve(handle: out var handle, lane: StateLane.Document, name: audience)) {
+            Add(ordinal: handle.Ordinal, member: -1);
+        } else if (CellName.TryParse(candidate: audience, name: out var familyName, reason: out _) && context.Catalog.TryGetFamily(family: out var family, name: familyName)) {
+            for (var index = 0; (index <= FamilySpan(family: family)); index++) {
+                var ordinal = ((family.Slots is { } slots) ? slots[index] : (family.FirstOrdinal + index));
+
+                if (ordinal >= 0) { Add(ordinal: ordinal, member: index); }
+            }
+        }
+        if (audiences.Count == 0) {
+            throw new RuleException(detail: $"its audience '{audience}' names no declared row or family", refusal: RuleRefusal.AudienceUnknown, ruleName: rule.Name);
+        }
+
+        var accesses = new List<CellAccess>();
+
+        compiled.CollectReads(into: accesses);
+
+        var reads = MemberScoped(accesses: accesses, rows: []).ToArray();
+
+        if (FirstUnenclosed(context: context, reads: reads, audiences: audiences) is ({ } target, { } source)) {
+            throw new RuleException(
+                detail: $"it decides for the readers '{target.Row.Name}' lists and reads '{source.Name}' ({DescribeAudience(visibility: source.Visibility)}), which withholds from some of them; read only rows those readers may read, or name an audience '{source.Name}' encloses",
+                refusal: RuleRefusal.ReadsPastAudience,
+                ruleName: rule.Name
+            );
         }
     }
 

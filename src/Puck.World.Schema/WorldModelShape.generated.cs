@@ -7437,6 +7437,7 @@ public static partial class WorldModelShape {
                 M("zones", typeof(global::System.Collections.Generic.IReadOnlyList<global::System.String>), typeof(global::Puck.State.Rule), "Zones", Read | Write, static value => ((global::Puck.State.Rule)value).Zones, kind: WorldNameKind.Zone, role: WorldNameRole.Names, facet: WorldExportFacet.Read),
                 M("poolForEach", typeof(global::Puck.State.RulePoolIteration), typeof(global::Puck.State.Rule), "PoolForEach", Read | Write, static value => ((global::Puck.State.Rule)value).PoolForEach),
                 M("maxFirings", typeof(global::System.Nullable<global::System.Int32>), typeof(global::Puck.State.Rule), "MaxFirings", Read | Write, static value => ((global::Puck.State.Rule)value).MaxFirings),
+                M("audience", typeof(global::System.String), typeof(global::Puck.State.Rule), "Audience", Read | Write, static value => ((global::Puck.State.Rule)value).Audience, kind: WorldNameKind.State, role: WorldNameRole.Names, facet: WorldExportFacet.Read),
             ],
             []),
         T(typeof(global::Puck.World.WorldScatterBounds), true, JsonTypeInfoKind.Object, null,

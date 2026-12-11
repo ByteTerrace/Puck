@@ -177,6 +177,7 @@ public static partial class RuleCompiler {
                 }
                 compiled = compiled with { Deferred = DeferredLocals(gateReads, localReads, compiledLocals.Length) };
             }
+            RequireReadsWithinAudience(rule: rule, compiled: compiled, context: context);
             finish?.Invoke(compiled);
             return compiled;
         } finally {

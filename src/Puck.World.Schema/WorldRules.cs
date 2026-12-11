@@ -19,6 +19,8 @@ namespace Puck.World;
 /// <param name="PoolForEach">A generation-aware lexical pool iteration, or none.</param>
 /// <param name="MaxFirings">The most bindings of one sweep that may fire (<see cref="Rule.MaxFirings"/>), or
 /// <see langword="null"/> for every binding.</param>
+/// <param name="Audience">The row or family whose readers the rule decides for (<see cref="Rule.Audience"/>), or
+/// <see langword="null"/> for the authority.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 [method: JsonConstructor]
 public sealed record WorldRule(
@@ -31,7 +33,8 @@ public sealed record WorldRule(
     IReadOnlyList<RuleLocal>? Locals = null,
     IReadOnlyList<string>? Zones = null,
     RulePoolIteration? PoolForEach = null,
-    int? MaxFirings = null
+    int? MaxFirings = null,
+    string? Audience = null
 ) : Rule(
     Name: Name,
     Effects: Effects,
@@ -41,7 +44,8 @@ public sealed record WorldRule(
     Locals: Locals,
     Zones: Zones,
     PoolForEach: PoolForEach,
-    MaxFirings: MaxFirings
+    MaxFirings: MaxFirings,
+    Audience: Audience
 ) {
     /// <summary>Initializes a world rule over an engine rule, adding the optional choice policy.</summary>
     /// <param name="rule">The engine rule.</param>
@@ -56,7 +60,8 @@ public sealed record WorldRule(
         Locals: rule.Locals,
         Zones: rule.Zones,
         PoolForEach: rule.PoolForEach,
-        MaxFirings: rule.MaxFirings
+        MaxFirings: rule.MaxFirings,
+        Audience: rule.Audience
     ) {
     }
 }
