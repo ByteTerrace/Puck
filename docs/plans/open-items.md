@@ -2185,6 +2185,19 @@ The frame thread's CPU work, largest first:
   - The pick map names only palette-slot materials
     (`WorldPickMapBuilder.Materials`), so `world.view.pick` on a derived
     material answers `materialName=none`.
+  - One frame beside a switch waits 65 to 78 ms in `present`
+    (`host.frames`' worst iterations) on Direct3D 12 and on Vulkan alike,
+    with no device memory block made, no pipeline created and no `long` line
+    from the pack. The cause is unknown: read it with a GPU capture of the
+    frames around `body.register suit 3` in the Moth lab
+    (`--capture-tool pix`), starting from what the frame submits when a
+    program upload and a mesh landing share it.
+  - A copy root's chunk of dynamic slots is never given back once taken
+    (`SdfSlotSeats`, the composition's `SeatRoots`), and a seat a segment
+    gave back can be taken again before the program that stops naming it is
+    adopted, so a frame can pose new rows under the old program's
+    instances. Seats want to be retired with the program that last read
+    them, as the region's words are.
 - [low] `SdfWorldResidency.EnsureTables` builds on the frame thread
   (unmeasured); `WorldViewGraphHost.CompleteFootprints` and screen binding
   (`WorldScreenDecals.Resolve`, `WorldScreenBinder.TryRippleOf`) run every
@@ -2564,6 +2577,24 @@ beside it.
   does `SdfLightingHold`'s coarsest rung. Check: the 2060's route holds
   device memory under its cap and the second loop matches the first;
   `host.memory families` names the owners first.
+- [high] **A restore the store declines for workspace memory loses the
+  mesh.** A published mesh whose planes were let go takes them back from its
+  store entry (`SdfMesh.Hold`); when the account has no room for the read's
+  workspace inside its patience (`SdfMeshStore.WorkspaceRefusal`, "waits for
+  workspace memory"), `Restorable.RunClaimed` ends the storage lost
+  (`src/Puck.SdfVm/SdfMesh.Restore.cs:381`) and the mesh's groups bake again,
+  though the refusal is a wait by its own name. A cold bake of the gallery or
+  the debug world on the RTX 2060 with other builds running loses two to seven
+  meshes a boot this way (`[sdf.mesh-bake] lost` in the log), each a bake paid
+  twice. The restore wants to ask again when the account has room, as a
+  deferred device block does (`GpuMemoryProvisioning.Defer`), and to end lost
+  only when the entry itself cannot be read. Check: a cold debug world boot
+  beside a solution build logs no `lost` line.
+- [low] The half gallery (`worlds/gallery/gallery-half.puck`) spawns its
+  stand-in peers at the origin, where it has no ground: `world.population 3`
+  leaves each falling without end (`body.where 4` reads a height a thousand
+  metres below the floor). Its spawn distribution wants a point on the
+  forecourt.
 - [high] **Host memory: the large object heap is mostly gaps** held open by a
   few long-lived arrays (4.4 GB managed, 2.8 GB LOH, about 0.2 GB live large
   objects on the 2060's player build). The rule is in
