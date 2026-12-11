@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Puck.Abstractions.Collections;
 using Puck.Abstractions.Gpu;
 
 namespace Puck.SdfVm;
@@ -74,7 +75,7 @@ public sealed partial class SdfMeshPathBake {
     // Brings the copy index to the frame's copies, comparing them at the positions the producer's journal names changed
     // since the last prepared frame (every position when it cannot prove that window). A narrow update moves each changed
     // position out of the keys its old layout filed it under and into those its new one does (KeysOf, the enumeration a
-    // rebuild files by), keeps every list ascending (MergeCopies), and touches the listed groups of each key whose list it
+    // rebuild files by), keeps every list ascending (ApplyCopyEdits), and touches the listed groups of each key whose list it
     // changed and of each instance a stand-in draws at before or after (TouchCopyKey): with the dormant forms, whose
     // change moves the whole revision, those lists are every input of DressedCopiesOf. A position the journal does not
     // name holds the layout it held (the journal's stable rows), and the positions past a smaller count leave every list.
@@ -266,16 +267,16 @@ public sealed partial class SdfMeshPathBake {
         }
         CountFixed(delta: (joining ? 1 : -1), layout: in layout);
     }
-    // Applies the recorded edits to their lists, touching the groups of each key whose list changed.
+    // Applies the recorded edits to their lists, each in one merge, touching the groups of each key whose list changed.
+    // A list left empty goes, unless it is a template instance's (m_templateInstances), as a rebuild leaves it.
     private void ApplyCopyEdits() {
         foreach (var (key, edit) in m_copyEdits) {
             var table = (key.Dynamic ? m_slotCopies : m_instanceCopies);
-            var exists = table.TryGetValue(key: key.Key, value: out var list);
 
+            _ = table.TryGetValue(key: key.Key, value: out var list);
             edit.Leaving.Sort();
             edit.Joining.Sort();
-            MergeCopies(into: m_mergedCopies, joining: edit.Joining, leaving: edit.Leaving, source: list);
-            if (!exists || !CollectionsMarshal.AsSpan(list: m_mergedCopies).SequenceEqual(other: CollectionsMarshal.AsSpan(list: list))) {
+            if (SortedEdits.Apply(into: m_mergedCopies, joining: CollectionsMarshal.AsSpan(list: edit.Joining), leaving: CollectionsMarshal.AsSpan(list: edit.Leaving), source: CollectionsMarshal.AsSpan(list: list))) {
                 if ((m_mergedCopies.Count == 0) && (key.Dynamic || !m_templateInstances.Contains(item: key.Key))) {
                     _ = table.Remove(key: key.Key);
                 } else if (list is null) {
@@ -284,7 +285,7 @@ public sealed partial class SdfMeshPathBake {
                     list.Clear();
                     list.AddRange(collection: m_mergedCopies);
                 }
-                if (exists || (m_mergedCopies.Count > 0)) { TouchCopyKey(key: key); }
+                TouchCopyKey(key: key);
             }
             edit.Leaving.Clear();
             edit.Joining.Clear();
@@ -292,27 +293,6 @@ public sealed partial class SdfMeshPathBake {
         }
         m_copyEdits.Clear();
         m_mergedCopies.Clear();
-    }
-    // Writes into `into` the ascending list `source` keeps once the copies leaving it go and those joining it come, each
-    // copy once; both edits are ascending. A copy that leaves and joins stays.
-    private static void MergeCopies(List<int>? source, List<int> leaving, List<int> joining, List<int> into) {
-        into.Clear();
-        var left = 0;
-        var joined = 0;
-
-        if (source is not null) {
-            foreach (var copy in source) {
-                while ((joined < joining.Count) && (joining[joined] < copy)) { Push(into: into, copy: joining[joined++]); }
-                while ((left < leaving.Count) && (leaving[left] < copy)) { left++; }
-                if ((left < leaving.Count) && (leaving[left] == copy)) { continue; }
-                Push(into: into, copy: copy);
-            }
-        }
-        while (joined < joining.Count) { Push(into: into, copy: joining[joined++]); }
-
-        static void Push(List<int> into, int copy) {
-            if ((into.Count == 0) || (into[^1] != copy)) { into.Add(item: copy); }
-        }
     }
     // Touches every listed group filed under a key whose copies changed (TouchCopies), and owes the demand a measure of
     // them where their copies now stand (m_demandCopyKeys).
