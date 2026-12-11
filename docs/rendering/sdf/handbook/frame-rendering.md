@@ -432,10 +432,13 @@ After a fall it holds for eight readings. It never falls below
 `SdfGpuWork.GpuShare` of the period, and never rises past the period short of a
 tenth less the frames' own GPU time at the adapter's highest clock
 (`SdfGpuWorkBudget.OwedCeilingOf`). While the frames' own work, uploads
-included, is over the period (`over-period:yes`), it stands at the floor
-optional work keeps (`SdfGpuWorkBudget.OwedFloorOf`): a frame at its period
-has no idle time to lend, and an owed unit past the floor still runs through the
-hold. An owed job must fit the owed allowance even with nothing queued; one past
+included, is over the period (`over-period:yes`), it stands at that floor
+(`SdfGpuWorkBudget.OwedFloorOf`): what a frame owes is part of how it looks,
+so it keeps a rate that finishes it, and a frame that already misses its
+refresh misses by more only while the work lasts. Optional work keeps one
+millisecond a period however full the frame is
+(`SdfGpuWorkBudget.LeastFrameSeconds`), which is what lets a view that stands
+over its period finish its lighting's history fill. An owed job must fit the owed allowance even with nothing queued; one past
 it (a lattice that never splits) holds the budget, and runs whole once the queue
 has drained and the owed credit, which accrues at the owed allowance's rate of
 wall time and which every owed job debits, has banked its price. So such a unit
@@ -531,7 +534,9 @@ With dynamic resolution on (`world.render-scale [view] auto`), one policy,
 view's floor and its render-scale ceiling. Every view owns its own controller,
 with its own history and a load source that reads only that view's submissions;
 `auto` without a view applies to the world's own player views (`world`,
-`world$2` on), and a camera or session view adapts only when a lever names it.
+`world$2` on). A camera or session view runs a controller of its own only when
+a lever names it; otherwise it follows the frame's, rendering the share of its
+ceiling the world's own view renders of its own, down to its own floor.
 `world.render-scale [view] pin <scale>` holds a view's grid instead, as a
 session pin that no load moves and that enters neither a save nor a replay;
 `auto` releases it, and the policy resumes from the pinned grid within one step.
@@ -545,8 +550,16 @@ allocates its views at three-quarter.
 Each fresh load sample moves the grid through one response: within 10% of its
 budget the grid holds, and outside it the grid moves toward the scale whose
 area meets the budget by at most a sixteenth of itself down or a thirty-second
-up. The sample is the view's GPU frame time against the display period, from
-the same pass timestamps `world.gpu-timing` reads; a present-paced swapchain
+up. The sample is the view's GPU frame time, from the same pass timestamps
+`world.gpu-timing` reads. A camera or session view is held to the display
+period. The world's own view answers for the whole frame: its budget is what
+the period leaves it (`WorldDynamicResolution.BudgetOf`), the period less a
+sixteenth of it and less the GPU time the frame spends outside that view, which
+is the frame's whole GPU time as the background budget measures it
+(`SdfGpuWorkBudget.FrameSeconds`: every view's renders and the residencies'
+uploads, the shadows among them) less the view's own mean, set so the top of
+the 10% band meets it. `world.render-scale` echoes the view's mean load and
+budget as `load-ms` and `budget-ms`. A present-paced swapchain
 reports every kept present as exactly its period, so only the GPU's time shows
 the headroom to raise the grid again. A device that times nothing falls back to
 the present interval. Without either timing source or a known display period,
@@ -787,59 +800,86 @@ spherical-harmonic coefficients per colour channel. The first map plane holds
 the lighting-visible stack for fog and projection; the second omits panels for
 reflections, where analytic angular rectangles preserve sharp highlights.
 The planes share one evaluation of each lit layer per texel. Discs never enter
-the environment. The payload is 65,536 bytes of map and 144 of coefficients,
-shared by every view and frame in flight (`SdfWorldTables.SkyEnvironment.cs`).
+the environment. The published payload is 65,536 bytes of map and 144 of
+coefficients, shared by every view and frame in flight, and a candidate pair of
+the same size sits beside it (`SdfWorldTables.SkyEnvironment.cs`).
 
 One `sdf.environment` graph instance per residency produces both buffers before
-its lighting consumers. It acquires the canonical observed view's panorama
+its lighting consumers, in four passes (`SdfSkyEnvironmentGraph`): `candidate`
+renders a changed sky into the candidate map, `reduce` reduces it to its
+coefficients, `publish` copies a candidate into the map the views read and
+reduces it into their coefficients in one dispatch, and `screens` reduces the
+acquired screen images. Only `publish` writes an exported buffer, so a candidate
+that is skipped leaves every view standing, and no reader sees a half-written
+map. It acquires the canonical observed view's panorama
 images through the existing graph reads. Independent image feeds remain current;
 world-derived images, including postprocessing chains, use their previous
 publication to break feedback through the environment. The usual view reads
 still demand those producers. Map and coefficients are separate named exports.
 The source identity is the producer's owner and completed sequence acquired
 with its image lease and fence. A changed publication or sampling map refreshes
-a lit panorama even when its packed sky parameters are unchanged. The CPU
-reference refuses panoramas; it supplies no invented image projection.
-Each pass's signature is the revision of what its buffer holds, which moves
-only with a submission the source owed, so a recording the frame's binding
-asks for again leaves the pass standing on the next frame.
+a lit panorama even when its packed sky parameters are unchanged.
+The candidate passes' signature moves with each candidate submitted and owed,
+the publication's with each publication submitted and owed, so a recording the
+frame's binding asks for again leaves the pass standing on the next frame. A
+pass asked to record with no such work dispatches nothing: its buffer is the
+tables', which holds its last write across frames and graphs.
 
 The irradiance volume lights its probes' open rays from the same map, never
-from a second render. The coefficient reduction, which reads the map the
-projection just wrote, copies its first plane back to the host
-(`SdfSkyEnvironmentRecorder`), and the tables make each completed copy a
-reading (`SdfSkyReading`): the map's mean radiance over each probe ray's
-solid angle and its brightest texel, carrying the projection's sequence and
-the label of the panorama images it read. `SdfWorldTables.SkyReading` is the
-one door the volume reads it through. It hands out only a copy of a
-projection the tables have not forgotten, whose label the frame's settled
-latch allows, and reports a newer reading owed while the copy held is not
-the latest submitted projection's or a projection is owed. While one is owed
-the volume reads `sky-reading-owed` among its settling terms, and a
-converging frame waits for it before draining. A capture records the
-reading's label in the volume's light, so a viewer losing a panorama's source
-withdraws the probes lit by it, as it does for an opening.
+from a second render. The publication, which writes the map, copies its first
+plane back to the host (`SdfSkyEnvironmentRecorder`), and the tables make each
+completed copy a reading (`SdfSkyReading`): the map's mean radiance over each
+probe ray's solid angle and its brightest texel, carrying the publication's
+sequence and the label of the panorama images it read.
+`SdfWorldTables.SkyReading` is the one door the volume reads it through. It
+hands out only a copy of a publication the tables have not forgotten, whose
+label the frame's settled latch allows, and reports a newer reading owed while
+the copy held is not the latest submitted publication's, a publication is owed,
+or a candidate's render or decision is outstanding. While one is owed the
+volume reads `sky-reading-owed` among its settling terms, and a converging
+frame waits for it before draining, so a converging view records a sky change
+once its candidate is decided. A capture records the reading's label in the
+volume's light, so a viewer losing a panorama's source withdraws the probes lit
+by it, as it does for an opening.
 
-For procedural layers, the host projects a changed lighting-visible candidate using the same packed
-layers, half-float map and solid-angle weights as the kernels. It compares the
-candidate with the last rendered coefficients: the largest absolute irradiance
-difference over every normal and RGB channel must reach 1/255 before the map
-and coefficients render again. The maximum is the extremum of each channel's
-quadratic on the unit sphere (`SdfSkyEnvironment.IrradianceDifference`).
-Sub-code changes accumulate against the rendered sky; camera-only changes and
-a still sky perform no projection. A kernel reload invalidates the held result.
+No sky is rendered on the host (`SdfSkyEnvironmentRefresh`). A change of the
+layers the lighting sees (`SdfSkyEnvironment.SameMap`) owes a candidate; the
+device renders and reduces it, and the reduction's nine coefficients come back
+to the host a frame or two later. The host compares them with the published
+map's: the largest absolute irradiance difference over every normal and RGB
+channel must reach one display code (1/255) of the published sky's brightness
+before the candidate is published, and a smaller one is skipped. The maximum is
+the extremum of each channel's quadratic on the unit sphere
+(`SdfSkyEnvironment.IrradianceDifference`), in double precision on the host,
+so the rule is the same on both backends and only the coefficients' float
+rounding differs between them. Sub-code changes accumulate against the
+published sky; camera-only changes and a still sky owe no candidate. At most
+one candidate is in flight or awaiting its publication: a change while one is
+decided waits for it, and a decided candidate is published before the next is
+rendered, so the candidate map a publication copies is the one it decided on.
+A sky that drifts with the same kinds of lit layers (a turning day, a sliding
+deck) stands on its latest candidate for `SdfSkyEnvironmentRefresh.DriftFrames`
+packs before its latest state is taken. A first render, a panorama (whose
+acquired source is an exact refresh input), a kernel reload, or a submission
+withdrawn, refused by its latch or left unproven publishes the candidate
+rendered in the same frame without a decision; the candidate sky stands, since
+it is derived from the packed sky alone. Each candidate carries a ticket, so
+coefficients of a candidate forgotten meanwhile are never decided on, and a
+copy that never arrives owes the candidate again.
 With ambient and reflection both zero, no sky-coloured fog, no haze and no
-physical transport consumer, even candidate projection is off. An authored fog
-colour does not read the map.
+physical transport consumer, no candidate is owed. An authored fog colour does
+not read the map.
 
-Each candidate counts `gpu.environment.projections` and 4,096
-`gpu.environment.projection-texels`; a sub-code candidate also counts
-`gpu.environment.skipped`. A rendered change dispatches the map once and its
-reduction once. An active lit layer counts one evaluation per map direction inside its
-mask and directional domain: stars and clouds exclude the horizon and lower
-hemisphere, and the aurora excludes directions below its lowest possible
-curtain. Every rendered map writes 8,192 map texels and nine coefficient texels.
-No dispatch runs on a skipped candidate.
+`world.counters sdf.residency.sky` counts the decisions, one a pack whose sky
+the map lights by (`decisions`), the candidates the device rendered
+(`candidates`), the sub-code ones among them (`skipped`), the publications
+(`published`) and the drifts the standing candidate stood for (`held`). A
+candidate dispatches the candidate map once and its reduction once; a
+publication dispatches once. An active lit layer counts one evaluation per map
+direction inside its mask and directional domain: stars and clouds exclude the
+horizon and lower hemisphere, and the aurora excludes directions below its
+lowest possible curtain. Every candidate writes 8,192 map texels and nine
+coefficient texels, and every publication 8,192 and nine more.
 The first map texel is integrated analytically as a constant and subtracted
 before quadrature, so a constant sky has exactly zero higher bands.
 
@@ -2296,7 +2336,10 @@ nothing; the far entry draws its rectangles at its authored rate. `world.rates`
 counts each entry's whole redraws (`shadow-<entry>.static`), shares
 (`.share`), rectangle redraws (`.live`) and holds (`.held`), once per world
 upload, and `world.residency`'s `shadows` line prints the shadow work's GPU
-time, the anchors and each entry's state, with its last whole redraw's measured
+time, that time by the step it went to (`gpu-steps`: a drawing's selection of
+its casters, the depth layer's raster, the exit layer's, the block bounds'
+reduction, the optical layer and what no step named, each a mean over the
+measured uploads), the anchors and each entry's state, with its last whole redraw's measured
 triangles and what ended its holds.
 
 ### The distant shadow map
@@ -2531,11 +2574,11 @@ upload's passes, and each view's node counts the work each of its passes
 (`sdf.world$mask` through `sdf.world$composite`) records, with no arming and no
 effect on the image: dispatches, indirect dispatches, barriers, pipeline and
 descriptor-set binds, push-constant bytes, descriptor writes and host-visible
-upload bytes. The upload has three passes: `fillers`, the fillers' first
+upload bytes. The upload's passes are `fillers`, the fillers' first
 transitions and clears, which only the first upload runs; `upload`, the regions'
-writes and copies; and `environment`, the CPU candidate projection that decides
-whether a procedural [map](#the-environment-map) needs refreshing. The separate
-`sdf.environment` graph node counts its map and coefficient dispatches, image
+writes and copies; and `still`, `pose` and `shadows`. The separate
+`sdf.environment` graph node counts its candidate, reduction, publication and
+screen dispatches ([the environment map](#the-environment-map)), image
 bindings, and kernel counter copies. Its named layer rows grow through the same
 completed-slot retirement and memory accounting as other graph passes.
 The `upload` pass follows each device's residency policy, so it is per-backend

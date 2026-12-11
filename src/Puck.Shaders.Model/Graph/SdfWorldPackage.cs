@@ -703,6 +703,7 @@ public static partial class SdfWorldPackage {
         Read(element: ShaderValueType.Uint, name: GlassTiles),
         Read(element: ShaderValueType.Uint2, name: ReflectionPixels),
         Written(element: ShaderValueType.Uint2, name: ReflectionPixelsWritten),
+        Written(element: ShaderValueType.Uint, name: ReflectionTilesWritten),
         .. Tables,
     ];
     /// <summary>Gets the fragment a native view runs as: one view's dispatch set, its scratch retained and counted, its

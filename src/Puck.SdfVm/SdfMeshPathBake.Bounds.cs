@@ -222,7 +222,7 @@ public sealed partial class SdfMeshPathBake {
                         for (var z = cz; (z < (cz + Size.Z)); z++) {
                             for (var y = cy; (y < (cy + Size.Y)); y++) {
                                 for (var x = cx; (x < (cx + Size.X)); x++) {
-                                    if (band.Stored(block: band.BlockOf(x: x, y: y, z: z))) { samples.Write(material: 0, value: fill, x: x, y: y, z: z); }
+                                    if (samples.StoresAt(x: x, y: y, z: z)) { samples.Write(material: 0, value: fill, x: x, y: y, z: z); }
                                 }
                             }
                         }

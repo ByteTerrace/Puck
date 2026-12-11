@@ -233,6 +233,32 @@ the full text):
   the agents' job, never the owner's (the owner's ruling). Its 16 GB is tight
   for a benchmark beside an agent session: Claude Code's memory reaper killed
   a `gallery` leg mid-route, so its benchmark runs with nothing else open.
+  - **Its performance campaign** is in the `merge:` commits on
+    `pair-desktop-2060` (look entries, copy seats, the bake's band and its cost
+    fix, probe placement by trace, field runs, the GPU's sky decision), each
+    message carrying its readings; the open work is the `perf` rows of
+    [the wave](wave.md#items), ranked by an engine-wide survey.
+  - **Owed readings:** a quiet cold waystation bake of the current head
+    against the build before the band, with `SdfMeshBakeReport.cs` copied from
+    the head into the base (outside the bake's identity), comparing
+    `[sdf.mesh-bake] done`'s `seconds`, `process-cpu` and `stages=`; the highland
+    walk of the current head against the build before the copy seats for
+    frame-thread produce p99; the waystation's
+    field bytes per tick, `sdf.residency.sky.*` and boot-to-lit; and the probe
+    lighting's look at walls and floors against a build before placement by
+    trace.
+  - **How to read them on this machine:** a World started with `measure` and
+    `paused`, resumed once `world.device-profile auto` ran, then
+    `world.benchmark run <route> settled required`, which waits 300 s at the
+    first pose for lighting and bakes and refuses after; re-arm it rather than
+    read an unsettled walk. A change to the bake's code moves the mesh
+    identity, so the build's first boot bakes cold: about 11-18 minutes for the
+    waystation and about 55 minutes for highland here, so time a cold bake
+    once per identity and judge walks on a warm cache. Compare bake stages only
+    between builds carrying the same `SdfMeshBakeReport` (nested stages count
+    once since the band's cost fix). A `[sdf.pack] long` line is written past
+    10 ms, so a count of them moves with cost as well as rate; read a counter
+    or a thread-time sample to tell which.
 - **Steam Machine:** client/server play, whose state is
   [a hosted world on a client](remote-content.md#beside-the-steps)'s loopback
   join. It also builds dedicated worlds of its own, each in `.puck` alone
@@ -1907,8 +1933,8 @@ The air's in-scatter:
   render sample a share: split its air at the camera sample's reach into a near
   part lit by `airLight` and a far part lit by the open sky the probe gather
   resolved (`sdfViewsSkyShareAt`), folded into the sky-reading weights before
-  packing (`sdfPackSampleAir`, `sdfSampleTransport`); the composite and
-  `sdf-world-views-reflections.comp.hlsl` stop multiplying by `airLight`.
+  packing (`sdfPackSampleAir`, `sdfSampleTransport`); the composite and the
+  reflection kernels (`sdfReflectInScatter`) stop multiplying by `airLight`.
   Waits for the screen-space reflection lane; forcing case: the valley seen
   from the nave at noon.
 

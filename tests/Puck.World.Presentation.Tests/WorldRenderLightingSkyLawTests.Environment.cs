@@ -26,22 +26,38 @@ public sealed partial class WorldRenderLightingSkyLawTests {
         var resolver = new WorldEnvironmentResolve(domains: new WorldValueDomainGuard());
         var refresh = new SdfSkyEnvironmentRefresh();
 
-        bool Owes(ulong tick) {
+        // One frame of the environment producer past the drift hold, its candidate's coefficients from the CPU reference in
+        // the device's place, landing for the decision once the frame is submitted.
+        SdfSkyEnvironmentWork Frame(ulong tick) {
             var mirror = ClientFixtures.StateMirror(definition: definition, engineTick: tick);
             var resolved = resolver.Resolve(definition: definition, mirror: mirror, revision: 0);
             var layers = new SdfSkyLayer[SdfSky.MaxLayers];
 
             resolved.Sky.Pack(lights: resolved.Lights, farDistance: WorldRenderFarDistance.Resolve(defaults: definition.Render), details: new SdfSkyDetails(), block: out var block, layers: layers);
             for (var frame = 0; (frame < SdfSkyEnvironmentRefresh.DriftFrames); frame++) { refresh.Advance(); }
-            return refresh.Owes(block: block, layers: layers);
+            var work = refresh.Owes(block: block, layers: layers);
+            var candidate = refresh.NextTicket;
+            var published = refresh.PublishedTicketOf(direct: ((work & SdfSkyEnvironmentWork.Candidate) != 0));
+
+            if ((work & SdfSkyEnvironmentWork.Candidate) != 0) { refresh.CandidateSubmitted(ticket: candidate); }
+            if ((work & SdfSkyEnvironmentWork.Publish) != 0) { refresh.PublishSubmitted(ticket: published); }
+            if ((work & SdfSkyEnvironmentWork.Candidate) != 0) {
+                var map = new Vector3[SdfSkyEnvironment.Texels];
+                var coefficients = new Vector3[SdfSkyEnvironment.CoefficientCount];
+
+                SdfSkyEnvironment.Render(block: block, layers: layers, map: map);
+                SdfSkyEnvironment.Project(coefficients: coefficients, map: map);
+                refresh.Decide(coefficients: coefficients, ticket: candidate);
+            }
+            return work;
         }
-        Assert.True(condition: Owes(tick: 0UL));
-        refresh.Rendered();
-        Assert.False(condition: Owes(tick: 1260UL));
-        Assert.True(condition: refresh.Projected);
+        Assert.Equal(expected: (SdfSkyEnvironmentWork.Candidate | SdfSkyEnvironmentWork.Publish), actual: Frame(tick: 0UL));
+        Assert.Equal(expected: SdfSkyEnvironmentWork.Candidate, actual: Frame(tick: 1260UL));
         Assert.True(condition: refresh.Skipped);
-        Assert.True(condition: Owes(tick: 20160UL));
+        Assert.Equal(expected: SdfSkyEnvironmentWork.Candidate, actual: Frame(tick: 20160UL));
         Assert.False(condition: refresh.Skipped);
+        Assert.True(condition: refresh.Decided);
+        Assert.Equal(expected: SdfSkyEnvironmentWork.Publish, actual: Frame(tick: 20160UL));
     }
     [Fact]
     public void RepeatedPanelsResolveTheirFieldsAndLayerControls() {

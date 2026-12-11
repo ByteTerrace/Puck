@@ -71,10 +71,18 @@ public enum SdfKernel {
     GlassProbes,
     /// <summary>The glass probe lookup's gathers, as <see cref="ViewsProbeGathers"/> for <see cref="GlassProbes"/>.</summary>
     GlassProbeGathers,
-    /// <summary>The reflection pass: each glossy pixel's mirror ray marched through the mesh target's depth, its hit read
-    /// from the preceding frame's history colour, into the reflection records views reads. Acquired only by a temporal
+    /// <summary>The reflection pass's tracing kernel: its prefilter step writes the preceding frame's history colour into
+    /// every level of the reflection colour, and its tracing step marches each glossy cell's mirror ray through the mesh
+    /// target's depth, its hit read from that colour, into the reflection records. Acquired only by a temporal
     /// view.</summary>
     ViewsReflections,
+    /// <summary>The reflection pass's tile survey, its first dispatch: each render tile listed where any of its pixels may
+    /// reflect the screen, and an unlisted tile's records and answers written empty. Acquired only by a temporal
+    /// view.</summary>
+    ViewsReflectionsTiles,
+    /// <summary>The reflection pass's answering kernel, its last dispatch: each glossy pixel's reflection from the records
+    /// of the cells about it, which views reads. Acquired only by a temporal view.</summary>
+    ViewsReflectionsAnswer,
     /// <summary>Shading the visibility records into the lit image, with no field query.</summary>
     Views,
     /// <summary>The views kernel with authored interpretation absent, for frames with no active program.</summary>
@@ -119,11 +127,15 @@ public enum SdfKernel {
     /// <summary>The glass reflections, on the glass interface: the screen-space mirror ray off each listed pixel's nearest
     /// pane face, which the glass shading pass dispatches over its tiles before it shades.</summary>
     GlassReflections,
-    /// <summary>The sky's environment map, the gradient in every texel's direction, dispatched by the residency's
-    /// <c>sdf.environment</c> graph producer when lighting-visible irradiance crosses one display code.</summary>
+    /// <summary>The sky's candidate environment map, the lit layers in every texel's direction, dispatched by the
+    /// residency's <c>sdf.environment</c> graph producer when the layers its lighting sees change.</summary>
     SkyEnvironment,
-    /// <summary>The environment map's reduction to its spherical-harmonic coefficients, dispatched after the map.</summary>
+    /// <summary>The candidate map's reduction to its spherical-harmonic coefficients, dispatched after the candidate, which
+    /// the host reads back to decide whether the change crosses one display code.</summary>
     SkyEnvironmentReduce,
+    /// <summary>The publication of a decided candidate: one dispatch copying the candidate map into the map the views read
+    /// and reducing it into their coefficients.</summary>
+    SkyEnvironmentPublish,
     /// <summary>One acquired-image reduction per bound screen, which direct lighting reads.</summary>
     ScreenEmission,
     /// <summary>Full-output reconstruction, whose pipeline is acquired only by reduced or variable views.</summary>

@@ -14,6 +14,9 @@ public sealed class WorldRenderViewResolution {
     public bool? Automatic { get; set; }
     /// <summary>The pinned scale, or zero for automatic choice.</summary>
     public float Pin { get; set; }
+    /// <summary>The scale the view was last resolved at (<c>WorldFramePresenter.ResolveResolution</c>), or zero before
+    /// its first frame: a view with no policy of its own still follows the frame's share and its own need.</summary>
+    public float Resolved { get; set; }
 }
 public sealed partial class WorldRenderSettings {
     private readonly Dictionary<string, WorldRenderViewResolution> m_renderViews = new(comparer: StringComparer.Ordinal);
@@ -127,14 +130,17 @@ public sealed partial class WorldRenderSettings {
         return (Governed(view: view) && ((m_defaultPin > 0f) || DynamicResolution));
     }
     /// <summary>The fraction of the output a view renders at now: the controller's current grid while the view adapts or
-    /// holds a pin, otherwise its ceiling.</summary>
+    /// holds a pin, otherwise the grid of the scale it was last resolved at, its ceiling before its first frame.</summary>
     /// <param name="view">The view's name.</param>
     /// <returns>The grid, as a fraction of the output on each axis.</returns>
     public double Grid(string view) {
-        var controller = Resolution(view: view).Controller;
+        var state = Resolution(view: view);
+        var controller = state.Controller;
         var ceiling = Ceiling(view: view);
 
-        return ((Enabled(view: view) && (controller.Grid > 0d)) ? controller.Grid : WorldDynamicResolution.GridOf(ceiling: ceiling, scale: ceiling));
+        return ((Enabled(view: view) && (controller.Grid > 0d))
+            ? controller.Grid
+            : WorldDynamicResolution.GridOf(ceiling: ceiling, scale: ((state.Resolved > 0f) ? Math.Min(val1: state.Resolved, val2: ceiling) : ceiling)));
     }
     /// <summary>Applies one parsed lever. An invalid pin is refused by name without changing any state.</summary>
     public bool SetResolution(string view, WorldRenderScaleOperation operation, float scale, out string? refusal) {

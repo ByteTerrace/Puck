@@ -58,8 +58,7 @@ A lab imports [lab-standard.puck](lab-standard.puck), one import that brings:
   avatar imports noclip ahead of its player, as the stage does, so noclip's kit
   selector reads before the suits'.
 - **A sky mode** ([lab-time.puck](lab-time.puck)): `day`, `night` or `active`,
-  booting in `day`. A lab's sky is never the debug world's 24-minute cycle by
-  default. Day holds the sky clock at noon and night at midnight, so a look or a
+  booting in `day`. A lab's sky never runs a day cycle by default. Day holds the sky clock at noon and night at midnight, so a look or a
   timing reading is judged under a pinned sky; active lets the lab's day cycle
   run from where it stands.
 
