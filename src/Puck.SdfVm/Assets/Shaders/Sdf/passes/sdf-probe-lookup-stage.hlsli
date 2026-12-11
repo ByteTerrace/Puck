@@ -169,8 +169,11 @@ void sdfProbeRepresentative(ViewportData view, uint viewIndex, int2 cell, uint2 
 #if !defined(SDF_VIEWS_OMIT_PROBES)
     if (all(cell >= 0) && all(cell < int2(sdfViewsProbeCells()))) {
         uint2 origin = (uint2(cell) * SDF_VIEWS_PROBE_RATE);
+        // Which of the cell's pixels want the lookup, a bit a rank from the centre outward: every pixel is tested at once,
+        // so a cell whose centre wants none (sky, a screen) waits on its records once rather than once a pixel.
+        uint wanting = 0u;
 
-        [loop] for (uint rank = 0u; ((rank < SdfProbeCellPixels) && (found.w == 0.0)); rank++) {
+        [unroll] for (uint rank = 0u; (rank < SdfProbeCellPixels); rank++) {
             uint candidate = sdfProbeOrder(rank);
             uint2 pixel = (origin + uint2((candidate % SDF_VIEWS_PROBE_RATE), (candidate / SDF_VIEWS_PROBE_RATE)));
             float3 surfacePoint;
@@ -179,10 +182,21 @@ void sdfProbeRepresentative(ViewportData view, uint viewIndex, int2 cell, uint2 
             float2 tolerance;
 
             if (all(pixel < dims) && sdfProbeWantedReceiver(view, pixel, viewIndex, viewMode, surfacePoint, normal, packedNormal, tolerance)) {
-                found = float4(surfacePoint, 1.0);
-                facing = normal;
-                place = candidate;
+                wanting |= (1u << rank);
             }
+        }
+        if (wanting != 0u) {
+            uint2 pixel;
+            float3 surfacePoint;
+            float3 normal;
+            uint packedNormal;
+            float2 tolerance;
+
+            place = sdfProbeOrder(firstbitlow(wanting));
+            pixel = (origin + uint2((place % SDF_VIEWS_PROBE_RATE), (place / SDF_VIEWS_PROBE_RATE)));
+            sdfProbeWantedReceiver(view, pixel, viewIndex, viewMode, surfacePoint, normal, packedNormal, tolerance);
+            found = float4(surfacePoint, 1.0);
+            facing = normal;
         }
     }
 #endif
@@ -500,12 +514,14 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
     }
     sdfProbeUnserved[groupLane] = 0u;
 
-    // Every cell's representative: each lane its own cell's, and the first lanes a cell of the ring each.
-    sdfProbeRepresentative(view, viewIndex, int2(cell), dims, viewMode, sdfProbeRingEntry(local));
-    if (groupLane < (SdfProbeRingCells - SdfProbeGroupCells)) {
-        int2 ring = sdfProbeRingCell(groupLane);
+    // Every cell's representative: each lane its own cell's, and the first lanes a cell of the ring each, through one call
+    // site so the kernel holds the search once.
+    [loop] for (uint searched = 0u; (searched < 2u); searched++) {
+        int2 offset = ((searched == 0u) ? local : sdfProbeRingCell(groupLane));
 
-        sdfProbeRepresentative(view, viewIndex, (int2(firstCell) + ring), dims, viewMode, sdfProbeRingEntry(ring));
+        if ((searched == 0u) || (groupLane < (SdfProbeRingCells - SdfProbeGroupCells))) {
+            sdfProbeRepresentative(view, viewIndex, (int2(firstCell) + offset), dims, viewMode, sdfProbeRingEntry(offset));
+        }
     }
     GroupMemoryBarrierWithGroupSync();
 
