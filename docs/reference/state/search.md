@@ -302,7 +302,7 @@ each seat's current score. Each ply maximizes the moving seat's own entry and
 never negates a reply, because one seat's gain isn't assumed to be another's
 loss. A max-n job searches the full window without pruning on another seat's
 bound and keeps no transposition table. `best.score` holds the root mover's own
-value. The Chinese checkers world in `worlds/parlor/` is a shipped example.
+value.
 
 ### Monte Carlo tree search
 

@@ -1,10 +1,12 @@
 # Puck Parlor
 
-Puck's first official asset package contains Chinese checkers,
-Hearts and Lineup, each with rules and AI authored in Puck DSL. The package is this
-folder and its [manifest](manifest.json); it needs no installer or NuGet package.
+Puck's first official asset package contains Hearts and Lineup, each with rules
+and AI authored in Puck DSL; its Chinese checkers is rebuilt as the game station's
+Sternhalma ([`worlds/standard/games/sternhalma/`](../../../worlds/standard/games/sternhalma/)).
+The package is this folder and its [manifest](manifest.json); it needs no installer
+or NuGet package.
 
-All three games inherit [parlor.basis.puck](parlor.basis.puck). It owns the
+Both games inherit [parlor.basis.puck](parlor.basis.puck). It owns the
 window, 60 Hz simulation, controls, seat rig, motion program, collision defaults,
 ground, and presentation theme. Each game owns its board, pieces, rules and AI,
 its local seat, and refines its camera, body capacity and piece-specific physics.
@@ -17,12 +19,11 @@ Puck composes each source with the shared source basis directly. From this
 directory, run any entry point without generating an intermediate document:
 
 ```text
-Puck.World --world chinese-checkers.puck
 Puck.World --world hearts.puck
 Puck.World --world lineup.puck
 ```
 
-Copy this folder as-is. `manifest.json` lists the shared basis, the three source
+Copy this folder as-is. `manifest.json` lists the shared basis, the two source
 entry points, and every supporting file. Every path is relative to this folder.
 The manifest is an inventory, not an executable world; pass a game's `.puck`
 source to Puck.
@@ -35,10 +36,8 @@ ignored local output and are not part of this package.
 
 ```text
 puck format --check .
-puck lint chinese-checkers.puck --strict
 puck lint hearts.puck --strict
 puck lint lineup.puck --strict
-puck compile chinese-checkers.puck --validate
 puck compile hearts.puck --validate
 puck compile lineup.puck --validate
 puck test .
@@ -56,23 +55,21 @@ The CLI test suite also runs every entry point listed in `manifest.json` through
 scenarios are examples, not an exhaustive independent oracle for every legal
 game position.
 
-The independent [Hearts](../../tests/Puck.World.Games.Tests/HeartsLawTests.cs) and
-[Chinese Checkers](../../tests/Puck.World.Games.Tests/ChineseCheckersLawTests.cs)
-law suites also load these package sources directly. They check legality
-against separate oracles and cover physical correction, complete AI play,
-and Hearts deck conservation across multiple hands.
+The independent [Hearts](../../tests/Puck.World.Games.Tests/HeartsLawTests.cs)
+law suite also loads the package's Hearts source directly. It checks legality
+against a separate oracle and covers physical correction, complete AI play,
+and deck conservation across multiple hands.
 
 Move pieces on the table. A settled physical arrangement is checked against the
 last accepted game position; an illegal arrangement does not advance the game.
 The authored tests exercise physical observations and AI through the real World.
 
-Chinese checkers supports adjacent moves and connected jump chains. Hearts has
+Hearts has
 four seats, deterministic deals, three-card passing, legal trick play, scoring,
 shooting the moon and a match to 100; its default is one human and three AI seats.
 Hearts is an open tabletop, and each AI reads only its own hand and public play.
 
-Chinese checkers sets its computer seat with the `aiSide` state slot, a
-zero-based seat number, and `-1` to disable AI. In Hearts, `heartsOptions[aiMask]` selects AI seats:
+In Hearts, `heartsOptions[aiMask]` selects AI seats:
 `0` gives four humans, `14` the default opponents and `15` four AI seats.
 
 ## Lineup

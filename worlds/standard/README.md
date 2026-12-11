@@ -405,6 +405,13 @@ Go ([`games/go/`](games/go/)) is two:
 | [`rules.puck`](games/go/rules.puck) | Go on a board of any size (19 by default): each table's board a member of a family over its own four-neighbour grid, the mailbox with pass and resign, captures and the no-suicide rule judged by board queries, exact simple ko, the Tromp-Taylor area count with komi, and the computer's play (`goComputer`, optional), which weighs a row of points a tick. |
 | [`station.puck`](games/go/station.puck) | Go on the game station: the full nineteen-line board on the glass in blocks of paints, Black at the near chair and White at the far, the computer at an empty chair's side, the last stone and each chair's cursor tinted, the count's areas shaded, the cancel button passing, the score lines. |
 
+Sternhalma, Chinese checkers ([`games/sternhalma/`](games/sternhalma/)), is two:
+
+| Library | What it hands a world |
+|---|---|
+| [`rules.puck`](games/sternhalma/rules.puck) | Sternhalma on the 121-hole star for two, three, four or six sides: each table's star a graph of its own, the mailbox judging a step or a chain of hops (one `boardHops` field from the moving marble), a marble kept inside its target point once there, the win and the move limit's draw, and the computer's play (`sternhalmaComputer`, optional), which weighs each marble's reach, a span of holes a tick, toward the deepest target hole its side has yet to fill. |
+| [`station.puck`](games/sternhalma/station.puck) | Sternhalma on the game station: the star on the glass, the marbles a holodeck pool posed by the rules, a place's side in its own colour at each of the four places, two sides or four by who sits down before the first move, the computer at every empty chair's side, the selected marble's reach and the last move lit, the score lines. |
+
 Sudoku ([`games/sudoku/`](games/sudoku/)) is three:
 
 | Library | What it hands a world |

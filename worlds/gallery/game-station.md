@@ -340,11 +340,25 @@ the board count as alive, so capture dead stones before passing. After the count
 each side's area is shaded on the board, and a pick starts the next game. The
 last stone played shows brighter.
 
+In Sternhalma (Chinese checkers), each place plays the point of the star nearest
+it with ten marbles in its own colour: cyan at the near chair, amber at the left,
+pink at the far and green at the right. A game is two sides, near and far, unless
+someone sits at the left or right place before its first move, when it is four;
+the computer plays every side whose chair stands empty. Pick one of your marbles
+on your turn to select it, and every hole it can reach lights: an empty hole a
+step away, or any hole a chain of hops over single marbles of any colour lands
+in. Pick a lit hole to move there, or another of your marbles to change the
+selection; the cancel button lets the selection go, or passes with nothing
+selected. A marble that reaches the opposite point may move within it but never
+leave it. The first side with all ten marbles in the opposite point wins, and
+the game is drawn after 1,200 moves. The last move's two holes show brighter, and a pick starts the next
+game once one is decided.
+
 ## From the console
 
 | To | Console line |
 |---|---|
-| Play a game | `station.game <i> chess`, `klondike`, `freecell`, `sudoku`, `crazy-eights`, `ticTacToe`, `checkers`, `hearts` or `go` (the station's number, 0 for the first, as every station command takes) |
+| Play a game | `station.game <i> chess`, `klondike`, `freecell`, `sudoku`, `crazy-eights`, `ticTacToe`, `checkers`, `hearts`, `go` or `sternhalma` (the station's number, 0 for the first, as every station command takes) |
 | Go back to choosing | `station.games <i>` |
 | Read every station's game and chooser | `world.state gameStationGame` (-1 while choosing), `gameStationBrowse`, `gameStationTitle`, `gameStationStatus` (one cell a station), `gameStationPipInkOf<i>` |
 | Read who sits where and their presses | `world.state gameStationChairOf<i>`, `gameStationEdgesOf<i>`, `gameStationPointerOf<i>`, `gameStationPressOf<i>` |
@@ -370,6 +384,8 @@ last stone played shows brighter.
 | Read a station's checkers | `world.state checkersTurn`, `checkersChain`, `checkersWinner`, `checkersWins1`, `checkersWins2`, `checkersDraws` (one cell a station), `world.state checkersCellOf<i>` (each square's piece), `checkersPieceCellOf<i>`, `checkersKingOf<i>`, `checkersLive` (which men and crowns stand) |
 | Play a station's Go | `go.move <i> <side> <point>` (side 1 Black, 2 White; point row * 19 + column, row 0 nearest the near chair and column 0 at its left), `go.pass <i> <side>`, `go.resign <i> <side>`, `go.new <i>` |
 | Read a station's Go | `world.state goTurn`, `goWinner`, `goPasses`, `goKo`, `goCaptures1`, `goCaptures2`, `goArea1`, `goArea2`, `goWins1`, `goWins2` (one cell a station), `world.state goBoard<i>` (each point's stone: 0 empty, 1 Black, 2 White) |
+| Play a station's Sternhalma | `sternhalma.move <i> <side> <from> <to>` (side 0 cyan, 1 amber, 3 pink, 4 green; holes numbered row by row from the near point's tip, each row from the near player's right), `sternhalma.pass <i> <side>`, `sternhalma.new <i>` |
+| Read a station's Sternhalma | `world.state sternhalmaTurn`, `sternhalmaWinner` (-1 playing, a side, 6 drawn), `sternhalmaMoves`, `sternhalmaSidesOf`, `sternhalmaRefusal`, `sternhalmaWins0` to `sternhalmaWins5` (one cell a station), `world.state sternhalmaBoard<i>` (each hole's marble plus one, 0 empty), `sternhalmaMarbleOf<i>` (each marble's hole) |
 
 ## Cost
 
@@ -458,5 +474,12 @@ the computer answering, the cancel button passing, a pick starting the next game
 the count shading each side's area), and [`go-tests.puck`](../debug/go-tests.puck)
 its rules on a five-line board: placing, refusals, capture at its own table,
 suicide, ko and its retaking, passes and the area count, resignation, a new game,
-and the computer capturing and opening. Run them with
+and the computer capturing and opening.
+[`sternhalma-station-tests.puck`](../debug/sternhalma-station-tests.puck) holds
+Sternhalma at the glass (the computer playing both empty chairs, a player at the
+left place making the game four sides, a pick selecting a
+marble and lighting its reach, a pick moving it, the cancel button, a pick starting
+the next game), and [`sternhalma-tests.puck`](../debug/sternhalma-tests.puck) its
+rules: steps, hop chains, refusals, the target point kept, the win, four sides,
+and the computer playing a game through to a win. Run them with
 `puck test <file> --reproduce --jobs 1`.

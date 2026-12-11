@@ -38,8 +38,9 @@ The discrete substrate shares `state.lattices` with physical fields. Declare a
 discrete cases—a `"box"` case exists too, for a 3-layer discrete board; the document's own
 `"field"` case is `WorldFieldTopology`, registered through `WorldJsonVocabulary`) and bind an
 integer/boolean row through `domain: { "$type": "cellsOf", "topology": "map", "empty": 0 }`. Only
-a `"field"` lattice creates physical field storage. A world may declare at most 64 topologies, including
-any number of named physical field regions within the aggregate byte budgets. Each discrete topology admits 4096 cells; a row of any domain may author a
+a `"field"` lattice creates physical field storage, and a world may declare any number of named physical field
+regions within the aggregate byte budgets. Each discrete topology admits 4096 cells, and a world's discrete
+topologies hold at most 262,144 cells together (`TopologyCompilation.MaxDocumentCells`); a row of any domain may author a
 capacity up to 4096 cells, and a slot or keys row that authors none gets 128. What all of a document's state may
 occupy together is one figure in bytes, `ArenaCapacity.MaxBytes` (64 MiB): the arena's layout measures every column
 at its full width, and a document that lays out past the ceiling is refused at the row that crossed. `world.state`

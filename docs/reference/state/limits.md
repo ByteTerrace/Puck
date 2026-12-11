@@ -79,7 +79,7 @@ A few rules apply to every limit on this page:
 |---|---|---|---|
 | Cells per topology or board | 4,096 | `TopologyCompilation.MaxCells` | [Topologies and boards](topologies.md) |
 | Directions and aliases per topology | 64 | `TopologyCompilation.MaxDirections` | [Topologies and boards](topologies.md) |
-| Topologies per document | 64 | `TopologyCompilation.MaxTopologies` | [Topologies and boards](topologies.md) |
+| Discrete cells across a document's topologies | 262,144 | `TopologyCompilation.MaxDocumentCells` | [Topologies and boards](topologies.md#limitations) |
 | Hex radius | 36, the largest radius whose cell count fits 4,096 | `TopologyCompilation.MaxHexRadius` | [Topologies and boards](topologies.md#hex-cells) |
 | Penrose inflations | 9 | `TilingGenerator.MaxPenroseInflations` | [Topologies and boards](topologies.md#generated-tilings) |
 | Cells in a board mask | 64 | `BoardMask.MaxCells` | [Topologies and boards](topologies.md#work-with-board-masks) |

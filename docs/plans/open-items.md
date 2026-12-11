@@ -5451,8 +5451,7 @@ rule VM.
    latches (`games/paddleball.puck`; medium).
 10. **Packages as worked examples**: a rules module with no setting, stamped as
     `use rules(...)` (`experimental/worlds/familiars/`; large).
-11. **Board tables II** on the `board(` primitive: Chinese checkers
-    (`experimental/worlds/parlor/chinese-checkers.puck`; medium); hex lines
+11. **Board tables II** on the `board(` primitive: hex lines
     (`games/hexlines.puck`; small); mancala (`games/mancala.puck`; small);
     backgammon, the first `chance` search node (`games/backgammon.puck`,
     `ArenaSearch.Chance.cs`; medium).

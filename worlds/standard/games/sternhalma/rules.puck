@@ -13,7 +13,7 @@
 //
 // One set of rules plays every table at once: each rule sweeps the tables (`forEach: sternhalmaGameOf`, `$member` a
 // table) or every table's marbles or a span of its holes, each table's board its member of the `sternhalmaBoard`
-// family over its own copy of the star (`sternhalmaHoles<t>`), so a move at one table wakes and costs that table
+// family over its own copy of the star, a graph of the same name, so a move at one table wakes and costs that table
 // alone.
 //
 // The star is a hexagon of 61 holes with a triangle of ten on each of its six sides. A hole sits at axial coordinates
@@ -39,8 +39,10 @@ let sternhalmaCoordinates = flatMap(
   r => map(
     filter(
       range(-8, 9),
-      q => (((((q >= -4) and (q <= 4)) ? 1 : 0) + (((r >= -4) and (r <= 4)) ? 1 : 0) +
-        ((((0 - q) - r) >= -4 and ((0 - q) - r) <= 4) ? 1 : 0)) >= 2)
+      q => (((((q >= -4) and (q <= 4)) ? 1 : 0) +
+        (((r >= -4) and (r <= 4)) ? 1 : 0) +
+        ((((0 - q) - r) >= -4 and ((0 - q) - r) <= 4) ? 1 : 0)) >=
+        2)
     ),
     q => [q, r]
   )
@@ -70,7 +72,10 @@ function sternhalmaPointOfCoordinates(q, r) = (r <= -5) ? 0 : ((q >= 5) ? 1 : ((
   ((q <= -5) ? 4 : (((q + r) <= -5) ? 5 : -1)))))
 let sternhalmaPointOf = map(sternhalmaCoordinates, c => sternhalmaPointOfCoordinates(c[0], c[1]))
 // Each point's ten holes, in hole order, and each point's tip, the hole of it farthest from the middle.
-let sternhalmaPointHoles = map(range(0, 6), p => filter(range(0, sternhalmaHoleCount), k => (sternhalmaPointOf[k] == p)))
+let sternhalmaPointHoles = map(
+  range(0, 6),
+  p => filter(range(0, sternhalmaHoleCount), k => (sternhalmaPointOf[k] == p))
+)
 let sternhalmaTips = [
   sternhalmaHoleAt(4, -8)
   sternhalmaHoleAt(8, -4)
@@ -79,20 +84,20 @@ let sternhalmaTips = [
   sternhalmaHoleAt(-8, 4)
   sternhalmaHoleAt(-4, -4)
 ]
-// The steps between two holes, and each hole's steps from the tip of each point: side s heads for the point 3 on, so a
-// marble's distance home is its hole's from that point's tip.
-function sternhalmaApart(a, b) = (
-  maximum(sternhalmaHoleQ[a] - sternhalmaHoleQ[b], sternhalmaHoleQ[b] - sternhalmaHoleQ[a]) +
-  maximum(sternhalmaHoleR[a] - sternhalmaHoleR[b], sternhalmaHoleR[b] - sternhalmaHoleR[a]) +
-  maximum(
-    (sternhalmaHoleQ[a] + sternhalmaHoleR[a]) - (sternhalmaHoleQ[b] + sternhalmaHoleR[b]),
-    (sternhalmaHoleQ[b] + sternhalmaHoleR[b]) - (sternhalmaHoleQ[a] + sternhalmaHoleR[a])
-  )
-) / 2
+// The steps between two holes the compiler knows. Side s heads for the point 3 on, so a marble's distance home is its
+// hole's steps from that point's tip (`sternhalmaHomeward<s>`).
+function sternhalmaApart(a, b) = (maximum(
+  sternhalmaHoleQ[a] - sternhalmaHoleQ[b],
+  sternhalmaHoleQ[b] - sternhalmaHoleQ[a]
+) + maximum(sternhalmaHoleR[a] - sternhalmaHoleR[b], sternhalmaHoleR[b] - sternhalmaHoleR[a]) + maximum(
+  (sternhalmaHoleQ[a] + sternhalmaHoleR[a]) - (sternhalmaHoleQ[b] + sternhalmaHoleR[b]),
+  (sternhalmaHoleQ[b] + sternhalmaHoleR[b]) - (sternhalmaHoleQ[a] + sternhalmaHoleR[a])
+)) /
+  2
 // A side's bit in a table's `sides`, and the sides two and four players take: the near and far points, and the left and
 // right ones with them.
-function sternhalmaSideBit(side) = (side == 0) ? 1 : ((side == 1) ? 2 : ((side == 2) ? 4 : ((side == 3) ? 8 :
-  ((side == 4) ? 16 : 32))))
+function sternhalmaSideBit(side) = (side == 0) ? 1 : ((side == 1) ? 2 : ((side == 2) ? 4 : ((side == 3) ? 8 : ((side ==
+  4) ? 16 : 32))))
 let sternhalmaTwoSides = 9
 let sternhalmaFourSides = 27
 // The most moves a game runs to before it is drawn.
@@ -121,6 +126,7 @@ let sternhalmaFields = [
   { name: "Phase", value: -1 }
   { name: "Weighing", value: -1 }
   { name: "WeighingGap", value: 0 }
+  { name: "Aim", value: -1 }
   { name: "Best", value: -1 }
   { name: "Choice", value: -1 }
 ]
@@ -129,15 +135,16 @@ let sternhalmaFields = [
 // away, or the marble would leave its target point.
 let sternhalmaRefusals = { none: 0, turn: 1, own: 2, occupied: 3, reach: 4, home: 5 }
 
-// Every table's star, expanded inside the world's `state` block: table t's `sternhalmaHoles<t>`, a graph of the 121
+// Every table's star, expanded inside the world's `state` block: table t's `sternhalmaBoard<t>`, a graph of the 121
 // holes joined along the six directions, `spacing` the distance between neighbouring holes in metres and `origin` the
-// star's middle in the frame of the placement that anchors it; and the families of every table's board and of the hops
-// each table's door and computer read off it.
+// star's middle in the frame of the placement that anchors it; and the families of every table's board, of the hops
+// each table's door and computer read off it, and of the holes a presentation lights for a selected marble (its own
+// hops, apart from the door's and the computer's).
 template sternhalmaHoles(count, spacing = 1, origin = [0, 0, 0]) {
   lattices [
     for index in range(0, count) {
       graph(
-        name: $"sternhalmaHoles{index}",
+        name: $"sternhalmaBoard{index}",
         origin: origin,
         cellSize: (spacing * 0.9),
         cells: map(
@@ -157,7 +164,10 @@ template sternhalmaHoles(count, spacing = 1, origin = [0, 0, 0]) {
           k => map(
             filter(
               range(0, 3),
-              d => (sternhalmaHoleAt(sternhalmaHoleQ[k] + sternhalmaDirections[d].q, sternhalmaHoleR[k] + sternhalmaDirections[d].r) >= 0)
+              d => (sternhalmaHoleAt(
+                sternhalmaHoleQ[k] + sternhalmaDirections[d].q,
+                sternhalmaHoleR[k] + sternhalmaDirections[d].r
+              ) >= 0)
             ),
             d => {
               from: $"h{k}"
@@ -172,6 +182,7 @@ template sternhalmaHoles(count, spacing = 1, origin = [0, 0, 0]) {
   families [
     { name: "sternhalmaBoard", size: count }
     { name: "sternhalmaReach", size: count }
+    { name: "sternhalmaHint", size: count }
   ]
 }
 
@@ -197,7 +208,8 @@ template sternhalmaState(count, sides = sternhalmaTwoSides, computers = 0, pace 
 
   table sternhalmaMarbleOf[count] as t capacity(60) bounds(-1..120) {
     for m in range(0, 60) {
-      $"{m}" = ((floor(sides / sternhalmaSideBit(floor(m / 10))) % 2) == 1) ? sternhalmaPointHoles[floor(m / 10)][m % 10] : -1
+      $"{m}" = ((floor(sides / sternhalmaSideBit(floor(m / 10))) % 2) == 1) ? sternhalmaPointHoles[floor(m / 10)][m % 10] :
+        -1
     }
   }
   table sternhalmaCodeOf[count] as t capacity(60) bounds(1..60) {
@@ -206,13 +218,20 @@ template sternhalmaState(count, sides = sternhalmaTwoSides, computers = 0, pace 
     }
   }
   for t in range(0, count) {
-    table $"sternhalmaBoard{t}": Int capacity(121) bounds(0..60) domain(cellsOf(topology: $"sternhalmaHoles{t}")) inverse(
+    table $"sternhalmaBoard{t}": Int capacity(121) bounds(0..60) domain(cellsOf(topology: $"sternhalmaBoard{t}")) inverse(
       tokens: $"sternhalmaMarbleOf{t}",
       codes: $"sternhalmaCodeOf{t}"
     )
   }
   for t in range(0, count) {
-    table $"sternhalmaReach{t}": Int capacity(121) bounds(-1..40) domain(cellsOf(topology: $"sternhalmaHoles{t}", empty: -1))
+    table $"sternhalmaReach{t}": Int capacity(121) bounds(-1..40) domain(
+      cellsOf(topology: $"sternhalmaBoard{t}", empty: -1)
+    )
+  }
+  for t in range(0, count) {
+    table $"sternhalmaHint{t}": Int capacity(121) bounds(-1..40) domain(
+      cellsOf(topology: $"sternhalmaBoard{t}", empty: -1)
+    )
   }
   // Each table's marbles as a sweep reads them, keyed by marble, and a span of its holes as the computer weighs them.
   table sternhalmaMarblesOf[count] capacity(60) = range(0, 60)
@@ -238,26 +257,22 @@ template sternhalmaState(count, sides = sternhalmaTwoSides, computers = 0, pace 
 // Whether side `side` plays at the table under `$member`.
 function sternhalmaPlays(side) = ((floor(sternhalmaSidesOf[$member] / sternhalmaSideBit(side)) % 2) == 1)
 // The side after `turn` that plays at the table under `$member`, counterclockwise round the star.
-function sternhalmaNext(turn) = sternhalmaPlays((turn + 1) % 6) ? ((turn + 1) % 6) : (
-  sternhalmaPlays((turn + 2) % 6) ? ((turn + 2) % 6) : (
-    sternhalmaPlays((turn + 3) % 6) ? ((turn + 3) % 6) : (
-      sternhalmaPlays((turn + 4) % 6) ? ((turn + 4) % 6) : (sternhalmaPlays((turn + 5) % 6) ? ((turn + 5) % 6) : turn)
-    )
-  )
-)
+function sternhalmaNext(turn) = sternhalmaPlays((turn + 1) % 6) ? ((turn + 1) % 6) :
+  (sternhalmaPlays((turn + 2) % 6) ? ((turn + 2) % 6) : (sternhalmaPlays((turn + 3) % 6) ? ((turn + 3) % 6) :
+    (sternhalmaPlays((turn + 4) % 6) ? ((turn + 4) % 6) : (sternhalmaPlays((turn + 5) % 6) ? ((turn + 5) % 6) : turn))))
 // The first side playing at the table under `$member`, nearest first.
 function sternhalmaFirst() = sternhalmaPlays(0) ? 0 : sternhalmaNext(0)
 // Whether the hole `to` is a neighbour of the hole `from` on the table under `$member`'s star.
-function sternhalmaAdjacent(from, to) = (
-  board(neighbour, sternhalmaBoard[$member], E)[from] == to or
+function sternhalmaAdjacent(from, to) = (board(neighbour, sternhalmaBoard[$member], E)[from] == to or
   board(neighbour, sternhalmaBoard[$member], NE)[from] == to or
   board(neighbour, sternhalmaBoard[$member], NW)[from] == to or
   board(neighbour, sternhalmaBoard[$member], W)[from] == to or
   board(neighbour, sternhalmaBoard[$member], SW)[from] == to or
-  board(neighbour, sternhalmaBoard[$member], SE)[from] == to
-)
+  board(neighbour, sternhalmaBoard[$member], SE)[from] == to)
 // Whether the table under `$member` is in play, the door open to the side to move.
-function sternhalmaLive() = (sternhalmaTable[$member] == 1 and sternhalmaWinner[$member] < 0 and sternhalmaClearing[$member] == 0)
+function sternhalmaPlaying() = (sternhalmaTable[$member] == 1 and
+  sternhalmaWinner[$member] < 0 and
+  sternhalmaClearing[$member] == 0)
 
 // The game's rules, once in the world whatever the number of tables, in the order a tick runs them: a rule reads what
 // the rules before it wrote this tick.
@@ -297,7 +312,9 @@ template sternhalmaGame() {
   rule "sternhalma-reach" {
     forEach: sternhalmaGameOf
     local from = sternhalmaFrom[$member]
-    when (sternhalmaTable[$member] == 1 and sternhalmaRequest[$member] != sternhalmaApplied[$member] and from >= 0 and
+    when (sternhalmaTable[$member] == 1 and
+      sternhalmaRequest[$member] != sternhalmaApplied[$member] and
+      from >= 0 and
       from < sternhalmaHoleCount)
     transform boardHops(row: sternhalmaReach[$member], board: sternhalmaBoard[$member], from: sternhalmaFrom[$member])
   }
@@ -315,11 +332,16 @@ template sternhalmaGame() {
     local target = (mark + 3) % 6
     local stays = (sternhalmaPointOfHole[from] ?? -1) != target or (sternhalmaPointOfHole[to] ?? -1) == target
     local refusal = (
-      ((not sternhalmaLive()) or mark != sternhalmaTurn[$member]) ? sternhalmaRefusals.turn : (
-        passing ? sternhalmaRefusals.none : (
-          (not own) ? sternhalmaRefusals.own : (
-            (not open) ? sternhalmaRefusals.occupied : (
-              (not reached) ? sternhalmaRefusals.reach : ((not stays) ? sternhalmaRefusals.home : sternhalmaRefusals.none)
+      ((not sternhalmaPlaying()) or mark != sternhalmaTurn[$member]) ? sternhalmaRefusals.turn :
+      (
+        passing ? sternhalmaRefusals.none :
+        (
+          (not own) ? sternhalmaRefusals.own :
+          (
+            (not open) ? sternhalmaRefusals.occupied :
+            (
+              (not reached) ? sternhalmaRefusals.reach :
+              ((not stays) ? sternhalmaRefusals.home : sternhalmaRefusals.none)
             )
           )
         )
@@ -351,8 +373,8 @@ template sternhalmaGame() {
       range(0, 10),
       i => (sternhalmaPointOfHole[sternhalmaMarbleOf[$member][mover * 10 + i] ?? 0] ?? -1) == ((mover + 3) % 6)
     )
-    when (sternhalmaLive() and sternhalmaResult[$member] == 1 and
-      (home == 10 or sternhalmaMoves[$member] >= sternhalmaMoveLimit))
+    when sternhalmaPlaying() and sternhalmaResult[$member] == 1 and (home == 10 or
+        sternhalmaMoves[$member] >= sternhalmaMoveLimit)
     sternhalmaWinner[$member] = (home == 10) ? mover : 6
     for side in range(0, 6) {
       if home == 10 and mover == side {
@@ -368,45 +390,41 @@ template sternhalmaGame() {
   }
 }
 
-// The steps between the hole `x` (a runtime value) and the hole `h` (one the compiler knows).
-function sternhalmaApartFrom(x, h) = (
-  maximum(sternhalmaQ[x] - sternhalmaHoleQ[h], sternhalmaHoleQ[h] - sternhalmaQ[x]) +
-  maximum(sternhalmaR[x] - sternhalmaHoleR[h], sternhalmaHoleR[h] - sternhalmaR[x]) +
+// The steps between two holes the rule reads at run time, from the rows of their coordinates.
+function sternhalmaStepsApart(x, y) = (maximum(sternhalmaQ[x] - sternhalmaQ[y], sternhalmaQ[y] - sternhalmaQ[x]) +
+  maximum(sternhalmaR[x] - sternhalmaR[y], sternhalmaR[y] - sternhalmaR[x]) +
   maximum(
-    (sternhalmaQ[x] + sternhalmaR[x]) - (sternhalmaHoleQ[h] + sternhalmaHoleR[h]),
-    (sternhalmaHoleQ[h] + sternhalmaHoleR[h]) - (sternhalmaQ[x] + sternhalmaR[x])
-  )
-) / 2
-// How far the hole `x` lies from the nearest hole of side `side`'s target point on the table under `$member` that none
-// of its own marbles fills: a marble outside its target heads for the hole it can still fill, not for the tip. A hole the
-// other side's marble stands in counts as unfilled, since that marble is on its way out.
-function sternhalmaGap(x, side) = minimum(
-  sternhalmaPointHoles[(side + 3) % 6],
-  h => (((sternhalmaBoard[$member][h] ?? 0) == 0 or floor(((sternhalmaBoard[$member][h] ?? 0) - 1) / 10) != side) ?
-    sternhalmaApartFrom(x, h) : 99)
-)
-// How much a move brings a marble of side `side` home, from the hole `from` (its gap `gap`) to the hole `to`: a marble
-// outside its target point the steps it closes on the nearest hole it can fill, or entering the point the whole of that
-// gap and a step more; a marble inside it the steps it goes deeper toward the tip, freeing the holes behind it for the
-// rest; and a marble may not leave it. Every move the computer makes closes some of this, so a game cannot cycle: either a
-// marble enters the point or the marbles outside it, and those inside, lie nearer than before.
-function sternhalmaGain(side, from, to, gap) = (
-  ((sternhalmaPointOfHole[from] ?? -1) == ((side + 3) % 6)) ? (
-    ((sternhalmaPointOfHole[to] ?? -1) == ((side + 3) % 6)) ?
-      ($"sternhalmaHomeward{side}"[from] - $"sternhalmaHomeward{side}"[to]) : -99
-  ) : (
-    ((sternhalmaPointOfHole[to] ?? -1) == ((side + 3) % 6)) ? (gap + 1) : (gap - sternhalmaGap(to, side))
-  )
-)
+    (sternhalmaQ[x] + sternhalmaR[x]) - (sternhalmaQ[y] + sternhalmaR[y]),
+    (sternhalmaQ[y] + sternhalmaR[y]) - (sternhalmaQ[x] + sternhalmaR[x])
+  )) /
+  2
+// The hole of side `side`'s target point its marbles outside the point head for this turn at the table under `$member`:
+// the deepest (nearest the tip) that none of its own marbles fills, an empty one before one another side's marble still
+// stands in. Packed as a key, its hole in the low seven bits; the minimum key is the aim.
+function sternhalmaAimKey(side, h) = (((sternhalmaBoard[$member][h] ?? 0) == 0) ? (($"sternhalmaHomeward{side}"[h] *
+  128) +
+  h) : ((floor(((sternhalmaBoard[$member][h] ?? 0) - 1) / 10) != side) ? (((8 + $"sternhalmaHomeward{side}"[h]) * 128) +
+  h) : 65535))
+// How much a move brings a marble of side `side` home, from the hole `from` (its distance `gap` from the turn's aim) to
+// the hole `to`: a marble outside its target point the steps it closes on the aim, or entering the point that whole
+// distance and a step more; a marble inside it the steps it goes deeper toward the tip, freeing the holes behind it for
+// the rest; and a marble may not leave it. A game cannot cycle: the marbles inside the point only grow in number or go
+// deeper, and between those moves the aim stands still, so every other move the computer makes closes on it.
+function sternhalmaGain(side, from, to, gap) = (((sternhalmaPointOfHole[from] ?? -1) == ((side + 3) % 6)) ? (((sternhalmaPointOfHole[to] ??
+    -1) ==
+    ((side + 3) % 6)) ? ($"sternhalmaHomeward{side}"[from] - $"sternhalmaHomeward{side}"[to]) :
+    -99) :
+  (((sternhalmaPointOfHole[to] ?? -1) == ((side + 3) % 6)) ? (gap + 1) : (gap -
+    sternhalmaStepsApart(to, sternhalmaAim[$member]))))
 // What a move is worth to the computer: what it brings a marble home, most of all, then how far behind the marble stood
 // (so a straggler goes before a leader on a tie), and a small spread from the holes and the move number, which breaks the
 // remaining ties without favouring a side of the board. A move that brings nothing home is worth less than 256, so the
 // computer passes rather than shuffle once no marble can go forward.
-function sternhalmaWorth(side, from, to, moves, gain) = (
-  (gain * 256) + ($"sternhalmaHomeward{side}"[from] * 8) + (((from * 7) + (to * 13) + (moves * 5)) % 7)
-)
+function sternhalmaWorth(side, from, to, moves, gain) = ((gain * 256) +
+  ($"sternhalmaHomeward{side}"[from] * 8) +
+  (((from * 7) + (to * 13) + (moves * 5)) % 7))
 // Whether side `side` may be choosing a move at the table under `$member`: a computer playing it thinks while this holds.
-function sternhalmaThinks(side) = (sternhalmaLive() and
+function sternhalmaThinks(side) = (sternhalmaPlaying() and
   sternhalmaTurn[$member] == side and
   sternhalmaClock[$member] >= sternhalmaPace[$member] and
   sternhalmaRequest[$member] == sternhalmaApplied[$member])
@@ -428,32 +446,46 @@ template sternhalmaComputer() {
 
     rule $"sternhalma-computer-reset-{side}" {
       forEach: sternhalmaGameOf
-      when (floor(sternhalmaComputers[$member] / bit) % 2) == 1 and sternhalmaThinks(side) and sternhalmaPhase[$member] < 0
+      local aim = minimum(sternhalmaPointHoles[(side + 3) % 6], h => sternhalmaAimKey(side, h))
+      when ((floor(sternhalmaComputers[$member] / bit) % 2) == 1 and
+        sternhalmaThinks(side) and
+        sternhalmaPhase[$member] < 0)
       sternhalmaPhase[$member] = 0
       sternhalmaBest[$member] = -1
       sternhalmaChoice[$member] = -1
+      sternhalmaAim[$member] = (aim < 65535) ? (aim % 128) : sternhalmaPointHoles[(side + 3) % 6][0]
     }
     // The first steps of a marble's weighing: its hole taken up, then its hops off the board and its steps into the
     // empty holes beside it, written as one hop.
     rule $"sternhalma-computer-take-{side}" {
       forEach: sternhalmaGameOf
       local marble = (side * 10) + floor(sternhalmaPhase[$member] / sternhalmaWeighSteps)
-      when ((floor(sternhalmaComputers[$member] / bit) % 2) == 1 and sternhalmaThinks(side) and
-        sternhalmaPhase[$member] >= 0 and sternhalmaPhase[$member] < (10 * sternhalmaWeighSteps) and
+      when ((floor(sternhalmaComputers[$member] / bit) % 2) == 1 and
+        sternhalmaThinks(side) and
+        sternhalmaPhase[$member] >= 0 and
+        sternhalmaPhase[$member] < (10 * sternhalmaWeighSteps) and
         (sternhalmaPhase[$member] % sternhalmaWeighSteps) == 0)
       sternhalmaWeighing[$member] = sternhalmaMarbleOf[$member][marble] ?? -1
     }
     rule $"sternhalma-computer-hops-{side}" {
       forEach: sternhalmaGameOf
       local from = sternhalmaWeighing[$member]
-      when ((floor(sternhalmaComputers[$member] / bit) % 2) == 1 and sternhalmaThinks(side) and
-        sternhalmaPhase[$member] >= 0 and sternhalmaPhase[$member] < (10 * sternhalmaWeighSteps) and
-        (sternhalmaPhase[$member] % sternhalmaWeighSteps) == 1 and from >= 0)
-      transform boardHops(row: sternhalmaReach[$member], board: sternhalmaBoard[$member], from: sternhalmaWeighing[$member])
-      sternhalmaWeighingGap[$member] = sternhalmaGap(from, side)
+      when ((floor(sternhalmaComputers[$member] / bit) % 2) == 1 and
+        sternhalmaThinks(side) and
+        sternhalmaPhase[$member] >= 0 and
+        sternhalmaPhase[$member] < (10 * sternhalmaWeighSteps) and
+        (sternhalmaPhase[$member] % sternhalmaWeighSteps) == 1 and
+        from >= 0)
+      transform boardHops(
+        row: sternhalmaReach[$member],
+        board: sternhalmaBoard[$member],
+        from: sternhalmaWeighing[$member]
+      )
+      sternhalmaWeighingGap[$member] = sternhalmaStepsApart(from, sternhalmaAim[$member])
       for direction in sternhalmaDirections {
-        if board(neighbour, sternhalmaBoard[$member], direction.name)[from] >= 0 and
-          (sternhalmaBoard[$member][board(neighbour, sternhalmaBoard[$member], direction.name)[from]] ?? 0) == 0 {
+        if board(neighbour, sternhalmaBoard[$member], direction.name)[from] >= 0 and (
+            sternhalmaBoard[$member][board(neighbour, sternhalmaBoard[$member], direction.name)[from]] ?? 0
+          ) == 0 {
           sternhalmaReach[$member][board(neighbour, sternhalmaBoard[$member], direction.name)[from]] = 1
         }
       }
@@ -467,15 +499,19 @@ template sternhalmaComputer() {
       local reached = step >= 2 and to < sternhalmaHoleCount and from >= 0 and (sternhalmaReach[$member][to] ?? -1) >= 1
       local gain = reached ? sternhalmaGain(side, from, to, sternhalmaWeighingGap[$member]) : -99
       local worth = (gain > 0) ? sternhalmaWorth(side, from, to, sternhalmaMoves[$member], gain) : -1
-      when ((floor(sternhalmaComputers[$member] / bit) % 2) == 1 and sternhalmaThinks(side) and
-        sternhalmaPhase[$member] < (10 * sternhalmaWeighSteps) and worth > sternhalmaBest[$member])
+      when ((floor(sternhalmaComputers[$member] / bit) % 2) == 1 and
+        sternhalmaThinks(side) and
+        sternhalmaPhase[$member] < (10 * sternhalmaWeighSteps) and
+        worth > sternhalmaBest[$member])
       sternhalmaBest[$member] = worth
       sternhalmaChoice[$member] = (worth * 65536) + ((marble % 10) * 256) + to
     }
     rule $"sternhalma-computer-turn-{side}" {
       forEach: sternhalmaGameOf
-      when ((floor(sternhalmaComputers[$member] / bit) % 2) == 1 and sternhalmaThinks(side) and
-        sternhalmaPhase[$member] >= 0 and sternhalmaPhase[$member] < (10 * sternhalmaWeighSteps))
+      when ((floor(sternhalmaComputers[$member] / bit) % 2) == 1 and
+        sternhalmaThinks(side) and
+        sternhalmaPhase[$member] >= 0 and
+        sternhalmaPhase[$member] < (10 * sternhalmaWeighSteps))
       sternhalmaPhase[$member] += 1
     }
     rule $"sternhalma-computer-move-{side}" {
@@ -483,7 +519,8 @@ template sternhalmaComputer() {
       local choice = sternhalmaChoice[$member]
       local marble = (side * 10) + floor((choice % 65536) / 256)
       local forward = sternhalmaBest[$member] >= 256
-      when ((floor(sternhalmaComputers[$member] / bit) % 2) == 1 and sternhalmaThinks(side) and
+      when ((floor(sternhalmaComputers[$member] / bit) % 2) == 1 and
+        sternhalmaThinks(side) and
         sternhalmaPhase[$member] == (10 * sternhalmaWeighSteps))
       sternhalmaMark[$member] = side
       sternhalmaFrom[$member] = forward ? (sternhalmaMarbleOf[$member][marble] ?? -1) : -1

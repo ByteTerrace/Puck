@@ -1256,6 +1256,67 @@ Values: `goRefusals`, `goFields`, `goWeighSpan`, `goEdge`, `goWeighVisits`, `goR
 
 Values: `goStationSize`, `goStationPoints`, `goStationSpacing`, `goStationMargin`, `goStationReach`, `goStationLeft`, `goStationNear`, `goStationStone`, `goStationLine`, `goStationStar`, `goStationRound`, `goStationStars`, `goStationSkin`, `goStationLift`, `goStationTop`, `goStationBlockColumns`, `goStationBlockRows`, `goStationBlocks`, `goStationNearScore`, `goStationFarScore`, `goStationLook`, `goStationMarks`, `goStationCodes`, `goStationLineTexts`.
 
+## games/sternhalma/rules.puck
+
+| Declaration | What it does |
+|---|---|
+| `sternhalmaHoleAt(q, r)` | The hole at (q, r), or -1 off the star. |
+| `sternhalmaPointOfCoordinates(q, r)` | The point a hole lies in, or -1 for the middle hexagon. |
+| `sternhalmaApart(a, b)` | The steps between two holes the compiler knows. |
+| `sternhalmaSideBit(side)` | A side's bit in a table's 'sides', and the sides two and four players take: the near and far points, and the left and right ones with them. |
+| `sternhalmaHoles(count, spacing = 1, origin = [0, 0, 0])` | Every table's star, expanded inside the world's 'state' block: table t's 'sternhalmaBoard<t>', a graph of the 121 holes joined along the six directions, 'spacing' the distance between neighbouring holes in metres and 'origin' the star's middle in the frame of the placement that anchors it; and the families of every table's board, of the hops each table's door and computer read off it, and of the holes a presentation lights for a selected marble (its own hops, apart from the door's and the computer's). |
+| `sternhalmaState(count, sides = sternhalmaTwoSides, computers = 0, pace = 30, playing = 1)` | Sternhalma's state for 'count' tables, inside the world's 'state.world' block: the tables, each playing from the start unless 'playing' is 0, the sides 'sides' names (two by default); each table's state as one row a field; each table's marbles (where each stands, and the number each holds on the board), its board and its hops; the computer's sides at each table ('computers', a bit a side as 'sides') and the ticks it waits before it moves ('pace'); and the lookups every table shares. |
+| `sternhalmaPlays(side)` | Whether side 'side' plays at the table under '$member'. |
+| `sternhalmaNext(turn)` | The side after 'turn' that plays at the table under '$member', counterclockwise round the star. |
+| `sternhalmaFirst()` | The first side playing at the table under '$member', nearest first. |
+| `sternhalmaAdjacent(from, to)` | Whether the hole 'to' is a neighbour of the hole 'from' on the table under '$member''s star. |
+| `sternhalmaPlaying()` | Whether the table under '$member' is in play, the door open to the side to move. |
+| `sternhalmaGame()` | The game's rules, once in the world whatever the number of tables, in the order a tick runs them: a rule reads what the rules before it wrote this tick. |
+| `sternhalmaStepsApart(x, y)` | The steps between two holes the rule reads at run time, from the rows of their coordinates. |
+| `sternhalmaAimKey(side, h)` | The hole of side 'side''s target point its marbles outside the point head for this turn at the table under '$member': the deepest (nearest the tip) that none of its own marbles fills, an empty one before one another side's marble still stands in. |
+| `sternhalmaGain(side, from, to, gap)` | How much a move brings a marble of side 'side' home, from the hole 'from' (its distance 'gap' from the turn's aim) to the hole 'to': a marble outside its target point the steps it closes on the aim, or entering the point that whole distance and a step more; a marble inside it the steps it goes deeper toward the tip, freeing the holes behind it for the rest; and a marble may not leave it. |
+| `sternhalmaWorth(side, from, to, moves, gain)` | What a move is worth to the computer: what it brings a marble home, most of all, then how far behind the marble stood (so a straggler goes before a leader on a tie), and a small spread from the holes and the move number, which breaks the remaining ties without favouring a side of the board. |
+| `sternhalmaThinks(side)` | Whether side 'side' may be choosing a move at the table under '$member': a computer playing it thinks while this holds. |
+| `sternhalmaComputer()` | The computer's play at the sides 'sternhalmaComputers' names (a bit a side), expanded at the world's top level after the game's rules. |
+
+Values: `sternhalmaCoordinates`, `sternhalmaHoleCount`, `sternhalmaHoleQ`, `sternhalmaHoleR`, `sternhalmaDirections`, `sternhalmaPointOf`, `sternhalmaPointHoles`, `sternhalmaTips`, `sternhalmaTwoSides`, `sternhalmaFourSides`, `sternhalmaMoveLimit`, `sternhalmaFields`, `sternhalmaRefusals`, `sternhalmaWeighSpan`, `sternhalmaWeighSteps`.
+
+## games/sternhalma/station.puck
+
+| Declaration | What it does |
+|---|---|
+| `sternhalmaStationHoleAt(hole)` | A hole's centre in the station's frame, [x, z]. |
+| `sternhalmaStationBandHoles(band)` | The holes of a band, its rows from band[0] to band[1]. |
+| `sternhalmaStationBandRect(band)` | A band's rectangle in the station's frame: its rows' half-step either side, out to its widest row's holes and a ring beyond. |
+| `sternhalmaStationPointInk(point, otherwise)` | The colour of the side playing from point 'point': its place's, or 'otherwise' for the two points no place plays. |
+| `sternhalmaStationMarbleLook(side)` | A marble's look, by its point: a glass sphere in its place's colour. |
+| `sternhalmaStationRingInks(look)` | A ring's ink by its code. |
+| `sternhalmaStationBandPaints(index, band, look)` | A band's paints on station 'index''s board: each hole's socket and its ring. |
+| `sternhalmaStationScore(index)` | Station 'index''s score line: each place's wins. |
+| `sternhalmaStationPrototype(station, index, look = sternhalmaStationLook)` | Station 'index''s board, '<id>-sternhalma', in the station's own frame: a panel a band of rows and one a score strip, all a millimetre over the glass. |
+| `sternhalmaStationMarblePrototype(side)` | A marble of side 'side', 'sternhalmaStationMarble<side>': a glass sphere in its place's colour with a brighter fleck, sitting on the glass. |
+| `sternhalmaStationPrototypes()` | What every world standing Sternhalma expands once in its prototypes: each side's marble, the blank its board placement wears while it shows nothing, and the emblem the chooser turns. |
+| `sternhalmaStationEmblem()` | The hologram the station's chooser turns for Sternhalma ('sternhalmaEmblem', game-station.puck's): the small star's holes as pips, its near and far points filled with marbles in the accent, lying back as a flat emblem does. |
+| `sternhalmaStationSet()` | The marbles' looks and kit, once a world at its top level: each side's marble at full size, built and dissolved by the holodeck's transition, and a kit that holds a body exactly where the rules pose it. |
+| `sternhalmaStationBodies(station)` | Station 'station''s 40 bodies, '<id>-marble<m>' for the rules' marble m, spawning at the board's middle just under the glass in the board placement's frame. |
+| `sternhalmaStationBoard(station, index, game)` | Station 'index''s board placement: blank, wearing its board while the station shows 'game' (Sternhalma's place in the station's catalog), anchoring the station's star; and its marbles, a holodeck pool keyed by its place in the list. |
+| `sternhalmaStationHoles(count)` | Every station's star, inside the world's 'state' block: the rules' graph of holes at the station's spacing, laid round the board area's middle on the glass, which each station's board placement anchors. |
+| `sternhalmaStationState(stations, look = sternhalmaStationLook)` | What the world holds for the stations' Sternhalma, inside its 'state.world' block: the game's tables, one a station, none playing until its station shows the game (rules.puck); each chair's cursor and selection (a row a place keyed by station) and each station's status line's last code; the holes each station lights for a selected marble's reach (a family member a station, over its star); each hole's marks, ring code and ink; each body's marble, keyed by its placement; the pool's rows; and the lookups every station's rules read. |
+| `sternhalmaStationRound(v)` | The whole number nearest 'v', halves rounding up, for any 'v' above -100. |
+| `sternhalmaStationNearest(x, z)` | The hole nearest a point 'x' across and 'z' away from the board area's middle in the station's frame, or -1 off the star: the row is read from z, and the hole along the row from x. |
+| `sternhalmaStationX(hole)` | A hole's place across and away from the middle, at run time. |
+| `sternhalmaStationZ(hole)` |  |
+| `sternhalmaStationAheadX(side)` | A chair's frame on the glass: the way it faces ('ahead') and its right, a unit step each across and away, for the place on side 'side' (0 near, 1 the +X edge, 2 far, 3 the -X edge). |
+| `sternhalmaStationAheadZ(side)` |  |
+| `sternhalmaStationRightX(side)` |  |
+| `sternhalmaStationRightZ(side)` |  |
+| `sternhalmaStationAsk(side, from, to)` | A move through a station's mailbox (rules.puck's door): side 'side' moves the marble on 'from' to 'to' ('from' -1 to pass). |
+| `sternhalmaStationMove(kind, bit, was, point)` | A mark of one kind ('kind', its bit 'bit') moved from the hole 'was' to the hole 'point' (-1 for none): a station's binding alone, writing the two holes it moves between. |
+| `sternhalmaStationRules(game, look = sternhalmaStationLook)` | The stations' Sternhalma, one set for every station after 'gameStationRules': the station's table follows what it shows, its sides follow who sits down before the first move, and the computer takes the sides whose chairs stand empty; the chairs' presses; the game's own rules (rules.puck) and the computer's; then the holodeck, which stands each marble in its hole, and the glass. |
+| `sternhalmaCommands(stations)` | The console's commands over every station: 'sternhalma.move' moves a marble for a side, 'sternhalma.pass' passes and 'sternhalma.new' starts a game. |
+
+Values: `sternhalmaStationSpacing`, `sternhalmaStationRowStep`, `sternhalmaStationSkin`, `sternhalmaStationLift`, `sternhalmaStationTop`, `sternhalmaStationSocket`, `sternhalmaStationRing`, `sternhalmaStationMarble`, `sternhalmaStationBands`, `sternhalmaStationNearScore`, `sternhalmaStationFarScore`, `sternhalmaStationNearEdge`, `sternhalmaStationFarEdge`, `sternhalmaStationSeats`, `sternhalmaStationLook`, `sternhalmaStationRings`, `sternhalmaStationMarks`, `sternhalmaStationLineTexts`, `sternhalmaEmblemHoles`, `sternhalmaHoloRows`, `sternhalmaStationMarbles`.
+
 ## games/sudoku/puzzles.puck
 
 Values: `sudokuPuzzles`, `sudokuLevels`, `sudokuLevelSize`.

@@ -38,6 +38,7 @@ import "../standard/games/sudoku/station"
 import "../standard/games/tic-tac-toe/station"
 import "../standard/games/checkers/station"
 import "../standard/games/go/station"
+import "../standard/games/sternhalma/station"
 
 // The catalog, in the order the chooser browses it: chess, Klondike and FreeCell, Sudoku, Crazy Eights, tic-tac-toe,
 // checkers, Hearts and Go, each a game of its own as the shape catalog lists each exhibit as its own row, with the description the
@@ -97,6 +98,12 @@ let gameStationCatalog = [
     description: "Place stones to surround territory and capture what you enclose.\nWhen both players pass, the larger area wins."
     emblem: "goEmblem"
   }
+  {
+    id: "sternhalma"
+    title: "STERNHALMA"
+    description: "Race your marbles across the star, stepping or hopping over any marble.\nThe first to fill the point opposite wins."
+    emblem: "sternhalmaEmblem"
+  }
 ]
 let gameStationSudoku = 3
 let gameStationCrazyEights = 4
@@ -104,6 +111,7 @@ let gameStationTicTacToe = 5
 let gameStationCheckers = 6
 let gameStationHearts = 7
 let gameStationGo = 8
+let gameStationSternhalma = 9
 
 // The ticks the pieces must stay at rest after a move before the board is judged.
 let chessGameSettleTicks = 9
@@ -144,6 +152,7 @@ template gameStationSet(stations, autoplay = null, start = null) {
   heartsStationSet(stations: stations)
   chessStationSet(stations: stations)
   checkersStationSet()
+  sternhalmaStationSet()
 
   placements {
     for (station, index) in stations {
@@ -153,6 +162,7 @@ template gameStationSet(stations, autoplay = null, start = null) {
       ticTacToeStationBoard(station: station, index: index, game: gameStationTicTacToe)
       checkersStationBoard(station: station, index: index, game: gameStationCheckers)
       goStationBoard(station: station, index: index, game: gameStationGo)
+      sternhalmaStationBoard(station: station, index: index, game: gameStationSternhalma)
     }
   }
 
@@ -176,6 +186,7 @@ template gameStationSet(stations, autoplay = null, start = null) {
       ticTacToeStationPrototype(station: surface, index: index)
       checkersStationPrototype(station: surface, index: index)
       goStationPrototype(station: surface, index: index)
+      sternhalmaStationPrototype(station: surface, index: index)
     }
     gameStationPrototypes()
     chessStationPrototypes()
@@ -184,11 +195,13 @@ template gameStationSet(stations, autoplay = null, start = null) {
     ticTacToeStationPrototypes()
     checkersStationPrototypes()
     goStationPrototypes()
+    sternhalmaStationPrototypes()
   }
 
   state {
     chessStationGrids(count: length(stations))
     goStationGrids(count: length(stations))
+    sternhalmaStationHoles(count: length(stations))
     klondikeSlotsGraph()
     freecellSlotsGraph()
     crazyEightsSlotsGraph()
@@ -211,6 +224,7 @@ template gameStationSet(stations, autoplay = null, start = null) {
       ticTacToeStationState(stations: stations)
       checkersStationState(stations: stations)
       goStationState(stations: stations)
+      sternhalmaStationState(stations: stations)
     }
   }
 
@@ -249,6 +263,7 @@ template gameStationSet(stations, autoplay = null, start = null) {
   ticTacToeStationRules(game: gameStationTicTacToe)
   checkersStationRules(game: gameStationCheckers)
   goStationRules(game: gameStationGo, count: length(stations))
+  sternhalmaStationRules(game: gameStationSternhalma)
 }
 
 // A small room holding `stations` on their own: a floor, `seats` local seats and visitors with room above them for every
@@ -327,5 +342,6 @@ function gameStationSetCommands(stations) = concat(
   heartsCommands(stations),
   ticTacToeCommands(stations),
   checkersCommands(stations),
-  goCommands(stations)
+  goCommands(stations),
+  sternhalmaCommands(stations)
 )

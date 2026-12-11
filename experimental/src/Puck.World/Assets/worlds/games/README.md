@@ -221,8 +221,10 @@ proves the document: the bar-occupied refusal (with its control—a checker's
 own bar entry stays legal) and the same position with a clear bar.
 ## Chinese Checkers—physical marbles and jump chains
 
-[chinese-checkers.puck](../../../../../worlds/parlor/chinese-checkers.puck), now
-part of the [Parlor package](../../../../../worlds/parlor/README.md), boots on its own with a wooden
+Chinese checkers is the game station's Sternhalma now
+([`worlds/standard/games/sternhalma/`](../../../../../../worlds/standard/games/sternhalma/)),
+its rules and computer rebuilt in the standard and its marbles posed by the rules.
+What follows describes the retired physical version. It booted on its own with a wooden
 board, 121 recessed holes, and ten physical marbles per player. The default
 three players occupy alternating camps. Change the source's `playerCamps` to
 `[0, 3]` for two players, `[0, 1, 3, 4]` for four, or `[0, 1, 2, 3, 4, 5]` for
@@ -256,17 +258,12 @@ opponent, without deeper tactical search.
 The generic `$board:jumpDistance` query visits each reachable cell once rather
 than enumerating every possible hop sequence. The AI considers at most
 `pieceCount * 121` endpoints per search, under the engine's per-tick work budget.
-Run `puck test worlds/parlor/chinese-checkers.puck` from the repository root
-for physical settling and AI scenarios through the real executable. The CLI
-suite runs these package scenarios automatically.
-[ChineseCheckersLawTests](../../../../../tests/Puck.World.Games.Tests/ChineseCheckersLawTests.cs)
-loads the package source directly and compares its judge with an independent
-endpoint oracle, including physical correction, AI turns and stale answers.
 
 ## Reversi and Go
 
-Reversi and Go are the debug world's now, played on real tables in its board game room:
-[Reversi](../../../../../../worlds/debug/reversi.md) and [Go](../../../../../../worlds/debug/go.md).
+Reversi is the debug world's now, played on a real table in its board game room
+([Reversi](../../../../../../worlds/debug/reversi.md)); Go is the game station's
+([`worlds/standard/games/go/`](../../../../../../worlds/standard/games/go/)).
 
 ## Tetromino—a staged piece life, a bag, and a full-row pattern
 
