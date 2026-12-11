@@ -2042,7 +2042,8 @@ public static partial class ExpressionSpelling {
                 do {
                     if (ChannelSpelling.TakesExpressionAt(
                         channel: name,
-                        index: arguments.Count
+                        index: arguments.Count,
+                        operation: ((arguments is [ChannelArgument.Word first, ..]) ? first.Text : null)
                     )) {
                         var node = ParseExpression();
                         var builder = new ProgramBuilder();
