@@ -418,11 +418,10 @@ public static partial class ExpressionSpelling {
                     )
                     : null
                 );
+            // Outside its fold's binder (a computed key's own program printed alone) the member spells as the reserved
+            // `$fold`, which the parser reads back as the member.
             case { Operation: ExpressionOp.Member }:
-                return ((context.Binder is { } bound)
-                    ? new Member(Name: bound)
-                    : null
-                );
+                return new Member(Name: (context.Binder ?? RuleFacts.FoldMemberKey));
             case { Operation: ExpressionOp.Select }:
                 return ((Pop(
                     count: 3,
@@ -2273,13 +2272,15 @@ public static partial class ExpressionSpelling {
                             : null
                         );
 
+                        // The binder reads the member, and so does the reserved `$fold`, the member's spelling in a computed
+                        // key's program printed apart from its fold.
                         if (
                             !quoted &&
-                            string.Equals(
+                            (string.Equals(
                             a: name,
                             b: m_binder,
                             comparisonType: StringComparison.Ordinal
-                        )
+                        ) || ((channel is null) && string.Equals(a: name, b: RuleFacts.FoldMemberKey, comparisonType: StringComparison.Ordinal)))
                         ) {
                             return new Member(Name: name);
                         }
@@ -2557,9 +2558,8 @@ public static partial class ExpressionSpelling {
                 builder: builder,
                 into: instructions
             );
-            if (instructions.Exists(match: static instruction => (instruction.Operation == ExpressionOp.Member))) {
-                throw Fail(message: $"a key computes from the fold member '{m_binder}'; a key reads the member only bare, as [{m_binder}]");
-            }
+            // A key computing from the member prints it as `$fold`, read back as the member when the key is compiled
+            // in its fold's body.
             return $"{RuleFacts.ExpressionKeyPrefix}{Print(program: new ExpressionProgram(Instructions: instructions) { Subprograms = builder.Subprograms })}";
         }
     }

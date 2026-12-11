@@ -1113,6 +1113,20 @@ high · Next: the crowd of bot peers, whose counts set the
 [replication](replication.md) bar. Each item is a place or tool built on the
 engine's systems, loading them as real use does.
 
+- [high] **A room of game stations expands per station.** With twelve stations
+  of eighteen games, `worlds/gallery/gallery.puck` compiles to a document of
+  about 47 MB of content (117 MB printed: prototypes 11.8 MB, shades 10.6 MB,
+  placements 9.3 MB, rules 9.1 MB, state 5.8 MB) for 83.9M of the 128M
+  compile work limit (`DocumentEvaluationBudget.WorkLimit`, raised from 64M
+  for this batch), and its printed source passes the 64-million-character
+  source limit, so `ProjectionLawTests.AShippedSourceProjects` refuses the
+  gallery, the debug world and the official world (`PUCK047`). A station's
+  per-game prototypes, shades and placements are stamped once per station
+  where the stations could share one definition and differ by place. Find the
+  general mechanism (shared definitions instanced by place, as resident
+  geometry is shared by views) and build it through, lowering both the work
+  limit and the document; the board-layer lane's shared station layer is the
+  first cut at the rules.
 - [high] **Crowds of players.** Nothing connects many peers to one authority.
   Build a `puck` verb connecting N headless bot peers with scripted movement
   to an authority, the hosted one included, reusing the federation link and

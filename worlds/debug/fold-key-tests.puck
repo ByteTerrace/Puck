@@ -1,0 +1,64 @@
+// A fold's body keys other rows by its member: bare, through one cell, and through a key it computes from the member.
+// `puck test worlds/debug/fold-key-tests.puck --reproduce`. Over the members 0 to 3, `worth` scores 5, 9, 1, 7, `next`
+// names the member after each, and each `argmax` chooses a different member.
+schema: "puck.world.definition.v1"
+documentId: "fold-key-tests"
+
+state {
+  world {
+    table points {
+      "0" = 0
+      "1" = 1
+      "2" = 2
+      "3" = 3
+    }
+    table worth {
+      "0" = 5
+      "1" = 9
+      "2" = 1
+      "3" = 7
+    }
+    table next {
+      "0" = 1
+      "1" = 2
+      "2" = 3
+      "3" = 0
+    }
+    slot bareBest = -1
+    slot nextBest = -1
+    slot computedBest = -1
+    slot computedSum = -1
+  }
+}
+
+rule "bare" {
+  local best = argmax(points, i -> worth[i]) ?? -1
+  when best != bareBest
+  bareBest = best
+}
+
+rule "through-a-cell" {
+  local best = argmax(points, i -> worth[next[i]]) ?? -1
+  when best != nextBest
+  nextBest = best
+}
+
+rule "computed" {
+  local best = argmax(points, i -> worth[(i + 2) % 4]) ?? -1
+  local total = sum(points, i -> worth[(i + 1) % 4] * i)
+  when best != computedBest or total != computedSum
+  computedBest = best
+  computedSum = total
+}
+
+test "a fold keys by its member bare, through a cell and through a computed key" {
+  when {
+    ticks 2
+  }
+  expect {
+    bareBest == 1
+    nextBest == 0
+    computedBest == 3
+    computedSum == 30
+  }
+}

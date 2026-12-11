@@ -316,8 +316,13 @@ rule "nearest" {
 }
 ```
 
-The document spells that key `$fold` (`RuleFacts.FoldMemberKey`). A key
-computed from the member (`x[i + 1]`) is refused: write the member bare.
+The document spells that key `$fold` (`RuleFacts.FoldMemberKey`). A key may
+also be computed from the member: through another row (`worth[next[i]]`) or by
+any expression (`worth[(i + 1) % 4]`). Its program runs in the body in front of
+the read, as the bare member's one token does, and a program printed apart from
+its fold spells the member `$fold`. A body that reads anything but its binder
+is walked on every evaluation rather than kept by the row's changes, so it is
+priced at the row's capacity times its cost.
 
 `count(hand)` with no body is the reduction described in
 [Reductions](#reductions); `count(hand, c -> c > 2)` is a fold.
