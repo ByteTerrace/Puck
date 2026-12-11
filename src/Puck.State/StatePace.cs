@@ -45,6 +45,24 @@ public static class StatePace {
             throw new InvalidOperationException(message: $"Paced row '{row.Value}' cannot generate its '{field}' row: {exception.Message}", innerException: exception);
         }
     }
+    /// <summary>Returns the paced row a generated walk row serves (<see cref="FieldRow"/> read backwards).</summary>
+    /// <param name="row">The candidate walk row's name.</param>
+    /// <param name="paced">The paced row's name, on success.</param>
+    /// <returns><see langword="true"/> when <paramref name="row"/> is one field's walk row of a paced row.</returns>
+    public static bool TryPacedRow(CellName row, out CellName paced) {
+        paced = default;
+        if (!GeneratedName.TryStripHead(head: RowHead, name: row.Value, rest: out var rest)) {
+            return false;
+        }
+
+        var joint = rest.LastIndexOf(value: GeneratedName.Joiner);
+
+        if ((joint <= 0) || !Fields.Contains(value: rest[(joint + 1)..]) || !CellName.TryParse(candidate: rest[..joint], name: out paced, reason: out _)) {
+            return false;
+        }
+
+        return true;
+    }
     /// <summary>Decides whether a row may be paced: a numeric keyed row whose values hold still between writes, since a
     /// walk's answer is one cell's value, unheld while the walk is in flight, and the walk's state is keyed as the row
     /// is.</summary>

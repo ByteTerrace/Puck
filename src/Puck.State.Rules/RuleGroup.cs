@@ -326,6 +326,7 @@ public static partial class RuleCompiler {
         var needs = context.Needs.Build();
 
         context.ClearScope();
+        RequireMembersWithinAudience(context: context, locals: locals, members: members, name: name, rules: rules, trigger: trigger);
 
         return new CompiledRuleGroup(
             Locals: locals,
@@ -344,6 +345,29 @@ public static partial class RuleCompiler {
             WriteSet: WriteSetOf(rows: writeRows, width: context.Catalog.Descriptors.Count),
             Undo: undo
         );
+    }
+    // A group decides when its members run: its trigger arms them, a staged cursor reaches a step only once the steps
+    // before it commit, and a fixpoint pass repeats while any member's writes move. So a member deciding for an audience
+    // (CompiledRule.Audience) rests on the trigger, its locals and every member's reads, each binding on all of them.
+    private static void RequireMembersWithinAudience(int[] members, IReadOnlyList<CompiledRule> rules, CompiledGate trigger, CompiledRuleLocal[] locals, string name, RuleCompileContext context) {
+        if (!Array.Exists(array: members, match: member => (rules[member].Audience is not null))) {
+            return;
+        }
+
+        var reads = new List<CellAccess>();
+
+        RuleDataflow.CollectGate(gate: trigger, into: reads);
+        foreach (var local in locals) { reads.AddRange(collection: local.Reads); }
+        foreach (var member in members) { rules[member].CollectReads(into: reads); }
+        foreach (var member in members) {
+            rules[member].Audience?.Require(
+                context: context,
+                coupled: true,
+                reads: reads,
+                ruleName: rules[member].Name,
+                through: $"; group '{name}' runs it, so it rests on what arms the group and on every member's reads"
+            );
+        }
     }
     private static CellSet WriteSetOf(IEnumerable<int> rows, int width) {
         var set = CellSet.Empty(length: width);

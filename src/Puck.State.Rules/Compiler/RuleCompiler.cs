@@ -118,6 +118,7 @@ public static partial class RuleCompiler {
                 foreach (var member in sweptFamily.Ordinals()) { controls.Add(item: new CellAccess(RowOrdinal: member, Key: default)); }
             }
             if (poolForEach is not null) { controls.Add(item: new CellAccess(RowOrdinal: poolForEach.DomainRowOrdinal, Key: default)); }
+            context.Iteration?.CollectReads(into: controls);
             RequireTransformControlAudience(effects: effects, controls: controls, context: context, ruleName: rule.Name);
 
             RuleDataflow.CollectGateFacts(
@@ -160,7 +161,13 @@ public static partial class RuleCompiler {
                 PoolBindingSlot: poolBindingSlot,
                 PoolForEach: poolForEach,
                 Zones: context.Zones
-            ) { Deferred = DeferredLocals(gateReads: gateReads, localReads: localReads, count: compiledLocals.Length), ForEachFamily = context.ForEachFamily, Iteration = context.Iteration, MaxFirings = (rule.MaxFirings ?? 0) };
+            ) {
+                Audience = RuleAudience.Resolve(context: context, rule: rule, sweep: context.ForEachFamily),
+                Deferred = DeferredLocals(gateReads: gateReads, localReads: localReads, count: compiledLocals.Length),
+                ForEachFamily = context.ForEachFamily,
+                Iteration = context.Iteration,
+                MaxFirings = (rule.MaxFirings ?? 0),
+            };
 
             declare?.Invoke(compiled);
             if (extension is not null) {
@@ -177,7 +184,8 @@ public static partial class RuleCompiler {
                 }
                 compiled = compiled with { Deferred = DeferredLocals(gateReads, localReads, compiledLocals.Length) };
             }
-            RequireReadsWithinAudience(rule: rule, compiled: compiled, context: context);
+            // Judged over the read set every analysis of the rule shares, its extension's branches included.
+            compiled.Audience?.Require(context: context, rule: compiled);
             finish?.Invoke(compiled);
             return compiled;
         } finally {

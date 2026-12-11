@@ -25,6 +25,10 @@ public abstract record RuleIteration(int Capacity) {
     /// tick that admitted it: the set is empty on a tick at rest, and one event adds one binding, so the work sheet
     /// prices one binding (<see cref="RuleResponse"/>) rather than the sweep's capacity.</summary>
     public virtual bool BindsEvents => false;
+    /// <summary>Appends the state cells that decide which keys the sweep binds (an input sweep's owner chosen by a row), so
+    /// every analysis of the rule's reads (<see cref="CompiledRule.CollectReads"/>) sees what its firings rest on.</summary>
+    /// <param name="into">The read set being collected.</param>
+    public virtual void CollectReads(List<CellAccess> into) { }
     /// <summary>Distinguishes successive lifetimes which reuse a bounded key.</summary>
     public abstract long Generation(IEffectHost host, CellKey key);
     /// <summary>Names the rows and host facts whose versions move whenever the set of keys a sweep binds changes, so

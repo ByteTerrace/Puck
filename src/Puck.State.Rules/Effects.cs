@@ -473,9 +473,11 @@ public sealed class TransformStateEffect : RuleEffect {
     public override void CollectWrites(List<CellAccess> into) {
         ArgumentNullException.ThrowIfNull(argument: into);
 
-        // A live end writes whichever entry its index selects: every entry, conservatively. A copy reads its source end
-        // and writes only its destination.
-        if ((FromRow is { } fromRow) && (Arena is not ArenaTransform.CopyRow)) {
+        // A live end writes whichever entry its index selects: every entry, conservatively. A source end is written only
+        // where the kernel moves or reorders it (a transfer's source, a shuffled or sorted zone, as
+        // ArenaTransforms.CollectAccesses walks them); a copy's source, a combine's left board, a distance field's goals
+        // and a hop field's board are read alone.
+        if ((FromRow is { } fromRow) && (Arena is ArenaTransform.Transfer or ArenaTransform.Shuffle or ArenaTransform.SortZone)) {
             fromRow.CollectRows(into: into, isSet: true);
         }
         if (ToRow is { } toRow) {

@@ -696,6 +696,7 @@ public sealed class MemberOperand : RuleOperand, ICompositeFact {
 
         var each = new List<CellAccess>[m_members.Length];
         List<CellAccess>? shared = null;
+        var present = 0;
 
         for (var index = 0; (index < m_members.Length); index++) {
             if (m_members[index] is not { } member) {
@@ -704,14 +705,22 @@ public sealed class MemberOperand : RuleOperand, ICompositeFact {
 
             member.CollectReads(into: (each[index] = []));
             shared = ((shared is null) ? [.. each[index]] : shared.FindAll(match: each[index].Contains));
+            present++;
+        }
+        // A read every member's operand makes is every binding's; with one member there is no such read, since a binding
+        // of another index reads absent and nothing.
+        if (present < 2) {
+            shared = [];
         }
         foreach (var access in (shared ?? [])) {
             into.Add(item: access);
         }
+        // A read one member's operand makes is made by that member's bindings alone, at whatever cell it names: any cell
+        // of the row for those bindings covers it, a keyed read's included.
         for (var index = 0; (index < each.Length); index++) {
             foreach (var access in (each[index] ?? [])) {
                 if (!shared!.Contains(item: access)) {
-                    into.Add(item: (access.Key.IsValid ? access : (access with { Member = index, Reach = CellReach.Member })));
+                    into.Add(item: (access with { Key = default, Member = index, Reach = CellReach.Member }));
                 }
             }
         }

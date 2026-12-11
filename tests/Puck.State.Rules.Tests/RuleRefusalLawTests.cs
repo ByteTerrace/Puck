@@ -273,6 +273,7 @@ public sealed class RuleRefusalLawTests {
                     State: "score",
                     Value: 1m
                 )],
+                gate: new ActionPredicate.CompareState(Comparison: ExpressionOp.GreaterOrEqual, State: "score", Value: 0m),
                 name: "peeks"
             ) with { Audience = "seats" }
         ),
