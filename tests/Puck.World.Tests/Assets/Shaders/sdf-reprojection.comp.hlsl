@@ -18,12 +18,13 @@
 [[vk::binding(11, 3)]] StructuredBuffer<uint4> sdfWords : register(t11, space3);
 // The look entries the records name (SdfMeshRegion.WriteEntries): draw i's own at entry i.
 [[vk::binding(12, 3)]] StructuredBuffer<uint> sdfMeshEntries : register(t12, space3);
-// The mesh hit door's bound admits every case's draw, a rejection counts nowhere, the zeroed pose overlay (a zero slot
-// count) leaves every slot reading its own row, and the zero flow clock and lanes are read by no draw. CSMain zeroes it
-// first: a static without an initializer is undefined in SPIR-V.
+// The mesh hit door's bound admits every case's draw and the look-entry bound every case's entry, a rejection counts
+// nowhere, the zeroed pose overlay (a zero slot count) leaves every slot reading its own row, and the zero flow clock and
+// lanes are read by no draw. CSMain zeroes it first: a static without an initializer is undefined in SPIR-V.
 struct MotionPass {
     float4 previousView[6];
     uint meshDraws;
+    uint meshEntries;
     uint4 poseOverlay;
     float flowClock;
     float4 previousFlowLanes;
@@ -56,6 +57,7 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
         return;
     }
     passGroup.meshDraws = 0xFFFFFFFFu;
+    passGroup.meshEntries = 0xFFFFFFFFu;
     for (uint row = 0u; row < 6u; row++) {
         passGroup.previousView[row] = motionCases[first + 1u + row];
     }
