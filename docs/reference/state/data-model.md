@@ -481,7 +481,11 @@ Two marks describe a row without being authored:
 
 - **`Generated`** is set when a lowering or the runtime synthesized the row. The
   pool storage rows described in [Records, pools, and handles](records-and-pools.md)
-  are generated. Console listings, HUD bindings, the decompiler, and the schema
+  are generated, and so are a `paced` table's walk rows (`$pace$<table>$<field>`,
+  [Weigh an arg fold over ticks](expressions.md#weigh-an-arg-fold-over-ticks)),
+  each keyed as its table is. A document export leaves both out: a pool travels in
+  its own declaration, and a reloaded section begins its walks afresh, while the
+  arena's snapshot and relayout carry them. Console listings, HUD bindings, the decompiler, and the schema
   treat a generated row as an implementation detail, while the state hash and
   checkpoints still cover it. An authored row can't carry the mark; the catalog
   refuses a section that tries.

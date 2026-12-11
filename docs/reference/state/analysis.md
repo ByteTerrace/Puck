@@ -367,7 +367,10 @@ options weighed are in [costing](../../decisions/state-and-language.md#costing).
   runs its body once per cell its row can hold, so it is priced at the row's
   room whatever cells the row holds, and it reads that one row for scheduling.
   A shared subprogram is priced once per numeric kind and reused at every call
-  site.
+  site. A paced fold (`perTick: n`) is priced per firing at `n` bodies, the stamp
+  of its inputs (a unit a cell, a whole-row input at its room) and its six cell
+  writes, never at its row's room in bodies
+  ([Weigh an arg fold over ticks](expressions.md#weigh-an-arg-fold-over-ticks)).
 - A cell read costs one unit for the value and one for each table lookup it
   makes first (`StateCellOperand.AddressLookups`), derived from its compiled
   address path (`CompiledCellRef.Lookups`): a literal key of a fixed row reads a

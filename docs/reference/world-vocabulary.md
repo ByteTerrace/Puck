@@ -1018,7 +1018,7 @@ Printed back as `slot` when the node carries `name`, and it carries no key outsi
 ### `table`
 
 ```puck
-table name[family] [: Kind | Enum] [capacity(n | auto)] [bounds([minimum]..[maximum], overflow:)] [advance(perSecond:)] [evicts] [ruleOwned] [gatesDrive] [cellVisibility] [domain(…)] [dynamics(…)] [cycle(…)] [draw(…)] [field(…)] [visibility(…)] [knowledge(…)] [phase(…)] [phaseOf(row)] [valuesFrom(topology)] [inverse(tokens:, codes:)] [verdict(…)] [witness(row)] [follows(…)] [space(name)] [embeds(row)] { key = value [advance(…)] [behavior(none)] [dynamics(…)] [cycle(…)] [visibility(…)] [observation(…)] }
+table name[family] [: Kind | Enum] [capacity(n | auto)] [bounds([minimum]..[maximum], overflow:)] [advance(perSecond:)] [evicts] [paced] [ruleOwned] [gatesDrive] [cellVisibility] [domain(…)] [dynamics(…)] [cycle(…)] [draw(…)] [field(…)] [visibility(…)] [knowledge(…)] [phase(…)] [phaseOf(row)] [valuesFrom(topology)] [inverse(tokens:, codes:)] [verdict(…)] [witness(row)] [follows(…)] [space(name)] [embeds(row)] { key = value [advance(…)] [behavior(none)] [dynamics(…)] [cycle(…)] [visibility(…)] [observation(…)] }
 ```
 
 | Member | Written | Kind | Admitted on | Lowers to | Default | Means |
@@ -1030,6 +1030,7 @@ table name[family] [: Kind | Enum] [capacity(n | auto)] [bounds([minimum]..[maxi
 | `bounds(…)` | modifier | value | `Int`, `Fixed` | `min`, `max`, `overflow` | — | The row's range and what a write past it does; only where the row's kind is Int or Fixed. |
 | `advance(…)` | modifier | rate | `Int`, `Fixed` | `advance` | — | Per-second continuous accumulation (`perSecond:` or exact `perSecondNumerator:`/`perSecondDenominator:`), its sign carrying the direction; only where the row's kind is Int or Fixed. |
 | `evicts(…)` | modifier | flag | — | `evicts` | — | Drops the oldest cell instead of refusing a write at capacity. |
+| `paced(…)` | modifier | flag | — | `paced` | — | Holds paced answers: each cell is where an `argmax(…, perTick: n)` write lands, absent while its walk is in flight. |
 | `ruleOwned(…)` | modifier | flag | — | `ruleOwned` | — | Reserves writes to rules rather than external mutations. |
 | `gatesDrive(…)` | modifier | flag | — | `gatesDrive` | — | Refuses a body's drive and action intents while its cell reads nonzero. |
 | `cellVisibility(…)` | modifier | flag | — | `cellVisibility` | — | Reserves per-cell audience policies even when no seeded cell declares one. |
@@ -1059,7 +1060,7 @@ table name[family] [: Kind | Enum] [capacity(n | auto)] [bounds([minimum]..[maxi
 | `visibility` | cell | value | — | `visibility` | — | This cell's own audience policy, intersected with the row's. |
 | `observation` | cell | value | — | `observation` | — | Records when a remembered token cell was last seen and whether the latest refresh saw it. |
 
-Printed back as `table` when the node carries `name`, and it carries no key outside `advance`, `capacity`, `cellVisibility`, `cells`, `cycle`, `domain`, `draw`, `dynamics`, `enum`, `evicts`, `field`, `follows`, `gatesDrive`, `inverse`, `kind`, `knowledge`, `max`, `min`, `name`, `overflow`, `phase`, `phaseOf`, `ruleOwned`, `space`, `valuesFrom`, `verdict`, `visibility`, `witness`, and its name is a bare identifier, its kind is a cell kind, every bound and cell value is a literal of the row's kind, and every declared modifier is representable in declaration form; otherwise `row { }`, the explicit form.
+Printed back as `table` when the node carries `name`, and it carries no key outside `advance`, `capacity`, `cellVisibility`, `cells`, `cycle`, `domain`, `draw`, `dynamics`, `enum`, `evicts`, `field`, `follows`, `gatesDrive`, `inverse`, `kind`, `knowledge`, `max`, `min`, `name`, `overflow`, `paced`, `phase`, `phaseOf`, `ruleOwned`, `space`, `valuesFrom`, `verdict`, `visibility`, `witness`, and its name is a bare identifier, its kind is a cell kind, every bound and cell value is a literal of the row's kind, and every declared modifier is representable in declaration form; otherwise `row { }`, the explicit form.
 
 One body entry carries `advance`, `behavior`, `cycle`, `dynamics`, `key`, `observation`, `value`, `visibility` and nothing else.
 

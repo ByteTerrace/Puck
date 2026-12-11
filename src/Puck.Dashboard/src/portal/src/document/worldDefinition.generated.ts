@@ -18504,7 +18504,7 @@ export type WorldStateRow = {
    */
   evicts?: boolean;
   /**
-   * Gets a value indicating whether the row holds paced answers: each of its cells is where a paced arg fold (argmax(row, x -> score, perTick: n)) lands, and the catalog generates the walk's state beside it (StatePace), one generated row a field keyed as this row is, so the walk rewinds, hashes and checkpoints as the cells do. Only a numeric keyed or slot row with no value-over-time trait is paced.
+   * Gets a value indicating whether the row holds paced answers: each of its cells is where a paced arg fold (argmax(row, x -> score, perTick: n)) lands, and the catalog generates the walk's state beside it (StatePace), one generated row a field keyed as this row is, so the walk rewinds, hashes and checkpoints as the cells do. Only a numeric keyed row with no value-over-time trait is paced.
    */
   paced?: boolean;
   advance?: StateAdvance;

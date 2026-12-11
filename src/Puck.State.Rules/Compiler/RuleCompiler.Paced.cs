@@ -82,9 +82,13 @@ public static partial class RuleCompiler {
             throw Refuse(detail: "a paced fold's body reads only state, since what it reads is stamped to restart the walk when it moves: the tick, the search ply and a host fact move with no write");
         }
 
+        if (fold.Body.Tokens.Any(predicate: static token => (token.Operand is LocalOperand { Source: null }))) {
+            throw Refuse(detail: "a paced fold's body reads a local whose reads the compiler cannot name, so no stamp sees it move; read the state it is computed from");
+        }
+
         var inputs = new List<CellAccess> { new(Key: default, RowOrdinal: fold.RowOrdinal) };
 
-        foreach (var read in RuleDataflow.DistinctReads(tokens: fold.Body)) {
+        foreach (var read in RuleDataflow.DistinctReads(tokens: fold.Body).Prepend(element: inputs[0])) {
             if (context.FindRowAt(rowOrdinal: read.RowOrdinal) is { } input && (input.IsAdvancing || input.IsEasing || input.IsCycling || input.HostOwned)) {
                 throw Refuse(detail: $"a paced fold's body reads '{input.Name.Value}', whose values move with time or are served by a host, so no stamp sees them move; read a row rules write");
             }
