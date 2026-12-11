@@ -1878,8 +1878,8 @@ The air's in-scatter:
   render sample a share: split its air at the camera sample's reach into a near
   part lit by `airLight` and a far part lit by the open sky the probe gather
   resolved (`sdfViewsSkyShareAt`), folded into the sky-reading weights before
-  packing (`sdfPackSampleAir`, `sdfSampleTransport`); the composite and
-  `sdf-world-views-reflections.comp.hlsl` stop multiplying by `airLight`.
+  packing (`sdfPackSampleAir`, `sdfSampleTransport`); the composite and the
+  reflection kernels (`sdfReflectInScatter`) stop multiplying by `airLight`.
   Waits for the screen-space reflection lane; forcing case: the valley seen
   from the nave at noon.
 

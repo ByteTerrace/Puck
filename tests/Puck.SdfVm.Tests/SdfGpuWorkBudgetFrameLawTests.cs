@@ -102,8 +102,9 @@ public sealed class SdfGpuWorkBudgetFrameLawTests {
         }
         Assert.True(condition: ((periods + 1) * Period * budget.Share) >= price);
         Assert.True(condition: (periods >= (int)((price / (Period * budget.Share)) - 2.0)), userMessage: $"admitted after {periods} periods");
-        // The work the frame owes keeps the same floor while the frame is over: no quarter period pushes it past.
-        Assert.Equal(expected: SdfGpuWorkBudget.LeastFrameSeconds, actual: budget.OwedFrameSeconds, precision: 12);
+        // The work the frame owes keeps its own floor while the frame is over, a quarter period: what the frame owes is
+        // part of how it looks, and a floor that fell with the frame left its lighting owed for good.
+        Assert.Equal(expected: (SdfGpuWork.GpuShare * Period), actual: budget.OwedFrameSeconds, precision: 12);
         // A frame back within its period gives owed work its ordinary floor again.
         Frames(budget: budget, passes: 0.004, upload: 0.001, windows: 2);
         Assert.True(condition: (budget.OwedFrameSeconds >= (SdfGpuWork.GpuShare * Period)));

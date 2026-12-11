@@ -21,14 +21,19 @@ public static partial class SdfWorldPackage {
     public const string ReflectionPixels = "sdfReflectionPixels";
     /// <summary>The per-pixel reflections (<see cref="ReflectionPixels"/>) as the reflection pass writes them.</summary>
     public const string ReflectionPixelsWritten = "sdfReflectionPixelsRW";
+    /// <summary>The reflection pass's tile survey as its kernels write and read it: per view a header word, nonzero where the
+    /// survey listed any render tile, then a word a render tile, nonzero where any of its pixels may reflect the screen
+    /// (<c>passes/sdf-views-reflections.hlsli</c> owns the layout). The pass's prefilter runs only for a view with a listed
+    /// tile, and its tracing and answering kernels only over listed tiles.</summary>
+    public const string ReflectionTilesWritten = "sdfReflectionTilesRW";
     /// <summary>The words of one pixel's reflection (<see cref="ReflectionPixels"/>). <c>SdfIsaHlsl</c> generates it as
     /// <c>SDF_REFLECTION_PIXEL_WORDS</c>.</summary>
     public const uint ReflectionPixelWords = 2;
     /// <summary>The preceding frame's resolved colour the reflection pass reads a mirror ray's hit from: the history colour
     /// (<see cref="HistoryColor"/>) of a temporal fragment, which holds the lit image premultiplied by coverage.</summary>
     public const string ReflectionHistory = "sdfReflectionHistory";
-    /// <summary>The preceding frame's history colour prefiltered for the reflection pass, which its first dispatch writes and
-    /// its second reads: <see cref="ReflectionColorLevels"/> levels over the output extent, each texel the mean of its
+    /// <summary>The preceding frame's history colour prefiltered for the reflection pass, which its prefilter writes and its
+    /// later kernels read: <see cref="ReflectionColorLevels"/> levels over the output extent, each texel the mean of its
     /// block of history pixels, premultiplied by coverage as the history is, two words of half-floats a texel, so a ray's
     /// hit reads the level its specular lobe's footprint spans in one filtered sample (<c>frame/sdf-reflection-color.hlsli</c>
     /// owns the layout).</summary>
@@ -70,8 +75,8 @@ public static partial class SdfWorldPackage {
     /// an occluder left it no share; <c>behind-surface</c> met only what lies behind its own surface's plane;
     /// <c>open-sky</c> passed in front of everything and answered the open sky; <c>march-missed</c> passed to its end
     /// meeting nothing it could answer, or gave up behind an occluder; <c>march-exhausted</c> ran out of reads first; and
-    /// <c>unmarched</c> had no segment on the screen to march. The last row, <c>re-aimed</c>, is the pass's last step's: a
-    /// pixel it answered counts as a texel, and each read of the history where a cell's ray re-aimed along the pixel's own
+    /// <c>unmarched</c> had no segment on the screen to march. The last row, <c>re-aimed</c>, is the pass's answering kernel's:
+    /// a pixel it answered counts as a texel, and each read of the history where a cell's ray re-aimed along the pixel's own
     /// mirror ray lands as a step. <c>SdfIsaHlsl</c> generates each row's index as
     /// <c>SDF_REFLECT_OUTCOME_&lt;LABEL&gt;</c>.</summary>
     public static IReadOnlyList<string> ReflectionOutcomes { get; } = [
@@ -216,8 +221,9 @@ public static partial class SdfWorldPackage {
                     new ResourceReference(Name: Parts.ReflectionDepth),
                 ],
                 Name: Parts.ViewsReflections,
-                OutputAccesses: [RenderGraphPortAccess.ComputeWrite, RenderGraphPortAccess.ComputeWrite, RenderGraphPortAccess.ComputeWrite],
-                Outputs: [new ResourceReference(Name: Parts.Reflections), new ResourceReference(Name: Parts.ReflectionColor), new ResourceReference(Name: Parts.ReflectionPixels)]
+                OutputAccesses: [RenderGraphPortAccess.ComputeWrite, RenderGraphPortAccess.ComputeWrite, RenderGraphPortAccess.ComputeWrite, RenderGraphPortAccess.ComputeWrite],
+                Outputs: [new ResourceReference(Name: Parts.Reflections), new ResourceReference(Name: Parts.ReflectionColor), new ResourceReference(Name: Parts.ReflectionPixels),
+                    new ResourceReference(Name: Parts.ReflectionTiles)]
             ));
             passes.Add(item: pass with {
                 InputAccesses = [.. pass.InputAccesses, RenderGraphPortAccess.ComputeRead],
@@ -233,6 +239,11 @@ public static partial class SdfWorldPackage {
                 visibility with {
                     Name = Parts.ReflectionPixels, StrideBytes = sizeof(uint),
                     Count = PerTile(pixels: visibility.Count!, elements: (ShaderPipelineStorageCounts.TileEdge * ShaderPipelineStorageCounts.TileEdge * ReflectionPixelWords)),
+                },
+                // The tile survey's header word a view, then a word a render tile.
+                visibility with {
+                    Name = Parts.ReflectionTiles, StrideBytes = sizeof(uint),
+                    Count = [Term(1, ShaderPipelineCountBasis.Viewports), .. PerTile(pixels: visibility.Count!, elements: 1)],
                 },
                 // One pyramid serves the view's every viewport, as the occlusion's pyramid does.
                 visibility with { Name = Parts.ReflectionDepth, StrideBytes = sizeof(uint), Count = PerTile(pixels: visibility.Count!, elements: ReflectionDepthWordsPerTile, perViewport: false) },
@@ -252,6 +263,8 @@ public static partial class SdfWorldPackage {
         /// <summary>The per-pixel reflections the reflection pass writes and views reads
         /// (<see cref="SdfWorldPackage.ReflectionPixels"/>).</summary>
         public const string ReflectionPixels = "reflectionPixels";
+        /// <summary>The reflection pass's tile survey (<see cref="SdfWorldPackage.ReflectionTilesWritten"/>).</summary>
+        public const string ReflectionTiles = "reflectionTiles";
         /// <summary>The reflection pyramid the pyramid pass writes (<see cref="SdfWorldPackage.ReflectionDepth"/>).</summary>
         public const string ReflectionDepth = "reflectionDepth";
         /// <summary>The prefiltered history colour the reflection pass writes and reads (<see cref="SdfWorldPackage.ReflectionColorWritten"/>).</summary>

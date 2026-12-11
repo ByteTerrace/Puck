@@ -432,10 +432,13 @@ After a fall it holds for eight readings. It never falls below
 `SdfGpuWork.GpuShare` of the period, and never rises past the period short of a
 tenth less the frames' own GPU time at the adapter's highest clock
 (`SdfGpuWorkBudget.OwedCeilingOf`). While the frames' own work, uploads
-included, is over the period (`over-period:yes`), it stands at the floor
-optional work keeps (`SdfGpuWorkBudget.OwedFloorOf`): a frame at its period
-has no idle time to lend, and an owed unit past the floor still runs through the
-hold. An owed job must fit the owed allowance even with nothing queued; one past
+included, is over the period (`over-period:yes`), it stands at that floor
+(`SdfGpuWorkBudget.OwedFloorOf`): what a frame owes is part of how it looks,
+so it keeps a rate that finishes it, and a frame that already misses its
+refresh misses by more only while the work lasts. Optional work keeps one
+millisecond a period however full the frame is
+(`SdfGpuWorkBudget.LeastFrameSeconds`), which is what lets a view that stands
+over its period finish its lighting's history fill. An owed job must fit the owed allowance even with nothing queued; one past
 it (a lattice that never splits) holds the budget, and runs whole once the queue
 has drained and the owed credit, which accrues at the owed allowance's rate of
 wall time and which every owed job debits, has banked its price. So such a unit
@@ -531,7 +534,9 @@ With dynamic resolution on (`world.render-scale [view] auto`), one policy,
 view's floor and its render-scale ceiling. Every view owns its own controller,
 with its own history and a load source that reads only that view's submissions;
 `auto` without a view applies to the world's own player views (`world`,
-`world$2` on), and a camera or session view adapts only when a lever names it.
+`world$2` on). A camera or session view runs a controller of its own only when
+a lever names it; otherwise it follows the frame's, rendering the share of its
+ceiling the world's own view renders of its own, down to its own floor.
 `world.render-scale [view] pin <scale>` holds a view's grid instead, as a
 session pin that no load moves and that enters neither a save nor a replay;
 `auto` releases it, and the policy resumes from the pinned grid within one step.
@@ -545,8 +550,16 @@ allocates its views at three-quarter.
 Each fresh load sample moves the grid through one response: within 10% of its
 budget the grid holds, and outside it the grid moves toward the scale whose
 area meets the budget by at most a sixteenth of itself down or a thirty-second
-up. The sample is the view's GPU frame time against the display period, from
-the same pass timestamps `world.gpu-timing` reads; a present-paced swapchain
+up. The sample is the view's GPU frame time, from the same pass timestamps
+`world.gpu-timing` reads. A camera or session view is held to the display
+period. The world's own view answers for the whole frame: its budget is what
+the period leaves it (`WorldDynamicResolution.BudgetOf`), the period less a
+sixteenth of it and less the GPU time the frame spends outside that view, which
+is the frame's whole GPU time as the background budget measures it
+(`SdfGpuWorkBudget.FrameSeconds`: every view's renders and the residencies'
+uploads, the shadows among them) less the view's own mean, set so the top of
+the 10% band meets it. `world.render-scale` echoes the view's mean load and
+budget as `load-ms` and `budget-ms`. A present-paced swapchain
 reports every kept present as exactly its period, so only the GPU's time shows
 the headroom to raise the grid again. A device that times nothing falls back to
 the present interval. Without either timing source or a known display period,

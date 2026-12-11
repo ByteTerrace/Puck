@@ -80,8 +80,17 @@ public sealed class WorldDynamicResolution {
     public const double MaximumFall = (1d / 16d);
     /// <summary>The largest share of the grid one sample raises it by.</summary>
     public const double MaximumRise = (1d / 32d);
+    /// <summary>The share of the display's period a held view leaves free (<see cref="BudgetOf"/>): room for the least
+    /// background GPU work a frame admits and for the frame-to-frame spread of the pass times.</summary>
+    public const double Headroom = (1d / 16d);
+    /// <summary>The least share of the display's period a view's budget is (<see cref="BudgetOf"/>), however much the
+    /// rest of the frame takes.</summary>
+    public const double LeastBudgetShare = 0.25;
+    /// <summary>The samples the mean of a view's own load follows (<see cref="MeanLoad"/>).</summary>
+    public const int MeanSamples = 8;
 
     private double m_completedGrid;
+    private double m_meanLoad;
     private uint m_lastPresentCount;
     private long m_lastPresentTicks;
     private double m_overGrid;
@@ -97,8 +106,28 @@ public sealed class WorldDynamicResolution {
     /// <summary>Gets the lowest grid a sample measured over the budget, which no rise reaches until a sample predicts it
     /// within the budget, or zero for none.</summary>
     public double OverGrid => m_overGrid;
+    /// <summary>Gets the mean of the view's own fresh GPU samples, in seconds, over about <see cref="MeanSamples"/> of
+    /// them, or zero before the first: what the view's renders take of a frame, which a caller subtracts from the
+    /// frame's whole GPU time to find what the rest of the frame takes (<see cref="BudgetOf"/>).</summary>
+    public double MeanLoad => m_meanLoad;
+    /// <summary>Gets what the latest <see cref="Advance"/> held the GPU's frame time of the views to, in seconds, or
+    /// zero before a GPU sample was read.</summary>
+    public double Budget { get; private set; }
     /// <summary>Gets what moved the grid on the latest <see cref="Advance"/>.</summary>
     public WorldDynamicResolutionSignal Signal { get; private set; }
+
+    /// <summary>Returns what a view's renders are held to so the whole frame fits the display's period: the grid holds
+    /// while the view's load is within <see cref="Deadband"/> of the answer, so the answer is set where the top of that
+    /// band meets what the period leaves the view, the period less <see cref="Headroom"/> of it and less the GPU time
+    /// the frame spends outside the view (the residencies' uploads, the shadows among them, and every other view's
+    /// render).</summary>
+    /// <param name="periodSeconds">The display's period, in seconds; positive.</param>
+    /// <param name="outsideSeconds">The GPU time a frame spends outside the view's renders, in seconds.</param>
+    /// <returns>The view's budget, in seconds: at least <see cref="LeastBudgetShare"/> of the period.</returns>
+    public static double BudgetOf(double periodSeconds, double outsideSeconds) => Math.Max(
+        val1: (periodSeconds * LeastBudgetShare),
+        val2: (((periodSeconds * (1d - Headroom)) - Math.Max(val1: 0d, val2: outsideSeconds)) / (1d + Deadband))
+    );
 
     /// <summary>Returns the grid the views render a scale at: the scale quantized as the render graph quantizes an
     /// extent (<see cref="RenderGraphExtent.Quantize(double)"/>), no larger than the quantized ceiling.</summary>
@@ -141,6 +170,8 @@ public sealed class WorldDynamicResolution {
     public void Reset() {
         m_scale = 0f;
         m_wasPinned = false;
+        m_meanLoad = 0d;
+        Budget = 0d;
         m_overGrid = 0d;
         m_presentGrid = 0d;
         m_completedGrid = 0d;
@@ -153,9 +184,11 @@ public sealed class WorldDynamicResolution {
     /// <param name="ceiling">The render-scale ceiling, in (0, 1]: the grid never exceeds it.</param>
     /// <param name="floor">The lowest grid the load may move to; the ceiling when it is higher.</param>
     /// <param name="pin">A pin grid in (0, 1], which the load does not move, or zero for none.</param>
+    /// <param name="budgetSeconds">What the GPU's frame time of the views is held to, in seconds (<see cref="BudgetOf"/>),
+    /// or zero or less for the display's whole period. A present interval is always held to the period.</param>
     /// <returns>The scale, in (0, <paramref name="ceiling"/>], which the views render at its grid
     /// (<see cref="GridOf"/>).</returns>
-    public float Advance(IWorldFrameLoadSource? load, int displayHertz, float ceiling, float floor, float pin) {
+    public float Advance(IWorldFrameLoadSource? load, int displayHertz, float ceiling, float floor, float pin, double budgetSeconds = 0d) {
         if (pin > 0f) {
             m_wasPinned = true;
             Signal = WorldDynamicResolutionSignal.Pin;
@@ -175,7 +208,11 @@ public sealed class WorldDynamicResolution {
         if ((displayHertz > 0) && (load is not null) && load.TryReadGpuFrame(reading: out var frame)) {
             Signal = WorldDynamicResolutionSignal.Gpu;
             m_presentGrid = 0d;
-            scale = Take(budget: (1d / displayHertz), ceiling: ceiling, floor: floor, reading: frame, scale: scale);
+            if (frame.IsFresh && double.IsFinite(d: frame.Load) && (frame.Load >= 0d)) {
+                m_meanLoad = ((m_meanLoad > 0d) ? (m_meanLoad + ((frame.Load - m_meanLoad) * (2d / (MeanSamples + 1d)))) : frame.Load);
+            }
+            Budget = ((budgetSeconds > 0d) ? budgetSeconds : (1d / displayHertz));
+            scale = Take(budget: Budget, ceiling: ceiling, floor: floor, reading: frame, scale: scale);
         } else if (present.IsAvailable && (displayHertz > 0)) {
             Signal = WorldDynamicResolutionSignal.Present;
             scale = AdvancePresent(ceiling: ceiling, displayHertz: displayHertz, floor: floor, load: load, present: present, scale: scale);

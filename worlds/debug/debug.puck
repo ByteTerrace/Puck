@@ -6,7 +6,7 @@
 //
 //   identity       authority namespace `debug` (`documentId: "debug"`), its own title and description
 //   sky            a nearly still midday under the moon system's sun (`moon-link.puck`: a 24-hour day starting at 11:30)
-//                  so inspection captures do not chase a 24-minute sun, with `debug.sky` to jump to noon, afternoon or
+//                  so inspection captures do not chase a turning sun, with `debug.sky` to jump to noon, afternoon or
 //                  night
 //   the moon       the moon package (`../moon/moon.puck`) linked and shown (`moon-link.puck`): the moon in the sky,
 //                  a door onto its pole on the west lawn (`debug.go moon-door`), the beacon switch beside it, the
