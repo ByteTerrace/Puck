@@ -1545,6 +1545,81 @@ Values: `backRankCodes`, `backRankByColumn`, `initialBoard`, `initialPieceCells`
 
 Values: `chessStationSquare`, `chessStationPieceScale`, `chessStationX0`, `chessStationZ0`, `chessStationParity`, `chessStationDrop`, `chessStationHover`, `chessStationSpawn`, `chessStationRings`, `chessStationLineTexts`, `chessStationChairs`, `chessStationPieces`, `chessStationKinds`, `chessStationPawnSlots`, `chessHoloRows`, `chessStationSettleTicks`, `chessStationGame`.
 
+## games/dominoes/rules.puck
+
+| Declaration | What it does |
+|---|---|
+| `dominoTileCount(maxPip = 6)` | The tile count for a double-'maxPip' set: 28 for double-six. |
+| `dominoDefaultHandSize(seats = 4, maxPip = 6)` | The default hand size for 'seats' seats over a double-'maxPip' set: 7 for two players, 5 for three or four (clamped so the boneyard stays non-empty on smaller sets). |
+| `dominoTilePairs(maxPip = 6)` | Every tile of a double-'maxPip' set in canonical order: (0,0), (0,1), (1,1), (0,2), ..., (maxPip, maxPip). |
+| `dominoKey(a, b)` | A tile's canonical key from its two pip values (in either order). |
+| `dominoChainCentre(maxPip = 6)` | The centre slot of the line-of-play chain for a double-'maxPip' set: room for every tile on either side. |
+| `dominoChainSlots(maxPip = 6)` |  |
+| `dominoDeckState(maxPip = 6)` | The constant rule-owned lookup tables for a double-'maxPip' set, expanded once in 'state.world': each tile's lower and higher pip values, its pip total, whether it is a double, and one filter per pip value so a rule checks in O(1) whether a hand holds any tile matching an open end. |
+| `dominoSeatPlayer(players, t, s)` | The principal seat s's player at table t starts as, or "" when absent. |
+| `dominoPlaying(t)` | Whether table t is playing, and whether its pace deadline has passed. |
+| `dominoPaced(t)` |  |
+| `dominoFitsEnd(tile, endVal, boardCount)` | Whether tile 'tile' matches open end value 'endVal' (or any tile when the line is empty). |
+| `dominoHeldMatching(s, t, pip, maxPip)` | How many tiles in seat s's hand at table t match 'pip' (-1 matches nothing). |
+| `dominoCanPlay(s, t, maxPip)` | Whether seat s at table t holds at least one playable tile. |
+| `dominoesGrants(players, t = 0, budget = 1024)` | The grants players of standalone table t need to act through console cell writes. |
+| `dominoesState(count, seats = 4, maxPip = 6, handSize = null, target = 100, pace = 30, playing = 1, players = [], computers = [], auto = 0)` | The state for 'count' tables of 'seats' seats (2 to 4), inside 'state.world' beside 'dominoDeckState(maxPip)': 'maxPip' sets the tile set (6 for double-six, 28 tiles), 'handSize' tiles per seat (null picks 7 for 2 seats or 5 for 3-4 seats), and 'target' the match-winning score (100 by default). |
+| `dominoCommitPlay(t, s, seats, tile, empty, useRight, slot, flip, nextLeft, nextRight, centre)` | Plays tile 'tile' from seat s onto end 'endChoice' (0 left/first, 1 right) at table t, using precomputed locals. |
+| `dominoesGame(seats = 4, maxPip = 6)` | The rules of draw dominoes for tables of 'seats' seats over a double-'maxPip' set, once at the world's top level. |
+| `dominoComputerActs(s, t)` | ---- Computer player ----------------------------------------------------------------------------------------------- Whether the computer acts for seat s at table t this tick. |
+| `dominoComputerWorth(s, tile, endChoice, t, maxPip)` | Weighs playing 'tile' on 'endChoice' (0 left, 1 right) for seat s at table t: dumps heavier tiles first, sheds doubles early, and prefers leaving an open end the seat still holds matches for. |
+| `dominoesComputer(seats = 4, maxPip = 6)` | Bounded per-turn computer player: reads only its own hidden hand and the public open ends, never another seat's hand. |
+
+## games/dominoes/station.puck
+
+| Declaration | What it does |
+|---|---|
+| `dominoArmSlot(k)` | Builds one arm of 'half' steps (0 = centre, 1..half outward along the right arm): step 0..4:   row 0 (z = 0, x = 0..-0.36, yaw 90) step 5:      corner 1 (x = -0.36, z = 0.095, yaw 180) step 6..14:  row 1 (z = 0.19, x = -0.36..+0.36, yaw 270) step 15:     corner 2 (x = +0.36, z = 0.285, yaw 180) step 16..24: row 2 (z = 0.38, x = +0.36..-0.36, yaw 90) step 25..27: overflow along z = 0.45 (x = -0.36, -0.27, -0.18, yaw 270) |
+| `dominoChainAt(slot, centre)` | Slot 'slot' of '0 .. |
+| `dominoOnYard(x, z)` |  |
+| `dominoStationHome(station)` | Where every domino body of a station spawns: at the station's centre just under its glass, turned with it. |
+| `dominoStationLocal(x, z, lift)` | A point over the glass in a domino body's home frame: 'lift' metres above the glass surface. |
+| `dominoRackHalf(places)` |  |
+| `dominoRackStart(n, places)` |  |
+| `dominoRackOrigin(rack, places)` |  |
+| `dominoRackLiftOrigin(rack, places)` |  |
+| `dominoRackAlong(side, x, z, places)` |  |
+| `dominoRackToward(side, x, z)` |  |
+| `dominoTileBodies(station, maxPip = 6)` | One station's played-tile bodies and two boneyard markers. |
+| `dominoMarkerBodies(station)` |  |
+| `dominoStationBodies(station, maxPip = 6)` |  |
+| `dominoStationOutline()` | ---- Prototypes, emblem and looks ---------------------------------------------------------------------------------- Cyan outline for the boneyard cursor marker. |
+| `dominoesStationEmblem()` | The hologram the station's chooser turns for dominoes ('dominoesEmblem'): two tiles standing upright in the hologram's cyan glass, one leaning into the other as a double-six with glowing amber pips and divider bar. |
+| `dominoStationAssets(maxPip = 6)` | Shared tile prototypes, looks and kits: 'dominoTile' is a rigid body (pieceKit) so played tiles rest on the glass and can be stood up and knocked over; 'dominoMarker' is a still overlap body for the boneyard back and outline. |
+| `dominoRackDeal(station, id, rack, origin, row, faces, places, maxPip = 6)` | ---- Rack placements ----------------------------------------------------------------------------------------------- One upright rack placement: deals 'row' slots along a single row, each showing its face from 'faces' (or 'domino-back' for any reader 'faces' withholds from). |
+| `dominoStationPlacements(stations, maxPip = 6)` |  |
+| `dominoSlotsGraph(maxPip = 6)` | ---- Shared slot graph for chain tiles and boneyard markers -------------------------------------------------------- |
+| `dominoStationState(stations, maxPip = 6, handSize = 5, target = 100)` | ---- Station state ------------------------------------------------------------------------------------------------- |
+| `dominoesStationPaints(station, index)` | Score lines on station 'index''s board panels: every seat's match score and the boneyard tile count. |
+| `dominoesCommands(stations)` | ---- Console commands ---------------------------------------------------------------------------------------------- |
+| `dominoBetween(m)` | Helper: whether station m stands between hands. |
+| `dominoShown(m, s)` | Helper: whether seat s's hand at station m has been revealed for the public shown rack. |
+| `dominoStationRules(game, maxPip = 6)` | ---- Station rules ------------------------------------------------------------------------------------------------- |
+| `dominoesStationWorld(stations, row, game, options)` | ---- Room-of-stations record --------------------------------------------------------------------------------------- |
+| `dominoesStationGameRules(stations, row, game, options)` |  |
+| `dominoesStationGamePlay(stations, row, game, options)` |  |
+| `dominoesStationPool(station)` |  |
+
+Values: `dominoSeatNames`, `dominoStepX`, `dominoStepZ`, `dominoYardAt`, `dominoFlatLift`, `dominoRackOut`, `dominoRacks`, `dominoRackStep`, `dominoRackLiftRise`, `dominoRackLiftToward`, `dominoRackReach`, `dominoHoloRows`, `dominoMarkerRows`, `dominoLineTexts`, `dominoesStationGame`.
+
+## games/dominoes/tiles.puck
+
+| Declaration | What it does |
+|---|---|
+| `dominoTilePrototype(low, high)` | Canonical prototype name for tile k of a double-'maxPip' set. |
+| `dominoTileNames(maxPip = 6)` |  |
+| `dominoFaceVariants(row, maxPip = 6)` | A domino face's variant map for a placement's 'deal' block: maps tile index 0..tileCount-1 in 'row' to its prototype. |
+| `dominoTileBase()` | The base ivory slab and recessed back emblem shared by every tile and 'domino-back'. |
+| `dominoHalfPips(tag, pips, halfY)` | One half of a domino's pip face: 'halfY' is the half's centre (+0.021 for high, -0.021 for low). |
+| `dominoTilePrototypes(maxPip = 6)` | Emits 'domino-back' and every 'domino-<low>-<high>' prototype for a double-'maxPip' set. |
+
+Values: `dominoHalfWidth`, `dominoHalfLength`, `dominoHalfThick`, `dominoPipRadius`, `dominoPipStep`, `dominoTilePalette`, `dominoSixTileNames`, `dominoPipRotation`, `dominoPipLayouts`.
+
 ## games/go/rules.puck
 
 | Declaration | What it does |
@@ -1602,6 +1677,62 @@ Values: `goRefusals`, `goFields`, `goWeighSpan`, `goEdge`, `goWeighVisits`, `goR
 | `goStationGamePlay(stations, row, game, options)` |  |
 
 Values: `goStationSize`, `goStationPoints`, `goStationSpacing`, `goStationMargin`, `goStationReach`, `goStationLeft`, `goStationNear`, `goStationStone`, `goStationLine`, `goStationStar`, `goStationRound`, `goStationStars`, `goStationSkin`, `goStationLift`, `goStationTop`, `goStationBlockColumns`, `goStationBlockRows`, `goStationBlocks`, `goStationNearScore`, `goStationFarScore`, `goStationLook`, `goStationMarks`, `goStationCodes`, `goStationLineTexts`, `goStationGame`.
+
+## games/hidden-ranks/rules.puck
+
+| Declaration | What it does |
+|---|---|
+| `hiddenRanksHome(p)` | The home square of piece p (0 to 79). |
+| `hiddenRanksBoards(count, cellSize = 1, origin = [0, 0, 0])` | Every table's grid, expanded inside the world's 'state' block: table t's 'hiddenRanksBoard<t>', ten squares a side, 'cellSize' a square in metres and 'origin' the grid's corner in the frame of the placement that anchors it; and the family of every table's board. |
+| `hiddenRanksState(count, players = [], computers = [], pace = 30, playing = 1, farStrikes = true, shuttles = 3, shuffled = true)` | Hidden ranks' state for 'count' tables, inside the world's 'state.world' block: the tables, each playing from the start unless 'playing' is 0; each table's state as one row a field; each side's audience row ('players', one list a table of the two seats' principals, "" for none, until a station writes its chairs' holders), ranks, army pile and draw stream, and the computer's own working cells, all read by that side's seat alone; each table's pieces (where each stands, the number each holds on the board, whether it has moved and its rank once shown) and its board; the computer's sides ('computers', the sides it plays everywhere), the ticks it waits before it moves ('pace'), whether a scout strikes at the end of a run ('farStrikes') and the two-squares limit ('shuttles'); and the lookups every table shares. |
+| `hiddenRanksAt(c, d, i)` | The square 'i' squares from square 'c' toward direction 'd' (0 toward row 9, 1 toward row 0, 2 toward column 9, 3 toward column 0), or -1 off the board. |
+| `hiddenRanksCode(c)` | The number plus one of the piece on square 'c' of the table under '$member' (0 empty). |
+| `hiddenRanksBlocked(c)` | Whether square 'c' stops a piece: off the board, a lake, or held. |
+| `hiddenRanksRun(c, d)` | The empty squares a run from square 'c' toward direction 'd' crosses before it stops. |
+| `hiddenRanksSideOfPiece(p)` | The side a piece's number belongs to. |
+| `hiddenRanksRankOf(side, k)` | The rank of piece p of side 'side' (0 to 39 within the side) at the table under '$member'. |
+| `hiddenRanksStrike(a, b)` | How a strike by rank 'a' on rank 'b' ends: 1 the striker wins, 2 the struck piece holds, 3 both leave the board. |
+| `hiddenRanksPlaying()` | Whether the table under '$member' is in play, the door open to the side to move. |
+| `hiddenRanksFree(side, c)` | Whether side 'side' may enter square 'c' at the table under '$member': on the board, no lake, and empty or the enemy's. |
+| `hiddenRanksMovable(side, c, rank)` | Whether a piece of side 'side' standing on square 'c' (-1 off the board) with rank 'rank' can move at the table under '$member': a rank that moves, and a square beside it the side may enter. |
+| `hiddenRanksGame(count)` | The game's rules for 'count' tables, once in the world, in the order a tick runs them: a rule reads what the rules before it wrote this tick. |
+| `hiddenRanksPack(worth, n, c)` |  |
+| `hiddenRanksThinks(side)` | Whether side 'side' may be choosing a move at the table under '$member': a computer playing it thinks while this holds. |
+| `hiddenRanksWorthOf(side, rank, c, n, code, shown, moved, refused)` | What side 'side''s computer makes of moving its piece of rank 'rank' from square 'c' to square 'n' (holding the piece numbered 'code' - 1, 0 empty, whose shown rank is 'shown' and which has moved when 'moved' is 1), by what its side knows: an empty square is worth the rows it gains toward the enemy; a strike on a shown rank is worth what it takes and costs what it loses; a strike on a hidden piece is worth more the less the striker is worth, and a piece that has never moved may be a bomb, which only a miner wants to strike. |
+| `hiddenRanksComputer()` | The computer's play at the sides 'hiddenRanksComputer<s>' names, expanded at the world's top level after the game's rules. |
+
+Values: `hiddenRanksRanks`, `hiddenRanksArmy`, `hiddenRanksLakes`, `hiddenRanksFields`, `hiddenRanksSideFields`, `hiddenRanksWeighPieces`, `hiddenRanksWeighSpan`, `hiddenRanksWeighSteps`, `hiddenRanksWorthOffset`.
+
+## games/hidden-ranks/station.puck
+
+| Declaration | What it does |
+|---|---|
+| `hiddenRanksStationSquareAt(cell)` |  |
+| `hiddenRanksStationRingInks(look)` |  |
+| `hiddenRanksStationButton(line, left, toward)` | The line's two buttons for a place, as rectangles of the station's frame: SHUFFLE at the player's left, READY at their right (the near player's left is +X, the far player's -X). |
+| `hiddenRanksStationRowPaints(index, row, look)` | A row's paints on station 'index''s board: each square's fill, and each square's ring. |
+| `hiddenRanksStationScore(index)` |  |
+| `hiddenRanksStationLinePaints(index, seat, line, reading)` | A place's line: the score, and SHUFFLE and READY, each in the ink its code numbers. |
+| `hiddenRanksStationPrototype(station, index, look = hiddenRanksStationLook)` | Station 'index''s board, '<id>-hidden-ranks', in the station's own frame: a panel a row of squares and one each place's line, all a millimetre over the glass. |
+| `hiddenRanksStationPiece(side)` | A piece of side 'side', 'hiddenRanksStationPiece<side>': an upright tile in the side's colour, bevelled, standing on a rim a shade darker, its two broad faces along the station's near and far edges. |
+| `hiddenRanksStationFace(id, glyph, color = hiddenRanksStationLook.plate)` | A face plate, 'id': a plate read from its own -Z side, lettered 'glyph' (none for a blank plate) in 'color'. |
+| `hiddenRanksStationMarkers(look = hiddenRanksStationLook)` | A private marker the station deals at a square for the side that may see it: a selected piece's square, outlined in the console's amber, and a square it can reach, a disc. |
+| `hiddenRanksStationPrototypes()` | What every world standing hidden ranks expands once in its prototypes: each side's piece, every face, the markers, the blank its board placement wears while it shows nothing, and the emblem the chooser turns. |
+| `hiddenRanksStationEmblem()` | The hologram the station's chooser turns for hidden ranks ('hiddenRanksEmblem'): three upright tiles in a row, the middle one turned to show its face, a flag's pennant on it in amber. |
+| `hiddenRanksStationSet()` | The pieces' looks and kit, once a world at its top level: each side's piece, built and dissolved by the holodeck's transition, and a kit that holds a body exactly where the rules pose it. |
+| `hiddenRanksStationBodies(station)` | Station 'station''s 80 bodies, '<id>-rank<p>', spawning at the board's middle just under the glass in the board placement's frame. |
+| `hiddenRanksStationFaces(station, index, p)` | Piece 'p''s two faces at station 'index', riding its body: the face toward its owner, responding to its rank over the side's ranks (which only the side's seat may read), and the face toward the other side, responding to its rank once a strike shows it. |
+| `hiddenRanksStationBoard(station, index, game)` | Station 'index''s board placement: blank, wearing its board while the station shows 'game' (hidden ranks' place in the station's catalog), anchoring the station's grid; its pieces, a holodeck pool keyed by its place in the list, and their faces; and each side's private markers, dealt at the squares its seat's row holds. |
+| `hiddenRanksStationState(stations)` | What the world holds for the stations' hidden ranks, inside its 'state.world' block: the game's tables, one a station, none playing until its station shows the game (rules.puck); each station's chair cursors (a square, or 100 plus a column on the line behind the chair's back row while the armies are arranged) and status line's last code; each side's selected square and lit squares, read by its seat alone; each square's ring code; each line's inks; each body's piece, keyed by its placement; the pool's rows; and the lines every station's rules copy from. |
+| `hiddenRanksStationStepped(chair, cursor, ahead, right, setup)` | The chair 'chair''s cursor stepped by 'ahead' and 'right' in its own frame: over the board, and while 'setup' holds onto the line behind its back row too (100 plus a column). |
+| `hiddenRanksStationShuffles(side, column)` | Which button of the line a cursor of 100 plus a column stands on for side 'side': SHUFFLE at the player's left (the near player's high columns, the far player's low), READY at their right. |
+| `hiddenRanksStationAsk(side, from, to)` | A move through a station's mailbox (rules.puck's door): side 'side' moves the piece on 'from' to 'to'. |
+| `hiddenRanksStationRules(game, count)` | The stations' hidden ranks, one set for every station after 'gameStationRules': the station's table follows what it shows, each side's audience row names its chair's holder and the computer takes the sides whose chairs stand empty; the chairs' presses; the game's own rules (rules.puck) and the computer's; then each side's private markers, the holodeck, which stands each piece on its square, and the glass. |
+| `hiddenRanksCommands(stations)` | The console's commands over every station. |
+| `hiddenRanksStationWorld(stations, row, game, options)` | Hidden ranks in a room of stations (../../game-station-set.puck): the pieces' looks and kit, each station's board, pieces, faces and markers, the boards' grids and shared prototypes, each station's game, and the station's rules after the stations'. |
+| `hiddenRanksStationGamePlay(stations, row, game, options)` |  |
+
+Values: `hiddenRanksStationSquare`, `hiddenRanksStationX0`, `hiddenRanksStationZ0`, `hiddenRanksStationSkin`, `hiddenRanksStationLift`, `hiddenRanksStationTop`, `hiddenRanksStationTile`, `hiddenRanksStationPlate`, `hiddenRanksStationLook`, `hiddenRanksStationRings`, `hiddenRanksStationInks`, `hiddenRanksStationLineInks`, `hiddenRanksStationGlyphs`, `hiddenRanksStationLineTexts`, `hiddenRanksStationSeats`, `hiddenRanksHoloRows`, `hiddenRanksStationFaceOut`, `hiddenRanksStationGame`.
 
 ## games/mancala/rules.puck
 
@@ -1680,6 +1811,48 @@ Values: `reversiDirections`, `reversiCells`, `reversiCorners`.
 | `reversiGame(look = reversiLook)` |  |
 
 Values: `reversiLook`, `reversiPitch`, `reversiEdge`, `reversiHalfDisc`, `reversiDiscRadius`, `reversiSettle`, `reversiHolo`, `reversiStatusLines`, `reversiStationGame`.
+
+## games/snake/rules.puck
+
+| Declaration | What it does |
+|---|---|
+| `snakeStartRow(s, size)` | Starting geometry of snake s (1..4) on a 'size x size' grid: each starts three cells long moving left-to-right from its own chair (side s - 1) with half the board of open runway and no intersecting start lines. |
+| `snakeStartCol(s, size)` |  |
+| `snakeStartHeading(s)` |  |
+| `snakeCellAt(col, row, size)` |  |
+| `snakeStartTail(s, size)` | The three starting cells of snake s from tail to head. |
+| `snakeStartMid(s, size)` |  |
+| `snakeStartHead(s, size)` |  |
+| `snakeStepCell(head, heading, size, wrap)` | Next cell from 'head' along 'heading' on a 'size x size' grid with 'wrap' (0 walls -> -1 off-edge, 1 wrap). |
+| `snakeQueueTurn(t, s, req)` | Enqueues heading 'req' (0..3) into snake s's two-slot turn queue at table 't', refusing duplicates and 180-degree reversals against the last effective heading. |
+| `snakeState(count, size = 16, wrap = false, startPeriod = 12, minPeriod = 5, speedStep = 3, playing = 1, seatsMask = 1)` | State for 'count' Snake tables inside 'state.world'. |
+| `snakeGame(count, size = 16)` | The rules of Snake for 'count' tables of size 'size x size', once at the world's top level. |
+
+## games/snake/station.puck
+
+| Declaration | What it does |
+|---|---|
+| `snakeCellSpan(size)` |  |
+| `snakeCellX(col, size)` |  |
+| `snakeCellZ(row, size)` |  |
+| `snakeAxisRanges(size, step)` | Split the 'size x size' grid into blocks of at most 5x6 cells (30 cell paints + 1 ground = 31 paints per material, under the 32-paint limit per material, and 12 blocks instead of 16 for 16x16). |
+| `snakeBoardBlocks(size)` |  |
+| `snakeBlockRect(block, size)` |  |
+| `snakeCellInks(look)` | Ink table indexed directly by 'snakeCellOf<index>.<cell>' (0 empty, 1..4 body, 5..8 head, 9 food). |
+| `snakeScoreLine(index)` | Score line template shown inboard of every seated player's console. |
+| `snakeBlockPaints(index, block, rect, size, span, cellScale, corner, originX, originZ, fieldColor, inks)` | ---- Board creation prototype -------------------------------------------------------------------------------------- |
+| `snakeStationPrototype(station, index, size = 16, wrap = false, look = snakeStationLook)` |  |
+| `snakeStationEmblem()` | The hologram the station's chooser turns for Snake ('snakeEmblem'): a coiled luminous serpent chasing an amber orb inside a glowing arena frame. |
+| `snakeStationPrototypes()` |  |
+| `snakeStationBoard(station, index, game)` |  |
+| `snakeStationState(stations, size = 16, wrap = false, startPeriod = 12, minPeriod = 5, speedStep = 3)` | ---- Station state ------------------------------------------------------------------------------------------------- |
+| `snakeCommands(stations)` | ---- Console commands ---------------------------------------------------------------------------------------------- |
+| `snakeStationRules(stations, game)` | ---- Station rules ------------------------------------------------------------------------------------------------- |
+| `snakeStationWorld(stations, row, game, options)` | ---- Room-of-stations record --------------------------------------------------------------------------------------- |
+| `snakeStationGameRules(stations, row, game, options)` |  |
+| `snakeStationGamePlay(stations, row, game, options)` |  |
+
+Values: `snakeBoardExtent`, `snakeBoardHalf`, `snakeBoardSkin`, `snakeBoardLift`, `snakeBoardTop`, `snakeBorderWidth`, `snakeStationLook`, `snakeDefaultInks`, `snakeSeatLabels`, `snakeStationLineTexts`, `snakeStationGame`.
 
 ## games/sternhalma/rules.puck
 
