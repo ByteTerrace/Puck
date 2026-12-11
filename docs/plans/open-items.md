@@ -1133,13 +1133,16 @@ engine's systems, loading them as real use does.
   - compile work: per-station board paints and panels about 17M, the gallery's
     cel materials 6.9M.
 
-  Candidate fixes, to be folded together with the owner once the running lanes
-  land ([owner's page](owner.md#decide)): a station's content defined once and
-  instanced by place (a paint key for the wearing placement beside `$body`); one
-  token pool a station, shared by the games it shows one at a time; large
-  functions lowered as shared subprograms (`ExpressionOp.Call`, which no front
-  end emits) instead of inlined; and the tree shades and cel materials shared
-  rather than emitted per tree.
+  The owner chose two fixes to build together (the owner's words: "1 and 2
+  together"): **a station is instanced, not stamped** (its board creations and
+  token placements one definition instanced per station, a paint selecting its
+  row by the placement wearing it beside `$body`, and one token pool a station
+  shared by the games it shows one at a time), and **large functions lowered as
+  shared subprograms** instead of inlined (the rules compiler already steps
+  `ExpressionOp.Call`; no front end emits it). The target is the gallery back
+  under the original 64M work limit with `WorkLimit` returned to it, and its
+  printed source under `PUCK047`'s limit. The tree shades and cel materials stay
+  with the art and rendering work.
 - [high] **Crowds of players.** Nothing connects many peers to one authority.
   Build a `puck` verb connecting N headless bot peers with scripted movement
   to an authority, the hosted one included, reusing the federation link and
