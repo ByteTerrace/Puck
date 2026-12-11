@@ -1421,6 +1421,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onPress[].effects[][scaleVerticalVelocity].key` | State | Key | Read | `WorldEffect.ScaleVerticalVelocity.Key` |
 | `kits.rows[].actions{*}.onPress[].effects[][planarImpulse].bodyDirection` | State | Binding | Binding | `WorldEffect.PlanarImpulse.BodyDirection` |
 | `kits.rows[].actions{*}.onPress[].effects[][planarImpulse].key` | State | Key | Read | `WorldEffect.PlanarImpulse.Key` |
+| `kits.rows[].actions{*}.onPress[].effects[][planarImpulse].headingKey` | State | Key | Read | `WorldEffect.PlanarImpulse.HeadingKey` |
 | `kits.rows[].actions{*}.onPress[].effects[][timedMove].key` | State | Key | Read | `WorldEffect.TimedMove.Key` |
 | `kits.rows[].actions{*}.onPress[].effects[][timedMove].toward` | Placement | Names | Read | `WorldEffect.TimedMove.Toward` |
 | `kits.rows[].actions{*}.onPress[].effects[][timedMove].towardOffset` | State | Binding | Binding | `WorldEffect.TimedMove.TowardOffset` |
@@ -2213,6 +2214,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onRelease.effects[][scaleVerticalVelocity].key` | State | Key | Read | `WorldEffect.ScaleVerticalVelocity.Key` |
 | `kits.rows[].actions{*}.onRelease.effects[][planarImpulse].bodyDirection` | State | Binding | Binding | `WorldEffect.PlanarImpulse.BodyDirection` |
 | `kits.rows[].actions{*}.onRelease.effects[][planarImpulse].key` | State | Key | Read | `WorldEffect.PlanarImpulse.Key` |
+| `kits.rows[].actions{*}.onRelease.effects[][planarImpulse].headingKey` | State | Key | Read | `WorldEffect.PlanarImpulse.HeadingKey` |
 | `kits.rows[].actions{*}.onRelease.effects[][timedMove].key` | State | Key | Read | `WorldEffect.TimedMove.Key` |
 | `kits.rows[].actions{*}.onRelease.effects[][timedMove].toward` | Placement | Names | Read | `WorldEffect.TimedMove.Toward` |
 | `kits.rows[].actions{*}.onRelease.effects[][timedMove].towardOffset` | State | Binding | Binding | `WorldEffect.TimedMove.TowardOffset` |
@@ -3005,6 +3007,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onFact[].effects[][scaleVerticalVelocity].key` | State | Key | Read | `WorldEffect.ScaleVerticalVelocity.Key` |
 | `kits.rows[].actions{*}.onFact[].effects[][planarImpulse].bodyDirection` | State | Binding | Binding | `WorldEffect.PlanarImpulse.BodyDirection` |
 | `kits.rows[].actions{*}.onFact[].effects[][planarImpulse].key` | State | Key | Read | `WorldEffect.PlanarImpulse.Key` |
+| `kits.rows[].actions{*}.onFact[].effects[][planarImpulse].headingKey` | State | Key | Read | `WorldEffect.PlanarImpulse.HeadingKey` |
 | `kits.rows[].actions{*}.onFact[].effects[][timedMove].key` | State | Key | Read | `WorldEffect.TimedMove.Key` |
 | `kits.rows[].actions{*}.onFact[].effects[][timedMove].toward` | Placement | Names | Read | `WorldEffect.TimedMove.Toward` |
 | `kits.rows[].actions{*}.onFact[].effects[][timedMove].towardOffset` | State | Binding | Binding | `WorldEffect.TimedMove.TowardOffset` |
@@ -4565,6 +4568,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].effects[][scaleVerticalVelocity].key` | State | Key | Read | `WorldEffect.ScaleVerticalVelocity.Key` |
 | `rules[].effects[][planarImpulse].bodyDirection` | State | Binding | Binding | `WorldEffect.PlanarImpulse.BodyDirection` |
 | `rules[].effects[][planarImpulse].key` | State | Key | Read | `WorldEffect.PlanarImpulse.Key` |
+| `rules[].effects[][planarImpulse].headingKey` | State | Key | Read | `WorldEffect.PlanarImpulse.HeadingKey` |
 | `rules[].effects[][timedMove].key` | State | Key | Read | `WorldEffect.TimedMove.Key` |
 | `rules[].effects[][timedMove].toward` | Placement | Names | Read | `WorldEffect.TimedMove.Toward` |
 | `rules[].effects[][timedMove].towardOffset` | State | Binding | Binding | `WorldEffect.TimedMove.TowardOffset` |
@@ -5375,6 +5379,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.options[].effects[][scaleVerticalVelocity].key` | State | Key | Read | `WorldEffect.ScaleVerticalVelocity.Key` |
 | `rules[].decision.options[].effects[][planarImpulse].bodyDirection` | State | Binding | Binding | `WorldEffect.PlanarImpulse.BodyDirection` |
 | `rules[].decision.options[].effects[][planarImpulse].key` | State | Key | Read | `WorldEffect.PlanarImpulse.Key` |
+| `rules[].decision.options[].effects[][planarImpulse].headingKey` | State | Key | Read | `WorldEffect.PlanarImpulse.HeadingKey` |
 | `rules[].decision.options[].effects[][timedMove].key` | State | Key | Read | `WorldEffect.TimedMove.Key` |
 | `rules[].decision.options[].effects[][timedMove].toward` | Placement | Names | Read | `WorldEffect.TimedMove.Toward` |
 | `rules[].decision.options[].effects[][timedMove].towardOffset` | State | Binding | Binding | `WorldEffect.TimedMove.TowardOffset` |
@@ -6208,6 +6213,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `rules[].decision.onNoChoice[][scaleVerticalVelocity].key` | State | Key | Read | `WorldEffect.ScaleVerticalVelocity.Key` |
 | `rules[].decision.onNoChoice[][planarImpulse].bodyDirection` | State | Binding | Binding | `WorldEffect.PlanarImpulse.BodyDirection` |
 | `rules[].decision.onNoChoice[][planarImpulse].key` | State | Key | Read | `WorldEffect.PlanarImpulse.Key` |
+| `rules[].decision.onNoChoice[][planarImpulse].headingKey` | State | Key | Read | `WorldEffect.PlanarImpulse.HeadingKey` |
 | `rules[].decision.onNoChoice[][timedMove].key` | State | Key | Read | `WorldEffect.TimedMove.Key` |
 | `rules[].decision.onNoChoice[][timedMove].toward` | Placement | Names | Read | `WorldEffect.TimedMove.Toward` |
 | `rules[].decision.onNoChoice[][timedMove].towardOffset` | State | Binding | Binding | `WorldEffect.TimedMove.TowardOffset` |
@@ -6984,6 +6990,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `interactions.interactions[].effects[][scaleVerticalVelocity].key` | State | Key | Read | `WorldEffect.ScaleVerticalVelocity.Key` |
 | `interactions.interactions[].effects[][planarImpulse].bodyDirection` | State | Binding | Binding | `WorldEffect.PlanarImpulse.BodyDirection` |
 | `interactions.interactions[].effects[][planarImpulse].key` | State | Key | Read | `WorldEffect.PlanarImpulse.Key` |
+| `interactions.interactions[].effects[][planarImpulse].headingKey` | State | Key | Read | `WorldEffect.PlanarImpulse.HeadingKey` |
 | `interactions.interactions[].effects[][timedMove].key` | State | Key | Read | `WorldEffect.TimedMove.Key` |
 | `interactions.interactions[].effects[][timedMove].toward` | Placement | Names | Read | `WorldEffect.TimedMove.Toward` |
 | `interactions.interactions[].effects[][timedMove].towardOffset` | State | Binding | Binding | `WorldEffect.TimedMove.TowardOffset` |
@@ -9805,6 +9812,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `kits.rows[].actions{*}.onFact[].gate[compareValue].right{subprograms}{instructions}[vector].right[literal].value` | `VectorOperand.Literal.Value` | encoded vector components |
 | `kits.rows[].actions{*}.onFact[].gate[timerElapsed].state` | `WorldPredicate.TimerElapsed.State` | a per-body slot name |
 | `kits.rows[].actions{*}.onFact[].gate[held].channel` | `WorldPredicate.Held.Channel` | logical input channels |
+| `kits.rows[].rigid.strike.name` | `WorldRigidStrike.Name` | a strike name |
 | `kits.rows[].tether.attachChannel` | `WorldTether.AttachChannel` | logical input channels |
 | `kits.rows[].tether.detachChannel` | `WorldTether.DetachChannel` | logical input channels |
 | `kits.rows[].tether.reelChannel` | `WorldTether.ReelChannel` | logical input channels |

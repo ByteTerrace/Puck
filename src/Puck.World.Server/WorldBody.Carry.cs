@@ -49,13 +49,19 @@ public sealed partial class WorldBody {
         target.m_strike = target.m_strike.Ended();
         return true;
     }
+    /// <summary>Gets what this body weighs held by a carrier, at its live <see cref="Scale"/>: a rigid body's
+    /// <see cref="RigidMass"/>, and a locomotion body's kit's inertial mass (<see cref="FixedWorldKit.InertialMass"/>)
+    /// scaled by <c>Scale³</c>, the law <see cref="ScaleRigid"/> derives a rigid mass under. Zero for a locomotion kit
+    /// authoring none.</summary>
+    public FixedQ4816 CarriedMass => (IsRigid
+        ? RigidMass
+        : SaturatingNonnegativeProduct(left: m_inertialMass, right: SaturatingNonnegativeProduct(left: SaturatingNonnegativeProduct(left: m_scale, right: m_scale), right: m_scale)));
     /// <summary>Returns whether this body could begin carrying <paramref name="target"/>, changing nothing: this body's
     /// kit must author a carry facet, <paramref name="target"/> must have a collider, neither body may already be a party
     /// to another carry relationship, <paramref name="target"/> must sit within the carrier's own live-scaled reach, and
-    /// a rigid <paramref name="target"/>'s own live-scaled <see cref="RigidMass"/> must not exceed the carrier's own
-    /// live-scaled carry ceiling (<see cref="FixedWorldCarry.MaxCarryMass"/> × this body's Scale³, the same mass law
-    /// <see cref="ScaleRigid"/> derives against). A kinematic target (a walker) has no rigid mass and weighs nothing
-    /// against the ceiling; its reach still bounds it.</summary>
+    /// <paramref name="target"/>'s <see cref="CarriedMass"/> must not exceed the carrier's own live-scaled carry ceiling
+    /// (<see cref="FixedWorldCarry.MaxCarryMass"/> × this body's Scale³, the same mass law <see cref="ScaleRigid"/>
+    /// derives against).</summary>
     /// <param name="target">The candidate body to pick up.</param>
     /// <param name="targetIndex">The candidate's population index.</param>
     /// <param name="selfIndex">This body's own population index — refuses carrying itself.</param>
@@ -114,7 +120,7 @@ public sealed partial class WorldBody {
             left: carry.MaxCarryMass,
             right: scaleCubed
         );
-        var targetMass = target.RigidMass;
+        var targetMass = target.CarriedMass;
 
         if (targetMass > ceiling) {
             reason = $"body:{targetIndex}'s mass {((double)targetMass):0.###} exceeds this body's carry ceiling {((double)ceiling):0.###}";

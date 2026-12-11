@@ -243,6 +243,8 @@ public sealed partial class WorldBody {
     // Resolve the accepted tick's movement resultant through the same surface projection as locomotion.
     // Normalization gives a fixed overlay speed even at partial stick deflection.
     private FixedVector3 ImpulseDirection(in CompiledBodyInstruction instruction, in PlayerIntent intent, FixedQuaternion orientation) {
+        // A world-frame push (a rule's push turned by another body) rides as the rule turned it.
+        if (instruction.WorldFrame) { return instruction.Direction; }
         if (TryImpulseOnFace(direction: out var onFace, instruction: in instruction, intent: in intent, orientation: orientation)) {
             return onFace;
         }

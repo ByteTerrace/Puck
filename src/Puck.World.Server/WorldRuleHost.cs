@@ -648,6 +648,16 @@ public sealed partial class WorldRuleHost : IStateReader, IEffectHost, IArenaTra
         );
     }
     /// <inheritdoc/>
+    public Fact Read(CarryOperand operand) {
+        ArgumentNullException.ThrowIfNull(argument: operand);
+
+        var party = ((Host.Body(index: ResolveBodyRef(bodyRef: operand.Body)) is { } body)
+            ? ((operand.Party == CarryParty.Carrying) ? body.Carrying : body.CarriedBy)
+            : null);
+
+        return Fact.Finite(kind: CellKind.Int, value: (party ?? -1));
+    }
+    /// <inheritdoc/>
     public Fact Read(BoardCellOfOperand operand) {
         ArgumentNullException.ThrowIfNull(argument: operand);
 

@@ -215,6 +215,10 @@ rule "boot-boost-off" {
   bootBoost[$each] = 0
 }
 
+// The bodies the local seats stand in, which her per-body pose cells are keyed by: the first four, as many seats as a
+// world can seat.
+let mothSeatBodies = map(range(0, 4), body => $"{body}")
+
 state {
   enums [
     { name: "MothStyle", members ["Plain", "Cel"] }
@@ -230,20 +234,31 @@ state {
     // Her look (mothStyles): Plain shades every slot continuously, Cel her painted slots with the standard's celStyle.
     slot mothStyle: MothStyle = 1
 
-    table dashPose: Fixed capacity(1) {
-      "0" = 0 dynamics(row: `flight-pose`)
+    // Her poses, one eased cell per seat's body, so every seat that wears her shows its own windup, flight and boost.
+    table dashPose: Fixed capacity(auto) {
+      for body in mothSeatBodies {
+        [body] = 0 dynamics(row: `flight-pose`)
+      }
     }
-    table airPose: Fixed capacity(1) {
-      "0" = 0 dynamics(row: `flight-pose`)
+    table airPose: Fixed capacity(auto) {
+      for body in mothSeatBodies {
+        [body] = 0 dynamics(row: `flight-pose`)
+      }
     }
-    table airWings: Fixed {
-      "0" = 0 dynamics(row: `wing-deploy`)
+    table airWings: Fixed capacity(auto) {
+      for body in mothSeatBodies {
+        [body] = 0 dynamics(row: `wing-deploy`)
+      }
     }
-    table bootBoost: Fixed capacity(1) {
-      "0" = 0 dynamics(row: `boot-boost`)
+    table bootBoost: Fixed capacity(auto) {
+      for body in mothSeatBodies {
+        [body] = 0 dynamics(row: `boot-boost`)
+      }
     }
-    table bootBoostEnd {
-      "0" = 0
+    table bootBoostEnd capacity(auto) {
+      for body in mothSeatBodies {
+        [body] = 0
+      }
     }
     table armourDamage capacity(1) {
       "0" = 0

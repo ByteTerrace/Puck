@@ -9,11 +9,11 @@ namespace Puck.World.Schema.Tests;
 /// <summary>Pins the rigid/carry facets' fixed-point representation boundary: authoring that passes the semantic
 /// sign/range checks must also compile without saturation or wrap before a world is admitted.</summary>
 public sealed class RigidCarryAuthoringValidationLawTests {
-    private static WorldDefinition WithCarry(WorldCarry carry) {
+    private static WorldDefinition WithCarry(WorldCarry carry, float inertialMass = 60f) {
         var source = Fixtures.BuildDocument();
 
         return source with {
-            KitRowsRaw = [source.Kits[0] with { Carry = carry }],
+            KitRowsRaw = [source.Kits[0] with { Carry = carry, InertialMass = inertialMass }],
         };
     }
     private static WorldDefinition WithRigid(WorldRigid rigid, WorldCollider? collider = null) {
@@ -32,13 +32,11 @@ public sealed class RigidCarryAuthoringValidationLawTests {
     public void CarryDerivedMassOverflowRefusesWhileRepresentableProductPasses() {
         var denied = WithCarry(carry: new WorldCarry(
             Offset: new DocumentVector3(value: Vector3.Zero),
-            MassEquivalent: 100_000_000_000f,
             MaxCarryFraction: 100_000_000_000f,
             MaxReach: 1f
-        ));
+        ), inertialMass: 100_000_000_000f);
         var admitted = WithCarry(carry: new WorldCarry(
             Offset: new DocumentVector3(value: Vector3.Zero),
-            MassEquivalent: 60f,
             MaxCarryFraction: 1f,
             MaxReach: 1.5f
         ));
@@ -62,19 +60,15 @@ public sealed class RigidCarryAuthoringValidationLawTests {
             userMessage: controlReason
         );
     }
-    [InlineData(float.Epsilon, 1f)]
-    [InlineData(1f, float.Epsilon)]
-    [Theory]
-    public void CarryPositiveValuesThatQuantizeToZeroRefuseWhileOrdinaryValuesPass(float massEquivalent, float maxReach) {
+    [Fact]
+    public void CarryReachThatQuantizesToZeroRefusesWhileOrdinaryValuesPass() {
         var denied = WithCarry(carry: new WorldCarry(
             Offset: new DocumentVector3(value: Vector3.Zero),
-            MassEquivalent: massEquivalent,
             MaxCarryFraction: 1f,
-            MaxReach: maxReach
+            MaxReach: float.Epsilon
         ));
         var admitted = WithCarry(carry: new WorldCarry(
             Offset: new DocumentVector3(value: Vector3.Zero),
-            MassEquivalent: 60f,
             MaxCarryFraction: 1f,
             MaxReach: 1.5f
         ));

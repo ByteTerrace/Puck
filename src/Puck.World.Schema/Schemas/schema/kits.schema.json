@@ -1107,6 +1107,30 @@
                 "description": "The angular-velocity decay rate, per second, on the same terms as LinearDamping. Non-negative; zero (the default) applies none.",
                 "type": "number",
                 "default": 0
+              },
+              "strike": {
+                "description": "Whether the body strikes while it flies (WorldRigidStrike), or null (the default) for a body that meets nothing however fast it moves.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "name": {
+                    "description": "The strike\u0027s name, which a rule\u0027s strike(each, name, \u003Cname\u003E) reads.",
+                    "type": "string"
+                  },
+                  "speed": {
+                    "description": "The speed, in metres a second, the body\u0027s centre must exceed to strike. Non-negative.",
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "name",
+                  "speed"
+                ],
+                "additionalProperties": false,
+                "default": null,
+                "title": "WorldRigidStrike"
               }
             },
             "required": [
@@ -1126,12 +1150,8 @@
                 "$ref": "./common.schema.json#/$defs/DocumentVector3",
                 "description": "The full-scale carry point, in the carrier\u0027s own body-local axes: a carried body\u0027s world pose tracks root \u002B orientation\u00B7(Offset \u00D7 Scale) every tick it stays attached."
               },
-              "massEquivalent": {
-                "description": "The carrier\u0027s own notional mass, in the same units Mass uses. A locomotion kit authors no mass of its own (Mass is gravitational, not inertial), so this stands in for it when deriving MaxCarryFraction\u0027s ceiling. Must be strictly positive.",
-                "type": "number"
-              },
               "maxCarryFraction": {
-                "description": "The fraction of MassEquivalent \u2014 scaled by the carrier\u0027s own live Scale under the same mass \u221D Scale\u00B3 law WorldRigid derives against \u2014 a candidate body\u0027s own scaled Mass may not exceed. Non-negative; 1 (the default) admits a body up to the carrier\u0027s own mass-equivalent.",
+                "description": "The fraction of the carrier\u0027s own mass (its kit\u0027s OwnMass, scaled by its live Scale under the mass \u221D Scale\u00B3 law WorldRigid derives against) a body it picks up may weigh at most: a rigid body its scaled Mass, a walker its kit\u0027s scaled inertial mass. Non-negative; 1 (the default) admits a body up to the carrier\u0027s own mass.",
                 "type": "number",
                 "default": 1
               },
@@ -1142,8 +1162,7 @@
               }
             },
             "required": [
-              "offset",
-              "massEquivalent"
+              "offset"
             ],
             "additionalProperties": false,
             "default": null,
@@ -1383,6 +1402,10 @@
           "pushCompliance": {
             "type": "number",
             "default": 1
+          },
+          "inertialMass": {
+            "type": "number",
+            "default": 0
           }
         },
         "required": [

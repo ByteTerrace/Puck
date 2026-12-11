@@ -1,155 +1,199 @@
-// The fighting kit's rules: what a strike does when it meets a fighter, how a guard is graded against it, and how a grab
-// becomes a throw. A document a world imports beside its fighters, whose forms list moves.puck's moves
-// (`fighterForm`); it declares the fighting channels, the fighter's registers and the tuning below, each of which a world
-// overrides by id, as it overrides any rule here by name.
+// The fighting kit's rules: what a blow does when it meets a fighter, how a guard is graded against it, and how a grab
+// becomes a throw. A module library: it hands its importers the `fighting` template, which a world calls once beside its
+// fighters, whose forms list moves.puck's moves (`fighterForm`); it declares the fighting channels, the fighter's
+// registers and the tuning below, each of which a world overrides by id, as it overrides any rule here by name.
 //
-// Every rule reads the strike stage's meetings (`forEach: strikes()`, the engine's), before any rule writes, so two
-// fighters striking each other on one tick trade. For each meeting of a light or heavy strike:
+//   import "../standard/fighting/fighting"
+//   fighting()                                                  // the light and heavy strikes
+//   fighting(blows: concat(fightingBlows(), [fightingBlow(name: "thrown", damage: 12, push: 6, stopsStriker: false)]))
+//
+// A blow is any strike that wounds (`fightingBlow`): a kit's strike (moves.puck's light and heavy) or a rigid body's
+// flight (../kits.puck's `pieceKit` with a `strike`, a prop thrown or knocked flying, whose thrower is the meeting's
+// striker). Every rule reads the strike stage's meetings (`forEach: strikes()`, the engine's), before any rule writes, so
+// two fighters striking each other on one tick trade. For each meeting of a blow:
 //
 //   evaded   the struck fighter is in its evade's first moments (`fightEvading`): nothing lands
 //   parried  its guard is held and was pressed no earlier than `fightParryTicks` before the contact, graded from the two
 //            times the engine keeps, the meeting's (strike(each, tick|time)) and the guard press's
-//            (fired(<fighter>, guard, tick|time)), both inside their ticks: the striker is held in hitstop instead
+//            (fired(<fighter>, guard, tick|time)), both inside their ticks: a striker in reach is held in hitstop instead
 //   blocked  its guard is held but was pressed earlier than that: chip damage and a short push
-//   hit      no guard: the strike's damage, a push back along the struck fighter's facing, and hitstop on both, the
-//            body's own clock (`bodies.localTimeRate: fightTime`) held at `fightHitstopRate` for `fightHitstopTicks`
+//   hit      no guard: the blow's damage and the striker's `fightBonus`, a push along the striker's facing (away from it
+//            whichever way the struck fighter faces), and hitstop, the body's own clock (`bodies.localTimeRate:
+//            fightTime`) held at `fightHitstopRate` for the blow's ticks, on the struck fighter and on a striker in reach
 //
 // The grade, the guard's lead in ticks and the contact's tick are kept on the struck fighter (`fightGrade`,
-// `fightGradeLead`, `fightGradeTick`). A grab's meeting picks the struck fighter up (`carryBody`), and the holder's
-// throw releases and launches it in one operation (`releaseCarried`).
+// `fightGradeLead`, `fightGradeTick`). A grab's meeting picks up the fighter or prop it meets (`carryBody`), and the
+// holder's throw releases and launches it in one operation (`releaseCarried`); what a fighter holds is the carry itself
+// (`carry(each, carrying)`), never a register.
 
 import "moves"
 
-channels [
-  { composition: true, name: "strikeLight", shape: Binary }
-  { composition: true, name: "strikeHeavy", shape: Binary }
-  { composition: true, name: "evade", shape: Binary }
-  { composition: true, name: "grab", shape: Binary }
-  { composition: true, name: "throw", shape: Binary }
-  { composition: true, name: "guard", shape: Binary }
+// One blow: the strike `name` takes `damage` (plus the striker's `fightBonus`) and pushes `push` metres a second along the
+// striker's facing for `pushSeconds`, holding the struck body's clock for `stopTicks`. `stopsStriker` is whether the
+// striker's own clock is held too (a fist in reach), or not (a thrown prop's thrower, far off).
+function fightingBlow(name, damage, push, pushSeconds = 0.2, stopTicks = 3, stopsStriker = true) = {
+  name: name
+  damage: damage
+  push: push
+  pushSeconds: pushSeconds
+  stopTicks: stopTicks
+  stopsStriker: stopsStriker
+}
+
+// The kit's own strikes as blows: the light jab and the heavy swing.
+function fightingBlows(light = 6, heavy = 14) = [
+  fightingBlow(name: "light", damage: light, push: 4, pushSeconds: 0.15)
+  fightingBlow(name: "heavy", damage: heavy, push: 8, pushSeconds: 0.25)
 ]
 
-bodies {
-  localTimeRate: "fightTime"
-}
+// The fighting kit's channels, registers, tuning and rules, grading every blow of `blows` (`fightingBlow`) a strike
+// meeting carries.
+template fighting(blows = fightingBlows()) {
+  channels [
+    { composition: true, name: "strikeLight", shape: Binary }
+    { composition: true, name: "strikeHeavy", shape: Binary }
+    { composition: true, name: "evade", shape: Binary }
+    { composition: true, name: "grab", shape: Binary }
+    { composition: true, name: "throw", shape: Binary }
+    { composition: true, name: "guard", shape: Binary }
+  ]
 
-state {
-  body: fightingRegisters
-  world {
-    slot fightLightDamage = 6.0
-    slot fightHeavyDamage = 14.0
-    slot fightGrabDamage = 4.0
-    slot fightChipDamage = 1.0
-    // How many ticks before a strike's contact a guard press turns it aside.
-    slot fightParryTicks = 3.0
-    // How many ticks a hit holds both fighters' clocks, at what rate.
-    slot fightHitstopTicks = 3
-    slot fightHitstopRate = 0.1
+  bodies {
+    localTimeRate: "fightTime"
   }
-}
 
-rule "fighting-evaded" {
-  forEach: strikes()
-  when (strike(each, name, light) + strike(each, name, heavy)) > 0 and bodyState(strike, struck, fightEvading) > 0
-  mode: Level
-  setBodyState(key: strike(each, struck), state: "fightGrade", value: 3)
-  setBodyState(key: strike(each, struck), state: "fightGradeTick", expression: strike(each, tick))
-}
-
-rule "fighting-guarded" {
-  forEach: strikes()
-  local lead = (
-    (strike(each, tick) - fired(strike, struck, guard, tick)) +
-    (strike(each, time) - fired(strike, struck, guard, time))
-  )
-  when ((strike(each, name, light) + strike(each, name, heavy)) > 0 and
-    bodyState(strike, struck, fightEvading) == 0 and
-    bodyState(strike, struck, fightGuarding) == 1)
-  mode: Level
-  setBodyState(key: strike(each, struck), state: "fightGradeLead", expression: lead)
-  setBodyState(key: strike(each, struck), state: "fightGradeTick", expression: strike(each, tick))
-  if lead >= 0 and lead <= fightParryTicks {
-    setBodyState(key: strike(each, struck), state: "fightGrade", value: 2)
-    setBodyState(key: strike(each, striker), state: "fightTime", expression: fightHitstopRate)
-    setBodyState(key: strike(each, striker), state: "fightTimeUntil", expression: $tick + (2 * fightHitstopTicks))
+  state {
+    body: fightingRegisters
+    world {
+      slot fightGrabDamage = 4.0
+      slot fightChipDamage = 1.0
+      // How many ticks before a blow's contact a guard press turns it aside.
+      slot fightParryTicks = 3.0
+      // The rate a hit holds the clocks of the bodies it stops.
+      slot fightHitstopRate = 0.1
+    }
   }
-  if lead < 0 or lead > fightParryTicks {
-    setBodyState(key: strike(each, struck), state: "fightGrade", value: 1)
+
+  for blow in blows {
+    rule $"fighting-evaded-{blow.name}" {
+      forEach: strikes()
+      when strike(each, name, blow.name) == 1 and bodyState(strike, struck, fightEvading) > 0
+      mode: Level
+      setBodyState(key: strike(each, struck), state: "fightGrade", value: 3)
+      setBodyState(key: strike(each, struck), state: "fightGradeTick", expression: strike(each, tick))
+    }
+
+    rule $"fighting-guarded-{blow.name}" {
+      forEach: strikes()
+      local lead = (
+        (strike(each, tick) - fired(strike, struck, guard, tick)) +
+        (strike(each, time) - fired(strike, struck, guard, time))
+      )
+      when strike(each, name, blow.name) == 1 and bodyState(strike, struck, fightEvading) == 0 and bodyState(
+          strike,
+          struck,
+          fightGuarding
+        ) == 1
+      mode: Level
+      setBodyState(key: strike(each, struck), state: "fightGradeLead", expression: lead)
+      setBodyState(key: strike(each, struck), state: "fightGradeTick", expression: strike(each, tick))
+      if lead >= 0 and lead <= fightParryTicks {
+        setBodyState(key: strike(each, struck), state: "fightGrade", value: 2)
+        if blow.stopsStriker {
+          setBodyState(key: strike(each, striker), state: "fightTime", expression: fightHitstopRate)
+          setBodyState(key: strike(each, striker), state: "fightTimeUntil", expression: $tick + (2 * blow.stopTicks))
+        }
+      }
+      if lead < 0 or lead > fightParryTicks {
+        setBodyState(key: strike(each, struck), state: "fightGrade", value: 1)
+        setBodyState(
+          key: strike(each, struck),
+          state: "fightHealth",
+          expression: bodyState(strike, struck, fightHealth) - fightChipDamage
+        )
+        planarImpulse(
+          key: strike(each, struck),
+          headingKey: strike(each, striker),
+          bodyDirection: [0, 0, -1],
+          speed: 2,
+          durationSeconds: 0.1
+        )
+      }
+    }
+
+    rule $"fighting-hit-{blow.name}" {
+      forEach: strikes()
+      when strike(each, name, blow.name) == 1 and bodyState(strike, struck, fightEvading) == 0 and bodyState(
+          strike,
+          struck,
+          fightGuarding
+        ) == 0
+      mode: Level
+      setBodyState(key: strike(each, struck), state: "fightGrade", value: 0)
+      setBodyState(key: strike(each, struck), state: "fightGradeLead", value: -1)
+      setBodyState(key: strike(each, struck), state: "fightGradeTick", expression: strike(each, tick))
+      setBodyState(
+        key: strike(each, struck),
+        state: "fightHealth",
+        expression: bodyState(strike, struck, fightHealth) - (blow.damage + bodyState(strike, striker, fightBonus))
+      )
+      planarImpulse(
+        key: strike(each, struck),
+        headingKey: strike(each, striker),
+        bodyDirection: [0, 0, -1],
+        speed: blow.push,
+        durationSeconds: blow.pushSeconds
+      )
+      setBodyState(key: strike(each, struck), state: "fightTime", expression: fightHitstopRate)
+      setBodyState(key: strike(each, struck), state: "fightTimeUntil", expression: $tick + blow.stopTicks)
+      if blow.stopsStriker {
+        setBodyState(key: strike(each, striker), state: "fightTime", expression: fightHitstopRate)
+        setBodyState(key: strike(each, striker), state: "fightTimeUntil", expression: $tick + blow.stopTicks)
+      }
+    }
+  }
+
+  // A body's clock comes back to normal time when its hitstop's world tick comes round, read in world time, which a held
+  // clock cannot slow.
+  rule "fighting-hitstop-end" {
+    forEach: $bodies
+    when bodyState(each, fightTime) < 1 and $tick >= bodyState(each, fightTimeUntil)
+    mode: Level
+    setBodyState(key: $each, state: "fightTime", value: 1)
+  }
+
+  // A grab that meets a body whose hands are empty picks it up: the carry and the grab's hurt land together or not at
+  // all, so a carry the world refuses (the body too heavy for the grabber's lift, already held) hurts nothing.
+  rule "fighting-grab" {
+    forEach: strikes()
+    when strike(each, name, grab) == 1 and carry(strike, struck, carrying) < 0 and bodyState(
+        strike,
+        struck,
+        fightEvading
+      ) == 0
+    mode: Level
+    carryBody(key: strike(each, striker), targetKey: strike(each, struck))
     setBodyState(
       key: strike(each, struck),
       state: "fightHealth",
-      expression: bodyState(strike, struck, fightHealth) - fightChipDamage
+      expression: bodyState(strike, struck, fightHealth) - fightGrabDamage
     )
-    planarImpulse(key: strike(each, struck), bodyDirection: [0, 0, 1], speed: 2, durationSeconds: 0.1)
   }
-}
 
-rule "fighting-hit" {
-  forEach: strikes()
-  when ((strike(each, name, light) + strike(each, name, heavy)) > 0 and
-    bodyState(strike, struck, fightEvading) == 0 and
-    bodyState(strike, struck, fightGuarding) == 0)
-  mode: Level
-  setBodyState(key: strike(each, struck), state: "fightGrade", value: 0)
-  setBodyState(key: strike(each, struck), state: "fightGradeLead", value: -1)
-  setBodyState(key: strike(each, struck), state: "fightGradeTick", expression: strike(each, tick))
-  if strike(each, name, light) == 1 {
-    setBodyState(
-      key: strike(each, struck),
-      state: "fightHealth",
-      expression: bodyState(strike, struck, fightHealth) - fightLightDamage
-    )
-    planarImpulse(key: strike(each, struck), bodyDirection: [0, 0, 1], speed: 4, durationSeconds: 0.15)
+  // A holder's throw: what it holds leaves forward and up, released and launched in one operation, so a release the
+  // world refuses (its pose penetrating a wall) leaves the body held and the throw asked again next tick. A throw whose
+  // hands emptied first (the held body left the world) is answered with nothing to throw.
+  rule "fighting-throw" {
+    forEach: $bodies
+    when bodyState(each, fightThrowing) == 1 and carry(each, carrying) >= 0
+    mode: Level
+    releaseCarried(key: $each, launch: [0, 4, -7], launchSeconds: 0.35)
+    setBodyState(key: $each, state: "fightThrowing", value: 0)
   }
-  if strike(each, name, heavy) == 1 {
-    setBodyState(
-      key: strike(each, struck),
-      state: "fightHealth",
-      expression: bodyState(strike, struck, fightHealth) - fightHeavyDamage
-    )
-    planarImpulse(key: strike(each, struck), bodyDirection: [0, 0, 1], speed: 8, durationSeconds: 0.25)
+  rule "fighting-throw-empty" {
+    forEach: $bodies
+    when bodyState(each, fightThrowing) == 1 and carry(each, carrying) < 0
+    mode: Level
+    setBodyState(key: $each, state: "fightThrowing", value: 0)
   }
-  setBodyState(key: strike(each, struck), state: "fightTime", expression: fightHitstopRate)
-  setBodyState(key: strike(each, struck), state: "fightTimeUntil", expression: $tick + fightHitstopTicks)
-  setBodyState(key: strike(each, striker), state: "fightTime", expression: fightHitstopRate)
-  setBodyState(key: strike(each, striker), state: "fightTimeUntil", expression: $tick + fightHitstopTicks)
-}
-
-// A body's clock comes back to normal time when its hitstop's world tick comes round, read in world time, which a held
-// clock cannot slow.
-rule "fighting-hitstop-end" {
-  forEach: $bodies
-  when bodyState(each, fightTime) < 1 and $tick >= bodyState(each, fightTimeUntil)
-  mode: Level
-  setBodyState(key: $each, state: "fightTime", value: 1)
-}
-
-// A grab that meets a fighter whose hands are empty picks it up: the carry, the holder's register and the grab's hurt
-// land together or not at all.
-rule "fighting-grab" {
-  forEach: strikes()
-  when strike(each, name, grab) == 1 and bodyState(strike, struck, fightHolding) == 0 and bodyState(
-      strike,
-      struck,
-      fightEvading
-    ) == 0
-  mode: Level
-  carryBody(key: strike(each, striker), targetKey: strike(each, struck))
-  setBodyState(key: strike(each, striker), state: "fightHolding", value: 1)
-  setBodyState(
-    key: strike(each, struck),
-    state: "fightHealth",
-    expression: bodyState(strike, struck, fightHealth) - fightGrabDamage
-  )
-}
-
-// A holder's throw: what it holds leaves forward and up, released and launched in one operation, so a release the world
-// refuses (its pose penetrating a wall) leaves the fighter held and the throw asked again next tick.
-rule "fighting-throw" {
-  forEach: $bodies
-  when bodyState(each, fightThrowing) == 1 and bodyState(each, fightHolding) == 1
-  mode: Level
-  releaseCarried(key: $each, launch: [0, 4, -7], launchSeconds: 0.35)
-  setBodyState(key: $each, state: "fightHolding", value: 0)
-  setBodyState(key: $each, state: "fightThrowing", value: 0)
 }

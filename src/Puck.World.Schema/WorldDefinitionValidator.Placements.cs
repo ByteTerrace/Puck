@@ -320,7 +320,16 @@ public static partial class WorldDefinitionValidator {
             id: fromCreation.PrototypeId) is { Document.Shapes.Count: > 0 }),
         _ => false,
     });
-    private static void ValidateCarry(WorldCarry? carry, string path, List<string> errors) {
+    // A kit's own inertial mass: what its body weighs held by a carrier and what its own carry ceiling is a fraction
+    // of. A rigid kit derives its mass from its rigid facet and authors none here.
+    private static void ValidateInertialMass(WorldKit kit, string path, List<string> errors) {
+        if (!float.IsFinite(f: kit.InertialMass) || (kit.InertialMass < 0f) || (kit.InertialMass > ((float)FixedQ4816.MaxValue))) {
+            errors.Add(item: $"{path}.inertialMass must be a finite non-negative fixed-point number.");
+        } else if ((kit.Rigid is not null) && (kit.InertialMass != 0f)) {
+            errors.Add(item: $"{path}.inertialMass is authored beside a rigid facet, whose mass is its own: author the rigid facet's mass alone.");
+        }
+    }
+    private static void ValidateCarry(WorldCarry? carry, float ownMass, string path, List<string> errors) {
         if (carry is null) {
             return;
         }
@@ -328,12 +337,6 @@ public static partial class WorldDefinitionValidator {
         if (!VectorFunctions.IsFinite(vector: carry.Offset)) {
             errors.Add(item: $"{path}.offset must be finite.");
         }
-
-        RequirePositive(
-            value: carry.MassEquivalent,
-            name: new Subject(Member: ".massEquivalent", Path: path),
-            errors: errors
-        );
 
         if (
             !float.IsFinite(f: carry.MaxCarryFraction) ||
@@ -348,7 +351,7 @@ public static partial class WorldDefinitionValidator {
             errors: errors
         );
 
-        if (!FixedWorldCarry.TryCompile(carry: carry, compiled: out _, reason: out var reason)) {
+        if (!FixedWorldCarry.TryCompile(carry: carry, compiled: out _, ownMass: ownMass, reason: out var reason)) {
             errors.Add(item: $"{path} cannot compile deterministically: {reason}");
         }
     }
@@ -1584,8 +1587,14 @@ public static partial class WorldDefinitionValidator {
                 path: $"{path}.rigid",
                 errors: errors
             );
+            ValidateInertialMass(
+                kit: kit,
+                path: path,
+                errors: errors
+            );
             ValidateCarry(
                 carry: kit.Carry,
+                ownMass: kit.OwnMass,
                 path: $"{path}.carry",
                 errors: errors
             );

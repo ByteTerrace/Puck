@@ -290,6 +290,14 @@ public sealed class BrowserRuleReader : ArenaEffectHost, IWorldFacts {
             value: 0L
         )
     );
+    // No body carries another here.
+    Fact IWorldFacts.Read(CarryOperand operand) => Record(
+        operand: nameof(CarryOperand),
+        fact: Fact.Finite(
+            kind: CellKind.Int,
+            value: -1L
+        )
+    );
     Fact IWorldFacts.Read(BoardCellOfOperand operand) => Record(
         operand: nameof(BoardCellOfOperand),
         fact: Fact.Finite(

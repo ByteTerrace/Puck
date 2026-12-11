@@ -1,8 +1,8 @@
 // Gems and the powered form: stones that lie at set places, are taken by whoever reaches one first, are knocked loose by a
 // hit, and change a fighter that holds enough of them into a powered form for a time. A module library: it hands its
 // importers a template and emits no document; the importing document composes ../place.puck for the reaches' carrier. It
-// reads the match's rows (match.puck: `combatPhase`, `combatEpoch`,
-// `combatBonus`, `downOn`) and writes none of the match's own but `combatBonus`.
+// reads the match's rows (match.puck: `combatPhase`, `combatEpoch`, `downOn`) and writes none of them, and adds its
+// powered form's damage to the fighting kit's `fightBonus` register (../fighting/), taking it back when the form ends.
 //
 // A gem is a body of a holodeck pool (../holodeck.puck): standing while it lies at its pad, released while a fighter
 // holds it, so a taken stone leaves the pad and a knocked-loose one is seen to come back. Each pad's reach
@@ -192,7 +192,7 @@ template combatGems(
     gemTop[b] = -1
     gemUnder[b] = -1
     powerFormBonus[b] = bonus
-    combatBonus[b] += bonus
+    setBodyState(key: b, state: "fightBonus", expression: bodyState(each, fightBonus) + bonus)
     for i in range(0, length(base)) {
       if bodyState(each, suit) == base[i] {
         setBodyState(key: b, state: "suit", expression: powered[i])
@@ -216,7 +216,7 @@ template combatGems(
     local b = bodyIndex(each)
     when b < fighters and powerFormOn[b] == 0 and powerFormBonus[b] > 0
     mode: Level
-    combatBonus[b] -= powerFormBonus[b]
+    setBodyState(key: b, state: "fightBonus", expression: bodyState(each, fightBonus) - powerFormBonus[b])
     powerFormBonus[b] = 0
     powerFormLeft[b] = 0
     for i in range(0, length(base)) {

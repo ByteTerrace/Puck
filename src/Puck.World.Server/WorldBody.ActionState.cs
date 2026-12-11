@@ -666,6 +666,8 @@ public sealed partial class WorldBody {
             ActionFact.Unsupported => HoldsFree(),
             ActionFact.Resting => m_resting,
             ActionFact.Weightless => (gravity.Read(body: this).Has && !FieldOrients(magnitude: gravity.Magnitude)),
+            ActionFact.Carrying => (m_carryingIndex >= 0),
+            ActionFact.Carried => (m_carriedByIndex >= 0),
             _ => (m_affectingSubject >= 0),
         };
     }

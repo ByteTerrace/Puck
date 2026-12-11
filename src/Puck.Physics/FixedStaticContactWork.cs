@@ -58,13 +58,17 @@ public sealed class FixedStaticContactWork : WorkLedger<ShardedWorkCounterSet> {
     /// <summary>Gets the kind counting the exact nearest-surface queries the casts spend: one per collider a cast's
     /// bounds cull keeps and its distance bound does not skip, at each step of its trace.</summary>
     public static WorkKind CastQueries { get; } = new(name: "physics.contact.cast-queries", unit: "count", workClass: WorkClass.Deterministic);
+    /// <summary>Gets the kind counting the strike-and-body pairs the strike stage cut into its most sub-steps
+    /// (<c>WorldPopulation.MaxSubSteps</c>): pairs whose path bend the cap held to more stray than the stage's
+    /// tolerance, so a meeting there may be found later or missed by up to that much.</summary>
+    public static WorkKind StrikeCapped { get; } = new(name: "physics.contact.strike-capped", unit: "count", workClass: WorkClass.Deterministic);
     /// <summary>Gets the ledger every analytic solve counts into. Declared after the kinds, which its counter set reads as
     /// it is created.</summary>
     public static FixedStaticContactWork Process { get; } = new();
 
     /// <summary>Initializes a new instance of the <see cref="FixedStaticContactWork"/> class, every kind at zero.</summary>
     public FixedStaticContactWork() : base(counters: new(
-        kinds: [Resolves, SupportDistances, Queries, ConvexQueries, Supports, Pushes, FieldQueries, FieldBounds, FieldSamples, FieldReads, FieldUnproved, FieldNarrowed, Leaps, Casts, CastQueries],
+        kinds: [Resolves, SupportDistances, Queries, ConvexQueries, Supports, Pushes, FieldQueries, FieldBounds, FieldSamples, FieldReads, FieldUnproved, FieldNarrowed, Leaps, Casts, CastQueries, StrikeCapped],
         name: SourceName
     )) { }
 
@@ -114,6 +118,8 @@ public sealed class FixedStaticContactWork : WorkLedger<ShardedWorkCounterSet> {
     public void CountLeap() => Counters.Count(kind: Leaps);
     /// <summary>Counts one field-collider query its partition narrowed (<see cref="FieldNarrowed"/>).</summary>
     public void CountNarrowed() => Counters.Count(kind: FieldNarrowed);
+    /// <summary>Counts one strike-and-body pair the strike stage cut into its most sub-steps (<see cref="StrikeCapped"/>).</summary>
+    public void CountStrikeCapped() => Counters.Count(kind: StrikeCapped);
     /// <summary>Counts one surface cast and the exact nearest-surface queries it spent.</summary>
     /// <param name="queries">The nearest-surface queries.</param>
     public void CountCast(int queries) {

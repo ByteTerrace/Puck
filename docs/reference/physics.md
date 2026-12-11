@@ -189,19 +189,39 @@ sub-steps, as many as keep every path within a sixteenth of the strike's radius 
 straight motion in the struck body's frame: the strike's path in time
 (`FixedStrike.TimeBounds`, the curve's own derivatives with the path's), the
 striker's turn carrying it, and the struck body's turn, each a closed-form chord
-bound `M·h²/8`, at most `WorldPopulation.MaxSubSteps`. The box of the strike's
+bound `M·h²/8`, at most `WorldPopulation.MaxSubSteps`; a pair whose bend that cap
+cannot hold to the tolerance is searched at the cap and counted in
+`physics.contact.strike-capped`. The box of the strike's
 samples, widened by its radius and that tolerance, queries one `FixedSweepGrid` over
 every body's path for candidates. A strike meets each body once over its whole
 window and meets every body it reaches: its met set is a bitset over population
 slots (`WorldBodyStrike.MetWords`), and the tick's meetings
 (`WorldPopulation.StrikeWitnesses`), at most the strikers times the bodies, are in
-the total order striker, strike, struck body. The stage is the one writer and
-reader of the met sets; the strike, its met set and its serial (a count of the
-strikes the body has started, `WorldBodyStrike.Serial`, which names one strike by
-its striker and serial alone) ride the body's motion section, so a checkpoint and
-a replay carry them. A client's prediction of its own body runs no strike stage,
-so it compares the strike without its met set. Rules read the meetings
+the total order striking body, strike, struck body. The stage is the one writer of
+the meetings and the met sets, and the one reader of the met sets; the strike, its
+met set, its owner and its serial (a count of the strikes the body has started,
+`WorldBodyStrike.Serial`, which names one strike by its body and serial alone) ride
+the body's motion section, so a checkpoint and a replay carry them. A client's
+prediction of its own body runs no strike stage, so it compares the strike without
+its met set. Rules read the meetings
 ([state in worlds](state/worlds.md)).
+
+**A flying body.** A rigid kit that authors a `strike` (`WorldRigid.Strike`: a name
+and a speed; none, the default, meets nothing) is one more striker of the same
+stage. The body holds its flight (`FixedWorldRigid.Flight`, a `WorldBodyStrike`
+whose window never closes) from the tick its centre moves faster than the speed to
+the tick it moves no faster, settled from the velocity it enters each tick with
+(`WorldBody.SettleFlight`), and a throw that sends it past the speed starts a fresh
+flight at once, nothing met and under the body's next serial (`WorldBody.LaunchFlight`: a carry's launch, `releaseCarried`, and a
+rule's `applyRigidImpulse`). Its thrower (the carrier, or the body whose facing the
+impulse took) is the flight's owner: the meeting's striker, never met by it; a
+flight nothing threw strikes as the body itself, and a witness names the flying
+body as the body that met (`WorldStrikeWitness.Body`). The flight is searched over
+the whole tick as a sphere of the body's bounding radius, padded by the rigid
+solver's rest band, about its centre of mass, moving the straight path its velocity
+held as the tick began: the path it was thrown along, which the solve's bounce off
+the body it met does not take back. A carry ends a flight, and a carried body never
+flies.
 
 A surface hold tracks its current collider by default. A positive `trackDegrees`
 allows a new normal within that angle. A positive `edgeReach` clips upward

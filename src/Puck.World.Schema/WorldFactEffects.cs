@@ -32,8 +32,9 @@ public enum WorldDocumentWrite : byte {
 /// <param name="Direction">The planar impulse's unit direction or the timed move's body-frame displacement.</param>
 /// <param name="DurationTicks">The engine-tick duration a timed operation takes.</param>
 /// <param name="Register">The target register a designation names, or <see langword="null"/>.</param>
-/// <param name="TargetKey">The designated body's literal key, or the invalid default.</param>
-/// <param name="TargetKeyFrom">The designated body's live indirection, or <see langword="null"/>.</param>
+/// <param name="TargetKey">The literal key of the designated body or of the body whose attitude turns a planar impulse,
+/// or the invalid default.</param>
+/// <param name="TargetKeyFrom">That body's live indirection, or <see langword="null"/>.</param>
 /// <param name="Designation">What a designation writes.</param>
 /// <param name="UseMoveDirection">Whether a planar impulse prefers the normalized current movement command.</param>
 /// <param name="Curve">The timed move's progress curve.</param>
@@ -41,7 +42,9 @@ public enum WorldDocumentWrite : byte {
 /// <param name="Exclusive">Whether a timed move owns the body's translation while it runs.</param>
 /// <param name="Point">The point a <see cref="WorldBodyDesignationKind.Point"/> designation writes or a timed move ends at, or
 /// <see langword="null"/> for any other operation.</param>
-public readonly record struct WorldBodyAction(BodyMotionOp Operation, FixedQ4816 Value, FixedVector3 Direction, ulong DurationTicks, string? Register = null, CellKey TargetKey = default, CompiledCellRef? TargetKeyFrom = null, WorldBodyDesignationKind Designation = WorldBodyDesignationKind.Body, bool UseMoveDirection = false, BodyMotionCurve Curve = BodyMotionCurve.Linear, WorldPointTarget? Point = null, FixedQ4816 Arc = default, bool Exclusive = false);
+/// <param name="Headed">Whether a planar impulse is turned by the attitude of the body <paramref name="TargetKey"/>
+/// names rather than the pushed body's own.</param>
+public readonly record struct WorldBodyAction(BodyMotionOp Operation, FixedQ4816 Value, FixedVector3 Direction, ulong DurationTicks, string? Register = null, CellKey TargetKey = default, CompiledCellRef? TargetKeyFrom = null, WorldBodyDesignationKind Designation = WorldBodyDesignationKind.Body, bool UseMoveDirection = false, BodyMotionCurve Curve = BodyMotionCurve.Linear, WorldPointTarget? Point = null, FixedQ4816 Arc = default, bool Exclusive = false, bool Headed = false);
 /// <summary>The world point a rule's point designation writes: a base (the origin, or a placement's document position,
 /// read when the effect fires) plus an offset that is either a literal or three fixed-point expressions evaluated when
 /// it fires.</summary>
@@ -409,7 +412,7 @@ public sealed class WorldBodyMotionEffect : WorldFactEffect {
     /// <summary>The position of the addressed body's index among the sources.</summary>
     public const int BodySource = 0;
     /// <summary>The position of the designated body's index among the sources, present only for a designation of a
-    /// body.</summary>
+    /// body or a headed planar impulse, whose heading body it is.</summary>
     public const int TargetSource = 1;
     /// <summary>The position of the computed point's x axis among the sources, present only for a point designation
     /// whose offset is computed; its y and z axes follow.</summary>
@@ -418,7 +421,8 @@ public sealed class WorldBodyMotionEffect : WorldFactEffect {
     /// <inheritdoc/>
     public override EffectSource[] Sources => m_sources;
 
-    private static bool DesignatesBody(WorldBodyAction action) => ((action.Operation == BodyMotionOp.Designate) && (action.Designation == WorldBodyDesignationKind.Body));
+    // A designation of a body and a headed planar impulse each name a second body.
+    private static bool DesignatesBody(WorldBodyAction action) => (((action.Operation == BodyMotionOp.Designate) && (action.Designation == WorldBodyDesignationKind.Body)) || action.Headed);
 
     /// <summary>Gets the compiled action.</summary>
     public WorldBodyAction Action { get; }

@@ -46,22 +46,28 @@ plate-by-plate form change into her mech suit, which her own look already plays.
 Four seats play a match of rounds. Each seat stands at a corner of the court's diagonal (the Moth south-west and Tallow
 south-east on the plaza, Cinder north-west and Gnat north-east on the terrace) and the camera fits all four.
 
-| Input | What it does |
+Every fighter fights with the standard's fighting kit (`worlds/standard/fighting/`), on the standard's fight page, which
+every seat's controls switch to (`worlds/standard/contexts/fighting.puck`'s `fightingPlay`):
+
+| Input (pad, keyboard) | What it does |
 |---|---|
-| Move (left stick, WASD), jump (south button, space), run (left shift) | Walk, jump (and the powered form's air jump) and run. A push into the trellis climbs it. |
-| West button | The jab: a straight blow at chest height. |
-| North button | The powered form's burst of light (nova). |
-| Console `body.press mantle` | The low swing, which also throws the lantern globe. |
+| Left stick or WASD, South or Space, left shift | Walk, jump (and the powered form's air jump) and run. A push into the trellis climbs it. |
+| West, J | The light strike: a quick jab at chest height. |
+| North, K | The heavy strike: a wide swing round the front with a long windup; the powered form's is the nova, a burst of light. |
+| East, U | The grab: picks up the fighter, the globe or the pole it meets; with something held, the throw. |
+| Left shoulder, I | The guard, held: a blow that meets it is blocked for a point, or parried when the guard went up just before it. |
+| Right trigger, L | The evade: a quick step back that blows pass through. |
 
-The three blows are the arena's stand-ins for the standard's fighting kit (cast.puck's `lanternJab`, `lanternSwing` and
-`lanternNova`, the strikes lab's moves on the strike channels the lab uses). They are the only moves written here and are
-replaced by the kit when it lands; the swing has no binding today, which the kit's own settles.
-
-- **A hit.** The engine reports where each blow first meets a body (the tick's strikes), and the match's rules take the
-  damage off the fighter it met: a jab 8, a swing 14, a nova 20, and 6 more for a fighter in its powered form and 4 for one
-  armed with the pole. The struck fighter is shoved back along its facing (forward when met from behind) and frozen for a
-  tenth of a second: hitstop is the struck body's own clock (`combatRate`, `bodies.localTimeRate`), so everything else
-  runs on.
+- **A hit.** The engine reports where each blow first meets a body (the tick's strikes), and the kit's rules grade it and
+  take the damage off the fighter it met: a light strike 8, a heavy 14, a nova 20, a thrown globe or pole 12, and 6 more
+  for a fighter in its powered form and 4 for one holding the pole. The struck fighter is shoved along its striker's
+  facing and frozen for a moment: hitstop is the struck body's own clock (`fightTime`, `bodies.localTimeRate`), so
+  everything else runs on. A guard blocks or parries, an evade lets the blow pass, and each strike's windup shows on the
+  striker's body first (the Moth leans into her back pods; Tallow draws its arm back, Cinder gapes, Gnat spreads its
+  wings).
+- **A grab and a throw.** A grab picks up what it meets, if the grabber can lift it (three times its own weight; Cinder
+  is heavy, Gnat light), and the throw sends it forward and up. A thrown fighter flies and lands; a thrown globe or pole
+  flies and wounds whoever it meets, its thrower the striker.
 - **A knock-out and a round.** A fighter at no health is out until the round resets: its drive is held. A round ends when
   one fighter or none stands; the last standing wins it. Three seconds later every fighter stands at its spawn point at
   full health and every gem is back on its pad. A fighter that wins two rounds wins the match, and the next round starts a
@@ -73,9 +79,10 @@ replaced by the kit when it lands; the swing has no binding today, which the kit
   (with the form-transition and the halo attachment) and its blows follow, and the status panel counts the seconds down.
   When they run out it changes back, its blows return to their ordinary damage, and the gems stay spent until the next
   round puts them back.
-- **The pole.** A staff with a lamp spawns at the plaza's south end from a holodeck pool. The first fighter to its pad takes
-  it and is armed for ten seconds; eight seconds after it is taken it stands again.
-- **The globe.** A paper lantern globe rests on the plaza, a rigid body that a swing throws along the striker's facing.
+- **The pole.** A staff with a lamp stands at the plaza's south end. A fighter that grabs it is armed while it holds it;
+  thrown, it flies and wounds. A round's reset stands it at its pad again.
+- **The globe.** A paper lantern globe rests on the plaza, a rigid body that a blow knocks flying along the striker's
+  facing, or a fighter grabs and throws. Flying faster than four metres a second, it wounds whoever it meets.
 - **The status panel** at the top of the screen reads the round, the last round's winner and each fighter's health, gems,
   seconds of power left and rounds won.
 
@@ -84,27 +91,26 @@ replaced by the kit when it lands; the swing has no binding today, which the kit
 | File | What it holds |
 |---|---|
 | `lanternfray.puck` | The root: the gallery's set, the seats and spawn points, and the shared screen's layouts. |
-| `lantern.puck` | A library of the world's shared values: the court's measures and places, the colours, what each strike wounds for. |
+| `lantern.puck` | A library of the world's shared values: the court's measures and places, the colours, what each blow wounds for. |
 | `arena.puck` | The court: floor, terrace, walls, trellis, lanterns, and the shutter with the rules that glide it. |
-| `cast.puck` | The Moth's two forms and three fighters' creations, forms and looks, the powered form's halo attachments, the strike stand-ins and the avatar the standard player seats. |
-| `rules.puck` | The game: the standard's combat modules composed with this court's values, the gem and pole prototypes, the globe, the shared camera and the status panel. |
+| `cast.puck` | The Moth's two forms and three fighters' creations, forms and looks, the powered form's halo attachments and nova, and the avatar the standard player seats. |
+| `rules.puck` | The game: the standard's fighting kit and combat modules composed with this court's values, the gem and pole prototypes, the globe, the shared camera and the status panel. |
 | `dusk.puck` | The hour: the standard's day cycle held at golden hour. |
 | `lanternfray-tests.puck` | The checks: `puck test worlds/concept/lanternfray/lanternfray-tests.puck --reproduce`. |
 
-Every rule that another world could use is the standard's, as data a world imports and gives its values
-(`worlds/standard/combat/`): `match.puck` (health, hits, hitstop, knock-outs and rounds), `gems.puck` (gems, taking them,
-knocking them loose and the powered form) and `props.puck` (the weapon pool and the thrown prop). The one shared view is the
+Every rule that another world could use is the standard's, as data a world imports and gives its values: the fighting
+kit (`worlds/standard/fighting/`: the moves, and the rules that grade a blow, wound, push, hold the clock, grab and
+throw), its controls (`worlds/standard/contexts/fighting.puck`), and `worlds/standard/combat/`: `match.puck`
+(knock-outs and rounds over the kit's health), `gems.puck` (gems, taking them, knocking them loose and the powered form)
+and `props.puck` (the weapon a fighter holds and throws, and the prop a blow knocks flying). The one shared view is the
 standard's `groupCamera` over the four fighters' bodies.
 
 ## What is open
 
-- The fighting kit's moves replace the three stand-in blows, and with them come the grab and the thrown fighter, the
-  timed defense and the evade. The prop is thrown by a swing; the standard's carry and the kit's release-and-launch give
-  a fighter that picks it up and throws it.
 - The shutter's path is not drawn from its own motion. The play plan's predicted sweep of a whole moving part, and its
   presentation read, are open (the plan's readable interaction); until then the shutter's lamp shows the way it goes and
   nothing shows where it will be.
-- The keyboard has no binding for the strikes (the pad has).
-- A thrown prop does not wound: no witness reports a rigid body's meeting with a fighter yet.
+- The grab reaches at chest height, so a globe or pole lying on the floor is knocked about by a blow but not picked up; a
+  grab that reaches for what it aims at is open.
 - Foreground scenery can still cover a fighter the shared camera frames, which the camera's occlusion handling does not
   yet answer.

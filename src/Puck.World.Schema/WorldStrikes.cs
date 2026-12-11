@@ -19,14 +19,17 @@ public static class WorldStrikes {
     /// <returns>The count, at least zero.</returns>
     public static int MaximumPerTick(int bodies) => ((bodies <= 1) ? 0 : (int)Math.Min(val1: (((long)bodies) * (bodies - 1)), val2: int.MaxValue));
 
-    /// <summary>Returns whether some kit's action in a document starts a strike of a name.</summary>
+    /// <summary>Returns whether some kit in a document strikes with a name: a kit's action starts a strike of it, or a
+    /// rigid kit flies with it (<see cref="WorldRigid.Strike"/>).</summary>
     /// <param name="definition">The document.</param>
     /// <param name="name">The strike's name.</param>
-    /// <returns><see langword="true"/> when a <see cref="WorldEffect.Strike"/> of that name appears in a kit's action.</returns>
+    /// <returns><see langword="true"/> when a <see cref="WorldEffect.Strike"/> of that name appears in a kit's action or
+    /// a rigid kit's strike carries it.</returns>
     public static bool Declares(WorldDefinition definition, string name) {
         ArgumentNullException.ThrowIfNull(argument: definition);
 
         foreach (var kit in definition.Kits) {
+            if (string.Equals(a: kit.Rigid?.Strike?.Name, b: name, comparisonType: StringComparison.Ordinal)) { return true; }
             foreach (var spec in kit.Actions.Values) {
                 if (Starts(effects: spec.OnRelease?.Effects, name: name)) { return true; }
                 foreach (var press in (spec.OnPress ?? [])) {
@@ -50,10 +53,12 @@ public static class WorldStrikes {
 }
 /// <summary>Which party to a strike meeting a <c>strike:</c> body reference names.</summary>
 public enum StrikeParty : byte {
-    /// <summary>The body whose strike met.</summary>
+    /// <summary>The body whose strike met, or the body that threw a flying one.</summary>
     Striker,
     /// <summary>The body the strike met.</summary>
     Struck,
+    /// <summary>The body that met: the striker for a kit's strike, the flying body for a thrown one.</summary>
+    Body,
 }
 /// <summary>The authority's view of the tick's strike meetings: what a rule sweeping <c>forEach: strikes()</c> binds and
 /// what <c>strike(each, …)</c> reads.</summary>
@@ -84,10 +89,12 @@ public sealed record WorldStrikeIteration(int Bodies) : RuleIteration(WorldStrik
 }
 /// <summary>What <c>strike(each, …)</c> reads of the meeting a <see cref="WorldStrikeIteration"/> bound.</summary>
 public enum StrikeFacet : byte {
-    /// <summary>The striker's body index.</summary>
+    /// <summary>The striker's body index: the body whose strike met, or the body that threw a flying one.</summary>
     Striker,
     /// <summary>The struck body's index.</summary>
     Struck,
+    /// <summary>The index of the body that met: the striker for a kit's strike, the flying body for a thrown one.</summary>
+    Body,
     /// <summary><c>1</c> when the meeting's strike carries the read's name, <c>0</c> otherwise.</summary>
     Name,
     /// <summary>The authority tick the meeting happened in.</summary>

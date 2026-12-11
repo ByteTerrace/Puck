@@ -1,12 +1,15 @@
-// Lanternfray's game: the standard's combat modules (../../standard/combat/) composed with this court's values, the shared
-// camera over the four fighters and the screen that says how each stands. A document fragment: it composes into the world
-// their rows, rules, prototypes, camera and panel.
+// Lanternfray's game: the standard's fighting kit (../../standard/fighting/) and combat modules (../../standard/combat/)
+// composed with this court's values, the shared camera over the four fighters and the screen that says how each stands.
+// A document fragment: it composes into the world their rows, rules, prototypes, camera and panel.
 //
-// What is the arena's own, chosen here and nowhere in the engine or the standard: how much a strike wounds (lantern.puck's
-// `lanternHits`), the health a round starts with and the rounds that win a match, the gems' pads, the form's length and
-// the damage it adds, the weapon's pad and how long it arms for and the prop that is thrown.
+// What is the arena's own, chosen here and nowhere in the engine or the standard: how much each blow wounds (lantern.puck's
+// `lanternBlows`), the health a round starts with and the rounds that win a match, the gems' pads, the form's length and
+// the damage it adds, the pole's pad and the damage it adds, and the globe that is thrown.
 
 import "../../standard/camera"
+import "../../standard/kits"
+import "../../standard/fighting/fighting"
+import "../../standard/contexts/fighting"
 import "../../standard/combat/match"
 import "../../standard/combat/gems"
 import "../../standard/combat/props"
@@ -15,13 +18,11 @@ import "lantern"
 let lanternFighters = 4
 let lanternNames = ["MOTH", "TALLOW", "CINDER", "GNAT"]
 
-combatMatch(
-  fighters: lanternFighters,
-  spawns: map(lanternSpawns, spawn => spawn.id),
-  hits: lanternHits,
-  health: 100,
-  wins: 2
-)
+// The kit's rules over the arena's blows, and every seat's controls on its fight page (pad and keyboard).
+fighting(blows: lanternBlows)
+fightingPlay()
+
+combatMatch(fighters: lanternFighters, spawns: map(lanternSpawns, spawn => spawn.id), health: 100, wins: 2)
 
 combatGems(
   fighters: lanternFighters,
@@ -34,17 +35,20 @@ combatGems(
   bonus: 6
 )
 
+// The pole: a staff a fighter grabs off its pad and is armed with while it holds it, and throws to wound.
 combatWeapon(
   fighters: lanternFighters,
   id: "pole",
   at: lanternWeaponAt,
   prototype: "lantern-pole",
-  seconds: 10,
-  bonus: 4,
-  respawn: 8
+  collider: capsule(endpoint: [0, 1.5, 0], radius: 0.15),
+  mass: 2,
+  strikeSpeed: lanternThrownSpeed,
+  bonus: 4
 )
 
-// The throwable prop: a paper lantern globe a swing sends rolling along the striker's facing.
+// The throwable prop: a paper lantern globe a blow knocks flying along the striker's facing, or a fighter grabs and
+// throws; flying, it wounds whoever it meets.
 prototypes {
   prototype "lantern-ball" {
     document {
@@ -146,11 +150,16 @@ prototypes {
     }
   }
 }
-pieceKit(name: "lanternBall", collider: sphere(radius: 0.45), mass: 3)
+pieceKit(
+  name: "lanternBall",
+  collider: sphere(radius: 0.45),
+  mass: 3,
+  strike: flyingStrike(name: "thrown", speed: lanternThrownSpeed)
+)
 placements {
   rigidPiece(id: "lantern-ball", prototype: "lantern-ball", kit: "lanternBall", at: lanternBallAt)
 }
-combatProp(fighters: lanternFighters, id: "lantern-ball", kick: 9.0)
+combatProp(fighters: lanternFighters, ids: ["lantern-ball", "pole"], kick: 18.0)
 
 // ---- the shared screen ------------------------------------------------------------------------------------------------
 
@@ -199,7 +208,7 @@ hud {
             kind: Text
             style: Primary
             rect { x: 0.03, y: 0.24 + (0.18 * k), width: 0.94, height: 0.16 }
-            template: $"{lanternNames[k]}   health {{state.combatHealth.{k}}}   gems {{state.gemCount.{k}}}   power {{state.powerFormLeft.{k}}}   rounds {{state.combatWins.{k}}}"
+            template: $"{lanternNames[k]}   health {{state.bodyState.fightHealth.{k}}}   gems {{state.gemCount.{k}}}   power {{state.powerFormLeft.{k}}}   armed {{state.armedOn.{k}}}   rounds {{state.combatWins.{k}}}"
           }
         )
       )

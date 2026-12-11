@@ -224,8 +224,7 @@ Values: `gemRows`, `gemReachRadius`, `gemReachHeight`, `gemSettle`.
 
 | Declaration | What it does |
 |---|---|
-| `combatHit(name, damage, push, stop = 0.1)` | One fighter's hit: the strike 'name' (a kit action's 'strike') takes 'damage' and shoves 'push' metres a second for a quarter of a second; the struck body freezes for 'stop' seconds. |
-| `combatMatch(fighters, spawns, hits, health = 100, wins = 2)` | The rows and rules of a match of 'fighters' bodies, the first body indices. |
+| `combatMatch(fighters, spawns, health = 100, wins = 2)` | The rows and rules of a match of 'fighters' bodies, the first body indices. |
 
 Values: `combatPause`, `combatDownSeconds`.
 
@@ -233,10 +232,8 @@ Values: `combatPause`, `combatDownSeconds`.
 
 | Declaration | What it does |
 |---|---|
-| `combatWeapon(fighters, id, at, prototype, look = prototype, kit = "combatWeapon", seconds = 10, bonus = 4, respawn = 8)` | A weapon of the creation 'prototype' (under 'look') standing at 'at' among 'fighters' fighters. |
-| `combatProp(fighters, id, kick = 8.0)` | The rigid body of the placement 'id' thrown by a strike that meets it: 'kick' newton seconds along the striker's facing. |
-
-Values: `weaponRows`, `weaponReachRadius`, `weaponReachHeight`.
+| `combatWeapon(fighters, id, at, prototype, collider, look = prototype, kit = "combatWeapon", mass = 2, strike = "thrown", strikeSpeed = 4, bonus = 4)` | A weapon of the creation 'prototype' (under 'look') standing at 'at' among 'fighters' fighters: a rigid piece of 'mass' on 'collider', flying as the strike 'strike' past 'strikeSpeed' metres a second, under the kit 'kit'. |
+| `combatProp(fighters, ids, kick = 8.0)` | The rigid bodies of the placements 'ids', each thrown by a strike that meets it, a grab's aside: 'kick' newton seconds along the striker's facing. |
 
 ## companion-expression.puck
 
@@ -425,7 +422,8 @@ Values: `conversationLimit`.
 
 | Declaration | What it does |
 |---|---|
-| `fightingControls()` |  |
+| `fightingControls(restingPage = "base")` | The fight page as a binding overlay row, switched to while the seat's body's 'fighting' cell is 1. |
+| `fightingPlay(restingPage = "base")` | The fighting context for an arena world: every player's body fights, and its seat's controls are the fight page. |
 
 ## contexts/modes.puck
 
@@ -711,18 +709,26 @@ Values: `sweptWingSet`, `bellSet`.
 
 Values: `equipmentSlots`.
 
+## fighting/fighting.puck
+
+| Declaration | What it does |
+|---|---|
+| `fightingBlow(name, damage, push, pushSeconds = 0.2, stopTicks = 3, stopsStriker = true)` | One blow: the strike 'name' takes 'damage' (plus the striker's 'fightBonus') and pushes 'push' metres a second along the striker's facing for 'pushSeconds', holding the struck body's clock for 'stopTicks'. |
+| `fightingBlows(light = 6, heavy = 14)` | The kit's own strikes as blows: the light jab and the heavy swing. |
+| `fighting(blows = fightingBlows())` | The fighting kit's channels, registers, tuning and rules, grading every blow of 'blows' ('fightingBlow') a strike meeting carries. |
+
 ## fighting/moves.puck
 
 | Declaration | What it does |
 |---|---|
 | `lightStrike(startup = 0.08, active = 0.08, recovery = 0.15, radius = 0.25, reachFrom = [0.15, 1.25, -0.3], reachTo = [0.05, 1.25, -1.1], tell = "fightWindup")` | The light strike: a jab from the right hand, 0.3 m to 1.1 m ahead at chest height. |
-| `heavyStrike(startup = 0.3, active = 0.18, recovery = 0.4, radius = 0.35, reach = [0.9, 1.05, -0.35], turnDegrees = 110, tell = "fightWindup")` | The heavy strike: a swing from the right side through the front to the left, a little above the waist, eased in and out, with a long windup that reads from across the arena. |
+| `heavyStrike(startup = 0.3, active = 0.18, recovery = 0.4, radius = 0.35, reach = [0.9, 1.05, -0.35], reachTo = null, turnDegrees = 110, tell = "fightWindup", name = "heavy")` | The heavy strike: a swing from the right side through the front to the left, a little above the waist, eased in and out, with a long windup that reads from across the arena. |
 | `evadeMove(distance = 1.4, seconds = 0.22, invulnerable = 0.2, recovery = 0.2)` | The evade: a quick step back, 'distance' metres over 'seconds', whose first 'invulnerable' seconds a strike passes through (fighting.puck's grading reads 'fightEvading'). |
-| `grabMove(startup = 0.1, active = 0.1, recovery = 0.35, radius = 0.3, reach = [0, 1.1, -0.75], throwRecovery = 0.3, tell = "fightWindup")` | The grab: a short reach that picks up the fighter it meets (fighting.puck's 'fighting-grab'), and, on the 'throw' channel the standard binds to the same button, the throw that asks fighting.puck's 'fighting-throw' to release and launch what it holds. |
+| `grabMove(startup = 0.1, active = 0.1, recovery = 0.35, radius = 0.3, reach = [0, 1.1, -0.75], throwRecovery = 0.3, tell = "fightWindup")` | The grab: a short reach that picks up the fighter or prop it meets (fighting.puck's 'fighting-grab'), and, on the 'throw' channel the standard binds to the same button, the throw that asks fighting.puck's 'fighting-throw' to release and launch what it holds. |
 | `guardMove()` | The guard: held, the fighter guards; let go, it stops. |
-| `fightingActions(tell = "fightWindup")` | Every move, each with its default tuning. |
-| `fightingCarry(offset = [0, 0.7, -0.95], reach = 1.6)` | The carry point a fighter holds a grabbed fighter at, in its own frame, and how far it reaches to take one. |
-| `fighterForm(form, actions = fightingActions(), carry = fightingCarry())` | A player form as a fighter: its own actions, then the fighting moves, and the carry point. |
+| `fightingActions(tell = "fightWindup", heavy = null)` | Every move, each with its default tuning. |
+| `fightingCarry(offset = [0, 0.7, -0.95], reach = 1.6, lifts = 3)` | The carry point a fighter holds a grabbed fighter at, in its own frame, how far it reaches to take one, and how many times its own mass it lifts. |
+| `fighterForm(form, actions = fightingActions(), carry = fightingCarry(), mass = 60)` | A player form as a fighter: its own actions, then the fighting moves, the carry point, and its own mass, which a fighter that grabs it weighs against its lift. |
 
 Values: `fightingRegisters`, `fightingFree`.
 
@@ -2182,7 +2188,8 @@ Values: `interAscii`, `interSigns`.
 | Declaration | What it does |
 |---|---|
 | `swimHold(idleDrift = 0.8, equilibriumOffset = 1.2, settleRate = 2, riseSpeed = 2.5, sinkSpeed = 2.5, thrust = 1, speed = null)` | A swimming body's hold: the world's water at its cell, taken wherever a medium lattice (a 'field' row carrying 'medium {}') has water there and never in a world with none, so it leads a list ahead of the ground and the fall. |
-| `pieceKit(name, collider, mass, friction = 0.6, restitution = 0.05, rollingResistance = 0.002)` | A rigid piece (a stone, a token, a chess piece): it falls under gravity and settles where it is let go, and stays. |
+| `pieceKit(name, collider, mass, friction = 0.6, restitution = 0.05, rollingResistance = 0.002, strike = null)` | A rigid piece (a stone, a token, a chess piece): it falls under gravity and settles where it is let go, and stays. |
+| `flyingStrike(name, speed = 4)` | A piece's strike while it flies ('pieceKit''s 'strike'): moving faster than 'speed' metres a second, it meets bodies as the strike 'name', its thrower the striker, which a world's rules read ('forEach: strikes()') and the fighting kit wounds with as a blow (../fighting/fighting.puck's 'fightingBlow'). |
 | `stillLook(name, source, scale = 1)` | A look that plays no motion: 'source' (a creation) shown at 'scale', under 'name'. |
 | `stillLooks(names, scale = 1)` | The still looks of creations, one row per prototype name: each creation itself at 'scale', under its own name, as a piece, a token or a cursor wears it. |
 | `markerBody(name, color = "#5B7DB1")` | A placeholder body for a world whose characters have no model yet: the prototype 'name', a 'color' capsule 2.2 m tall, and its still look under the same name. |
@@ -2537,7 +2544,7 @@ Values: `noAction`, `notFlying`.
 |---|---|
 | `bodyCamera(height)` | The chase camera's offsets on a body 'height' metres tall, in its own frame: the look's pivot, the targets it migrates to as geometry shortens the boom (fading the body, or cutting away above it), and the first-person eye. |
 | `wornScreenMount(mount, screens, side = "wornScreenSide")` | A suit's worn screen slot (../worn-screen.puck): 'mount' is where the screen sits, in the suit look's left-side frame ('part' the forearm it rides, 'at' the middle of its face, 'shoulder' and 'elbow' the pivots its raise turns about), mirrored for the right; 'screens' the palette slots of the left and right glass; 'side' the body register that says which side wears it (the menu's 'wornScreenSide'). |
-| `playerForm(name, kit, look, height, radius, value = 0, speed = 4, stepHeight = 0.3, snap = 0.3, actions = [], camera = null, wornScreen = null, gravity = standardGravity, sink = standardSink, motion = {})` | One form, as the contract above describes it. |
+| `playerForm(name, kit, look, height, radius, value = 0, speed = 4, stepHeight = 0.3, snap = 0.3, actions = [], camera = null, wornScreen = null, gravity = standardGravity, sink = standardSink, motion = {}, mass = 0)` | One form, as the contract above describes it. |
 | `playerAvatar(name, body, suits = [], worn = null, companion = null)` | One avatar, as the contract above describes it. |
 | `wornForm(avatar)` | The form an avatar's body is born in. |
 | `formsGranting(avatar, action)` | The worn-suit register's values of the forms granting an action (actions.puck's names: "jetpack", "dash", …), so a rule asks whether a body's form grants it rather than listing the suits that do:  when any(formsGranting(avatar, "jetpack"), v => bodyState(each, suit) == v) |
