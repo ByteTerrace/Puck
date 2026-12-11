@@ -11,6 +11,7 @@
 //   bodies(station)                  the bodies it stands at station `station` while it is shown (its holodeck's tokens),
 //                                    which size a world's population: a station shows one game at a time, so it needs
 //                                    room for its largest game's
+//   bodyCount                        overrides the count when a rule variant changes the number of tokens
 //   limit                            null, or the most stations that stand its bodies at once (a game with very many,
 //                                    Spider's 104 cards), whose bodies are reserved beside the rest for that many
 //   kits                             the shared parts it stands on (card-station.puck's `cardStationKit`), each expanded
@@ -78,9 +79,11 @@ function gameStationKits(games) = map(
 
 // The station a game's bodies are counted at: every station stands the same games, so one station's count serves.
 let gameStationCountedAt = { id: "station", at [0, 0, 0] }
+// A variant can name its population directly when bodies depend on the record's authored rules.
+function gameStationBodyCount(game) = game.bodyCount ?? length(game.bodies(gameStationCountedAt))
 // The most bodies a station stands for any one of `games` with no limit: a station shows one game at a time.
 function gameStationBaseBodies(games) = maximum(
-  concat([0], map(filter(games, game => game.limit == null), game => length(game.bodies(gameStationCountedAt))))
+  concat([0], map(filter(games, game => game.limit == null), game => gameStationBodyCount(game)))
 )
 // The bodies `count` stations of `games` may stand at once: a station's largest game's at every station, and for a game
 // with a limit what its bodies pass that by, at as many stations as it may stand at once.
@@ -89,7 +92,7 @@ function gameStationBodiesOf(count, games) = (count * gameStationBaseBodies(game
     [0],
     map(
       filter(games, game => game.limit != null),
-      game => maximum(0, length(game.bodies(gameStationCountedAt)) - gameStationBaseBodies(games)) *
+      game => maximum(0, gameStationBodyCount(game) - gameStationBaseBodies(games)) *
         minimum(count, game.limit)
     )
   )

@@ -837,6 +837,7 @@ Values: `freeCameraBodies`.
 | `gameStationGameRow(games, id)` | The row of the game 'id' names in 'games', -1 when the list has none. |
 | `gameStationHas(games, id)` | Whether 'games' holds the game 'id' names. |
 | `gameStationKits(games)` | The kits 'games' stand on, each once, in the order the games first list them. |
+| `gameStationBodyCount(game)` | A variant can name its population directly when bodies depend on the record's authored rules. |
 | `gameStationBaseBodies(games)` | The most bodies a station stands for any one of 'games' with no limit: a station shows one game at a time. |
 | `gameStationBodiesOf(count, games)` | The bodies 'count' stations of 'games' may stand at once: a station's largest game's at every station, and for a game with a limit what its bodies pass that by, at as many stations as it may stand at once. |
 | `gameStationCommandsOf(stations, games)` | The console's commands over every station: 'station.game' and 'station.games', and each game's own. |
@@ -1601,6 +1602,84 @@ Values: `goRefusals`, `goFields`, `goWeighSpan`, `goEdge`, `goWeighVisits`, `goR
 | `goStationGamePlay(stations, row, game, options)` |  |
 
 Values: `goStationSize`, `goStationPoints`, `goStationSpacing`, `goStationMargin`, `goStationReach`, `goStationLeft`, `goStationNear`, `goStationStone`, `goStationLine`, `goStationStar`, `goStationRound`, `goStationStars`, `goStationSkin`, `goStationLift`, `goStationTop`, `goStationBlockColumns`, `goStationBlockRows`, `goStationBlocks`, `goStationNearScore`, `goStationFarScore`, `goStationLook`, `goStationMarks`, `goStationCodes`, `goStationLineTexts`, `goStationGame`.
+
+## games/mancala/rules.puck
+
+| Declaration | What it does |
+|---|---|
+| `mancalaStore(side)` |  |
+| `mancalaOwner(pit)` |  |
+| `mancalaOpening(pit, seedsPerPit)` |  |
+| `mancalaRelative(pit, side)` |  |
+| `mancalaLanding(from, seeds, side)` |  |
+| `mancalaDistance(from, to, side)` |  |
+| `mancalaSown(before, from, to, seeds, side)` |  |
+| `mancalaCaptures(last, side, own, opposite, capture)` |  |
+| `mancalaState(count, seedsPerPit = 4, playing = 1)` |  |
+| `mancalaAsk(side, pit)` |  |
+| `mancalaRules(seedsPerPit = 4, capture = mancalaCaptureOpposite, physical = false)` | A single plan accounts for full circuits, the landing cup and captures. |
+| `mancalaComputer(capture = mancalaCaptureOpposite)` | Compare the six choices with the sowing formula used by the move door. |
+
+Values: `mancalaPits`, `mancalaCopyPits`, `mancalaCaptureOpposite`, `mancalaCaptureEmptyOpposite`.
+
+## games/mancala/station.puck
+
+| Declaration | What it does |
+|---|---|
+| `mancalaCupX(p)` |  |
+| `mancalaCupZ(p)` |  |
+| `mancalaSeedId(station, n)` |  |
+| `mancalaInitialCup(n, seedsPerPit)` |  |
+| `mancalaInitialSpot(n, seedsPerPit)` |  |
+| `mancalaSeedSpot(p, k)` |  |
+| `mancalaBodies(station, seedsPerPit)` |  |
+| `mancalaStationPrototypes(stations, look)` |  |
+| `mancalaCupRing(s, p, look)` |  |
+| `mancalaScoreLine(s, chair, look)` |  |
+| `mancalaStationWorld(stations, row, game, options)` |  |
+| `mancalaTransfer(from, to, n, seeds)` |  |
+| `mancalaStationPlay(stations, row, game, options)` |  |
+| `mancalaGame(seedsPerPit = 4, capture = mancalaCaptureOpposite, look = mancalaLook, pace = 10)` | Each record allocates exactly as many bodies as its opening needs. |
+
+Values: `mancalaLook`, `mancalaPitch`, `mancalaRadius`, `mancalaHand`, `mancalaAllCups`, `mancalaHolo`, `mancalaLines`, `mancalaSeedOffsets`, `mancalaStationGame`.
+
+## games/reversi/rules.puck
+
+| Declaration | What it does |
+|---|---|
+| `reversiOpening(p)` |  |
+| `reversiGrids(count, pitch = 1, origin = [0, 0, 0], band = 0)` |  |
+| `reversiState(count, playing = 1)` |  |
+| `reversiPatterns()` |  |
+| `reversiMoveRules(count)` |  |
+| `reversiMobility()` | Shift the moving side's discs along a direction, through at most six opponents, and onto empty cells. |
+| `reversiRules(count, physical = false)` |  |
+| `reversiSearch(name, index)` | Search one accepted move. |
+
+Values: `reversiDirections`, `reversiCells`, `reversiCorners`.
+
+## games/reversi/station.puck
+
+| Declaration | What it does |
+|---|---|
+| `reversiSquareX(p)` |  |
+| `reversiSquareZ(p)` |  |
+| `reversiTrayX(n)` |  |
+| `reversiTrayZ(n)` |  |
+| `reversiTraySpot(n)` |  |
+| `reversiDiscId(station, n)` |  |
+| `reversiBodies(station)` |  |
+| `reversiDisc(blackUp = true, x = 0, y = 0, z = 0)` |  |
+| `reversiStationPrototypes(stations, game)` |  |
+| `reversiBandCell(band, k)` |  |
+| `reversiRingPaint(s, band, k, look)` |  |
+| `reversiScoreLine(s, chair, look)` |  |
+| `reversiStationWorld(stations, row, game, options)` |  |
+| `reversiPut(point)` |  |
+| `reversiStationPlay(stations, row, game, options)` |  |
+| `reversiGame(look = reversiLook)` |  |
+
+Values: `reversiLook`, `reversiPitch`, `reversiEdge`, `reversiHalfDisc`, `reversiDiscRadius`, `reversiSettle`, `reversiHolo`, `reversiStatusLines`, `reversiStationGame`.
 
 ## games/sternhalma/rules.puck
 

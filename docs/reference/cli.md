@@ -1905,6 +1905,8 @@ starting inventories and incomplete persisted hash tapes are refused by name.
 Go's rules (`go-tests.puck`) and its game station (`go-station-tests.puck`),
 Sternhalma's (`sternhalma-tests.puck`, `sternhalma-station-tests.puck`) and
 backgammon's (`backgammon-tests.puck`, `backgammon-station-tests.puck`),
+Mancala's (`mancala-tests.puck`, `mancala-station-tests.puck`) and
+Reversi's (`reversi-tests.puck`, `reversi-station-tests.puck`),
 Spider's (`spider-tests.puck`, `spider-station-tests.puck`, `spider-tables-tests.puck`),
 poker's (`poker-tests.puck`, `poker-computer-tests.puck`, `poker-station-tests.puck`),
 beside it run with the same flags. Live scope

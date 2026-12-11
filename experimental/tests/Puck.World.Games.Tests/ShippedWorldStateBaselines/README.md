@@ -109,7 +109,6 @@ with — optionally adding rows a sibling district would have supplied
 | hiddenranks | `games/hiddenranks.puck` | fixture `minimal-hiddenranks-host.puck` | 190 | yes |
 | klondike | `games/klondike.puck` | spliced | 680 | yes |
 | lineup | `worlds/parlor/lineup.puck` | source | 135 | yes |
-| mancala | `games/mancala.puck` | spliced | 590 | yes |
 | moth-courtyard | `moth-courtyard.puck` | document | 600 | yes |
 | paddleball | `games/paddleball.puck` | fixture `minimal-paddleball-host.puck` | 2941 | yes |
 | pipeline | `pipeline.puck` | document | 600 | no |

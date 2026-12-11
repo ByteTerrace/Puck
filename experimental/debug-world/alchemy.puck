@@ -9,8 +9,8 @@ import "board-cursor"
 
 // Physical Alchemy at a board room table on level 2 (gallery/gallery.puck): 31 element tokens, four starters (Air,
 // Earth, Fire, Water), a cauldron with two hand wells (left and right), and a lectern recipe-book screen showing
-// discoveries, open hints and the latest mix. The debug world imports this file whole. The table stands east of the Reversi
-// table, its workbench centred over alchemyTable on level 2. alchemy.md beside this file says how to play, read the
+// discoveries, open hints and the latest mix. The debug world imports this file whole. The workbench is centred over
+// alchemyTable on level 2. alchemy.md beside this file says how to play, read the
 // book and reset the table.
 //
 // Each element is an ordinal in the Element enum: Nothing is 0, Air is 1, and House, the last, is 31. A recipe is an
@@ -99,7 +99,7 @@ let alchemyTokenHomeColumn = map(elementIds, e => (e % alchemyColumns))
 let alchemyTokenHomeRow = map(elementIds, e => ((e - (e % alchemyColumns)) / alchemyColumns))
 let alchemyOpening = map(range(0, alchemyCells), i => ((i >= 1) and (i <= starterCount)))
 
-// The bodies: debug.puck imports this file ahead of Go and Reversi, so its cursor and 31 element tokens take the top 32
+// The cursor and 31 element tokens use the Alchemy table's 32
 // slots (`shapes.puck`'s `alchemyBodies`): `alchemyCursor` is `alchemyTop` and `alchemyToken{e}` is `alchemyTop - e`.
 let alchemyTop = (((galleryPopulation + 2 + boardRoomBodies) - 1) - granaryBodies)
 grants: map(

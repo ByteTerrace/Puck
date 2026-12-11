@@ -1,0 +1,534 @@
+import "../../game-station-set"
+import "../../holodeck"
+import "../../kits"
+import "rules"
+
+let mancalaLook = {
+  wood: "#503528"
+  well: "#271D1A"
+  near: "#5ED8EC"
+  far: "#F5A4CB"
+  seed: "#E8BC76"
+}
+let mancalaPitch = 0.20
+let mancalaRadius = 0.013
+let mancalaHand = 14
+let mancalaAllCups = range(0, 15)
+let mancalaHolo = { live: "mancalaLive", at: "mancalaAt", shown: "mancalaShown", since: "mancalaSince" }
+let mancalaLines = ["NEAR TO SOW", "FAR TO SOW", "SOWING", "NEAR WINS", "FAR WINS", "DRAW"]
+
+function mancalaCupX(p) = p == 14 ? 0 : (p == 6 ? -0.72 : (p == 13 ? 0.72 : (p < 6 ? (2.5 - p) : (p - 9.5)) *
+  mancalaPitch))
+function mancalaCupZ(p) = p < 6 ? -0.31 : (p > 6 and p < 13 ? 0.31 : 0)
+function mancalaSeedId(station, n) = $"{station.id}-mancala-seed{n}"
+function mancalaInitialCup(n, seedsPerPit) = floor(n / seedsPerPit) + floor(n / (6 * seedsPerPit))
+function mancalaInitialSpot(n, seedsPerPit) = mancalaInitialCup(n, seedsPerPit) * 12 * seedsPerPit + n % seedsPerPit
+// Fill from the centre. Even an entire opening's worth fits inside one cup's nearest-centre region.
+let mancalaSeedOffsets = sort(
+  map(
+    range(0, 77),
+    k => [
+      (k % 7 - 3) * 0.027,
+      (floor(k / 7) - 5) * 0.027
+    ]
+  ),
+  offset => offset[0] * offset[0] + offset[1] * offset[1]
+)
+function mancalaSeedSpot(p, k) = [
+  mancalaCupX(p) + mancalaSeedOffsets[k][0],
+  0.04 + mancalaRadius,
+  mancalaCupZ(p) + mancalaSeedOffsets[k][1]
+]
+function mancalaBodies(station, seedsPerPit) = map(
+  range(0, 12 * seedsPerPit),
+  n => {
+    id: mancalaSeedId(station, n)
+    prototype: "mancala-seed"
+    look: "mancala-seed"
+    at [0, (gameStationSurface - 0.04), 0]
+  }
+)
+
+template mancalaStationPrototypes(stations, look) {
+  gameStationTokenBlank(id: "mancala-blank")
+  prototype "mancala-seed" {
+    document {
+      name: "mancala-seed"
+      schema: "puck.creation.v2"
+      palette [{ color: look.seed, roughness: 0.35 }]
+      shape Sphere "seed" {
+        material: 0
+        scale [mancalaRadius, mancalaRadius, mancalaRadius]
+      }
+    }
+  }
+  for (station, s) in concat(stations, [{ id: "mancala-emblem", at [0, 0, 0] }]) {
+    let emblem = s == length(stations)
+    let name = emblem ? "mancala-emblem" : $"{station.id}-mancala-board"
+    let height = emblem ? 0 : gameStationSurface
+    prototype $"{name}" {
+      localMaterials: true
+      document {
+        name: name
+        schema: "puck.creation.v2"
+        palette: concat(
+          [
+            { color: look.wood, roughness: 0.55 }
+            { color: look.well, roughness: 0.7 }
+            { color: look.near, emissive: 25 }
+            { color: look.far, emissive: 25 }
+            { color: look.seed, roughness: 0.35 }
+          ],
+          emblem ? [] : concat(
+            map(
+              mancalaPits,
+              p => {
+                color: look.well
+                roughness: 0.7
+                paints [mancalaCupRing(s, p, look)]
+              }
+            ),
+            map(
+              gameStationDuel,
+              chair => {
+                color: look.wood
+                paints [mancalaScoreLine(s, chair, look)]
+              }
+            )
+          )
+        )
+        shape Box "tray" {
+          material: 0
+          position [0, (height - 0.004), 0]
+          scale [0.82, 0.006, 0.47]
+        }
+        for p in mancalaPits {
+          shape Cylinder $"well{p}" {
+            material: emblem ? 1 : p + 5
+            position [mancalaCupX(p), height, mancalaCupZ(p)]
+            scale [0.094, 0.003, 0.149]
+          }
+          shape Cylinder $"rim{p}" {
+            material: (p < 7 ? 2 : 3)
+            position [mancalaCupX(p), (height + 0.002), (mancalaCupZ(p) - 0.154)]
+            scale [0.054, 0.002, 0.006]
+          }
+          if emblem and p % 7 < 6 {
+            for k in range(0, 4) {
+              shape Sphere $"seed{p}-{k}" {
+                material: 4
+                position [
+                  (mancalaCupX(p) + ((k % 2) - 0.5) * 0.052)
+                  0.025
+                  (mancalaCupZ(p) + (floor(k / 2) - 0.5) * 0.052)
+                ]
+                scale [0.024, 0.020, 0.024]
+              }
+            }
+          }
+        }
+        if not emblem {
+          for (chair, side) in gameStationDuel {
+            shape Box $"score-{chair.name}" {
+              material: 19 + side
+              position: gameStationPlacePoint(chair, 0, gameStationInner - 0.030, height)
+              scale [0.60, 0.003, 0.016]
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+function mancalaCupRing(s, p, look) = displayRing(
+  [mancalaCupX(p), (gameStationSurface + 0.004), mancalaCupZ(p)],
+  [0.062, 0.105],
+  $"state.mancalaRingOf{s}.{p}",
+  0.006,
+  0.85
+) with { inks [look.well, look.near, look.far] }
+function mancalaScoreLine(s, chair, look) = gameStationPlaceLine(
+  { at [0, 0, 0] },
+  chair,
+  $"STORE {{state.mancalaBoardOf{s}.{mancalaStore(chair.name == "near" ? 0 : 1)}}}",
+  gameStationLineInk(s, chair)
+) with { inks [look.wood, chair.ink] }
+
+template mancalaStationWorld(stations, row, game, options) {
+  let count = length(stations)
+  let seedsPerPit = game.seedsPerPit
+  let seeds = 12 * seedsPerPit
+  let rosters = map(stations, station => mancalaBodies(station, seedsPerPit))
+  looks: map(stillLooks(["mancala-seed"]), look => look with { transition: holodeckTransition })
+  pieceKit(name: "mancalaSeed", collider: sphere(radius: mancalaRadius), mass: 0.08, friction: 0.6)
+  prototypes {
+    mancalaStationPrototypes(stations: stations, look: game.look)
+  }
+  placements {
+    for (station, s) in stations {
+      placement $"{station.id}-mancala" {
+        prototype: "mancala-blank"
+        position: station.at
+        yawDegrees: gameStationYaw(station)
+        if not isAbsent(station.parent) {
+          parent: station.parent
+        }
+        board {
+          occupancy: $"mancalaCupGrid{s}"
+          topology: $"mancalaCupGrid{s}"
+        }
+        respond [{
+            when: state(state: gameStationGame, key: $"{s}", comparison: Equal, value: row)
+            prototypeId: $"{station.id}-mancala-board"
+          }
+        ]
+      }
+      holodeckPool(
+        bodies: rosters[s],
+        kit: "mancalaSeed",
+        pool: $"{s}",
+        parent: $"{station.id}-mancala",
+        rows: mancalaHolo
+      )
+    }
+  }
+  state {
+    lattices [
+      for s in range(0, count) {
+        graph(
+          name: $"mancalaCupGrid{s}",
+          origin: [0, gameStationSurface + mancalaRadius, 0],
+          cellSize: 0.33,
+          cells: map(mancalaAllCups, p => { id: $"{p}", centre [mancalaCupX(p), 0, mancalaCupZ(p)] }),
+          directions: [{ name: "none", opposite: "none" }],
+          edges: []
+        )
+      }
+      graph(
+        name: "mancalaSeedSpots",
+        origin: [0, 0, 0],
+        cellSize: 0.018,
+        cells: flatMap(
+          mancalaAllCups,
+          p => map(
+            range(0, seeds),
+            k => {
+              id: $"{p}-{k}"
+              centre: mancalaSeedSpot(p, k)
+            }
+          )
+        ),
+        directions: [{ name: "none", opposite: "none" }],
+        edges: []
+      )
+    ]
+    families [{ name: "mancalaCupGrid", size: count }]
+    world {
+      mancalaState(count: count, seedsPerPit: seedsPerPit, playing: 0)
+      for s in range(0, count) {
+        table $"mancalaCupGrid{s}" capacity(15) domain(cellsOf(topology: $"mancalaCupGrid{s}"))
+      }
+      table mancalaSeedOf[count] as s capacity(seeds) ruleOwned {
+        for n in range(0, seeds) {
+          [mancalaSeedId(stations[s], n)] = n
+        }
+      }
+      table mancalaRingOf[count] capacity(14) = map(mancalaPits, p => 0)
+      table mancalaCupNumber capacity(14) ruleOwned = mancalaPits
+      table mancalaSpotOf[count] capacity(seeds) = map(
+        range(0, seeds),
+        n => mancalaInitialSpot(n, seedsPerPit) * seeds + n
+      )
+      table mancalaFitOf[count] as s capacity(seeds) {
+        for n in range(0, seeds) {
+          [mancalaSeedId(stations[s], n)] = 0
+        }
+      }
+      table mancalaWorkingOf[count] capacity(15) = map(
+        mancalaAllCups,
+        p => p == mancalaHand ? 0 : mancalaOpening(p, seedsPerPit)
+      )
+      table mancalaGlassOf[count] capacity(8) {
+        near = 2
+        far = 9
+        carrying = 0
+        sowed = 0
+        due = 0
+        tidy = 0
+        status = -1
+        ready = 0
+      }
+      table mancalaComputerReady capacity(count) = map(range(0, count), s => 0)
+      table mancalaChoiceOf[count] capacity(6) = map(range(0, 6), p => 0)
+      table mancalaStatusLines: Text capacity(length(mancalaLines)) ruleOwned = mancalaLines
+      holodeckState(
+        bodies: flatMap(rosters, bodies => bodies),
+        pools: map(range(0, count), s => $"{s}"),
+        rows: mancalaHolo
+      )
+    }
+  }
+}
+
+rule template mancalaTransfer(from, to, n, seeds) {
+  mancalaSpotOf[$member][n] = ((to * seeds + mancalaWorkingOf[$member][to]) * seeds) + n
+  mancalaWorkingOf[$member][from] -= 1
+  mancalaWorkingOf[$member][to] += 1
+}
+
+template mancalaStationPlay(stations, row, game, options) {
+  let seeds = 12 * game.seedsPerPit
+  let handFloor = mancalaHand * seeds * seeds
+  let handCeiling = (mancalaHand + 1) * seeds * seeds - 1
+  rule "mancala-show" {
+    local shown = gameStationGame[$member] == row
+    when mancalaPlaying[$member] != shown
+    mode: Level
+    forEach: mancalaTableOf
+    mancalaPlaying[$member] = shown
+    mancalaGlassOf[$member].ready = 0
+    mancalaGlassOf[$member].status = -1
+    holodeckShow(
+      pool: $member,
+      shown: shown and mancalaMoveOf[$member].winner == 0,
+      shownRow: mancalaShown,
+      since: mancalaSince
+    )
+    mancalaGlassOf[$member].due = $tick + game.pace
+  }
+
+  rule "mancala-new" {
+    when mancalaPlaying[$member] and (gameStationFresh($member) or mancalaMoveOf[$member].reset)
+    mode: Level
+    forEach: mancalaTableOf
+    for n in range(0, seeds) {
+      mancalaSpotOf[$member][n] = mancalaInitialSpot(n, game.seedsPerPit) * seeds + n
+    }
+    for p in mancalaAllCups {
+      mancalaWorkingOf[$member][p] = p == mancalaHand ? 0 : mancalaOpening(p, game.seedsPerPit)
+    }
+    mancalaGlassOf[$member].carrying = 0
+    mancalaGlassOf[$member].sowed = 0
+    mancalaGlassOf[$member].ready = 0
+    mancalaGlassOf[$member].tidy = 1 - mancalaGlassOf[$member].tidy
+    mancalaGlassOf[$member].due = $tick + game.pace
+    mancalaMoveOf[$member].reset = 1
+    if mancalaShown[$member] == 0 {
+      holodeckShow(pool: $member, shown: 1, shownRow: mancalaShown, since: mancalaSince)
+    }
+  }
+
+  for (chair, side) in gameStationDuel {
+    rule $"mancala-cursor-{chair.name}" {
+      local edges = gameStationEdgesOf[$member][chair.name]
+      local step = ((edges & gameStationBits.right) != 0) - ((edges & gameStationBits.left) != 0)
+      local at = mancalaGlassOf[$member][chair.name]
+      when mancalaPlaying[$member] and step
+      mode: Edge
+      forEach: mancalaTableOf
+      mancalaGlassOf[$member][chair.name] = clamp(at + step, 7 * side, 7 * side + 5)
+    }
+
+    rule $"mancala-pick-{chair.name}" {
+      local pointer = gameStationPointerOf[$member][chair.name]
+      local x = gameStationCellX(pointer)
+      local z = gameStationCellZ(pointer)
+      local column = toInt(3 - x / mancalaPitch)
+      local onRow = pointer >= 0 and abs(z - mancalaCupZ(7 * side)) < 0.12 and abs(x) < 0.60
+      local pit = pointer < 0 ? mancalaGlassOf[$member][chair.name] : (onRow ? (side == 0 ? column : 12 - column) : -1)
+      when mancalaPlaying[$member] and mancalaGlassOf[$member].ready and mancalaMoveOf[$member].turn == side and (
+          gameStationEdgesOf[$member][chair.name] & gameStationBits.pick
+        ) != 0
+      mode: Edge
+      forEach: mancalaTableOf
+      if pit >= 0 {
+        mancalaGlassOf[$member][chair.name] = pit
+        mancalaAsk(side: side, pit: pit)
+      }
+    }
+  }
+
+  mancalaRules(seedsPerPit: game.seedsPerPit, capture: game.capture, physical: true)
+
+  rule "mancala-lift-seeds" {
+    local pit = mancalaMoveOf[$member].from
+    local held = mancalaWorkingOf[$member][pit] ?? 0
+    when mancalaPlaying[$member] and mancalaMoveOf[$member].phase == 2 and not mancalaGlassOf[$member].carrying
+    mode: Level
+    forEach: mancalaTableOf
+    mancalaWorkingOf[$member][pit] = 0
+    mancalaWorkingOf[$member][mancalaHand] = held
+    mancalaGlassOf[$member].carrying = 1
+    mancalaGlassOf[$member].sowed = 0
+    mancalaGlassOf[$member].due = $tick + game.pace
+  }
+
+  rule "mancala-gather-seeds" {
+    local n = mancalaSeedOf[$member][$each]
+    local spot = mancalaSpotOf[$member][n] / seeds
+    local from = mancalaMoveOf[$member].from
+    when (mancalaPlaying[$member] and
+      mancalaMoveOf[$member].phase == 2 and
+      mancalaGlassOf[$member].carrying and
+      mancalaGlassOf[$member].sowed == 0 and
+      (spot / seeds) == from)
+    mode: Level
+    forEach: mancalaSeedOf
+    mancalaSpotOf[$member][n] = (mancalaHand * seeds + spot % seeds) * seeds + n
+  }
+
+  rule "mancala-sow-next" {
+    local side = mancalaMoveOf[$member].turn
+    local next = mancalaLanding(mancalaMoveOf[$member].from, mancalaGlassOf[$member].sowed + 1, side)
+    local top = max(mancalaSpotOf[$member], atLeast: handFloor, atMost: handCeiling)
+    local n = top % seeds
+    when (mancalaPlaying[$member] and
+      mancalaMoveOf[$member].phase == 2 and
+      mancalaWorkingOf[$member][mancalaHand] > 0 and
+      $tick >= mancalaGlassOf[$member].due)
+    mode: Level
+    forEach: mancalaTableOf
+    mancalaTransfer(from: mancalaHand, to: next, n: n, seeds: seeds)
+    mancalaGlassOf[$member].sowed += 1
+    mancalaGlassOf[$member].due = $tick + game.pace
+  }
+
+  for p in mancalaCopyPits {
+    let cupFloor = p * seeds * seeds
+    let cupCeiling = (p + 1) * seeds * seeds - 1
+    rule $"mancala-collect-{p}" {
+      local last = mancalaMoveOf[$member].captureAt
+      local captured = last >= 0 and (p == last or p == 12 - last)
+      local store = mancalaStore(captured ? mancalaMoveOf[$member].turn : mancalaOwner(p))
+      local top = max(mancalaSpotOf[$member], atLeast: cupFloor, atMost: cupCeiling)
+      local n = top % seeds
+      when (mancalaPlaying[$member] and
+        mancalaMoveOf[$member].phase == 2 and
+        mancalaWorkingOf[$member][mancalaHand] == 0 and
+        $tick >= mancalaGlassOf[$member].due and
+        mancalaWorkingOf[$member][p] > mancalaPlanOf[$member][p])
+      mode: Level
+      forEach: mancalaTableOf
+      mancalaTransfer(from: p, to: store, n: n, seeds: seeds)
+      mancalaGlassOf[$member].due = $tick + game.pace
+    }
+  }
+
+  rule "mancala-pose-seed" {
+    local spot = mancalaSpotOf[$member][mancalaSeedOf[$member][$each]] / seeds
+    local mark = holodeckMark($member, spot + 2048 * mancalaGlassOf[$member].tidy, mancalaSince)
+    when mancalaAt[$each] != mark and holodeckStands($member, mancalaLive, mancalaAt, mancalaShown, mancalaSince)
+    mode: Level
+    forEach: mancalaSeedOf
+    mancalaFitOf[$member][$each] = 0
+    poseCell(
+      key: `placement:$each`,
+      topology: mancalaSeedSpots,
+      expression: spot,
+      offset: [0, 0.021, 0],
+      frame: `placement:$each`
+    )
+    mancalaAt[$each] = mark
+  }
+
+  rule "mancala-read-seed" {
+    local settled = board(cellOf, mancalaCupGrid[$member], placement, $each)
+    local want = mancalaSpotOf[$member][mancalaSeedOf[$member][$each]] / (seeds * seeds)
+    local fits = settled == want ? 1 : -1
+    when (holodeckStands($member, mancalaLive, mancalaAt, mancalaShown, mancalaSince) and
+      fact(placement, $each, Resting) and
+      mancalaFitOf[$member][$each] != fits)
+    mode: Level
+    forEach: mancalaSeedOf
+    mancalaFitOf[$member][$each] = fits
+  }
+
+  rule "mancala-tidy-seed" {
+    when mancalaPlaying[$member] and $tick >= mancalaGlassOf[$member].due and mancalaFitOf[$member][$each] == -1
+    mode: Level
+    forEach: mancalaSeedOf
+    mancalaFitOf[$member][$each] = 0
+    holodeckTidy(at: mancalaAt)
+  }
+
+  rule "mancala-confirm-table" {
+    local settled = (
+      physics(quiescent, mancalaSeedOf[$member]) and count(mancalaFitOf[$member], atLeast: 1, atMost: 1) == seeds
+    )
+    local phase = mancalaMoveOf[$member].phase
+    local ready = mancalaShown[$member] and $tick >= mancalaGlassOf[$member].due and settled
+    local matches = count(
+      mancalaAllCups,
+      p => mancalaWorkingOf[$member][p] != (p == mancalaHand ? 0 : mancalaPlanOf[$member][p])
+    ) == 0
+    when mancalaPlaying[$member] and (mancalaGlassOf[$member].ready != (ready and phase == 0) or (ready and
+          phase == 2 and
+          matches))
+    mode: Level
+    forEach: mancalaTableOf
+    mancalaGlassOf[$member].ready = ready and phase == 0
+    if ready and phase == 2 and matches {
+      mancalaGlassOf[$member].carrying = 0
+      mancalaMoveOf[$member].placed = 1
+    }
+  }
+
+  rule "mancala-computer-chair" {
+    local chair = mancalaMoveOf[$member].turn == 0 ? gameStationChairOf[$member].near : gameStationChairOf[$member].far
+    local ready = (
+      mancalaPlaying[$member] and mancalaGlassOf[$member].ready and mancalaMoveOf[$member].winner == 0 and chair == 0
+    )
+    when mancalaComputerReady[$member] != ready
+    mode: Level
+    forEach: mancalaTableOf
+    mancalaComputerReady[$member] = ready
+  }
+  mancalaComputer(capture: game.capture)
+
+  rule "mancala-release-finished" {
+    when mancalaShown[$member] and mancalaMoveOf[$member].winner > 0 and $tick >= (mancalaGlassOf[$member].due + 45)
+    mode: Level
+    forEach: mancalaTableOf
+    holodeckShow(pool: $member, shown: 0, shownRow: mancalaShown, since: mancalaSince)
+  }
+
+  rule "mancala-cup-ring" {
+    local pit = mancalaCupNumber[$each]
+    local near = gameStationChairOf[$member].near and mancalaGlassOf[$member].near == pit
+    local far = gameStationChairOf[$member].far and mancalaGlassOf[$member].far == pit
+    local ink = near ? 1 : (far ? 2 : 0)
+    when mancalaPlaying[$member] and mancalaRingOf[$member][$each] != ink
+    mode: Level
+    forEach: mancalaRingOf
+    mancalaRingOf[$member][$each] = ink
+  }
+
+  rule "mancala-status" {
+    local winner = mancalaMoveOf[$member].winner
+    local code = winner > 0 ? 2 + winner : (mancalaMoveOf[$member].phase > 0 ? 2 : mancalaMoveOf[$member].turn)
+    when mancalaPlaying[$member] and mancalaGlassOf[$member].status != code
+    mode: Level
+    forEach: mancalaTableOf
+    mancalaGlassOf[$member].status = code
+    setState(state: gameStationStatus, key: $member, fromState: mancalaStatusLines, fromKey: code)
+  }
+}
+
+// Each record allocates exactly as many bodies as its opening needs. A capture of 0 disables captures.
+function mancalaGame(seedsPerPit = 4, capture = mancalaCaptureOpposite, look = mancalaLook, pace = 10) = gameStationGameOf(
+  {
+    id: "mancala"
+    title: "MANCALA"
+    description: "Sow seeds around the board, steal a full pit,\nand fill your store before your rival does."
+    emblem: "mancala-emblem"
+    seedsPerPit: clamp(seedsPerPit, 1, 6)
+    capture: capture
+    look: look
+    pace: maximum(1, pace)
+    bodyCount: 12 * clamp(seedsPerPit, 1, 6)
+    world: mancalaStationWorld
+    play: mancalaStationPlay
+  }
+)
+let mancalaStationGame = mancalaGame()

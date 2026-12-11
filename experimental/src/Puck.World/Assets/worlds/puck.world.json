@@ -1411,9 +1411,6 @@
       "document": "games/hexlines"
     },
     {
-      "document": "games/mancala"
-    },
-    {
       "document": "games/solitaire"
     },
     {
@@ -2930,16 +2927,6 @@
           -8,
           -0.5,
           -6
-        ],
-        "yawDegrees": 0
-      },
-      {
-        "id": "mancalaTable",
-        "parent": "marketCourt",
-        "position": [
-          0,
-          -0.5,
-          -8
         ],
         "yawDegrees": 0
       },
