@@ -107,9 +107,9 @@ What is left:
    screen is in a tile whose anchor is not still, and the bits it would have
    cleared are not set. Moving bodies and screens stop reading history.
 2. *The glossy test moves to the filter.* The narrow-lobe test reads the
-   material, which the survey needs for nothing else; the filter's first lane,
+   material, which the survey needs for nothing else; the filter's verdict,
    which already reads the anchor's record and its material word to compare
-   neighbours (`sdfViewsRateDecide`), loads the material beside the
+   neighbours (`sdfViewsRateVerdictOf`), loads the material beside the
    neighbours' words and rules the tile out there. `SdfViewsRateStill` then
    means: the anchor's draw unmoved, no screen, every pixel reprojecting
    smooth. The filter's qualification is unchanged.

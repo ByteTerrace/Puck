@@ -25,11 +25,11 @@
 #include "Shared/low-discrepancy.hlsli"
 #include "Shared/reconstruction.hlsli"
 
+#define SDF_SURFACE_EXPERIMENT 0
 static const float SdfMeshAoBias = 0.1;
 static const float SdfMeshAoLift = 2.0;
 static const float SdfMeshAoMaxPixels = 128.0;
 static const uint SdfMeshAoPyramidShift = 3u;
-
 static const float SdfMeshShadowMaxTexels = SDF_MESH_SHADOW_FILTER_TEXELS;
 static const float SdfMeshShadowBandTexels = SdfMeshShadowMaxTexels;
 static const float SdfMeshShadowSlopeBias = 2.5;
@@ -373,24 +373,33 @@ SdfShadowBlock sdfMeshShadowBlock(uint cascade, uint first) {
 }
 #undef SDF_SHADOW_BLOCK_LOAD
 
-// Classifies a receiver against its shadow block's plane bounds, narrows `optical` to SdfShadowOpticalNone whenever the
-// block's apron holds no glass extinction, and outputs `maxFilterTexels`, the widest penumbra the block's casters can
-// cast over the receiver, which bounds its filter.
-uint sdfMeshShadowClass(uint cascade, SdfMeshCascade c, uint side, float2 texel, float receiver, float2 gradient, float texelWorld, float slope, float cone, float clearance, bool exit, float contactTexels, inout uint optical, out float maxFilterTexels) {
+// Whether a receiver's texel lies far enough inside its layer for its block's record to bound every texel its taps read.
+bool sdfMeshShadowBlockReaches(uint side, float2 texel) {
+    float reach = float(SDF_SHADOW_BLOCK_APRON);
+
+    return (all(texel >= reach) && all(texel <= (float(side) - reach)));
+}
+// The record of the block a receiver's texel lies in, or one that says nothing (no SdfShadowBlockReduced) where the texel
+// lies too near the layer's edge (sdfMeshShadowBlockReaches).
+SdfShadowBlock sdfMeshShadowBlockAt(uint cascade, uint side, float2 texel, bool exit) {
+    SdfShadowBlock block = (SdfShadowBlock)0;
+
+    if (sdfMeshShadowBlockReaches(side, texel)) {
+        block = sdfMeshShadowBlock(cascade, sdfShadowBlockWord(side, (uint2(texel) / SDF_SHADOW_BLOCK_EDGE), exit));
+    }
+    return block;
+}
+// Classifies a receiver against its shadow block's plane bounds (`block`, sdfMeshShadowBlockAt), narrows `optical` to
+// SdfShadowOpticalNone whenever the block's apron holds no glass extinction, and outputs `maxFilterTexels`, the widest
+// penumbra the block's casters can cast over the receiver, which bounds its filter.
+uint sdfMeshShadowClass(SdfShadowBlock block, SdfMeshCascade c, uint side, float2 texel, float receiver, float2 gradient, float texelWorld, float slope, float cone, float clearance, float contactTexels, inout uint optical, out float maxFilterTexels) {
     maxFilterTexels = SdfMeshShadowMaxTexels;
 #if defined(SDF_SURFACE_OMIT_SHADOW_CLASSES)
     return SdfShadowClassFilter;
 #else
-    float reach = float(SDF_SHADOW_BLOCK_APRON);
-
-    if (any(texel < reach) || any(texel > (float(side) - reach))) {
-        return SdfShadowClassFilter;
-    }
-
     uint2 at = (uint2(texel) / SDF_SHADOW_BLOCK_EDGE);
-    SdfShadowBlock block = sdfMeshShadowBlock(cascade, sdfShadowBlockWord(side, at, exit));
 
-    if ((block.flags & SdfShadowBlockReduced) == 0u) {
+    if (!sdfMeshShadowBlockReaches(side, texel) || ((block.flags & SdfShadowBlockReduced) == 0u)) {
         return SdfShadowClassFilter;
     }
 
@@ -438,7 +447,7 @@ struct SdfShadowReceiver {
     float clearance;
 };
 
-void sdfMeshShadowBuildReceiver(uint cascade, float3 surfacePoint, float3 face, out SdfShadowReceiver r) {
+void sdfMeshShadowBuildReceiver(uint cascade, float3 surfacePoint, float3 face, out SdfShadowReceiver r, out SdfShadowBlock block) {
     float4 parameters = passGroup.meshShadowParameters;
     uint side = puckComponent(passGroup.meshShadowTexels, cascade);
     float texels = float(side);
@@ -484,7 +493,10 @@ void sdfMeshShadowBuildReceiver(uint cascade, float3 surfacePoint, float3 face, 
     // the receiver's own, so the taps compare against the receiver's own depth instead. The share eases out over a second
     // allowance and is read bilinearly over the 2x2 texels about the receiver, each against the plane at its centre, so it
     // moves continuously with the receiver. The block class, the blocker search and the filter all take the receiver from
-    // here, which keeps the class's bounds exact for the taps.
+    // here, which keeps the class's bounds exact for the taps. The receiver's block record (`block`) is read beside the
+    // gather, so the class waits on memory with it rather than after it.
+    block = sdfMeshShadowBlockAt(cascade, side, r.texel, exit);
+
     SdfShadowBilinearQuad ownQuad = sdfMeshShadowBilinearQuad(cascade, (r.texel - 0.5), (1.0 / texels), exit);
     float allowance = ((SdfMeshShadowSlopeBias * SdfMeshShadowNearTexels) * texelWorld);
     float own = 0.0;
@@ -808,11 +820,12 @@ float sdfSurfaceShadowAnswer(uint2 pixel, float3 surfacePoint, float3 face, uint
     }
 
     SdfShadowReceiver r;
+    SdfShadowBlock block;
     float maxFilterTexels;
 
-    sdfMeshShadowBuildReceiver(cascade, surfacePoint, face, r);
+    sdfMeshShadowBuildReceiver(cascade, surfacePoint, face, r, block);
 
-    uint shadowClass = sdfMeshShadowClass(r.cascade, r.c, r.side, r.texel, r.receiver, r.gradient, r.texelWorld, r.slope, r.cone, r.clearance, r.exit,
+    uint shadowClass = sdfMeshShadowClass(block, r.c, r.side, r.texel, r.receiver, r.gradient, r.texelWorld, r.slope, r.cone, r.clearance,
         contactTexels, r.optical, maxFilterTexels);
 
     if (shadowClass == SdfShadowClassLit) {
@@ -1204,7 +1217,7 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
                 uint representative = sdfSurfaceRepresentative(kind, ((own.y * (SDF_SURFACE_TILE_EDGE / rate)) + own.x), rate);
 
                 takes = (representative == lane);
-                if (!takes) {
+                if (!takes && ((SDF_SURFACE_EXPERIMENT & 4) == 0)) {
                     if (representative != seen) {
                         seen = representative;
                         seenMatch = sdfSurfaceMatchOf(plane, tileOrigin, representative);
@@ -1255,7 +1268,7 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
                 float3 atPoint = (view.position.xyz + (atRay * atDepth));
 
                 if (kind == SdfSurfaceKindAmbient) {
-                    float answer = sdfMeshAmbient(view, atPixel, atPoint, normalize(sdfSurfaceNormalOf(sdfSurfaceNormals[at])), (atDepth * length(atRay)),
+                    float answer = ((SDF_SURFACE_EXPERIMENT & 2) != 0) ? 1.0 : sdfMeshAmbient(view, atPixel, atPoint, normalize(sdfSurfaceNormalOf(sdfSurfaceNormals[at])), (atDepth * length(atRay)),
                         pixelFootprint, aoSamples, pyramidLevels);
 
                     InterlockedOr(sdfSurfaceAnswers[SdfSurfaceAnswerAmbient + at], (f32tof16(answer) & 0xFFFFu));
@@ -1264,7 +1277,8 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
                     float coverage;
                     float3 transmitted;
                     bool filtered;
-                    float visibility = sdfSurfaceShadowAnswer(atPixel, atPoint, sdfSurfaceCarriedFace(sdfSurfaceCarries[at]), role,
+                    coverage = 0.0; transmitted = 1.0; filtered = false;
+                    float visibility = ((SDF_SURFACE_EXPERIMENT & 1) != 0) ? 1.0 : sdfSurfaceShadowAnswer(atPixel, atPoint, sdfSurfaceCarriedFace(sdfSurfaceCarries[at]), role,
                         shadowSearchTaps, shadowFilterTaps, shadowContactTexels, coverage, transmitted, filtered);
 
                     if (filtered) {
