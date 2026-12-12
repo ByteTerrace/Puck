@@ -68,7 +68,7 @@ public readonly record struct WorldInterfaceSize(
 /// <param name="Value">The value, in the row's console spelling.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldInterfaceWrite(
-    [property: DocumentName(WorldNameKind.State, WorldNameRole.Template)] string Row,
+    [property: DocumentName(WorldNameKind.State, WorldNameRole.Template, WorldExportFacet.Binding)] string Row,
     [property: DocumentText("a cell key template")] string Key,
     [property: DocumentText("a cell value template")] string Value
 );

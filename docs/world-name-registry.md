@@ -4154,7 +4154,7 @@ reference through the field to an imported module's name; see `src/Puck.World.Sc
 | `hud.panels[].elements[].sources[].when[state].binding` | State | Binding | Binding | `OverlayPredicate.State.Binding` |
 | `interface.surfaces[].root.row` | State | Names | Read | `WorldInterfaceNode.Row` |
 | `interface.surfaces[].root.template` | State | Template | Binding | `WorldInterfaceNode.Template` |
-| `interface.surfaces[].root.write.row` | State | Template | Read | `WorldInterfaceWrite.Row` |
+| `interface.surfaces[].root.write.row` | State | Template | Binding | `WorldInterfaceWrite.Row` |
 | `interface.surfaces[].root.when[field].field` | Field | Names | Read | `WorldPlacementResponseCondition.FieldCondition.Field` |
 | `interface.surfaces[].root.when[field].value{row}` | State | Names | Read | `WorldLatticeScalar.Row` |
 | `interface.surfaces[].root.when[state].state` | State | Names | Read | `WorldPlacementResponseCondition.StateCondition.State` |

@@ -13250,11 +13250,11 @@ export type WorldPlacementGrip = {
  */
 export type WorldPlacementInhabit = {
   /**
-   * The Name the bodies move under, authored literally or through a Text state cell (state.<row>.<key>), which is read as each body is admitted, so a pool shared by several games stands each body under the kit its game names. Null resolves the creation's own Locomotion token AS a kit name — a creation declaring "swim" inhabits the world's kit row named "swim". Neither resolving is a loud rejection naming every kit the world declares; a cell naming no kit when a body is admitted admits no body.
+   * The Name the bodies move under, authored literally or through a Text state cell (state.<row>.<key>) every reader reads whole, which is read as each body is admitted (and as a structural install binds a standing body again), so a pool shared by several games stands each body under the kit its game names. Null resolves the creation's own Locomotion token AS a kit name — a creation declaring "swim" inhabits the world's kit row named "swim". Neither resolving is a loud rejection naming every kit the world declares; a write that leaves the cell naming no kit is refused where a written binding is judged, and a body is admitted only while the cell names a declared kit.
    */
   kit: DocumentIdentifier;
   /**
-   * The Name the bodies wear, authored literally or through a Text state cell read as each body is admitted, as Kit is; or null to wear an implicit creation look on this placement's own PrototypeId.
+   * The Name the bodies wear, authored literally or through a Text state cell read as Kit's is, under the same rules; or null to wear an implicit creation look on this placement's own PrototypeId.
    */
   look: DocumentIdentifier;
   /**
