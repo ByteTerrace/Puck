@@ -1471,6 +1471,12 @@ representative misses its tangent plane or turns too far from its normal.
 The group compacts those jobs by kind. Views applies the plane-aware 4×4
 window to the answers at the selected pixels.
 
+The occlusion taps read the mesh visibility target or one of its four
+reductions. The pyramid writer and reader use `sdfMeshPyramidLayout` to
+keep the first word and tile pitch of each level while checking which
+levels fit. Each tap still reconstructs the chosen pixel from its stored
+coordinates and ray distance.
+
 A shadow job selects one cascade, measures how much of the receiver's own
 plane to trust, and tests the shadow block. Lit and umbral jobs finish
 there. The others enter separate opaque and optical runs. Each entry names
@@ -1515,12 +1521,11 @@ skips extra taps below one pixel of spread, where hardware bilinear sampling on
 Rates and tap budgets live in `SdfSurfaceQuality` (`render.surface` and each
 quality preset's `surface` row in `worlds/standard/quality.puck`, packed into
 `passGroup.surfaceQuality`), never as shader constants, with neutral engine
-defaults (`SdfSurfaceQuality.Default`). Where the guarantee stops: a sub-pixel
-caster missed by surrounding reduced-rate search cells and not overlapping the
-receiver's center 2×2 quad waits for a neighboring pixel's filter window, and a
-curved inner glass interface behind a pane re-projects indirect light from the
-nearest interface's resolved probe slot rather than gathering a separate cell of
-the irradiance volume.
+defaults (`SdfSurfaceQuality.Default`). A caster smaller than the spacing
+of the samples can escape every tap at the elected receivers. The window
+can recover it only where a neighbouring job sampled it. A curved inner
+glass interface behind a pane re-projects indirect light from the nearest
+interface's resolved probe slot.
 
 ## A pixel walks the lights that reach it and that its probes see
 
