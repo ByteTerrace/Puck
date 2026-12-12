@@ -526,6 +526,11 @@ when applicable. The variant enters the unit identity and generated source.
 The residency reconciles requests before taking completions or replacing a
 stand-in, and parked units and boot hints must match the variant.
 
+`world prepare` knows the declared programs before a host binds materials.
+It exports the general kernels and both final binned walks for each program
+and for plain pixels. A player without DXC selects from those variants.
+With DXC, the live binding tables can also rule out material work.
+
 Pending programs run through the fixed interpreter. Published permutations
 hold no interpreter arm: readiness in the material tables partitions pixels
 between the interpreter and the program owning their identity. This preserves

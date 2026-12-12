@@ -21,6 +21,12 @@ public sealed class SdfShadeKernels {
     /// that draws an emitter's particles with its program's particle phase.</summary>
     public static IReadOnlyList<SdfKernel> Specialized { get; } = [SdfKernel.Views, SdfKernel.Glass, SdfKernel.ViewsShade, SdfKernel.Particles];
 
+    /// <summary>Additional binned kernels a player without DXC can load for each program and for plain
+    /// ownership. The build knows the programs but cannot prove which material rows a live host will bind.</summary>
+    public static IReadOnlyList<SdfShadeVariant> PreparedViews { get; } = [
+        SdfShadeVariant.Final, SdfShadeVariant.Final | SdfShadeVariant.Untiled,
+    ];
+
     private readonly SdfShadeProgram[] m_programs;
     private readonly SdfKernelSource?[] m_sources;
     private readonly string?[] m_sourceRefusals;
@@ -191,19 +197,6 @@ public sealed class SdfShadeKernels {
             });
         })];
     }
-    /// <summary>Compiles this set's kernels off the calling thread on the shared compile turns, the shorter recorded
-    /// compile first, each from the source its interpreter was compiled from. A cache hit runs no tool; every request and
-    /// tool run is counted in the compiler's work.</summary>
-    /// <param name="compiler">The compiler.</param>
-    /// <param name="target">The target the kernels compile to.</param>
-    /// <param name="cancellationToken">The token that cancels the compiles.</param>
-    /// <returns>Each kernel's bytecode, in <see cref="Specialized"/> order.</returns>
-    /// <exception cref="InvalidOperationException">A running kernel's source is unknown (its bytecode arrived without
-    /// one), so no specialization can describe it; or a closure does not reach the generated include.</exception>
-    /// <exception cref="ShaderClosureRefusedException">A kernel's closure is refused.</exception>
-    /// <exception cref="InvalidDataException">A kernel does not compile; the message names each error.</exception>
-    public Task<(SdfKernel Kernel, ReadOnlyMemory<byte> Bytecode)[]> CompileAsync(ShaderCompiler compiler, ShaderTarget target, CancellationToken cancellationToken = default) =>
-        CompileAsync(compiler: compiler, plans: PlanUnit(compiler: compiler, target: target), cancellationToken: cancellationToken);
     /// <summary>Plans this request's kernels as one unit holding every one of its programs as an arm.</summary>
     /// <param name="compiler">The compiler.</param>
     /// <param name="target">The target the kernels compile to.</param>

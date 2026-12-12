@@ -6,12 +6,9 @@ using System.Globalization;
 
 namespace Puck.SdfVm;
 
-// A hint beside the shader cache, never the truth: the boot units (SdfShadePipelines.BuildBootAsync) the cache holds, each
-// by its programs' identities, the kernels it specializes and each kernel's cache key. A boot whose programs differ from a
-// cached unit's by a few reuses that unit's bytecode for the programs it still holds, though the unit's sources (the
-// programs no longer wanted) are gone, and compiles only the rest, one program a unit. A hint is bound to everything that
-// enters a unit's bytecode besides its programs (its scope: the running kernels, the op semantics, the generator and the
-// target); a stale, damaged or missing hint, or one whose bytecode the cache no longer holds, is a miss.
+// Boot units cached under the same running kernels, op semantics, generator, target and variant.
+// A hit must hold only requested arms. Extra arms could otherwise claim pixels after a rebind.
+// The remaining programs build independently. Missing bytecode or a stale hint is a miss.
 internal static class SdfShadeSetHints {
     internal const string FileName = "shade-sets.txt";
     private const int Capacity = 32;

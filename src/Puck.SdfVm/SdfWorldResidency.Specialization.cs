@@ -32,7 +32,7 @@ public enum SdfShadeTier {
 
 public sealed partial class SdfWorldResidency {
     // One unit's specialization: a program's, or the boot unit's, which holds every program the residency wanted when it
-    // first planned (SdfShadePipelines.BuildBootAsync), so a cold boot compiles and translates one kernel a specialized
+    // first planned (SdfShadePipelines.BuildAsync), so a cold boot compiles and translates one kernel a specialized
     // kernel rather than one a program. The boot unit only stands in: a kernel holding every program as an arm keeps every
     // arm's values live across the one light walk they share, so it is allocated far more registers than any arm alone
     // and every pixel it shades runs at that occupancy. Once it is published, each of its programs builds a unit of its
@@ -179,7 +179,7 @@ public sealed partial class SdfWorldResidency {
             }
             var wanted = SdfShadeHlsl.Canonical(m_shadeActive.Concat(frame.ShadeDeclared));
             var identities = wanted.Select(p => p.Identity).ToHashSet(StringComparer.Ordinal);
-            if (levers.Bins && m_shadeActive.Length != 0) { identities.Add(SdfWorldTables.ShadeBindings.Plain); }
+            if (levers.Bins && m_shadeActive.Length != 0 && VariantOf([]) != SdfShadeVariant.Full) { identities.Add(SdfWorldTables.ShadeBindings.Plain); }
 
             // Reconcile before taking a single completion. This covers published units and in-flight growth.
             // A successor can lose an omission even if the intersection across its stand-in's arms never changes.
@@ -380,7 +380,9 @@ public sealed partial class SdfWorldResidency {
     private SdfShadeVariant VariantOf(IReadOnlyList<SdfShadeProgram> programs) {
         var key = m_shadeKey!.Value;
 
-        return key.Bindings.VariantOf(programs, key.View);
+        if (m_pipelines.Catalog.CanCompileShade) { return key.Bindings.VariantOf(programs, key.View); }
+        // Prepared boot sets accept all views. Individual units also ship with both final walks.
+        return programs.Count <= 1 && SdfShadeKernels.PreparedViews.Contains(key.View) ? key.View : SdfShadeVariant.Full;
     }
     private SdfShadeKernels RequestOf(IReadOnlyList<SdfShadeProgram> programs, uint ready) =>
         new(programs, m_kernels, ready: ready, variant: VariantOf(programs));
@@ -434,9 +436,7 @@ public sealed partial class SdfWorldResidency {
             EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: compiling program={request.Name} target={target} boot={boot} automatic-fallback=interpreted]");
             entry.Build.Start(async token => {
                 try {
-                    return await (boot
-                        ? SdfShadePipelines.BuildBootAsync(request, catalog.ShadeCompiler, target, catalog.Pipelines, device, token)
-                        : SdfShadePipelines.BuildAsync(request, catalog.ShadeCompiler, target, catalog.Pipelines, device, token)).ConfigureAwait(false);
+                    return await SdfShadePipelines.BuildAsync(request, catalog.ShadeCompiler, target, catalog.Pipelines, device, boot, token).ConfigureAwait(false);
                 } finally { catalog.ReleaseSpecialization(); }
             });
             entry.Request = request;

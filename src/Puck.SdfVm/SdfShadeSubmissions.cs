@@ -83,7 +83,7 @@ public sealed class SdfShadeSlots : IRenderGraphSlotObserver {
     public void Recorded(int slot, SdfWorldResidency residency, SdfShadeDispatch plan) {
         ArgumentNullException.ThrowIfNull(residency);
         ArgumentNullException.ThrowIfNull(plan);
-        Capture(pipelines: [], plan: plan, residency: residency, slot: slot);
+        Capture(pipelines: [], identities: plan.Identities, residency: residency, slot: slot);
     }
     // The one door through which a views or glass recording takes its kernels: the residency's shading selection, pinned
     // by the capture before any native handle reaches the recorder, so the pin travels with the submission even if a later
@@ -117,7 +117,7 @@ public sealed class SdfShadeSlots : IRenderGraphSlotObserver {
         }
         // OwnsAll can send programmed rows to plain. Only ordinary plain ownership has the empty unit's proof.
         var plainUnit = priced && kernel == SdfKernel.ViewsShade ? residency.PlainUnit : null;
-        Capture(pipelines: pipelines, plan: plan, residency: residency, slot: slot, plain: plainUnit);
+        Capture(pipelines: pipelines, identities: plan.Identities, residency: residency, slot: slot, plain: plainUnit);
         return new SdfShadeSelection(pipelines: pipelines, residency: residency, plain: !priced, plainUnit: plainUnit,
             interprets: (priced && ((glass ? residency.ShadeTier : residency.ShadeTierOf(binned: plan.Binned)) == SdfShadeTier.Interpreted)));
     }
@@ -130,11 +130,7 @@ public sealed class SdfShadeSlots : IRenderGraphSlotObserver {
         ArgumentNullException.ThrowIfNull(identities);
         var pipelines = Subset(units: residency.ShadeSelection, state: SdfKernel.Particles, keep: static (unit, kernel) => unit.Holds(kernel: kernel));
 
-        if ((identities.Count == 0) && (pipelines.Length == 0)) {
-            m_slots.Withdraw(slot: slot);
-        } else {
-            m_slots.Record(slot: slot, result: new SdfShadeSubmission(identities: identities, pipelines: pipelines, residency: residency));
-        }
+        Capture(pipelines: pipelines, identities: identities, residency: residency, slot: slot);
         return pipelines;
     }
     // The units a filter keeps, in order: the array itself when it keeps every unit, so a steady recording allocates
@@ -186,11 +182,11 @@ public sealed class SdfShadeSlots : IRenderGraphSlotObserver {
         m_slots.Release(unproven: releases.Add);
     }
 
-    private void Capture(int slot, SdfWorldResidency residency, SdfShadeDispatch plan, SdfShadePipelines[] pipelines, SdfShadePipelines? plain = null) {
-        if (plain is null && (plan.Identities.Count == 0) && (pipelines.Length == 0)) {
+    private void Capture(int slot, SdfWorldResidency residency, IReadOnlyList<string> identities, SdfShadePipelines[] pipelines, SdfShadePipelines? plain = null) {
+        if (plain is null && (identities.Count == 0) && (pipelines.Length == 0)) {
             m_slots.Withdraw(slot: slot);
         } else {
-            m_slots.Record(slot: slot, result: new SdfShadeSubmission(identities: plan.Identities, pipelines: pipelines, residency: residency, plain: plain));
+            m_slots.Record(slot: slot, result: new SdfShadeSubmission(identities: identities, pipelines: pipelines, residency: residency, plain: plain));
         }
     }
 }
