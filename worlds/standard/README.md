@@ -15,7 +15,9 @@ readings; importing worlds can override its `benchmark` panel by id. It also
 holds `walker`, the seat program a route plays on foot.
 [seat-programs.puck](seat-programs.puck) holds `flightSeatProgram`, the
 walk-and-fly seat program a route plays through a jetpack's or a ship's climb
-and sink controls.
+and sink controls, and `panSeatProgram`, the overhead seat's program that
+glides the view over one heading while a route's `tap` steps press the game's
+buttons at the cell under the view.
 
 [cinematic.puck](cinematic.puck) is a camera move for a recording or a cutscene:
 `cinematicShot(name, command, keys, hold, move, settle)` takes eye and

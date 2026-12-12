@@ -13,6 +13,8 @@ import "lantern"
 import "dusk"
 import "arena"
 import "rules"
+import "../../standard/benchmark"
+import "../../standard/route-steps"
 
 metadata {
   title: "Lanternfray"
@@ -34,3 +36,87 @@ bodies {
 }
 
 spawnPoints: lanternSpawns
+
+// The brawl as the Moth plays it, for the frame bar (`world.benchmark run lanternfray-brawl`): the standard walker's hands
+// on seat 1, and each blow, grab and throw the fight page's own button on its channel (`tap`). The route poses nobody, so it
+// begins where the match's first tick stands each fighter, and its points are the court's own (lantern.puck): the pads of
+// the plaza's three gems, the globe, the pole and the idle southeast fighter. Played on every seat (`--seats 4`) each fighter
+// walks the same points, which gathers the four at them. The group camera frames all four whatever a route does.
+function runTo(x, z, within = 0.6) = goTo([x, 0, z], "run", within, true)
+function walkTo(x, z, within = 0.4) = goTo([x, 0, z], "walk", within, true)
+routes [
+  {
+    name: "lanternfray-brawl"
+    program: "walker"
+    chapters [
+      {
+        name: "three gems on the plaza"
+        steps [
+          stand(6)
+          runTo(-7, 5)
+          runTo(0, 0.5)
+          runTo(7, 5)
+          // The third gem changes the Moth into her powered form, plate by plate, for twelve seconds.
+          stand(4)
+        ]
+      }
+      {
+        name: "the powered form's blows"
+        steps [
+          // A heavy swing knocks the paper globe flying along the Moth's facing.
+          runTo(4, 3.2, 0.4)
+          stand(0.3)
+          tap("strikeHeavy")
+          stand(1.5)
+          // Three jabs and the powered heavy strike, the nova, at the southeast fighter.
+          runTo(10.1, 10.1, 0.5)
+          stand(0.3)
+          tap("strikeLight")
+          stand(0.6)
+          tap("strikeLight")
+          stand(0.6)
+          tap("strikeLight")
+          stand(0.6)
+          tap("strikeHeavy")
+          stand(2.5)
+        ]
+      }
+      {
+        name: "the pole, grabbed and thrown"
+        steps [
+          // Up to the pole from the south, so it stands in front of the grab; then east along the plaza's south end toward the
+          // fighter the throw is for.
+          runTo(0, 12.5)
+          walkTo(0, 10.3, 0.25)
+          stand(0.3)
+          tap("grab")
+          stand(1.2)
+          walkTo(6, 10.5)
+          stand(0.3)
+          tap("throw")
+          stand(2.5)
+        ]
+      }
+      {
+        name: "two laps of the plaza"
+        steps [
+          runTo(-9, 9, 1)
+          runTo(-9, 2, 1)
+          runTo(9, 2, 1)
+          runTo(9, 9, 1)
+          runTo(-9, 9, 1)
+          runTo(-9, 2, 1)
+          runTo(9, 2, 1)
+          runTo(9, 9, 1)
+        ]
+      }
+      {
+        name: "the court at rest, every lamp lit"
+        steps [
+          walkTo(0, 6, 0.8)
+          stand(14)
+        ]
+      }
+    ]
+  }
+]
