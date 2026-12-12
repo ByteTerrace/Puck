@@ -52,14 +52,14 @@ public sealed partial class WorldDisclosureImages {
         public ReadOnlySpan<byte> Bytes => bits.AsSpan(start: 0, length: length);
         public bool ReadsRow => ((reading == RowReading.Whole) || ((length > 0) && (bits[0] != 0)));
 
-        bool WorldStateDisclosure.IRowReader.ReadsRow(StateRow row) => ReadsRow;
+        bool WorldStateDisclosure.IRowReader.ReadsRow(StateRow row, int rowOrdinal) => ReadsRow;
         bool WorldStateDisclosure.IRowReader.ReadsCell(StateRow row, int rowOrdinal, CellKey key, int index) => ((reading == RowReading.Whole) ||
             (((1 + (index >> 3)) < length) && (((bits[(1 + (index >> 3))] >> (index & 7)) & 1) != 0)));
 
         // Asks the observer everything a cell-by-cell reading of the row depends on, into scratch.
         public static RowMask Take(ref WorldStateDisclosure.Observer observer, StateArena arena, int row, ref byte[] scratch) {
             var declaration = arena.Rows[row];
-            var readsRow = observer.Allows(policy: declaration.Visibility);
+            var readsRow = observer.AdmitsRow(rowOrdinal: row);
             var cursor = 0;
             var index = 0;
 
@@ -235,8 +235,8 @@ public sealed partial class WorldDisclosureImages {
     // whole, and otherwise its mask (RowMask.Take). Everything after that is the store and the mask. An audience's
     // mask is kept while the row's version and its dependencies' versions stand, since every answer in it has one of
     // them as its witness: a cell policy and a member by the row's version, a containing zone's members and cell
-    // policies and a readers row's tokens by the dependencies', and the declared policies' answers by the audience key
-    // the entry is filed under.
+    // policies, a readers row's tokens and the slot cell policy of each row the row's line nests on by the
+    // dependencies', and the declared policies' answers by the audience key the entry is filed under.
     private Composition Reading(AudienceKey audience, int row) {
         var view = audience.View;
 

@@ -113,7 +113,9 @@ public static class WorldStateDisclosure {
         return true;
     }
 
-    /// <summary>Determines whether the recipient may read one cell, including its containing zone's policy.</summary>
+    /// <summary>Determines whether the recipient may read one cell: the row's, the cell's and each containing zone's
+    /// policies admit it, and it may read the slot cell of every row whose line the row's value reads
+    /// (<see cref="StateCatalog.AdvanceChain"/>).</summary>
     /// <param name="definition">The live document, for the row declarations.</param>
     /// <param name="arena">The live store.</param>
     /// <param name="row">The row carrying the cell.</param>
@@ -203,7 +205,7 @@ public static class WorldStateDisclosure {
     // read each held cell. A live observer answers from the store's policies; the image table's recorded mask answers
     // what an observer answered when the mask was taken. VisitRow asks either the same questions.
     internal interface IRowReader {
-        bool ReadsRow(StateRow row);
+        bool ReadsRow(StateRow row, int rowOrdinal);
         // index counts the row's held cells in StateArena.TryNextCell order, the cell at key among them.
         bool ReadsCell(StateRow row, int rowOrdinal, CellKey key, int index);
     }
@@ -311,7 +313,7 @@ public static class WorldStateDisclosure {
         where TReader : struct, IRowReader {
         // Which rows cross is decided by declaration, never by whether a member is restricted now.
         if ((row.Visibility is null) && !arena.DeclaresCellVisibility(rowOrdinal: rowOrdinal) && !presented) { return null; }
-        if (!reader.ReadsRow(row: row)) { return null; }
+        if (!reader.ReadsRow(row: row, rowOrdinal: rowOrdinal)) { return null; }
         var cells = new List<WorldObservedCell>();
         var pass = new RowPass { Observed = cells };
 
@@ -401,7 +403,7 @@ public static class WorldStateDisclosure {
 
         withheld = null;
         if (observer.TryRow(ordinal: out var ordinal, row: row) && !observer.ReadsWhole(rowOrdinal: ordinal)) {
-            var rowReadable = observer.Allows(policy: row.Visibility);
+            var rowReadable = observer.AdmitsRow(rowOrdinal: ordinal);
             var cells = (row.Cells ?? []);
             var kept = new List<StateCell>(capacity: cells.Count);
 
@@ -696,7 +698,7 @@ public static class WorldStateDisclosure {
         var row = arena.Rows[rowOrdinal];
         // Under Placeholder a reader the row admits is shown a back for each withheld cell, in order, as the row's
         // observation shows it; a reader the row's own policy excludes is shown nothing of it.
-        var rowReadable = observer.Allows(policy: row.Visibility);
+        var rowReadable = observer.AdmitsRow(rowOrdinal: rowOrdinal);
         var placeholder = rowReadable && (row.Visibility?.Hidden == HiddenCells.Placeholder);
         // Under key slots each shown cell stands at the slot its key names and a withheld one is a gap: the key is shown
         // with the cell, so the slot discloses nothing more, and a back at a withheld cell's slot would name its key.
@@ -814,7 +816,7 @@ public static class WorldStateDisclosure {
 
         private string? m_name;
 
-        bool IRowReader.ReadsRow(StateRow row) => Allows(policy: row.Visibility);
+        bool IRowReader.ReadsRow(StateRow row, int rowOrdinal) => AdmitsRow(rowOrdinal: rowOrdinal);
         bool IRowReader.ReadsCell(StateRow row, int rowOrdinal, CellKey key, int index) => CanRead(key: key, row: row, rowOrdinal: rowOrdinal);
 
         // name, when given, is the recipient's canonical token already formatted (a view's, formatted once).
@@ -828,15 +830,43 @@ public static class WorldStateDisclosure {
         public bool ReadsRow(string name) => (m_arena.Catalog.TryResolve(handle: out var handle, lane: StateLane.Document, name: name) &&
             ReadsWhole(rowOrdinal: handle.Ordinal));
         // The one policy question: whether a declaration on the row's path (its own policy, a cell policy its storage
-        // admits, a containing zone's) can withhold a cell from this recipient. Current members never enter it.
+        // admits, a containing zone's, and the same of every row whose line its value reads, StateCatalog.AdvanceChain)
+        // can withhold a cell from this recipient. Current members never enter it.
         public bool ReadsWhole(int rowOrdinal) {
             if (m_unrestricted) { return true; }
+            if (!ReadsOwnWhole(rowOrdinal: rowOrdinal)) { return false; }
+            foreach (var parent in m_arena.Catalog.AdvanceChain(rowOrdinal: rowOrdinal)) {
+                if (!ReadsOwnWhole(rowOrdinal: parent)) { return false; }
+            }
+            return true;
+        }
+        private bool ReadsOwnWhole(int rowOrdinal) {
             if ((((uint)rowOrdinal) >= ((uint)m_arena.Rows.Count)) || !Allows(policy: m_arena.Rows[rowOrdinal].Visibility) ||
                 m_arena.DeclaresCellVisibility(rowOrdinal: rowOrdinal)) {
                 return false;
             }
             foreach (var zoneOrdinal in m_arena.Catalog.ContainingZones(rowOrdinal: rowOrdinal)) {
                 if (!Allows(policy: m_arena.Rows[zoneOrdinal].Visibility) || m_arena.DeclaresCellVisibility(rowOrdinal: zoneOrdinal)) { return false; }
+            }
+            return true;
+        }
+        // Whether the row admits the recipient as a reader: its own policy does, and the recipient may read the slot cell
+        // of every row whose line the row's value reads (StateCatalog.AdvanceChain), since a nested row's cells are
+        // settled from those lines. A row that does not admits the reader withholds every cell it holds or may hold.
+        public bool AdmitsRow(int rowOrdinal) {
+            if (m_unrestricted) { return true; }
+            if ((((uint)rowOrdinal) >= ((uint)m_arena.Rows.Count)) || !Allows(policy: m_arena.Rows[rowOrdinal].Visibility)) { return false; }
+            return ReadsLines(rowOrdinal: rowOrdinal);
+        }
+        // Whether the recipient may read the slot cell of every row whose line the row's value reads.
+        private bool ReadsLines(int rowOrdinal) {
+            var chain = m_arena.Catalog.AdvanceChain(rowOrdinal: rowOrdinal);
+
+            if (chain.IsEmpty) { return true; }
+            var slot = (m_arena.Keys.TryResolve(key: out var interned, name: StateRow.SlotKey) ? interned : default);
+
+            foreach (var parent in chain) {
+                if (!CanReadOwn(key: slot, row: m_arena.Rows[parent], rowOrdinal: parent)) { return false; }
             }
             return true;
         }
@@ -850,7 +880,10 @@ public static class WorldStateDisclosure {
                 m_arena.TryRead(rowOrdinal: rowOrdinal, key: interned, value: out _) &&
                 CanRead(row: m_arena.Rows[rowOrdinal], rowOrdinal: rowOrdinal, key: interned));
         }
-        public bool CanRead(StateRow row, int rowOrdinal, CellKey key) {
+        // Whether the recipient may read one cell: its own row's, cell's and zones' policies admit it, and it may read the
+        // line of every row the cell's row nests on (ReadsLines).
+        public bool CanRead(StateRow row, int rowOrdinal, CellKey key) => m_unrestricted || (CanReadOwn(key: key, row: row, rowOrdinal: rowOrdinal) && ReadsLines(rowOrdinal: rowOrdinal));
+        private bool CanReadOwn(StateRow row, int rowOrdinal, CellKey key) {
             if (m_unrestricted) {
                 return true;
             }

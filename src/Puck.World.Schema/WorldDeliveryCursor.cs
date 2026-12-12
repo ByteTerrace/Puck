@@ -31,9 +31,12 @@ public enum WorldReplicaCompletion : byte {
 /// under an unchanged body policy, and a changed value in a cell it still reads are not cuts.</para>
 /// <para>Every row that can withhold is imaged at every ceiling (<see cref="WorldRecipientView.ReadsWhole(int)"/>), so a
 /// placement dealt from a row, a field region or a solid size leaves a recipient's projection only when a cell it reads
-/// stops being readable, and the row rules decide those too. Because the rules read nothing but the delivered images and
-/// the current disclosure, a change hidden throughout (a hidden install, a policy the recipient never passed added or
-/// removed, a write to a row it never read) cannot move the generation.</para></remarks>
+/// stops being readable, and the row rules decide those too. A row whose content does not reach the recipient at its
+/// ceiling (<see cref="WorldRecipientView.ReadsWhole(int)"/> answers through the same inclusion: below a replica, a row
+/// nobody presents that cannot withhold) is not held, so a restriction that first makes it a row the stream is imaged
+/// loses nothing. Because the rules read nothing but the delivered images and the current disclosure, a change hidden
+/// throughout (a hidden install, a policy the recipient never passed added or removed, a write to a row it never read)
+/// cannot move the generation.</para></remarks>
 public sealed class WorldDeliveryCursor {
     // A row as the stream last held it. A row it read cell by cell is held as the image it was delivered. A row it read
     // whole is held as the keys the row had, which is all a later loss is decided from (Loses), so a write to such a
@@ -294,8 +297,12 @@ public sealed class WorldDeliveryCursor {
         m_seeded = true;
         if (cut) { Cut(cause: WorldProjectionWork.CutsLost); }
     }
-    // Holds one row as the stream is delivered it now, answering whether the stream lost a cell of it.
+    // Holds one row as the stream is delivered it now, answering whether the stream lost a cell of it. A row whose content
+    // does not reach the recipient at its ceiling (WorldRecipientView.Includes: below a replica, a row nobody presents
+    // that cannot withhold) is not held at all: the stream was delivered nothing of it, so a later restriction of it,
+    // which makes it a row the stream is imaged, finds nothing to lose and cannot cut.
     private bool SeedRow(WorldRecipientView view, int row, string name, bool holds, in HeldRow held) {
+        if (!view.Includes(row)) { return false; }
         if (view.HoldsWhole(row)) {
             m_rows[name] = new HeldRow(Image: null, Keys: view.Images.Members(view, row));
             return false;
@@ -347,6 +354,7 @@ public sealed class WorldDeliveryCursor {
         ordered.Sort();
         foreach (var row in ordered) {
             var name = view.Arena.Rows[row].Name.Value;
+            if (!view.Includes(row)) { _ = m_rows.Remove(name); _ = m_metadataPrimers.Remove(row); continue; }
             var holds = m_rows.TryGetValue(name, out var held);
             if (view.HoldsWhole(row)) {
                 // A row the stream reads whole is held as its keys, which stand while the row's membership does: the
