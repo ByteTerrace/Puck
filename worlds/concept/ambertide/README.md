@@ -202,7 +202,9 @@ running World). Its seat program is the standard's `panner` ([seat-programs.puck
 left stick glides the view over one heading, and every order is the game's own button on its channel. The seat has no mouse
 in a benchmark, so each button aims at the cell under the view's focus, as a pad player's does: the route glides onto a
 unit's cell and taps `confirm`, holds `confirm` through a glide to drag a box, and glides onto the target cell and taps
-`cancel` to send. The second court plays itself, and the tide's clock runs from the match's first tick.
+`cancel` to send. The second court plays itself, and the tide's clock runs from the match's first tick. The route opens
+by asking for a fresh match on its own seed (`tide.match`), so each loop of a run, and a run armed at any tick, plays
+the same match from its start.
 
 | Chapter | The view | What moves |
 |---|---|---|
