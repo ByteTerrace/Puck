@@ -20,7 +20,9 @@ namespace Puck.SdfVm;
 // m_meshRevision), and with what it reads of the shared shadow layers (SdfWorldShadows.ContentRevisionOf), which moves
 // when the distant map draws a changed static caster again: every pass of the view signs with one of those scopes or with
 // the layers it reads, so no change a pass can show leaves the whole view standing. A view the tables hold no scope for
-// yet signs with the residency's revisions.
+// yet signs with the residency's revisions. NoteEmission lights every shading scope the changed screens reach,
+// so a reduction outside every scope leaves the view standing. The kept occluder records may move without
+// changing their mask in the block, so both the lighting passes and the whole view sign with those records.
 // Whole-view coverage:
 //   - m_programRevision  : changed program words and every kernel reload. The geometry signature uses the separate
 //                          m_programGeometryRevision, which excludes only palette values with identical bindings.
@@ -83,7 +85,7 @@ public sealed partial class SdfWorldTables {
         SdfWorldPackage.ViewBlendLights, SdfWorldPackage.ViewLightShares,
         SdfWorldPackage.LightCount, SdfWorldPackage.FrameLightCount, SdfWorldPackage.OccluderCount, SdfWorldPackage.OccluderMask, SdfWorldPackage.DirectionalLightMask, SdfWorldPackage.RangedLightMask, SdfWorldPackage.Exposure, SdfWorldPackage.ExposeShare, SdfWorldPackage.AirLight, SdfWorldPackage.MeterLuminance, SdfWorldPackage.MeterLight, SdfWorldPackage.LocalAdaptation, SdfWorldPackage.LocalReflectance, SdfWorldPackage.LocalAdaptationRange, SdfWorldPackage.SkyPeakLuminance, SdfWorldPackage.FlowClock, SdfWorldPackage.WorldLanes, SdfWorldPackage.IndirectSources,
         SdfWorldPackage.IndirectSourceGains, SdfWorldPackage.IndirectApply, SdfWorldPackage.IndirectContact,
-        SdfWorldPackage.ViewsRate, SdfWorldPackage.GridFlags, SdfWorldPackage.GridLineWidth, SdfWorldPackage.GridPlaneY,
+        SdfWorldPackage.ViewsRate, SdfWorldPackage.ViewsRateBounds, SdfWorldPackage.GridFlags, SdfWorldPackage.GridLineWidth, SdfWorldPackage.GridPlaneY,
         SdfWorldPackage.GridWorldPitch, SdfWorldPackage.GridWorldOrigin, SdfWorldPackage.GridWorldFrame,
         SdfWorldPackage.GridObjectOrigin, SdfWorldPackage.GridObjectPitch, SdfWorldPackage.GridObjectFrame,
         SdfWorldPackage.GridObjectPatchRadius,
@@ -208,7 +210,7 @@ public sealed partial class SdfWorldTables {
         if (!ReferenceEquals(objA: inputs.MaskFrame, objB: frame) || (inputs.MaskEpoch != m_viewInputsEpoch)
             || (BitConverter.SingleToUInt32Bits(value: inputs.MaskExposure) != BitConverter.SingleToUInt32Bits(value: exposure))) {
             SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.LightSelections);
-            var snapshot = frame.Views[index];
+            ref readonly var snapshot = ref frame.ViewAt(index);
             var camera = snapshot.Camera;
             var far = snapshot.FarDistanceOf(sceneDistance: frame.FarDistance);
             inputs.Lights = SdfLightSelection.SelectView(camera: in camera, count: out var count, exposure: exposure, far: far, lights: m_shadedLights, occluders: frame.Occluders, selected: ref inputs.SelectedLights);
@@ -462,7 +464,7 @@ public sealed partial class SdfWorldTables {
             case SdfWorldPackage.Resolve:
                 hash.Add(value: lighting);
                 if (part == SdfWorldPackage.Resolve) {
-                    hash.AddBits(value: frame.Views[view].UpscaleSharpness);
+                    hash.AddBits(value: frame.ViewAt(view).UpscaleSharpness);
                 }
                 if (part == SdfWorldPackage.Parts.ViewsReflections) {
                     hash.Add(value: ((uint)(frame.Settings.Reflections?.Steps ?? 0)));
@@ -489,7 +491,7 @@ public sealed partial class SdfWorldTables {
         // The optical tail's own values: the lens's scatter for the pyramid, and for the display pass the sharpen, the
         // fidelity and the world's tone curve as well. Its scene light is an input the graph checks itself.
         if ((part == SdfWorldPackage.Display) || part.StartsWith(comparisonType: StringComparison.Ordinal, value: "bloom-")) {
-            var snapshot = frame.Views[view];
+            ref readonly var snapshot = ref frame.ViewAt(view);
             var bloom = (snapshot.Bloom ?? default);
 
             hash.AddBits(value: bloom.Scatter);
@@ -544,27 +546,32 @@ public sealed partial class SdfWorldTables {
         var hash = ProbeHash.Create();
         var inputs = InputsOf(frame: frame, view: view);
         var scopes = 0;
+        var shades = false;
 
         foreach (var scope in m_motionScopes) {
             if (scope.View != view) { continue; }
             hash.Add(value: unchecked((ulong)scope.Revision));
             hash.Add(value: unchecked((ulong)scope.Lighting));
+            shades |= (scope.Reader == SdfMotionReader.Shading);
             scopes++;
         }
         hash.Add(value: ((uint)scopes));
         hash.Add(value: ((scopes > 0) ? m_tablesStillSignature : m_tablesSignature));
         hash.Add(value: SkyEnvironmentTerm);
-        hash.Add(value: unchecked((ulong)m_screenEmission.Publication.Renders));
+        if (!shades || (m_screenEmission.Publication.Submitted is null)) {
+            hash.Add(value: unchecked((ulong)m_screenEmission.Publication.Renders));
+        }
         hash.Add(value: inputs.Whole);
+        hash.Add(value: inputs.OccluderRecords);
         hash.Add(value: unchecked((ulong)inputs.Shadows));
-        hash.AddBits(value: frame.Views[view].Quality.SkyFieldFraction);
-        hash.AddBits(value: frame.Views[view].FarDistance);
-        var bloom = frame.Views[view].Bloom;
+        hash.AddBits(value: frame.ViewAt(view).Quality.SkyFieldFraction);
+        hash.AddBits(value: frame.ViewAt(view).FarDistance);
+        var bloom = frame.ViewAt(view).Bloom;
 
         hash.AddBits(value: (bloom?.Scatter ?? 0f));
         hash.AddBits(value: (bloom?.Radius ?? 0f));
         hash.AddBits(value: (bloom?.Cutoff ?? 0f));
-        hash.Add(value: ((uint)frame.Views[view].BloomQuality));
+        hash.Add(value: ((uint)frame.ViewAt(view).BloomQuality));
         hash.Add(value: ((ulong)frame.MeshCull));
         hash.Add(value: ((ulong)frame.MeshDetail));
         hash.Add(value: inputs.Owners);

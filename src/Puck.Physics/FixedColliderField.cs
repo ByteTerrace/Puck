@@ -38,6 +38,12 @@ public sealed class FixedColliderField(IFieldEvaluator field, FixedQ4816 gradien
     /// unproved.</summary>
     public IFieldBounds? Bounds { get; init; }
 
+    /// <summary>Gets the points the field's solves have read inside its solid, which refuse a clearance proof over a box
+    /// holding one without walking <see cref="Bounds"/>, or <see langword="null"/> to keep none. Set it only for a field
+    /// whose answers never change (a compiled program read as compiled): a witness is a claim about every later answer.
+    /// It changes no answer, only which bounds walks that must fail are taken.</summary>
+    public FieldInteriorWitnesses? Interior { get; init; }
+
     /// <summary>Gets the analytic colliders whose surfaces the field relieves, in world space at the collider's pose
     /// when it was compiled, which a diagnostic samples witnesses from before projecting them onto the field; empty when
     /// none are known.</summary>
@@ -143,6 +149,7 @@ public static class FixedFieldColliderContact {
 
         public int Samples;
         public int Bounds;
+        public int Refused;
 
         // Whether the field's box bounds prove every point within the reach of the segment between two points outside the
         // solid: the box spanning the two points, grown by the reach and by the rounding the points carry, reads above
@@ -177,18 +184,34 @@ public static class FixedFieldColliderContact {
                 Grown(bounds: bounds, lower: lower, spread: new FixedVector3(X: minor, Y: minor, Z: major), upper: upper));
         }
         // Whether the box [lower − spread, upper + spread] reads above zero everywhere; a box the carrier cannot hold
-        // proves nothing.
+        // proves nothing. A box holding a point the field has read inside its solid is refused without the walk, which
+        // could only fail (FieldInteriorWitnesses).
         private bool Grown(IFieldBounds bounds, FixedVector3 lower, FixedVector3 upper, FixedVector3 spread) {
-            Bounds++;
+            if (!FixedVector3.TrySubtract(difference: out var least, left: lower, right: spread) ||
+                !FixedVector3.TryAdd(left: upper, right: spread, sum: out var most)) {
+                Bounds++;
+                return false;
+            }
 
-            return (FixedVector3.TrySubtract(difference: out var least, left: lower, right: spread) &&
-                FixedVector3.TryAdd(left: upper, right: spread, sum: out var most) &&
-                bounds.TryDistanceBounds(distance: out var interval, lower: FixedPosition.FromLocal(local: least), upper: FixedPosition.FromLocal(local: most)) &&
+            if (Field.Interior?.Holds(lower: least, upper: most) == true) {
+                Refused++;
+                return false;
+            }
+
+            Bounds++;
+            return (bounds.TryDistanceBounds(distance: out var interval, lower: FixedPosition.FromLocal(local: least), upper: FixedPosition.FromLocal(local: most)) &&
                 !interval.IsUnbounded && (interval.Lower > FixedQ4816.Zero));
         }
+        // The one read of the field a solve takes, which also notes every point it reads inside the solid as a witness.
         public bool TryValue(FixedVector3 local, out FixedQ4816 value) {
             Samples++;
-            return Field.Field.TryDistance(position: FixedPosition.FromLocal(local: local), distance: out value, material: out _);
+
+            if (!Field.Field.TryDistance(position: FixedPosition.FromLocal(local: local), distance: out value, material: out _)) {
+                return false;
+            }
+
+            Field.Interior?.Note(point: local, reading: value);
+            return true;
         }
         // The field's tetrahedral gradient: the four taps at h·(±1, ±1, ±1) with an even count of minus signs,
         // Σ kᵢ·F(p + h·kᵢ) / 4h, as a unit direction and its length; false where a tap does not answer or every tap reads
@@ -714,7 +737,7 @@ public static class FixedFieldColliderContact {
             contact = (contact with { Normal = collider.Rotation.Rotate(vector: contact.Normal) });
         }
 
-        FixedStaticContactWork.Process.CountField(bounds: sampler.Bounds, samples: sampler.Samples, unproved: contact.Uncertain);
+        FixedStaticContactWork.Process.CountField(bounds: sampler.Bounds, refused: sampler.Refused, samples: sampler.Samples,unproved: contact.Uncertain);
         return contact;
     }
     /// <summary>Returns the push that keeps a body volume the contact skin outside a field collider's surface: the
@@ -751,7 +774,7 @@ public static class FixedFieldColliderContact {
             sampler: ref sampler, surface: out _);
 
         normal = (measured ? collider.Rotation.Rotate(vector: local) : FixedVector3.Zero);
-        FixedStaticContactWork.Process.CountField(bounds: sampler.Bounds, samples: sampler.Samples, unproved: !measured);
+        FixedStaticContactWork.Process.CountField(bounds: sampler.Bounds, refused: sampler.Refused, samples: sampler.Samples,unproved: !measured);
         return measured;
     }
     /// <summary>Reads a field collider's field at a world point without a surface solve: the field's value scaled by
@@ -812,7 +835,7 @@ public static class FixedFieldColliderContact {
 
         point = (measured ? (collider.Center + collider.Rotation.Rotate(vector: surface)) : probe);
         normal = (measured ? collider.Rotation.Rotate(vector: local) : FixedVector3.Zero);
-        FixedStaticContactWork.Process.CountField(bounds: sampler.Bounds, samples: sampler.Samples, unproved: !measured);
+        FixedStaticContactWork.Process.CountField(bounds: sampler.Bounds, refused: sampler.Refused, samples: sampler.Samples,unproved: !measured);
         return measured;
     }
 
@@ -840,7 +863,7 @@ public static class FixedFieldColliderContact {
         normal = ((outcome != FixedFieldCastOutcome.Hit)
             ? FixedVector3.Zero
             : ((local != FixedVector3.Zero) ? collider.Rotation.Rotate(vector: local) : -unitDirection));
-        FixedStaticContactWork.Process.CountField(bounds: sampler.Bounds, samples: sampler.Samples, unproved: false);
+        FixedStaticContactWork.Process.CountField(bounds: sampler.Bounds, refused: sampler.Refused, samples: sampler.Samples,unproved: false);
         return outcome;
     }
     private static FixedFieldCastOutcome CastLocal(ref Sampler sampler, FixedVector3 start, FixedVector3 direction, FixedQ4816 maxDistance, out FixedQ4816 distance, out FixedVector3 normal) {

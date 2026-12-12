@@ -47,6 +47,10 @@ internal static class BenchmarkMetrics {
                 foreach (var name in Distribution) { Add(metrics, $"frames.{group}.{name}", (frames[group] as JsonObject)?[name], "ms", BenchmarkReadingKind.Load); }
             }
         }
+        if (chapter["frameThread"] is JsonObject thread) {
+            Add(metrics, "frameThread.allocatedBytesPerIteration", thread["allocatedBytesPerIteration"], "bytes", BenchmarkReadingKind.Cadence);
+            Add(metrics, "frameThread.allocatingIterations", thread["allocatingIterations"], "count", BenchmarkReadingKind.Cadence);
+        }
         Add(metrics, "hitches.count", (chapter["hitches"] as JsonObject)?["count"], "count", BenchmarkReadingKind.Load);
         if (chapter["gpu"] is JsonArray passes) {
             foreach (var pass in passes.OfType<JsonObject>()) {

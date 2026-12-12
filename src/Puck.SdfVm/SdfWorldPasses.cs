@@ -21,7 +21,7 @@ public readonly record struct SdfWorldView(SdfWorldResidency Residency, int View
     /// <summary>Returns the view the instance renders in a frame (<see cref="IndexIn"/>).</summary>
     /// <param name="frame">The frame, which carries at least one view.</param>
     /// <returns>The view's snapshot.</returns>
-    public SdfViewSnapshot SnapshotIn(SdfFrame frame) => frame.Views[IndexIn(frame: frame)];
+    public ref readonly SdfViewSnapshot SnapshotIn(SdfFrame frame) => ref frame.ViewAt(IndexIn(frame: frame));
 }
 /// <summary>
 /// The <c>sdf.world</c> package's recorders: each instance of the package is a view of a residency's frame, run as the
@@ -246,7 +246,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     private static SdfKernel[] OnDemandKernelsOf(RenderGraphPackageRecorderContext context) => context.Part switch {
         SdfWorldPackage.Resolve => [SdfKernel.Resolve],
         SdfWorldPackage.Parts.ViewsReflections => [SdfKernel.ViewsReflectionsTiles, SdfKernel.ViewsReflections, SdfKernel.ViewsReflectionsAnswer],
-        SdfWorldPackage.Parts.ViewsFilter => [SdfKernel.ViewsFilter],
+        SdfWorldPackage.Parts.ViewsFilter => [SdfKernel.ViewsFilter, SdfKernel.ViewsFilterQuarter],
         SdfWorldPackage.Parts.ViewsBins => [SdfKernel.ViewsBins],
         SdfWorldPackage.Parts.Field => [SdfKernel.FieldView],
         SdfWorldPackage.Parts.Views when ShadesInBins(context: context) => [SdfKernel.ViewsShade, SdfKernel.ViewsShadePlain],
@@ -425,7 +425,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             var frame = view.Residency.Frame!;
             var bends = frame.HasMeshBend;
             entry.Temporal.Prepare(
-                camera: SnapshotOf(view: view).Camera,
+                camera: view.SnapshotIn(frame: view.Residency.Frame!).Camera,
                 counted: ((entry.Convergence is { IsActive: true } convergence) ? convergence.Samples : null),
                 currentPoses: poses.Poses,
                 held: view.Residency.HoldsFrame,
@@ -449,16 +449,8 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         return entry.Temporal;
     }
 
-    private static SdfViewSnapshot SnapshotOf(SdfWorldView view) {
-        var views = view.Residency.Frame!.Views;
-
-        return views[Math.Min(
-            val1: view.View,
-            val2: (views.Count - 1)
-        )];
-    }
     private static SdfTemporalEpoch EpochOf(Entry entry, SdfWorldView view, uint width, uint height, int debug, bool temporal, long unread) {
-        var snapshot = SnapshotOf(view: view);
+        ref readonly var snapshot = ref view.SnapshotIn(frame: view.Residency.Frame!);
 
         return new SdfTemporalEpoch(
             Binding: entry.Bindings,
@@ -513,19 +505,8 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     /// <summary>Returns the view an instance resolves this frame, which its passes follow in place when possible.</summary>
     public SdfWorldView? ViewOf(string instance) => Refresh(instance: instance).View;
     /// <inheritdoc/>
-    public IReadOnlyList<RenderGraphRuntimeInput> InputsOf(string instance) {
-        if (ViewOf(instance: instance) is not { } view) { return []; }
-        var residency = view.Residency;
-
-        return [
-            .. ((EnvironmentName(residency: residency) is { } environment)
-                ? new RenderGraphRuntimeInput[] {
-                    new(Output: SdfSkyEnvironmentGraph.Coefficients, Producer: environment, Version: SdfSkyEnvironmentGraph.Input),
-                    new(Output: SdfSkyEnvironmentGraph.Map, Producer: environment, Version: SdfSkyEnvironmentGraph.MapInput),
-                    new(Output: SdfSkyEnvironmentGraph.Screens, Producer: environment, Version: SdfSkyEnvironmentGraph.ScreensInput),
-                } : []),
-        ];
-    }
+    public IReadOnlyList<RenderGraphRuntimeInput> InputsOf(string instance) =>
+        ((ViewOf(instance: instance) is { } view) && m_environmentNames.TryGetValue(key: view.Residency, value: out var source)) ? source.Inputs : [];
     /// <inheritdoc/>
     /// <remarks>Clears the instance's picks, restarts its temporal history, forgets its view's metered exposure and marks
     /// its view unrendered, so it cannot stand for a frame until its passes render again. The entry's own generation
@@ -829,7 +810,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
         if (packs > 0) { PackPending(context: in context, jobs: jobs); }
         marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
-        StageMinimum(context: in context);
+        StageMinimum(context: in context, jobs: jobs);
         marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         StageOwedRetirements(context: in context);
         marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -855,11 +836,26 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     // render is scheduled, so its upload reaches the queue ahead of every view of the frame, as the shared mesh region's
     // owed copies require. Between minimums, each frame's upkeep (SdfWorldResidency.Upkeep) pumps the work against that
     // upload while no pack has moved its binding. A render later in the frame finds the residency staged.
-    private void StageMinimum(in FrameContext context) {
-        foreach (var residency in m_minimumServed) {
-            if (residency is { IsReleased: false, IsParked: false }) { _ = residency.Stage(context: in context); }
+    private void StageMinimum(in FrameContext context, JobPool? jobs) {
+        var beside = ((jobs is { Serial: false }) && (m_minimumServed.Count > 1));
+
+        try {
+            foreach (var residency in m_minimumServed) {
+                if (residency is not { IsReleased: false, IsParked: false }) { continue; }
+                if (beside && residency.BeginStage(context: in context)) {
+                    m_stageFork.Add(residency: residency);
+                    continue;
+                }
+                // A locked or withheld frame must submit in place. Finish the preceding run before it,
+                // keeping upload order even when an early stage carries the shared mesh region's copies.
+                if (beside) { SubmitStages(jobs: jobs); }
+                _ = residency.Stage(context: in context);
+            }
+            if (beside) { SubmitStages(jobs: jobs); }
+        } finally {
+            m_stageFork.Clear();
+            m_minimumServed.Clear();
         }
-        m_minimumServed.Clear();
     }
     // Invariant: a retirement that waits for an upload carrying its unbinding (SdfWorldTables.RetirementOwesUpload: a
     // retired irradiance table, replaced light masks) gets that upload within a frame, whether or not a view renders the
@@ -931,14 +927,21 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
                     fork.Add(residency: residency);
                 }
             }
-            fork.Run(jobs: jobs);
-            // Every upload is queued, in schedule order, before the first hand-off, which carries them all to the queue in
-            // one execute; each publishes only after that (SdfWorldTables.PublishUpload), and all of it precedes every view.
-            fork.Each(action: static residency => residency.QueueStage());
-            fork.Each(action: static residency => residency.EndStage());
+            SubmitStages(jobs: jobs);
         } finally {
             fork.Clear();
         }
+    }
+
+    // Both the minimum and scheduled renders use the same recording fork. Queue the uploads in opening
+    // order before the first hand-off. Each publishes only after that, before a view may read its tables.
+    private void SubmitStages(JobPool? jobs) {
+        var fork = m_stageFork;
+
+        fork.Run(jobs: jobs);
+        fork.Each(action: static residency => residency.QueueStage());
+        fork.Each(action: static residency => residency.EndStage());
+        fork.Clear();
     }
 
     private readonly ResidencyFork m_captureFork = new(beside: SdfCaptureWork.CapturePacks, onWorker: SdfCaptureWork.CapturePacksOnWorker, run: static residency => residency.RunCapturePacking());
@@ -1037,16 +1040,15 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     }
     // The plan a pass writes its jobs' indirect arguments for, made from the frame, the view's light mask and the passes'
     // common extent, priced for the residency's shading selection, and committed as the instance's plan for its kind: a
-    // binned view's bins pass commits the views plan, which bins only while the view's residency shades in bins
-    // (SdfWorldResidency.ShadesInBins) and is unsplit otherwise; the glass tiles pass commits the glass plan, unsplit and
-    // priced for every interface a glass pixel shades.
+    // bins pass always commits a binned plan, including while the graph changes. Glass commits an unsplit
+    // plan priced for every interface a pixel shades.
     internal SdfShadeDispatch CommitShadePlan(string instance, SdfFrame frame, uint width, uint height, int tableLights, int selectedLights, bool glass = false) {
         var entry = Refresh(instance: instance);
         var residency = entry.View?.Residency;
         var view = frame.ViewIndex(view: (entry.View?.View ?? 0));
         var glassPrograms = (glass ? residency?.Tables?.GlassShadePrograms(frame: frame, view: view) : null);
         var plan = SdfShadeDispatch.For(previous: (glass ? entry.GlassPlan : entry.ShadePlan), frame: frame, view: view, glass: glass, height: height, tableLights: tableLights,
-            selectedLights: selectedLights, width: width, tier: (residency?.ShadeTier ?? SdfShadeTier.Neutral), binned: (!glass && (residency?.ShadesInBins ?? false)),
+            selectedLights: selectedLights, width: width, tier: (residency?.ShadeTier ?? SdfShadeTier.Neutral), binned: !glass,
             glassPrograms: glassPrograms);
 
         if (glass) { entry.GlassPlan = plan; } else { entry.ShadePlan = plan; }

@@ -4423,6 +4423,22 @@ export type SdfViewsRate = {
    * Shading samples are at most this many pixels apart along each axis: 1, every pixel, or 2.
    */
   maxRate?: number;
+  /**
+   * The relative light change a sample may show before its history restarts.
+   */
+  lightChange?: number;
+  /**
+   * The local contrast a tile may retain while the view resamples its history.
+   */
+  detail?: number;
+  /**
+   * The least roughness of a specular material eligible for reuse.
+   */
+  lobe?: number;
+  /**
+   * Whether an unshaded pixel keeps its own history between fresh samples. When false the cell shares its current sample.
+   */
+  reuseHistory?: boolean;
 };
 
 /**

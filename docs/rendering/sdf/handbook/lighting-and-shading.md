@@ -133,7 +133,7 @@ a wall under its ceiling, a floor under its roof. Carried out to a tap, its
 plane would run up through that surface, and the clearance would excuse the
 surface as the receiver's own, lighting a closed room's walls in streaks
 however thick its ceiling. Such a receiver keeps neither, and its taps compare
-against its own depth (`sdfMeshShadowBuildReceiver`). The share it keeps eases
+against its own depth (`sdfMeshShadowMeasurePlane`). The share it keeps eases
 out over a second such allowance and is read bilinearly over the four texels
 about it, so it moves continuously with the receiver, and the block bounds,
 the blocker search and the filter all read the same receiver.

@@ -482,7 +482,10 @@ public sealed partial class WorldPopulation {
             foreach (var partition in m_activeKitPartitions) { AdmitObservations(partition: partition, tick: tick); }
             AdmitObservations(partition: serial, tick: tick);
         }
-        ForkKitPartitions(bodies: m_kitMoves, jobs: jobs, partitions: m_activeKitPartitions, phase: KitPhase.Move, run: run);
+        var moveWork = MoveWork();
+
+        ForkKitPartitions(bodies: m_kitMoves, jobs: jobs, partitions: m_activeKitPartitions, phase: KitPhase.Move, run: run,
+            costly: (m_kitMoveWork >= KitForkWork));
 
         var steered = 0;
         var moved = 0;
@@ -502,6 +505,7 @@ public sealed partial class WorldPopulation {
         WorldBodyWork.Process.Add(amount: steered, kind: WorldBodyWork.LocalSteers);
         WorldBodyWork.Process.Add(amount: m_activeKitPartitions.Count, kind: WorldBodyWork.KitPartitions);
         MoveKitPartition(contactFieldVersion: contactFieldVersion, partition: serial, tick: tick);
+        m_kitMoveWork = (MoveWork() - moveWork);
         WorldBodyWork.Process.Add(amount: (saves + serial.Saves), kind: WorldBodyWork.StepSaves);
         WorldBodyWork.Process.Add(amount: (savedBytes + serial.SavedBytes), kind: WorldBodyWork.StepSavedBytes);
         BodyAdvances += (moved + serial.Moved);
@@ -511,12 +515,26 @@ public sealed partial class WorldPopulation {
     // The bodies below which a phase runs its partitions on this thread: fewer than that, waking a worker and joining it
     // costs as much as the steps it would take away.
     private const int KitForkBodies = 64;
+    // The field evaluations (samples and bounds walks) a move phase spends at which it forks however few bodies move: a
+    // few bodies on relieved ground cost the frame thread as much as hundreds on plain colliders, and a fork's wake and
+    // join is a few such evaluations. Read off the previous tick's move, which the next one mostly repeats.
+    private const long KitForkWork = 512L;
     // How many jobs a fork hands out per worker, so a slow job leaves others to balance against.
     private const int KitJobsPerWorker = 2;
 
-    // One fork of a phase over its partitions, cut into a few jobs; with no pool, a serial one or too few bodies, every
-    // partition runs here in order. Either way each partition runs once, writing only what it owns.
-    private void ForkKitPartitions(JobPool? jobs, KitPartitionRun run, KitPhase phase, List<KitPartition> partitions, int bodies) {
+    // The field evaluations the last tick's move phase spent (MoveWork), which decide whether this tick's forks.
+    private long m_kitMoveWork;
+
+    // The field evaluations every contact solve in the process has spent so far: read before and after a move phase.
+    // A scheduling signal only, never state: a fork and a serial pass step the same bodies to the same state.
+    private static long MoveWork() =>
+        (Puck.Physics.FixedStaticContactWork.Process.Read(kind: Puck.Physics.FixedStaticContactWork.FieldSamples) +
+        Puck.Physics.FixedStaticContactWork.Process.Read(kind: Puck.Physics.FixedStaticContactWork.FieldBounds));
+
+    // One fork of a phase over its partitions, cut into a few jobs; with no pool, a serial one or too few bodies (unless
+    // the phase is costly), every partition runs here in order. Either way each partition runs once, writing only what
+    // it owns.
+    private void ForkKitPartitions(JobPool? jobs, KitPartitionRun run, KitPhase phase, List<KitPartition> partitions, int bodies, bool costly = false) {
         if (partitions.Count == 0) {
             return;
         }
@@ -527,7 +545,7 @@ public sealed partial class WorldPopulation {
         m_partitioned = true;
         using var navigation = m_navigation.EnterReadOnly();
         try {
-            if ((jobs is null) || jobs.Serial || (bodies < KitForkBodies)) {
+            if ((jobs is null) || jobs.Serial || ((bodies < KitForkBodies) && !costly)) {
                 run.Plan(jobs: 1);
                 run.Run(partition: 0);
             } else {

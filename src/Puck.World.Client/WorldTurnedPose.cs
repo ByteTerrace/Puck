@@ -38,8 +38,8 @@ public static class WorldTurnedPose {
             var mirror = source.StateMirror;
 
             position += ((reads is not null)
-                ? shift.PresentedOffset(read: scalar => reads.Scalar(fallback: 0f, scalar: in scalar))
-                : shift.PresentedOffset(read: scalar => mirror.Scalar(fallback: 0f, scalar: in scalar)));
+                ? shift.PresentedOffset(source: reads, read: static (lease, scalar) => lease.Scalar(fallback: 0f, scalar: in scalar))
+                : shift.PresentedOffset(source: mirror, read: static (state, scalar) => state.Scalar(fallback: 0f, scalar: in scalar)));
         }
 
         return (position, Turned(mirror: source.StateMirror, orientation: orientation, turn: row.Turn));
@@ -57,7 +57,7 @@ public static class WorldTurnedPose {
             return orientation;
         }
 
-        var yaw = turn.PresentedYawRadians(read: (scalar, fallback) => Presented(fallback: fallback, mirror: mirror, scalar: scalar));
+        var yaw = turn.PresentedYawRadians(source: mirror, read: Presented);
 
         return Quaternion.Normalize(value: (orientation * Quaternion.CreateFromAxisAngle(axis: Vector3.UnitY, angle: ((float)yaw))));
     }

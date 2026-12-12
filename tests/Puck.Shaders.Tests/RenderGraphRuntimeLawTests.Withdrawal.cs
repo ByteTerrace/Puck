@@ -620,7 +620,7 @@ public sealed partial class RenderGraphRuntimeLawTests {
                 var view = ((
                     (recording.Reads is { } reads) &&
                     (reads.IndexOf(producer: "feed") is var index and >= 0) &&
-                    reads.TrySample(imageViewHandle: out var sampled, index: index, latch: recording.Latch, leases: recording.Leases))
+                    reads.TrySample(imageViewHandle: out var sampled, publication: out _, index: index, latch: recording.Latch, leases: recording.Leases))
                     ? sampled
                     : 0);
 

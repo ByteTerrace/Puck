@@ -38,7 +38,8 @@ public sealed class SdfShadeKernels {
     /// carries the kernels' (<see cref="InterpreterOf"/>), so a reload that changes them makes another request.</param>
     /// <param name="ready">The readiness bits (<see cref="ReadyOf"/>) of the kernels the request specializes, a subset of
     /// <see cref="Specialized"/>; every one when omitted.</param>
-    /// <param name="variant">The omissions proved for the binned views kernel.</param>
+    /// <param name="variant">The omissions proved for the binned views kernel; a request without that kernel compiles none
+    /// (<see cref="VariantOf"/>).</param>
     /// <exception cref="ArgumentNullException"><paramref name="programs"/> or <paramref name="kernels"/> is
     /// <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="ready"/> names no specialized kernel.</exception>
@@ -50,16 +51,16 @@ public sealed class SdfShadeKernels {
         m_sources = [.. Specialized.Select(selector: kernels.SourceOf)];
         m_sourceRefusals = [.. Specialized.Select(selector: kernels.SourceRefusalOf)];
         Ready = (ready & AllReady);
-        Variant = variant;
+        Variant = VariantOf(ready: Ready, proved: variant);
         Interpreter = InterpreterOf(kernels: kernels);
         Identity = IdentityOf(interpreter: Interpreter, programs: m_programs, variant: Variant);
     }
-    private SdfShadeKernels(SdfShadeKernels from, SdfShadeProgram[] programs) {
+    private SdfShadeKernels(SdfShadeKernels from, SdfShadeProgram[] programs, SdfShadeVariant variant) {
         m_programs = programs;
         m_sources = from.m_sources;
         m_sourceRefusals = from.m_sourceRefusals;
         Ready = from.Ready;
-        Variant = from.Variant;
+        Variant = VariantOf(ready: Ready, proved: variant);
         Interpreter = from.Interpreter;
         Identity = IdentityOf(interpreter: Interpreter, programs: m_programs, variant: Variant);
     }
@@ -69,15 +70,64 @@ public sealed class SdfShadeKernels {
         if (programs.Length == 0 || programs.Any(p => !m_programs.Contains(p))) {
             throw new ArgumentException("A cached shade unit must hold a subset of the requested programs.", nameof(programs));
         }
-        return new SdfShadeKernels(from: this, programs: programs);
+        return new SdfShadeKernels(from: this, programs: programs, variant: Variant);
     }
+    // The same programs and kernels with fewer omissions: a unit's reserve (PlayProofs).
+    internal SdfShadeKernels Without(SdfShadeVariant omissions) => new(from: this, programs: m_programs, variant: (Variant & ~omissions));
+
+    /// <summary>The omissions a frame proves from what play moves: the light table's size (<see cref="SdfShadeVariant.Untiled"/>).
+    /// A residency keeps each unit that omits one a reserve that does not, parked once built, so a frame that loses the proof
+    /// shades with a unit already compiled rather than the interpreter. A diagnostic view's <see cref="SdfShadeVariant.Final"/>
+    /// is not among them: only an operator's debug view loses it, and the binding omissions move with a document's content,
+    /// whose edit compiles anyway.</summary>
+    public const SdfShadeVariant PlayProofs = SdfShadeVariant.Untiled;
+
+    /// <summary>Returns the variant a request of some kernels compiles for the omissions a frame proves: only the binned views
+    /// kernel compiles a variant's omissions (<see cref="Plan"/>), so a request without it compiles none, and its identity, its
+    /// kernels and its pipelines are the same whatever the frame proves.</summary>
+    /// <param name="ready">The readiness bits of the kernels the request specializes.</param>
+    /// <param name="proved">The omissions the frame proves for the request's programs.</param>
+    /// <returns>The variant.</returns>
+    public static SdfShadeVariant VariantOf(uint ready, SdfShadeVariant proved) =>
+        (((ready & SdfShadeHlsl.ReadyViewsBinned) != 0u) ? proved : SdfShadeVariant.Full);
+    /// <summary>Returns whether this request's kernels shade a frame that proves <paramref name="proved"/> exactly as kernels
+    /// that omit nothing. Every flag of <see cref="SdfShadeVariant"/> compiles code out, and a kernel compiled without the flag
+    /// decides the same thing at run time from what the frame binds (the view mode, the light table's count, the material
+    /// rows), as the interpreter does. So a unit serves a frame while every omission it compiled is still proved, whatever
+    /// else the frame proves, and the frame's exact unit omits more only to run faster.</summary>
+    /// <param name="proved">The omissions the frame proves for this request's programs.</param>
+    /// <returns>Whether every omission this request compiled is proved.</returns>
+    public bool Serves(SdfShadeVariant proved) => ((Variant & ~proved) == 0);
+    /// <summary>Returns whether a unit built from this request shades as one built from <paramref name="request"/>, kernel by
+    /// kernel: the same running kernels and programs, every kernel the request specializes, and the request's variant where
+    /// it compiles one (the binned views kernel).</summary>
+    /// <param name="request">The request to cover.</param>
+    /// <returns>Whether this request covers it.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="request"/> is <see langword="null"/>.</exception>
+    public bool Covers(SdfShadeKernels request) {
+        ArgumentNullException.ThrowIfNull(request);
+
+        return string.Equals(a: Interpreter, b: request.Interpreter, comparisonType: StringComparison.Ordinal) &&
+            ((Ready & request.Ready) == request.Ready) &&
+            (((request.Ready & SdfShadeHlsl.ReadyViewsBinned) == 0u) || (Variant == request.Variant)) &&
+            m_programs.Select(selector: static program => program.Identity).SequenceEqual(second: request.m_programs.Select(selector: static program => program.Identity), comparer: StringComparer.Ordinal);
+    }
+    /// <summary>Returns the identity one kernel of this request is specialized under: the request's own for the binned views
+    /// kernel, which compiles its variant, and for every other kernel the identity without one, so a change of variant
+    /// leaves those kernels' pipelines as they are (<see cref="Identity"/>).</summary>
+    /// <param name="kernel">A specialized kernel.</param>
+    /// <returns>The identity.</returns>
+    public string IdentityOf(SdfKernel kernel) => (((kernel == SdfKernel.ViewsShade) || (Variant == SdfShadeVariant.Full))
+        ? Identity
+        : (m_unvariedIdentity ??= IdentityOf(interpreter: Interpreter, programs: m_programs, variant: SdfShadeVariant.Full)));
+    private string? m_unvariedIdentity;
     /// <summary>Gets a name for status lines: the author name of the one program, or how many programs the request holds.</summary>
     public string Name => (m_programs.Length == 0) ? "plain" : (m_programs.Length == 1) ? m_programs[0].Name : string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{m_programs.Length} programs");
 
     private static string IdentityOf(string interpreter, SdfShadeProgram[] programs, SdfShadeVariant variant) => IdentityKeyBuilder.HexOfText(
         text: $"{interpreter}\n{(int)variant}\n{SdfShadeOps.Fingerprint}\n{string.Join(separator: '\n', values: programs.Select(static p => p.Identity))}");
 
-    /// <summary>Gets the omissions proved for every arm of the binned kernel.</summary>
+    /// <summary>Gets the omissions proved for every arm of the binned kernel; none for a request without that kernel.</summary>
     public SdfShadeVariant Variant { get; }
     /// <summary>Gets the identity a publication must still match: the variant, program identities, op semantics and the
     /// running kernels' identity (<see cref="Interpreter"/>). Parameter values and author names do not enter it.</summary>

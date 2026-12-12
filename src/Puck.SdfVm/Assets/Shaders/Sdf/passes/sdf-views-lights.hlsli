@@ -38,7 +38,7 @@ static const uint SdfShadeTileShareHeaderWords = (SDF_SHADE_TILE_SHARED_LIGHTS /
 static const uint SdfViewsFilterDroppedDetail = 0u;
 static const uint SdfViewsFilterClustersDetail = 1u;
 static const uint SdfViewsFilterUnpooledDetail = 2u;
-// The rate decision's row (sdf-world-views-filter.comp.hlsl).
+// The rate decision's row (sdf-views-filter-stage.hlsli).
 static const uint SdfViewsFilterRateDetail = 3u;
 
 #if SDF_SHADE_TILE_CLUSTER_WORDS != 9
@@ -119,54 +119,63 @@ uint sdfViewsTileRun(SdfPixel p, SdfLightList list) {
 }
 #else
 
+// A full group owns one tile. Compact groups own four independent sets of reductions.
+// Restrict each wave operation to lanes naming the same counter, even on wave64.
+#define SDF_TILE_FOLD(fold, target, value, holds) { \
+    [unroll] for (uint slotIndex = 0u; slotIndex < SDF_LIGHT_TILES_PER_GROUP; slotIndex++) { \
+        if (sdfViewsTileSlot == slotIndex) { fold(target, value, holds); } \
+    } \
+}
 // The tile's nearest and farthest hit distance, each the bits of a non-negative float.
-groupshared uint sdfViewsLightDepths[2];
+groupshared uint sdfViewsLightDepths[SDF_LIGHT_TILES_PER_GROUP][2];
 // The two boxes in ordered bits (puckOrderedFromFloat): the near hits' low corner and high corner, then the far hits'.
-groupshared uint sdfViewsLightBoxes[12];
+groupshared uint sdfViewsLightBoxes[SDF_LIGHT_TILES_PER_GROUP][12];
 // The least indirect luminance any lit pixel of the tile receives, as the bits of a non-negative float.
-groupshared uint sdfViewsLightReceived;
+groupshared uint sdfViewsLightReceived[SDF_LIGHT_TILES_PER_GROUP];
 // Tile-wide probe occlusion intersection over at most SdfViewsProbeListedLights (12) 16-bit (lightIndex + 1) IDs.
-groupshared uint sdfViewsRefSlot;
-groupshared uint sdfViewsHasUnoccluded;
-groupshared uint sdfViewsOccludedMask;
-groupshared uint sdfViewsOccludedIds[SdfViewsProbeListedLights];
+groupshared uint sdfViewsRefSlot[SDF_LIGHT_TILES_PER_GROUP];
+groupshared uint sdfViewsHasUnoccluded[SDF_LIGHT_TILES_PER_GROUP];
+groupshared uint sdfViewsReferenceMask[SDF_LIGHT_TILES_PER_GROUP];
+groupshared uint sdfViewsVisibleMask[SDF_LIGHT_TILES_PER_GROUP];
+groupshared uint sdfViewsOccludedIds[SDF_LIGHT_TILES_PER_GROUP][SdfViewsProbeListedLights];
 #if defined(SDF_VIEWS_FILTER_PASS)
-groupshared uint sdfViewsPoolOffset;
+groupshared uint sdfViewsPoolOffset[SDF_LIGHT_TILES_PER_GROUP];
 // A bit an entry of each sorted cluster list the other list also holds (a light both clusters keep): the near list's
 // entries in the first SdfViewsListMaskWords words, the far list's in the next.
 static const uint SdfViewsListMaskWords = (SDF_MAX_CLUSTER_LIGHTS / 32u);
-groupshared uint sdfViewsSharedMasks[2u * SdfViewsListMaskWords];
+groupshared uint sdfViewsSharedMasks[SDF_LIGHT_TILES_PER_GROUP][2u * SdfViewsListMaskWords];
 #endif
 
-void sdfViewsIntersectSlotZeroMask(uint slotRef) {
+static const uint SdfViewsRingEdge = SDF_VISIBILITY_GROUP_EDGE / SDF_VIEWS_PROBE_RATE + 2u;
+static const uint SdfViewsRingCells = SdfViewsRingEdge * SdfViewsRingEdge;
+int2 sdfViewsRingCell(uint2 pixel, uint index) {
+    int2 origin = int2(pixel / SDF_VISIBILITY_GROUP_EDGE) * int(SDF_VISIBILITY_GROUP_EDGE / SDF_VIEWS_PROBE_RATE) - 1;
+    return origin + int2(index % SdfViewsRingEdge, index / SdfViewsRingEdge);
+}
+
+// A tile can exclude only IDs with zero share in its reference slot. Both lists are
+// ascending (sdfViewsProbesStoreSlot), so one cursor visits each smaller ID at most once.
+uint sdfViewsSlotZeroMask(uint slotRef, uint candidates) {
     uint first;
     uint stride;
 
     sdfViewsDecodeSlotRef(slotRef, first, stride);
 
     uint slotZeroMask = 0u;
-    bool listed = true;
-
-    // Every word of the list is loaded whatever the words before it hold, and the loop holds no branch, so it unrolls on
-    // both targets and its loads wait on memory once rather than once a rank.
-    [unroll]
-    for (uint rank = 0u; (rank < SdfViewsProbeListedLights); rank++) {
-        uint entry = sdfViewsProbeRecordBuffer[first + ((SdfViewsProbeListedWord + rank) * stride)];
-
-        listed = (listed && ((entry & 0xFFFFu) != 0u));
-
-        bool zero = (listed && ((entry >> 16u) == 0u));
-
-        [unroll]
-        for (uint b = 0u; (b < SdfViewsProbeListedLights); b++) {
-            slotZeroMask |= ((zero && (sdfViewsOccludedIds[b] == entry)) ? (1u << b) : 0u);
-        }
+    uint cursor = 0u;
+    [loop] for (uint visit = 0u; visit < SdfViewsProbeListedLights && candidates != 0u; visit++) {
+        uint bit = firstbitlow(candidates);
+        uint id = sdfViewsOccludedIds[sdfViewsTileSlot][bit];
+        candidates &= candidates - 1u;
+        // The low half is the nonzero ID. Equality with the entire word also tests a zero share.
+        if (sdfViewsListFind(first, stride, id, false, cursor) == id) { slotZeroMask |= 1u << bit; }
+        if (cursor == SdfViewsProbeListedLights) { break; }
     }
-    InterlockedAnd(sdfViewsOccludedMask, slotZeroMask);
+    return slotZeroMask;
 }
 
 bool sdfViewsTileOccludesTraced(uint lightIndex) {
-    uint mask = sdfViewsOccludedMask;
+    uint mask = ~sdfViewsVisibleMask[sdfViewsTileSlot];
 
     if ((mask == 0u) || (lightIndex >= SdfViewsProbeMaxLightIndex)) {
         return false;
@@ -175,11 +184,11 @@ bool sdfViewsTileOccludesTraced(uint lightIndex) {
     uint id = (lightIndex + 1u);
 
     [loop]
-    while (mask != 0u) {
+    for (uint visit = 0u; visit < SdfViewsProbeListedLights && mask != 0u; visit++) {
         uint bit = firstbitlow(mask);
 
         mask &= (mask - 1u);
-        if (sdfViewsOccludedIds[bit] == id) {
+        if (sdfViewsOccludedIds[sdfViewsTileSlot][bit] == id) {
             return true;
         }
     }
@@ -190,49 +199,88 @@ bool sdfViewsTileOccludesTraced(uint lightIndex) {
 // appends its kept lights of a chunk with one atomic and no barrier, in no fixed order, and the lists are sorted once
 // built (sdfClusterLightsSort), so a list that holds every light it keeps is the same whatever order its lights came in.
 // A list keeps at most SDF_MAX_CLUSTER_LIGHTS, and past that, which ones it keeps follows the waves' order.
-groupshared uint sdfViewsListCounts[2];
-PUCK_DEFINE_GROUP_APPEND(sdfViewsListAppend, sdfViewsListCounts)
+groupshared uint sdfViewsListCounts[2u * SDF_LIGHT_TILES_PER_GROUP];
+PUCK_DEFINE_GROUP_APPEND(sdfViewsAppendForSlot, sdfViewsListCounts)
+uint sdfViewsListAppend(uint list, bool keep) {
+    uint rank = 0u;
+    [unroll] for (uint slot = 0u; slot < SDF_LIGHT_TILES_PER_GROUP; slot++) {
+        if (sdfViewsTileSlot == slot) {
+            rank = sdfViewsAppendForSlot(2u * slot + list, keep);
+        }
+    }
+    return rank;
+}
 
-void sdfViewsAppendClusterCells(uint lane, SdfLightGridInfo grid, uint lightLimit, float3 boxLow, float3 boxHigh,
-    float floorNits, uint list) {
-    uint3 queryLow = sdfLightGridCellOf(grid, boxLow);
-    uint3 queryHigh = sdfLightGridCellOf(grid, boxHigh);
+// Globals and both depth clusters use the same reach test and append. When the clusters
+// cover the same cells, resolve each grid entry once for both boxes. Otherwise walk just
+// their two ranges, never the potentially empty space between them.
+void sdfViewsAppendClusterCells(uint lane, uint lightLimit, float floorNits,
+    bool nearHeld, float3 nearLow, float3 nearHigh, bool farHeld, float3 farLow, float3 farHigh) {
+    SdfLightGridInfo grid = sdfLightGridLoad();
+    uint3 low = sdfLightGridCellOf(grid, nearHeld ? nearLow : farLow);
+    uint3 high = sdfLightGridCellOf(grid, nearHeld ? nearHigh : farHigh);
+    uint3 secondLow = sdfLightGridCellOf(grid, farLow);
+    uint3 secondHigh = sdfLightGridCellOf(grid, farHigh);
+    bool split = farHeld && (any(low != secondLow) || any(high != secondHigh));
 
-    [loop]
-    for (uint z = queryLow.z; (z <= queryHigh.z); z++) {
-        [loop]
-        for (uint y = queryLow.y; (y <= queryHigh.y); y++) {
-            uint row = (((z * grid.dims.y) + y) * grid.dims.x);
-            uint start;
-            uint end;
+    // The first range is the global prefix, already unique. Each later range is one
+    // contiguous X row whose canonical entries are selected by sdfLightGridEntryFirstInRow.
+    [loop] for (uint run = 0u; run < (split ? 3u : 2u); run++) {
+        bool global = run == 0u;
+        uint3 queryLow = global ? 0u : (run == 1u ? low : secondLow);
+        uint3 queryHigh = global ? 0u : (run == 1u ? high : secondHigh);
+        bool testNear = nearHeld && run != 2u;
+        bool testFar = farHeld && (!split || run != 1u);
 
-            sdfLightGridCellRangeSpan(grid, (row + queryLow.x), (row + queryHigh.x), start, end);
-            [loop]
-            for (uint chunk = start; (chunk < end); chunk += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
-                uint entryWord = (chunk + lane);
-                bool keep = false;
-                uint encoded = 0u;
-
-                if (entryWord < end) {
-                    uint lightIndex;
-
-                    if (sdfLightGridEntryFirstInRow(grid, entryWord, sdfLightGrid[entryWord], queryLow, y, z, lightIndex)
-                        && (lightIndex < lightLimit)) {
-                        SdfLight light = sdfLights[lightIndex];
-                        bool traces = sdfLightTraces(light);
-
-                        if (!(traces && sdfViewsTileOccludesTraced(lightIndex))
-                            && sdfLightReachesBox(light, sdfLightPlace(light), boxLow, boxHigh, floorNits)) {
-                            keep = true;
-                            encoded = ((lightIndex << 1u) | (traces ? 1u : 0u));
+        [loop] for (uint z = queryLow.z; z <= queryHigh.z; z++) {
+            [loop] for (uint y = queryLow.y; y <= queryHigh.y; y++) {
+                uint start = 8u;
+                uint end = start + grid.globalCount;
+                if (!global) {
+                    uint row = ((z * grid.dims.y) + y) * grid.dims.x;
+                    sdfLightGridCellRangeSpan(grid, row + queryLow.x, row + queryHigh.x, start, end);
+                }
+#if defined(SDF_VIEWS_FILTER_PASS)
+                // One step per directory entry read, even if it serves both boxes.
+                if (lane == 0u && sdfViewsTileActive) { sdfWorkSteps += end - start; }
+#endif
+                [loop] for (uint chunk = start; chunk < end; chunk += SDF_LIGHT_TILE_LANES) {
+                    uint entry = chunk + lane;
+                    uint index = lightLimit;
+                    if (entry < end) {
+                        uint packed = sdfLightGrid[entry];
+                        if (global) {
+                            index = packed;
+                        } else if (!sdfLightGridEntryFirstInRow(grid, entry, packed, queryLow, queryHigh.x, y, z, index)) {
+                            index = lightLimit;
                         }
                     }
-                }
+                    bool keepNear = false;
+                    bool keepFar = false;
+                    uint encoded = 0u;
+                    if (index < lightLimit) {
+                        SdfLight light = sdfLights[index];
+                        bool traces = sdfLightTraces(light);
+                        if (!sdfLightRanged(light.Kind)) {
+                            keepNear = testNear;
+                            keepFar = testFar;
+                        } else if (!(traces && sdfViewsTileOccludesTraced(index))) {
+                            float3 position = sdfLightPlace(light);
+                            keepNear = testNear && sdfLightReachesBox(light, position, nearLow, nearHigh, floorNits);
+                            keepFar = testFar && sdfLightReachesBox(light, position, farLow, farHigh, floorNits);
+                        }
+                        bool shareable = traces || (light.Kind == SDF_LIGHT_DIRECTIONAL && light.Shadows != 0u);
+                        encoded = (index << 1u) | uint(shareable);
+                    }
 
-                uint slot = sdfViewsListAppend(list, keep);
-
-                if (keep && (slot < SDF_MAX_CLUSTER_LIGHTS)) {
-                    SDF_CLUSTER_LIGHTS_BUFFER[(list * SDF_MAX_CLUSTER_LIGHTS) + slot] = encoded;
+                    uint nearSlot = sdfViewsListAppend(0u, keepNear);
+                    uint farSlot = sdfViewsListAppend(1u, keepFar);
+                    if (keepNear && nearSlot < SDF_MAX_CLUSTER_LIGHTS) {
+                        SDF_CLUSTER_LIGHTS_BUFFER[nearSlot] = encoded;
+                    }
+                    if (keepFar && farSlot < SDF_MAX_CLUSTER_LIGHTS) {
+                        SDF_CLUSTER_LIGHTS_BUFFER[SDF_MAX_CLUSTER_LIGHTS + farSlot] = encoded;
+                    }
                 }
             }
         }
@@ -256,7 +304,7 @@ void sdfViewsShareAdd(inout uint4 packedIds, inout uint count, uint lightIndex) 
 }
 // Merge the two sorted lists once per tile, preserving the first eight eligible lights in index
 // order. The pool writer and the share writer consume the same result after the pool barrier.
-groupshared uint4 sdfViewsShareIds;
+groupshared uint4 sdfViewsShareIds[SDF_LIGHT_TILES_PER_GROUP];
 void sdfViewsChooseShares(uint nearCount, uint farCount) {
     uint4 packedIds = uint4(0u, 0u, 0u, 0u);
     uint count = 0u;
@@ -289,70 +337,86 @@ void sdfViewsChooseShares(uint nearCount, uint farCount) {
         }
         sdfViewsShareAdd(packedIds, count, lightIndex);
     }
-    sdfViewsShareIds = packedIds;
+    sdfViewsShareIds[sdfViewsTileSlot] = packedIds;
 }
 uint sdfViewsPoolEntry(uint encoded) {
     uint index = (encoded >> 1u);
-    uint rank = sdfViewsShareRank(sdfViewsShareIds, index);
+    uint rank = sdfViewsShareRank(sdfViewsShareIds[sdfViewsTileSlot], index);
 
     return ((rank != 0u) ? (SdfLightRanked | (rank << 16u) | index) : index);
 }
-// A lane writes one pair of the cell's shares. No walk reads a pair past the last ranked light.
-void sdfViewsStoreShares(SdfPixel p, uint lane, uint pairIds) {
-    if (pairIds == 0u) { return; }
-    uint first = sdfShadeTileSharesWord(p.viewIndex, sdfShadeTileOf(p.pixel));
-    uint cellIndex = (lane / 4u);
-    uint pair = (lane % 4u);
-    int2 cell = (((int2(p.pixel / SDF_VISIBILITY_GROUP_EDGE) * int(SDF_VISIBILITY_GROUP_EDGE / SDF_VIEWS_PROBE_RATE)) - 1) + int2((cellIndex % 4u), (cellIndex / 4u)));
-    float2 shares = float2(0.0, 0.0);
+// One compact lane owns a ring cell. A full tile splits the same walk across four
+// lanes per cell. Both ID producers pack ranks densely, so the first empty pair ends it.
+void sdfViewsStoreShares(SdfPixel p, uint lane, uint4 ids) {
+    uint firstPair = lane / SdfViewsRingCells;
+    if (puckComponent(ids, firstPair) == 0u) { return; }
 
-    // A cell outside the view reads the nearest one inside it, as the probe lookup reads a pixel's corner there
-    // (sdfViewsProbesAt), so a tile at the view's edge answers its pixels as their own slots would.
-    uint record = sdfViewsProbeRecord(uint2(clamp(cell, int2(0, 0), (int2(sdfViewsProbeCells()) - 1))), p.viewIndex);
+    uint index = lane % SdfViewsRingCells;
+    int2 cell = sdfViewsRingCell(p.pixel, index);
+    // Match the clamped corner in sdfViewsProbesAt at a view boundary.
+    uint record = sdfViewsProbeRecord(uint2(clamp(cell, int2(0, 0), int2(sdfViewsProbeCells()) - 1)), p.viewIndex);
     uint stride = sdfViewsProbePlane();
-
-    if ((sdfViewsProbeRecordBuffer[record + (SdfViewsProbeStateWord * stride)] & 0xFFFFu) != 0u) {
-        uint id0 = (pairIds & 0xFFFFu);
-        uint id1 = (pairIds >> 16u);
-
-        if (id0 != 0u) {
-            shares.x = sdfViewsSlotLightVisibility(record, stride, (id0 - 1u));
-        }
-        if (id1 != 0u) {
-            shares.y = sdfViewsSlotLightVisibility(record, stride, (id1 - 1u));
-        }
+    float weight = 0.0;
+    if ((sdfViewsProbeRecordBuffer[record + SdfViewsProbeStateWord * stride] & 0xFFFFu) != 0u) {
+        weight = sdfViewsSlotWeight(record, stride);
     }
 
-    uint2 bits = (uint2)round(saturate(shares) * 65535.0);
+    uint first = sdfShadeTileSharesWord(p.viewIndex, sdfShadeTileOf(p.pixel)) + (index + 1u) * SdfShadeTileShareHeaderWords;
+    uint fallback = weight > 0.0 ? uint(round(saturate(weight) * 65535.0)) : 0u;
+    uint cursor = 0u;
+    uint previous = 0u;
+    [loop] for (uint pair = firstPair; pair < SdfShadeTileShareHeaderWords; pair += SDF_LIGHT_TILE_LANES / SdfViewsRingCells) {
+        uint packed = puckComponent(ids, pair);
+        if (packed == 0u) { break; }
 
-    sdfShadeTilesRW[(first + SdfShadeTileShareHeaderWords) + ((cellIndex * (SDF_SHADE_TILE_SHARED_LIGHTS / 2u)) + pair)] = (bits.x | (bits.y << 16u));
+        uint shares = 0u;
+        [unroll] for (uint shift = 0u; shift < 32u; shift += 16u) {
+            uint id = (packed >> shift) & 0xFFFFu;
+            if (id != 0u && weight > 0.0) {
+                // The untiled selection can restart at the boundary between light kinds.
+                if (id <= previous) { cursor = 0u; }
+                previous = id;
+                uint entry = sdfViewsListFind(record, stride, id, false, cursor);
+                shares |= (entry != 0u ? entry >> 16u : fallback) << shift;
+            }
+        }
+        sdfShadeTilesRW[first + pair] = shares;
+    }
 }
+// The grid visits each index once per cluster. A match therefore names both mask
+// bits. Search from the shorter list and mark the two positions together.
+void sdfViewsMarkShared(uint lane, uint nearCount, uint farCount) {
+    uint shorter = uint(farCount < nearCount);
+    uint other = 1u - shorter;
+    uint limit = max(nearCount, farCount);
 
-// Whether the sorted list SDF_CLUSTER_LIGHTS_BUFFER[base .. base + count - 1] holds `entry`.
-bool sdfViewsListHolds(uint base, uint count, uint entry) {
-    uint low = 0u;
-    uint high = count;
+    [loop] for (uint i = lane; i < min(nearCount, farCount); i += SDF_LIGHT_TILE_LANES) {
+        uint entry = SDF_CLUSTER_LIGHTS_BUFFER[shorter * SDF_MAX_CLUSTER_LIGHTS + i];
+        uint low = 0u;
+        uint high = limit;
 
-    [loop]
-    while (low < high) {
-        uint mid = ((low + high) >> 1u);
+        [loop] while (low < high) {
+            uint mid = (low + high) >> 1u;
+            uint candidate = SDF_CLUSTER_LIGHTS_BUFFER[other * SDF_MAX_CLUSTER_LIGHTS + mid];
 
-        if (SDF_CLUSTER_LIGHTS_BUFFER[base + mid] < entry) {
-            low = (mid + 1u);
-        } else {
-            high = mid;
+            if (candidate == entry) {
+                InterlockedOr(sdfViewsSharedMasks[sdfViewsTileSlot][shorter * SdfViewsListMaskWords + (i >> 5u)], 1u << (i & 31u));
+                InterlockedOr(sdfViewsSharedMasks[sdfViewsTileSlot][other * SdfViewsListMaskWords + (mid >> 5u)], 1u << (mid & 31u));
+                break;
+            }
+            if (candidate < entry) { low = mid + 1u; }
+            else { high = mid; }
         }
     }
-    return ((low < count) && (SDF_CLUSTER_LIGHTS_BUFFER[base + low] == entry));
 }
 // The entries of a list before entry `index` that the other list also holds, from the list's mask words at `maskBase`.
 uint sdfViewsSharedBefore(uint maskBase, uint index) {
     uint word = (index >> 5u);
-    uint before = countbits(sdfViewsSharedMasks[maskBase + word] & ((1u << (index & 31u)) - 1u));
+    uint before = countbits(sdfViewsSharedMasks[sdfViewsTileSlot][maskBase + word] & ((1u << (index & 31u)) - 1u));
 
     [loop]
     for (uint w = 0u; (w < word); w++) {
-        before += countbits(sdfViewsSharedMasks[maskBase + w]);
+        before += countbits(sdfViewsSharedMasks[sdfViewsTileSlot][maskBase + w]);
     }
     return before;
 }
@@ -394,7 +458,7 @@ bool sdfViewsSelectionShadows(SdfOccluder record, float3 low, float3 high) {
 // invariant), none where no lit point lies in it. Every lane of the group calls it, since it holds the group's barriers.
 uint4 sdfViewsNarrowSelectionOccluders(uint lane, uint4 viewOccluders, bool lit, float3 surfacePoint) {
     if (lane < 6u) {
-        sdfViewsLightBoxes[lane] = ((lane < 3u) ? PuckOrderedHighest : PuckOrderedLowest);
+        sdfViewsLightBoxes[sdfViewsTileSlot][lane] = ((lane < 3u) ? PuckOrderedHighest : PuckOrderedLowest);
     }
     if (lane < 4u) {
         sdfClusterOccluders[lane] = 0u;
@@ -404,21 +468,23 @@ uint4 sdfViewsNarrowSelectionOccluders(uint lane, uint4 viewOccluders, bool lit,
     for (uint axis = 0u; (axis < 3u); axis++) {
         uint ordered = puckOrderedFromFloat(surfacePoint[axis]);
 
-        PUCK_WAVE_FOLD_MIN(sdfViewsLightBoxes[axis], ordered, lit);
-        PUCK_WAVE_FOLD_MAX(sdfViewsLightBoxes[3u + axis], ordered, lit);
+        SDF_TILE_FOLD(PUCK_WAVE_FOLD_MIN, sdfViewsLightBoxes[sdfViewsTileSlot][axis], ordered, lit);
+        SDF_TILE_FOLD(PUCK_WAVE_FOLD_MAX, sdfViewsLightBoxes[sdfViewsTileSlot][3u + axis], ordered, lit);
     }
     GroupMemoryBarrierWithGroupSync();
     // Read from group memory after its barrier, so uniform across the group.
-    if (!(sdfViewsLightBoxes[0] <= sdfViewsLightBoxes[3])) {
+#ifndef SDF_VIEWS_QUARTER
+    if (!(sdfViewsLightBoxes[sdfViewsTileSlot][0] <= sdfViewsLightBoxes[sdfViewsTileSlot][3])) {
         return uint4(0u, 0u, 0u, 0u);
     }
 
-    float3 low = float3(puckFloatFromOrdered(sdfViewsLightBoxes[0]), puckFloatFromOrdered(sdfViewsLightBoxes[1]), puckFloatFromOrdered(sdfViewsLightBoxes[2]));
-    float3 high = float3(puckFloatFromOrdered(sdfViewsLightBoxes[3]), puckFloatFromOrdered(sdfViewsLightBoxes[4]), puckFloatFromOrdered(sdfViewsLightBoxes[5]));
+#endif
+    float3 low = float3(puckFloatFromOrdered(sdfViewsLightBoxes[sdfViewsTileSlot][0]), puckFloatFromOrdered(sdfViewsLightBoxes[sdfViewsTileSlot][1]), puckFloatFromOrdered(sdfViewsLightBoxes[sdfViewsTileSlot][2]));
+    float3 high = float3(puckFloatFromOrdered(sdfViewsLightBoxes[sdfViewsTileSlot][3]), puckFloatFromOrdered(sdfViewsLightBoxes[sdfViewsTileSlot][4]), puckFloatFromOrdered(sdfViewsLightBoxes[sdfViewsTileSlot][5]));
     uint occluderCount = worldOccluderCount();
 
     [loop]
-    for (uint occluder = lane; (occluder < occluderCount); occluder += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
+    for (uint occluder = lane; (occluder < occluderCount); occluder += SDF_LIGHT_TILE_LANES) {
         uint word = (occluder / 32u);
         uint bit = (1u << (occluder % 32u));
 
@@ -487,7 +553,11 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
     return viewList;
 #endif
     uint2 corner = (p.pixel % SDF_VISIBILITY_GROUP_EDGE);
+#ifdef SDF_VIEWS_QUARTER
+    uint lane = (corner.y / 2u) * 4u + corner.x / 2u;
+#else
     uint lane = ((corner.y * SDF_VISIBILITY_GROUP_EDGE) + corner.x);
+#endif
 
     if (or(!shades, !sdfViewsTilesLights())) {
         // The mode, the levers and the view's masks are uniform across the dispatch, so every lane reaches the
@@ -495,7 +565,7 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
         if (and(shades, any(viewList.occluders != 0u))) {
             viewList.occluders = sdfViewsNarrowSelectionOccluders(lane, viewList.occluders, lit, surfacePoint);
 #if defined(SDF_VIEWS_FILTER_PASS)
-            if (lane == 0u) {
+            if (lane == 0u && sdfViewsTileActive) {
                 uint word = sdfShadeTileLightsWord(p.viewIndex, sdfShadeTileOf(p.pixel));
 
                 sdfShadeTilesRW[word + 5u] = viewList.occluders.x;
@@ -507,55 +577,55 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
         }
 #if defined(SDF_VIEWS_FILTER_PASS) && !defined(SDF_VIEWS_OMIT_PROBES)
         // A binned view walking its selection still reads its tile's traced-light shares (sdfViewsProbesTile).
-        if (shades) {
+        if (shades && sdfViewsTileActive) {
             // SdfViewLights packs the first eight indices once for the view, four per word.
-            uint word = (((lane & 2u) == 0u) ? passGroup.viewBlendLights.x : passGroup.viewBlendLights.y);
-            uint ids = (word >> (16u * (lane & 1u)));
-
-            sdfViewsStoreShares(p, lane, ((ids & 255u) | ((ids & 0xFF00u) << 8u)));
+            uint4 ids = passGroup.viewBlendLights.xxyy >> uint4(0u, 16u, 0u, 16u);
+            sdfViewsStoreShares(p, lane, (ids & 255u) | ((ids & 0xFF00u) << 8u));
         }
 #endif
         return viewList;
     }
 
-
     if (lane < 12u) {
-        sdfViewsLightBoxes[lane] = (((lane % 6u) < 3u) ? PuckOrderedHighest : PuckOrderedLowest);
+        sdfViewsLightBoxes[sdfViewsTileSlot][lane] = (((lane % 6u) < 3u) ? PuckOrderedHighest : PuckOrderedLowest);
     }
     if (lane < 2u) {
-        sdfViewsLightDepths[lane] = ((lane == 0u) ? 0xFFFFFFFFu : 0u);
-        sdfViewsListCounts[lane] = 0u;
+        sdfViewsLightDepths[sdfViewsTileSlot][lane] = ((lane == 0u) ? 0xFFFFFFFFu : 0u);
+        sdfViewsListCounts[2u * sdfViewsTileSlot + lane] = 0u;
     }
 #if defined(SDF_VIEWS_FILTER_PASS)
     if (lane < (2u * SdfViewsListMaskWords)) {
-        sdfViewsSharedMasks[lane] = 0u;
+        sdfViewsSharedMasks[sdfViewsTileSlot][lane] = 0u;
     }
 #endif
     if (lane == 0u) {
-        sdfViewsLightReceived = asuint(3.0e38);
-        sdfViewsRefSlot = 0xFFFFFFFFu;
-        sdfViewsHasUnoccluded = 0u;
-        sdfViewsOccludedMask = 0u;
+        sdfViewsLightReceived[sdfViewsTileSlot] = asuint(3.0e38);
+        sdfViewsRefSlot[sdfViewsTileSlot] = 0xFFFFFFFFu;
+        sdfViewsHasUnoccluded[sdfViewsTileSlot] = 0u;
+        sdfViewsReferenceMask[sdfViewsTileSlot] = 0u;
+        sdfViewsVisibleMask[sdfViewsTileSlot] = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
 
     float clampedT = max(t, 0.0);
 
     // Every lane reaches the folds below, which take one atomic a wave (Shared/wave-fold.hlsli).
-    PUCK_WAVE_FOLD_MIN(sdfViewsLightDepths[0], asuint(clampedT), lit);
-    PUCK_WAVE_FOLD_MAX(sdfViewsLightDepths[1], asuint(clampedT), lit);
+    SDF_TILE_FOLD(PUCK_WAVE_FOLD_MIN, sdfViewsLightDepths[sdfViewsTileSlot][0], asuint(clampedT), lit);
+    SDF_TILE_FOLD(PUCK_WAVE_FOLD_MAX, sdfViewsLightDepths[sdfViewsTileSlot][1], asuint(clampedT), lit);
     GroupMemoryBarrierWithGroupSync();
 
-    float split = (0.5 * (asfloat(sdfViewsLightDepths[0]) + asfloat(sdfViewsLightDepths[1])));
+    float split = (0.5 * (asfloat(sdfViewsLightDepths[sdfViewsTileSlot][0]) + asfloat(sdfViewsLightDepths[sdfViewsTileSlot][1])));
 
     // A tile no lane of which is lit (all sky, or past the extent) leaves the nearest depth as initialized, since a lit
     // lane's depth is a non-negative float's bits and never all ones; every lane reads it alike after the barrier. Such
     // a tile holds neither cluster, so it keeps no light, no occluder and no share, and it writes and returns what the
     // walk below would for it without reading the probe ring or the light grid.
-    if (sdfViewsLightDepths[0] == 0xFFFFFFFFu) {
+#ifndef SDF_VIEWS_QUARTER
+    if (sdfViewsLightDepths[sdfViewsTileSlot][0] == 0xFFFFFFFFu) {
         return sdfViewsUnlitTileLights(p, lane, viewList, (clampedT > split), split);
     }
 
+#endif
     // A lit lane joins the near box (words 0..5) or the far one (6..11) by its depth against the split.
     bool nearLit = (lit && !(clampedT > split));
     bool farLit = (lit && (clampedT > split));
@@ -564,25 +634,22 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
     for (uint axis = 0u; (axis < 3u); axis++) {
         uint ordered = puckOrderedFromFloat(surfacePoint[axis]);
 
-        PUCK_WAVE_FOLD_MIN(sdfViewsLightBoxes[axis], ordered, nearLit);
-        PUCK_WAVE_FOLD_MAX(sdfViewsLightBoxes[3u + axis], ordered, nearLit);
-        PUCK_WAVE_FOLD_MIN(sdfViewsLightBoxes[6u + axis], ordered, farLit);
-        PUCK_WAVE_FOLD_MAX(sdfViewsLightBoxes[9u + axis], ordered, farLit);
+        SDF_TILE_FOLD(PUCK_WAVE_FOLD_MIN, sdfViewsLightBoxes[sdfViewsTileSlot][axis], ordered, nearLit);
+        SDF_TILE_FOLD(PUCK_WAVE_FOLD_MAX, sdfViewsLightBoxes[sdfViewsTileSlot][3u + axis], ordered, nearLit);
+        SDF_TILE_FOLD(PUCK_WAVE_FOLD_MIN, sdfViewsLightBoxes[sdfViewsTileSlot][6u + axis], ordered, farLit);
+        SDF_TILE_FOLD(PUCK_WAVE_FOLD_MAX, sdfViewsLightBoxes[sdfViewsTileSlot][9u + axis], ordered, farLit);
     }
 
     uint cellSlotRef = SdfViewsSlotNone;
     uint extraSlotRef = SdfViewsSlotNone;
 
 #if !defined(SDF_VIEWS_OMIT_PROBES)
-    uint ringEdge = ((SDF_VISIBILITY_GROUP_EDGE / SDF_VIEWS_PROBE_RATE) + 2u);
-    int2 ringCell = ((int2(p.pixel / SDF_VISIBILITY_GROUP_EDGE) * int(SDF_VISIBILITY_GROUP_EDGE / SDF_VIEWS_PROBE_RATE))
-        + (int2((lane % ringEdge), (lane / ringEdge)) - 1));
-
-    if (lane < (ringEdge * ringEdge)) {
-        cellSlotRef = sdfViewsCellSlotRef(ringCell, p.viewIndex);
+    float least = 3.0e38;
+    if (lane < SdfViewsRingCells) {
+        cellSlotRef = sdfViewsCellSlotRef(sdfViewsRingCell(p.pixel, lane), p.viewIndex, least);
     }
     if (lit) {
-        extraSlotRef = sdfViewsPixelExtraSlotRef(p);
+        extraSlotRef = sdfViewsPixelExtraSlotRef(p, least);
     }
 
     // A ring cell's slot and the lane's own extra slot each mark the tile unoccluded or offer their measured slot.
@@ -590,33 +657,27 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
     uint measured = min((sdfViewsSlotRefIsMeasured(cellSlotRef) ? cellSlotRef : 0xFFFFFFFFu),
         (sdfViewsSlotRefIsMeasured(extraSlotRef) ? extraSlotRef : 0xFFFFFFFFu));
 
-    PUCK_WAVE_FOLD_OR(sdfViewsHasUnoccluded, 1u, unoccluded);
-    PUCK_WAVE_FOLD_MIN(sdfViewsRefSlot, measured, (measured != 0xFFFFFFFFu));
+    SDF_TILE_FOLD(PUCK_WAVE_FOLD_OR, sdfViewsHasUnoccluded[sdfViewsTileSlot], 1u, unoccluded);
+    SDF_TILE_FOLD(PUCK_WAVE_FOLD_MIN, sdfViewsRefSlot[sdfViewsTileSlot], measured, (measured != 0xFFFFFFFFu));
     if (passGroup.indirectApply.w > 0.0) {
-        float least = 3.0e38;
-
-        if (lane < (ringEdge * ringEdge)) {
-            least = sdfViewsCellLeastReceived(ringCell, p.viewIndex);
-        }
-        if (lit) {
-            least = min(least, sdfViewsPixelLeastReceived(p));
-        }
-        PUCK_WAVE_FOLD_MIN(sdfViewsLightReceived, asuint(least), (least < 3.0e38));
+        least = unoccluded ? 0.0 : max(least, 0.0);
+        SDF_TILE_FOLD(PUCK_WAVE_FOLD_MIN, sdfViewsLightReceived[sdfViewsTileSlot], asuint(least), (least < 3.0e38));
     }
 #else
     if (lane == 0u) {
-        sdfViewsLightReceived = 0u;
+        sdfViewsLightReceived[sdfViewsTileSlot] = 0u;
+        sdfViewsVisibleMask[sdfViewsTileSlot] = 0xFFFFFFFFu;
     }
 #endif
     GroupMemoryBarrierWithGroupSync();
 
-    bool nearHeld = (sdfViewsLightBoxes[0] <= sdfViewsLightBoxes[3]);
-    bool farHeld = (sdfViewsLightBoxes[6] <= sdfViewsLightBoxes[9]);
+    bool nearHeld = (sdfViewsLightBoxes[sdfViewsTileSlot][0] <= sdfViewsLightBoxes[sdfViewsTileSlot][3]);
+    bool farHeld = (sdfViewsLightBoxes[sdfViewsTileSlot][6] <= sdfViewsLightBoxes[sdfViewsTileSlot][9]);
 
 #if !defined(SDF_VIEWS_OMIT_PROBES)
-    uint refSlot = sdfViewsRefSlot;
+    uint refSlot = sdfViewsRefSlot[sdfViewsTileSlot];
 
-    if ((nearHeld || farHeld) && (sdfViewsHasUnoccluded == 0u) && sdfViewsSlotRefIsMeasured(refSlot)) {
+    if ((nearHeld || farHeld) && (sdfViewsHasUnoccluded[sdfViewsTileSlot] == 0u) && sdfViewsSlotRefIsMeasured(refSlot)) {
         if (lane < SdfViewsProbeListedLights) {
             uint refFirst;
             uint refStride;
@@ -626,94 +687,47 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
             uint entry = sdfViewsProbeRecordBuffer[refFirst + ((SdfViewsProbeListedWord + lane) * refStride)];
 
             if ((entry != 0u) && ((entry >> 16u) == 0u)) {
-                sdfViewsOccludedIds[lane] = entry;
-                InterlockedOr(sdfViewsOccludedMask, (1u << lane));
+                sdfViewsOccludedIds[sdfViewsTileSlot][lane] = entry;
+                InterlockedOr(sdfViewsReferenceMask[sdfViewsTileSlot], (1u << lane));
             } else {
-                sdfViewsOccludedIds[lane] = 0u;
+                sdfViewsOccludedIds[sdfViewsTileSlot][lane] = 0u;
             }
-        }
-        GroupMemoryBarrierWithGroupSync();
-
-        if (sdfViewsOccludedMask != 0u) {
-            if (sdfViewsSlotRefIsMeasured(cellSlotRef) && (cellSlotRef != refSlot)) {
-                sdfViewsIntersectSlotZeroMask(cellSlotRef);
-            }
-            if (sdfViewsSlotRefIsMeasured(extraSlotRef) && (extraSlotRef != refSlot)) {
-                sdfViewsIntersectSlotZeroMask(extraSlotRef);
-            }
-            GroupMemoryBarrierWithGroupSync();
         }
     }
+    GroupMemoryBarrierWithGroupSync();
+
+    uint common = sdfViewsReferenceMask[sdfViewsTileSlot];
+    if (common != 0u && sdfViewsSlotRefIsMeasured(cellSlotRef) && cellSlotRef != refSlot) {
+        common = sdfViewsSlotZeroMask(cellSlotRef, common);
+    }
+    if (common != 0u && sdfViewsSlotRefIsMeasured(extraSlotRef) && extraSlotRef != refSlot) {
+        common = sdfViewsSlotZeroMask(extraSlotRef, common);
+    }
+    // A single answering slot can rule out a rejection. The reference stays immutable
+    // until every wave has voted, even when a wave spans multiple compact tiles.
+    SDF_TILE_FOLD(PUCK_WAVE_FOLD_OR, sdfViewsVisibleMask[sdfViewsTileSlot], ~common, true);
+    GroupMemoryBarrierWithGroupSync();
 #endif
 
-    float received = asfloat(sdfViewsLightReceived);
+    float received = asfloat(sdfViewsLightReceived[sdfViewsTileSlot]);
     float3 gains = passGroup.indirectApply.rgb;
     float floorNits = (((passGroup.indirectApply.w > 0.0) && (received < 3.0e38)) ? sdfLightFloorOf(received * max(min(gains.x, min(gains.y, gains.z)), 0.0)) : 0.0);
-    float3 nearLow = float3(puckFloatFromOrdered(sdfViewsLightBoxes[0]), puckFloatFromOrdered(sdfViewsLightBoxes[1]), puckFloatFromOrdered(sdfViewsLightBoxes[2]));
-    float3 nearHigh = float3(puckFloatFromOrdered(sdfViewsLightBoxes[3]), puckFloatFromOrdered(sdfViewsLightBoxes[4]), puckFloatFromOrdered(sdfViewsLightBoxes[5]));
-    float3 farLow = float3(puckFloatFromOrdered(sdfViewsLightBoxes[6]), puckFloatFromOrdered(sdfViewsLightBoxes[7]), puckFloatFromOrdered(sdfViewsLightBoxes[8]));
-    float3 farHigh = float3(puckFloatFromOrdered(sdfViewsLightBoxes[9]), puckFloatFromOrdered(sdfViewsLightBoxes[10]), puckFloatFromOrdered(sdfViewsLightBoxes[11]));
+    float3 nearLow = float3(puckFloatFromOrdered(sdfViewsLightBoxes[sdfViewsTileSlot][0]), puckFloatFromOrdered(sdfViewsLightBoxes[sdfViewsTileSlot][1]), puckFloatFromOrdered(sdfViewsLightBoxes[sdfViewsTileSlot][2]));
+    float3 nearHigh = float3(puckFloatFromOrdered(sdfViewsLightBoxes[sdfViewsTileSlot][3]), puckFloatFromOrdered(sdfViewsLightBoxes[sdfViewsTileSlot][4]), puckFloatFromOrdered(sdfViewsLightBoxes[sdfViewsTileSlot][5]));
+    float3 farLow = float3(puckFloatFromOrdered(sdfViewsLightBoxes[sdfViewsTileSlot][6]), puckFloatFromOrdered(sdfViewsLightBoxes[sdfViewsTileSlot][7]), puckFloatFromOrdered(sdfViewsLightBoxes[sdfViewsTileSlot][8]));
+    float3 farHigh = float3(puckFloatFromOrdered(sdfViewsLightBoxes[sdfViewsTileSlot][9]), puckFloatFromOrdered(sdfViewsLightBoxes[sdfViewsTileSlot][10]), puckFloatFromOrdered(sdfViewsLightBoxes[sdfViewsTileSlot][11]));
     uint lightLimit = worldLightCount();
-    uint nearCount = 0u;
-    uint farCount = 0u;
-
     if ((nearHeld || farHeld) && (lightLimit > 0u)) {
-        SdfLightGridInfo grid = sdfLightGridLoad();
-
-        [loop]
-        for (uint gBase = 0u; (gBase < grid.globalCount); gBase += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
-            uint gIdx = (gBase + lane);
-            bool keepNear = false;
-            bool keepFar = false;
-            uint encoded = 0u;
-
-            if (gIdx < grid.globalCount) {
-                uint lightIndex = sdfLightGrid[8u + gIdx];
-
-                if (lightIndex < lightLimit) {
-                    SdfLight light = sdfLights[lightIndex];
-                    bool traces = sdfLightTraces(light);
-
-                    if (!sdfLightRanged(light.Kind)) {
-                        keepNear = nearHeld;
-                        keepFar = farHeld;
-                    } else if (!(traces && sdfViewsTileOccludesTraced(lightIndex))) {
-                        float3 position = sdfLightPlace(light);
-
-                        keepNear = (nearHeld && sdfLightReachesBox(light, position, nearLow, nearHigh, floorNits));
-                        keepFar = (farHeld && sdfLightReachesBox(light, position, farLow, farHigh, floorNits));
-                    }
-                    encoded = ((lightIndex << 1u) | ((traces || ((light.Kind == SDF_LIGHT_DIRECTIONAL) && (light.Shadows != 0u))) ? 1u : 0u));
-                }
-            }
-
-            uint nearSlot = sdfViewsListAppend(0u, keepNear);
-            uint farSlot = sdfViewsListAppend(1u, keepFar);
-
-            if (keepNear && (nearSlot < SDF_MAX_CLUSTER_LIGHTS)) {
-                SDF_CLUSTER_LIGHTS_BUFFER[nearSlot] = encoded;
-            }
-            if (keepFar && (farSlot < SDF_MAX_CLUSTER_LIGHTS)) {
-                SDF_CLUSTER_LIGHTS_BUFFER[SDF_MAX_CLUSTER_LIGHTS + farSlot] = encoded;
-            }
-        }
-
-        if (nearHeld) {
-            sdfViewsAppendClusterCells(lane, grid, lightLimit, nearLow, nearHigh, floorNits, 0u);
-        }
-        if (farHeld) {
-            sdfViewsAppendClusterCells(lane, grid, lightLimit, farLow, farHigh, floorNits, 1u);
-        }
-        GroupMemoryBarrierWithGroupSync();
-        nearCount = sdfViewsListCounts[0];
-        farCount = sdfViewsListCounts[1];
+        sdfViewsAppendClusterCells(lane, lightLimit, floorNits, nearHeld, nearLow, nearHigh, farHeld, farLow, farHigh);
     }
+    GroupMemoryBarrierWithGroupSync();
+    uint nearCount = sdfViewsListCounts[2u * sdfViewsTileSlot];
+    uint farCount = sdfViewsListCounts[2u * sdfViewsTileSlot + 1u];
 
     uint nearBuffered = min(nearCount, SDF_MAX_CLUSTER_LIGHTS);
     uint farBuffered = min(farCount, SDF_MAX_CLUSTER_LIGHTS);
 
-    sdfClusterLightsSort(lane, 0u, nearBuffered);
-    sdfClusterLightsSort(lane, SDF_MAX_CLUSTER_LIGHTS, farBuffered);
+    sdfClusterLightsSort(lane, nearBuffered, farBuffered);
 
     uint4 occluders = sdfClusterNarrowOccluders(
         lane,
@@ -727,25 +741,14 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
     // A light both lists keep (every directional light, and a ranged light reaching both boxes) is stored once. The tile's
     // run holds the near list's other lights, then the lights both keep, then the far list's other lights, each in
     // ascending order: the near list is the run's first nearBuffered words and the far list its last farBuffered.
-    [loop]
-    for (uint nearIndex = lane; (nearIndex < nearBuffered); nearIndex += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
-        if (sdfViewsListHolds(SDF_MAX_CLUSTER_LIGHTS, farBuffered, SDF_CLUSTER_LIGHTS_BUFFER[nearIndex])) {
-            InterlockedOr(sdfViewsSharedMasks[nearIndex >> 5u], (1u << (nearIndex & 31u)));
-        }
-    }
-    [loop]
-    for (uint farIndex = lane; (farIndex < farBuffered); farIndex += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
-        if (sdfViewsListHolds(0u, nearBuffered, SDF_CLUSTER_LIGHTS_BUFFER[SDF_MAX_CLUSTER_LIGHTS + farIndex])) {
-            InterlockedOr(sdfViewsSharedMasks[SdfViewsListMaskWords + (farIndex >> 5u)], (1u << (farIndex & 31u)));
-        }
-    }
+    sdfViewsMarkShared(lane, nearBuffered, farBuffered);
     GroupMemoryBarrierWithGroupSync();
 
     uint sharedCount = 0u;
 
     [loop]
     for (uint maskWord = 0u; (maskWord < ((nearBuffered + 31u) >> 5u)); maskWord++) {
-        sharedCount += countbits(sdfViewsSharedMasks[maskWord]);
+        sharedCount += countbits(sdfViewsSharedMasks[sdfViewsTileSlot][maskWord]);
     }
 
     uint nearOnlyCount = (nearBuffered - sharedCount);
@@ -754,15 +757,16 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
     if (lane == 0u) {
         uint poolOffset = 0u;
 
-        if (totalBuffered > 0u) {
+        if (sdfViewsTileActive && totalBuffered > 0u) {
             InterlockedAdd(sdfShadeTilesRW[sdfShadeBinsBase(p.viewIndex) + SdfShadeLightPoolCursorWord], totalBuffered, poolOffset);
         }
-        sdfViewsPoolOffset = poolOffset;
+        sdfViewsPoolOffset[sdfViewsTileSlot] = poolOffset;
         sdfViewsChooseShares(nearBuffered, farBuffered);
     }
     GroupMemoryBarrierWithGroupSync();
 
-    sdfViewsStoreShares(p, lane, puckComponent(sdfViewsShareIds, (lane & 3u)));
+    if (!sdfViewsTileActive) { return viewList; }
+    sdfViewsStoreShares(p, lane, sdfViewsShareIds[sdfViewsTileSlot]);
 
     uint bufferWords;
     uint bufferStride;
@@ -773,29 +777,29 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
     // pool to every word its tiles asked for (SdfShadeLightPool), and a tile past the pool walks the view's whole light
     // table this frame rather than losing any light its lists keep.
     uint poolCap = sdfShadeLightPoolCapacity(bufferWords);
-    uint poolOffset = sdfViewsPoolOffset;
+    uint poolOffset = sdfViewsPoolOffset[sdfViewsTileSlot];
     bool pooled = ((poolOffset <= poolCap) && (totalBuffered <= (poolCap - poolOffset)));
     uint nearPoolWord = (sdfShadeLightPoolBase(p.viewIndex, poolCap) + poolOffset);
     uint farPoolWord = (nearPoolWord + nearOnlyCount);
 
     if (pooled) {
         [loop]
-        for (uint i = lane; (i < nearBuffered); i += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
-            bool both = (((sdfViewsSharedMasks[i >> 5u] >> (i & 31u)) & 1u) != 0u);
+        for (uint i = lane; (i < nearBuffered); i += SDF_LIGHT_TILE_LANES) {
+            bool both = (((sdfViewsSharedMasks[sdfViewsTileSlot][i >> 5u] >> (i & 31u)) & 1u) != 0u);
             uint before = sdfViewsSharedBefore(0u, i);
 
             sdfShadeTilesRW[nearPoolWord + (both ? (nearOnlyCount + before) : (i - before))] = sdfViewsPoolEntry(SDF_CLUSTER_LIGHTS_BUFFER[i]);
         }
         [loop]
-        for (uint j = lane; (j < farBuffered); j += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
-            if (((sdfViewsSharedMasks[SdfViewsListMaskWords + (j >> 5u)] >> (j & 31u)) & 1u) == 0u) {
+        for (uint j = lane; (j < farBuffered); j += SDF_LIGHT_TILE_LANES) {
+            if (((sdfViewsSharedMasks[sdfViewsTileSlot][SdfViewsListMaskWords + (j >> 5u)] >> (j & 31u)) & 1u) == 0u) {
                 uint before = sdfViewsSharedBefore(SdfViewsListMaskWords, j);
 
                 sdfShadeTilesRW[nearPoolWord + (nearBuffered + (j - before))] = sdfViewsPoolEntry(SDF_CLUSTER_LIGHTS_BUFFER[SDF_MAX_CLUSTER_LIGHTS + j]);
             }
         }
     } else if (lane < SdfShadeTileShareHeaderWords) {
-        sdfShadeTilesRW[sdfShadeTileSharesWord(p.viewIndex, sdfShadeTileOf(p.pixel)) + lane] = puckComponent(sdfViewsShareIds, lane);
+        sdfShadeTilesRW[sdfShadeTileSharesWord(p.viewIndex, sdfShadeTileOf(p.pixel)) + lane] = puckComponent(sdfViewsShareIds[sdfViewsTileSlot], lane);
     }
     if (lane == 0u) {
         uint word = sdfShadeTileLightsWord(p.viewIndex, sdfShadeTileOf(p.pixel));
@@ -839,11 +843,11 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
     return outList;
 #else
     [loop]
-    for (uint i = lane; (i < nearBuffered); i += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
+    for (uint i = lane; (i < nearBuffered); i += SDF_LIGHT_TILE_LANES) {
         SDF_CLUSTER_LIGHTS_BUFFER[i] >>= 1u;
     }
     [loop]
-    for (uint j = lane; (j < farBuffered); j += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
+    for (uint j = lane; (j < farBuffered); j += SDF_LIGHT_TILE_LANES) {
         SDF_CLUSTER_LIGHTS_BUFFER[SDF_MAX_CLUSTER_LIGHTS + j] >>= 1u;
     }
     GroupMemoryBarrierWithGroupSync();

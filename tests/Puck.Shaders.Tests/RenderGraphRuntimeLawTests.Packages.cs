@@ -56,7 +56,7 @@ public sealed partial class RenderGraphRuntimeLawTests {
         Assert.Equal(expected: (0d, 2d), actual: node.LatestTimingSpan);
         // The same timestamps give the whole frame's record and each pass's longest sample with the frame it rendered in.
         var latest = runtime.Latest!.Frame;
-        var record = Assert.Single(collection: node.FrameTimingsAt(frame: latest));
+        var record = Assert.Single(collection: node.FrameTimingsAt(frame: latest, destination: stackalloc GpuFrameTiming[ShaderPipelineRenderNode.TimingWindow]).ToArray());
 
         Assert.Equal(expected: (0d, 2d, (2d * SdfWorldPackage.NativeFragment.Passes.Count)), actual: (record.StartMilliseconds, record.EndMilliseconds, record.PassMilliseconds));
         Assert.True(condition: (record.SubmittedAt != 0L));

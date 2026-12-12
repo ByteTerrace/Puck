@@ -72,10 +72,6 @@ static const uint SdfWindowAirWord = SDF_TEMPORAL_PERIOD;
 static const float SdfResolveFilterFalloff = 4.08;
 // The most, in output pixels, a pixel's history may have moved and still count as standing on its own pixel.
 static const float SdfResolveStillTravel = 0.05;
-// The share of a stationary phase's light, or of its coverage, it may change by from the window's stored phase and still
-// be the same picture: a phase is one eighth of the window, so a change below it moves the window's mean by under a
-// sixty-fourth of the light.
-static const float SdfResolvePhaseChange = 0.125;
 
 uint2 sdfResolveClamp(int2 pixel, uint2 dims) {
     return (uint2)clamp(pixel, int2(0, 0), (int2(dims) - 1));
@@ -149,16 +145,19 @@ float sdfResolveBrightnessWeight(float storedLuma) {
 
     return (1.0 / (1.0 + exposed));
 }
+bool sdfResolveLightChanged(float light, float stored) {
+    return abs(light - stored) > (passGroup.viewsRateBounds.x * max(max(light, stored), 1.0e-4));
+}
 // Whether a phase's gather (its coverage code and its color over its coverage) changed from the window's stored phase past
-// SdfResolvePhaseChange, in coverage or in the light of its premultiplied term.
+// passGroup.viewsRateBounds.x, in coverage or in the light of its premultiplied term.
 bool sdfResolvePhaseChanged(uint code, uint packed, uint storedCode, uint storedColor) {
     float coverage = sdfHistoryPhaseCoverage(code);
     float storedCoverage = sdfHistoryPhaseCoverage(storedCode);
     float light = sdfToYCoCg(coverage * puckUnpackSharedExponent(packed)).x;
     float storedLight = sdfToYCoCg(storedCoverage * puckUnpackSharedExponent(storedColor)).x;
 
-    return ((abs(coverage - storedCoverage) > SdfResolvePhaseChange) ||
-        (abs(light - storedLight) > (SdfResolvePhaseChange * max(max(light, storedLight), 1.0e-4))));
+    return ((abs(coverage - storedCoverage) > passGroup.viewsRateBounds.x) ||
+        sdfResolveLightChanged(light, storedLight));
 }
 // What the resolve reads of one render sample, at a render-grid position clamped to the grid, formed once a sample for
 // every footprint that reads it: its lit color, its reactivity, and its surface (the identity, zero for a sample with no
@@ -332,7 +331,7 @@ void sdfResolveTileFill(uint2 first, uint lane, uint2 extent, uint2 render, floa
 
         // A view that does not survey binds the tables' dummy at the rate tiles, which no lane may read past.
         [branch] if (and(surveys, all(tile < tiles))) {
-            survey = sdfViewsRateTiles[sdfViewsRateTileWord(0u, ((tile.y * tiles.x) + tile.x))];
+            survey = sdfViewsRateTiles[sdfShadeTileBinWord(0u, ((tile.y * tiles.x) + tile.x))];
         }
         sdfResolveTileSurvey[lane] = survey;
     } else if (lane < 18u) {
@@ -423,9 +422,19 @@ uint sdfResolveTileEntry(int2 position) {
 // (SdfWorldPasses' cadence bumps the sample revision otherwise), so then no draw has moved and sdfPreviousPoint finds
 // every hit unmoved.
 bool sdfResolveSampleUnmoved(int2 position, uint2 render) {
-    uint survey = sdfResolveTileSurvey[sdfResolveTileOf(sdfResolveClamp(position, render))];
+    uint survey = sdfShadeTileSurvey(sdfResolveTileSurvey[sdfResolveTileOf(sdfResolveClamp(position, render))]);
 
     return ((survey & (SdfViewsRateSurface | SdfViewsRateUnmoved)) == (SdfViewsRateSurface | SdfViewsRateUnmoved));
+}
+// The same tile decision and phase as the indirect views job. Geometry and coverage still belong
+// to the tap. Only the cell's shaded sample contributes new light or air.
+uint2 sdfResolveShadedPixel(uint2 pixel) {
+    uint decision = sdfResolveTileSurvey[sdfResolveTileOf(pixel)];
+    if (and(sdfViewsReuseHistory(), (decision & SDF_SHADE_BIN_QUARTER) != 0u)) {
+        uint2 local = pixel % SDF_VISIBILITY_GROUP_EDGE;
+        return sdfShadeQuarterSample(pixel - local, ((local.y / 2u) * 4u) + (local.x / 2u));
+    }
+    return pixel;
 }
 // One render sample's lit color from the group's tile. The lit image is half-float
 // (RenderGraphPackageCatalog.WorkingFormat), so the tile's packed color is the color loaded.
@@ -472,7 +481,7 @@ static const float SdfResolveSmoothHold = 1.5;
 // box fails it, and the contrast's taps are read only for a pixel whose box passes: the box is decided once the history
 // is reached, so the pixel carries one value rather than its box to the end.
 float sdfResolveSmoothTolerance(float3 boxMin, float3 boxMax, uint historyRate) {
-    float tolerance = (max(0.001, (0.06 * boxMax.x)) * ((historyRate == 3u) ? SdfResolveSmoothHold : 1.0));
+    float tolerance = (max((passGroup.viewsRateBounds.y > 0.0 ? 0.001 : 0.0), (passGroup.viewsRateBounds.y * boxMax.x)) * ((historyRate == 3u) ? SdfResolveSmoothHold : 1.0));
 
     return (all((boxMax - boxMin) <= tolerance) ? tolerance : -1.0);
 }
@@ -509,7 +518,7 @@ uint sdfResolveSmoothRate(int2 nearest, float tolerance) {
 // The air views stored for the render sample at a grid position (sdfPackSampleAir): its in-scatter weights and scaled
 // inverse distance per unit of coverage, zero for a sample with no surface.
 float4 sdfResolveAirAt(int2 position, uint2 render) {
-    return sdfUnpackTransport(sampleAir[sdfReactivityIndex(sdfResolveClamp(position, render), 0u, render)]);
+    return sdfUnpackTransport(sampleAir[sdfReactivityIndex(sdfResolveShadedPixel(sdfResolveClamp(position, render)), 0u, render)]);
 }
 // A sample's receiver distance along `receiverDirection` (sdfHistoryReceiverDistance): its tangent plane carried to that
 // ray, or its own ray distance where the ray has no finite, forward intersection within the view's reach.
@@ -646,6 +655,7 @@ struct SdfResolveTemporalResult {
     // nearest sample the contrast is read about. The caller reads the contrast last, once its picture is written, since
     // its taps held beside the rest of the pixel would set the kernel's register count.
     bool smooth;
+    bool checkDetail;
     float smoothTolerance;
     int2 smoothNearest;
     // Whether the history this pixel writes may be read: its mean is finite.
@@ -875,6 +885,9 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
         }
     }
 
+    uint2 nearestPixel = sdfResolveClamp(nearest + closest, render);
+    bool copiedCenter = !skyHalo && any(sdfResolveShadedPixel(nearestPixel) != nearestPixel);
+    bool sparse = false;
     // The taps' colors: their weighted mean, the same weighted by each tap's brightness, and their YCoCg box, moments and
     // coverage range.
     [unroll] for (int dy = -1; dy <= 1; dy++) {
@@ -887,6 +900,12 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
                 luma = ((passGroup.viewsRate.x > 1u) ? sdfResolveTileLuma[entry] : sdfResolveLuma(color.rgb));
             }
             float weight = (((dx < 0) ? weightsX.x : ((dx == 0) ? weightsX.y : weightsX.z)) * ((dy < 0) ? weightsY.x : ((dy == 0) ? weightsY.y : weightsY.z)));
+            if (sdfViewsReuseHistory() && !skyHalo) {
+                uint2 pixel = sdfResolveClamp(nearest + int2(dx, dy), render);
+                bool copied = any(sdfResolveShadedPixel(pixel) != pixel);
+                sparse = sparse || copied;
+                if (copied) { weight = 0.0; }
+            }
             float3 ycocg = sdfToYCoCg(color.rgb, luma);
 
             sum += (weight * color);
@@ -902,6 +921,21 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
             momentTwo += (ycocg * ycocg);
             coverageMin = min(coverageMin, color.a);
             coverageMax = max(coverageMax, color.a);
+        }
+    }
+    // In a sparse footprint the nine adjacent taps can repeat a single sample. Each tap two
+    // pixels away names a distinct cell, whose copy holds its shaded colour even at a tile edge.
+    if (sparse) {
+        boxMin = float3(3.402823e+38, 3.402823e+38, 3.402823e+38);
+        boxMax = -boxMin;
+        momentOne = momentTwo = 0.0;
+        [loop] for (uint cell = 0u; cell < 9u; cell++) {
+            int2 at = nearest + 2 * (int2(cell % 3u, cell / 3u) - 1);
+            float3 sample = sdfToYCoCg(sdfResolveTileColorAt(at).rgb);
+            boxMin = min(boxMin, sample);
+            boxMax = max(boxMax, sample);
+            momentOne += sample;
+            momentTwo += sample * sample;
         }
     }
     float smoothTolerance = sdfResolveSmoothTolerance(boxMin, boxMax, historyRate);
@@ -987,19 +1021,30 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     uint storedPhases = (stationary ? historySurface[sdfHistoryWord(pixelIndex, SdfHistoryPhasesWord, extent)] : 0u);
 
     result.phases = 0u;
-    if (stationary && sampleValid) {
+    // A copy never replaces a phase. Keep the complete mean and its air at the same output
+    // address. An incomplete window can still use real neighbours in the moving blend.
+    bool hold = (copiedCenter && result.accepted && reactive <= 0.0 && !result.trail);
+    if (stationary && hold) {
+        result.phases = storedPhases;
+        result.complete = sdfHistoryPhasesComplete(storedPhases);
+        result.stationary = true;
+        if (result.complete) {
+            result.accumulated = historyColor.Load(int3(id.xy, 0));
+            result.total = SDF_HISTORY_WEIGHT_CAP;
+            result.air = sdfUnpackTransport(uint2(historyWindowRW[sdfHistoryWindowWord(id, SdfWindowAirWord, extent)],
+                historyWindowRW[sdfHistoryWindowWord(id, SdfWindowAirWord + 1u, extent)]));
+            result.aired = (result.air.y > 0.0);
+        }
+    } else if (stationary && sampleValid && !copiedCenter) {
         // The phase's coverage and its color over its coverage, the mean of the covered samples' colors.
         uint code = sdfHistoryCoverageCode(result.current.a);
         uint packed = puckPackSharedExponent((sum.a > 1.0e-6) ? (sum.rgb / sum.a) : float3(0.0, 0.0, 0.0));
         uint storedCode = sdfHistoryPhaseCode(storedPhases, phase);
         uint storedColor = ((storedCode != 0u) ? historyWindowRW[sdfHistoryWindowWord(id, phase, extent)] : 0u);
 
-        // While the view settles from a change that moved only draws (passGroup.temporalMoved), which it stands on after two
-        // renders rather than a period, a still pixel whose phase changed past SdfResolvePhaseChange (a shadow edge a moved
-        // draw carried across it, a body that left it) holds what stood there in every other phase: its window and its
-        // history restart from this frame's samples, as a disoccluded pixel's do. A phase that holds its bits, as every
-        // phase of a still pixel under steady light does, keeps both; any other change replaces the phases over a period.
-        if ((passGroup.temporalMoved != 0u) && (storedCode != 0u) && sdfResolvePhaseChanged(code, packed, storedCode, storedColor)) {
+        // The same-phase comparison restarts the window on a light change. A view reusing its own
+        // history needs this even between host motion events. A copied center never reaches here.
+        if (((passGroup.temporalMoved != 0u) || sdfViewsReuseHistory()) && (storedCode != 0u) && sdfResolvePhaseChanged(code, packed, storedCode, storedColor)) {
             storedPhases = 0u;
             storedCode = 0u;
             storedColor = 0u;
@@ -1077,6 +1122,7 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
             result.total = SDF_HISTORY_WEIGHT_CAP;
         }
     }
+    bool agreed = result.complete;
     if (!result.complete) {
         // The weighted mean of every sample the pixel has gathered: history clipped to this frame's neighbourhood and
         // weighed down by reactivity, then this frame's samples. While less than one sample's full weight is gathered, the
@@ -1095,6 +1141,8 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
             result.accepted = (result.accepted && finite);
             result.trail = (result.trail && finite);
             if (result.accepted && !result.trail) {
+                // Compare against the reprojected light before clipping it to this frame.
+                agreed = !sdfResolveLightChanged(sdfToYCoCg(result.current.rgb).x, sdfToYCoCg(previous.rgb).x);
                 float3 clipMin = boxMin;
                 float3 clipMax = boxMax;
 
@@ -1106,7 +1154,10 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
                 );
             }
         }
-        if (result.trail) {
+        if (hold && result.accepted && historyWeight >= 1.0) {
+            result.accumulated = previous;
+            result.total = historyWeight;
+        } else if (result.trail) {
             // The trail's colour, its share of what the history carried laid over this frame's samples; its total is the
             // share left, which the receiver word holds under the trail mark.
             result.accumulated = lerp(result.current, previous, trailShare);
@@ -1132,9 +1183,13 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     result.coherent = (oneReceiver && (firstIdentity == centerIdentity) && (centerIdentity != 0u));
     // Use the same neighborhood and motion acceptance that reconstructed this pixel. A moving receiver needs accumulated
     // weight; a stationary one must have completed its jitter window.
-    result.smooth = ((passGroup.viewsRate.x > 1u) && !result.trail && result.reusable && result.accepted && sampleValid && (coverageMin == 1.0) &&
+    bool reuse = sdfViewsReuseHistory();
+    bool carry = reuse && hold;
+    result.checkDetail = !reuse || (!carry && (travel > SdfResolveStillTravel));
+    result.smooth = ((passGroup.viewsRate.x > 1u) && !result.trail && result.reusable && result.accepted && (sampleValid || hold) && (coverageMin == 1.0) &&
         (result.complete || ((travel > SdfResolveStillTravel) && (historyWeightGathered >= 1.0))) &&
-        oneReceiver && (firstIdentity == centerIdentity) && (smoothTolerance >= 0.0));
+        oneReceiver && (firstIdentity == centerIdentity) && (!result.checkDetail || (smoothTolerance >= 0.0)) &&
+        (!reuse || (carry ? (historyRate == 3u) : agreed)));
     result.smoothTolerance = smoothTolerance;
     result.smoothNearest = nearest;
     return result;
@@ -1260,15 +1315,15 @@ float4 sdfResolveGlassWindow(uint base, uint pixel, uint phase, bool keeps, bool
     uint alphas = glassWindowRW[alphaAt];
     uint alpha = (f32tof16(resolved.a) & 0xFFFFu);
 
-    // As the opaque window does: under draws that moved, a phase that changed past SdfResolvePhaseChange (in its alpha or
+    // As the opaque window does: under draws that moved, a phase that changed past the light bound (in its alpha or
     // the light of its color) restarts the window from this frame's sample (sdfResolveTemporal).
     if ((passGroup.temporalMoved != 0u) && ((stored & bit) != 0u)) {
         float storedAlpha = f16tof32((alphas >> shift) & 0xFFFFu);
         float light = sdfToYCoCg(puckUnpackSharedExponent(packed)).x;
         float storedLight = sdfToYCoCg(puckUnpackSharedExponent(glassWindowRW[colorAt])).x;
 
-        if ((abs(resolved.a - storedAlpha) > SdfResolvePhaseChange) ||
-            (abs(light - storedLight) > (SdfResolvePhaseChange * max(max(light, storedLight), 1.0e-4)))) {
+        if ((abs(resolved.a - storedAlpha) > passGroup.viewsRateBounds.x) ||
+            sdfResolveLightChanged(light, storedLight)) {
             stored = 0u;
         }
     }
@@ -1391,6 +1446,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
         history.reusable = false;
         history.trail = false;
         history.smooth = false;
+        history.checkDetail = false;
         history.smoothTolerance = -1.0;
         history.smoothNearest = int2(0, 0);
         if (temporal) {
@@ -1481,7 +1537,10 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
         // The transport follows the colour shown, from the same current footprint when it contains glass.
         transportRW[pixelIndex] = (copied ? copyWord : (shows ? sdfPackTransport(resolved.a * air) : uint2(0u, 0u)));
         if (and(keeps, temporal)) {
-            uint rate = (history.smooth ? sdfResolveSmoothRate(history.smoothNearest, history.smoothTolerance) : 0u);
+            uint rate = 0u;
+            if (history.smooth) {
+                rate = history.checkDetail ? sdfResolveSmoothRate(history.smoothNearest, history.smoothTolerance) : 3u;
+            }
 
             historySurfaceRW[sdfHistoryWord(pixelIndex, SdfHistoryReceiverWord, extent)] = sdfHistoryPackReceiver(history.distance,
                 (history.reusable ? history.total : 0.0), history.generation, rate, (history.reusable && history.trail));

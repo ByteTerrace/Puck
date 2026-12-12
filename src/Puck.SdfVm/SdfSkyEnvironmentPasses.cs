@@ -27,8 +27,8 @@ public sealed class SdfSkyEnvironmentPasses(SdfWorldPasses views) : IRenderGraph
         lock (m_gate) {
             if (m_instances.TryGetValue(key: name, value: out var previous)) {
                 if (ReferenceEquals(objA: previous.Residency, objB: residency)) {
-                    m_instances[name] = previous with { View = view };
-                    views.RegisterEnvironment(name: name, residency: residency, view: view);
+                    if (previous.View != view) { m_instances[name] = previous with { View = view }; }
+                    views.RegisterEnvironment(name: name, residency: residency);
                     return;
                 }
                 views.UnregisterEnvironment(residency: previous.Residency);
@@ -36,7 +36,7 @@ public sealed class SdfSkyEnvironmentPasses(SdfWorldPasses views) : IRenderGraph
             }
             residency.Retain();
             m_instances[name] = new Registration(Residency: residency, View: view);
-            views.RegisterEnvironment(name: name, residency: residency, view: view);
+            views.RegisterEnvironment(name: name, residency: residency);
         }
     }
     /// <summary>Releases a producer that no view reads.</summary>

@@ -220,7 +220,7 @@ public sealed partial class ShaderPipelineRenderNode : IGpuWorkSource, IWorkCoun
             fence: fence
         );
         NoteCarried(fence: fence);
-        RenderRecordWork.Process.Submitted(lists: commands.Count);
+        RenderRecordWork.Process.Submitted(lists: commands.Count, commands: m_work.LastRecorded);
         m_submissions++;
         m_lastSubmissionFence = fence;
         NoteSubmitted(fence: fence);

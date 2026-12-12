@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.InteropServices;
 using Puck.Abstractions.Cameras;
 
 namespace Puck.SdfVm;
@@ -52,7 +53,7 @@ public sealed class SdfDisplayDemand {
     private static SdfDisplayDemand Capture(IReadOnlyList<SdfViewSnapshot> views, uint height, float sceneFar,
         SdfDisplayDemand previous, SdfDisplayDemand? borrowed, IReadOnlyList<SdfViewSnapshot> anticipated) {
         var held = previous.Observers;
-        ImmutableArray<SdfDisplayObserver>.Builder? changed = null;
+        SdfDisplayObserver[]? changed = null;
         var camerasMoved = false;
         var count = 0;
 
@@ -68,7 +69,8 @@ public sealed class SdfDisplayDemand {
         Read(anticipated, SdfDisplayDemandKind.Anticipated);
 
         if (changed is null && count == held.Length) { return previous; }
-        var observers = changed?.ToImmutable() ?? held[..count];
+        // A bake can still be reading the preceding demand. Publish a detached array and never write it again.
+        var observers = ((changed is null) ? held[..count] : ImmutableCollectionsMarshal.AsImmutableArray(changed));
         var primary = 0;
         for (var i = 1; i < observers.Length && observers[i].Kind == observers[0].Kind; i++) {
             if (observers[i].Priority > observers[primary].Priority) { primary = i; }
@@ -76,10 +78,21 @@ public sealed class SdfDisplayDemand {
         return new(observers, rendered, primary,
             previous.CameraRevision + (camerasMoved || count != held.Length ? 1 : 0));
 
+        static bool Displays(in SdfViewSnapshot view) =>
+            (view.HasDisplayDemand && (view.Camera.TanHalfFieldOfView > 0f) && float.IsFinite(view.Camera.Position.X));
+
+        static int Count(IReadOnlyList<SdfViewSnapshot> source) {
+            var total = 0;
+
+            for (var i = 0; i < source.Count; i++) {
+                if (Displays(source[i])) { total++; }
+            }
+            return total;
+        }
         void Read(IReadOnlyList<SdfViewSnapshot> views, SdfDisplayDemandKind kind) {
             for (var index = 0; index < views.Count; index++) {
                 var view = views[index];
-                if (!view.HasDisplayDemand || !(view.Camera.TanHalfFieldOfView > 0f) || !float.IsFinite(view.Camera.Position.X)) { continue; }
+                if (!Displays(in view)) { continue; }
                 Add(new(view.Camera, view.DetailHeight(height), view.FarDistanceOf(sceneFar), kind,
                     index, view.Source, view.CutRevision, view.Audience, view.ReadsShadows));
             }
@@ -106,10 +119,10 @@ public sealed class SdfDisplayDemand {
                     ? prior.CameraRevision : previous.CameraRevision + 1,
             };
             if (changed is null && (count >= held.Length || observer != held[count] || !ReferenceEquals(observer.Source, held[count].Source))) {
-                changed = ImmutableArray.CreateBuilder<SdfDisplayObserver>();
-                changed.AddRange(held.AsSpan()[..count]);
+                changed = new SdfDisplayObserver[Count(views) + (borrowed?.RenderedCount ?? 0) + Count(anticipated)];
+                held.AsSpan()[..count].CopyTo(changed);
             }
-            changed?.Add(observer);
+            if (changed is not null) { changed[count] = observer; }
             count++;
         }
     }

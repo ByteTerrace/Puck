@@ -110,7 +110,9 @@ internal sealed class SdfShadePipelines : IDisposable {
 
                 leases.Add(key: kernel, value: cache.Acquire(device: device, key: GpuPassPipelineKey.OfCompute(
                     bytecode: bytecode,
-                    description: description with { Name = $"{description.Name}.shade-{request.Identity[..12]}" }
+                    // Named by the kernel's own identity, so a unit built for another variant shares every pipeline the
+                    // variant does not compile into (SdfShadeKernels.IdentityOf).
+                    description: description with { Name = $"{description.Name}.shade-{request.IdentityOf(kernel: kernel)[..12]}" }
                 )));
             }
             await Task.WhenAll(tasks: leases.Values.Select(selector: lease => lease.WaitAsync(cancellationToken: cancellationToken))).ConfigureAwait(continueOnCapturedContext: false);

@@ -883,7 +883,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         m_openingHeldSince = 0L;
         script.Answered += OnAnswered;
         if (timeline is { } frames) {
-            m_recording = new HostFrameRecording(capacity: ((int)Math.Min(val1: ((long)HostFrameRecording.MaxCapacity), val2: ((((long)(lastTick - firstTick)) * 24L) + 8192L)))) {
+            m_recording = new HostFrameRecording(reserve: (HostFrameRecording.InitialStorage * loops), capacity: ((int)Math.Min(val1: ((long)HostFrameRecording.MaxCapacity), val2: ((((long)(lastTick - firstTick)) * 24L) + 8192L)))) {
                 Flags = () => ((pacing?.TickLocked == true) ? LockstepFlag : 0),
                 Ticks = () => script.PublishedTick,
             };

@@ -16,8 +16,8 @@
 static bool sdfShadeOwnsAllPixels;
 // Which binned kernel shades a pixel: the plain kernel every pixel no program shades (a miss, or a material with neither
 // a program of its own nor a default), in every bin; the interpreter every program no published unit holds; each unit its
-// own programs (sdfShadeOwnsMaterial). The views filter pass marks each tile with the owners it holds by the same rule
-// (sdf-world-views-filter.comp.hlsl), so a tile mixing programmed and unprogrammed pixels runs the plain kernel, not the
+// own programs (sdfShadeOwnsMaterial). The bins pass marks each tile with the owners it holds by the same rule
+// (sdf-world-views-bins.comp.hlsl), so a tile mixing programmed and unprogrammed pixels runs the plain kernel, not the
 // interpreter, for the unprogrammed ones.
 bool sdfShadeOwnsBinned(int material) {
 #if defined(SDF_SHADE_EMPTY)
@@ -110,8 +110,8 @@ float3 sdfViewsStage(SdfPixel p, inout bool shadesPixel, out float coverage, out
     if (p.active && shadesPixel) {
         s = sdfLoadSurfaceSample(worldVisibilityRecord(p.pixel, p.viewIndex));
 #ifdef SDF_VIEWS_BINNED
-        // A binned kernel decides its pixels by the record's material, as its filter pass binned the tile
-        // (sdf-world-views-filter.comp.hlsl): the surface pass wrote every hit through the mesh hit door over the same
+        // A binned kernel decides its pixels by the record's material, as the bins pass classified the tile
+        // (sdf-world-views-bins.comp.hlsl): the surface pass wrote every hit through the mesh hit door over the same
         // frame's draws, so the door passes each one, and a pixel another kernel owns resolves no hit here.
         shadesPixel = sdfShadeOwnsBinned(s.hit ? s.material : -1);
 #endif
@@ -146,7 +146,7 @@ float3 sdfViewsStage(SdfPixel p, inout bool shadesPixel, out float coverage, out
     }
 #endif
     // A screen's face walks no light (sdfLightStage), so it joins neither the tile's boxes nor its seen lights; the
-    // filter pass of a binned view passes the same (sdf-world-views-filter.comp.hlsl). A binned kernel reads its tile's
+    // filter pass of a binned view passes the same (sdf-views-filter-stage.hlsli). A binned kernel reads its tile's
     // lists where its light stage walks them (sdfLightStage), so they are not live across the material.
 #ifdef SDF_VIEWS_BINNED
     SdfLightList lights = sdfViewLightList();

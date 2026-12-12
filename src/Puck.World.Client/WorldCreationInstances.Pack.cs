@@ -225,9 +225,11 @@ public sealed partial class WorldCreationInstances {
 
         var visits = m_visits.AsSpan(start: 0, length: m_visitCount);
         var poses = 0;
+        var readsBodies = false;
 
         foreach (var index in visits) {
             if (m_pool[index] is { ReadsBodies: true }) {
+                readsBodies = true;
                 m_steps[index].Stage = PackStage.Deferred;
 
                 continue;
@@ -239,12 +241,24 @@ public sealed partial class WorldCreationInstances {
             }
         }
 
+        var rigidPoseBefore = Rigid.PoseRevision;
+        var rigidPacked = false;
+
         m_posePartitions.Begin(client: client, deltaSeconds: deltaSeconds, parkPosition: parkPosition, transforms: transforms);
         try {
             var partitions = CutPoses(poses: poses);
 
             if ((partitions > 1) && (Jobs is { } jobs)) {
-                jobs.Fork(body: m_posePartitions, jobClass: JobClass.Frame, partitions: partitions);
+                if (readsBodies || everything) {
+                    jobs.Fork(body: m_posePartitions, jobClass: JobClass.Frame, partitions: partitions);
+                } else {
+                    // Poses write only their own seats. The frame thread packs the rigid seats and copies
+                    // while the workers pose. Only this thread writes the moved set, here and after joining.
+                    // A reader of another body must still settle before that body's rigid copy advances.
+                    Rigid.PackBesidePoses(deltaSeconds: deltaSeconds, jobs: jobs, moved: moved, parkPosition: parkPosition,
+                        partitions: partitions, poses: m_posePartitions, source: client, transforms: transforms);
+                    rigidPacked = true;
+                }
             } else {
                 for (var partition = 0; (partition < partitions); partition++) {
                     m_posePartitions.Run(partition: partition);
@@ -294,9 +308,7 @@ public sealed partial class WorldCreationInstances {
             m_volumesDirty = false;
         }
 
-        var rigidPoseBefore = Rigid.PoseRevision;
-
-        Rigid.Pack(deltaSeconds: deltaSeconds, moved: moved, parkPosition: parkPosition, source: client, transforms: transforms);
+        if (!rigidPacked) { Rigid.Pack(deltaSeconds: deltaSeconds, moved: moved, parkPosition: parkPosition, source: client, transforms: transforms); }
         if (m_packPoseMoved || (Rigid.PoseRevision != rigidPoseBefore)) {
             PoseRevision++;
         }

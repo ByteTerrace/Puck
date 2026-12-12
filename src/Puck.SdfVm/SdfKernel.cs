@@ -89,9 +89,10 @@ public enum SdfKernel {
     Views,
     /// <summary>The views kernel with authored interpretation absent, for frames with no active program.</summary>
     ViewsPlain,
-    /// <summary>A binned view's filter pass: the views filter's averages into the filter record and each tile's bin into
-    /// the shade bins. Acquired only by a binned view.</summary>
+    /// <summary>Filters one full-rate tile per group.</summary>
     ViewsFilter,
+    /// <summary>Filters four quarter-rate tiles per group over the same bin lists as views.</summary>
+    ViewsFilterQuarter,
     /// <summary>A binned view's bins pass: each bin's offset, its jobs' indirect arguments and the tile list sorted by
     /// bin. Acquired only by a binned view.</summary>
     ViewsBins,

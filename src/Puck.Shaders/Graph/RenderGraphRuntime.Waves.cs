@@ -371,24 +371,27 @@ public sealed partial class RenderGraphRuntime {
         }
 
         var recording = m_waveRecording;
+        var limit = ((m_jobs is { Serial: false } pool) ? pool.Workers.Count : 1);
 
-        m_waveGroups.Reset(count: jobs);
-        m_waveDomains.Clear();
-        for (var job = 0; (job < jobs); job++) {
-            m_jobDomains.Clear();
-            m_waveJobs[job].Node.AddRecordingDomains(domains: m_jobDomains);
-            foreach (var domain in m_jobDomains) {
-                if (m_waveDomains.TryGetValue(key: domain, value: out var holder)) {
-                    m_waveGroups.Union(first: holder, second: job);
-                } else {
-                    m_waveDomains.Add(key: domain, value: job);
+        // There is no grouping to do when every job must run on the same thread.
+        if ((jobs > 1) && (limit > 1)) {
+            m_waveGroups.Reset(count: jobs);
+            m_waveDomains.Clear();
+            for (var job = 0; (job < jobs); job++) {
+                m_jobDomains.Clear();
+                m_waveJobs[job].Node.AddRecordingDomains(domains: m_jobDomains);
+                foreach (var domain in m_jobDomains) {
+                    if (m_waveDomains.TryGetValue(key: domain, value: out var holder)) {
+                        m_waveGroups.Union(first: holder, second: job);
+                    } else {
+                        m_waveDomains.Add(key: domain, value: job);
+                    }
                 }
             }
+            m_jobDomains.Clear();
+            m_waveDomains.Clear();
         }
-        m_jobDomains.Clear();
-        m_waveDomains.Clear();
-
-        var partitions = recording.Group(groups: m_waveGroups, jobs: m_waveJobs, limit: ((m_jobs is { Serial: false } pool) ? pool.Workers.Count : 1));
+        var partitions = recording.Group(groups: m_waveGroups, jobs: m_waveJobs, limit: limit);
 
         recording.ForkingThread = Environment.CurrentManagedThreadId;
         RenderRecordWork.Process.Wave(partitions: partitions);
@@ -538,8 +541,7 @@ public sealed partial class RenderGraphRuntime {
             var count = jobs.Count;
 
             m_jobs = jobs;
-            ArrayCapacity.EnsureScratch(array: ref m_order, required: count);
-            ArrayCapacity.EnsureScratch(array: ref m_starts, required: (count + 1));
+            if ((count == 1) || (limit <= 1)) { return Serial(count: count); }
             ArrayCapacity.EnsureScratch(array: ref m_roots, required: count);
             ArrayCapacity.EnsureScratch(array: ref m_weights, required: count);
             ArrayCapacity.EnsureScratch(array: ref m_groups, required: count);
@@ -560,6 +562,7 @@ public sealed partial class RenderGraphRuntime {
                 }
                 m_weights[m_cursor[root]] -= Math.Max(val1: jobs[job].Node.LastWalkTicks, val2: 1L);
             }
+            if (partitions == 1) { return Serial(count: count); }
             Array.Sort(keys: m_weights, items: m_groups, index: 0, length: partitions);
             // The groups, heaviest first, in contiguous runs of at least a paying weight each: a light wave records on
             // the forking thread alone rather than waking workers for partitions shorter than their wake.
@@ -570,6 +573,9 @@ public sealed partial class RenderGraphRuntime {
 
             var runs = PartitionRuns.CutByWeight(ends: m_ends, limit: Math.Max(val1: limit, val2: 1), target: PartitionRuns.PayingTicks, weights: weights);
 
+            if (runs == 1) { return Serial(count: count); }
+            ArrayCapacity.EnsureScratch(array: ref m_order, required: count);
+            ArrayCapacity.EnsureScratch(array: ref m_starts, required: (runs + 1));
             // Each group's partition, then each partition's run in m_order (a counting sort by partition), then the jobs
             // in schedule order into their runs.
             for (int run = 0, group = 0; (run < runs); run++) {
@@ -588,6 +594,14 @@ public sealed partial class RenderGraphRuntime {
                 m_order[m_groups[m_cursor[m_roots[job]]]++] = job;
             }
             return partitions;
+        }
+        private int Serial(int count) {
+            ArrayCapacity.EnsureScratch(array: ref m_order, required: count);
+            ArrayCapacity.EnsureScratch(array: ref m_starts, required: 2);
+            m_starts[0] = 0;
+            m_starts[1] = count;
+            for (var at = 0; (at < count); at++) { m_order[at] = at; }
+            return 1;
         }
         public void Run(int partition) {
             var offThread = (Environment.CurrentManagedThreadId != ForkingThread);

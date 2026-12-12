@@ -308,7 +308,7 @@ public sealed class WorldRoutedScene : ISdfFrameDresser, ISdfRefitDresser, IDisp
         }
 
         m_frameViews.Clear();
-        foreach (var window in m_latchedWindows) { m_frameViews.Add(item: window.View!); }
+        foreach (var window in m_latchedWindows) { m_frameViews.Add(item: window.View!.Value); }
         Film?.Invoke(obj: m_frameViews);
         FitSkyViews?.Invoke(m_frameViews, held.Sky, width, height);
         settings = Interest(settings: held.Settings);
