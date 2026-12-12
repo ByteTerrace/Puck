@@ -386,7 +386,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             a: ((double)preset.Sky)
         );
         var rate = preset.ViewsRate ?? SdfViewsRate.Full;
-        SubmitLever(link, principal, WorldSessionLevers.ViewsRate, rate.MaxRate);
+        link.SubmitSessionLever(lever: WorldSessionLevers.ViewsRatePolicy(rate: rate), principal: principal);
         SubmitLever(link, principal, WorldSessionLevers.SkyFieldScale, preset.SkyFieldScale);
         SubmitLever(link, principal, WorldSessionLevers.BloomQuality, ((double)preset.Bloom));
         SubmitLever(link, principal, WorldSessionLevers.RayQueries, (preset.RayQueries ? 1.0 : 0.0));
@@ -548,14 +548,20 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             bindability: CommandBindability.Bindable,
             name: "world.views-rate",
             forms: WorldViewsRateForms,
-            description: $"Sets the coarsest shading rate of the binned temporal views, live: {WorldViewsRateForms.Spelling} — no argument echoes it. At 2 the views filter rates each 8 by 8 tile whose picture holds still, and the views pass shades such a tile one sample a 2 by 2 cell; at 1 every pixel shades. A change rebuilds each view's graph once and restarts its colour history. The quality preset (world.quality, render.devices) sets it too. world.counters gpu pass sdf.world$views-bins reads the tiles of each bin, the quarter bins' rows those shaded at the coarser rate.",
+            description: $"Sets the coarsest shading rate of the binned temporal views, live: {WorldViewsRateForms.Spelling} — no argument echoes it. At 2 the bins pass checks each 8 by 8 tile for reuse. The filter and views sample each eligible tile once per 2 by 2 cell. At 1 every pixel shades. A change rebuilds each view's graph once and restarts its colour history. The quality preset (world.quality, render.devices) sets it too. world.counters gpu pass sdf.world$views-bins reads the tiles of each bin, the quarter bins' rows those shaded at the coarser rate.",
             handler: (context, args) => {
                 CommandResult Echo() => new(Output: $"[world.views-rate: {(settings.ViewsRate ?? SdfViewsRate.Full).MaxRate}]");
                 if (args.Count == 0) { return Echo(); }
                 if ((args.Count != 1) || !int.TryParse(args[0], NumberStyles.None, CultureInfo.InvariantCulture, out var rate) || (new SdfViewsRate(MaxRate: rate).Refusal(path: WorldSessionLevers.ViewsRate) is not null)) {
                     return WorldViewsRateForms.Refuse(args: in args, got: args[0].ToString());
                 }
-                return SubmitLever(link: link, principal: context.Principal, name: WorldSessionLevers.ViewsRate, a: rate, formatEcho: Echo);
+                var policy = (settings.ViewsRate ?? SdfViewsRate.Full) with { MaxRate = rate };
+                return link.SubmitSynchronous(
+                    onAccepted: Echo,
+                    payload: new WorldSubmissionPayload.Lever(Value: WorldSessionLevers.ViewsRatePolicy(rate: policy)),
+                    principal: context.Principal,
+                    verb: "world.views-rate"
+                );
             }
         );
         yield return CommandDefinition.WithWireArgs(

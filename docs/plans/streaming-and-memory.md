@@ -309,8 +309,8 @@ same thread. Produce calls `PackagesBeginFrame` before
 residency it holds whether or not anything shows it (capturing render poses,
 mirroring simulation state, running CPU foot/camera field queries and packing
 GPU tables). `RenderGraphRuntime.CollectUnchanged` then asks every package whether
-each view still stands, and `SdfWorldResidency.IsUnchanged` answers by
-preparing again and hashing `SdfWorldTables.ViewSignature`. Meanwhile, only a
+each view still stands. `SdfWorldPasses.IsUnchanged` prepares the residency
+and compares the submitted passes' inputs through `PassesStand`. Only a
 scheduled render stages a residency (`SdfWorldPasses.PrepareRender` ->
 `SdfWorldResidency.Stage` -> `SdfWorldTables.SubmitUpload`), and background
 work binds only after an upload of the current binding revision
@@ -516,11 +516,10 @@ camera sample and occlusion history keyed by slot (step 8) are unbuilt.
 
 **The invariant, and what enforces it.** A picture bound to a reader was
 produced for that reader's current disclosure, from inputs none of which has
-changed since. Today the packed hash and the rule that a standing view must
-still be bound to the same resolved view enforce the second half
-(`SdfWorldResidency.IsUnchanged`, `SdfWorldPasses.Refresh`); nothing enforces
-the first, which is step 9's defect. To build: the one place a picture is
-bound to a reader checks both. The guarantee stops at pixels already
+changed since. The submitted pass signatures and the resolved binding
+cover the inputs (`SdfWorldPasses.IsUnchanged`). Step 9 still needs to
+check both disclosure and inputs where the picture binds to the reader.
+The guarantee stops at pixels already
 delivered.
 
 **Why.** Capture cost today grows with the number of residencies held, not

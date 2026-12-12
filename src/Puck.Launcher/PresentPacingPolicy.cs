@@ -5,8 +5,11 @@ namespace Puck.Launcher;
 
 /// <summary>The display fact that determined an effective present-rate target.</summary>
 public enum PresentPacingBasis {
-    /// <summary>The timer has no target because the signal is unknown or a benchmark requested unbounded presentation.</summary>
+    /// <summary>A throughput recording explicitly removed both waits.</summary>
     Unbounded,
+
+    /// <summary>The host uses a bounded timer when it cannot read the signal or wait on a present.</summary>
+    Fallback,
 
     /// <summary>An explicit application target, capped only by the fastest rate the display can show.</summary>
     ExplicitTarget,
@@ -71,6 +74,10 @@ public readonly record struct PresentPacingDecision(double TargetHertz, PresentP
 }
 /// <summary>Resolves explicit or display-aware presentation pacing from independent signal and VRR facts.</summary>
 public static class PresentPacingPolicy {
+    /// <summary>The timer used without a signal or a present. It makes no claim about the display's rate.</summary>
+    public static PresentPacingDecision Fallback => new(TargetHertz: 60.0, Basis: PresentPacingBasis.Fallback,
+        RefreshesPerPresent: 1U, TimerBoundsSwapChain: false);
+
     /// <summary>
     /// The automatic-target guard below an advertised VRR ceiling, so a frame stays inside the variable-refresh window
     /// rather than waiting at its edge. It is applied only to a positively identified VRR range and never takes the
@@ -206,12 +213,6 @@ public static class PresentPacingPolicy {
             );
         }
 
-        return new PresentPacingDecision(
-            Basis: PresentPacingBasis.Unbounded,
-            // The display's vertical blank still paces a swap chain whose rate the host cannot read.
-            RefreshesPerPresent: 1U,
-            TargetHertz: 0.0,
-            TimerBoundsSwapChain: false
-        );
+        return Fallback;
     }
 }

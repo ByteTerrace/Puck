@@ -20,7 +20,7 @@ public sealed class SdfShadeDispatch {
     /// <see cref="TilesPerGroup"/> in either.</summary>
     public readonly record struct Bin(uint Width, uint Jobs, ulong TileWork, uint TilesPerGroup = 1u);
 
-    // The key that decides whether an existing plan stands for the next call to For/ForEngine without replanning. A plan
+    // The key that decides whether an existing plan stands for the next call to For without replanning. A plan
     // prices the scene's shading programs alone, so it keys on the scene's appearance, which holds them, never on the
     // program: a plan a view keeps while it stops rendering must not keep a replaced program's words alive.
     // A view that binds its materials a program of its own (SdfViewShade) prices its bindings' programs alone, and keys on
@@ -130,7 +130,7 @@ public sealed class SdfShadeDispatch {
     /// <param name="selectedLights">The count of lights the view selects (<see cref="SdfWorldTables.SelectedLightCountOf"/>).</param>
     /// <param name="glass">Whether the pass shades glass, pricing every interface a pixel shades (<see cref="SdfShadeProgram.GlassInterfaces"/>).</param>
     /// <param name="tier">The kernel tier the residency records the frame with.</param>
-    /// <param name="binned">Whether to produce a binned plan when the tier runs programs.</param>
+    /// <param name="binned">Whether the view's graph dispatches through tile lists.</param>
     /// <param name="glassPrograms">The narrowed list of shading programs referenced by glass materials, or <see langword="null"/> to price the full scene list.</param>
     /// <returns>The standing or newly built plan.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="frame"/> is <see langword="null"/>.</exception>
@@ -145,10 +145,7 @@ public sealed class SdfShadeDispatch {
         var narrowedGlass = (glass ? glassPrograms : null);
         var glassNarrowed = (narrowedGlass is not null);
         var bindings = frame.ShadeBindingsOf(view: view);
-        // A binned view whose quality asks for a coarser rate records the quarter bins its filter pass may fill
-        // (passes/sdf-views-rate.hlsli). The filter rates a tile only while the plan records them, reading their widths
-        // from the same committed plan the bins pass writes (SdfWorldPassRecorder.WriteCommittedBins), so a plan without
-        // them (unrated, or unsplit for want of a program) never meets a quarter tile.
+        // Only the bins pass decides the rate. It reads the widths of the jobs it writes for both consumers.
         var rated = (binned && !glass && (frame.Settings.ViewsRate is { MaxRate: > 1 }));
         var key = new PlanKey(
             bindings: bindings,
@@ -173,38 +170,11 @@ public sealed class SdfShadeDispatch {
         // A view's own bindings hold every program its pixels run, the default's composition included.
         var appearancePrograms = (usePrograms ? (glassNarrowed ? glassPrograms! : (bindings?.Programs ?? frame.Program.Appearance.ShadingPrograms)) : []);
         var fallback = ((usePrograms && !glassNarrowed && (bindings is null)) ? frame.ShadeDefault : null);
-        var hasPrograms = ((appearancePrograms.Count != 0) || (fallback is not null));
         var straight = (tier == SdfShadeTier.Straight);
         var (pixelWork, identities) = PriceList(appearancePrograms: appearancePrograms, fallback: fallback, lights: lights, straight: straight);
-        var plan = ((binned && hasPrograms)
+        var plan = (binned
             ? BuildBins(height: height, identities: identities, lights: lights, rated: rated, shadedWork: pixelWork, straight: straight, width: width)
             : BuildUnsplit(glass: glass, height: height, identities: identities, pixelWork: pixelWork, straight: straight, width: width));
-
-        plan.m_key = key;
-        plan.m_hasKey = true;
-
-        return plan;
-    }
-    // The plan of an extent's pass that runs no program (a binned view's filter): one dispatch of its groups.
-    internal static SdfShadeDispatch ForEngine(SdfShadeDispatch? previous, uint width, uint height) {
-        var key = new PlanKey(
-            binned: false,
-            enabled: false,
-            fallback: null,
-            glass: false,
-            glassPrograms: null,
-            height: height,
-            lights: 0u,
-            scene: null,
-            tier: SdfShadeTier.Neutral,
-            width: width
-        );
-
-        if ((previous is not null) && previous.m_hasKey && previous.m_key.Equals(other: key)) {
-            return previous;
-        }
-
-        var plan = BuildUnsplit(glass: false, height: height, identities: [], pixelWork: DefaultWork(lights: 0u), straight: false, width: width);
 
         plan.m_key = key;
         plan.m_hasKey = true;

@@ -474,6 +474,8 @@ public static class WorldEffect {
     /// placement moves and turns with that root. <c>placement:$each</c> names the placement whose id is the swept key,
     /// read when the effect fires, so one topology authored in a placement's own frame poses every swept body about
     /// the row that placed it (each station's cards about their own station).</param>
+    /// <param name="KeepVelocity">Whether a teleport carries the body's velocity, in world axes, through the jump; by
+    /// default a body set down by a teleport arrives at rest, as every arrival does. A glide keeps its velocity anyway.</param>
     public sealed record PoseCell(
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Key)] string Key,
         [property: DocumentName(WorldNameKind.Topology, WorldNameRole.Names)] string Topology,
@@ -484,9 +486,18 @@ public static class WorldEffect {
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float PitchDegrees = 0f,
         [property: DocumentName(WorldNameKind.Placement, WorldNameRole.Names)]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Frame = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? YawDegrees = null
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? YawDegrees = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool KeepVelocity = false
     ) : ActionEffect;
-    /// <summary>Teleports a world-addressed body to a spawn point or a literal position.</summary>
+    /// <summary>Teleports a world-addressed body to a spawn point or a literal position. The body arrives at rest unless
+    /// <paramref name="KeepVelocity"/> carries its velocity, in world axes, through the jump.</summary>
+    /// <param name="Key">The addressed body.</param>
+    /// <param name="SpawnPoint">The spawn point the body arrives at, or <see langword="null"/> for a literal pose.</param>
+    /// <param name="Position">The literal position, in metres, or <see langword="null"/> for a spawn point.</param>
+    /// <param name="YawDegrees">The literal pose's yaw, in degrees.</param>
+    /// <param name="PitchDegrees">The literal pose's pitch, in degrees.</param>
+    /// <param name="RollDegrees">The literal pose's roll, in degrees.</param>
+    /// <param name="KeepVelocity">Whether the body keeps its velocity through the jump.</param>
     public sealed record Pose(
         [property: DocumentName(WorldNameKind.State, WorldNameRole.Key)] StateChannelRef Key,
         [property: DocumentName(WorldNameKind.SpawnPoint, WorldNameRole.Names)]
@@ -494,7 +505,8 @@ public static class WorldEffect {
         [property: DocumentUnit("m")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DocumentVector3? Position = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float YawDegrees = 0f,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float PitchDegrees = 0f,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float RollDegrees = 0f
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float RollDegrees = 0f,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool KeepVelocity = false
     ) : ActionEffect;
 }
 /// <summary>One field an identity record effect writes: exactly one of a numeric literal (stored as the field's own

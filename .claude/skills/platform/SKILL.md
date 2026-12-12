@@ -8,7 +8,7 @@ description: "Maps Puck native windows, Win32, Wayland and XCB, displays, precis
 | Task | Start here |
 |---|---|
 | Define a native seam | `Puck.Platform` owns neutral interfaces. Implement and register backends in `Puck.Platform.Windows` or `Puck.Platform.Linux`. Put the OS guard at the composition root. |
-| Pace a host | `HostWaits` and `IPrecisionWaiter`. Windows supplies `Win32HighResolutionWaitableTimer`. The swap chain paces presentation when used. [Host pacing](../../../docs/reference/hosting.md#host-pacing) |
+| Pace a host | `HostWaits` and `IPrecisionWaiter`. Windows supplies `Win32HighResolutionWaitableTimer`. `PresentPacingPolicy` selects the swap wait or timer. `WindowHostPresentation` reads the current `HostFrameRecording` for throughput runs and always throttles a skipped present. [Host pacing](../../../docs/reference/hosting.md#host-pacing) |
 | Capture camera or desktop | Follow the platform capture registration and native stream owner. Keep the shared texture slot through GPU retirement. Drop a frame when all slots are in use. |
 | Run a probe kernel | `IProbeKernelHost` in `Puck.Platform/Probes`. A camera trigger runs on its camera graph's Direct3D 11 device (`Win32D3D11ProbeKernel`, `.dxbc`, Windows only). A view or probe trigger runs on the render device itself (`GpuDeviceProbeKernelHost`, `.dxil` on Direct3D 12 and `.spv` on Vulkan, under `ProbeKernelBindings`). [Probe kinds](../../../docs/reference/shaders.md#probe-kinds-puckprobemanifestv1) |
 | Read mouse, display or window state | Keep relative motion separate from the OS cursor. Obtain refresh and output facts from the display probe. |

@@ -145,8 +145,10 @@ public sealed partial class SdfProgramBuilder {
     /// family).
     /// <para>The field is EXACTLY 1-Lipschitz for every radius and every exponent in the admitted range, e = 2
     /// included — no <c>AnalyzeLipschitz</c> step clamp and no field scope is needed, however eccentric the radii. It
-    /// shares its zero set with the true ellipsoid but is not its Euclidean distance: off the surface it is a lower
-    /// bound, underestimating by up to <c>min(r)/max(r)</c> along the long axis. The
+    /// shares its zero set with the true ellipsoid but is not its Euclidean distance: off the surface the gauge is a lower
+    /// bound, underestimating by up to <c>min(r)/max(r)</c> along the long axis, so the field reads the greater of the
+    /// gauge and the exact distance to the box of the radii (which holds the solid), another 1-Lipschitz lower bound
+    /// outside and never the greater inside. The
     /// scaled gauge <c>N(p) = min(r)·(Σ|pᵢ/rᵢ|^e)^(1/e)</c> is positively homogeneous of degree 1
     /// (<c>N(tp) = t·N(p)</c> for <c>t &gt; 0</c>), so its gradient is scale-invariant along every ray from the
     /// origin and the sup of <c>|∇d|</c> over all of space equals its sup on the field's own zero-level surface

@@ -1426,9 +1426,9 @@ public sealed partial class SdfProgram : ISdfFieldSource {
 
         return 0.0f;
     }
-    // The shape's LOCAL bounding sphere. Plane is unbounded; the superellipsoid's scaled gauge field is exactly
-    // 1-Lipschitz but UNDERESTIMATES at range (by up to min(r)/max(r) along its long axis), so a geometric containment
-    // sphere is not a sound lower bound on its candidate — both evaluate fully, forever correct.
+    // The shape's LOCAL bounding sphere. Plane is unbounded; the superellipsoid offers none: its field reads at least the
+    // distance to the box of its radii, so the box's half-diagonal sphere would bound it, but the kernels' float box
+    // distance has no rounding slack proved against it yet, so both evaluate fully.
     private static bool TryGetLocalBound(SdfInstruction instruction, int instructionIndex, (int InstructionIndex, Vector2[] Vertices)[] convexPolygonProfiles, SdfSweepCurve[] sweepCurves, out Vector3 center, out float radius) {
         var data0 = instruction.Data0;
 

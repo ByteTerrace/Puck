@@ -15,8 +15,10 @@ public static partial class HostProcessorTime {
     [return: MarshalAs(unmanagedType: UnmanagedType.Bool)]
     private static partial bool GetSystemTimes(out ulong idle, out ulong kernel, out ulong user);
 
+    internal const long LinuxTicksPerSecond = 100L;
+
     /// <summary>Gets the ticks <see cref="CpuTimes"/> counts in one second: 100-nanosecond units on Windows, jiffies on Linux.</summary>
-    public static double TicksPerSecond => (OperatingSystem.IsWindows() ? 10_000_000.0 : 100.0);
+    public static double TicksPerSecond => (OperatingSystem.IsWindows() ? TimeSpan.TicksPerSecond : LinuxTicksPerSecond);
 
     /// <summary>Reads the machine's idle and total CPU time, summed over every logical processor, since boot.</summary>
     /// <returns>The idle and total time in <see cref="TicksPerSecond"/> ticks, or <see langword="null"/> when the platform cannot say.</returns>
@@ -29,10 +31,19 @@ public static partial class HostProcessorTime {
         }
         if (OperatingSystem.IsLinux()) {
             try {
-                var fields = File.ReadLines(path: "/proc/stat").First().Split(options: StringSplitOptions.RemoveEmptyEntries, separator: ' ').Skip(count: 1).Select(selector: static field => ulong.Parse(provider: CultureInfo.InvariantCulture, s: field)).ToArray();
+                using var file = new ProcFile(path: "/proc/stat", buffer: stackalloc byte[512]);
 
+                if (!file.Read(row: out var line) || !ProcFile.Field(ref line).SequenceEqual("cpu"u8)) { return null; }
                 // user nice system idle iowait irq softirq steal: idle and iowait are not busy.
-                return ((fields[3] + fields[4]), fields.Take(count: 8).Aggregate(func: static (sum, field) => (sum + field), seed: 0UL));
+                ulong idle = 0, total = 0;
+
+                for (var index = 0; (index < 8); index++) {
+                    var field = ulong.Parse(utf8Text: ProcFile.Field(ref line), provider: CultureInfo.InvariantCulture);
+
+                    total += field;
+                    if (index is 3 or 4) { idle += field; }
+                }
+                return (idle, total);
             } catch (Exception exception) when (exception is IOException or FormatException or IndexOutOfRangeException or UnauthorizedAccessException) {
                 return null;
             }

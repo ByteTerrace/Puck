@@ -35,11 +35,8 @@ public sealed partial class WorldFramePresenter {
     /// controller say, as a seat's view matted to a framed screen does; its controller is reset, so it takes the
     /// governor's choice again from scratch once the view leaves native.</param>
     /// <returns>The same view with its live resolution and sky-field presentation overrides.</returns>
-    public SdfViewSnapshot DressResolution(SdfViewSnapshot view, string name, uint width, uint height, bool native = false) {
-        ArgumentNullException.ThrowIfNull(argument: view);
-
-        return ResolveResolution(name: name, width: width, height: height, native: native).Dress(view: view);
-    }
+    public SdfViewSnapshot DressResolution(SdfViewSnapshot view, string name, uint width, uint height, bool native = false) =>
+        ResolveResolution(name: name, width: width, height: height, native: native).Dress(view: view);
     /// <summary>Advances one view's resolution for the frame and returns what it dresses a view with
     /// (<see cref="DressResolution"/>), so a caller building the view's snapshot sets those values as it builds it rather
     /// than copying a built snapshot. Call it once a frame per view: it advances the view's controller.</summary>

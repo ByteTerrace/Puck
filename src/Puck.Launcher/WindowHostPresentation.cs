@@ -151,19 +151,19 @@ public sealed class WindowHostPresentation {
             );
         }
     }
-    // The timer's period in stopwatch ticks, the presented rate the pacing targets in whole frames a second (zero when
-    // unbounded), which the frame context carries to the render graph's rate sources, the display refreshes each
+    // The timer's period in stopwatch ticks, the presented rate the pacing targets in whole frames a second,
+    // which the frame context carries to the render graph's rate sources, the display refreshes each
     // present waits for when the swap chain paces the loop (zero when the timer does), whether the timer also paces
     // an iteration whose swap chain already had room, and the grid presented frames land on (zero for none).
-    private (long Period, int Hertz, uint Refreshes, bool TimerBoundsSwapChain, double GridHertz) ResolveRenderPeriod(DisplayTimingSnapshot displayTiming, long frequency, double requestedHertz) {
+    private (long Period, int Hertz, uint Refreshes, bool TimerBoundsSwapChain, double GridHertz) ResolveRenderPeriod(DisplayTimingSnapshot displayTiming, long frequency, double requestedHertz, bool unbounded) {
         var decision = PresentPacingPolicy.Resolve(
             requestedHertz: requestedHertz,
             timing: displayTiming,
-            unbounded: m_presentPacing.Unbounded
+            unbounded: unbounded
         );
         var grid = PresentPacingPolicy.GridHertz(decision: decision, timing: displayTiming);
-        // An unbounded window removes the wait. Keep the display's ordinary budget for lighting and render scale.
-        var budget = (m_presentPacing.Unbounded
+        // A throughput run removes the wait. Keep the display's ordinary budget for lighting and render scale.
+        var budget = (unbounded
             ? PresentPacingPolicy.Resolve(requestedHertz: requestedHertz, timing: displayTiming).TargetHertz
             : decision.TargetHertz);
 
@@ -261,8 +261,7 @@ public sealed class WindowHostPresentation {
 
                 var frequency = m_time.TimestampFrequency;
                 // Display-aware presentation pacing. Active signal timing and explicit VRR capabilities are independent
-                // facts; the host never turns selectable fixed modes into a fictional VRR range. Re-resolve only when the
-                // window reports a display/topology change.
+                // facts. Refresh the signal and range when the window reports a display or topology change.
                 var displayTimingInfo = (window as IDisplayTimingInfo);
                 var displayTiming = (displayTimingInfo?.QueryDisplayTiming() ?? DisplayTimingSnapshot.Unknown);
                 var displayConfigurationVersion = (displayTimingInfo?.DisplayConfigurationVersion ?? 0UL);
@@ -326,16 +325,12 @@ public sealed class WindowHostPresentation {
                 // Starts behind any possible registry state so the first loop iteration always evaluates (and, when
                 // sources registered before the loop, announces) the current election.
                 var observedElectionGeneration = -1;
-                // The live present-rate target the `present-rate` verb retargets: the pacer re-resolves its period when
-                // this control's version advances (mirroring the display-change re-resolve below). Presentation only —
-                // never reaches the fixed-step sim.
+                var fallbackPeriod = PresentPacingPolicy.Fallback.ToPeriodTicks(frequency: frequency);
                 var presentPacingVersion = m_presentPacing.Version;
-
+                var unbounded = false;
+                var timingChanged = false;
                 var (renderPeriod, displayHertz, refreshesPerPresent, timerBoundsSwapChain, gridHertz) = ResolveRenderPeriod(
-                    displayTiming: displayTiming,
-                    frequency: frequency,
-                    requestedHertz: m_presentPacing.TargetHertz
-                );
+                    displayTiming: displayTiming, frequency: frequency, requestedHertz: m_presentPacing.TargetHertz, unbounded: unbounded);
                 var startTimestamp = m_time.GetTimestamp();
                 var nextRenderDeadline = startTimestamp;
                 var deviceLoss = new DeviceLossRecovery(
@@ -357,6 +352,8 @@ public sealed class WindowHostPresentation {
                     stoppingToken: stoppingToken,
                     isOpen: () => window.IsOpen,
                     captureInput: hostFrame => {
+                        // A pending step can keep this iteration from reaching produce.
+                        presented = false;
                         window.PollEvents();
 
                         // PollEvents may have processed a display change. Immediately discard both old-monitor facts, then
@@ -367,11 +364,7 @@ public sealed class WindowHostPresentation {
                         ) {
                             displayConfigurationVersion = displayTimingInfo.DisplayConfigurationVersion;
                             displayTiming = DisplayTimingSnapshot.Unknown;
-                            (renderPeriod, displayHertz, refreshesPerPresent, timerBoundsSwapChain, gridHertz) = ResolveRenderPeriod(
-                                displayTiming: displayTiming,
-                                frequency: frequency,
-                                requestedHertz: m_presentPacing.TargetHertz
-                            );
+                            timingChanged = true;
                             displayTimingRetryAttemptsRemaining = DisplayTimingRetryLimit;
                             nextDisplayTimingRetryTimestamp = 0L;
                         }
@@ -385,30 +378,13 @@ public sealed class WindowHostPresentation {
 
                             --displayTimingRetryAttemptsRemaining;
                             displayTiming = requeriedTiming;
-                            (renderPeriod, displayHertz, refreshesPerPresent, timerBoundsSwapChain, gridHertz) = ResolveRenderPeriod(
-                                displayTiming: displayTiming,
-                                frequency: frequency,
-                                requestedHertz: m_presentPacing.TargetHertz
-                            );
+                            timingChanged = true;
 
                             if (requeriedTiming.IsKnown) {
                                 displayTimingRetryAttemptsRemaining = 0;
                             } else {
                                 nextDisplayTimingRetryTimestamp = (m_time.GetTimestamp() + (frequency / 10L));
                             }
-                        }
-
-                        // A live present-rate retarget (the `present-rate` verb) bumps the control's version; re-resolve the
-                        // pacer period against the current display range so the new cadence takes effect next frame. The pacer
-                        // deadline below re-anchors naturally (the catch-up clamp absorbs the transition). Presentation-side
-                        // only — the fixed-step sim is untouched.
-                        if (m_presentPacing.Version != presentPacingVersion) {
-                            presentPacingVersion = m_presentPacing.Version;
-                            (renderPeriod, displayHertz, refreshesPerPresent, timerBoundsSwapChain, gridHertz) = ResolveRenderPeriod(
-                                displayTiming: displayTiming,
-                                frequency: frequency,
-                                requestedHertz: m_presentPacing.TargetHertz
-                            );
                         }
 
                         // GENLOCK election watch: announce (once per election change) when plural rhythm sources are
@@ -541,6 +517,18 @@ public sealed class WindowHostPresentation {
                             (window.Height > 0)
                         );
 
+                        // A command or a measured play can switch the mode during this iteration. Latch the same decision for
+                        // the frame's rate sources and the wait, restarting the grid as soon as pacing resumes.
+                        var throughput = (presents && !tickLocked && m_presentPacing.Unbounded);
+                        if (timingChanged || (throughput != unbounded) || (m_presentPacing.Version != presentPacingVersion)) {
+                            timingChanged = false;
+                            presentPacingVersion = m_presentPacing.Version;
+                            unbounded = throughput;
+                            (renderPeriod, displayHertz, refreshesPerPresent, timerBoundsSwapChain, gridHertz) = ResolveRenderPeriod(
+                                displayTiming: displayTiming, frequency: frequency, requestedHertz: m_presentPacing.TargetHertz, unbounded: unbounded);
+                            nextRenderDeadline = m_time.GetTimestamp();
+                        }
+
                         if (presents) {
                             renderWidth = window.Width;
                             renderHeight = window.Height;
@@ -548,8 +536,6 @@ public sealed class WindowHostPresentation {
 
                         var width = renderWidth;
                         var height = renderHeight;
-
-                        presented = false;
 
                         // The frame body (present-side GPU work) can surface a device-lost error (DXGI_ERROR_DEVICE_REMOVED /
                         // VK_ERROR_DEVICE_LOST) at BeginFrame's wait-for-idle, the render root's own submit, or Present, all
@@ -594,7 +580,7 @@ public sealed class WindowHostPresentation {
                                     Tick: iteration.Tick,
                                     TargetHeight: height,
                                     TargetWidth: width
-                                ) { UnboundedPresentation = (m_presentPacing.Unbounded && !tickLocked) };
+                                ) { UnboundedPresentation = unbounded };
                                 // A locked tick owes a rendered frame before the next tick may advance.
                                 var produced = m_timeline.Produce(root: m_root, context: in frameContext);
                                 var surface = (m_replacementOwed ? produced.Surface.ReplacingShown() : produced.Surface);
@@ -701,8 +687,14 @@ public sealed class WindowHostPresentation {
                         // no present for the swap chain to pace.
                         // The wait services background work only until the refresh the swap chain is expected to accept the
                         // next frame on, one period after it accepted this one, so no service holds the frame past it.
-                        if (
-                            presented &&
+                        if (!presented) {
+                            // A refused frame has no queue backpressure, even during a throughput recording.
+                            // Leave time for other work after composition and service the pump during the wait.
+                            nextRenderDeadline = Math.Max(m_time.GetTimestamp() + fallbackPeriod, nextRenderDeadline + renderPeriod);
+                            HostWaits.Pace(deadlineTimestamp: nextRenderDeadline, precisionWaiter: loop.PrecisionWaiter, time: m_time);
+                            m_timeline.Mark(phase: HostFramePhase.Wait);
+                        } else if (
+                            (refreshesPerPresent > 0U) &&
                             (swapPacing is not null) &&
                             swapPacing.TryWaitForFrame(refreshesPerPresent: refreshesPerPresent, serviceFor: ServiceWindow(acceptedAt: nextRenderDeadline, frequency: frequency, renderPeriod: renderPeriod)) &&
                             !timerBoundsSwapChain

@@ -25,6 +25,7 @@ public sealed partial class SdfPassPlanLawTests {
         var surface = Storage(plan: plan, version: SdfWorldPackage.Parts.HistorySurface);
         var reactivity = Storage(plan: plan, version: SdfWorldPackage.Parts.Reactivity);
         var transport = Storage(plan: plan, version: SdfWorldPackage.Parts.Transport);
+        var tiles = Storage(plan: plan, version: SdfWorldPackage.Parts.ResolvedTiles);
         var window = Storage(plan: plan, version: SdfWorldPackage.Parts.HistoryWindow);
 
         Assert.DoesNotContain(collection: plan.Storages, filter: static storage => storage.Versions.Contains(value: $"{Sdf}${SdfWorldPackage.Parts.Lit}"));
@@ -56,7 +57,7 @@ public sealed partial class SdfPassPlanLawTests {
             actual: resolve.Accesses.Where(predicate: static access => access.PreviousFrame).Select(selector: static access => access.Storage).Order()
         );
         Assert.Equal(
-            expected: new[] { transport.Index, color.Index, surface.Index, window.Index }.Order(),
+            expected: new[] { transport.Index, color.Index, surface.Index, window.Index, tiles.Index }.Order(),
             actual: resolve.Accesses.Where(predicate: static access => (!access.PreviousFrame && access.Use.Access.HasFlag(flag: GpuAccess.ShaderWrite))).Select(selector: static access => access.Storage).Order()
         );
         Assert.Equal(

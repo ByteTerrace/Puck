@@ -522,9 +522,43 @@ The empty unit covers unprogrammed rows. A plan that temporarily sends other
 rows to plain uses the unrestricted kernel. Paint affects albedo even if no
 program reads coverage. Only an authored surface phase replaces the layers.
 The view adds final mode and the packed light table's single-word selection
-when applicable. The variant enters the unit identity and generated source.
-The residency reconciles requests before taking completions or replacing a
-stand-in, and parked units and boot hints must match the variant.
+when applicable. The variant enters the generated source of the binned views
+kernel alone, so it enters the identity of a unit that holds that kernel and
+the pipeline names of no other kernel (`SdfShadeKernels.VariantOf`,
+`SdfShadeKernels.IdentityOf`): a change of variant compiles one kernel a
+program and joins the rest to the pipelines already built.
+
+**A unit serves for as long as it is correct for the frame.** Every variant
+flag is an omission: the kernel compiled without it decides the same thing at
+run time from what the frame binds (the view mode, the light table's count
+against `SdfViewLights.UntiledLights`, the material rows), as the interpreter
+does, and the filter pass decides tiling from the same count whatever unit
+shades. So a unit serves while every omission it compiled is still proved
+(`SdfShadeKernels.Serves`), and the residency's one door
+(`SdfWorldResidency.Keeps`) holds every unit in service to that rule whenever
+what the frame proves changes, before any completion is taken. A unit that
+serves but is not exactly the frame's request (it compiled fewer omissions, or
+lacks a kernel its uses now need) stands in: its program's exact unit builds
+behind it and replaces it once whole, the same mechanism that retires the boot
+unit. A unit is built once; a larger or other unit always builds behind it.
+
+A frame can also lose a proof, and then the unit that omitted it cannot
+serve. For the proof play moves, the light table's size
+(`SdfShadeKernels.PlayProofs`), each exact unit that omits it keeps a reserve
+without it, built after every other build and parked, so lamps crossing the
+threshold shade with a unit already compiled. A threshold with hysteresis
+was rejected: it is a look the engine would pick for authors. Final mode is
+not reserved, since only an operator's debug view loses it, and the binding
+omissions move with a document's content, whose edit compiles anyway. The
+parked budget grows with the wanted programs, two units each, so a reserve
+and the unit a flip set aside never evict one another. Parked units and boot
+hints match the variant.
+
+The interpreter therefore runs only for a program that has no unit that
+serves the frame. `world.counters sdf.residency.shade` reads it: frames and
+programs interpreted, the part whose program had a unit before, successors,
+reserves and dropped units, and one `moved` kind per variant flag;
+`world.shaders.tier` counts the programs standing.
 
 `world prepare` knows the declared programs before a host binds materials.
 It exports the general kernels and both final binned walks for each program
@@ -549,7 +583,8 @@ values live across it and the unit runs at a lower occupancy than any arm alone
 (on RADV the waystation's seven programs took 256 registers together and 168
 each). Each of its programs then builds its own unit behind every other build,
 and they replace the boot unit together once all are whole, so no program is
-shaded by two units at once.
+shaded by two units at once; a unit whose variant or kernels moved stands in
+the same way.
 Drawing pending programs as plain materials was rejected because it removed
 their authored appearance while compiling. Both execution tiers still derive
 from the same typed op functions with precise results and sanitized outputs;
@@ -686,6 +721,16 @@ creation and draws each occurrence through its composed frame. A camera
 bookmark can use the same placement as its subject. The simulation resolves
 the frame in fixed point through `WorldPlacementFrameCompilation`. A spatial
 volume with `CarriesBodies` carries travellers standing inside it.
+
+An attachment contributes only while its carrier is active. The creation
+packer and both paths through `WorldRigidAssets.PackRiding` ask
+`WorldAttachedPose.IsRiding`. A missing carrier empties the rigid copy's draw
+range. The copy stays subscribed so it can reappear. The body journal covers
+pose and activity, the appearance journal covers a placement's occupant,
+and the state row versions cover the carrier cell and every document
+binding on the attachment. On the authority `WorldPlacementAttachment`
+caches the fixed conversion of a literal offset. For a bound offset it
+converts the current value when contact or gravity resolves the pose.
 
 `WorldSolidField` groups static solids under the nearest moving frame. Its
 distance grid and exact query program stay in local coordinates.
@@ -827,8 +872,15 @@ sign with its scope.
   A screen's light is eased to exactly zero at its range, sized from its peak
   luminance as a point light's is, so a view past the range shows none of it.
   Emission moves a scope's lighting revision, not its revision, since no pose
-  changed. The whole view signs with its scopes' revisions in place of the
-  residency's.
+  changed.
+- **A standing view.** `SdfWorldPasses` keeps the pass signatures of each
+  instance's last submission. `PassesStand` asks the same `PassInputs` as
+  recording for every part, including conditional passes and the optical
+  tail. A missing signature requires recording. `Entry.Fit` selects the
+  captured camera once for constants, shadow layers and screen routing.
+  The image signature includes each sampled slot's producer or absence
+  and a value copy of the fitted sky parameters. The graph must still
+  vouch for every sampled publication.
 - **Where the guarantee stops.** A kernel that starts reading a transform slot
   for something that list does not name leaves a pass standing on a stale image,
   and nothing but that list catches it. An opening (a portal's window) shows
@@ -1027,44 +1079,38 @@ rate and needs no clock of its own ([visibility](../plans/visibility.md)).
 
 ## A still tile shades at a quarter rate
 
-The views pass costs what it shades for each pixel (the light walk, the
-materials and the reflection's share), not a fixed stage, so a tile that holds
-still shades one sample a 2×2 cell ([how the rate is decided](../rendering/sdf/handbook/frame-rendering.md#temporal-reconstruction)).
+A temporal view can reuse three samples of each 2×2 cell. The lanes freed
+by reuse shade other tiles. See the [controls and counter rows](../rendering/sdf/handbook/frame-rendering.md#temporal-reconstruction).
 
-- **The compaction happens before dispatch.** A qualified tile goes to its
-  bin's quarter twin, whose 64 lanes shade four tiles. A rate that picks a
-  cell's shading lane by lane index leaves a wave holding its idle lanes: an
-  earlier one did, so at quarter rate 16 of 64 lanes shaded and the pass cost
-  the same. Compacting in the tile lists keeps a group dense at any
-  wave size (wave32 or wave64 on RADV, 32 on NVIDIA) and needs no wave
-  intrinsic.
-- **The smooth mark is measured so the rate does not move it.** At quarter rate
-  a 2×2 cell holds one sample, so a forward difference reads zero inside a cell
-  and two pixels' change across one: a tile that measured smooth at full rate
-  measured twice as rough once quarter-rated, fell back, and measured smooth
-  again, and the oscillation coupled across tiles into a crawl. The resolve
-  therefore measures half the central difference (samples two pixels apart),
-  which reads the same gradient at either rate, and keeps a mark until the
-  contrast passes half as much again (`SdfResolveSmoothHold`).
-- **The decision is split by what each pass can see.** What a tile's own pixels
-  say is known when the surface pass writes their records, whose group holds
-  four whole tiles, so it writes one survey word a tile. What the ring and the
-  edge search would say needs neighbouring tiles that another group writes, but
-  the edge search's reach (`SDF_EDGE_REACH`) lies inside the eight neighbours,
-  so the filter qualifies a tile from its neighbours' surveys and
-  anchors instead of running the search. The neighbour test is stricter than
-  the ring: a tile beside one holding an edge stays at full rate. The one seed
-  it does not exclude outright is a draw folded back over itself whose far
-  layer lies within a footprint of the near layer's tangent plane while
-  clearing it by more than the 1.25 footprints an occlusion seed needs.
-- **Invariants.** An undecided frame is full rate everywhere: the filter reads a
-  survey only when `sdfViewsRateOpens` holds, which shares the surface pass's
-  write condition (`sdfViewsRateDecides`). A quarter tile's sampled pixel is
-  the one views shades, named for both by one function
-  (`sdfShadeQuarterSample`). A quarter tile's record holds `SdfViewsEdgesNone`,
-  which is what the search would have written there.
-- **Rejected: one fused views and filter kernel.** It measured slower: one heavy
-  kernel lost occupancy across the program-specialized jobs.
+- **One decision for both passes.** The surface group surveys four 8×8
+  tiles as it writes their records. In the bins pass one lane per tile reads
+  the survey and its neighbours. The group then classifies program ownership
+  and ink demand over the samples to shade. A temporal view keeps its bins
+  when the last program leaves. An unrecorded quarter job or an undecided
+  frame always means full rate.
+- **One decision word.** The filter and views use the same tile lists and
+  indirect arguments. Resolve reads the recorded bin and the survey's motion
+  bits from the tile's word. Its output tiles still classify the reconstructed
+  picture. All three passes use `sdfShadeQuarterSample`.
+- **One receiver per tile.** The tile must show one stationary draw, material
+  and tangent plane. Every pixel must reproject to reusable history. The
+  camera can move. With `reuseHistory`, neighbouring anchors may cross draws
+  if the edge search sees a continuous object, material and surface. Cuts and
+  facing changes still close the gate. Quarter tiles skip ink search. Anchor
+  comparisons can miss a draw folded back within a footprint of itself.
+- **A copy adds no light to its receiver's history.** With `reuseHistory`,
+  resolve keeps the unshaded receiver's accepted history. Fresh samples must
+  agree with stored light. Moving samples must also pass the contrast bound.
+  The rotation visits every offset at every jitter phase in four periods.
+  A mature view gets that long to replace carried phases after an input
+  change before cadence can hold the image.
+- **Compact before dispatch.** A full group filters one tile. A quarter group
+  filters four, with separate windows and light lists. Wave reductions and
+  appends combine only lanes of one tile. All slots reach every group barrier,
+  even padding slots that store nothing. Glass keeps its full group. Leaving
+  three quarters of a wave idle once cost as much as shading every lane.
+  A fused filter and views kernel also measured slower because its
+  program-specialized jobs lost occupancy.
 
 ## A world's shadows are drawn once, and cost what moved
 

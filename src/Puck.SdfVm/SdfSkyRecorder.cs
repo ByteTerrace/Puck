@@ -63,7 +63,6 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
     private readonly bool m_resolved;
     private readonly bool m_hasGlassOverlay;
 
-    private int m_recordedView;
 
     // Per frame slot, the tables the slot's pass set was written against.
     private readonly SdfWorldTables?[] m_portTables;
@@ -84,7 +83,7 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
     private readonly SdfWorldTables?[] m_skyViewTables;
     // Per frame slot, the image each screen element of the pass set binds (zero before its first write), and which
     // screens the residency declares and the frame's sky samples.
-    private readonly nint[][] m_screens;
+    private readonly SdfScreenBindings m_screens;
 
 
     private bool m_disposed;
@@ -112,7 +111,7 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         internal float Local;
     }
 
-    internal SdfSkyRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldTables tables, SdfWorldView view) : base(owner: owner, instance: context.Instance, view: view) {
+    internal SdfSkyRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldTables tables, SdfWorldView view) : base(owner: owner, context: context, view: view) {
         m_context = context;
         m_owner = owner;
         m_kernel = context.Part switch {
@@ -135,10 +134,7 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         m_skyViewTables = new SdfWorldTables?[context.InFlightFrames];
         m_skyViewImages = new nint[context.InFlightFrames][];
         for (var slot = 0; (slot < m_skyViewImages.Length); slot++) { m_skyViewImages[slot] = new nint[SdfWorldPackage.SkyViewCount]; }
-        m_screens = new nint[context.InFlightFrames][];
-        for (var slot = 0; (slot < m_screens.Length); slot++) {
-            m_screens[slot] = new nint[SdfWorldTables.MaxScreenSurfaces];
-        }
+        m_screens = new SdfScreenBindings(slots: context.InFlightFrames);
         m_sets = new RenderGraphPackageSets(context: context, groups: groups, groupLayoutHandles: tables.Pipeline(kernel: m_kernel).GroupLayoutHandles);
         m_work = new RenderGraphPackageWorkCounters(context: context, sets: m_sets);
         m_meters = [];
@@ -204,29 +200,6 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         ((m_kernel == SdfKernel.CompositeSurvey) ? SurveyDetails : m_view.Residency.SkyDetails.Labels);
     public bool NeedsDependencyDetails(in FrameContext context) =>
         ((m_kernel == SdfKernel.Composite) && (m_view.Residency.Frame is { } frame) && (m_view.SnapshotIn(frame: frame).SkyViews is { Count: > 0 }));
-    public ulong? Signature(in FrameContext context, RenderGraphExternalReads? reads) {
-        var signature = m_owner.SignatureOf(instance: m_context.Instance, part: m_context.Part!, temporal: m_temporal, context: in context, reads: reads);
-
-        if (signature is not { } value) { return null; }
-        var snapshot = m_view.SnapshotIn(frame: m_view.Residency.Frame!);
-        var hash = ProbeHash.Create();
-
-        hash.Add(value: value);
-        hash.AddBits(value: snapshot.Quality.SkyFieldFraction);
-        // Particles drift with the presented tick, so a composite that draws any differs every frame the tick moves.
-        if ((m_kernel == SdfKernel.Composite) && (m_view.Residency.Frame is { Particles.Count: > 0 } drifting)) {
-            hash.Add(value: drifting.Clock.Whole);
-            hash.Add(value: BitConverter.DoubleToUInt64Bits(value: drifting.Clock.Fraction));
-        }
-        foreach (var binding in (snapshot.SkyViews ?? [])) {
-            var parameters = binding.Parameters;
-
-            hash.Add(value: binding.Layer);
-            hash.Add(value: binding.Producer);
-            hash.Add(values: MemoryMarshal.AsBytes(span: MemoryMarshal.CreateReadOnlySpan(length: 1, reference: in parameters)));
-        }
-        return hash.Value;
-    }
     private protected override void FollowedResidency() { }
     public RenderGraphPackageOutcome Record(in RenderGraphPackageRecording recording) {
         var residency = m_view.Residency;
@@ -321,13 +294,7 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
             meter.Local = ((frame.Exposure.Mode == SdfExposureMode.Auto) ? Math.Clamp(value: frame.Exposure.Local, min: 0f, max: 1f) : 0f);
             m_meterCopies!.Record(result: meter, slot: recording.Slot);
         }
-        m_recordedView = index;
         return RenderGraphPackageOutcome.Drew;
-    }
-    public void Submitted() {
-        if (m_kernel != SdfKernel.Composite) { return; }
-        m_view.Residency.MarkRendered(view: m_recordedView);
-        m_owner.MarkRendered(instance: m_context.Instance, view: in m_view);
     }
 
     // Returns a histogram or the particle light to the compute stage's read and write after a transfer.
@@ -492,15 +459,13 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
                 bindings.WriteStorageImage(arrayElement: 0, binding: m_sets.BindingOf(member: member), descriptorSetHandle: set, imageViewHandle: bound.ReadImage(latch: recording.Latch).ImageViewHandle);
             }
         }
-        Array.Clear(array: m_screens[slot]);
         m_portTables[slot] = tables;
     }
     // Writes each declared screen the frame's sky samples into the slot's pass set. The image is the one the views pass
     // binds, under the lease it already holds.
     private void BindScreens(SdfFrame frame, in RenderGraphPackageRecording recording, nint set, SdfWorldTables tables) {
-        _ = m_view.Residency.BindScreenImages(view: m_view.View, shown: tables.SlotsOfSky(sky: frame.Sky), tables: tables, recording: in recording, bindings: m_context.Services.Bindings,
-            binding: m_sets.BindingOf(member: SdfWorldPackage.ScreenSources), set: set, filler: tables.SampledFiller.ImageViewHandle,
-            bound: m_screens[recording.Slot]);
+        m_screens.Take(residency: m_view.Residency, view: m_view.View, shown: tables.SlotsOfSky(sky: frame.Sky), tables: tables, recording: in recording);
+        _ = m_screens.Write(slot: recording.Slot, tables: tables, binding: m_sets.BindingOf(member: SdfWorldPackage.ScreenSources), set: set);
     }
     // Each consumer carries its own fit. Images come from the same completed graph reads and submission-held leases
     // as physical screens, without allocating a screen index or changing the residency's authored sky table.
@@ -536,7 +501,7 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
             var image = (((binding.Producer is { } producer) &&
                 (recording.Reads is { } reads) &&
                 (reads.IndexOf(producer: producer) is var read and >= 0) &&
-                reads.TrySample(imageViewHandle: out var sampled, index: read, latch: recording.Latch, leases: recording.Leases))
+                reads.TrySample(imageViewHandle: out var sampled, publication: out _, index: read, latch: recording.Latch, leases: recording.Leases))
                 ? sampled
                 : 0);
             var parameters = binding.Parameters;

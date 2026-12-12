@@ -58,9 +58,17 @@ public readonly record struct FixedFieldReach(FixedAabb Box, FixedColliderFrame 
     /// them. Conservative: a box this answers false for holds no point where the operand reads at or below zero.</summary>
     /// <param name="region">The world box, not empty.</param>
     /// <returns><see langword="false"/> when the box is proved apart from the reach.</returns>
+    /// <remarks>A region wider than <c>2⁴⁰</c> units on an axis (the whole world's among them) is tested by its
+    /// world-axis box alone: the oriented test sums its extent's projections, which past that could leave the carrier.</remarks>
     public bool Meets(in FixedAabb region) =>
         (Box.Intersects(other: in region) &&
-        (!Frame.IsOriented || !Frame.Separates(bodyExtent: region.Extent, offset: (region.Center - Box.Center), skin: FixedQ4816.Zero)));
+        (!Frame.IsOriented || Vast(extent: region.Extent) ||
+        !Frame.Separates(bodyExtent: region.Extent, offset: (region.Center - Box.Center), skin: FixedQ4816.Zero)));
+
+    private static readonly FixedQ4816 VastExtent = FixedQ4816.FromInteger(value: (1L << 40));
+
+    private static bool Vast(FixedVector3 extent) =>
+        ((extent.X > VastExtent) || (extent.Y > VastExtent) || (extent.Z > VastExtent));
 }
 /// <summary>One operand of a composed field that can add solid to it: its reach, and the analytic collider that is
 /// exactly its surface, when it has one.</summary>
@@ -92,8 +100,18 @@ public readonly record struct FixedFieldPiece(FixedFieldReach Reach, FixedStatic
 /// <see cref="FixedColliderField.Bases"/> are; a field collider that carries a partition is never moved.</para>
 /// </remarks>
 public sealed class FixedFieldPartition {
+    // A partition with more pieces than this narrows through a grid of their reaches, so a query reads the pieces near
+    // its box and not all of them; fewer are read in one pass, which costs less than the grid's lookup.
+    private const int IndexedPieces = 32;
+
+    [ThreadStatic]
+    private static List<int>? Scratch;
+
     private readonly FixedFieldPiece[] m_pieces;
     private readonly FixedFieldReach[] m_carves;
+    // Each piece's world-axis reach box, at its index, and the grid over them; null for a partition read in one pass.
+    private readonly FixedAabb[]? m_boxes;
+    private readonly FixedColliderGrid? m_grid;
 
     internal FixedFieldPartition Placed(FixedVector3 origin, FixedQuaternion rotation, FixedQ4816 scale) =>
         new(m_pieces.Select(piece => new FixedFieldPiece(piece.Reach.Placed(origin, rotation, scale),
@@ -107,6 +125,11 @@ public sealed class FixedFieldPartition {
     public FixedFieldPartition(IEnumerable<FixedFieldPiece> pieces, IEnumerable<FixedFieldReach> carves) {
         m_pieces = [.. (pieces ?? throw new ArgumentNullException(paramName: nameof(pieces)))];
         m_carves = [.. (carves ?? throw new ArgumentNullException(paramName: nameof(carves)))];
+
+        if (m_pieces.Length > IndexedPieces) {
+            m_boxes = [.. m_pieces.Select(selector: static piece => piece.Reach.Box)];
+            m_grid = new FixedColliderGrid(boxes: m_boxes);
+        }
     }
 
     /// <summary>Returns whether a collider is one of this partition's exact pieces: one a narrowed query can answer
@@ -126,18 +149,34 @@ public sealed class FixedFieldPartition {
     /// <param name="region">The world box, not empty.</param>
     /// <param name="collider">The piece's exact collider when the answer is <see cref="FixedFieldRegion.Base"/>.</param>
     /// <returns>What the solid within the box is proved to be.</returns>
+    /// <remarks>A partition of many pieces reads only those its grid holds near the box: every piece whose reach box
+    /// meets the box is among them (<see cref="FixedColliderGrid.Candidates"/>), and no other piece can meet it, so the
+    /// answer is the one a pass over every piece gives.</remarks>
     public FixedFieldRegion Narrow(in FixedAabb region, out FixedStaticCollider collider) {
         collider = default;
 
         var met = -1;
+        var candidates = ((m_grid is { } grid) ? grid.Candidates(boxes: m_boxes!, region: region, scratch: (Scratch ??= []), skin: FixedQ4816.Zero) : default);
 
-        for (var index = 0; (index < m_pieces.Length); index++) {
-            if (m_pieces[index].Reach.Meets(region: in region)) {
-                if (met >= 0) {
-                    return FixedFieldRegion.Field;
+        if (candidates.IsActive) {
+            foreach (var index in candidates.Indices) {
+                if (m_pieces[index].Reach.Meets(region: in region)) {
+                    if (met >= 0) {
+                        return FixedFieldRegion.Field;
+                    }
+
+                    met = index;
                 }
+            }
+        } else {
+            for (var index = 0; (index < m_pieces.Length); index++) {
+                if (m_pieces[index].Reach.Meets(region: in region)) {
+                    if (met >= 0) {
+                        return FixedFieldRegion.Field;
+                    }
 
-                met = index;
+                    met = index;
+                }
             }
         }
 

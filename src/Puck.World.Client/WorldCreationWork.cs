@@ -14,6 +14,8 @@ public static class WorldCreationWork {
     /// <summary>Posed registrations whose pose ran in the pack's fork, one partition each; the rest of the posed are rigs
     /// that read another body, posed after the fork.</summary>
     public static WorkKind Forked { get; } = new(name: "sdf.creations.registrations.forked", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Incremental packs that did the rigid work between opening and joining the pose fork.</summary>
+    public static WorkKind PacksOverlapped { get; } = new(name: "sdf.creations.packs.overlapped", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Registrations retaining their pose because no input or continuation owed work.</summary>
     public static WorkKind Retained { get; } = new(name: "sdf.creations.registrations.retained", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Registrations whose pose evaluation was held by the existing rate mechanism: those a pack visited and
@@ -44,6 +46,8 @@ public static class WorldCreationWork {
     public static WorkKind EffectorSolves { get; } = new(name: "sdf.creations.effectors.solves", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Local static geometry variants emitted or replayed during a visual program build.</summary>
     public static WorkKind StaticTemplates { get; } = new(name: "sdf.creations.static.templates", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Moving placement roots read during a transform pack, including those that kept their poses.</summary>
+    public static WorkKind RidingVisited { get; } = new(name: "sdf.creations.riding.visited", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Retained static occurrences published during a visual program build.</summary>
     public static WorkKind StaticCopies { get; } = new(name: "sdf.creations.static.copies", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Static rosters reconciled against a new definition or row list.</summary>
@@ -94,5 +98,5 @@ public static class WorldCreationWork {
     /// <summary>Process totals; read twice to measure a window. Posed, retained and the visited share of rate-held
     /// partition visited registrations; the bodies and placements among the posed and held count in
     /// <see cref="Puck.SdfVm.SdfUpdateRateCounts"/>.</summary>
-    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.creations", kinds: [Visited, Posed, Forked, Retained, RateHeld, SlotsPosed, SlotsRetained, DriverInitializations, DriverEvaluations, DriverIntegrations, DriverPhaseChanges, DriverContinuations, TermsEvaluated, StillShapesSpared, EffectorSolves, StaticTemplates, StaticCopies, StaticReconciles, StaticCopiesRebuilt, Packs, ReconcilesWhole, ReconcilesBodies, ReconciledPlacements, ReconciledBodies, ReconciledRegistrations, ReconciledTemplates, ReconcilesOverlays, StaticPresentationKept, PacksWhole, WokenCarried, WokenBodies, WokenState, WokenEveryPack, WokenReadBodies, WokenDue, WokenShown]);
+    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.creations", kinds: [Visited, Posed, Forked, PacksOverlapped, Retained, RateHeld, SlotsPosed, SlotsRetained, DriverInitializations, DriverEvaluations, DriverIntegrations, DriverPhaseChanges, DriverContinuations, TermsEvaluated, StillShapesSpared, EffectorSolves, StaticTemplates, StaticCopies, RidingVisited, StaticReconciles, StaticCopiesRebuilt, Packs, ReconcilesWhole, ReconcilesBodies, ReconciledPlacements, ReconciledBodies, ReconciledRegistrations, ReconciledTemplates, ReconcilesOverlays, StaticPresentationKept, PacksWhole, WokenCarried, WokenBodies, WokenState, WokenEveryPack, WokenReadBodies, WokenDue, WokenShown]);
 }

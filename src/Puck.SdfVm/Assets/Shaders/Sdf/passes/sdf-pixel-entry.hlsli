@@ -1,4 +1,4 @@
-// The pixel passes' shared entry point: the surface pass, the views filter pass and views each compile their own stage
+// The pixel passes' shared entry point: the surface pass and views each compile their own stage
 // over the pixel the entry point gathers, one invocation a pixel of the render extent in an 8x8 workgroup. A pixel kernel
 // includes it last, after sdf-pixel-pass.hlsli and its stage.
 #ifndef PASSES_SDF_PIXEL_ENTRY_HLSLI
@@ -38,7 +38,7 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
     bool laneShades = (entry < binTiles);
     uint tile = sdfShadeTiles[listBase + min(entry, (binTiles - 1u))];
     // Uniform across the tile's lanes. Skip their visibility and lighting reads if none of these programs, or no pixel the
-    // interpreter or the plain kernel owns (sdf-world-views-filter.comp.hlsl, sdfShadeOwnsBinned), lies in the tile.
+    // interpreter or the plain kernel owns (sdf-world-views-bins.comp.hlsl, sdfShadeOwnsBinned), lies in the tile.
 #if defined(SDF_SHADE_TILE_MASK)
     uint tileMask = SDF_SHADE_TILE_MASK;
 #elif defined(SDF_SHADE_EMPTY)
@@ -95,7 +95,7 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
         return;
     }
 
-#if !defined(SDF_SURFACE_PASS) && !defined(SDF_VIEWS_FILTER_PASS)
+#if !defined(SDF_SURFACE_PASS)
 #if !defined(SDF_VIEWS_BINNED)
     uint rate = 0u;
 #endif
@@ -109,8 +109,6 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
 
 #if defined(SDF_SURFACE_PASS)
     sdfSurfaceStage(p);
-#elif defined(SDF_VIEWS_FILTER_PASS)
-    sdfViewsFilterStage(p);
 #else
     float coverage;
     float reactivity;
@@ -143,7 +141,7 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
             }
             // A pixel that takes the cell's shading keeps its own air, which follows its own ray distance. The loop is
             // rolled so the kernel holds one copy of the atmosphere for it.
-            if (storesAir) {
+            if (storesAir && !sdfViewsReuseHistory()) {
                 [loop] for (uint copy = 0u; copy < 4u; copy++) {
                     uint2 dest = origin + uint2(copy % 2u, copy / 2u);
                     if ((copy & rate) == copy && any(dest != p.pixel)) {
@@ -156,11 +154,10 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
     }
 #endif
 
-    // The surface pass counts a pixel whose visibility record it stored, the filter pass a pixel whose filter record it
-    // stored and views a pixel whose texel it wrote.
+    // The surface pass counts a pixel whose visibility record it stored, and views a pixel whose texel it wrote.
     puckCountWork(sdfWorkSteps, sdfWorkTexels);
     puckCountShapes(sdfWorkShapes, sdfWorkGradients);
-#if !defined(SDF_SURFACE_PASS) && !defined(SDF_VIEWS_FILTER_PASS)
+#if !defined(SDF_SURFACE_PASS)
     puckCountLights(sdfWorkLights, sdfWorkFaceLights, sdfWorkLightsWithoutResponse);
     puckCountShading(sdfWorkShadeOperations, sdfWorkEnvironmentLookups);
 #if defined(SDF_VIEWS_BINNED)

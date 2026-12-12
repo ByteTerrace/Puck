@@ -6,31 +6,22 @@ using Xunit;
 namespace Puck.SignedDistance.Tests;
 
 public sealed class PartProgramLawTests {
-    [InlineData(true, true)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(false, false)]
+    [InlineData(true)]
+    [InlineData(false)]
     [Theory]
-    public void AContainingSphereCannotRejectAnAnisotropicWinningField(bool compiled, bool domainScale) {
+    public void AContainingSphereCannotRejectAnAnisotropicWinningField(bool compiled) {
         List<SdfInstruction> instructions = [Op(SdfOp.PushField), Op(SdfOp.ResetPoint), Shape(material: 0, radius: 15f), Op(SdfOp.PopField)];
 
         instructions.AddRange(collection: [Op(SdfOp.PushField), Op(SdfOp.ResetPoint)]);
         if (!compiled) { instructions.Add(item: Op(SdfOp.Translate)); }
-        if (domainScale) { instructions.AddRange(collection: [Op(SdfOp.Scale, new Vector4(w: 1f, x: 10f, y: 1f, z: 1f)), Shape(material: 1, radius: 1f)]); } else { instructions.Add(item: AnisotropicGauge()); }
+        // A unit sphere under a non-uniform domain Scale of (10, 1, 1) reads the renderer's minimum-axis bound,
+        // (|p / s| - 1) * min(s): 1 at (20, 0, 0), beneath the containing sphere's 5, so it wins there.
+        instructions.AddRange(collection: [Op(SdfOp.Scale, new Vector4(w: 1f, x: 10f, y: 1f, z: 1f)), Shape(material: 1, radius: 1f)]);
         instructions.Add(item: Op(SdfOp.PopField));
         var program = Build(instructions, [
             new SdfInstanceRange(First: 0, End: 4, IsDynamic: false, Center: Vector3.Zero, Radius: 15f, Slot: 0),
             new SdfInstanceRange(First: 4, End: instructions.Count, IsDynamic: false, Center: Vector3.Zero, Radius: 10f, Slot: 0),
         ]);
-        // The fixed-point evaluator refuses a non-uniform domain Scale. Its native exponent-two gauge
-        // is the same field, so use that spelling as the complete-field oracle for both GPU spellings.
-        var evaluator = new SdfFieldEvaluator(program: Build([
-            Op(SdfOp.PushField), Op(SdfOp.ResetPoint), Shape(material: 0, radius: 15f), Op(SdfOp.PopField),
-            Op(SdfOp.PushField), Op(SdfOp.ResetPoint), AnisotropicGauge(), Op(SdfOp.PopField)], []));
-
-        Assert.True(condition: evaluator.TryDistance(FixedPosition.FromLocal(local: FixedVector3.FromVector3(value: new Vector3(x: 20f, y: 0f, z: 0f))), out var distance, out var material));
-        Assert.Equal(actual: material, expected: 1);
-        Assert.Equal(actual: ((float)distance), expected: 1f, tolerance: 0.001f);
         var words = program.CopyWords();
         var entry = (PartTable(words: words) + 8);
 
@@ -41,27 +32,6 @@ public sealed class PartProgramLawTests {
 
         Assert.False(condition: rejects, userMessage: "A geometric containment sphere must not reject a smaller anisotropic field value.");
     }
-    [Fact]
-    public void TheCpuCullRetainsAnAnisotropicWinnerOutsideItsContainingSphere() {
-        List<SdfInstruction> instructions = [Op(SdfOp.ResetPoint), Shape(material: 0, radius: 15f),
-            Op(SdfOp.ResetPoint), AnisotropicGauge()];
-        var program = Build(instructions, [
-            new SdfInstanceRange(First: 0, End: 2, IsDynamic: false, Center: Vector3.Zero, Radius: 15f, Slot: 0),
-            new SdfInstanceRange(First: 2, End: 4, IsDynamic: false, Center: Vector3.Zero, Radius: 10f, Slot: 0),
-        ]);
-        var evaluator = new SdfFieldEvaluator(program: program);
-
-        Assert.True(condition: evaluator.TryDistance(FixedPosition.FromLocal(local: FixedVector3.FromVector3(value: new Vector3(x: 20f, y: 0f, z: 0f))), out var distance, out var material));
-        Assert.Equal(actual: material, expected: 1);
-        Assert.Equal(actual: ((float)distance), expected: 1f, tolerance: 0.001f);
-    }
-
-    private static SdfInstruction AnisotropicGauge() => Shape(material: 1, radius: 1f) with {
-        Shape = ((uint)SdfShapeType.Superellipsoid),
-        Data0 = new Vector4(w: 2f, x: 10f, y: 1f, z: 1f),
-        Data1 = new Vector4(w: 1f, x: 0f, y: 0.1f, z: 1f),
-    };
-
     [Fact]
     public void DisablingAScopedIntersectionCannotMakeItsPackedBoundRejectTheSubject() {
         List<SdfInstruction> instructions = [Op(SdfOp.PushField), Op(SdfOp.ResetPoint), Shape(material: 0, radius: 5f), Op(SdfOp.PopField),

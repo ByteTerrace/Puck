@@ -25,7 +25,7 @@ public readonly struct RenderGraphFrameSamples {
     public bool TrySample(string producer, out nint view) {
         view = 0;
         return (m_reads?.IndexOf(producer) is >= 0 and var index) &&
-            m_reads.TrySample(index, in m_latch, m_leases, out view);
+            m_reads.TrySample(index, in m_latch, m_leases, out view, out _);
     }
 }
 

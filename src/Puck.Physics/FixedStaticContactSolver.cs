@@ -675,6 +675,10 @@ public readonly record struct FixedStaticContactSolver(FixedQ4816 ContactSkin, F
         var met = false;
         var nearest = reach;
         var swept = SweptBounds(orientation: in orientation, position: in lowest, previousPosition: in position, volumes: volumes);
+        // The field work the descent spends, read off this thread's own shard, which no other thread writes.
+        var shard = FixedStaticContactWork.Process.ThreadShard;
+        var (queries, samples, bounds) = (shard.Read(kind: FixedStaticContactWork.FieldQueries), shard.Read(kind: FixedStaticContactWork.FieldSamples),
+            shard.Read(kind: FixedStaticContactWork.FieldBounds));
 
         foreach (ref readonly var volume in volumes) {
             Descend(boxes: colliders.Boxes, candidates: in candidates, colliders: colliders.Colliders, swept: in swept,
@@ -682,6 +686,8 @@ public readonly record struct FixedStaticContactSolver(FixedQ4816 ContactSkin, F
             Descend(boxes: dynamicColliders.Boxes, candidates: in dynamicCandidates, colliders: dynamicColliders.Colliders, swept: in swept,
                 frames: dynamicColliders.Frames, met: ref met, nearest: ref nearest, orientation: in orientation, position: in position, up: in up, volume: in volume);
         }
+        FixedStaticContactWork.Process.CountSupportField(queries: (shard.Read(kind: FixedStaticContactWork.FieldQueries) - queries),
+            samples: (shard.Read(kind: FixedStaticContactWork.FieldSamples) - samples), bounds: (shard.Read(kind: FixedStaticContactWork.FieldBounds) - bounds));
         descent = (met ? nearest : FixedQ4816.Zero);
         return met;
     }

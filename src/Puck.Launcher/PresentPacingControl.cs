@@ -31,7 +31,7 @@ public sealed class PresentPacingControl {
     /// <summary>Initializes the control with the boot target rate.</summary>
     /// <param name="initialTargetHertz">The seed target rate in Hz, or <see langword="null"/> for automatic display pacing.</param>
     /// <param name="unboundedCapable">Whether the window boots able to present unbounded (<see cref="UnboundedCapable"/>); a
-    /// control that is begins unbounded.</param>
+    /// control begins paced either way.</param>
     public PresentPacingControl(double? initialTargetHertz, bool unboundedCapable = false) {
         var targetHertz = (initialTargetHertz ?? 0.0);
 
@@ -46,7 +46,6 @@ public sealed class PresentPacingControl {
         }
 
         m_targetHertz = targetHertz;
-        m_unbounded = (unboundedCapable ? 1 : 0);
         UnboundedCapable = unboundedCapable;
     }
 
@@ -54,7 +53,7 @@ public sealed class PresentPacingControl {
     /// <see cref="SetUnbounded"/> can remove the present timer and the refresh wait without recreating anything.</summary>
     public bool UnboundedCapable { get; }
     /// <summary>Gets whether the window presents unbounded: no present timer and no refresh wait, so a frame starts the moment
-    /// the previous one is queued. A control that is <see cref="UnboundedCapable"/> begins so; lockstep frames
+    /// the previous one is queued. Every control begins paced, so a boot and its warm-up run as a player's do; lockstep frames
     /// (<see cref="TickLocked"/>) are paced by ticks whatever this reads.</summary>
     public bool Unbounded => (Volatile.Read(location: ref m_unbounded) != 0);
     /// <summary>Gets whether a benchmark play holds the presentation mode, which <see cref="SetUnbounded"/> then refuses to

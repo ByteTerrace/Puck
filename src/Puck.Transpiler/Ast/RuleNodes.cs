@@ -69,7 +69,9 @@ public sealed partial record WorkflowStepNode(
     Line,
     Column
 );
-/// <summary><c>workflow name { step ... repeatStep ... forEachStep ... }</c>. A declarative staged workflow.</summary>
+/// <summary><c>workflow name [until gate] { step ... repeatStep ... forEachStep ... }</c>. A declarative staged
+/// workflow. <see cref="UntilCondition"/> disarms it, as <c>stabilize</c>'s does: while the gate holds no step runs and
+/// the cursor goes back to the first step.</summary>
 public sealed partial record WorkflowNode(
     string Name,
     [property: SyntaxBody(nameof(WorkflowNode.Undo))] IReadOnlyList<WorkflowStepNode> Steps,
@@ -78,7 +80,8 @@ public sealed partial record WorkflowNode(
     int Line = 1,
     int Column = 1,
     ExpressionNode? Undo = null,
-    ExpressionNode? NameExpression = null
+    ExpressionNode? NameExpression = null,
+    PredicateNode? UntilCondition = null
 ) : StatementNode(
     Offset,
     Length,

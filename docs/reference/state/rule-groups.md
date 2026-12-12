@@ -131,9 +131,23 @@ described in [What a turn is](#what-a-turn-is).
 
 A group carries `RuleNeeds` read off its trigger, the same way a rule does, so a
 host admits it with `RuleNeeds.Admit` and refuses a trigger naming a facet the
-host doesn't serve before evaluation starts. In `.puck`, `stabilize` spells its
-trigger with `until`. `workflow` has no trigger spelling; a `ruleGroups` entry
-written in the document's explicit form can carry one.
+host doesn't serve before evaluation starts. In `.puck`, both blocks spell their
+trigger with `until`, which lowers to the gate's negation: the group runs until
+the gate holds. A workflow whose cycle must not outlive what it serves (a sight
+or a plan that runs only while a match is in play) names that with `until`, so
+a new match starts every cycle at its first step:
+
+```puck
+workflow sight until phase != 3 {
+  step wake {
+    when $tick >= sightAt
+    sightAt = $tick + 12
+  }
+  step look {
+    transform boardDistance(row: sight, cost: open, goals: own, limit: 6, unreached: -1)
+  }
+}
+```
 
 ## Group progress is simulation state
 
@@ -379,7 +393,6 @@ reserves), so author a `capacity` on the rows a turn owns.
 
 - A rule belongs to at most one group, and a group holds at most 256 members.
 - A fixpoint group runs one pass per tick, so a long cascade takes many ticks.
-- `workflow` has no `.puck` trigger spelling.
 - Turn undo restores arena rows only. Latches, group progress, the clock, host
   state, and irreversible effects stay as they are.
 - A rewind can't run inside a scope or inside a search judge.

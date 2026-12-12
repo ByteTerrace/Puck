@@ -970,7 +970,7 @@ public sealed partial class WorldPopulation {
                 arrival = default;
             }
             if (expiry == WorldReconnectExpiry.Arrival) {
-                body.Pose(position: arrival.Position, yawRadians: arrival.YawRadians, pitchRadians: FixedQ4816.Zero, rollRadians: FixedQ4816.Zero);
+                _ = PoseArrival(index: index, position: arrival.Position, yawRadians: arrival.YawRadians, pitchRadians: FixedQ4816.Zero, rollRadians: FixedQ4816.Zero);
                 body.SetHome(home: arrival.Position);
                 body.WakeUp();
             }
@@ -1268,7 +1268,7 @@ public sealed partial class WorldPopulation {
     /// <paramref name="dynamicState"/> carries the perceivable subset <see cref="WorldBody.CaptureTransferState"/>
     /// read off the departed body before <see cref="TryDetachSeatForTransfer"/> discarded it — velocity, a live dash
     /// overlay, and in-flight timed-press state (see that struct's own remarks for exactly what and why). It is
-    /// applied via <see cref="WorldBody.ApplyTransferState"/> after <see cref="WorldBody.Pose(FixedVector3, FixedQ4816, FixedQ4816, FixedQ4816)"/>
+    /// applied via <see cref="WorldBody.ApplyTransferState"/> after <see cref="WorldBody.Pose(FixedVector3, FixedQ4816, FixedQ4816, FixedQ4816, bool)"/>
     /// below — the abort-refire invariant's own ordering: <c>Pose</c> is the same hard-teleport commit
     /// <see cref="WorldBody.Reconcile"/> and every other discontinuity in this engine routes through
     /// (<see cref="WorldBody.FixedPreviousPosition"/> collapses to the landing point, so the restored body's own

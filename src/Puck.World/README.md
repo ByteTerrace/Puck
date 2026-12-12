@@ -2890,8 +2890,9 @@ not. The procedure is in
 the `puck-world` skill's
 [captures reference](../../.claude/skills/puck-world/references/running.md#tick-exact-debug-capture).
 
-`--unbounded-presentation` boots a window with immediate presentation and no present timer or refresh wait
-(`PresentPacingControl.UnboundedCapable`). `world.unbounded off|on` then turns that switch
+`--unbounded-presentation` boots a window with immediate presentation that begins paced
+(`PresentPacingControl.UnboundedCapable`). `world.unbounded on|off` then removes or restores the present timer and the
+refresh wait
 (`PresentPacingControl.SetUnbounded`) while the World runs. It refuses on a window booted without the flag, naming how
 to boot one, and while a benchmark play holds the mode. A pass or tree timing at a pose is read with the switch on,
 since a paced queue idles between frames and the passes cost more for the frames after an idle gap.

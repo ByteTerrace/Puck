@@ -809,7 +809,7 @@ public sealed partial class WorldRuleHost {
             } else {
                 var yaw = ((effect.Yaw is { } posedYaw) ? (frameYaw + posedYaw) : body.FixedYaw);
 
-                body.Pose(position: position, yawRadians: yaw, pitchRadians: effect.Pitch, rollRadians: effect.Roll);
+                _ = Host.Population.PoseArrival(index: index, keepVelocity: effect.KeepVelocity, pitchRadians: effect.Pitch, position: position, rollRadians: effect.Roll, yawRadians: yaw);
             }
         }
         return true;
@@ -859,12 +859,8 @@ public sealed partial class WorldRuleHost {
             return true;
         }
 
-        body.Pose(
-            pitchRadians: pose.PitchRadians,
-            position: pose.Position,
-            rollRadians: pose.RollRadians,
-            yawRadians: pose.YawRadians
-        );
+        _ = Host.Population.PoseArrival(index: bodyIndex, keepVelocity: effect.KeepVelocity, pitchRadians: pose.PitchRadians, position: pose.Position,
+            rollRadians: pose.RollRadians, yawRadians: pose.YawRadians);
         if (Host.Output.HasNarrationSink) {
             Host.Output.Narrate(
                 channel: "world.rule",

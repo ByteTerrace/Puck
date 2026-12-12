@@ -16,8 +16,8 @@ public sealed class LauncherOptions {
     /// already pinned to simulation ticks.</summary>
     public bool Unpaced { get; init; }
     /// <summary>Gets whether the window boots able to present unbounded, with no present timer and no refresh wait
-    /// (<see cref="PresentPacingControl.UnboundedCapable"/>); it begins so, and <see cref="PresentPacingControl.SetUnbounded"/>
-    /// turns it off and on.</summary>
+    /// (<see cref="PresentPacingControl.UnboundedCapable"/>); it begins paced, and <see cref="PresentPacingControl.SetUnbounded"/>
+    /// turns unbounded presentation on and off.</summary>
     public bool UnboundedCapable { get; init; }
     /// <summary>Gets the target render rate in Hz, or <see langword="null"/> for automatic display-aware pacing. Defaults to 60.</summary>
     public double? TargetRenderRate { get; init; } = 60.0;

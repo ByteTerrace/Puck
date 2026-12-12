@@ -143,12 +143,15 @@ public sealed class HostFrameRecording {
 
     /// <summary>Creates a recording.</summary>
     /// <param name="capacity">The most iterations to hold, at most <see cref="MaxCapacity"/>.</param>
-    public HostFrameRecording(int capacity) {
+    /// <param name="reserve">Iterations to reserve before the first sample, up to capacity.</param>
+    public HostFrameRecording(int capacity, int reserve = InitialStorage) {
+        ArgumentOutOfRangeException.ThrowIfLessThan(value: reserve, other: 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(value: capacity, other: 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(value: capacity, other: MaxCapacity);
 
         Capacity = capacity;
-        m_samples = new HostFrameSample[Math.Min(val1: capacity, val2: InitialStorage)];
+        m_samples = new HostFrameSample[Math.Min(val1: capacity, val2: reserve)];
+        _ = m_worlds.EnsureCapacity(capacity: m_samples.Length);
     }
 
     /// <summary>Gets the most iterations the recording holds.</summary>

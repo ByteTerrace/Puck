@@ -43,13 +43,15 @@ public sealed record WorldPlacementShift(
             : FixedQ4816.Zero);
     }
     /// <summary>Returns the offset a presentation shows: each member's presented value through <paramref name="read"/>.</summary>
+    /// <typeparam name="T">The source of presented values.</typeparam>
+    /// <param name="source">The source passed to each read.</param>
     /// <param name="read">Reads one member's presented value.</param>
     /// <returns>The offset, in metres.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="read"/> is <see langword="null"/>.</exception>
-    public Vector3 PresentedOffset(Func<BindableScalar, float> read) {
+    public Vector3 PresentedOffset<T>(T source, Func<T, BindableScalar, float> read) {
         ArgumentNullException.ThrowIfNull(argument: read);
 
-        return new Vector3(x: ((X is { } x) ? read(arg: x) : 0f), y: ((Y is { } y) ? read(arg: y) : 0f), z: ((Z is { } z) ? read(arg: z) : 0f));
+        return new Vector3(x: ((X is { } x) ? read(source, x) : 0f), y: ((Y is { } y) ? read(source, y) : 0f), z: ((Z is { } z) ? read(source, z) : 0f));
     }
     /// <summary>Returns each member the facet authors, with its name, for validation.</summary>
     /// <returns>The authored members, X first.</returns>

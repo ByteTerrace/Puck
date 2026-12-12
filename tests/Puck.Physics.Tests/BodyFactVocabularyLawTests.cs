@@ -76,7 +76,7 @@ public sealed class BodyFactVocabularyLawTests {
         );
         Assert.Equal(
             actual: BodyFactVocabulary.Describe(facts: BodyFacts.All),
-            expected: "grounded|airborne|rising|falling|inmedium|atmediumband|holdingunwalkable|unsupported|resting|weightless"
+            expected: "grounded|airborne|rising|falling|inmedium|atmediumband|holdingunwalkable|unsupported|resting|weightless|carrying|carried"
         );
     }
 }

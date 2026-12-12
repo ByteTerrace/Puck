@@ -25,6 +25,7 @@ public sealed partial class SdfWorldPasses {
         SdfWorldPackage.Parts.GlassClear or SdfWorldPackage.Parts.Glass or SdfWorldPackage.Parts.GlassTiles or SdfWorldPackage.Parts.GlassProbes or SdfWorldPackage.Parts.GlassShade => DrawScope.Glass,
         _ => DrawScope.Mesh,
     };
+    internal static bool UsesGlassScope(string? part) => (DrawScopeOf(part: part) == DrawScope.Glass);
 
     /// <summary>Returns the cull a raster pass of a view draws under: the view's frustum, and every draw while the frame
     /// culls nothing. The recording and the pass's motion scope both take it from here, so the scope judges a change by the
@@ -73,7 +74,7 @@ public sealed partial class SdfWorldPasses {
             return drawn.Revision;
         }
 
-        var index = view.IndexIn(frame: frame);
+        var index = view.View;
         var cull = (((drawn.Width != 0) && (drawn.Height != 0))
             ? CullOf(frame: frame, height: drawn.Height, view: index, width: drawn.Width)
             : SdfMeshCull.None);

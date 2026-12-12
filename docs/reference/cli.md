@@ -3467,13 +3467,16 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   process account admitted against, and its `topology` object names the authority endpoint the seat's body stood in
   and whether that is `in-process` or `remote`. The profile is one of the report's conditions, so a comparison sets
   runs under different profiles apart.
-- **Pace.** A run is display-paced with the ordinary lighting budget; nothing in it pauses, settles or waits, and the run
-  turns lockstep presentation off at its start and records that it did. For a throughput reading, `--uncapped`
-  boots the windowed World with `--unbounded-presentation`, which is immediate presentation and unbounded pacing
-  (an operator's World takes it from `puck_world_start`'s `unbounded` and switches it with `world.unbounded`). The host waits for neither a timer
-  nor a refresh and uses no display grid. The lighting and render scale budgets stand, and the graph counts
-  content rates by elapsed presentation time. Device and swapchain backpressure still apply. The run records
-  `pacing` and `presentMode` in its conditions. Selecting immediate presentation alone keeps ordinary display pacing.
+- **Pace.** The host normally follows the display. The run turns lockstep presentation off and
+  records that it did. `--uncapped` boots the windowed World with `--unbounded-presentation`
+  (immediate presentation that begins paced) and removes the timer and refresh waits only while
+  the measured route records (`settled required`). Boot and warm-up stay paced, and the end of
+  the recording restores the mode that stood before it. An operator's World takes the same
+  flag from `puck_world_start`'s `unbounded` and switches the mode itself with `world.unbounded`,
+  which refuses while a run plays. An iteration without a present always waits. Unbounded, the
+  graph counts content rates by elapsed presentation time. The lighting and render scale
+  budgets stand. Device and swapchain backpressure still apply. The report gives `pacing` and
+  `presentMode`.
   `--timeout-seconds` (default 600) is the run's wall-time limit: a run that passes it, that `world.benchmark stop` ends,
   or whose World shuts down, drops its armed lines, lets go the controls its lines left held and writes a partial report
   that names the reason, lists every requested loop and marks each chapter ended, unfinished or unreached. The verb itself
@@ -3497,8 +3500,14 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   sampled position, its phase split and its collections), each GPU pass's mean and maximum (`gpu`: the rolling window mean
   `world.gpu-timing` prints, sampled every 30 ticks), and the queue breakdown. The `queue/` rows use the same
   consecutive frame pairs. The `end-to-end` interval between frame ends sums `passes`, `upload`, `background`,
-  `unmarked` (time inside a node's submission outside its timed passes) and `idle-upper-bound` (gaps between
-  measured submissions, which can also include presentation and waits). Each chapter lists its `frameThread` parts with the bytes each part allocated on the thread
+  `unmarked` (time within the nodes' first and last marks outside their timed passes) and `idle-upper-bound`
+  (gaps between measured submissions, which can also include presentation and waits). A joint interleaves several
+  nodes' stages, so their overlapping spans count once. Each chapter counts dispatch and draw commands at graph
+  submission, including each indirect command once. The summary divides these counts and instance records written
+  by recorded frames.
+  The separate samples of completed work can include generated draws and a held view's last submission.
+  `frames.allocatedBytesPerIteration` covers the process. `frameThread` reports the thread's own
+  `allocatedBytes`, `allocatedBytesPerIteration`, `allocatingIterations` and the bytes each part allocated on the thread
   that ran it (`partsBytes`, totals over the chapter, which `summary.md` lists per iteration), and the change across the
   chapter of each
   `world.residency` degradation count, the `render.record`, `gpu.queue`, `gpu`, `sdf`, `world.field-queries`,

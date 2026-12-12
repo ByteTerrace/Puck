@@ -15,6 +15,15 @@
 #ifndef PASSES_SDF_VIEWS_TILE_HLSLI
 #define PASSES_SDF_VIEWS_TILE_HLSLI
 
+#ifdef SDF_VIEWS_QUARTER
+#define SDF_LIGHT_TILES_PER_GROUP SDF_SHADE_QUARTER_TILES
+#define SDF_LIGHT_TILE_LANES 16u
+#else
+#define SDF_LIGHT_TILES_PER_GROUP 1u
+#define SDF_LIGHT_TILE_LANES 64u
+#endif
+static uint sdfViewsTileSlot = 0u;
+static bool sdfViewsTileActive = true;
 #define SDF_VIEWS_TILE_LANES (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)
 
 // The edge search's tile and its seeds' masks: each line of the tile (a row, then a column) holds one mask a class of the
@@ -35,7 +44,12 @@
 
 // The filter's window: a position and occlusion word (four words) an entry, then its decoded normal and shadows (five
 // words) (sdfViewsFilterLoad).
+// The compact tile's four centres span seven positions, so their taps cover ten.
+#ifdef SDF_VIEWS_QUARTER
+#define SDF_VIEWS_FILTER_WINDOW_EDGE (SDF_VISIBILITY_GROUP_EDGE + 2u)
+#else
 #define SDF_VIEWS_FILTER_WINDOW_EDGE (SDF_VISIBILITY_GROUP_EDGE + 3u)
+#endif
 #define SDF_VIEWS_FILTER_WINDOW_ENTRIES (SDF_VIEWS_FILTER_WINDOW_EDGE * SDF_VIEWS_FILTER_WINDOW_EDGE)
 #define SDF_VIEWS_FILTER_REST_BASE (4u * SDF_VIEWS_FILTER_WINDOW_ENTRIES)
 #define SDF_VIEWS_FILTER_REST_WORDS 5u
@@ -48,7 +62,13 @@
 #define SDF_VIEWS_TILE_WORDS SDF_VIEWS_TILE_MAX(SDF_VIEWS_EDGE_PHASE_WORDS, SDF_VIEWS_TILE_MAX(SDF_VIEWS_FILTER_PHASE_WORDS, SDF_VIEWS_LIGHT_PHASE_WORDS))
 
 #if defined(SDF_VIEWS_PASS) && !defined(SDF_VIEWS_BINNED)
+#ifdef SDF_VIEWS_QUARTER
+// There is no edge search in this kernel. The lists reuse the windows after their last barrier.
+groupshared uint sdfViewsWindows[SDF_LIGHT_TILES_PER_GROUP][SDF_VIEWS_FILTER_PHASE_WORDS];
+#define sdfViewsTile sdfViewsWindows[sdfViewsTileSlot]
+#else
 groupshared uint sdfViewsTile[SDF_VIEWS_TILE_WORDS];
+#endif
 #endif
 
 #endif

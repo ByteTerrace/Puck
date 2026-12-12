@@ -110,11 +110,8 @@ public static partial class ProcessInspection {
     /// <exception cref="InvalidOperationException">The platform cannot read the process's start.</exception>
     public static long StartTicks(int processId) {
         if (OperatingSystem.IsLinux()) {
-            // The kernel reports /proc start times in USER_HZ ticks, fixed at 100 a second.
-            const long TicksPerClockTick = (TimeSpan.TicksPerSecond / 100L);
-
             try {
-                return (long.Parse(provider: CultureInfo.InvariantCulture, s: StatFields(processId: processId)[19]) * TicksPerClockTick);
+                return LinuxStat(processId: processId).Started;
             } catch (Exception exception) when ((exception is FileNotFoundException or DirectoryNotFoundException)) {
                 throw new ArgumentException(message: $"Process {processId.ToString(provider: CultureInfo.InvariantCulture)} is not running.", paramName: nameof(processId), innerException: exception);
             } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or FormatException or IndexOutOfRangeException)) {
@@ -134,12 +131,30 @@ public static partial class ProcessInspection {
     /// <exception cref="System.ComponentModel.Win32Exception">The system will not let this process read it.</exception>
     public static long StartTicks(System.Diagnostics.Process process) =>
         (OperatingSystem.IsLinux() ? StartTicks(processId: process.Id) : process.StartTime.ToUniversalTime().Ticks);
-    // The fields of /proc/<pid>/stat after the command name, which may hold spaces and parentheses, so they are read after its
-    // last ')': index 0 is the state (field 3), 1 the parent id (field 4), 19 the start (field 22).
-    private static string[] StatFields(int processId) {
-        var stat = File.ReadAllText(path: $"/proc/{processId.ToString(provider: CultureInfo.InvariantCulture)}/stat");
+    // Read identity, parent and CPU from a single stat record. A second /proc read could belong to a recycled pid.
+    // The command may contain spaces, parentheses and newlines. Field 3 starts after the final closing parenthesis.
+    internal static (int Parent, long Started, double CpuSeconds, string? Name) LinuxStat(int processId, bool includeName = false) {
+        using var file = new ProcFile(path: $"/proc/{processId.ToString(provider: CultureInfo.InvariantCulture)}/stat", buffer: stackalloc byte[1024]);
 
-        return stat[(stat.LastIndexOf(value: ')') + 2)..].Split(separator: ' ');
+        _ = file.Read(row: out var stat, delimiter: 0);
+        var begin = stat.IndexOf((byte)'(');
+        var end = stat.LastIndexOf((byte)')');
+
+        if ((begin < 0) || (end <= begin)) { throw new FormatException(); }
+        var fields = stat[(end + 1)..];
+        var parent = 0;
+        ulong ticks = 0;
+
+        for (var index = 3; (index < 22); index++) {
+            var field = ProcFile.Field(ref fields);
+
+            if (index == 4) { parent = int.Parse(utf8Text: field, provider: CultureInfo.InvariantCulture); }
+            if (index is 14 or 15) { ticks += ulong.Parse(utf8Text: field, provider: CultureInfo.InvariantCulture); }
+        }
+        var start = long.Parse(utf8Text: ProcFile.Field(ref fields), provider: CultureInfo.InvariantCulture);
+        var name = (includeName ? System.Text.Encoding.UTF8.GetString(bytes: stat[(begin + 1)..end]) : null);
+
+        return (parent, (start * (TimeSpan.TicksPerSecond / HostProcessorTime.LinuxTicksPerSecond)), (ticks / HostProcessorTime.TicksPerSecond), name);
     }
     /// <summary>Reads a process's parent id, or -1 when it cannot be read.</summary>
     /// <param name="processId">The process to inspect.</param>
@@ -147,7 +162,7 @@ public static partial class ProcessInspection {
     public static unsafe int ParentId(int processId) {
         if (OperatingSystem.IsLinux()) {
             try {
-                return int.Parse(provider: CultureInfo.InvariantCulture, s: StatFields(processId: processId)[1]);
+                return LinuxStat(processId: processId).Parent;
             } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or FormatException or IndexOutOfRangeException)) {
                 return -1;
             }

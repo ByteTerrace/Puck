@@ -152,6 +152,7 @@ public static class WorldWindowFrustumFit {
         // row, the two documents and the apertures they resolve, so a call that finds the same inputs answers it again: a
         // nested window's viewer is its parent window's fit, read several times a frame by each window below it, and
         // without the answer kept every read would fit the whole chain above it again.
+        var gate = new Lock();
         FittedWindow? fitted = null;
 
         return () => {
@@ -165,8 +166,10 @@ public static class WorldWindowFrustumFit {
 
             var target = destination();
 
-            if ((Volatile.Read(location: ref fitted) is { } held) && held.Matches(destination: target, local: document, screen: row, viewer: in seen)) {
-                return held.Fit;
+            lock (gate) {
+                if ((fitted is { } held) && held.Matches(destination: target, local: document, screen: row, viewer: in seen)) {
+                    return held.Fit;
+                }
             }
 
             var apertures = Volatile.Read(location: ref last);
@@ -183,13 +186,13 @@ public static class WorldWindowFrustumFit {
                     ? new WorldWindowFit(Camera: camera, Window: window)
                     : null));
 
-            Volatile.Write(location: ref fitted, value: new FittedWindow(Destination: target, Fit: fit, Local: document, Screen: row, Viewer: seen));
+            lock (gate) { fitted = new FittedWindow(Destination: target, Fit: fit, Local: document, Screen: row, Viewer: seen); }
             return fit;
         };
     }
     // One fit FitFrom made, with the inputs it was made from: the documents and the row by reference (a revised one is a
     // new object), the viewer's camera by value.
-    private sealed record FittedWindow(WorldDefinition Local, WorldDefinition Destination, WorldScreen Screen, CameraSnapshot Viewer, WorldWindowFit? Fit) {
+    private readonly record struct FittedWindow(WorldDefinition Local, WorldDefinition Destination, WorldScreen Screen, CameraSnapshot Viewer, WorldWindowFit? Fit) {
         public bool Matches(WorldDefinition local, WorldDefinition destination, WorldScreen screen, in CameraSnapshot viewer) => (
             ReferenceEquals(objA: Local, objB: local) &&
             ReferenceEquals(objA: Destination, objB: destination) &&

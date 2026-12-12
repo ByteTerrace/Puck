@@ -29,46 +29,12 @@ public static partial class HostMemory {
     // A /proc/meminfo field in bytes, or null when the file or the field cannot be read.
     private static long? MemInfoBytes(ReadOnlySpan<byte> field, string path = "/proc/meminfo") {
         try {
-            using var stream = new FileStream(path: path, mode: FileMode.Open, access: FileAccess.Read, share: FileShare.ReadWrite, bufferSize: 1);
-            Span<byte> buffer = stackalloc byte[4096];
-            ReadOnlySpan<byte> view = buffer;
-            var held = 0;
+            using var file = new ProcFile(path: path, buffer: stackalloc byte[4096]);
 
-            while (true) {
-                var read = stream.Read(buffer: buffer[held..]);
-                var total = (held + read);
-                var start = 0;
-
-                while (true) {
-                    var slice = view.Slice(start: start, length: (total - start));
-                    var newline = slice.IndexOf(value: ((byte)'\n'));
-
-                    if ((newline < 0) && (read > 0)) { break; }
-
-                    var line = ((newline < 0) ? slice : slice[..newline]);
-
-                    start = ((newline < 0) ? total : (start + newline + 1));
-                    if (line.StartsWith(value: field)) {
-                        var rest = line[field.Length..];
-
-                        while (!rest.IsEmpty && ((rest[0] == ((byte)' ')) || (rest[0] == ((byte)'\t')))) { rest = rest[1..]; }
-                        var end = 0;
-                        while ((end < rest.Length) && (rest[end] >= ((byte)'0')) && (rest[end] <= ((byte)'9'))) { end++; }
-                        return ((end > 0) && System.Buffers.Text.Utf8Parser.TryParse(source: rest[..end], value: out long kilobytes, bytesConsumed: out _))
-                            ? (kilobytes * 1024L)
-                            : null;
-                    }
-                    if (start >= total) { break; }
-                }
-                if (read == 0) { return null; }
-                var leftover = (total - start);
-                if (leftover >= buffer.Length) {
-                    held = 0;
-                } else {
-                    view.Slice(start: start, length: leftover).CopyTo(destination: buffer);
-                    held = leftover;
-                }
+            while (file.Read(row: out var line)) {
+                if (line.StartsWith(value: field) && ProcFile.TryBytes(row: line[field.Length..], bytes: out var bytes)) { return bytes; }
             }
+            return null;
         } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
             return null;
         }
@@ -235,11 +201,15 @@ public static partial class HostMemory {
     // when the file is absent (no PSI in the kernel) or unreadable.
     private static double MemoryStallPercent(string path = "/proc/pressure/memory") {
         try {
-            foreach (var line in File.ReadLines(path: path)) {
-                if (!line.StartsWith(value: "some ", comparisonType: StringComparison.Ordinal)) { continue; }
-                foreach (var field in line.Split(separator: ' ')) {
-                    if (field.StartsWith(value: "avg10=", comparisonType: StringComparison.Ordinal)) {
-                        return (double.TryParse(s: field.AsSpan(start: 6), style: NumberStyles.Float, provider: CultureInfo.InvariantCulture, result: out var percent) ? percent : 0d);
+            using var file = new ProcFile(path: path, buffer: stackalloc byte[512]);
+
+            while (file.Read(row: out var line)) {
+                if (!ProcFile.Field(ref line).SequenceEqual("some"u8)) { continue; }
+                while (!line.IsEmpty) {
+                    var field = ProcFile.Field(ref line);
+
+                    if (field.StartsWith("avg10="u8)) {
+                        return (double.TryParse(utf8Text: field[6..], style: NumberStyles.Float, provider: CultureInfo.InvariantCulture, result: out var percent) ? percent : 0d);
                     }
                 }
             }
@@ -582,15 +552,15 @@ public static partial class HostMemory {
             try {
                 long rss = 0, anonymous = 0, swap = 0;
 
-                foreach (var line in File.ReadLines(path: "/proc/self/smaps_rollup")) {
-                    var parts = line.Split(options: StringSplitOptions.RemoveEmptyEntries, separator: ' ');
+                using var rollup = new ProcFile(path: "/proc/self/smaps_rollup", buffer: stackalloc byte[4096]);
 
-                    if ((parts.Length < 2) || !long.TryParse(provider: CultureInfo.InvariantCulture, result: out var kilobytes, s: parts[1], style: NumberStyles.None)) { continue; }
-                    switch (parts[0]) {
-                        case "Rss:": rss = (kilobytes * 1024); break;
-                        case "Anonymous:": anonymous = (kilobytes * 1024); break;
-                        case "Swap:": swap = (kilobytes * 1024); break;
-                    }
+                while (rollup.Read(row: out var line)) {
+                    var field = ProcFile.Field(ref line);
+
+                    if (!ProcFile.TryBytes(row: line, bytes: out var bytes)) { continue; }
+                    if (field.SequenceEqual("Rss:"u8)) { rss = bytes; }
+                    else if (field.SequenceEqual("Anonymous:"u8)) { anonymous = bytes; }
+                    else if (field.SequenceEqual("Swap:"u8)) { swap = bytes; }
                 }
 
                 return new(ImageBytes: 0, MappedBytes: Math.Max(val1: 0, val2: (rss - anonymous)), PrivateBytes: (anonymous + swap), PrivateCommitted: false, Regions: 0) {
@@ -619,23 +589,29 @@ public static partial class HostMemory {
         var resident = 0L;
         var (start, end, anonymous) = (0L, 0L, false);
 
-        foreach (var line in File.ReadLines(path: "/proc/self/smaps")) {
-            var parts = line.Split(options: StringSplitOptions.RemoveEmptyEntries, separator: ' ');
+        using var mappings = new ProcFile(path: "/proc/self/smaps");
 
-            if (parts.Length == 0) { continue; }
-            if (!parts[0].EndsWith(value: ':')) {
-                // A mapping's header: "start-end perms offset device inode [path]".
-                var range = parts[0].Split(separator: '-');
+        while (mappings.Read(row: out var line)) {
+            if (line.IsEmpty) { continue; }
+            if (line[0] is (>= (byte)'0' and <= (byte)'9') or (>= (byte)'a' and <= (byte)'f')) {
+                // A mapping's header starts with a lowercase hexadecimal range. A property such as "AnonHugePages:"
+                // or "VmFlags:" starts with a capital letter. Only a header can change the current mapping.
+                var range = ProcFile.Field(ref line);
+                var dash = range.IndexOf((byte)'-');
 
-                anonymous = ((parts.Length >= 5) && (range.Length == 2) && (parts[1].Length == 4) && (parts[1][0] == 'r') && (parts[1][1] == 'w') && (parts[1][3] == 'p') && (parts[4] == "0")
-                    && long.TryParse(provider: CultureInfo.InvariantCulture, result: out start, s: range[0], style: NumberStyles.AllowHexSpecifier)
-                    && long.TryParse(provider: CultureInfo.InvariantCulture, result: out end, s: range[1], style: NumberStyles.AllowHexSpecifier));
+                if (dash < 0) { continue; }
+                var perms = ProcFile.Field(ref line);
+                _ = ProcFile.Field(ref line); // offset
+                _ = ProcFile.Field(ref line); // device
+                anonymous = ((perms.Length == 4) && perms.StartsWith("rw"u8) && (perms[3] == (byte)'p') && ProcFile.Field(ref line).SequenceEqual("0"u8)
+                    && long.TryParse(utf8Text: range[..dash], provider: CultureInfo.InvariantCulture, result: out start, style: NumberStyles.AllowHexSpecifier)
+                    && long.TryParse(utf8Text: range[(dash + 1)..], provider: CultureInfo.InvariantCulture, result: out end, style: NumberStyles.AllowHexSpecifier));
                 continue;
             }
-            if (!anonymous || (parts[0] != "Rss:") || (parts.Length < 2) || !long.TryParse(provider: CultureInfo.InvariantCulture, result: out var kilobytes, s: parts[1], style: NumberStyles.None) || (kilobytes == 0L)) { continue; }
+            if (!anonymous || !line.StartsWith("Rss:"u8) || !ProcFile.TryBytes(row: line[4..], bytes: out var bytes) || (bytes == 0L)) { continue; }
             for (var address = ((start + (AllocatorProbeStride - 1L)) & ~(AllocatorProbeStride - 1L)); (address < end); address += AllocatorProbeStride) {
                 if (allocatorOwns(arg: ((nint)address))) {
-                    resident += (kilobytes * 1024L);
+                    resident += bytes;
                     break;
                 }
             }

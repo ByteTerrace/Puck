@@ -14,6 +14,8 @@ internal sealed class WorldScreenSlots(SdfSlotSeats seats) {
     private readonly HashSet<string> m_reconciled = new(StringComparer.Ordinal);
     private readonly List<string> m_gone = [];
     private IReadOnlyList<WorldScreen>? m_declared, m_derived;
+    private IReadOnlyDictionary<string, CompiledPlacementFrame>? m_packedFrames;
+    private int m_packedRevision;
 
     // The number of placements carrying local slabs.
     public int Count => m_slots.Count;
@@ -49,10 +51,15 @@ internal sealed class WorldScreenSlots(SdfSlotSeats seats) {
         }
     }
     public void Pack(IReadOnlyDictionary<string, CompiledPlacementFrame> frames, DynamicTransform[] transforms, SdfMovedTransforms moved) {
+        // The frame table belongs to one immutable placement compilation. A replay of that compilation
+        // needs its rows again only after a seat transfer or when the composition parked the table.
+        if (!moved.Everything && (Revision == m_packedRevision) && ReferenceEquals(frames, m_packedFrames)) { return; }
         foreach (var (parent, index) in m_slots) {
             var frame = frames[parent];
             var pose = new DynamicTransform(frame.Position, frame.Rotation) { Scale = frame.Scale, MaterialScale = frame.Scale };
             moved.Commit(start: index, count: 1, moved: SdfMovedTransforms.Write(transforms, index, pose), reseat: false);
         }
+        m_packedFrames = frames;
+        m_packedRevision = Revision;
     }
 }

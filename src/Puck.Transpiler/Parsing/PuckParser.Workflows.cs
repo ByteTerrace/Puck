@@ -19,37 +19,7 @@ public static partial class PuckParser {
         var nameExpression = (nameSpelling.Expression as InterpolatedStringNode);
         var name = ((nameExpression is null) ? rawName : string.Empty);
 
-        ExpressionNode? maxPasses = null;
-        ExpressionNode? undo = null;
-        PredicateNode? untilCondition = null;
-
-        SkipWhiteSpace(context: context);
-        while (!cursor.Eof && (cursor.Current != '{')) {
-            if (TryMatchKeyword(context: context, keyword: "maxPasses")) {
-                SkipWhiteSpace(context: context);
-                if (TryConsume(c: '(', context: context)) {
-                    maxPasses = ParseExpression(context: context);
-                    SkipWhiteSpace(context: context);
-                    if (!TryConsume(c: ')', context: context)) {
-                        throw CreateException(context: context, message: $"Expected ')' after maxPasses in stabilize '{name}'");
-                    }
-                } else if (TryConsume(c: ':', context: context) || TryConsume(c: '=', context: context)) {
-                    maxPasses = ParseExpression(context: context);
-                }
-            } else if (TryMatchKeyword(context: context, keyword: "undo")) {
-                if (undo is not null) {
-                    throw CreateException(context: context, message: "An undo modifier may be declared only once");
-                }
-                undo = ParseUndoModifier(context: context);
-            } else if (TryMatchKeyword(context: context, keyword: "until")) {
-                SkipWhiteSpace(context: context);
-                untilCondition = ParseGate(context: context, diagnostics: diagnostics);
-            } else {
-                break;
-            }
-            SkipWhiteSpace(context: context);
-        }
-
+        var (maxPasses, undo, untilCondition) = ParseGroupHeader(context: context, diagnostics: diagnostics, keyword: "stabilize", name: name, passes: true);
         var statements = ParseRuleScopeStatementsBlock(
             blockKind: "stabilize",
             context: context,
@@ -82,13 +52,8 @@ public static partial class PuckParser {
         var nameExpression = (nameSpelling.Expression as InterpolatedStringNode);
         var name = ((nameExpression is null) ? rawName : string.Empty);
 
-        SkipWhiteSpace(context: context);
-        ExpressionNode? undo = null;
+        var (_, undo, untilCondition) = ParseGroupHeader(context: context, diagnostics: diagnostics, keyword: "workflow", name: name, passes: false);
 
-        if (TryMatchKeyword(context: context, keyword: "undo")) {
-            undo = ParseUndoModifier(context: context);
-            SkipWhiteSpace(context: context);
-        }
         if (!TryConsume(c: '{', context: context)) {
             throw CreateException(context: context, message: $"Expected '{{' starting body for workflow '{name}'");
         }
@@ -120,8 +85,53 @@ public static partial class PuckParser {
             NameExpression: nameExpression,
             Offset: startOffset,
             Steps: steps,
-            Undo: undo
+            Undo: undo,
+            UntilCondition: untilCondition
         );
+    }
+    // A rule group's header modifiers, in any order, up to its body's brace: `undo(…)` and `until Gate` for both groups,
+    // and `maxPasses(n)` (or `maxPasses: n`) where the group takes a pass ceiling. Each may be written once.
+    private static (ExpressionNode? MaxPasses, ExpressionNode? Undo, PredicateNode? Until) ParseGroupHeader(ParseContext context, DiagnosticBag? diagnostics,
+        string keyword, string name, bool passes) {
+        var cursor = context.Scanner.Cursor;
+        ExpressionNode? maxPasses = null;
+        ExpressionNode? undo = null;
+        PredicateNode? untilCondition = null;
+
+        SkipWhiteSpace(context: context);
+        while (!cursor.Eof && (cursor.Current != '{')) {
+            if (passes && TryMatchKeyword(context: context, keyword: "maxPasses")) {
+                if (maxPasses is not null) {
+                    throw CreateException(context: context, message: $"A maxPasses modifier may be declared only once in {keyword} '{name}'");
+                }
+                SkipWhiteSpace(context: context);
+                if (TryConsume(c: '(', context: context)) {
+                    maxPasses = ParseExpression(context: context);
+                    SkipWhiteSpace(context: context);
+                    if (!TryConsume(c: ')', context: context)) {
+                        throw CreateException(context: context, message: $"Expected ')' after maxPasses in {keyword} '{name}'");
+                    }
+                } else if (TryConsume(c: ':', context: context) || TryConsume(c: '=', context: context)) {
+                    maxPasses = ParseExpression(context: context);
+                }
+            } else if (TryMatchKeyword(context: context, keyword: "undo")) {
+                if (undo is not null) {
+                    throw CreateException(context: context, message: "An undo modifier may be declared only once");
+                }
+                undo = ParseUndoModifier(context: context);
+            } else if (TryMatchKeyword(context: context, keyword: "until")) {
+                if (untilCondition is not null) {
+                    throw CreateException(context: context, message: $"An until gate may be declared only once in {keyword} '{name}'");
+                }
+                SkipWhiteSpace(context: context);
+                untilCondition = ParseGate(context: context, diagnostics: diagnostics);
+            } else {
+                break;
+            }
+            SkipWhiteSpace(context: context);
+        }
+
+        return (maxPasses, undo, untilCondition);
     }
     private static ExpressionNode ParseUndoModifier(ParseContext context) {
         SkipWhiteSpace(context: context);

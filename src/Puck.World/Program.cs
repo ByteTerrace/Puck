@@ -77,7 +77,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         Description = "Override the swapchain presentation algorithm: vsync, mailbox, immediate, or adaptive. Absent uses the world document's host.presentMode.",
     };
     var unboundedOption = new Option<bool>(name: "--unbounded-presentation") {
-        Description = "Boot a window able to present unbounded: immediate presentation, beginning with no present timer and no refresh wait, so a reading of the frame's GPU work never sees the queue idle between frames. world.unbounded turns it off and on while the World runs. Requires a window with immediate presentation.",
+        Description = "Boot a window able to present unbounded: immediate presentation that begins paced, as a player's window is. world.unbounded on removes the present timer and the refresh wait while the World runs, so a reading of the frame's GPU work never sees the queue idle between frames, and a measured benchmark play does the same for its span. Requires a window with immediate presentation.",
     };
     var worldOption = new Option<string?>(name: "--world") {
         DefaultValueFactory = static _ => null,

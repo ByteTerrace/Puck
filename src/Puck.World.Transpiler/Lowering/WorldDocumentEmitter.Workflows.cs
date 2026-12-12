@@ -10,7 +10,9 @@ public static partial class WorldDocumentEmitter {
     /// steps into <c>rules</c>.</summary>
     /// <remarks>Each <c>step</c>'s body is a rule body, lowered as one rule named
     /// <c>&lt;workflow&gt;$&lt;step&gt;</c>; the steps are the cursor's order and the last one is terminal. A step
-    /// declaring <c>skip</c> advances the cursor past its own refusal instead of stalling on it.
+    /// declaring <c>skip</c> advances the cursor past its own refusal instead of stalling on it. An <c>until</c> gate
+    /// lowers, as <c>stabilize</c>'s does, to the group's trigger as that gate's negation: while it holds, no step runs
+    /// and the cursor returns to the first step.
     /// <c>repeatStep</c> and <c>forEachStep</c> are refused: a staged cursor advances on a committed firing and
     /// carries neither a repeat nor an iteration of its own.</remarks>
     private static void LowerWorkflow(
@@ -154,6 +156,15 @@ public static partial class WorldDocumentEmitter {
 
         if (workflowNode.Undo is { } undo) {
             group["undo"] = LowerExpression(expr: undo, fieldKey: "undo", scope: scope);
+        }
+        if (workflowNode.UntilCondition is { } until) {
+            group["trigger"] = new JsonObject {
+                ["$type"] = JsonValue.Create(value: "not"),
+                ["predicate"] = LowerPredicate(
+                    node: until,
+                    scope: scope
+                ),
+            };
         }
         AppendRuleGroup(
             group: group,
