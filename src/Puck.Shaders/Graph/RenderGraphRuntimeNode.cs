@@ -124,6 +124,7 @@ public sealed class RenderGraphRuntimeNode : IRenderRoot, ICaptureRequestTarget 
                     Seal = m_seal,
                     Steps = rendered.Steps,
                     StepsNext = rendered.StepsNext,
+                    UnboundedPresentation = rendered.UnboundedPresentation,
                 }
             );
 

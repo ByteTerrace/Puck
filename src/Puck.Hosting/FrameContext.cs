@@ -32,8 +32,8 @@ namespace Puck.Hosting;
 /// <param name="StepTicks">The fixed update period in engine ticks; the render interpolation denominator.</param>
 /// <param name="TargetWidth">The pixel width the parent is asking this node to fill.</param>
 /// <param name="TargetHeight">The pixel height the parent is asking this node to fill.</param>
-/// <param name="DisplayHertz">The presented frames a second the host paces the display at, or zero when it is unknown
-/// or unbounded, such as offscreen. Presentation only: a render graph counts a rate source's cadence in these frames.</param>
+/// <param name="DisplayHertz">The display target used to budget presentation, or zero if unknown or offscreen.
+/// An unbounded benchmark keeps that budget and measures cadence by elapsed time.</param>
 /// <param name="GridHertz">The rate presented frames land on a whole number of steps of, which a rated update's period
 /// rounds to (<see cref="PresentationRate"/>): a fixed display signal's refresh rate, or the simulation's tick rate under
 /// lockstep; zero when frames land at any time, as on a variable-refresh display, or when the display is unknown.</param>
@@ -57,6 +57,8 @@ public readonly record struct FrameContext(
 ) {
     /// <summary>Gets the frame's delivery latch, which every provenance read in the frame decides against.</summary>
     public DeliveryLatch Latch { get; init; }
+    /// <summary>Gets whether a throughput measurement runs the window without a timer or refresh wait.</summary>
+    public bool UnboundedPresentation { get; init; }
     /// <summary>Gets whether the frame's host iteration ran a simulation step: <see cref="DeltaTicks"/> above zero.</summary>
     public bool Steps => (DeltaTicks > 0UL);
     /// <summary>Gets the seconds the simulation advances this frame (<see cref="DeltaTicks"/> as seconds).</summary>
