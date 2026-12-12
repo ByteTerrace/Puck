@@ -2713,6 +2713,8 @@ Values: `travelCurves`, `stridePaces`, `gaitCurves`, `mantleCurves`, `turnAround
 | `press(action, seconds)` |  |
 | `consoleLine(text)` |  |
 | `tap(channel, seconds = 0.1)` | A console press of 'channel' at full strength for 'seconds', as a pad's button press is. |
+| `panTo(point, pace = "walk", within = 0.6)` | A glide of an overhead view ('panSeatProgram' in seat-programs.puck) straight to a point, with no path planned: the view hovers over whatever lies below it. |
+| `wheel(notches)` | A turn of the mouse wheel by 'notches' through the seat's own bindings, one line a notch so a wheel that takes one notch a sample counts the same: forward (positive) brings an orbit camera nearer, backward (negative) takes it farther. |
 
 ## scatter.puck
 
@@ -2740,6 +2742,7 @@ Values: `travelCurves`, `stridePaces`, `gaitCurves`, `mantleCurves`, `turnAround
 
 | Declaration | What it does |
 |---|---|
+| `panSeatProgram(name = "panner", brake = 30)` | The overhead seat's hands (overhead.puck): the left stick glides the view's focus toward a route's next point in the frame of a camera that is never turned, as a strategy player pans over one heading, and Left Shift is held through the 'run' pace. |
 | `flightSeatProgram(name = "flier", brake = 10, band = 3)` | The walk-and-fly seat program: a player's hands on the standard controls, on foot and in the air, whatever carries the body up (a jetpack, a ship it boards). |
 
 ## shading.puck
