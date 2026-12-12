@@ -174,6 +174,9 @@ public sealed partial class SdfFieldEvaluator {
             FixedInterval? distance = null;
 
             foreach (var region in mask.Regions) {
+                // A box wholly past the region's band end reads its outside there (ReliefRegionFixed.Far).
+                if (region.Far(box: q)) { continue; }
+
                 var u = new IntervalVector3(X: (q.X - TableValue(inexact: region.Inexact, value: region.Origin.X)), Y: (q.Y - TableValue(inexact: region.Inexact, value: region.Origin.Y)), Z: (q.Z - TableValue(inexact: region.Inexact, value: region.Origin.Z)));
 
                 if (!region.Identity || region.Inexact) {
@@ -188,7 +191,10 @@ public sealed partial class SdfFieldEvaluator {
                 if (distance.Value.Upper <= mask.Start) { break; }
             }
 
-            weight *= FixedInterval.Hull(first: BandWeight(distance: distance!.Value.Lower, mask: mask), second: BandWeight(distance: distance.Value.Upper, mask: mask));
+            // Every region passed by: the box reads past the band's end, its outside.
+            weight *= ((distance is { } least)
+                ? FixedInterval.Hull(first: BandWeight(distance: least.Lower, mask: mask), second: BandWeight(distance: least.Upper, mask: mask))
+                : Point(value: mask.Outside));
 
             if (weight == Point(value: FixedQ4816.Zero)) { break; }
         }
