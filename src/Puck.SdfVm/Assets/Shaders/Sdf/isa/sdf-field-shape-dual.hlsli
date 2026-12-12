@@ -103,16 +103,17 @@ SdfDual sdfClampSuperellipsoidNorm(SdfDual approximate, SdfDual norm, float expo
 SdfDual sdfSuperellipsoid(SdfDual3 p, float3 radii, float3 inverseRadii, float exponent) {
     float minRadius = min(radii.x, min(radii.y, radii.z));
     SdfDual3 absolute = sdfdAbs(p);
+    SdfDual box = sdfBoxDistance(sdfdSubtract(absolute, radii));
     SdfDual3 q = sdfdVec3(sdfdMultiply(sdfdX(absolute), (minRadius * inverseRadii.x)), sdfdMultiply(sdfdY(absolute), (minRadius * inverseRadii.y)), sdfdMultiply(sdfdZ(absolute), (minRadius * inverseRadii.z)));
-    if ((exponent == 2.0)) { return sdfdSubtract(sdfdLength(q), minRadius); }
+    if ((exponent == 2.0)) { return sdfdMax(sdfdSubtract(sdfdLength(q), minRadius), box); }
     SdfDual m = sdfdMax(sdfdX(q), sdfdMax(sdfdY(q), sdfdZ(q)));
-    if ((m.v <= 0.0)) { return sdfdLift((-minRadius)); }
+    if ((m.v <= 0.0)) { return sdfdMax((-minRadius), box); }
     SdfDual ux = sdfdPower(sdfdDivide(sdfdX(q), m), exponent);
     SdfDual uy = sdfdPower(sdfdDivide(sdfdY(q), m), exponent);
     SdfDual uz = sdfdPower(sdfdDivide(sdfdZ(q), m), exponent);
     SdfDual norm = sdfdMultiply(m, sdfdPower(sdfdAdd(sdfdAdd(ux, uy), uz), (1.0 / exponent)));
-    if (((2.0 < exponent) && (exponent <= 3.0))) { return sdfdSubtract(sdfClampSuperellipsoidNorm(norm, sdfdLength(q), exponent), minRadius); }
-    return sdfdSubtract(norm, minRadius);
+    if (((2.0 < exponent) && (exponent <= 3.0))) { return sdfdMax(sdfdSubtract(sdfClampSuperellipsoidNorm(norm, sdfdLength(q), exponent), minRadius), box); }
+    return sdfdMax(sdfdSubtract(norm, minRadius), box);
 }
 
 SdfDual sdfSweepTubeGap(SdfDual3 p, float3 a, float3 b, float3 c, float radiusStart, float radiusEnd, float t) {

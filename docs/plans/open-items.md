@@ -2712,10 +2712,6 @@ step 7 is this packet.
   nothing at a third of a 1 m grid around a flat-crown tree, can read the
   floor 6 m below, and reports exits through other solids: check its
   projection and bracketing against the Superellipsoid's lower-bound field.
-- [medium] The Superellipsoid's field (`SdfFieldEvaluator`, `mapCore`) is a
-  loose lower bound far away, and no cull certificate
-  (`SdfFieldEvaluator.TryLocalCertificate`) covers it: take a maximum with the
-  bounding sphere's distance, once, in `SdfFieldFormulas`.
 - [low] Relieved instances are never culled from `WorldSolidField`:
   `NoiseDisplace` has no reach certificate (`TryCertifyInstance`).
 - [low] The Moth creeps 0.04 m in x over 3,000 ticks at the rim, cause
@@ -2793,22 +2789,20 @@ left worse, then the buried terrain masses' colliders.
   under a relief, so its partition holds no exact piece and every query near
   the flats runs the certified solve), not its rock, which narrows to nothing
   as often as the ground is solved. Counted over the army and fords chapters of
-  `ambertide-match` (ticks 1400 to 2300, headless): an advance runs 2.3 field
-  queries, 37 samples of about 47 region-tape instructions each, and 5.0 bounds
-  walks of about 140 interval instructions each, once interior witnesses
-  refuse the walks that could only fail and a ground snap reads its descent
+  `ambertide-match` (ticks 1400 to 2300, headless): an advance runs 2.2 field
+  queries, 34 samples of about 34 region-tape instructions each, and 4.4 bounds
+  walks of about 87 interval instructions each, once interior witnesses
+  refuse the walks that could only fail, a ground snap reads its descent
   along a ray (`FixedSupportDistance`: 2.3 field queries a snap, against nine
-  solves when it halved the reach). Strikes, mounts, navigation
+  solves when it halved the reach), and the Superellipsoid reads the greater
+  of its gauge and its box's distance (`SdfFieldFormulas.Superellipsoid`), so
+  far shapes leave the region tapes. Strikes, mounts, navigation
   and flow fields read as nothing and the rules as a sixteenth. A still body
   costs nothing (300 ticks of a standing army: no advance, no sample). What
   is left, heaviest first:
   - the resting body's two clearance walks a solve that fail by the bounds'
     looseness, not by solid in the box (the box bottom sits at the surface,
     so no interior point lies in it): about 3.6 of the 8 walks an advance;
-  - the Superellipsoid's loose field (its item under certified field
-    contact), which keeps every apron, shoal, pool and channel cut within
-    metres in every region tape, so a contact evaluator divided to half-metre
-    regions read only a ninth fewer instructions a sample;
   - a relief's mask regions, every one of every mask read at every sample and
     box walk (`MaskProduct`, `MaskProductBounds`): the work grows with the
     masks a creation holds, not with what stands near the query. A region

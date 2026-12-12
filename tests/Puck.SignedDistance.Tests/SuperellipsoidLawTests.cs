@@ -29,10 +29,11 @@ public sealed class SuperellipsoidLawTests {
     }
 
     // THE LAW: the fixed-point mirror computes the l_e gauge in its factored form, so a query FAR from a small
-    // superellipsoid still reads the true distance. Along an axis the gauge is exact: d = min(r) * (|z|/r_z - 1). The
-    // un-factored sum(q_i^e) saturates FixedQ4816.Pow at |p|/r ~ 60 for e = 8 (MaxValue^(1/8) ~ 58.7 radii), which
-    // read a 200-radius query as ~5.8 radii — a march starved to a crawl across every far field, and TryGroundHeight
-    // answering "no ground" once the budget ran out.
+    // superellipsoid still reads the true distance. Along an axis the field is the box distance, |z| - r_z, which is the
+    // true distance there and more than the gauge's min(r) * (|z|/r_z - 1). The un-factored sum(q_i^e) saturates
+    // FixedQ4816.Pow at |p|/r ~ 60 for e = 8 (MaxValue^(1/8) ~ 58.7 radii), which read a 200-radius query as ~5.8 radii
+    // — a march starved to a crawl across every far field, and TryGroundHeight answering "no ground" once the budget ran
+    // out.
     [Theory]
     [InlineData(2f, 200.0)]
     [InlineData(2.5f, 200.0)]
@@ -50,7 +51,7 @@ public sealed class SuperellipsoidLawTests {
             radii: radii
         );
         var z = (radii.Z * radiiAway);
-        var expected = (radii.Y * (radiiAway - 1.0));
+        var expected = (radii.Z * (radiiAway - 1.0));
 
         Assert.True(condition: evaluator.TryDistance(
             Position(
@@ -67,12 +68,15 @@ public sealed class SuperellipsoidLawTests {
             precision: 1
         );
 
-        // A diagonal far point: q = (k, k, k) with k = |p_i|/r_i, so the gauge is k * 3^(1/e) exactly.
+        // A diagonal far point: q = (k, k, k) with k = |p_i|/r_i, so the gauge is min(r) * (k * 3^(1/e) - 1), and the
+        // box distance (k - 1) * |r|; the field reads the greater.
         var k = radiiAway;
-        var diagonalExpected = (radii.Y * ((k * Math.Pow(
+        var gauge = (radii.Y * ((k * Math.Pow(
             x: 3.0,
             y: (1.0 / exponent)
         )) - 1.0));
+        var box = ((k - 1.0) * radii.Length());
+        var diagonalExpected = Math.Max(val1: gauge, val2: box);
 
         Assert.True(condition: evaluator.TryDistance(
             Position(
@@ -250,7 +254,12 @@ public sealed class SuperellipsoidLawTests {
             var qx = (point[0] / radii.X);
             var qy = (point[1] / radii.Y);
             var qz = (point[2] / radii.Z);
-            var expected = ((Math.Sqrt(d: (((qx * qx) + (qy * qy)) + (qz * qz))) - 1.0) * radii.Y);
+            // The scaled L2 gauge, or the distance to the box of the radii where that is greater.
+            var gauge = ((Math.Sqrt(d: (((qx * qx) + (qy * qy)) + (qz * qz))) - 1.0) * radii.Y);
+            var (ox, oy, oz) = ((Math.Abs(value: point[0]) - radii.X), (Math.Abs(value: point[1]) - radii.Y), (Math.Abs(value: point[2]) - radii.Z));
+            var outside = Math.Sqrt(d: ((Math.Pow(x: Math.Max(val1: ox, val2: 0.0), y: 2.0) + Math.Pow(x: Math.Max(val1: oy, val2: 0.0), y: 2.0)) + Math.Pow(x: Math.Max(val1: oz, val2: 0.0), y: 2.0)));
+            var box = (outside + Math.Min(val1: Math.Max(val1: ox, val2: Math.Max(val1: oy, val2: oz)), val2: 0.0));
+            var expected = Math.Max(val1: gauge, val2: box);
 
             Assert.True(condition: evaluator.TryDistance(
                 Position(
