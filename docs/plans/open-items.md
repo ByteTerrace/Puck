@@ -2803,13 +2803,14 @@ left worse, then the buried terrain masses' colliders.
   - the resting body's two clearance walks a solve that fail by the bounds'
     looseness, not by solid in the box (the box bottom sits at the surface,
     so no interior point lies in it): about 3.6 of the 8 walks an advance;
-  - a relief's mask regions, every one of every mask read at every sample and
-    box walk (`MaskProduct`, `MaskProductBounds`): the work grows with the
-    masks a creation holds, not with what stands near the query. A region
-    whose reach (`WorldColliderSet.CopyReach`'s proof) the query misses reads
-    at or past its band's end, where the weight is the band's outside
-    whatever the distance, so it can be skipped; the point walk then answers
-    to the bit and the box walk tighter.
+  - the kernels' relief masks still read every region of every mask
+    (`sdfMaskProduct`): the fixed-point readers pass a region whose
+    certificate puts the query past its band's end
+    (`ReliefRegionFixed.Far`), the kernels and the wide reader do not;
+  - the superellipsoid offers the kernels' part cull no bounding sphere
+    (`SdfProgram.TryGetLocalBound`): its field now reads at least the
+    distance to its radii's box, so the box's half-diagonal bounds it once
+    the float box distance's rounding is proved against it.
 
 ### Rigid bodies and physics
 
@@ -2836,22 +2837,15 @@ lifecycle lows as one pass.
   parallel rigid solve, never a second solver. Check: a two-body hinge and a
   chain of eight hold their anchor error under a bound, the replay hash holds
   across two runs, and a chain at rest parks as one island.
-- [medium] A `poseCell` teleport keeps a walking body's planar velocity
-  (`WorldBody.Pose` zeroes a rigid body's velocities and the vertical one,
-  `CommitTeleport` cancels an impulse, but `m_planarVelocity` stays), where
-  the reference says only a glide keeps velocity. Ambertide's rematch on one
-  seed replays its first three chapters to the rule firing once its reset
-  turns every body as it boots, then parts in the fight and the flood (4,298
-  firings against 4,450), the likeliest cause (unconfirmed) a kite stood
-  mid-flight from the last match sliding off its cell. Stop a teleported body
-  in `Pose` or in the rule's teleport, checking the callers that restore
-  velocity after it (a transfer's `ApplyTransferState`, a checkpoint's
-  restore); it moves hashes wherever a moving body is posed.
-- [medium] A move phase forks by its cost (`WorldPopulation.KitForkWork`, the
-  last tick's field samples and bounds walks), but a partition holds 32 step
-  bodies along the curve (`KitPartitionSlots`), so Ambertide's seventy bodies
-  fork three ways at most however their cost falls. Cut partitions by cost
-  too, apart from the hash segments' slot count.
+- [medium] A move fork cuts its jobs by each partition's measured move
+  (`KitPartitionRun.PlanByCost`, `PartitionRuns.CutByWeight` at
+  `PartitionRuns.PayingTicks`), but a partition is still a fixed run of 32
+  step bodies along the curve (`KitPartitionSlots`, also the body hash
+  segment and the slot-notes partition), so Ambertide's seventy bodies fork
+  three ways at most however their cost falls. Cutting the partitions
+  themselves by cost needs the hash segments and slot notes kept apart from
+  them first. The plan and steer phases still fork by a body count
+  (`KitForkBodies`); weigh them by their measured cost as the move is.
 - [low] A non-rigid sleeper wakes on every `ContactFieldVersion` move
   (`WorldBody.TryDeferSleepingAdvance`); no live world enables non-rigid sleep.
 - Lifecycle lows, read from source: a rigid kit with a motion cadence is
