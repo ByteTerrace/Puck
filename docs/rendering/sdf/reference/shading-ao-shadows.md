@@ -71,7 +71,9 @@ representative lies on its surface, as the occlusion's pixels do, and answers
 alone otherwise, so no shadow crosses a silhouette or a crease. The `shadow-jobs` row (`world.counters gpu pass sdf.world$surface`)
 counts the representatives' jobs as steps, the lone pixels' as texels and the
 jobs that filtered as sky evaluations. The pass's steps count blocker taps
-actually taken. The `ambient-jobs` row counts the occlusion jobs.
+actually taken. The `opaque-filter` and `optical-filter` rows count jobs
+as steps and weighted depth samples as texels (16 per spline and four per
+spiral tap). The `ambient-jobs` row counts the occlusion jobs.
 Filter taps follow the occlusion's 4×4 tap tile, and views averages the
 visibilities over the same plane-aware window as the occlusion. The visibilities occupy the K word's 8-bit
 lanes. A directional outside those slots shades unshadowed,
