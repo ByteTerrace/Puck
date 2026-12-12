@@ -77,7 +77,8 @@ float4 sdfSkyViewLayer(SdfSkyView view, SdfSkyLayer layer, SdfSkySample sample) 
     // The image's rows run down, the rectangle's tangent runs up.
     uv.y = (1.0 - uv.y);
 
-    sdfCountSky(layer.Detail, 0u, 0u, 1u, 0u, 1u);
+    sdfSkyCost += float3(1.0, 0.0, 1.0);
+    puckCountDependencyDetail(layer.Detail, 1u, 1u);
 
     // A view whose alpha is its coverage has nothing to cover with until its image arrives, so the layers under it
     // show; a view that fills its region draws its fallback there.

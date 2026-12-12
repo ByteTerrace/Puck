@@ -202,6 +202,8 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
     // The sky's detail rows: its runs', then every layer label the composition's skies have packed, which only grow.
     public IReadOnlyList<string> WorkDetails(in FrameContext context) =>
         ((m_kernel == SdfKernel.CompositeSurvey) ? SurveyDetails : m_view.Residency.SkyDetails.Labels);
+    public bool NeedsDependencyDetails(in FrameContext context) =>
+        ((m_kernel == SdfKernel.Composite) && (m_view.Residency.Frame is { } frame) && (m_view.SnapshotIn(frame: frame).SkyViews is { Count: > 0 }));
     public ulong? Signature(in FrameContext context, RenderGraphExternalReads? reads) {
         var signature = m_owner.SignatureOf(instance: m_context.Instance, part: m_context.Part!, temporal: m_temporal, context: in context, reads: reads);
 
