@@ -14,10 +14,14 @@ namespace Puck.SdfVm;
 internal sealed class SdfShadeSubmission {
     private SdfShadePipelines[] m_pipelines;
 
-    internal SdfShadeSubmission(SdfWorldResidency residency, IReadOnlyList<string> identities, SdfShadePipelines[] pipelines) {
+    private SdfShadePipelines? m_plain;
+
+    internal SdfShadeSubmission(SdfWorldResidency residency, IReadOnlyList<string> identities, SdfShadePipelines[] pipelines, SdfShadePipelines? plain = null) {
         Residency = residency;
         Identities = identities;
         m_pipelines = pipelines;
+        m_plain = plain;
+        m_plain?.Pin();
         foreach (var pipeline in m_pipelines) { pipeline.Pin(); }
     }
 
@@ -40,6 +44,8 @@ internal sealed class SdfShadeSubmission {
     private void Unpin() {
         foreach (var pipeline in m_pipelines) { pipeline.Unpin(); }
         m_pipelines = [];
+        m_plain?.Unpin();
+        m_plain = null;
     }
 }
 
@@ -109,8 +115,10 @@ public sealed class SdfShadeSlots : IRenderGraphSlotObserver {
             pipelines = (plan.Identities.Count == 0) ? []
                 : Subset(units: pipelines, state: plan, keep: static (unit, plan) => Priced(unit: unit, plan: plan));
         }
-        Capture(pipelines: pipelines, plan: plan, residency: residency, slot: slot);
-        return new SdfShadeSelection(pipelines: pipelines, residency: residency, plain: !priced,
+        // OwnsAll can send programmed rows to plain. Only ordinary plain ownership has the empty unit's proof.
+        var plainUnit = priced && kernel == SdfKernel.ViewsShade ? residency.PlainUnit : null;
+        Capture(pipelines: pipelines, plan: plan, residency: residency, slot: slot, plain: plainUnit);
+        return new SdfShadeSelection(pipelines: pipelines, residency: residency, plain: !priced, plainUnit: plainUnit,
             interprets: (priced && ((glass ? residency.ShadeTier : residency.ShadeTierOf(binned: plan.Binned)) == SdfShadeTier.Interpreted)));
     }
     // The door a particle recording takes its kernels through: the residency's published units that hold the particle
@@ -178,11 +186,11 @@ public sealed class SdfShadeSlots : IRenderGraphSlotObserver {
         m_slots.Release(unproven: releases.Add);
     }
 
-    private void Capture(int slot, SdfWorldResidency residency, SdfShadeDispatch plan, SdfShadePipelines[] pipelines) {
-        if ((plan.Identities.Count == 0) && (pipelines.Length == 0)) {
+    private void Capture(int slot, SdfWorldResidency residency, SdfShadeDispatch plan, SdfShadePipelines[] pipelines, SdfShadePipelines? plain = null) {
+        if (plain is null && (plan.Identities.Count == 0) && (pipelines.Length == 0)) {
             m_slots.Withdraw(slot: slot);
         } else {
-            m_slots.Record(slot: slot, result: new SdfShadeSubmission(identities: plan.Identities, pipelines: pipelines, residency: residency));
+            m_slots.Record(slot: slot, result: new SdfShadeSubmission(identities: plan.Identities, pipelines: pipelines, residency: residency, plain: plain));
         }
     }
 }
@@ -194,10 +202,10 @@ public sealed class SdfShadeSlots : IRenderGraphSlotObserver {
 // plan whose tier is interpreted, some active program's unit lacking the recording's kernel; with every active program
 // held, the interpreter owns no pixel and is not dispatched. Valid only for the recording that captured it, whose capture
 // pins the set.
-internal readonly struct SdfShadeSelection(SdfShadePipelines[] pipelines, SdfWorldResidency residency, bool plain = false, bool interprets = true) {
+internal readonly struct SdfShadeSelection(SdfShadePipelines[] pipelines, SdfWorldResidency residency, bool plain = false, bool interprets = true, SdfShadePipelines? plainUnit = null) {
     internal IGpuComputePipeline Pipeline(SdfKernel kernel) => (plain ? residency.ShadePlain(kernel: kernel) : residency.ShadeFallback(kernel: kernel));
     internal IReadOnlyList<SdfShadePipelines> Programs => pipelines;
-    internal IGpuComputePipeline Plain(SdfKernel kernel) => residency.ShadePlain(kernel: kernel);
+    internal IGpuComputePipeline Plain(SdfKernel kernel) => plainUnit?.Pipeline(kernel) ?? residency.ShadePlain(kernel: kernel);
     // Whether the recording's plan priced fewer programs than the residency's tier, so the plain kernel shades every pixel
     // no priced unit owns.
     internal bool PlainOnly => plain;

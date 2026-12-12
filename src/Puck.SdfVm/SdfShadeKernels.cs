@@ -32,10 +32,11 @@ public sealed class SdfShadeKernels {
     /// carries the kernels' (<see cref="InterpreterOf"/>), so a reload that changes them makes another request.</param>
     /// <param name="ready">The readiness bits (<see cref="ReadyOf"/>) of the kernels the request specializes, a subset of
     /// <see cref="Specialized"/>; every one when omitted.</param>
+    /// <param name="variant">The omissions proved for the binned views kernel.</param>
     /// <exception cref="ArgumentNullException"><paramref name="programs"/> or <paramref name="kernels"/> is
     /// <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="ready"/> names no specialized kernel.</exception>
-    public SdfShadeKernels(IEnumerable<SdfShadeProgram> programs, SdfKernelSet kernels, uint ready = AllReady) {
+    public SdfShadeKernels(IEnumerable<SdfShadeProgram> programs, SdfKernelSet kernels, uint ready = AllReady, SdfShadeVariant variant = SdfShadeVariant.Full) {
         ArgumentNullException.ThrowIfNull(programs);
         ArgumentNullException.ThrowIfNull(kernels);
         if ((ready & AllReady) == 0u) { throw new ArgumentOutOfRangeException(paramName: nameof(ready), actualValue: ready, message: "A request specializes at least one kernel."); }
@@ -43,16 +44,18 @@ public sealed class SdfShadeKernels {
         m_sources = [.. Specialized.Select(selector: kernels.SourceOf)];
         m_sourceRefusals = [.. Specialized.Select(selector: kernels.SourceRefusalOf)];
         Ready = (ready & AllReady);
+        Variant = variant;
         Interpreter = InterpreterOf(kernels: kernels);
-        Identity = IdentityOf(interpreter: Interpreter, programs: m_programs);
+        Identity = IdentityOf(interpreter: Interpreter, programs: m_programs, variant: Variant);
     }
     private SdfShadeKernels(SdfShadeKernels from, SdfShadeProgram[] programs) {
         m_programs = programs;
         m_sources = from.m_sources;
         m_sourceRefusals = from.m_sourceRefusals;
         Ready = from.Ready;
+        Variant = from.Variant;
         Interpreter = from.Interpreter;
-        Identity = IdentityOf(interpreter: Interpreter, programs: m_programs);
+        Identity = IdentityOf(interpreter: Interpreter, programs: m_programs, variant: Variant);
     }
 
     /// <summary>Returns the same request for other programs: the same running kernels and readiness bits.</summary>
@@ -65,12 +68,14 @@ public sealed class SdfShadeKernels {
         return new SdfShadeKernels(from: this, programs: SdfShadeHlsl.Canonical(programs: programs));
     }
     /// <summary>Gets a name for status lines: the author name of the one program, or how many programs the request holds.</summary>
-    public string Name => (m_programs.Length == 1) ? m_programs[0].Name : string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{m_programs.Length} programs");
+    public string Name => (m_programs.Length == 0) ? "plain" : (m_programs.Length == 1) ? m_programs[0].Name : string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{m_programs.Length} programs");
 
-    private static string IdentityOf(string interpreter, SdfShadeProgram[] programs) => IdentityKeyBuilder.HexOfText(
-        text: $"{interpreter}\n{SdfShadeOps.Fingerprint}\n{string.Join(separator: '\n', values: programs.Select(static p => p.Identity))}");
+    private static string IdentityOf(string interpreter, SdfShadeProgram[] programs, SdfShadeVariant variant) => IdentityKeyBuilder.HexOfText(
+        text: $"{interpreter}\n{(int)variant}\n{SdfShadeOps.Fingerprint}\n{string.Join(separator: '\n', values: programs.Select(static p => p.Identity))}");
 
-    /// <summary>Gets the identity a publication must still match: the program identities, the op semantics and the
+    /// <summary>Gets the omissions proved for every arm of the binned kernel.</summary>
+    public SdfShadeVariant Variant { get; }
+    /// <summary>Gets the identity a publication must still match: the variant, program identities, op semantics and the
     /// running kernels' identity (<see cref="Interpreter"/>). Parameter values and author names do not enter it.</summary>
     public string Identity { get; }
     /// <summary>Gets the identity of the kernels whose interpreter this set replaces (<see cref="InterpreterOf"/>).</summary>
@@ -137,6 +142,7 @@ public sealed class SdfShadeKernels {
     /// (<see cref="SdfKernelSet.SourceOf"/>), or a tree's (<see cref="SourcesOf"/>).</param>
     /// <param name="ready">The readiness bits (<see cref="ReadyOf"/>) of the kernels to plan; every one when omitted.</param>
     /// <param name="set">Whether one unit a kernel holds every program, each an arm, rather than one unit a program.</param>
+    /// <param name="variant">The omissions proved for the binned views kernel.</param>
     /// <returns>One plan per canonical program (one in all for a set) and kernel planned, each unit's in
     /// <see cref="Specialized"/> order.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
@@ -145,7 +151,7 @@ public sealed class SdfShadeKernels {
     /// <exception cref="ShaderClosureRefusedException">A kernel's closure reaches an include its source does not
     /// hold.</exception>
     /// <exception cref="InvalidOperationException">A kernel's closure does not reach the generated include.</exception>
-    public static IReadOnlyList<(SdfKernel Kernel, ShaderOutputPlan Plan)> Plan(IEnumerable<SdfShadeProgram> programs, ShaderCompiler compiler, ShaderTarget target, IReadOnlyList<SdfKernelSource> sources, uint ready = AllReady, bool set = false) {
+    public static IReadOnlyList<(SdfKernel Kernel, ShaderOutputPlan Plan)> Plan(IEnumerable<SdfShadeProgram> programs, ShaderCompiler compiler, ShaderTarget target, IReadOnlyList<SdfKernelSource> sources, uint ready = AllReady, bool set = false, SdfShadeVariant variant = SdfShadeVariant.Full) {
         ArgumentNullException.ThrowIfNull(programs);
         ArgumentNullException.ThrowIfNull(compiler);
         ArgumentNullException.ThrowIfNull(sources);
@@ -160,11 +166,14 @@ public sealed class SdfShadeKernels {
         SdfShadeProgram[][] units = (set ? [canonical] : [.. canonical.Select(static program => new[] { program })]);
 
         return [.. units.SelectMany(unit => {
-            var text = SdfShadeHlsl.Specialize(programs: unit);
-            var hash = ShaderSourceClosure.HashOf(text: text);
+            string? common = null;
             return Specialized.Select(selector: (kernel, index) => (kernel, index)).Where(predicate: pair => ((ReadyOf(kernel: pair.kernel) & ready) != 0u)).Select(selector: pair => {
                 var (kernel, index) = pair;
                 var source = sources[index];
+                var text = ((kernel == SdfKernel.ViewsShade) && (variant != SdfShadeVariant.Full))
+                    ? SdfShadeHlsl.Specialize(programs: unit, variant: variant)
+                    : (common ??= SdfShadeHlsl.Specialize(programs: unit));
+                var hash = ShaderSourceClosure.HashOf(text: text);
                 // A kernel's entry point lies in its tree's passes directory, beside the tree's isa directory; the closure
                 // resolves each include to Path.GetFullPath's spelling and looks generated text up by it.
                 var include = Path.GetFullPath(path: Path.Combine(path1: Path.GetDirectoryName(path: source.Stage.Path)!, path2: "..", path3: "isa", path4: SdfShadeHlsl.FileName));
@@ -210,7 +219,7 @@ public sealed class SdfShadeKernels {
                 : $"The running '{SdfKernelSet.StemOf(kernel: Specialized[missing])}' was installed without its source, so no specialization can describe it; shading stays interpreted."));
         }
 
-        return Plan(compiler: compiler, programs: m_programs, ready: Ready, set: true, sources: [.. m_sources.Select(selector: static source => source!)], target: target);
+        return Plan(compiler: compiler, programs: m_programs, ready: Ready, set: true, sources: [.. m_sources.Select(selector: static source => source!)], target: target, variant: Variant);
     }
     /// <summary>Compiles planned kernels off the calling thread on the shared compile turns, the shorter recorded compile
     /// first.</summary>

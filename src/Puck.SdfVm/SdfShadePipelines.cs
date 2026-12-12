@@ -56,7 +56,7 @@ internal sealed class SdfShadePipelines : IDisposable {
         ShaderTarget target, GpuPassPipelineCache cache, IGpuDeviceContext device, CancellationToken cancellationToken) {
         var started = Stopwatch.GetTimestamp();
         var plans = request.PlanUnit(compiler: compiler, target: target);
-        var scope = SdfShadeSetHints.ScopeOf(interpreter: request.Interpreter, target: target);
+        var scope = SdfShadeSetHints.ScopeOf(interpreter: request.Interpreter, target: target, variant: request.Variant);
 
         if (!plans.All(predicate: plan => compiler.IsCached(plan: plan.Plan)) &&
             (Reuse(compiler: compiler, request: request, scope: scope, target: target) is var (held, reused))) {
@@ -83,6 +83,7 @@ internal sealed class SdfShadePipelines : IDisposable {
         var candidates = SdfShadeSetHints.Read(directory: compiler.CacheDirectory, scope: scope)
             .Where(hint => ((hint.Ready & request.Ready) == request.Ready))
             .Select(hint => (Hint: hint, Held: request.Programs.Where(program => hint.Identities.Contains(value: program.Identity, comparer: StringComparer.Ordinal)).ToArray()))
+            .Where(candidate => candidate.Held.Length == candidate.Hint.Identities.Length)
             .Where(candidate => ((candidate.Held.Length != 0) && ((request.Programs.Count - candidate.Held.Length) <= allowed)))
             .OrderByDescending(candidate => candidate.Held.Length);
 

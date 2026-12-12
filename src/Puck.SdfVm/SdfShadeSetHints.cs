@@ -19,8 +19,8 @@ internal static class SdfShadeSetHints {
 
     internal sealed record Hint(string Scope, uint Ready, string[] Identities, (SdfKernel Kernel, string Key)[] Keys);
 
-    internal static string ScopeOf(string interpreter, ShaderTarget target) => ContentDigest.HexOfText(
-        text: $"{interpreter}\n{SdfShadeOps.Fingerprint}\n{typeof(SdfShadeHlsl).Assembly.ManifestModule.ModuleVersionId}\n{target}");
+    internal static string ScopeOf(string interpreter, ShaderTarget target, SdfShadeVariant variant) => ContentDigest.HexOfText(
+        text: $"{interpreter}\n{(int)variant}\n{SdfShadeOps.Fingerprint}\n{typeof(SdfShadeHlsl).Assembly.ManifestModule.ModuleVersionId}\n{target}");
 
     // The hints of a scope, most recently written first.
     internal static Hint[] Read(string directory, string scope) {
