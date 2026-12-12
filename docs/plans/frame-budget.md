@@ -70,13 +70,15 @@ in matched settled and moving windows, with the same scale and topology.
    a capture series of its wet cobbles from both sides, with a moving shadow and camera, shows no lost glint or crawl.
 4. *Check the filter at both rates.* First match the four bin counts.
    A still view can be entirely full rate. At the gallery spawn on the
-   RTX 4070 at 2560×1440, look for `views-filter` plus `views-bins` below
-   1.6 ms. Compare the sum including `surface` and `views` too. Include
-   `views-probes` when judging the dimmest-face lookup. Use the same
+   RTX 4070 at 2560×1440, look for `views-filter` below 1.5 ms and
+   proportional gains at the stations and night arcade. Compare the sum
+   with `views-bins`, `surface` and `views`. Include `views-probes` when
+   judging the slot masks and dimmest-face lookup. Use the same
    settled camera and day, then repeat in motion and in the mirror.
    Compare the full-rate light lists, shares, packed ink, filtered shadows
    and tint by tile on both backends. Include ties at creases, portal cuts,
-   glass, pool exhaustion and the night arcade. Compare 16 lanes with 64
+   glass, pool exhaustion and different zero-share IDs with the same
+   residue. Compare 16 lanes with 64
    over the same sixteen points, including partial groups on both wave
    sizes. Read the [work rows](../rendering/sdf/handbook/frame-rendering.md#temporal-reconstruction)
    and check the live units' registers, spills and group memory.

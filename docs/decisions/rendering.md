@@ -1682,15 +1682,15 @@ selection can restart the cursor between directional and ranged lights.
 **What enforces it, and where that stops.** A tile can exclude only lights
 with zero share in every measured slot. An unanswered receiver disables
 this cull. The probe writer marks the least luminous face of the packed
-cube, a positive measured weight and the presence of a listed zero share
-in the slot's state word. The filter needs one face per slot for its floor.
-A measured slot without a zero makes the intersection empty but still
-contributes its own floor. Otherwise the filter takes one measured slot's
-zero-share IDs as candidates. Each other measured slot
-checks those IDs in ascending order with the same cursor as the light walk
-(`sdfViewsListFind`). An absent ID, including one past the slot's capacity,
-keeps the light. The tile folds the votes separately from the candidate
-mask, so no wave changes what another wave has to check.
+cube and positive measured weight. Two masks in the same word mark
+the positions of zero shares and their light IDs modulo the list capacity.
+Each tile needs just one face per slot for its floor. If no residue occurs
+in every measured slot, the tile has no common zero. Otherwise
+`sdfViewsIntersectSlots` takes one slot's candidates with those residues
+and checks the full IDs against the other slots' marked positions in
+ascending order. A collision can only cost comparisons. An absent ID,
+including one past the slot's capacity, keeps the light. The tile folds
+votes separately so every wave tests the same candidates.
 
 The guarantee rests on the probes' bits as every other
 reader does, so the bits answer geometry alone. A probe's bit for a traced
