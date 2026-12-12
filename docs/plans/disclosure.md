@@ -1242,6 +1242,12 @@ and D7's rebuild preservation, none of which exists yet.
   and revision counters) are withheld from facts by convention: hand a fact a reader that carries only the row
   members. A transform's and a search's firing refusal (`ArenaTransforms.TryEncloseAudience`, `ArenaSearch`) tell a
   destination's readers that a withheld cell exists; settle whether they owe a declaration-only judgement too.
+- [high] **A remote seat gets the neutral theme and interface.** `WorldProjectionDocument` carries neither the
+  `theme` nor the `interface` section, so `WorldProjection.TryToDefinition` rebuilds a definition without them and a
+  remote seat draws the engine's defaults (`WorldThemeResolve` reads `WorldDefinition.Theme`) where a local seat draws
+  the authored ones, against the bar that a seat on another machine plays exactly as a local one. Carry both sections,
+  and observe, anchor and refuse their state reads as an overlay layer (`WorldPresentationLayer.Overlay`) as the HUD's
+  are, rather than leaving them unobserved as now.
 - **Seat-reachable control verbs:** audit `player.confirm` (`PlayerCommandModule.Admission.cs`), `player.assign` (`PlayerAssignmentCommand.cs`) and `pipeline.commit` (`CommandAudience.Anyone`) and restrict them like `player.claim`/`pipeline.load`.
 - **Growth reservation leak:** a growth's price (`ArenaReservation.Price`) is proportional to the growing row, but `WorldRuleHost.Growth` still admits it against the arena byte and retained-journal ceilings, which every row's reserved room fills, hidden rows included; admit memory against declared ceilings once at load.
 - **Search plan validation:** `WorldSearchCompilation` currently inspects live token counts/positions on every install; replace with declared relations (codes keyed over tokens, companion named by key).

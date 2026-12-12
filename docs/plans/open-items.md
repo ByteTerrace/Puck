@@ -517,6 +517,12 @@ its window and whether the world was settled.
 
 On the labs and the gallery root:
 
+- **The arena's audience fence, timed.** Every row-naming `StateArena` member now opens with `Admit` (a field load and
+  a branch never taken while unfenced; one bit test more while fenced), and an audience binding swaps the fence twice
+  per firing. Under `puck measure run` in a quiet window, compare the build before the fence with the build after on
+  the hidden-ranks and Go stations settled with computers in both chairs: rule-pass time per tick and frame time, plus
+  `puck bench` on `StateKernelBenchmarks`; read `world.rule.failures` for any `WithheldFromAudience`. Read a headless
+  boot's per-tick allocation beside it (expected none).
 - **The Steam Machine's renderer changes on Direct3D 12.** The 2060 booted
   the gallery clean after the surface stage and the resolve were rewritten.
   Unrun there since: the reflection pass's tile survey and answer kernel, the
@@ -2674,10 +2680,14 @@ left worse, then the buried terrain masses' colliders.
 Owner: physics lane · ordinary · Next: the joint constraint, then the
 lifecycle lows as one pass.
 
-- [medium] A flight's path (`WorldBody.FlightPathEnd`) slides along static geometry, but the strike stage samples a
-  straight chord from start to the slid end, which can cut a convex corner or leave an oblique impact point; and
-  `start + travel` wraps unchecked when the body has no contact field. Sweep the flight as its own path (and its own
-  collider, the open item in [play](play.md)).
+- [medium] A flight's path (`WorldBody.FlightPathEnd`) slides along static geometry, but the strike stage
+  (`WorldPopulation.ResolveStriker`) samples a straight chord from start to the slid end, which can cut a convex corner
+  or leave an oblique impact point. The sweep's real path is a polyline: the field solver's proved advance and then its
+  endpoint push (`FixedFieldContactSolver.ResolveSweep`), the static solver's resolved slices
+  (`FixedStaticContactSolver.ResolveSweep`), and whatever each composite field (`WorldColliderSet`,
+  `WorldSolidField`, `WorldAdjacencyContactField`, `WorldPortalHoleContactField`) forwards. Let a sweep report its path
+  (each leg's end and its share of the step) to a caller that asks, sample the flight along it with a sample at every
+  corner, and meet the flight as its own collider (the open item in [play](play.md)).
 
 - [low · unconfirmed] A field lattice's travel resistance may go stale when
   lattices reinstall without the population rebuilding.
