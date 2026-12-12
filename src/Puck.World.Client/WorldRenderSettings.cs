@@ -51,11 +51,11 @@ public sealed partial class WorldRenderSettings {
     public SdfViewsRate? HeldRate(WorldRenderDefaults render) => (m_reference
         ? null
         : (m_viewsRate ?? SdfViewsRate.Full).Under(tolerance: ToleranceOf(render: render)));
-    private SdfScreenReflections? m_reflections;
-    /// <summary>The screen-space reflections the session's temporal views trace (<see cref="Puck.SdfVm.SdfFrameSettings.Reflections"/>),
-    /// or <see langword="null"/> for none. Boots at <c>render.reflections</c>; a quality preset's row (the device table) and
-    /// the <c>world.reflections</c> verb move it live.</summary>
-    public SdfScreenReflections? Reflections { get => m_reflections; set { m_reflections = value; m_revision++; } }
+    private bool m_reflections;
+    /// <summary>Whether the session's temporal views trace screen-space reflections
+    /// (<see cref="Puck.SdfVm.SdfFrameSettings.Reflections"/>). Boots at <c>render.reflections</c>; a quality preset's row
+    /// (the device table) and the <c>world.reflections</c> verb move it live.</summary>
+    public bool Reflections { get => m_reflections; set { m_reflections = value; m_revision++; } }
     private SdfSurfaceQuality? m_surfaceQuality;
     /// <summary>The surface and glass shading sample rates and tap budgets (<see cref="Puck.SdfVm.SdfFrameSettings.SurfaceQuality"/>),
     /// or <see langword="null"/> for <see cref="SdfSurfaceQuality.Default"/>. Boots at <c>render.surface</c>; a quality

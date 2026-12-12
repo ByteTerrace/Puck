@@ -4118,16 +4118,6 @@ export type SdfResidencyParking = {
 };
 
 /**
- * A device's screen-space reflections: that a temporal view traces its glossy surfaces' mirror rays through its own picture, and how far each may march. A view without them reflects the irradiance volume alone. The square of render pixels one ray serves is what the view's tolerance shares a smooth light term across (CellOf).
- */
-export type SdfScreenReflections = {
-  /**
-   * The most reads of the reflection's depth pyramid one ray's march takes, from 1 through MaxSteps: a ray past its budget answers with the irradiance volume.
-   */
-  steps?: number;
-};
-
-/**
  * The source-level expression graph serialized in a material. Admission always compiles it afresh.
  */
 export type SdfShadeDefinition = {
@@ -4339,29 +4329,13 @@ export type SdfSpatialOutput = {
 };
 
 /**
- * The surface and glass shading tap budgets: the taps an ambient-occlusion or shadow-penumbra evaluation reads, the tightest filter radius a contact shadow hardens to, and the background samples a frosted glass interface blends across its blur circle. The square of render pixels one evaluation serves is no budget of its own: it is what the view's tolerance shares a smooth light term across (LightCell).
+ * The surface shading's authored look: the tightest filter radius a contact shadow hardens to. How many taps an ambient-occlusion or shadow-penumbra evaluation reads, and how many background samples a frosted glass interface blends, are no settings: each is what the view's tolerance asks of its term (Taps), from the term's least count through the count that holds one display level. The square of render pixels one evaluation serves is the tolerance's too (LightCell).
  */
 export type SdfSurfaceQuality = {
-  /**
-   * The depth-pyramid rays each ambient-occlusion evaluation marches, from MinAoSamples through MaxAoSamples.
-   */
-  aoSamples?: number;
-  /**
-   * The shadow-map samples each blocker search reads, from MinShadowTaps through MaxShadowTaps.
-   */
-  shadowSearchTaps?: number;
-  /**
-   * The most percentage-closer filter taps a wide penumbra pixel reads, from MinShadowTaps through MaxShadowTaps; narrower penumbrae take fewer.
-   */
-  shadowFilterTaps?: number;
   /**
    * The tightest filter radius, in shadow texels, a contact shadow edge hardens to, within [MinContactTexels, MaxContactTexels].
    */
   shadowContactTexels?: number;
-  /**
-   * The most background samples a frosted glass interface blends across its blur circle, from 1 through MaxGlassFrostTaps.
-   */
-  glassFrostTaps?: number;
 };
 
 export type SdfSweepParameters = {
@@ -4420,7 +4394,7 @@ export type SdfTolerance = {
    */
   light?: number;
   /**
-   * The levels of 255 a pixel's light may move before its shading is gathered again: a pixel whose light changes by more between two samples of one jitter phase restarts its history, and its tile shades on every frame until the history is whole.
+   * The levels of 255 a pixel's light may read from the reference's. A sampled light term reads the taps that keep its estimate within it (Taps), a reflection that could not move its pixel by as much traces no ray (ReflectionLeast), and a pixel whose light changes by more between two samples of one jitter phase, weighed through the display's exposure, tone curve and encode, restarts its history, its tile shading on every frame until the history is whole.
    */
   value?: number;
   /**
@@ -14479,11 +14453,11 @@ export type WorldQualityPreset = {
    */
   shadowTexels?: number | null;
   /**
-   * The screen-space reflections the device traces in its temporal views (SdfScreenReflections): the square of pixels one mirror ray serves and the steps it may march. Absent, every view reflects the irradiance volume alone, where reflections do not pay on the device.
+   * Whether the device traces screen-space reflections in its temporal views (SdfScreenReflections); which pixels trace and the square one mirror ray serves are the tolerance's. Off, every view reflects the irradiance volume alone, where reflections do not pay on the device.
    */
-  reflections?: SdfScreenReflections | null;
+  reflections?: boolean;
   /**
-   * The surface and glass shading sample rates and tap budgets (SdfSurfaceQuality): reduced-rate ambient occlusion and shadow blocker search cells, penumbra filter taps, contact-hardening floor and glass frost taps. Absent runs Default.
+   * The surface shading's authored look (SdfSurfaceQuality): the contact-hardening floor. Absent runs Default.
    */
   surface?: SdfSurfaceQuality | null;
   /**
@@ -14852,9 +14826,9 @@ export type WorldRenderDefaults = {
    */
   farProduct?: WorldFarProduct | null;
   /**
-   * The screen-space reflections the world boots tracing in its temporal views (SdfScreenReflections): the square of pixels one mirror ray serves and the steps it may march; a quality preset's row replaces it. Absent, every view reflects the irradiance volume alone.
+   * Whether the world boots tracing screen-space reflections in its temporal views (SdfScreenReflections); a quality preset's row replaces it. Off, every view reflects the irradiance volume alone.
    */
-  reflections?: SdfScreenReflections | null;
+  reflections?: boolean;
   /**
    * The screen-space ambient occlusion profile. Omitted or zero in radius or strength gives unit visibility.
    */
@@ -14864,7 +14838,7 @@ export type WorldRenderDefaults = {
    */
   screenStandby?: WorldScreenStandby | null;
   /**
-   * The surface and glass shading sample rates and tap budgets the world boots with (SdfSurfaceQuality); a quality preset's row replaces it. Absent runs Default.
+   * The surface shading's authored look the world boots with (SdfSurfaceQuality); a quality preset's row replaces it. Absent runs Default.
    */
   surface?: SdfSurfaceQuality | null;
   /**

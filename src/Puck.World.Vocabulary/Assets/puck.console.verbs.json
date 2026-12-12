@@ -321,7 +321,7 @@
     { "name": "world.rays", "bindable": true, "audience": "anyone", "valueKind": "digital", "wireArgs": true, "forms": ["[on|off]"] },
     { "name": "world.redo", "bindable": true, "audience": "anyone", "valueKind": "digital", "wireArgs": true, "forms": ["[n]"] },
     { "name": "world.references", "bindable": false, "audience": "anyone", "valueKind": "digital", "wireArgs": true },
-    { "name": "world.reflections", "bindable": true, "audience": "anyone", "valueKind": "digital", "wireArgs": true, "forms": ["[off|on] [\u003Csteps\u003E]"] },
+    { "name": "world.reflections", "bindable": true, "audience": "anyone", "valueKind": "digital", "wireArgs": true, "forms": ["[off|on]"] },
     { "name": "world.reflow.cancel", "bindable": true, "audience": "anyone", "valueKind": "digital", "wireArgs": true },
     { "name": "world.reflow.commit", "bindable": true, "audience": "anyone", "valueKind": "digital", "wireArgs": true },
     { "name": "world.reflow.preview", "bindable": true, "audience": "anyone", "valueKind": "digital", "wireArgs": true, "forms": ["\u003Ctemplate|request-json\u003E"] },

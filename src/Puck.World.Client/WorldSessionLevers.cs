@@ -171,23 +171,17 @@ public static partial class WorldSessionLevers {
     /// <returns>The lever carrying both.</returns>
     public static WorldSessionLever ToleranceScalePolicy(float scale, bool reference) => new(
         Section: WorldSection.Render, Name: ToleranceScale, A: scale, B: (reference ? 1d : 0d));
-    /// <summary>Creates the one lever that installs screen-space reflections, or removes them for none.</summary>
-    /// <param name="reflections">The reflections, or <see langword="null"/> for none.</param>
-    /// <returns>The switch and the step budget in one accepted settings write.</returns>
-    public static WorldSessionLever ReflectionsPolicy(SdfScreenReflections? reflections) => new(
-        Section: WorldSection.Render, Name: Reflections, A: ((reflections is null) ? 0 : 1), B: (reflections?.Steps ?? 0));
-    /// <summary>Creates the one lever that installs surface and glass shading rates and tap budgets, or clears the override
-    /// when a preset authors none.</summary>
+    /// <summary>Creates the one lever that turns screen-space reflections on or off.</summary>
+    /// <param name="reflections">Whether the temporal views trace them.</param>
+    /// <returns>The switch as one accepted settings write.</returns>
+    public static WorldSessionLever ReflectionsPolicy(bool reflections) => new(
+        Section: WorldSection.Render, Name: Reflections, A: (reflections ? 1 : 0));
+    /// <summary>Creates the one lever that installs the surface shading's authored look, or clears the override when a
+    /// preset authors none.</summary>
     /// <param name="surface">The surface quality row, or <see langword="null"/> for none.</param>
-    /// <returns>The rates and tap budgets in one accepted settings write.</returns>
+    /// <returns>The row in one accepted settings write.</returns>
     public static WorldSessionLever SurfaceQualityPolicy(SdfSurfaceQuality? surface) => (surface is { } row)
-        ? new(
-            Section: WorldSection.Render,
-            Name: SurfaceQuality,
-            A: row.AoSamples,
-            B: row.ShadowSearchTaps,
-            C: (row.ShadowFilterTaps | (row.GlassFrostTaps << 8)),
-            D: row.ShadowContactTexels)
+        ? new(Section: WorldSection.Render, Name: SurfaceQuality, A: 1d, D: row.ShadowContactTexels)
         : new(Section: WorldSection.Render, Name: SurfaceQuality, A: 0d);
     /// <summary>Creates the one lever that installs residency-parking timings, or clears the override when a preset
     /// authors none.</summary>
@@ -437,32 +431,13 @@ public static partial class WorldSessionLevers {
             }
             settings.ViewsRate = rate;
         });
-        sink.Register(name: Reflections, setter: lever => {
-            if (lever.A <= 0d) {
-                settings.Reflections = null;
-                return;
-            }
-            // The values arrive off the wire, so they are judged here as the document validator judges an authored row.
-            var reflections = new SdfScreenReflections(Steps: (int)lever.B);
-
-            if (reflections.Refusal(path: Reflections) is { } refusal) {
-                WorldClientDiagnostics.Report(channel: "world.quality", text: $"{refusal} — lever dropped");
-                return;
-            }
-            settings.Reflections = reflections;
-        });
+        sink.Register(name: Reflections, setter: lever => settings.Reflections = (lever.A > 0d));
         sink.Register(name: SurfaceQuality, setter: lever => {
             if (lever.A <= 0d) {
                 settings.SurfaceQuality = null;
                 return;
             }
-            var packedFilter = (int)lever.C;
-            var surface = new SdfSurfaceQuality(
-                AoSamples: (int)lever.A,
-                ShadowSearchTaps: (int)lever.B,
-                ShadowFilterTaps: (packedFilter & 0xFF),
-                ShadowContactTexels: (float)lever.D,
-                GlassFrostTaps: (packedFilter >> 8));
+            var surface = new SdfSurfaceQuality(ShadowContactTexels: (float)lever.D);
 
             if (surface.Refusal(path: SurfaceQuality) is { } refusal) {
                 WorldClientDiagnostics.Report(channel: "world.quality", text: $"{refusal} — lever dropped");

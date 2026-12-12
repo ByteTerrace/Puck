@@ -399,6 +399,8 @@ public sealed class SessionLeverLawTests {
             WorldSessionLevers.TargetHertz,
             WorldSessionLevers.Temporal,
             WorldSessionLevers.Styled,
+            WorldSessionLevers.Tolerance,
+            WorldSessionLevers.ToleranceScale,
             WorldSessionLevers.UpscaleSharpness,
             WorldSessionLevers.ViewsRate,
         ];

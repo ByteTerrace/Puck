@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-mesh' (sha256/9c3909795db8a00ac0c48e36f502c5e58a997b1b22a7502da0104c7342526323). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-mesh' (sha256/d860e14ccdf45c11cc12fc635584cda920b1f67056b3a0d047b60a8becc12abf). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_MESH
 #define PUCK_SHADER_INTERFACE_SDF_MESH
 
@@ -116,7 +116,7 @@ struct SdfMeshPass {
     [[vk::offset(1280)]] float4 previousFlowLanes;
     [[vk::offset(1296)]] float4 previousView[6];
     [[vk::offset(1392)]] uint4 rangedLightMask;
-    [[vk::offset(1408)]] uint reflectionSteps;
+    [[vk::offset(1408)]] float reflectionLeast;
     [[vk::offset(1412)]] uint screenCount;
     [[vk::offset(1416)]] float screenFidelity;
     [[vk::offset(1420)]] uint screenReflections;

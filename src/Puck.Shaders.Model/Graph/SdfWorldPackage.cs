@@ -568,7 +568,7 @@ public static partial class SdfWorldPackage {
         Value(name: ScreenStandby, type: ShaderValueType.Float4),
         Value(name: GeometryOnly, type: ShaderValueType.Uint),
         Value(name: ScreenReflections, type: ShaderValueType.Uint),
-        Value(name: ReflectionSteps, type: ShaderValueType.Uint),
+        Value(name: ReflectionLeast, type: ShaderValueType.Float),
         Value(name: ScreenFidelity, type: ShaderValueType.Float),
         ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: ScreenSourceCount, name: ScreenWindows, type: ShaderValueType.Float4),
         Value(name: StampFade, type: ShaderValueType.Float3),

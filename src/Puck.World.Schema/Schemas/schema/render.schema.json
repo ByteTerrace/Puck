@@ -1160,9 +1160,9 @@
       "title": "WorldFarProduct"
     },
     "reflections": {
-      "$ref": "./common.schema.json#/$defs/SdfScreenReflections",
-      "description": "The screen-space reflections the world boots tracing in its temporal views (SdfScreenReflections): the square of pixels one mirror ray serves and the steps it may march; a quality preset\u0027s row replaces it. Absent, every view reflects the irradiance volume alone.",
-      "default": null
+      "description": "Whether the world boots tracing screen-space reflections in its temporal views (SdfScreenReflections); a quality preset\u0027s row replaces it. Off, every view reflects the irradiance volume alone.",
+      "type": "boolean",
+      "default": false
     },
     "ambientObscurance": {
       "description": "The screen-space ambient occlusion profile. Omitted or zero in radius or strength gives unit visibility.",
@@ -1214,7 +1214,7 @@
     },
     "surface": {
       "$ref": "./common.schema.json#/$defs/SdfSurfaceQuality",
-      "description": "The surface and glass shading sample rates and tap budgets the world boots with (SdfSurfaceQuality); a quality preset\u0027s row replaces it. Absent runs Default.",
+      "description": "The surface shading\u0027s authored look the world boots with (SdfSurfaceQuality); a quality preset\u0027s row replaces it. Absent runs Default.",
       "default": null
     },
     "awaitedWorkShare": {

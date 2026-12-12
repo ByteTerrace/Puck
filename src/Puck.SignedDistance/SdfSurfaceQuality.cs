@@ -1,75 +1,68 @@
 namespace Puck.SignedDistance;
 
-/// <summary>The surface and glass shading tap budgets: the taps an ambient-occlusion or shadow-penumbra evaluation reads,
-/// the tightest filter radius a contact shadow hardens to, and the background samples a frosted glass interface blends
-/// across its blur circle. The square of render pixels one evaluation serves is no budget of its own: it is what the
-/// view's tolerance shares a smooth light term across (<see cref="SdfTolerance.LightCell"/>).</summary>
-/// <param name="AoSamples">The depth-pyramid rays each ambient-occlusion evaluation marches, from <see cref="MinAoSamples"/>
-/// through <see cref="MaxAoSamples"/>.</param>
-/// <param name="ShadowSearchTaps">The shadow-map samples each blocker search reads, from <see cref="MinShadowTaps"/> through
-/// <see cref="MaxShadowTaps"/>.</param>
-/// <param name="ShadowFilterTaps">The most percentage-closer filter taps a wide penumbra pixel reads, from
-/// <see cref="MinShadowTaps"/> through <see cref="MaxShadowTaps"/>; narrower penumbrae take fewer.</param>
+/// <summary>The surface shading's authored look: the tightest filter radius a contact shadow hardens to. How many taps an
+/// ambient-occlusion or shadow-penumbra evaluation reads, and how many background samples a frosted glass interface
+/// blends, are no settings: each is what the view's tolerance asks of its term (<see cref="SdfTolerance.Taps"/>), from
+/// the term's least count through the count that holds one display level. The square of render pixels one evaluation
+/// serves is the tolerance's too (<see cref="SdfTolerance.LightCell"/>).</summary>
 /// <param name="ShadowContactTexels">The tightest filter radius, in shadow texels, a contact shadow edge hardens to, within
 /// [<see cref="MinContactTexels"/>, <see cref="MaxContactTexels"/>].</param>
-/// <param name="GlassFrostTaps">The most background samples a frosted glass interface blends across its blur circle, from 1
-/// through <see cref="MaxGlassFrostTaps"/>.</param>
-public sealed record SdfSurfaceQuality(
-    int AoSamples = 6,
-    int ShadowSearchTaps = 8,
-    int ShadowFilterTaps = 12,
-    float ShadowContactTexels = 1f,
-    int GlassFrostTaps = 6
-) {
+public sealed record SdfSurfaceQuality(float ShadowContactTexels = 1f) {
     /// <summary>The fewest depth-pyramid rays an ambient-occlusion evaluation marches.</summary>
     public const int MinAoSamples = 2;
-    /// <summary>The most depth-pyramid rays an ambient-occlusion evaluation marches.</summary>
+    /// <summary>The depth-pyramid rays an ambient-occlusion evaluation marches to hold one display level.</summary>
     public const int MaxAoSamples = 32;
     /// <summary>The fewest shadow-map samples a blocker search or penumbra filter takes.</summary>
     public const int MinShadowTaps = 4;
-    /// <summary>The most shadow-map samples a blocker search or penumbra filter takes.</summary>
+    /// <summary>The shadow-map samples a blocker search, or the filter of a wide penumbra, takes to hold one display
+    /// level.</summary>
     public const int MaxShadowTaps = 32;
     /// <summary>The smallest contact-hardening filter floor, in shadow texels.</summary>
     public const float MinContactTexels = 0.25f;
     /// <summary>The largest contact-hardening filter floor, in shadow texels.</summary>
     public const float MaxContactTexels = 2f;
-    /// <summary>The most background samples a frosted glass interface blends.</summary>
+    /// <summary>The background samples a frosted glass interface's widest blur circle blends to hold one display
+    /// level.</summary>
     public const int MaxGlassFrostTaps = 16;
 
     /// <summary>Gets the neutral engine default when a world or quality row omits <c>surface</c>.</summary>
     public static SdfSurfaceQuality Default { get; } = new();
 
-    /// <summary>Returns the row a reference render takes in place of this one (<see cref="SdfTolerance.Reference"/>):
-    /// every evaluation reads the most taps a kernel takes, and the contact floor, which is a look and not a budget,
-    /// stays as authored.</summary>
-    /// <returns>The reference row.</returns>
-    public SdfSurfaceQuality AtReference() => (this with {
-        AoSamples = MaxAoSamples,
-        ShadowSearchTaps = MaxShadowTaps,
-        ShadowFilterTaps = MaxShadowTaps,
-        GlassFrostTaps = MaxGlassFrostTaps,
-    });
+    /// <summary>Returns the depth-pyramid rays each ambient-occlusion evaluation marches under a tolerance.</summary>
+    /// <param name="tolerance">The view's tolerance.</param>
+    /// <returns>The rays, from <see cref="MinAoSamples"/> through <see cref="MaxAoSamples"/>.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="tolerance"/> is <see langword="null"/>.</exception>
+    public static int AoSamples(SdfTolerance tolerance) {
+        ArgumentNullException.ThrowIfNull(argument: tolerance);
+
+        return tolerance.Taps(bound: MaxAoSamples, least: MinAoSamples);
+    }
+    /// <summary>Returns the shadow-map samples a blocker search reads, and the most a wide penumbra's filter reads, under
+    /// a tolerance; a narrower penumbra's filter takes fewer.</summary>
+    /// <param name="tolerance">The view's tolerance.</param>
+    /// <returns>The taps, from <see cref="MinShadowTaps"/> through <see cref="MaxShadowTaps"/>.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="tolerance"/> is <see langword="null"/>.</exception>
+    public static int ShadowTaps(SdfTolerance tolerance) {
+        ArgumentNullException.ThrowIfNull(argument: tolerance);
+
+        return tolerance.Taps(bound: MaxShadowTaps, least: MinShadowTaps);
+    }
+    /// <summary>Returns the most background samples a frosted glass interface blends across its blur circle under a
+    /// tolerance; a smaller circle takes fewer.</summary>
+    /// <param name="tolerance">The view's tolerance.</param>
+    /// <returns>The taps, from 1 through <see cref="MaxGlassFrostTaps"/>.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="tolerance"/> is <see langword="null"/>.</exception>
+    public static int GlassFrostTaps(SdfTolerance tolerance) {
+        ArgumentNullException.ThrowIfNull(argument: tolerance);
+
+        return tolerance.Taps(bound: MaxGlassFrostTaps, least: 1);
+    }
 
     /// <summary>Returns why the setting cannot be authored, or <see langword="null"/> when it can.</summary>
     /// <param name="path">The document path the refusal names.</param>
     /// <returns>The refusal, or <see langword="null"/>.</returns>
-    public string? Refusal(string path) {
-        if ((AoSamples < MinAoSamples) || (AoSamples > MaxAoSamples)) {
-            return $"{path}.aoSamples must be from {MinAoSamples} through {MaxAoSamples}.";
-        }
-        if ((ShadowSearchTaps < MinShadowTaps) || (ShadowSearchTaps > MaxShadowTaps)) {
-            return $"{path}.shadowSearchTaps must be from {MinShadowTaps} through {MaxShadowTaps}.";
-        }
-        if ((ShadowFilterTaps < MinShadowTaps) || (ShadowFilterTaps > MaxShadowTaps)) {
-            return $"{path}.shadowFilterTaps must be from {MinShadowTaps} through {MaxShadowTaps}.";
-        }
-        if (!float.IsFinite(f: ShadowContactTexels) || (ShadowContactTexels < MinContactTexels) || (ShadowContactTexels > MaxContactTexels)) {
-            return $"{path}.shadowContactTexels must lie within [{MinContactTexels}, {MaxContactTexels}].";
-        }
-        if ((GlassFrostTaps < 1) || (GlassFrostTaps > MaxGlassFrostTaps)) {
-            return $"{path}.glassFrostTaps must be from 1 through {MaxGlassFrostTaps}.";
-        }
-
-        return null;
-    }
+    public string? Refusal(string path) =>
+        ((!float.IsFinite(f: ShadowContactTexels) || (ShadowContactTexels < MinContactTexels) || (ShadowContactTexels > MaxContactTexels))
+            ? $"{path}.shadowContactTexels must lie within [{MinContactTexels}, {MaxContactTexels}]."
+            : null);
 }

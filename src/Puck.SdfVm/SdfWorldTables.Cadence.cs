@@ -451,7 +451,7 @@ public sealed partial class SdfWorldTables {
                     hash.AddBits(value: frame.ViewAt(view).UpscaleSharpness);
                 }
                 if (part == SdfWorldPackage.Parts.ViewsReflections) {
-                    hash.Add(value: ((uint)(frame.Settings.Reflections?.Steps ?? 0)));
+                    hash.AddBits(value: SdfFrameBlock.ReflectionLeastOf(settings: frame.Settings));
                 }
                 break;
             case SdfWorldPackage.Parts.Sky:

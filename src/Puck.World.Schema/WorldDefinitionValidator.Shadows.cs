@@ -19,7 +19,6 @@ public static partial class WorldDefinitionValidator {
         if (preset.Tolerance?.Refusal(path: $"{path}.tolerance") is { } tolerance) { errors.Add(item: tolerance); }
         if (SdfTolerance.ScaleRefusal(scale: preset.ToleranceScale, path: $"{path}.toleranceScale") is { } toleranceScale) { errors.Add(item: toleranceScale); }
         if (preset.ViewsRate?.Refusal(path: $"{path}.viewsRate") is { } rate) { errors.Add(item: rate); }
-        if (preset.Reflections?.Refusal(path: $"{path}.reflections") is { } reflections) { errors.Add(item: reflections); }
         if (preset.Surface?.Refusal(path: $"{path}.surface") is { } surface) { errors.Add(item: surface); }
         if (preset.Parking?.Refusal(path: $"{path}.parking") is { } parking) { errors.Add(item: parking); }
         if (preset.Particles?.Refusal(path: $"{path}.particles") is { } particles) { errors.Add(item: particles); }

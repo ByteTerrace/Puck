@@ -59,9 +59,10 @@ public static partial class SdfWorldPackage {
     /// the view's fragment holds the reflection pass (<see cref="Parts.ViewsReflections"/>), so views reads the records
     /// and the reflection pass traces a cell a ray; zero, views reflects the irradiance volume alone (<c>uint</c>).</summary>
     public const string ScreenReflections = "screenReflections";
-    /// <summary>The pass-group value holding the most reads of the reflection pyramid one mirror ray's march takes, the
-    /// device's step budget (<c>uint</c>).</summary>
-    public const string ReflectionSteps = "reflectionSteps";
+    /// <summary>The pass-group value holding the least share of the light arriving from every side that a surface's
+    /// reflection of the screen returns for its mirror ray to be traced, the view's tolerance in levels of 256
+    /// (<c>float</c>); a share no surface returns where the view traces none.</summary>
+    public const string ReflectionLeast = "reflectionLeast";
     /// <summary>The words of one cell's reflection record. <c>SdfIsaHlsl</c> generates it as
     /// <c>SDF_VIEWS_REFLECTION_WORDS</c>.</summary>
     public const uint ViewsReflectionWords = 4;

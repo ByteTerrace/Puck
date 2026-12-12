@@ -49,7 +49,7 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
     // The preceding history colour and surface the mirror ray reads its hit from, whose allocations alternate.
     private readonly SdfHistoryPorts m_history;
     private static readonly int ScreenReflectionsOffset = (int)SdfWorldInterfaces.GlassParameters.BlockOffsetOf(member: SdfWorldPackage.ScreenReflections);
-    private static readonly int ReflectionStepsOffset = (int)SdfWorldInterfaces.GlassParameters.BlockOffsetOf(member: SdfWorldPackage.ReflectionSteps);
+    private static readonly int ReflectionLeastOffset = (int)SdfWorldInterfaces.GlassParameters.BlockOffsetOf(member: SdfWorldPackage.ReflectionLeast);
     private static readonly int ViewsRateOffset = (int)SdfWorldInterfaces.GlassParameters.BlockOffsetOf(member: SdfWorldPackage.ViewsRate);
 
     private bool m_disposed;
@@ -103,12 +103,12 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
 
         m_owner.RecordHits(instance: m_context.Instance, part: SdfWorldPackage.Parts.GlassShade, tables: tables);
         var index = m_owner.WriteFrameInto(recording: in recording, instance: m_context.Instance, view: in m_view, tables: tables, copies: FrameCopies, temporalEnabled: m_temporal);
-        // A pane traces the views' mirror ray only where the fragment hands it the pyramid, at the views' step budget, and
-        // reads its hit from the history planes, which follow the output extent.
+        // A pane traces the views' mirror ray only where the fragment hands it the pyramid, from the views' least share,
+        // and reads its hit from the history planes, which follow the output extent.
         var reflects = (m_reflectionsOutput >= 0);
 
         ShaderParameterWriter.WriteUInt32(recording.PassBlock, ScreenReflectionsOffset, m_reflectionCell);
-        ShaderParameterWriter.WriteUInt32(recording.PassBlock, ReflectionStepsOffset, (reflects ? (uint)(frame.Settings.Reflections?.Steps ?? 0) : 0u));
+        ShaderParameterWriter.WriteSingle(recording.PassBlock, ReflectionLeastOffset, SdfFrameBlock.ReflectionLeastOf(settings: frame.Settings, traces: reflects));
         ShaderParameterWriter.WriteUInt32(recording.PassBlock, ViewsRateOffset + (2 * sizeof(uint)), (reflects ? recording.FrameWidth : 0u));
         ShaderParameterWriter.WriteUInt32(recording.PassBlock, ViewsRateOffset + (3 * sizeof(uint)), (reflects ? recording.FrameHeight : 0u));
 

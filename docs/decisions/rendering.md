@@ -733,7 +733,7 @@ tolerance decides.
 | `form` | display pixels | how far a drawn surface may sit from the surface its field describes | the tier a group is baked at (`SdfTolerance.BakeRows`, through `SdfMeshDemand.Observe`), and the level a draw takes and the band that keeps its floor (`SdfTolerance.DetailRows`, through `SdfMeshDetail.Of`) |
 | `edges` | display pixels | how far a shading edge may sit from its place | the grid a view shades and reconstructs from (`SdfTolerance.Grid`, through `WorldRenderSettings.RenderScale`) |
 | `light` | display pixels | how far a smooth light term may be shared | the cell an ambient-occlusion evaluation, a penumbra's blocker search and a reflection ray serve (`SdfTolerance.LightCell`) |
-| `value` | levels of 255 | how far a pixel's light may move before it is shaded again | the change at which a pixel's history restarts and its tile stops holding (`SdfTolerance.LightChange`, through `SdfViewsRate.Under`) |
+| `value` | levels of 255 | how far a pixel's light may read from the reference's | the taps a sampled light term reads (`SdfTolerance.Taps`, through `SdfSurfaceQuality`), the least reflection that traces a ray (`SdfTolerance.ReflectionLeast`), and the change at which a pixel's history restarts and its tile stops holding (`SdfTolerance.LightChange`, through `SdfViewsRate.Under`) |
 | `lag` | frames | how long a standing pixel's shading may wait | the interval a held tile shades at (`SdfTolerance.HoldFrames`, through `SdfViewsRate.Under`) |
 
 Half a pixel is the bound of a display in place: a point lies at most that far
@@ -751,6 +751,23 @@ under the bound, whatever `form` says, because no view resolves one. The
 standard's look authors its own values in `worlds/standard/quality.puck`: the
 bound for form, edges and value, a pixel for light, and four frames of lag.
 
+A sampled light term reads the taps its value asks for. An ambient-occlusion
+evaluation's rays, a penumbra's blocker search and filter, and a frosted
+interface's blur each estimate a mean, and the mean of `n` taps strays from
+what it estimates in proportion to one over the root of `n`. Each term has the
+count that holds one level, which the reference reads (32 rays, 32 shadow
+taps, 16 frost taps), and a view reads that count over the square of its
+`value` (`SdfTolerance.Taps`): a quarter of them at two levels. A reflection
+is decided by a bound that needs no estimate. A surface that returns a share
+`s` of the light arriving from every side cannot move its pixel by more than
+`s` of the display's range, so a reflection whose share is under `value` levels
+of 256 traces no ray and stays inside the tolerance. A ray that does trace
+marches the whole budget (`SdfScreenReflections.Reads`), because one that gives
+up early answers with the irradiance volume, and no member bounds that error.
+We considered scaling the budget with `value` as the taps scale. A march is no
+estimate of a mean, so the law that fits the taps says nothing about how many
+rays a shorter budget loses.
+
 The members scale together. A quality table carries `toleranceScale`, the
 share of the look's tolerances a device runs, and may replace a member where a
 device's balance differs. A device that cannot afford a look therefore keeps
@@ -761,15 +778,36 @@ shows it. A nested view is measured on the pixels it is seen at
 so a tolerance needs no separate statement for a portal or a screen.
 
 The reference is a lever. `world.tolerance reference` renders every view with
-no tolerance, and `puck look --reference` measures a still against it
+no tolerance, and `puck look --reference` measures a view against it
 (`LookError`). The simulation stands, the still and the reference are each
 taken twice, and a pixel either pair disagrees on is left out, since it shows
-something that moves by itself. Where the reference's luma ranges sixteen
-levels or more over the three by three pixels about a pixel, the pixel is an
-edge, and a difference of `e` levels across a contrast of `c` is an edge
-sitting `e / c` of a pixel from its place. Everywhere else the difference is
-levels of value. `--against` and `--restore` measure any two configurations
-the same way, which is how one decision's share of an error is read.
+something that moves by itself.
+
+A view meets its tolerance when at most one in a hundred of the pixels judged
+lies outside it (`LookError.Bar`), the share of its frames a frame bar's
+one-percent low sets aside. A pixel is inside when each of its channels is
+within `value` levels of the range the reference's channel spans over the
+square its content may have come from, read between pixels as the display's
+own filter would. The square reaches `form` and `edges` together along each
+axis at an edge, and the larger of that and `light` everywhere else. A pixel is
+an edge where the reference's luma ranges sixteen levels or more over the
+three by three pixels about it. The picture judged is a frame as the display
+shows it, the worst of four: a settled still holds presentation until its views
+converge, and a player sees no such frame. The settled still is read too, since
+the gap between the two is what the view's frames add of their own. We
+considered a percentile of each error taken apart. A light term shared across
+a cell moves a gradient by a pixel, which is `light` at work and reads as
+several levels of value, so two separate percentiles fail a view for doing
+what it was asked to.
+
+Beside the verdict the measure prints where the error lies: at an edge a
+difference of `e` levels across a contrast of `c` is the edge sitting `e / c`
+of a pixel from its place, and everywhere else the difference is levels of
+value. `--against` and `--restore` measure any two configurations the same
+way, which is how one decision's share of an error is read. A reading leaves
+the view's exposure alone: a pinned exposure adapts nothing locally, which is
+another picture than a player's, and a meter that travels during a reading
+shows as the two stills disagreeing.
 
 A frame-bar verdict names the tolerance it was taken at beside its device and
 size ([the bars](../../AGENTS.md#the-bars)).
@@ -1645,12 +1683,14 @@ probe slots along their own normal and reflection direction and walk only
 specular lobes when unprogrammed and visible through nearer panes. Frost blur
 skips extra taps below one pixel of spread, where hardware bilinear sampling on
 `lit` already covers the footprint, and scales with blur radius up to
-`glassFrostTaps` (`6` by default).
+the taps the view's tolerance asks of a frosted interface
+(`SdfSurfaceQuality.GlassFrostTaps`).
 
-Rates and tap budgets live in `SdfSurfaceQuality` (`render.surface` and each
-quality preset's `surface` row in `worlds/standard/quality.puck`, packed into
-`passGroup.surfaceQuality`), never as shader constants, with neutral engine
-defaults (`SdfSurfaceQuality.Default`). A caster smaller than the spacing
+The cell a light term serves and the taps it reads are the view's tolerance's
+([quality is a tolerance](#quality-is-a-tolerance-against-the-reference-image)),
+packed into `passGroup.surfaceQuality` beside the one look `SdfSurfaceQuality`
+authors, the contact-hardening floor (`render.surface` and a quality preset's
+`surface` row), never as shader constants. A caster smaller than the spacing
 of the samples can escape every tap at the elected receivers. The window
 can recover it only where a neighbouring job sampled it. A curved inner
 glass interface behind a pane re-projects indirect light from the nearest

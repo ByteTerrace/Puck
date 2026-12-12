@@ -94,12 +94,11 @@ public static class WorldApplicationDefaults {
 /// <param name="FarShadows">How often the device refreshes the far shadow cascade and the light turn a held cascade
 /// tolerates (<see cref="WorldFarShadows"/>). Absent refreshes it every frame.</param>
 /// <param name="ViewsRate">How often the views pass shades the tiles whose inputs hold still (<see cref="SdfViewsRate"/>). Absent shades every tile on every frame.</param>
-/// <param name="Reflections">The screen-space reflections the device traces in its temporal views
-/// (<see cref="SdfScreenReflections"/>): the square of pixels one mirror ray serves and the steps it may march. Absent,
-/// every view reflects the irradiance volume alone, where reflections do not pay on the device.</param>
-/// <param name="Surface">The surface and glass shading sample rates and tap budgets (<see cref="SdfSurfaceQuality"/>):
-/// reduced-rate ambient occlusion and shadow blocker search cells, penumbra filter taps, contact-hardening floor and glass
-/// frost taps. Absent runs <see cref="SdfSurfaceQuality.Default"/>.</param>
+/// <param name="Reflections">Whether the device traces screen-space reflections in its temporal views
+/// (<see cref="SdfScreenReflections"/>); which pixels trace and the square one mirror ray serves are the tolerance's.
+/// Off, every view reflects the irradiance volume alone, where reflections do not pay on the device.</param>
+/// <param name="Surface">The surface shading's authored look (<see cref="SdfSurfaceQuality"/>): the contact-hardening
+/// floor. Absent runs <see cref="SdfSurfaceQuality.Default"/>.</param>
 /// <param name="Nested">The nested-view table the preset runs (<see cref="WorldNestedViewQuality"/>), in place of the
 /// world's <c>render.nested</c>, so each device chooses what its windows, portals and filmed screens give up at each size.
 /// Absent runs the world's table.</param>
@@ -142,7 +141,7 @@ public readonly record struct WorldQualityPreset(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldNestedViewQuality>? Nested = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderIndirectBudget? IndirectBudget = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ShadowTexels = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfScreenReflections? Reflections = null,
+    bool Reflections = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfSurfaceQuality? Surface = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfResidencyParking? Parking = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfParticleQuality? Particles = null,
@@ -357,11 +356,11 @@ public sealed record WorldRenderParticleLanding(int Texels = 512) {
 /// <param name="FarShadows">How often the world boots refreshing the far shadow cascade (<see cref="WorldFarShadows"/>);
 /// a quality preset's row replaces it. Absent refreshes it every frame.</param>
 /// <param name="ViewsRate">How often the views pass shades the tiles whose inputs hold still (<see cref="SdfViewsRate"/>). Absent shades every tile on every frame.</param>
-/// <param name="Reflections">The screen-space reflections the world boots tracing in its temporal views
-/// (<see cref="SdfScreenReflections"/>): the square of pixels one mirror ray serves and the steps it may march; a quality
-/// preset's row replaces it. Absent, every view reflects the irradiance volume alone.</param>
-/// <param name="Surface">The surface and glass shading sample rates and tap budgets the world boots with
-/// (<see cref="SdfSurfaceQuality"/>); a quality preset's row replaces it. Absent runs <see cref="SdfSurfaceQuality.Default"/>.</param>
+/// <param name="Reflections">Whether the world boots tracing screen-space reflections in its temporal views
+/// (<see cref="SdfScreenReflections"/>); a quality preset's row replaces it. Off, every view reflects the irradiance
+/// volume alone.</param>
+/// <param name="Surface">The surface shading's authored look the world boots with (<see cref="SdfSurfaceQuality"/>); a
+/// quality preset's row replaces it. Absent runs <see cref="SdfSurfaceQuality.Default"/>.</param>
 /// <param name="ScreenStandby">The appearance of screen surfaces while they have no picture. Absent is black.</param>
 /// <param name="AmbientObscurance">The screen-space ambient occlusion profile. Omitted or zero in radius or strength
 /// gives unit visibility.</param>
@@ -417,7 +416,7 @@ public sealed record WorldRenderDefaults(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldFarShadows? FarShadows = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfViewsRate? ViewsRate = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldFarProduct? FarProduct = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfScreenReflections? Reflections = null,
+    bool Reflections = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfAmbientOcclusion? AmbientObscurance = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldScreenStandby? ScreenStandby = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfSurfaceQuality? Surface = null,

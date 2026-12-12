@@ -25,8 +25,8 @@ describes projection, refresh thresholds and counted work.
 ## Ambient occlusion
 
 The surface pass estimates occlusion in screen space (`sdfMeshAmbient` in
-`passes/sdf-surface-stage.hlsli`): `aoSamples` taps (`SdfSurfaceQuality`, six
-by default) over the disk that 0.75 metres or
+`passes/sdf-surface-stage.hlsli`): the taps the view's tolerance asks for
+(`SdfSurfaceQuality.AoSamples`, 32 at one level of value and 8 at two) over the disk that 0.75 metres or
 a quarter of the hit's distance, whichever is smaller, projects to, each
 rebuilding the surface point its pixel's ray reached and occluding by its
 elevation above the hit's tangent plane. The occlusion is one of the surface
@@ -64,9 +64,9 @@ The surface pass answers each with a percentage-closer soft shadow from the
 first cascade holding the point (`SdfSurfaceQuality`), a job of each cell of
 that same edge that the shadow serves, as the occlusion's jobs are: the cell's representative classifies its receiver against the shadow
 blocks. Where the block leaves a choice of filter widths it searches the blockers
-(`shadowSearchTaps`, rotating temporally with `sdfMeshPattern`) for the
+(the tolerance's shadow taps, `SdfSurfaceQuality.ShadowTaps`, rotating temporally with `sdfMeshPattern`) for the
 penumbra's width, down to `shadowContactTexels` at contact, and filters it with
-`GatherRed` taps (`4` to `shadowFilterTaps`, at most fourteen texels wide),
+`GatherRed` taps (4 to the same count, at most fourteen texels wide),
 gathering four taps at a time. A pixel takes its cell's answer where the
 representative lies on its surface, as the occlusion's pixels do, and answers
 alone otherwise, so no shadow crosses a silhouette or a crease. The `shadow-jobs` row (`world.counters gpu pass sdf.world$surface`)

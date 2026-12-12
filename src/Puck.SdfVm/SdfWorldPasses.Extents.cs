@@ -156,7 +156,7 @@ public sealed partial class SdfWorldPasses {
         private bool RequestsViewsRate => RequestsTemporal && RequestsBins;
         // The cell edge the view traces its reflections at, or zero for none: only a temporal view keeps the preceding
         // frame's picture the reflection pass reads.
-        private uint ReflectionCell => ((RequestsTemporal && (View?.Residency.Frame?.Settings is { Reflections: not null } settings))
+        private uint ReflectionCell => ((RequestsTemporal && (View?.Residency.Frame?.Settings is { Reflections: true } settings))
             ? (uint)SdfScreenReflections.CellOf(tolerance: settings.Tolerance)
             : 0u);
 

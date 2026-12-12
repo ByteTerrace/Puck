@@ -160,13 +160,15 @@ public sealed class SweepWorld : IDisposable {
 
         return SweepEvidence.FromResponse(response: response, script: script);
     }
-    /// <summary>Takes a settled capture of the composed frame.</summary>
-    /// <param name="tick">The simulation tick the still is pinned to: the call holds until the World has completed it,
-    /// and the still shows exactly that tick; a tick already completed is refused. <see langword="null"/> takes the
+    /// <summary>Takes a capture of the composed frame: a settled still, or the next frame the display shows.</summary>
+    /// <param name="tick">The simulation tick a settled still is pinned to: the call holds until the World has completed
+    /// it, and the still shows exactly that tick; a tick already completed is refused. <see langword="null"/> takes the
     /// last tick completed.</param>
     /// <param name="output">The capture's answer: its tick, state hash and pose, or the refusal.</param>
+    /// <param name="presented">Whether to read the next frame as the display shows it, holding and settling nothing,
+    /// in place of a settled still; <paramref name="tick"/> is then <see langword="null"/>.</param>
     /// <returns>The PNG's bytes, or <see langword="null"/> when the capture was refused.</returns>
-    public byte[]? Capture(ulong? tick, out string output) {
+    public byte[]? Capture(ulong? tick, out string output, bool presented = false) {
         if (m_budget.Reason is { } over) {
             output = over;
 
@@ -176,7 +178,7 @@ public sealed class SweepWorld : IDisposable {
         try {
             var response = m_client.ExecuteAsync(
                 cancellationToken: m_budget.Token,
-                capture: new ControlCapture(Mode: ControlCapture.Settled, Tick: tick),
+                capture: (presented ? new ControlCapture(Mode: ControlCapture.Presented) : new ControlCapture(Mode: ControlCapture.Settled, Tick: tick)),
                 command: null,
                 operation: "capture",
                 timeoutMilliseconds: Milliseconds(seconds: 120)

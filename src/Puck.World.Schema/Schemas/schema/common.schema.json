@@ -258,53 +258,17 @@
       "additionalProperties": false,
       "title": "WorldRenderIndirectBudget"
     },
-    "SdfScreenReflections": {
-      "description": "A device\u0027s screen-space reflections: that a temporal view traces its glossy surfaces\u0027 mirror rays through its own picture, and how far each may march. A view without them reflects the irradiance volume alone. The square of render pixels one ray serves is what the view\u0027s tolerance shares a smooth light term across (CellOf).",
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "steps": {
-          "description": "The most reads of the reflection\u0027s depth pyramid one ray\u0027s march takes, from 1 through MaxSteps: a ray past its budget answers with the irradiance volume.",
-          "type": "integer",
-          "default": 32
-        }
-      },
-      "additionalProperties": false,
-      "title": "SdfScreenReflections"
-    },
     "SdfSurfaceQuality": {
-      "description": "The surface and glass shading tap budgets: the taps an ambient-occlusion or shadow-penumbra evaluation reads, the tightest filter radius a contact shadow hardens to, and the background samples a frosted glass interface blends across its blur circle. The square of render pixels one evaluation serves is no budget of its own: it is what the view\u0027s tolerance shares a smooth light term across (LightCell).",
+      "description": "The surface shading\u0027s authored look: the tightest filter radius a contact shadow hardens to. How many taps an ambient-occlusion or shadow-penumbra evaluation reads, and how many background samples a frosted glass interface blends, are no settings: each is what the view\u0027s tolerance asks of its term (Taps), from the term\u0027s least count through the count that holds one display level. The square of render pixels one evaluation serves is the tolerance\u0027s too (LightCell).",
       "type": [
         "object",
         "null"
       ],
       "properties": {
-        "aoSamples": {
-          "description": "The depth-pyramid rays each ambient-occlusion evaluation marches, from MinAoSamples through MaxAoSamples.",
-          "type": "integer",
-          "default": 6
-        },
-        "shadowSearchTaps": {
-          "description": "The shadow-map samples each blocker search reads, from MinShadowTaps through MaxShadowTaps.",
-          "type": "integer",
-          "default": 8
-        },
-        "shadowFilterTaps": {
-          "description": "The most percentage-closer filter taps a wide penumbra pixel reads, from MinShadowTaps through MaxShadowTaps; narrower penumbrae take fewer.",
-          "type": "integer",
-          "default": 12
-        },
         "shadowContactTexels": {
           "description": "The tightest filter radius, in shadow texels, a contact shadow edge hardens to, within [MinContactTexels, MaxContactTexels].",
           "type": "number",
           "default": 1
-        },
-        "glassFrostTaps": {
-          "description": "The most background samples a frosted glass interface blends across its blur circle, from 1 through MaxGlassFrostTaps.",
-          "type": "integer",
-          "default": 6
         }
       },
       "additionalProperties": false,
@@ -385,7 +349,7 @@
           "default": 0.5
         },
         "value": {
-          "description": "The levels of 255 a pixel\u0027s light may move before its shading is gathered again: a pixel whose light changes by more between two samples of one jitter phase restarts its history, and its tile shades on every frame until the history is whole.",
+          "description": "The levels of 255 a pixel\u0027s light may read from the reference\u0027s. A sampled light term reads the taps that keep its estimate within it (Taps), a reflection that could not move its pixel by as much traces no ray (ReflectionLeast), and a pixel whose light changes by more between two samples of one jitter phase, weighed through the display\u0027s exposure, tone curve and encode, restarts its history, its tile shading on every frame until the history is whole.",
           "type": "number",
           "default": 1
         },
@@ -520,13 +484,13 @@
           "default": null
         },
         "reflections": {
-          "$ref": "#/$defs/SdfScreenReflections",
-          "description": "The screen-space reflections the device traces in its temporal views (SdfScreenReflections): the square of pixels one mirror ray serves and the steps it may march. Absent, every view reflects the irradiance volume alone, where reflections do not pay on the device.",
-          "default": null
+          "description": "Whether the device traces screen-space reflections in its temporal views (SdfScreenReflections); which pixels trace and the square one mirror ray serves are the tolerance\u0027s. Off, every view reflects the irradiance volume alone, where reflections do not pay on the device.",
+          "type": "boolean",
+          "default": false
         },
         "surface": {
           "$ref": "#/$defs/SdfSurfaceQuality",
-          "description": "The surface and glass shading sample rates and tap budgets (SdfSurfaceQuality): reduced-rate ambient occlusion and shadow blocker search cells, penumbra filter taps, contact-hardening floor and glass frost taps. Absent runs Default.",
+          "description": "The surface shading\u0027s authored look (SdfSurfaceQuality): the contact-hardening floor. Absent runs Default.",
           "default": null
         },
         "parking": {

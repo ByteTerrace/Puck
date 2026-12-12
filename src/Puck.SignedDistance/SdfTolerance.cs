@@ -19,9 +19,11 @@ namespace Puck.SignedDistance;
 /// <param name="Light">The display pixels across which a smooth light term may be shared: an ambient-occlusion
 /// evaluation, a penumbra's blocker search and a glossy reflection's ray each serve a square cell twice this on a
 /// side.</param>
-/// <param name="Value">The levels of 255 a pixel's light may move on the display before its shading is gathered again:
-/// a pixel whose light changes by more between two samples of one jitter phase, weighed through the display's exposure,
-/// tone curve and encode, restarts its history, and its tile shades on every frame until the history is whole.</param>
+/// <param name="Value">The levels of 255 a pixel's light may read from the reference's. A sampled light term reads the
+/// taps that keep its estimate within it (<see cref="Taps"/>), a reflection that could not move its pixel by as much
+/// traces no ray (<see cref="ReflectionLeast"/>), and a pixel whose light changes by more between two samples of one
+/// jitter phase, weighed through the display's exposure, tone curve and encode, restarts its history, its tile shading
+/// on every frame until the history is whole.</param>
 /// <param name="Lag">The frames a pixel whose inputs stand may show shading gathered on an earlier frame.</param>
 public sealed record SdfTolerance(
     float Form = SdfTolerance.BoundPixels,
@@ -81,6 +83,25 @@ public sealed record SdfTolerance(
     /// <see cref="Lag"/> reaches it, otherwise one, which shades every tile on every frame.</summary>
     [JsonIgnore]
     public int HoldFrames => ((Lag >= HoldInterval) ? HoldInterval : 1);
+
+    /// <summary>Gets the least share of the light arriving from every side that a surface's reflection of the screen
+    /// must return for its ray to be traced: <see cref="Value"/> levels of 256. Below it the screen's answer moves the
+    /// pixel by less than <see cref="Value"/> levels however bright what it reflects, so the ray's absence is inside the
+    /// tolerance. Zero at the reference, where every reflecting pixel traces.</summary>
+    [JsonIgnore]
+    public float ReflectionLeast => (Value / 256f);
+
+    /// <summary>Returns the taps one evaluation of a sampled light term reads (an ambient-occlusion evaluation's rays,
+    /// a penumbra's blocker search or filter, a frosted interface's blur): the count that holds the display's own bound
+    /// of one level, over the square of <see cref="Value"/>, since the mean of <c>n</c> taps strays from what it
+    /// estimates in proportion to one over the root of <c>n</c>. A <see cref="Value"/> of two levels reads a quarter of
+    /// the taps, and one at or under <see cref="BoundLevels"/> reads them all, as the reference does.</summary>
+    /// <param name="bound">The taps that hold one level, which the reference reads.</param>
+    /// <param name="least">The fewest taps the term's kernel takes.</param>
+    /// <returns>The taps, from <paramref name="least"/> through <paramref name="bound"/>.</returns>
+    public int Taps(int bound, int least) => ((Value <= BoundLevels)
+        ? bound
+        : Math.Clamp(value: (int)((bound / (Value * Value)) + 0.5f), min: least, max: bound));
 
     /// <summary>Returns the tolerance with every member multiplied by one scale: a device's share of a look's
     /// tolerances.</summary>

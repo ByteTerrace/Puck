@@ -56,7 +56,8 @@ bool sdfReflectMayReflect(uint record) {
 }
 
 // Whether the pixel `p` reflects the screen, and how (`surface`): a pixel that may (sdfReflectMayReflect) whose
-// glossiest point returns at least SdfReflectLeast of what it reflects, along a mirror ray that leaves its surface.
+// glossiest point returns at least the pass group's `reflectionLeast` of what it reflects, along a mirror ray that leaves
+// its surface.
 bool sdfReflectSurfaceAt(SdfPixel p, out SdfReflectSurface surface) {
     uint record = worldVisibilityRecord(p.pixel, p.viewIndex);
     SdfMaterialData material;
@@ -74,7 +75,7 @@ bool sdfReflectSurfaceAt(SdfPixel p, out SdfReflectSurface surface) {
     float3 f0 = lerp(material.specular.xxx, material.albedo, material.metal);
     float returned = (surface.glossy * dot(saturate(sdfMaterialEnvironmentBrdf(f0, material.roughness, saturate(dot(surface.normal, -p.rayDirection)))), PuckRec709Luminance));
 
-    return ((returned >= SdfReflectLeast) && (dot(surface.direction, surface.normal) > 0.0));
+    return ((returned >= passGroup.reflectionLeast) && (dot(surface.direction, surface.normal) > 0.0));
 }
 
 #endif

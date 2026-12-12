@@ -453,6 +453,9 @@
 #define SDF_TEMPORAL_PERIOD         8u
 #define SDF_HISTORY_WEIGHT_CAP      8.0
 
+// The most reads of the reflection pyramid one mirror ray's march takes (SdfScreenReflections.Reads).
+#define SDF_REFLECT_READS 256u
+
 // The reflection pass's ray outcomes (SdfWorldPackage.ReflectionOutcomes): the count, and each outcome's named detail row.
 #define SDF_REFLECT_OUTCOME_COUNT            10u
 #define SDF_REFLECT_OUTCOME_HIT              0u

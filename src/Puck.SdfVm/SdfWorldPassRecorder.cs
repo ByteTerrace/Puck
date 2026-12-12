@@ -627,7 +627,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         SdfFrameBlock.WriteDrawThinningFrame(block: recording.PassBlock, frame: m_owner.DrawThinningFrame);
         m_decided.ComparesThinning = ((m_part == SdfWorldPackage.Parts.Surface) && tables.HasThinnedDraws &&
             (snapshot.Camera.Position != (temporal.HasPreviousView ? previousView.Camera.Position : default)));
-        SdfFrameBlock.WriteScreenReflections(block: recording.PassBlock, cell: m_reflectionCell, steps: (uint)(frame.Settings.Reflections?.Steps ?? 0));
+        SdfFrameBlock.WriteScreenReflections(block: recording.PassBlock, cell: m_reflectionCell, least: SdfFrameBlock.ReflectionLeastOf(settings: frame.Settings));
 
         if (m_readsRateHistory) {
             // The history planes follow the output extent. The visibility and probe cells follow the render grid.

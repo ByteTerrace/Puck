@@ -59,10 +59,11 @@ public readonly record struct SdfFrameSettings {
     public SdfTolerance Tolerance { get; init; } = SdfTolerance.Bound;
     /// <summary>The device table’s maximum shading footprint and classification tile. Absent shades every pixel.</summary>
     public SdfViewsRate? ViewsRate { get; init; }
-    /// <summary>The device table's screen-space reflections (<c>render.reflections</c> or the device table's row), which a
-    /// temporal view's fragment traces (<c>SdfWorldPackage.WithReflections</c>) at the setting's cell and within its step
-    /// budget. Absent, every view reflects the irradiance volume alone.</summary>
-    public SdfScreenReflections? Reflections { get; init; }
+    /// <summary>Whether a temporal view traces screen-space reflections (<c>render.reflections</c> or the device table's
+    /// row): its fragment holds the reflection pass (<c>SdfWorldPackage.WithReflections</c>), at the cell and from the
+    /// share the tolerance gives it (<see cref="SdfScreenReflections"/>). Off, every view reflects the irradiance volume
+    /// alone.</summary>
+    public bool Reflections { get; init; }
     /// <summary>The surface and glass shading sample rates and tap budgets (<c>render.surface</c> or the device table's row).
     /// Absent runs <see cref="SdfSurfaceQuality.Default"/>.</summary>
     public SdfSurfaceQuality? SurfaceQuality { get; init; }

@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-world' (sha256/516d8d7be7b0f3b2ba52005219710aded2c034ae1cd3775810d93a08e1d1084b). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-world' (sha256/377b1549d0b40a341f36cee9389d133f360f43a24ba5f343f0cf899709566e64). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_WORLD
 #define PUCK_SHADER_INTERFACE_SDF_WORLD
 
@@ -263,7 +263,7 @@ struct SdfWorldPass {
     [[vk::offset(1280)]] float4 previousFlowLanes;
     [[vk::offset(1296)]] float4 previousView[6];
     [[vk::offset(1392)]] uint4 rangedLightMask;
-    [[vk::offset(1408)]] uint reflectionSteps;
+    [[vk::offset(1408)]] float reflectionLeast;
     [[vk::offset(1412)]] uint screenCount;
     [[vk::offset(1416)]] float screenFidelity;
     [[vk::offset(1420)]] uint screenReflections;
@@ -324,8 +324,8 @@ struct SdfWorldPass {
     [[vk::offset(3884)]] uint _pad3884;
     [[vk::offset(3888)]] float4 worldLanes;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfWorldPass> passGroupIsa56E2BAC4 : register(b0, space3);
-#define passGroup passGroupIsa56E2BAC4
+[[vk::binding(0, 3)]] ConstantBuffer<SdfWorldPass> passGroupIsa3C3989DB : register(b0, space3);
+#define passGroup passGroupIsa3C3989DB
 [[vk::binding(1, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t1, space3);
 [[vk::binding(2, 3)]] RWStructuredBuffer<uint> sdfVisibilityRecordsRW : register(u2, space3);
 [[vk::binding(3, 3)]] RWStructuredBuffer<float> reactivityRW : register(u3, space3);
