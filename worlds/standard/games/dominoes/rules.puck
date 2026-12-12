@@ -115,6 +115,11 @@ function dominoHeldMatching(s, t, pip, maxPip) = sum(
 function dominoCanPlay(s, t, maxPip) = ((dominoCount[t] == 0 and count($"dominoHeld{s}Of"[t]) > 0) or
   (dominoHeldMatching(s, t, dominoLeftEnd[t], maxPip) + dominoHeldMatching(s, t, dominoRightEnd[t], maxPip)) > 0)
 
+function dominoHandPips(s, t, tiles) = sum(
+  range(0, tiles),
+  tile => ($"dominoHand{s}Of"[t][tile] ?? 0) * dominoPips[tile]
+)
+
 // The grants players of standalone table t need to act through console cell writes.
 function dominoesGrants(players, t = 0, budget = 1024) = flatMap(
   filter(range(0, length(players)), s => (players[s] != "")),
@@ -128,7 +133,8 @@ function dominoesGrants(players, t = 0, budget = 1024) = flatMap(
 
 // The state for `count` tables of `seats` seats (2 to 4), inside `state.world` beside `dominoDeckState(maxPip)`:
 // `maxPip` sets the tile set (6 for double-six, 28 tiles), `handSize` tiles per seat (null picks 7 for 2 seats or 5 for
-// 3-4 seats), and `target` the match-winning score (100 by default).
+// 3-4 seats), and `target` the match-winning score (100 by default). A table's `boneyards` entry can seed
+// its ordered stock when starting from an arrangement. Every other stock starts with the full tile set.
 template dominoesState(
   count,
   seats = 4,
@@ -139,7 +145,8 @@ template dominoesState(
   playing = 1,
   players = [],
   computers = [],
-  auto = 0
+  auto = 0,
+  boneyards = []
 ) {
   let tiles = dominoTileCount(maxPip)
   let dealtHand = (handSize != null) ? handSize : dominoDefaultHandSize(seats, maxPip)
@@ -179,14 +186,9 @@ template dominoesState(
 
   // Per-table tile deck so hiding a tile at one table never hides it at another.
   table dominoTilesOf[count] capacity(tiles) = range(0, tiles)
-  pile dominoStockOf[count] as t of $"dominoTilesOf{t}" capacity(tiles) visibility(readers: []) = map(
-    range(0, tiles),
-    k => $"{k}"
-  )
-  pile dominoStockShownOf[count] as t of $"dominoTilesOf{t}" capacity(tiles) visibility(hidden: Count) = map(
-    range(0, tiles),
-    k => $"{k}"
-  )
+  let stock = t => map((t < length(boneyards)) ? boneyards[t] : range(0, tiles), k => $"{k}")
+  pile dominoStockOf[count] as t of $"dominoTilesOf{t}" capacity(tiles) visibility(readers: []) = stock(t)
+  pile dominoStockShownOf[count] as t of $"dominoTilesOf{t}" capacity(tiles) visibility(hidden: Count) = stock(t)
   pile dominoBoardOf[count] as t of $"dominoTilesOf{t}" capacity(tiles)
   table dominoChainSlotOf[count] capacity(tiles) = map(range(0, tiles), k => -1)
   table dominoChainFlipOf[count] capacity(tiles) = map(range(0, tiles), k => 0)
@@ -197,7 +199,6 @@ template dominoesState(
       principal = dominoSeatPlayer(players, t, s)
     }
     table $"dominoScore{s}" capacity(count) = map(range(0, count), t => 0)
-    table $"dominoCount{s}" capacity(count) = map(range(0, count), t => 0)
     table $"dominoSorted{s}" capacity(count) = map(range(0, count), t => -1)
     table $"dominoSortedShown{s}" capacity(count) = map(range(0, count), t => -1)
     table $"dominoComputer{s}" capacity(count) = map(range(0, count), t => contains(computers, s) ? 1 : 0)
@@ -295,7 +296,6 @@ template dominoesGame(seats = 4, maxPip = 6) {
     dominoHandPoints[$each] = 0
     dominoCounted[$each] = 0
     for s in range(1, seats + 1) {
-      $"dominoCount{s}"[$each] = 0
       $"dominoSortedShown{s}"[$each] = -1
     }
     dominoStage[$each] = 1
@@ -505,23 +505,15 @@ template dominoesGame(seats = 4, maxPip = 6) {
         }
       }
     }
-    rule $"domino-count-{s}" {
-      forEach: $"dominoHand{s}Of"
-      mode: Edge
-      when dominoPlaying($member) and dominoStage[$member] == 4 and dominoCounted[$member] == 0 and sum(
-          range(1, seats + 1),
-          g -> count($"dominoHeld{g}Of"[$member])
-        ) == 0
-      $"dominoCount{s}"[$member] += dominoPips[$each]
-    }
   }
 
+  // Score in one firing once every hidden hand has been revealed.
   rule "domino-score" {
     forEach: dominoTable
-    local total = sum(range(1, seats + 1), s => $"dominoCount{s}"[$each])
-    local low = minimum(range(1, seats + 1), s => $"dominoCount{s}"[$each])
-    local lowCount = sum(range(1, seats + 1), s => ($"dominoCount{s}"[$each] == low))
-    local lowSeat = sum(range(1, seats + 1), s => ($"dominoCount{s}"[$each] == low) * s)
+    local total = sum(range(1, seats + 1), s => dominoHandPips(s, $each, tiles))
+    local low = minimum(range(1, seats + 1), s => dominoHandPips(s, $each, tiles))
+    local lowCount = sum(range(1, seats + 1), s => (dominoHandPips(s, $each, tiles) == low))
+    local lowSeat = sum(range(1, seats + 1), s => (dominoHandPips(s, $each, tiles) == low) * s)
     local winner = (dominoBlocked[$each] == 1) ? ((lowCount == 1) ? lowSeat : 0) : dominoOutSeat[$each]
     local points = (winner > 0) ? (total - ((dominoBlocked[$each] == 1) ? low : 0)) : 0
     local reached = sum(

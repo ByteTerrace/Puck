@@ -26,7 +26,6 @@ import "head"
 import "../../../standard/rig"
 import "../../../standard/mirror"
 import "../../../standard/worn-screen"
-import "../../../standard/companions/kinds"
 import "contract"
 
 let pilotHeadScale = 0.68
@@ -107,7 +106,7 @@ let pilotColours = [
 // and thumb. Its upper arm swings at the shoulder and its forearm at the elbow, on the suited Moth's drivers; `hold`
 // brings both forward and in, the menu raises the screen to read, and the mantle plays her pull-up. Holding a wall, her
 // left hand reaches high on it and her right lower, each palm to the face.
-template pilotArm(name, side, baseId) {
+template pilotArm(name, side, baseId, hasScreen) {
   let isRight = (1 - side) / 2
   let shoulder = [side * -0.172, 1.355, 0.015]
   let elbow = [side * -0.212, 1.068, 0.032]
@@ -144,7 +143,7 @@ template pilotArm(name, side, baseId) {
       // A turn-around throws the arms out from her sides for balance.
       swing("turn", [0, 0, -1], 0.55 * side, [side * -0.172, 1.355, 0.015]) with { wave: "curve:turn-arms" }
       swing("cling", [-1, 0, 0], (side == 1) ? -2.35 : -1.25, shoulder) with { wave: "constant" }
-      for s in wornScreenSwings("upper", mothBodyWristMount, name, isRight) { s }
+      for s in (hasScreen ? wornScreenSwings("upper", mothBodyWristMount, name, isRight) : []) { s }
     ]
   }
 
@@ -195,7 +194,7 @@ template pilotArm(name, side, baseId) {
       // the wall whatever height the upper arm leaves the elbow at.
       swing("cling", [0, 1, 0], -1.5 * side, elbow) with { wave: "constant" }
       swing("cling", [-1, 0, 0], (side == 1) ? -0.65 : -1.75, elbow) with { wave: "constant" }
-      for s in wornScreenSwings("fore", mothBodyWristMount, name, isRight) { s }
+      for s in (hasScreen ? wornScreenSwings("fore", mothBodyWristMount, name, isRight) : []) { s }
     ]
   }
 
@@ -218,18 +217,20 @@ template pilotArm(name, side, baseId) {
   }
 
   // Her worn screen on the forearm's outer face, slim enough for her bare arm.
-  wornScreen(
-    mount: mothBodyWristMount,
-    side: name,
-    isRight: isRight,
-    ids: [260 + isRight * 3, 261 + isRight * 3, 262 + isRight * 3],
-    materials: {
-      bezel: belt
-      cover: wornScreenCover
-      screen: (side == 1) ? wornScreenGlassLeft : wornScreenGlassRight
-    },
-    shape: mothBodyScreenShape
-  )
+  if hasScreen {
+    wornScreen(
+      mount: mothBodyWristMount,
+      side: name,
+      isRight: isRight,
+      ids: [260 + isRight * 3, 261 + isRight * 3, 262 + isRight * 3],
+      materials: {
+        bezel: belt
+        cover: wornScreenCover
+        screen: (side == 1) ? wornScreenGlassLeft : wornScreenGlassRight
+      },
+      shape: mothBodyScreenShape
+    )
+  }
 
   // The bare hand hangs palm in, its fingers curling a little toward the palm.
   shape Sweep $"wrist-{name}" {
@@ -434,20 +435,13 @@ template pilotLeg(name, side, baseId) {
   }
 }
 
-// Her creation, `moth-pilot`, and the cell her hold pose reads. `mantleSeconds` and `turnSeconds` are the spans her mantle and
+// Her creation, `moth-pilot`. `mantleSeconds` and `turnSeconds` are the spans her mantle and
 // turn move layers play over, the seconds her form's mantle and turn-around actions run for (contract.puck's);
 // `stepHeight` is the tallest riser her form steps up, which her feet's ground probes start above the boot.
-template pilotBody(mantleSeconds, turnSeconds, stepHeight) {
+template pilotBody(mantleSeconds, turnSeconds, stepHeight, companions) {
   curves [strideCurve("pilot-stride", 1.5, 0.6, pilotStridePaces)]
 
-  state {
-    world {
-      // 1 while her body holds the handheld up in front of her: `world.state.cell.set pilotHold 0 1`.
-      table pilotHold capacity(1) {
-        "0" = 0
-      }
-    }
-  }
+  let hasScreen = companions != null
 
   prototypes {
     prototype "moth-pilot" {
@@ -725,8 +719,9 @@ template pilotBody(mantleSeconds, turnSeconds, stepHeight) {
           { color: "#2C5E8C", roughness: 0.35, specular: 0.05, coat: 0.3 }
           { color: "#FF3A2A", emissive: 400, roughness: 0.3 }
           // Her worn screens' glass, lettered with the menu's interface, and their covers.
-          wornScreenGlass("left", companionKinds, mothBodyScreenShape)
-          wornScreenGlass("right", companionKinds, mothBodyScreenShape)
+          for side in ["left", "right"] {
+            hasScreen ? wornScreenGlass(side, companions, mothBodyScreenShape) : { color: "#24252F" }
+          }
           { color: "@lavender", roughness: 0.6, specular: 0.05, coat: 0.2 }
         ]
 
@@ -1042,8 +1037,8 @@ template pilotBody(mantleSeconds, turnSeconds, stepHeight) {
           exponent: pilotSoftness
         }
 
-        pilotArm("left", 1, 140)
-        pilotArm("right", -1, 160)
+        pilotArm("left", 1, 140, hasScreen)
+        pilotArm("right", -1, 160, hasScreen)
         pilotLeg("left", 1, 180)
         pilotLeg("right", -1, 200)
 
@@ -1316,7 +1311,7 @@ template pilotBody(mantleSeconds, turnSeconds, stepHeight) {
             when ["state.pilotHold.$body"]
           }
           // Her worn screens' arm raise and covers.
-          for driver in wornScreenDrivers { driver }
+          for driver in (hasScreen ? wornScreenDrivers : []) { driver }
           // Holding a face she cannot stand on, a wall slide or a climb, poses her against it: the layer takes her arms,
           // legs, chest and head from every driver before it, easing in over a tenth of a second and out over a fifth.
           {

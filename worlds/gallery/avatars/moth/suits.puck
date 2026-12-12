@@ -5,49 +5,39 @@
 // set in its default colourway), `moth-scout` (the same set in the bone and teal colourway, with no back item) and
 // `moth-bell` (the bell set).
 //
-// A document of prototypes and nothing else: no kit, rule, light, air or floor.
+// A library that builds the suit prototypes from the player's companion kinds.
 import "../../../standard/equipment/power-suit/colourways"
 import "../../../standard/equipment/power-suit/power-suit"
 import "../../../standard/equipment/power-suit/sets"
 import "colourways" { mothColourways, mothSuitIds, mothSuitColourwayId }
-import "../../../standard/companions/kinds"
 import "suit-wearer"
 import "contract"
 
-// What an importer binds: the creations its looks wear, and each colourway worn over them.
-exports {
-  reads: concat(
-    [moth, $"moth-scout", $"moth-bell"],
-    flatMap(mothSuitIds, suit => map(mothColourways, worn => mothSuitColourwayId(suit, worn)))
-  )
-}
-
 // The wearer every suit of hers takes: her palette's look switch is the mothStyle row (moth.puck's `moth.style`), her
 // worn screen lists the roster's kinds, and her rig plays her forms' mantle and turn-around over their own seconds.
-let mothWearer = mothSuitWearer(
-  "state.mothStyle",
-  companionKinds,
-  {
-    mantleSeconds: mothMantleSeconds
-    turnSeconds: mothTurnSeconds
-    footLift: maximum(map(mothAvatar.suits, s => s.stepHeight))
-  }
-)
+template mothSuitCreations(companions) {
+  let wearer = mothSuitWearer(
+    "state.mothStyle",
+    companions,
+    {
+      mantleSeconds: mothMantleSeconds
+      turnSeconds: mothTurnSeconds
+      footLift: maximum(map(mothForms.suits, s => s.stepHeight))
+    }
+  )
 
-// Her mech suit: the swept-wing set in the default colourway.
-powerSuit(id: "moth", set: sweptWingSet, colourway: lavenderIvoryColourway, wearer: mothWearer)
+  // Her mech suit is the swept-wing set in the default colourway.
+  powerSuit(id: "moth", set: sweptWingSet, colourway: lavenderIvoryColourway, wearer: wearer)
 
-// Her scout suit: the same set in bone and teal, with the back item left off (it shows the clean back plates and tests the
-// form transitions).
-powerSuit(id: "moth-scout", set: sweptWingSet with { back: null }, colourway: boneTealColourway, wearer: mothWearer)
+  // Her scout suit wears the same set in bone and teal with the clean back plates exposed.
+  powerSuit(id: "moth-scout", set: sweptWingSet with { back: null }, colourway: boneTealColourway, wearer: wearer)
 
-// Her bell suit: the bell set, a round helmet with ear cups and lit cheek guards, stepped chest plates, lavender thigh
-// plates and round heel nozzles under one central bell pack.
-powerSuit(id: "moth-bell", set: bellSet, colourway: lavenderIvoryColourway, wearer: mothWearer)
+  // Her bell suit has the round helmet, stepped chest plates and one central bell pack.
+  powerSuit(id: "moth-bell", set: bellSet, colourway: lavenderIvoryColourway, wearer: wearer)
 
-// Each colourway she wears any suit in at runtime (colourways.puck), over each suit.
-for suit in mothSuitIds {
-  for worn in mothColourways {
-    powerSuitColourway(id: mothSuitColourwayId(suit, worn), suit: suit, colourway: worn.colourway)
+  for suit in mothSuitIds {
+    for worn in mothColourways {
+      powerSuitColourway(id: mothSuitColourwayId(suit, worn), suit: suit, colourway: worn.colourway)
+    }
   }
 }

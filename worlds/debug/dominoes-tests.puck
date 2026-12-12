@@ -8,24 +8,33 @@ documentId: "dominoes-tests"
 
 import "../standard/games/dominoes/rules"
 
-state {
-  world {
-    dominoDeckState()
-    dominoesState(
-      count: 2,
-      seats: 4,
-      maxPip: 6,
-      handSize: 5,
-      target: 100,
-      players: [["seat1", "seat2", "seat3", "seat4"]],
-      pace: 0
-    )
+template dominoTestTables(boneyards = []) {
+  state {
+    world {
+      dominoDeckState()
+      dominoesState(
+        count: 2,
+        seats: 4,
+        maxPip: 6,
+        handSize: 5,
+        target: 100,
+        players: [["seat1", "seat2", "seat3", "seat4"]],
+        pace: 0,
+        boneyards: boneyards
+      )
+    }
   }
+  dominoesGame(seats: 4, maxPip: 6)
+  dominoesComputer(seats: 4, maxPip: 6)
+  grants: dominoesGrants(["seat1", "seat2", "seat3", "seat4"], 0, 128)
 }
-dominoesGame(seats: 4, maxPip: 6)
-dominoesComputer(seats: 4, maxPip: 6)
 
-grants: dominoesGrants(["seat1", "seat2", "seat3", "seat4"], 0, 128)
+dominoTestTables()
+
+module dominoDrawTable() {
+  schema: "puck.world.definition.v1"
+  dominoTestTables(boneyards: [range(2, 26)])
+}
 
 // A deal gives each of the four seats five tiles and leaves eight in the sealed boneyard; table 1 stays untouched.
 test "a deal gives each seat five tiles and leaves eight in the boneyard" {
@@ -189,7 +198,7 @@ test "inverted match sets flip bit on both left and right ends" {
 
 // Drawing from the boneyard is refused when the seat holds a playable tile, accepted when stuck, and passing is
 // refused while the boneyard still holds tiles.
-test "draw when stuck and refuse draw when playable or pass with tiles in boneyard" {
+test "draw when stuck and refuse pass with tiles in boneyard" with dominoDrawTable() {
   given {
     dominoStage[0] = 3
     dominoTurn[0] = 1
@@ -218,8 +227,8 @@ test "draw when stuck and refuse draw when playable or pass with tiles in boneya
     dominoAct1Of0.result == 1
     count(dominoHeld1Of0) == 3
     count(dominoHand1Of0) == 3
-    count(dominoStockOf0) == 27
-    count(dominoStockShownOf0) == 27
+    count(dominoStockOf0) == 23
+    count(dominoStockShownOf0) == 23
     dominoTurn[0] == 1
   }
 }

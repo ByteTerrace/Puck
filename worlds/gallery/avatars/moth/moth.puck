@@ -1,6 +1,6 @@
 // The Moth, the first avatar: her body (body.puck), her head (head.puck), the power suits she owns (suits.puck, which
-// wears the standard's power suit) and how all of them move. The standard player module reads her through her contract (contract.puck); this document is what the
-// contract names: the look rows each form wears, her unsuited body (body.puck's `pilotBody`) and the rows her rig reads
+// wears the standard's power suit) and how all of them move. Pass `mothAvatar` to the standard player module. Her
+// contract (contract.puck) names her forms, and this library builds their looks and the rows her rig reads
 // (pilot-rig.puck's `pilotRig`: the gait, mantle and turn-around curves, the followers and the blink), and the rules that
 // ease her actions' hooks into the poses her suits play (the jetpack's flight pose and burn, the heel jets' boost, the
 // dash). It authors no kit, camera, seat, light, air or floor: the player module and the world that seats her do.
@@ -10,7 +10,6 @@
 // style rows and programs and bakes nothing. She boots Cel, the debug world's treatment. Her `suitColourway` register
 // recolours whichever suit she wears at runtime (colourways.puck): `body.register suitColourway 2` puts her in bone and
 // teal, and 0 back in the colourway each suit was built in; it too bakes nothing.
-import "../../../standard/inputs"
 import "../../../standard/rig"
 import "../../../standard/equipment/power-suit/chassis" { powerSuitCurves }
 import "../../../standard/form-transition"
@@ -22,283 +21,289 @@ import "../../../standard/player/player"
 import "../../../standard/inter"
 import "contract"
 
-// What an importer binds: the cell her body's hold pose reads, which a world's rules write to have her hold the
-// handheld (devices.puck's brick).
-exports {
-  reads [pilotHold]
-  actions [pilotHold]
-}
+// The mech suit's pods and the bell suit's bell grant flight.
+function wearsJetpack(body) = any(formsGranting(mothForms, "jetpack"), v => (bodyState(body, suit) == v))
 
-// Her unsuited body (body.puck, with her own stride) and the rows her rig and her suits' rigs read (pilot-rig.puck):
-// the gait, mantle and turn-around curves, the followers of her pace, turn, lean and vertical speed, and the blink.
-pilotRig()
-pilotBody(mantleSeconds: mothMantleSeconds, turnSeconds: mothTurnSeconds, stepHeight: mothBody.stepHeight)
-
-// The font her worn screen letters the menu in.
-interText(ranges: interAscii)
-
-// Each form's look. Lane 0 is every weathering's default lane, and on every suit it carries armour damage (armourDamage,
-// 0 to 5, `moth.damage`): the suits' plates carry no wear, so it only takes pieces off, at the steps their items name
-// (the standard power suit's chassis.puck `suitDamageLane`): the waist plates and belt first, then the pauldrons, the chest and back plates,
-// the gauntlets, the pelvic plates and the ankle collars, then the pack and the thigh and knee plates, and the hood last,
-// with no limb going with them. Her own body keeps lane 0 at 0. Lane 1 is the jets: dark out of flight mode, a pilot
-// flame at a fifth when flight mode is on, full burn as she flies. Lane 2 is flight mode itself, the heel and nozzle
-// glows it lights. Lane 3 is the heel jets' flame under the air jump. The scout suit grants no jetpack and no air jump,
-// so only its dash lights its pods.
-//
-// How she changes form (../../../standard/form-transition.puck): a suit comes apart and goes together plate by plate, its
-// moving parts blown off when she sheds it and flown on and locked when she suits up, while her bare body dissolves into
-// motes and rebuilds behind a sweeping edge. Between the two suits the plates fly both ways; between the scout suit and
-// her body, motes.
-looks [
-  {
-    motion {
-      replayFrames: false
-      secondsPerFrame: 0
-      lanes [
-        armourDamage[$body]
-        maximum(bodyState($body, flightFuel) / 1000 * (0.2 + 0.8 * airPose[$body]), dashPose[$body])
-        maximum(bodyState($body, flightFuel) / 1000, dashPose[$body])
-        bootBoost[$body]
-      ]
-      poses {
-        blink: "state.blink.$body"
+// Build every form using the same companion kinds as the player's menu.
+template mothCreations(companions) {
+  // Her unsuited body (body.puck, with her own stride) and the rows her rig and her suits' rigs read (pilot-rig.puck):
+  // the gait, mantle and turn-around curves, the followers of her pace, turn, lean and vertical speed, and the blink.
+  pilotRig()
+  pilotBody(mothMantleSeconds, mothTurnSeconds, mothBody.stepHeight, companions)
+  mothSuitCreations(companions)
+  state {
+    world {
+      // 1 while her body holds the handheld up in front of her.
+      table pilotHold capacity(1) {
+        "0" = 0
       }
     }
-    name: "moth"
-    scale: 1
-    source: creation(prototypeId: moth)
-    transition: formPieces()
-    attachments [mothColourwayChoice("moth")]
   }
-  {
-    motion {
-      replayFrames: false
-      secondsPerFrame: 0
-      lanes [armourDamage[$body], dashPose[$body], dashPose[$body], 0]
-      poses {
-        blink: "state.blink.$body"
+
+  // The font her worn screen letters the menu in.
+  interText(ranges: interAscii)
+
+  // Each form's look. Lane 0 is every weathering's default lane, and on every suit it carries armour damage (armourDamage,
+  // 0 to 5, `moth.damage`): the suits' plates carry no wear, so it only takes pieces off, at the steps their items name
+  // (the standard power suit's chassis.puck `suitDamageLane`): the waist plates and belt first, then the pauldrons, the chest and back plates,
+  // the gauntlets, the pelvic plates and the ankle collars, then the pack and the thigh and knee plates, and the hood last,
+  // with no limb going with them. Her own body keeps lane 0 at 0. Lane 1 is the jets: dark out of flight mode, a pilot
+  // flame at a fifth when flight mode is on, full burn as she flies. Lane 2 is flight mode itself, the heel and nozzle
+  // glows it lights. Lane 3 is the heel jets' flame under the air jump. The scout suit grants no jetpack and no air jump,
+  // so only its dash lights its pods.
+  //
+  // How she changes form (../../../standard/form-transition.puck): a suit comes apart and goes together plate by plate, its
+  // moving parts blown off when she sheds it and flown on and locked when she suits up, while her bare body dissolves into
+  // motes and rebuilds behind a sweeping edge. Between the two suits the plates fly both ways; between the scout suit and
+  // her body, motes.
+  looks [
+    {
+      motion {
+        replayFrames: false
+        secondsPerFrame: 0
+        lanes [
+          armourDamage[$body]
+          maximum(bodyState($body, flightFuel) / 1000 * (0.2 + 0.8 * airPose[$body]), dashPose[$body])
+          maximum(bodyState($body, flightFuel) / 1000, dashPose[$body])
+          bootBoost[$body]
+        ]
+        poses {
+          blink: "state.blink.$body"
+        }
+      }
+      name: "moth"
+      scale: 1
+      source: creation(prototypeId: moth)
+      transition: formPieces()
+      attachments [mothColourwayChoice("moth")]
+    }
+    {
+      motion {
+        replayFrames: false
+        secondsPerFrame: 0
+        lanes [armourDamage[$body], dashPose[$body], dashPose[$body], 0]
+        poses {
+          blink: "state.blink.$body"
+        }
+      }
+      name: "moth-scout"
+      scale: 1
+      source: creation(prototypeId: `moth-scout`)
+      attachments [mothColourwayChoice("moth-scout")]
+      transition {
+        arrive: formMaterialize()
+        leave: formDissolve()
+        switches [
+          { look: "moth", arrive: formAssemble(), leave: formShed() }
+          { look: "moth-bell", arrive: formAssemble(), leave: formShed() }
+        ]
       }
     }
-    name: "moth-scout"
-    scale: 1
-    source: creation(prototypeId: `moth-scout`)
-    attachments [mothColourwayChoice("moth-scout")]
-    transition {
-      arrive: formMaterialize()
-      leave: formDissolve()
-      switches [
-        { look: "moth", arrive: formAssemble(), leave: formShed() }
-        { look: "moth-bell", arrive: formAssemble(), leave: formShed() }
-      ]
-    }
-  }
-  {
-    motion {
-      replayFrames: false
-      secondsPerFrame: 0
-      lanes [
-        armourDamage[$body]
-        maximum(bodyState($body, flightFuel) / 1000 * (0.2 + 0.8 * airPose[$body]), dashPose[$body])
-        maximum(bodyState($body, flightFuel) / 1000, dashPose[$body])
-        bootBoost[$body]
-      ]
-      poses {
-        blink: "state.blink.$body"
+    {
+      motion {
+        replayFrames: false
+        secondsPerFrame: 0
+        lanes [
+          armourDamage[$body]
+          maximum(bodyState($body, flightFuel) / 1000 * (0.2 + 0.8 * airPose[$body]), dashPose[$body])
+          maximum(bodyState($body, flightFuel) / 1000, dashPose[$body])
+          bootBoost[$body]
+        ]
+        poses {
+          blink: "state.blink.$body"
+        }
       }
+      name: "moth-bell"
+      scale: 1
+      source: creation(prototypeId: `moth-bell`)
+      transition: formPieces()
+      attachments [mothColourwayChoice("moth-bell")]
     }
-    name: "moth-bell"
-    scale: 1
-    source: creation(prototypeId: `moth-bell`)
-    transition: formPieces()
-    attachments [mothColourwayChoice("moth-bell")]
-  }
-  {
-    motion {
-      replayFrames: false
-      secondsPerFrame: 0
-      // Lane 0 stays 0: it is every weathering's default lane.
-      lanes [0]
-      // The first holding frame wins, so she keeps her eyes open while she holds the handheld.
-      poses {
-        hold: "state.pilotHold.$body"
-        blink: "state.blink.$body"
+    {
+      motion {
+        replayFrames: false
+        secondsPerFrame: 0
+        // Lane 0 stays 0: it is every weathering's default lane.
+        lanes [0]
+        // The first holding frame wins, so she keeps her eyes open while she holds the handheld.
+        poses {
+          hold: "state.pilotHold.$body"
+          blink: "state.blink.$body"
+        }
       }
+      name: "moth-pilot"
+      scale: 1
+      source: creation(prototypeId: `moth-pilot`)
+      transition: formMotes()
     }
-    name: "moth-pilot"
-    scale: 1
-    source: creation(prototypeId: `moth-pilot`)
-    transition: formMotes()
-  }
-]
-
-// The rig's followers her suits' drivers read, beside the ones her body shares (pilot-rig.puck): the flight pose and
-// wing deploy, and the heel jets' flame. The curves her suits read are the standard's (../../../standard/rig.puck): the
-// travel directions her stride blends between, and the power suit's stride (chassis.puck's `powerSuitCurves`); the gait,
-// mantle and turn-around curves are pilot-rig.puck's.
-curves: concat(travelCurves, powerSuitCurves)
-
-dynamics [
-  {
-    f: 3
-    name: "flight-pose"
-    r: 0.5
-    zeta: 0.9
-  }
-  {
-    f: 1.2
-    name: "wing-deploy"
-    r: 0.2
-    zeta: 0.8
-  }
-  // The boot jets' flame: lit within a few frames of the air jump and out within a quarter second of its cut.
-  {
-    f: 6
-    name: "boot-boost"
-    r: 0
-    zeta: 1
-  }
-]
-
-// The suits that carry a jetpack: the forms whose actions grant one (contract.puck), the mech suit's two pods and the
-// bell suit's bell.
-function wearsJetpack(body) = any(formsGranting(mothAvatar, "jetpack"), v => (bodyState(body, suit) == v))
-
-// Fly: a player pressing rise without jump (the fly bindings, not Space or South, which press both) switches flight mode
-// on, so she takes off and climbs. Only a suit with a jetpack flies. One rule over every player's body, a seat's or a
-// visitor's.
-rule "fly" {
-  when channel(each, rise) >= 1 and channel(each, jump) == 0 and bodyState(each, flightFuel) == 0 and wearsJetpack(each)
-  mode: Level
-  forEach: $players
-  setBodyState(key: $each, state: "flightFuel", expression: 1000)
-}
-
-// Out of a jetpack suit she cannot fly, so flight mode she wore when it came off ends.
-rule "suit-off-flight" {
-  when not wearsJetpack(each) and bodyState(each, flightFuel) > 0
-  mode: Level
-  forEach: $players
-  setBodyState(key: $each, state: "flightFuel", expression: 0)
-}
-
-// The flight pose and wings deploy only in flight mode, in a jetpack suit; an ordinary jump keeps her upright.
-rule "airborne-on" {
-  when fact(each, Airborne) == 1 and bodyState(each, flightFuel) > 0 and wearsJetpack(each)
-  mode: Edge
-  forEach: airPose
-  airPose[$each] = 1
-  airWings[$each] = 1
-}
-
-rule "airborne-off" {
-  when fact(each, Airborne) == 0 or bodyState(each, flightFuel) == 0
-  mode: Edge
-  forEach: airPose
-  airPose[$each] = 0
-  airWings[$each] = 0
-}
-
-// The air jump spends her last jump: the heel jets fire for a quarter second, then ease out.
-rule "boot-boost-on" {
-  when bodyState(each, jumps) == 0 and fact(each, Airborne) == 1 and bodyState(each, flightFuel) == 0
-  mode: Edge
-  forEach: bootBoost
-  bootBoost[$each] = 1
-  schedule bootBoostEnd[$each] in 0.25s
-}
-
-rule "boot-boost-off" {
-  when bootBoost[$each] == 1 and $tick >= bootBoostEnd[$each]
-  mode: Level
-  forEach: bootBoost
-  bootBoost[$each] = 0
-}
-
-// The bodies the local seats stand in, which her per-body pose cells are keyed by: the first four, as many seats as a
-// world can seat.
-let mothSeatBodies = map(range(0, 4), body => $"{body}")
-
-state {
-  enums [
-    { name: "MothStyle", members ["Plain", "Cel"] }
   ]
 
-  // The colourway she wears her suit in (colourways.puck): 0 the one each suit was built in, 1 lavender and ivory, 2 bone
-  // and teal. Each suit look's colourway choice reads it, so a write recolours her suit at runtime and bakes nothing.
-  body [
-    { name: "suitColourway", kind: "Counter", initial: 0, envelope { $type: "set", values [0, 1, 2] } }
+  // The rig's followers her suits' drivers read, beside the ones her body shares (pilot-rig.puck): the flight pose and
+  // wing deploy, and the heel jets' flame. The curves her suits read are the standard's (../../../standard/rig.puck): the
+  // travel directions her stride blends between, and the power suit's stride (chassis.puck's `powerSuitCurves`); the gait,
+  // mantle and turn-around curves are pilot-rig.puck's.
+  curves: concat(travelCurves, powerSuitCurves)
+
+  dynamics [
+    {
+      f: 3
+      name: "flight-pose"
+      r: 0.5
+      zeta: 0.9
+    }
+    {
+      f: 1.2
+      name: "wing-deploy"
+      r: 0.2
+      zeta: 0.8
+    }
+    // The boot jets' flame: lit within a few frames of the air jump and out within a quarter second of its cut.
+    {
+      f: 6
+      name: "boot-boost"
+      r: 0
+      zeta: 1
+    }
   ]
 
-  world {
-    // Her look (mothStyles): Plain shades every slot continuously, Cel her painted slots with the standard's celStyle.
-    slot mothStyle: MothStyle = 1
+  // Fly: a player pressing rise without jump (the fly bindings, not Space or South, which press both) switches flight mode
+  // on, so she takes off and climbs. Only a suit with a jetpack flies. One rule over every player's body, a seat's or a
+  // visitor's.
+  rule "fly" {
+    when channel(each, rise) >= 1 and channel(each, jump) == 0 and bodyState(each, flightFuel) == 0 and wearsJetpack(each)
+    mode: Level
+    forEach: $players
+    setBodyState(key: $each, state: "flightFuel", expression: 1000)
+  }
 
-    // Her poses, one eased cell per seat's body, so every seat that wears her shows its own windup, flight and boost.
-    table dashPose: Fixed capacity(auto) {
-      for body in mothSeatBodies {
-        [body] = 0 dynamics(row: `flight-pose`)
+  // Out of a jetpack suit she cannot fly, so flight mode she wore when it came off ends.
+  rule "suit-off-flight" {
+    when not wearsJetpack(each) and bodyState(each, flightFuel) > 0
+    mode: Level
+    forEach: $players
+    setBodyState(key: $each, state: "flightFuel", expression: 0)
+  }
+
+  // The flight pose and wings deploy only in flight mode, in a jetpack suit; an ordinary jump keeps her upright.
+  rule "airborne-on" {
+    when fact(each, Airborne) == 1 and bodyState(each, flightFuel) > 0 and wearsJetpack(each)
+    mode: Edge
+    forEach: airPose
+    airPose[$each] = 1
+    airWings[$each] = 1
+  }
+
+  rule "airborne-off" {
+    when fact(each, Airborne) == 0 or bodyState(each, flightFuel) == 0
+    mode: Edge
+    forEach: airPose
+    airPose[$each] = 0
+    airWings[$each] = 0
+  }
+
+  // The air jump spends her last jump: the heel jets fire for a quarter second, then ease out.
+  rule "boot-boost-on" {
+    when bodyState(each, jumps) == 0 and fact(each, Airborne) == 1 and bodyState(each, flightFuel) == 0
+    mode: Edge
+    forEach: bootBoost
+    bootBoost[$each] = 1
+    schedule bootBoostEnd[$each] in 0.25s
+  }
+
+  rule "boot-boost-off" {
+    when bootBoost[$each] == 1 and $tick >= bootBoostEnd[$each]
+    mode: Level
+    forEach: bootBoost
+    bootBoost[$each] = 0
+  }
+
+  // The bodies the local seats stand in, which her per-body pose cells are keyed by: the first four, as many seats as a
+  // world can seat.
+  let mothSeatBodies = map(range(0, 4), body => $"{body}")
+
+  state {
+    enums [
+      { name: "MothStyle", members ["Plain", "Cel"] }
+    ]
+
+    // The colourway she wears her suit in (colourways.puck): 0 the one each suit was built in, 1 lavender and ivory, 2 bone
+    // and teal. Each suit look's colourway choice reads it, so a write recolours her suit at runtime and bakes nothing.
+    body [
+      { name: "suitColourway", kind: "Counter", initial: 0, envelope { $type: "set", values [0, 1, 2] } }
+    ]
+
+    world {
+      // Her look (mothStyles): Plain shades every slot continuously, Cel her painted slots with the standard's celStyle.
+      slot mothStyle: MothStyle = 1
+
+      // Her poses, one eased cell per seat's body, so every seat that wears her shows its own windup, flight and boost.
+      table dashPose: Fixed capacity(auto) {
+        for body in mothSeatBodies {
+          [body] = 0 dynamics(row: `flight-pose`)
+        }
+      }
+      table airPose: Fixed capacity(auto) {
+        for body in mothSeatBodies {
+          [body] = 0 dynamics(row: `flight-pose`)
+        }
+      }
+      table airWings: Fixed capacity(auto) {
+        for body in mothSeatBodies {
+          [body] = 0 dynamics(row: `wing-deploy`)
+        }
+      }
+      table bootBoost: Fixed capacity(auto) {
+        for body in mothSeatBodies {
+          [body] = 0 dynamics(row: `boot-boost`)
+        }
+      }
+      table bootBoostEnd capacity(auto) {
+        for body in mothSeatBodies {
+          [body] = 0
+        }
+      }
+      table armourDamage capacity(1) {
+        "0" = 0
       }
     }
-    table airPose: Fixed capacity(auto) {
-      for body in mothSeatBodies {
-        [body] = 0 dynamics(row: `flight-pose`)
-      }
+  }
+
+  commands [
+    {
+      name: "moth.style"
+      help: "Swaps the Moth's look for playtesting: Plain shades every slot of her suit continuously, Cel her painted slots with the standard's cel look (the default). Writes the mothStyle row her palette's look selection reads; only her materials' style rows and programs change, so nothing bakes."
+      parameters [
+        { name: "style", kind: Choice, values ["Plain", "Cel"] }
+      ]
+      lines [
+        "world.state.cell.set mothStyle $value {style}"
+      ]
     }
-    table airWings: Fixed capacity(auto) {
-      for body in mothSeatBodies {
-        [body] = 0 dynamics(row: `wing-deploy`)
-      }
+    {
+      name: "moth.damage"
+      help: "Sets the armour damage her suit wears, 0 to 5, and its pieces come off at their steps without a limb going: 1 the waist plates and belt, 2 the pauldrons and the sternum shield, 3 the chest and back plates, the gauntlets, the pelvic plates and the ankle collars, 4 the pack, the thigh and knee plates and the helmet's brow and cheek guards, 5 the hood. Lowering it puts them back. Her own body has no armour."
+      parameters [
+        { name: "step", kind: Integer, default: "0" }
+      ]
+      lines [
+        "world.state.cell.set armourDamage 0 {step}"
+      ]
     }
-    table bootBoost: Fixed capacity(auto) {
-      for body in mothSeatBodies {
-        [body] = 0 dynamics(row: `boot-boost`)
-      }
-    }
-    table bootBoostEnd capacity(auto) {
-      for body in mothSeatBodies {
-        [body] = 0
-      }
-    }
-    table armourDamage capacity(1) {
-      "0" = 0
-    }
+  ]
+
+  // The simulation timer drives one eased presentation cell for the torso lean and back-pod burn.
+  rule "dash-pose-on" {
+    when bodyState(each, dashActive) > 0
+    mode: Edge
+    forEach: dashPose
+    dashPose[$each] = 1
+  }
+  rule "dash-pose-off" {
+    when bodyState(each, dashActive) == 0
+    mode: Edge
+    forEach: dashPose
+    dashPose[$each] = 0
   }
 }
 
-commands [
-  {
-    name: "moth.style"
-    help: "Swaps the Moth's look for playtesting: Plain shades every slot of her suit continuously, Cel her painted slots with the standard's cel look (the default). Writes the mothStyle row her palette's look selection reads; only her materials' style rows and programs change, so nothing bakes."
-    parameters [
-      { name: "style", kind: Choice, values ["Plain", "Cel"] }
-    ]
-    lines [
-      "world.state.cell.set mothStyle $value {style}"
-    ]
-  }
-  {
-    name: "moth.damage"
-    help: "Sets the armour damage her suit wears, 0 to 5, and its pieces come off at their steps without a limb going: 1 the waist plates and belt, 2 the pauldrons and the sternum shield, 3 the chest and back plates, the gauntlets, the pelvic plates and the ankle collars, 4 the pack, the thigh and knee plates and the helmet's brow and cheek guards, 5 the hood. Lowering it puts them back. Her own body has no armour."
-    parameters [
-      { name: "step", kind: Integer, default: "0" }
-    ]
-    lines [
-      "world.state.cell.set armourDamage 0 {step}"
-    ]
-  }
-]
-
-// The simulation timer drives one eased presentation cell for the torso lean and back-pod burn.
-rule "dash-pose-on" {
-  when bodyState(each, dashActive) > 0
-  mode: Edge
-  forEach: dashPose
-  dashPose[$each] = 1
-}
-rule "dash-pose-off" {
-  when bodyState(each, dashActive) == 0
-  mode: Edge
-  forEach: dashPose
-  dashPose[$each] = 0
-}
+let mothAvatar = mothForms with { creations: mothCreations }

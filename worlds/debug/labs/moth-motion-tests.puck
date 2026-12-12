@@ -31,7 +31,7 @@ let pilotWalk = mothBody.speed
 let sprint = (2 * walk)
 // The suit presses that take her from the suit she is born in to her own body, and the ticks between two presses: a
 // press holds for 0.1 s, three ticks, and the next needs a fresh edge.
-let suitPresses = (length(filter(mothAvatar.forms, f => (f.value > mothAvatar.worn))) + 1)
+let suitPresses = (length(filter(mothForms.forms, f => (f.value > mothForms.worn))) + 1)
 let pressTicks = 4
 
 // The terrain station's origin, the foot line of every course (moth.puck's mothTerrainAt), and its pieces as moth.puck

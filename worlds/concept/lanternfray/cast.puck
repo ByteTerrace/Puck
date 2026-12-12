@@ -31,7 +31,7 @@ import "../../standard/player/actions"
 import "../../standard/fighting/moves"
 import "../../standard/companions/kinds"
 import "../../gallery/avatars/moth/contract"
-import "../../gallery/avatars/moth/moth"
+import "../../gallery/avatars/moth/moth" { mothCreations }
 import "lantern"
 
 // ---- the forms ------------------------------------------------------------------------------------------------------
@@ -497,7 +497,13 @@ looks [
 // her gallery as it plays the plate-by-plate form change. Her worn screen shows the player's menu, which lists the
 // standard's companions, so the player has the menu and its roster as every world that seats her does
 // (../../gallery/player.puck), and the camera focuses in on the screen while it is open.
-player(avatar: lanternAvatar, rig: "moth-camera", focus: wornScreenFocus(), companions: companionKinds, granted: [1, 2])
+player(
+  avatar: lanternAvatar with { creations: mothCreations },
+  rig: "moth-camera",
+  focus: wornScreenFocus(),
+  companions: companionKinds,
+  granted: [1, 2]
+)
 companionKindCreations()
 
 // A fighter wears its own form from the first tick: seat k takes the k-th of the cast, once.
