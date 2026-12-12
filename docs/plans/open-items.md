@@ -139,7 +139,37 @@ launches and [the main checkout](../../.claude/skills/orchestration/SKILL.md#the
 fast-forward before each fan-out.
 
 **Where things stand.** `pair-integration` is pushed with every finished lane
-merged.
+merged, and every pair branch is caught up to it.
+- **Before any owner decision, the walkthrough (the owner's ruling).** Every
+  change is landed first, then the owner walks the worlds with the lead; the
+  calls held on [the owner's page](owner.md) (a rule decided over its
+  audience's view, the Steam Machine's next effort) wait until after it.
+  The session that ended stopped starting lanes (the owner's word) and let two
+  run on.
+- **Two lanes ran on at hand-off, on the lead machine only.** `due-list-door`
+  (worktree `.claude/worktrees/agent-a8a75fd5ee3624511`, branch
+  `worktree-agent-a8a75fd5ee3624511`) owns [the due list's skip](#the-rules-engine);
+  `disclosure-chain` (worktree and branch `disclosure-chain`, its log and
+  hand-back under that worktree's `.claude/scratch/`) owns
+  [the nested-row chain's consumers](disclosure.md). Neither is pushed. A lane
+  whose last commit carries `Brief: <id> done` is landed as any other
+  (`puck landing handback`, the duplicate scan, then merge); a lane that stopped
+  short has its tree saved as a WIP commit and its plan item, which carries the
+  brief, finished on that branch. Both changes are review-only classes: start a
+  review by another family as each lands.
+- **Filed for after them:** the audience fence's eleven review findings
+  ([disclosure](disclosure.md)), four of which wait on the due list's
+  redesign; the fence's timing ([verification debts](#verification-debts)); a
+  remote seat drawing the neutral theme ([disclosure](disclosure.md)); a
+  library body resolving names where it is composed
+  ([language and authoring](#language-and-authoring)); a flight sampled along a
+  chord ([rigid bodies](#rigid-bodies-and-physics)).
+- **Remote branches left for the owner.** `lane/glass-extents` is held on
+  purpose (its commit says why); `optimize_shader_frame_rate` and
+  `lane/sfr-engine-quality` are the owner's measurement branches;
+  `p2060/resolve-crawl-isa` and `worktree-agent-a134def572bc215ca` were
+  superseded by rewritten commits that landed, but deleting a branch with
+  unmerged commits is the owner's.
 - **Readings.** Each machine's baseline is [the wave's](wave.md#each-machines-first-moves);
   one machine's readings otherwise go in commits (AGENTS.md rule 9). Each
   device's bar is its profile in `worlds/standard/quality.puck`
@@ -3792,6 +3822,18 @@ price. The rules engine is rock solid and fast. In order:
 
 Beside them:
 
+- [high] **The due list's skip is not yet structural (lane `due-list-door`, a Fable lane, running at hand-off).** A
+  sweep the due list skips (`RuleEvaluator.EvaluateDue`) must be one the in-place sweep reproduces exactly, bindings,
+  latches and `maxFirings` spend included. A review by another family, argued from source, names five breaks: S1 an
+  owned interaction's carrier rows (`WorldRuleHost.TryScheduleIteration`) wake the sweep only on structural moves, so
+  a held cell's value toggling never marks it due; S2 a settled Level binding skipped on a partial sweep stops spending
+  `maxFirings`; S3 `RuleDueList.ApplyFactMoves` routes whole-source fact readers (`FactRead.Whole`, as a group
+  member's `LiveBodiesSource` read) through `MarkBody`, waking one binding; S4 `$players`
+  (`WorldPlayerIteration.TrySchedule`) watches only `IsActive`, missing a slot that swaps a remote human for a
+  non-human body; S5 a partial body sweep consumes a later body's retirement mid-sweep and orphans its latch entry.
+  The brief: verify each, then one door declares what can change each sweep's binding set and each firing's verdict
+  by kind and granularity, and the due list routes only from it; consider a scheduled-against-in-place parity leg
+  beside `puck test --reproduce`; then give the audience fence's four enter-and-leave copies in the evaluator one door.
 - [medium] A paced fold is priced every tick at every station, so Go's computer on a paced fold priced 389,244 units
   (8.7 ms on the RTX 2060) against 3.5 ms for weighing each tick, and was reverted; a fold that stamps a whole-row
   input by the row's version would price only the ticks it weighs.
