@@ -738,7 +738,7 @@ public static partial class WorldFactsCompiler {
 
         return new WorldPoseCellEffect(context.Ordinals(body: in body), topology, expression,
             FixedVector3.FromVector3(value: effect.Offset), effect.Glide, FixedQ4816.FromDegrees(degrees: effect.RollDegrees), FixedQ4816.FromDegrees(degrees: effect.PitchDegrees), effect.Frame, members,
-            effect.YawDegrees is { } posedYaw ? FixedQ4816.FromDegrees(degrees: posedYaw) : null);
+            effect.YawDegrees is { } posedYaw ? FixedQ4816.FromDegrees(degrees: posedYaw) : null, keepVelocity: effect.KeepVelocity);
     }
     // A pose's topology spelled `<family>[$member]` inside a sweep over a row family names the topology of the
     // binding's own member of that family of board rows: each family index's member row's topology, null at a gap. Any
@@ -820,7 +820,8 @@ public static partial class WorldFactsCompiler {
                     RollRadians: FixedQ4816.FromDegrees(degrees: effect.RollDegrees),
                     YawRadians: FixedQ4816.FromDegrees(degrees: effect.YawDegrees)
                 ),
-                spawnPoint: string.Empty
+                spawnPoint: string.Empty,
+                keepVelocity: effect.KeepVelocity
             );
         }
         if (WorldDefinitionRows.FindSpawnPoint(
@@ -839,7 +840,8 @@ public static partial class WorldFactsCompiler {
             index: index,
             keyFrom: keyFrom,
             pose: null,
-            spawnPoint: spawnPoint
+            spawnPoint: spawnPoint,
+            keepVelocity: effect.KeepVelocity
         );
     }
     internal static IRuleEffect ResolveRemoveHudPanel(WorldEffect.RemoveHudPanel effect, string ruleName) {

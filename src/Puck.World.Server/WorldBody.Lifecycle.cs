@@ -343,7 +343,7 @@ public sealed partial class WorldBody {
     }
     /// <summary>Moves the body to <paramref name="position"/> as continuous motion: its attitude, velocity
     /// and previous-pose anchor stay. A changed rigid pose invalidates its rest and contact latches. A client interpolates from where it was, where <see cref="Pose(FixedVector3,
-    /// FixedQ4816, FixedQ4816, FixedQ4816)"/> snaps. Use it for incremental movement. A long move interpolates across the gap for one tick.</summary>
+    /// FixedQ4816, FixedQ4816, FixedQ4816, bool)"/> snaps. Use it for incremental movement. A long move interpolates across the gap for one tick.</summary>
     /// <param name="position">The new world position.</param>
     public void Glide(FixedVector3 position) {
         if (m_position == position) { return; }
@@ -374,8 +374,18 @@ public sealed partial class WorldBody {
         m_continuity = EntityContinuity.Teleport;
     }
 
-    /// <summary>Teleports to a full pose already expressed in deterministic numerics.</summary>
-    public void Pose(FixedVector3 position, FixedQ4816 yawRadians, FixedQ4816 pitchRadians, FixedQ4816 rollRadians) {
+    /// <summary>Teleports to a full pose already expressed in deterministic numerics: the one door every arrival takes.
+    /// The body arrives at rest unless <paramref name="keepVelocity"/> carries its velocity, in world axes, through the
+    /// jump; its contact state is dropped either way.</summary>
+    /// <param name="position">The arrival position.</param>
+    /// <param name="yawRadians">The arrival yaw, in radians.</param>
+    /// <param name="pitchRadians">The arrival pitch, in radians.</param>
+    /// <param name="rollRadians">The arrival roll, in radians.</param>
+    /// <param name="keepVelocity">Whether the body keeps the velocity it had, its spin included, rather than arriving at
+    /// rest.</param>
+    public void Pose(FixedVector3 position, FixedQ4816 yawRadians, FixedQ4816 pitchRadians, FixedQ4816 rollRadians, bool keepVelocity = false) {
+        var (planar, vertical, tangent, rigid, angular) = (m_planarVelocity, m_verticalVelocity, m_ballisticTangent, m_rigidVelocity, m_angularVelocity);
+
         m_position = position;
         m_yaw = yawRadians;
         // The drive pitch scalar mirrors the posed pitch inside its own clamp, so the next drive frame rebuilds
@@ -417,6 +427,9 @@ public sealed partial class WorldBody {
         }
 
         CommitTeleport();
+        if (keepVelocity) {
+            (m_planarVelocity, m_verticalVelocity, m_ballisticTangent, m_rigidVelocity, m_angularVelocity) = (planar, vertical, tangent, rigid, angular);
+        }
         m_continuity = EntityContinuity.Teleport;
     }
     /// <summary>Presses a channel for the default one-host-step tap, reaching any ordinal (movement roles included).
@@ -781,7 +794,7 @@ public sealed partial class WorldBody {
     /// <summary>Overrides just this body's own linear velocity — the mapped-arrival half of a portal transfer (see
     /// <c>Puck.World.WorldPlacementPortal.Arrival</c>): the source's captured velocity, rotated into the
     /// destination's own frame by <see cref="WorldFrameIsometry.MapArrival"/>, written after
-    /// <see cref="Pose(FixedVector3, FixedQ4816, FixedQ4816, FixedQ4816)"/>'s own hard-teleport commit — the same
+    /// <see cref="Pose(FixedVector3, FixedQ4816, FixedQ4816, FixedQ4816, bool)"/>'s own hard-teleport commit — the same
     /// "AFTER Pose, never before" ordering <see cref="ApplyTransferState"/> follows, so the discontinuity has already
     /// reset <see cref="FixedPreviousPosition"/> before this runs. Deliberately narrower than
     /// <see cref="ApplyTransferState"/>: the destination's own normal join already embodied the traveler fresh under
@@ -1112,7 +1125,7 @@ public sealed partial class WorldBody {
     /// <summary>Gets the body's home — the position it was activated at (a seat's spawn point, an inhabitant's
     /// placement plus its own distribution sample). Producers steer relative to this, so a population spread over
     /// several placements keeps to its own ground instead of converging on the world origin. A teleport does not
-    /// move it: <see cref="Pose(FixedVector3, FixedQ4816, FixedQ4816, FixedQ4816)"/> puts a body somewhere,
+    /// move it: <see cref="Pose(FixedVector3, FixedQ4816, FixedQ4816, FixedQ4816, bool)"/> puts a body somewhere,
     /// <see cref="SetHome"/> says where it belongs.</summary>
     public FixedVector3 FixedHome => m_home;
     /// <summary>Gets the body's up axis — the direction its gravity opposes, its planar move plane is perpendicular

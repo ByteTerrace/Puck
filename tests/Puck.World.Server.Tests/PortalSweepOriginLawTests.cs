@@ -11,7 +11,7 @@ namespace Puck.World.Server.Tests;
 /// start point. <c>Puck.World</c> (the composition root, home of <c>WorldInstanceHost.ScanPortalFace</c> and the
 /// swept slab clip itself) is out of reach for this project (see README.md/Fixtures.cs), so this suite proves the
 /// PRIMITIVE the scan depends on rather than the scan itself: <c>WorldBody.Advance</c> captures the pre-step
-/// origin at the top, before any movement, and a hard teleport (<see cref="WorldBody.Pose(FixedVector3, Puck.Maths.FixedQ4816, Puck.Maths.FixedQ4816, Puck.Maths.FixedQ4816)"/>,
+/// origin at the top, before any movement, and a hard teleport (<see cref="WorldBody.Pose(FixedVector3, Puck.Maths.FixedQ4816, Puck.Maths.FixedQ4816, Puck.Maths.FixedQ4816, bool)"/>,
 /// <see cref="WorldBody.Reconcile"/>) resets it to the landing position rather than leaving a ghost segment behind.
 /// The swept-crossing matrix itself (ordinary walk / tunnelling / warp-through-and-beyond / warp-into) is verified
 /// by RUNNING <c>Puck.World</c> (AGENTS.md rule 3 — game features are not gated).

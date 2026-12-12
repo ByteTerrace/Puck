@@ -13017,6 +13017,11 @@
             "null"
           ],
           "default": null
+        },
+        "keepVelocity": {
+          "description": "Whether a teleport carries the body\u0027s velocity, in world axes, through the jump; by default a body set down by a teleport arrives at rest, as every arrival does. A glide keeps its velocity anyway.",
+          "type": "boolean",
+          "default": false
         }
       },
       "required": [
@@ -13029,16 +13034,17 @@
       "title": "WorldEffectPoseCell"
     },
     "WorldEffectPose": {
-      "description": "Teleports a world-addressed body to a spawn point or a literal position.",
+      "description": "Teleports a world-addressed body to a spawn point or a literal position. The body arrives at rest unless KeepVelocity carries its velocity, in world axes, through the jump.",
       "properties": {
         "$type": {
           "const": "pose"
         },
         "key": {
           "$ref": "#/$defs/StateChannelRefNonNullable",
-          "description": "A row name or literal key as plain text, or an object identifying a reserved channel, lexical pool field, or static pool field."
+          "description": "The addressed body."
         },
         "spawnPoint": {
+          "description": "The spawn point the body arrives at, or null for a literal pose.",
           "type": [
             "string",
             "null"
@@ -13047,19 +13053,28 @@
         },
         "position": {
           "$ref": "#/$defs/DocumentVector3",
+          "description": "The literal position, in metres, or null for a spawn point.",
           "default": null
         },
         "yawDegrees": {
+          "description": "The literal pose\u0027s yaw, in degrees.",
           "type": "number",
           "default": 0
         },
         "pitchDegrees": {
+          "description": "The literal pose\u0027s pitch, in degrees.",
           "type": "number",
           "default": 0
         },
         "rollDegrees": {
+          "description": "The literal pose\u0027s roll, in degrees.",
           "type": "number",
           "default": 0
+        },
+        "keepVelocity": {
+          "description": "Whether the body keeps its velocity through the jump.",
+          "type": "boolean",
+          "default": false
         }
       },
       "required": [
