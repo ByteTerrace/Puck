@@ -264,8 +264,11 @@ public sealed partial class WorldBody {
     );
 
     /// <summary>Applies an instantaneous world-space impulse to this rigid body's linear velocity
-    /// (<c>Δv = impulse / mass</c>) and wakes it from rest. A no-op for a locomotion kit.</summary>
+    /// (<c>Δv = impulse / mass</c>) and wakes it from rest. A no-op for a locomotion kit. An impulse that leaves the
+    /// body past its flight speed starts a fresh flight, nothing met, owned by <paramref name="thrower"/>: every door
+    /// that throws passes here, so none keeps an earlier thrower or met set.</summary>
     /// <param name="impulse">The impulse, in mass·length/time units.</param>
+    /// <param name="thrower">The body whose throw this is (the meeting's striker for the flight it starts), or none.</param>
     /// <param name="velocityCeiling">The speed the resulting velocity may not exceed — typically
     /// <see cref="WorldPopulation.RigidVelocityCeiling"/>. Bounds every solver step downstream of this call (the
     /// static-contact sweep's own substep travel, in particular) to a magnitude the fixed-point representation
@@ -275,7 +278,7 @@ public sealed partial class WorldBody {
     /// AND the resulting velocity stayed at or under <paramref name="velocityCeiling"/>, and was applied;
     /// <see langword="false"/> otherwise, leaving velocity entirely unchanged (no partial application) — the caller
     /// refuses the command by name in that case.</returns>
-    public bool TryApplyRigidImpulse(FixedVector3 impulse, FixedQ4816 velocityCeiling) {
+    public bool TryApplyRigidImpulse(FixedVector3 impulse, FixedQ4816 velocityCeiling, WorldStrikeOwner thrower) {
         if (m_rigid is null) {
             return true;
         }
@@ -292,6 +295,7 @@ public sealed partial class WorldBody {
         NotifyPopulationWake();
         m_resting = false;
         m_restingHoldTicks = 0UL;
+        LaunchFlight(thrower: thrower);
         return true;
     }
     /// <summary>Returns the velocity an impulse would leave a rigid body at, starting from

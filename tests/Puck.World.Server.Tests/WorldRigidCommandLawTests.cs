@@ -329,7 +329,7 @@ public sealed class WorldRigidCommandLawTests {
         // (impulse/mass) roughly comparable across scales, matching a cue strike rather than a body-length-per-tick
         // teleport that flies the ball off the ground before friction ever touches it.
         Assert.True(
-            condition: ball.TryApplyRigidImpulse(
+            condition: ball.TryApplyRigidImpulse(thrower: default,
                 impulse: new FixedVector3(
                     X: (((FixedQ4816.FromDouble(value: -0.85d) * scaleValue) * scaleValue) * scaleValue),
                     Y: FixedQ4816.Zero,
@@ -376,7 +376,7 @@ public sealed class WorldRigidCommandLawTests {
         var ceiling = FixedQ4816.FromDouble(value: 20d);
 
         Assert.False(
-            condition: ball.TryApplyRigidImpulse(
+            condition: ball.TryApplyRigidImpulse(thrower: default,
                 impulse: new FixedVector3(
                     X: FixedQ4816.FromDouble(value: 1_000_000_000_000d),
                     Y: FixedQ4816.Zero,
@@ -392,7 +392,7 @@ public sealed class WorldRigidCommandLawTests {
         );
 
         Assert.True(
-            condition: ball.TryApplyRigidImpulse(
+            condition: ball.TryApplyRigidImpulse(thrower: default,
                 impulse: new FixedVector3(
                     X: FixedQ4816.FromDouble(value: 2d),
                     Y: FixedQ4816.Zero,
@@ -425,7 +425,7 @@ public sealed class WorldRigidCommandLawTests {
         var nearMaximum = FixedQ4816.FromRawBits(value: (long.MaxValue - 32L));
 
         Assert.True(
-            condition: ball.TryApplyRigidImpulse(
+            condition: ball.TryApplyRigidImpulse(thrower: default,
                 impulse: new FixedVector3(
                     X: nearMaximum,
                     Y: FixedQ4816.Zero,
@@ -439,7 +439,7 @@ public sealed class WorldRigidCommandLawTests {
         var before = ball.RigidVelocity;
 
         Assert.False(
-            condition: ball.TryApplyRigidImpulse(
+            condition: ball.TryApplyRigidImpulse(thrower: default,
                 impulse: new FixedVector3(
                     X: FixedQ4816.FromRawBits(value: 64L),
                     Y: FixedQ4816.Zero,

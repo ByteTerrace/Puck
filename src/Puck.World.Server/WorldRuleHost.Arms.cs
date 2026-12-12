@@ -646,12 +646,12 @@ public sealed partial class WorldRuleHost {
                 return true;
             }
         } else {
+            // A rigid body sent past its flight speed flies with the body whose facing sent it as its thrower.
             accepted = target.TryApplyRigidImpulse(
                 impulse: impulse,
+                thrower: Host.Population.StrikeOwnerOf(index: headingIndex),
                 velocityCeiling: Host.Population.RigidVelocityCeiling
             );
-            // A rigid body sent past its flight speed flies with the body whose facing sent it as its thrower.
-            if (accepted) { target.LaunchFlight(thrower: headingIndex); }
         }
         if (!accepted) {
             return Refuse(

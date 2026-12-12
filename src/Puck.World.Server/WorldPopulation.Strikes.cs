@@ -6,7 +6,7 @@ namespace Puck.World.Server;
 
 /// <summary>One strike meeting a body: what a rule sweeping <c>forEach: strikes()</c> reads.</summary>
 /// <param name="Striker">The striker's population index: the body whose strike met, or the body that threw a flying one
-/// (<see cref="WorldBodyStrike.Owner"/>).</param>
+/// (<see cref="WorldBodyStrike.Owner"/>) while it still stands.</param>
 /// <param name="Struck">The struck body's population index.</param>
 /// <param name="Strike">The strike's name.</param>
 /// <param name="Tick">The authority tick the meeting happened in.</param>
@@ -51,8 +51,9 @@ public readonly record struct WorldStrikeWitness(int Striker, int Struck, string
 /// <para>A rigid body flying past its flight speed (<see cref="FixedWorldRigid.Flight"/>) is one more striker: its
 /// flight is settled as the tick begins (<see cref="WorldBody.SettleFlight"/>) or started by the throw that sent it
 /// (<see cref="WorldBody.LaunchFlight"/>), it is a sphere of its bounding radius about its centre moving the straight
-/// path its velocity held as the tick began, searched over the whole tick, and its thrower is the meeting's striker
-/// and is never met.</para>
+/// path its velocity held as the tick began, cut short where static geometry stops it, searched over the whole tick,
+/// and its thrower (<see cref="WorldBodyStrike.Owner"/>) is the meeting's striker and is never met while the occupant
+/// that threw it still stands in its slot.</para>
 /// </remarks>
 public sealed partial class WorldPopulation {
     /// <summary>The most sub-steps a strike's searched span is cut into for one body.</summary>
@@ -191,6 +192,8 @@ public sealed partial class WorldPopulation {
         var began = m_strikeStarts[striker];
         var clock = body.Strike;
         var flight = body.IsFlying;
+        // The body the meetings name as their striker: the strike's owner while it still stands, else the holder.
+        var striking = (OwnerStands(owner: clock.Owner) ? clock.Owner.Index : striker);
         // A body that did not step this tick holds its clock where it stood, as a flight always does.
         var held = (flight || (began.Strike == clock));
         var (from, to) = (held ? (clock.ElapsedTicks, clock.ElapsedTicks) : (clock.PreviousTicks, clock.ElapsedTicks));
@@ -207,11 +210,15 @@ public sealed partial class WorldPopulation {
         var reach = (flight ? FixedQ4816.One : body.StrikeReach);
         var radius = (flight ? (body.RigidBoundingRadius + RigidRestBand) : (strike.Radius * reach));
         var tolerance = FixedQ4816.Max(x: FixedQ4816.FromRawBits(value: (radius.Value >> 4)), y: MinimumTolerance);
+        // That path ends where static geometry stops it (WorldBody.FlightPathEnd), so a flight never meets a body through
+        // a wall.
+        var centre = (flight ? began.Orientation.Rotate(vector: body.RigidCenterOffset) : FixedVector3.Zero);
         var (startPosition, startOrientation) = (flight
-            ? ((began.Position + began.Orientation.Rotate(vector: body.RigidCenterOffset)), FixedQuaternion.Identity)
+            ? ((began.Position + centre), FixedQuaternion.Identity)
             : (began.Position, began.Orientation));
         var (endPosition, endOrientation) = (flight
-            ? ((startPosition + Travel(velocity: began.Velocity, stepTicks: stepTicks)), FixedQuaternion.Identity)
+            ? ((body.FlightPathEnd(orientation: began.Orientation, start: began.Position, travel: Travel(velocity: began.Velocity, stepTicks: stepTicks),
+                velocity: began.Velocity) + centre), FixedQuaternion.Identity)
             : (body.FixedPosition, body.FixedOrientation));
         // The strike's own path in time, and the striker's turn carrying it, over the span.
         var (slope, curvature) = strike.TimeBounds(spanTicks: (ulong)(end - start));
@@ -241,7 +248,7 @@ public sealed partial class WorldPopulation {
         foreach (var candidate in hits) {
             var target = m_strikeTargets[candidate];
 
-            if ((target.Slot == striker) || (target.Slot == clock.Owner) || body.Strike.HasMet(body: target.Slot)) { continue; }
+            if ((target.Slot == striker) || (target.Slot == striking) || body.Strike.HasMet(body: target.Slot)) { continue; }
 
             var volumes = ((target.Departed is { } departed) ? departed.Volumes : m_entries[target.Slot].Body!.ScaledColliderVolumes());
             var samples = m_strikeSamples;
@@ -296,7 +303,7 @@ public sealed partial class WorldPopulation {
                 RelativeVelocity: PerSecond(displacement: relative, share: (samples.Times[(step + 1)] - samples.Times[step]), stepTicks: stepTicks),
                 Strike: strike.Name,
                 Struck: target.Slot,
-                Striker: ((clock.Owner >= 0) ? clock.Owner : striker),
+                Striker: striking,
                 Tick: tick
             ));
             body.NoteStrikeMet(body: target.Slot);
@@ -374,6 +381,17 @@ public sealed partial class WorldPopulation {
 
         return Product(left: (FixedQ4816.Pi.Value + 1L), right: length);
     }
+
+    /// <summary>Returns the identity a strike names a body by as its owner: its slot and the generation of the occupant
+    /// standing in it now.</summary>
+    /// <param name="index">The body's population index.</param>
+    /// <returns>The body's identity; none when no body stands in the slot.</returns>
+    internal WorldStrikeOwner StrikeOwnerOf(int index) => (((((uint)index) < ((uint)m_entries.Length)) && m_entries[index] is { Active: true, Body: not null })
+        ? new WorldStrikeOwner(generation: m_entries[index].Admission.Generation, index: index)
+        : default);
+    // Whether a strike's owner still stands: the occupant of its slot is the one, by generation, that threw.
+    private bool OwnerStands(WorldStrikeOwner owner) =>
+        (owner.IsSome && (owner.Index < m_entries.Length) && m_entries[owner.Index] is { Active: true, Body: not null } entry && (entry.Admission.Generation == owner.Generation));
 
     /// <summary>Keeps where a body entered the population while the strike stage is open, as the start of its path
     /// over the tick. The entry's activation and body doors are the callers.</summary>
