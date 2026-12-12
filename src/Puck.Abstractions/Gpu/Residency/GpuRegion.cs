@@ -983,6 +983,17 @@ public sealed unsafe class GpuRegion : IDisposable {
     /// <summary>Gets the number of frame slots the region serves.</summary>
     public int SlotCount { get; }
 
+    /// <summary>Gets a ring's per-slot buffers in slot order for binding during installation.
+    /// Borrowed until the next growth or disposal.</summary>
+    /// <exception cref="InvalidOperationException">This region has no per-slot ring.</exception>
+    public IReadOnlyList<IGpuBuffer> RingBuffers {
+        get {
+            ObjectDisposedException.ThrowIf(m_disposed, this);
+            return Policy == GpuResidencyPolicy.Ring ? m_hostBuffers
+                : throw new InvalidOperationException("Only a ring has a distinct bound buffer per slot.");
+        }
+    }
+
     /// <summary>Returns the buffer a slot's GPU work binds for the region: the slot's own host-visible buffer under
     /// the ring, the destination under the staged policy, and the one host-visible buffer every slot shares in place.
     /// It is a buffer of the region's usage holding <see cref="ByteCount"/> bytes or more: a storage region reads as uints

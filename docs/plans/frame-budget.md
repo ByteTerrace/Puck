@@ -230,6 +230,13 @@ most for the least risk, each with its check:
    kept and rewritten lists, dispatch counts and pictures across slot
    turns, a replaced feed, an edited program and device recovery.
 
+   Reconfiguration runs between frames. `OutputRecords.Reconfigure` can
+   use the displaced records as scratch because a reservation cannot
+   survive a frame. It must finish reading each generation before writing
+   over it. `TryBindAll` must leave installed bindings intact on refusal.
+   It shares only equal rows and copies a shared row before changing
+   whether a reader can rely on a publication.
+
    A change to a sky layer's visibility alone changes the screen footprints
    and their traversal, never the graph's reads. The graph host can keep
    the installed graph only when its other inputs stand and the published

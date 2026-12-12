@@ -662,7 +662,9 @@ public sealed class RenderGraphPackageRecorders(GpuRegionCopyPass? regionCopy = 
     public bool TryFindUnserved(ShaderPipelinePlan plan, [NotNullWhen(returnValue: true)] out ShaderPipelinePlannedPass? pass) {
         ArgumentNullException.ThrowIfNull(argument: plan);
 
-        foreach (var planned in plan.Passes) {
+        for (var index = 0; index < plan.Passes.Count; index++) {
+            var planned = plan.Passes[index];
+
             if (
                 (planned.Package is { } step) &&
                 !Serves(package: step.Package)

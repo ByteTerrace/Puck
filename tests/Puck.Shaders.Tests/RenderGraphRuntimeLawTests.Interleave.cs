@@ -1,3 +1,4 @@
+using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
 using Puck.Hosting;
 using Puck.Testing;
@@ -16,7 +17,9 @@ public sealed partial class RenderGraphRuntimeLawTests {
     public void AClosedDispatchRunsInOrderAndFollowsTheCurrentArguments() {
         var gpu = new FakePipelineGpu { TracksQueueOrder = true };
         var recorders = new Recorders();
-        var view = new ViewPackage { DispatchTurn = 0, EmitTags = new() { [PackageView] = ViewTag, [Neighbour] = NeighbourTag } };
+        using var module = gpu.Create(GpuShaderStage.Compute, ReadOnlyMemory<byte>.Empty);
+        using var pipeline = gpu.Create(module, new GpuComputePipelineDescription("view", [], null), default);
+        var view = new ViewPackage { Pipeline = pipeline, DispatchTurn = 0, EmitTags = new() { [PackageView] = ViewTag, [Neighbour] = NeighbourTag } };
         recorders.Registry.Register(factory: view, package: RenderGraphPackageCatalog.SdfWorld);
         using var runtime = Runtime(gpu, recorders, Set(PackageInstance(), PackageInstance() with {
             Name = Neighbour, Reads = [new RenderGraphRead(Producer: PackageView)]
@@ -31,6 +34,23 @@ public sealed partial class RenderGraphRuntimeLawTests {
         gpu.Recording = true;
         Check(offset: 0, recorded: false);
         Check(offset: 100, recorded: true);
+        Check(offset: 0, recorded: false);
+        gpu.DescriptorRevision++;
+        Check(offset: 0, recorded: true);
+
+        gpu.Recording = false;
+        frames.Next(12);
+        Assert.Equal(0L, AllocationWindow.Least(() => {
+            view.Parts.Clear();
+            view.AskedUnread.Clear();
+            foreach (var unread in view.AskedUnreadBy.Values) { unread.Clear(); }
+            gpu.QueueOrder.Clear();
+            frames.Next(12);
+        }));
+
+        gpu.Recording = true;
+        gpu.SupportsResubmission = false;
+        Check(offset: 0, recorded: true);
 
         void Check(uint offset, bool recorded) {
             view.Offset = offset;
