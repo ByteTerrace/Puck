@@ -1,54 +1,25 @@
 namespace Puck.State.Rules;
 
 public static partial class RuleCompiler {
-    // A distance field writes an integer board from an integer cost board over the same lattice and a goal board or
-    // declared set. The written row may be a live end (a family member the binding selects), and so may the goal board,
-    // as boardCombine's row and left are; every row the end can select must hold what the field writes: 0 for a goal,
-    // each distance up to the limit its own upper bound sets, and the unreached value, which no distance may equal.
+    // A distance field (a board field, RuleCompiler.BoardFields) writes an integer board from an integer cost board over
+    // the same lattice and a goal board or declared set: 0 for a goal, each distance up to the limit or the row's own
+    // upper bound, and the unreached value.
     private static ArenaTransform.BoardDistance ResolveBoardDistance(RuleCompileContext context, StateTransform.BoardDistance distance, List<int> reads, List<int> writes,
         string ruleName, ref RuleWork sourceCost, out LiveRow? toRow, out LiveRow? fromRow) {
-        RuleException Invalid(string detail) => new(detail: $"boardDistance {detail}", refusal: RuleRefusal.EffectKindInadmissible, ruleName: ruleName);
-        StateRowDeclaration RowAt(int ordinal, string name) => (context.FindRowAt(rowOrdinal: ordinal) ?? throw Invalid(detail: $"names unknown state row '{name}'"));
+        RuleException Invalid(string detail) => FieldInvalid(detail: detail, ruleName: ruleName, verb: "boardDistance");
 
         if ((distance.Limit is { } authored) && (authored < 0L)) {
             throw Invalid(detail: $"'limit' is {authored}; a distance is zero or more");
         }
 
         var limit = (distance.Limit ?? long.MaxValue);
-        var rowName = distance.Row.Spelling;
-        var rowOrdinal = (TryResolveLiveRow(context: context, name: rowName, row: out toRow, ruleName: ruleName, where: "boardDistance 'row'")
-            ? FirstCandidate(row: toRow!)
-            : ResolveRowOrdinal(context: context, name: (context.FindRow(name: rowName) ?? throw Invalid(detail: $"names unknown state row '{rowName}'")).Name.Value));
-        var target = RowAt(ordinal: rowOrdinal, name: rowName);
-
-        if ((target.EffectiveDomain is not StateDomain.CellsOf targetBoard) || (context.FindTopology(name: targetBoard.Topology) is not { } topology)) {
-            throw Invalid(detail: $"'row' names '{rowName}', which is not a board row");
-        }
-
-        bool OverTarget(StateRowDeclaration row) => ((row.EffectiveDomain is StateDomain.CellsOf board) && (context.FindTopology(name: board.Topology) is { } other) &&
-            CompiledTopology.SameShape(left: other, right: topology));
-
-        foreach (var candidate in EndRows(live: toRow, own: rowOrdinal)) {
-            var row = RowAt(ordinal: candidate, name: rowName);
-            var (lower, upper) = row.AdmittedRange(symbols: null);
-            var greatest = Math.Min(val1: limit, val2: upper);
-
-            if ((row.Kind != CellKind.Int) || (row.Enum is not null) || !OverTarget(row: row)) {
-                throw Invalid(detail: $"'row' must name integer boards over '{targetBoard.Topology}' without an enum; '{row.Name.Value}' is not one");
-            }
-            if ((lower > 0L) || (upper < 0L)) {
-                throw Invalid(detail: $"'row' board '{row.Name.Value}' admits {lower}..{upper}, which leaves out the 0 a goal reads");
-            }
-            if ((distance.Unreached < lower) || (distance.Unreached > upper) || ((distance.Unreached >= 0L) && (distance.Unreached <= greatest))) {
-                throw Invalid(detail: $"'unreached' is {distance.Unreached}, which board '{row.Name.Value}' must admit ({lower}..{upper}) and no distance 0..{greatest} may equal");
-            }
-        }
-
+        var topology = ResolveFieldRow(context: context, count: "distance", latticeName: out var lattice, limit: limit, origin: "a goal",
+            rowName: distance.Row.Spelling, rowOrdinal: out var rowOrdinal, ruleName: ruleName, toRow: out toRow, unreached: distance.Unreached, verb: "boardDistance");
         var costName = distance.Cost.Spelling;
         var cost = (context.FindRow(name: costName) ?? throw Invalid(detail: $"'cost' names unknown state row '{costName}'"));
 
-        if ((cost.Kind != CellKind.Int) || !OverTarget(row: cost)) {
-            throw Invalid(detail: $"'cost' must name an integer board over '{targetBoard.Topology}'; '{costName}' is not one");
+        if ((cost.Kind != CellKind.Int) || !OverFieldLattice(context: context, lattice: topology, row: cost)) {
+            throw Invalid(detail: $"'cost' must name an integer board over '{lattice}'; '{costName}' is not one");
         }
         reads.Add(item: ResolveRowOrdinal(context: context, name: cost.Name.Value));
 
@@ -62,12 +33,11 @@ public static partial class RuleCompiler {
         } else {
             var goalsName = distance.Goals.Spelling;
 
-            goalsOrdinal = (TryResolveLiveRow(context: context, name: goalsName, row: out fromRow, ruleName: ruleName, where: "boardDistance 'goals'")
-                ? FirstCandidate(row: fromRow!)
-                : ResolveRowOrdinal(context: context, name: (context.FindRow(name: goalsName) ?? throw Invalid(detail: $"'goals' names '{goalsName}', which is neither a state row nor a declared set")).Name.Value));
+            goalsOrdinal = ResolveFieldEnd(context: context, live: out fromRow, member: "goals", name: goalsName, ruleName: ruleName,
+                unknown: $"'goals' names '{goalsName}', which is neither a state row nor a declared set", verb: "boardDistance");
             foreach (var candidate in EndRows(live: fromRow, own: goalsOrdinal)) {
-                if (!OverTarget(row: RowAt(ordinal: candidate, name: goalsName))) {
-                    throw Invalid(detail: $"'goals' must name boards over '{targetBoard.Topology}' or a declared set; '{goalsName}' is not one");
+                if ((context.FindRowAt(rowOrdinal: candidate) is not { } goals) || !OverFieldLattice(context: context, lattice: topology, row: goals)) {
+                    throw Invalid(detail: $"'goals' must name boards over '{lattice}' or a declared set; '{goalsName}' is not one");
                 }
             }
             if (fromRow is null) {

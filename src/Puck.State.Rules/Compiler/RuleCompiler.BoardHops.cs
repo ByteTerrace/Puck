@@ -1,52 +1,22 @@
 namespace Puck.State.Rules;
 
 public static partial class RuleCompiler {
-    // A hop field writes an integer board from an occupancy board over the same lattice and one source cell. The written
-    // row and the occupancy board may each be a live end (a family member the binding selects), as boardDistance's row
-    // and goals may; every row the written end can select must hold what the field writes: 0 for the source, each hop
-    // count up to its own upper bound, and the unreached value, which no hop count may equal. The source is a literal
-    // cell of the topology or a dynamic key (keyRef), as clearEnclosed's origin is.
+    // A hop field (a board field, RuleCompiler.BoardFields) writes an integer board from an occupancy board over the same
+    // lattice and one source cell: 0 for the source, each hop count up to the row's own upper bound, and the unreached
+    // value. The source is a literal cell of the topology or a dynamic key (keyRef), as clearEnclosed's origin is.
     private static ArenaTransform.BoardHops ResolveBoardHops(RuleCompileContext context, StateTransform.BoardHops hops, List<int> reads, List<int> writes,
         string ruleName, out LiveRow? toRow, out LiveRow? fromRow, out CompiledCellRef? keyRef) {
-        RuleException Invalid(string detail) => new(detail: $"boardHops {detail}", refusal: RuleRefusal.EffectKindInadmissible, ruleName: ruleName);
-        StateRowDeclaration RowAt(int ordinal, string name) => (context.FindRowAt(rowOrdinal: ordinal) ?? throw Invalid(detail: $"names unknown state row '{name}'"));
+        RuleException Invalid(string detail) => FieldInvalid(detail: detail, ruleName: ruleName, verb: "boardHops");
 
-        var rowName = hops.Row.Spelling;
-        var rowOrdinal = (TryResolveLiveRow(context: context, name: rowName, row: out toRow, ruleName: ruleName, where: "boardHops 'row'")
-            ? FirstCandidate(row: toRow!)
-            : ResolveRowOrdinal(context: context, name: (context.FindRow(name: rowName) ?? throw Invalid(detail: $"names unknown state row '{rowName}'")).Name.Value));
-        var target = RowAt(ordinal: rowOrdinal, name: rowName);
-
-        if ((target.EffectiveDomain is not StateDomain.CellsOf targetBoard) || (context.FindTopology(name: targetBoard.Topology) is not { } topology)) {
-            throw Invalid(detail: $"'row' names '{rowName}', which is not a board row");
-        }
-
-        bool OverTarget(StateRowDeclaration row) => ((row.EffectiveDomain is StateDomain.CellsOf board) && (context.FindTopology(name: board.Topology) is { } other) &&
-            CompiledTopology.SameShape(left: other, right: topology));
-
-        foreach (var candidate in EndRows(live: toRow, own: rowOrdinal)) {
-            var row = RowAt(ordinal: candidate, name: rowName);
-            var (lower, upper) = row.AdmittedRange(symbols: null);
-
-            if ((row.Kind != CellKind.Int) || (row.Enum is not null) || !OverTarget(row: row)) {
-                throw Invalid(detail: $"'row' must name integer boards over '{targetBoard.Topology}' without an enum; '{row.Name.Value}' is not one");
-            }
-            if ((lower > 0L) || (upper < 0L)) {
-                throw Invalid(detail: $"'row' board '{row.Name.Value}' admits {lower}..{upper}, which leaves out the 0 the source reads");
-            }
-            if ((hops.Unreached < lower) || (hops.Unreached > upper) || ((hops.Unreached >= 0L) && (hops.Unreached <= upper))) {
-                throw Invalid(detail: $"'unreached' is {hops.Unreached}, which board '{row.Name.Value}' must admit ({lower}..{upper}) and no hop count 0..{upper} may equal");
-            }
-        }
-
+        var topology = ResolveFieldRow(context: context, count: "hop count", latticeName: out var lattice, limit: long.MaxValue, origin: "the source",
+            rowName: hops.Row.Spelling, rowOrdinal: out var rowOrdinal, ruleName: ruleName, toRow: out toRow, unreached: hops.Unreached, verb: "boardHops");
         var boardName = hops.Board.Spelling;
-        var boardOrdinal = (TryResolveLiveRow(context: context, name: boardName, row: out fromRow, ruleName: ruleName, where: "boardHops 'board'")
-            ? FirstCandidate(row: fromRow!)
-            : ResolveRowOrdinal(context: context, name: (context.FindRow(name: boardName) ?? throw Invalid(detail: $"'board' names unknown state row '{boardName}'")).Name.Value));
+        var boardOrdinal = ResolveFieldEnd(context: context, live: out fromRow, member: "board", name: boardName, ruleName: ruleName,
+            unknown: $"'board' names unknown state row '{boardName}'", verb: "boardHops");
 
         foreach (var candidate in EndRows(live: fromRow, own: boardOrdinal)) {
-            if (!OverTarget(row: RowAt(ordinal: candidate, name: boardName))) {
-                throw Invalid(detail: $"'board' must name boards over '{targetBoard.Topology}'; '{boardName}' is not one");
+            if ((context.FindRowAt(rowOrdinal: candidate) is not { } board) || !OverFieldLattice(context: context, lattice: topology, row: board)) {
+                throw Invalid(detail: $"'board' must name boards over '{lattice}'; '{boardName}' is not one");
             }
         }
         if (fromRow is null) {
@@ -69,7 +39,7 @@ public static partial class RuleCompiler {
         )) {
             keyRef = dynamic;
         } else if (!topology.TryCell(cell: out origin, key: hops.From.Spelling)) {
-            throw Invalid(detail: $"'from' names no cell of '{targetBoard.Topology}' and spells no dynamic key");
+            throw Invalid(detail: $"'from' names no cell of '{lattice}' and spells no dynamic key");
         }
 
         return new ArenaTransform.BoardHops(

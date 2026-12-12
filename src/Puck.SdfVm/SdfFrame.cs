@@ -104,11 +104,20 @@ public sealed record SdfViewSnapshot(CameraSnapshot Camera, NormalizedRect Regio
     /// <summary>Gets this frame's render grid as a fraction of the output on each axis: one for a view that does not
     /// reconstruct, otherwise <see cref="ResolvedRenderScale"/> quantized and bounded by <see cref="RenderCeiling"/>, or
     /// the ceiling when that is zero or less.</summary>
-    public double RenderGrid => (!Reconstructs
-        ? 1d
-        : ((ResolvedRenderScale > 0f)
-            ? Math.Min(val1: RenderGraphExtent.Quantize(fraction: ResolvedRenderScale), val2: RenderCeiling)
-            : RenderCeiling));
+    public double RenderGrid => GridOf(renderScale: RenderScale, resolvedRenderScale: ResolvedRenderScale);
+    /// <summary>The render grid a view with these scales renders (<see cref="RenderGrid"/>), for a reader that has the
+    /// scales but no view, so it builds none.</summary>
+    /// <param name="renderScale">The ceiling, as <see cref="RenderScale"/>.</param>
+    /// <param name="resolvedRenderScale">This frame's scale inside it, as <see cref="ResolvedRenderScale"/>.</param>
+    public static double GridOf(float renderScale, float resolvedRenderScale) {
+        var ceiling = RenderGraphExtent.Quantize(fraction: ((renderScale > 0f) ? renderScale : 1f));
+
+        return ((ceiling >= 1d)
+            ? 1d
+            : ((resolvedRenderScale > 0f)
+                ? Math.Min(val1: RenderGraphExtent.Quantize(fraction: resolvedRenderScale), val2: ceiling)
+                : ceiling));
+    }
 
     /// <summary>The editor grid the view draws, which its pass block carries (<see cref="SdfFrameBlock"/>); a view that
     /// draws none carries <see cref="GridOverlayState.Hidden"/>.</summary>

@@ -55,7 +55,7 @@ public sealed partial class WorldInspectorText {
         var normal = (hit?.Normal ?? default);
         var settings = snapshot.Settings;
         var quality = snapshot.View?.Quality;
-        var scale = (snapshot.View ?? new SdfViewSnapshot(Camera: camera, Region: default) { RenderScale = (settings?.RenderCeiling ?? 1f) }).RenderGrid;
+        var scale = (snapshot.View?.RenderGrid ?? SdfViewSnapshot.GridOf(renderScale: (settings?.RenderCeiling ?? 1f), resolvedRenderScale: 0f));
         var shadows = ((quality is { } resolved) ? !resolved.DisableSoftShadows : ((settings?.Shadows ?? ShadowTier.Off) != ShadowTier.Off));
         var ambient = ((quality is { } shading) ? !shading.DisableAmbientOcclusion : (settings?.AmbientOcclusion ?? false));
         var surfaced = (hit?.Hit ?? false);

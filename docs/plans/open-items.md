@@ -489,11 +489,6 @@ Release run. What remains:
     should show `sky-reading-owed=no` at rest.
   - Also owed: a lab try of a lit panorama fed by a screen, which no committed
     world authors.
-- **A possibly load-dependent law:** SdfVm's
-  `ADipInsideTheCeilingRendersEveryFrameWithoutABuildOrAnAllocation` failed
-  once under a whole-solution run's load. A law whose verdict depends on load
-  is made deterministic: bounded by frames or a virtual clock, never by wall
-  time or a worker's pace.
 - **The build-mode editor's behaviour has no laws.** The editor moved from
   C# to a Puck program (`aimMove`, `aimPlace` and the aim facts), and the 22
   laws that pinned the C# editor went with it. Owner: the RTX 2060. Re-cover
@@ -510,20 +505,6 @@ Release run. What remains:
   - places made before any verdict mint distinct ids;
   - an undone edit is never restored by the next nudge;
   - a stopped world answers its edits, and its successor takes edits at once.
-- **A pattern law fails.**
-  `WorldPatternLawTests.ASortedHandReadsItsAttributeWordAndAStraightMatchesOnlyAfterSorting`
-  (`tests/Puck.World.Server.Tests/WorldPatternLawTests.cs:356`) expects no
-  straight before the hand is sorted and finds one. Cause unread.
-- **`ProjectionLawTests.AShippedSourceProjects("concept/hearthlight/hearthlight.puck")`**
-  fails (`rules[12]/locals[1]/expression/instructions[0]/name: kinds differ`).
-- **Transpiler laws stale since the game-language work:**
-  `ConstructLoweringLawTests.ADescribedMemberFillsTheKeysItNamesAndTheNodeCarriesNoOther` has no probe for a rule's
-  `audience` key or a table's `paced` key; `GeneratedNameReversalLawTests.EveryMintingCallIsASiteOfTheTable` finds
-  `StatePace` minting names (`Append`, `Qualify`) with no site in the reversal table; and
-  `PrinterTriviaTests.AShippedSourceRoundTripsByteIdentical` fails for `standard/game-station.puck`,
-  `standard/games/chess/station.puck`, `standard/games/cards/poker-station.puck` and `crazy-eights-station.puck`.
-- `WorldSkyInspectorLawTests.InspectorSkyIsTheLightingEchoAndIncludesAirAndHeldTimelineWithoutSteadyAllocation`
-  allocates 512 bytes or more in every window, alone too.
 
 ### Verification debts
 
@@ -2261,13 +2242,6 @@ On the RTX 4070, RTX 2060 and Steam Machine:
 Owner: rendering (GPU leg) · medium · Next: Vulkan's crossing frame and the
 pixel-pass gap at locked clocks.
 
-- [high] **A pass group dispatches before its pass block is written on a warm boot.** The gallery booted on Vulkan
-  under `--debug-layers basic` from a warm mesh store reports `VUID-vkCmdDispatch-None-08114` in its first ticks: the
-  descriptor `sdf.world/tables/still group[0..1]` and `pose group[0..1]`, set 3 binding 0 (`passGroup`), "is being used
-  in dispatch but has never been updated". A cold boot does not show it, and the layer stops reporting after ten, so
-  whether later frames repeat it is unread. Find the pass that dispatches over a group whose block was never uploaded,
-  and make the group's first write precede its first dispatch.
-
 - [high] **A mid-frame split of the open submission batch can re-arm an
   outstanding fence**: reading `DirectXDeviceContext.CommandQueueHandle`
   splits the batch, and the split's owner fence (`GpuSubmissionBatch.Split`)
@@ -2704,9 +2678,6 @@ lifecycle lows as one pass.
   straight chord from start to the slid end, which can cut a convex corner or leave an oblique impact point; and
   `start + travel` wraps unchecked when the body has no contact field. Sweep the flight as its own path (and its own
   collider, the open item in [play](play.md)).
-- [low] Checkpoint validation (`WorldPopulation.ValidateCheckpoint`) does not bound a strike's owner
-  (`WorldStrikeOwner`) by the capacity and the slot's recorded generation, so a corrupted checkpoint can name a future
-  occupant.
 
 - [low · unconfirmed] A field lattice's travel resistance may go stale when
   lattices reinstall without the population rebuilding.
