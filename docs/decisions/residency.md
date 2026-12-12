@@ -99,15 +99,16 @@ demand and priority rather than creating executors.
 - **Demand points** are every view's camera, every seat, every mapped eye
   through a portal face, each led along its velocity by the landing latency
   (the valley plan's "planned against the authored flight speed").
-- **The passive default needs no authoring.** A group's priority comes from its
-  projected size and error at the nearest demand point: the tier demanded is
-  the coarsest whose cell stays under half a display pixel there
-  (`SdfMeshTier.Of`), and a finer tier replaces the resident one only once the
-  demand has held for `SdfMeshTier.HoldFrames`, so nothing thrashes at a rung
-  ([virtual geometry](../plans/virtual-geometry.md)). It is the
-  reasoning a mesh's collapse levels already switch by at draw time
-  ([a raster pass draws only what it can show](rendering.md#a-raster-pass-draws-only-what-it-can-show)),
-  applied to what is baked and kept.
+- **The nearest view sets the raw tier.** Let p be the smallest pixel in
+  group units across the views and D(p) the clamped, biased tier that
+  resolves half a pixel (`SdfMeshTier.Demanded`). Start at D(p). On each
+  reading clamp the last view tier to [D(p/√2), D(p)]. This gives half a
+  rung of hysteresis on retreat. `SdfMeshTier.DemandedSlack` watches both
+  edges. The view choice survives a replacement of the same shape in the
+  same bake generation. Far demand and equivalent rungs apply afterwards.
+  A landing cannot set the choice. A finer replacement waits for
+  `SdfMeshTier.HoldFrames` of demand
+  ([virtual geometry](../plans/virtual-geometry.md)).
   Rings at fixed metre radii are rejected in favour of the projected-size
   rule, because it follows the existing ruling, holds at any scale from a card
   to a mountain, and needs no tuning. The coarsest level
@@ -219,39 +220,26 @@ demand and priority rather than creating executors.
   refuses admits nothing and waits for the room epoch to move. A readback
   asked for only as its answers grew either deadlocked against the admitted
   groups, which held the room, or had to be granted past the room.
-- **Nothing admitted is refused.** Authoring work (a bake) is admitted once,
-  for a peak that covers every allocation it makes, into a slot of the
-  authoring pool, and from then on the account grants every charge it makes:
-  a charge past its slot is an estimate error, counted
-  (`MemoryAdmissionReading.Overrun`) and never refused
-  (`MemoryAccount.Owner.TryAcquire`). The pool is carved when no slot is
-  held: the machine's free memory, after the process gave back its own
-  garbage, less the authoring margin and what the host pool holds and has
-  promised (`MemoryAccount.CarveIfIdle`). It is carved, holding that budget
-  and no more, into whole slots of five size classes, 4 MiB to 1 GiB, each
-  four times the last, and one 1 GiB progress slot only finishing work takes
-  (`TryReserve` with `finishing: true`). While slots are held the pool follows
-  the machine without taking a slot back: a refused job that finds the free
-  memory come back grows it, and memory that falls retires slots only as they
-  come back free. A job takes the smallest free slot that holds its peak or
-  waits; it moves down to a smaller free slot as its peak narrows, and up only
-  by taking a free slot. A bake is two jobs: a group's sampling job holds a
-  slot for its final lattice, which it allocates before its first slab is
-  submitted, and its finishing job (the refinement, sized by its plan, through
-  the contour and the landing) takes a slot at the refinement queue's door,
-  giving the sampling slot back in the same step. The progress slot makes the
-  queue always move: while a finishing job holds a slot it will end, and while
-  none does, the progress slot is free for the head. A finishing job past
-  1 GiB grows the progress slot by free slots and waits for the rest, which
-  the jobs still running give back; a job larger than the whole pool runs once
-  every other holder waits on it, past the pool and counted
-  (`MemoryAdmissionReading.PastPool`). The account's forced allowance and its passed total, the bake's
-  forced first admissions and its readmission of a group whose stage was
-  refused were each the answer to a refusal of admitted work; with no such
-  refusal, none remains. In a player's build (authoring on the play bar,
-  `MemoryAccount.SetAuthoringOnPlayBar`) authoring reserves within play's
-  room as play does, and a charge past it marks pressure and is still
-  granted.
+- **Nothing admitted is refused.** `MemoryAccount.TakeSlotLocked` admits a
+  group once, before the first slab allocates the lattice. Its slot reserves
+  the requested bytes. As the plan counts fine samples and crossings, the
+  same owner resizes its promise through the contour and the store write.
+  A waiting continuation releases all unallocated bytes and the worker.
+  A smaller job can still start. An allocation above the estimate succeeds
+  and counts towards `MemoryAdmissionReading.Overrun`.
+- **Leave room to finish.** While a job holds a slot, new jobs leave 1 GiB
+  for growth. A pool too small for the first readback window and one job
+  grants those two anyway. If every active job would wait, the last to ask
+  can grow past the pool. The account counts the excess in
+  `MemoryAdmissionReading.PastPool`. A standing readback window cannot
+  finish a group by itself, so the account excludes it from the runnable
+  count. Optional cache work never takes this exception. A player's build
+  applies the same rule within the play bar and marks pressure on excess.
+- **A cache copy owns its bytes.** A sample probe reserves only the encoded
+  entry. The window already covers the decoded answer. `SdfMeshStore.KeepPayload`
+  reserves the payload before copying and hands the owner to the writer
+  through compression and file close. Without room a probe misses or a
+  checkpoint write is skipped. The final mesh write uses the group owner.
 - **The pool's budget starts from what the machine has free.** The carving
   reads the OS's admissible memory (free physical memory, no more than what is
   left of the commit limit), so the memory the process cannot refuse (a
@@ -266,15 +254,10 @@ demand and priority rather than creating executors.
   bytes in `host.memory`; it explains the budget and does not compute it. The
   carving prints one `[memory.pool]` line, and Linux's memory pressure signal
   is not read, since nothing waits on it.
-- **The shares follow the work.** The carving's even split across the size
-  classes (`MemoryAccount.SlotBytesOf`) is only the starting shape: a job whose
-  class has no free slot splits the smallest larger free slot into four of each
-  class below it, or merges free slots of smaller classes whose bytes make one
-  of its class (`MemoryAccount.TakeClassLocked`). The sizes divide each other,
-  so a split or a merge moves free bytes between classes and never adds any,
-  and no class starves while the pool's free bytes would hold its job. A slot
-  is a reservation, not a region: allocation still goes through the process's
-  allocator, which gives each worker its own heap.
+- **The pool follows free memory.** Each reservation reads the current
+  limit less all held and promised bytes. A falling limit leaves existing
+  promises intact. A rising one is usable on the next request. The process
+  allocator still supplies each worker's heap.
 - **Every admission reads one answer.** The CLI's start admission and a
   process's own pool leave the machine the same margin
   (`MemoryAccount.AuthoringMarginOf`, an eighth of installed memory, at least
@@ -293,12 +276,9 @@ demand and priority rather than creating executors.
   commit. A bake worker returns its thread's freed pages as each stage ends
   (`MemoryAccount.ReturnThreadMemory`), not only when it goes idle, which a
   saturated pool never does.
-- **Memory decides when a bake job runs, never what it computes.** With less
-  memory than the scene wants, the bake runs fewer jobs at once, down to the
-  progress slot's one finishing job, never different jobs: no tier is stepped
-  down for memory, because a tier chosen by memory would make a mesh's bytes
-  depend on the machine and on admission order. A mesh's bytes depend only on
-  its group's plan, lattice and samples, none of which reads the pool.
+- **Memory decides concurrency.** With less room the bake runs fewer groups
+  at once. The group's plan, lattice and samples determine the mesh on
+  every machine.
 - **The bar is read against what it bounds.** The host bar holds what play
   holds and play's part of the private bytes beyond it
   (`MemoryAdmissionReading.BarHeld`, with its sampled peak `BarPeak`); a
@@ -316,16 +296,15 @@ demand and priority rather than creating executors.
   and every world behind a small glass, at its floor: the debug world's
   floors alone are most of its mesh region and most of its groups draw
   theirs.
-- **A tier that changes nothing is not a rung.** A tier reaches a mesh only
-  through its final lattice, which spans the box the coarse search settled, so
-  once that box is known the lattices of every tier at or under the floor are
-  compared, and a run of tiers that refine alike is one mesh. A demand asks the
-  coarsest tier of such a run (`SdfMeshPathBake.CanonicalTier`), a bake already
-  started at a finer one loads the equal stored rung instead of sampling, and a
-  ladder fills only the rungs that differ. Each tier is its own store key, so
-  without this a large part whose refinement stops at its most factor bakes the
-  same mesh again under every finer tier's key, paying the refinement's seconds
-  and memory peak each time.
+- **Equal refinements share one rung.** Once the coarse search settles the
+  box, compare the final lattice and refinement at each tier through the
+  floor. `SdfMeshPathBake.CanonicalTier` chooses the coarsest equal rung.
+  `BakeGeneration` owns the prepared plan, the proofs keyed by shape and
+  ladder, and the fill cursors. Replacing the bake identity detaches all
+  three. A late worker can teach only its original generation.
+  `Ladder.Advance` requires a stored answer, a valid empty at this tier
+  or an equivalence to a rung already covered. After two failed attempts
+  the ladder reports its gap and still owes the rung.
 - **The bias stops at the floor.** A budget's pressure coarsens a demand as
   far as the group's floor and no further (`SdfMeshTier.Demanded`); only what
   a view cannot resolve finer holds a coarser lattice. A bias that reached
@@ -415,9 +394,9 @@ it:
 - *A pipeline's promise ends with its build:* the reservation is one sum of
   what the instance owns and promises, and the build's promise is cleared
   where the build is taken, on each of its three ways out.
-- *A slot is taken from the carving it was counted in:* the authoring pool is
-  carved only while no slot is held, and every slot is given back once
-  (`MemoryAccount.Owner.ReleaseReservation`).
+- *A group keeps one reservation.* The account changes its peak and its
+  waiting state under the same lock and returns both at
+  `MemoryAccount.Owner.ReleaseReservation`.
 - *A region's buffers are allocated only under its reservation:* the tables
   reserve before they plan (`SdfResidencyGrant.ReserveGrowth`) and the arena
   places nothing past what was reserved (`SdfMeshRegionArena.SetLimit`). The

@@ -185,12 +185,13 @@ public sealed partial class SdfMeshBakeClosure {
             ("Puck.SdfVm", typeof(SdfMeshPathBake).FullName!, "GroupInput"),
             ("Puck.SdfVm", typeof(SdfMeshPathBake).FullName!, "CheckpointInput"),
             ("Puck.SdfVm", typeof(SdfMeshStore).FullName!, nameof(SdfMeshStore.TryReadSamples)),
-            ("Puck.SdfVm", typeof(SdfMeshStore).FullName!, nameof(SdfMeshStore.WriteSamples)),
+            ("Puck.SdfVm", codec, nameof(SdfMeshStoreCodec.EncodePayload)),
         ];
         var sampling = Puck.Assets.CodeIdentity.Of(directory: directory, stopTypes: StopTypes, roots: sampleRoots, reportUnlisted: reportUnlisted);
         var contouring = Puck.Assets.CodeIdentity.Of(directory: directory, roots: MeshRoots, stopTypes: contourStops, neutralHidden: DemandMeasureMembers, reportUnlisted: reportUnlisted);
         var meshCheckpoints = Puck.Assets.CodeIdentity.Of(directory: directory, stopTypes: StopTypes, roots: [
             ("Puck.SdfVm", codec, nameof(SdfMeshStoreCodec.EncodeExact)),
+            ("Puck.SdfVm", codec, nameof(SdfMeshStoreCodec.EncodePayload)),
             ("Puck.SdfVm", typeof(SdfMeshStoreDecoder).FullName!, nameof(SdfMeshStoreDecoder.TryDecode)),
         ], reportUnlisted: reportUnlisted);
         var simplified = Puck.Assets.CodeIdentity.Of(directory: directory, stopTypes: StopTypes, roots: [

@@ -276,7 +276,7 @@ keep working, reading the selector's grant where they read one residency's
 limit. The error an over-budget view shows is then the same number of pixels
 in every world it sees, which is the fair split and needs no tuning.
 
-Admission before allocation and the progress slot that keeps authoring
+Admission before allocation and the finishing reserve that keeps authoring
 moving are settled in
 [the residency decision](../decisions/residency.md#one-account-counts-physical-bytes-by-pool).
 Still open of this decision: the workspace class as one reservation sized by

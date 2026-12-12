@@ -91,14 +91,10 @@ list what looked like a duplicate and is not worth merging.
     (`SdfMeshPathBake.Classify` over `ProjectFieldEvaluator`, reused through
     `DecideMaterials` and released right after).
   - **Price.** Each lattice's price in GPU work (`TakeLimit.PerSample`).
-  - **The memory door.** A group's sampling job takes a slot of the host
-    memory account's authoring pool for its final lattice
-    (`MemoryAccount.Owner.TryReserve`, with `HeavierWantsRoom` and `WantsRoom`
-    deciding which residency gets the slot), and its finishing job takes one
-    at the refinement queue's door (`TryReserve` with `finishing: true`). The
-    pool is the one answer to how much room authoring has: the readback
-    window, the store's sample reads and every bake share it, and the CLI's
-    start admission leaves the same margin
+  - **Admission.** `MemoryAccount.TakeSlotLocked` admits the group once
+    and resizes its promise as the plan and crossings become known. The
+    refinement queue orders continuations. The readback window and queued
+    cache writes use the same pool. The CLI leaves the same margin
     (`MemoryAccount.AuthoringMarginOf`) and reads the same held bytes
     (`HostMemory.HeldBytes`).
   - **After the GPU.** The contour and landing.
@@ -400,8 +396,8 @@ work). They are different questions from one source. The names mislead, though:
 
 **The bake's weight and the GPU turns: agree, already one input.**
 `SdfWorldResidency.EndPack` sets both from the frame's pixel share, through
-one clamp (`SdfGpuWorkBudget.WeightOf`). They order different resources: the
-bake's workers and memory room, and the GPU's time. The owner's rule keeps
+one clamp (`SdfGpuWorkBudget.WeightOf`). They order worker stages,
+continuations waiting for memory and GPU turns. The owner's rule keeps
 systems that only compete for a resource apart.
 
 #### Scatter's thinning

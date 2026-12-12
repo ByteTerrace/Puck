@@ -79,9 +79,9 @@ public sealed partial class SdfMeshPathBake {
         private readonly Dictionary<UInt128, HeldTier> m_byShape = [];
         private readonly Dictionary<int, HeldTier> m_bySelector = [];
 
-        public HeldTiers(IEnumerable<Group> groups) {
+        public HeldTiers(BakeGeneration generation, IEnumerable<Group> groups) {
             foreach (var old in groups) {
-                if (old.Failed || Arrives(old: old)) { continue; }
+                if (old.Generation != generation || old.Failed || Arrives(old: old)) { continue; }
 
                 var standing = ((old.Fill && (old.Replaces is { } replaced)) ? replaced : old);
                 var held = new HeldTier(FirstDetailOwed: standing.FirstDetailOwed, Shape: old.Shape, Tier: standing.Tier);

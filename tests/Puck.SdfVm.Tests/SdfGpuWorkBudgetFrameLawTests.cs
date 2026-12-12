@@ -102,12 +102,30 @@ public sealed class SdfGpuWorkBudgetFrameLawTests {
         }
         Assert.True(condition: ((periods + 1) * Period * budget.Share) >= price);
         Assert.True(condition: (periods >= (int)((price / (Period * budget.Share)) - 2.0)), userMessage: $"admitted after {periods} periods");
-        // The work the frame owes keeps what optional work keeps while the frame is over: its floor is what the frame
-        // leaves of the period, so it never pushes a frame past it.
-        Assert.Equal(expected: SdfGpuWorkBudget.LeastFrameSeconds, actual: budget.OwedFrameSeconds, precision: 12);
-        // A frame back within its period gives owed work its quarter period again.
+        Assert.Equal(SdfGpuWork.GpuShare * Period, budget.OwedFrameSeconds, precision: 12);
         Frames(budget: budget, passes: 0.004, upload: 0.001, windows: 2);
         Assert.True(condition: (budget.OwedFrameSeconds >= (SdfGpuWork.GpuShare * Period)));
+    }
+
+    [Fact]
+    public void AnOwedHoldBanksItsPriceEvenWhileFramesMissAndSmallerJobsAsk() {
+        var clock = VirtualClock.ForDevice();
+        var budget = new SdfGpuWorkBudget(clock);
+        var turn = budget.Join("bake");
+        Frames(budget, passes: 0.022, upload: 0.001, windows: 2);
+        Assert.True(budget.FrameOver);
+        budget.Accrue();
+        var floor = SdfGpuWork.GpuShare * Period;
+        var price = 3.5 * floor;
+        budget.Leave(budget.ChargeGpu(2 * floor, owed: true, turn));
+        budget.Hold(turn, price, owed: true);
+        for (var period = 0; period < 5; period++) {
+            Assert.False(budget.OwedAllowance(turn).Admits(floor / 2));
+            Assert.False(budget.AllowanceOf(turn).Admits(floor / 8));
+            clock.Advance(TimeSpan.FromSeconds(Period));
+            budget.Accrue();
+        }
+        Assert.True(budget.OwedAllowance(turn).Admits(price));
     }
 
     [Fact]

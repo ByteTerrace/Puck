@@ -431,37 +431,22 @@ image waits until the hold ends (`IRenderGraphPackageFactory.WaitingOf` and
 `WithheldOf`), and the same line
 counts the drives and where their wall time went.
 
-An arrival's bake work (a boot's, a world reached through a portal, a form
-edit's) is frame work the frame owes, not optional background work: a lattice
-of a group that draws nothing yet, or of the first detail an arrival bakes over
-the floor it landed first (`SdfMeshPathBake.OwedGroups`), is taken first on each budgeted step
-(`ISdfGpuWorkClient.TryTakeOwed`) under its own allowance
-(`SdfGpuWorkBudget.OwedAllowance`), which presentation governs. Each frame's
-reading raises it by a twentieth of the period while frames present on time,
-and halves it at once when a frame misses a refresh with owed work queued in
-the last three frames, or when a frame is judged missed behind background work.
-After a fall it holds for eight readings. Its floor is what the frames' own
-GPU time leaves of the period short of a tenth, at most `SdfGpuWork.GpuShare`
-of the period and at least one millisecond (`SdfGpuWorkBudget.OwedFloorOf`),
-and it never rises past the period short of a tenth less the frames' own GPU
-time at the adapter's highest clock (`SdfGpuWorkBudget.OwedCeilingOf`). While
-the frames' own work, uploads included, is over the period
-(`over-period:yes`), floor and ceiling both stand at that millisecond: a walk
-owes work for as long as it reaches somewhere new, so a floor that ignored the
-frame would take its share from every frame of the walk. Optional work keeps the
-same millisecond a period however full the frame is
-(`SdfGpuWorkBudget.LeastFrameSeconds`), which is what lets a view that stands
-over its period finish its lighting's history fill. An owed job must fit the owed allowance even with nothing queued; one past
-it (a lattice that never splits) holds the budget, and runs whole once the queue
-has drained and the owed credit, which accrues at the owed allowance's rate of
-wall time and which every owed job debits, has banked its price. So such a unit
-costs frames at most at the owed allowance's pace, and its first detail lands
-later by its price over that rate. The frames' GPU time is scaled by the
-clock share `WorldGpuTiming.ClockShare` reads, because a GPU the light load
-lets down-clock stretches every timestamp. Owed jobs join the same queue, so
-the ordinary jobs behind them still fit the frame allowance less everything
-queued, and they never draw on the credit, so landing and lighting keep their
-share beside them. The `work-budget` line prints the frames' `interval`, the
+Each budgeted step takes a missing draw, an arrival's first detail or a
+visible refinement under `SdfGpuWorkBudget.OwedAllowance` first. A missed
+refresh behind recent owed work halves the allowance and holds it for
+eight readings. Otherwise it grows by a twentieth of a period towards
+the time left after headroom and the frame's own work at the adapter's
+highest clock. The floor stays at a quarter period even when the frame
+itself misses. Optional work keeps its one millisecond floor.
+
+When a unit cannot fit, its hold drains the queue and banks its price.
+Even smaller jobs on the same turn wait. After the drain a continuous
+hold with price C seconds and debt B seconds needs at most 4(C + B)
+seconds of accrual plus the next pump. Debt is capped at
+`SdfGpuWorkBudget.MostDebtSeconds`. For a finite sequence sum those
+bounds. A turn must keep asking within `ActiveSeconds`. Device completion,
+worker service, memory waits and gaps between pumps add to elapsed time.
+The `work-budget` line prints the frames' `interval`, the
 `owed-allowance`, its `owed-ceiling`, the `clock-share`, the `owed-falls`, the
 `missed-refreshes` the readings saw, the owed jobs' count and GPU time and the
 `owed-credit`, and
@@ -2251,17 +2236,11 @@ floats a vertex would take `3T`, so the mesh's region words are about `9.5T`
 rather than `11T`, a seventh less, and every landing's upload bytes with them.
 The indices and materials hold the rest.
 
-Detail is also given back by time and by a backlog. A group keeps a tier
-finer than its demand asks for `SdfMeshTier.SpareKeptFrames` while the budget
-has room and is then planned at the tier its demand asks, so what a viewer
-walked away from stops standing in the region. The keep counts only up to the
-tier decision that last found the rung its demand selects moved
-(`SdfMeshTier.Of`), so a still view keeps every tier it draws until the
-budget presses and a settled scene owes no giveback; `world.residency`'s
-`spares-given` counts each giveback. Under pressure the spare tiers hold the
-bias only while giving them all back could bring the draws under the budget
-(`SdfMeshPathBake`'s tier decision), so a backlog that could not no longer
-keeps the pool over a lowered limit for as long as its bakes take.
+The [view band](../../../decisions/residency.md#one-selector-passive-by-default-explicit-by-choice)
+keeps demand stable across a landing. With room, a visible mesh can stay
+finer than requested. An unseen group can return to its kept floor without
+baking. Under pressure the largest savings go first. `spares-given`
+counts the exchanges.
 
 What gives way in the mesh region is decided in one order, in one place
 (`SdfMeshRegionArena.Plan`): the floors named ahead are placed first, so a draw
@@ -2290,19 +2269,12 @@ holds a quarter of the medium tier's slots, in its volume, its device tables and
 its hit cache. A residency parked for `SdfResidencyParking.ForgetLightingSeconds`
 gives its measured volume back too (its probe cache, volume words and trace
 scene, all host memory), and a wake after that lights the world from nothing.
-A bake group's admission promises what its sampled lattice and its refinement's
-plan hold, and only while the room left still holds its lattice's share of its
-refinement and a readback window; the plan counts the fine samples the
-refinement will measure (`SdfSampledLattice.Plan`), the group narrows to what it
-holds, and its refinement waits in one queue for every bake in the process,
-holding its lattice and no worker, and takes the lattice and that count only as
-the queue's door starts it (`SdfMeshPathBake.Refinement`), narrowing to the fine
-samples it measured once it has them; a lattice whose region cells take a second
-round holds the plan's count until that round names its own. Admissions stop
-while a refinement waits for room, and no bake worker waits on the account
-(`MemoryAccount.NeverWaitOnThisThread`): a store read it has no room for is
-read again later. A bake's readback is promised as its lattices are taken,
-not whole.
+The [authoring pool](../../../decisions/residency.md#one-selector-passive-by-default-explicit-by-choice)
+reserves a whole readback window before admitting a group. One owner
+keeps the group's slot through storage. The refinement queue schedules
+the next stage when that slot can cover it. A waiting group keeps its
+inputs and gives up the worker. Check the [bake inventory](../../../plans/bake-memory.md#what-starts-a-bake-and-what-can-stop-one)
+to distinguish a wait for bytes from a worker backlog.
 
 ### The mesh region's mapped backing
 
