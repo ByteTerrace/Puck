@@ -237,6 +237,9 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         public SdfWorldTables? Tables;
         // A raster part's draw.
         public bool Occlude;
+        // Whether the mesh pass draws with its early-depth stage (SdfMeshRasterPass.SolidShaderStem): no fragment it draws
+        // can be discarded.
+        public bool Solid;
         public SdfMeshCull Cull;
         public SdfMeshDetail Detail;
         // The views pass's kernels, pinned for the recording's submission.
@@ -440,6 +443,14 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     // Whether the part reads each pixel's visibility record, its one input, and accumulates into the buffer that is its
     // third output: the glass pass.
     private bool IsGlass => (m_part is SdfWorldPackage.Parts.Glass);
+    // Whether no fragment the mesh pass draws for a view can be discarded, so it draws with early depth: the frame holds no
+    // preview copy (which a view whose preview range leaves it out discards, sdfStampFade) and no form band (whose front
+    // cuts its run's draws, sdfMeshFormBandClip), and the view fades no slot below opaque (sdfStampFade) and clips no
+    // volume (sdfViewClip), each read from what the pass block writes for the view. A frame that did not count its
+    // previews may hold some.
+    private static bool SolidMeshes(SdfFrame frame, SdfViewSnapshot view) =>
+        ((frame.MeshPreviewCount == 0) && (frame.FormBands.Count == 0) &&
+            ((view.StampFade.SlotCount <= 0) || (view.StampFade.Opacity >= 1f)) && (view.Clip.Depth <= 0f));
     // The interface every compute part's pass set is laid out by.
     private static ShaderInterfaceLayout PassLayout => SdfWorldInterfaces.WorldLayout;
 
@@ -633,6 +644,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         if (IsMesh) {
             m_owner.NoteDrawn(height: height, instance: m_context.Instance, part: m_part, width: width);
             m_decided.Occlude = (frame.MeshCull is SdfMeshCullLevel.Occlusion or SdfMeshCullLevel.Camera);
+            m_decided.Solid = (!IsGlass && SolidMeshes(frame: frame, view: frame.Views[view]));
             m_decided.Cull = SdfWorldPasses.CullOf(frame: frame, height: height, view: view, width: width);
             // The glass pass's thickness is the sums of its own triangles' ray distances, so glass draws its own.
             m_decided.Detail = (IsGlass
@@ -1015,7 +1027,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         var slot = recording.Slot;
         var recorder = recording.Recorder;
         var commandBuffer = recording.CommandBuffer;
-        var pipeline = (IsGlass ? tables.GlassPipeline : tables.MeshPipeline);
+        var pipeline = (IsGlass ? tables.GlassPipeline : (m_decided.Solid ? tables.MeshSolidPipeline : tables.MeshPipeline));
         var meshSet = MeshSetOf(slot: slot, tables: tables);
         var target = (IsGlass ? null : recording.Outputs[0].Owned!);
         var framebuffer = m_framebuffers[0];

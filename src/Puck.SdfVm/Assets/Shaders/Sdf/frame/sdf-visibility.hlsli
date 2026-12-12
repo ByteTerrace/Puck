@@ -160,9 +160,23 @@ uint sdfVisibilityTintWord(uint plane, uint record) {
 uint sdfVisibilityTintWord(uint record) {
     return sdfVisibilityTintWord(sdfVisibilityTintPlane(), record);
 }
+// The shading word's top bit, the sign of its occlusion half, which an occlusion (one, or a negative exponential) leaves
+// clear: set where the pixel's key light comes through tinted, so its tint plane word holds the colour; clear where it
+// comes through white, whose packed colour (zero) its plane word does not hold, since no tint is written for it
+// (sdfStoreVisibilityLighting). Every reader of the occlusion half masks it (sdfVisibilityOcclusionCode).
+static const uint SdfVisibilityTintCarried = 0x80000000u;
+// The shading word's occlusion, as its half's code with the tint bit cleared.
+uint sdfVisibilityOcclusionCode(uint shading) {
+    return ((shading >> 16u) & 0x7FFFu);
+}
+// The packed key light colour of the pixel whose record starts at `record` and whose shading word is `shading`: its tint
+// plane word where the word carries a tint, otherwise white's.
+uint sdfVisibilityTintCode(uint plane, uint record, uint shading) {
+    return (((shading & SdfVisibilityTintCarried) != 0u) ? sdfVisibilityRecordBuffer[sdfVisibilityTintWord(plane, record)] : 0u);
+}
 // The key light's transmitted colour the surface pass measured at a pixel, unfiltered.
 float3 sdfLoadVisibilityTint(uint record) {
-    return sdfUnpackShadowTint(sdfVisibilityRecordBuffer[sdfVisibilityTintWord(record)]);
+    return sdfUnpackShadowTint(sdfVisibilityTintCode(sdfVisibilityTintPlane(), record, sdfVisibilityRecordBuffer[record + SdfVisibilityShadingWord]));
 }
 // The barycentric plane's word of the pixel whose record starts at `record`, one plane past the tint plane.
 uint sdfVisibilityBarycentricWord(uint record) {
@@ -252,7 +266,7 @@ SdfSurfaceSample sdfLoadSurfaceSample(uint record) {
     sample.meshTriangle = (sample.hit ? sdfVisibilityRecordBuffer[record + SdfVisibilityTriangleWord] : 0u);
     sample.normal = sdfVisibilityUnpackNormal(sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord]);
     sample.curvature = f16tof32(shading & 0xFFFFu);
-    sample.ambient = f16tof32(shading >> 16u);
+    sample.ambient = f16tof32(sdfVisibilityOcclusionCode(shading));
     sample.shadows = sdfLoadVisibilityShadows(record);
     sample.shadowTint = float3(1.0, 1.0, 1.0);
     return sample;
@@ -296,13 +310,18 @@ void sdfStoreVisibilityRecord(uint record, SdfVisibilityRecordValue value) {
     sdfWorkTexels = 1u;
 }
 // Stores a record's lighting: its curvature beside its occlusion, its four shadow slots (sdfPackShadowVisibility, a
-// negative one not queried) and the key light's transmitted colour. A miss carries no curvature, an occlusion of one, full
-// visibility and white.
+// negative one not queried) and the key light's transmitted colour, in the tint plane only where it is not white
+// (SdfVisibilityTintCarried). A miss carries no curvature, an occlusion of one, full visibility and white.
 void sdfStoreVisibilityLighting(uint record, float curvature, float ambient, float4 shadows, float3 shadowTint) {
+    uint tint = sdfPackShadowTint(shadowTint);
+
     sdfVisibilityRecordBuffer[record + SdfVisibilityShadingWord] =
-        ((f32tof16(clamp(curvature, -SdfVisibilityHalfMax, SdfVisibilityHalfMax)) & 0xFFFFu) | ((f32tof16(ambient) & 0xFFFFu) << 16u));
+        ((f32tof16(clamp(curvature, -SdfVisibilityHalfMax, SdfVisibilityHalfMax)) & 0xFFFFu) | ((f32tof16(ambient) & 0x7FFFu) << 16u)
+            | ((tint != 0u) ? SdfVisibilityTintCarried : 0u));
     sdfVisibilityRecordBuffer[record + SdfVisibilityShadowWord] = sdfPackShadowVisibility(shadows);
-    sdfVisibilityRecordBuffer[sdfVisibilityTintWord(record)] = sdfPackShadowTint(shadowTint);
+    if (tint != 0u) {
+        sdfVisibilityRecordBuffer[sdfVisibilityTintWord(record)] = tint;
+    }
 }
 #endif
 #endif

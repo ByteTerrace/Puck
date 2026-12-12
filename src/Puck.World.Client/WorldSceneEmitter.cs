@@ -502,6 +502,8 @@ public sealed class WorldSceneEmitter : ISdfSceneEmitter {
     public IReadOnlyList<int> MeshAssetSlots => m_animator.Rigid.Slots;
     public IReadOnlyList<SdfMeshInstance> MeshInstances => m_animator.Rigid.Copies;
     /// <inheritdoc/>
+    public int MeshPreviewCount => m_animator.Rigid.PreviewCount;
+    /// <inheritdoc/>
     public IReadOnlyList<SdfMeshTemplateRange> MeshTemplateRanges => m_animator.Rigid.TemplateRanges;
     /// <inheritdoc/>
     public IReadOnlyList<SdfMeshFormRange> MeshForms => m_animator.MeshForms;

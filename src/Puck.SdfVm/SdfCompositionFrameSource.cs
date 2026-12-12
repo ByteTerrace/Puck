@@ -130,6 +130,8 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     // (a seat the roster grows into among them), so a seat the journal does not name holds the copy it held, and a
     // consumer drops the seats past a smaller count by extent.
     private readonly List<SdfMeshInstance> m_meshInstances = [];
+    // How many of the copies the emitters' latest packs posed are previews (ISdfSceneEmitter.MeshPreviewCount).
+    private int m_meshPreviews;
     // Each published copy's revision as this pack read it, beside m_meshInstances.
     private readonly List<long> m_meshInstanceRevisions = [];
     private readonly List<int> m_meshAssetSlots = [];
@@ -819,10 +821,12 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         var slotsMoved = false;
         var copyCount = 0;
 
+        m_meshPreviews = 0;
         for (var owner = 0; (owner < m_emitters.Count); owner++) {
             var assets = m_emitters[owner].MeshAssetSlots;
 
             copyCount += m_emitters[owner].MeshInstances.Count;
+            m_meshPreviews += m_emitters[owner].MeshPreviewCount;
             for (var at = 0; (at < assets.Count); at++, slots++) {
                 if (slots == m_meshAssetSlots.Count) { m_meshAssetSlots.Add(item: assets[at]); slotsMoved = true; }
                 else if (m_meshAssetSlots[slots] != assets[at]) { m_meshAssetSlots[slots] = assets[at]; slotsMoved = true; }
@@ -1403,7 +1407,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
             for (var owner = 0; (owner < m_emitters.Count); owner++) { m_meshForms.AddRange(collection: m_emitters[owner].MeshForms); }
             m_incidentalInstances = m_emittedIncidental;
         }
-        dressed.Compose(meshAssetSlots: m_meshAssetSlots, meshInstances: m_meshInstances, meshTemplateRanges: m_meshTemplateRanges, sampled: m_sampled, slotClips: ComposeSlotClips(),
+        dressed.Compose(meshAssetSlots: m_meshAssetSlots, meshInstances: m_meshInstances, meshPreviews: m_meshPreviews, meshTemplateRanges: m_meshTemplateRanges, sampled: m_sampled, slotClips: ComposeSlotClips(),
             copyChanges: m_copyChanges.Reader, copyChangesSerial: m_copyChanges.Serial, meshForms: m_meshForms, formBands: ComposeFormBands(), incidentalInstances: m_incidentalInstances);
         dressed.ProgramDelta = (ReferenceEquals(objA: m_programDelta?.To, objB: dressed.Program) ? m_programDelta : null);
         marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();

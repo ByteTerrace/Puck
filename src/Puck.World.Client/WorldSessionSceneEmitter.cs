@@ -770,6 +770,8 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     public IReadOnlyList<int> MeshAssetSlots => m_pool.Rigid.Slots;
     public IReadOnlyList<SdfMeshInstance> MeshInstances => m_pool.Rigid.Copies;
     /// <inheritdoc/>
+    public int MeshPreviewCount => m_pool.Rigid.PreviewCount;
+    /// <inheritdoc/>
     public IReadOnlyList<SdfMeshTemplateRange> MeshTemplateRanges => m_pool.Rigid.TemplateRanges;
     /// <inheritdoc/>
     public IReadOnlyList<SdfMeshFormRange> MeshForms => m_pool.MeshForms;

@@ -48,6 +48,8 @@ public sealed partial class WorldRigidAssets {
     /// rows are reconciled again (<see cref="ReconcileStatic"/>) so the creation's template is admitted.</summary>
     public long PreviewAssetsVersion { get; private set; }
 
+    /// <summary>Gets the seated previews: how many of <see cref="Copies"/> are previews.</summary>
+    public int PreviewCount => m_previews.Count;
     /// <summary>Sets the previews the seats' views show from the next frame on, replacing the last set. A preview is
     /// drawn once its creation's template stands; a creation this catalog cannot copy rigidly (an animated or inhabited
     /// one, an authored mesh) shows none.</summary>

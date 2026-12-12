@@ -401,6 +401,7 @@ public sealed record SdfFrame(
         public ISdfPickMap? PickMap;
         public IReadOnlyList<int>? MeshAssetSlots;
         public IReadOnlyList<SdfMeshInstance>? MeshInstances;
+        public int? MeshPreviews;
         public IReadOnlyList<SdfMeshTemplateRange>? MeshTemplateRanges;
         public IReadOnlyList<SdfInstanceSpan>? IncidentalInstances;
         public IReadOnlyList<SdfMeshFormRange>? MeshForms;
@@ -503,6 +504,7 @@ public sealed record SdfFrame(
     /// for the frame it was dressed into.</summary>
     /// <param name="meshAssetSlots">The baked template slots.</param>
     /// <param name="meshInstances">The copies of local geometry assets.</param>
+    /// <param name="meshPreviews">How many of <paramref name="meshInstances"/> are previews.</param>
     /// <param name="meshTemplateRanges">The instance ranges that hold static templates.</param>
     /// <param name="sampled">The snapshots the program's sampled fields hold this frame.</param>
     /// <param name="slotClips">The slot ranges every emitter's stamp pool draws on both sides of a portal.</param>
@@ -515,11 +517,12 @@ public sealed record SdfFrame(
     /// none.</param>
     /// <param name="incidentalInstances">The program instances incidental emitters declared, or <see langword="null"/>
     /// for none.</param>
-    internal void Compose(IReadOnlyList<int> meshAssetSlots, IReadOnlyList<SdfMeshInstance> meshInstances, IReadOnlyList<SdfMeshTemplateRange> meshTemplateRanges, SdfSampledSet sampled,
+    internal void Compose(IReadOnlyList<int> meshAssetSlots, IReadOnlyList<SdfMeshInstance> meshInstances, int meshPreviews, IReadOnlyList<SdfMeshTemplateRange> meshTemplateRanges, SdfSampledSet sampled,
         IReadOnlyList<SdfSlotClip> slotClips, GpuRowChanges? copyChanges = null, long copyChangesSerial = 0, IReadOnlyList<SdfMeshFormRange>? meshForms = null,
         IReadOnlyList<SdfFormBand>? formBands = null, IReadOnlyList<SdfInstanceSpan>? incidentalInstances = null) {
         m_composition.MeshAssetSlots = meshAssetSlots;
         m_composition.MeshInstances = meshInstances;
+        m_composition.MeshPreviews = meshPreviews;
         m_composition.MeshTemplateRanges = meshTemplateRanges;
         m_composition.IncidentalInstances = incidentalInstances;
         m_composition.MeshForms = meshForms;
@@ -671,6 +674,10 @@ public sealed record SdfFrame(
         get => (m_composition.MeshInstances ?? []);
         init => m_composition.MeshInstances = value;
     }
+    /// <summary>Gets how many of <see cref="MeshInstances"/> are previews (<see cref="SdfMeshInstance.Preview"/>), which a
+    /// view discards unless its preview range shows them, or <see langword="null"/> for a frame whose producer did not
+    /// count them, which a view reads as holding some.</summary>
+    public int? MeshPreviewCount => m_composition.MeshPreviews;
 
     /// <inheritdoc cref="SdfFrameContent.MeshDrawsRevision"/>
     public long MeshDrawsRevision {

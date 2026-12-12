@@ -25,6 +25,9 @@ namespace Puck.SdfVm;
 public sealed class SdfMeshRasterPass {
     /// <summary>The file stem of the pass's two stages: <c>sdf-mesh.vert</c> and <c>sdf-mesh.frag</c>.</summary>
     public const string ShaderStem = "sdf-mesh";
+    /// <summary>The file stem of the early-depth solid fragment stage, <c>sdf-mesh-solid.frag</c>, used when no stamp
+    /// fade, preview draw, form band or view clip can discard fragments.</summary>
+    public const string SolidShaderStem = "sdf-mesh-solid";
     /// <summary>The stem of the depth-only shadow pipeline's vertex stage, which projects from the light.</summary>
     public const string ShadowShaderStem = "sdf-mesh-shadow";
     /// <summary>The cascade's glass extinction fragment stage.</summary>
@@ -72,6 +75,12 @@ public sealed class SdfMeshRasterPass {
             target: target,
             directory: SdfKernelSet.DefaultDirectory,
             stage: "vert"
+        ),
+        solidFragment: Load(
+            target: target,
+            directory: SdfKernelSet.DefaultDirectory,
+            stage: "frag",
+            stem: SolidShaderStem
         )
     ) {
     }
@@ -85,8 +94,9 @@ public sealed class SdfMeshRasterPass {
     /// <param name="occlusion">The mesh pass occlusion kernel's bytecode (<see cref="OcclusionShaderStem"/>).</param>
     /// <param name="shadowGlassVertex">The cascade vertex stage with glass attributes.</param>
     /// <param name="shadowGlassFragment">The cascade's glass extinction stage.</param>
+    /// <param name="solidFragment">Optional early-depth solid fragment stage bytecode; defaults to <paramref name="fragment"/> when empty.</param>
     /// <exception cref="ArgumentNullException"><paramref name="pipelines"/> is <see langword="null"/>.</exception>
-    public SdfMeshRasterPass(GpuPassPipelineCache pipelines, ReadOnlyMemory<byte> vertex, ReadOnlyMemory<byte> fragment, ReadOnlyMemory<byte> shadowVertex, ReadOnlyMemory<byte> glassFragment, ReadOnlyMemory<byte> occlusion, ReadOnlyMemory<byte> shadowGlassFragment, ReadOnlyMemory<byte> shadowGlassVertex) {
+    public SdfMeshRasterPass(GpuPassPipelineCache pipelines, ReadOnlyMemory<byte> vertex, ReadOnlyMemory<byte> fragment, ReadOnlyMemory<byte> shadowVertex, ReadOnlyMemory<byte> glassFragment, ReadOnlyMemory<byte> occlusion, ReadOnlyMemory<byte> shadowGlassFragment, ReadOnlyMemory<byte> shadowGlassVertex, ReadOnlyMemory<byte> solidFragment = default) {
         ArgumentNullException.ThrowIfNull(argument: pipelines);
 
         Pipelines = pipelines;
@@ -94,6 +104,14 @@ public sealed class SdfMeshRasterPass {
             fragment: fragment,
             vertex: vertex
         );
+        SolidKey = (solidFragment.IsEmpty
+            ? Key
+            : GpuPassPipelineKey.OfGraphics(
+                description: Description with { Name = SolidShaderStem },
+                fragment: solidFragment,
+                renderPass: RenderPass,
+                vertex: vertex
+            ));
 
         ShadowKey = ShadowKeyOf(
             vertex: shadowVertex
@@ -174,6 +192,8 @@ public sealed class SdfMeshRasterPass {
 
     /// <summary>Gets the pipeline's key in <see cref="Pipelines"/>.</summary>
     public GpuPassPipelineKey Key { get; }
+    /// <summary>Gets the early-depth solid pipeline's key in <see cref="Pipelines"/>.</summary>
+    public GpuPassPipelineKey SolidKey { get; }
 
     /// <summary>Gets the shadow pipeline's key in <see cref="Pipelines"/>.</summary>
     public GpuPassPipelineKey ShadowKey { get; }
@@ -266,6 +286,18 @@ public sealed class SdfMeshRasterPass {
         return Pipelines.Acquire(
             device: device,
             key: Key
+        );
+    }
+
+    /// <summary>Takes a lease on the early-depth solid mesh pipeline for a device.</summary>
+    /// <param name="device">The device.</param>
+    /// <returns>The lease.</returns>
+    public GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline> AcquireSolid(IGpuDeviceContext device) {
+        ArgumentNullException.ThrowIfNull(argument: device);
+
+        return Pipelines.Acquire(
+            device: device,
+            key: SolidKey
         );
     }
 

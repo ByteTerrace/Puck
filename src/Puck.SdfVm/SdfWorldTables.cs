@@ -250,6 +250,7 @@ public sealed partial class SdfWorldTables : IDisposable {
         : this(device: device, options: options, passes: new SdfWorldPassPipelines(
             RegionCopy: regionCopy,
             MeshRaster: BuiltSlot(name: nameof(meshRaster), pipeline: meshRaster, graphics: true),
+            MeshSolidRaster: BuiltSlot(name: nameof(meshRaster), pipeline: meshRaster, graphics: true),
             ShadowRaster: BuiltSlot(name: nameof(shadowRaster), pipeline: shadowRaster, graphics: true),
             ShadowEntryRaster: BuiltSlot(name: nameof(shadowEntryRaster), pipeline: shadowEntryRaster, graphics: true),
             ShadowExitRaster: BuiltSlot(name: nameof(shadowExitRaster), pipeline: shadowExitRaster, graphics: true),
@@ -318,6 +319,7 @@ public sealed partial class SdfWorldTables : IDisposable {
 
         m_pipelines = pipelines;
         m_meshRaster = passes.MeshRaster;
+        m_meshSolidRaster = passes.MeshSolidRaster;
         m_shadowRaster = passes.ShadowRaster;
         m_shadowEntryRaster = passes.ShadowEntryRaster;
         m_shadowExitRaster = passes.ShadowExitRaster;

@@ -56,6 +56,10 @@ public interface ISdfSceneEmitter {
     /// <summary>Gets the rigid copies posed by the latest pack, which may add or remove copies: the host reads the roster
     /// after every emitter has packed.</summary>
     IReadOnlyList<SdfMeshInstance> MeshInstances => [];
+    /// <summary>Gets how many of <see cref="MeshInstances"/> are previews (<see cref="SdfMeshInstance.Preview"/>), which a
+    /// view discards unless its preview range shows them, so a frame with none lets its views draw their opaque meshes
+    /// with early depth. The default, zero, is correct for an emitter whose copies are never previews.</summary>
+    int MeshPreviewCount => 0;
     /// <summary>Gets the indices into <see cref="MeshInstances"/> of the copies whose row the latest
     /// <see cref="PackDynamicTransforms"/> rewrote, each at most once, so the composition reads those copies alone while
     /// <see cref="MeshInstancesRevision"/> stands. <see langword="null"/>, the default, for an emitter that does not

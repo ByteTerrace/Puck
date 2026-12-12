@@ -14,11 +14,17 @@
 #include "sdf-views-filter.hlsli"
 #include "sdf-views-lights.hlsli"
 #include "sdf-views-rate.hlsli"
+#include "Shared/wave-fold.hlsli"
 
 // Each program contributes one bit from its immutable identity, below the two top bits (SdfShadeHlsl.TileBit); collisions
 // only keep extra groups alive. The top bits mark a pixel the interpreter owns (SDF_SHADE_TILE_INTERPRETED) and one no
 // program shades (SDF_SHADE_TILE_PLAIN), neither of which alone makes a tile a shaded bin's.
 groupshared uint sdfViewsTilePrograms;
+// Whether a pixel the tile's bin shades wears a program that reads its edges: one whose edge members read the search
+// (SDF_SHADE_READ_EDGES) or one with an ink phase, which runs only where an edge lies within the search's reach
+// (sdfShadeInkPhase). The edges are read nowhere else (sdf-views-stage.hlsli, sdf-light-stage.hlsli), so a tile with
+// none searches no edge and stores none.
+groupshared uint sdfViewsTileEdges;
 
 void sdfViewsFilterStage(SdfPixel p) {
     // The levers, the view's mode and the tile's rate are uniform across the group, so every lane reaches every barrier
@@ -31,18 +37,23 @@ void sdfViewsFilterStage(SdfPixel p) {
     uint2 lane = (p.pixel % SDF_VISIBILITY_GROUP_EDGE);
     bool first = all(lane == 0u);
     uint visibilityRecord = worldVisibilityRecord(p.pixel, p.viewIndex);
-    // Whether the pixel holds a hit, which the edge search needs before the rest of its sample is live: the rest is
-    // loaded after the search, so the search's registers hold none of it.
-    bool hit = (p.active && sdfVisibilityHit(sdfLoadVisibility(visibilityRecord)));
+    // Whether the pixel holds a hit and the material it shows, which the edge search and its demand need before the rest
+    // of its sample is live: the rest is loaded after the search, so the search's registers hold none of it.
+    SdfVisibility visible = (SdfVisibility)0;
+
+    if (p.active) {
+        visible = sdfLoadVisibility(visibilityRecord);
+    }
+
+    bool hit = (p.active && sdfVisibilityHit(visible));
     uint record = sdfViewsFilterRecord(p.pixel, p.viewIndex);
 
     if (first) {
         sdfViewsTilePrograms = 0u;
+        sdfViewsTileEdges = 0u;
     }
-    // A phase's barriers order the initializations before any lane's bin, or this one does.
-    if (!or(windowed, edgeSearch)) {
-        GroupMemoryBarrierWithGroupSync();
-    }
+    // Orders the initializations before any lane's bin or edge demand.
+    GroupMemoryBarrierWithGroupSync();
 
     uint verdict = sdfViewsRateVerdictOf(p, rate);
     bool quarter = ((verdict & SdfViewsRateQuarter) != 0u);
@@ -50,10 +61,23 @@ void sdfViewsFilterStage(SdfPixel p) {
     // 2x2 cell its quarter bin shades.
     bool filters = (!quarter || all(p.pixel == sdfShadeQuarterSample((p.pixel - lane), (((lane.y / 2u) * 4u) + (lane.x / 2u)))));
     bool stores = (hit && filters);
+    bool searching = and(edgeSearch, !quarter);
     uint edges = SdfViewsEdgesNone;
 
-    if (edgeSearch && !quarter) {
-        edges = sdfViewsSearchEdges(p, hit);
+    if (searching) {
+        bool reads = false;
+
+        if (stores) {
+            SdfShadeBinding binding = sdfShadeBinding(visible.material);
+
+            reads = (sdfShadeBound(binding) && (((sdfShadeReadsOf(binding) & SDF_SHADE_READ_EDGES) != 0u) || sdfShadeHas(binding, 3u)));
+        }
+        PUCK_WAVE_FOLD_OR(sdfViewsTileEdges, 1u, reads);
+        GroupMemoryBarrierWithGroupSync();
+        // Read from group memory after its barrier, so uniform across the group.
+        if (sdfViewsTileEdges != 0u) {
+            edges = sdfViewsSearchEdges(p, hit);
+        }
     }
     if (edgeSearch && stores) {
         sdfViewsFilterRecordsRW[record + 2u] = edges;

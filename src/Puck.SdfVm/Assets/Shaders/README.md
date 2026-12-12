@@ -148,6 +148,7 @@ so a kernel change is judged by running
 |---|---|---|
 | `Sdf/passes/fullscreen.vert.hlsl` | Minimal fullscreen triangle vertex shader. | The overlay and `sdf.film-grain` |
 | `Sdf/passes/sdf-mesh.vert.hlsl`, `Sdf/passes/sdf-mesh.frag.hlsl` | The mesh pass: one draw call a mesh draw, pulling its triangles from the mesh region and writing the nearest surface's ray parameter, draw and triangle into the mesh target the surface pass reads. Reads `isa/sdf-mesh.interface.hlsli`. | `SdfMeshRasterPass` (`ShaderStem`) |
+| `Sdf/passes/sdf-mesh-solid.frag.hlsl` | The mesh pass's early-depth fragment stage: the same output for a view none of whose fragments can be discarded (no preview copy, form band, fade or view clip), its depth test run before the stage. | `SdfMeshRasterPass` (`SolidShaderStem`) |
 | `Sdf/passes/sdf-mesh-shadow.vert.hlsl` | Projects the mesh triangles along the light into the cascade's reversed, linear depth. The surface pass gathers it and decodes each texel through `sdfMeshShadowCaster`. | `SdfMeshRasterPass` (`ShadowShaderStem`) |
 | `Sdf/passes/sdf-film-grain.frag.hlsl` | Fullscreen integer-hashed film grain over the frame the pass before it wrote, the fragment stage of the `sdf.film-grain` render graph package (`RenderGraphPackageCatalog.SdfFilmGrain`). | A `views.post` row naming `sdf.film-grain` |
 

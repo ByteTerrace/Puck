@@ -505,14 +505,14 @@ void sdfViewsFilterLoad(SdfPixel p, bool shadows) {
                 uint shading = sdfVisibilityRecordBuffer[record + SdfVisibilityShadingWord];
                 uint packedNormal = (shadows ? sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord] : SDF_VISIBILITY_ZERO_NORMAL);
                 uint shadowWord = (shadows ? sdfVisibilityRecordBuffer[record + SdfVisibilityShadowWord] : 0u);
-                uint transmitted = (shadows ? sdfVisibilityRecordBuffer[sdfVisibilityTintWord(tintPlane, record)] : 0u);
+                uint transmitted = (shadows ? sdfVisibilityTintCode(tintPlane, record, shading) : 0u);
 
                 // A miss records the far distance.
                 if (entryT < p.farDistance) {
                     float3 direction = cameraRayDirection(p.view, ((float2(pixel) + 0.5) / float2(dims)));
 
                     entry = (p.rayOrigin + (direction * entryT));
-                    occlusion = (shading >> 16u);
+                    occlusion = sdfVisibilityOcclusionCode(shading);
                     if (shadows) {
                         float3 face = sdfVisibilityUnpackNormal(packedNormal);
                         float4 queried = sdfShadowQueried(shadowWord);
