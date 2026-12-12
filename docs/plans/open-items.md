@@ -3001,24 +3001,12 @@ waits behind that plan.
 
 Stamped input (remote fights 5c), after its second review:
 
-- [high] **A packet does not name whose ticks its stamp counts.** A batch stamped before the seat saw a crossing counts
-  the source authority's ticks; when it shares the destination owner's revision and epoch it is held up to
-  `MaximumLeadTicks` (a second of frozen input), then admitted retimed, and can trigger an `input.sequence` epoch
-  restart that drops the fresh batches queued behind it (`WorldTick.ApplyFederatedIntents`). Each packet names the
-  authority or delivery span its stamp counts in, and a stamp from another one is admitted on arrival.
-- [high] After a live drop of `simulation.rateHz` while the last stamp exceeds the new hold window, batches are
-  admitted at the window's end, and the client's `WorldSeatSentInput.TryFindSent` (which requires
-  `sent.Tick <= answeredAt`) ignores those early answers, so `Observe` and the prediction stall until the stamps
-  catch up.
-- [medium] A delivery span that advances between `Bind`/`Stamp` and `Record` in `WorldClient.SubmitAuthorityIntents`
-  restarts the history and then records the old span's batch first in the new one, out of order.
-- [low] A capture-loss packet queued behind a held future-stamped packet waits for it to expire instead of cancelling
-  on its arrival tick.
 - [low] A batch's events collapse onto its one stamped tick, losing their spacing when a batch spans frames; the client
   measures an event's offset inside its frame window, not the authority's tick (`WorldSeatInput.Stamp`); a seat sending
   only levels gets no answer, so its lead stays unset until its first press; `docs/plans/play/research-remote.md`'s
   timing section predates stamps.
-- The pair check on `--remote local` under jitter, and a multi-hop traveller's retime count, are verification debts.
+- The pair check on `--remote local` under jitter, and a multi-hop traveller's retime and stale counts across its
+  crossing, are verification debts.
 
 Federation and transfers:
 

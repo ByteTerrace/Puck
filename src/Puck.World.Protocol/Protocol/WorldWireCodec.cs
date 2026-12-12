@@ -126,6 +126,7 @@ public static partial class WorldWireCodec {
     /// <returns>The submission.</returns>
     public static IntentSubmission ReadIntentSubmission(ref WireReader reader) {
         var tick = reader.ReadUInt64();
+        var tickSpace = reader.ReadUInt64();
         var entityIndex = reader.ReadInt32();
         var intent = ReadIntent(reader: ref reader);
         var principal = WorldGrantWire.ReadPrincipal(reader: ref reader);
@@ -140,7 +141,8 @@ public static partial class WorldWireCodec {
             Intent: intent,
             MeasuredHoldTicks: measuredHoldTicks,
             Principal: principal,
-            Tick: tick
+            Tick: tick,
+            TickSpace: tickSpace
         );
     }
     /// <summary>Reads a <see cref="WorldRebuildKind"/> through its <see cref="WorldWireTags"/> byte.</summary>
@@ -275,6 +277,7 @@ public static partial class WorldWireCodec {
         ArgumentNullException.ThrowIfNull(argument: writer);
 
         writer.WriteUInt64(value: submission.Tick);
+        writer.WriteUInt64(value: submission.TickSpace);
         writer.WriteInt32(value: submission.EntityIndex);
         WriteIntent(
             intent: submission.Intent,

@@ -69,13 +69,15 @@ public interface IWorldSeatPrediction {
 /// was sent at, is the batch's transit: the clocks' offset and the link's delay in one measured figure. The lead is the
 /// greatest transit among the last <see cref="TransitWindow"/> answered batches, so it rises at once to cover a late
 /// batch and settles only as the late ones leave the window.</para>
-/// <para>The invariant: stamps never go back while the seat sends to one delivery span of one authority, across its
-/// owner incarnations and changes of rate, and the lead raises none past <see cref="WorldInputInterval.MaximumLeadTicks"/>
-/// beyond the tick after the latest one delivered. A lead that shrinks therefore holds the stamp while the clock catches
-/// up, and events stamped for a held tick keep their order inside it. What enforces it: <see cref="Stamp"/> is the one
-/// writer of a batch's stamp and of the last one given, <see cref="NextStamp"/> answers no tick before the last one, and
-/// only <see cref="Restart"/> forgets it, which <see cref="Follow"/>, the one guard of the span that every send and
-/// prediction passes, calls when the span moves.</para>
+/// <para>The invariant: stamps never go back while the seat sends to one delivery span of one authority at one rate,
+/// across its owner incarnations, and the lead raises none past <see cref="WorldInputInterval.MaximumLeadTicks"/> beyond
+/// the tick after the latest one delivered. A lead that shrinks therefore holds the stamp while the clock catches up,
+/// and events stamped for a held tick keep their order inside it. The held batches are those of that one span, in the
+/// order they were stamped. What enforces it: <see cref="Stamp"/> is the one writer of a batch's stamp and of the last
+/// one given, <see cref="NextStamp"/> answers no tick before the last one, and only <see cref="Restart"/> forgets it,
+/// which <see cref="Follow"/>, the one guard of the span that every send and prediction passes, calls when the span
+/// moves, and <see cref="Bind"/> calls when the rate changes; <see cref="Record"/> keeps no batch stamped on a span the
+/// history has left.</para>
 /// </remarks>
 public sealed class WorldSeatSentInput {
     /// <summary>The batches held: two seconds at the highest simulation rate a delivery's round trip is predicted
@@ -87,12 +89,14 @@ public sealed class WorldSeatSentInput {
 
     /// <summary>One sent batch.</summary>
     /// <param name="Tick">The authority tick the batch was stamped for (<see cref="Stamp"/>): the tick its authority admits
-    /// it on when it arrives in time, and never after the tick an answer to it names.</param>
+    /// it on when it arrives in time. An authority that holds it the whole hold window admits it earlier.</param>
     /// <param name="Sequence">The highest event sequence the batch carries, or zero for a batch with none.</param>
     /// <param name="Submission">The batch as sent.</param>
     /// <param name="ClientTick">The seat clock, in ticks of the authority's rate, the batch was sent at: what its transit
     /// is measured from.</param>
-    public readonly record struct Sent(long Tick, uint Sequence, IntentSubmission Submission, ulong ClientTick);
+    /// <param name="DeliveredTick">The authority's latest delivered tick as the batch was sent: every answer to the batch
+    /// names a later tick, since the batch arrives for a tick the authority had not stepped.</param>
+    public readonly record struct Sent(long Tick, uint Sequence, IntentSubmission Submission, ulong ClientTick, ulong DeliveredTick);
 
     private readonly Sent[] m_sent = new Sent[Capacity];
     private int m_count;
@@ -145,10 +149,12 @@ public sealed class WorldSeatSentInput {
     /// <param name="endpoint">The authority the seat sends to.</param>
     /// <param name="incarnation">The seat input's <see cref="WorldSeatInput.OwnerIncarnation"/>.</param>
     /// <param name="rateHz">The authority's simulation rate, in ticks per second: the unit of the seat clock ticks the
-    /// history is timed in. Another rate than the history was timed at forgets every batch, the lead and the clock's
-    /// anchors, which count seat clock ticks of the old rate, and keeps the last stamp, since the authority numbers its
-    /// ticks on.</param>
-    public void Bind(WorldAuthorityEndpoint endpoint, long incarnation, int rateHz) {
+    /// history is timed in and of the hold window its stamps fit. Another rate than the history was timed at forgets
+    /// everything (<see cref="Restart"/>): the batches, the lead and the clock count seat clock ticks of the old rate,
+    /// and the last stamp may lie past the new rate's narrower window, where every batch stamped after it would wait
+    /// that whole window and be admitted before its stamp.</param>
+    /// <returns>The delivery span the history is bound to now, which <see cref="Record"/> is given back.</returns>
+    public Puck.Abstractions.Presentation.DeliverySpan Bind(WorldAuthorityEndpoint endpoint, long incarnation, int rateHz) {
         ArgumentNullException.ThrowIfNull(argument: endpoint);
         if (!ReferenceEquals(objA: Endpoint, objB: endpoint)) {
             Restart();
@@ -156,19 +162,18 @@ public sealed class WorldSeatSentInput {
             m_span = endpoint.Mirror.DeliverySpan;
             m_incarnation = incarnation;
             RateHz = rateHz;
-            return;
+            return m_span;
         }
         Follow();
         if (RateHz != rateHz) {
-            Clear();
-            m_transits.Clear();
-            Clock.Reset();
+            Restart();
             RateHz = rateHz;
         }
         if (m_incarnation != incarnation) {
             Clear();
             m_incarnation = incarnation;
         }
+        return m_span!;
     }
     /// <summary>Gets the authority's simulation rate, in ticks per second, the held batches, the lead and the clock are
     /// timed at; zero before any authority is bound.</summary>
@@ -217,8 +222,8 @@ public sealed class WorldSeatSentInput {
     /// zero: it admits nothing until it runs again, so no lead is added.</param>
     /// <returns>The stamp.</returns>
     /// <remarks>The lead only raises a stamp and the window only caps that raise, so the answer never falls below the
-    /// last stamp even when the authority's rate drops and its window narrows; a stamp left past the narrower window is
-    /// admitted when the authority's hold of it runs out (<c>WorldTick.ApplyFederatedIntents</c>).</remarks>
+    /// last stamp; a change of the authority's rate, which narrows or widens its window, starts the history afresh
+    /// (<see cref="Bind"/>).</remarks>
     public ulong NextStamp(ulong clientTick, ulong deliveredTick, ulong stepTicks) {
         var floor = (deliveredTick + 1UL);
         var stamp = Math.Max(val1: m_stamp, val2: floor);
@@ -259,26 +264,27 @@ public sealed class WorldSeatSentInput {
         m_stampOffset = floor;
         return submission with { Tick = tick, Input = input with { Tick = tick } };
     }
-    /// <summary>Records a batch as it is sent, stamped (<see cref="Stamp"/>), after binding the history to its authority
-    /// and owner incarnation (<see cref="Bind"/>) and noting the authority's latest delivered tick on the seat's
-    /// clock.</summary>
+    /// <summary>Records a batch as it is sent, stamped (<see cref="Stamp"/>) on the span <see cref="Bind"/> answered, and
+    /// notes the authority's latest delivered tick on the seat's clock. A batch whose span the authority's mirror has
+    /// left since (its reader runs on another thread) is not recorded: the history restarts on the new span
+    /// (<see cref="Follow"/>), and the batch, stamped on the old span's ticks, would stand first among the new span's
+    /// batches out of order.</summary>
     /// <param name="clientTick">The seat clock, in ticks of the authority's rate, it is sent at.</param>
-    /// <param name="deliveredTick">The authority's latest delivered tick as the batch is sent.</param>
+    /// <param name="deliveredTick">The authority's latest delivered tick the batch was stamped against.</param>
     /// <param name="submission">The stamped batch.</param>
-    /// <param name="endpoint">The authority it is sent to.</param>
-    /// <param name="incarnation">The seat input's <see cref="WorldSeatInput.OwnerIncarnation"/> the batch was produced
-    /// under.</param>
-    /// <param name="rateHz">The authority's simulation rate, in ticks per second, <paramref name="clientTick"/> counts
-    /// in.</param>
-    public void Record(ulong clientTick, ulong deliveredTick, in IntentSubmission submission, WorldAuthorityEndpoint endpoint, long incarnation, int rateHz) {
+    /// <param name="span">The delivery span <see cref="Bind"/> answered before the batch was stamped.</param>
+    public void Record(ulong clientTick, ulong deliveredTick, in IntentSubmission submission, Puck.Abstractions.Presentation.DeliverySpan span) {
         var sequence = 0U;
 
-        Bind(endpoint: endpoint, incarnation: incarnation, rateHz: rateHz);
+        Follow();
+        if (!ReferenceEquals(objA: m_span, objB: span)) {
+            return;
+        }
         Clock.Observe(clientTick: clientTick, deliveredTick: deliveredTick);
         foreach (ref readonly var input in submission.Input.Events.Span) {
             sequence = Math.Max(val1: sequence, val2: input.Sequence);
         }
-        m_sent[m_next] = new Sent(ClientTick: clientTick, Sequence: sequence, Submission: submission, Tick: (long)submission.Input.Tick);
+        m_sent[m_next] = new Sent(ClientTick: clientTick, DeliveredTick: deliveredTick, Sequence: sequence, Submission: submission, Tick: (long)submission.Input.Tick);
         m_next = ((m_next + 1) % Capacity);
         m_count = Math.Min(val1: (m_count + 1), val2: Capacity);
         m_recorded++;
@@ -305,21 +311,22 @@ public sealed class WorldSeatSentInput {
     /// <param name="position">The 0-based position, below <see cref="Count"/>.</param>
     /// <returns>The batch.</returns>
     public ref readonly Sent At(int position) => ref m_sent[(((m_next - m_count) + position + Capacity) % Capacity)];
-    /// <summary>Finds the held batch carrying an answered event, by its position (<see cref="At"/>). A batch is answered
-    /// on its stamp or after it, and every batch is stamped after the latest tick delivered when it was sent, so a batch
-    /// stamped after the answer's tick is not the one answered: it carries the same epoch and sequence in another stream
-    /// (a seat whose input restarted its numbering under the same owner).</summary>
+    /// <summary>Finds the held batch carrying an answered event, by its position (<see cref="At"/>). A batch arrives for a
+    /// tick its authority had not delivered when it was sent, and is answered on that tick or later (on its stamp, or
+    /// earlier when the authority's hold of it ran out), so a batch sent at or after the answer's tick was delivered is
+    /// not the one answered: it carries the same epoch and sequence in another stream (a seat whose input restarted its
+    /// numbering under the same owner).</summary>
     /// <param name="epoch">The answered input epoch.</param>
     /// <param name="sequence">The answered event sequence.</param>
     /// <param name="answeredAt">The authority tick the answer names.</param>
     /// <param name="position">The batch's 0-based position, oldest first, when this returns <see langword="true"/>.</param>
-    /// <returns><see langword="true"/> when a held batch of that epoch stamped at or before the answer carries the
-    /// sequence.</returns>
+    /// <returns><see langword="true"/> when a held batch of that epoch, sent while the authority had delivered only ticks
+    /// before the answer's, carries the sequence.</returns>
     public bool TryFindSent(ulong epoch, uint sequence, ulong answeredAt, out int position) {
         for (position = (m_count - 1); (position >= 0); position--) {
             ref readonly var sent = ref At(position: position);
 
-            if ((sent.Submission.Input.Epoch == epoch) && (sent.Sequence == sequence) && (sequence != 0U) && (sent.Tick <= (long)answeredAt)) {
+            if ((sent.Submission.Input.Epoch == epoch) && (sent.Sequence == sequence) && (sequence != 0U) && (sent.DeliveredTick < answeredAt)) {
                 return true;
             }
         }

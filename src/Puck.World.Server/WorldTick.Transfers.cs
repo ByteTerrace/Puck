@@ -85,7 +85,9 @@ public sealed partial class WorldTick {
                 var packet = pending.Span[position];
                 var left = LeftEpoch(principal: state.Principal, batch: packet.Input, held: out var owner);
                 var stamp = packet.Input.Tick;
-                var timed = !packet.Input.CaptureLost;
+                // Only a stamp its seat counted in this authority's ticks is waited for: PublishFederatedIntent queued no
+                // packet naming another tick space, and one naming none was stamped by no seat.
+                var timed = (!packet.Input.CaptureLost && (packet.TickSpace != 0UL));
 
                 if (!left && timed && (stamp > interval.Tick) && ((interval.Tick - Math.Min(val1: packet.Tick, val2: interval.Tick)) < interval.MaximumLeadTicks)) {
                     waiting = pending[position..];
@@ -324,6 +326,13 @@ public sealed partial class WorldTick {
     /// sparse relative to the destination clock. The packet is queued with its <see cref="IntentSubmission.Tick"/> set to
     /// the tick it arrives for, the next this authority steps, whatever its sender wrote there; its batch keeps the tick
     /// its sender stamped it for (<see cref="WorldInputBatch.Tick"/>), which decides when it is admitted.</summary>
+    /// <remarks>A batch whose <see cref="IntentSubmission.TickSpace"/> names another tick numbering than this authority
+    /// delivers in (<see cref="WorldServer.InputTickSpace"/>) is dropped here, before it reaches the queue: its seat
+    /// stamped it against another authority's deliveries (a traveller's batch sent before its seat saw the crossing) or
+    /// this one's before a restore, so it belongs to another owner's input stream, whose sequences would refuse every
+    /// fresh batch behind it. It is decided where the packet arrives, so the queue, the tape and a replay never read a
+    /// tick space. A capture loss carries no input and is never dropped for it; it supersedes the packets still queued,
+    /// so it cancels on the tick it arrives for whatever stamp waits ahead of it.</remarks>
     internal void PublishFederatedIntent(long leaseId, in IntentSubmission submission) {
         if (
             (leaseId <= 0) ||
@@ -338,15 +347,21 @@ public sealed partial class WorldTick {
         Host.ExecuteAuthorityOperation(operation: () => {
             ref var state = ref m_federatedIntents[published.EntityIndex];
 
+            if (!published.Input.CaptureLost && (published.TickSpace != 0UL) && (published.TickSpace != Host.InputTickSpace)) {
+                WorldTickWork.Process.Add(WorldTickWork.FederatedStale, 1);
+                NoteFederatedDrop(bodyIndex: published.EntityIndex, reason: "its batch was stamped against another authority's ticks, or this one's before a restore");
+                return;
+            }
             published = published with { Tick = (m_lastCompletedTick + 1UL) };
 
             if (!state.Active || (state.LeaseId != leaseId) || (state.Principal != published.Principal)) {
                 if (state.Active) { Host.Input.Reset(state.Principal); }
                 state = new(leaseId, published.Principal, default, true);
             }
-            if (state.Pending.Length >= WorldFederatedIntentState.MaximumPending) {
-                // Overflow cancels the episode, on the tick it arrives for (a capture loss waits for no stamp); it never
-                // silently drops an unobserved edge.
+            if (published.Input.CaptureLost || (state.Pending.Length >= WorldFederatedIntentState.MaximumPending)) {
+                // A capture loss, or an overflow, which cancels the episode the same way, ends the episode on the tick it
+                // arrives for: it supersedes every packet still queued, held for a stamp or for room, and waits for no
+                // stamp itself. It never silently drops an unobserved edge.
                 published = published with {
                     Intent = default,
                     Input = published.Input with { Image = default, Contributions = default, Events = default, CaptureLost = true },
