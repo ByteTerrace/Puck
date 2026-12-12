@@ -118,6 +118,8 @@ public readonly record struct RenderGraphFrame(
     /// <summary>Gets whether the host expects its next iteration to run a simulation step
     /// (<see cref="FrameContext.StepsNext"/>).</summary>
     public bool StepsNext { get; init; }
+    /// <summary>Gets whether to rate by presentation time alone (<see cref="FrameContext.UnboundedPresentation"/>).</summary>
+    public bool UnboundedPresentation { get; init; }
     /// <summary>Gets the frame's presentation rate: its display rate and grid, and whether it and the next frame run a
     /// simulation step, which a floor keeps its updates off (<see cref="PresentationRate.Holds"/>).</summary>
     public PresentationRate Rate => new(
@@ -125,5 +127,5 @@ public readonly record struct RenderGraphFrame(
         GridHertz: GridHertz,
         Steps: Steps,
         StepsNext: StepsNext
-    );
+    ) { Unbounded = UnboundedPresentation };
 }

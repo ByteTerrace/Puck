@@ -3460,9 +3460,11 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   and whether that is `in-process` or `remote`. The profile is one of the report's conditions, so a comparison sets
   runs under different profiles apart.
 - **Pace.** A run is display-paced with the ordinary lighting budget; nothing in it pauses, settles or waits, and the run
-  turns lockstep presentation off at its start and records that it did. `--uncapped` boots with the immediate present mode for a throughput
-  trend, and the report records it in the run's conditions; the presentation target itself is the host's own cap (`world.target`
-  is bounded by the display), so an uncapped run is bounded only by what the present mode lets the swapchain do.
+  turns lockstep presentation off at its start and records that it did. For a throughput reading, `--uncapped`
+  asks the windowed World for immediate presentation and unbounded pacing. The host waits for neither a timer
+  nor a refresh and uses no display grid. The lighting and render scale budgets stand, and the graph counts
+  content rates by elapsed presentation time. Device and swapchain backpressure still apply. The run records
+  `pacing` and `presentMode` in its conditions. Selecting immediate presentation alone keeps ordinary display pacing.
   `--timeout-seconds` (default 600) is the run's wall-time limit: a run that passes it, that `world.benchmark stop` ends,
   or whose World shuts down, drops its armed lines, lets go the controls its lines left held and writes a partial report
   that names the reason, lists every requested loop and marks each chapter ended, unfinished or unreached. The verb itself
@@ -3484,7 +3486,10 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   deviation, ticks stepped, collections and pauses, bytes allocated per iteration, the longest span that stepped no tick),
   its `hitches` (the count of iterations whose work passed the budget and the longest 32, each with its tick, the body's last
   sampled position, its phase split and its collections), each GPU pass's mean and maximum (`gpu`: the rolling window mean
-  `world.gpu-timing` prints, sampled every 30 ticks), its `frameThread` parts with the bytes each part allocated on the thread
+  `world.gpu-timing` prints, sampled every 30 ticks), and the queue breakdown. The `queue/` rows use the same
+  consecutive frame pairs. The `end-to-end` interval between frame ends sums `passes`, `upload`, `background`,
+  `unmarked` (time inside a node's submission outside its timed passes) and `idle-upper-bound` (gaps between
+  measured submissions, which can also include presentation and waits). Each chapter lists its `frameThread` parts with the bytes each part allocated on the thread
   that ran it (`partsBytes`, totals over the chapter, which `summary.md` lists per iteration), and the change across the
   chapter of each
   `world.residency` degradation count, the `render.record`, `gpu.queue`, `gpu`, `sdf`, `world.field-queries`,

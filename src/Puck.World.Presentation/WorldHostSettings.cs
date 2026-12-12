@@ -68,6 +68,8 @@ public sealed record WorldHostSettings(
     /// pipeline with no window and no swapchain. One of the three predicates <c>Program.cs</c> branches boot-shape
     /// registration on.</summary>
     public bool Offscreen => (Presentation == WorldHostPresentation.Offscreen);
+    /// <summary>Gets whether this window runs an explicitly unbounded throughput benchmark.</summary>
+    public bool UnboundedPresentation { get; init; }
     /// <summary>The launcher present target: the boot Hz, or <see langword="null"/> for automatic display pacing (the
     /// <c>0</c>-means-automatic convention <see cref="Puck.Launcher.PresentPacingControl"/> uses).</summary>
     public double? TargetRenderRate => ((TargetHertz > 0.0)

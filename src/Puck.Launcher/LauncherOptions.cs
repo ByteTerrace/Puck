@@ -15,6 +15,8 @@ public sealed class LauncherOptions {
     /// without waiting for wall clock. Intended for authored schedules and other offline runs whose inputs are
     /// already pinned to simulation ticks.</summary>
     public bool Unpaced { get; init; }
+    /// <summary>Gets whether a throughput benchmark disables the window's present timer and refresh wait.</summary>
+    public bool UnboundedPresentation { get; init; }
     /// <summary>Gets the target render rate in Hz, or <see langword="null"/> for automatic display-aware pacing. Defaults to 60.</summary>
     public double? TargetRenderRate { get; init; } = 60.0;
 }

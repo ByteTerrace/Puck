@@ -76,7 +76,7 @@ readings behind them are in the commits that changed this list.
 | The surface pass's shadow jobs | the highland, Undermoon | lane `perf-surface-jobs` |
 | The frame thread: the level-3 portals' recording (the view atlas), and allocation a frame | the gallery | unowned: the next free slot |
 | Ambertide's motion step, several milliseconds a tick while its armies move | the Steam Machine | unowned: the next free slot |
-| Instruments that mislead: `queue/untimed` is the idle remainder of a display period under vsync, so it is read only from uncapped runs; a chapter's `work` rows for the views bins stop once a route stands; the bake logs no line when a group finishes; `puck sweep`'s bake-counter and budget signals read sources that no longer exist | every reading | unowned: folded into the lane whose pass each one counts |
+| Instruments that mislead: a chapter's `work` rows for the views bins stop once a route stands; the bake logs no line when a group finishes; `puck sweep`'s bake-counter and budget signals read sources that no longer exist | every reading | unowned: folded into the lane whose pass each one counts |
 
 **Helpers on the lead machine (owner).** The lead delegates as it sees fit
 under AGENTS.md's lane cap: Claude, Codex and Antigravity lanes write code, and

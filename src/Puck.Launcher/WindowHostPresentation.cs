@@ -158,9 +158,14 @@ public sealed class WindowHostPresentation {
     private (long Period, int Hertz, uint Refreshes, bool TimerBoundsSwapChain, double GridHertz) ResolveRenderPeriod(DisplayTimingSnapshot displayTiming, long frequency, double requestedHertz) {
         var decision = PresentPacingPolicy.Resolve(
             requestedHertz: requestedHertz,
-            timing: displayTiming
+            timing: displayTiming,
+            unbounded: m_options.UnboundedPresentation
         );
         var grid = PresentPacingPolicy.GridHertz(decision: decision, timing: displayTiming);
+        // A throughput run removes the wait. Keep the display's ordinary budget for lighting and render scale.
+        var budget = (m_options.UnboundedPresentation
+            ? PresentPacingPolicy.Resolve(requestedHertz: requestedHertz, timing: displayTiming).TargetHertz
+            : decision.TargetHertz);
 
         // host.frames judges intervals against the period presented iterations are paced to: the target's own, not the
         // timer's slight lead over a variable-refresh display's.
@@ -191,7 +196,7 @@ public sealed class WindowHostPresentation {
 
         return (
             decision.ToPeriodTicks(frequency: frequency),
-            ((int)Math.Round(a: decision.TargetHertz)),
+            ((int)Math.Round(a: budget)),
             decision.RefreshesPerPresent,
             decision.TimerBoundsSwapChain,
             grid
@@ -589,7 +594,7 @@ public sealed class WindowHostPresentation {
                                     Tick: iteration.Tick,
                                     TargetHeight: height,
                                     TargetWidth: width
-                                );
+                                ) { UnboundedPresentation = (m_options.UnboundedPresentation && !tickLocked) };
                                 // A locked tick owes a rendered frame before the next tick may advance.
                                 var produced = m_timeline.Produce(root: m_root, context: in frameContext);
                                 var surface = (m_replacementOwed ? produced.Surface.ReplacingShown() : produced.Surface);
