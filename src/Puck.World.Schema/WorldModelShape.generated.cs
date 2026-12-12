@@ -506,6 +506,10 @@ public static partial class WorldModelShape {
             [],
             [
                 M("maxRate", typeof(global::System.Int32), typeof(global::Puck.SignedDistance.SdfViewsRate), "MaxRate", Read | Write, static value => ((global::Puck.SignedDistance.SdfViewsRate)value).MaxRate),
+                M("lightChange", typeof(global::System.Single), typeof(global::Puck.SignedDistance.SdfViewsRate), "LightChange", Read | Write, static value => ((global::Puck.SignedDistance.SdfViewsRate)value).LightChange),
+                M("detail", typeof(global::System.Single), typeof(global::Puck.SignedDistance.SdfViewsRate), "Detail", Read | Write, static value => ((global::Puck.SignedDistance.SdfViewsRate)value).Detail),
+                M("lobe", typeof(global::System.Single), typeof(global::Puck.SignedDistance.SdfViewsRate), "Lobe", Read | Write, static value => ((global::Puck.SignedDistance.SdfViewsRate)value).Lobe),
+                M("reuseHistory", typeof(global::System.Boolean), typeof(global::Puck.SignedDistance.SdfViewsRate), "ReuseHistory", Read | Write, static value => ((global::Puck.SignedDistance.SdfViewsRate)value).ReuseHistory),
             ],
             []),
         T(typeof(global::Puck.State.ActionEffect), true, JsonTypeInfoKind.Object, null,

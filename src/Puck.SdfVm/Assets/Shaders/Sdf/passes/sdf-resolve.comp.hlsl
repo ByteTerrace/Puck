@@ -72,10 +72,6 @@ static const uint SdfWindowAirWord = SDF_TEMPORAL_PERIOD;
 static const float SdfResolveFilterFalloff = 4.08;
 // The most, in output pixels, a pixel's history may have moved and still count as standing on its own pixel.
 static const float SdfResolveStillTravel = 0.05;
-// The share of a stationary phase's light, or of its coverage, it may change by from the window's stored phase and still
-// be the same picture: a phase is one eighth of the window, so a change below it moves the window's mean by under a
-// sixty-fourth of the light.
-static const float SdfResolvePhaseChange = 0.125;
 
 uint2 sdfResolveClamp(int2 pixel, uint2 dims) {
     return (uint2)clamp(pixel, int2(0, 0), (int2(dims) - 1));
@@ -150,15 +146,15 @@ float sdfResolveBrightnessWeight(float storedLuma) {
     return (1.0 / (1.0 + exposed));
 }
 // Whether a phase's gather (its coverage code and its color over its coverage) changed from the window's stored phase past
-// SdfResolvePhaseChange, in coverage or in the light of its premultiplied term.
+// passGroup.viewsRateBounds.x, in coverage or in the light of its premultiplied term.
 bool sdfResolvePhaseChanged(uint code, uint packed, uint storedCode, uint storedColor) {
     float coverage = sdfHistoryPhaseCoverage(code);
     float storedCoverage = sdfHistoryPhaseCoverage(storedCode);
     float light = sdfToYCoCg(coverage * puckUnpackSharedExponent(packed)).x;
     float storedLight = sdfToYCoCg(storedCoverage * puckUnpackSharedExponent(storedColor)).x;
 
-    return ((abs(coverage - storedCoverage) > SdfResolvePhaseChange) ||
-        (abs(light - storedLight) > (SdfResolvePhaseChange * max(max(light, storedLight), 1.0e-4))));
+    return ((abs(coverage - storedCoverage) > passGroup.viewsRateBounds.x) ||
+        (abs(light - storedLight) > (passGroup.viewsRateBounds.x * max(max(light, storedLight), 1.0e-4))));
 }
 // What the resolve reads of one render sample, at a render-grid position clamped to the grid, formed once a sample for
 // every footprint that reads it: its lit color, its reactivity, and its surface (the identity, zero for a sample with no
@@ -472,7 +468,7 @@ static const float SdfResolveSmoothHold = 1.5;
 // box fails it, and the contrast's taps are read only for a pixel whose box passes: the box is decided once the history
 // is reached, so the pixel carries one value rather than its box to the end.
 float sdfResolveSmoothTolerance(float3 boxMin, float3 boxMax, uint historyRate) {
-    float tolerance = (max(0.001, (0.06 * boxMax.x)) * ((historyRate == 3u) ? SdfResolveSmoothHold : 1.0));
+    float tolerance = (max((passGroup.viewsRateBounds.y > 0.0 ? 0.001 : 0.0), (passGroup.viewsRateBounds.y * boxMax.x)) * ((historyRate == 3u) ? SdfResolveSmoothHold : 1.0));
 
     return (all((boxMax - boxMin) <= tolerance) ? tolerance : -1.0);
 }
@@ -995,7 +991,7 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
         uint storedColor = ((storedCode != 0u) ? historyWindowRW[sdfHistoryWindowWord(id, phase, extent)] : 0u);
 
         // While the view settles from a change that moved only draws (passGroup.temporalMoved), which it stands on after two
-        // renders rather than a period, a still pixel whose phase changed past SdfResolvePhaseChange (a shadow edge a moved
+        // renders rather than a period, a still pixel whose phase changed past the light bound (a shadow edge a moved
         // draw carried across it, a body that left it) holds what stood there in every other phase: its window and its
         // history restart from this frame's samples, as a disoccluded pixel's do. A phase that holds its bits, as every
         // phase of a still pixel under steady light does, keeps both; any other change replaces the phases over a period.
@@ -1260,15 +1256,15 @@ float4 sdfResolveGlassWindow(uint base, uint pixel, uint phase, bool keeps, bool
     uint alphas = glassWindowRW[alphaAt];
     uint alpha = (f32tof16(resolved.a) & 0xFFFFu);
 
-    // As the opaque window does: under draws that moved, a phase that changed past SdfResolvePhaseChange (in its alpha or
+    // As the opaque window does: under draws that moved, a phase that changed past the light bound (in its alpha or
     // the light of its color) restarts the window from this frame's sample (sdfResolveTemporal).
     if ((passGroup.temporalMoved != 0u) && ((stored & bit) != 0u)) {
         float storedAlpha = f16tof32((alphas >> shift) & 0xFFFFu);
         float light = sdfToYCoCg(puckUnpackSharedExponent(packed)).x;
         float storedLight = sdfToYCoCg(puckUnpackSharedExponent(glassWindowRW[colorAt])).x;
 
-        if ((abs(resolved.a - storedAlpha) > SdfResolvePhaseChange) ||
-            (abs(light - storedLight) > (SdfResolvePhaseChange * max(max(light, storedLight), 1.0e-4)))) {
+        if ((abs(resolved.a - storedAlpha) > passGroup.viewsRateBounds.x) ||
+            (abs(light - storedLight) > (passGroup.viewsRateBounds.x * max(max(light, storedLight), 1.0e-4)))) {
             stored = 0u;
         }
     }

@@ -10909,6 +10909,26 @@
           "description": "Shading samples are at most this many pixels apart along each axis: 1, every pixel, or 2.",
           "type": "integer",
           "default": 1
+        },
+        "lightChange": {
+          "description": "The relative light change a sample may show before its history restarts.",
+          "type": "number",
+          "default": 0
+        },
+        "detail": {
+          "description": "The local contrast a tile may retain while the view resamples its history.",
+          "type": "number",
+          "default": 0
+        },
+        "lobe": {
+          "description": "The least roughness of a specular material eligible for reuse.",
+          "type": "number",
+          "default": 1
+        },
+        "reuseHistory": {
+          "description": "Whether an unshaded pixel keeps its own history between fresh samples. When false the cell shares its current sample.",
+          "type": "boolean",
+          "default": false
         }
       },
       "additionalProperties": false,

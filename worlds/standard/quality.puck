@@ -152,6 +152,9 @@ let qualityTiers = {
     }
     viewsRate {
       maxRate: 2
+      lightChange: 0.125
+      detail: 0.06
+      lobe: 0.2
     }
     surface {
       aoRate: 2
