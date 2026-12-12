@@ -554,6 +554,7 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_MESH_MOST_CLUSTER_LEVELS", value: SdfMeshRecord.MostClusterLevels);
         declarations.Section(title: "The posed vertices and their pose table (SdfMeshPosed).");
         declarations.Count(name: "SDF_MESH_POSED_VERTEX_WORDS", value: SdfMeshPosed.VertexWords);
+        declarations.Count(name: "SDF_MESH_POSED_HEADER_PAIRS", value: SdfMeshPosed.PosedHeaderPairs);
         declarations.Bits(name: "SDF_MESH_UNPOSED", value: SdfMeshPosed.Unposed);
         declarations.Count(name: "SDF_MESH_POSE_JOB_WORDS", value: SdfMeshPosed.JobWords);
         declarations.Count(name: "SDF_MESH_POSE_GROUP_SIZE", value: SdfMeshPosed.GroupSize);

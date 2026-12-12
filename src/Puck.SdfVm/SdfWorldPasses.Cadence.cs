@@ -101,12 +101,11 @@ public sealed partial class SdfWorldPasses {
         var frame = view.Residency.Frame!;
         var index = view.IndexIn(frame: frame);
         var sample = (temporal ?? SkyTemporalOf(instance: instance));
-        var previous = sample.PreviousView;
 
         SdfFrameBlock.WriteInto(passBlock: recording.PassBlock, copies: copies, tables: tables.PassValues, frame: frame, view: index,
             width: recording.RenderWidth, height: recording.RenderHeight, temporal: sample, temporalEnabled: temporalEnabled,
             residency: view.Residency, cascades: tables.CascadesOf(frame: frame, view: index), drawThinningFrame: DrawThinningFrame,
-            posedPreviousFlow: (frame.HasMeshBend && tables.PosedPreviousFlowMatches(view: in previous)), selection: tables.ViewLightsOf(frame: frame, view: index));
+            selection: tables.ViewLightsOf(frame: frame, view: index));
         return index;
     }
 

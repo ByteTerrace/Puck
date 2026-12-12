@@ -173,7 +173,7 @@ public static partial class SdfFrameBlock {
     // by name, so every pass reads them as the world passes do.
     internal static void WriteInto(Span<byte> passBlock, ReadOnlySpan<Copy> copies, in SdfPassValues tables, SdfFrame frame, int view,
         uint width, uint height, SdfTemporalHistory temporal, bool temporalEnabled, SdfWorldResidency residency, in SdfMeshShadowCascades cascades,
-        ulong drawThinningFrame, bool posedPreviousFlow, SdfViewLights? selection = null) {
+        ulong drawThinningFrame, SdfViewLights? selection = null) {
         Span<byte> block = stackalloc byte[SizeBytes];
 
         block.Clear();
@@ -181,7 +181,7 @@ public static partial class SdfFrameBlock {
         WriteMeshIrradiance(block: block, volume: residency.MeshIrradianceParameters);
         WriteMeshShadows(block: block, cascades: in cascades);
         WriteTemporal(block: block, jitter: temporal.Jitter, historyFrames: temporal.Frames, temporal: temporalEnabled, moved: temporal.Moving, trail: temporal.TrailOf(trail: frame.Views[view].Trail));
-        WritePreviousView(block: block, view: temporal.PreviousView, valid: temporal.HasPreviousView, posedFlow: posedPreviousFlow);
+        WritePreviousView(block: block, view: temporal.PreviousView, valid: temporal.HasPreviousView);
         WriteDrawThinningFrame(block: block, frame: drawThinningFrame);
         foreach (var copy in copies) {
             block.Slice(length: copy.Length, start: copy.Source).CopyTo(destination: passBlock.Slice(length: copy.Length, start: copy.Destination));
@@ -223,8 +223,7 @@ public static partial class SdfFrameBlock {
     /// <param name="block">The pass block.</param>
     /// <param name="view">The preceding view and sample grid.</param>
     /// <param name="valid">Whether the preceding render belongs to this epoch.</param>
-    /// <param name="posedFlow">Whether the posed lean uses this view's preceding flow.</param>
-    public static void WritePreviousView(Span<byte> block, SdfReprojectionView view, bool valid, bool posedFlow = false) {
+    public static void WritePreviousView(Span<byte> block, SdfReprojectionView view, bool valid) {
         var rows = MemoryMarshal.Cast<byte, float>(span: block.Slice(length: (24 * sizeof(float)), start: PreviousView));
 
         rows.Clear();
@@ -234,7 +233,7 @@ public static partial class SdfFrameBlock {
         }
         var camera = view.Camera;
 
-        rows[0] = camera.Position.X; rows[1] = camera.Position.Y; rows[2] = camera.Position.Z; rows[3] = (posedFlow ? 2f : 1f);
+        rows[0] = camera.Position.X; rows[1] = camera.Position.Y; rows[2] = camera.Position.Z; rows[3] = 1f;
         rows[4] = camera.Right.X; rows[5] = camera.Right.Y; rows[6] = camera.Right.Z; rows[7] = camera.TanHalfFieldOfView;
         rows[8] = camera.Up.X; rows[9] = camera.Up.Y; rows[10] = camera.Up.Z; rows[11] = camera.AspectRatio;
         rows[12] = camera.Forward.X; rows[13] = camera.Forward.Y; rows[14] = camera.Forward.Z; rows[15] = view.FlowClock;

@@ -278,6 +278,7 @@
 
 // The posed vertices and their pose table (SdfMeshPosed).
 #define SDF_MESH_POSED_VERTEX_WORDS    4u
+#define SDF_MESH_POSED_HEADER_PAIRS    4u
 #define SDF_MESH_UNPOSED               0xFFFFFFFFu
 #define SDF_MESH_POSE_JOB_WORDS        4u
 #define SDF_MESH_POSE_GROUP_SIZE       64u

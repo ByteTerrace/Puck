@@ -16,7 +16,8 @@ namespace Puck.SdfVm;
 /// <para>
 /// A bent draw (<see cref="SdfMeshRecord.BendFlag"/>) keeps its rigid vertices, which its readers place themselves, and
 /// takes one place in a set for its lean. The two float pairs hold the current and preceding lateral reach sampled at
-/// their respective roots. Reprojection uses the second pair when the view's preceding flow matches the residency's.
+/// their respective roots. Reprojection uses the second pair when the view's preceding flow matches the header in the
+/// bound posed buffer, written by the same dispatch that poses the rows.
 /// </para>
 /// <para>
 /// The pose table is words: one a row of the draw region's capacity, the draw's first place in a set, its lean's place
@@ -41,6 +42,8 @@ public static class SdfMeshPosed {
     public const int FlowInputWords = 5;
     /// <summary>The words naming both flows, padded to a whole vector.</summary>
     public const int FlowWords = 12;
+    /// <summary>The posed buffer's header in pairs of words. It holds the preceding flow, padded to two places.</summary>
+    public const int PosedHeaderPairs = 4;
     /// <summary>The pose table's header words, after the per-row words: the open upload's job count, then the word its
     /// jobs start at.</summary>
     public const int HeaderWords = 2;

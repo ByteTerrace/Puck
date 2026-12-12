@@ -252,7 +252,7 @@ SdfMaterialFlow sdfMeshBendFlow(uint record) {
 // The two normalized basis projections, and a weight bounded by one, keep the shift within the authored distance
 // on each local horizontal axis (SdfMeshBox.TryOfObject). Sample before the carry so the image of a copy bends with it.
 struct SdfMeshBendPose {
-    float2 reach;
+    precise float2 reach;
     float height;
 };
 // The share of its authored distance a bent draw's flow can reach under `worldLanes`: the flow's lane times its strength
@@ -548,14 +548,17 @@ uint sdfMeshPosedFirst(uint record) {
 bool sdfMeshPosedBends(uint word) {
     return ((word & SDF_MESH_POSED_BEND) != 0u) && (word != SDF_MESH_UNPOSED);
 }
-uint sdfMeshPosedBendWord(uint word) {
-    return (2u * (SDF_POSE_OVERLAY.w + (word & ~SDF_MESH_POSED_BEND)));
+uint sdfMeshPosedElement(uint place) {
+    return (SDF_MESH_POSED_HEADER_PAIRS + (2u * place));
+}
+uint sdfMeshPosedBendElement(uint word) {
+    return sdfMeshPosedElement(SDF_POSE_OVERLAY.w + (word & ~SDF_MESH_POSED_BEND));
 }
 // A bent draw's lean this frame, which the pose kernel sampled once at its root into this view's pose set, and the
 // height its bend reaches full weight at.
 SdfMeshBendPose sdfMeshPosedBend(uint record, uint word) {
     SdfMeshBendPose bend;
-    bend.reach = asfloat(sdfMeshPosed[sdfMeshPosedBendWord(word)]);
+    bend.reach = asfloat(sdfMeshPosed[sdfMeshPosedBendElement(word)]);
     bend.height = asfloat(sdfMeshRecordWord(record + SDF_MESH_BEND_WORD + 1u));
     return bend;
 }
@@ -567,7 +570,7 @@ void sdfMeshWorldVertexOf(uint record, uint vertex, out float3 position, out flo
     uint first = sdfMeshPosedFirst(record);
 
     if ((first & SDF_MESH_POSED_BEND) == 0u) {
-        uint element = (2u * ((SDF_POSE_OVERLAY.w + first) + vertex));
+        uint element = sdfMeshPosedElement((SDF_POSE_OVERLAY.w + first) + vertex);
         uint2 low = sdfMeshPosed[element];
         uint2 high = sdfMeshPosed[element + 1u];
 

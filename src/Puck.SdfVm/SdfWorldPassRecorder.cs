@@ -620,8 +620,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         SdfFrameBlock.WriteTemporal(block: recording.PassBlock, jitter: temporal.Jitter, historyFrames: temporal.Frames, temporal: m_temporal, moved: temporal.Moving, trail: temporal.TrailOf(trail: frame.Views[view].Trail));
         var previousView = temporal.PreviousView;
 
-        SdfFrameBlock.WritePreviousView(block: recording.PassBlock, view: previousView, valid: temporal.HasPreviousView,
-            posedFlow: (frame.HasMeshBend && tables.PosedPreviousFlowMatches(view: in previousView)));
+        SdfFrameBlock.WritePreviousView(block: recording.PassBlock, view: previousView, valid: temporal.HasPreviousView);
         SdfFrameBlock.WriteDrawThinningFrame(block: recording.PassBlock, frame: m_owner.DrawThinningFrame);
         m_decided.ComparesThinning = ((m_part == SdfWorldPackage.Parts.Surface) && tables.HasThinnedDraws &&
             (frame.Views[view].Camera.Position != (temporal.HasPreviousView ? previousView.Camera.Position : default)));

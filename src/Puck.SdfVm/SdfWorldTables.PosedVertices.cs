@@ -80,10 +80,9 @@ public sealed partial class SdfWorldTables {
     /// places (<see cref="SdfMeshPosedRows.Stride"/>) as the latest staging laid them out. Read on the frame thread.</summary>
     public uint PosedVertices => m_posedVertices;
 
-    // The bytes a ring slot's posed vertices hold for the sets and stride laid: at least one vertex, so every set that
-    // binds them binds a buffer.
+    // The flow header and the bytes a ring slot's posed vertices hold for the sets and stride laid.
     private static ulong PosedBytes(int sets, uint vertices) =>
-        (((ulong)Math.Max(val1: 1L, val2: ((long)sets) * vertices)) * (SdfMeshPosed.VertexWords * sizeof(uint)));
+        (((2UL * SdfMeshPosed.PosedHeaderPairs) + (((ulong)sets) * vertices * SdfMeshPosed.VertexWords)) * sizeof(uint));
 
     // Whether a staged draw is posed: live (its entry shows its mesh), and skinning or displacing its mesh, the two
     // deformations the pose kernel runs (sdfMeshDeformedVertexOf), or bending it, whose lean the kernel samples
@@ -244,12 +243,6 @@ public sealed partial class SdfWorldTables {
         } else if (stillOwed) {
             m_posedRows.TouchAll(cause: SdfPoseCauses.Slots, rows: SdfPosedRowKind.Bent);
         }
-    }
-    internal bool PosedPreviousFlowMatches(in SdfReprojectionView view) {
-        Span<uint> words = stackalloc uint[SdfMeshPosed.FlowInputWords];
-
-        WritePoseFlow(words: words, clock: view.FlowClock, lanes: view.FlowLanes);
-        return words.SequenceEqual(other: m_poseFlowWords.AsSpan(start: SdfMeshPosed.FlowInputWords, length: SdfMeshPosed.FlowInputWords));
     }
     // Writes the pose table's per-row words: every one below the header when it moved (the words past the old header held
     // the old header, flow, sets and jobs), else those of the rows whose place changed since the last write.

@@ -28,16 +28,22 @@ bool sdfHistoryReceiverMatches(uint identity, uint previousIdentity, float previ
         (abs(historyT - previousT) <= (SdfHistoryDepthTolerance * previousT)));
 }
 
-// SdfFrameBlock.WritePreviousView marks the view's flow as posed only when it matches the upload's preceding flow bits.
-// A skipped view can carry an older flow and samples its own answer. The caller supplies the preceding pose or a pose
-// already proved equal by sdfMeshDrawPlacedStill.
+// A view can reuse the preceding lean only when the posed buffer it bound carries the same flow inputs. A skipped
+// view can carry an older flow. Its fallback samples the caller's preceding pose, or a pose already proved equal
+// by sdfMeshDrawPlacedStill.
 SdfMeshBendPose sdfMeshPreviousBendOf(uint record, SdfMeshPose pose, uint word) {
-    if ((passGroup.previousView[0].w == 2.0) && sdfMeshPosedBends(word)) {
-        SdfMeshBendPose bend;
+    if (and((passGroup.previousView[0].w > 0.0), sdfMeshPosedBends(word))) {
+        uint2 clockX = sdfMeshPosed[0u];
+        uint2 yz = sdfMeshPosed[1u];
+        uint4 lanes = uint4(clockX.y, yz, sdfMeshPosed[2u].x);
 
-        bend.reach = asfloat(sdfMeshPosed[sdfMeshPosedBendWord(word) + 1u]);
-        bend.height = asfloat(sdfMeshRecordWord(record + SDF_MESH_BEND_WORD + 1u));
-        return bend;
+        if (and((clockX.x == asuint(passGroup.previousView[3].w)), all(lanes == asuint(passGroup.previousFlowLanes)))) {
+            SdfMeshBendPose bend;
+
+            bend.reach = asfloat(sdfMeshPosed[sdfMeshPosedBendElement(word) + 1u]);
+            bend.height = asfloat(sdfMeshRecordWord(record + SDF_MESH_BEND_WORD + 1u));
+            return bend;
+        }
     }
     return sdfMeshBendOf(record, pose, passGroup.previousView[3].w, passGroup.previousFlowLanes);
 }
