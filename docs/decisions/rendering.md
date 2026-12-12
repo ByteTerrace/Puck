@@ -1639,6 +1639,16 @@ writes them into the tile's words of the shade bins. The binned views kernels
 read them there, so they hold no barrier and no tile state and shade any pixel
 from its records alone.
 
+Each cluster contains a light at most once. The grid separates globals
+from local entries and `sdfLightGridEntryFirstInRow` admits just the first
+cell shared by a query and a local light. When both boxes cover the same
+cells, the tile visits the entries once and tests reach against each box.
+`sdfClusterLightsSort` checks both lists together and publishes a separate
+order verdict for each. One search from each entry of the shorter list
+then marks both positions of a match. The pool stores lights in three
+ascending runs, near only, shared and far only. Each cluster can read its
+own contiguous slice.
+
 **What enforces it, and where that stops.** A tile can exclude only lights
 with zero share in every measured slot. An unanswered receiver disables
 this cull. The filter gets the received floor and slot reference together

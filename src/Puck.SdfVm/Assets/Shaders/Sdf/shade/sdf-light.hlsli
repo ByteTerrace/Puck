@@ -388,53 +388,38 @@ bool sdfOccluderReachesLight(SdfOccluder occluder, SdfLight record, float3 low, 
     return sdfOccluderShadowsBox(occluder, sdfLightPlace(record), extent, sdfLightSourceRadius(record), low, high);
 }
 #ifdef SDF_CLUSTER_LIGHTS_BUFFER
-groupshared uint sdfClusterSortDisordered;
 #ifdef SDF_VIEWS_QUARTER
 groupshared uint sdfClusterTileOccluders[SDF_LIGHT_TILES_PER_GROUP][4];
 #define sdfClusterOccluders sdfClusterTileOccluders[sdfViewsTileSlot]
+static const uint SdfClusterSpan = SDF_LIGHT_TILE_LANES;
 #else
 groupshared uint sdfClusterOccluders[4];
+static const uint SdfClusterSpan = 64u;
 #endif
 
-// Sort the tile's light indices in ascending order. Skip the sort when every list is ordered.
-void sdfClusterLightsSort(uint lane, uint base, uint count) {
-#ifdef SDF_VIEWS_QUARTER
-    // Synchronize all slots before reusing the previous sort's group flag.
-    GroupMemoryBarrierWithGroupSync();
-    bool first = and(sdfViewsTileSlot == 0u, lane == 0u);
-#else
-    if (count <= 1u) {
-        return;
-    }
-    bool first = lane == 0u;
-#endif
-    if (first) {
-        sdfClusterSortDisordered = 0u;
-    }
-    GroupMemoryBarrierWithGroupSync();
+// Each cluster keeps its own maximum until every wave has finished both sorts.
+// A wave starting the far list must never clear a verdict another wave is still reading.
+groupshared uint sdfClusterDisordered[2];
+void sdfClusterCheckOrder(uint lane, uint cluster, uint count) {
+    uint base = cluster * SDF_MAX_CLUSTER_LIGHTS;
 
-#ifdef SDF_VIEWS_QUARTER
-    const uint span = SDF_LIGHT_TILE_LANES;
-#else
-    const uint span = 64u;
-#endif
     [loop]
-    for (uint check = lane; ((check + 1u) < count); check += span) {
-        if (SDF_CLUSTER_LIGHTS_BUFFER[base + check] > SDF_CLUSTER_LIGHTS_BUFFER[(base + check) + 1u]) {
-            InterlockedMax(sdfClusterSortDisordered, count);
+    for (uint check = lane; (check + 1u) < count; check += SdfClusterSpan) {
+        if (SDF_CLUSTER_LIGHTS_BUFFER[base + check] > SDF_CLUSTER_LIGHTS_BUFFER[base + check + 1u]) {
+            InterlockedMax(sdfClusterDisordered[cluster], count);
             break;
         }
     }
-    GroupMemoryBarrierWithGroupSync();
+}
 
-    if (sdfClusterSortDisordered == 0u) {
-        return;
-    }
-
+void sdfClusterSortList(uint lane, uint cluster, uint count) {
+    uint maximum = min(sdfClusterDisordered[cluster], SDF_MAX_CLUSTER_LIGHTS);
+    if (maximum == 0u) { return; }
+    uint base = cluster * SDF_MAX_CLUSTER_LIGHTS;
 #ifdef SDF_VIEWS_QUARTER
+    const uint span = SdfClusterSpan;
     // A slot has sixteen lanes. Use the longest disordered list for a group-uniform
     // network, padding its shorter peers only as far as their own next power of two.
-    uint maximum = min(sdfClusterSortDisordered, SDF_MAX_CLUSTER_LIGHTS);
     uint size = (count > maximum || count < 2u) ? 0u : (1u << (firstbithigh(count - 1u) + 1u));
     for (uint pad = count + lane; pad < size; pad += span) {
         SDF_CLUSTER_LIGHTS_BUFFER[base + pad] = 0xFFFFFFFFu;
@@ -494,17 +479,42 @@ void sdfClusterLightsSort(uint lane, uint base, uint count) {
 #endif
 }
 
+// Glass has one cluster. Opaque tiles check both with the same pair of barriers.
+void sdfClusterLightsSort(uint lane, uint nearCount, uint farCount) {
+#ifdef SDF_VIEWS_QUARTER
+    bool first = and(sdfViewsTileSlot == 0u, lane == 0u);
+#else
+    if (max(nearCount, farCount) <= 1u) { return; }
+    bool first = lane == 0u;
+#endif
+    if (first) {
+        sdfClusterDisordered[0] = 0u;
+#ifdef SDF_VIEWS_PASS
+        sdfClusterDisordered[1] = 0u;
+#endif
+    }
+    GroupMemoryBarrierWithGroupSync();
+    sdfClusterCheckOrder(lane, 0u, nearCount);
+#ifdef SDF_VIEWS_PASS
+    sdfClusterCheckOrder(lane, 1u, farCount);
+#endif
+    GroupMemoryBarrierWithGroupSync();
+    sdfClusterSortList(lane, 0u, nearCount);
+#ifdef SDF_VIEWS_PASS
+    sdfClusterSortList(lane, 1u, farCount);
+#endif
+}
+
 // Narrows `viewOccluders` across a 64-lane group to the analytic occluders whose ambient sphere or shadow toward a kept
 // cluster light reaches `nearLow..nearHigh` or `farLow..farHigh`.
 uint4 sdfClusterNarrowOccluders(uint lane, uint4 viewOccluders,
     bool nearHeld, uint nearBase, uint nearCount, float3 nearLow, float3 nearHigh,
     bool farHeld, uint farBase, uint farCount, float3 farLow, float3 farHigh,
     uint indexShift) {
+    const uint span = SdfClusterSpan;
 #ifdef SDF_VIEWS_QUARTER
-    const uint span = SDF_LIGHT_TILE_LANES;
     if (!any(viewOccluders != 0u)) {
 #else
-    const uint span = 64u;
     if (or(!any(viewOccluders != 0u), and(!nearHeld, !farHeld))) {
 #endif
         return uint4(0u, 0u, 0u, 0u);

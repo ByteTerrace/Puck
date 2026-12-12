@@ -1007,7 +1007,7 @@ SdfLightList sdfGlassTileLights(uint2 pixel, uint slot, uint2 extent, uint lane,
 
     uint buffered = min(clusterCount, SDF_MAX_CLUSTER_LIGHTS);
 
-    sdfClusterLightsSort(lane, 0u, buffered);
+    sdfClusterLightsSort(lane, buffered, 0u);
 
     SdfLightList outList;
 

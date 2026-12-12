@@ -375,22 +375,31 @@ void sdfViewsStoreShares(SdfPixel p, uint lane, uint pairIds) {
         sdfViewsStorePair(p, pair, pairIds);
     }
 }
-// Whether the sorted list SDF_CLUSTER_LIGHTS_BUFFER[base .. base + count - 1] holds `entry`.
-bool sdfViewsListHolds(uint base, uint count, uint entry) {
-    uint low = 0u;
-    uint high = count;
+// The grid visits each index once per cluster. A match therefore names both mask
+// bits. Search from the shorter list and mark the two positions together.
+void sdfViewsMarkShared(uint lane, uint nearCount, uint farCount) {
+    uint shorter = uint(farCount < nearCount);
+    uint other = 1u - shorter;
+    uint limit = max(nearCount, farCount);
 
-    [loop]
-    while (low < high) {
-        uint mid = ((low + high) >> 1u);
+    [loop] for (uint i = lane; i < min(nearCount, farCount); i += SDF_LIGHT_TILE_LANES) {
+        uint entry = SDF_CLUSTER_LIGHTS_BUFFER[shorter * SDF_MAX_CLUSTER_LIGHTS + i];
+        uint low = 0u;
+        uint high = limit;
 
-        if (SDF_CLUSTER_LIGHTS_BUFFER[base + mid] < entry) {
-            low = (mid + 1u);
-        } else {
-            high = mid;
+        [loop] while (low < high) {
+            uint mid = (low + high) >> 1u;
+            uint candidate = SDF_CLUSTER_LIGHTS_BUFFER[other * SDF_MAX_CLUSTER_LIGHTS + mid];
+
+            if (candidate == entry) {
+                InterlockedOr(sdfViewsSharedMasks[sdfViewsTileSlot][shorter * SdfViewsListMaskWords + (i >> 5u)], 1u << (i & 31u));
+                InterlockedOr(sdfViewsSharedMasks[sdfViewsTileSlot][other * SdfViewsListMaskWords + (mid >> 5u)], 1u << (mid & 31u));
+                break;
+            }
+            if (candidate < entry) { low = mid + 1u; }
+            else { high = mid; }
         }
     }
-    return ((low < count) && (SDF_CLUSTER_LIGHTS_BUFFER[base + low] == entry));
 }
 // The entries of a list before entry `index` that the other list also holds, from the list's mask words at `maskBase`.
 uint sdfViewsSharedBefore(uint maskBase, uint index) {
@@ -716,8 +725,7 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
     uint nearBuffered = min(nearCount, SDF_MAX_CLUSTER_LIGHTS);
     uint farBuffered = min(farCount, SDF_MAX_CLUSTER_LIGHTS);
 
-    sdfClusterLightsSort(lane, 0u, nearBuffered);
-    sdfClusterLightsSort(lane, SDF_MAX_CLUSTER_LIGHTS, farBuffered);
+    sdfClusterLightsSort(lane, nearBuffered, farBuffered);
 
     uint4 occluders = sdfClusterNarrowOccluders(
         lane,
@@ -731,18 +739,7 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
     // A light both lists keep (every directional light, and a ranged light reaching both boxes) is stored once. The tile's
     // run holds the near list's other lights, then the lights both keep, then the far list's other lights, each in
     // ascending order: the near list is the run's first nearBuffered words and the far list its last farBuffered.
-    [loop]
-    for (uint nearIndex = lane; (nearIndex < nearBuffered); nearIndex += SDF_LIGHT_TILE_LANES) {
-        if (sdfViewsListHolds(SDF_MAX_CLUSTER_LIGHTS, farBuffered, SDF_CLUSTER_LIGHTS_BUFFER[nearIndex])) {
-            InterlockedOr(sdfViewsSharedMasks[sdfViewsTileSlot][nearIndex >> 5u], (1u << (nearIndex & 31u)));
-        }
-    }
-    [loop]
-    for (uint farIndex = lane; (farIndex < farBuffered); farIndex += SDF_LIGHT_TILE_LANES) {
-        if (sdfViewsListHolds(0u, nearBuffered, SDF_CLUSTER_LIGHTS_BUFFER[SDF_MAX_CLUSTER_LIGHTS + farIndex])) {
-            InterlockedOr(sdfViewsSharedMasks[sdfViewsTileSlot][SdfViewsListMaskWords + (farIndex >> 5u)], (1u << (farIndex & 31u)));
-        }
-    }
+    sdfViewsMarkShared(lane, nearBuffered, farBuffered);
     GroupMemoryBarrierWithGroupSync();
 
     uint sharedCount = 0u;
