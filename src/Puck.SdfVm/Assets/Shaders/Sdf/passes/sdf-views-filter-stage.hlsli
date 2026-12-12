@@ -32,14 +32,20 @@ void CSMain(uint3 group : SV_GroupID, uint index : SV_GroupIndex) {
     SdfPixel p = sdfPixelAt(worldView(), pixel, viewIndex);
     bool shadowFilter = sdfViewsFiltersShadows(p.viewMode);
     bool windowed = or(sdfViewsFiltersAmbient(p.viewMode), shadowFilter);
-    uint record = sdfViewsFilterRecord(pixel, viewIndex);
-    SdfSurfaceSample s = (SdfSurfaceSample)0;
-    if (p.active) { s = sdfLoadSurfaceSample(worldVisibilityRecord(pixel, viewIndex)); }
-    bool stores = s.hit && sdfViewsTileActive;
+    uint visibility = worldVisibilityRecord(pixel, viewIndex);
     uint edges = SdfViewsEdgesNone;
 #ifndef SDF_VIEWS_QUARTER
-    if (sdfShadeTileSearches(decision)) { edges = sdfViewsSearchEdges(p, s.hit); }
+    // Keep only the hit bit live across the search. Every lane participates, including the apron.
+    if (sdfShadeTileSearches(decision)) {
+        bool hit = false;
+        if (p.active) { hit = sdfVisibilityHit(sdfLoadVisibility(visibility)); }
+        edges = sdfViewsSearchEdges(p, hit);
+    }
 #endif
+    SdfSurfaceSample s = (SdfSurfaceSample)0;
+    if (p.active) { s = sdfLoadSurfaceSample(visibility); }
+    bool stores = s.hit && sdfViewsTileActive;
+    uint record = sdfViewsFilterRecord(pixel, viewIndex);
     if (sdfViewsSearchesEdges(p.viewMode) && stores) {
         sdfViewsFilterRecordsRW[record + 2u] = edges;
         sdfWorkTexels = 1u;
