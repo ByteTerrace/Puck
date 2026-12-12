@@ -268,7 +268,7 @@ render {
   // The RTX 2060's table is the `high` look along the 2060's own path, at 1920 by 1080. Its views shade three quarters
   // of the display's width and height and reconstruct the rest over time (the jittered temporal resolve the high
   // preset already runs), so the views, surface and probe-gather passes shade a little over half the pixels, and the
-  // views pass shades the high tier's still tiles at its coarser rate on top of that.
+  // views pass holds the high tier's still tiles between their turns on top of that.
   //
   // Its irradiance volume is the medium tier's, whose finest level is 2 m cells over a 64 m window, two thirds of the
   // high tier's probes, and the hit cache and the published and feedback tables are sized by it. It relights and

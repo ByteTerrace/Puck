@@ -470,6 +470,13 @@ internal static partial class SdfFieldFormulas {
     // gauge. The norm is factored as m · (Σ (q_i/m)^e)^(1/e) with m = max(q): every power's argument stays in [0, 1]
     // and the sum in [1, 3], where the plain sum reaches float infinity at |p|/r ~ 1e5 for e = 8 and saturates Q48.16
     // at |p|/r ~ 60, collapsing a far field to a few radii.
+    //
+    // The gauge reads the distance scaled by min(r) / r along each axis, so off a long axis it reads a small share of the
+    // true distance (a shape 18 radii long and 0.9 thick reads 1 m at 20 m off its tip). Every exponent's solid lies in
+    // the box of its radii, so the box's exact distance is a second 1-Lipschitz lower bound on the distance outside.
+    // Inside the solid the box reads at least as deep as the solid's own depth (its boundary lies outside the solid's),
+    // so there the greater of the two is the gauge. The field is that greater: the same zero set and sign, 1-Lipschitz,
+    // a conservative distance outside, and the box's true distance wherever the gauge reads less.
     internal static readonly SdfFormula<SdfScalar> Superellipsoid = Shape("sdfSuperellipsoid", static f => {
         var p = f.Input("p", Point);
         var radii = f.Input("radii", Data0Xyz);
@@ -477,18 +484,19 @@ internal static partial class SdfFieldFormulas {
         var exponent = f.Input("exponent", Data0W);
         var minRadius = f.Bind("minRadius", Min(X(radii), Min(Y(radii), Z(radii))));
         var absolute = f.Bind("absolute", Abs(p));
+        var box = f.Bind("box", BoxDistance.Call(absolute - radii));
         var q = f.Bind("q", Vec3(ScaledRatio(X(absolute), minRadius, X(radii), X(inverseRadii)),
             ScaledRatio(Y(absolute), minRadius, Y(radii), Y(inverseRadii)),
             ScaledRatio(Z(absolute), minRadius, Z(radii), Z(inverseRadii))));
-        f.ReturnIf(Equal(exponent, Two), Length(q) - minRadius);
+        f.ReturnIf(Equal(exponent, Two), Max(Length(q) - minRadius, box));
         var m = f.Bind("m", Max(X(q), Max(Y(q), Z(q))));
-        f.ReturnIf(m <= Zero, -minRadius);
+        f.ReturnIf(m <= Zero, Max(-minRadius, box));
         var ux = f.Bind("ux", Power(X(q) / m, exponent));
         var uy = f.Bind("uy", Power(Y(q) / m, exponent));
         var uz = f.Bind("uz", Power(Z(q) / m, exponent));
         var norm = f.Bind("norm", m * Power((ux + uy) + uz, One / exponent));
-        f.ReturnIf((Two < exponent) & (exponent <= Literal(SuperellipsoidClampedExponent)), ClampSuperellipsoidNorm.Call(norm, Length(q), exponent) - minRadius);
-        f.Return(norm - minRadius);
+        f.ReturnIf((Two < exponent) & (exponent <= Literal(SuperellipsoidClampedExponent)), Max(ClampSuperellipsoidNorm.Call(norm, Length(q), exponent) - minRadius, box));
+        f.Return(Max(norm - minRadius, box));
     });
     // The sweep (SdfShapeType.Sweep): a tube tapering linearly takes its least gap at SweepParameter's parameter, which
     // the dual readers hold constant, since the gap is stationary in t there. A bulging radius or a strand orbiting the

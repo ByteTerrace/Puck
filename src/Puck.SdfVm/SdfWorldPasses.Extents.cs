@@ -136,8 +136,6 @@ public sealed partial class SdfWorldPasses {
         // instance that resolves no view keeps the allocation it had.
         public double CurrentScale => Math.Min(val1: Snapshot.RenderGrid, val2: Ceiling);
         public double RenderedScale { get; set; }
-        public float CurrentSharpness => ((RequestsTemporal || Snapshot.Reconstructs) ? Snapshot.UpscaleSharpness : 0f);
-        public float RenderedSharpness { get; set; }
         // Whether the resolved view asks for temporal reconstruction, which chooses its fragment as the ceiling does.
         public bool RequestsTemporal => Snapshot.Quality.Temporal;
         // Whether the view's program holds a glass shape, so the view runs the glass passes and allocates their

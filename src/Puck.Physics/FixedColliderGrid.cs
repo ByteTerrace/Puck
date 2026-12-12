@@ -15,25 +15,24 @@ public sealed class FixedColliderGrid {
     /// query, a region queries every collider.</summary>
     public const int CellLimit = 64;
 
-    private readonly Dictionary<(int X, int Z), int[]> m_cells;
+    private readonly Dictionary<(long X, long Z), int[]> m_cells;
     private readonly int[] m_unbounded;
 
     /// <summary>Initializes a new instance of the <see cref="FixedColliderGrid"/> class over a set's bounds.</summary>
     /// <param name="boxes">Each collider's bounds, at its index (<see cref="FixedStaticColliderSet.Boxes"/>).</param>
     public FixedColliderGrid(ReadOnlySpan<FixedAabb> boxes) {
-        var cells = new Dictionary<(int X, int Z), List<int>>();
+        var cells = new Dictionary<(long X, long Z), List<int>>();
         var unbounded = new List<int>();
 
         for (var index = 0; (index < boxes.Length); index++) {
             ref readonly var box = ref boxes[index];
 
-            if (box.IsEverywhere) {
-                unbounded.Add(item: index);
+            // An empty box meets nothing, so it joins no cell; any box the grid cannot hold in its cell limit (the
+            // whole world's included) joins every query.
+            if (box.IsEmpty) {
                 continue;
             }
-            var range = CellRange(box: in box);
-
-            if (CellCount(range: range) > CellLimit) {
+            if (!TryCellRange(box: in box, range: out var range)) {
                 unbounded.Add(item: index);
                 continue;
             }
@@ -47,7 +46,7 @@ public sealed class FixedColliderGrid {
                 }
             }
         }
-        m_cells = new Dictionary<(int X, int Z), int[]>(capacity: cells.Count);
+        m_cells = new Dictionary<(long X, long Z), int[]>(capacity: cells.Count);
         foreach (var (cell, list) in cells) {
             m_cells.Add(key: cell, value: [.. list]);
         }
@@ -61,14 +60,14 @@ public sealed class FixedColliderGrid {
     /// <param name="region">The region a query's body stays inside.</param>
     /// <param name="skin">The contact skin a collider acts across.</param>
     /// <param name="scratch">The caller's list the indices are written into; the result reads it until the next call.</param>
-    /// <returns>The candidates, or the default value (every collider) when the region spans more than
-    /// <see cref="CellLimit"/> cells.</returns>
+    /// <returns>The candidates, or the default value (every collider) when the region is empty, the whole world, or
+    /// spans more than <see cref="CellLimit"/> cells.</returns>
     public FixedColliderCandidates Candidates(ReadOnlySpan<FixedAabb> boxes, FixedAabb region, FixedQ4816 skin, List<int> scratch) {
         ArgumentNullException.ThrowIfNull(argument: scratch);
+        if (region.IsEmpty || region.IsEverywhere) { return default; }
         var reach = region.Grow(margin: skin);
-        var range = CellRange(box: in reach);
 
-        if (CellCount(range: range) > CellLimit) { return default; }
+        if (!TryCellRange(box: in reach, range: out var range)) { return default; }
         scratch.Clear();
         foreach (var index in m_unbounded) {
             if (boxes[index].Intersects(other: in reach)) {
@@ -95,10 +94,18 @@ public sealed class FixedColliderGrid {
         return new FixedColliderCandidates(indices: span[..count], region: region);
     }
 
-    // The cells a world-axis box covers, inclusive.
-    private static (int X0, int X1, int Z0, int Z1) CellRange(in FixedAabb box) =>
-        (((int)(box.Minimum.X.Value >> CellShift)), ((int)(box.Maximum.X.Value >> CellShift)),
-         ((int)(box.Minimum.Z.Value >> CellShift)), ((int)(box.Maximum.Z.Value >> CellShift)));
-    private static long CellCount((int X0, int X1, int Z0, int Z1) range) =>
-        (((((long)range.X1) - range.X0) + 1L) * ((((long)range.Z1) - range.Z0) + 1L));
+    // The cells a world-axis box covers, inclusive, on the full raw carrier: a cell coordinate is the raw shifted down,
+    // never narrowed, so no box wraps to another cell. False for a box no cell range of at most CellLimit cells holds
+    // (an inverted one included); each axis's span is bounded before the two are multiplied, so the product cannot wrap,
+    // and a range never ends past long.MaxValue >> CellShift, so its loop's increment cannot wrap either.
+    private static bool TryCellRange(in FixedAabb box, out (long X0, long X1, long Z0, long Z1) range) {
+        range = ((box.Minimum.X.Value >> CellShift), (box.Maximum.X.Value >> CellShift),
+            (box.Minimum.Z.Value >> CellShift), (box.Maximum.Z.Value >> CellShift));
+
+        var spanX = ((Int128)range.X1 - range.X0);
+        var spanZ = ((Int128)range.Z1 - range.Z0);
+
+        return ((spanX >= 0) && (spanZ >= 0) && (spanX < CellLimit) && (spanZ < CellLimit) &&
+            (((spanX + 1) * (spanZ + 1)) <= CellLimit));
+    }
 }

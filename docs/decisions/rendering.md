@@ -722,6 +722,16 @@ bookmark can use the same placement as its subject. The simulation resolves
 the frame in fixed point through `WorldPlacementFrameCompilation`. A spatial
 volume with `CarriesBodies` carries travellers standing inside it.
 
+An attachment contributes only while its carrier is active. The creation
+packer and both paths through `WorldRigidAssets.PackRiding` ask
+`WorldAttachedPose.IsRiding`. A missing carrier empties the rigid copy's draw
+range. The copy stays subscribed so it can reappear. The body journal covers
+pose and activity, the appearance journal covers a placement's occupant,
+and the state row versions cover the carrier cell and every document
+binding on the attachment. On the authority `WorldPlacementAttachment`
+caches the fixed conversion of a literal offset. For a bound offset it
+converts the current value when contact or gravity resolves the pose.
+
 `WorldSolidField` groups static solids under the nearest moving frame. Its
 distance grid and exact query program stay in local coordinates.
 `WorldColliderSet` publishes the posed analytic colliders to navigation.
@@ -862,8 +872,15 @@ sign with its scope.
   A screen's light is eased to exactly zero at its range, sized from its peak
   luminance as a point light's is, so a view past the range shows none of it.
   Emission moves a scope's lighting revision, not its revision, since no pose
-  changed. The whole view signs with its scopes' revisions in place of the
-  residency's.
+  changed.
+- **A standing view.** `SdfWorldPasses` keeps the pass signatures of each
+  instance's last submission. `PassesStand` asks the same `PassInputs` as
+  recording for every part, including conditional passes and the optical
+  tail. A missing signature requires recording. `Entry.Fit` selects the
+  captured camera once for constants, shadow layers and screen routing.
+  The image signature includes each sampled slot's producer or absence
+  and a value copy of the fitted sky parameters. The graph must still
+  vouch for every sampled publication.
 - **Where the guarantee stops.** A kernel that starts reading a transform slot
   for something that list does not name leaves a pass standing on a stale image,
   and nothing but that list catches it. An opening (a portal's window) shows
@@ -1483,6 +1500,12 @@ representative misses its tangent plane or turns too far from its normal.
 The group compacts those jobs by kind. Views applies the plane-aware 4×4
 window to the answers at the selected pixels.
 
+The occlusion taps read the mesh visibility target or one of its four
+reductions. The pyramid writer and reader use `sdfMeshPyramidLayout` to
+keep the first word and tile pitch of each level while checking which
+levels fit. Each tap still reconstructs the chosen pixel from its stored
+coordinates and ray distance.
+
 A shadow job selects one cascade, measures how much of the receiver's own
 plane to trust, and tests the shadow block. Lit and umbral jobs finish
 there. The others enter separate opaque and optical runs. Each entry names
@@ -1527,12 +1550,11 @@ skips extra taps below one pixel of spread, where hardware bilinear sampling on
 Rates and tap budgets live in `SdfSurfaceQuality` (`render.surface` and each
 quality preset's `surface` row in `worlds/standard/quality.puck`, packed into
 `passGroup.surfaceQuality`), never as shader constants, with neutral engine
-defaults (`SdfSurfaceQuality.Default`). Where the guarantee stops: a sub-pixel
-caster missed by surrounding reduced-rate search cells and not overlapping the
-receiver's center 2×2 quad waits for a neighboring pixel's filter window, and a
-curved inner glass interface behind a pane re-projects indirect light from the
-nearest interface's resolved probe slot rather than gathering a separate cell of
-the irradiance volume.
+defaults (`SdfSurfaceQuality.Default`). A caster smaller than the spacing
+of the samples can escape every tap at the elected receivers. The window
+can recover it only where a neighbouring job sampled it. A curved inner
+glass interface behind a pane re-projects indirect light from the nearest
+interface's resolved probe slot.
 
 ## A pixel walks the lights that reach it and that its probes see
 
@@ -1669,9 +1691,12 @@ selection can restart the cursor between directional and ranged lights.
 
 **What enforces it, and where that stops.** A tile can exclude only lights
 with zero share in every measured slot. An unanswered receiver disables
-this cull. The filter gets the received floor and slot reference together
-for each surrounding cell and each extra its pixels use. It takes one
-measured slot's zero-share IDs as candidates. Each other measured slot
+this cull. The probe writer marks the least luminous face of the packed
+cube, a positive measured weight and the presence of a listed zero share
+in the slot's state word. The filter needs one face per slot for its floor.
+A measured slot without a zero makes the intersection empty but still
+contributes its own floor. Otherwise the filter takes one measured slot's
+zero-share IDs as candidates. Each other measured slot
 checks those IDs in ascending order with the same cursor as the light walk
 (`sdfViewsListFind`). An absent ID, including one past the slot's capacity,
 keeps the light. The tile folds the votes separately from the candidate

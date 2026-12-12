@@ -344,7 +344,10 @@ public sealed class WorldPoseEffect : WorldFactEffect {
     /// <param name="keyFrom">The addressed body's live indirection, or <see langword="null"/>.</param>
     /// <param name="pose">The literal pose, or <see langword="null"/>.</param>
     /// <param name="describe">The authored spelling, for the rules read-back.</param>
-    public WorldPoseEffect(string spawnPoint, int index, CompiledCellRef? keyFrom, CompiledWorldPose? pose, string describe) : base(describe: describe, reach: WorldDisclosureReach.Bodies) {
+    /// <param name="keepVelocity">Whether the body keeps its velocity through the jump rather than arriving at
+    /// rest.</param>
+    public WorldPoseEffect(string spawnPoint, int index, CompiledCellRef? keyFrom, CompiledWorldPose? pose, string describe, bool keepVelocity = false) : base(describe: describe, reach: WorldDisclosureReach.Bodies) {
+        KeepVelocity = keepVelocity;
         Index = index;
         KeyFrom = keyFrom;
         Pose = pose;
@@ -369,6 +372,8 @@ public sealed class WorldPoseEffect : WorldFactEffect {
     public CompiledWorldPose? Pose { get; }
     /// <summary>Gets the spawn point's id, or empty for a literal pose.</summary>
     public string SpawnPoint { get; }
+    /// <summary>Gets whether the body keeps its velocity through the jump; by default it arrives at rest.</summary>
+    public bool KeepVelocity { get; }
     /// <inheritdoc/>
     public override bool SubmitsMutation => false;
 

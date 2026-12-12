@@ -259,7 +259,7 @@ public static partial class SdfFrameBlock {
     }
     /// <summary>Writes the pass's row of the work counters into its pass block (<see cref="ShaderWorkCounters.Row"/>),
     /// which <see cref="Write"/> leaves alone: the row names the pass, never what the view renders from, so a view's
-    /// signature (<see cref="SdfWorldTables.ViewSignature"/>) never reads it.</summary>
+    /// signature never reads it.</summary>
     /// <param name="block">The pass block, at least <see cref="SizeBytes"/> bytes.</param>
     /// <param name="row">The pass's row.</param>
     public static void WriteWorkCounterRow(Span<byte> block, uint row) =>

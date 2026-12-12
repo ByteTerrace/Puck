@@ -340,7 +340,8 @@ void sdfProbeStoreJob(SdfProbeJob job, SdfMeshProbes probes, ViewportData view, 
     if (job.extra != 0u) {
         slot = sdfViewsProbePoolSlot(firstExtra + (job.extra - 1u));
     }
-    sdfViewsProbesStoreSlot(slot, probes, ((job.extra == 0u) ? sdfViewsProbeRecordState(job.place, extras) : 0u), low, high);
+    uint state = job.extra == 0u ? SdfViewsProbePresent | (extras << SdfViewsProbeExtraShift) : 0u;
+    sdfViewsProbesStoreSlot(slot, probes, state, low, high);
 }
 // The share, zero to one, with which a receiver blends the gather of a representative of one of the four cells about it,
 // which it lies at `offset` from: by how far it stands off the representative's tangent plane and how far their normals

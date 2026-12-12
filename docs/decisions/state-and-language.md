@@ -2615,7 +2615,7 @@ its collider is its kit's, so nothing a hidden cell picks moves the
 simulation. `WorldPlacementAudiences.Varies` counts a responding row over a
 withholding row as varying. A rigid attached face draws as a riding copy
 (`WorldRigidAssets.Rides`), one copy for each audience a shared residency
-serves, each tagged with its audience at placement and at every frame's pack
+serves. Each pack preserves the placement's audience tag on the copy
 (`WorldRigidAssets.PackRiding`), so a viewer overlaid on another's residency
 draws its own face and never the host's. The setup is the seat's too: a side's
 swaps and, while it arranges, its cursor are rows its seat alone reads, and the

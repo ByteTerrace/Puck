@@ -187,7 +187,8 @@ float3 sdfSurfaceRayAt(SdfSurfaceRays rays, float2 coordinate) {
     return ((rays.base + ((coordinate.x + 0.5) * rays.stepX)) + ((coordinate.y + 0.5) * rays.stepY));
 }
 
-float sdfMeshAmbient(ViewportData view, uint2 pixel, float3 surfacePoint, float3 normal, float t, float pixelFootprint, uint sampleCount, uint pyramidLevels) {
+float sdfMeshAmbient(ViewportData view, uint2 pixel, float3 surfacePoint, float3 normal, float t, float pixelFootprint,
+    uint sampleCount, SdfSurfaceRays rays, SdfMeshPyramidLayout pyramid) {
     float3 rayDir = normalize(surfacePoint - view.position.xyz);
     float forward = (t * dot(rayDir, view.forward.xyz));
     float footprint = (pixelFootprint * forward);
@@ -203,9 +204,7 @@ float sdfMeshAmbient(ViewportData view, uint2 pixel, float3 surfacePoint, float3
     float inverseRadius2 = (1.0 / (radius * radius));
     float2 pattern = sdfMeshPattern(pixel);
     float rotation = (pattern.x * 6.2831853);
-    uint2 extent = worldViewDims(view);
-    float2 dims = float2(extent);
-    SdfSurfaceRays rays = sdfSurfaceRaysOf(view, extent);
+    float2 dims = float2(worldViewDims(view));
     float occlusion = 0.0;
 
     [loop]
@@ -224,14 +223,14 @@ float sdfMeshAmbient(ViewportData view, uint2 pixel, float3 surfacePoint, float3
             float read = 0.0;
 
             if ((index < sampleCount) && all(tap >= 0.0) && all(tap < dims)) {
-                uint level = min(uint(max((int(firstbithigh(uint(reach))) - int(SdfMeshAoPyramidShift)), 0)), pyramidLevels);
+                uint level = min(uint(max((int(firstbithigh(uint(reach))) - int(SdfMeshAoPyramidShift)), 0)), pyramid.levels);
 
                 if (level == 0u) {
                     float4 texel = meshVisibility.Load(int3(int2(tap), 0));
 
                     read = ((texel.y >= 1.0) ? texel.x : 0.0);
                 } else {
-                    uint word = sdfMeshPyramidWord(extent, level, (uint2(tap) >> level));
+                    uint word = sdfMeshPyramidWord(pyramid, level, (uint2(tap) >> level));
                     uint at = sdfMeshPyramid[word + 1u];
 
                     read = asfloat(sdfMeshPyramid[word]);
@@ -1282,7 +1281,7 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
 
         sdfMeshPyramid.GetDimensions(pyramidWords, pyramidStride);
 
-        uint pyramidLevels = sdfMeshPyramidLevelsWithin(extent, pyramidWords);
+        SdfMeshPyramidLayout pyramid = sdfMeshPyramidLayout(extent, pyramidWords);
         uint waveLanes = WaveGetLaneCount();
         uint ambientJobs = sdfSurfaceJobCounts[SdfSurfaceKindAmbient];
         uint firstRoleJobs = sdfSurfaceJobCounts[1u];
@@ -1313,7 +1312,7 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
 
                 if (kind == SdfSurfaceKindAmbient) {
                     float answer = sdfMeshAmbient(view, atPixel, atPoint, normalize(sdfSurfaceNormalOf(sdfSurfaceNormals[at])), (atDepth * length(atRay)),
-                        pixelFootprint, aoSamples, pyramidLevels);
+                        pixelFootprint, aoSamples, rays, pyramid);
 
                     InterlockedOr(sdfSurfaceAnswers[SdfSurfaceAnswerAmbient + at], (f32tof16(answer) & 0xFFFFu));
                 } else {

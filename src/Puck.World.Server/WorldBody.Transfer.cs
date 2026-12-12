@@ -299,7 +299,7 @@ public sealed partial class WorldBody {
         }
     }
     /// <summary>Reapplies a captured <see cref="WorldBodyTransferState"/> — the abort/refire invariant's own ordering: call
-    /// this after a hard-teleport commit (<see cref="Pose(FixedVector3, FixedQ4816, FixedQ4816, FixedQ4816)"/>, which
+    /// this after a hard-teleport commit (<see cref="Pose(FixedVector3, FixedQ4816, FixedQ4816, FixedQ4816, bool)"/>, which
     /// routes through <see cref="CommitTeleport"/> and zeroes velocity/overlay/the previous-position anchor exactly
     /// like any other hard pose write), never before — restoring perceivable dynamic state is only meaningful once the
     /// discontinuity itself has already collapsed the stale carries a fresh construction never had in the first
@@ -597,7 +597,7 @@ public sealed partial class WorldBody {
         CarriedBy: m_carriedByIndex
     );
     /// <summary>Restores a previously captured integration residue onto this body — called after
-    /// <see cref="Pose(FixedVector3, FixedQ4816, FixedQ4816, FixedQ4816)"/> has already set position/orientation and
+    /// <see cref="Pose(FixedVector3, FixedQ4816, FixedQ4816, FixedQ4816, bool)"/> has already set position/orientation and
     /// after <see cref="ApplyTransferState"/> has already set the rest of the live state, so this call's own writes
     /// are never overwritten by an earlier restore step. The captured contact-field observation is restored as the
     /// number it was: the residue is a same-process snapshot, and a checkpoint restore rebases that process-local

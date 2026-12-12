@@ -425,6 +425,9 @@ public sealed partial class SdfFieldEvaluator {
             var distance = FixedQ4816.MaxValue;
 
             foreach (var region in mask.Regions) {
+                // A region the point stands past its band's end from cannot lower the weight (ReliefRegionFixed.Far).
+                if (region.Far(q: q)) { continue; }
+
                 var u = new FixedVector3(
                     X: FixedQ4816.FromRawBits(value: unchecked((q.X.Value - region.Origin.X.Value))),
                     Y: FixedQ4816.FromRawBits(value: unchecked((q.Y.Value - region.Origin.Y.Value))),

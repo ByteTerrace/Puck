@@ -159,9 +159,8 @@ public sealed partial class SdfPassResidencyLawTests : SdfWorldPassesTestBase {
             expected: followsInPlace
         );
 
-        // A view index change must invalidate this instance's rendered binding even if another view already rendered
-        // the destination signature. Rendering the new index restores cadence without rebuilding the passes.
-        other.MarkRendered(view: 1);
+        // A view index change invalidates this instance's rendered binding. Rendering the new index
+        // restores cadence without rebuilding the passes.
         var beforeView = passes.CounterOf(instance: SdfTestView.Instance)!.Revision;
 
         resolvedView = 1;

@@ -9139,19 +9139,38 @@ export type WorldEffectPlanarImpulse = {
 };
 
 /**
- * Teleports a world-addressed body to a spawn point or a literal position.
+ * Teleports a world-addressed body to a spawn point or a literal position. The body arrives at rest unless KeepVelocity carries its velocity, in world axes, through the jump.
  */
 export type WorldEffectPose = {
   $type?: "pose";
   /**
-   * A row name or literal key as plain text, or an object identifying a reserved channel, lexical pool field, or static pool field.
+   * The addressed body.
    */
   key: StateChannelRefNonNullable;
+  /**
+   * The spawn point the body arrives at, or null for a literal pose.
+   */
   spawnPoint?: string | null;
+  /**
+   * The literal position, in metres, or null for a spawn point.
+   */
   position?: DocumentVector3;
+  /**
+   * The literal pose's yaw, in degrees.
+   */
   yawDegrees?: number;
+  /**
+   * The literal pose's pitch, in degrees.
+   */
   pitchDegrees?: number;
+  /**
+   * The literal pose's roll, in degrees.
+   */
   rollDegrees?: number;
+  /**
+   * Whether the body keeps its velocity through the jump.
+   */
+  keepVelocity?: boolean;
 };
 
 /**
@@ -9195,6 +9214,10 @@ export type WorldEffectPoseCell = {
    * The yaw a teleport turns the body to, in degrees relative to the pose's frame (the named placement's composed yaw, or the anchored topology's yaw when Frame is null), or null to keep the body's own yaw. A glide keeps the body's attitude and ignores it.
    */
   yawDegrees?: number | null;
+  /**
+   * Whether a teleport carries the body's velocity, in world axes, through the jump; by default a body set down by a teleport arrives at rest, as every arrival does. A glide keeps its velocity anyway.
+   */
+  keepVelocity?: boolean;
 };
 
 /**

@@ -288,7 +288,7 @@ uint sdfInstanceCountClamped() {
 // A generalized ellipsoid (SdfShapeType.Superellipsoid). data0 = (radiusX, radiusY, radiusZ,
 // exponent e in [2, 8]); data1 = (smooth [ISA-wide], 1/radiusX, 1/radiusY, 1/radiusZ [host-baked]). e = 2 is the
 // ellipsoid — the ISA's one ellipsoid spelling — and runs a pow-free fast path (the scaled L2 gauge); any other exponent
-// takes the general power path.
+// takes the general power path. Either reads the greater of its gauge and the distance to the box of its radii.
 // A validated convex polygon (SdfShapeType.ConvexPolygon) — the 2D-primitive family's lane layout,
 // but its profile is a vertex list too large to pack inline: data0.x = asfloat(packed uint (tableOffset << 5) |
 // (vertexCount - 1)), data0.w = lift amount; data1 = (smooth [ISA-wide], lift mode, cap chamfer, edge-rounding radius). The

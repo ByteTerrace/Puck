@@ -103,16 +103,17 @@ precise float sdfClampSuperellipsoidNorm(float approximate, float norm, float ex
 precise float sdfSuperellipsoid(float3 p, float3 radii, float3 inverseRadii, float exponent) {
     precise float minRadius = min(radii.x, min(radii.y, radii.z));
     precise float3 absolute = abs(p);
+    precise float box = sdfBoxDistance((absolute - radii));
     precise float3 q = float3((absolute.x * (minRadius * inverseRadii.x)), (absolute.y * (minRadius * inverseRadii.y)), (absolute.z * (minRadius * inverseRadii.z)));
-    if ((exponent == 2.0)) { return (length(q) - minRadius); }
+    if ((exponent == 2.0)) { return max((length(q) - minRadius), box); }
     precise float m = max(q.x, max(q.y, q.z));
-    if ((m <= 0.0)) { return (-minRadius); }
+    if ((m <= 0.0)) { return max((-minRadius), box); }
     precise float ux = pow((q.x / m), exponent);
     precise float uy = pow((q.y / m), exponent);
     precise float uz = pow((q.z / m), exponent);
     precise float norm = (m * pow(((ux + uy) + uz), (1.0 / exponent)));
-    if (((2.0 < exponent) && (exponent <= 3.0))) { return (sdfClampSuperellipsoidNorm(norm, length(q), exponent) - minRadius); }
-    return (norm - minRadius);
+    if (((2.0 < exponent) && (exponent <= 3.0))) { return max((sdfClampSuperellipsoidNorm(norm, length(q), exponent) - minRadius), box); }
+    return max((norm - minRadius), box);
 }
 
 precise float3 sdfBezierPoint(float3 a, float3 b, float3 c, float t) {

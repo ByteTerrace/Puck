@@ -67,6 +67,27 @@ settled and moving windows, with the same scale and topology.
    no spill, and registers no higher than at `interval` 1. The survey's tail
    runs one barrier where the occlusion or shadows fenced and two only where
    neither ran one.
+5. *Check the filter where every tile shades.* Take it under
+   `world.views-rate 1` and first match the two bin counts. At the gallery
+   spawn on the RTX 4070 at 2560×1440, look for `views-filter` plus
+   `views-bins` below 1.6 ms. Compare the sum including `surface` and `views`
+   too. Include `views-probes` when judging the dimmest-face lookup. Use the
+   same settled camera and day, then repeat in motion and in the mirror.
+   Compare the light lists, shares, packed ink, filtered shadows and tint by
+   tile on both backends. Include ties at creases, portal cuts, glass, pool
+   exhaustion and the night arcade. Compare 16 lanes with 64 over the same
+   sixteen points, including partial groups on both wave sizes. Read the
+   [work rows](../rendering/sdf/handbook/frame-rendering.md#temporal-reconstruction)
+   and check the live units' registers, spills and group memory.
+6. *Attribute the surface pass at the stations.* Separate ambient taps,
+   shadow classification, blocker search, filtering and record writes on
+   one settled view. Match `ambient-jobs`, `shadow-jobs`, `opaque-filter`
+   and `optical-filter`. Divide the pass's steps by the search tap count
+   to see how many filters still need blocker distances. Compare the
+   visibility, coverage and transmitted colour before the window. Include
+   contact shadows, cascade crossings, moving light, odd image sizes and
+   a pyramid with missing levels. Check the time of the pyramid writer
+   alongside the surface reader.
 
 What a held tile still reads late, each to be closed at its cause:
 
@@ -245,8 +266,23 @@ most for the least risk, each with its check:
    only its own parity's buffers. Look latency stays one frame; world state
    becomes two. *Check:* `host.frames` produce falls to the larger of capture
    plus pack and prepare plus record, rather than their sum.
-8. **A recording that costs what changed in its commands.** Most frames a pass
-   records the commands it recorded the last time its ring slot came round,
+8. **A recording that costs what changed in its commands.** Start here
+   for the level-three portals. In the warm chapter the frame thread spent
+   more time in `RenderWaves` than in capture. The recording jobs and their
+   joins are work a pipeline would still pay. The profile covers the whole
+   wave, so the saving from keeping commands remains to be measured.
+
+   **First slice.** Read the warm chapter's recorded passes, jobs and
+   dispatches before starting. After the slot fence retires, have the
+   views pass's decision produce the dispatch and binds once. Keep the list
+   across changes to buffer contents. A different pipeline, descriptor
+   write, pushed word or argument range makes that slot record again.
+   Acquire the current frame's leases and write its block on both paths.
+   Count lists eligible for reuse and reads that forced a fresh recording
+   before extending this to joints.
+
+   Most frames a pass records the commands it recorded the last time its
+   ring slot came round,
    and only the buffers they read have changed. Both backends can run a closed
    list again: Vulkan begins every list with no one-time flag and resets it
    only at its next begin (`VulkanNativeCommandBufferRecordingApi.BeginCommandBuffer`),

@@ -190,6 +190,9 @@ public sealed partial class WorldPopulation {
         // The sections the partition's steps copied aside this tick, and their bytes (WorldBodyWork.StepSaves).
         public long Saves;
         public long SavedBytes;
+        // The Stopwatch ticks the partition's latest move took: the weight the next move fork cuts its jobs by
+        // (PartitionRuns.CutByWeight). A scheduling reading only: a fork and a serial pass step the same bodies alike.
+        public long MoveTicks;
 
         // Whether a fork runs the partition, so its bodies report through its log and step outside the kit transaction.
         public bool Forked => Work.Partitioned;
@@ -242,7 +245,10 @@ public sealed partial class WorldPopulation {
                         owner.SteerKitPartition(partition: kit);
                         break;
                     default:
+                        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+
                         owner.MoveKitPartition(contactFieldVersion: ContactFieldVersion, partition: kit, tick: Tick);
+                        kit.MoveTicks = (System.Diagnostics.Stopwatch.GetTimestamp() - started);
                         break;
                 }
             }
@@ -269,6 +275,29 @@ public sealed partial class WorldPopulation {
             Jobs = (job + 1);
             JobStarts[Jobs] = partitions.Count;
         }
+        // Cuts the move fork's partitions into runs of at least a paying weight each (PartitionRuns.PayingTicks), weighed
+        // by each partition's latest measured move, at most jobs of them; a partition never measured weighs one paying
+        // share, so new work forks until it is read. Answers how many jobs it cut; one runs inline.
+        public int PlanByCost(int jobs) {
+            var partitions = Partitions;
+            var weights = (m_weights.Length >= partitions.Count) ? m_weights : (m_weights = new long[partitions.Count]);
+            var ends = (m_ends.Length >= partitions.Count) ? m_ends : (m_ends = new int[partitions.Count]);
+
+            for (var at = 0; (at < partitions.Count); at++) {
+                weights[at] = ((partitions[at].MoveTicks > 0L) ? partitions[at].MoveTicks : PartitionRuns.PayingTicks);
+            }
+
+            var runs = PartitionRuns.CutByWeight(ends: ends, limit: Math.Max(val1: jobs, val2: 1), target: PartitionRuns.PayingTicks,
+                weights: weights.AsSpan(start: 0, length: partitions.Count));
+
+            if (JobStarts.Length < (runs + 1)) { JobStarts = new int[(runs + 1)]; }
+            JobStarts[0] = 0;
+            for (var run = 0; (run < runs); run++) { JobStarts[(run + 1)] = ends[run]; }
+            Jobs = runs;
+            return runs;
+        }
+        private long[] m_weights = [];
+        private int[] m_ends = [];
         // The bodies a partition brings to the fork's phase.
         private int Bodies(KitPartition partition) => ((Phase == KitPhase.Plan) ? partition.PlanCount : partition.Count);
     }
@@ -482,10 +511,7 @@ public sealed partial class WorldPopulation {
             foreach (var partition in m_activeKitPartitions) { AdmitObservations(partition: partition, tick: tick); }
             AdmitObservations(partition: serial, tick: tick);
         }
-        var moveWork = MoveWork();
-
-        ForkKitPartitions(bodies: m_kitMoves, jobs: jobs, partitions: m_activeKitPartitions, phase: KitPhase.Move, run: run,
-            costly: (m_kitMoveWork >= KitForkWork));
+        ForkKitPartitions(bodies: m_kitMoves, jobs: jobs, partitions: m_activeKitPartitions, phase: KitPhase.Move, run: run);
 
         var steered = 0;
         var moved = 0;
@@ -505,36 +531,25 @@ public sealed partial class WorldPopulation {
         WorldBodyWork.Process.Add(amount: steered, kind: WorldBodyWork.LocalSteers);
         WorldBodyWork.Process.Add(amount: m_activeKitPartitions.Count, kind: WorldBodyWork.KitPartitions);
         MoveKitPartition(contactFieldVersion: contactFieldVersion, partition: serial, tick: tick);
-        m_kitMoveWork = (MoveWork() - moveWork);
         WorldBodyWork.Process.Add(amount: (saves + serial.Saves), kind: WorldBodyWork.StepSaves);
         WorldBodyWork.Process.Add(amount: (savedBytes + serial.SavedBytes), kind: WorldBodyWork.StepSavedBytes);
         BodyAdvances += (moved + serial.Moved);
         BodySteers += (steered + serial.Steered);
         WorldBodyWork.Process.Add(amount: (moved + serial.Moved), kind: WorldBodyWork.Advances);
     }
-    // The bodies below which a phase runs its partitions on this thread: fewer than that, waking a worker and joining it
-    // costs as much as the steps it would take away.
+    // The bodies below which the plan and steer phases run their partitions on this thread: fewer than that, waking a
+    // worker and joining it costs as much as the steps it would take away. The move phase weighs its partitions by what
+    // their moves measured instead (KitPartitionRun.PlanByCost), since a few bodies on relieved ground cost the frame
+    // thread what hundreds on plain colliders do.
     private const int KitForkBodies = 64;
-    // The field evaluations (samples and bounds walks) a move phase spends at which it forks however few bodies move: a
-    // few bodies on relieved ground cost the frame thread as much as hundreds on plain colliders, and a fork's wake and
-    // join is a few such evaluations. Read off the previous tick's move, which the next one mostly repeats.
-    private const long KitForkWork = 512L;
     // How many jobs a fork hands out per worker, so a slow job leaves others to balance against.
     private const int KitJobsPerWorker = 2;
 
-    // The field evaluations the last tick's move phase spent (MoveWork), which decide whether this tick's forks.
-    private long m_kitMoveWork;
-
-    // The field evaluations every contact solve in the process has spent so far: read before and after a move phase.
-    // A scheduling signal only, never state: a fork and a serial pass step the same bodies to the same state.
-    private static long MoveWork() =>
-        (Puck.Physics.FixedStaticContactWork.Process.Read(kind: Puck.Physics.FixedStaticContactWork.FieldSamples) +
-        Puck.Physics.FixedStaticContactWork.Process.Read(kind: Puck.Physics.FixedStaticContactWork.FieldBounds));
-
-    // One fork of a phase over its partitions, cut into a few jobs; with no pool, a serial one or too few bodies (unless
-    // the phase is costly), every partition runs here in order. Either way each partition runs once, writing only what
-    // it owns.
-    private void ForkKitPartitions(JobPool? jobs, KitPartitionRun run, KitPhase phase, List<KitPartition> partitions, int bodies, bool costly = false) {
+    // One fork of a phase over its partitions, cut into a few jobs; with no pool, a serial one, too few bodies for the
+    // plan or steer phase, or a move whose measured partitions do not pay for a second job, every partition runs here in
+    // order. Either way each partition runs once, writing only what it owns, so the choice is a scheduling one and
+    // reads the wall clock freely.
+    private void ForkKitPartitions(JobPool? jobs, KitPartitionRun run, KitPhase phase, List<KitPartition> partitions, int bodies) {
         if (partitions.Count == 0) {
             return;
         }
@@ -545,7 +560,17 @@ public sealed partial class WorldPopulation {
         m_partitioned = true;
         using var navigation = m_navigation.EnterReadOnly();
         try {
-            if ((jobs is null) || jobs.Serial || ((bodies < KitForkBodies) && !costly)) {
+            if ((jobs is null) || jobs.Serial) {
+                run.Plan(jobs: 1);
+                run.Run(partition: 0);
+            } else if (phase == KitPhase.Move) {
+                if (run.PlanByCost(jobs: (jobs.Workers.Count * KitJobsPerWorker)) <= 1) {
+                    run.Run(partition: 0);
+                } else {
+                    jobs.Fork(body: run, jobClass: JobClass.Tick, partitions: run.Jobs);
+                    WorldBodyWork.Process.Add(amount: 1, kind: WorldBodyWork.KitForks);
+                }
+            } else if (bodies < KitForkBodies) {
                 run.Plan(jobs: 1);
                 run.Run(partition: 0);
             } else {

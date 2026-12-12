@@ -523,16 +523,17 @@ public sealed partial class SdfFieldEvaluator {
             return null;
         }
 
-        var minimum = Math.Min(val1: bx.Lower.Value, val2: Math.Min(val1: by.Lower.Value, val2: bz.Lower.Value));
-        var maximum = Math.Max(val1: bx.Upper.Value, val2: Math.Max(val1: by.Upper.Value, val2: bz.Upper.Value));
-        var minimumReach = Math.Min(val1: bx.Upper.Value, val2: Math.Min(val1: by.Upper.Value, val2: bz.Upper.Value));
-        // E: SuperellipsoidScaledRatio rounds the exact p*s/r once, to nearest, at most half a raw; one whole raw outward.
+        // The field is at least the exact distance to the box of its radii (SdfFieldFormulas.Superellipsoid), which is at
+        // least |p| less the box's half-diagonal, the radii's greatest enclosures; the point side's box distance rounds
+        // its length once, within a raw, and every other step of it is exact, so four raws hold it.
+        var (ux, uy, uz) = (((double)bx.Upper), ((double)by.Upper), ((double)bz.Upper));
+
         return new LocalCertificate(
             BoxLoss: 0.0, BoxRadius: 0.0, Boxed: false,
             CenterX: 0.0, CenterY: 0.0, CenterZ: 0.0,
-            PointGain: ((((double)minimum) / maximum) / Sqrt3),
-            PointSlack: RawUnit,
-            Radius: (minimumReach * RawUnit)
+            PointGain: 1.0,
+            PointSlack: (4.0 * RawUnit),
+            Radius: (Math.Sqrt(d: (((ux * ux) + (uy * uy)) + (uz * uz))) * (1.0 + 1e-12))
         );
     }
     // SdfTrapezoidSolid's geometry, its profile T in the (x, y) plane of half-widths r1 below and r2 above and half-height

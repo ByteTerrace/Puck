@@ -262,7 +262,6 @@ public sealed partial class SdfWorldResidency {
         MeshPathBake.ForgetTables(tables: tables);
         m_probeTables = null;
         ForgetContent();
-        Array.Clear(array: m_renderedSignatures);
         // The clients unwind now, so the lighting's worker waiting on a job the given-back tables will never pump lets go
         // before the retirement disposes them.
         tables.GpuWork.StopClients();

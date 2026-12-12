@@ -32,6 +32,7 @@ A program is linked from retained segments, each emitted alone and kept until th
 - A segment states upper bounds for its stream lanes from its instructions as emitted (`SdfProgram.SegmentStartsOf`, `HeapVectorBoundOf`, `SdfAppearance.TailVectorsOf`). A new record kind in the field heap or the appearance heap is added to its bound in the same change, or the pack refuses the segment (`SdfProgram.Seats.Allocate`).
 - `world.budget` prints the proof on its render line: emissions (whole, standing), segments emitted, kept, dropped and settled, and the seats with their free runs. One body's form switch reads one segment emitted at admission, one dropped at release, and the whole count standing.
 - Before the emission, a change reconciles what it names. `WorldSceneEmitter.PrepareRegistrations` sorts what moved: a document component (the definition, its frames, a response, the code, a preview) reconciles every row and body (`WorldCreationInstances.Reconcile`); the audience overlays alone reconcile only the static copies (`WorldRigidAssets.PresentOverlays`), since nothing else reads them; a body component (the roster, the authority's declared set, the census's scales, cases and worker landings, the forms' drawn state) reconciles only the bodies the client's appearance journal (`IWorldStampSource.AppearanceChanges`) and the census name (`WorldBodyStampCensus.TryRefreshChanged`, `WorldCreationInstances.ReconcileBodies`). The pool's indexes are kept by entry (`Place`, `Vacate`, `Index`), so a new input a reconcile reads that no journal names must be added to a journal, or the narrow path misses it. `world.budget`'s stamp pool line counts the reconciles and the placements, bodies, registrations and rigid templates they visited (`WorldCreationInstances.ReconcileWork`); a suit switch reads the same counts in a lab and in the gallery. A pack visits only the registrations something woke (`WorldCreationInstances.Awake.cs`): `world.counters` names each cause as `sdf.creations.woken.*` (carried, bodies, state, every-pack, read-bodies, due, shown) and counts the packs that visited every entry as `sdf.creations.packs.whole`.
+- For a riding copy, collect bound rows from the attachment with `WorldStateDocumentValues.CollectReferencedRows` at placement. Keep the carrier subscription when `WorldAttachedPose.IsRiding` suppresses the draw. Check visits with `world.counters sdf.creations`.
 - What a form's registration derives from its creation and look is derived on a worker before the census stamps the body with it (`WorldLookCompositions.TryPrepared`, the one path for plain looks and compositions); the body keeps its old stamp meanwhile.
 
 ## Which dispatch owns the code
@@ -67,6 +68,8 @@ The upstream defects behind the NVIDIA Vulkan rules are in [NVIDIA Vulkan SPIR-V
 ## Performance and cost
 
 Use `world.gpu-timing`, `world.budget`, `world.residency`, and `host.memory owners` to find the work and charge. Use `world.counters` to compare the amount of work submitted at matching endpoints.
+
+Keep a view pass on `SdfViewRecorder`. Extend its own `SdfWorldTables.PassSignature` when its inputs change and `ReadSignatureOf` for sampled images. `SdfWorldPasses.PassesStand` replays those decisions for the submitted instance. Read the fitted `m_view.View` for constants and bindings.
 
 For a rare long frame:
 

@@ -3467,12 +3467,13 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   process account admitted against, and its `topology` object names the authority endpoint the seat's body stood in
   and whether that is `in-process` or `remote`. The profile is one of the report's conditions, so a comparison sets
   runs under different profiles apart.
-- **Pace.** A run is display-paced with the ordinary lighting budget; nothing in it pauses, settles or waits, and the run
-  turns lockstep presentation off at its start and records that it did. For a throughput reading, `--uncapped`
-  asks the windowed World for immediate presentation and unbounded pacing. The host waits for neither a timer
-  nor a refresh and uses no display grid. The lighting and render scale budgets stand, and the graph counts
-  content rates by elapsed presentation time. Device and swapchain backpressure still apply. The run records
-  `pacing` and `presentMode` in its conditions. Selecting immediate presentation alone keeps ordinary display pacing.
+- **Pace.** The host normally follows the display. The run turns lockstep presentation off and
+  records that it did. `--uncapped` requests immediate presentation for the window and removes
+  the timer and refresh waits only while the measured route records (`settled required`).
+  Boot and warm-up stay paced. Closing or stopping the recording restores pacing in the same
+  window. An iteration without a present always waits. During the recording the graph counts
+  content rates by elapsed presentation time. The lighting and render scale budgets stand.
+  Device and swapchain backpressure still apply. The report gives `pacing` and `presentMode`.
   `--timeout-seconds` (default 600) is the run's wall-time limit: a run that passes it, that `world.benchmark stop` ends,
   or whose World shuts down, drops its armed lines, lets go the controls its lines left held and writes a partial report
   that names the reason, lists every requested loop and marks each chapter ended, unfinished or unreached. The verb itself

@@ -1315,7 +1315,6 @@ public static class WorldBootComposition {
                 : null
             ),
             TargetRenderRate = hostSettings.TargetRenderRate,
-            UnboundedPresentation = hostSettings.UnboundedPresentation,
             Unpaced = inputs.Unpaced,
         });
         // --control: the operator's explicit launch-time opt-in to the endpoint world.control start opens; absent, it
