@@ -468,7 +468,7 @@ public sealed class DeliveryReviewLawTests {
     [Fact]
     public void AWholeCompositionAfterAHiddenOnlyInstallDeliversNothingTheRecipientIsNotShown() {
         // A hidden-only install whose cell brings a policy the store did not hold changes every audience's key, so the
-        // next move the recipient's identity follows (a write to a public row its presentation does not carry) is
+        // next move the recipient's identity follows (a cell added to a public row its presentation does not carry) is
         // composed whole. That composition shows the recipient nothing new and is owed no delivery, as in a world where
         // the install never happened.
         var pile = new WorldStateRow(Name: CellName.Parse("pile"), Kind: CellKind.Int, Cells: [new StateCell(CellName.Parse("top"), CellValue.Int(0))]);
