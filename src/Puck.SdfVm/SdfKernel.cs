@@ -61,6 +61,8 @@ public enum SdfKernel {
     /// <summary>The surface pass: every pixel's visibility record from the mesh target, screen-space occlusion and the
     /// shadow cascades, with no field query.</summary>
     Surface,
+    /// <summary>Compares thinned draw sizes between the current and preceding cameras of a view.</summary>
+    DrawThinning,
     /// <summary>The probe lookup: each cell's representative and each pixel's mix, every job a history entry serves
     /// resolved into its slot of the probe records views reads, and the rest listed for <see cref="ViewsProbeGathers"/>.</summary>
     ViewsProbes,

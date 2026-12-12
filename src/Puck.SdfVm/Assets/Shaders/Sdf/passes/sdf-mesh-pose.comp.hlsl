@@ -12,7 +12,13 @@
 static uint4 sdfPoseSet;
 #define SDF_POSE_OVERLAY sdfPoseSet
 #include "../isa/sdf-mesh.interface.hlsli"
-#include "../frame/sdf-mesh.hlsli"
+#include "../frame/sdf-mesh-previous-pose.hlsli"
+
+SdfMeshBendPose sdfPosedLean(uint record, SdfMeshPose pose, uint flow) {
+    float4 lanes = asfloat(uint4(sdfMeshPoseTable[flow + 1u], sdfMeshPoseTable[flow + 2u], sdfMeshPoseTable[flow + 3u], sdfMeshPoseTable[flow + 4u]));
+
+    return sdfMeshBendOf(record, pose, asfloat(sdfMeshPoseTable[flow]), lanes);
+}
 
 [numthreads(SDF_MESH_POSE_GROUP_SIZE, 1, 1)]
 void CSMain(uint lane : SV_GroupIndex, uint3 group : SV_GroupID) {
@@ -22,30 +28,39 @@ void CSMain(uint lane : SV_GroupIndex, uint3 group : SV_GroupID) {
 
     if (index >= count) { return; }
 
+    uint flow = (header + SDF_MESH_POSE_HEADER_WORDS);
+    uint priorFlow = (flow + SDF_MESH_POSE_FLOW_INPUT_WORDS);
+    uint poseSet = (pushedIndex.index >> SDF_MESH_LEVEL_SHIFT);
+    if (and(and((index == 0u), (lane == 0u)), (poseSet == 0u))) {
+        // Every bent row takes a new revision when this flow changes. The upload's read barrier orders the header
+        // and every updated row together, including when the standing ring writes its old buffer in place.
+        sdfMeshPosedRW[0u] = uint2(sdfMeshPoseTable[priorFlow], sdfMeshPoseTable[priorFlow + 1u]);
+        sdfMeshPosedRW[1u] = uint2(sdfMeshPoseTable[priorFlow + 2u], sdfMeshPoseTable[priorFlow + 3u]);
+        sdfMeshPosedRW[2u] = uint2(sdfMeshPoseTable[priorFlow + 4u], 0u);
+    }
     uint job = (sdfMeshPoseTable[header + 1u] + (index * SDF_MESH_POSE_JOB_WORDS));
 
     if (lane >= sdfMeshPoseTable[job + 2u]) { return; }
 
-    uint flow = (header + SDF_MESH_POSE_HEADER_WORDS);
-    uint set = ((flow + SDF_MESH_POSE_FLOW_WORDS) + (4u * (pushedIndex.index >> SDF_MESH_LEVEL_SHIFT)));
+    uint set = ((flow + SDF_MESH_POSE_FLOW_WORDS) + (4u * poseSet));
 
     sdfPoseSet = uint4(sdfMeshPoseTable[set], sdfMeshPoseTable[set + 1u], sdfMeshPoseTable[set + 2u], sdfMeshPoseTable[set + 3u]);
 
     if (sdfMeshPoseTable[job + 1u] == SDF_MESH_POSE_BEND_JOB) {
         uint record = sdfMeshRecord(sdfMeshPoseTable[job] + lane);
-        float4 lanes = asfloat(uint4(sdfMeshPoseTable[flow + 1u], sdfMeshPoseTable[flow + 2u], sdfMeshPoseTable[flow + 3u], sdfMeshPoseTable[flow + 4u]));
-        SdfMeshBendPose bend = sdfMeshBendOf(record, sdfMeshPoseOf(record), asfloat(sdfMeshPoseTable[flow]), lanes);
-        uint place = (2u * ((sdfPoseSet.w + sdfMeshPoseTable[job + 3u]) + lane));
+        uint place = sdfMeshPosedElement((sdfPoseSet.w + sdfMeshPoseTable[job + 3u]) + lane);
+        SdfMeshBendPose bend = sdfPosedLean(record, sdfMeshPoseOf(record), flow);
+        SdfMeshBendPose prior = sdfPosedLean(record, sdfMeshPreviousPoseOf(record), priorFlow);
 
         sdfMeshPosedRW[place] = asuint(bend.reach);
-        sdfMeshPosedRW[place + 1u] = uint2(0u, 0u);
+        sdfMeshPosedRW[place + 1u] = asuint(prior.reach);
         return;
     }
 
     float3 position, normal;
     sdfMeshDeformedVertexOf(sdfMeshRecord(sdfMeshPoseTable[job]), (sdfMeshPoseTable[job + 1u] + lane), position, normal);
 
-    uint element = (2u * ((sdfPoseSet.w + sdfMeshPoseTable[job + 3u]) + lane));
+    uint element = sdfMeshPosedElement((sdfPoseSet.w + sdfMeshPoseTable[job + 3u]) + lane);
 
     sdfMeshPosedRW[element] = asuint(position.xy);
     sdfMeshPosedRW[element + 1u] = uint2(asuint(position.z), sdfOctPackSigned16(normal, SDF_MESH_VERTEX_NORMAL_SCALE));

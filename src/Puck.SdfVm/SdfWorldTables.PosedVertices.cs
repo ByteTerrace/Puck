@@ -39,6 +39,7 @@ public sealed partial class SdfWorldTables {
     private uint[] m_poseSetWords = [];
     private uint[] m_poseJobWords = [];
     private readonly uint[] m_poseFlowWords = new uint[SdfMeshPosed.FlowWords];
+    private readonly uint[] m_consumedPoseFlow = new uint[SdfMeshPosed.FlowInputWords];
     private ulong m_poseProgramRevision = ulong.MaxValue;
     private IGpuBuffer? m_poseStore;
     private nint m_posePipeline;
@@ -79,10 +80,9 @@ public sealed partial class SdfWorldTables {
     /// places (<see cref="SdfMeshPosedRows.Stride"/>) as the latest staging laid them out. Read on the frame thread.</summary>
     public uint PosedVertices => m_posedVertices;
 
-    // The bytes a ring slot's posed vertices hold for the sets and stride laid: at least one vertex, so every set that
-    // binds them binds a buffer.
+    // The flow header and the bytes a ring slot's posed vertices hold for the sets and stride laid.
     private static ulong PosedBytes(int sets, uint vertices) =>
-        (((ulong)Math.Max(val1: 1L, val2: ((long)sets) * vertices)) * (SdfMeshPosed.VertexWords * sizeof(uint)));
+        (((2UL * SdfMeshPosed.PosedHeaderPairs) + (((ulong)sets) * vertices * SdfMeshPosed.VertexWords)) * sizeof(uint));
 
     // Whether a staged draw is posed: live (its entry shows its mesh), and skinning or displacing its mesh, the two
     // deformations the pose kernel runs (sdfMeshDeformedVertexOf), or bending it, whose lean the kernel samples
@@ -152,15 +152,11 @@ public sealed partial class SdfWorldTables {
 
         // The flow the leans are posed under: the frame's while any draw bends (SdfFrame.HasMeshBend), else zero, which
         // stands from staging to staging. A bent row's lean also reads its material's flow from the program words.
-        Span<uint> flow = stackalloc uint[SdfMeshPosed.FlowWords];
+        Span<uint> flow = stackalloc uint[SdfMeshPosed.FlowInputWords];
         var (clock, lanes) = (frame.HasMeshBend ? (SdfFrameBlock.FlowClockOf(frame: frame), SdfFrameBlock.WorldLanesOf(frame: frame)) : default);
 
-        flow[0] = BitConverter.SingleToUInt32Bits(value: clock);
-        flow[1] = BitConverter.SingleToUInt32Bits(value: lanes.X);
-        flow[2] = BitConverter.SingleToUInt32Bits(value: lanes.Y);
-        flow[3] = BitConverter.SingleToUInt32Bits(value: lanes.Z);
-        flow[4] = BitConverter.SingleToUInt32Bits(value: lanes.W);
-        if (!flow.SequenceEqual(other: m_poseFlowWords) || (m_programRevision != m_poseProgramRevision)) {
+        WritePoseFlow(words: flow, clock: clock, lanes: lanes);
+        if (!flow.SequenceEqual(other: m_poseFlowWords.AsSpan(start: 0, length: SdfMeshPosed.FlowInputWords)) || (m_programRevision != m_poseProgramRevision)) {
             m_posedRows.TouchAll(cause: SdfPoseCauses.Flow, rows: SdfPosedRowKind.Bent);
             flow.CopyTo(destination: m_poseFlowWords);
             m_poseProgramRevision = m_programRevision;
@@ -207,7 +203,7 @@ public sealed partial class SdfWorldTables {
         Span<uint> jobStart = [(uint)jobWord];
 
         _ = m_poseTableRegion.Write(offset: (((long)header + 1) * sizeof(uint)), bytes: MemoryMarshal.AsBytes(span: jobStart));
-        _ = m_poseTableRegion.Write(offset: (((long)flowWord) * sizeof(uint)), bytes: MemoryMarshal.AsBytes(span: flow));
+        _ = m_poseTableRegion.Write(offset: (((long)flowWord) * sizeof(uint)), bytes: MemoryMarshal.AsBytes(span: m_poseFlowWords.AsSpan()));
         _ = m_poseTableRegion.Write(offset: (((long)setWord) * sizeof(uint)), bytes: MemoryMarshal.AsBytes(span: setWords));
 
         var posedBytes = PosedBytes(sets: sets, vertices: m_posedVertices);
@@ -221,6 +217,32 @@ public sealed partial class SdfWorldTables {
             m_bindingRevision++;
         }
         PlacePosedBuffers(posedBytes: posedBytes);
+    }
+    private static void WritePoseFlow(Span<uint> words, float clock, System.Numerics.Vector4 lanes) {
+        words[0] = BitConverter.SingleToUInt32Bits(value: clock);
+        words[1] = BitConverter.SingleToUInt32Bits(value: lanes.X);
+        words[2] = BitConverter.SingleToUInt32Bits(value: lanes.Y);
+        words[3] = BitConverter.SingleToUInt32Bits(value: lanes.Z);
+        words[4] = BitConverter.SingleToUInt32Bits(value: lanes.W);
+    }
+
+    // Advance flow with the previous transforms. The consumed flow advances only after the upload reaches the queue.
+    // A held motion frame keeps both previous inputs. A pose or a previous-table advance can independently change
+    // the lean, even when the current flow stands.
+    private void PlanPreviousLeans(bool keepsMotion, bool stillOwed) {
+        if (keepsMotion || (m_poseHeader < 0)) { return; }
+
+        var previous = m_poseFlowWords.AsSpan(start: SdfMeshPosed.FlowInputWords, length: SdfMeshPosed.FlowInputWords);
+
+        if (!previous.SequenceEqual(other: m_consumedPoseFlow)) {
+            m_consumedPoseFlow.CopyTo(destination: previous);
+            var first = (m_poseHeader + PoseHeaderWords + SdfMeshPosed.FlowInputWords);
+
+            _ = m_poseTableRegion.Write(offset: (((long)first) * sizeof(uint)), bytes: MemoryMarshal.AsBytes(span: previous));
+            m_posedRows.TouchAll(cause: SdfPoseCauses.Flow, rows: SdfPosedRowKind.Bent);
+        } else if (stillOwed) {
+            m_posedRows.TouchAll(cause: SdfPoseCauses.Slots, rows: SdfPosedRowKind.Bent);
+        }
     }
     // Writes the pose table's per-row words: every one below the header when it moved (the words past the old header held
     // the old header, flow, sets and jobs), else those of the rows whose place changed since the last write.

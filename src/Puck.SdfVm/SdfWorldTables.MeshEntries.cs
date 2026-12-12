@@ -288,7 +288,7 @@ public sealed partial class SdfWorldTables {
         if (now.Glass && shows) { _ = m_glassIndices.Add(item: row); } else { _ = m_glassIndices.Remove(item: row); }
         m_glassDrawCount = ((uint)m_glassIndices.Count);
         NoteCaster(index: row, known: true, now: in now, previous: in was, stands: shows);
-        NoteBentRow(was: in was, now: in now);
+        NoteDrawDeformation(was: in was, now: in now);
         SdfMeshBox? boxBefore = null;
         var wasGlass = false;
         var wasLive = ((MotionSlotOf(in was) < 0) && !m_skinRows.ContainsKey(key: row) && SdfMeshRegion.ReadBox(entry: before, glass: out wasGlass, box: out boxBefore, record: record, transforms: m_motionTransforms));

@@ -162,6 +162,7 @@ public static partial class SdfWorldPackage {
             Written(element: ShaderValueType.Uint, name: GlassReflectionsWritten),
             // The world's shelter, which a glass program's surface.sheltered filters.
             MeshShadowCoverMember,
+            Read(element: ShaderValueType.Uint, name: DrawThinning),
             .. Tables,
         ];
     }
@@ -279,6 +280,7 @@ public static partial class SdfWorldPackage {
                         new ResourceReference(Name: Parts.ReflectionColor),
                         new ResourceReference(Name: Parts.HistoryColor, PreviousFrame: true),
                         new ResourceReference(Name: Parts.HistorySurface, PreviousFrame: true),
+                        new ResourceReference(Name: Parts.DrawThinning),
                     ]
                     : []);
 

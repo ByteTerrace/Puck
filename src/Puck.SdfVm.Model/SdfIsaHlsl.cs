@@ -554,12 +554,15 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_MESH_MOST_CLUSTER_LEVELS", value: SdfMeshRecord.MostClusterLevels);
         declarations.Section(title: "The posed vertices and their pose table (SdfMeshPosed).");
         declarations.Count(name: "SDF_MESH_POSED_VERTEX_WORDS", value: SdfMeshPosed.VertexWords);
+        declarations.Count(name: "SDF_MESH_POSED_HEADER_PAIRS", value: SdfMeshPosed.PosedHeaderPairs);
         declarations.Bits(name: "SDF_MESH_UNPOSED", value: SdfMeshPosed.Unposed);
         declarations.Count(name: "SDF_MESH_POSE_JOB_WORDS", value: SdfMeshPosed.JobWords);
         declarations.Count(name: "SDF_MESH_POSE_GROUP_SIZE", value: SdfMeshPosed.GroupSize);
         declarations.Bits(name: "SDF_MESH_POSED_BEND", value: SdfMeshPosed.BendFlag);
         declarations.Bits(name: "SDF_MESH_POSE_BEND_JOB", value: SdfMeshPosed.BendJob);
         declarations.Count(name: "SDF_MESH_POSE_FLOW_WORDS", value: SdfMeshPosed.FlowWords);
+        declarations.Count(name: "SDF_MESH_POSE_FLOW_INPUT_WORDS", value: SdfMeshPosed.FlowInputWords);
+        declarations.Count(name: "SDF_DRAW_THINNING_HEADER_WORDS", value: SdfWorldPackage.DrawThinningHeaderWords);
         declarations.Count(name: "SDF_MESH_POSE_HEADER_WORDS", value: SdfMeshPosed.HeaderWords);
         declarations.Section(title: "The still words (SdfMeshStill).");
         declarations.Count(name: "SDF_MESH_STILL_DRAWS", value: SdfMeshStill.Draws);

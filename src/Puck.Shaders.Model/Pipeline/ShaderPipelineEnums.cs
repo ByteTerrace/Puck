@@ -118,4 +118,6 @@ public enum ShaderPipelineCountBasis : byte {
     /// <summary>Per word of one viewport's light-index pool in a binned view's shade bins, as the host fits it to the words
     /// the pool's tiles last asked for.</summary>
     ShadeLightPool = 14,
+    /// <summary>Per 32 provisioned mesh draw rows, rounded up.</summary>
+    MeshDrawMaskWords = 15,
 }

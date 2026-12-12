@@ -134,6 +134,7 @@ public sealed class SdfKernelSet {
         SdfKernel.MeshStill => "sdf-mesh-still",
         SdfKernel.MeshPyramid => "sdf-mesh-pyramid",
         SdfKernel.Surface => "sdf-world-surface",
+        SdfKernel.DrawThinning => "sdf-world-draw-thinning",
         SdfKernel.ViewsProbes => "sdf-world-views-probes",
         SdfKernel.ViewsProbeGathers => "sdf-world-views-probe-gathers",
         SdfKernel.GlassProbes => "sdf-glass-probes",

@@ -119,6 +119,7 @@ public static partial class SdfWorldPackage {
             // the tables' dummy and reads none of it (sdfViewsRateDecides).
             Read(element: ShaderValueType.Uint, name: ViewsRateTiles),
             ShaderWorkCounters.BufferMember,
+            Read(element: ShaderValueType.Uint, name: DrawThinning),
             .. Tables,
         ];
     }
@@ -203,7 +204,7 @@ public static partial class SdfWorldPackage {
 
     // The resolve's inputs in either mode, in port order: the render-grid color, then the visibility records the samples
     // are read through and the samples' air.
-    private static string[] ResolveInputs => [CurrentColor, Parts.Visibility, Parts.SampleAir];
+    private static string[] ResolveInputs => [CurrentColor, Parts.Visibility, Parts.SampleAir, Parts.DrawThinning];
     // The spatial resolve's outputs, in port order: the lit image and the surface transport.
     private static string[] ResolveOutputs => [Parts.Lit, Parts.Transport];
     // The temporal resolve's outputs, in port order: the surface transport, then the history color it shows and the
