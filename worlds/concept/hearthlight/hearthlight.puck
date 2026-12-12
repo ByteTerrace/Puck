@@ -10,6 +10,9 @@ import "../../gallery/set" defaults
 import "../../standard/skin"
 import "sky"
 import "rules"
+import "../../standard/benchmark"
+import "../../standard/route-steps"
+import "../../standard/seat-programs"
 
 metadata {
   title: "Hearthlight"
@@ -59,6 +62,91 @@ prototypes {
 placements {
   strategyPlacements(radius: radius, cellSize: cellSize, at: [0, 0, 0], shown: [player])
 }
+
+// The game as a player plays it, for the frame bar (`world.benchmark run hearthlight-hours`). The seat is the view over the
+// island, so its program glides the view's focus (seat-programs.puck's `panner`) and the game's own buttons are pressed on
+// their channels: with no mouse the cell a button aims at is the cell under the focus, so a route picks a unit by gliding
+// onto it and tapping `confirm`, and ends its court's hour with `strategyEnd`. The hour closes once the computer's two courts
+// have ended theirs, so the day's hours, the sky's clock, each court's lights and the gloom follow the route's taps. The
+// island's cells stand two metres apart: the first court's hearth at (10, 0), the second's at (-5, 8.7), the third's at
+// (-5, -8.7), the island's middle at (0, 0).
+panSeatProgram()
+let routeHeight = 0.2
+function viewAt(x, z) = [x, routeHeight, z]
+// The seat's court ends the hour, and the route stands `gap` seconds for the computer's courts to end theirs and the round
+// to close; a press made before the orders phase opens again is let go by the rules.
+function endHour(gap = 2.5) = [tap("strategyEnd"), stand(gap)]
+routes [
+  {
+    name: "hearthlight-hours"
+    program: "panner"
+    chapters [
+      {
+        name: "the first hearth at dawn"
+        steps: concat(
+          [
+            spawnAt("view")
+            stand(4)
+            // The guard beside the hearth is picked and stepped one cell east.
+            panTo(viewAt(12, 0), "walk", 0.3)
+            stand(0.5)
+            tap("confirm")
+            stand(0.8)
+            panTo(viewAt(14, 0), "walk", 0.3)
+            stand(0.5)
+            tap("confirm")
+            stand(1)
+            panTo(viewAt(10, 0), "walk", 0.3)
+            stand(0.5)
+          ],
+          endHour(),
+          [panTo(viewAt(4, -5)), stand(2)],
+          endHour(),
+          [panTo(viewAt(8, 6)), stand(2)],
+          endHour(),
+          [panTo(viewAt(10, 0)), stand(1.5)]
+        )
+      }
+      {
+        name: "across the island to the second court"
+        steps: concat(
+          [panTo(viewAt(0, 0)), stand(1.5)],
+          endHour(),
+          [panTo(viewAt(-5, 8.7)), stand(3)],
+          endHour(),
+          [panTo(viewAt(-10, 4)), stand(2)],
+          endHour(),
+          [panTo(viewAt(-3, 12)), stand(2)],
+          endHour()
+        )
+      }
+      {
+        name: "the third court on the far shore"
+        steps: concat(
+          [panTo(viewAt(-4, 0), "run"), stand(1)],
+          endHour(),
+          [panTo(viewAt(-5, -8.7)), stand(3)],
+          endHour(),
+          [panTo(viewAt(-10, -4)), stand(2)],
+          endHour(),
+          [panTo(viewAt(-3, -12)), stand(2)],
+          endHour()
+        )
+      }
+      {
+        name: "the whole island at its farthest"
+        steps: concat(
+          [panTo(viewAt(0, 0)), stand(1)],
+          wheel(-15),
+          endHour(),
+          endHour(),
+          endHour(),
+          endHour()
+        )
+      }
+    ]
+  }
+]
 
 // The picture: a clear air over the island, and an exposure keyed to the sky's clock, so a day is exposed for the sun
 // whatever dark water fills the view, and a night is left dark enough for each hearth to pool its light.

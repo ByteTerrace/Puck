@@ -368,6 +368,7 @@ public sealed partial class WorldBenchmarkCommandModule {
             }
         }
         node["gpu"] = DescribeGpu(chapter: chapter);
+        node["work"] = DescribeWork(chapter: chapter);
         if (chapter.Submitted is { Count: > 0 } submitted) {
             node["submitted"] = new JsonObject {
                 ["samples"] = submitted.Count,
@@ -538,6 +539,32 @@ public sealed partial class WorldBenchmarkCommandModule {
         }
 
         return passes;
+    }
+
+    // Each pass detail row's mean count a frame across the chapter's samples, by submission kind, leaving out a kind that
+    // never counted and a row with none: how much work the passes did beside the time `gpu` gives them (the share of a
+    // view's tiles shaded at a quarter rate, the shadow jobs filtered, the glass tiles listed).
+    private static JsonArray DescribeWork(Chapter chapter) {
+        var rows = new JsonArray();
+        var kinds = Puck.Abstractions.Gpu.GpuWork.SubmissionKinds;
+
+        foreach (var ((node, pass, detail), sums) in chapter.Work
+            .OrderBy(keySelector: static entry => entry.Key.Node, comparer: StringComparer.Ordinal)
+            .ThenBy(keySelector: static entry => entry.Key.Pass, comparer: StringComparer.Ordinal)
+            .ThenBy(keySelector: static entry => entry.Key.Detail, comparer: StringComparer.Ordinal)) {
+            var samples = sums[kinds.Length];
+            var row = new JsonObject { ["node"] = node, ["pass"] = pass, ["detail"] = detail, ["samples"] = samples };
+            var counted = false;
+
+            for (var column = 0; (column < kinds.Length); column++) {
+                if (sums[column] == 0L) { continue; }
+                row[kinds[column].Name] = (sums[column] / (double)samples);
+                counted = true;
+            }
+            if (counted) { rows.Add(item: row); }
+        }
+
+        return rows;
     }
 
     // The raw answers of the readings taken at both ends of the chapter. An end that never ran has no answer.

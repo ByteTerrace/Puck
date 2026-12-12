@@ -66,10 +66,6 @@ Real-time route benchmark (`world.benchmark`, `puck benchmark`, `puck.bench.v1`)
 - [medium] A cold `gallery-quick` reached 217 iterations in 600 s and measured
   no chapter (a busy machine, so no verdict): read the fresh World's boot and
   first bake from a timestamped log.
-- [medium] Ambertide (`worlds/concept/ambertide`) carries no benchmark route, so a
-  reading mid-match is not a verdict: about 20 ms a frame on the Steam
-  Machine at 1920×1080, windowed Vulkan, the authority in process, quiet, in a
-  window stamped partial (a tier still baking), led by the wait on the GPU.
 
 ## Open questions
 

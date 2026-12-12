@@ -194,6 +194,23 @@ Everything is `.puck`: there is no engine code for this game.
 Every unit and structure is an engine body wearing its look. A structure assembles as it rises and sheds its pieces
 as it falls; a fallen unit flies apart as a wreck.
 
+## The benchmark route
+
+The route `ambertide-match` plays one match as a player plays it, for the frame bar
+(`puck benchmark --world worlds/concept/ambertide --route ambertide-match`, or `world.benchmark run ambertide-match` in a
+running World). Its seat program is the standard's `panner` ([seat-programs.puck](../../standard/seat-programs.puck)): the
+left stick glides the view over one heading, and every order is the game's own button on its channel. The seat has no mouse
+in a benchmark, so each button aims at the cell under the view's focus, as a pad player's does: the route glides onto a
+unit's cell and taps `confirm`, holds `confirm` through a glide to drag a box, and glides onto the target cell and taps
+`cancel` to send. The second court plays itself, and the tide's clock runs from the match's first tick.
+
+| Chapter | The view | What moves |
+|---|---|---|
+| the home headland at work | Over the south-west headland, gliding along its base | The works makes a lancer and a bulwark; gleaners work the field; the second court builds |
+| the army sets out for the foe's headland | The home row of units, then the foe's base, then back to the home ramp | The box takes four lancers and two bulwarks, and advances them across the shore |
+| across the fords and the bar | From the home ramp over a ford and the bar to the foe's ramp | The army crosses the flats |
+| the fight on the foe's headland and the flood | The foe's base, then the whole shore at the farthest zoom, still for ten seconds | Sentinels, shots, wrecks and falling structures; the tide turns and the flood rises over the flats |
+
 ## What is open
 
 - The fog is in the state (`tideSeen1`) but nothing draws it yet, and the minimap shows every body.
