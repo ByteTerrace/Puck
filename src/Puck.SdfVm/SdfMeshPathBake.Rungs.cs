@@ -52,7 +52,7 @@ public sealed partial class SdfMeshPathBake {
     }
     // The rungs a group's geometry is known by, or null where no final lattice of it has been read. Any thread.
     private uint? KnownRungs(Group group) =>
-        ((m_tierRungs.TryGetValue(key: group.Shape, value: out var known) && (group.SealedAt(tier: group.FloorTier) == known.Key)) ? known.Rungs : null);
+        ((m_tierRungs.TryGetValue(key: group.Shape, value: out var known) && (group.LadderKey == known.Key)) ? known.Rungs : null);
     // Whether two final lattices of one group refine alike: the same lattice, regions and factors, and the same splits the
     // sampled lattice's plan reads (FactorOf, ThinSplit), which are all a tier moves of what the bake makes.
     private static bool SameRefinement(FinalLattice here, FinalLattice other) {
@@ -79,7 +79,7 @@ public sealed partial class SdfMeshPathBake {
     }
     // Keeps a group's rungs for every plan and decision after. Under the gate.
     private void LearnRungs(Group group, uint rungs) {
-        if (group.SealedAt(tier: group.FloorTier) is not { } key) { return; }
+        if (group.LadderKey is not { } key) { return; }
 
         var merged = Merges(group: group, rungs: rungs);
 
@@ -97,12 +97,17 @@ public sealed partial class SdfMeshPathBake {
     private static bool Merges(SdfMeshBakeGroup group, uint rungs) =>
         (System.Numerics.BitOperations.PopCount(value: rungs) < ((Math.Min(val1: group.FloorTier, val2: SdfMeshTier.Last) - group.FinestTier) + 1));
     // The tier a demand for `tier` asks of a group: the coarsest of the equal rungs it lies in, where the group's rungs are
-    // known and its slot's scale stands where it was sealed; `tier` otherwise. Read from any thread.
+    // known and its slot's scale stands where it was sealed; `tier` otherwise. A plan asks a group's tier before sealing
+    // it, when its ladder key is not yet made: a static group that reads no slot's pose is then named by its shape alone,
+    // which with the tier is everything its geometry hashes (SdfMeshGeometryBuilder), and any other group asks as
+    // planned until it is sealed. Read from any thread.
     private int CanonicalTier(SdfMeshBakeGroup group, int tier) {
         if ((Volatile.Read(location: ref m_mergedLadders) == 0) || (tier >= group.FloorTier) || group.Geometry.ReadsOperands ||
-            !m_tierRungs.TryGetValue(key: group.Shape, value: out var entry) || (FinestTierNow(group: group) != group.FinestTier) ||
-            (group.SealedAt(tier: group.FloorTier) != entry.Key)) { return tier; }
-        return EqualRungs(rungs: entry.Rungs, tier: tier).Coarsest;
+            !m_tierRungs.TryGetValue(key: group.Shape, value: out var entry) || (FinestTierNow(group: group) != group.FinestTier)) { return tier; }
+
+        var named = ((group.LadderKey is { } key) ? (key == entry.Key) : (!group.Dynamic && (group.Geometry.Poses.Count == 0)));
+
+        return (named ? EqualRungs(rungs: entry.Rungs, tier: tier).Coarsest : tier);
     }
     // Whether a tier of a group is a mesh of its own: not one a coarser rung of the same geometry equals.
     private bool OwnRung(SdfMeshBakeGroup group, int tier) => (CanonicalTier(group: group, tier: tier) == tier);
