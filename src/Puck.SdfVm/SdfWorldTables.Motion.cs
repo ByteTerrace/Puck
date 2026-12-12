@@ -425,11 +425,7 @@ public sealed partial class SdfWorldTables {
         var words = SdfMeshStill.WordsOf(draws: (int)m_meshDrawCount);
 
         if (m_stillKernelSets[slot] == 0) {
-            m_stillKernelSets[slot] = m_bindings.AllocateSet(
-                descriptorSetLayoutHandle: pipeline.GroupLayoutHandles[((int)ShaderInterfaceGroup.Pass)],
-                name: NameOf(detail: "still group", index: slot, part: "tables"),
-                poolHandle: m_pool
-            );
+            m_stillKernelSets[slot] = AllocateTableKernelSet(detail: "still group", pipeline: pipeline, slot: slot);
         }
         WriteMeshTables(bound: m_stillKernelBound[slot], set: m_stillKernelSets[slot], slot: slot, stilling: true);
         recorder.BeginDebugGroup(commandBufferHandle: commandBuffer, label: "still");
