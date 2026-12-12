@@ -65,6 +65,9 @@ static const uint SdfSurfaceOpticalFilterDetail = 6u;
 #if (SDF_SHADOW_ROLES != 2) || (SDF_SURFACE_TILE_EDGE != 16)
 #error A 16x16 group's pixels carry, queue and answer the occlusion and two shadow roles.
 #endif
+#if (SDF_MESH_SHADOW_ENTRIES > 4)
+#error A surface filter job packs the cascade into two bits.
+#endif
 
 // What a lane keeps of its hit for the jobs in one word of group memory: its geometric face normal as two 14-bit signed
 // octahedral coordinates, and above them its flags (SdfSurfaceKinds). A miss keeps no flags and no normal.
@@ -603,9 +606,10 @@ SdfShadowGlass sdfMeshShadowGlassAt(SdfShadowReceiver r, int2 texel) {
 // the lit share and from the known share, once for the opaque casters, alike in every channel, and once a channel for
 // the glass. A filter's lit share in a channel is the shares less both losses (sdfMeshShadowSumsLit).
 struct SdfShadowSums {
-    float share;
-    float litLoss;
-    float knownLoss;
+    // Both paths round the weighted terms before adding them in tap order.
+    precise float share;
+    precise float litLoss;
+    precise float knownLoss;
     float3 glassLitLoss;
     float3 glassKnownLoss;
 };
@@ -657,6 +661,9 @@ void sdfMeshShadowTexelTerm(SdfShadowReceiver r, float2 at, float depth, float s
 // receiver's plane tilt, and its L1 length bounds the lateral distance used by both clearance and the cone. A reversed-Z
 // layer stores finite depths in [0,1], so its largest sample is the nearest caster and its smallest the farthest.
 uint sdfMeshShadowTapClass(SdfShadowReceiver r, float2 base, float last, float nearDepth, float farDepth, float invSoft) {
+    if (!isfinite(invSoft) || (invSoft <= 0.0)) {
+        return SdfShadowClassFilter;
+    }
     float2 reach = max(abs((base + 0.5) - r.texel), abs(((base + last) + 0.5) - r.texel));
     float tilt = dot(abs(r.gradient), reach);
     float lateral = (reach.x + reach.y);
@@ -674,7 +681,7 @@ uint sdfMeshShadowTapClass(SdfShadowReceiver r, float2 base, float last, float n
         return SdfShadowClassLit;
     }
     float lowest = min(((r.receiver - tilt) - clearance), (r.receiver - cone));
-    if (isfinite(invSoft) && (invSoft > 0.0) && ((((lowest - farCaster) - margin) * invSoft) > 1.0)) {
+    if ((((lowest - farCaster) - margin) * invSoft) > 1.0) {
         return SdfShadowClassUmbra;
     }
     return SdfShadowClassFilter;
@@ -738,7 +745,7 @@ void sdfMeshShadowSearchTap(SdfShadowReceiver r, float2 offset, float4 raw, inou
 // `share`, the tap's part of the filter, its glass read once at its centre.
 void sdfMeshShadowFilterTap(SdfShadowReceiver r, float2 offset, float4 raw, float share, float invSoft, inout SdfShadowSums sums) {
     SdfShadowBilinearQuad quad = sdfMeshShadowTapQuad(r, offset, raw);
-    if (r.optical == SdfShadowOpticalNone) {
+    if ((r.optical == SdfShadowOpticalNone) && all(isfinite(raw))) {
         uint tapClass = sdfMeshShadowTapClass(r, quad.base, 1.0, sdfMeshShadowNearest(raw), sdfMeshShadowFarthest(raw), invSoft);
 
         if (tapClass != SdfShadowClassFilter) {
@@ -822,7 +829,8 @@ void sdfMeshShadowSplineTap(SdfShadowReceiver r, float invSide, float invSoft, f
         raw[0], raw[1], raw[2], raw[3]);
 
     uint tapClass = SdfShadowClassFilter;
-    if (r.optical == SdfShadowOpticalNone) {
+    if ((r.optical == SdfShadowOpticalNone) &&
+        all(isfinite(raw[0])) && all(isfinite(raw[1])) && all(isfinite(raw[2])) && all(isfinite(raw[3]))) {
         float4 upper = max(max(raw[0], raw[1]), max(raw[2], raw[3]));
         float4 lower = min(min(raw[0], raw[1]), min(raw[2], raw[3]));
 
@@ -1393,7 +1401,7 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
             }
             GroupMemoryBarrierWithGroupSync();
         }
-        if (lane == 0u && passGroup.workCounterRowDetail != 0u) {
+        if (lane == 0u) {
             puckCountDetail(SdfSurfaceOpaqueFilterDetail, opaqueJobs, opticalStart, 0u, 0u, 0u);
             puckCountDetail(SdfSurfaceOpticalFilterDetail, opticalJobs, sdfSurfaceWaveAligned(0u, opticalJobs, waveLanes), 0u, 0u, 0u);
         }
