@@ -2705,11 +2705,13 @@ left worse, then the buried terrain masses' colliders.
 Owner: physics lane · ordinary · Next: the joint constraint, then the
 lifecycle lows as one pass.
 
-- [medium] A flight's thrower is a population slot (`WorldBodyStrike.Owner`): a thrower who leaves mid-flight hands
-  the credit, and the immunity from being met, to the next body in that slot. Clear or retarget owners at the
-  departure door (`NoteStrikeDeparture`).
-- [low] `inertialMass` is an optional parameter of `WorldBody` and `RecompileKit`; a caller that forgets it weighs
-  nothing. Make it required.
+- [medium] A flight's path (`WorldBody.FlightPathEnd`) slides along static geometry, but the strike stage samples a
+  straight chord from start to the slid end, which can cut a convex corner or leave an oblique impact point; and
+  `start + travel` wraps unchecked when the body has no contact field. Sweep the flight as its own path (and its own
+  collider, the open item in [play](play.md)).
+- [low] Checkpoint validation (`WorldPopulation.ValidateCheckpoint`) does not bound a strike's owner
+  (`WorldStrikeOwner`) by the capacity and the slot's recorded generation, so a corrupted checkpoint can name a future
+  occupant.
 - [low] The Moth's body glass names the standard's companions (`worlds/gallery/avatars/moth/body.puck`,
   `wornScreenGlass(..., companionKinds, ...)`), so a world seating her through `player()` with other companions, or
   none, is refused on menu rows. The glass reads the player's kinds, or `player()` refuses a worn-screen avatar without
@@ -2997,11 +2999,26 @@ owns body interest for every transport; the wire is
 [replication](replication.md)'s to replace, so an item tuning today's codec
 waits behind that plan.
 
-Stamped input (remote fights 5c) left four questions: a batch's events collapse onto its one stamped tick, losing
-their tick spacing when a batch spans frames (one batch per capture tick fixes it); the client measures an event's
-offset inside its frame window, not the authority's tick (`WorldSeatInput.Stamp`); a seat sending only levels gets no
-answer, so its lead stays unset until its first press; and `docs/plans/play/research-remote.md`'s timing section
-describes the timing before stamps. The pair check on `--remote local` under jitter is a verification debt.
+Stamped input (remote fights 5c), after its second review:
+
+- [high] **A packet does not name whose ticks its stamp counts.** A batch stamped before the seat saw a crossing counts
+  the source authority's ticks; when it shares the destination owner's revision and epoch it is held up to
+  `MaximumLeadTicks` (a second of frozen input), then admitted retimed, and can trigger an `input.sequence` epoch
+  restart that drops the fresh batches queued behind it (`WorldTick.ApplyFederatedIntents`). Each packet names the
+  authority or delivery span its stamp counts in, and a stamp from another one is admitted on arrival.
+- [high] After a live drop of `simulation.rateHz` while the last stamp exceeds the new hold window, batches are
+  admitted at the window's end, and the client's `WorldSeatSentInput.TryFindSent` (which requires
+  `sent.Tick <= answeredAt`) ignores those early answers, so `Observe` and the prediction stall until the stamps
+  catch up.
+- [medium] A delivery span that advances between `Bind`/`Stamp` and `Record` in `WorldClient.SubmitAuthorityIntents`
+  restarts the history and then records the old span's batch first in the new one, out of order.
+- [low] A capture-loss packet queued behind a held future-stamped packet waits for it to expire instead of cancelling
+  on its arrival tick.
+- [low] A batch's events collapse onto its one stamped tick, losing their spacing when a batch spans frames; the client
+  measures an event's offset inside its frame window, not the authority's tick (`WorldSeatInput.Stamp`); a seat sending
+  only levels gets no answer, so its lead stays unset until its first press; `docs/plans/play/research-remote.md`'s
+  timing section predates stamps.
+- The pair check on `--remote local` under jitter, and a multi-hop traveller's retime count, are verification debts.
 
 Federation and transfers:
 
