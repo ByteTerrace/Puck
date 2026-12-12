@@ -490,6 +490,7 @@ SdfMeshProbes sdfViewsProbesAt(SdfPixel p) {
     float2 fraction;
     int2 base = sdfViewsProbeMixBase(p.pixel, fraction);
     uint4 slots;
+    int2 last = (int2(sdfViewsProbeCells()) - 1);
 
     // The lookup gives a share only to a cell inside the view that holds a representative. Each corner's state is read,
     // a cell outside the view at the nearest one inside it, whose share is zero, and a cell with no record (of a tile the
