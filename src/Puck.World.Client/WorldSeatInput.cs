@@ -157,6 +157,11 @@ public sealed class WorldSeatInput {
     /// epochs and event sequences count afresh. A sent batch is timed only against answers of its own incarnation
     /// (<see cref="WorldSeatSentInput.Record"/>). Unique across every seat of the process; zero before any.</summary>
     public long OwnerIncarnation { get; private set; }
+    /// <summary>Gets the tick numbering of the publication this seat's input last reconciled with
+    /// (<see cref="WorldInputPublication.TickSpace"/>): what a batch stamped for an authority in another process names
+    /// (<see cref="IntentSubmission.TickSpace"/>), so that authority drops a batch produced for another owner's stream.
+    /// Zero before any.</summary>
+    public ulong TickSpace { get; private set; }
     private static long OwnerIncarnations;
     private (Principal Owner, int Body, int Generation) m_owner;
 
@@ -182,6 +187,9 @@ public sealed class WorldSeatInput {
                 return false;
             }
         }
+        // Taken from every publication it accepts, the same numbers' included: a restored authority republishes the same
+        // revision and epoch on a new tick numbering.
+        TickSpace = publication.TickSpace;
         if (!restart && m_admitted && (publication.Revision == m_producer.Revision) && (publication.Epoch == m_producer.Epoch)) { return true; }
         m_producer.Reconcile(publication.Revision, publication.Epoch, m_catalog.Mappings[publication.Mapping], publication.Baseline, sources, restart);
         if (restart) {

@@ -207,6 +207,11 @@ public readonly record struct DocumentCellDelta(int Row, int Cell, long Raw = 0L
 /// <param name="Input">The owner-scoped semantic batch, admitted at the simulation interval boundary.</param>
 /// <param name="InputOwner">A local producer's admitted history session when distinct from its acting principal.
 /// Its authority must resolve back to <paramref name="Principal"/> and this exact target; it grants no capability.</param>
+/// <param name="TickSpace">For a batch a seat stamped for an authority in another process, the tick numbering its stamp
+/// counts in: the <see cref="WorldInputPublication.TickSpace"/> of the publication its input reconciled with. An
+/// authority takes a batch naming another for input of another owner's stream and drops it where it arrives
+/// (<c>WorldTick.PublishFederatedIntent</c>). Zero for a batch no seat stamped (one this process admits), whose stamp an
+/// authority does not hold it for.</param>
 public readonly record struct IntentSubmission(
     ulong Tick,
     int EntityIndex,
@@ -214,7 +219,8 @@ public readonly record struct IntentSubmission(
     Principal Principal,
     WorldInputBatch Input,
     int MeasuredHoldTicks = 0,
-    Principal? InputOwner = null
+    Principal? InputOwner = null,
+    ulong TickSpace = 0UL
 );
 /// <summary>Evaluates a <see cref="WorldObserverDisclosure"/> policy against an <see cref="EntitySnapshot"/> — kept
 /// beside <see cref="EntitySnapshot"/> rather than on the policy record itself, since the policy is document data

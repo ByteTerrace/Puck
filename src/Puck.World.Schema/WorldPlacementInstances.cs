@@ -224,6 +224,56 @@ public static class WorldPlacementInstances {
         }
         if (placement.Contribution?.SlotCreationId is { } slot) { yield return slot; }
     }
+    /// <summary>Returns why a row of a stood document breaks instancing, each reason once and naming
+    /// <paramref name="path"/>: an instanced row or a member exists only before the authored parse stands it, so one met
+    /// in a stood document was left by that parse (a member reaching no instanced row), delivered or projected, or added
+    /// by a mutation; an instance ordinal is non-negative; and a prototype whose paints read an instance's state is shown
+    /// only by a still row standing for one (<see cref="StandsStill"/>), the one path presentation resolves the token
+    /// on. The validator and a projection's admission (<c>WorldProjection.TryToDefinition</c>) both judge every row
+    /// through it.</summary>
+    /// <param name="placement">The row.</param>
+    /// <param name="path">The row's document path, which each reason opens with.</param>
+    /// <param name="prototypeOf">Finds a prototype by id, or <see langword="null"/> for an id the document holds no
+    /// row of (which reads no instance here; the document's own check names it).</param>
+    /// <returns>The reasons; none for a row that keeps instancing's rules.</returns>
+    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
+    public static IEnumerable<string> Refusals(WorldPlacement placement, string path, Func<string, WorldPrototype?> prototypeOf) {
+        ArgumentNullException.ThrowIfNull(argument: placement);
+        ArgumentNullException.ThrowIfNull(argument: path);
+        ArgumentNullException.ThrowIfNull(argument: prototypeOf);
+
+        if (placement.Instances is not null) {
+            yield return $"{path}.instances stands its instances only as an authored document is parsed; a row in a stood document cannot carry them.";
+        }
+        if (Spells(text: placement.Id)) {
+            yield return $"{path}.id '{placement.Id}' spells '{Token}' but reaches no instanced placement through its parent or its attach placement, so no instance's ordinal can read in it.";
+        }
+        if (placement.Instance is < 0) {
+            yield return $"{path}.instance must be a non-negative instance ordinal.";
+        }
+        foreach (var id in ShownPrototypes(placement: placement)) {
+            if ((prototypeOf(arg: id) is not { } creation) || !ReadsInstance(creation: creation)) {
+                continue;
+            }
+            if (placement.Instance is null) {
+                yield return $"{path} shows prototype '{id}', whose paints read '{Token}', but stands for no instance.";
+            } else if (!StandsStill(creation: creation, placement: placement)) {
+                yield return $"{path} shows prototype '{id}', whose paints read '{Token}', but does not stand still: only a still placement reads a prototype at its instance.";
+            }
+        }
+    }
+    /// <summary>Returns whether a row reads a prototype at its instance: it renders as a static stamp
+    /// (<see cref="WorldPlacementStamp.IsStatic"/>), a deal template judged as the still children it deals
+    /// (<see cref="WorldPlacementDeal.Child"/>), since a template draws nothing itself.</summary>
+    /// <param name="creation">The prototype the row shows.</param>
+    /// <param name="placement">The row.</param>
+    /// <returns><see langword="true"/> when the row stands still.</returns>
+    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
+    public static bool StandsStill(WorldPrototype creation, WorldPlacement placement) {
+        ArgumentNullException.ThrowIfNull(argument: placement);
+
+        return WorldPlacementStamp.IsStatic(creation: creation, placement: ((placement.Deal is null) ? placement : (placement with { Deal = null })));
+    }
     /// <summary>Returns, for each prototype an instanced placement can show (<see cref="ShownPrototypes"/>), the
     /// instances that show it, ascending and each once: the instances whose state its <see cref="Token"/> reads.</summary>
     /// <param name="placements">The document's placements.</param>

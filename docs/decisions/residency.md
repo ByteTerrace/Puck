@@ -483,6 +483,23 @@ the stores the overlay shares.
   (`SdfViewSnapshot.Audience`), and the session's varying placements are placed
   as copies tagged for that audience alone (`WorldAudienceOverlay`,
   `WorldRigidAssets.ReconcileStatic`).
+- **A scene's read set is the presentation's own reads, so a read cannot be
+  missing from it.** The invariant: every state row a scene drawn from a
+  document reads is in the rows that decide whether two streams share it
+  (`WorldSceneInputs.Rows`, which `WorldRecipientView.SceneIdentity` and the
+  share proof read). The door is the presentation manifest
+  (`WorldPresentationManifest`): every read the presentation draws binds
+  through it, since a mirror slot exists only for a binding it registered, and
+  the same walk records each row it binds outside an overlay section (the HUD,
+  the interface, the theme and the seats' binding layers, which each view draws
+  from its own mirror over the scene) as a scene row (`SceneRows`), beside the
+  two reads that bind no slot: a field region's rows, which cross as the field
+  view, and every row a document value names
+  (`WorldStateDocumentValues.ReferencedRows`). `WorldSceneInputs.Rows` is that
+  set and holds no list of its own, and a projection's presented rows are the
+  manifest's `Rows`. A new bindable surface the manifest registers is a scene
+  row unless it sits under an overlay section, so the default is the safe one:
+  over-including a row only costs a stream its share.
 - **No view's draw list holds a draw disclosed to another audience.** Each draw
   carries its tag (`SdfMeshDraw.Audience`, `SdfMeshRecord.AudienceShift`), and
   each raster pass's selection is staged with its view's audience

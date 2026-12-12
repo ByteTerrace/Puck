@@ -120,7 +120,12 @@ template crazyEightsStationSet(stations) {
   }
   // Written once against the station template (game-station.puck): every station stands them.
   placements {
-    cardStationHandsPlacements(game: crazyEightsNames, station: gameStationTemplate, index: gameStationInstance, seats: 4)
+    cardStationHandsPlacements(
+      game: crazyEightsNames,
+      station: gameStationTemplate,
+      index: gameStationInstance,
+      seats: 4
+    )
     cardRackPlacements(
       game: crazyEightsNames,
       rack: crazyEightsShownRack,

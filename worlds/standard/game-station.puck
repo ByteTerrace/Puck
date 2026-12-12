@@ -442,7 +442,10 @@ function gameStationChairAt(station, name) = gameStationPoint(
 )
 function gameStationChairYaw(station, name) = ((gameStationYaw(station) + gameStationPlaceNamed(name).yaw) + 180)
 // The subjects a world's visitors need Control over to sit at `stations` (`visitorAdmissionRow`'s `controls`).
-function gameStationControls(stations) = map(range(0, length(stations)), index => $"placement:{gameStationId(index)}-table")
+function gameStationControls(stations) = map(
+  range(0, length(stations)),
+  index => $"placement:{gameStationId(index)}-table"
+)
 
 function gameStationReading(station, reading = displayReading) = compose(gameStationTurn(station), reading)
 // A filled rectangle on a level glass, centred at the world point `at`, `half` its half extents across and away, laid by
@@ -1151,10 +1154,10 @@ template gameStationPlacements(stations, catalog) {
     instances: map(
       stations,
       stood => (isAbsent(stood.parent) ? { position: stood.at, yawDegrees: gameStationYaw(stood) } : {
-          position: stood.at
-          yawDegrees: gameStationYaw(stood)
-          parent: stood.parent
-        })
+        position: stood.at
+        yawDegrees: gameStationYaw(stood)
+        parent: stood.parent
+      })
     )
     solid
   }

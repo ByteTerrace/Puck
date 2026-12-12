@@ -5258,7 +5258,7 @@ public static partial class WorldModelShape {
         T(typeof(global::Puck.World.WorldInterfaceWrite), true, JsonTypeInfoKind.Object, null,
             [],
             [
-                M("row", typeof(global::System.String), typeof(global::Puck.World.WorldInterfaceWrite), "Row", Read | Write | Required, static value => ((global::Puck.World.WorldInterfaceWrite)value).Row, kind: WorldNameKind.State, role: WorldNameRole.Template, facet: WorldExportFacet.Read),
+                M("row", typeof(global::System.String), typeof(global::Puck.World.WorldInterfaceWrite), "Row", Read | Write | Required, static value => ((global::Puck.World.WorldInterfaceWrite)value).Row, kind: WorldNameKind.State, role: WorldNameRole.Template, facet: WorldExportFacet.Binding),
                 M("key", typeof(global::System.String), typeof(global::Puck.World.WorldInterfaceWrite), "Key", Read | Write | Required, static value => ((global::Puck.World.WorldInterfaceWrite)value).Key, text: "a cell key template"),
                 M("value", typeof(global::System.String), typeof(global::Puck.World.WorldInterfaceWrite), "Value", Read | Write | Required, static value => ((global::Puck.World.WorldInterfaceWrite)value).Value, text: "a cell value template"),
             ],

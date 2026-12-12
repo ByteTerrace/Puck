@@ -56,6 +56,7 @@ public static partial class WorldWireCodec {
             writer.WriteBoolean(value: publication.DrivesDevice);
             writer.WriteInt32(value: publication.Screen);
             writer.WriteNullableString(value: publication.Tabletop);
+            writer.WriteUInt64(value: publication.TickSpace);
         }
         return true;
     }
@@ -63,7 +64,7 @@ public static partial class WorldWireCodec {
     public static WorldInputPublication[] ReadInputPublications(ref WireReader reader) {
         var count = reader.ReadUInt16();
 
-        if ((((long)count) * 339) > reader.Remaining) { reader.Fail(detail: "input publication count exceeds payload", refusal: WireRefusal.CountOutOfRange); return []; }
+        if ((((long)count) * 347) > reader.Remaining) { reader.Fail(detail: "input publication count exceeds payload", refusal: WireRefusal.CountOutOfRange); return []; }
         var publications = ((count == 0) ? [] : new WorldInputPublication[count]);
 
         for (var index = 0; ((index < publications.Length) && !reader.Failed); index++) {
@@ -89,9 +90,11 @@ public static partial class WorldWireCodec {
             var drivesDevice = reader.ReadBoolean();
             var screen = reader.ReadInt32();
             var tabletop = reader.ReadNullableString(field: "input engaged tabletop");
+            var tickSpace = reader.ReadUInt64();
 
             if (screen < -1) { reader.Fail(detail: "input engaged screen is invalid", refusal: WireRefusal.PayloadMalformed); break; }
-            publications[index] = new(Baseline: baseline, Body: body, Boundary: boundary, DrivesDevice: drivesDevice, Engagement: engagement, Epoch: epoch, Generation: generation, Mapping: mapping, Owner: owner, Revision: revision, Screen: screen, SeatStates: states, Sources: sources, Tabletop: tabletop);
+            if (tickSpace == 0UL) { reader.Fail(detail: "input publication names no tick space", refusal: WireRefusal.PayloadMalformed); break; }
+            publications[index] = new(Baseline: baseline, Body: body, Boundary: boundary, DrivesDevice: drivesDevice, Engagement: engagement, Epoch: epoch, Generation: generation, Mapping: mapping, Owner: owner, Revision: revision, Screen: screen, SeatStates: states, Sources: sources, Tabletop: tabletop, TickSpace: tickSpace);
         }
         return publications;
     }

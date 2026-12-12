@@ -94,6 +94,7 @@ public sealed partial class WorldInputRuntime {
     public ReadOnlyMemory<WorldInputPublication> Publish() {
         ArrayCapacity.EnsureScratch(ref m_publications, m_ordered.Count);
         var count = 0;
+        var tickSpace = m_host.InputTickSpace;
 
         for (var index = 0; (index < m_ordered.Count); index++) {
             var owner = m_ordered[index];
@@ -113,12 +114,13 @@ public sealed partial class WorldInputRuntime {
 
             if ((owner.Publication.Revision != input.Revision) || (owner.Publication.Epoch != input.Epoch) ||
                 !ReferenceEquals(objA: owner.Publication.Engagement, objB: engagement.State) || (owner.Publication.DrivesDevice != drivesDevice) ||
-                (owner.Publication.Screen != engagement.Screen) || !string.Equals(a: owner.Publication.Tabletop, b: engagement.Tabletop, comparisonType: StringComparison.Ordinal)) {
+                (owner.Publication.Screen != engagement.Screen) || !string.Equals(a: owner.Publication.Tabletop, b: engagement.Tabletop, comparisonType: StringComparison.Ordinal) ||
+                (owner.Publication.TickSpace != tickSpace)) {
                 owner.Publication = new(owner.Principal, owner.Body, owner.Generation, input.Revision, input.Epoch,
                     input.Mapping.Id, input.Image, input.Sources.ToArray(), input.LastSwitch,
                     owner.SeatStates.OrderBy(static cell => cell.Key, StringComparer.Ordinal)
                         .Select(selector: static cell => new WorldInputSeatState(Family: cell.Key, State: cell.Value)).ToArray(),
-                    engagement.State, drivesDevice, engagement.Screen, engagement.Tabletop);
+                    engagement.State, drivesDevice, engagement.Screen, engagement.Tabletop, tickSpace);
             }
             m_publications[count++] = owner.Publication;
         }

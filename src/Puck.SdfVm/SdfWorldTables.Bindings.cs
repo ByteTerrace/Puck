@@ -227,6 +227,25 @@ public sealed partial class SdfWorldTables {
         bound = view;
     }
 
+    // Allocates a set of the mesh interface's pass group for one of the tables' own kernels (the still words, the posed
+    // vertices) from the tables' pool, with the tables' pass block at its block binding: the one door both allocate
+    // through, so no dispatch binds a set whose block was never written.
+    private nint AllocateTableKernelSet(IGpuComputePipeline pipeline, string detail, int slot) {
+        var set = m_bindings.AllocateSet(
+            descriptorSetLayoutHandle: pipeline.GroupLayoutHandles[((int)ShaderInterfaceGroup.Pass)],
+            name: NameOf(detail: detail, index: slot, part: "tables"),
+            poolHandle: m_pool
+        );
+
+        m_bindings.WriteConstantBuffer(
+            arrayElement: 0,
+            binding: 0,
+            bufferHandle: m_tablePassBlock.BufferHandle,
+            bufferSize: m_tablePassBlock.SizeBytes,
+            descriptorSetHandle: set
+        );
+        return set;
+    }
     // Writes a buffer at a member of the mesh interface in a mesh pass set, when the set does not already bind it.
     internal void WriteMeshBuffer(ref IGpuBuffer? bound, IGpuBuffer buffer, string member, nint set) {
         if (ReferenceEquals(objA: bound, objB: buffer)) {

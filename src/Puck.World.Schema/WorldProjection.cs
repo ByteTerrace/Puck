@@ -717,12 +717,34 @@ public static class WorldProjection {
             throw new WorldDisclosureException(message: $"{path} binds state row '{binding.Row}' this recipient may not read; a hidden source sends no derived value.");
         }
     }
-    // The rows a presented bindable, a creation's pose or palette (WorldSceneInputs.CreationRows) or a binding layer
-    // (BindingLayerRows) reads, which cross as observations so the recipient reads the value the authority presents
-    // rather than its fallback; a row a policy restricts still crosses only to a recipient the policy admits
-    // (WorldStateDisclosure.ComposeRow), and a field row crosses as the field it is, never also as an observation.
+    // The first reason a projected placement breaks instancing's rules (WorldPlacementInstances.Refusals), against the
+    // projection's own prototypes, or null when every row keeps them.
+    private static string? InstancingRefusal(IReadOnlyList<WorldPlacement>? placements, IReadOnlyList<WorldPrototype> prototypes) {
+        if (placements is not { Count: > 0 }) { return null; }
+
+        var byId = new Dictionary<string, WorldPrototype>(comparer: StringComparer.Ordinal);
+
+        foreach (var prototype in prototypes) {
+            if (prototype is not null) { _ = byId.TryAdd(key: prototype.Id.Value, value: prototype); }
+        }
+        for (var index = 0; (index < placements.Count); index++) {
+            if (placements[index] is not { } placement) {
+                return $"projection placements[{index}] is required.";
+            }
+            foreach (var refusal in WorldPlacementInstances.Refusals(path: $"projection placements[{index}]", placement: placement, prototypeOf: id => byId.GetValueOrDefault(key: id))) {
+                return refusal;
+            }
+        }
+
+        return null;
+    }
+    // The rows the presentation reads (every read its manifest binds, Puck.World.Client.WorldPresentationManifest.Rows),
+    // a presented bindable and a binding layer (BindingLayerRows) reads, which cross as observations so the recipient
+    // reads the value the authority presents rather than its fallback; a row a policy restricts still crosses only to a
+    // recipient the policy admits (WorldStateDisclosure.ComposeRow), and a field row crosses as the field it is, never
+    // also as an observation.
     internal static HashSet<string>? PresentedRows(WorldDefinition definition, IReadOnlyList<WorldBoundValue> bound) {
-        var read = new HashSet<string>(collection: WorldSceneInputs.CreationRows(definition: definition), comparer: StringComparer.Ordinal);
+        var read = new HashSet<string>(collection: Puck.World.Client.WorldPresentationManifest.Of(definition: definition).Rows, comparer: StringComparer.Ordinal);
 
         foreach (var (_, binding, _, _) in bound) { _ = read.Add(item: binding.Row); }
         BindingLayerRows(definition: definition, read: read);
@@ -1239,6 +1261,16 @@ public static class WorldProjection {
                 Assignment: projection.Assignment,
                 Rows: kits
             );
+        }
+
+        // A projection carries rows its authority already stood, so a row breaking instancing's rules is refused as the
+        // validator refuses it, never stood or drawn (WorldPlacementInstances.Refusals).
+        var placementsHeld = (same && ReferenceEquals(objA: projection.Placements, objB: previousProjection!.Placements) && ReferenceEquals(objA: projection.Creations, objB: previousProjection.Creations));
+
+        if (!placementsHeld && (InstancingRefusal(placements: projection.Placements, prototypes: (prototypes ?? [])) is { } instancing)) {
+            reason = instancing;
+
+            return false;
         }
 
         var shadesUnchanged = (same && ReferenceEquals(objA: projection.Shades, objB: previousProjection!.Shades));

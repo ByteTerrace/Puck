@@ -251,6 +251,22 @@ public sealed partial class WorldServer : IWorldServerHost {
     /// cannot publish colliding addresses; a loopback-only authority uses its process-local instance identity, or the
     /// lifetime-qualified identity its host started it under when the name ran before.</summary>
     public string AuthorityIdentity { get; internal set; }
+    /// <summary>Gets the identity of the tick numbering this authority delivers in: its <see cref="AuthorityIdentity"/>
+    /// and its delivery timeline (<see cref="WorldOutputHub.Timeline"/>, one more at each restored checkpoint), folded to
+    /// a nonzero 64-bit value. Each input publication carries it (<see cref="WorldInputPublication.TickSpace"/>), and a
+    /// remote seat names the one its input reconciled with on every batch it stamps
+    /// (<see cref="IntentSubmission.TickSpace"/>), so a batch stamped against another authority's ticks, or this one's
+    /// before a restore, is known as such where it arrives (<c>WorldTick.PublishFederatedIntent</c>). Delivery metadata,
+    /// never simulation state: no hash, checkpoint or tick decision reads it. Read on any thread.</summary>
+    public ulong InputTickSpace {
+        get {
+            var hash = Puck.Maths.ProbeHash.Create();
+
+            hash.Add(value: AuthorityIdentity);
+            hash.Add(value: Output.Timeline);
+            return Math.Max(val1: hash.Value, val2: 1UL);
+        }
+    }
     /// <summary>Gets the derived-face screen slots this instance's boot document reserved. The presentation binder
     /// registers exactly that band up front and the render provider key set is frozen there, so a live edit may light
     /// fewer creation faces (<see cref="WorldDefinition.DerivedFaceScreens"/>) but never more than this — more is refused

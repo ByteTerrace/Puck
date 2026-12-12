@@ -116,6 +116,10 @@ public sealed partial class SdfWorldTables : IDisposable {
     // Zeros a view binds in place of a shared lighting publication that does not stand (LightingBuffer): as large as the
     // largest of them, so every slot, texel and coefficient a kernel reads is in range and reads as no light.
     private readonly IGpuBuffer m_neutralLighting;
+    // The pass block the tables' own mesh-interface kernels (the still words, the posed vertices) bind at the interface's
+    // pass group (set 3, binding 0), which they read only for its work counter row: every member zero and that row
+    // disabled (GpuKernelCounters.DisabledRow), so their counting branches out instead of reading an unwritten block.
+    private readonly IGpuBuffer m_tablePassBlock;
     private readonly IGpuImage m_storageFiller;
     private readonly IGpuImage m_sampledFiller;
 
@@ -353,6 +357,15 @@ public sealed partial class SdfWorldTables : IDisposable {
             data: new byte[NeutralLightingBytes],
             name: NameOf(part: "neutral-lighting"),
             usage: GpuBufferUsage.Storage
+        ));
+
+        var tablePass = new byte[SdfFrameBlock.SizeBytes];
+
+        SdfFrameBlock.WriteWorkCounterRow(block: tablePass, row: GpuKernelCounters.DisabledRow);
+        m_tablePassBlock = scope.Own(created: gpu.BufferFactory.CreateHostVisible(
+            data: tablePass,
+            name: NameOf(part: "table-pass-block"),
+            usage: GpuBufferUsage.Uniform
         ));
 
         // The program region holds the live program and the default shade program packed after it, not the options'

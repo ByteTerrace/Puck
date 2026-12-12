@@ -232,6 +232,10 @@ internal static class ConstructProbes {
             ),
             new(
                 Pointer: "/state/world/0",
+                Source: Rows(body: "        table pace capacity(auto) paced = [-1]")
+            ),
+            new(
+                Pointer: "/state/world/0",
                 Source: Rows(body: """
                             table rich: Fixed ruleOwned gatesDrive cellVisibility domain(keys) dynamics(row: ease) cycle(word: [0], power: 1, output: Step, ticksPerStep: 1) draw(source: die, timing: Event) field(initial: 0, min: 0, max: 1) visibility(readers: ["seat1"]) knowledge(source: s, mask: m) phase(sequence: 0) phaseOf(turn) valuesFrom(board) inverse(tokens: t, codes: c) verdict(gate: "ok", status: status) witness(verdictRow) follows(destination: "peer") {
                                 a = 1 dynamics(row: ease) cycle(word: [0], power: 1, output: Step, ticksPerStep: 1) visibility(readers: ["seat1"]) observation(tick: 0, visible: false)
@@ -344,16 +348,36 @@ internal static class ConstructProbes {
                         }
                 """)
         )],
-        ["rule"] = [new(
-            Pointer: "/rules/0",
-            Source: Rule(body: """
-                    mode: Edge
-                    forEach: deck
-                    maxFirings: 1
-                    when hp == 1
-                    flag = 1
-                """)
-        )],
+        ["rule"] = [
+            new(
+                Pointer: "/rules/0",
+                Source: Rule(body: """
+                        mode: Edge
+                        forEach: deck
+                        maxFirings: 1
+                        when hp == 1
+                        flag = 1
+                    """)
+            ),
+            new(
+                Pointer: "/rules/0",
+                Source: Doc(body: """
+                    state {
+                        world {
+                            slot hp = 1
+                            slot flag = 0
+                            slot seat: Text = "seat1"
+                        }
+                    }
+
+                    rule "r" {
+                        audience: seat
+                        when hp == 1
+                        flag = 1
+                    }
+                    """)
+            ),
+        ],
         ["rules"] = [new(
             Pointer: "/rules/0",
             Source: Doc(body: """

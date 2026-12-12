@@ -378,11 +378,7 @@ public sealed partial class SdfWorldTables {
     // reads (the mesh tables, the pose table) and the slot's posed vertices at its writable binding alone.
     private nint PoseKernelSet(IGpuComputePipeline pipeline, int slot) {
         if (m_poseKernelSets[slot] == 0) {
-            m_poseKernelSets[slot] = m_bindings.AllocateSet(
-                descriptorSetLayoutHandle: pipeline.GroupLayoutHandles[((int)ShaderInterfaceGroup.Pass)],
-                name: NameOf(detail: "pose group", index: slot, part: "tables"),
-                poolHandle: m_pool
-            );
+            m_poseKernelSets[slot] = AllocateTableKernelSet(detail: "pose group", pipeline: pipeline, slot: slot);
         }
 
         var set = m_poseKernelSets[slot];

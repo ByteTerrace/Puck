@@ -929,6 +929,7 @@ public static partial class WorldFederationCodec {
 
         WriteCredential(mobility: in mobility, sourceAuthority: sourceAuthority, writer: writer);
         writer.WriteUInt64(value: submission.Tick);
+        writer.WriteUInt64(value: submission.TickSpace);
         writer.WriteInt32(value: submission.MeasuredHoldTicks);
 
         WorldWireCodec.WriteIntent(
@@ -1607,6 +1608,7 @@ public static partial class WorldFederationCodec {
         ReadCredential(field: "intent source authority", mobility: out mobility, reader: ref reader, sourceAuthority: out sourceAuthority);
 
         var tick = reader.ReadUInt64();
+        var tickSpace = reader.ReadUInt64();
         var measured = reader.ReadInt32();
         var intent = WorldWireCodec.ReadIntent(reader: ref reader);
         var input = WorldWireCodec.ReadInputBatch(maximumEvents: ushort.MaxValue, maximumSources: WorldInputCatalog.MaximumSources, reader: ref reader);
@@ -1617,7 +1619,8 @@ public static partial class WorldFederationCodec {
             intent,
             Principal.Console,
             input,
-            measured
+            measured,
+            TickSpace: tickSpace
         );
 
         return Finish(

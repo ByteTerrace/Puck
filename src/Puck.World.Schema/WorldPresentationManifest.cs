@@ -5,7 +5,7 @@ using Puck.World.Authoring;
 namespace Puck.World.Client;
 
 /// <summary>One state read the presentation manifest records: a parsed binding and how its reader converts the cell.
-/// It is the key a <see cref="WorldStateMirror"/> slot is found by.</summary>
+/// It is the key a <c>WorldStateMirror</c> slot is found by.</summary>
 /// <param name="Binding">The parsed binding.</param>
 /// <param name="Conversion">How the reader converts the cell.</param>
 public readonly record struct WorldPresentationBinding(StateBinding Binding, WorldStateConversion Conversion);
@@ -18,7 +18,7 @@ public readonly record struct WorldSurfaceText(PalettePaintDocument Paint, int I
 /// <summary>
 /// The presentation manifest: every state read a document's presentation makes, compiled once from the document and
 /// deduplicated. <see cref="Bindings"/> are the reads that last as long as the document, which a
-/// <see cref="WorldStateMirror"/> registers when it installs the document: a HUD element's binding or template
+/// <c>WorldStateMirror</c> registers when it installs the document: a HUD element's binding or template
 /// placeholder, an overlay <c>state</c> predicate, a binding bar's layout and model cells, every bindable scalar and
 /// color (camera program operands, markers, render lighting, sky and environment colors, the theme), every state
 /// clock's row (read eased, as every keyed value on it reads it), every color a signed-distance program bakes (a creation palette's surface, fill, bleed,
@@ -76,7 +76,9 @@ public sealed class WorldPresentationManifest {
     // Each text paint's slot at each instance it reads, its position in m_surfaceTexts, built on the first lookup.
     private readonly Lazy<Dictionary<WorldSurfaceText, int>> m_surfaceTextSlots;
 
-    private WorldPresentationManifest(WorldPresentationBinding[] bindings, WorldPresentationBinding[] bodyBindings, WorldClock[] clocks, Dictionary<object, WorldPresentationBinding[]> templates, WorldSurfaceText[]? surfaceTexts = null, WorldDefinition? definition = null) {
+    private WorldPresentationManifest(WorldPresentationBinding[] bindings, WorldPresentationBinding[] bodyBindings, WorldClock[] clocks, Dictionary<object, WorldPresentationBinding[]> templates, WorldSurfaceText[]? surfaceTexts = null, WorldDefinition? definition = null, HashSet<string>? sceneRows = null) {
+        SceneRows = (sceneRows ?? new HashSet<string>(comparer: StringComparer.Ordinal));
+        Rows = new HashSet<string>(collection: bindings.Select(selector: static read => read.Binding.Row).Concat(second: bodyBindings.Select(selector: static read => read.Binding.Row)), comparer: StringComparer.Ordinal);
         m_surfaceTexts = (surfaceTexts ?? []);
         m_surfaceTextSlots = new Lazy<Dictionary<WorldSurfaceText, int>>(valueFactory: () => {
             var slots = new Dictionary<WorldSurfaceText, int>(capacity: m_surfaceTexts.Length);
@@ -97,6 +99,15 @@ public sealed class WorldPresentationManifest {
 
     /// <summary>Gets the authored simulation rate used to map a clock preview's engine tick to a row read.</summary>
     public int SimulationRateHz { get; }
+    /// <summary>Gets the name of every state row the presentation reads, each once: the rows of <see cref="Bindings"/>
+    /// and <see cref="BodyBindings"/>.</summary>
+    public IReadOnlySet<string> Rows { get; }
+    /// <summary>Gets the name of every state row a scene drawn from the document reads, each once: every row
+    /// <see cref="Rows"/> holds that some read outside an overlay section (the HUD, the interface surfaces, the theme
+    /// and the seats' binding layers, which each view draws from its own mirror over the scene) binds. A row only an
+    /// overlay reads is absent; a row any scene part reads is present. <see cref="WorldSceneInputs"/> reads it, so a
+    /// read the presentation binds into a scene is a row the scene's sharing is judged on.</summary>
+    public IReadOnlySet<string> SceneRows { get; }
 
     /// <summary>Returns whether the document authors a presentation scalar at a path bound to a state binding: the
     /// identity of a bound field, which lasts exactly as long as the document keeps authoring it.</summary>
@@ -239,7 +250,13 @@ public sealed class WorldPresentationManifest {
         WorldBootWork.Count(kind: WorldBootWork.ManifestCompiles);
         WorldBootWork.Count(amount: builder.PartsWalked, kind: WorldBootWork.ManifestPartsWalked);
         WorldBootWork.Count(amount: builder.PartsReplayed, kind: WorldBootWork.ManifestPartsReplayed);
-        foreach (var region in definition.FieldRegions) { builder.AddFields(fields: region); }
+        foreach (var region in definition.FieldRegions) {
+            builder.AddFields(fields: region);
+            // A field's rows reach a scene as the field view the delivery carries, not through a mirror slot, so they are
+            // scene rows the bindings do not name; as is the row a field's travel resistance reads.
+            foreach (var field in region.Fields) { _ = builder.SceneRows.Add(item: field.Name); }
+            if (region.TravelResistance?.Row is { } resistance) { _ = builder.SceneRows.Add(item: resistance); }
+        }
 
         var clocks = (definition.Timeline.Clocks ?? []).Where(predicate: static clock => (clock is not null)).ToArray();
 
@@ -251,8 +268,11 @@ public sealed class WorldPresentationManifest {
                 );
             }
         }
+        // A document value bound to a cell (a placement's position, a creation's geometry, a look's creation, an
+        // inhabit's kit or look) is read through the document itself, not a mirror slot, wherever it sits.
+        builder.SceneRows.UnionWith(other: WorldStateDocumentValues.ReferencedRows(definition: definition));
 
-        return (((builder.Bindings.Count == 0) && (builder.BodyBindings.Count == 0) && (clocks.Length == 0) && (builder.SurfaceTexts.Count == 0))
+        return (((builder.Bindings.Count == 0) && (builder.BodyBindings.Count == 0) && (clocks.Length == 0) && (builder.SurfaceTexts.Count == 0) && (builder.SceneRows.Count == 0))
             ? Empty
             : new WorldPresentationManifest(
                 bindings: [.. builder.Bindings],
@@ -264,7 +284,8 @@ public sealed class WorldPresentationManifest {
                     elementSelector: static pair => pair.Value.ToArray(),
                     keySelector: static pair => pair.Key
                 ),
-                definition: definition
+                definition: definition,
+                sceneRows: builder.SceneRows
             )
         );
     }
@@ -277,7 +298,7 @@ public sealed class WorldPresentationManifest {
     /// <see cref="BindingWheelDefinition.HubLabelKey"/>, the bar's icon cell keyed by every page entry's
     /// <see cref="BindingPageEntryDefinition.KeyOf"/>, the bar's layout and model cells, and every binding and template
     /// placeholder of the seat's own player-scope HUD panel. A seat registers them on the mirror it reads through
-    /// (<see cref="WorldStateMirror.Register"/>), so none is first read on a frame.</summary>
+    /// (<c>WorldStateMirror.Register</c>), so none is first read on a frame.</summary>
     /// <param name="definition">The world the seat presents from, whose rows say which context family is keyed.</param>
     /// <param name="bindings">The seat's composed binding document.</param>
     /// <param name="bar">The seat's resolved binding bar.</param>
@@ -396,7 +417,9 @@ public sealed class WorldPresentationManifest {
         // A paint reading an instance's state, recorded under its prototype's id.
         Instance,
     }
-    private readonly record struct PartEntry(PartEntryKind Kind, StateBinding Binding, WorldStateConversion Conversion, object? Owner, PalettePaintDocument? Paint);
+    // Overlay: whether the read was made inside an overlay section, which a replay restores, so a part's scene rows are
+    // the same whether its reads were walked or replayed.
+    private readonly record struct PartEntry(PartEntryKind Kind, StateBinding Binding, WorldStateConversion Conversion, object? Owner, PalettePaintDocument? Paint, bool Overlay = false);
     private sealed class Part(PartEntry[] entries) {
         public static readonly Part Empty = new(entries: []);
 
@@ -436,7 +459,7 @@ public sealed class WorldPresentationManifest {
 
         public void Add(StateBinding? binding, WorldStateConversion conversion) {
             if ((binding is { } recorded) && (m_recording.Count > 0)) {
-                m_recording.Peek().Add(item: new PartEntry(Kind: PartEntryKind.Add, Binding: recorded, Conversion: conversion, Owner: null, Paint: null));
+                m_recording.Peek().Add(item: new PartEntry(Kind: PartEntryKind.Add, Binding: recorded, Conversion: conversion, Owner: null, Paint: null, Overlay: (m_overlays > 0)));
             }
             AddRead(binding: binding, conversion: conversion);
         }
@@ -444,7 +467,7 @@ public sealed class WorldPresentationManifest {
         // bound row (a pass's array reads it), otherwise as a number.
         private void AddWhole(StateBinding binding) {
             if (m_recording.Count > 0) {
-                m_recording.Peek().Add(item: new PartEntry(Kind: PartEntryKind.Whole, Binding: binding, Conversion: default, Owner: null, Paint: null));
+                m_recording.Peek().Add(item: new PartEntry(Kind: PartEntryKind.Whole, Binding: binding, Conversion: default, Owner: null, Paint: null, Overlay: (m_overlays > 0)));
             }
             AddRead(
                 binding: binding,
@@ -500,7 +523,17 @@ public sealed class WorldPresentationManifest {
                 }
             }
         }
+        // The rows a scene reads: every read made outside an overlay section, and the rows Compile adds beside them.
+        public HashSet<string> SceneRows { get; } = new(comparer: StringComparer.Ordinal);
+        // How many overlay sections the walk is inside (IsOverlay): a read there is drawn over the scene by each view
+        // from its own mirror, never into a scene two views may share.
+        private int m_overlays;
+
+        // The document's overlay sections: what a view draws over its scene from its own mirror. Anything else a
+        // presentation binds is a scene read, a section added later included.
+        private static bool IsOverlay(object value) => (value is WorldHudSection or WorldInterfaceSection or WorldThemeSection or WorldBindingOverlay);
         private void AddRead(StateBinding? binding, WorldStateConversion conversion) {
+            if ((binding is { } read) && (m_overlays == 0)) { _ = SceneRows.Add(item: read.Row); }
             if (
                 (binding is { } bound) &&
                 m_seen.Add(item: new WorldPresentationBinding(
@@ -574,8 +607,9 @@ public sealed class WorldPresentationManifest {
         }
         // A lease reads every template as a number.
         public void AddBody(StateBinding binding) {
+            if (m_overlays == 0) { _ = SceneRows.Add(item: binding.Row); }
             if (m_recording.Count > 0) {
-                m_recording.Peek().Add(item: new PartEntry(Kind: PartEntryKind.Body, Binding: binding, Conversion: default, Owner: Owner, Paint: null));
+                m_recording.Peek().Add(item: new PartEntry(Kind: PartEntryKind.Body, Binding: binding, Conversion: default, Owner: Owner, Paint: null, Overlay: (m_overlays > 0)));
             }
 
             var entry = new WorldPresentationBinding(
@@ -612,11 +646,14 @@ public sealed class WorldPresentationManifest {
         // A look's or a creation's members record their templates under it.
         public bool Enter(object value, WorldDocumentSite site) {
             var part = IsPart(value: value);
+            var overlay = IsOverlay(value: value);
 
+            if (overlay) { m_overlays++; }
             if (part) {
                 if (Parts.TryGetValue(key: value, value: out var held)) {
                     Replay(part: held);
                     PartsReplayed++;
+                    if (overlay) { m_overlays--; }
                     return false;
                 }
                 PartsWalked++;
@@ -624,6 +661,7 @@ public sealed class WorldPresentationManifest {
             }
             if (!Collect(value: value)) {
                 if (part) { Close(value: value); }
+                if (overlay) { m_overlays--; }
                 return false;
             }
             if (value is WorldLook or WorldPrototype) {
@@ -638,6 +676,7 @@ public sealed class WorldPresentationManifest {
             if (value is WorldLook or WorldPrototype) {
                 Owner = m_owners.Pop();
             }
+            if (IsOverlay(value: value)) { m_overlays--; }
             if (m_entered.Pop()) { Close(value: value); }
         }
         // Whether a value is a part whose reads are recorded and replayed: a direct member of the definition (the root's
@@ -655,27 +694,32 @@ public sealed class WorldPresentationManifest {
         }
         private void Replay(Part part) {
             foreach (var entry in part.Entries) {
-                switch (entry.Kind) {
-                    case PartEntryKind.Add:
-                        Add(binding: entry.Binding, conversion: entry.Conversion);
-                        break;
-                    case PartEntryKind.Whole:
-                        AddWhole(binding: entry.Binding);
-                        break;
-                    case PartEntryKind.Body:
-                        var owner = Owner;
+                if (entry.Overlay) { m_overlays++; }
+                ReplayOne(entry: entry);
+                if (entry.Overlay) { m_overlays--; }
+            }
+        }
+        private void ReplayOne(PartEntry entry) {
+            switch (entry.Kind) {
+                case PartEntryKind.Add:
+                    Add(binding: entry.Binding, conversion: entry.Conversion);
+                    break;
+                case PartEntryKind.Whole:
+                    AddWhole(binding: entry.Binding);
+                    break;
+                case PartEntryKind.Body:
+                    var owner = Owner;
 
-                        Owner = entry.Owner;
-                        AddBody(binding: entry.Binding);
-                        Owner = owner;
-                        break;
-                    case PartEntryKind.Text:
-                        AddText(paint: entry.Paint!);
-                        break;
-                    case PartEntryKind.Instance:
-                        AddInstancePaint(paint: entry.Paint!, prototype: (string)entry.Owner!);
-                        break;
-                }
+                    Owner = entry.Owner;
+                    AddBody(binding: entry.Binding);
+                    Owner = owner;
+                    break;
+                case PartEntryKind.Text:
+                    AddText(paint: entry.Paint!);
+                    break;
+                case PartEntryKind.Instance:
+                    AddInstancePaint(paint: entry.Paint!, prototype: (string)entry.Owner!);
+                    break;
             }
         }
 
