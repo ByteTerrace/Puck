@@ -132,41 +132,55 @@ public static class LookCommand {
         return 0;
     }
 
-    // Measures a still against its reference: a second still, then the reference twice after its script and a settle,
-    // then the script that undoes it. The capture after each change of configuration is taken and thrown away, so the
-    // two kept after it are of views that have converged under it.
+    // The share of a still's pixels that may differ between its two takes before the reading is taken again: past it the
+    // scene was still settling (lighting converging, a bake landing), and what moved would read as error.
+    private const double SettledShare = 0.03;
+    // The readings a still gets before its last one is printed whatever it shows.
+    private const int Attempts = 4;
+
+    // Measures a still against its reference. The still's second take comes after the reference, so the two stills
+    // bracket it: a pixel that drifted anywhere in between disagrees across them and is left out, and a reading whose
+    // stills disagree on more than SettledShare of the picture is taken again from the later still. The capture after
+    // each change of configuration is taken and thrown away, so the ones kept are of views that converged under it.
     private static string Measure(SweepWorld world, string directory, string file, (string On, string Off) scripts, PngImage still, string wait, int waitSeconds) {
-        var again = world.Capture(output: out var first, tick: null);
+        for (var attempt = 1; ; attempt++) {
+            var turned = world.Run(script: $"{scripts.On}\n{wait}", timeoutSeconds: waitSeconds);
+            byte[]? reference = null, referenceAgain = null;
+            var refusal = "";
 
-        if (again is null) { return $"error: no second still ({Brief(text: first)})."; }
-        var turned = world.Run(script: $"{scripts.On}\n{wait}", timeoutSeconds: waitSeconds);
-        byte[]? reference = null, referenceAgain = null;
-        var refusal = "";
+            if (turned.Ok) {
+                _ = world.Capture(output: out _, tick: null);
+                reference = world.Capture(output: out refusal, tick: null);
+                referenceAgain = ((reference is null) ? null : world.Capture(output: out refusal, tick: null));
+            } else {
+                refusal = string.Join(separator: "; ", values: turned.Refusals);
+            }
+            var restored = world.Run(script: $"{scripts.Off}\n{wait}", timeoutSeconds: waitSeconds);
 
-        if (turned.Ok) {
             _ = world.Capture(output: out _, tick: null);
-            reference = world.Capture(output: out refusal, tick: null);
-            referenceAgain = ((reference is null) ? null : world.Capture(output: out refusal, tick: null));
-        } else {
-            refusal = string.Join(separator: "; ", values: turned.Refusals);
+            if ((reference is null) || (referenceAgain is null)) { return $"error: no reference ({Brief(text: refusal)})."; }
+            var again = world.Capture(output: out var second, tick: null);
+
+            if (again is null) { return $"error: no second still ({Brief(text: second)})."; }
+            var after = PngDecoder.Decode(pngBytes: again);
+            var error = LookError.Measure(
+                map: out var map,
+                placeBound: 0.5f,
+                reference: PngDecoder.Decode(pngBytes: reference),
+                referenceAgain: PngDecoder.Decode(pngBytes: referenceAgain),
+                still: still,
+                stillAgain: after,
+                valueBound: 1);
+
+            if ((attempt < Attempts) && (error.Unstable > (SettledShare * error.Pixels))) {
+                still = after;
+                continue;
+            }
+            File.WriteAllBytes(bytes: reference, path: Path.Combine(path1: directory, path2: (file + ".reference.png")));
+            PngEncoder.Write(height: still.Height, path: Path.Combine(path1: directory, path2: (file + ".error.png")), rgba: map, width: still.Width);
+
+            return $"error {error.Describe()}{((attempt > 1) ? $" (reading {attempt}: the scene was still settling)" : "")}{(restored.Ok ? "" : " (the restoring script was refused)")}";
         }
-        var restored = world.Run(script: $"{scripts.Off}\n{wait}", timeoutSeconds: waitSeconds);
-
-        _ = world.Capture(output: out _, tick: null);
-        if ((reference is null) || (referenceAgain is null)) { return $"error: no reference ({Brief(text: refusal)})."; }
-        var error = LookError.Measure(
-            map: out var map,
-            placeBound: 0.5f,
-            reference: PngDecoder.Decode(pngBytes: reference),
-            referenceAgain: PngDecoder.Decode(pngBytes: referenceAgain),
-            still: still,
-            stillAgain: PngDecoder.Decode(pngBytes: again),
-            valueBound: 1);
-
-        File.WriteAllBytes(bytes: reference, path: Path.Combine(path1: directory, path2: (file + ".reference.png")));
-        PngEncoder.Write(height: still.Height, path: Path.Combine(path1: directory, path2: (file + ".error.png")), rgba: map, width: still.Width);
-
-        return $"error {error.Describe()}{(restored.Ok ? "" : " (the restoring script was refused)")}";
     }
 
     // The sheets' columns for a count of stills: two for up to four, three beyond, so a tile stays legible.
