@@ -76,6 +76,8 @@ public static partial class SdfWorldPackage {
     /// lapsed slot as its pixels first need one and keeps it while they do; a pool too small for the glass on screen leaves
     /// the unslotted tiles showing the current glass, as a footprint in motion does (<c>passes/sdf-resolve.comp.hlsl</c>).</summary>
     public const string GlassWindowWritten = "glassWindowRW";
+    /// <summary>The resolve's output-tile decisions.</summary>
+    public const string ResolvedTilesWritten = "resolvedTilesRW";
     /// <summary>The words one output pixel holds in a slot of <see cref="GlassWindowWritten"/>: a jitter phase's
     /// premultiplied color, a shared-exponent word, per phase, its alpha as a half float two phases a word, and the word of
     /// the phases it holds. The glass image's alpha is not a coverage the opaque window's codes round without loss.</summary>
@@ -111,6 +113,7 @@ public static partial class SdfWorldPackage {
             Written(element: ShaderValueType.Uint, name: HistoryWindowWritten),
             // A view with no glass binds the tables' dummy, which holds no slot.
             Written(element: ShaderValueType.Uint, name: GlassWindowWritten),
+            Written(element: ShaderValueType.Uint, name: ResolvedTilesWritten),
             // The render-grid color is the glass image where the glass tiles show a sample's tile (GlassTiles); a view with
             // no glass this frame binds the tables' dummy at both, which holds no tile.
             Read(element: ShaderValueType.Uint, name: GlassImage),
@@ -143,6 +146,11 @@ public static partial class SdfWorldPackage {
     /// the history: it is evaluated and composited after the resolve. The preceding frame's history color is also what a
     /// reflecting view's reflection pass reads its mirror rays' hits from (<see cref="WithReflections"/>).</summary>
     public static RenderGraphPackageFragment TemporalFragment => TemporalDeclaration.Value;
+
+    public static partial class Parts {
+        /// <summary>One word per output tile, written by the resolve.</summary>
+        public const string ResolvedTiles = "resolvedTiles";
+    }
     /// <summary>Returns whether a fragment reconstructs over time: it is <see cref="TemporalFragment"/> or one derived
     /// from it (with glass, bins, a rate (<see cref="WithRate"/>) or a display stage added), the fragments that
     /// keep the resolve's history color. Every view keeps the probe lookup's history (<see cref="ViewsProbeHistory"/>),

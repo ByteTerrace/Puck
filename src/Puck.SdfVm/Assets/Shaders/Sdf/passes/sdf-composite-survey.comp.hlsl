@@ -48,7 +48,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane 
         bool marks = and(and((passGroup.geometryOnly == 0u), (passGroup.exposeShare >= 1.0)), or(sdfGridShown(), sdfFieldShown()));
         bool deferred = or(or(any(volumes != 0u), (sdfCompositeExceptionalSky != 0u)), marks);
         uint flags = ((sdfCompositeHasSky == 0u) ? SdfCompositeOpaque : 0u);
-        uint tile = sdfCompositeTileIndex(group.xy);
+        uint tile = sdfOutputTileIndex(group.xy, passGroup.extent);
 
         compositeTilesRW[tile] = uint4((flags | (deferred ? SdfCompositeDeferred : 0u)), volumes, 0u);
         if (deferred) {

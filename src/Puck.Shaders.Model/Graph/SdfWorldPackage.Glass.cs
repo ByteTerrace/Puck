@@ -298,18 +298,19 @@ public static partial class SdfWorldPackage {
             }
 
             // A pass after the glass that reads the lit image views wrote reads the glass image and the tiles beside it,
-            // selecting the glass where the tiles show a pixel's tile; a resolved composite reads the resolve's lit image,
-            // which already holds the glass, and the image and the tiles for the sky filter alone.
+            // selecting the glass where the tiles show a pixel's tile. A temporal composite reads its opaque resolve
+            // and the separate overlay selected by the resolve's output tiles.
             var readsLit = pass.Inputs.Any(predicate: input => (input.Name == lit));
             var resolved = temporal ? pass.Name switch {
                 Resolve => pass with {
                     Inputs = [.. pass.Inputs, new ResourceReference(Name: Parts.GlassWindow)],
                     InputAccesses = [.. pass.InputAccesses, RenderGraphPortAccess.ComputeReadWrite],
-                    Outputs = [.. pass.Outputs, new ResourceReference(Name: Parts.Lit)],
-                    OutputAccesses = [.. pass.OutputAccesses, RenderGraphPortAccess.ComputeWrite],
+                    Outputs = [.. pass.Outputs, new ResourceReference(Name: Parts.GlassOverlay), new ResourceReference(Name: Parts.ResolvedTiles)],
+                    OutputAccesses = [.. pass.OutputAccesses, RenderGraphPortAccess.ComputeWrite, RenderGraphPortAccess.ComputeWrite],
                 },
                 Parts.Composite => pass with {
-                    Inputs = [.. pass.Inputs.Select(selector: static input => ((input.Name == Parts.HistoryColor) ? new ResourceReference(Name: Parts.Lit) : input))],
+                    Inputs = [.. pass.Inputs, new ResourceReference(Name: Parts.GlassOverlay), new ResourceReference(Name: Parts.ResolvedTiles)],
+                    InputAccesses = [.. pass.InputAccesses, RenderGraphPortAccess.ComputeRead, RenderGraphPortAccess.ComputeRead],
                 },
                 _ => pass,
             } : pass;
@@ -331,7 +332,8 @@ public static partial class SdfWorldPackage {
                 .. fragment.Resources,
                 .. (temporal
                     ? [
-                        Image(format: RenderGraphPackageCatalog.WorkingFormat, from: null, name: Parts.Lit, retained: true),
+                        Image(format: RenderGraphPackageCatalog.WorkingFormat, from: null, name: Parts.GlassOverlay, retained: true),
+                        Buffer(count: [Term(1, ShaderPipelineCountBasis.ExtentTiles)], name: Parts.ResolvedTiles, sizeBytes: null, strideBytes: sizeof(uint)),
                         // A slot word an output tile, then the pool's slots, as many as the glass pool's.
                         Buffer(count: [Term(1, ShaderPipelineCountBasis.ExtentTiles), Term(GlassWindowSlotWords, ShaderPipelineCountBasis.GlassTiles)], name: Parts.GlassWindow, sizeBytes: null, strideBytes: sizeof(uint)) with {
                             Initialization = ShaderPipelineInitialization.Zero,
@@ -429,6 +431,8 @@ public static partial class SdfWorldPackage {
         /// <summary>The glass image: a pool slot for each tile the glass tiles show, holding its pixels shaded through the
         /// glass and their sky filter (<see cref="SdfWorldPackage.GlassImage"/>), written only in those tiles.</summary>
         public const string GlassImage = "glassImage";
+        /// <summary>The output-resolution glass picture, held only where the resolve marks the tile.</summary>
+        public const string GlassOverlay = "glassOverlay";
         /// <summary>The glass lookup's history of gathers at the nearest interfaces, in the shared probe-history layout.</summary>
         public const string GlassProbeHistory = "glassProbeHistory";
         /// <summary>The glass reflections the glass shading pass writes and reads in a fragment that reflects

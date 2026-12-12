@@ -28,6 +28,7 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
     // The common frame values copy by name from the world layout, whose block the one frame writer lays out.
     private static readonly SdfFrameBlock.Copy[] FrameCopies = SdfFrameBlock.CopiesInto(layout: SdfWorldInterfaces.SkyParameters);
     private static readonly int ResolvedSurfaceOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.ResolvedSurface));
+    private static readonly int HasGlassOverlayOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.HasGlassOverlay));
     private static readonly int SkyFieldExtentOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.SkyFieldExtent));
     private static readonly int SkyViewsOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.SkyViews));
     private static readonly int ExposureCenterOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.ExposureCenter));
@@ -38,13 +39,14 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
     // The meter's device and readback words: SdfExposure.MeterSlices copies of the reading, which ReadMeter sums.
     private const ulong MeterBytes = ((SdfExposure.MeterSlices * SdfExposure.MeterWords) * sizeof(uint));
     // The interface's image members a port reads through, and those a port writes through.
-    private static readonly string[] SampledMembers = [SdfWorldPackage.LitImage, SdfWorldPackage.SkyBaseImage, .. SdfWorldPackage.SkyUpperImages];
+    private static readonly string[] SampledMembers = [SdfWorldPackage.LitImage, SdfWorldPackage.Parts.GlassOverlay, SdfWorldPackage.SkyBaseImage, .. SdfWorldPackage.SkyUpperImages];
     private static readonly string[] StorageMembers = [SdfWorldPackage.SkyBaseWritten, .. SdfWorldPackage.SkyUpperWritten, SdfWorldPackage.Output];
     private static readonly string[] ReadParts = [SdfWorldPackage.Parts.SkyUpper0, SdfWorldPackage.Parts.SkyUpper1, SdfWorldPackage.Parts.SkyUpper2];
     private static readonly string[] BufferMembers = [
         SdfWorldPackage.VisibilityRecords, SdfWorldPackage.TransportRead, SdfWorldPackage.ExposureMeterWritten, SdfWorldPackage.FieldColors,
         SdfWorldPackage.GlassImage, SdfWorldPackage.GlassTiles, SdfWorldPackage.ParticleLightWritten, SdfWorldPackage.CompositeTilesRead,
         SdfWorldPackage.CompositeTilesWritten, SdfWorldPackage.CompositeListRead, SdfWorldPackage.CompositeListWritten, SdfWorldPackage.CompositeArgumentsWritten,
+        SdfWorldPackage.ResolvedTilesRead,
     ];
     private static readonly string[] SurveyDetails = ["ordinary output tiles", "deferred output tiles"];
     // The recordings a composite makes with no particle before it gives its slots' particle light back.
@@ -59,6 +61,7 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
     private readonly RenderGraphPackageWorkCounters m_work;
     private readonly SdfKernel m_kernel;
     private readonly bool m_resolved;
+    private readonly bool m_hasGlassOverlay;
 
     private int m_recordedView;
 
@@ -122,6 +125,7 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
 
         m_resolved = fragment.Passes.Any(predicate: static pass => (pass.Name == SdfWorldPackage.Resolve));
         m_fragmentPass = fragment.Passes.Single(predicate: pass => string.Equals(a: pass.Name, b: context.Part, comparisonType: StringComparison.Ordinal));
+        m_hasGlassOverlay = m_fragmentPass.Inputs.Any(predicate: static input => (input.Name == SdfWorldPackage.Parts.GlassOverlay));
         m_portTables = new SdfWorldTables?[context.InFlightFrames];
         m_portLit = new nint[context.InFlightFrames];
         m_shade = new SdfShadeSlots(slots: context.InFlightFrames, generation: context.Generation);
@@ -229,6 +233,7 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         var index = m_owner.WriteFrameInto(recording: in recording, instance: m_context.Instance, view: in m_view, tables: tables, copies: FrameCopies, temporalEnabled: m_temporal);
 
         BinaryPrimitives.WriteUInt32LittleEndian(destination: recording.PassBlock[ResolvedSurfaceOffset..], value: ((m_resolved && (m_kernel != SdfKernel.Sky)) ? 1u : 0u));
+        BinaryPrimitives.WriteUInt32LittleEndian(destination: recording.PassBlock[HasGlassOverlayOffset..], value: (m_hasGlassOverlay ? 1u : 0u));
         BinaryPrimitives.WriteUInt32LittleEndian(destination: recording.PassBlock[HasVolumesOffset..], value: ((frame.Volumes.Count != 0) ? 1u : 0u));
         var fieldFraction = frame.Views[index].Quality.SkyFieldFraction;
         var fieldWidth = ((fieldFraction == .5f) ? ((recording.RenderWidth + 1u) / 2u) : recording.RenderWidth);
@@ -576,6 +581,8 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         _ when SdfGlassTilesRecorder.IsTilesVersion(name: version) => SdfWorldPackage.GlassTiles,
         SdfWorldPackage.Parts.Visibility => SdfWorldPackage.VisibilityRecords,
         SdfWorldPackage.Parts.Transport => SdfWorldPackage.TransportRead,
+        SdfWorldPackage.Parts.GlassOverlay => SdfWorldPackage.Parts.GlassOverlay,
+        SdfWorldPackage.Parts.ResolvedTiles => SdfWorldPackage.ResolvedTilesRead,
         SdfWorldPackage.Parts.CompositeTiles => SdfWorldPackage.CompositeTilesRead,
         SdfWorldPackage.Parts.CompositeList => SdfWorldPackage.CompositeListRead,
         SdfWorldPackage.Parts.FieldColors => SdfWorldPackage.FieldColors,

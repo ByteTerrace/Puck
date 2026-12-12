@@ -340,9 +340,6 @@ void sdfCompositePixel(uint3 id, SdfCompositeSurface read, uint2 volumes, out fl
     sdfWorkTexels = 1u;
 }
 
-uint sdfCompositeTilesAcross() { return ((passGroup.extent.x + 7u) / 8u); }
-uint sdfCompositeTileIndex(uint2 group) { return ((group.y * sdfCompositeTilesAcross()) + group.x); }
-
 static const uint SdfCompositeDeferred = 1u;
 static const uint SdfCompositeOpaque = 2u;
 
@@ -373,10 +370,11 @@ void CSMain(uint3 groupId : SV_GroupID, uint3 thread : SV_GroupThreadID, uint la
     uint listed = ((groupId.y * SDF_MAX_DISPATCH_GROUPS) + groupId.x);
     if (listed >= compositeList[0]) { return; }
     uint tile = compositeList[1u + listed];
-    group = uint2(tile % sdfCompositeTilesAcross(), tile / sdfCompositeTilesAcross());
+    uint across = sdfOutputTileGrid(passGroup.extent).x;
+    group = uint2(tile % across, tile / across);
     volumes = compositeTiles[tile].yz;
 #elif defined(SDF_COMPOSITE_ORDINARY)
-    if ((compositeTiles[sdfCompositeTileIndex(group)].x & SdfCompositeDeferred) != 0u) { return; }
+    if ((compositeTiles[sdfOutputTileIndex(group, passGroup.extent)].x & SdfCompositeDeferred) != 0u) { return; }
 #endif
     uint3 id = uint3((group * 8u) + thread.xy, 0u);
     bool inside = all(id.xy < passGroup.extent);
@@ -412,7 +410,7 @@ void CSMain(uint3 groupId : SV_GroupID, uint3 thread : SV_GroupThreadID, uint la
     }
     GroupMemoryBarrierWithGroupSync();
 
-    uint slice = ((sdfCompositeTileIndex(group) % SDF_EXPOSURE_METER_SLICES) * (SDF_EXPOSURE_METER_BINS + 1u));
+    uint slice = ((sdfOutputTileIndex(group, passGroup.extent) % SDF_EXPOSURE_METER_SLICES) * (SDF_EXPOSURE_METER_BINS + 1u));
 
     for (uint bin = lane; (bin <= SDF_EXPOSURE_METER_BINS); bin += 64u) {
         uint weight = sdfMeterBins[bin];

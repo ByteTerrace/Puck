@@ -28,8 +28,8 @@
 // each pixel is its render sample copied whole, and its transport word carries that sample's ray distance, which the
 // composite turns into transport with a native view's own arithmetic. The sky never enters the history: the sky and
 // composite passes follow this one. In a temporal view the history color this pass writes is what the pixel shows, and the
-// composite reads it as the view's lit image unless this view has glass. The glass image contains several receivers
-// with different motion, so those pixels use current samples in the lit output. Only opaque colour enters history.
+// composite reads it as the lit image where the resolve marks no glass overlay. The glass image contains several
+// receivers with different motion, so those pixels use current samples in the overlay. Only opaque colour enters history.
 #define SDF_DYNAMIC_TRANSFORMS
 #include "../isa/sdf-resolve.interface.hlsli"
 #include "../frame/sdf-viewport.hlsli"
@@ -39,6 +39,7 @@
 #include "../frame/sdf-view-tiles.hlsli"
 #include "../frame/sdf-glass-tiles.hlsli"
 #include "../frame/sdf-glass-sky-filter.hlsli"
+#include "../frame/sdf-output-tiles.hlsli"
 #include "../frame/sdf-work.hlsli"
 #include "../shade/sdf-transport.hlsli"
 #include "Shared/reconstruction.hlsli"
@@ -1114,7 +1115,7 @@ groupshared uint sdfGlassWindowHeld;
 groupshared uint sdfGlassWindowFresh;
 
 uint sdfGlassWindowTiles(uint2 extent) {
-    uint2 tiles = ((extent + 7u) / 8u);
+    uint2 tiles = sdfOutputTileGrid(extent);
 
     return (tiles.x * tiles.y);
 }
@@ -1261,6 +1262,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
     // The group's glass window slot, claimed while any of its pixels' footprints shows glass; the choice to look is the
     // dispatch's, so every lane reaches each barrier.
     bool glassWindowed = and(temporal, glassOutput);
+    bool glassOverlay = glassOutput;
     uint glassTiles = sdfGlassWindowTiles(extent);
     uint glassBase = 0u;
     bool glassFresh = true;
@@ -1294,16 +1296,23 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
         // group's memory.
         if (lane == 0u) {
             bool fresh = true;
-            uint tilesAcross = ((extent.x + 7u) / 8u);
-
             sdfGlassWindowHeld = ((sdfGlassWindowWanted != 0u)
-                ? sdfGlassWindowClaim(((groupId.y * tilesAcross) + groupId.x), glassTiles, passGroup.historyFrames, fresh)
+                ? sdfGlassWindowClaim(sdfOutputTileIndex(groupId.xy, extent), glassTiles, passGroup.historyFrames, fresh)
                 : 0u);
             sdfGlassWindowFresh = (fresh ? 1u : 0u);
         }
         GroupMemoryBarrierWithGroupSync();
         glassBase = ((sdfGlassWindowHeld != 0u) ? sdfGlassWindowSlotBase(glassTiles, (sdfGlassWindowHeld - 1u)) : 0u);
         glassFresh = (sdfGlassWindowFresh != 0u);
+        glassOverlay = (sdfGlassWindowWanted != 0u);
+    }
+    if (and(glassOutput, (lane == 0u))) {
+        // Claiming a window and writing the overlay are different decisions. A busy pool can refuse the slot, in which
+        // case the same footprint still takes current glass. Diagnostics keep their original spatial route.
+        resolvedTilesRW[sdfOutputTileIndex(groupId.xy, extent)] = (glassOverlay ? SdfOutputGlass : 0u);
+        if (glassOverlay) {
+            puckCountDetail(0u, 1u, 0u, 0u, 0u, 0u);
+        }
     }
     if (all(id.xy < extent)) {
         // The spatial path at this frame's sample grid: the sample of render pixel i lies at i + 0.5 + jitter.
@@ -1379,7 +1388,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
             // The receiver word follows the picture (below), with the smooth marks read last.
             history.reusable = reusable;
         }
-        if (glassOutput) {
+        if (glassOverlay) {
             float2 at = (position - (unjittered ? float2(0.0, 0.0) : jitter));
             // A held window filters every pixel near the glass, so the window's phases agree whichever side of a
             // silhouette the jitter samples; without one, only the footprints that meet the glass this frame.
@@ -1407,7 +1416,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
                 }
             }
         }
-        if (!keeps || glassOutput) {
+        if (!keeps || glassOverlay) {
             output[id.xy] = (shows ? clamp(resolved, -65504.0, 65504.0) : 0.0);
         }
 

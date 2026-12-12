@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-sky' (sha256/146e5a835423d99812f1a3fff22bebcd55cf429489df2c3f0c1d845bfa704e04). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-sky' (sha256/d9e7cf44f72d9bc9dc985fe3095d1da9ffb33f836fcc3c65d62592ff1b74ca55). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_SKY
 #define PUCK_SHADER_INTERFACE_SDF_SKY
 
@@ -208,9 +208,9 @@ struct SdfSkyPass {
     [[vk::offset(416)]] float3 gridWorldOrigin;
     [[vk::offset(428)]] uint _pad428;
     [[vk::offset(432)]] float3 gridWorldPitch;
-    [[vk::offset(444)]] uint hasVolumes;
-    [[vk::offset(448)]] uint historyFrames;
-    [[vk::offset(452)]] uint _pad452;
+    [[vk::offset(444)]] uint hasGlassOverlay;
+    [[vk::offset(448)]] uint hasVolumes;
+    [[vk::offset(452)]] uint historyFrames;
     [[vk::offset(456)]] float2 historyTrail;
     [[vk::offset(464)]] uint2 imageExtent;
     [[vk::offset(472)]] uint _pad472;
@@ -333,30 +333,32 @@ struct SdfSkyPass {
 #define passGroup passGroupIsaBB309749
 [[vk::binding(1, 3)]] Texture2D<float4> skyViewImages[8] : register(t1, space3);
 [[vk::binding(9, 3)]] Texture2D<float4> lit : register(t9, space3);
-[[vk::binding(10, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t10, space3);
-[[vk::binding(11, 3)]] StructuredBuffer<uint2> transport : register(t11, space3);
-[[vk::binding(12, 3)]] RWStructuredBuffer<uint> exposureMeterRW : register(u12, space3);
-[[vk::binding(13, 3)]] RWStructuredBuffer<uint> particleLightRW : register(u13, space3);
-[[vk::binding(14, 3)]] StructuredBuffer<uint4> compositeTiles : register(t14, space3);
-[[vk::binding(15, 3)]] RWStructuredBuffer<uint4> compositeTilesRW : register(u15, space3);
-[[vk::binding(16, 3)]] StructuredBuffer<uint> compositeList : register(t16, space3);
-[[vk::binding(17, 3)]] RWStructuredBuffer<uint> compositeListRW : register(u17, space3);
-[[vk::binding(18, 3)]] RWStructuredBuffer<uint> compositeArgumentsRW : register(u18, space3);
-[[vk::binding(19, 3)]] StructuredBuffer<uint> sdfFieldColors : register(t19, space3);
-[[vk::binding(20, 3)]] StructuredBuffer<uint> sdfGlassImage : register(t20, space3);
-[[vk::binding(21, 3)]] StructuredBuffer<uint> sdfGlassTiles : register(t21, space3);
-[[vk::binding(22, 3)]] Texture2D<float4> skyBase : register(t22, space3);
-[[vk::binding(23, 3)]] Texture2D<float4> skyUpper0 : register(t23, space3);
-[[vk::binding(24, 3)]] Texture2D<float4> skyUpper1 : register(t24, space3);
-[[vk::binding(25, 3)]] Texture2D<float4> skyUpper2 : register(t25, space3);
-[[vk::binding(26, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> skyBaseRW : register(u26, space3);
-[[vk::binding(27, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> skyUpper0RW : register(u27, space3);
-[[vk::binding(28, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> skyUpper1RW : register(u28, space3);
-[[vk::binding(29, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> skyUpper2RW : register(u29, space3);
-[[vk::binding(30, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> output : register(u30, space3);
-[[vk::binding(31, 3)]] Texture2D<float4> screenSources[128] : register(t31, space3);
-[[vk::binding(159, 3)]] Texture2D<float4> meshShadowCover : register(t159, space3);
-[[vk::binding(160, 3)]] RWStructuredBuffer<uint> workCounters : register(u160, space3);
+[[vk::binding(10, 3)]] Texture2D<float4> glassOverlay : register(t10, space3);
+[[vk::binding(11, 3)]] StructuredBuffer<uint> resolvedTiles : register(t11, space3);
+[[vk::binding(12, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t12, space3);
+[[vk::binding(13, 3)]] StructuredBuffer<uint2> transport : register(t13, space3);
+[[vk::binding(14, 3)]] RWStructuredBuffer<uint> exposureMeterRW : register(u14, space3);
+[[vk::binding(15, 3)]] RWStructuredBuffer<uint> particleLightRW : register(u15, space3);
+[[vk::binding(16, 3)]] StructuredBuffer<uint4> compositeTiles : register(t16, space3);
+[[vk::binding(17, 3)]] RWStructuredBuffer<uint4> compositeTilesRW : register(u17, space3);
+[[vk::binding(18, 3)]] StructuredBuffer<uint> compositeList : register(t18, space3);
+[[vk::binding(19, 3)]] RWStructuredBuffer<uint> compositeListRW : register(u19, space3);
+[[vk::binding(20, 3)]] RWStructuredBuffer<uint> compositeArgumentsRW : register(u20, space3);
+[[vk::binding(21, 3)]] StructuredBuffer<uint> sdfFieldColors : register(t21, space3);
+[[vk::binding(22, 3)]] StructuredBuffer<uint> sdfGlassImage : register(t22, space3);
+[[vk::binding(23, 3)]] StructuredBuffer<uint> sdfGlassTiles : register(t23, space3);
+[[vk::binding(24, 3)]] Texture2D<float4> skyBase : register(t24, space3);
+[[vk::binding(25, 3)]] Texture2D<float4> skyUpper0 : register(t25, space3);
+[[vk::binding(26, 3)]] Texture2D<float4> skyUpper1 : register(t26, space3);
+[[vk::binding(27, 3)]] Texture2D<float4> skyUpper2 : register(t27, space3);
+[[vk::binding(28, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> skyBaseRW : register(u28, space3);
+[[vk::binding(29, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> skyUpper0RW : register(u29, space3);
+[[vk::binding(30, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> skyUpper1RW : register(u30, space3);
+[[vk::binding(31, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> skyUpper2RW : register(u31, space3);
+[[vk::binding(32, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> output : register(u32, space3);
+[[vk::binding(33, 3)]] Texture2D<float4> screenSources[128] : register(t33, space3);
+[[vk::binding(161, 3)]] Texture2D<float4> meshShadowCover : register(t161, space3);
+[[vk::binding(162, 3)]] RWStructuredBuffer<uint> workCounters : register(u162, space3);
 
 // The pushed index: Vulkan push constants at offset 0, Direct3D 12 root constants at register b0, space 4.
 struct SdfSkyPushedIndex {

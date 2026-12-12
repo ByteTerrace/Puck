@@ -19,6 +19,10 @@ public static partial class SdfWorldPackage {
     /// zero when they are views' at the render extent with the visibility records: the sky's in every fragment, and a
     /// <see cref="NativeFragment"/> composite's (<c>uint</c>).</summary>
     public const string ResolvedSurface = "resolvedSurface";
+    /// <summary>Whether the resolved view binds the glass overlay and its output-tile decisions.</summary>
+    public const string HasGlassOverlay = "hasGlassOverlay";
+    /// <summary>The resolve's output-tile decisions, including the overlay selection.</summary>
+    public const string ResolvedTilesRead = "resolvedTiles";
     /// <summary>The pass-block value the composite weights its image meter toward the image's centre by, in [0, 1]
     /// (<c>Puck.SignedDistance.SdfExposure.Center</c>; <c>float</c>).</summary>
     public const string ExposureCenter = "exposureCenter";
@@ -145,6 +149,7 @@ public static partial class SdfWorldPackage {
         internal static readonly IReadOnlyList<ShaderInterfaceMember> Members = [
             .. Values,
             Value(name: ResolvedSurface, type: ShaderValueType.Uint),
+            Value(name: HasGlassOverlay, type: ShaderValueType.Uint),
             Value(name: SkyFieldExtent, type: ShaderValueType.Uint2),
             Value(name: ExposureCenter, type: ShaderValueType.Float),
             Value(name: ParticleLightTexel, type: ShaderValueType.Uint),
@@ -153,6 +158,8 @@ public static partial class SdfWorldPackage {
             ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: (ParticleEmitterCount * 2), name: ParticleDrift, type: ShaderValueType.Float4),
             ShaderInterfaceMember.SampledImage(group: ShaderInterfaceGroup.Pass, length: SkyViewCount, name: SkyViewImages, type: ShaderValueType.Float4),
             ShaderInterfaceMember.SampledImage(group: ShaderInterfaceGroup.Pass, name: LitImage, type: ShaderValueType.Float4),
+            ShaderInterfaceMember.SampledImage(group: ShaderInterfaceGroup.Pass, name: Parts.GlassOverlay, type: ShaderValueType.Float4),
+            Read(element: ShaderValueType.Uint, name: ResolvedTilesRead),
             Read(element: ShaderValueType.Uint, name: VisibilityRecords),
             Read(element: ShaderValueType.Uint2, name: TransportRead),
             Written(element: ShaderValueType.Uint, name: ExposureMeterWritten),
