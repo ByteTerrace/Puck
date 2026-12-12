@@ -131,7 +131,7 @@ namespace Puck.World.Server;
 /// <see cref="WorldBodyTransferState"/> because they name the source authority's coordinate frame and geometry.</para>
 /// <para><b>Population-owned state.</b>
 /// <see cref="Puck.World.Server.WorldPopulation.Entry.Designations"/> and
-/// <see cref="Puck.World.Server.WorldPopulation.Entry.ProducerState"/> are not <see cref="WorldBody"/> fields at
+/// <see cref="Puck.World.Server.WorldPopulation.Entry.Producer"/> are not <see cref="WorldBody"/> fields at
 /// all; they live on the population's own per-seat <c>Entry</c>, entirely outside this struct's reach. They are
 /// addressed instead at the
 /// <see cref="Puck.World.Server.WorldPopulation.TryDetachSeatForTransfer"/>/<see cref="Puck.World.Server.WorldPopulation.RestoreDetachedSeat"/>

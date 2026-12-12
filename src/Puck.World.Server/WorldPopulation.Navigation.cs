@@ -8,13 +8,15 @@ namespace Puck.World.Server;
 public sealed partial class WorldPopulation {
     /// <summary>One body's cached route: the domain and goal cell a path was last found for, the path itself, and
     /// the search's last outcome and expansion count.</summary>
-    internal sealed class BodyNavigationState {
-        public int DomainIndex = -1;
-        public int ExpandedLast;
-        public int GoalCell = -1;
-        public int PathLength;
-        public NavigationStatus Status;
-        public int Waypoint;
+    // A slot's navigation state: every write notes the slot through the slot's binding, so a fold that finds the slot
+    // unnoted reuses its digest.
+    internal sealed class BodyNavigationState(SlotBinding binding) {
+        public int DomainIndex { get; set { if (field != value) { field = value; binding.NoteWritten(); } } } = -1;
+        public int ExpandedLast { get; set { if (field != value) { field = value; binding.NoteWritten(); } } }
+        public int GoalCell { get; set { if (field != value) { field = value; binding.NoteWritten(); } } } = -1;
+        public int PathLength { get; set { if (field != value) { field = value; binding.NoteWritten(); } } }
+        public NavigationStatus Status { get; set { if (field != value) { field = value; binding.NoteWritten(); } } }
+        public int Waypoint { get; set { if (field != value) { field = value; binding.NoteWritten(); } } }
 
         public int[] Path { get; private set; } = [];
 
@@ -26,10 +28,12 @@ public sealed partial class WorldPopulation {
             Waypoint = 0;
             Status = status;
         }
+        // The path for writing: the slot is noted, since the caller writes into it.
         public Span<int> WritablePath() {
             if (Path.Length == 0) {
                 Path = new int[WorldNavigationCapacity.MaxPathNodes];
             }
+            binding.NoteWritten();
             return Path;
         }
     }

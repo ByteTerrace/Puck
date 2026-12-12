@@ -190,6 +190,8 @@ public sealed partial class WorldBody {
     private ref readonly BodyMotionSection Motion => ref m_motion.Read;
     private ref BodyMotionSection MotionEdit => ref m_motion.Write;
     private ref readonly BodyClocksSection Clocks => ref m_clocks.Read;
+    /// <summary>Gets the body's clocks section for reading: what the population's fold reads beside a slot's digest.</summary>
+    internal ref readonly BodyClocksSection ClocksImage => ref m_clocks.Read;
     private ref BodyClocksSection ClocksEdit => ref m_clocks.Write;
     private ref readonly BodyProgramSection Program => ref m_programSection.Read;
     private ref BodyProgramSection ProgramEdit => ref m_programSection.Write;

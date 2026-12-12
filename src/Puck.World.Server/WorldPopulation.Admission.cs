@@ -56,7 +56,7 @@ public sealed partial class WorldPopulation {
         entry.KitIndex = kitIndex;
         entry.LookIndex = ResolveInhabitLook(placement: placement);
         SeedInhabitantProducer(altitude: altitude, entry: entry, index: index, kitIndex: kitIndex);
-        entry.AutonomyState.Clear();
+        entry.AutonomyEdit.Clear();
         entry.NavigationState.Clear();
         ClearDesignations(entry: entry);
         entry.Active = true;
@@ -224,7 +224,7 @@ public sealed partial class WorldPopulation {
         }
 
         m_entries[index].Admission = (m_entries[index].Admission with { TravelTurn = FixedQ4816.Zero, RemoteHuman = remoteHuman });
-        m_entries[index].ProducerState = BodyProducerState.Fresh;
+        m_entries[index].ProducerEdit = BodyProducerState.Fresh;
         SeedSimulated(index: index);
         if (remoteHuman) {
             SeedSeatSteeringProducer(slot: index);
@@ -260,7 +260,7 @@ public sealed partial class WorldPopulation {
 
         player.SetIntentSource(source: (source ?? m_defaultPeerSource));
         entry.Body = player;
-        entry.AutonomyState.Clear();
+        entry.AutonomyEdit.Clear();
         ClearDesignations(entry: entry);
         entry.Admission = (entry.Admission with { Generation = (generation ?? checked((entry.Admission.Generation + 1))) });
         entry.Titled = false;
@@ -299,11 +299,11 @@ public sealed partial class WorldPopulation {
         entry.Body = null;
         entry.Admission = (entry.Admission with { PlacementId = null });
         entry.Active = false;
-        entry.ProducerState.AcquiredTarget = -1;
-        entry.ProducerState.CurveArcRaw = 0L;
-        entry.ProducerState.CurveArcRemainder = 0L;
-        entry.ProducerState.StandDown = BodyProducerStandDown.None;
-        entry.AutonomyState.Clear();
+        entry.ProducerEdit.AcquiredTarget = -1;
+        entry.ProducerEdit.CurveArcRaw = 0L;
+        entry.ProducerEdit.CurveArcRemainder = 0L;
+        entry.ProducerEdit.StandDown = BodyProducerStandDown.None;
+        entry.AutonomyEdit.Clear();
         entry.NavigationState.Clear();
         ClearDesignations(entry: entry);
     }
@@ -393,6 +393,7 @@ public sealed partial class WorldPopulation {
         // point, so the revocation baseline must begin empty rather than containing authored attempts.
         entry.AdmissionInstalledGrantTemplates = [];
         entry.AdmissionRevokedKeys.Clear();
+        entry.Note();
         m_simulatedCount = CountActiveCensus();
         m_revision++;
         admitted = PeerEventEntry(index: slot);
@@ -595,6 +596,7 @@ public sealed partial class WorldPopulation {
             }
             _ = held.Add(item: (row.Capability, row.Subject));
             entry.AdmissionRevokedKeys.Remove(item: (row.Capability, row.Subject));
+            entry.Note();
             kept?.Add(item: new WorldAdmissionGrant(
                 Capability: row.Capability,
                 Subject: row.Subject,
@@ -609,6 +611,7 @@ public sealed partial class WorldPopulation {
 
             if (!held.Contains(item: key)) {
                 _ = entry.AdmissionRevokedKeys.Add(item: key);
+                entry.Note();
             }
         }
         entry.ParkedGrants = ((kept is null) ? [] : kept);
@@ -1250,6 +1253,8 @@ public sealed partial class WorldPopulation {
             for (var index = 0; (index < count); index++) {
                 entry.Designations[index] = designations[index];
             }
+
+            entry.Note();
         }
 
         return true;
@@ -1340,6 +1345,8 @@ public sealed partial class WorldPopulation {
             for (var index = 0; (index < count); index++) {
                 entry.Designations[index] = designations[index];
             }
+
+            entry.Note();
         }
 
         // resetPhase:false: entry.ProducerState is NEVER cleared by TryDetachSeatForTransfer (it only clears
@@ -1551,7 +1558,7 @@ public sealed partial class WorldPopulation {
     /// knows whether the transfer will abort — an abort-preparing caller that wants designations to survive an abort
     /// must read <see cref="CaptureDesignations"/> before calling this, exactly like it already does for
     /// <see cref="WorldBody.CaptureTransferState"/>. <see cref="Entry.Designations"/> and
-    /// <see cref="Entry.ProducerState"/> live on this class's own <see cref="Entry"/>, entirely outside
+    /// <see cref="Entry.Producer"/> live on this class's own <see cref="Entry"/>, entirely outside
     /// <see cref="WorldBody"/>'s own reach, which is why they are addressed here rather than in
     /// <see cref="WorldBodyTransferState"/>. A no-op returning <see langword="false"/> when the seat holds no active
     /// body — nothing captured, nothing changed.</summary>
@@ -1690,7 +1697,7 @@ public sealed partial class WorldPopulation {
     public bool TryFindParkedPeer(string identityDomain, string identitySubject, WorldAdmissionTrustIdentity? admissionTrust, out int index) {
         if (identityDomain.Length > 0) {
             for (index = LocalSeatCount; (index < Capacity); index++) {
-                ref readonly var admission = ref m_entries[index].Admission;
+                var admission = m_entries[index].Admission;
 
                 if (
                     IsParked(index: index) &&

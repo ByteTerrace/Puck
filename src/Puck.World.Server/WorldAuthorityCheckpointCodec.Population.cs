@@ -85,19 +85,28 @@ public static partial class WorldAuthorityCheckpointCodec {
             m_parkedObservationCurrent = true,
             m_profiles = ProbeHash.Create(),
         };
-        internal void Add(WireWriter writer, in WorldPopulationEntryCheckpoint entry, WorldContinuationFoldWork? work) {
-            if (entry.Body.Clocks.RigidSleepRootPlusOne != 0) {
-                m_parkedObservationCurrent &= entry.Tail.ContactFieldObservationCurrent;
-            } else if (entry.Body.Clocks.AsleepSinceTick != 0UL) {
+        internal void Add(WireWriter writer, in WorldPopulationEntryCheckpoint entry, WorldContinuationFoldWork? work) => Add(
+            clocks: in entry.Body.Clocks,
+            index: entry.Index,
+            observationCurrent: entry.Tail.ContactFieldObservationCurrent,
+            profile: entry.Tail.Profile,
+            work: work,
+            writer: writer
+        );
+        // The same fold from what an entry's image would carry, read without building the image.
+        internal void Add(WireWriter writer, int index, in BodyClocksSection clocks, bool observationCurrent, WorldIdentityProjection? profile, WorldContinuationFoldWork? work) {
+            if (clocks.RigidSleepRootPlusOne != 0) {
+                m_parkedObservationCurrent &= observationCurrent;
+            } else if (clocks.AsleepSinceTick != 0UL) {
                 m_asleepCount++;
-                m_asleep.Add(value: ((uint)entry.Index));
-                m_asleep.Add(value: (entry.Tail.ContactFieldObservationCurrent ? ((byte)1) : ((byte)0)));
+                m_asleep.Add(value: ((uint)index));
+                m_asleep.Add(value: (observationCurrent ? ((byte)1) : ((byte)0)));
             }
-            if (entry.Tail.Profile is { } profile) {
+            if (profile is { } projection) {
                 writer.Reset();
-                WorldIdentityProjectionWire.Write(projection: profile, writer: writer);
+                WorldIdentityProjectionWire.Write(projection: projection, writer: writer);
                 m_profileCount++;
-                m_profiles.Add(value: ((uint)entry.Index));
+                m_profiles.Add(value: ((uint)index));
                 m_profiles.Add(value: WireRecordSupport.Digest(writer: writer));
                 if (work is not null) {
                     work.Profiles++;

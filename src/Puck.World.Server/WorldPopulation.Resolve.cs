@@ -625,7 +625,7 @@ public sealed partial class WorldPopulation {
         } else if (navigation.DomainIndex >= 0) {
             navigation.Clear();
         }
-        var activeDomain = m_entries[bodyIndex].ProducerState.ActiveProducerNavigationDomainIndex;
+        var activeDomain = m_entries[bodyIndex].Producer.ActiveProducerNavigationDomainIndex;
 
         if (
             (((uint)activeDomain) < ((uint)previousNavigation.Count)) &&
@@ -634,9 +634,9 @@ public sealed partial class WorldPopulation {
             out var reboundDomain
         )
         ) {
-            m_entries[bodyIndex].ProducerState.ActiveProducerNavigationDomainIndex = reboundDomain;
+            m_entries[bodyIndex].ProducerEdit.ActiveProducerNavigationDomainIndex = reboundDomain;
         } else if (activeDomain >= 0) {
-            m_entries[bodyIndex].ProducerState.ActiveProducerNavigationDomainIndex = -1;
+            m_entries[bodyIndex].ProducerEdit.ActiveProducerNavigationDomainIndex = -1;
         }
     }
     private bool TryFindRetainedDomain(string name, out int index) {
@@ -699,7 +699,7 @@ public sealed partial class WorldPopulation {
             );
             // Cadence periods and cached steering are compiled-kit products. A live kit/assignment rebuild must not
             // carry a partial interval or producer image authored under the previous row into the replacement.
-            m_entries[bodyIndex].AutonomyState.Clear();
+            m_entries[bodyIndex].AutonomyEdit.Clear();
             // A producer found at rest was found so under the kit, the producer and the domains this rebuild replaces:
             // the body wakes, which withdraws the rest, and its next run decides again.
             if (m_entries[bodyIndex].Body is { ProducerRests: true } rested) { rested.WakeUp(); }

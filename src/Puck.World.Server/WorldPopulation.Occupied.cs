@@ -61,7 +61,7 @@ public sealed partial class WorldPopulation {
         for (var index = 0; (index < Capacity); index++) {
             if (
                 (m_entries[index] is not { Active: true, Body: { } body } entry) ||
-                (!IsHumanOccupied(bodyIndex: index) && ((entry.ProducerState.StandDown & BodyProducerStandDown.Possessed) == BodyProducerStandDown.None))
+                (!IsHumanOccupied(bodyIndex: index) && ((entry.Producer.StandDown & BodyProducerStandDown.Possessed) == BodyProducerStandDown.None))
             ) {
                 continue;
             }

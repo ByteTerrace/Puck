@@ -93,6 +93,8 @@ public sealed partial class WorldPopulation {
     // An entry's slot changed (it took or lost its body, or became active or inactive): the work sets follow. A slot
     // that lets its body go has already passed DisturbBody (Entry's setters), while it still held the body.
     private void BodyEntryChanged(int index) {
+        // A change of occupant or of activity is a write to the slot that no holder saw: the slot is noted for it.
+        m_slotNotes.Note(slot: index);
         m_factDirtySlots.Add(index: index);
         m_eventBodies.Add(item: index);
         if (m_entries[index] is { Active: true, Body: not null }) { m_awakeBodies.Add(item: index); } else { m_awakeBodies.Remove(item: index); }

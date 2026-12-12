@@ -313,7 +313,7 @@ public sealed partial class WorldPopulation {
     // expression over the arena) stays serial. A producer that stands down runs none of its program, as a body naming
     // none does.
     private bool ProducerIsLocal(Entry entry, WorldBody body, int index) =>
-        (entry.ProducerState.StandDown != BodyProducerStandDown.None) ||
+        (entry.Producer.StandDown != BodyProducerStandDown.None) ||
         (body.Source.ProducerName is not { } name) ||
         (ResolveProducer(entry: entry, name: name, table: m_kits[ResolveKitIndex(index: index)].Producers) is not { } producer) ||
         (producer.Flock is not { } flock) ||
@@ -455,7 +455,7 @@ public sealed partial class WorldPopulation {
                 if (step.SteeringDue || step.Moves) { partition.Serial.Add(item: (index, step)); }
                 continue;
             }
-            var producer = (((entry.ProducerState.StandDown == BodyProducerStandDown.None) && (player.Source.ProducerName is not null)) ? entry.ProducerLookup : null);
+            var producer = (((entry.Producer.StandDown == BodyProducerStandDown.None) && (player.Source.ProducerName is not null)) ? entry.ProducerLookup : null);
 
             if (!step.SteeringDue && (producer is not null) && GoalFieldMoved(entry: entry, producer: producer)) {
                 partition.GoalRequests.Add(item: (index, true));
@@ -603,7 +603,7 @@ public sealed partial class WorldPopulation {
             var index = partition.Bodies[at];
             var entry = m_entries[index];
             var body = entry.Body!;
-            ref var autonomy = ref entry.AutonomyState;
+            ref var autonomy = ref entry.AutonomyEdit;
 
             if (!partition.Steps[at].SteeringDue && autonomy.SteeringSeeded) {
                 body.StageProducerIntent(intent: in autonomy.SteeringIntent);

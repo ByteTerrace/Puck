@@ -28,6 +28,7 @@ public sealed partial class WorldPopulation {
             array: entry.Designations,
             value: WorldTargetDesignation.None
         );
+        entry.Note();
         entry.NavigationState.Clear(status: NavigationStatus.NoTarget);
         entry.DesignationRefusal = string.Empty;
     }
@@ -409,7 +410,7 @@ public sealed partial class WorldPopulation {
             }
             var state = entry.NavigationState;
 
-            hash.Add(value: entry.ProducerState.ActiveProducerNavigationDomainIndex);
+            hash.Add(value: entry.Producer.ActiveProducerNavigationDomainIndex);
             hash.Add(value: ((byte)state.Status));
             hash.Add(value: state.DomainIndex);
             hash.Add(value: state.GoalCell);
@@ -921,14 +922,15 @@ public sealed partial class WorldPopulation {
 
         if (
             (entry.Designations[registerIndex] != target) &&
-            (entry.ProducerState.ActiveProducerNavigationDomainIndex >= 0) &&
-            string.Equals(a: entry.ProducerLookupName, b: entry.ProducerState.ActiveProducerName, comparisonType: StringComparison.Ordinal) &&
+            (entry.Producer.ActiveProducerNavigationDomainIndex >= 0) &&
+            string.Equals(a: entry.ProducerLookupName, b: entry.Producer.ActiveProducerName, comparisonType: StringComparison.Ordinal) &&
             (entry.ProducerLookup?.Target is { Source: BodyTargetSource.Navigated } navigated) &&
             (navigated.RegisterIndex == registerIndex)
         ) {
             entry.NavigationState.Clear();
         }
         entry.Designations[registerIndex] = target;
+        entry.Note();
         entry.DesignationRefusal = string.Empty;
         entry.Body?.WakeUp();
     }
