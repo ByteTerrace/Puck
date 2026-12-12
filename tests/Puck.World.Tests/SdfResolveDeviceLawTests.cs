@@ -219,6 +219,8 @@ public sealed class SdfResolveDeviceLawTests {
 
         Assert.Equal(actual: transportStride, expected: (2u * sizeof(uint)));
         using var transport = services.BufferFactory.CreateDeviceLocal(name: default, sizeBytes: ((((ulong)width) * height) * transportStride), usage: GpuBufferUsage.Storage);
+        var tiles = ShaderPipelineStorageCounts.Tiles(width: width, height: height);
+        using var resolvedTiles = services.BufferFactory.CreateDeviceLocal(name: default, sizeBytes: (tiles * sizeof(uint)), usage: GpuBufferUsage.Storage);
         var poisonedTransport = new byte[checked((int)transport.SizeBytes)];
 
         Array.Fill(array: poisonedTransport, value: ((byte)0xa5));
@@ -278,6 +280,7 @@ public sealed class SdfResolveDeviceLawTests {
                 [Binding(member: ShaderWorkCounters.Buffer)] = counters,
                 [Binding(member: SdfWorldPackage.VisibilityRecords)] = visibility,
                 [Binding(member: SdfWorldPackage.TransportWritten)] = transport,
+                [Binding(member: SdfWorldPackage.ResolvedTilesWritten)] = resolvedTiles,
             };
 
             if (historyInput is not null) {
@@ -344,6 +347,8 @@ public sealed class SdfResolveDeviceLawTests {
                 sizeBytes: transport.SizeBytes, sourceBufferHandle: transportSeed.BufferHandle);
             recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: transport.BufferHandle,
                 sourceAccessMask: GpuAccess.TransferWrite, sourceStageMask: GpuStage.Transfer, destinationAccessMask: GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
+            recorder.TransitionBuffer(commandBufferHandle: command, bufferHandle: resolvedTiles.BufferHandle,
+                sourceAccessMask: GpuAccess.None, sourceStageMask: GpuStage.TopOfPipe, destinationAccessMask: GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
             if (temporal) {
                 recorder.TransitionImageLayout(commandBufferHandle: command, imageHandle: historyOutput!.ImageHandle,
                     sourceAccessMask: GpuAccess.None, sourceStageMask: GpuStage.TopOfPipe, oldLayout: GpuImageLayout.Undefined,
