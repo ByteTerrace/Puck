@@ -163,7 +163,7 @@ void puckCountWork(uint steps, uint texels) {
 // Each visit retires at least the lane holding the least pending row, so a wave's lanes are all retired within
 // WaveGetLaneCount() visits however the device groups them; the count bounds the loop on that alone, so it ends on
 // any device, whatever its wave width and whether or not its wave operations meet the lanes the code expects.
-void puckCountDetail(uint detail, uint steps, uint texels, uint evaluations, uint hashes, uint loads) {
+void puckAddDetail(uint detail, uint steps, uint texels, uint evaluations, uint hashes, uint loads) {
     if (passGroup.workCounterRowDetail == 0u) {
         return;
     }
@@ -194,6 +194,15 @@ void puckCountDetail(uint detail, uint steps, uint texels, uint evaluations, uin
         }
         pending = (pending && !mine);
     }
+}
+void puckCountDetail(uint detail, uint steps, uint texels, uint evaluations, uint hashes, uint loads) {
+    if (passGroup.workCounterRow != PuckWorkDisabledRow) {
+        puckAddDetail(detail, steps, texels, evaluations, hashes, loads);
+    }
+}
+void puckCountDependencyDetail(uint detail, uint evaluations, uint loads) {
+    // The consumer reads evaluations. Texture-load counts describe diagnostics only.
+    puckAddDetail(detail, 0u, 0u, evaluations, 0u, ((passGroup.workCounterRow != PuckWorkDisabledRow) ? loads : 0u));
 }
 void puckCountShapes(uint shapes, uint gradients) {
     if (passGroup.workCounterRow == PuckWorkDisabledRow) {

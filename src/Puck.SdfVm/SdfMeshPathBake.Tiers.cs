@@ -55,6 +55,10 @@ public sealed partial class SdfMeshPathBake {
     // latest frame; the coarser tiers landed; and the half rungs every demand is coarsened by (SdfMeshTier.Biased):
     // the presentation's one bias as the bake last read it from its grant, zero for a bake no residency observes.
     private int m_tiersSpare;
+    // The bytes the draws named at the latest decision, and the bytes the spare groups would give back at their demanded
+    // tiers (SdfMeshTier.BytesAt): what the draws hold past what the demand asks, which world.residency prints beside them.
+    private long m_decidedNamedBytes;
+    private long m_spareBytes;
     private int m_tiersHeldBack;
     private int m_coarsened;
     // The spare tiers given back with the budget's room once the demand had moved away for SdfMeshTier.SpareKeptFrames.
@@ -427,8 +431,9 @@ public sealed partial class SdfMeshPathBake {
             var index = group.Index;
             var pixel = group.DemandPixel;
             var demanded = DemandedTierOf(group: group, pixel: pixel);
-            // The tier a frame draws is the replaced group's while a replacement is still to land.
-            var resident = (group.Replaces ?? group).Tier;
+            // The tier a frame draws is the replaced group's while a replacement is still to land, read as the rung whose
+            // mesh it is (CanonicalTier): a stored rung a coarser one equals owes and spares nothing against that one.
+            var resident = CanonicalTier(group: group, tier: (group.Replaces ?? group).Tier);
             if (float.IsPositiveInfinity(pixel) && (demanded > resident)) {
                 // A reader can return on a cut. Release detail to the floor already held for this shape.
                 // Keep the current product until a reader or a real eviction requires another bake.
@@ -547,6 +552,8 @@ public sealed partial class SdfMeshPathBake {
         m_owedFrames = frames;
         NoteOwed(error: error, frames: frames);
         m_tiersSpare = spares;
+        m_decidedNamedBytes = named;
+        m_spareBytes = spareSaving;
         candidates.Sort(comparison: static (left, right) => ((left.Pixel.CompareTo(value: right.Pixel) is var order and not 0) ? order : left.Index.CompareTo(value: right.Index)));
 
         var replaced = false;
@@ -782,8 +789,8 @@ public sealed partial class SdfMeshPathBake {
             if (!drawn.Done || drawn.PlacementRefused || (drawn.Mesh is null)) { continue; }
 
             var finest = FinestTierNow(group: group);
-            var now = SdfMeshTier.Demanded(coarsest: group.CoarsestTier, finest: finest, floor: group.FloorTier, halfRungs: bias, pixel: group.DemandPixel);
-            var moved = SdfMeshTier.Demanded(coarsest: group.CoarsestTier, finest: finest, floor: group.FloorTier, halfRungs: (rise ? (bias + 1) : (bias - 1)), pixel: group.DemandPixel);
+            var now = CanonicalTier(group: group, tier: SdfMeshTier.Demanded(coarsest: group.CoarsestTier, finest: finest, floor: group.FloorTier, halfRungs: bias, pixel: group.DemandPixel));
+            var moved = CanonicalTier(group: group, tier: SdfMeshTier.Demanded(coarsest: group.CoarsestTier, finest: finest, floor: group.FloorTier, halfRungs: (rise ? (bias + 1) : (bias - 1)), pixel: group.DemandPixel));
 
             if (rise ? ((moved > now) && (moved >= drawn.Tier)) : ((moved < now) && (moved < drawn.Tier))) { return true; }
         }

@@ -15,16 +15,16 @@ namespace Puck.SdfVm;
 /// </para>
 /// <para>
 /// A bent draw (<see cref="SdfMeshRecord.BendFlag"/>) keeps its rigid vertices, which its readers place themselves, and
-/// takes one place in a set for its lean: the lateral reach its bend shears its vertices by this frame, sampled once at
-/// its root from the flow it bends by, as two floats (then two zero words). Its readers fetch the lean and bend each
-/// vertex by it, so no raster stage or shaded pixel samples the flow per vertex.
+/// takes one place in a set for its lean. The two float pairs hold the current and preceding lateral reach sampled at
+/// their respective roots. Reprojection uses the second pair when the view's preceding flow matches the header in the
+/// bound posed buffer, written by the same dispatch that poses the rows.
 /// </para>
 /// <para>
 /// The pose table is words: one a row of the draw region's capacity, the draw's first place in a set, its lean's place
 /// with <see cref="BendFlag"/> set for a bent draw, or <see cref="Unposed"/> for a rigid draw; then the
 /// <see cref="HeaderWords"/> header words (the open upload's job count and the word its jobs start at); then the
-/// <see cref="FlowWords"/> words of the flow the leans are posed under (the flow clock, then the four world lanes, as
-/// float bits); then a row of four words a set (its overlay's first slot, slot count and first overlay row, all zero for
+/// <see cref="FlowWords"/> words of the current and preceding flows (each a clock and four world lanes as float bits),
+/// then a row of four words a set (its overlay's first slot, slot count and first overlay row, all zero for
 /// the shared rows, and the set's first place); then the open upload's jobs, <see cref="JobWords"/> words each (the draw,
 /// its first vertex the job poses, how many it poses, at most <see cref="GroupSize"/>, and that vertex's place in a set; a
 /// job of bent draws holds <see cref="BendJob"/> for its first vertex and poses the leans of that many consecutive staged
@@ -38,9 +38,12 @@ public static class SdfMeshPosed {
     public const uint BendFlag = 0x80000000u;
     /// <summary>The first-vertex word of a job that poses the leans of consecutive bent draws.</summary>
     public const uint BendJob = uint.MaxValue;
-    /// <summary>The words of the flow the leans are posed under, after the header: the flow clock and the four world
-    /// lanes, padded to a whole vector.</summary>
-    public const int FlowWords = 8;
+    /// <summary>The words naming one flow, its clock and four world lanes.</summary>
+    public const int FlowInputWords = 5;
+    /// <summary>The words naming both flows, padded to a whole vector.</summary>
+    public const int FlowWords = 12;
+    /// <summary>The posed buffer's header in pairs of words. It holds the preceding flow, padded to two places.</summary>
+    public const int PosedHeaderPairs = 4;
     /// <summary>The pose table's header words, after the per-row words: the open upload's job count, then the word its
     /// jobs start at.</summary>
     public const int HeaderWords = 2;

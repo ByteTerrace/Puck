@@ -45,6 +45,7 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
     private readonly int m_meshTargetInput;
     private readonly int m_reflectionDepthInput;
     private readonly int m_reflectionColorInput;
+    private readonly int m_drawThinningInput;
     // The preceding history colour and surface the mirror ray reads its hit from, whose allocations alternate.
     private readonly SdfHistoryPorts m_history;
     private static readonly int ScreenReflectionsOffset = (int)SdfWorldInterfaces.GlassParameters.BlockOffsetOf(member: SdfWorldPackage.ScreenReflections);
@@ -74,6 +75,7 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
         m_meshTargetInput = Array.IndexOf(array: inputs, value: SdfWorldPackage.Parts.MeshTarget);
         m_reflectionDepthInput = Array.IndexOf(array: inputs, value: SdfWorldPackage.Parts.ReflectionDepth);
         m_reflectionColorInput = Array.IndexOf(array: inputs, value: SdfWorldPackage.Parts.ReflectionColor);
+        m_drawThinningInput = Array.IndexOf(array: inputs, value: SdfWorldPackage.Parts.DrawThinning);
         m_history = new SdfHistoryPorts(inputs: inputs, outputs: [], slots: context.InFlightFrames);
         m_sets = new RenderGraphPackageSets(context: context, groups: groups, groupLayoutHandles: tables.Pipeline(kernel: SdfKernel.Glass).GroupLayoutHandles);
         m_work = new RenderGraphPackageWorkCounters(context: context, sets: m_sets);
@@ -172,6 +174,7 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
 
         bindings.WriteSampledImage(arrayElement: 0, binding: m_sets.BindingOf(member: SdfWorldPackage.LitImage), descriptorSetHandle: set, imageViewHandle: recording.Inputs[LitInput].ReadImage(latch: recording.Latch).ImageViewHandle);
         tables.WriteInterfaceBuffer(buffer: recording.Inputs[VisibilityInput].Buffer!, layout: layout, member: SdfWorldPackage.VisibilityRecords, set: set);
+        tables.WriteInterfaceBuffer(buffer: ((m_drawThinningInput >= 0) ? recording.Inputs[m_drawThinningInput].Buffer! : tables.DummyBuffer), layout: layout, member: SdfWorldPackage.DrawThinning, set: set);
         tables.WriteInterfaceBuffer(buffer: recording.Inputs[GlassSumsInput].Buffer!, layout: layout, member: SdfWorldPackage.GlassSums, set: set);
         tables.WriteInterfaceBuffer(buffer: recording.Inputs[ProbesInput].Buffer!, layout: layout, member: SdfWorldPackage.ViewsProbeRecords, set: set);
         tables.WriteInterfaceBuffer(buffer: recording.Outputs[GlassImageOutput].Buffer!, layout: layout, member: SdfWorldPackage.GlassImageWritten, set: set);

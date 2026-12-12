@@ -35,6 +35,9 @@ public sealed class SdfWorldPipelineCatalog(GpuRegionCopyPass regionCopy, SdfMes
     public SdfSkyDetails SkyDetails { get; } = new();
     /// <summary>The compiler shared by this composition's background authored specializations.</summary>
     public ShaderCompiler ShadeCompiler { get; } = compiler ?? new(ShaderCompiler.DefaultCacheDirectory);
+    // A player without a toolchain must request exactly the closures world prepare exports.
+    private bool? m_canCompileShade;
+    internal bool CanCompileShade => m_canCompileShade ??= ShadeCompiler.Toolchain.Locate(name: ShaderCompiler.DxcTool) is not null;
     /// <summary>Gets the builds a residency let go of before they finished: specializations superseded by an edit or
     /// left by the residency's final release, and the pipeline builds that release leaves unheld
     /// (<see cref="GpuBuildLease{TKey, T}.Release(RetiredBuilds)"/>). Each is discarded on the pool as it finishes, giving

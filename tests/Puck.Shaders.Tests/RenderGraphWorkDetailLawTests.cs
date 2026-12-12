@@ -10,7 +10,7 @@ public sealed class RenderGraphWorkDetailLawTests {
     [Fact]
     public void DetailGrowthWaitsForTheSlotAndRetainsSubmittedIdentities() {
         var gpu = new FakePipelineGpu { QueueHeld = true, Recording = true };
-        var factory = new DetailsFactory { Labels = ["stars"] };
+        var factory = new DetailsFactory { Labels = ["stars"], Dependency = true };
         using var node = Node(factory: factory, gpu: gpu);
 
         node.ProduceUntilInstalled();
@@ -54,6 +54,7 @@ public sealed class RenderGraphWorkDetailLawTests {
         var creations = gpu.CreationCount;
 
         factory.Labels = ["stars", "clouds"];
+        node.DemandKernelCounting();
         var replacement = GpuKernelCounters.SlotBytesOf(rows: 8);
 
         node.BudgetCapBytes = ((bytes + replacement) - 1);
@@ -96,6 +97,7 @@ public sealed class RenderGraphWorkDetailLawTests {
 
     private sealed class DetailsFactory : IRenderGraphPackageFactory {
         public string[] Labels = [];
+        public bool Dependency;
         public readonly nint[] Buffers = new nint[3];
 
         public int Slot;
@@ -107,6 +109,7 @@ public sealed class RenderGraphWorkDetailLawTests {
         private sealed class Recorder(DetailsFactory owner) : IRenderGraphPackageRecorder {
             public void Dispose() { }
             public IReadOnlyList<string> WorkDetails(in FrameContext context) => owner.Labels;
+            public bool NeedsDependencyDetails(in FrameContext context) => owner.Dependency;
             public RenderGraphPackageOutcome Record(in RenderGraphPackageRecording recording) {
                 owner.Slot = recording.Slot;
                 owner.FirstRow = recording.WorkDetailRow;

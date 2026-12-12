@@ -24,12 +24,10 @@ public static partial class SdfWorldPackage {
     /// (<see cref="ShadeTileClusterWords"/> words a tile) and each tile's traced-light shares
     /// (<see cref="ShadeTileShareWords"/> words a tile); then each view's light-index pool, as many words as the host fits
     /// it to (<see cref="ShaderPipelineCountBasis.ShadeLightPool"/>; <c>sdf-views-filter.hlsli</c> owns the
-    /// layout). The filter pass's recorder clears only each view's header, whose counts and pool cursor groups add to;
-    /// every other word is written before it is read. The filter pass writes a tile's program mask and bin whatever its
-    /// view shades; when the view shades finally (<c>worldFinalShadingMode</c>, uniform across the view), every group also
-    /// writes its tile's nine cluster words and all <see cref="ShadeTileShareWords"/> share words (each lane stores
-    /// one, <c>sdfViewsStoreTileShares</c>), and the binned views kernels read those only under the same condition; the
-    /// bins pass writes the tile list, and a pool word is read only through a range its tile's cluster words name.</summary>
+    /// layout). The recorder clears each view's counters. The filter writes each tile's program mask and bin.
+    /// For final shading it writes the cluster ranges, the occluder mask when needed and only the pairs of
+    /// shares named by a rank. Only an unpooled tile writes or reads the packed IDs. The bins pass writes
+    /// the tile list. The binned walk reads pool words only inside a cluster's published range.</summary>
     public const string ShadeTiles = "sdfShadeTiles";
     /// <summary>The shade bins as the filter pass (tile bins, counts and cluster light lists) and the bins pass (offsets
     /// and the tile list) write them.</summary>
@@ -106,10 +104,10 @@ public static partial class SdfWorldPackage {
     /// for the near cluster, <c>(offset, count)</c> for the far cluster, the depth split float bits, then four words of
     /// the analytic occluder mask. <c>SdfIsaHlsl</c> generates it as <c>SDF_SHADE_TILE_CLUSTER_WORDS</c>.</summary>
     public const uint ShadeTileClusterWords = 9;
-    /// <summary>The words of one tile's traced-light shares in the shade bins, after every tile's cluster headers: four
-    /// words of up to <see cref="ShadeTileSharedLights"/> packed 16-bit <c>(lightIndex + 1)</c> identifiers, then for each
-    /// cell of the four by four the tile's pixels blend, two UNORM16 shares a word for each of those lights in list order.
-    /// <c>SdfIsaHlsl</c> generates it as <c>SDF_SHADE_TILE_SHARE_WORDS</c>.</summary>
+    /// <summary>Each tile reserves four words for the packed identifiers used on pool overflow, then
+    /// sixteen cells of paired UNORM16 shares. A pooled light carries its one-based rank in bits 16 to 19
+    /// with bit 31 set. The untiled selection carries its own membership mask and ordered identifiers.
+    /// <c>SdfIsaHlsl</c> generates the size as <c>SDF_SHADE_TILE_SHARE_WORDS</c>.</summary>
     public const uint ShadeTileShareWords = (4 + (16 * (ShadeTileSharedLights / 2)));
     /// <summary>The most traced lights a tile's shares resolve (<see cref="ShadeTileShareWords"/>); a tile's walk reads any
     /// other traced light's share from its pixels' slots. <c>SdfIsaHlsl</c> generates it as

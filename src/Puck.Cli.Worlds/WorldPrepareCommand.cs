@@ -194,15 +194,10 @@ public static class WorldPrepareCommand {
         return new Composition(Needs: needs, PrimaryName: primaryName, Reads: reads.Inputs, ShadeSets: shadeSets, Worlds: worlds);
     }
 
-    /// <summary>Specializes the views and glass kernels for each declared program set exactly as a residency requests
-    /// them (SdfWorldResidency's PrepareShade), for both targets, from the deployed tree a player compiles against, and
-    /// exports them into the shipping cache beside <paramref name="output"/>, so a player's first boot finds them and
-    /// interprets only a program its documents did not declare. A set of more than one program ships both units a
-    /// residency asks for: the boot unit holding every program as an arm (SdfShadePipelines.BuildBootAsync), which a cold
-    /// boot compiles first, and one unit a program, which it builds once booted and an edit rebuilds. Each kernel is held
-    /// to this host's interface here, and
-    /// the bindings it was reflected to ship with it (<see cref="PreparedShaderBindings"/>), so a player without
-    /// <c>dxcompiler.dll</c> admits a prewarmed DXIL kernel. The kernels are a cache whose miss the runtime derives
+    /// <summary>Exports the general boot and individual kernels plus each final binned walk.
+    /// A build has no live material bindings, so those walks accept every material. A player without
+    /// DXC selects only these variants. The bindings reflected here let the player admit bytecode
+    /// without the compiler library. The kernels are a cache whose miss the runtime derives
     /// again, so a target this machine's toolchain cannot compile (no dxc, a dxc without SPIR-V, an install without the
     /// kernel sources) is skipped and named, never fatal.</summary>
     /// <param name="sets">The declared program sets (<see cref="Composition.ShadeSets"/>).</param>
@@ -222,11 +217,18 @@ public static class WorldPrepareCommand {
 
                 using var reflector = new ShaderBytecodeReflector(toolchain: compiler.Toolchain);
 
+                var includePlain = true;
                 foreach (var programs in distinct) {
-                    IReadOnlyList<(SdfKernel Kernel, ShaderOutputPlan Plan)> plans = [
-                        .. ((programs.Count > 1) ? SdfShadeKernels.Plan(compiler: compiler, programs: programs, set: true, sources: sources, target: target) : []),
-                        .. SdfShadeKernels.Plan(compiler: compiler, programs: programs, sources: sources, target: target),
-                    ];
+                    var plans = new List<(SdfKernel Kernel, ShaderOutputPlan Plan)>();
+                    if (programs.Count > 1) { plans.AddRange(SdfShadeKernels.Plan(programs, compiler, target, sources, set: true)); }
+                    plans.AddRange(SdfShadeKernels.Plan(programs, compiler, target, sources));
+                    foreach (var variant in SdfShadeKernels.PreparedViews) {
+                        plans.AddRange(SdfShadeKernels.Plan(programs, compiler, target, sources, ready: SdfShadeHlsl.ReadyViewsBinned, variant: variant));
+                        if (includePlain) {
+                            plans.AddRange(SdfShadeKernels.Plan([], compiler, target, sources, ready: SdfShadeHlsl.ReadyViewsBinned, set: true, variant: variant));
+                        }
+                    }
+                    includePlain = false;
                     var bytecodes = SdfShadeKernels.CompileAsync(compiler: compiler, plans: plans).GetAwaiter().GetResult();
 
                     for (var index = 0; (index < plans.Count); index++) {

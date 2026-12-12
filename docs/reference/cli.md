@@ -937,7 +937,7 @@ puck shaders interface <source> [--write] [--echo]
 puck shaders loop-weight <file>... [--toolchain <directory>]
 puck shaders package <source> --output <directory> [--root <directory>] [--toolchain <directory>] [--cache <directory>] [--json]
 puck shaders pipeline <source> [--inspect] [--toolchain <directory>] [--cache <directory>]
-puck shaders specialize <world> [--tree <directory>] [--target dxil|spirv] [--cache <directory>] [--includes] [--compile] [--serial] [--profile <directory>] [--edit-probe] [--output <directory>] [--set]
+puck shaders specialize <world> [--tree <directory>] [--target dxil|spirv] [--cache <directory>] [--includes] [--compile] [--serial] [--profile <directory>] [--edit-probe] [--output <directory>] [--emit <directory>] [--set] [--unit <name-or-identity-prefix>] [--binned <flags>]
 ```
 
 `compile` writes SPIR-V and DXIL for one HLSL source stage; `--entry` names its
@@ -972,7 +972,15 @@ unit at a time for offline diagnosis; each completion reports elapsed time and
 bytecode bytes. `--profile` saves DXC pass timing reports on cache misses.
 `--edit-probe` adds a final round that changes one program's admitted output,
 reports changed and reused keys, and compiles its misses. That round refuses
-if the edit changes anything other than that program's three outputs.
+if the edit changes any keys outside the edited program or misses one of its kernels.
+
+Use `--unit cel` to inspect a named program or pass an identity prefix to
+isolate one definition. `--binned Full` selects just the binned views kernel.
+Use comma-separated `SdfShadeVariant` flags such as `--binned Final,NoPaint`
+to compile a particular variant offline. These flags supply assumptions for
+the audit. The running World derives them from the bindings and view.
+`--binned Final --unit plain` selects the kernel for unprogrammed pixels.
+
 With `--compile`, `--output` writes one directory a program: the deployed
 kernels with that program's specialized kernels in their place, which
 `puck kernel-statistics --directory` reads, and the program's generated

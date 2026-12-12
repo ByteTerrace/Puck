@@ -12,10 +12,40 @@ namespace Puck.SignedDistance;
 /// <see cref="BitWords.MaskBits"/> lights; a light past them is a bit of neither, and the walk visits every light past
 /// them, testing its kind, so a table of any length shades every light it selects.
 /// </summary>
-/// <param name="Directional">The selected directional lights among the table's first <see cref="BitWords.MaskBits"/>.</param>
-/// <param name="Ranged">The selected lights of every other kind among the table's first <see cref="BitWords.MaskBits"/>.</param>
-/// <param name="Occluders">The analytic occluders the view shades (<see cref="SdfLightSelection.SelectOccluders"/>).</param>
-public readonly record struct SdfViewLights(UInt128 Directional, UInt128 Ranged, UInt128 Occluders) {
+public readonly record struct SdfViewLights {
+    /// <summary>The largest table a selection walks without tile lists. Its index fits one mask word.</summary>
+    public const int UntiledLights = 32;
+    /// <summary>The selected directional lights among the table's first <see cref="BitWords.MaskBits"/>.</summary>
+    public UInt128 Directional { get; }
+    /// <summary>The selected lights of every other kind among the table's first <see cref="BitWords.MaskBits"/>.</summary>
+    public UInt128 Ranged { get; }
+    /// <summary>The analytic occluders the view shades.</summary>
+    public UInt128 Occluders { get; }
+    /// <summary>The untiled selection's first eight shadowing lights in walk order, one-based indices a byte each.</summary>
+    public ulong SharedLights { get; }
+    /// <summary>One bit per index in <see cref="SharedLights"/>. Counting its preceding bits gives a light's rank.</summary>
+    public uint SharedMask { get; }
+
+    private SdfViewLights(SdfLights lights, UInt128 directional, UInt128 ranged, UInt128 occluders) {
+        Directional = directional;
+        Ranged = ranged;
+        Occluders = occluders;
+        if (lights.Count > UntiledLights) { return; }
+
+        var shift = 0;
+        // The order is that of sdfLightNext, independent of the order the selection arrived in.
+        for (var side = 0; side < 2; side++) {
+            foreach (var index in BitWords.Members(mask: ((side == 0) ? directional : ranged))) {
+                var light = lights[index];
+
+                if (!light.IsTraced && !light.CastsShadow) { continue; }
+                SharedMask |= (1u << index);
+                SharedLights |= ((ulong)(index + 1) << shift);
+                shift += 8;
+                if (shift == 64) { return; }
+            }
+        }
+    }
     /// <summary>Returns the masks of a set of selected lights, split by the walk's side.</summary>
     /// <param name="lights">The lights table the indices address.</param>
     /// <param name="selected">The indices of the lights the view shades.</param>
@@ -39,7 +69,7 @@ public readonly record struct SdfViewLights(UInt128 Directional, UInt128 Ranged,
             }
         }
 
-        return new(Directional: directional, Ranged: ranged, Occluders: occluders);
+        return new(lights: lights, directional: directional, ranged: ranged, occluders: occluders);
     }
     /// <summary>Returns the masks that hold every light and occluder of the tables, which a frame with no view
     /// shades.</summary>
@@ -62,7 +92,7 @@ public readonly record struct SdfViewLights(UInt128 Directional, UInt128 Ranged,
             }
         }
 
-        return new(Directional: directional, Ranged: ranged, Occluders: Prefix(count: occluderCount));
+        return new(lights: lights, directional: directional, ranged: ranged, occluders: Prefix(count: occluderCount));
     }
 
     // The mask of the first `count` members.
