@@ -19,17 +19,22 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane 
     }
 
     bool inside = all(id.xy < passGroup.extent);
-    SdfCompositeSurface read = sdfCompositeSurfaceOf(min(id.xy, (passGroup.extent - 1u)));
-    uint2 volumes = sdfCompositeVolumeMask(id.xy, group.xy, lane, (inside ? read.span : 0.0));
-
+    uint tile = sdfOutputTileIndex(group.xy, passGroup.extent);
+    uint flags = 0u;
     if (lane == 0u) {
         sdfCompositeHasSky = 0u;
         sdfCompositeExceptionalSky = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
-    PUCK_WAVE_FOLD_OR(sdfCompositeHasSky, 1u, and(inside, (read.lit.a < 1.0)));
-    GroupMemoryBarrierWithGroupSync();
-    if (and(and((sdfCompositeHasSky != 0u), (passGroup.geometryOnly == 0u)), (lane < sdfSky[0].LayerCount))) {
+    if (passGroup.resolvedSurface != 0u) {
+        flags = resolvedTiles[tile];
+    } else {
+        float coverage = (inside ? sdfSkyPassRenderLit(id.xy).a : 1.0);
+        PUCK_WAVE_FOLD_OR(sdfCompositeHasSky, 1u, (coverage < 1.0));
+        GroupMemoryBarrierWithGroupSync();
+        flags = ((sdfCompositeHasSky == 0u) ? SdfOutputOpaque : 0u);
+    }
+    if (and(and(((flags & SdfOutputOpaque) == 0u), (passGroup.geometryOnly == 0u)), (lane < sdfSky[0].LayerCount))) {
         SdfSkyLayer layer = sdfSkyLayers[lane];
         if (sdfSkyLayerSeen(layer)) {
             ViewportData view = sdfSkyPassView();
@@ -44,13 +49,21 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane 
     }
     GroupMemoryBarrierWithGroupSync();
 
+    uint2 volumes = uint2(0u, 0u);
+    if (passGroup.hasVolumes != 0u) {
+        float span = 0.0;
+        if (inside) {
+            span = (((flags & SdfOutputPureSky) != 0u)
+                ? ((passGroup.geometryOnly == 0u) ? worldFarDistance(sdfSkyPassView()) : 0.0)
+                : sdfCompositeSurfaceOf(id.xy).span);
+        }
+        volumes = sdfCompositeVolumeMask(id.xy, group.xy, lane, span);
+    }
+
     if (lane == 0u) {
         bool marks = and(and((passGroup.geometryOnly == 0u), (passGroup.exposeShare >= 1.0)), or(sdfGridShown(), sdfFieldShown()));
         bool deferred = or(or(any(volumes != 0u), (sdfCompositeExceptionalSky != 0u)), marks);
-        uint flags = ((sdfCompositeHasSky == 0u) ? SdfCompositeOpaque : 0u);
-        uint tile = sdfOutputTileIndex(group.xy, passGroup.extent);
-
-        compositeTilesRW[tile] = uint4((flags | (deferred ? SdfCompositeDeferred : 0u)), volumes, 0u);
+        compositeTilesRW[tile] = uint4((flags | (deferred ? SdfOutputDeferred : 0u)), volumes, 0u);
         if (deferred) {
             uint entry;
             InterlockedAdd(compositeListRW[0], 1u, entry);

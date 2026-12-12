@@ -210,7 +210,7 @@ SdfCompositeSurface sdfCompositeSurfaceOf(uint2 pixel) {
 
 // Composites one output pixel from what sdfCompositeSurfaceOf read of it. exposed receives the luminance the image meter
 // bins, at the view's whole exposure, or a negative value where the pixel is not metered.
-void sdfCompositePixel(uint3 id, SdfCompositeSurface read, uint2 volumes, out float exposed, out float covered) {
+void sdfCompositePixel(uint3 id, SdfCompositeSurface read, uint2 volumes, bool opaque, out float exposed, out float covered) {
     exposed = -1.0;
     covered = 0.0;
 
@@ -232,7 +232,7 @@ void sdfCompositePixel(uint3 id, SdfCompositeSurface read, uint2 volumes, out fl
 
         skyAir.transmittance = 1.0;
         skyAir.weights = float3(0.0, 0.0, 0.0);
-        if (!geometryOnly && (coverage < 1.0) && sdfAirBeforeSky(direction)) {
+        if (!opaque && !geometryOnly && (coverage < 1.0) && sdfAirBeforeSky(direction)) {
             skyAir = sdfAirBeforeSkyAlong(origin, direction, worldFarDistance(view));
         }
 
@@ -264,7 +264,7 @@ void sdfCompositePixel(uint3 id, SdfCompositeSurface read, uint2 volumes, out fl
             sdfCountSky(SDF_SKY_DETAIL_ATMOSPHERE, 0u, 0u, 1u, 0u, 0u);
             surface += (sdfSky[0].MediumColor * weights.z);
         }
-        if (!geometryOnly && (coverage < 1.0)) {
+        if (!opaque && !geometryOnly && (coverage < 1.0)) {
             float3 base;
             float3 scales[SDF_SKY_MAX_UPPER_FIELD_RUNS];
             float3 offsets[SDF_SKY_MAX_UPPER_FIELD_RUNS];
@@ -340,9 +340,6 @@ void sdfCompositePixel(uint3 id, SdfCompositeSurface read, uint2 volumes, out fl
     sdfWorkTexels = 1u;
 }
 
-static const uint SdfCompositeDeferred = 1u;
-static const uint SdfCompositeOpaque = 2u;
-
 #ifndef SDF_COMPOSITE_ORDINARY
 uint2 sdfCompositeVolumeMask(uint2 pixel, uint2 group, uint lane, float span) {
     if (passGroup.hasVolumes == 0u) {
@@ -366,15 +363,19 @@ uint2 sdfCompositeVolumeMask(uint2 pixel, uint2 group, uint lane, float span) {
 void CSMain(uint3 groupId : SV_GroupID, uint3 thread : SV_GroupThreadID, uint lane : SV_GroupIndex) {
     uint2 group = groupId.xy;
     uint2 volumes = uint2(0u, 0u);
+    uint flags = 0u;
 #ifdef SDF_COMPOSITE_DEFERRED
     uint listed = ((groupId.y * SDF_MAX_DISPATCH_GROUPS) + groupId.x);
     if (listed >= compositeList[0]) { return; }
     uint tile = compositeList[1u + listed];
     uint across = sdfOutputTileGrid(passGroup.extent).x;
     group = uint2(tile % across, tile / across);
-    volumes = compositeTiles[tile].yz;
+    uint4 classified = compositeTiles[tile];
+    flags = classified.x;
+    volumes = classified.yz;
 #elif defined(SDF_COMPOSITE_ORDINARY)
-    if ((compositeTiles[sdfOutputTileIndex(group, passGroup.extent)].x & SdfCompositeDeferred) != 0u) { return; }
+    flags = compositeTiles[sdfOutputTileIndex(group, passGroup.extent)].x;
+    if ((flags & SdfOutputDeferred) != 0u) { return; }
 #endif
     uint3 id = uint3((group * 8u) + thread.xy, 0u);
     bool inside = all(id.xy < passGroup.extent);
@@ -393,7 +394,7 @@ void CSMain(uint3 groupId : SV_GroupID, uint3 thread : SV_GroupThreadID, uint la
     uint coveredWeight = 0u;
 
     if (inside) {
-        sdfCompositePixel(id, read, volumes, exposed, covered);
+        sdfCompositePixel(id, read, volumes, ((flags & SdfOutputOpaque) != 0u), exposed, covered);
     }
     if (exposed >= 0.0) {
         weight = sdfMeterWeight(id.xy);

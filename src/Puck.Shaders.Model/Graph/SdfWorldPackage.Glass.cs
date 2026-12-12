@@ -305,12 +305,12 @@ public static partial class SdfWorldPackage {
                 Resolve => pass with {
                     Inputs = [.. pass.Inputs, new ResourceReference(Name: Parts.GlassWindow)],
                     InputAccesses = [.. pass.InputAccesses, RenderGraphPortAccess.ComputeReadWrite],
-                    Outputs = [.. pass.Outputs, new ResourceReference(Name: Parts.GlassOverlay), new ResourceReference(Name: Parts.ResolvedTiles)],
-                    OutputAccesses = [.. pass.OutputAccesses, RenderGraphPortAccess.ComputeWrite, RenderGraphPortAccess.ComputeWrite],
+                    Outputs = [.. pass.Outputs, new ResourceReference(Name: Parts.GlassOverlay)],
+                    OutputAccesses = [.. pass.OutputAccesses, RenderGraphPortAccess.ComputeWrite],
                 },
                 Parts.Composite => pass with {
-                    Inputs = [.. pass.Inputs, new ResourceReference(Name: Parts.GlassOverlay), new ResourceReference(Name: Parts.ResolvedTiles)],
-                    InputAccesses = [.. pass.InputAccesses, RenderGraphPortAccess.ComputeRead, RenderGraphPortAccess.ComputeRead],
+                    Inputs = [.. pass.Inputs, new ResourceReference(Name: Parts.GlassOverlay)],
+                    InputAccesses = [.. pass.InputAccesses, RenderGraphPortAccess.ComputeRead],
                 },
                 _ => pass,
             } : pass;
@@ -333,7 +333,6 @@ public static partial class SdfWorldPackage {
                 .. (temporal
                     ? [
                         Image(format: RenderGraphPackageCatalog.WorkingFormat, from: null, name: Parts.GlassOverlay, retained: true),
-                        Buffer(count: [Term(1, ShaderPipelineCountBasis.ExtentTiles)], name: Parts.ResolvedTiles, sizeBytes: null, strideBytes: sizeof(uint)),
                         // A slot word an output tile, then the pool's slots, as many as the glass pool's.
                         Buffer(count: [Term(1, ShaderPipelineCountBasis.ExtentTiles), Term(GlassWindowSlotWords, ShaderPipelineCountBasis.GlassTiles)], name: Parts.GlassWindow, sizeBytes: null, strideBytes: sizeof(uint)) with {
                             Initialization = ShaderPipelineInitialization.Zero,

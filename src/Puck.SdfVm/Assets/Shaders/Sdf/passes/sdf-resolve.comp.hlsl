@@ -45,6 +45,7 @@
 #include "Shared/reconstruction.hlsli"
 #include "Shared/shared-exponent.hlsli"
 #include "Shared/half-code.hlsli"
+#include "Shared/wave-fold.hlsli"
 
 // The stationary window (historyWindowRW, SDF_HISTORY_WINDOW_WORDS a pixel in planes, as the history surface's are) is one
 // buffer the resolve updates in place, not history in two copies. Word p of the first SDF_TEMPORAL_PERIOD holds jitter
@@ -180,6 +181,8 @@ groupshared uint2 sdfResolveTileColor[SdfResolveTileSamples];
 // A slot plus one for a sample with glass image data, with the high bit set for a shaded interface or medium.
 static const uint SdfResolveGlassCovered = 0x80000000u;
 groupshared uint sdfResolveTileGlass[SdfResolveTileSamples];
+groupshared uint sdfResolveHaloContent;
+groupshared uint sdfResolveOutputRejected;
 static int2 sdfResolveTileOrigin = int2(0, 0);
 static int2 sdfResolveTileSize = int2(SdfResolveTileEdge, SdfResolveTileEdge);
 // The core of the tile (sdfResolveTileCore): the samples whose surface the group reads, a rectangle from
@@ -349,6 +352,7 @@ void sdfResolveTileFill(uint2 first, uint lane, uint2 extent, uint2 render, floa
     // as zero, which no read reaches (sdfResolveTileEntry): the rectangle saves the loads, not the stores. A loop whose
     // count was the rectangle's area, indexed by a division by its width, crawled on NVIDIA's Turing at -O3
     // (docs/upstream/nvidia-turing-resolve-fill.md). The core is filled alike by a loop of its own.
+    uint content = 0u;
     [loop] for (uint entry = lane; entry < SdfResolveTileSamples; entry += 64u) {
         int2 local = int2((int)(entry % (uint)SdfResolveTileEdge), (int)(entry / (uint)SdfResolveTileEdge));
         uint2 color = uint2(0u, 0u);
@@ -367,6 +371,7 @@ void sdfResolveTileFill(uint2 first, uint lane, uint2 extent, uint2 render, floa
         }
         sdfResolveTileColor[entry] = color;
         sdfResolveTileGlass[entry] = glass;
+        content |= (color.x | color.y | glass);
     }
     [loop] for (uint entry = lane; entry < SdfResolveCoreSamples; entry += 64u) {
         int2 local = int2((int)(entry % (uint)SdfResolveCoreEdge), (int)(entry / (uint)SdfResolveCoreEdge));
@@ -384,7 +389,9 @@ void sdfResolveTileFill(uint2 first, uint lane, uint2 extent, uint2 render, floa
         sdfResolveCoreSurface[entry] = surface;
         sdfResolveCoreNormal[entry] = normal;
         sdfResolveCorePlane[entry] = plane;
+        content |= (surface.x | (normal.y >> 16u));
     }
+    PUCK_WAVE_FOLD_OR(sdfResolveHaloContent, content, temporal);
     GroupMemoryBarrierWithGroupSync();
 }
 // The tile entry of a render-grid position. The tile holds every position the group reads; the clamp keeps an index in
@@ -626,13 +633,14 @@ struct SdfResolveTemporalResult {
     // Whether the pixel's footprint stands still with a valid, unreactive sample this frame, the condition a stationary
     // window, the opaque one or the glass one (sdfResolveGlassWindow), keeps its phases under.
     bool stationary;
+    bool coherent;
     // Whether the pixel trails (passGroup.historyTrail): it shows its mean whole, and writes the trail mark with the share
     // of the earlier surface left as its total.
     bool trail;
 };
 
 // The temporal path: this frame's 3x3 samples joined by the history the pixel's motion reaches.
-SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render, float2 jitter, float3 airDirection) {
+SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render, float2 jitter, float3 airDirection, bool skyHalo) {
     SdfResolveTemporalResult result;
     ViewportData view = worldView();
     float2 scale = (float2(extent) / float2(render));
@@ -669,7 +677,7 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
         all(currentRows[4].xy == passGroup.previousView[4].xy) && all(currentRows[5].xyz == passGroup.previousView[5].xyz));
     // The taps are read twice from the tile, their surfaces before the history is reached and their colors after it, so
     // neither the taps' receivers nor the colors' sums are held across the history's reads.
-    uint firstIdentity = sdfResolveIdentityAt(nearest - 1);
+    uint firstIdentity = 0u;
     bool oneReceiver = true;
     // A tap's weight is the Gaussian of its squared distance from the center, the product of each axis's, so each axis's
     // three are evaluated once; and the tap nearest the center is the one nearest along each axis, the first in tap order
@@ -689,27 +697,32 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
         closest = int2(((square.x < closestSquare.x) ? d : closest.x), ((square.y < closestSquare.y) ? d : closest.y));
         closestSquare = min(closestSquare, square);
     }
-    [unroll] for (int sy = -1; sy <= 1; sy++) {
-        [unroll] for (int sx = -1; sx <= 1; sx++) {
-            int2 position = (nearest + int2(sx, sy));
-            uint entry = sdfResolveCoreEntry(position);
-            uint2 surface = sdfResolveCoreSurface[entry];
-            float tapReactive = f16tof32(sdfResolveCoreNormal[entry].y >> 16u);
-            float t = asfloat(surface.y);
+    SdfResolveSample centerSample = (SdfResolveSample)0;
 
-            footprintStill = (footprintStill && (tapReactive <= 0.0));
-            oneReceiver = (oneReceiver && (surface.x == firstIdentity));
-            if ((surface.x != 0u) && (!hit || (t < hitT))) {
-                hit = true;
-                hitT = t;
-                hitIdentity = surface.x;
-                hitAt = position;
+    [branch] if (!skyHalo) {
+        firstIdentity = sdfResolveIdentityAt(nearest - 1);
+        [unroll] for (int sy = -1; sy <= 1; sy++) {
+            [unroll] for (int sx = -1; sx <= 1; sx++) {
+                int2 position = (nearest + int2(sx, sy));
+                uint entry = sdfResolveCoreEntry(position);
+                uint2 surface = sdfResolveCoreSurface[entry];
+                float tapReactive = f16tof32(sdfResolveCoreNormal[entry].y >> 16u);
+                float t = asfloat(surface.y);
+
+                footprintStill = (footprintStill && (tapReactive <= 0.0));
+                oneReceiver = (oneReceiver && (surface.x == firstIdentity));
+                if ((surface.x != 0u) && (!hit || (t < hitT))) {
+                    hit = true;
+                    hitT = t;
+                    hitIdentity = surface.x;
+                    hitAt = position;
+                }
             }
         }
+        centerSample = sdfResolveSampleAt(nearest + closest);
     }
 
     // The tap nearest the center supplies the pixel's own reactivity and the receiver the history keeps.
-    SdfResolveSample centerSample = sdfResolveSampleAt(nearest + closest);
     uint centerIdentity = centerSample.identity;
     float centerT = (centerSample.hit ? sdfResolveReceiverDistance(centerSample, airDirection) : 0.0);
 
@@ -806,7 +819,9 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
                 reached = true;
                 historyTrailed = sdfHistoryTrailOf(historyReceiver);
                 historyTrailShare = sdfHistoryTrailShareOf(historyReceiver);
-                [branch] if (historyAlive) {
+                if (skyHalo) {
+                    result.accepted = (historyIdentity == 0u);
+                } else if (historyAlive) {
                     // Each tap's identity (0 on a miss) and tangent-plane distance along the output ray. Validating against
                     // every tap keeps an edge's history whichever side of it the jitter puts the nearest-depth tap on; the
                     // clip below still bounds what the history contributes.
@@ -832,7 +847,10 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     // coverage range.
     [unroll] for (int dy = -1; dy <= 1; dy++) {
         [unroll] for (int dx = -1; dx <= 1; dx++) {
-            float4 color = sdfResolveTileColorAt(nearest + int2(dx, dy));
+            float4 color = 0.0;
+            [branch] if (!skyHalo) {
+                color = sdfResolveTileColorAt(nearest + int2(dx, dy));
+            }
             float weight = (((dx < 0) ? weightsX.x : ((dx == 0) ? weightsX.y : weightsX.z)) * ((dy < 0) ? weightsY.x : ((dy == 0) ? weightsY.y : weightsY.z)));
             float3 ycocg = sdfToYCoCg(color.rgb);
 
@@ -894,7 +912,7 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     // its tile's survey shows on an unmoved draw reads no draw (sdfResolveSampleUnmoved).
     [branch] if (footprintStill) {
         footprintStill = sdfHistoryReceiverStill(historySurface[sdfHistoryWord(pixelIndex, SdfHistoryIdentityWord, extent)]);
-        [loop] for (uint tap = 0u; tap < 9u; tap++) {
+        [loop] for (uint tap = 0u; (tap < 9u) && !skyHalo; tap++) {
             int2 position = (nearest + int2(((int)(tap % 3u) - 1), ((int)(tap / 3u) - 1)));
             uint identity = sdfResolveIdentityAt(position);
             SdfMeshHit tapHit;
@@ -1076,6 +1094,7 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     result.identity = centerIdentity;
     result.distance = centerT;
     result.generation = ((reached && (centerIdentity == historyIdentity)) ? historyIdentityGeneration : sdfHistoryIdentityGeneration(centerIdentity));
+    result.coherent = (oneReceiver && (firstIdentity == centerIdentity) && (centerIdentity != 0u));
     // Use the same neighborhood and motion acceptance that reconstructed this pixel. A moving receiver needs accumulated
     // weight; a stationary one must have completed its jitter window.
     result.smooth = ((passGroup.viewsRate.x > 1u) && !result.trail && result.reusable && result.accepted && sampleValid && (coverageMin == 1.0) &&
@@ -1270,8 +1289,12 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
     bool glassNear = false;
 
     // The tile's barrier publishes this before any lane marks it: a glass-windowed view is temporal, so it fills the tile.
-    if (and(glassWindowed, (lane == 0u))) {
-        sdfGlassWindowWanted = 0u;
+    if (lane == 0u) {
+        sdfResolveHaloContent = 0u;
+        sdfResolveOutputRejected = 0u;
+        if (glassWindowed) {
+            sdfGlassWindowWanted = 0u;
+        }
     }
     // Every pixel but an exact copy of its own sample reads its footprint's samples from the group's tile; the choice is
     // the dispatch's, so the whole group reaches the tile's barrier. Only a view without the temporal fragment
@@ -1280,6 +1303,8 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
     if (or(temporal, any(render != extent))) {
         sdfResolveTileFill((groupId.xy * 8u), lane, extent, render, jitter, temporal, or(!keeps, glassOutput), glassWindowed,
             and(temporal, sdfViewsRateDecides(sdfViewMode(worldView()))));
+    } else {
+        GroupMemoryBarrierWithGroupSync();
     }
     if (glassWindowed) {
         if (all(id.xy < extent)) {
@@ -1306,15 +1331,12 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
         glassFresh = (sdfGlassWindowFresh != 0u);
         glassOverlay = (sdfGlassWindowWanted != 0u);
     }
-    if (and(glassOutput, (lane == 0u))) {
-        // Claiming a window and writing the overlay are different decisions. A busy pool can refuse the slot, in which
-        // case the same footprint still takes current glass. Diagnostics keep their original spatial route.
-        resolvedTilesRW[sdfOutputTileIndex(groupId.xy, extent)] = (glassOverlay ? SdfOutputGlass : 0u);
-        if (glassOverlay) {
-            puckCountDetail(0u, 1u, 0u, 0u, 0u, 0u);
-        }
-    }
-    if (all(id.xy < extent)) {
+    // Every input tap was proved empty through the whole halo, including the core's receiver and reactivity. This
+    // permits the tap shortcut alone. Reprojection, history windows and trails still run for an empty current halo.
+    bool skyHalo = and(and(temporal, !glassOverlay), (sdfResolveHaloContent == 0u));
+    bool inside = all(id.xy < extent);
+    uint rejected = 0u;
+    if (inside) {
         // The spatial path at this frame's sample grid: the sample of render pixel i lies at i + 0.5 + jitter.
         bool unjittered = (!temporal || all(jitter == 0.0));
         float2 position = sdfResolvePosition(id.xy, extent, render);
@@ -1331,12 +1353,14 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
         history.air = float4(0.0, 0.0, 0.0, 0.0);
         history.aired = false;
         history.stationary = false;
+        history.coherent = false;
+        history.reusable = false;
         history.trail = false;
         history.smooth = false;
         history.smoothTolerance = -1.0;
         history.smoothNearest = int2(0, 0);
         if (temporal) {
-            history = sdfResolveTemporal(id, extent, render, jitter, airDirection);
+            history = sdfResolveTemporal(id, extent, render, jitter, airDirection, skyHalo);
         }
 
         // The spatial path shows where the history is rejected or holds less than one sample's weight, and by its
@@ -1428,7 +1452,26 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
             historySurfaceRW[sdfHistoryWord(pixelIndex, SdfHistoryReceiverWord, extent)] = sdfHistoryPackReceiver(history.distance,
                 (history.reusable ? history.total : 0.0), history.generation, rate, (history.reusable && history.trail));
         }
+        bool opaque = (shows && (resolved.a >= 1.0));
+        bool pureSky = (skyHalo && shows && all(resolved == 0.0));
+        bool stationary = (opaque && !glassOverlay && history.stationary && history.coherent && history.reusable);
+
+        rejected = ((opaque ? 0u : SdfOutputOpaque) | (pureSky ? 0u : SdfOutputPureSky) | (stationary ? 0u : SdfOutputStationary));
         sdfWorkTexels = 1u;
+    }
+    PUCK_WAVE_FOLD_OR(sdfResolveOutputRejected, rejected, inside);
+    GroupMemoryBarrierWithGroupSync();
+    if (lane == 0u) {
+        uint flags = (~sdfResolveOutputRejected & (SdfOutputOpaque | SdfOutputPureSky | SdfOutputStationary));
+
+        // A glass footprint writes the overlay even when its window pool refuses a slot. On every other tile the
+        // freshly written flag withdraws the overlay, independently of its storage's old bytes or its history epoch.
+        resolvedTilesRW[sdfOutputTileIndex(groupId.xy, extent)] = (flags | (glassOverlay ? SdfOutputGlass : 0u));
+        if (glassOverlay) {
+            puckCountDetail(0u, 1u, 0u, 0u, 0u, 0u);
+        }
+        uint detail = (((flags & SdfOutputPureSky) != 0u) ? 1u : (((flags & SdfOutputStationary) != 0u) ? 2u : 3u));
+        puckCountDetail(detail, 1u, 0u, 0u, 0u, 0u);
     }
     puckCountWork(sdfWorkSteps, sdfWorkTexels);
 }

@@ -212,11 +212,11 @@ public static partial class SdfWorldPackage {
     // The resolve's inputs in either mode, in port order: the render-grid color, then the visibility records the samples
     // are read through and the samples' air.
     private static string[] ResolveInputs => [CurrentColor, Parts.Visibility, Parts.SampleAir];
-    // The spatial resolve's outputs, in port order: the lit image and the surface transport.
-    private static string[] ResolveOutputs => [Parts.Lit, Parts.Transport];
+    // The spatial resolve's outputs, in port order: the lit image, the surface transport and the output tile decisions.
+    private static string[] ResolveOutputs => [Parts.Lit, Parts.Transport, Parts.ResolvedTiles];
     // The temporal resolve's outputs, in port order: the surface transport, then the history color it shows and the
     // history surface, the history this frame writes.
-    private static string[] TemporalResolveOutputs => [Parts.Transport, Parts.HistoryColor, Parts.HistorySurface];
+    private static string[] TemporalResolveOutputs => [Parts.Transport, Parts.HistoryColor, Parts.HistorySurface, Parts.ResolvedTiles];
     // The sky's inputs in either mode: the render-grid color views writes, whose coverage says where the sky is seen. The
     // sky evaluates its field runs on the render grid, and the composite reads them at the output extent.
     private static string[] SkyInputs => [CurrentColor];
@@ -246,6 +246,7 @@ public static partial class SdfWorldPackage {
                 Image(format: RenderGraphPackageCatalog.WorkingFormat, from: null, name: CurrentColor, retained: true) with { Dimensions = ShaderPipelineDimensions.Render() },
                 Image(format: RenderGraphPackageCatalog.WorkingFormat, from: null, name: Parts.Lit, retained: true),
                 Buffer(count: [Term(1, ShaderPipelineCountBasis.Extent, ShaderPipelineCountBasis.Viewports)], name: Parts.Transport, sizeBytes: null, strideBytes: (2 * sizeof(uint))),
+                Buffer(count: [Term(1, ShaderPipelineCountBasis.ExtentTiles)], name: Parts.ResolvedTiles, sizeBytes: null, strideBytes: sizeof(uint)),
                 Buffer(count: [Term(1, ShaderPipelineCountBasis.RenderExtent, ShaderPipelineCountBasis.Viewports)], name: Parts.SampleAir, sizeBytes: null, strideBytes: (2 * sizeof(uint))),
                 .. SkyResources.Select(selector: static resource => resource with { Dimensions = ShaderPipelineDimensions.Render() }),
                 Image(format: RenderGraphPackageCatalog.WorkingFormat, from: null, name: Color, retained: false),
@@ -264,7 +265,7 @@ public static partial class SdfWorldPackage {
                 Pass(inputs: SkyInputs, name: Parts.Sky, outputs: SkyRuns) with { Members = SkyMembers },
                 // The composite reads the render grid's visibility records for what it draws on surfaces after the
                 // picture is made (the editor grid), beside the transport the resolve wrote at the output extent.
-                Pass(inputs: [Parts.Lit, Parts.Transport, Parts.Visibility, .. SkyRuns], name: Parts.Composite, outputs: [Color]) with { Members = SkyMembers },
+                Pass(inputs: [Parts.Lit, Parts.Transport, Parts.Visibility, Parts.ResolvedTiles, .. SkyRuns], name: Parts.Composite, outputs: [Color]) with { Members = SkyMembers },
             ]
         );
 

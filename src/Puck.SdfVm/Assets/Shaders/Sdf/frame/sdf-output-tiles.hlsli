@@ -4,6 +4,10 @@
 
 static const uint SdfOutputTileEdge = 8u;
 static const uint SdfOutputGlass = 1u;
+static const uint SdfOutputOpaque = 2u;
+static const uint SdfOutputPureSky = 4u;
+static const uint SdfOutputStationary = 8u;
+static const uint SdfOutputDeferred = 16u;
 
 uint2 sdfOutputTileGrid(uint2 extent) {
     return ((extent + (SdfOutputTileEdge - 1u)) / SdfOutputTileEdge);
