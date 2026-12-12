@@ -169,6 +169,9 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         public Dictionary<string, (double Sum, double Max, int Count)> Gpu { get; } = new(comparer: StringComparer.Ordinal);
         // The draws and dispatches of the newest completed submission of every render node, summed at each sample.
         public (long Draws, long DrawsMax, long Dispatches, long DispatchesMax, int Count) Submitted { get; set; }
+        // Each pass's own work rows (the views' bins by rate, the surface pass's jobs, the glass tiles) by node, pass and
+        // detail: every submission column's sum across the samples, then the count of samples the row's pass executed in.
+        public Dictionary<(string Node, string Pass, string Detail), long[]> Work { get; } = [];
         public bool LastOfLoop { get; set; }
         public WorldTickScript.Line? Where { get; set; }
         public WorldTickScript.Line? Hash { get; set; }
@@ -1153,6 +1156,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
 
                 draws += summed.Draws;
                 dispatches += summed.Dispatches;
+                FoldWork(chapter: chapter, node: node.Name, sample: m_gpuSample);
             }
 
             var held = chapter.Submitted;
@@ -1170,6 +1174,29 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         }
 
         return new CommandResult(Output: string.Empty);
+    }
+
+    // Adds one submission's detail rows to the chapter's sums. A row is keyed by the sample's own label strings, so a
+    // sample costs no allocation once a row has been seen.
+    private static void FoldWork(Chapter chapter, string node, Puck.Abstractions.Gpu.GpuWorkSample sample) {
+        var details = sample.Details;
+        var labels = sample.PassLabels;
+        var columns = Puck.Abstractions.Gpu.GpuWork.SubmissionKinds.Length;
+
+        for (var detail = 0; (detail < details.Length); detail++) {
+            if (!sample.TryGetDetailCount(detail: detail, column: 0, value: out _)) { continue; }
+
+            var key = (node, labels[details[detail].Pass], details[detail].Detail);
+
+            if (!chapter.Work.TryGetValue(key: key, value: out var sums)) {
+                chapter.Work[key] = sums = new long[(columns + 1)];
+            }
+            for (var column = 0; (column < columns); column++) {
+                _ = sample.TryGetDetailCount(detail: detail, column: column, value: out var value);
+                sums[column] += value;
+            }
+            sums[columns]++;
+        }
     }
 
     /// <summary>Ends a playing run as <c>stop</c> does when the World shuts down: its partial report is written, naming
