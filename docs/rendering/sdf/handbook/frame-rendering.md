@@ -433,15 +433,16 @@ the floor it landed first (`SdfMeshPathBake.OwedGroups`), is taken first on each
 reading raises it by a twentieth of the period while frames present on time,
 and halves it at once when a frame misses a refresh with owed work queued in
 the last three frames, or when a frame is judged missed behind background work.
-After a fall it holds for eight readings. It never falls below
-`SdfGpuWork.GpuShare` of the period, and never rises past the period short of a
-tenth less the frames' own GPU time at the adapter's highest clock
-(`SdfGpuWorkBudget.OwedCeilingOf`). While the frames' own work, uploads
-included, is over the period (`over-period:yes`), it stands at that floor
-(`SdfGpuWorkBudget.OwedFloorOf`): what a frame owes is part of how it looks,
-so it keeps a rate that finishes it, and a frame that already misses its
-refresh misses by more only while the work lasts. Optional work keeps one
-millisecond a period however full the frame is
+After a fall it holds for eight readings. Its floor is what the frames' own
+GPU time leaves of the period short of a tenth, at most `SdfGpuWork.GpuShare`
+of the period and at least one millisecond (`SdfGpuWorkBudget.OwedFloorOf`),
+and it never rises past the period short of a tenth less the frames' own GPU
+time at the adapter's highest clock (`SdfGpuWorkBudget.OwedCeilingOf`). While
+the frames' own work, uploads included, is over the period
+(`over-period:yes`), floor and ceiling both stand at that millisecond: a walk
+owes work for as long as it reaches somewhere new, so a floor that ignored the
+frame would take its share from every frame of the walk. Optional work keeps the
+same millisecond a period however full the frame is
 (`SdfGpuWorkBudget.LeastFrameSeconds`), which is what lets a view that stands
 over its period finish its lighting's history fill. An owed job must fit the owed allowance even with nothing queued; one past
 it (a lattice that never splits) holds the budget, and runs whole once the queue
