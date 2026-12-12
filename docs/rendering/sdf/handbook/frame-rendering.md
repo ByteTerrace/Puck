@@ -1198,35 +1198,51 @@ never reconstructs (its quality restriction,
 view. Beyond that a nested view gives up only what the world's `render.nested`
 table says at its presented share of the display.
 
-A device or quality table can set `viewsRate { maxRate: 2 }`, the largest
-spacing between shading samples along either axis (1 or 2); full rate is the
-default, and the standard's `high` tier sets 2. At spacing 2, a temporal view
-that shades in bins decides each 8×8 tile before its views filter's phases
-(`passes/sdf-views-rate.hlsli`). The surface pass surveys every tile it writes
-into one word (`SdfWorldPackage.ViewsRateTiles`): whether the tile shows one
-surface with its first pixel (identity, material, facing and tangent plane),
-and whether that pixel's draw has not moved, its material is no screen and can
-show no narrow specular lobe (by its glossiest point, the least roughness its
-row and shade program can write, `SdfShadeGloss`), and every pixel reprojects
-onto the receiver the
-preceding resolve marked smooth along both axes. The filter's lanes qualify a
-tile, reading the nine tiles' surveys and anchors together, whose own survey holds both and whose eight neighbours each
-show one surface continuing it, which keeps every edge out of the edge search's
-reach. A qualified tile goes to its bin's quarter twin
-(`SdfWorldPackage.ShadeBinQuarter`), whose groups shade one sample a 2×2 cell
-for four tiles at once, so the lanes a cell's other pixels would have idled
-shade other tiles; its filter group searches no edges and filters only those
-samples. The sample rotates with the jitter, and every tile shades at full
-rate once a jitter period. The filter rates tiles only while the view's plan
-records the quarter bins, reading their widths from the plan the bins pass
-writes, so every quarter tile has a quarter job. A view that shades unbinned
-shades every pixel. For
-the tile counts at each rate, read `world.counters gpu pass
-sdf.world$views-bins`: `no-program` and `program` at full rate,
-`no-program-quarter` and `program-quarter` at the coarser one; the filter's
-`rate-tiles` row counts the tiles that decided as steps and those whose own
-survey qualified as texels. The
-probe lookup's detail rows count what its slots gave up: `lights-rounded` is
+A device or quality table's `viewsRate` controls temporal shading. The
+standard's `high` tier sets these values in `worlds/standard/quality.puck`.
+
+| Field | Default | High | Meaning |
+|---|---:|---:|---|
+| `maxRate` | 1 | 2 | Maximum spacing in render pixels on both axes. At 1 every pixel shades. |
+| `lightChange` | 0 | 0.125 | Relative light change and absolute phase coverage change tolerated on a rated view. |
+| `detail` | 0 | 0.06 | Local contrast allowed while resampling history. |
+| `lobe` | 1 | 0.2 | Least roughness allowed on a specular surface, including what its program can write. |
+| `reuseHistory` | false | true | Unshaded pixels keep their own accepted history. |
+
+At 2 the surface pass surveys each 8×8 tile. It must show one stationary
+draw and material, with matching facing and tangent plane, no screen or
+narrow lobe and every pixel reprojecting to a reusable receiver. The bins
+pass checks the eight neighbours before sorting by program ownership. An
+eligible tile has one sample per 2×2 cell. Both the filter and views work
+on four such tiles per group. A view without bins shades every pixel.
+
+With `reuseHistory`, the neighbour check uses the edge search's object,
+material, crease and depth comparisons. A copied colour has zero weight in
+the resolve. Fresh light is compared with the stored phase at rest and the
+unclipped reprojected light in motion. The offset steps back once each
+jitter period, visiting all four offsets at each phase without a full-tile
+refresh. Set `reuseHistory` to false for the cell's shared sample, the
+flatness mark at rest and in motion, the same-draw neighbour check and one
+full-tile refresh per period. `world.views-rate 1` and `world.views-rate 2`
+switch spacing while keeping the other fields.
+
+Read the benchmark's `work` rows or use `world.counters gpu pass` with
+the pass name.
+
+- In `sdf.world$surface`, `rate-survey` counts surveyed tiles in steps
+  and pixels that read history in texels. `rate-miss`, `rate-surface`,
+  `rate-moved`, `rate-screen`, `rate-lobe`, `rate-history` and `rate-still`
+  partition the tiles by first failed test or success.
+- In `sdf.world$views-filter`, `rate-plan`, `rate-border`, `rate-turn`,
+  the six `rate-own-*` failures, `rate-neighbours` and `rate-quarter`
+  count the final decisions. Steps count tiles and texels count the subset
+  with a program. `rate-tiles` counts tiles reaching the own-survey check
+  and those passing it, respectively.
+- In `sdf.world$views-bins`, `no-program` and `program` count full tiles,
+  `no-program-quarter` and `program-quarter` the rest. Texels count the
+  whole tile at either rate.
+
+The probe lookup's detail rows count what its slots gave up. `lights-rounded` is
 the traced lights a slot's list of eight had no room for and rounded to seen
 or unseen, and `groups-without-extras` the groups of cells whose extra gathers
 the pool had no room for (its `texels` the gathers they asked for), whose
@@ -1269,10 +1285,10 @@ demands nothing of its writer, and device loss starts from none.
   restarts its window at this frame's phase. Each frame writes only the current
   phase's word, rather than copying the whole window into a second copy. A
   complete stationary window shows its own mean and reads no reprojected
-  history. It sums its eight phases once a period, on a frame its 8 by 8 group
-  of pixels shares, and on the other frames keeps the mean the frame before
-  stored at the pixel and moves it by an eighth of the replaced phase's new term
-  less its old one, so a still pixel reads one word of its window a frame.
+  history. A group takes a turn each period to sum all eight phases for
+  pixels with a fresh sample. Other fresh samples update the stored mean by
+  an eighth of the difference between the new and old phase terms. A copied
+  centre leaves the phase and mean untouched under reuse.
 
 The views pass also writes a one-channel **reactivity** buffer at the render
 extent, which only the resolve reads: one where a display screen's picture covers the
@@ -1373,8 +1389,9 @@ survive the current neighborhood's misses, so a sub-pixel detail (a device's
 power light, a label's stroke, a thin trim) that only some phases hit keeps the
 share a supersampled image gives it. Repeating the same phase inputs gives the
 same bits on every frame, without the newest-phase bias of an exponential mean
-capped at eight samples. Lighting changes replace every sample within one
-period. A rejected receiver, reactivity or motion past 0.05 output pixels
+capped at eight samples. Full-rate shading replaces every phase within one
+period. At quarter rate with history reuse this takes four periods.
+A rejected receiver, reactivity or motion past 0.05 output pixels
 restarts this window; the clipped resolve supplies the image while it fills, and
 a detail the jitter hits only in some phases pulses during those eight frames.
 `SdfWorldPackage.TemporalPeriod` owns the phase count and history capacity.
@@ -1384,9 +1401,10 @@ resolve then reads no history, so the first frame after a cut, a follow or a
 portal crossing, a view or extent change, a parked view shown again, a debug view turned on or off, or
 reconstruction turned on is the spatial path's frame exactly, at the sequence's
 first sample, the pixel center. Under `world.cadence on`, a still temporal view
-renders one jitter period after its inputs last change and then stands, its
-output converged (`SdfTemporalHistory.Stands`); after its history restarts it
-renders one more (`SdfWorldPackage.ConvergedRenders`), since the epoch's first
+usually renders one jitter period after its inputs last change and then
+stands (`SdfTemporalHistory.Stands`). A mature view carrying unshaded
+history allows four periods after a change. After a history restart it
+needs a period and one render (`SdfWorldPackage.ConvergedRenders`), since the epoch's first
 render reads no preceding frame and so reflects nothing on screen. A render-grid dip or recovery
 restarts this settling period, including a grid change that takes effect only
 when a replacement graph installs. A view the display stopped showing is parked:
