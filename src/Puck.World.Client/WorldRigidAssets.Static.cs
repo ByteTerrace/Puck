@@ -568,6 +568,8 @@ public sealed partial class WorldRigidAssets {
         m_staticVolumes.Clear();
         m_staticVolumeOwners.Clear();
         m_ridingCopies.Clear();
+        m_carrierRows.Clear();
+        m_hasPlacementCarriers = false;
         m_continuousCopies.Clear();
         m_ridersByBody.Clear();
         m_ridersPlaced = false;
@@ -589,9 +591,11 @@ public sealed partial class WorldRigidAssets {
                 var held = ((occurrence.Placement.Attach is null) ? new DynamicTransform(occurrence.Position, occurrence.Orientation) : previous.Transform);
 
                 _ = previous.Update(-1, occurrence.Target, occurrence.MotionKey, held, scale, true, null, null, 0, [], usesRootMaterialFrame: asset.Creation.LocalMaterials, templateRange: asset.Range, audience: occurrence.Audience);
-                // The body journal alone covers these roots once the appearance journal fixes the carrier.
-                // A cell can reassign a carrier independently. A clock or shift can move between deliveries.
-                if (occurrence.Placement is { Attach: { State: null }, Turn: null, Shift: null }) {
+                // The carrier comes from an index, a placement occupant or a cell. Shifts and turns can
+                // interpolate between deliveries even when no body or state target changed.
+                if (occurrence.Placement is { Attach: { } attach, Turn: null, Shift: null }) {
+                    if (attach.State is { } row) { m_carrierRows.TryAdd(key: row, value: null); }
+                    m_hasPlacementCarriers |= (attach.Placement is not null);
                     m_ridingCopies.Add(item: index);
                 } else {
                     m_continuousCopies.Add(item: index);
@@ -622,6 +626,8 @@ public sealed partial class WorldRigidAssets {
     private readonly List<int> m_ridingCopies = [];
     private readonly List<int> m_continuousCopies = [];
     private readonly Puck.Abstractions.Gpu.GpuRowIndex<int> m_ridersByBody = new();
+    private readonly Dictionary<string, ulong?> m_carrierRows = new(comparer: StringComparer.Ordinal);
+    private bool m_hasPlacementCarriers;
     private bool m_ridersPlaced;
     private long m_riderAppearance;
     private readonly WorldStateLease m_ridingReads = new();
@@ -639,9 +645,18 @@ public sealed partial class WorldRigidAssets {
             m_ridingReads.Release();
         }
         if (m_ridingCopies.Count > 0) {
-            var appearance = source.AppearanceChangesSerial;
+            var appearance = (m_hasPlacementCarriers ? source.AppearanceChangesSerial : 0L);
+            var rebind = (whole || !m_ridersPlaced || (m_hasPlacementCarriers && ((source.AppearanceChanges is null) || (appearance != m_riderAppearance))));
 
-            if (whole || !m_ridersPlaced || (source.AppearanceChanges is null) || (appearance != m_riderAppearance)) {
+            // Ask once per named row, however many keys ride bodies it names. An absent proof (including
+            // a live clock) forces a fresh resolution, even when the previous answer was also absent.
+            foreach (var (row, previous) in m_carrierRows) {
+                var version = source.CarrierVersion(row: row);
+
+                rebind |= ((version is null) || (version != previous));
+                m_carrierRows[row] = version;
+            }
+            if (rebind) {
                 m_ridersPlaced = false;
                 m_ridersByBody.Clear();
                 for (var rider = 0; (rider < m_ridingCopies.Count); rider++) {

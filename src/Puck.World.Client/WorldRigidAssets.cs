@@ -1,4 +1,6 @@
 using System.Numerics;
+using Puck.Abstractions.Jobs;
+using Puck.Hosting.Jobs;
 using Puck.SdfVm;
 using Puck.SignedDistance;
 using Puck.World.Authoring;
@@ -647,6 +649,30 @@ public sealed partial class WorldRigidAssets {
     public void Pack(Span<DynamicTransform> transforms, IWorldStampSource source, SdfMovedTransforms moved, Vector3 parkPosition, float deltaSeconds = 0) {
         ArgumentNullException.ThrowIfNull(argument: moved);
 
+        CollectState(source: source);
+        PackCollected(transforms: transforms, source: source, moved: moved, parkPosition: parkPosition, deltaSeconds: deltaSeconds);
+    }
+
+    // Take the journal cursor before a pose worker can acquire a new slot. Held slots are stable throughout
+    // the fork, but a first acquisition can advance the mirror's revision.
+    internal void PackBesidePoses(Span<DynamicTransform> transforms, IWorldStampSource source, SdfMovedTransforms moved, Vector3 parkPosition,
+        float deltaSeconds, JobPool jobs, IJobPartitions poses, int partitions) {
+        var fork = default(JobPool.ForkOperation);
+
+        CollectState(source: source);
+        jobs.Open(body: poses, fork: ref fork, jobClass: JobClass.Frame, partitions: partitions);
+        try {
+            PackCollected(transforms: transforms, source: source, moved: moved, parkPosition: parkPosition, deltaSeconds: deltaSeconds);
+        } finally {
+            jobs.Join(fork: ref fork);
+        }
+        WorldCreationWork.ProcessWork.Count(kind: WorldCreationWork.PacksOverlapped);
+    }
+
+    private void CollectState(IWorldStampSource source) =>
+        m_wakeAll |= !m_stateWatch.Collect(mirror: source.StateMirror, woken: m_awake);
+
+    private void PackCollected(Span<DynamicTransform> transforms, IWorldStampSource source, SdfMovedTransforms moved, Vector3 parkPosition, float deltaSeconds) {
         var doors = WorldPortalStraddle.Doors(definition: source.Definition);
         var first = !m_packed;
         var whole = (moved.Everything || m_wakeAll || first || !ReferenceEquals(objA: source, objB: m_packedSource) || !ReferenceEquals(objA: doors, objB: m_packedDoors));
@@ -667,8 +693,6 @@ public sealed partial class WorldRigidAssets {
         } else {
             whole = true;
         }
-
-        whole |= !m_stateWatch.Collect(mirror: source.StateMirror, woken: m_awake);
 
         var anyMoved = false;
 

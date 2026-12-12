@@ -349,6 +349,15 @@ public sealed class WorldDocumentStateView : IWorldStateView {
         sample = new WorldStateSample(Value: value, Min: row.Min, Max: row.Max, Motion: motion);
         return true;
     }
+    /// <summary>Returns the version that covers every live target read of a stored row. A clock can move between
+    /// writes and a lattice or body row has its own storage, so those reads need their own update.</summary>
+    /// <param name="name">The row a reader names.</param>
+    /// <returns>The row version, or null when it cannot cover the read.</returns>
+    public ulong? TargetVersion(string name) {
+        if (!TryResolveRow(rowName: name, ordinal: out var ordinal) || ((uint)ordinal >= (uint)m_arena.Layout.RowCount) ||
+            ((uint)ordinal >= (uint)m_fieldOfOrdinal.Length) || (m_fieldOfOrdinal[ordinal] >= 0) || (m_arena.Layout[ordinal] is not { IsStored: true, VariesWithTime: false })) { return null; }
+        return RowVersion(ordinal: ordinal);
+    }
     /// <inheritdoc/>
     /// <remarks>The arena's own row version, folded with how many times the view's state section moved, since a
     /// rebuilt or reloaded arena restarts its versions.</remarks>
