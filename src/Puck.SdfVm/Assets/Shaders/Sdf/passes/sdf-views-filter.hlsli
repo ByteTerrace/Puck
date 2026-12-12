@@ -236,6 +236,7 @@ uint sdfViewsEdgePair(float pixelFootprint, SdfViewsEdgeEntry first, SdfViewsEdg
 
     return classes;
 }
+#ifndef SDF_VIEWS_QUARTER
 // Marks a pair's classes in its line's masks.
 void sdfViewsEdgeMark(uint strip, uint pair, uint classes) {
     if (classes == 0u) {
@@ -454,6 +455,7 @@ uint sdfViewsSearchEdges(SdfPixel p, bool hit) {
     GroupMemoryBarrierWithGroupSync();
     return word;
 }
+#endif
 
 // The filter: loads the window its taps read from the visibility records (the normals, K words and tints only when
 // `shadows` asks for them), and returns a hit's occlusion and shadow visibilities averaged over the 4x4 window at offsets
@@ -487,14 +489,23 @@ float2 sdfViewsFilterHalvesOf(uint word) {
 }
 void sdfViewsFilterLoad(SdfPixel p, bool shadows) {
     uint2 lane = (p.pixel % SDF_VISIBILITY_GROUP_EDGE);
+#ifdef SDF_VIEWS_QUARTER
+    uint first = ((lane.y / 2u) * 4u) + (lane.x / 2u);
+    int2 origin = int2(p.pixel - (lane & ~1u)) - 2;
+#else
     uint first = ((lane.y * SDF_VISIBILITY_GROUP_EDGE) + lane.x);
     int2 origin = (int2(p.pixel - lane) - 2);
+#endif
     int2 dims = int2(worldViewDims(p.view));
     uint tintPlane = (shadows ? sdfVisibilityTintPlane() : 0u);
 
+#ifdef SDF_VIEWS_QUARTER
+    [loop]
+#else
     [unroll]
-    for (uint k = 0u; (k < ((SDF_VIEWS_FILTER_WINDOW_ENTRIES + (SDF_VIEWS_TILE_LANES - 1u)) / SDF_VIEWS_TILE_LANES)); k++) {
-        uint index = (first + (k * SDF_VIEWS_TILE_LANES));
+#endif
+    for (uint k = 0u; (k < ((SDF_VIEWS_FILTER_WINDOW_ENTRIES + (SDF_LIGHT_TILE_LANES - 1u)) / SDF_LIGHT_TILE_LANES)); k++) {
+        uint index = (first + (k * SDF_LIGHT_TILE_LANES));
 
         if (index < SDF_VIEWS_FILTER_WINDOW_ENTRIES) {
             int2 pixel = (origin + int2((index % SDF_VIEWS_FILTER_WINDOW_EDGE), (index / SDF_VIEWS_FILTER_WINDOW_EDGE)));
@@ -551,6 +562,9 @@ void sdfViewsFilterLoad(SdfPixel p, bool shadows) {
 
 void sdfViewsFilterTaps(SdfPixel p, bool hit, float3 surfacePoint, float3 normal, float t, out float ambient, out float4 shadowsOut, out float3 tint) {
     uint2 lane = (p.pixel % SDF_VISIBILITY_GROUP_EDGE);
+#ifdef SDF_VIEWS_QUARTER
+    lane &= ~1u;
+#endif
     float invTolerance = (1.0 / (2.0 * (p.pixelFootprint * t)));
     float ambientSum = 0.0;
     float4 shadowSum = float4(0.0, 0.0, 0.0, 0.0);
@@ -638,6 +652,15 @@ void sdfViewsFilterUnpack(uint2 words, out float ambient, out float4 shadows) {
 // of which has a program, which the plain kernel shades; bin one every other tile, which the frame's shading selection
 // shades. Bins two and three are their quarter twins (SDF_SHADE_BIN_QUARTER): the tiles whose rate qualified
 // (sdf-views-rate.hlsli), whose groups shade one sample a 2x2 cell, SDF_SHADE_QUARTER_TILES tiles a group.
+// The verdict is also the detail row after rate-tiles (SdfWorldPassRecorder.FilterDetails).
+static const uint SdfViewsRateDisabled = 0u;
+static const uint SdfViewsRatePlan = 4u;
+static const uint SdfViewsRateBorder = 5u;
+static const uint SdfViewsRateTurn = 6u;
+static const uint SdfViewsRateOwnFailed = 7u;
+static const uint SdfViewsRateNeighbours = 13u;
+static const uint SdfViewsRateQuarter = 14u;
+
 static const uint SdfShadeCountWord = 0u;
 static const uint SdfShadeOffsetWord = SDF_SHADE_BINS;
 static const uint SdfShadeCursorWord = (2u * SDF_SHADE_BINS);
@@ -651,7 +674,7 @@ static const uint SdfShadeBinShaded = 1u;
 // (sdfViewLightList), which leaves out no light the lists would hold.
 static const uint SdfShadeTileUnpooled = 0xFFFFFFFFu;
 
-// The words of one view's block, its pool aside. The filter pass's recorder clears only its first SDF_SHADE_TILE_HEADER_WORDS
+// The words of one view's block, its pool aside. The bins recorder clears only its first SDF_SHADE_TILE_HEADER_WORDS
 // words (SdfWorldPackage.ShadeTiles holds why every other word is written before it is read).
 uint sdfShadeTileProgramsWord(uint viewIndex, uint tile) {
     return ((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + tile);
@@ -701,7 +724,7 @@ uint sdfShadeBinWidth(uint bin) {
     return puckComponent(passGroup.shadeBinWidths, bin);
 }
 // Whether the frame's plan records the quarter bins, which a plan records all or none of (SdfShadeDispatch.Bins): the
-// one gate on the views filter's rate (sdfViewsRateOpens), so every tile it rates quarter has a quarter job to shade it.
+// gate on the tile's rate (sdfViewsRateVerdictOf), so every tile it rates quarter has a quarter job to shade it.
 bool sdfShadeQuarterRecorded() {
     return (sdfShadeBinWidth(SDF_SHADE_BIN_QUARTER) != 0u);
 }

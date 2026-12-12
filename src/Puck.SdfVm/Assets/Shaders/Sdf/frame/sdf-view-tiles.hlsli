@@ -1,7 +1,7 @@
 // A temporal view's 8x8 render tiles and the one survey of them (SdfWorldPackage.WithRate): the grid the shade bins sort
 // tiles over, and the word a tile the surface pass writes into the rate tiles as it writes the tile's records
 // (sdfViewsRateTiles, passes/sdf-views-rate.hlsli), which later passes of the frame read rather than surveying the
-// records again. The views filter decides each tile's shading rate from it; the resolve takes the motion of a tile's
+// records again. The bins pass decides the rate and carries the survey into the bin word. The resolve takes the motion of its
 // samples from it (passes/sdf-resolve.comp.hlsl).
 //
 // A survey word's bits:
@@ -51,7 +51,7 @@ uint sdfShadeViewWords() {
 uint sdfShadeBinsBase(uint viewIndex) {
     return (viewIndex * sdfShadeViewWords());
 }
-// The word holding a tile's bin, which the filter pass writes and the bins pass scatters the tile by.
+// The word holding a tile's bin, which the classifier writes and the scatter reads.
 uint sdfShadeTileBinWord(uint viewIndex, uint tile) {
     return (((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + sdfShadeTileCount()) + tile);
 }
@@ -67,11 +67,15 @@ uint2 sdfShadeQuarterSample(uint2 tileOrigin, uint cell) {
 
     return ((tileOrigin + (2u * uint2((cell % 4u), (cell / 4u)))) + uint2((phase % 2u), (phase / 2u)));
 }
-// The low two bits are the bin itself. Its upper bits carry the survey the classifier read.
-// The resolve never reads a survey as a verdict or races the survey's neighbour reads.
-uint sdfShadeTileDecision(uint bin, uint survey) { return bin | (survey * SDF_SHADE_BINS); }
+// The bin occupies the low two bits, then three survey bits, the four-bit verdict and the edge demand.
+// The classifier is the only writer. The scatter, filter and resolve all read this same decision.
+uint sdfShadeTileDecision(uint bin, uint survey, uint verdict, uint edges) {
+    return bin | (((survey & 7u) | (verdict << 3u) | (edges << 7u)) * SDF_SHADE_BINS);
+}
 uint sdfShadeTileBin(uint decision) { return decision % SDF_SHADE_BINS; }
-uint sdfShadeTileSurvey(uint decision) { return decision / SDF_SHADE_BINS; }
+uint sdfShadeTileSurvey(uint decision) { return (decision / SDF_SHADE_BINS) & 7u; }
+uint sdfShadeTileVerdict(uint decision) { return ((decision / SDF_SHADE_BINS) >> 3u) & 15u; }
+bool sdfShadeTileSearches(uint decision) { return ((decision / SDF_SHADE_BINS) & 128u) != 0u; }
 
 // The word of a tile's survey in the rate tiles: one word a tile of the render extent, in the row order the shade bins
 // count tiles in (sdfShadeTileOf), a view after another.

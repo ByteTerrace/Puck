@@ -1,23 +1,7 @@
-// The views pass's shading rate for each 8x8 tile of a binned view, decided before the views filter's phases run: a tile
-// that qualifies goes to a quarter bin, whose groups shade one sample a 2x2 cell, four tiles a group
-// (sdf-pixel-entry.hlsli), and its filter group searches no edges and filters only those samples
-// (sdf-world-views-filter.comp.hlsl).
-//
-// The decision has two halves. The surface pass, whose 16x16 group holds four whole tiles as it writes their records,
-// surveys each tile (sdfViewsRateSurveyBegin, sdfViewsRateSurveyEnd) and writes one word a tile into the rate tiles
-// (sdfViewsRateTiles, whose bits frame/sdf-view-tiles.hlsli defines): whether every pixel of the tile shows one surface
-// (SdfViewsRateSurface); whether, besides, the tile holds still (SdfViewsRateStill), its anchor's material carrying no
-// narrow specular lobe that could glint as the camera turns and every pixel reprojecting into the preceding resolve's
-// output onto the receiver it showed there, which marked its footprint smooth along both axes (the resolve's rate bits,
-// sdf-resolve.comp.hlsl); and whether the anchor's draw has not moved (SdfViewsRateUnmoved), which the resolve reads
-// in place of each sample's draw. The filter's first lane reads the nine surveys and
-// anchors (sdfViewsRateVerdictOf): a tile qualifies when its own survey holds both and every neighbour shows one surface
-// with its identity and material, an anchor normal within SdfViewsRateAnchorFacing of its own and an anchor point on its
-// tangent plane. The neighbours hold every pixel within the edge search's reach (SDF_EDGE_REACH), and over the block no
-// pixel misses, no identity or material changes and no two neighbours turn as far as a crease, so no edge reaches the
-// tile and a quarter tile's record holds no edge, as the search would have written. A tile on the tile grid's border,
-// and every tile once a temporal period (staggered across the image), shades at full rate, so new detail can enter a
-// smooth history. A view that does not decide this frame qualifies nothing and surveys nothing.
+// The surface pass surveys each 8x8 tile as it writes the visibility records. The bins pass
+// tests the survey against its neighbours before assigning the tile to a rate. Program ownership
+// changes which kernels run, never which samples they shade. The filter and resolve both read
+// the resulting decision (sdfShadeTileDecision).
 #ifndef PASSES_SDF_VIEWS_RATE_HLSLI
 #define PASSES_SDF_VIEWS_RATE_HLSLI
 #include "sdf-views-filter.hlsli"
@@ -193,14 +177,6 @@ void sdfViewsRateSurveyEnd(bool decides, bool fenced, uint2 pixel, uint2 local, 
 #endif
 
 #if defined(SDF_VIEWS_FILTER_PASS)
-// The verdict is also the detail row after rate-tiles (SdfWorldPassRecorder.FilterDetails).
-static const uint SdfViewsRateDisabled = 0u;
-static const uint SdfViewsRatePlan = 4u;
-static const uint SdfViewsRateBorder = 5u;
-static const uint SdfViewsRateTurn = 6u;
-static const uint SdfViewsRateOwnFailed = 7u;
-static const uint SdfViewsRateNeighbours = 13u;
-static const uint SdfViewsRateQuarter = 14u;
 
 // The survey still proves every pixel in the tile belongs to its own draw. Only the comparison
 // between tiles can cross draws, where the edge search sees a continuous object.
@@ -220,8 +196,10 @@ SdfViewsEdgeEntry sdfViewsRateAnchor(SdfPixel own, uint2 pixel, float2 invDims) 
     return entry;
 }
 
-uint sdfViewsRateVerdictOf(SdfPixel own) {
+uint sdfViewsRateVerdictOf(SdfPixel own, out uint survey) {
+    survey = 0u;
     if (!sdfViewsRateDecides(own.viewMode)) { return SdfViewsRateDisabled; }
+    survey = sdfViewsRateTiles[sdfViewsRateTileWord(own.viewIndex, sdfShadeTileOf(own.pixel))];
     if (!sdfShadeQuarterRecorded()) { return SdfViewsRatePlan; }
     uint2 dims = worldViewDims(own.view);
     uint2 index = (own.pixel / SDF_VISIBILITY_GROUP_EDGE);
@@ -231,7 +209,6 @@ uint sdfViewsRateVerdictOf(SdfPixel own) {
     }
 
     uint2 tileOrigin = (own.pixel - (own.pixel % SDF_VISIBILITY_GROUP_EDGE));
-    uint survey = sdfViewsRateTiles[sdfViewsRateTileWord(own.viewIndex, sdfShadeTileOf(tileOrigin))];
     if ((survey & SdfViewsRateStill) == 0u) { return SdfViewsRateOwnFailed + (survey >> 3u); }
 
     float2 invDims = (1.0 / float2(dims));
