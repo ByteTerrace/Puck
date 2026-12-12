@@ -216,7 +216,8 @@ public sealed unsafe class GpuRegion : IDisposable {
     private GpuRegionRunCopy? m_gathers;
 
     // Exact, so carrying unmapped debt never joins it across words an exact source was not owed.
-    private readonly GpuUploadRuns m_deferredCopies = new(MaxCopyRuns, exact: true);
+    // Only a staged region clips copies to page leases. Host and ring blocks never need this ledger.
+    private GpuUploadRuns? m_deferredCopies;
     private readonly List<(int Start, int Length, GpuBufferPages.Lease Lease)> m_copyRuns = [];
 
     /// <summary>Asks this destination for proof that an entire byte range can be written. The proof stays valid
@@ -2381,7 +2382,7 @@ public sealed unsafe class GpuRegion : IDisposable {
         m_pages!.OweChanged(after: m_pageRevision, bytes: (((long)m_knownWords) * sizeof(uint)), offset: (((long)m_destinationWord) * sizeof(uint)), owed: owed);
         m_pageRevision = m_pages.Revision;
         m_copyRuns.Clear();
-        m_deferredCopies.Clear();
+        m_deferredCopies?.Clear();
         ReleaseBlock(slot: slot);
         m_header[0] = 0;
         if (owed.Count == 0) {
@@ -2389,6 +2390,7 @@ public sealed unsafe class GpuRegion : IDisposable {
             m_stagedSlot = slot;
             return;
         }
+        m_deferredCopies ??= new(MaxCopyRuns, exact: true);
         for (var run = 0; (run < owed.Count); run++) {
             m_pages!.Clip(owed.Start(index: run), owed.Length(index: run), m_destinationWord, m_copyRuns, m_deferredCopies);
         }

@@ -68,6 +68,7 @@ public sealed partial class ShaderPipelineRenderNode {
         public int BlockStart;
         public int BlockLength;
         // Whether the decision drew, so the recorder emits; otherwise only the pass's reads' barriers are recorded.
+        public int? DispatchTurn;
         public bool Emits;
         // Whether the frame's kernel counters are cleared ahead of this pass, the first the frame records.
         public bool ClearsCounters;
@@ -104,6 +105,7 @@ public sealed partial class ShaderPipelineRenderNode {
         public int Extra;
         // Whether the lane begins its list: a further list the walk took but did not begin, rather than the serial list
         // before the run, which the lane continues.
+        public DispatchList? Dispatch;
         public bool Begins;
         public bool Emitted;
         public long Ticks;
@@ -174,6 +176,7 @@ public sealed partial class ShaderPipelineRenderNode {
         m_emitOps.Clear();
         m_segments.Clear();
         m_emitBlockBytes = 0;
+        HasDispatchList = false;
         m_laneCount = 0;
         m_passesRecordedSerially = 0;
         m_serialList = command;
@@ -223,6 +226,10 @@ public sealed partial class ShaderPipelineRenderNode {
     }
     // Queues an emitter pass, decided by DecidePackage, into the run the walk is in, opening one after a serial list.
     private void QueueEmission(in PassEmission emission, IGpuBuffer? arguments) {
+        if (emission.DispatchTurn is { } turn) {
+            QueueDispatch(in emission, arguments, turn);
+            return;
+        }
         if (m_serialList != 0) {
             var serial = m_segments[^1];
 
@@ -285,6 +292,8 @@ public sealed partial class ShaderPipelineRenderNode {
         ApplyOutcome(outcome: outcome, pass: pass, slot: slot);
         pass.Drew = (outcome == RenderGraphPackageOutcome.Drew);
         QueueEmission(arguments: arguments, emission: emission with {
+            DispatchTurn = pass.Drew && emitter.DispatchTurn is >= 0 and var turn && m_gpu.Recorder.SupportsResubmission
+                ? turn % m_slots.Length : null,
             Emits = pass.Drew,
             PostCount = (m_emitOps.Count - preEnd),
             PostStart = preEnd,
@@ -295,7 +304,7 @@ public sealed partial class ShaderPipelineRenderNode {
     // external reads (its decision took what it samples) and the frame's leases only for the decision. Where the pass's
     // kernels count is the same for the decision and the emission: a frame fixes it before its first pass
     // (WorkCountersOf).
-    private RenderGraphPackageRecording RecordingOf(nint command, in PassEmission emission, IGpuBuffer? arguments, Span<byte> passBlock, RenderGraphExternalReads? reads, int slot) {
+    private RenderGraphPackageRecording RecordingOf(nint command, in PassEmission emission, IGpuBuffer? arguments, Span<byte> passBlock, RenderGraphExternalReads? reads, int slot, IGpuRecorder? recorder = null) {
         var pass = m_passes[emission.Pass];
 
         return new RenderGraphPackageRecording(
@@ -311,7 +320,7 @@ public sealed partial class ShaderPipelineRenderNode {
             Outputs: pass.PackageOutputs![m_portTurn],
             PassBlock: passBlock,
             Reads: reads,
-            Recorder: m_gpu.Recorder,
+            Recorder: recorder ?? m_gpu.Recorder,
             RenderHeight: m_renderHeight,
             RenderWidth: m_renderWidth,
             Slot: slot,
@@ -341,7 +350,7 @@ public sealed partial class ShaderPipelineRenderNode {
         var total = 0L;
 
         foreach (var emission in m_emissions) {
-            total += m_passEmitTicks[emission.Pass];
+            if (emission.DispatchTurn is null) { total += m_passEmitTicks[emission.Pass]; }
         }
 
         var target = Math.Max(val1: (total / budget), val2: MinLaneTicks);
@@ -388,6 +397,7 @@ public sealed partial class ShaderPipelineRenderNode {
 
         var lane = m_lanes[m_laneCount++];
 
+        lane.Dispatch = null;
         lane.First = first;
         lane.Count = count;
         lane.Members = members;
@@ -428,6 +438,18 @@ public sealed partial class ShaderPipelineRenderNode {
         held.Emitted = true;
 
         var started = Stopwatch.GetTimestamp();
+
+        if (held.Dispatch is { } dispatch) {
+            try {
+                EmitDispatch(held.First, dispatch);
+            } catch (Exception error) {
+                held.Error = ExceptionDispatchInfo.Capture(error);
+            } finally {
+                held.Dispatch = null;
+                held.Ticks = Stopwatch.GetTimestamp() - started;
+            }
+            return;
+        }
 
         if (held.Begins) {
             // A list the lane never began is not open, so neither an end below nor an abandonment touches it.
@@ -513,20 +535,20 @@ public sealed partial class ShaderPipelineRenderNode {
 
         if (count == 0) { return; }
 
+        m_work.EnterLane(pass: emission.Pass);
+        try { WriteOps(list, start, count); }
+        finally { m_work.LeaveLane(); }
+    }
+
+    private void WriteOps(nint list, int start, int count) {
         var recorder = m_gpu.Recorder;
         var ops = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: m_emitOps).Slice(start: start, length: count);
-
-        m_work.EnterLane(pass: emission.Pass);
-        try {
-            foreach (ref readonly var op in ops) {
-                if (op.Copies) {
-                    EmitCopy(command: list, op: in op, recorder: recorder);
-                } else {
-                    EmitBarrier(barrier: op.Barrier, command: list, recorder: recorder, target: op.Target);
-                }
+        foreach (ref readonly var op in ops) {
+            if (op.Copies) {
+                EmitCopy(command: list, op: in op, recorder: recorder);
+            } else {
+                EmitBarrier(barrier: op.Barrier, command: list, recorder: recorder, target: op.Target);
             }
-        } finally {
-            m_work.LeaveLane();
         }
     }
     // A decided pass's opening timestamp.

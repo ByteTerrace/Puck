@@ -234,6 +234,10 @@ file sealed class CountingRecorder(IGpuRecorder inner, GpuWorkLedger ledger) : C
     }
     public void EndRenderPass(nint commandBufferHandle) =>
         inner.EndRenderPass(commandBufferHandle: commandBufferHandle);
+    public void BindComputePipeline(nint commandBufferHandle, IGpuComputePipeline pipeline) {
+        inner.BindComputePipeline(commandBufferHandle, pipeline);
+        Tally(column: GpuWork.PipelineBindsColumn);
+    }
     public void BindPipeline(nint commandBufferHandle, GpuBindPoint bindPoint, nint pipelineHandle) {
         inner.BindPipeline(
             bindPoint: bindPoint,
@@ -365,6 +369,7 @@ file sealed class CountingRecorder(IGpuRecorder inner, GpuWorkLedger ledger) : C
         Tally(column: GpuWork.CopiesColumn);
     }
 
+    public bool SupportsResubmission => inner.SupportsResubmission;
     public uint CopyRowAlignment =>
         inner.CopyRowAlignment;
 
@@ -467,6 +472,7 @@ file sealed class CountingBindings(IGpuBindings inner, GpuWorkLedger ledger) : C
         );
 
     public long HeapReleaseRevision => inner.HeapReleaseRevision;
+    public Collections.ReferenceRevision CommandPublication(nint descriptorSetHandle) => inner.CommandPublication(descriptorSetHandle);
 
     public bool CanAdmit(string owner, IReadOnlyList<GpuDescriptorPoolSizes> pools, out string refusal) =>
         inner.CanAdmit(
