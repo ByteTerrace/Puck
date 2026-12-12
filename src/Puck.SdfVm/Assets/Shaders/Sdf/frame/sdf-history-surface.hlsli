@@ -12,10 +12,14 @@
 //   sixty-thirds of SDF_HISTORY_WEIGHT_CAP in bits 14 to 19; the generation tag of the draw word 0 names in bits 20 to 28
 //   (0 for none, else the draw's generation % 511 + 1); the trail mark in bit 29, set while the pixel's colour still
 //   carries a surface that stood there before (sdf-resolve.comp.hlsl's trail), whose weight bits then hold the share of
-//   that surface left rather than a gathered weight; and the settle mark in bits 30 and 31, what the pixel's window
-//   says of holding its shading (passes/sdf-views-rate.hlsli reads it the frame after): SdfHistorySettled once the window
-//   holds every phase unchanged, SdfHistoryChanging where the pixel shows a picture that changes by itself,
-//   SdfHistoryGlass where it lies under or beside glass, and SdfHistoryGathering otherwise.
+//   that surface left rather than a gathered weight; and the settle mark in bits 30 and 31, what the pixel's history
+//   says of standing for its shading (passes/sdf-views-rate.hlsli reads it the frame after): SdfHistorySettled once the
+//   history is whole, which is a stationary window holding every phase unchanged or, for a pixel that keeps no window,
+//   an accepted history gathered to SDF_HISTORY_WEIGHT_CAP that this frame's samples agree with; SdfHistoryChanging
+//   where the pixel shows a picture that changes by itself; SdfHistoryGlass where it lies under or beside glass; and
+//   SdfHistoryGathering otherwise. A settled pixel's weight is the cap, so its weight bits hold its detail instead
+//   (sdfHistoryDetailCode): the contrast of the samples about it, which bounds what the pixel loses when it shows its
+//   history without a sample of its own.
 // - Word 2 (SdfHistoryPhasesWord): the stationary window's phases, a nibble a jitter phase from the low bit: zero where
 //   the window holds no sample of the phase, else one plus the phase's coverage in SDF_HISTORY_COVERAGE_STEPS steps, so a
 //   zeroed surface holds an empty window.
@@ -45,14 +49,25 @@ uint sdfHistoryWord(uint pixel, uint word, uint2 extent) {
 float sdfHistoryDistanceOf(uint receiver) {
     return puckHalfDecode((receiver & ((1u << SdfHistoryDistanceBits) - 1u)), SdfHistoryDistanceBits);
 }
-float sdfHistoryWeightOf(uint receiver) {
-    return (float((receiver >> SdfHistoryWeightShift) & SdfHistoryWeightMask) * (SDF_HISTORY_WEIGHT_CAP / float(SdfHistoryWeightMask)));
-}
 uint sdfHistoryGenerationOf(uint receiver) {
     return ((receiver >> SdfHistoryGenShift) & SdfHistoryGenMask);
 }
 uint sdfHistorySettleOf(uint receiver) {
     return (receiver >> SdfHistorySettleShift);
+}
+// The gathered weight: the cap for a settled pixel, whose weight bits hold its detail.
+float sdfHistoryWeightOf(uint receiver) {
+    return ((sdfHistorySettleOf(receiver) == SdfHistorySettled) ? SDF_HISTORY_WEIGHT_CAP
+        : (float((receiver >> SdfHistoryWeightShift) & SdfHistoryWeightMask) * (SDF_HISTORY_WEIGHT_CAP / float(SdfHistoryWeightMask))));
+}
+// A settled pixel's detail, as its code, and the code of a contrast: the range of the samples about the pixel over
+// their sum, zero for none and one for a full step, rounded up so only no contrast at all codes as zero. A bound codes
+// alike, so a pixel is within a bound while its code is no greater than the bound's.
+uint sdfHistoryDetailOf(uint receiver) {
+    return ((receiver >> SdfHistoryWeightShift) & SdfHistoryWeightMask);
+}
+uint sdfHistoryDetailCode(float contrast) {
+    return (uint)ceil(saturate(contrast) * float(SdfHistoryWeightMask));
 }
 bool sdfHistoryTrailOf(uint receiver) {
     return ((receiver & SdfHistoryTrailBit) != 0u);
@@ -62,11 +77,13 @@ float sdfHistoryTrailShareOf(uint receiver) {
     return (float((receiver >> SdfHistoryWeightShift) & SdfHistoryWeightMask) / float(SdfHistoryWeightMask));
 }
 // The receiver word of a receiver at `distance` along the output ray with `weight` gathered (held to
-// SDF_HISTORY_WEIGHT_CAP), the generation tag of its draw and its settle mark; or, for a trailing pixel
-// (`trail`), the trail mark with the share of the earlier surface left, `weight` over SDF_HISTORY_WEIGHT_CAP.
-uint sdfHistoryPackReceiver(float distance, float weight, uint generation, uint settle, bool trail) {
+// SDF_HISTORY_WEIGHT_CAP), the generation tag of its draw and its settle mark; for a settled pixel, its detail's code
+// (`detail`) in the weight's place; or, for a trailing pixel (`trail`), the trail mark with the share of the earlier
+// surface left, `weight` over SDF_HISTORY_WEIGHT_CAP.
+uint sdfHistoryPackReceiver(float distance, float weight, uint generation, uint settle, bool trail, uint detail) {
     uint held = puckHalfCode(distance, SdfHistoryDistanceBits);
-    uint weighed = (uint)round(saturate(weight / SDF_HISTORY_WEIGHT_CAP) * float(SdfHistoryWeightMask));
+    uint weighed = ((settle == SdfHistorySettled) ? min(detail, SdfHistoryWeightMask)
+        : (uint)round(saturate(weight / SDF_HISTORY_WEIGHT_CAP) * float(SdfHistoryWeightMask)));
 
     return (held | (weighed << SdfHistoryWeightShift) | ((generation & SdfHistoryGenMask) << SdfHistoryGenShift) |
         (trail ? SdfHistoryTrailBit : 0u) | ((settle & 3u) << SdfHistorySettleShift));

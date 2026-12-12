@@ -430,7 +430,8 @@ uint sdfViewsSearchEdges(SdfPixel p, bool hit) {
 // so a crease's two lit faces keep their own shadows. A slot no pixel of the window queried reads fully visible. `tint`
 // is the key light's transmitted colour over the same pixels, each weighed by its share of the primary visibility's sum,
 // so the filtered visibility times it is the window's mean of each channel's light; white where the window keeps none.
-// A lane that is no hit returns no occlusion, full visibility and white. Every lane of the group calls it, a lane past
+// A lane that is no hit returns no occlusion, full visibility and white. In a tile that shades without its held
+// neighbours' margins (SdfShadeTileStarved), their pixels join no average. Every lane of the group calls it, a lane past
 // the render extent included, since it holds the group's barriers, and its last barrier frees the tile memory for the
 // next phase. The views filter pass, which filters only some of its lanes' pixels, loads the window
 // (sdfViewsFilterLoad), runs the taps where it filters (sdfViewsFilterTaps), and frees it with a barrier of its own.
@@ -457,6 +458,14 @@ void sdfViewsFilterLoad(SdfPixel p, bool shadows) {
     int2 origin = (int2(p.pixel - lane) - 2);
     int2 dims = int2(worldViewDims(p.view));
     uint tintPlane = (shadows ? sdfVisibilityTintPlane() : 0u);
+#if defined(SDF_VIEWS_FILTER_PASS)
+    // Only a view whose tiles may hold reads its tile's decision.
+    bool starved = false;
+
+    [branch] if (passGroup.viewsRate.x == SdfViewsRateInterval) {
+        starved = sdfShadeTileStarved(sdfShadeTilesRW[sdfShadeTileBinWord(p.viewIndex, sdfShadeTileOf(p.pixel))]);
+    }
+#endif
 
     [unroll]
     for (uint k = 0u; (k < ((SDF_VIEWS_FILTER_WINDOW_ENTRIES + (SDF_LIGHT_TILE_LANES - 1u)) / SDF_LIGHT_TILE_LANES)); k++) {
@@ -468,8 +477,16 @@ void sdfViewsFilterLoad(SdfPixel p, bool shadows) {
             float3 entry = float3(0.0, 0.0, 0.0);
             uint occlusion = (f32tof16(-1.0) & 0xFFFFu);
             uint4 rest = uint4(0u, 0u, 0u, 0u);
+            bool inside = (all(pixel >= 0) && all(pixel < dims));
 
-            if (all(pixel >= 0) && all(pixel < dims)) {
+#if defined(SDF_VIEWS_FILTER_PASS)
+            // A starved tile's held neighbours lit no margin for it (sdfViewsRateStarved), so their pixels' records carry
+            // no measurement: they join no average, as a miss does.
+            [branch] if (inside && starved && any((uint2(pixel) / SDF_VISIBILITY_GROUP_EDGE) != (p.pixel / SDF_VISIBILITY_GROUP_EDGE))) {
+                inside = !sdfShadeTileHeld(sdfShadeTilesRW[sdfShadeTileBinWord(p.viewIndex, sdfShadeTileOf(uint2(pixel)))]);
+            }
+#endif
+            if (inside) {
                 uint record = worldVisibilityRecord(uint2(pixel), p.viewIndex);
                 float entryT = asfloat(sdfVisibilityRecordBuffer[record + SdfVisibilityTWord]);
                 uint shading = sdfVisibilityRecordBuffer[record + SdfVisibilityShadingWord];

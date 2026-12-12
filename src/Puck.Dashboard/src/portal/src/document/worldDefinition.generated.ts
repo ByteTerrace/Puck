@@ -4416,7 +4416,7 @@ export type SdfSweepParameters = {
 };
 
 /**
- * How often a temporal view that shades in bins shades the parts of its image whose inputs hold still. The view decides each 8 by 8 tile of its render extent together. A tile shades on every frame while anything its shading reads has changed since its pixels' history was gathered: the view or a draw it shows moved, its light changed past LightChange, it shows a picture that changes by itself, glass looks through it, or its history is still gathering. Any other tile holds: it shades whole on one frame in Interval, and between those frames its pixels show the history they gathered, which is the picture shading every frame converges to.
+ * How often a temporal view that shades in bins shades the parts of its image whose inputs hold still. The view decides each 8 by 8 tile of its render extent together. A tile shades on every frame while anything its shading reads has changed since its pixels' history was gathered: a draw it shows moved, its light changed past LightChange, it shows a picture that changes by itself, glass looks through it, or its history is still gathering. Any other tile holds: it shades whole on one frame in Interval, and between those frames its pixels show the history they gathered, which is the picture shading every frame converges to. While the view moves, a tile holds only where every pixel's history, reprojected, still shows the pixel's surface and stays within Detail and Lobe; at their defaults a moving view shades every tile.
  */
 export type SdfViewsRate = {
   /**
@@ -4427,6 +4427,14 @@ export type SdfViewsRate = {
    * The relative change of a pixel's light between two samples of one jitter phase past which its history restarts, so its tile shades on every frame until the history is whole again; from 0 to 1. A view whose interval is 1 restarts at the reciprocal of the jitter period instead.
    */
   lightChange?: number;
+  /**
+   * While the view moves, the most contrast a pixel's neighbourhood may show and the pixel still be carried: the range of the brightness of the samples about it over their sum, from 0 to 1. A carried pixel shows its reprojected history without a sample of its own, so what it can lose is the detail about it. Zero, the default, carries no pixel: a moving view shades every tile.
+   */
+  detail?: number;
+  /**
+   * While the view moves, the most of a material's narrowest specular lobe the eye may cross over the interval and a pixel of it still be carried: the eye's travel across the pixel's ray, as an angle at the pixel's surface in radians, over the lobe's roughness; zero or more. Zero, the default, carries a pixel only while the eye stands where it stood, as it does when the view only turns.
+   */
+  lobe?: number;
 };
 
 /**

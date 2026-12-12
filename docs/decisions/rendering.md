@@ -1104,24 +1104,44 @@ furnished room at full rate.
   decision shows in a counter.
 - **A phase is gathered only from samples shaded together.** A pixel whose 3×3
   reaches a held tile stores no phase that frame. The tiles take their turns
-  in blocks of two by two, and the blocks shift so that every pixel stands
-  inside one through every phase.
-- **A tile beside a cause shades.** Every pixel of a tile with a cause then
-  gathers whole footprints, and a change that crosses a tile's edge is shaded
-  the frame it arrives. Glass reaches further: its shading reads the lit
-  image up to 24 render pixels from where a glass pixel looks.
-- **One decision word.** The bins pass writes each tile's decision. The filter
-  and views read the lists it leaves a held tile out of, and the resolve reads
-  whether a tile holds and whether any draw in it moved.
+  in blocks of eight by eight, whole groups of every pass that reads the
+  decision, and the blocks shift so that every pixel stands inside one
+  through every phase.
+- **A tile beside a cause shades from the next frame.** A tile holds on a
+  licence the frame before granted: neither it nor a tile beside it named a
+  cause, and no glass showed within reach (its shading reads the lit image up
+  to 24 render pixels from where a glass pixel looks). The tiles about a tile
+  therefore know a frame ahead whether it shades, which is what lets a held
+  tile do part of a shaded neighbour's work.
+- **A held tile lights the margin its neighbours read.** The views filter
+  averages occlusion and shadows over a window from two pixels before a
+  shaded pixel to one past it, so a held tile's pixels within that reach of
+  a tile expected to shade take their lighting jobs, in whole cells so each
+  cell elects the representative it elects when every tile shades. The
+  filter is then exact, and a held tile costs its margin and nothing else.
+- **One decision, made before any lighting.** The surface pass decides as it
+  surveys, ahead of its own occlusion and shadow jobs, and writes the
+  decision in the tile's word. The probe lookup, the reflection pass and the
+  bins pass read it there; the filter, views and the resolve read the copy
+  the bins pass leaves in each tile's decision word. No pass decides again.
 - **Compact before dispatch.** A held tile is left out of the lists, so no
   group runs for it: leaving three quarters of a wave idle measured as much
   as shading every lane. The filter and views stay two kernels, since a fused
   kernel measured slower: its program-specialized jobs lost occupancy.
-- **A moving view holds nothing.** A held tile's lit samples, air and
-  reactivity are those of whatever stood at that place on the screen when it
-  last shaded, and the resolve, the sky's coverage read and the glass shade
-  all read them by place. [Holding through motion](../plans/frame-budget.md#a-held-tile-in-motion)
-  is open work.
+- **A moving view carries the history, never an old sample.** A held tile's
+  lit samples, air and reactivity are those of whatever stood at that place
+  on the screen when it last shaded, so under a moved view the resolve reads
+  none of them: a pixel whose sample is held shows its reprojected history,
+  which the resolve's own receiver test proves for that pixel against this
+  frame's visibility, and the sky pass derives its air from its distance.
+  What may be carried is authored (`detail`, `lobe`) and neutral at zero,
+  where a moving view shades every pixel. A disocclusion or a moved draw has
+  no history that passes the test, so its tile shades the frame it appears.
+  [The checks](../plans/frame-budget.md#a-held-tile-in-motion) are open.
+- **No new history.** The survey's two frames share one word a tile, a half
+  each by the parity of the frame, and a settled pixel's detail takes the
+  bits of its receiver word that held a weight a settled pixel does not
+  need.
 - **A view that cannot hold pays nothing.** At `interval` 1, without bins or
   without a history, the fragment binds no rate tiles and the surface pass
   writes no survey.

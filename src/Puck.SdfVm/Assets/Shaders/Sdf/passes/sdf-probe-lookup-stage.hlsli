@@ -14,6 +14,9 @@
 // after the lookup, gathers each miss and resolves it into its slot alike, a miss a lane over the whole view, so the
 // gather's registers bind that kernel alone and a frame whose history served most jobs runs the lookup at the occupancy
 // of its resolve. Each representative's gather is written into the history for the next render.
+// A pixel of a tile no pass shades this frame (sdfViewsRateTileShades) takes no mix and asks for no extra, since
+// nothing reads either; every cell keeps its representative, which the shaded pixels of the cells about it blend and
+// whose gather the next render's history holds.
 // The glass lookup (SDF_GLASS_PROBES_PASS) keeps its records and history in the glass pool (SDF_VIEWS_PROBES_POOLED) and
 // runs a group for each block of tiles the glass tiles pass listed, a block a group's cells, so it costs the blocks the
 // glass covers; a cell of a tile the pool holds no slot for has no record and writes nothing, and its pixels read none.
@@ -27,6 +30,7 @@
 #include "sdf-pixel-pass.hlsli"
 #include "sdf-views-probes.hlsli"
 #include "sdf-probe-history.hlsli"
+#include "../frame/sdf-view-tiles.hlsli"
 #include "Shared/ordered-float.hlsli"
 #include "Shared/wave-fold.hlsli"
 #if defined(SDF_GLASS_PROBES_PASS)
@@ -502,6 +506,8 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
     // Uniform across the view.
     bool keeps = sdfProbeHistoryKeeps(sdfViewsProbeHistoryRW, viewIndex);
     bool reads = sdfProbeHistoryReads(sdfViewsProbeHistory, keeps, dims, viewIndex);
+    bool surveys = sdfViewsRateSurveys(viewMode);
+    bool decides = sdfViewsRateDecides(viewMode);
 
     if (groupLane == 0u) {
         sdfProbeJobCount = 0u;
@@ -539,7 +545,8 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
         uint pixelRecord;
 
         SDF_GLASS_BOUNDS_AT(pixel);
-        if (all(pixel < dims) && all(pixelCell < sdfViewsProbeCells()) && sdfViewsProbeRecordAt(pixelCell, viewIndex, pixelRecord)) {
+        if (all(pixel < dims) && all(pixelCell < sdfViewsProbeCells()) && sdfViewsProbeRecordAt(pixelCell, viewIndex, pixelRecord)
+            && sdfViewsRateTileShades(surveys, decides, viewIndex, int2(pixel / SDF_VISIBILITY_GROUP_EDGE))) {
             uint mix = 0u;
             bool unserved = false;
             float3 surfacePoint;

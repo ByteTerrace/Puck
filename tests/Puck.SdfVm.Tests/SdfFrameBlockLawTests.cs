@@ -93,9 +93,9 @@ public sealed class SdfFrameBlockLawTests {
         // The fixture's view is geometry only, a sky layer's geometry, which applies none of its own exposure: its consumer's
         // sky composes it in nits and exposes it with its own layers.
         SdfWorldPackage.ExposeShare];
-    // The values whose trailing components no reader takes, which the writer leaves zero: the debug options' tolerance,
-    // bodies and band fill three of its four, the views rate's interval one of its four, and its light bound one of its
-    // bounds' four.
+    // The values whose trailing components the frame writer leaves zero here: the debug options' tolerance, bodies and
+    // band fill three of its four; the views rate's interval one of its four, the rest being a recorder's to write; and
+    // of its bounds the light bound alone, the two a moving view holds within being zero in a view that holds no tile.
     private static readonly Dictionary<string, int> UsedComponents = new(StringComparer.Ordinal) { [SdfWorldPackage.DebugOptions] = 3, [SdfWorldPackage.ViewsRate] = 1, [SdfWorldPackage.ViewsRateBounds] = 1 };
     // A camera basis none of whose components is zero.
     private static readonly Quaternion Basis = Quaternion.CreateFromYawPitchRoll(pitch: 0.4f, roll: 0.5f, yaw: 0.3f);

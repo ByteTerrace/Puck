@@ -1207,17 +1207,39 @@ standard's `high` tier sets these values in `worlds/standard/quality.puck`.
 |---|---:|---:|---|
 | `interval` | 1 | 4 | Frames from one shading of a held tile to the next. At 1 every tile shades on every frame; 4 is the one other value. |
 | `lightChange` | 0 | 0.125 | Relative change of a pixel's light, or absolute change of its coverage, between two samples of one jitter phase, past which its window restarts. |
+| `detail` | 0 | 0.125 | While the view moves: the most contrast the samples about a pixel may show (the range of their brightness over its sum, 0 to 1) and the pixel still be carried. At 0 a moving view carries nothing. |
+| `lobe` | 0 | 0.25 | While the view moves: the most of a material's narrowest specular lobe the eye may cross over the interval, as the angle of the eye's travel at the surface over the lobe's roughness. At 0 a moving view carries nothing. |
 
 At `interval` 4 the surface pass surveys each tile as it writes the tile's
-records (`sdfViewsRateSurveyBegin`), and the bins pass holds a tile whose own
-survey and those about it name no cause (`sdfViewsRateHolds`). A held tile is
-in no bin: the filter and views do not visit it, its lit samples stand as its
-last shading wrote them, and the resolve shows its pixels' stored windows. On
-its turn, one frame in four, it shades whole through the same bins and kernels
-as any tile, so each phase of its window holds the sample that shading every
+records and decides whether it holds (`sdfViewsRateSurvey`,
+`sdfViewsRateHolds`): the frame before granted it a licence, because neither
+it nor a tile beside it named a cause, it names none now, and it is not its
+turn. No pass lights or shades a held tile: its pixels take no occlusion or
+shadow job, the probe lookup writes them no mix, the reflection pass neither
+traces nor answers in it unless a tile beside it shades, it is in no bin, so
+the filter and views do not visit it, and the resolve shows its pixels'
+history. The one exception is its margin: the pixels within the filter
+window's reach of a tile that shades take their occlusion and shadow jobs, so
+that tile's filter reads what it reads when every tile shades. On its turn,
+one frame in four, a tile shades whole through the same bins and kernels as
+any tile, so each phase of its window holds the sample that shading every
 frame gathers, and the converged picture is the one `interval` 1 shows. A view
 without bins shades every tile. `world.views-rate 1` and `world.views-rate 4`
-switch the interval and keep `lightChange`.
+switch the interval and keep the bounds, and `world.views-rate 4 <detail>
+<lobe>` sets the two a moving view holds within.
+
+While the view moves, a held pixel is carried: the resolve shows its
+reprojected history where its own receiver test accepts it, keeps the
+history's weight and mark, and leaves the pixel's air to the sky pass, which
+derives it from the pixel's distance. The survey lets a tile hold only where
+every pixel's history is settled, shows the same receiver, and lies within
+`detail` and `lobe`; any other pixel names `rate-view` or `rate-new`. A pixel
+settles under a moving view once its history is at full weight and the
+samples about it agree with it within `lightChange`, and its receiver word
+then holds the detail the resolve measured about it. In `sdf.world$resolve`,
+`rate-carried` counts the carried pixels in steps and, in texels, the held
+pixels whose history did not stand, which show the samples about them for
+that frame.
 
 A cause is an input of some pixel's shading that changed since its history was
 written. The survey reads most of them from the settle mark the preceding
@@ -1226,16 +1248,19 @@ resolve left in the pixel's history (the top two bits of its receiver word):
 | Row | The tile shades on every frame while |
 |---|---|
 | `rate-gathering` | a pixel's window is not whole: for a jitter period after its surface arrived, or after its light changed past `lightChange` |
-| `rate-new` | a pixel's history shows a draw that has since moved, left or changed its look |
+| `rate-new` | a pixel's history shows a draw that has since moved, left or changed its look, or, under a view that moved, another receiver or none |
 | `rate-glass` | glass shows within 24 render pixels: its shading reads the lit image about it |
 | `rate-changing` | a pixel shows a screen or a rippling opening |
 | `rate-timed` | a pixel's shading program reads the clock or a world lane, and that input moved since the preceding frame |
 | `rate-moved` | a pixel's draw moved since the preceding frame |
-| `rate-view` | the view moved since the preceding frame |
+| `rate-view` | the view moved since the preceding frame, and a pixel's history is not settled or lies past `detail` or `lobe` |
 
-A tile beside one with a cause shades too (`rate-neighbour`), so every pixel
-of a tile with a cause gathers its whole 3×3 of samples, and a change that
-crosses into a neighbour is shaded the frame it arrives. A change the survey
+A tile beside one that named a cause in the preceding frame has no licence and
+shades too (`rate-neighbour`), as does one within glass's reach, so every
+pixel of a tile with a cause gathers its whole 3×3 of samples from its second
+frame on. In its first, the held tiles beside it lit no margin for it: its
+filter takes their pixels as missing and its pixels keep no phase of their
+windows (`SdfShadeTileStarved`). A change the survey
 has no input for is a change of light: a shadow that moves, a lamp, a screen's
 glow on the room, and the picture beyond an opening that does not ripple (a
 portal or a mirror keeps a window like any surface). One that starts inside
@@ -1246,12 +1271,13 @@ frame. A change smaller than `lightChange` restarts nothing and reaches a held
 tile's window over four jitter periods where a tile shading every frame takes
 one.
 
-The tiles lie in blocks of two by two, and a frame shades one of the four
-classes of block (`sdfViewsRateTurn`). A pixel any of whose 3×3 samples lies in
-a held tile stores no phase that frame (`sdfResolveHeld`), so a phase is always
-gathered from samples shaded together. The class steps back once each jitter
-period, which brings every class to every phase in four periods, and the
-blocks shift by a tile every four periods, so within sixteen every pixel has
+The tiles lie in blocks of eight by eight, whole groups of the surface pass
+and the probe lookup, and a frame shades one of the four classes of block
+(`sdfViewsRateTurn`). A pixel any of whose 3×3 samples lies in a held tile
+stores no phase that frame (`sdfResolveHeld`), so a phase is always gathered
+from samples shaded together. The class steps back once each jitter period,
+which brings every class to every phase in four periods, and the blocks shift
+by half a block every four periods, so within sixteen every pixel has
 stood inside a block through every phase. Cadence keeps a view rendering for
 those sixteen periods after its last change before it lets the view stand.
 

@@ -323,9 +323,11 @@ public static partial class SdfFrameBlock {
         WriteUInt32(block: block, offset: ViewsRate, value: ((uint)rate.Interval));
         block.Slice(length: (3 * sizeof(uint)), start: (ViewsRate + sizeof(uint))).Clear();
         // A phase contributes one period's reciprocal to the window, which is the change a view that holds no tile
-        // restarts at. Only a view that holds tiles sets its own bound.
+        // restarts at. Only a view that holds tiles sets its own bounds; any other carries no pixel.
+        var holds = (rate.Interval > 1);
+
         WriteVector4(block: block, offset: Offset(member: SdfWorldPackage.ViewsRateBounds),
-            value: new Vector4((rate.Interval > 1 ? rate.LightChange : (1f / SdfWorldPackage.TemporalPeriod)), 0f, 0f, 0f));
+            value: new Vector4((holds ? rate.LightChange : (1f / SdfWorldPackage.TemporalPeriod)), (holds ? rate.Detail : 0f), (holds ? rate.Lobe : 0f), 0f));
 
         WriteUInt32(block: block, offset: ImageExtent, value: width);
         WriteUInt32(block: block, offset: (ImageExtent + sizeof(uint)), value: height);

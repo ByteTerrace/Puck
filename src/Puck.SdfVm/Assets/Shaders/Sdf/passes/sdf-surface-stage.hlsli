@@ -11,8 +11,8 @@
 // against the shadow block bounds. Lit and umbral jobs answer there. The same lane searches and filters every
 // unresolved receiver, each tap a single-instruction 2x2 GatherRed quad and the taps gathered four at a time,
 // reconstructed by the cubic B-spline over 4x4 texels where the
-// penumbra is narrower than the map resolves (sdfMeshShadowSplineTap). Once the records are stored, a view that decides
-// its shading rate surveys each 8x8 tile the group holds (sdf-views-rate.hlsli).
+// penumbra is narrower than the map resolves (sdfMeshShadowSplineTap). Between the records and the jobs, a temporal
+// view surveys each 8x8 tile the group holds (sdf-views-rate.hlsli), and a tile the survey holds takes no job.
 #ifndef PASSES_SDF_SURFACE_STAGE_HLSLI
 #define PASSES_SDF_SURFACE_STAGE_HLSLI
 #ifdef SDF_SURFACE_PASS
@@ -1037,10 +1037,10 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
 
     float curvature = 0.0;
     float3 surfacePoint = float3(0.0, 0.0, 0.0);
+    float3 rayDirection = cameraRayDirection(view, ((float2(pixel) + 0.5) / float2(extent)));
     float3 face = float3(0.0, 0.0, 0.0);
 
     if (hit) {
-        float3 rayDirection = cameraRayDirection(view, ((float2(pixel) + 0.5) / float2(extent)));
         surfacePoint = (view.position.xyz + (rayDirection * meshHit.t));
         uint first = (3u * resolved.triangleIndex);
         float3 a, b, c, na, nb, nc;
@@ -1058,19 +1058,33 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
         value.normal = normal;
     }
 
-    // The rate survey starts here, so its reads overlap the jobs; their barriers publish each tile's first word (`fenced`).
-    bool rateDecides = sdfViewsRateDecides(sdfViewMode(view));
-    uint rateMaterial = (asuint(value.visibility.material) & SdfVisibilityMaterialMask);
-    uint rateBits = sdfViewsRateSurveyBegin(rateDecides, pixel, local, active, hit, value.visibility.identity, rateMaterial, resolved);
-    bool fenced = false;
+    // All of the record but its lighting is final, so it is stored now and the jobs carry none of it.
+    if (active) {
+        sdfStoreVisibilityRecord(record, value);
+    }
+
+    // A pixel takes its cell's answer only where views averages the cells about it (sdfViewsFilter); a view mode that
+    // shows the record unfiltered answers every pixel.
+    int viewMode = sdfViewMode(view);
+    uint aoRate = (sdfViewsFiltersAmbient(viewMode) ? max((passGroup.surfaceQuality.x & 0xFFu), 1u) : 1u);
+    uint aoSamples = max((passGroup.surfaceQuality.x >> 8u), 2u);
+    uint shadowRate = (sdfViewsFiltersShadows(viewMode) ? max((passGroup.surfaceQuality.y & 0xFFu), 1u) : 1u);
+    // The rate survey decides here which of the group's tiles hold this frame, ahead of the jobs: a held tile's pixels
+    // take none, but for the whole cells of its margin, and a group none of whose pixels takes one runs none of the
+    // jobs' stages.
+    uint rate = sdfViewsRateSurvey(sdfViewsRateSurveys(viewMode), sdfViewsRateDecides(viewMode), pixel, local, viewIndex, active, hit,
+        value.visibility.identity, (asuint(value.visibility.material) & SdfVisibilityMaterialMask), resolved, meshHit.t, surfacePoint, rayDirection,
+        max(aoRate, shadowRate));
     bool ambientOn = sdfSurfaceAmbientOn();
     bool shadowsOn = sdfSurfaceShadowsOn();
 
     // The kinds of answer a hit takes: the occlusion, and each shadow role it queries, which is every role with an entry
-    // where the hit's material demands no facing (a demand of -1 or less), else each it faces more than the demand.
+    // where the hit's material demands no facing (a demand of -1 or less), else each it faces more than the demand. A
+    // pixel the survey holds takes none: its record keeps full occlusion and no shadow measurement, which no pass reads
+    // this frame but a starved tile's filter, which leaves it out of its window (sdfViewsFilterLoad).
     uint served = 0u;
 
-    if (hit) {
+    if (hit && ((rate & SdfViewsRateLaneHolds) == 0u)) {
         float demand = sdfMaterialShadowDemand(value.visibility.material);
 
         served = (ambientOn ? (1u << SdfSurfaceKindAmbient) : 0u);
@@ -1083,23 +1097,12 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
             }
         }
     }
-    // All of the record but its lighting is final, so it is stored now and the jobs carry none of it.
-    if (active) {
-        sdfStoreVisibilityRecord(record, value);
-    }
-
     uint2 tileOrigin = (pixel - local);
     SdfSurfaceRays rays = sdfSurfaceRaysOf(view, extent);
     float3 ray = sdfSurfaceRayAt(rays, float2(pixel));
     float depth = (hit ? (meshHit.t * rsqrt(dot(ray, ray))) : 0.0);
     uint packedNormal = (hit ? sdfSurfaceNormalPack(value.normal) : 0u);
     uint carry = (hit ? sdfSurfaceCarryPack(face, served) : 0u);
-    // A pixel takes its cell's answer only where views averages the cells about it (sdfViewsFilter); a view mode that
-    // shows the record unfiltered answers every pixel.
-    int viewMode = sdfViewMode(view);
-    uint aoRate = (sdfViewsFiltersAmbient(viewMode) ? max((passGroup.surfaceQuality.x & 0xFFu), 1u) : 1u);
-    uint aoSamples = max((passGroup.surfaceQuality.x >> 8u), 2u);
-    uint shadowRate = (sdfViewsFiltersShadows(viewMode) ? max((passGroup.surfaceQuality.y & 0xFFu), 1u) : 1u);
     uint shadowSearchTaps = max((passGroup.surfaceQuality.y >> 8u), 4u);
     uint shadowFilterTaps = max((passGroup.surfaceQuality.z & 0xFFu), 4u);
     float shadowContactTexels = max(asfloat(passGroup.surfaceQuality.w), 0.25);
@@ -1107,10 +1110,9 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
     float4 shadows = (and(shadowsOn, hit) ? float4(-1.0, -1.0, -1.0, -1.0) : float4(1.0, 1.0, 1.0, 1.0));
     float3 shadowTint = float3(1.0, 1.0, 1.0);
 
-    // The occlusion and the shadows as jobs (the file's head). Both levers are uniform across the dispatch, so every lane
-    // reaches every barrier below or none does.
-    if (or(ambientOn, shadowsOn)) {
-        fenced = true;
+    // The occlusion and the shadows as jobs (the file's head). Both levers are uniform across the dispatch and the
+    // survey's answer for the group across its lanes, so every lane of a group reaches every barrier below or none does.
+    if (and(or(ambientOn, shadowsOn), ((rate & SdfViewsRateGroupHolds) == 0u))) {
         sdfSurfaceDepths[lane] = depth;
         sdfSurfaceNormals[lane] = packedNormal;
         sdfSurfaceCarries[lane] = carry;
@@ -1295,7 +1297,6 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
     if (active) {
         sdfStoreVisibilityLighting(record, curvature, ambient, shadows, shadowTint);
     }
-    sdfViewsRateSurveyEnd(rateDecides, fenced, pixel, local, viewIndex, active, hit, rateMaterial, rateBits);
 }
 
 #endif

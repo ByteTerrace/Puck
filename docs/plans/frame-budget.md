@@ -37,9 +37,15 @@ The views chain is the largest GPU cost on every machine (probes, glass and view
 
 The [rate decision](../decisions/rendering.md#a-tile-whose-inputs-stand-shades-one-frame-in-four)
 and [work rows](../rendering/sdf/handbook/frame-rendering.md#temporal-reconstruction)
-are built and unverified: no reading has shown a tile hold. Judge the
-[campaign goal](wave.md#this-session-the-performance-campaign) in matched
-settled and moving windows, with the same scale and topology.
+hold a still view's tiles and show the picture `interval` 1 shows. What no
+reading has shown yet: the surface pass making the decision ahead of its own
+lighting jobs, the probe lookup and the reflection pass reading it, and a
+moving view holding ([a held tile in motion](#a-held-tile-in-motion)). Judge
+the [campaign goal](wave.md#this-session-the-performance-campaign) in matched
+settled and moving windows, with the same scale and topology. The benchmark's
+report carries every row below for each chapter
+(`<chapter>.work.<node>:<pass>.<detail>.<count>`), so a chapter's time is read
+beside the tiles it held.
 
 1. *Check the decision.* Read `world.counters gpu pass sdf.world$views-bins`
    standing still at the gallery's four route chapters, Ambertide's army,
@@ -57,8 +63,13 @@ settled and moving windows, with the same scale and topology.
    and `views-bins` reads what it read before the survey. The night arcade's
    east end is the forcing figure: the three passes summed 9.0 ms on the RTX
    4070 at 2560×1440 with nothing held, and are to read under half of that
-   with *p* past 0.85. `surface` against `world.views-rate 1`, same World and
-   window, is to stay within 0.1 ms. Read `resolve` at both intervals too: a
+   with *p* past 0.85. The rest of the lighting follows the same decision:
+   `surface` falls by the occlusion and shadow jobs of the held pixels
+   outside the margins (`ambient-jobs` and `shadow-jobs` fall with it),
+   `views-reflections` by the tiles neither shaded nor beside a shaded one,
+   and `views-probes` by the held pixels' mixes and extras. `surface` at
+   `interval` 4 is to read below `world.views-rate 1` in the same World and
+   window wherever *p* is past a quarter. Read `resolve` at both intervals too: a
    still pixel accepts its own history, so the still-footprint proof and its
    nine draw reads run only where the jitter changes a pixel's receiver.
 3. *Check the picture.* Compare presented bursts on Direct3D 12 and Vulkan at
@@ -68,9 +79,9 @@ settled and moving windows, with the same scale and topology.
    body's shadow walking onto still ground, a frosted pane and a pane that
    refracts far, and a silhouette against the sky in held tiles.
 4. *The survey on RADV.* `puck kernel-statistics --kernel sdf-world-surface`:
-   no spill, and registers no higher than at `interval` 1. The survey's tail
-   runs one barrier where the occlusion or shadows fenced and two only where
-   neither ran one.
+   no spill, and registers no higher than at `interval` 1. The survey runs
+   two barriers ahead of the lighting jobs and holds its lanes' answers in
+   one word a tile and one a group.
 5. *Check the filter where every tile shades.* Take it under
    `world.views-rate 1` and first match the two bin counts. At the gallery
    spawn on the RTX 4070 at 2560×1440, look for `views-filter` plus
@@ -85,9 +96,7 @@ settled and moving windows, with the same scale and topology.
    holds one tile at 64 lanes. A layout of 16 lanes a tile and four tiles a
    group is not built: weigh it only if the sub-tile light lists want it,
    comparing 16 lanes with 64 over the same sixteen points, including
-   partial groups on both wave sizes. The slot it would index
-   (`SDF_LIGHT_TILES_PER_GROUP`, `sdfViewsTileSlot`) is one everywhere and
-   folds away with the light lists' next change.
+   partial groups on both wave sizes.
 6. *Attribute the surface pass at the stations.* Separate ambient taps,
    shadow classification, blocker search, filtering and record writes on
    one settled view. Match `ambient-jobs`, `shadow-jobs`, `opaque-filter`
@@ -112,8 +121,19 @@ What a held tile still reads late, each to be closed at its cause:
   changed light sets in each cluster it reaches, and a bit in an opening's
   screen record on a frame its source view rendered a change, both read as
   causes before any tile shades. Until then the tiles a change may cross in a
-  frame could be an authored reach about a gathering tile; the bins pass
+  frame could be an authored reach about a gathering tile; the survey
   already reads three tiles about each.
+- **A tile that finds its own cause off its turn is starved for one frame.**
+  The held tiles beside it lit no margin for it, so its filter takes their
+  pixels as missing and its pixels keep no phase that frame
+  (`SdfShadeTileStarved`); from the next frame the tiles about it know and
+  light their margins. *Check:* a body walking onto still ground shows no
+  frame of harder shadow edge along tile borders.
+- **A licence is a frame late.** A tile holds on what the frame before knew
+  of the tiles about it, so the reach of glass that first shows this frame,
+  and the tiles beside a cause that first shows this frame, hold for that one
+  frame. A view whose passes stood, or whose extent changed, grants none the
+  frame after.
 - **Light that drifts by less than `lightChange` between two samples of one
   phase** is compared across four periods in a held tile and one in a shaded
   one, so a drift a shaded tile follows without a restart can restart a held
@@ -165,40 +185,65 @@ costs while its tiles shade is still open:
 
 ## A held tile in motion
 
-A moving view holds nothing: every tile counts in `rate-view`, and views and
-its filter cost what they cost at `interval` 1. Holding through motion is
-designed and not built, because every product views writes for a sample is
-read by place, and a held tile's are those of whatever stood there when it
-last shaded. What the build needs, in order:
+A moving view holds the tiles whose every pixel may be
+[carried](../rendering/sdf/handbook/frame-rendering.md#temporal-reconstruction)
+within the view's `detail` and `lobe`. The standard's `high` sets 0.125 and
+0.25, values no eye has judged; at zero each a moving view shades every tile.
+None of it has run: the kernels compile for both targets, and every figure
+and picture below is still to be taken.
 
-1. **The survey reprojects.** Under a moved view each hit lane projects its
-   point into the preceding view and reads the history there, as the resolve
-   does: the receiver must match, and its mark must say the pixel is mature
-   and inside the bounds below. A lane that misses is a cause, since the sky
-   reads the lit image's coverage by place.
-2. **The resolve takes a held sample as absent.** A held tap weighs nothing in
-   the gather, the clip box or the reactivity. A pixel with no shaded tap
-   shows its reprojected history unclipped, keeps its weight and its mark, and
-   writes its transport as a sample word of its nearest tap's distance
-   (`sdfTransportSampleWord`), which the composite turns into air: views' air
-   for a held sample is as misplaced as its colour, and the history keeps
-   none. That limits a carried pixel to full coverage.
-3. **The bounds are authored, and their neutral values shade every pixel.**
-   `detail`: the largest relative contrast of a pixel's 3×3 a carried pixel
-   may show, which bounds what a resample without a fresh sample can lose;
-   the resolve writes it into the mark from the box it already builds. A lobe
-   bound: the eye's travel over the interval, as an angle at the surface,
-   against the narrowest lobe the material's program can write
-   (`sdfMaterialGloss`). At zero each, a moved view holds nothing, as now.
-4. **A fresh sample that disagrees with the carried history past
-   `lightChange` drops the mark,** so a shadow crossing a carried floor is
-   shaded every frame from the frame after its turn finds it.
+A carried pixel shows the resolved history colour, never a lit sample of an
+earlier frame: the lit image, the samples' air and the reactivity are read
+by place, and a held tile's are those of whatever stood there when it last
+shaded, so the resolve reads none of them for a tap in a held tile. What
+proves the history for the pixel is the resolve's own reprojection against
+this frame's visibility record: the same receiver, depth and generation test
+that accepts any pixel's history.
 
-The settle mark has four states in two bits and all four are used; the fifth
-(settled and inside `detail`) can take the place of the glass mark if the
-survey reads glass from the preceding frame's resolved tiles instead. No new
-history word or image is needed. Build it once the still-view checks above
-have passed on a presented burst, since it stands on the same hold rule.
+1. *The rows in motion.* Walk and turn at the four route chapters and read
+   the benchmark's work rows: `rate-held` against `rate-view` (a pixel past
+   `detail` or `lobe`, or with no settled history) and `rate-new` (a
+   disocclusion or a moved draw), and the resolve's `rate-carried`, whose
+   steps are the pixels carried and whose texels are held pixels whose history
+   did not stand, which show the samples about them for that frame and should
+   stay near zero. `world.views-rate 4 0 0` is the control: every tile of a
+   moving view in `rate-view`, and the passes at their `interval` 1 cost.
+2. *The cost.* The six lighting passes (`surface`, `views-probes`,
+   `views-bins`, `views-filter`, `views-reflections`, `views`) summed 9.1 to
+   10.0 ms a chapter in motion on the RTX 4070 at 2560×1440 before a moving
+   view held anything. They are to fall by the held share as they do at rest.
+   Read `sky` beside them: a carried pixel's air is evaluated there from its
+   distance (`sdfTransportSampleWord`) where a shaded pixel's is read.
+3. *The picture.* Presented bursts walking and turning against the control:
+   texture detail on a carried floor (it is resampled three frames in four,
+   and `detail` bounds what that may lose), a highlight sliding on a glossy
+   floor (`lobe`), a body's shadow crossing carried ground (the fresh samples
+   that disagree past `lightChange` drop the mark, and the tile shades every
+   frame from the frame after its turn finds it), a silhouette against the
+   sky, and the block borders: a pixel on a border between a shaded and a
+   held tile gathers from its shaded taps alone that frame.
+4. *Set the bounds by eye.* `world.views-rate 4 <detail> <lobe>` sets them
+   live. Raise each until the first chapter shows a loss, and put the values
+   the tour settles on in the standard's `high`.
+
+What a carried pixel cannot do, each to be closed at its cause:
+
+- **A pixel is carried only once it has settled,** so tiles that arrive at
+  the screen's leading edge, or behind a body, shade every frame for a
+  jitter period before they may hold. The history keeps one mark a pixel;
+  a second, weaker mark for a pixel that is accepted but young would let it
+  hold sooner at a looser bound.
+- **Detail is measured over the samples about a pixel in brightness alone,**
+  so two colours of one brightness read as flat, and a carried pixel there
+  is resampled without a fresh sample for three frames.
+- **The lobe bound reads the material's narrowest lobe,** never what the
+  lobe reflects: a rough floor under a small bright lamp carries where a
+  smooth one does not, though both move their highlight.
+- **Probes keep every cell's representative.** A held tile's pixels take no
+  mix and no extra, but each cell's gather is still resolved and written to
+  the history each frame, since the history is found by reprojection and a
+  cell left out a frame would gather again. Leaving whole groups out needs a
+  history a frame may skip.
 
 ## The frame's architecture, what is left
 

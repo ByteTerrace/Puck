@@ -37,7 +37,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
     private static readonly CommandForms WorldAoForms = CommandForms.Of(verb: "world.ao", "[on|off]");
     private static readonly CommandForms WorldRaysForms = CommandForms.Of(verb: "world.rays", "[on|off]");
     private static readonly CommandForms WorldReflectionsForms = CommandForms.Of(verb: "world.reflections", "[off|half|full] [<steps>]");
-    private static readonly CommandForms WorldViewsRateForms = CommandForms.Of(verb: "world.views-rate", "[1|4]");
+    private static readonly CommandForms WorldViewsRateForms = CommandForms.Of(verb: "world.views-rate", "[1|4]", "<1|4> <detail> <lobe>");
     private static readonly CommandForms WorldCadenceForms = CommandForms.Of(verb: "world.cadence", "[on|off|status]");
     private static readonly CommandForms WorldCullForms = CommandForms.Of(verb: "world.cull", "[occlusion|camera|frustum|off|status]");
     private static readonly CommandForms WorldDetailForms = CommandForms.Of(verb: "world.detail", "[auto|<level>|status]");
@@ -548,14 +548,31 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             bindability: CommandBindability.Bindable,
             name: "world.views-rate",
             forms: WorldViewsRateForms,
-            description: $"Sets the frames between two shadings of a held tile of the binned temporal views, live: {WorldViewsRateForms.Spelling} — no argument echoes it. At 4 the bins pass holds each 8 by 8 tile whose shading inputs did not change and shades it whole one frame in four; at 1 every tile shades on every frame. A change rebuilds each view's graph once and restarts its colour history. The quality preset (world.quality, render.devices) sets it too. world.counters gpu pass sdf.world$views-bins reads each tile in the row of what it did: rate-held, rate-turn, or the cause it shaded for.",
+            description: $"Sets the frames between two shadings of a held tile of the binned temporal views, live, and with two more arguments the bounds a moving view holds within: {WorldViewsRateForms.Spelling} — no argument echoes them. At 4 the surface pass holds each 8 by 8 tile whose shading inputs did not change and the view shades it whole one frame in four; at 1 every tile shades on every frame. While the view moves a tile holds only within the bounds: <detail>, from 0 to 1, is the most contrast a pixel's neighbourhood may show and the pixel still be carried, and <lobe>, zero or more, the most of a material's narrowest specular lobe the eye may cross over the interval; at 0 0 a moving view shades every tile. A change rebuilds each view's graph once and restarts its colour history. The quality preset (world.quality, render.devices) sets all of it too. world.counters gpu pass sdf.world$views-bins reads each tile in the row of what it did: rate-held, rate-turn, or the cause it shaded for.",
             handler: (context, args) => {
-                CommandResult Echo() => new(Output: $"[world.views-rate: {(settings.ViewsRate ?? SdfViewsRate.Full).Interval}]");
+                CommandResult Echo() {
+                    var rate = (settings.ViewsRate ?? SdfViewsRate.Full);
+
+                    return new(Output: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[world.views-rate: {rate.Interval} detail={rate.Detail} lobe={rate.Lobe}]"));
+                }
                 if (args.Count == 0) { return Echo(); }
-                if ((args.Count != 1) || !int.TryParse(args[0], NumberStyles.None, CultureInfo.InvariantCulture, out var interval) || (new SdfViewsRate(Interval: interval).Refusal(path: WorldSessionLevers.ViewsRate) is not null)) {
+
+                var policy = (settings.ViewsRate ?? SdfViewsRate.Full);
+
+                if ((args.Count is not (1 or 3)) || !int.TryParse(args[0], NumberStyles.None, CultureInfo.InvariantCulture, out var interval)) {
                     return WorldViewsRateForms.Refuse(args: in args, got: args[0].ToString());
                 }
-                var policy = (settings.ViewsRate ?? SdfViewsRate.Full) with { Interval = interval };
+                policy = policy with { Interval = interval };
+                if (args.Count == 3) {
+                    if (!float.TryParse(args[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var detail) ||
+                        !float.TryParse(args[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var lobe)) {
+                        return WorldViewsRateForms.Refuse(args: in args, got: $"{args[1]} {args[2]}");
+                    }
+                    policy = policy with { Detail = detail, Lobe = lobe };
+                }
+                if (policy.Refusal(path: WorldSessionLevers.ViewsRate) is not null) {
+                    return WorldViewsRateForms.Refuse(args: in args, got: ((args.Count == 3) ? $"{args[0]} {args[1]} {args[2]}" : args[0].ToString()));
+                }
                 return link.SubmitSynchronous(
                     onAccepted: Echo,
                     payload: new WorldSubmissionPayload.Lever(Value: WorldSessionLevers.ViewsRatePolicy(rate: policy)),

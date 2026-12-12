@@ -165,16 +165,21 @@ public static partial class SdfWorldPackage {
         return fragment.Resources.Any(predicate: static resource => (resource.History && (resource.Name == Parts.HistoryColor)));
     }
 
-    /// <summary>Returns a binned temporal fragment that decides which of its tiles hold each frame
-    /// (<c>passes/sdf-views-rate.hlsli</c>), so neither the views filter nor the binned views pass visits a tile whose
-    /// shading inputs did not change, except on its turn: the surface pass reads the preceding resolve's history surface
-    /// and writes each tile's survey into <see cref="Parts.RateTiles"/>, one word a tile
-    /// (<c>frame/sdf-view-tiles.hlsli</c>), the bins pass decides from the tile's survey and those about it, and the
-    /// resolve reads each tile's decision: a held tile's pixels show their stored history, and a tile no draw moved in
-    /// takes its motion from the decision rather than from each sample's draw.</summary>
+    /// <summary>Returns a binned temporal fragment whose surface pass surveys its tiles each frame and decides which of
+    /// them hold (<c>passes/sdf-views-rate.hlsli</c>), so no pass lights or shades a tile whose shading inputs did not
+    /// change, except on its turn. The surface pass reads the preceding resolve's history surface and writes each tile's
+    /// survey into <see cref="Parts.RateTiles"/>, one word a tile (<c>frame/sdf-view-tiles.hlsli</c>): a half of the
+    /// word a frame, so a frame reads the half the frame before wrote, which needs the tiles to be the one allocation
+    /// every frame slot shares, as the visibility records they are counted from are. The surface pass's own lighting
+    /// jobs, the probe lookup, the reflection pass and the bins pass read the decision from the tiles, the bins pass copies it into each
+    /// tile's decision word for the views filter, and the resolve reads it there: a held tile's pixels show their
+    /// history, and a tile no draw moved in takes its motion from the decision rather than from each sample's draw. A
+    /// view whose quality holds no tile surveys only each tile's materials and motion, for the bins pass and the
+    /// resolve.</summary>
     /// <param name="fragment">The fragment, a temporal one that shades in bins (<see cref="WithBins"/>).</param>
     /// <returns>The fragment with the rate tiles, the surface pass reading the preceding frame's history surface and
-    /// writing them, and the resolve reading the decisions from the shade bins.</returns>
+    /// writing them, the bins pass, the probe lookup and any reflection pass reading them, and the resolve reading the
+    /// decisions from the shade bins.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="fragment"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="fragment"/> is not temporal, has no surface pass or views
     /// bins, or already decides a rate.</exception>
@@ -200,7 +205,7 @@ public static partial class SdfWorldPackage {
                 InputAccesses = [.. pass.InputAccesses, RenderGraphPortAccess.ComputeRead],
                 Outputs = [.. pass.Outputs, new ResourceReference(Name: Parts.RateTiles)],
                 OutputAccesses = [.. pass.OutputAccesses, RenderGraphPortAccess.ComputeWrite],
-            } : (ReferenceEquals(objA: pass, objB: bins) || (pass.Name == Resolve)) ? pass with {
+            } : (ReferenceEquals(objA: pass, objB: bins) || (pass.Name is Parts.ViewsProbes or Parts.ViewsReflections or Resolve)) ? pass with {
                 Inputs = [.. pass.Inputs, new ResourceReference(Name: (pass.Name == Resolve ? Parts.ShadeBinned : Parts.RateTiles))],
                 InputAccesses = [.. pass.InputAccesses, RenderGraphPortAccess.ComputeRead],
             } : pass)],

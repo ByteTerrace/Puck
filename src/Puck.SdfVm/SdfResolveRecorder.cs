@@ -14,7 +14,10 @@ namespace Puck.SdfVm;
 // reads the surface pass's survey of the render tiles.
 // The sky and the composite follow it, so it leaves the render to the composite to complete.
 internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageRecorder {
-    private static readonly string[] ResolveDetails = ["glass overlay tiles written", "pure sky tiles", "opaque stationary tiles", "general reconstruction tiles"];
+    // The output tiles by the path that wrote them, then the output pixels whose sample no pass shaded this frame
+    // (sdf-resolve.comp.hlsl): those that show their history as steps, and those whose history did not stand for them,
+    // which show the samples about them, as texels.
+    private static readonly string[] ResolveDetails = ["glass overlay tiles written", "pure sky tiles", "opaque stationary tiles", "general reconstruction tiles", "rate-carried"];
     // Resolve-only values may shift common members. Compile the name-based copies once; native pass blocks retain
     // their established layout, and the one frame writer remains authoritative for common values.
     private static readonly SdfFrameBlock.Copy[] FrameCopies = SdfFrameBlock.CopiesInto(layout: SdfWorldInterfaces.ResolveParameters);
@@ -102,10 +105,12 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
         BinaryPrimitives.WriteSingleLittleEndian(destination: recording.PassBlock[((int)SdfWorldInterfaces.ResolveParameters.BlockOffsetOf(member: SdfWorldPackage.UpscaleSharpness))..], value: frame.Views[index].UpscaleSharpness);
         BinaryPrimitives.WriteUInt32LittleEndian(destination: recording.PassBlock[((int)SdfWorldInterfaces.ResolveParameters.BlockOffsetOf(member: SdfWorldPackage.ResolveGlassOutput))..], value: ((m_temporal && (m_litOutput >= 0)) ? 1u : 0u));
         if (m_rateTilesInput >= 0) {
-            // The extent the surface pass's block carries where its fragment binds the rate tiles (SdfWorldPassRecorder), so
-            // sdfViewsRateDecides reads the same in both passes and the resolve reads the survey only on a frame that wrote it.
+            // What the surface pass's block carries where its fragment binds the rate tiles (SdfWorldPassRecorder): that
+            // it binds them, and the output extent, so sdfViewsRateSurveys reads the same in both passes and the resolve
+            // reads the tiles' decisions only on a frame that wrote them.
             var rate = ((int)SdfWorldInterfaces.ResolveParameters.BlockOffsetOf(member: SdfWorldPackage.ViewsRate));
 
+            BinaryPrimitives.WriteUInt32LittleEndian(destination: recording.PassBlock[(rate + sizeof(uint))..], value: 1u);
             BinaryPrimitives.WriteUInt32LittleEndian(destination: recording.PassBlock[(rate + (2 * sizeof(uint)))..], value: recording.FrameWidth);
             BinaryPrimitives.WriteUInt32LittleEndian(destination: recording.PassBlock[(rate + (3 * sizeof(uint)))..], value: recording.FrameHeight);
         }

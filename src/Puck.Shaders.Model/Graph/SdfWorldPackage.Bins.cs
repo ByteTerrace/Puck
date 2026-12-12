@@ -187,8 +187,8 @@ public static partial class SdfWorldPackage {
         public const string ViewsBins = "views-bins";
         /// <summary>The views filter record the filter pass writes.</summary>
         public const string Filter = "viewsFilter";
-        /// <summary>The rate tiles of a fragment that decides its shading rate (<see cref="WithRate"/>), which the surface
-        /// pass writes and the bins pass reads.</summary>
+        /// <summary>The rate tiles of a fragment that surveys its tiles (<see cref="WithRate"/>), which the surface pass
+        /// writes and the bins pass, the probe lookup and the reflection pass read.</summary>
         public const string RateTiles = "rateTiles";
         /// <summary>The classified tile lists before filtering.</summary>
         public const string ShadeTiles = "shadeTiles";

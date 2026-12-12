@@ -43,8 +43,12 @@ let nestedCadence = [
 //
 // How often a view shades the tiles whose inputs hold still (`viewsRate`): `interval` is the frames from one shading
 // of a held tile to the next, and `lightChange` the relative change of a pixel's light past which its history restarts
-// and its tile shades on every frame again. High holds a still tile for 4 frames; medium and low shade every tile on
-// every frame.
+// and its tile shades on every frame again. While the view moves a tile holds only where every pixel of it may be
+// carried, showing its reprojected history without a sample of its own: `detail` is the most contrast the samples about
+// a pixel may show (their range in brightness over their sum) and the pixel still be carried, and `lobe` the most of
+// its material's narrowest specular lobe the eye may cross over the interval (the eye's travel as an angle at the
+// surface, over the lobe's roughness). Zero for either carries nothing, so a moving view shades every tile. High holds
+// a tile for 4 frames, still or within these bounds; medium and low shade every tile on every frame.
 //
 // The particles a view draws (`particles`): `budget` is the most its emitters generate together, shared out by need, so
 // a tier below it keeps each emitter's density in a smaller cell; `lightTexel` is the output pixels a texel of their light
@@ -63,6 +67,8 @@ let standardParking = {
 let standardViewsRate = {
   interval: 1
   lightChange: 0.125
+  detail: 0.125
+  lobe: 0.25
 }
 
 let qualityTiers = {

@@ -75,8 +75,8 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     // In the order sdf-views-lights.hlsli names them (SdfViewsFilterDroppedDetail and the two after it).
     private static readonly string[] FilterDetails = ["lights-dropped", "cluster-lights", "tiles-unpooled"];
     // The bins in bin order (SdfWorldPackage.ShadeBins), each the tiles it shades this frame; then one row for every tile
-    // of a view that decides its rate (sdfViewsRateHolds): held this frame, shaded on its turn, shaded for a cause of a
-    // tile near it, and shaded for its own cause, a row a cause in the order of sdfViewsRateCause. The rows from
+    // of a view that decides its rate (sdfViewsRateRow): held this frame, shaded on its turn, shaded for want of a licence
+    // a tile near it refused, and shaded for its own cause, a row a cause in the order of sdfViewsRateCause. The rows from
     // `rate-held` on sum to the view's tiles, and the two bins' rows to those from `rate-turn` on.
     private static readonly string[] BinDetails = ["no-program", "program", "rate-held", "rate-turn", "rate-neighbour",
         "rate-gathering", "rate-new", "rate-glass", "rate-changing", "rate-timed", "rate-moved", "rate-view"];
@@ -149,9 +149,13 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     private readonly string[] m_outputs;
     // Whether the part reads the preceding resolve's history surface (SdfWorldPackage.WithRate's surface pass, the
     // reflection pass), whose planes follow the output extent, or the rate tiles a surface pass surveyed from it (the
-    // bins pass); its pass block then carries the output extent in viewsRate.zw, which sdfViewsRateDecides reads in both
-    // the surface and bins passes, so the two agree.
+    // bins and reflection passes); its pass block then carries the output extent in viewsRate.zw.
     private readonly bool m_readsRateHistory;
+    // Whether the part binds the rate tiles, to write them (the surface pass) or to read them; its pass block then says
+    // so in viewsRate.y, without which a kernel reads none of them (sdfViewsRateSurveys): any other part binds the
+    // tables' dummy there. Every part that binds them reads the history surface or the tiles, so each carries the
+    // extent too, and sdfViewsRateDecides answers alike in all of them.
+    private readonly bool m_bindsRateTiles;
     // The cell edge of the reflection records the part reads or writes (SdfWorldPackage.WithReflections's views and
     // reflection passes), read from the records the graph allocated, which its pass block then carries
     // (SdfWorldPackage.ScreenReflections); zero for a part that touches none.
@@ -272,6 +276,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         m_inputs = LocalNames(pass: context.Pass, part: m_part, ports: context.Inputs);
         m_outputs = LocalNames(pass: context.Pass, part: m_part, ports: context.Outputs);
         m_readsRateHistory = (m_inputs.Contains(value: SdfWorldPackage.Parts.HistorySurface) || m_inputs.Contains(value: SdfWorldPackage.Parts.RateTiles));
+        m_bindsRateTiles = (m_inputs.Contains(value: SdfWorldPackage.Parts.RateTiles) || m_outputs.Contains(value: SdfWorldPackage.Parts.RateTiles));
         m_reflectionCell = ReflectionCellOf(names: m_inputs, ports: context.Inputs) ?? ReflectionCellOf(names: m_outputs, ports: context.Outputs) ?? 0u;
         m_writesReflectionDepth = m_outputs.Contains(value: SdfWorldPackage.Parts.ReflectionDepth);
         m_history = new SdfHistoryPorts(inputs: m_inputs, outputs: m_outputs, slots: context.InFlightFrames);
@@ -622,6 +627,9 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
             // The history planes follow the output extent. The visibility and probe cells follow the render grid.
             ShaderParameterWriter.WriteUInt32(recording.PassBlock, SdfFrameBlock.ViewsRate + 2 * sizeof(uint), recording.FrameWidth);
             ShaderParameterWriter.WriteUInt32(recording.PassBlock, SdfFrameBlock.ViewsRate + 3 * sizeof(uint), recording.FrameHeight);
+        }
+        if (m_bindsRateTiles) {
+            ShaderParameterWriter.WriteUInt32(recording.PassBlock, SdfFrameBlock.ViewsRate + sizeof(uint), 1u);
         }
         SdfFrameBlock.WriteWorkCounterRow(
             block: recording.PassBlock,

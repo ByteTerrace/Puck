@@ -3,10 +3,14 @@ using Puck.Hosting;
 namespace Puck.Shaders;
 
 public static partial class SdfWorldPackage {
-    /// <summary>The frames between two shadings of a held tile (<c>SdfViewsRate.Interval</c>), a spare component, and
-    /// the output extent of the history a pass that surveys its tiles reads, in pixels, zero in any other pass.</summary>
+    /// <summary>The frames between two shadings of a held tile (<c>SdfViewsRate.Interval</c>); one in a pass that binds
+    /// the rate tiles (<see cref="Parts.RateTiles"/>, or the decisions the bins pass copies from them) and zero in any
+    /// other; and the output extent of the history a pass reads, in pixels, zero in a pass that reads none.</summary>
     public const string ViewsRate = "viewsRate";
-    /// <summary>The relative light change past which a pixel's history restarts, in the first component.</summary>
+    /// <summary>The bounds a pixel's history stands within: the relative light change past which it restarts
+    /// (<c>SdfViewsRate.LightChange</c>), then, for a view that moved, the most detail a carried pixel may show
+    /// (<c>SdfViewsRate.Detail</c>) and the most of a material's lobe the eye may cross (<c>SdfViewsRate.Lobe</c>),
+    /// both zero in a view that holds no tile.</summary>
     public const string ViewsRateBounds = "viewsRateBounds";
     /// <summary>The probe lookup's records as views reads them: <see cref="ViewsProbeWords"/> words a cell of
     /// <see cref="ViewsProbeRate"/> by <see cref="ViewsProbeRate"/> render-extent pixels. Each cell holds a record of

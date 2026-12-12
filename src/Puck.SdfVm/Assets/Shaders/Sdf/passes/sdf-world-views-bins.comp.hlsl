@@ -9,39 +9,38 @@
 
 groupshared uint sdfViewsTilePrograms;
 groupshared uint sdfViewsTileEdges;
-// The tile's own survey word and those about it joined (sdfViewsRateSurveyOf), which decide whether it holds
-// (sdfViewsRateHolds).
+// The half the surface pass's survey left the tile this frame (frame/sdf-view-tiles.hlsli), zero in a view that does
+// not survey, which binds the tables' dummy at the rate tiles.
 groupshared uint sdfViewsTileSurvey;
-groupshared uint sdfViewsTileAround;
 
-// A tile that holds this frame is classified no further: it enters no bin, and its pixels' programs are read on its
-// turn. A tile whose survey found one material takes its owner and its ink demand from its first pixel; any other reads
-// every pixel's.
+// A tile that holds this frame (sdfViewsRateHolds, the survey's decision) is classified no further: it enters no bin,
+// and its pixels' programs are read on its turn. A tile whose survey found one material takes its owner and its ink
+// demand from its first pixel; any other, and every tile of a view that does not survey, reads every pixel's.
 void sdfViewsClassify(uint2 group, uint index, uint viewIndex) {
     uint2 origin = group * SDF_VISIBILITY_GROUP_EDGE;
     uint2 lane = uint2(index % SDF_VISIBILITY_GROUP_EDGE, index / SDF_VISIBILITY_GROUP_EDGE);
     SdfPixel p = sdfPixelAt(worldView(), origin + lane, viewIndex);
     bool first = index == 0u;
+    bool surveys = sdfViewsRateSurveys(p.viewMode);
+    bool decides = sdfViewsRateDecides(p.viewMode);
     if (first) {
+        uint half = 0u;
+
+        [branch] if (surveys) {
+            half = sdfViewsRateHalfOf(sdfViewsRateTiles[sdfViewsRateTileWord(viewIndex, sdfShadeTileOf(origin))]);
+        }
         sdfViewsTilePrograms = 0u;
         sdfViewsTileEdges = 0u;
-        sdfViewsTileSurvey = 0u;
-        sdfViewsTileAround = 0u;
+        sdfViewsTileSurvey = half;
     }
     GroupMemoryBarrierWithGroupSync();
 
-    uint read = sdfViewsRateSurveyOf(sdfViewsRateDecides(p.viewMode), group, index, viewIndex);
-    PUCK_WAVE_FOLD_OR(sdfViewsTileSurvey, read, index == SdfViewsRateOwnLane);
-    PUCK_WAVE_FOLD_OR(sdfViewsTileAround, read, index != SdfViewsRateOwnLane);
-    GroupMemoryBarrierWithGroupSync();
-
     uint survey = sdfViewsTileSurvey;
-    bool surveyed = (survey & SdfViewsRateSurveyed) != 0u;
-    uint row;
-    bool holds = sdfViewsRateHolds(group, survey, sdfViewsTileAround, row) && surveyed;
+    bool holds = and(decides, sdfViewsRateHolds(survey, group));
+    bool whole = or(!surveys, ((survey & SdfViewsRateMixed) != 0u));
     uint owners = 0u;
     bool readsEdges = false;
-    if (!holds && p.active && (first || (survey & (SdfViewsRateSurveyed | SdfViewsRateMixed)) != SdfViewsRateSurveyed)) {
+    if (!holds && p.active && (first || whole)) {
         SdfVisibility visible = sdfLoadVisibility(worldVisibilityRecord(p.pixel, viewIndex));
         int material = sdfVisibilityHit(visible) ? visible.material : -1;
         SdfShadeBinding binding = sdfShadeBinding(material);
@@ -63,7 +62,8 @@ void sdfViewsClassify(uint2 group, uint index, uint viewIndex) {
         uint tileBin = (((sdfViewsTilePrograms & SDF_SHADE_TILE_PROGRAMS) == 0u) ? SdfShadeBinPlain : SdfShadeBinShaded);
         uint tile = sdfShadeTileOf(p.pixel);
         uint flags = ((holds ? SdfShadeTileHeld : 0u)
-            | (((survey & (SdfViewsRateSurveyed | SdfViewsRateMoved)) == SdfViewsRateSurveyed) ? SdfShadeTileUnmoved : 0u)
+            | (and(surveys, ((survey & SdfViewsRateMoved) == 0u)) ? SdfShadeTileUnmoved : 0u)
+            | (and(decides, sdfViewsRateStarved(survey, group)) ? SdfShadeTileStarved : 0u)
             | ((sdfViewsTileEdges != 0u) ? SdfShadeTileSearches : 0u));
 
         sdfShadeTilesRW[sdfShadeTileProgramsWord(p.viewIndex, tile)] = sdfViewsTilePrograms;
@@ -71,9 +71,9 @@ void sdfViewsClassify(uint2 group, uint index, uint viewIndex) {
         if (!holds) {
             InterlockedAdd(sdfShadeTilesRW[(sdfShadeBinsBase(p.viewIndex) + SdfShadeCountWord) + tileBin], 1u);
         }
-        // Each surveyed tile into its one row (sdfViewsRateHolds).
-        if (surveyed) {
-            puckCountDetail(row, 1u, 0u, 0u, 0u, 0u);
+        // Each tile of a view that decides into its one row.
+        if (decides) {
+            puckCountDetail(sdfViewsRateRow(survey, group), 1u, 0u, 0u, 0u, 0u);
         }
         // A shaded bin's tile counts once for each owner its program mask marks (SdfWorldPackage.ShadeOwners), which the
         // bins pass lists it under; at most one pass a bit of the mask. A held tile's mask is empty.
