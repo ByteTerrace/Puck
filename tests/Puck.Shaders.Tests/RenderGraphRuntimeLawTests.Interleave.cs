@@ -1,3 +1,4 @@
+using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
 using Puck.Hosting;
 using Puck.Testing;
@@ -11,6 +12,131 @@ public sealed partial class RenderGraphRuntimeLawTests {
     private const string Neighbour = "neighbour";
     private const uint ViewTag = 101u;
     private const uint NeighbourTag = 102u;
+
+    [Fact]
+    public void ARecorderCannotSendAnUploadOrWaitOnItsPendingAlias() {
+        var gpu = new FakePipelineGpu { CompletedThrough = 0 };
+        gpu.BatchSubmissions();
+        using var alias = gpu.CreateSubmissionFence(new("tables", "upload", index: 0));
+        using var owner = gpu.CreateSubmissionFence(new("tables", "upload", index: 1));
+        var timeline = gpu.Timeline;
+        gpu.BeginBatch();
+        using (GpuQueueWork.Attribute(GpuQueueCategory.Upload)) {
+            gpu.Submit([1], alias);
+            gpu.Submit([2], owner);
+        }
+        Exception? wait = null;
+        Exception? checkpoint = null;
+        var recorder = Task.Run(() => {
+            wait = Record.Exception(alias.Wait);
+            checkpoint = Record.Exception(() => _ = timeline.Checkpoint());
+        }, TestContext.Current.CancellationToken);
+        TestLiveness.Until(step: () => recorder.IsCompleted, reason: () => "The recorder could not leave the pending upload.");
+        Assert.True(recorder.IsCompletedSuccessfully);
+        Assert.Contains("tables/upload[0]", Assert.IsType<InvalidOperationException>(wait).Message);
+        Assert.IsType<InvalidOperationException>(checkpoint);
+        Assert.False(alias.ReachedQueue);
+        Assert.False(owner.ReachedQueue);
+        Assert.Equal(0, gpu.SubmissionsMade);
+
+        // The submitter can still hand both over once. Waiting on one retires neither slot early
+        // and the other stays tied to that submission across reuse of its owner.
+        owner.HandOff();
+        Assert.True(alias.ReachedQueue);
+        Assert.False(alias.IsSignaled);
+        Assert.Equal(1, gpu.SubmissionsMade);
+        owner.Wait();
+        gpu.Submit([3], owner);
+        gpu.FlushBatch();
+        alias.Wait();
+        Assert.False(owner.IsSignaled);
+        Assert.Equal(2, gpu.SubmissionsMade);
+    }
+
+    [Fact]
+    public void AProducerCannotRetireDuringItsHandOffAndARefusalRollsBackBothViews() {
+        var gpu = new FakePipelineGpu();
+        gpu.BatchSubmissions();
+        using var jobs = new Puck.Hosting.Jobs.JobPool(new Puck.Hosting.Jobs.JobWorkers(requested: 2));
+        var recorders = new Recorders { Jobs = jobs };
+        var view = new ViewPackage { EmitsApart = true, EmitTags = new() { [PackageView] = ViewTag, [Neighbour] = NeighbourTag } };
+        recorders.Registry.Register(factory: view, package: RenderGraphPackageCatalog.SdfWorld);
+        using var runtime = Runtime(gpu, recorders, Set(PackageInstance(), PackageInstance() with {
+            Name = Neighbour, Reads = [new RenderGraphRead(Producer: PackageView)]
+        }), Neighbour, new RenderGraphRuntimeGraph[2]);
+        var frames = new Frames(runtime, [new(Height: 1, Instance: PackageView, Width: 1), new(Height: 1, Instance: Neighbour, Width: 1)],
+            [new(Consumer: Neighbour, Height: 1, Producer: PackageView, Width: 1)]);
+        frames.Settle();
+        frames.Next(6);
+        var producer = runtime.Node(0).FrameCounter;
+        var reader = runtime.Node(1).FrameCounter;
+        var queued = gpu.SubmissionsMade;
+        IGpuSubmissionFence? refused = null;
+        Exception? premature = null;
+
+        // Stop the producer exactly between the split taking the lists and the backend accepting them.
+        // A wait here used to see an empty batch, return success and let the caller recycle the slot.
+        gpu.BeforeQueue = fence => {
+            gpu.BeforeQueue = null;
+            refused = fence;
+            premature = Record.Exception(fence.Wait);
+            throw new InvalidDataException("The fake queue refused the producer.");
+        };
+        Assert.Throws<InvalidDataException>(() => frames.Next());
+        Assert.Contains(PackageView, Assert.IsType<InvalidOperationException>(premature).Message);
+        Assert.NotNull(refused);
+        Assert.Contains(PackageView, Assert.Throws<GpuSubmissionAbandonedException>(() => _ = refused.IsSignaled).Message);
+        Assert.Equal(queued, gpu.SubmissionsMade);
+        Assert.Equal(producer, runtime.Node(0).FrameCounter);
+        Assert.Equal(reader, runtime.Node(1).FrameCounter);
+
+        // Reuse every slot, including the abandoned one, and check both sides of the emission cut.
+        frames.Next(6);
+        Assert.Equal(producer + 6, runtime.Node(0).FrameCounter);
+        Assert.Equal(reader + 6, runtime.Node(1).FrameCounter);
+        Assert.Equal(queued + 12, gpu.SubmissionsMade);
+    }
+
+    [Fact]
+    public void AnEmissionApartRunsInOrderAndItsFramesAllocateNothing() {
+        var gpu = new FakePipelineGpu { TracksQueueOrder = true };
+        gpu.BatchSubmissions();
+        var recorders = new Recorders();
+        var view = new ViewPackage { EmitsApart = true, EmitTags = new() { [PackageView] = ViewTag, [Neighbour] = NeighbourTag } };
+        recorders.Registry.Register(factory: view, package: RenderGraphPackageCatalog.SdfWorld);
+        using var runtime = Runtime(gpu, recorders, Set(PackageInstance(), PackageInstance() with {
+            Name = Neighbour, Reads = [new RenderGraphRead(Producer: PackageView)]
+        }), Neighbour, new RenderGraphRuntimeGraph[2]);
+        var frames = new Frames(runtime, [new(Height: 1, Instance: PackageView, Width: 1), new(Height: 1, Instance: Neighbour, Width: 1)],
+            [new(Consumer: Neighbour, Height: 1, Producer: PackageView, Width: 1)]);
+        frames.Settle();
+        frames.Next(12);
+        gpu.Recording = true;
+        Check(offset: 0);
+        Check(offset: 100);
+
+        gpu.Recording = false;
+        frames.Next(12);
+        Assert.Equal(0L, AllocationWindow.Least(() => {
+            view.Parts.Clear();
+            view.AskedUnread.Clear();
+            foreach (var unread in view.AskedUnreadBy.Values) { unread.Clear(); }
+            gpu.QueueOrder.Clear();
+            frames.Next(12);
+        }));
+
+        void Check(uint offset) {
+            view.Offset = offset;
+            gpu.QueueOrder.Clear();
+            gpu.Dispatches.Clear();
+            _ = frames.Next();
+
+            var expected = new[] { ViewTag, NeighbourTag }.SelectMany(tag =>
+                Enumerable.Range(1, SdfWorldPackage.NativeFragment.Passes.Count).Select(stage => (tag, offset + (uint)stage)));
+            Assert.Equal(expected, Tagged(gpu.QueueOrder).Select(at => gpu.QueueOrder[at]!.Value));
+            Assert.Contains(gpu.Dispatches, command => ((command.X == ViewTag) && (command.Y == (2 + offset))));
+        }
+    }
 
     [Fact]
     public void IndependentViewInstancesInterleaveTheirPassesByStage() {

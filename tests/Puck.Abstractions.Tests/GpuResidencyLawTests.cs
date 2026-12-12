@@ -15,6 +15,92 @@ namespace Puck.Abstractions.Tests;
 /// region at its target, and a retarget owes every word written after it.
 /// </summary>
 public sealed class GpuResidencyLawTests {
+    [Fact]
+    public void WorkerGrowthBindsBetweenTheEarlierSubmissionAndTheFirstReader() {
+        var gpu = new UploadModelGpu();
+        var batch = new MappingBatch(gpu.Services.QueueSubmitter.Timeline);
+        var buffers = new RecordingBuffers(gpu.Services.BufferFactory) { Batch = batch };
+        using var copy = CopyPipeline(gpu);
+        const int Chunk = 1 << 20;
+        using var region = new GpuRegion(
+            bindings: gpu.Services.Bindings, buffers: buffers, byteCount: Chunk, copyPipeline: copy,
+            memory: GpuHostVisibleMemory.Host, policy: GpuResidencyPolicy.Staged, recorder: gpu.Services.Recorder,
+            slotCount: 1, name: default, mapped: true);
+        batch.Begin();
+        Assert.True(batch.TryDefer([10], 1, null));
+        Exception? failure = null;
+        var worker = new Thread(() => {
+            try {
+                using var deferral = GpuMemoryProvisioning.Defer();
+                using var replaced = region.Grow(2 * Chunk);
+            } catch (Exception error) { failure = error; }
+        });
+        worker.Start();
+        Assert.True(worker.Join(TimeSpan.FromSeconds(10)));
+        Assert.Null(failure);
+        Assert.Equal(2UL * Chunk, region.DestinationBytes);
+        Assert.Equal([0], batch.Events);
+        Assert.True(batch.TryDefer([11], 1, null));
+        batch.Flush();
+        Assert.Equal([0, 10, 1, 11], batch.Events);
+        region.Dispose();
+        batch.Split(GpuQueueCause.QueueDoor);
+        batch.Prepared.Close();
+        Assert.Equal([0, 10, 1, 11, -1, -2, -2], batch.Events);
+    }
+
+    [Fact]
+    public void ADelayedReleasePreservesAReboundChunkAndWaitsForTheQueue() {
+        var gpu = new FakeGpuDevice(holdFences: true);
+        IGpuQueueSubmitter queue = gpu;
+        var batch = new MappingBatch(queue.Timeline);
+        using var fence = queue.CreateSubmissionFence();
+        using var buffer = new Mapped(1 << 20, batch);
+        batch.Begin();
+        buffer.Map(0, 1);
+        batch.Split(GpuQueueCause.QueueDoor);
+        queue.Submit([10], fence);
+        using var old = buffer.Unmap(0, buffer.SizeBytes);
+        buffer.Map(0, 1);
+        old.Dispose();
+        batch.Flush();
+        Assert.Equal([0, 0], batch.Events);
+        Assert.Single(gpu.SubmittedFences).Completed = true;
+        batch.Split(GpuQueueCause.QueueDoor);
+        Assert.Equal([0, 0, -2], batch.Events);
+        buffer.Dispose();
+        batch.Split(GpuQueueCause.QueueDoor);
+        Assert.Equal([0, 0, -2, -1, -2], batch.Events);
+        batch.Prepared.Close();
+    }
+
+    private sealed class MappingBatch : GpuSubmissionBatch<int> {
+        public List<int> Events { get; } = [];
+        public GpuBufferMappings<int> Prepared { get; }
+        protected override GpuBufferMappings Mappings => Prepared;
+        public MappingBatch(GpuQueueTimeline timeline) {
+            var owner = Environment.CurrentManagedThreadId;
+            Prepared = new(() => timeline, bindings => {
+                Split(GpuQueueCause.QueueDoor);
+                Assert.Equal(owner, Environment.CurrentManagedThreadId);
+                foreach (var (_, chunks) in bindings) { Events.AddRange(chunks); }
+                return null;
+            });
+        }
+        protected override void Submit(ReadOnlySpan<int> entries, GpuBatchedSubmissionFence? owner) => Events.AddRange(entries);
+    }
+
+    private sealed class Mapped(ulong bytes, MappingBatch batch) : GpuMappedBuffer<int, int>(7, bytes, 1 << 20, batch.Prepared) {
+        public override ulong SpareBytes => SizeBytes;
+        public override void EnsureRoom(ulong bytes) { }
+        public override void Map(ulong offset, ulong bytes) => MapHeld(offset, bytes);
+        protected override int Place(ulong bytes) => 1;
+        protected override void Return(int placement) => batch.Events.Add(-2);
+        protected override void Destroy(nint buffer) => batch.Events.Add(-1);
+        protected override int[] Prepare(List<(int Chunk, int Backing)> runs, bool unbind) =>
+            runs.ConvertAll(run => unbind ? ~run.Chunk : run.Chunk).ToArray();
+    }
+
     [InlineData(16384L)]
     [InlineData(65536L)]
     [Theory]
@@ -1924,6 +2010,10 @@ public sealed class GpuResidencyLawTests {
     // A buffer factory whose buffers hold no bytes: each records the offset, length and first bytes of every host write, so a
     // region of any size can be flushed. Readback buffers and buffers made from data are the wrapped factory's.
     private sealed class RecordingBuffers(IGpuBufferFactory inner) : IGpuBufferFactory {
+        public MappingBatch? Batch { get; init; }
+        public IGpuMappedBuffer? TryCreateMapped(ulong reservedBytes, GpuBufferUsage usage, in GpuObjectName name) =>
+            Batch is null ? null : new Mapped(reservedBytes, Batch);
+
         private long m_handle = 0x7000_0000L;
 
         public List<RecordingBuffer> Created { get; } = [];

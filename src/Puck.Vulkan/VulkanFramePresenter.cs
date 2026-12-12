@@ -31,7 +31,6 @@ public sealed class VulkanFramePresenter : IVulkanFramePresenter {
     private const ulong PresentWaitTimeoutNanoseconds = 50_000_000UL;
 
     private readonly IVulkanFramePresentationApi m_framePresentationApi;
-    private readonly IVulkanFrameSynchronizationApi m_frameSynchronizationApi;
 
     private long m_lastPresentTimestamp;     // Stopwatch ticks of the last confirmed present; 0 = none
     private ulong m_nextPresentId = 1UL;     // monotonic per-swapchain; 0 is the "no id" sentinel
@@ -52,16 +51,6 @@ public sealed class VulkanFramePresenter : IVulkanFramePresenter {
     private static bool NeedsPresentationResourceRecreate(VkResult result) {
         return (result is VkResult.ErrorOutOfDateKhr
             or VkResult.SuboptimalKhr);
-    }
-    // A refused vkQueueSubmit signals nothing, and the in-flight fence was reset for it. An empty submit, the fence alone
-    // and no batch, puts the fence back on the queue behind the work already there (the Vulkan specification's
-    // vkQueueSubmit: a fence with submitCount zero signals once every earlier submission completes), so the slot's next
-    // wait is answered rather than sleeping on a fence nothing will signal. Should the queue refuse that as well, the next
-    // wait stalls on the fence and its stall line names it.
-    private static unsafe void RestoreInFlightFence(VulkanLogicalDevice logicalDevice, nint fenceHandle) {
-        var none = default(VkSubmitInfo);
-
-        _ = logicalDevice.Commands.QueueSubmit(logicalDevice.GraphicsQueue.Handle, 0U, in none, fenceHandle);
     }
     private static bool NeedsVulkanReset(VkResult result, VulkanDeviceCommands device) {
         if (result == VkResult.ErrorDeviceLost) { EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: device.Fault.ReadAfterDeviceLoss()); }
@@ -137,9 +126,7 @@ public sealed class VulkanFramePresenter : IVulkanFramePresenter {
         ArgumentNullException.ThrowIfNull(recordAcquiredImage);
         ArgumentNullException.ThrowIfNull(swapchain);
 
-        var waitResult = m_frameSynchronizationApi.WaitForFence(
-            device: logicalDevice.Commands,
-            fenceHandle: frameSynchronization.InFlightFenceHandle,
+        var waitResult = frameSynchronization.WaitForInFlightFence(
             timeout: (waits ? ReplacementWaitNanoseconds : FrameFenceWaitTimeoutNanoseconds)
         );
 
@@ -207,34 +194,17 @@ public sealed class VulkanFramePresenter : IVulkanFramePresenter {
         // recovery paths' teardown waits.
         recordAcquiredImage(imageIndex);
 
-        var resetResult = m_frameSynchronizationApi.ResetFence(
-            device: logicalDevice.Commands,
-            fenceHandle: frameSynchronization.InFlightFenceHandle
-        );
-
-        resetResult.ThrowIfFailed(device: logicalDevice.Commands, operation: "vkResetFences");
-
         // The render-finished semaphore is the acquired IMAGE's: vkQueuePresentKHR's wait
         // on it is not fence-observable, so it may only be reused once the presentation
         // engine hands this image back through a future acquire.
         using var attribution = GpuQueueWork.Attribute(category: GpuQueueCategory.Present);
         var renderFinishedSemaphoreHandle = frameSynchronization.RenderFinishedSemaphoreHandles[((int)imageIndex)];
-        var submitRequest = new VulkanFrameSubmitRequest(
-            CommandBufferHandle: commandResources.CommandBufferHandles[((int)imageIndex)],
-            Device: logicalDevice.Commands,
-            FenceHandle: frameSynchronization.InFlightFenceHandle,
-            GraphicsQueueHandle: logicalDevice.GraphicsQueue.Handle,
-            ImageAvailableSemaphoreHandle: frameSynchronization.ImageAvailableSemaphoreHandle,
-            RenderFinishedSemaphoreHandle: renderFinishedSemaphoreHandle
+        var submitResult = frameSynchronization.Submit(
+            api: m_framePresentationApi,
+            command: commandResources.CommandBufferHandles[((int)imageIndex)],
+            queue: logicalDevice.GraphicsQueue.Handle,
+            finished: renderFinishedSemaphoreHandle
         );
-        var submitResult = m_framePresentationApi.Submit(request: submitRequest);
-
-        if (submitResult != VkResult.Success) {
-            RestoreInFlightFence(
-                fenceHandle: frameSynchronization.InFlightFenceHandle,
-                logicalDevice: logicalDevice
-            );
-        }
 
         if (NeedsVulkanReset(device: logicalDevice.Commands, result: submitResult)) {
             return VulkanFramePresentationOutcome.FromResult(result: VulkanFramePresentationResult.ResetVulkanResources);
@@ -365,16 +335,10 @@ public sealed class VulkanFramePresenter : IVulkanFramePresenter {
 
     /// <summary>Initializes a new instance of the <see cref="VulkanFramePresenter"/> class.</summary>
     /// <param name="framePresentationApi">The API used to acquire, submit, and present frames.</param>
-    /// <param name="frameSynchronizationApi">The API used to wait on the in-flight fence.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="framePresentationApi"/> or <paramref name="frameSynchronizationApi"/> is <see langword="null"/>.</exception>
-    public VulkanFramePresenter(
-        IVulkanFramePresentationApi framePresentationApi,
-        IVulkanFrameSynchronizationApi frameSynchronizationApi
-    ) {
+    /// <exception cref="ArgumentNullException"><paramref name="framePresentationApi"/> is <see langword="null"/>.</exception>
+    public VulkanFramePresenter(IVulkanFramePresentationApi framePresentationApi) {
         ArgumentNullException.ThrowIfNull(framePresentationApi);
-        ArgumentNullException.ThrowIfNull(frameSynchronizationApi);
 
         m_framePresentationApi = framePresentationApi;
-        m_frameSynchronizationApi = frameSynchronizationApi;
     }
 }

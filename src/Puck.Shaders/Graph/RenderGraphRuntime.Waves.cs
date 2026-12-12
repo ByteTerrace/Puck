@@ -66,9 +66,14 @@ public sealed partial class RenderGraphRuntime {
                         BeginRender(rendering: ref rendering, context: in context, frame: in frame, index: renders[position]);
                     }
                 }
-                RecordWave();
+                RecordWave(producer: wave == 0 ? null : rendering.Submitter?.LatestSubmission);
                 PlanJoints();
+                var cut = EmissionCut();
+                EmitWave(first: 0, end: cut, producer: null);
                 while (committed < m_waveJobs.Count) {
+                    if (committed == cut) {
+                        EmitWave(first: cut, end: m_waveJobs.Count, producer: rendering.Submitter?.LatestSubmission);
+                    }
                     EmitJointAt(job: committed);
 
                     var job = m_waveJobs[committed++];
@@ -363,7 +368,7 @@ public sealed partial class RenderGraphRuntime {
     // schedule order; the groups run side by side as the partitions of one fork, the heaviest (by their latest
     // recordings) first, so the longest group starts at once, and groups too light to pay for a partition of their own
     // share one (WaveRecording.Group).
-    private void RecordWave() {
+    private void RecordWave(IGpuSubmissionFence? producer) {
         var jobs = m_waveJobs.Count;
 
         if (jobs == 0) {
@@ -396,14 +401,29 @@ public sealed partial class RenderGraphRuntime {
         recording.ForkingThread = Environment.CurrentManagedThreadId;
         RenderRecordWork.Process.Wave(partitions: partitions);
         try {
-            ForkFrame(body: recording, partitions: partitions);
+            ForkFrame(body: recording, partitions: partitions, producer: producer);
         } finally {
             recording.Release();
         }
-        EmitWave();
     }
     // Runs a fork of the frame class across the job pool, or its partitions in order on this thread with no pool.
-    private void ForkFrame(IJobPartitions body, int partitions) {
+    // Cross a wave boundary or a cut only after the producer has committed. Its
+    // deferred submission can then leave the host while the next partitions run.
+    private void ForkFrame(IJobPartitions body, int partitions, IGpuSubmissionFence? producer) {
+        if (producer is { ReachedQueue: false }) {
+            RenderRecordWork.Process.HandedOff();
+            if (partitions > 1 && m_jobs is { Serial: false } jobs) {
+                var fork = default(JobPool.ForkOperation);
+                jobs.Open(body: body, partitions: partitions, jobClass: JobClass.Frame, fork: ref fork);
+                try {
+                    producer.HandOff();
+                } finally {
+                    jobs.Join(ref fork);
+                }
+                return;
+            }
+            producer.HandOff();
+        }
         if (m_jobs is { } pool) {
             pool.Fork(body: body, jobClass: JobClass.Frame, partitions: partitions);
             return;
@@ -412,12 +432,26 @@ public sealed partial class RenderGraphRuntime {
             body.Run(partition: partition);
         }
     }
-    // Emits the lanes the wave's recordings left (ShaderPipelineRenderNode.EmitLane) as one fork: every recording has
-    // decided all its passes, so a lane reads nothing another lane or a recording writes, and lanes of nodes that share a
-    // recording domain run side by side too. The heaviest lanes (by their last emissions) go first.
-    private void EmitWave() => ForkEmission(lanes: m_waveEmission.Collect(jobs: m_waveJobs));
-    // Forks the lanes the wave's emission collected, in partitions that each pay for their fork.
-    private void ForkEmission(int lanes) {
+    // A list cut out of a run is outside every joint. Leave the last such node and
+    // its readers to the second fork, so the device can run the producer in parallel.
+    // A single view keeps one fork. All decisions precede both forks, and only a
+    // committed prefix (including every tail of a joint) can supply the fence.
+    private int EmissionCut() {
+        var cut = m_waveJobs.Count;
+        var producer = false;
+        for (var job = 0; job < m_waveJobs.Count; job++) {
+            var node = m_waveJobs[job].Node;
+            if (node.EmitLanes == 0 || !node.EmitsApart) { continue; }
+            if (producer) { cut = job; }
+            producer = true;
+        }
+        return cut;
+    }
+
+    private void EmitWave(int first, int end, IGpuSubmissionFence? producer) =>
+        ForkEmission(lanes: m_waveEmission.Collect(jobs: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(m_waveJobs)[first..end]), producer: producer);
+
+    private void ForkEmission(int lanes, IGpuSubmissionFence? producer = null) {
         var emission = m_waveEmission;
 
         if (lanes == 0) {
@@ -426,7 +460,8 @@ public sealed partial class RenderGraphRuntime {
         emission.ForkingThread = Environment.CurrentManagedThreadId;
         RenderRecordWork.Process.Lanes(lanes: lanes);
         try {
-            ForkFrame(body: emission, partitions: emission.Cut(limit: ((m_jobs is { Serial: false } pool) ? pool.Workers.Count : 1)));
+            var partitions = emission.Cut(limit: ((m_jobs is { Serial: false } pool) ? pool.Workers.Count : 1));
+            ForkFrame(body: emission, partitions: partitions, producer: producer);
         } finally {
             emission.Release();
         }
@@ -633,7 +668,7 @@ public sealed partial class RenderGraphRuntime {
         public int ForkingThread;
 
         // Gathers the jobs' lanes and orders them heaviest first; returns the partition count.
-        public int Collect(List<WaveJob> jobs) {
+        public int Collect(ReadOnlySpan<WaveJob> jobs) {
             var count = 0;
 
             foreach (var job in jobs) {

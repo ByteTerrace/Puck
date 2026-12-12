@@ -957,12 +957,9 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
         get {
             lock (m_gate) {
                 if (m_disposed) { return false; }
-                if (m_region.OwesMoves || m_region.OwesCarry) { return true; }
-                if (m_freeUploadSlots.Count == UploadSlots) { return false; }
-                // A slot comes back once the upload that recorded into it has completed; this read polls for it, so it
-                // answers without waiting for the next service.
-                m_retired.Poll(timeline: m_device.Services.QueueSubmitter.Timeline, release: static replaced => replaced.Dispose());
-                return (m_freeUploadSlots.Count < UploadSlots);
+                // Service and RecordOwed reclaim slots on the submitter. A readiness read on a worker must
+                // never checkpoint the queue or dispose the objects that checkpoint releases.
+                return m_region.OwesMoves || m_region.OwesCarry || m_freeUploadSlots.Count < UploadSlots;
             }
         }
     }

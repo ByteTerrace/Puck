@@ -353,6 +353,8 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         entry.ObserveDrawn(tables: tables);
 
         return (
+            // A still view must get another upload to replace a missing layer and finish its redraw.
+            tables.ShadowsStand &&
             !entry.Picker.Pending &&
             !entry.DiagnosticPicker.Pending &&
             (entry.RenderedBindings == entry.Bindings) &&

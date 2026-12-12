@@ -17,7 +17,7 @@ public interface IGpuSubmissionFence : IDisposable {
     /// ran.</exception>
     bool IsSignaled { get; }
     /// <summary>Gets whether the submission armed with this fence has reached the queue, so what it recorded runs or
-    /// has run: <see langword="false"/> while an open batch still defers it and once its hand-over failed before the
+    /// has run: <see langword="false"/> while it is deferred or being submitted and once its hand-over failed before the
     /// queue took it (abandoned, until a <see cref="Wait"/> reports that); <see langword="true"/> once it is on the queue,
     /// and when none is outstanding. A caller that acts for a deferred submission after its batch's flush (a shared
     /// signal, a publication) asks its own fence, never whether the flush itself succeeded, since an earlier hand-over
@@ -25,7 +25,10 @@ public interface IGpuSubmissionFence : IDisposable {
     bool ReachedQueue { get; }
 
     /// <summary>Blocks until the last submission armed with this fence has retired on the GPU, then re-arms the
-    /// fence for reuse. A no-op when no submission is outstanding (never armed, or already waited).</summary>
+    /// fence for reuse. The submitter sends deferred work first. A wait during that hand-off or from a worker
+    /// unable to send pending work fails immediately with the submission's owner. A no-op when no submission
+    /// is outstanding (never armed, or already waited).</summary>
+    /// <exception cref="InvalidOperationException">The submission is pending and this thread cannot send it.</exception>
     /// <exception cref="DeviceLostException">The device was lost.</exception>
     /// <exception cref="GpuSubmissionAbandonedException">The submission never reached the queue, so nothing it recorded
     /// ran; the fence is drained for reuse.</exception>
@@ -46,5 +49,6 @@ public interface IGpuSubmissionFence : IDisposable {
     /// queue, so a thread that sleeps on that signal while the batch is open hands it off first, or it sleeps behind
     /// its own work. It never blocks on the GPU.</summary>
     /// <exception cref="DeviceLostException">The device was lost.</exception>
+    /// <exception cref="InvalidOperationException">The submission is pending and this thread cannot send it.</exception>
     void HandOff();
 }

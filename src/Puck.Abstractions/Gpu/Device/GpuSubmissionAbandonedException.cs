@@ -17,5 +17,8 @@ public sealed class GpuSubmissionAbandonedException : Exception {
     /// <param name="innerException">The hand-off's failure, when the caller's wait was what handed the batch over; or
     /// <see langword="null"/>.</param>
     public GpuSubmissionAbandonedException(Exception? innerException) :
-        base(message: "The submission never reached the queue: its batch's hand-off failed, so nothing it recorded ran.", innerException: innerException) { }
+        this("The submission", innerException) { }
+
+    internal GpuSubmissionAbandonedException(string owner, Exception? innerException) :
+        base(message: $"{owner} never reached the queue. Nothing it recorded ran.", innerException: innerException) { }
 }

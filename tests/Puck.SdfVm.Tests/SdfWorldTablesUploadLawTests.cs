@@ -1000,7 +1000,7 @@ public sealed partial class SdfWorldTablesUploadLawTests {
             Gpu = new UploadModelGpu(clock: m_clock) {
                 DescriptorHeap = heap,
                 MemoryProfile = profile,
-                DestinationPages = (part, _) => part == "mesh-region" ? meshPages : null,
+                DestinationPages = (name, _) => name.Part == "mesh-region" ? meshPages : null,
             };
             m_selector = selector;
             m_programWordReserve = programWordReserve;

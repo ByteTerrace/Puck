@@ -486,7 +486,7 @@ public sealed partial class SdfWorldTables : IDisposable {
                 part: "commands",
                 index: slot
             )));
-            m_frameFences[slot] = scope.Own(created: gpu.QueueSubmitter.CreateSubmissionFence());
+            m_frameFences[slot] = scope.Own(created: gpu.QueueSubmitter.CreateSubmissionFence(NameOf(part: "upload", index: slot)));
         }
         CreateUploadTimestamps(scope: scope);
         // The background GPU work records and submits through the device's own services: its submissions are no upload

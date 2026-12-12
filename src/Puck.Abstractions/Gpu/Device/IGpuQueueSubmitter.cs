@@ -43,13 +43,15 @@ public interface IGpuQueueSubmitter {
     /// <param name="commandBufferHandles">The command buffer handles to submit.</param>
     void SubmitAndWait(ReadOnlySpan<nint> commandBufferHandles);
     /// <summary>Opens a batch: the submissions made until <see cref="FlushBatch"/> are deferred and reach the queue
-    /// together. Opening an open batch keeps it open.</summary>
+    /// together. Only the thread opening the batch can submit, split or close it. Opening it again on
+    /// that thread keeps it open.</summary>
     void BeginBatch();
     /// <summary>Hands the batch's deferred submissions to the queue, in their order, and closes it; a closed batch with
     /// nothing deferred does nothing.</summary>
     void FlushBatch();
     /// <summary>Creates a reusable submission fence on the bound device, for the fenced
     /// <see cref="Submit(ReadOnlySpan{nint}, IGpuSubmissionFence)"/> overload.</summary>
-    /// <returns>The created fence (unsignaled; waiting before any fenced submit is a no-op).</returns>
-    IGpuSubmissionFence CreateSubmissionFence();
+    /// <param name="name">The owner and slot to identify in a failed submission or stalled wait.</param>
+    /// <returns>The created fence. Waiting before any fenced submit is a no-op.</returns>
+    IGpuSubmissionFence CreateSubmissionFence(GpuObjectName name = default);
 }

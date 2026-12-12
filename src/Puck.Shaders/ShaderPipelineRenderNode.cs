@@ -862,7 +862,7 @@ public sealed partial class ShaderPipelineRenderNode : ICaptureRequestTarget, ID
                 var slot = m_slots[index];
 
                 // A node's first build made them off the frame thread.
-                slot.Fence ??= (built.TakeFence(slot: index) ?? m_gpu.QueueSubmitter.CreateSubmissionFence());
+                slot.Fence ??= (built.TakeFence(slot: index) ?? m_gpu.QueueSubmitter.CreateSubmissionFence(new(m_name, "frame", index: index)));
                 slot.Commands ??= (built.TakeCommands(slot: index) ?? CommandsOf(
                     gpu: m_gpu,
                     owner: m_name,

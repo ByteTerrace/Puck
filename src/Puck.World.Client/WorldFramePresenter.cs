@@ -756,7 +756,9 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
         // A delivery that moved no part the facets read (a views row) keeps them, and with them every reader keyed on them.
         if (posesMoved || (codeRevision != m_builtCodeRevision)) { m_facets.Forget(); }
         m_facetFrames = frames;
-        var facets = m_facets.Of(document: definition, build: () => WorldPrototypeFacets.Derive(
+        var facets = FacetsOf(definition);
+
+        WorldPrototypeFacets.DerivedFacets FacetsOf(WorldDefinition definition) => m_facets.Of(document: definition, build: () => WorldPrototypeFacets.Derive(
             definition: definition,
             derivedFaceBase: WorldPlacementPolicy.DerivedFaceBase(definition: m_client.Definition),
             seating: m_client.Definition,

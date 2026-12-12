@@ -20,6 +20,20 @@ public sealed unsafe class VulkanPresentWaitLawTests {
     private const ulong Bound = 50_000_000UL;
 
     [Fact]
+    public void ARefusedPresentCannotSendTheFrameSlotBackToTheDriverToWait() {
+        var device = new VulkanDeviceCommands(17, Procedures(), deviceFaultEnabled: false);
+        using var logical = new VulkanLogicalDevice(device, default, new VkQueue(familyIndex: 0, handle: 31), new VkQueue(familyIndex: 0, handle: 32), new LogicalApi());
+        var presenter = new VulkanFramePresenter(new PresentationApi { SubmitResult = VkResult.ErrorOutOfDeviceMemory });
+        var resources = new VulkanCommandResources(device, [41], 40, new CommandResourcesApi());
+        using var frame = new VulkanFrameSynchronization(device, 50, 51, [52], new SignaledFences());
+        var swapchain = new VulkanSwapchain(60, device, default(DisplayOutput), 8, 8, 2, new SwapchainApi());
+
+        Assert.Throws<VulkanException>(() => presenter.Present(resources, frame, logical, _ => { }, swapchain));
+        Assert.Contains("ErrorOutOfDeviceMemory", Assert.Throws<InvalidOperationException>(() => frame.WaitForInFlightFence()).Message);
+        Assert.Throws<InvalidOperationException>(() => frame.WaitForInFlightFence(timeout: 0));
+    }
+
+    [Fact]
     public void APresentThatNeverDisplaysCostsTheQueueWaitABoundedRunAndThenOnlyPolls() {
         var diagnostics = new RecordingEngineDiagnostics(onlySource: "Puck.Vulkan");
         using var capture = EngineDiagnostics.Capture(sink: diagnostics);
@@ -27,7 +41,7 @@ public sealed unsafe class VulkanPresentWaitLawTests {
         using var logical = new VulkanLogicalDevice(device, default, new VkQueue(familyIndex: 0, handle: 31), new VkQueue(familyIndex: 0, handle: 32), new LogicalApi());
         var sync = new SignaledFences();
         var api = new PresentationApi();
-        var presenter = new VulkanFramePresenter(framePresentationApi: api, frameSynchronizationApi: sync);
+        var presenter = new VulkanFramePresenter(framePresentationApi: api);
         var resources = new VulkanCommandResources(device, [41], 40, new CommandResourcesApi());
         var frame = new VulkanFrameSynchronization(device, 50, 51, [52], sync);
         var swapchain = new VulkanSwapchain(60, device, default(DisplayOutput), 8, 8, 2, new SwapchainApi());
@@ -96,7 +110,8 @@ public sealed unsafe class VulkanPresentWaitLawTests {
 
             return VkResult.Success;
         }
-        public VkResult Submit(VulkanFrameSubmitRequest request) => VkResult.Success;
+        public VkResult SubmitResult { get; init; } = VkResult.Success;
+        public VkResult Submit(VulkanFrameSubmitRequest request) => SubmitResult;
         public VkResult Submit(VulkanDeviceCommands device, nint graphicsQueueHandle, nint commandBufferHandle, nint fenceHandle) => throw new NotSupportedException();
         public bool SupportsPresentWait(VulkanDeviceCommands device) => true;
         public VkResult WaitForPresent(VulkanDeviceCommands device, nint swapchainHandle, ulong presentId, ulong timeoutNanoseconds) {

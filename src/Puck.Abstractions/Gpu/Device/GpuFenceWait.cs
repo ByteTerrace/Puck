@@ -140,6 +140,7 @@ public static class GpuFenceWait {
             ? $"; it reads {value}, unmoved for {stillFor.TotalSeconds:0} s"
             : string.Empty);
 
-        return $"[gpu: thread '{Thread.CurrentThread.Name ?? Environment.CurrentManagedThreadId.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)}' has waited {waited.TotalSeconds:0} s on {fence}{progress}. The device reports no removal, so the wait goes on]";
+        var owner = GpuFenceBlocking.Current is { } queued ? $" queued by {queued.Describe()}" : string.Empty;
+        return $"[gpu: thread '{Thread.CurrentThread.Name ?? Environment.CurrentManagedThreadId.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)}' has waited {waited.TotalSeconds:0} s on {fence}{owner}{progress}. The device reports no removal, so the wait goes on. Site {GpuFenceBlocking.SiteNow()}]";
     }
 }

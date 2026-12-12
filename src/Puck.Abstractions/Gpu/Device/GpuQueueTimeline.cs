@@ -19,7 +19,7 @@ public abstract class GpuQueueTimeline : IDisposable {
 
     /// <summary>Gets whether a value is taken and its signal not yet on the queue: work that signals this timeline, which
     /// would put a larger value ahead of it, waits until it is.</summary>
-    protected bool Signaling { get; private set; }
+    internal bool Signaling { get; private set; }
 
     /// <summary>Queues a backend operation that signals this timeline. The operation must order its signal after
     /// every earlier signal and arrange a dependency before later queue work, and signal no other value of this

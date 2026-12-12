@@ -1,5 +1,6 @@
 using Puck.Vulkan.Bindings;
 using Puck.Vulkan.Interfaces;
+using Puck.Vulkan.Messages;
 
 namespace Puck.Vulkan.Interop;
 
@@ -12,13 +13,15 @@ public sealed class VulkanFrameSynchronization : IDisposable {
 
     private bool m_disposed;
     private nint[] m_renderFinishedSemaphoreHandles;
+    // The factory creates this fence signaled. From its first reset only an accepted submit can
+    // make it waitable again. The raw handle remains available for destruction after refusal.
+    private readonly nint m_inFlightFence;
+    private VkResult? m_submission = VkResult.Success;
 
     /// <summary>Gets the command table of the logical device that owns the primitives.</summary>
     public VulkanDeviceCommands Device { get; }
     /// <summary>Gets the native <c>VkSemaphore</c> handle signaled when an acquired image becomes available, or zero once disposed.</summary>
     public nint ImageAvailableSemaphoreHandle { get; private set; }
-    /// <summary>Gets the native <c>VkFence</c> handle signaled when the frame's submitted work completes, or zero once disposed.</summary>
-    public nint InFlightFenceHandle { get; private set; }
     /// <summary>Gets the native <c>VkSemaphore</c> handles signaled when rendering to each swapchain image completes. Empty once disposed.</summary>
     public IReadOnlyList<nint> RenderFinishedSemaphoreHandles => m_renderFinishedSemaphoreHandles;
 
@@ -69,7 +72,7 @@ public sealed class VulkanFrameSynchronization : IDisposable {
 
         Device = device;
         ImageAvailableSemaphoreHandle = imageAvailableSemaphoreHandle;
-        InFlightFenceHandle = inFlightFenceHandle;
+        m_inFlightFence = inFlightFenceHandle;
         m_renderFinishedSemaphoreHandles = renderFinishedSemaphoreHandles;
         m_frameSynchronizationApi = frameSynchronizationApi;
     }
@@ -95,23 +98,45 @@ public sealed class VulkanFrameSynchronization : IDisposable {
         ImageAvailableSemaphoreHandle = 0;
         m_frameSynchronizationApi.DestroyFence(
             device: Device,
-            fenceHandle: InFlightFenceHandle
+            fenceHandle: m_inFlightFence
         );
-        InFlightFenceHandle = 0;
         m_disposed = true;
     }
-    /// <summary>Waits for the in-flight fence to become signaled, however long the device takes (<see cref="VulkanFenceWait"/>).</summary>
+    // The caller has already acquired the queue, which can itself throw while flushing a batch.
+    // Keep reset, submit and publication together for both the present poll and the frame-ring wait.
+    internal VkResult Submit(IVulkanFramePresentationApi api, nint queue, nint command, nint finished) {
+        ObjectDisposedException.ThrowIf(m_disposed, this);
+        m_submission = null;
+        m_frameSynchronizationApi.ResetFence(device: Device, fenceHandle: m_inFlightFence)
+            .ThrowIfFailed(device: Device, operation: "vkResetFences");
+        var result = api.Submit(new VulkanFrameSubmitRequest(
+            CommandBufferHandle: command, Device: Device, FenceHandle: m_inFlightFence,
+            GraphicsQueueHandle: queue, ImageAvailableSemaphoreHandle: ImageAvailableSemaphoreHandle,
+            RenderFinishedSemaphoreHandle: finished
+        ));
+        m_submission = result;
+        return result;
+    }
+    /// <summary>Waits for an accepted presentation or the initial signaled fence.</summary>
+    /// <param name="timeout">The poll bound in nanoseconds. Omit for the frame-ring wait through <see cref="VulkanFenceWait"/>.</param>
     /// <returns><see cref="VkResult.Success"/> if the fence became signaled, <see cref="VkResult.ErrorDeviceLost"/> if the driver reported the device lost, or another error code.</returns>
     /// <exception cref="ObjectDisposedException">The synchronization object has been disposed.</exception>
-    public VkResult WaitForInFlightFence() {
+    /// <exception cref="InvalidOperationException">The presentation has no signal on the queue.</exception>
+    public VkResult WaitForInFlightFence(ulong? timeout = null) {
         ObjectDisposedException.ThrowIf(
             condition: m_disposed,
             instance: this
         );
+        if (m_submission != VkResult.Success) {
+            throw new InvalidOperationException($"No queued signal for Vulkan presentation fence 0x{m_inFlightFence:X} (submit {m_submission?.ToString() ?? "did not return"}).");
+        }
+        if (timeout is { } bound) {
+            return m_frameSynchronizationApi.WaitForFence(device: Device, fenceHandle: m_inFlightFence, timeout: bound);
+        }
         return VulkanFenceWait.Wait(
             api: m_frameSynchronizationApi,
             device: Device,
-            fenceHandle: InFlightFenceHandle
+            fenceHandle: m_inFlightFence
         );
     }
 }

@@ -621,7 +621,7 @@ public sealed class SdfGpuWork : IDisposable {
         for (var slot = 0; (slot < SlotCount); slot++) {
             m_slots[slot] = new Slot(
                 Commands: scope.Own(created: gpu.CommandPoolFactory.Create(name: new GpuObjectName(index: slot, owner: name, part: "gpu-work"))),
-                Fence: scope.Own(created: gpu.QueueSubmitter.CreateSubmissionFence()),
+                Fence: scope.Own(created: gpu.QueueSubmitter.CreateSubmissionFence(new(name, "gpu-work", index: slot))),
                 Lease: new SlotReadback(index: slot, owner: this),
                 FirstStamp: (uint)(StampsPerSlot * slot)
             );

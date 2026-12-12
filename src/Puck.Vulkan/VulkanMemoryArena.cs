@@ -17,10 +17,8 @@ namespace Puck.Vulkan;
 /// valid), and retires the arena, which then binds and maps nothing. Thread-safe.
 /// <para>A sparse buffer's pages (<see cref="PlacePages"/>, <see cref="VulkanGpuMappedBuffer"/>) come from blocks of
 /// their own, of <see cref="PageBlockBytes"/> each, kept apart from bound resources so that a resource that never moves
-/// cannot pin a block whose pages a shrinking buffer gives back. What such a buffer lets go of while the device may
-/// still bind or read it (its pages, and the buffer itself) waits in the arena's sparse retirement
-/// (<see cref="RetireSparse"/>), released once the device's timeline passes the value it was retired behind, and at
-/// the latest by <see cref="FreeAll"/>.</para>
+/// cannot pin a block whose pages a shrinking buffer gives back. The submission batch holds both the buffer and
+/// its old pages until the device timeline certifies their release (<see cref="GpuBufferMappings{T}"/>).</para>
 /// </summary>
 public sealed unsafe class VulkanMemoryArena {
     /// <summary>The bytes of a shared block.</summary>
@@ -44,7 +42,7 @@ public sealed unsafe class VulkanMemoryArena {
 
     private readonly VulkanDeviceCommands m_device;
 
-    // Guards the slices, the blocks' handles, the sparse retirement and whether the arena retired. It is never held across a
+    // Guards the slices, the blocks' handles and whether the arena retired. It is never held across a
     // call into a pool: a pool's callbacks (a block's allocation and free, a placement's bind) take it for their own writes
     // while the pool's lock, or none, is held, so the one lock order is a pool's lock, then this gate, and a block
     // allocation, which runs off the pool's lock and may run on the provisioning thread, holds up no bind or release.
@@ -58,11 +56,6 @@ public sealed unsafe class VulkanMemoryArena {
     private readonly GpuMemoryPool<BlockKey, (nint Memory, nint Mapped)> m_pool;
     // The blocks kept for sparse buffers' pages, of PageBlockBytes each.
     private readonly GpuMemoryPool<BlockKey, (nint Memory, nint Mapped)> m_pages;
-    // What sparse buffers let go of behind a binding the queue has yet to run (RetireSparse), by the device timeline's
-    // value, and what could not be given a value because the timeline no longer certifies any, which only FreeAll
-    // releases. Under the gate.
-    private readonly GpuRetirementQueue<Action> m_sparseRetiring = new();
-    private readonly List<Action> m_sparseStranded = [];
 
     // Each bound resource's placement and the name its family holds in the device's counts, by its handle and whether it
     // is an image: a buffer and an image may share a handle value, as a layer that wraps handles (RenderDoc) hands them
@@ -132,37 +125,6 @@ public sealed unsafe class VulkanMemoryArena {
     public void ReturnPages(VulkanPagePlacement pages) {
         if (pages.Name != 0) { _ = m_device.Memory?.CountUnplaced(token: pages.Name); }
         m_pages.Return(placement: pages.Placement);
-    }
-    /// <summary>Holds what a sparse buffer let go of until the device's timeline passes a value: the pages a binding
-    /// took out of the buffer, or the buffer itself. Called by the device's sparse issue
-    /// (<see cref="VulkanLogicalDevice.QueueSparse"/>), with values in the order the timeline gave them.</summary>
-    /// <param name="after">The timeline value the release waits for, or <see langword="null"/> when the timeline could
-    /// give none (a binding of unknown outcome, a lost device): the release then runs at <see cref="FreeAll"/>.</param>
-    /// <param name="release">What releases it.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="release"/> is <see langword="null"/>.</exception>
-    public void RetireSparse(ulong? after, Action release) {
-        ArgumentNullException.ThrowIfNull(argument: release);
-
-        lock (m_gate) {
-            if (after is { } value) { m_sparseRetiring.Retire(after: value, item: release); } else { m_sparseStranded.Add(item: release); }
-        }
-    }
-    /// <summary>Gets whether <see cref="RetireSparse"/> holds anything behind a timeline value, which
-    /// <see cref="ReleaseSparse"/> then releases once the timeline passes it.</summary>
-    public bool HoldsSparseRetirements {
-        get {
-            lock (m_gate) { return (m_sparseRetiring.Count > 0); }
-        }
-    }
-    /// <summary>Releases what <see cref="RetireSparse"/> holds behind values the device's timeline has passed. Called by
-    /// the device's sparse issue, which passes it the timeline's completed value.</summary>
-    /// <param name="completed">The timeline's completed value.</param>
-    public void ReleaseSparse(ulong completed) {
-        List<Action>? ready = null;
-
-        lock (m_gate) { m_sparseRetiring.Release(completed: completed, release: item => (ready ??= []).Add(item: item)); }
-        // Outside the gate: a release returns pages to their pool, which is never called under the gate.
-        foreach (var release in (ready ?? [])) { release(); }
     }
 
     /// <summary>Binds a buffer or an image to memory of a type: at an offset of a block with room, or of a new block.</summary>
@@ -245,15 +207,6 @@ public sealed unsafe class VulkanMemoryArena {
     /// <summary>Unmaps and frees every block once, as the device is torn down, and retires the arena. A second call
     /// does nothing.</summary>
     public void FreeAll() {
-        List<Action> held = [];
-
-        lock (m_gate) {
-            // Everything a sparse buffer still waits to let go of goes now: the device runs nothing more.
-            m_sparseRetiring.Release(completed: ulong.MaxValue, release: held.Add);
-            held.AddRange(collection: m_sparseStranded);
-            m_sparseStranded.Clear();
-        }
-        foreach (var release in held) { release(); }
         // Retired before any block is freed, so TryMapped hands out no pointer into a block being freed.
         lock (m_gate) { m_retired = true; }
         _ = m_pages.FreeAll();
