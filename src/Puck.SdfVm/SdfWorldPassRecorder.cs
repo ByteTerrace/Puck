@@ -32,7 +32,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     // counts each mirror ray, as a texel with its reads as steps, by what it answered, and the pixels it answers from them
     // with their re-aimed reads (SdfWorldPackage.ReflectionOutcomes).
     public IReadOnlyList<string> WorkDetails(in FrameContext context) => m_part switch {
-        SdfWorldPackage.Parts.Views => m_view.Residency.SkyDetails.Labels,
+        SdfWorldPackage.Parts.Views => ViewDetails(),
         SdfWorldPackage.Parts.Surface => SurfaceDetails,
         SdfWorldPackage.Parts.ViewsProbes => ProbeDetails,
         SdfWorldPackage.Parts.ViewsReflections => SdfWorldPackage.ReflectionOutcomes,
@@ -41,6 +41,23 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         SdfWorldPackage.Parts.ViewsBins => BinDetails,
         _ => [],
     };
+
+    // Views counts reflected sky layers at their normal indices but never draws a sky field run.
+    // Its first three rows count binned probe queries and scans, as steps in sdf-pixel-entry.
+    private IReadOnlyList<string>? m_skyLabels;
+    private string[] m_viewDetails = [];
+    private IReadOnlyList<string> ViewDetails() {
+        var labels = m_view.Residency.SkyDetails.Labels;
+
+        if (!ReferenceEquals(labels, m_skyLabels)) {
+            m_viewDetails = [.. labels];
+            m_viewDetails[0] = "shared-rank-hits";
+            m_viewDetails[1] = "slot-fallbacks";
+            m_viewDetails[2] = "repeated-list-scans";
+            m_skyLabels = labels;
+        }
+        return m_viewDetails;
+    }
 
     // The surface pass's rate survey (SdfSurfaceRateDetail, sdf-views-rate.hlsli): the tiles it surveyed as steps and the hit
     // pixels that read the history as texels; then its occlusion jobs and its shadow jobs (SdfSurfaceAmbientDetail and

@@ -168,6 +168,7 @@
 #define SDF_SHADE_TILE_CLUSTER_WORDS        9u
 #define SDF_SHADE_TILE_SHARE_WORDS          68u
 #define SDF_SHADE_TILE_SHARED_LIGHTS        8u
+#define SDF_VIEWS_UNTILED_LIGHTS            32u
 #define SDF_VIEWS_FILTER_WORDS              4u
 #define SDF_VIEWS_REFLECTION_WORDS          4u
 #define SDF_REFLECTION_PIXEL_WORDS          2u

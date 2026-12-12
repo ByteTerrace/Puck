@@ -449,6 +449,7 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_SHADE_TILE_CLUSTER_WORDS", value: SdfWorldPackage.ShadeTileClusterWords);
         declarations.Count(name: "SDF_SHADE_TILE_SHARE_WORDS", value: SdfWorldPackage.ShadeTileShareWords);
         declarations.Count(name: "SDF_SHADE_TILE_SHARED_LIGHTS", value: SdfWorldPackage.ShadeTileSharedLights);
+        declarations.Count(name: "SDF_VIEWS_UNTILED_LIGHTS", value: SdfViewLights.UntiledLights);
         declarations.Count(name: "SDF_VIEWS_FILTER_WORDS", value: SdfWorldPackage.ViewsFilterWords);
         declarations.Count(name: "SDF_VIEWS_REFLECTION_WORDS", value: SdfWorldPackage.ViewsReflectionWords);
         declarations.Count(name: "SDF_REFLECTION_PIXEL_WORDS", value: SdfWorldPackage.ReflectionPixelWords);

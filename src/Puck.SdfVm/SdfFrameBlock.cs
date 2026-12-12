@@ -114,6 +114,8 @@ public static partial class SdfFrameBlock {
     private static readonly int OccluderMask = Offset(member: SdfWorldPackage.OccluderMask);
     private static readonly int DirectionalLightMask = Offset(member: SdfWorldPackage.DirectionalLightMask);
     private static readonly int RangedLightMask = Offset(member: SdfWorldPackage.RangedLightMask);
+    private static readonly int ViewBlendLights = Offset(member: SdfWorldPackage.ViewBlendLights);
+    private static readonly int ViewLightShares = Offset(member: SdfWorldPackage.ViewLightShares);
     private static readonly int Exposure = Offset(member: SdfWorldPackage.Exposure);
     private static readonly int LightScale = Offset(member: SdfWorldPackage.LightScale);
     private static readonly int StyleMode = Offset(member: SdfWorldPackage.StyleMode);
@@ -364,6 +366,9 @@ public static partial class SdfFrameBlock {
         }
 
         WriteUInt32(block: block, offset: OccluderCount, value: ((uint)occluders.Count));
+        WriteUInt32(block: block, offset: ViewBlendLights, value: unchecked((uint)shaded.SharedLights));
+        WriteUInt32(block: block, offset: (ViewBlendLights + sizeof(uint)), value: (uint)(shaded.SharedLights >> 32));
+        WriteUInt32(block: block, offset: ViewLightShares, value: shaded.SharedMask);
         for (var word = 0; (word < 4); word++) {
             WriteUInt32(block: block, offset: (OccluderMask + (word * sizeof(uint))), value: BitWords.Word32(mask: shaded.Occluders, word: word));
             WriteUInt32(block: block, offset: (DirectionalLightMask + (word * sizeof(uint))), value: BitWords.Word32(mask: shaded.Directional, word: word));

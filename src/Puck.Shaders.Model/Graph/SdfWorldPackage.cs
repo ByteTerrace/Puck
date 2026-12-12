@@ -113,6 +113,10 @@ public static partial class SdfWorldPackage {
     /// 128, one bit a light: the shading walk's ranged side (<c>SdfLightSidesRanged</c>), rim lights among them
     /// (<c>uint4</c>).</summary>
     public const string RangedLightMask = "rangedLightMask";
+    /// <summary>The untiled view's shared lights in walk order, four one-based byte indices per word.</summary>
+    public const string ViewBlendLights = "viewBlendLights";
+    /// <summary>The membership mask of <see cref="ViewBlendLights"/> in the view's light table.</summary>
+    public const string ViewLightShares = "viewLightShares";
     /// <summary>The pass-group value holding the view's exposure: the multiplier, per nit, its composite maps the
     /// luminance it shades to the display by before its display pass, and the display-referred terms (an ink line, the editor
     /// grid, an unbound screen's glass) are divided by (<c>float</c>).</summary>
@@ -498,6 +502,8 @@ public static partial class SdfWorldPackage {
         Value(name: OccluderMask, type: ShaderValueType.Uint4),
         Value(name: DirectionalLightMask, type: ShaderValueType.Uint4),
         Value(name: RangedLightMask, type: ShaderValueType.Uint4),
+        Value(name: ViewBlendLights, type: ShaderValueType.Uint2),
+        Value(name: ViewLightShares, type: ShaderValueType.Uint),
         Value(name: Exposure, type: ShaderValueType.Float),
         Value(name: LightScale, type: ShaderValueType.Float),
         Value(name: ShadePrograms, type: ShaderValueType.Uint),

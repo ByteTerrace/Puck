@@ -153,6 +153,11 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             float4 barycentric = ((sdfMeshSkinned(meshHit.record) || ((sdfMeshRecordWord(meshHit.record + SDF_MESH_FLAGS_WORD) & SDF_MESH_BEND_FLAG) != 0u))
                 ? sdfLoadVisibilityBarycentric(worldVisibilityRecord(p.pixel, p.viewIndex)) : float4(0.0, 0.0, 0.0, 0.0));
             sdfLayerFrame(meshHit, s.frameSlot, surfacePoint, normal, p.rayDirection, barycentric, layerPoint, layerNormal, layerRay, frameRotation, lanes);
+#if defined(SDF_SHADE_NO_PAINT)
+            SdfShadeBinding shadeBinding = sdfShadeBinding(material);
+            float paintCoverage = 0.0;
+            SdfMaterialData shadeMaterial = sdfMaterialLoad(material);
+#else
             // The paints draw on the albedo before the rest of the material is loaded, so none of it is live across their
             // shape dispatch.
             uint paintFirst;
@@ -169,6 +174,7 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             SdfMaterialData shadeMaterial = sdfMaterialLoad(material);
 
             shadeMaterial.albedo = paintedAlbedo;
+#endif
             SdfShadeStamp shadeStamp = sdfShadeStamp(shadeMaterial, surfacePoint, layerPoint, normal, p.rayDirection,
                 s.curvature, p.pixelFootprint * s.t, lanes, 0.0, 0.0, frameRotation, s.frameSlot, meshHit, barycentric, false, (float3x3)0);
             sdfShadeSet_paint_coverage(shadeStamp, paintCoverage);
@@ -185,7 +191,7 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             if (programmed) {
                 sdfShadeSurfacePhase(shadeBinding, shadeStamp, shadeMaterial, normal, revealed);
             } else {
-#if defined(SDF_VIEWS_OMIT_MATERIALS)
+#if defined(SDF_VIEWS_OMIT_MATERIALS) || defined(SDF_SHADE_NO_LAYERS)
                 revealed = 0.0;
 #else
                 applyInset(layerPoint, layerNormal, layerRay, material, shadeMaterial);
@@ -194,7 +200,9 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
                     lanes, 0.0, material, shadeMaterial, revealed);
 #endif
             }
+#if !defined(SDF_SHADE_NO_EMISSIVE_LANE)
             sdfApplyEmissiveLane(lanes, shadeMaterial);
+#endif
             // The emission as this view shows it, before the shade and a program's compose read it: the share of the
             // view's exposure the material's emissive adaptation follows.
             shadeMaterial.emissive *= sdfEmissionAdaptationGain(shadeMaterial.emissive, passGroup.exposure, sdfMaterialEmissiveAdaptation(material));
@@ -208,7 +216,9 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             sdfViewsSurfaceShadows(p, s);
 #if defined(SDF_VIEWS_BINNED)
             lights = sdfViewsTileLights(p, true, true, surfacePoint, s.t);
+#if !defined(SDF_SHADE_UNTILED)
             uint lightRun = sdfViewsTileRun(p, lights);
+#endif
 #else
             uint lightRun = lights.offset;
 #endif
@@ -361,6 +371,16 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             // list, so the walk and the lights it reads are the wave's, never a lane's.
             SDF_SHADE_LIGHT_SIDES
             for (uint sides = SdfLightSidesDirectional; sides <= SdfLightSidesRanged; sides++) {
+#if defined(SDF_SHADE_UNTILED)
+                // Every lane walks the same word. Tile masks still narrow analytic occluders above.
+                uint bits = sdfLightMaskWord(sides, 0u);
+                [loop]
+                while (bits != 0u) {
+                    uint index = sdfLightTakeBit(bits);
+
+                    light = sdfLightSourceOf(index, sdfLights[index], sdfLightSelectedRank(index, sides));
+                    if (!sdfLightOnSide(light, sides)) continue;
+#else
                 SdfLightVisits visits = sdfLightVisitsStart(lights, lightRun);
 
                 [loop]
@@ -370,6 +390,7 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
                     [loop]
                     while (sdfLightNext(walk, light, sides)) {
                         if (!sdfLightOnSide(light, sides) || !sdfLightVisitTakes(visits, walk, light)) continue;
+#endif
                         SdfLightResponse response = sdfShadeLightPhase(shadeBinding, shadeStamp, shadeCarry, light, shadeSurface);
 
                         lit += response.diffuse;
@@ -377,8 +398,10 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
                         specular += response.specular;
                         attenuation *= response.attenuation;
                         linework = max(linework, response.linework);
+#if !defined(SDF_SHADE_UNTILED)
                     }
                     if (sdfLightVisitsDone(visits)) break;
+#endif
                 }
             }
 #endif
