@@ -159,11 +159,11 @@ public sealed class WindowHostPresentation {
         var decision = PresentPacingPolicy.Resolve(
             requestedHertz: requestedHertz,
             timing: displayTiming,
-            unbounded: m_options.UnboundedPresentation
+            unbounded: m_presentPacing.Unbounded
         );
         var grid = PresentPacingPolicy.GridHertz(decision: decision, timing: displayTiming);
-        // A throughput run removes the wait. Keep the display's ordinary budget for lighting and render scale.
-        var budget = (m_options.UnboundedPresentation
+        // An unbounded window removes the wait. Keep the display's ordinary budget for lighting and render scale.
+        var budget = (m_presentPacing.Unbounded
             ? PresentPacingPolicy.Resolve(requestedHertz: requestedHertz, timing: displayTiming).TargetHertz
             : decision.TargetHertz);
 
@@ -594,7 +594,7 @@ public sealed class WindowHostPresentation {
                                     Tick: iteration.Tick,
                                     TargetHeight: height,
                                     TargetWidth: width
-                                ) { UnboundedPresentation = (m_options.UnboundedPresentation && !tickLocked) };
+                                ) { UnboundedPresentation = (m_presentPacing.Unbounded && !tickLocked) };
                                 // A locked tick owes a rendered frame before the next tick may advance.
                                 var produced = m_timeline.Produce(root: m_root, context: in frameContext);
                                 var surface = (m_replacementOwed ? produced.Surface.ReplacingShown() : produced.Surface);

@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
 using Puck.Hosting.Telemetry;
+using Puck.Launcher;
 using Puck.Shaders;
 
 namespace Puck.World;
@@ -23,7 +24,9 @@ namespace Puck.World;
 /// <param name="settings">The optional render settings, which state the render scale in force.</param>
 /// <param name="measurement">The source of the World's settled measurement state, asked when printing or capturing;
 /// <see langword="null"/> prints <see cref="MeasurementState.Unknown"/>.</param>
-public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDeviceProfileState? deviceProfile = null, WorldRenderSettings? settings = null, Func<IMeasurementState?>? measurement = null) : IDisposable {
+/// <param name="pacing">The window's pacing control, which each readout asks how presentation was paced over the window it
+/// covers; <see langword="null"/> on a host with no window, whose readouts then say nothing of pacing.</param>
+public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDeviceProfileState? deviceProfile = null, WorldRenderSettings? settings = null, Func<IMeasurementState?>? measurement = null, PresentPacingControl? pacing = null) : IDisposable {
     /// <summary>The time between adapter readings; short enough that a window of a few dozen frames holds some.</summary>
     public static readonly TimeSpan AdapterSampleInterval = TimeSpan.FromMilliseconds(milliseconds: 100);
 
@@ -394,6 +397,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
             var spans = new List<(string Name, double Start, double End, double Sum)>();
 
             text.Append(value: '\n').Append(value: ClockLine(runtime: runtime, frames: 1));
+            text.Append(value: PacingLine(pacing: PacingOver(runtime: runtime, frames: 1)));
 
             for (var index = 0; (index < runtime.Instances.Instances.Count); index++) {
                 if (runtime.Producer(instance: index) is not null) { continue; }
@@ -480,8 +484,10 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
 
         if ((m_operator || m_recording) && (probe?.Root?.Runtime is { } runtime)) {
             var fold = (all ? null : new IdleFold());
+            var window = WindowOf(runtime: runtime);
 
             text.Append(value: '\n').Append(value: ClockLine(runtime: runtime, frames: WindowFrames(runtime: runtime)));
+            AppendPacing(text: text, runtime: runtime, window: window);
             for (var index = 0; (index < runtime.Instances.Instances.Count); index++) {
                 if (runtime.Producer(instance: index) is not null) { continue; }
                 var node = runtime.Node(instance: index);
@@ -508,11 +514,11 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
                             continue;
                         }
                     }
-                    text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{name}/{timing.Pass}: per-submission={timing.Milliseconds:0.000} ms per-presented-frame={timing.PerFrameMs:0.000} ms samples={timing.Samples} frames={node.TimingWindowFrames} submission={node.LatestTimingSubmission} lastSubmission={timing.LastSubmission} {state} max-submission={timing.MaxMilliseconds:0.000} ms maxFrame={timing.MaxFrame}");
+                    text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{name}/{timing.Pass}: per-submission={timing.Milliseconds:0.000} ms median-submission={timing.MedianMilliseconds:0.000} ms per-presented-frame={timing.PerFrameMs:0.000} ms samples={timing.Samples} frames={node.TimingWindowFrames} submission={node.LatestTimingSubmission} lastSubmission={timing.LastSubmission} {state} max-submission={timing.MaxMilliseconds:0.000} ms maxFrame={timing.MaxFrame}");
                 }
             }
             if (fold?.Describe() is { } idleLine) { text.Append(value: '\n').Append(value: idleLine); }
-            if (WindowOf(runtime: runtime) is { } window) { DescribeQueue(text: text, window: window); }
+            if (window is not null) { DescribeQueue(text: text, window: window); }
             DescribeFrames(focus: null, runtime: runtime, text: text);
             if (m_heldSpike is { } spike) {
                 text.Append(provider: CultureInfo.InvariantCulture, handler: $"\nheld-spike (the longest host interval since timing turned on, {m_heldInterval:0.0} ms ending frame {m_spikeFrame}, read when its timestamps completed):").Append(value: spike);
@@ -587,6 +593,10 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
             window.Unmarked += queue.Unmarked;
             window.IdleUpperBound += queue.IdleUpperBound;
             window.EndToEnd += queue.EndToEnd;
+            window.MaxIdle = Math.Max(val1: window.MaxIdle, val2: queue.IdleUpperBound);
+            window.EndToEnds.Add(item: queue.EndToEnd);
+            window.PassesByFrame.Add(item: queue.Passes);
+            window.IdleByFrame.Add(item: queue.IdleUpperBound);
             foreach (var span in uploads) {
                 if (StartsIn(start: span.StartMilliseconds, from: previous.End, to: frame.End)) { window.Add(span); }
             }
@@ -606,6 +616,12 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
         public double Unmarked;
         public double IdleUpperBound;
         public double EndToEnd;
+        // The one frame of the window with the most idle, and each counted frame's end-to-end, pass and idle time, which the
+        // medians read.
+        public double MaxIdle;
+        public readonly List<double> EndToEnds = [];
+        public readonly List<double> PassesByFrame = [];
+        public readonly List<double> IdleByFrame = [];
         public readonly SortedDictionary<string, UploadSum> Uploads = new(comparer: StringComparer.Ordinal);
         public readonly SortedDictionary<GpuQueueCategory, JobSum> Background = [];
 
@@ -664,7 +680,44 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
             text.Append(provider: CultureInfo.InvariantCulture, handler: $"\nbackground/{kind}: per-presented-frame={(sum.Milliseconds / frames):0.000} ms per-job={(sum.Milliseconds / sum.Count):0.000} ms jobs={sum.Count} frames={window.Frames} max-job={sum.Most:0.000} ms");
         }
         text.Append(provider: CultureInfo.InvariantCulture, handler: $"\nqueue: per-presented-frame end-to-end={window.EndToEnd / frames:0.000} ms passes={window.Passes / frames:0.000} upload={window.UploadTime / frames:0.000} background={window.BackgroundTime / frames:0.000} unmarked={window.Unmarked / frames:0.000} idle-upper-bound={window.IdleUpperBound / frames:0.000} frames={frames} (unmarked within submissions, idle at most the gaps between timed submissions)");
+        text.Append(provider: CultureInfo.InvariantCulture, handler: $"\nqueue-median: per-frame end-to-end={MedianOf(values: window.EndToEnds):0.000} ms passes={MedianOf(values: window.PassesByFrame):0.000} ms idle-upper-bound={MedianOf(values: window.IdleByFrame):0.000} ms (a mean far from its median means the window held two states)");
     }
+    private static double MedianOf(List<double> values) {
+        if (values.Count == 0) { return 0d; }
+
+        var ascending = values.ToArray();
+
+        Array.Sort(array: ascending);
+
+        return Puck.Maths.OrderStatistics.Quantile(ascending: ascending, fraction: 0.5);
+    }
+    // The gap in the queue, in milliseconds, past which the passes of the frames after it cost more (the GPU idled long
+    // enough to drop its clock and cool its caches), which only a paced presentation leaves.
+    private const double IdleGapMilliseconds = 1d;
+    // One line a reader cannot miss when a paced window held an idle gap: its mean mixes the two GPU states the gap makes.
+    private string? IdleWarning(QueueWindow? window, PresentationPacing? pacing) {
+        if ((window is null) || (pacing is null or PresentationPacing.Unbounded) || (window.MaxIdle < IdleGapMilliseconds)) { return null; }
+
+        return string.Create(provider: CultureInfo.InvariantCulture, handler: $"!! the GPU idled in this window while presentation was {PresentPacingControl.Token(pacing: pacing.Value)} (idle-upper-bound up to {window.MaxIdle:0.0} ms in one frame, {(window.IdleUpperBound / window.Frames):0.00} ms a frame on average): the frames after an idle gap of {IdleGapMilliseconds:0} ms or more run slower, so these means mix two GPU states; read a pass or tree timing with world.unbounded on");
+    }
+    // How presentation was paced over the latest `frames` render graph frames, or null on a host with no pacing control.
+    private PresentationPacing? PacingOver(RenderGraphRuntime runtime, int frames) {
+        if (pacing is null) { return null; }
+
+        var from = WindowStart(runtime: runtime, frames: frames);
+
+        return pacing.PacingSince(fromTimestamp: ((from == 0L) ? Stopwatch.GetTimestamp() : from));
+    }
+    // The pacing line, then the idle warning when the window earns it, after a readout's clock line.
+    private void AppendPacing(StringBuilder text, RenderGraphRuntime runtime, QueueWindow? window) {
+        var pace = PacingOver(runtime: runtime, frames: WindowFrames(runtime: runtime));
+
+        text.Append(value: PacingLine(pacing: pace));
+        if (IdleWarning(window: window, pacing: pace) is { } warning) { text.Append(value: '\n').Append(value: warning); }
+    }
+    private static string PacingLine(PresentationPacing? pacing) => ((pacing is null)
+        ? string.Empty
+        : $"\npresentation: {PresentPacingControl.Token(pacing: pacing.Value)} over the window{(pacing == PresentationPacing.Unbounded ? " (no present timer, no refresh wait, so the queue does not idle)" : string.Empty)}");
 
     // Says which frame of the window was longest on the queue and where every millisecond of it went: each frame's span
     // from the previous frame's last pass to its own last (end-to-end, which a saturated queue runs at the host's interval)
@@ -717,7 +770,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
             var timings = node.TimingsAt(frame: latest.Frame);
 
             for (var pass = 0; ((pass < passes.Length) && (pass < timings.Length)); pass++) {
-                if (passes[pass] >= 0.05) { text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n  {name}/{timings[pass].Pass}: {passes[pass]:0.000} ms (per-submission mean {timings[pass].Milliseconds:0.000} ms, per-presented-frame {timings[pass].PerFrameMs:0.000} ms, max-submission {timings[pass].MaxMilliseconds:0.000} ms in frame {timings[pass].MaxFrame})"); }
+                if (passes[pass] >= 0.05) { text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n  {name}/{timings[pass].Pass}: {passes[pass]:0.000} ms (per-submission mean {timings[pass].Milliseconds:0.000} ms, median {timings[pass].MedianMilliseconds:0.000} ms, per-presented-frame {timings[pass].PerFrameMs:0.000} ms, max-submission {timings[pass].MaxMilliseconds:0.000} ms in frame {timings[pass].MaxFrame})"); }
             }
         }
 
@@ -754,13 +807,15 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
         var text = new StringBuilder(value: $"[world.gpu-timing: {DemandState} window={Puck.Shaders.ShaderPipelineRenderNode.TimingWindow} {MeasurementState.Stamp(state: measurement?.Invoke())}, {QuietStamp()}");
 
         if ((m_operator || m_recording) && (probe?.Root?.Runtime is { } runtime)) {
-            var rows = new List<(string Name, double PerFrameMs, int Passes, int Samples, int Frames)>();
+            var rows = new List<(string Name, double PerFrameMs, double MedianMs, int Passes, int Samples, int Frames)>();
             var fold = (all ? null : new IdleFold());
             var idleNames = new List<string>();
             var idle = 0;
             var total = 0d;
+            var window = WindowOf(runtime: runtime);
 
             text.Append(value: '\n').Append(value: ClockLine(runtime: runtime, frames: WindowFrames(runtime: runtime)));
+            AppendPacing(text: text, runtime: runtime, window: window);
 
             for (var index = 0; (index < runtime.Instances.Instances.Count); index++) {
                 if (runtime.Producer(instance: index) is not null) { continue; }
@@ -783,7 +838,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
                     continue;
                 }
                 total += perFrameMs;
-                rows.Add(item: (runtime.Instances.Instances[index].Name, perFrameMs, passes, samples, node.TimingWindowFrames));
+                rows.Add(item: (runtime.Instances.Instances[index].Name, perFrameMs, node.TimingFrameMedianMilliseconds, passes, samples, node.TimingWindowFrames));
             }
             rows.Sort(comparison: static (a, b) => b.PerFrameMs.CompareTo(value: a.PerFrameMs));
             text.Append(provider: CultureInfo.InvariantCulture, handler: $"\ntotal: per-presented-frame={total:0.000} ms nodes={rows.Count} idle={idle}");
@@ -792,13 +847,13 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
                     fold.Add(name: row.Name, reason: "zero");
                     continue;
                 }
-                text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{row.Name}: per-presented-frame={row.PerFrameMs:0.000} ms passes={row.Passes} rendered={row.Samples}/{row.Frames}");
+                text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{row.Name}: per-presented-frame={row.PerFrameMs:0.000} ms median={row.MedianMs:0.000} ms passes={row.Passes} rendered={row.Samples}/{row.Frames}");
             }
             foreach (var name in idleNames) {
                 if (fold is null) { text.Append(value: $"\n{name}: idle, no pass measured"); } else { fold.Add(name: name, reason: "idle"); }
             }
             if (fold?.Describe() is { } idleLine) { text.Append(value: '\n').Append(value: idleLine); }
-            if (WindowOf(runtime: runtime) is { } window) { DescribeQueue(text: text, window: window); }
+            if (window is not null) { DescribeQueue(text: text, window: window); }
         }
         return text.Append(value: ']').ToString();
     }

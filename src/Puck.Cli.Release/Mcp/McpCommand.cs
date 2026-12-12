@@ -103,6 +103,7 @@ public static class McpCommand {
                     "--control",
                     .. (world.Paused ? ["--paused"] : Array.Empty<string>()),
                     .. (world.Lockstep ? ["--lockstep"] : Array.Empty<string>()),
+                    .. (world.Unbounded ? ["--unbounded-presentation"] : Array.Empty<string>()),
                     .. ((world.CacheDirectory is { } cache) ? ["--cache-dir", cache] : Array.Empty<string>()),
                     .. ((world.CaptureTool is { } tool) ? ["--capture-tool", tool] : Array.Empty<string>()),
                     .. ((world.Listen is { } listen) ? ["--listen", listen] : Array.Empty<string>()),

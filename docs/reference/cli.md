@@ -3469,7 +3469,8 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   runs under different profiles apart.
 - **Pace.** A run is display-paced with the ordinary lighting budget; nothing in it pauses, settles or waits, and the run
   turns lockstep presentation off at its start and records that it did. For a throughput reading, `--uncapped`
-  asks the windowed World for immediate presentation and unbounded pacing. The host waits for neither a timer
+  boots the windowed World with `--unbounded-presentation`, which is immediate presentation and unbounded pacing
+  (an operator's World takes it from `puck_world_start`'s `unbounded` and switches it with `world.unbounded`). The host waits for neither a timer
   nor a refresh and uses no display grid. The lighting and render scale budgets stand, and the graph counts
   content rates by elapsed presentation time. Device and swapchain backpressure still apply. The run records
   `pacing` and `presentMode` in its conditions. Selecting immediate presentation alone keeps ordinary display pacing.

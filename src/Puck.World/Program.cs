@@ -76,8 +76,8 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         DefaultValueFactory = static _ => null,
         Description = "Override the swapchain presentation algorithm: vsync, mailbox, immediate, or adaptive. Absent uses the world document's host.presentMode.",
     };
-    var uncappedOption = new Option<bool>(name: "--benchmark-uncapped") {
-        Description = "Measure windowed throughput with immediate presentation and no display pacing.",
+    var unboundedOption = new Option<bool>(name: "--unbounded-presentation") {
+        Description = "Boot a window able to present unbounded: immediate presentation, beginning with no present timer and no refresh wait, so a reading of the frame's GPU work never sees the queue idle between frames. world.unbounded turns it off and on while the World runs. Requires a window with immediate presentation.",
     };
     var worldOption = new Option<string?>(name: "--world") {
         DefaultValueFactory = static _ => null,
@@ -324,7 +324,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         heightOption,
         listenOption,
         presentModeOption,
-        uncappedOption,
+        unboundedOption,
         recordingOption,
         storageConfigFileOption,
         updateConfigFileOption,
@@ -713,12 +713,12 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         presentationOverride: presentationOverride,
         listenOverride: parseResult.GetValue(option: listenOption)
     );
-    if (parseResult.GetValue(option: uncappedOption)) {
+    if (parseResult.GetValue(option: unboundedOption)) {
         if (hostSettings.Headless || hostSettings.Offscreen || (presentModeOverride is not (null or PresentMode.Immediate))) {
-            Console.Error.WriteLine(value: "--benchmark-uncapped requires a window with immediate presentation.");
+            Console.Error.WriteLine(value: "--unbounded-presentation requires a window with immediate presentation.");
             return 1;
         }
-        hostSettings = hostSettings with { PresentMode = PresentMode.Immediate, UnboundedPresentation = true };
+        hostSettings = hostSettings with { PresentMode = PresentMode.Immediate, UnboundedCapable = true };
     }
     var unpaced = parseResult.GetValue(option: unpacedOption);
 

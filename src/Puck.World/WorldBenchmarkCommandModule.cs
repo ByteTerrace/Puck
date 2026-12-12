@@ -875,6 +875,8 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         m_lockstepAtEntry = (pacing?.TickLocked == true);
         // A run plays as a player takes it, so it establishes display pacing before its span and says what it found.
         pacing?.SetTickLocked(locked: false);
+        // The presentation mode (unbounded or paced) is the run's for its span: the operator's world.unbounded refuses while it plays.
+        pacing?.HoldMode(held: true);
         // A run armed before the first tick starts from the boot image on ticks its caller chose, so its hashes compare
         // with another such run's; one armed later starts wherever the world stood.
         m_entry = string.Create(provider: CultureInfo.InvariantCulture, handler: $"{((script.CompletedTick == 0UL) ? "fresh" : "attached")}: armed at tick {script.CompletedTick}, first line at tick {firstTick}; lockstep {(m_lockstepAtEntry ? "was on and is off for the run" : "off")}");
@@ -1225,6 +1227,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
             m_closingStamp = ((reason is null) ? m_chapters[^1].SettledAtEnd! : MeasurementState.Stamp(state: measurement));
         }
         m_running = false;
+        pacing?.HoldMode(held: false);
         m_deadline = 0L;
         script.Ticked -= OnTicked;
         ReturnSeats();

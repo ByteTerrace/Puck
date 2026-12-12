@@ -57,7 +57,9 @@ public interface IGpuTimestampPool : IDisposable {
 /// <param name="LastSubmission">Newest submission that timed the pass, or zero if it has never been timed in this graph.</param>
 /// <param name="MaxMilliseconds">The longest sample in the window: the render that cost the most, zero with no samples.</param>
 /// <param name="MaxFrame">The render graph frame the longest sample was rendered in, or -1 with no samples.</param>
-public readonly record struct GpuPassTiming(string Pass, double Milliseconds, int Samples, double PerFrameMs = 0, long LastSubmission = 0, double MaxMilliseconds = 0, long MaxFrame = -1) {
+/// <param name="MedianMilliseconds">The middle of the window's samples (the mean of the two middle ones when they are even in
+/// number), zero with no samples: a window that holds two GPU states reads its mean between them and its median at one.</param>
+public readonly record struct GpuPassTiming(string Pass, double Milliseconds, int Samples, double PerFrameMs = 0, long LastSubmission = 0, double MaxMilliseconds = 0, long MaxFrame = -1, double MedianMilliseconds = 0) {
     /// <summary>Whether this pass has timed work, all of it outside the current window.</summary>
     public bool Stale => (Samples == 0) && (LastSubmission != 0);
 }

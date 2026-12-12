@@ -391,6 +391,7 @@
     { "name": "world.topology", "bindable": false, "audience": "operator", "valueKind": "digital", "wireArgs": true, "forms": ["\u003Ctopology\u003E [\u003Ccell\u003E]"] },
     { "name": "world.transfer", "bindable": false, "audience": "host", "valueKind": "digital", "wireArgs": true, "forms": ["\u003Csource-instance\u003E \u003Cbody:index|seat|party\u003E \u003Ctarget-instance\u003E", "ephemeral \u003Csite\u003E \u003Cpath\u003E", "persisted \u003Cname\u003E \u003Cpath\u003E"] },
     { "name": "world.turns", "bindable": false, "audience": "operator", "valueKind": "digital", "wireArgs": true, "forms": ["[instance:\u003Cname\u003E]"] },
+    { "name": "world.unbounded", "bindable": false, "audience": "host", "valueKind": "digital", "wireArgs": true, "forms": ["[on|off]"] },
     { "name": "world.undo", "bindable": true, "audience": "anyone", "valueKind": "digital", "wireArgs": true, "forms": ["[n]"] },
     { "name": "world.update", "bindable": false, "audience": "anyone", "valueKind": "digital", "wireArgs": true },
     { "name": "world.upscale-sharpness", "bindable": true, "audience": "anyone", "valueKind": "digital", "wireArgs": true, "forms": ["[bilinear|balanced|sharp|0..1|0%..100%]"] },

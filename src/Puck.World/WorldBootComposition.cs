@@ -648,7 +648,8 @@ public static class WorldBootComposition {
             probe: sp.GetService<WorldRenderProbe>(),
             deviceProfile: sp.GetService<WorldDeviceProfileState>(),
             settings: sp.GetService<WorldRenderSettings>(),
-            measurement: () => sp.GetService<Puck.Abstractions.Counting.IMeasurementState>()
+            measurement: () => sp.GetService<Puck.Abstractions.Counting.IMeasurementState>(),
+            pacing: sp.GetService<PresentPacingControl>()
         ));
         services.AddSingleton<WorldMeasurementState>();
         services.AddSingleton<Puck.Abstractions.Counting.IMeasurementState>(implementationFactory: static sp => sp.GetRequiredService<WorldMeasurementState>());
@@ -1315,7 +1316,7 @@ public static class WorldBootComposition {
                 : null
             ),
             TargetRenderRate = hostSettings.TargetRenderRate,
-            UnboundedPresentation = hostSettings.UnboundedPresentation,
+            UnboundedCapable = hostSettings.UnboundedCapable,
             Unpaced = inputs.Unpaced,
         });
         // --control: the operator's explicit launch-time opt-in to the endpoint world.control start opens; absent, it
@@ -1784,7 +1785,8 @@ public static class WorldBootComposition {
         services.AddSingleton<ICommandModule, WorldHostCommandModule>();
         services.AddSingleton<ICommandModule, HostMemoryCommandModule>();
         // world.lockstep: the window pump presents in lockstep with the simulation, as the offscreen host always does.
-        services.AddSingleton<ICommandModule, WorldLockstepCommandModule>();
+        // world.unbounded: turns unbounded presentation off and on on a window booted able to present it.
+        services.AddSingleton<ICommandModule, WorldPresentPacingCommandModule>();
         // The audio READ-BACK + lever surface — world.speakers/audio.state/audio.mix/speaker.state/world.volume/
         // audio.emitters. The rows are written through world.row.set/world.row.remove over
         // speakers/tunes/patches/audio. Presentation-only: injects the audio device render service directly.
