@@ -437,6 +437,19 @@ float4 sdfViewsMixWeights(uint mix) {
     return float4(float(mix & 0x7Fu), float((mix >> 7u) & 0x7Fu), float((mix >> 14u) & 0x7Fu), float((mix >> 21u) & 0x7Fu));
 }
 
+// A served extra uses the representative when its group ran out of pool space.
+bool sdfViewsExtraSlot(SdfPixel p, uint mix, out SdfViewsProbeSlot slot) {
+    uint record;
+    sdfViewsProbeRecordAt((p.pixel / SDF_VIEWS_PROBE_RATE), p.viewIndex, record);
+    uint state = SDF_CHECKED(sdfViewsProbeRecordBuffer, sdfViewsProbeWord(record, SdfViewsProbeStateWord), SdfGlassSiteProbeRecordRead);
+    slot = sdfViewsProbeRecordSlot(record);
+    if ((mix & 3u) < ((state >> SdfViewsProbeExtraShift) & 3u)) {
+        slot = sdfViewsProbePoolSlot(SDF_CHECKED(sdfViewsProbeRecordBuffer, sdfViewsProbeWord(record, SdfViewsProbeExtrasWord), SdfGlassSiteProbeRecordRead) + (mix & 3u));
+        state = SDF_CHECKED(sdfViewsProbeRecordBuffer, slot.first, SdfGlassSiteProbePoolRead);
+    }
+    return ((state & 0xFFFFu) != 0u);
+}
+
 // Ignore corners whose gather found no answer. A binned pixel retains the four masked integer
 // weights. The sparse table of a glass view requires an explicit address for each surviving corner.
 SdfMeshProbes sdfViewsProbesAt(SdfPixel p) {
@@ -455,19 +468,8 @@ SdfMeshProbes sdfViewsProbesAt(SdfPixel p) {
         return probes;
     }
     if ((mix & SdfViewsProbeMixExtra) != 0u) {
-        uint record;
-
-        // The pixel's own cell holds the record its mix was written beside (sdfViewsProbeMixWordAt).
-        sdfViewsProbeRecordAt((p.pixel / SDF_VIEWS_PROBE_RATE), p.viewIndex, record);
-        uint state = SDF_CHECKED(sdfViewsProbeRecordBuffer, sdfViewsProbeWord(record, SdfViewsProbeStateWord), SdfGlassSiteProbeRecordRead);
-        SdfViewsProbeSlot slot = sdfViewsProbeRecordSlot(record);
-
-        // A cell whose group the pool had no room for kept no extra, and its pixels read its representative's slot.
-        if ((mix & 3u) < ((state >> SdfViewsProbeExtraShift) & 3u)) {
-            slot = sdfViewsProbePoolSlot(SDF_CHECKED(sdfViewsProbeRecordBuffer, sdfViewsProbeWord(record, SdfViewsProbeExtrasWord), SdfGlassSiteProbeRecordRead) + (mix & 3u));
-            state = SDF_CHECKED(sdfViewsProbeRecordBuffer, slot.first, SdfGlassSiteProbePoolRead);
-        }
-        if ((state & 0xFFFFu) != 0u) {
+        SdfViewsProbeSlot slot;
+        if (sdfViewsExtraSlot(p, mix, slot)) {
             probes.share = 1.0;
 #if defined(SDF_VIEWS_BINNED)
             // A zero weight word identifies a single slot. Keep its actual stride even when the pool was full.
@@ -709,103 +711,42 @@ void sdfViewsDecodeSlotRef(uint slotRef, out uint first, out uint stride) {
     first = ((slotRef & ~SdfViewsSlotPoolBit) - 1u);
     stride = (((slotRef & SdfViewsSlotPoolBit) != 0u) ? 1u : sdfViewsProbePlane());
 }
-// Encoded slot reference for a cell's representative (sdfViewsTileLights): SdfViewsSlotNone outside the view, without a
-// record or without a representative, SdfViewsSlotUnoccluded when unanswered (lights unoccluded), SdfViewsSlotUnmeasured
-// when allWeight == 0, or the measured slot reference.
-uint sdfViewsCellSlotRef(int2 cell, uint viewIndex) {
-    uint record;
-
-    if (any(cell < 0) || any(cell >= int2(sdfViewsProbeCells())) || !sdfViewsProbeRecordAt(uint2(cell), viewIndex, record)) {
-        return SdfViewsSlotNone;
+// A slot supplies both tile bounds. An unmeasured slot contributes its received cube
+// but cannot exclude a light. An unanswered slot takes the camera fallback and excludes none.
+uint sdfViewsSlotBounds(uint first, uint stride, inout float least) {
+    if (passGroup.indirectApply.w > 0.0) {
+        [unroll] for (uint face = 0u; face < 6u; face++) {
+            uint packed = SDF_CHECKED(sdfViewsProbeRecordBuffer, (first + ((SdfViewsProbeReceivedWord + face) * stride)), SdfGlassSiteProbeSlotRead);
+            least = min(least, dot(puckUnpackSharedExponent(packed), PuckRec709Luminance));
+        }
     }
-
-    uint state = SDF_CHECKED(sdfViewsProbeRecordBuffer, sdfViewsProbeWord(record, SdfViewsProbeStateWord), SdfGlassSiteProbeRecordRead);
-
-    if ((state & SdfViewsProbePresent) == 0u) {
-        return SdfViewsSlotNone;
-    }
-    if ((state & 0xFFFFu) == 0u) {
-        return SdfViewsSlotUnoccluded;
-    }
-    if (!(asfloat(SDF_CHECKED(sdfViewsProbeRecordBuffer, sdfViewsProbeWord(record, SdfViewsProbeLightsWeightWord), SdfGlassSiteProbeRecordRead)) > 0.0)) {
-        return SdfViewsSlotUnmeasured;
-    }
-    return (record + 1u);
-}
-// Encoded slot reference for a lit pixel beyond the ring's cells: SdfViewsSlotUnoccluded for a pixel reading no slot,
-// SdfViewsSlotNone for a pixel blending cells, or its extra slot's reference.
-uint sdfViewsPixelExtraSlotRef(SdfPixel p) {
-    uint mixWord;
-    uint mix = (sdfViewsProbeMixWordAt(p.pixel, p.viewIndex, mixWord) ? SDF_CHECKED(sdfViewsProbeRecordBuffer, mixWord, SdfGlassSiteProbeMixRead) : 0u);
-
-    if ((mix & SdfViewsProbeMixServed) == 0u) {
-        return SdfViewsSlotUnoccluded;
-    }
-    if ((mix & SdfViewsProbeMixExtra) == 0u) {
-        return SdfViewsSlotNone;
-    }
-
-    SdfMeshProbes probes = sdfViewsProbesAt(p);
-
-    if (!sdfMeshAnswers(probes)) {
-        return SdfViewsSlotUnoccluded;
-    }
-
-    uint first = (probes.slots.x - 1u);
-    uint stride = probes.slotStride;
-
     if (!(asfloat(SDF_CHECKED(sdfViewsProbeRecordBuffer, (first + (SdfViewsProbeLightsWeightWord * stride)), SdfGlassSiteProbeSlotRead)) > 0.0)) {
         return SdfViewsSlotUnmeasured;
     }
     return ((first + 1u) | ((stride == 1u) ? SdfViewsSlotPoolBit : 0u));
 }
-
-// The least luminance of a slot's received cube over its six faces (SdfViewsProbeReceivedWord): no direction a pixel reads
-// the cube along (sdfViewsCubeAt, the faces weighted by the direction's squared components, which sum to one) reads less.
-float sdfViewsSlotLeastReceived(uint first, uint stride) {
-    float least = 3.0e38;
-
-    [unroll] for (uint face = 0u; (face < 6u); face++) {
-        least = min(least, dot(puckUnpackSharedExponent(SDF_CHECKED(sdfViewsProbeRecordBuffer, (first + ((SdfViewsProbeReceivedWord + face) * stride)), SdfGlassSiteProbeSlotRead)), PuckRec709Luminance));
-    }
-    return max(least, 0.0);
-}
-// The bound below the indirect light every pixel that blends a cell receives through it (sdfViewsIndirectSeen), on the
-// cells' rule (sdfViewsCellSlotRef): no bound (the largest float) for a cell outside the view or without a
-// representative, which no pixel blends; zero for one whose representative no probe answers, since a pixel left with no
-// answering slot reads the camera sample's light; and its slot's least received luminance otherwise. A pixel's slots'
-// shares sum to one, so it receives no less than the least of the cells it blends.
-float sdfViewsCellLeastReceived(int2 cell, uint viewIndex) {
+uint sdfViewsCellSlotRef(int2 cell, uint viewIndex, inout float least) {
     uint record;
 
     if (any(cell < 0) || any(cell >= int2(sdfViewsProbeCells())) || !sdfViewsProbeRecordAt(uint2(cell), viewIndex, record)) {
-        return 3.0e38;
+        return SdfViewsSlotNone;
     }
-
     uint state = SDF_CHECKED(sdfViewsProbeRecordBuffer, sdfViewsProbeWord(record, SdfViewsProbeStateWord), SdfGlassSiteProbeRecordRead);
 
-    if ((state & SdfViewsProbePresent) == 0u) {
-        return 3.0e38;
-    }
-    return (((state & 0xFFFFu) == 0u) ? 0.0 : sdfViewsSlotLeastReceived(record, sdfViewsProbePlane()));
+    if ((state & SdfViewsProbePresent) == 0u) { return SdfViewsSlotNone; }
+    if ((state & 0xFFFFu) == 0u) { return SdfViewsSlotUnoccluded; }
+    return sdfViewsSlotBounds(record, sdfViewsProbePlane(), least);
 }
-// The bound below a views pixel's indirect light beyond the cells about it (sdfViewsCellLeastReceived), on the pixels'
-// rule (sdfViewsPixelExtraSlotRef): zero for a pixel that reads no slot, its extra's least for one that reads an extra, and
-// no bound for one that blends cells.
-float sdfViewsPixelLeastReceived(SdfPixel p) {
+uint sdfViewsPixelExtraSlotRef(SdfPixel p, inout float least) {
     uint mixWord;
     uint mix = (sdfViewsProbeMixWordAt(p.pixel, p.viewIndex, mixWord) ? SDF_CHECKED(sdfViewsProbeRecordBuffer, mixWord, SdfGlassSiteProbeMixRead) : 0u);
 
-    if ((mix & SdfViewsProbeMixServed) == 0u) {
-        return 0.0;
-    }
-    if ((mix & SdfViewsProbeMixExtra) == 0u) {
-        return 3.0e38;
-    }
+    if ((mix & SdfViewsProbeMixServed) == 0u) { return SdfViewsSlotUnoccluded; }
+    if ((mix & SdfViewsProbeMixExtra) == 0u) { return SdfViewsSlotNone; }
 
-    SdfMeshProbes probes = sdfViewsProbesAt(p);
-
-    return (sdfMeshAnswers(probes) ? sdfViewsSlotLeastReceived((probes.slots.x - 1u), probes.slotStride) : 0.0);
+    SdfViewsProbeSlot slot;
+    if (!sdfViewsExtraSlot(p, mix, slot)) { return SdfViewsSlotUnoccluded; }
+    return sdfViewsSlotBounds(slot.first, slot.stride, least);
 }
 #endif
 

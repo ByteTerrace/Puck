@@ -1574,7 +1574,7 @@ strength of any kind, which neither the light grid a tile's lists come from
 selection, each side's set bits, so every light it leaves out is one a ranged
 light's reach or the view's cutoff makes add nothing anywhere the view shows. On that rule a tile leaves out every traced
 light the probes about none of its shaded pixels see (`sdfViewsTileLights`,
-`sdfViewsCellLightsSeen`, `sdfViewsPixelLightsSeen`). A directional and an
+`sdfViewsCellSlotRef`, `sdfViewsPixelExtraSlotRef`). A directional and an
 untraced light (one that rides an anchor, or a screen a surface transform
 carries) are never left out this way: a directional's visibility is its
 cascades' wherever they hold the point, and the other has no bits.
@@ -1595,9 +1595,8 @@ options weighed were a second set of probe bits for screens (eight light words a
 probe and a slot format twice as wide, for an index space the table already
 has room for) and folding a still screen's light into the volume as an emitting
 patch (its glow at probe spacing, no response on the receiver, and a relight's
-latency every time a screen starts or stops changing). Where it stops: the table
-holds 128 records, so a world whose lights and resident screens together pass
-that gives the slots past it no light (`sdf.screens.face-lights-dropped`), and a
+latency every time a screen starts or stops changing). The view masks cover
+only the prefix named by `SdfViewLights`. The grid indexes the whole table. A
 slot a new screen claims reads the bits the probes measured for its previous
 holder until they are relit.
 
@@ -1631,7 +1630,7 @@ light's visibility alike), and its cutoff is the greater of the two
 indirect light, and the fade is continuous in both terms, so no tile edge
 shows. A tile bounds every lit pixel's floor from below with the least
 luminance of the received cubes of the cells its pixels blend, or of a pixel's
-extra (`sdfViewsCellLeastReceived`, `sdfViewsPixelLeastReceived`): a pixel's
+extra (`sdfViewsSlotBounds`). A pixel's
 cube read weighs the faces by its normal's squared components, which sum to one,
 and its slots by shares that sum to one, so it reads no less than that least.
 A cell no probe answers, or a pixel that reads no slot, bounds it at zero, and
@@ -1646,16 +1645,17 @@ writes them into the tile's words of the shade bins. The binned views kernels
 read them there, so they hold no barrier and no tile state and shade any pixel
 from its records alone.
 
-**What enforces it, and where that stops.** A pixel's seen lights are a
-superset of the lights whose share is above zero at it: every light where no
-probe answers the pixel (its lights then go unoccluded), the `any` bits of
-every cell about its tile, whose representatives its pixels blend, and the
-`any` bits of the extra a pixel reads (`sdfMeshLightAgreement`, the one loop
-every slot's agreement comes from). A light the tile left out is therefore unseen at every
-pixel of it, and the door gives it no response, so the mask changes no pixel:
-a paused still of the painting room with the cull on and off differs by at most
-one level in a tenth of a percent of pixels, inside the difference between two
-captures of one mode. The guarantee rests on the probes' bits as every other
+**What enforces it, and where that stops.** A tile can exclude only lights
+with zero share in every measured slot. An unanswered receiver disables
+this cull. The filter gets the received floor and slot reference together
+for each surrounding cell and each extra its pixels use. It takes one
+measured slot's zero-share IDs as candidates. Each other measured slot
+checks those IDs in ascending order with the same cursor as the light walk
+(`sdfViewsListFind`). An absent ID, including one past the slot's capacity,
+keeps the light. The tile folds the votes separately from the candidate
+mask, so no wave changes what another wave has to check.
+
+The guarantee rests on the probes' bits as every other
 reader does, so the bits answer geometry alone. A probe's bit for a traced
 light says whether a ray from the probe reaches the light's position, at any
 distance and whatever the light's power, range or colour, and the volume traces
@@ -1671,8 +1671,8 @@ a two-sided test would let the lantern hide it from every probe. A static fixtur
 way to opt out of the volume's occlusion
 ([open item](../plans/open-items.md#lighting-and-gi)).
 
-**What it costs and saves.** A tile that keeps no traced light reads no probe
-record, so the open valley pays nothing for the rule. In the hall the walk's
+**What it costs and saves.** A tile with no candidate skips the intersection.
+In the hall the walk's
 visits fall to the lights that are seen: at the lift lobby on Direct3D 12 at
 1280 by 900, 5.4 million visits a frame over 1.15 million pixels where reach
 alone keeps 18.3 million. A visit costs the same whichever kernel makes it, so
