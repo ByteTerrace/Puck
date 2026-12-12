@@ -600,8 +600,6 @@ public sealed partial class SdfMeshPathBake {
     // How many of the first groups StillPending found done or live and showing a mesh; lowered with m_doneThrough.
     private int m_stillThrough;
 
-    private readonly Stopwatch m_clock = new();
-
     // The program the bake meshes, under the bake's claim (SdfProgram.Exchange) from Adopt to Retire: everything that reads
     // it under the gate reads it claimed, and pool work that reads it outside the gate takes a claim of its own
     // (ClaimProgram).
@@ -681,7 +679,6 @@ public sealed partial class SdfMeshPathBake {
     private long m_operandReplans;
     private long m_coalesced;
     private long m_promoted;
-    private double m_seconds;
     private bool m_reported;
 
     /// <summary>Gets the program the bake meshes: the one the last prepared frame carried, or
@@ -2025,7 +2022,8 @@ public sealed partial class SdfMeshPathBake {
                     + (((3L * mesh.TriangleCount) + (mesh.HasTriangleMaterials ? mesh.TriangleCount : 0)) * sizeof(uint)));
             }
 
-            return $"[sdf.mesh-bake] residency={Residency} groups={m_groups.Count} meshes={meshes} pending={m_groups.Count(predicate: static group => !group.Done)} dispatches={m_accounts.Dispatches} samples-dispatched={m_accounts.Samples} windows={Interlocked.Read(location: ref m_accounts.Windows)}/{Interlocked.Read(location: ref m_accounts.WindowSamples)}/masks-reused:{Interlocked.Read(location: ref m_accounts.MasksReused)} dispatch-gpu={(Interlocked.Read(location: ref m_accounts.GpuMicroseconds) / 1e6):0.000}s loads-declined={Interlocked.Read(location: ref m_accounts.LoadsDeclined)} reloads-held={m_reloads.Count} discarded={m_accounts.Discarded} returned={m_accounts.Returned} taps-dispatched={m_accounts.Taps} refined={m_accounts.RefinedCells} edges={m_accounts.CutEdges} softened={m_accounts.Softened} merged={m_accounts.Merged} loaded={m_accounts.Loaded} skinned={m_groups.Count(predicate: static group => (group.Mesh is { VertexMembers.IsEmpty: false }))} triangles={triangles} vertices={vertices} bytes={bytes} seconds={(m_reported ? m_seconds : m_clock.Elapsed.TotalSeconds):0.000} {m_accounts.DescribeCheckpoints()}";
+            var wall = m_tally.Wall();
+            return $"[sdf.mesh-bake] residency={Residency} groups={m_groups.Count} meshes={meshes} pending={m_groups.Count(predicate: static group => !group.Done)} dispatches={m_accounts.Dispatches} samples-dispatched={m_accounts.Samples} windows={Interlocked.Read(location: ref m_accounts.Windows)}/{Interlocked.Read(location: ref m_accounts.WindowSamples)}/masks-reused:{Interlocked.Read(location: ref m_accounts.MasksReused)} dispatch-gpu={(Interlocked.Read(location: ref m_accounts.GpuMicroseconds) / 1e6):0.000}s loads-declined={Interlocked.Read(location: ref m_accounts.LoadsDeclined)} reloads-held={m_reloads.Count} discarded={m_accounts.Discarded} returned={m_accounts.Returned} taps-dispatched={m_accounts.Taps} refined={m_accounts.RefinedCells} edges={m_accounts.CutEdges} softened={m_accounts.Softened} merged={m_accounts.Merged} loaded={m_accounts.Loaded} skinned={m_groups.Count(predicate: static group => (group.Mesh is { VertexMembers.IsEmpty: false }))} triangles={triangles} vertices={vertices} bytes={bytes} seconds={wall.Seconds:0.000} {wall} {m_accounts.DescribeCheckpoints()}";
         }
     }
 
@@ -2769,11 +2767,11 @@ public sealed partial class SdfMeshPathBake {
     private void BeginAccounts(string cause, bool fresh, int instances, long restarted, PlaceCounts started) {
         var begun = (((started.Baking + started.Loading) + started.Shared) + started.Joined);
 
-        if ((begun > 0) && (fresh || m_reported || !m_clock.IsRunning)) {
+        if ((begun > 0) && (fresh || m_reported || !m_tally.Running)) {
             m_accounts.Clear();
             m_accounts.Joined = started.Joined;
             m_reported = false;
-            m_clock.Restart();
+            m_tally.Restart();
             m_bakeStarted = restarted;
             m_loadsQueued = started.Loading;
             m_loadsDone = 0;
@@ -4091,10 +4089,10 @@ public sealed partial class SdfMeshPathBake {
             var started = SdfMeshBakeReport.StageStart.Now();
             var baked = mesh;
 
-            group.Memory.Narrow(group.Memory.Bytes);
+            group.Memory.Narrow(group.Memory.Bytes + (Library.Disk is null ? 0L : SdfMeshStoreCodec.PayloadSize(baked, exact: false).Peak));
             try {
                 mesh = StageCodeCurrent(group)
-                    ? Library.Store(form: (group.Dynamic ? group.Form : null), geometry: group.Sealed, identity: group.Identity, materials: group.MaterialOrder, mesh: baked)
+                    ? Library.Store(form: (group.Dynamic ? group.Form : null), geometry: group.Sealed, identity: group.Identity, materials: group.MaterialOrder, mesh: baked, workspace: group.Memory)
                     : Library.CopyUnstored(baked);
             } catch (HostMemoryRefusedException refused) {
                 Park(bytes: Math.Max(val1: refused.Bytes, val2: baked.StorageBytes), group: group, refused: refused, work: () => PublishMesh(group: group, mesh: baked, merged: merged));
@@ -4212,13 +4210,13 @@ public sealed partial class SdfMeshPathBake {
     // (EndReports, Retire). Under the gate.
     private void SettleCompletion() {
         if (m_followable.Count > 0) { Follow(); }
-        if (m_reported || m_retiring || !m_clock.IsRunning || (m_firstDetailsOwed > 0) || (DoneThrough() < m_groups.Count)) { return; }
-        m_seconds = m_clock.Elapsed.TotalSeconds;
+        if (m_reported || m_retiring || !m_tally.Running || (m_firstDetailsOwed > 0) || (DoneThrough() < m_groups.Count)) { return; }
+        var wall = m_tally.Wall(stop: true);
         m_reported = true;
         // The large pool keeps its arrays past the bake: a world in play restarts a bake at every program change, in each
         // residency, and the next one rents the same scratch. The process account trims the pool under pressure
         // (MemoryAccount.TrimCaches), which is what bounds the memory it holds.
-        SdfMeshBakeReport.Done(accounts: m_accounts, dispatches: DispatchReport, groups: [.. m_groups.Select(selector: static group => new SdfMeshBakeReport.Finished(Mesh: group.Mesh, Outcome: group.Outcome, Selector: group.Selector))], residency: Residency, residencyId: ResidencyId, seconds: m_seconds);
+        SdfMeshBakeReport.Done(accounts: m_accounts, dispatches: DispatchReport, groups: [.. m_groups.Select(selector: static group => new SdfMeshBakeReport.Finished(Mesh: group.Mesh, Outcome: group.Outcome, Selector: group.Selector))], residency: Residency, residencyId: ResidencyId, wall: wall);
     }
 
     // How far off the surface, in the contour's finest cells, an unpinned vertex may lie and stay where the contour put it

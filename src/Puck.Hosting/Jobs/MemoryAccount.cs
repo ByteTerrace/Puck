@@ -1095,17 +1095,17 @@ public sealed class MemoryAccount {
     }
     // A slot is a lifetime admission. New work pays its whole peak. A continuation pays only the increase,
     // and can use the progress room. With every other job waiting, no release can make the next stage fit.
-    private bool TakeSlotLocked(Owner owner, long peak) {
+    private bool TakeSlotLocked(Owner owner, long peak, bool optional) {
         var room = SlotRoomLocked();
         var extra = peak - Math.Max(owner.HeldLocked, owner.ReservedLocked);
         var first = !owner.HasSlot;
         var active = m_slotsHeld - m_standing;
-        var reserve = first && active != 0 ? ProgressBytes : 0L;
+        var reserve = first && (optional || active != 0) ? ProgressBytes : 0L;
 
         if (extra > 0 && extra > room - reserve) {
             if (first) {
                 // A readback window and one job must fit even on a machine below the working minimum.
-                if (owner.Standing ? m_slotsHeld != 0 : active != 0 || m_standing == 0) { return false; }
+                if (optional || (owner.Standing ? m_slotsHeld != 0 : active != 0 || m_standing == 0)) { return false; }
             } else {
                 owner.NarrowLocked(owner.HeldLocked);
                 SetDoorWaitingLocked(owner, true);
@@ -1709,14 +1709,14 @@ public sealed class MemoryAccount {
 
         private bool Pooled => m_allowance == MemoryAllowance.Authoring;
 
-        private bool Reserve(long peak, bool alone) {
+        private bool Reserve(long peak, bool alone, bool optional = false) {
             ArgumentOutOfRangeException.ThrowIfNegative(peak);
             if (!Pooled) { return ReserveOnce(peak, alone: false) || (alone && ReserveOnce(peak, alone: true)); }
             if (!m_account.m_authoringOnPlayBar) { m_account.CarveIfIdle(); }
             m_account.RefreshAvailable();
             lock (m_account.m_gate) {
                 ObjectDisposedException.ThrowIf(m_closed, this);
-                return m_account.TakeSlotLocked(this, peak) || RefusePeak(peak);
+                return m_account.TakeSlotLocked(this, peak, optional) || RefusePeak(peak);
             }
         }
 
@@ -1853,7 +1853,7 @@ public sealed class MemoryAccount {
         /// <exception cref="InvalidOperationException">The owner is a device family or a segment's row.</exception>
         public bool TryReserveWithin(long peak, TimeSpan patience, in WaitReason reason) {
             if (TryReserveAloneIfIdle(peak: peak)) { return true; }
-            if (NeverWaits) { return false; }
+            if (NeverWaits || patience == TimeSpan.Zero) { return false; }
 
             var deadline = WaitDeadline.Synchronous(budget: patience);
 
@@ -1882,7 +1882,7 @@ public sealed class MemoryAccount {
         // A reservation within the room, or, for a play owner, alone while no other owner holds a promise in the host pool
         // (AloneLocked); an authoring owner takes a slot or waits.
         private bool TryReserveAloneIfIdle(long peak) {
-            if (TryReserve(peak: peak)) { return true; }
+            if (Reserve(peak, alone: false, optional: true)) { return true; }
             if (Pooled) { return false; }
 
             bool alone;

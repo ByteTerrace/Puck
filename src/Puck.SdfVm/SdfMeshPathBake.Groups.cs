@@ -2,6 +2,7 @@ using Puck.Abstractions.Gpu;
 using Puck.Hosting.Jobs;
 using Puck.Maths;
 using System.Collections;
+using System.Diagnostics;
 
 namespace Puck.SdfVm;
 
@@ -246,6 +247,37 @@ public sealed partial class SdfMeshPathBake {
         private long m_taking;
         private bool m_retired;
 
+        private enum Phase { Flying, Ready, First, Working, Other }
+        private Phase Current => m_flying > 0 ? Phase.Flying : m_ready.Count > 0 ? Phase.Ready :
+            m_wanting.Count > 0 ? Phase.First : m_working > 0 ? Phase.Working : Phase.Other;
+        private readonly long[] m_ticks = new long[(int)Phase.Other + 1];
+        private long m_since;
+        public bool Running => m_since != 0;
+
+        public void Restart() {
+            lock (m_gate) {
+                Array.Clear(m_ticks);
+                m_since = Stopwatch.GetTimestamp();
+            }
+        }
+
+        // Only a change in the highest priority state closes an interval. Flying includes the host's answer
+        // and the queue ahead of it. The device's own dispatch counter measures the sampling within it.
+        private void Close(Phase phase) {
+            var now = Stopwatch.GetTimestamp();
+            m_ticks[(int)phase] += now - m_since;
+            m_since = now;
+        }
+
+        public SdfMeshBakeReport.Wall Wall(bool stop = false) {
+            lock (m_gate) {
+                if (Running) { Close(Current); }
+                if (stop) { m_since = 0; }
+                return new(m_ticks[(int)Phase.Flying], m_ticks[(int)Phase.Ready], m_ticks[(int)Phase.First],
+                    m_ticks[(int)Phase.Working], m_ticks[(int)Phase.Other]);
+            }
+        }
+
         // The counts; `Offering` is every group holding a lattice, the ready and the wanting.
         public (int Flying, int Working, int Admitted, int Awaiting, int Offering) Read() {
             lock (m_gate) { return (m_flying, m_working, m_admitted, m_awaiting, (m_ready.Count + m_wanting.Count)); }
@@ -274,8 +306,10 @@ public sealed partial class SdfMeshPathBake {
                 var before = group.Tallied;
 
                 if (now == before) { return; }
+                var phase = Current;
                 Move(bits: before, group: group, sign: -1);
                 Move(bits: now, group: group, sign: 1);
+                if (Running && phase != Current) { Close(phase); }
                 group.Tallied = now;
                 SettleWindow();
             }
