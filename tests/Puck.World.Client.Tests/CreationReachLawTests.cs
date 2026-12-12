@@ -152,7 +152,7 @@ public sealed class CreationReachLawTests {
     /// <summary>The cell that names a reached body is a row the scene reads, as every cell a pose reads is: a scene shared
     /// between two streams is shared on the rows it reads (<see cref="WorldSceneInputs.Rows"/>), so a stream that may not
     /// read the cell whole is never handed the scene of one that may, and a presentation-tier peer is delivered the cell
-    /// it may read (<see cref="WorldSceneInputs.CreationRows"/>).</summary>
+    /// it may read (<see cref="WorldPresentationManifest.Rows"/>).</summary>
     [Fact]
     public void TheCellThatSelectsAReachedBodyIsARowTheSceneReads() {
         var document = new CreationDocument(
@@ -172,7 +172,7 @@ public sealed class CreationReachLawTests {
         );
         var definition = World(aim: 1L, document: document);
 
-        Assert.Contains(expected: AimRow, collection: WorldSceneInputs.CreationRows(definition: definition));
+        Assert.Contains(expected: AimRow, collection: WorldPresentationManifest.Of(definition: definition).Rows);
         Assert.Contains(expected: AimRow, collection: WorldSceneInputs.Rows(definition: definition));
     }
     /// <summary>Clearing the cell that names a reached body releases the effector in that frame: it reads no target, its

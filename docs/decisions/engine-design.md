@@ -983,9 +983,10 @@ exactly as a stamped row was (`WorldStateDisclosure`,
 through the static palette and the manifest, and every cell it names is read
 through the reader's state mirror, which holds only what the reader's
 disclosure gives it. Every cell a palette binds, a resolved instance's
-included, is named once (`WorldPaletteReads`) for the manifest and for the
-scene's read set (`WorldSceneInputs.CreationRows`), so a stream that may not
-read one never shares a scene composed from it, and a projection observes it. An authored `instance` that names another station's
+included, is a read the manifest binds, and so a row of the scene's read set
+([the residency decision](residency.md#a-world-is-resident-once-and-an-instance-is-an-overlay-on-it)),
+so a stream that may not read one never shares a scene composed from it, and a
+projection observes it. An authored `instance` that names another station's
 ordinal reads that station's cells as any authored binding would, and still
 only those the reader may read.
 

@@ -24,7 +24,7 @@ public sealed partial class WorldPopulation {
     private SlotForecast? m_forecast;
     // The cell-driven placements whose count moved in the current count pass, with their kit and desired count, reused
     // from one pass to the next.
-    private readonly List<(int Ordinal, byte KitIndex, int Desired)> m_countMoves = [];
+    private readonly List<(int Ordinal, byte? KitIndex, int Desired)> m_countMoves = [];
 
     // What a reconcile reads of the slot table and the changes it makes to it.
     private interface ISlots {
@@ -442,7 +442,7 @@ public sealed partial class WorldPopulation {
             if (
                 (placement.Inhabit is not { } inhabit) ||
                 inhabit.FollowsCells ||
-                (InhabitKit(
+                (AdmittingKit(
                 definition: definition,
                 placement: placement
             ) is not { } kitIndex)
@@ -493,15 +493,17 @@ public sealed partial class WorldPopulation {
         for (var ordinal = 0; (ordinal < placements.Count); ordinal++) {
             var placement = placements[ordinal];
 
-            if (
-                (placement.Inhabit is not { FollowsCells: true } inhabit) ||
-                (InhabitKit(
-                definition: definition,
-                placement: placement
-            ) is not { } kitIndex)
-            ) {
+            if (placement.Inhabit is not { FollowsCells: true } inhabit) {
                 continue;
             }
+
+            // A kit or look a cell names is read now (WorldPlacementInhabit.Kit, .Look); one naming nothing the world
+            // declares admits no body, but the count still retires the bodies it no longer asks for, so a pool put away
+            // never keeps a body standing.
+            var kitIndex = AdmittingKit(
+                definition: definition,
+                placement: placement
+            );
 
             // A pool cell holding zero stands none of its placements' bodies, so it reads as a count of zero; the cache
             // holds that effective count, and a pool's one write moves every member's.
@@ -547,23 +549,25 @@ public sealed partial class WorldPopulation {
             moved.Add(item: (ordinal, kitIndex, desired));
         }
 
-        foreach (var (ordinal, kitIndex, desired) in moved) {
+        foreach (var (ordinal, _, desired) in moved) {
             _ = ReconcileOneInhabitedCount(
                 admits: false,
                 definition: definition,
                 desired: desired,
                 inhabit: placements[ordinal].Inhabit!,
-                kitIndex: kitIndex,
+                kitIndex: default,
                 placement: placements[ordinal],
                 slots: slots
             );
         }
         foreach (var (ordinal, kitIndex, desired) in moved) {
-            if (!ReconcileOneInhabitedCount(
+            // A count whose kit names nothing yet admits nothing, and is left unobserved so the next pass, once the
+            // kit's cell names a kit, admits what it asks for.
+            if ((kitIndex is not { } kit) ? (CountInhabitants(placementId: placements[ordinal].Id, slots: slots) < desired) : !ReconcileOneInhabitedCount(
                 definition: definition,
                 desired: desired,
                 inhabit: placements[ordinal].Inhabit!,
-                kitIndex: kitIndex,
+                kitIndex: kit,
                 placement: placements[ordinal],
                 retires: false,
                 slots: slots

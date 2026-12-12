@@ -722,6 +722,16 @@ public static partial class WorldDefinitionValidator {
             if ((creations[index]?.Id.Value is { } id) && (counts.GetValueOrDefault(key: id) > 1)) { _ = others.Add(item: id); }
             ValidateCreationRow(creation: creation, definition: definition, errors: errors, fontNames: fontNames, hasTextCatalog: (text is not null), index: index, seen: others);
         }
+        // A changed row's text paints count against every prototype's, as a whole run counts them; the slots instances
+        // take are counted where the placements are (ValidateInstanceTextSlots), which a change in a row's text paints
+        // reaches (WorldPrototype.DiffersInShadingAlone).
+        if (rows.Any(predicate: index => (replacement ?? creations[index]) is { } changed && TextSlots(creations: [changed], instances: NoInstances) > 0)) {
+            var slots = TextSlots(creations: creations, instances: NoInstances);
+
+            if (slots > Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts) {
+                errors.Add(item: $"prototypes author {slots} distinct text paints, exceeding the {Puck.SignedDistance.SdfSurfaceTextLayout.MaxTexts} surface texts one world draws.");
+            }
+        }
     }
     private static string CreationRowPath(int index) => $"prototypes[{index}]";
     // The surface text slots the document's text paints take once its placements' instances read them: every distinct
@@ -776,26 +786,13 @@ public static partial class WorldDefinitionValidator {
     // instance ordinal is non-negative; and a prototype whose paints read an instance's state is shown only by a still
     // row standing for one, the one path presentation resolves the token on.
     private static void ValidatePlacementInstance(WorldDefinition definition, WorldPlacement placement, string path, IReadOnlyDictionary<string, WorldPrototype> prototypes, HashSet<string> fontNames, List<string> errors) {
-        if (placement.Instances is not null) {
-            errors.Add(item: $"{path}.instances stands its instances only as a document is constructed from its members; a row added to a loaded document cannot carry them.");
-        }
-        if (WorldPlacementInstances.Spells(text: placement.Id)) {
-            errors.Add(item: $"{path}.id '{placement.Id}' spells '{WorldPlacementInstances.Token}' but reaches no instanced placement through its parent or its attach placement, so no instance's ordinal can read in it.");
-        }
-        if (placement.Instance is < 0) {
-            errors.Add(item: $"{path}.instance must be a non-negative instance ordinal.");
-        }
+        // What every reader of a stood document refuses, the projection's included (WorldPlacementInstances.Refusals).
+        errors.AddRange(collection: WorldPlacementInstances.Refusals(path: path, placement: placement, prototypeOf: id => (TryFindRow(key: id, map: prototypes, row: out var found) ? found : null)));
         foreach (var id in WorldPlacementInstances.ShownPrototypes(placement: placement)) {
             if (!TryFindRow(key: id, map: prototypes, row: out var creation) || !WorldPlacementInstances.ReadsInstance(creation: creation)) {
                 continue;
             }
-            if (placement.Instance is not { } instance) {
-                errors.Add(item: $"{path} shows prototype '{id}', whose paints read '{WorldPlacementInstances.Token}', but stands for no instance.");
-            } else if (!WorldPlacementStamp.IsStatic(creation: creation, placement: ((placement.Deal is null) ? placement : (placement with { Deal = null })))) {
-                // A deal template draws nothing itself: each child it deals is a still copy standing for its instance
-                // (WorldPlacementDeal.Child), so the template is judged as one of them.
-                errors.Add(item: $"{path} shows prototype '{id}', whose paints read '{WorldPlacementInstances.Token}', but does not stand still: only a still placement reads a prototype at its instance.");
-            } else {
+            if ((placement.Instance is { } instance) && WorldPlacementInstances.StandsStill(creation: creation, placement: placement)) {
                 // The paints reading the instance bind as this instance reads them; the rest bound with the prototype.
                 int[] at = [instance];
                 var palette = (creation.Document.Palette ?? []);
@@ -966,6 +963,24 @@ public static partial class WorldDefinitionValidator {
                     value: palette[slot].Color
                 )) {
                     errors.Add(item: $"{documentPath}.palette[{slot}].color {WorldColor.Grammar}.");
+                }
+                // A slot's other colours bind as its colour does; only a paint's colour, ink cell or text reads an
+                // instance (WorldPlacementInstances.ReadsInstance), so the token anywhere else would never resolve.
+                foreach (var (member, value) in (ReadOnlySpan<(string, string?)>)[("color", palette[slot].Color), ("fill", palette[slot].Fill), ("bleed", palette[slot].Bleed), ("glass.scatter", palette[slot].Glass?.Scatter)]) {
+                    if (value is null) { continue; }
+                    if (WorldPlacementInstances.Spells(text: value)) {
+                        errors.Add(item: $"{documentPath}.palette[{slot}].{member} spells '{WorldPlacementInstances.Token}', which only a paint's colour, ink cell or text reads.");
+                    } else if ((member != "color") && !CreationColors.IsReference(value: value) && !IsColor(definition: definition, value: value)) {
+                        errors.Add(item: $"{documentPath}.palette[{slot}].{member} {WorldColor.Grammar}.");
+                    }
+                }
+                for (var paint = 0; (paint < (palette[slot].Paints?.Count ?? 0)); paint++) {
+                    if (palette[slot].Paints![paint]?.Repeat?.Tone is not { } tone) { continue; }
+                    if (WorldPlacementInstances.Spells(text: tone)) {
+                        errors.Add(item: $"{documentPath}.palette[{slot}].paints[{paint}].repeat.tone spells '{WorldPlacementInstances.Token}', which only a paint's colour, ink cell or text reads.");
+                    } else if (!CreationColors.IsReference(value: tone) && !IsColor(definition: definition, value: tone)) {
+                        errors.Add(item: $"{documentPath}.palette[{slot}].paints[{paint}].repeat.tone {WorldColor.Grammar}.");
+                    }
                 }
             }
             for (var named = 0; (named < (creation.Document.Colors?.Count ?? 0)); named++) {
@@ -1294,8 +1309,9 @@ public static partial class WorldDefinitionValidator {
     }
     // The INHABIT facet: the kit must resolve (its explicit kit name OR the creation's Locomotion token as a kit name),
     // a producer source must resolve on that kit, a named look must be declared, and count/distribution are bounded. A
-    // kit or look a Text cell names is judged by the value the cell holds now (its seed at a load); a later value is
-    // judged as each body is admitted, which admits none under a name the world does not declare.
+    // kit or look a Text cell names is judged by the value the cell holds now (its seed at a load, a written value where
+    // a written binding is judged); the population admits no body while the cell names nothing declared, whatever
+    // reached it.
     private static void ValidateInhabit(WorldPlacementInhabit inhabit, WorldPlacement placement, string path, WorldDefinition definition, IReadOnlyDictionary<string, WorldPrototype> creationsById, IReadOnlyDictionary<string, WorldKit> kitsByName, HashSet<string> kitNames, HashSet<string> lookNames, List<string> errors) {
         var resolvedKit = (inhabit.Kit?.Value ?? ResolveLocomotionKit(
             creationsById: creationsById,
@@ -1333,6 +1349,15 @@ public static partial class WorldDefinitionValidator {
             !lookNames.Contains(item: lookName)
         ) {
             errors.Add(item: $"{path}.look '{lookName}' names no look row.");
+        }
+        // A body's kit and look are public body state (every reader of the body is sent its look and moves with its
+        // kit), and a document reading a cell is delivered with that cell, so a cell naming either is one every reader
+        // reads whole: one a policy could withhold would leak through the body table and break a delivery that strips it.
+        foreach (var (member, named) in (ReadOnlySpan<(string, Puck.Assets.Documents.DocumentIdentifier?)>)[("kit", inhabit.Kit), ("look", inhabit.Look)]) {
+            if ((named?.Reference is { } reference) && (StateBinding.Parse(token: reference) is { } binding) &&
+                (WorldDefinitionRows.FindStateRow(definition.State, binding.Row) is { } row) && WorldPlacementAudiences.CanWithhold(definition: definition, row: row)) {
+                errors.Add(item: $"{path}.{member} '{reference}' reads row '{binding.Row}', which a visibility policy can withhold; a body's {member} is public body state, so the cell must be one every reader reads whole.");
+            }
         }
 
         var peerCapacity = Math.Max(

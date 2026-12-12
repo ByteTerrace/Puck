@@ -16,11 +16,12 @@ public interface IWorldPaletteReader {
     void Paint(PalettePaintDocument paint);
 }
 /// <summary>
-/// The state cells a creation's palette reads, named in one place for every reader: the presentation manifest, which
-/// registers each for delivery (<c>WorldPresentationManifest</c>), and the scene's read set, which decides whether two
-/// streams may share one scene (<see cref="WorldSceneInputs"/>). A slot reads its colour, fill and bleed and its style
-/// selection; a creation's named colour, a radial stop and a surface read their colour; and each paint of a slot or an
-/// attachment reads its colour, or with inks its ink cell, and every placeholder of its text's template and scroll.
+/// The state cells a creation's palette reads: the palette part of the presentation manifest's walk
+/// (<see cref="Puck.World.Client.WorldPresentationManifest"/>), whose reads are also the scene's read set
+/// (<see cref="WorldSceneInputs"/>). A slot reads its colour, fill and bleed and its style selection; a creation's named
+/// colour, a radial stop, a surface and a glass's scatter read their colour; and each paint of a slot or an attachment
+/// reads its colour, or with inks its ink cell, its repeat's tone, and every placeholder of its text's template and
+/// scroll.
 /// </summary>
 public static class WorldPaletteReads {
     /// <summary>Gets the palette values whose members bind state, the surfaces a document walk reaches them by.</summary>
@@ -30,6 +31,7 @@ public static class WorldPaletteReads {
         typeof(CreationColorDocument),
         typeof(PaletteRadialStopDocument),
         typeof(PaletteSurfaceDocument),
+        typeof(PaletteGlassDocument),
     ];
 
     /// <summary>Reads the cells one palette value binds, handing each of its paints to the reader whole.</summary>
@@ -72,6 +74,10 @@ public static class WorldPaletteReads {
                 Color(reader: reader, token: surface.Color);
 
                 return false;
+            case PaletteGlassDocument glass:
+                Color(reader: reader, token: glass.Scatter);
+
+                return false;
             default:
                 palette = false;
 
@@ -94,6 +100,9 @@ public static class WorldPaletteReads {
         if (StateBinding.Parse(token: WorldPlacementInstances.Resolve(instance: instance, text: paint.Color)) is { } color) {
             reader.Read(binding: color, number: (paint.Inks is not null));
         }
+        // A repeat's tone is a colour the paint's lattice alternates with; it reads no instance (validation refuses the
+        // token there).
+        Color(reader: reader, token: paint.Repeat?.Tone);
         if (paint.Text is not { } text) { return; }
         foreach (var line in (ReadOnlySpan<string?>)[text.Template, text.Scroll]) {
             if (line is null) { continue; }

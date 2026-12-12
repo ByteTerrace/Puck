@@ -142,7 +142,8 @@ S1–S12. The order:
    steps 1–3 below, revised for the reviews' findings:
    - the far-product path's reads (Neon S1, Fable S17);
    - the inert `ContentAccess` guard (Fable S3);
-   - `CreationRows`' new home (Fable S16);
+   - the scene read set's home, now the presentation manifest's
+     `SceneRows` (Fable S16);
    - the remnants both reviews list.
 4. **Share immutable, view-independent products by a digest of one canonical
    input** (Neon's third option): compiled programs, static assets, the

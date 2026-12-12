@@ -999,7 +999,7 @@ public sealed partial class WorldPopulation {
 
         if (
             (placement is null) ||
-            (InhabitKit(
+            (AdmittingKit(
             definition: definition,
             placement: placement
         ) is not { } kit)
@@ -1016,6 +1016,23 @@ public sealed partial class WorldPopulation {
     // The kit row an inhabited placement resolves in the definition's own kit rows, or null when it names none that
     // resolves. An install compiles its kit table from those rows, so a forecast over a proposed document resolves what
     // that install would.
+    // The kit row an inhabited placement stands a body under now (InhabitKit), or null when it names none, or when its
+    // look is read from a Text cell that names no look row: a body never stands under a kit or a look the world does not
+    // declare. Every pass that stands or keeps an inhabitant asks it, so a structural install binds a standing body to
+    // its cells' values then, as it binds every kit again by name.
+    private byte? AdmittingKit(WorldDefinition definition, WorldPlacement placement) {
+        if ((placement.Inhabit?.Look is { Reference: not null } named) && (!named.TryGetValue(value: out var look) || (ResolveLookOrNull(name: look) is null))) {
+            return null;
+        }
+        if (InhabitKit(definition: definition, placement: placement) is not { } kit) {
+            return null;
+        }
+        // A kit a cell names must still carry the producer the facet wakes on, as the validator asks of its seed.
+        return (((placement.Inhabit?.Kit?.Reference is not null) && placement.Inhabit.Source.IsProducer && (placement.Inhabit.Source.ProducerName is { } producer) &&
+            ((kit >= definition.Kits.Count) || !definition.Kits[kit].Producers.ContainsKey(key: producer)))
+            ? null
+            : kit);
+    }
     private static byte? InhabitKit(WorldDefinition definition, WorldPlacement placement) => ((ResolveInhabitKit(
         definition: definition,
         placement: placement
