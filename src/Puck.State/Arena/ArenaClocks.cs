@@ -17,10 +17,12 @@ public sealed partial class StateArena : IStateClockCells {
     public bool TryClockCell(string row, out StateClockCell cell) {
         cell = default;
 
-        return (
-            m_catalog.TryResolve(handle: out var handle, lane: StateLane.Document, name: row) &&
-            TryClockCellAt(cell: out cell, rowOrdinal: handle.Ordinal)
-        );
+        if (!m_catalog.TryResolve(handle: out var handle, lane: StateLane.Document, name: row)) {
+            return false;
+        }
+        Admit(rowOrdinal: handle.Ordinal);
+
+        return TryClockCellAt(cell: out cell, rowOrdinal: handle.Ordinal);
     }
     /// <summary>Reads the polynomial a document row's slot follows from an engine tick on, for a recipient to predict it
     /// with: the slot's stored base and its exact value as a polynomial in the engine ticks elapsed since
@@ -33,6 +35,7 @@ public sealed partial class StateArena : IStateClockCells {
     /// <returns><see langword="true"/> when the slot advances and follows a polynomial from
     /// <paramref name="engineTick"/>.</returns>
     public bool TryReadClockCurve(int rowOrdinal, ulong engineTick, out long baseValue, out RationalPolynomial curve) {
+        Admit(rowOrdinal: rowOrdinal);
         baseValue = 0L;
         curve = RationalPolynomial.Zero;
 

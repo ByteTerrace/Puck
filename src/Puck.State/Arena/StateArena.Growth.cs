@@ -55,6 +55,7 @@ public sealed partial class StateArena {
     /// <param name="required">The required member count.</param>
     /// <param name="reason">The refusal reason.</param>
     public bool TryReserveCells(int rowOrdinal, int required, out string reason) {
+        Admit(rowOrdinal: rowOrdinal);
         reason = string.Empty;
         if ((required < 0) || ((uint)rowOrdinal >= (uint)m_layout.RowCount)) { reason = "Invalid row reservation."; return false; }
         if (required <= m_layout[rowOrdinal].CellCapacity) { return true; }

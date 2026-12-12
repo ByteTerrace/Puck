@@ -40,6 +40,7 @@ public sealed partial class StateArena {
     /// its miss, is what <see cref="TryCellSlot"/> would resolve; presence, the row's kind and its traits are read live
     /// on every call. A standing plan reads with no key or map lookup, held or not.</remarks>
     public bool TryReadPlannedNumber(int rowOrdinal, CellKey key, in ArenaTime time, ref CellReadPlan? plan, out long value) {
+        Admit(rowOrdinal: rowOrdinal);
         if (((uint)rowOrdinal) >= ((uint)m_layout.RowCount)) {
             value = 0L;
             return false;

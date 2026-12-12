@@ -15,18 +15,27 @@ public sealed partial class StateArena {
     /// <param name="slot">The held cell's storage slot, or <c>-1</c> on exhaustion. A structural edit or a relayout
     /// invalidates it.</param>
     /// <returns><see langword="true"/> when another held cell exists.</returns>
-    public bool TryNextCellSlot(int rowOrdinal, ref int cursor, out CellKey key, out int slot) => TryNextSlot(
-        cursor: ref cursor,
-        key: out key,
-        rowOrdinal: rowOrdinal,
-        slot: out slot
-    );
+    public bool TryNextCellSlot(int rowOrdinal, ref int cursor, out CellKey key, out int slot) {
+        Admit(rowOrdinal: rowOrdinal);
+
+        return TryNextSlot(
+            cursor: ref cursor,
+            key: out key,
+            rowOrdinal: rowOrdinal,
+            slot: out slot
+        );
+    }
     /// <summary>Returns whether a storage slot holds a value: the answer <see cref="TryRead(int, CellKey, out CellValue)"/>
     /// gives for the key the slot answers to.</summary>
     /// <param name="slot">A storage slot <see cref="TryNextCellSlot"/> or
     /// <see cref="TryCellSlot"/> answered.</param>
     /// <returns><see langword="true"/> when the slot holds a value.</returns>
-    public bool SlotHoldsValue(int slot) => ((((uint)slot) < ((uint)m_layout.CellSlotCount)) && BitWords.Contains(index: slot, words: m_presence));
+    public bool SlotHoldsValue(int slot) {
+        // A slot names its row only through the layout, so a fenced arena answers for none.
+        AdmitStore();
+
+        return ((((uint)slot) < ((uint)m_layout.CellSlotCount)) && BitWords.Contains(index: slot, words: m_presence));
+    }
     /// <summary>Returns whether the arena stores a row's cells in its columns. A row it does not store (a host-owned
     /// row, whose facet owns its values) holds no cell here: <see cref="TryNextCell"/> visits none and
     /// <see cref="ToRow"/> answers the declaration.</summary>
@@ -48,6 +57,7 @@ public sealed partial class StateArena {
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="rowOrdinal"/> names no stored row, or
     /// <paramref name="slot"/> is not one of its slots.</exception>
     public void WriteCell(IBufferWriter<byte> writer, int rowOrdinal, int slot) {
+        Admit(rowOrdinal: rowOrdinal);
         ArgumentNullException.ThrowIfNull(argument: writer);
         if ((((uint)rowOrdinal) >= ((uint)m_layout.RowCount)) || !m_layout[rowOrdinal].IsStored) {
             throw new ArgumentOutOfRangeException(actualValue: rowOrdinal, message: "The ordinal names no stored row.", paramName: nameof(rowOrdinal));

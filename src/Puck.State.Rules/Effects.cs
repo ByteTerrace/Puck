@@ -9,6 +9,17 @@ public sealed class RewindGroupEffect(string group) : RuleEffect(describe: $"rew
     // widest retained turn (StateArena.EstimateRewindWork). A rewind compiled without its groups has no number, so
     // no sheet can price it by any other path.
     internal RuleWork Work { get; set; } = RuleWork.Unmodeled(reason: "rewindGroup is priced by its undo group's compilation");
+    // Bound by group compilation with Work: the rows of the undo group, which a rewind restores.
+    internal int[] Rows { get; set; } = [];
+
+    /// <inheritdoc/>
+    public override void CollectWrites(List<CellAccess> into) {
+        ArgumentNullException.ThrowIfNull(argument: into);
+
+        foreach (var row in Rows) {
+            into.Add(item: new CellAccess(IsSet: true, Key: default, RowOrdinal: row));
+        }
+    }
 
     /// <inheritdoc/>
     public override EffectNeeds Needs => EffectNeeds.ReadsTick;

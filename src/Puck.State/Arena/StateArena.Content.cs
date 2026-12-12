@@ -61,6 +61,7 @@ public sealed partial class StateArena {
     /// remembered; every other row answers its version. Nothing here is state: no hash, export or checkpoint reads it.
     /// The number is not ordered, so a reader compares it for equality and never sums or orders it.</remarks>
     public ulong RowContent(int rowOrdinal) {
+        Admit(rowOrdinal: rowOrdinal);
         var alias = ((((uint)rowOrdinal) < ((uint)m_contentAlias.Length)) ? m_contentAlias[rowOrdinal] : 0UL);
 
         return ((alias != 0UL) ? alias : m_rowVersions[rowOrdinal]);
@@ -71,6 +72,7 @@ public sealed partial class StateArena {
     /// <param name="rows">The rows' catalog ordinals.</param>
     /// <param name="into">The content numbers, at least as long as <paramref name="rows"/>.</param>
     public void CaptureContent(ReadOnlySpan<int> rows, Span<ulong> into) {
+        Admit(rows: rows);
         var count = m_layout.RowCount;
 
         for (var index = 0; (index < rows.Length); index++) {
@@ -86,6 +88,7 @@ public sealed partial class StateArena {
     /// <paramref name="rows"/>.</param>
     /// <returns><see langword="true"/> when no named row's content moved.</returns>
     public bool ContentMatches(ReadOnlySpan<int> rows, ReadOnlySpan<ulong> captured) {
+        Admit(rows: rows);
         var count = m_layout.RowCount;
 
         for (var index = 0; (index < rows.Length); index++) {

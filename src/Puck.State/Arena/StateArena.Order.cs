@@ -8,6 +8,7 @@ public sealed partial class StateArena {
     /// <param name="key">The held key.</param>
     /// <param name="position">Its position, or -1 when absent.</param>
     public bool TryPositionOf(int rowOrdinal, CellKey key, out int position) {
+        Admit(rowOrdinal: rowOrdinal);
         position = -1;
         if (!TryCellSlot(key: key, rowOrdinal: rowOrdinal, slot: out var slot)) { return false; }
         ref readonly var layout = ref m_layout[rowOrdinal];

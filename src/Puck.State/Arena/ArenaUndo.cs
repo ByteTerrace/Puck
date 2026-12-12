@@ -173,13 +173,18 @@ public sealed partial class StateArena {
     /// <summary>Exports all retained and in-progress turn records for a typed checkpoint.</summary>
     /// <remarks>Cell positions are addressed as a freshly built layout over the rows' current capacities places them,
     /// as <see cref="CaptureSnapshot"/> addresses its cells.</remarks>
-    public ArenaUndoSnapshot ExportUndoSnapshot() => TranslateUndo(
-        from: m_layout,
-        snapshot: new(Groups: ((m_undo is null) ? [] : m_undo.Values.Select(selector: group => group.Snapshot()).ToArray())),
-        to: (m_layout.IsCompact ? m_layout : m_layout.Compact())
-    );
+    public ArenaUndoSnapshot ExportUndoSnapshot() {
+        AdmitStore();
+
+        return TranslateUndo(
+            from: m_layout,
+            snapshot: new(Groups: ((m_undo is null) ? [] : m_undo.Values.Select(selector: group => group.Snapshot()).ToArray())),
+            to: (m_layout.IsCompact ? m_layout : m_layout.Compact())
+        );
+    }
     /// <summary>Restores a typed undo checkpoint against the already configured plans.</summary>
     public bool TryImportUndoSnapshot(ArenaUndoSnapshot snapshot, out string reason) {
+        AdmitStore();
         ArgumentNullException.ThrowIfNull(snapshot);
         if (m_journal.Scopes != 0) {
             throw new InvalidOperationException(message: "Undo history is imported only between ordinary arena scopes.");
@@ -199,6 +204,7 @@ public sealed partial class StateArena {
     }
     /// <summary>Checks a typed undo checkpoint against the configured plans without changing the arena.</summary>
     public bool ValidateUndoSnapshot(ArenaUndoSnapshot snapshot, out string reason) {
+        AdmitStore();
         ArgumentNullException.ThrowIfNull(snapshot);
         return ValidateLiveUndo(reason: out reason, snapshot: LiveUndo(snapshot: snapshot));
     }
@@ -760,9 +766,16 @@ public sealed partial class StateArena {
     }
     // One row's share at a capacity it may take.
     private UndoShare UndoRowShareAt(int row, int capacity) => UndoRowShare(catalog: m_catalog, layout: (m_layout[row] with { CellCapacity = capacity }), row: row);
-    private ArenaUndoGroup RequireUndo(string group) => (((m_undo is not null) && m_undo.TryGetValue(key: group, value: out var state))
-        ? state
-        : throw new InvalidOperationException(message: $"Arena has no undo group '{group}'."));
+    // The one accessor every group-named member reaches its group through, so the fence judges the group here: its
+    // turns hold what its rows held, and whether one is retained, pending or rewindable is those rows' history.
+    private ArenaUndoGroup RequireUndo(string group) {
+        if ((m_undo is null) || !m_undo.TryGetValue(key: group, value: out var state)) {
+            throw new InvalidOperationException(message: $"Arena has no undo group '{group}'.");
+        }
+        Admit(rows: state.Rows);
+
+        return state;
+    }
     private ArenaUndoGroup RequirePendingUndo(string group) {
         var state = RequireUndo(group: group);
 

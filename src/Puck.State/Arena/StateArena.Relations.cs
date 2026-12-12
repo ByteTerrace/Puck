@@ -13,6 +13,8 @@ public sealed partial class StateArena {
             ref readonly var layout = ref m_layout[ordinal];
 
             if (!changedRows.IsEmpty && !changedRows[ordinal] && !changedRows[layout.DomainOrdinal]) { continue; }
+            // A refusal here tells the transaction what the member row and its domain hold, so a fence judges both.
+            Admit(first: ordinal, second: layout.DomainOrdinal);
             var cursor = 0;
 
             while (TryNextSlot(cursor: ref cursor, key: out var key, rowOrdinal: ordinal, slot: out var slot)) {

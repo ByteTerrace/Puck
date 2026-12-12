@@ -884,6 +884,29 @@ happens, the fix is to raise the engine constant that was hit, instead of
 cutting one area to fit. [Limits and capacities](limits.md) lists every
 ceiling.
 
+## Serve only what an audience may read
+
+`ExchangeFence` installs an `ArenaFence`, the readers an evaluation plays for,
+and answers the fence it replaced, which the caller installs again when its
+work ends. While a fence is installed, every member that names a row (by
+ordinal, in a set, through a pool, an instance handle or an undo group) serves
+it, to read or to write, only when every audience of the fence may read the row
+by declaration; otherwise it throws `StateFenceException` before it reads or
+writes anything, and latches `FenceFaulted` until `TakeFenceFault`. A member
+that reads or replaces the whole store (a hash, an export, a snapshot, a load)
+serves a fenced arena nothing, and the feeds (`TryReadMoves`,
+`TryReadCellMoves`, `FlagOpenRows`) leave out the rows the fence withholds.
+`Commit` and `Rewind` name no row and run whatever fence is installed.
+
+`ArenaFence.Judge` admits a row from declarations alone: its policy, every
+ordered zone containing its tokens, the token domain it is keyed over and every
+row its clock is nested on must enclose every audience, and none of them may
+carry cell policies. The arena
+resolves a fence to one bit a row, once for the declarations it holds, so an
+unfenced read pays one field load and a branch and a fenced one a bit test
+more. The rule evaluator is the one caller
+([a rule that plays for a reader](../../decisions/state-and-language.md#a-rule-that-plays-for-a-reader-reads-as-that-reader)).
+
 ## Rules for addressing shortcuts
 
 On the tick path, the arena reaches cells by ordinal and interned key instead of

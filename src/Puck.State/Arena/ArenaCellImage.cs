@@ -7,6 +7,7 @@ public readonly record struct ArenaCellImage(CellName Key, CellValue Value, Stat
 public sealed partial class StateArena {
     /// <summary>Reads the stored columns needed by a presentation mirror.</summary>
     public ArenaCellImage ReadCellImage(int rowOrdinal, CellKey key) {
+        Admit(rowOrdinal: rowOrdinal);
         return TryCellSlot(rowOrdinal: rowOrdinal, key: key, slot: out var slot)
             ? CellImageAt(in m_layout[rowOrdinal], key, slot)
             : new ArenaCellImage(Key: m_keys[key], Value: default);
@@ -18,6 +19,7 @@ public sealed partial class StateArena {
     /// <param name="image">The held image, or the default on exhaustion.</param>
     /// <returns>Whether another held cell exists.</returns>
     public bool TryNextCellImage(int rowOrdinal, ref int cursor, out ArenaCellImage image) {
+        Admit(rowOrdinal: rowOrdinal);
         if (TryNextSlot(rowOrdinal: rowOrdinal, cursor: ref cursor, key: out var key, slot: out var slot)) {
             image = CellImageAt(in m_layout[rowOrdinal], key, slot);
             return true;
@@ -34,6 +36,7 @@ public sealed partial class StateArena {
 
     /// <summary>Starts replacing a mirror row from a committed snapshot, outside gameplay transaction execution.</summary>
     public void BeginProjectionRow(int rowOrdinal, int count) {
+        Admit(rowOrdinal: rowOrdinal);
         var reason = "a journal scope is open";
         if ((Journal.Scopes != 0) || !TryReserveCells(rowOrdinal: rowOrdinal, required: count, reason: out reason)) {
             throw new InvalidOperationException(message: "Cannot import a projection row: " + reason);
@@ -54,6 +57,7 @@ public sealed partial class StateArena {
     /// <param name="count">The replacement's cell count.</param>
     /// <returns><see langword="false"/> when the replacement must begin with <see cref="BeginProjectionRow"/>.</returns>
     public bool HoldsProjectionShape(int rowOrdinal, int count) {
+        Admit(rowOrdinal: rowOrdinal);
         if ((Journal.Scopes != 0) || (((uint)rowOrdinal) >= ((uint)m_layout.RowCount))) { return false; }
         ref readonly var layout = ref m_layout[rowOrdinal];
 
@@ -78,6 +82,7 @@ public sealed partial class StateArena {
     /// <param name="moved">Whether the position's stored cell changed.</param>
     /// <returns><see langword="false"/> when the position holds another key, so the row must be replaced whole.</returns>
     public bool TryRefreshProjectionCell(int rowOrdinal, int position, in ArenaCellImage image, out bool moved) {
+        Admit(rowOrdinal: rowOrdinal);
         moved = false;
         ref readonly var layout = ref m_layout[rowOrdinal];
 
@@ -137,6 +142,7 @@ public sealed partial class StateArena {
 
     /// <summary>Imports a disclosed cell into a presentation arena using its ordinary storage kernels.</summary>
     public void ImportProjectionCell(int rowOrdinal, int position, in ArenaCellImage image) {
+        Admit(rowOrdinal: rowOrdinal);
         ref readonly var layout = ref m_layout[rowOrdinal];
         if (!layout.IsStored) { return; }
         var fixedPosition = (layout.Shape is RowShape.Lattice or RowShape.Ring) || m_catalog.IsPoolRow(rowOrdinal: rowOrdinal);

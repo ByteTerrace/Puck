@@ -87,7 +87,7 @@ public static partial class WorldConstructs {
                     Kind: WorldMemberKind.Reference,
                     Name: "audience",
                     Position: WorldMemberPosition.Property,
-                    Summary: "The row whose readers the rule decides for, such as a seat's audience row for a computer playing that seat: the compiler refuses any read of a row that withholds from a reader the named row admits. A family name pairs each member with the members the rule's binding selects by its own key, so a sweep over every table decides for each table's seat alone."
+                    Summary: "The row whose readers the rule decides for, such as a seat's audience row for a computer playing that seat: the rule is served, to read or to write, only rows every reader the named row admits may read. A family name pairs each member with the members the rule's binding selects by its own key, so a sweep over every table decides for each table's seat alone."
                 ),
                 new(
                     DocumentKeys: ["effects"],

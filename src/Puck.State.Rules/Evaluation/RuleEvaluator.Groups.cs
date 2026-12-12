@@ -44,55 +44,96 @@ public sealed partial class RuleEvaluator {
             if (Allowance is { Exhausted: true }) {
                 break;
             }
-            if ((m_host is IArenaUndoHost suppressingUndo) && suppressingUndo.UndoGroupSuppressed(group: group.Name, tick: m_host.Tick)) {
-                continue;
-            }
-            var armed = Armed(group: group);
-
-            // A trigger that faulted decided nothing: the group neither runs nor re-arms this tick, and keeps its
-            // progress for the tick its trigger decides again.
-            switch (armed) {
-                case Verdict.Faulted:
-                    continue;
-                // A trigger that reads false re-arms the group: a breached fixpoint group runs again only after its
-                // trigger has gone false and holds once more.
-                case Verdict.Closed:
-                    if ((group.Undo is not null) && (m_host is IArenaUndoHost inactiveUndo) && inactiveUndo.UndoTurnPending(group: group.Name)) {
-                        inactiveUndo.CancelUndoTurn(group: group.Name);
-                    }
-                    state.Set(
-                        name: group.Name,
-                        progress: default
-                    );
-
-                    continue;
-                case Verdict.Open:
-                    break;
-                default:
-                    throw new System.Diagnostics.UnreachableException();
-            }
-
-            BeginUndoIfNeeded(group: group);
-            var attributed = ((group.Undo is not null) && (m_host is IArenaUndoHost));
-
-            if (attributed) {
-                ((IArenaUndoHost)m_host).BeginUndoPass(group: group.Name);
-            }
-            m_groupPasses++;
-            try {
-                applied |= ((group.Shape == RuleGroupShape.Fixpoint)
-                    ? RunFixpoint(group: group, latch: latch, rules: rules, state: state, stepTicks: stepTicks)
-                    : RunStaged(group: group, latch: latch, rules: rules, state: state, stepTicks: stepTicks)
-                );
-            } finally {
-                m_groupPasses--;
-                if (attributed) {
-                    ((IArenaUndoHost)m_host).EndUndoPass(group: group.Name);
-                }
-            }
+            applied |= EvaluateGroup(group: group, latch: latch, rules: rules, state: state, stepTicks: stepTicks);
         }
 
         return applied;
+    }
+    // The one door a group's tick enters. A group any of whose members decides for an audience runs whole under the
+    // join of those members' fences (CompiledRuleGroup.Fence): its trigger and locals, its undo turn's books, every
+    // member's visit, and a fixpoint pass's question of whether its write set moved. A refusal outside a member's
+    // visit decides nothing for the tick: the group keeps its progress, and the refusal is counted against it.
+    [Replaces(root: typeof(StateArena))]
+    private bool EvaluateGroup(CompiledRuleGroup group, CompiledRule[] rules, RuleGroupState state, RuleLatch latch, ulong stepTicks) {
+        if (group.Fence is not { } fence) {
+            return RunGroup(group: group, latch: latch, rules: rules, state: state, stepTicks: stepTicks);
+        }
+
+        var outer = EnterFence(fence: fence);
+        var previous = m_groupFence;
+        var applied = false;
+        var faulted = false;
+        StateFenceException? refused = null;
+
+        m_groupFence = fence;
+        try {
+            applied = RunGroup(group: group, latch: latch, rules: rules, state: state, stepTicks: stepTicks);
+        } catch (StateFenceException refusal) {
+            refused = refusal;
+        } finally {
+            m_groupFence = previous;
+            faulted = LeaveFence(entered: true, outer: outer);
+        }
+        if (faulted || (refused is not null)) {
+            ReportRefusal(
+                detail: (refused?.Message ?? $"a row is withheld from the readers of {fence.Name}"),
+                effect: $"group '{group.Name}'",
+                refusal: RuleEffectRefusal.WithheldFromAudience,
+                ruleName: group.Name,
+                tick: m_host.Tick
+            );
+        }
+
+        return applied;
+    }
+    [Replaces(root: typeof(StateArena))]
+    private bool RunGroup(CompiledRuleGroup group, CompiledRule[] rules, RuleGroupState state, RuleLatch latch, ulong stepTicks) {
+        if ((m_host is IArenaUndoHost suppressingUndo) && suppressingUndo.UndoGroupSuppressed(group: group.Name, tick: m_host.Tick)) {
+            return false;
+        }
+        var armed = Armed(group: group);
+
+        // A trigger that faulted decided nothing: the group neither runs nor re-arms this tick, and keeps its
+        // progress for the tick its trigger decides again.
+        switch (armed) {
+            case Verdict.Faulted:
+                return false;
+            // A trigger that reads false re-arms the group: a breached fixpoint group runs again only after its
+            // trigger has gone false and holds once more.
+            case Verdict.Closed:
+                if ((group.Undo is not null) && (m_host is IArenaUndoHost inactiveUndo) && inactiveUndo.UndoTurnPending(group: group.Name)) {
+                    inactiveUndo.CancelUndoTurn(group: group.Name);
+                }
+                state.Set(
+                    name: group.Name,
+                    progress: default
+                );
+
+                return false;
+            case Verdict.Open:
+                break;
+            default:
+                throw new System.Diagnostics.UnreachableException();
+        }
+
+        BeginUndoIfNeeded(group: group);
+        var attributed = ((group.Undo is not null) && (m_host is IArenaUndoHost));
+
+        if (attributed) {
+            ((IArenaUndoHost)m_host).BeginUndoPass(group: group.Name);
+        }
+        m_groupPasses++;
+        try {
+            return ((group.Shape == RuleGroupShape.Fixpoint)
+                ? RunFixpoint(group: group, latch: latch, rules: rules, state: state, stepTicks: stepTicks)
+                : RunStaged(group: group, latch: latch, rules: rules, state: state, stepTicks: stepTicks)
+            );
+        } finally {
+            m_groupPasses--;
+            if (attributed) {
+                ((IArenaUndoHost)m_host).EndUndoPass(group: group.Name);
+            }
+        }
     }
 
     // What the group's trigger decided: its bindings first, then its gate. A binding that read an absence closes it.

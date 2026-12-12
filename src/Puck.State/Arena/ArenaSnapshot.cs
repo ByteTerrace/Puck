@@ -18,6 +18,7 @@ public sealed partial class StateArena {
     /// capacities places them, whatever placement the arena's growth left, so a checkpoint carries its state and
     /// never the arena's storage history.</remarks>
     public ArenaSnapshot CaptureSnapshot() {
+        AdmitStore();
         if (Journal.Scopes != 0) { throw new InvalidOperationException(message: "Cannot checkpoint an open state transaction."); }
         var capacities = new int[m_layout.RowCount];
         for (var row = 0; row < capacities.Length; row++) { capacities[row] = m_layout[row].CellCapacity; }
@@ -56,6 +57,7 @@ public sealed partial class StateArena {
     /// every undo group loses the turns it holds, since none could be rewound over the replaced state. A caller that
     /// keeps retained turns imports them after the restore (<see cref="TryImportUndoSnapshot"/>).</remarks>
     public void RestoreSnapshot(ArenaSnapshot snapshot) {
+        AdmitStore();
         ArgumentNullException.ThrowIfNull(argument: snapshot);
         if ((Journal.Scopes != 0) || (snapshot.Capacities.Length != m_layout.RowCount)) { throw new InvalidOperationException(message: "The checkpoint's arena shape differs from its declarations."); }
         var replacement = AdmitSnapshot(snapshot: snapshot);

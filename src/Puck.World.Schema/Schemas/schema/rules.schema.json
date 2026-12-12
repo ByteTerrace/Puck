@@ -277,7 +277,7 @@
         "default": null
       },
       "audience": {
-        "description": "The row listing the readers the rule decides for (a seat\u0027s audience row, which private rows name as their readersFrom), or null for a rule that decides for the authority. A rule that plays a seat\u0027s part (a computer at an empty chair) names that seat\u0027s row, and the compiler refuses any read whose row withholds from a reader the named row lists (ReadsPastAudience): a public row and a row private to the same readers are read, a row private to anyone else is not. A family name pairs each binding of a sweep over a row family with the member at its family index, so a sweep over every table reads each table\u0027s private rows for that table\u0027s seat alone.",
+        "description": "The row listing the readers the rule decides for (a seat\u0027s audience row, which private rows name as their readersFrom), or null for a rule that decides for the authority. A rule that plays a seat\u0027s part (a computer at an empty chair) names that seat\u0027s row, and the rule is served, to read or to write, only rows every reader the named row lists may read (ReadsPastAudience): a public row and a row private to the same readers, never a row private to anyone else. A family name pairs each binding of a sweep over a row family with the member at its family index, so a sweep over every table is served each table\u0027s private rows for that table\u0027s seat alone.",
         "type": [
           "string",
           "null"

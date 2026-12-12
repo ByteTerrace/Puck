@@ -13,6 +13,7 @@ public sealed partial class StateArena {
     /// <param name="reason">Why the ledger was refused, or empty on success.</param>
     /// <returns><see langword="true"/> when the names were restored. Refusal changes nothing.</returns>
     public bool TryRestoreKeys(IReadOnlyList<CellName> names, out string reason) {
+        AdmitStore();
         ArgumentNullException.ThrowIfNull(argument: names);
 
         if (m_journal.Scopes != 0) {

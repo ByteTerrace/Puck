@@ -20,6 +20,7 @@ public sealed partial class StateArena {
     public IReadOnlyList<StateRow> ToRows() => ExportRows(includeGenerated: false);
 
     private IReadOnlyList<StateRow> ExportRows(bool includeGenerated) {
+        AdmitStore();
         var exported = new List<StateRow>(capacity: m_rows.Count);
 
         for (var rowOrdinal = 0; (rowOrdinal < m_layout.RowCount); rowOrdinal++) {
@@ -80,6 +81,7 @@ public sealed partial class StateArena {
     /// <returns>The row.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="rowOrdinal"/> names no document row.</exception>
     public StateRow ToRow(int rowOrdinal, StateRow? previous = null) {
+        Admit(rowOrdinal: rowOrdinal);
         if (
             (((uint)rowOrdinal) >= ((uint)m_layout.RowCount)) ||
             (m_catalog.Descriptors[rowOrdinal].Lane != StateLane.Document)

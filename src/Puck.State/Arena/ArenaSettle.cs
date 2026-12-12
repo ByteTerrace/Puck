@@ -26,6 +26,7 @@ public sealed partial class StateArena {
     /// cycling cell stores a phase rather than the value it displays, so that carried value is the old rotation's
     /// phase when the new behavior is a cycle too and the value the old rotation displayed otherwise.</remarks>
     public bool TrySettleRedeclared(int rowOrdinal, StateRow? previous, in ArenaTime time) {
+        Admit(rowOrdinal: rowOrdinal);
         if (!TryRowLayout(
             layout: out var layout,
             rowOrdinal: rowOrdinal

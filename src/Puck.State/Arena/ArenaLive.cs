@@ -37,6 +37,7 @@ public readonly record struct ArenaTime(ulong Tick, ulong EngineTick, int TicksP
 public sealed partial class StateArena {
     /// <summary>Samples an eased follower directly from its stored clock and compiled trait.</summary>
     public bool TryReadDynamics(int rowOrdinal, CellKey key, in ArenaTime time, out SecondOrderSample sample) {
+        Admit(rowOrdinal: rowOrdinal);
         sample = default;
         return TryCellSlot(rowOrdinal: rowOrdinal, key: key, slot: out var slot) && BitWords.Contains(index: slot, words: m_presence) &&
             (LiveBehavior(rowOrdinal: rowOrdinal, key: key).Dynamics is { } dynamics) &&
@@ -45,6 +46,7 @@ public sealed partial class StateArena {
 
     /// <summary>Reads a presentation value, sampling dynamics while sharing the ordinary live read for every other trait.</summary>
     public bool TryReadEased(int rowOrdinal, CellKey key, in ArenaTime time, out CellValue value) {
+        Admit(rowOrdinal: rowOrdinal);
         if (!TryReadLive(rowOrdinal: rowOrdinal, key: key, time: in time, value: out value)) { return false; }
         if (TryReadDynamics(rowOrdinal: rowOrdinal, key: key, time: in time, sample: out var sample)) {
             var row = m_catalog.Rows[rowOrdinal];
@@ -60,6 +62,7 @@ public sealed partial class StateArena {
     /// <remarks>A row whose layout declares no trait anywhere (<see cref="ArenaRowLayout.HasTraits"/>) answers
     /// none without resolving anything.</remarks>
     public EffectiveBehavior LiveBehavior(int rowOrdinal, CellKey key) {
+        Admit(rowOrdinal: rowOrdinal);
         if (
             !TryRowLayout(
             layout: out var layout,
@@ -97,6 +100,7 @@ public sealed partial class StateArena {
     /// <remarks>A cell under no trait, and every <see cref="CellKind.Text"/> or <see cref="CellKind.Vector"/>
     /// cell, reads exactly what <see cref="StateArena.TryRead(int, CellKey, out CellValue)"/> answers.</remarks>
     public bool TryReadLive(int rowOrdinal, CellKey key, in ArenaTime time, out CellValue value) {
+        Admit(rowOrdinal: rowOrdinal);
         if (!TryCellSlot(key: key, rowOrdinal: rowOrdinal, slot: out var slot) || !BitWords.Contains(index: slot, words: m_presence)) {
             value = default;
             return false;
@@ -117,6 +121,7 @@ public sealed partial class StateArena {
     /// <param name="value">The live raw value on success; otherwise zero.</param>
     /// <returns><see langword="true"/> when the row holds a numeric cell there.</returns>
     public bool TryReadLiveNumber(int rowOrdinal, CellKey key, in ArenaTime time, out long value) {
+        Admit(rowOrdinal: rowOrdinal);
         if (TryCellSlot(key: key, rowOrdinal: rowOrdinal, slot: out var slot) &&
             BitWords.Contains(index: slot, words: m_presence) && (m_layout[rowOrdinal].Kind is not (CellKind.Text or CellKind.Vector))) {
             value = LiveNumberAt(key: key, rowOrdinal: rowOrdinal, slot: slot, time: in time);
@@ -134,6 +139,7 @@ public sealed partial class StateArena {
     /// <param name="value">The live raw value on success; otherwise zero.</param>
     /// <returns><see langword="true"/> when the held-cell walk visits the key.</returns>
     public bool TryReadHeldNumber(int rowOrdinal, CellKey key, in ArenaTime time, out long value) {
+        Admit(rowOrdinal: rowOrdinal);
         value = 0L;
         if ((((uint)rowOrdinal) >= ((uint)m_layout.RowCount)) || !m_layout[rowOrdinal].IsStored || (m_layout[rowOrdinal].Kind is (CellKind.Text or CellKind.Vector)) ||
             !TryCellSlot(key: key, rowOrdinal: rowOrdinal, slot: out var slot) || (KeyAtSlot(layout: in m_layout[rowOrdinal], slot: slot) != key) ||
@@ -153,6 +159,7 @@ public sealed partial class StateArena {
     /// <returns><see langword="true"/> when the position holds a numeric cell.</returns>
     /// <exception cref="InvalidOperationException">The row belongs to a pool; use a handle or held-cell cursor.</exception>
     public bool TryReadLiveNumberAt(int rowOrdinal, int position, in ArenaTime time, out long value) {
+        Admit(rowOrdinal: rowOrdinal);
         RequirePositionalRow(rowOrdinal: rowOrdinal);
         if (((uint)rowOrdinal) < ((uint)m_layout.RowCount)) {
             // Read in place: a row's layout is wide, and a positional read is a rule's per-cell path.
@@ -184,6 +191,7 @@ public sealed partial class StateArena {
     /// <param name="turn">The turn on success; otherwise zero.</param>
     /// <returns><see langword="true"/> when the row holds a <see cref="CellKind.Fixed"/> cell there.</returns>
     public bool TryReadLiveTurn(int rowOrdinal, CellKey key, in ArenaTime time, out ulong turn) {
+        Admit(rowOrdinal: rowOrdinal);
         turn = 0UL;
         if (!TryCellSlot(key: key, rowOrdinal: rowOrdinal, slot: out var slot) || !BitWords.Contains(index: slot, words: m_presence) || (m_layout[rowOrdinal].Kind != CellKind.Fixed)) {
             return false;
@@ -246,6 +254,7 @@ public sealed partial class StateArena {
     /// would.
     /// </remarks>
     public bool TryWriteLive(int rowOrdinal, CellKey key, long operand, StateWriteKind write, in ArenaTime time, out string reason) {
+        Admit(rowOrdinal: rowOrdinal);
         if (!TryWritableSlot(
             key: key,
             reason: out reason,
@@ -402,6 +411,7 @@ public sealed partial class StateArena {
     /// <returns><see langword="true"/> when the line was stored; <see langword="false"/> for a cell under no advance,
     /// an epoch after the write, or a base the row refuses.</returns>
     public bool TryWriteLine(int rowOrdinal, CellKey key, long baseValue, ulong epochEngineTick, in ArenaTime time, out string reason) {
+        Admit(rowOrdinal: rowOrdinal);
         if (epochEngineTick > time.EngineTick) {
             reason = $"row '{RowName(rowOrdinal: rowOrdinal)}' line epoch {epochEngineTick} stands after the write's engine tick {time.EngineTick}";
             return false;
@@ -474,6 +484,7 @@ public sealed partial class StateArena {
     /// <returns>The engine tick; <see cref="ulong.MaxValue"/> for a row whose live read never moves by itself; the next
     /// engine tick for a cycling cell or an advance whose change cannot be bounded.</returns>
     public ulong NextLiveChange(int rowOrdinal, in ArenaTime time) {
+        Admit(rowOrdinal: rowOrdinal);
         if (!TryRowLayout(layout: out var layout, rowOrdinal: rowOrdinal) || !layout.VariesWithTime || (layout.Kind is CellKind.Text or CellKind.Vector)) {
             return ulong.MaxValue;
         }

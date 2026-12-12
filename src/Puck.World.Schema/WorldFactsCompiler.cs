@@ -130,18 +130,12 @@ public static partial class WorldFactsCompiler {
                     throw new RuleException(detail: "a decision binds one key a choice, and a sweep over a row family binds a member and a key; sweep a keyed row instead", refusal: RuleRefusal.EffectKindInadmissible, ruleName: rule.Name);
                 }
 
+                // What decides whether a transform runs: the rule's own controls, as the rule compiler takes them, and
+                // what the decision judges before it chooses.
                 var controls = new List<CellAccess>();
 
-                RuleDataflow.CollectGate(gate: compiled.Gate, into: controls);
-                foreach (var local in (compiled.Locals ?? [])) {
-                    RuleDataflow.CollectExpression(
-                        into: controls,
-                        tokens: local.Expression
-                    );
-                }
+                compiled.CollectControls(into: controls);
                 RuleDataflow.CollectGate(gate: (decision.Interrupt ?? []), into: controls);
-                if (compiled.ForEachOrdinal >= 0) { controls.Add(item: new CellAccess(RowOrdinal: compiled.ForEachOrdinal, Key: default)); }
-                if (compiled.PoolForEach is { } pool) { controls.Add(item: new CellAccess(RowOrdinal: pool.DomainRowOrdinal, Key: default)); }
                 foreach (var option in decision.Options) {
                     RuleDataflow.CollectGate(gate: option.Gate, into: controls);
                     RuleDataflow.CollectExpression(tokens: option.Score, into: controls);
@@ -994,7 +988,7 @@ public static partial class WorldFactsCompiler {
         var address = context.ResolveBodyAddress(reference: effect.Key, ruleName: ruleName, verb: Verb);
         var value = RuleCompiler.CompileExpression(context: context, expression: effect.Value, kind: ((row.Kind == CellKind.Bool) ? CellKind.Int : row.Kind), ruleName: ruleName, verb: Verb);
 
-        return new WorldStateEditEffect(body: (address.Key, address.KeyFrom), cell: cell, describe: $"{Verb} {effect.State}.{cell} body:{effect.Key}", kind: row.Kind, row: effect.State, value: value);
+        return new WorldStateEditEffect(body: (address.Key, address.KeyFrom), cell: cell, describe: $"{Verb} {effect.State}.{cell} body:{effect.Key}", kind: row.Kind, row: effect.State, rowOrdinal: RuleCompiler.ResolveRowOrdinal(context: context, name: effect.State), value: value);
     }
     internal static IRuleEffect ResolveUpsertPlacement(WorldEffect.UpsertPlacement effect, string ruleName, WorldFactsCompileContext context) {
         if (

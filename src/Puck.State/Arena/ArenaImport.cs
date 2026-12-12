@@ -115,6 +115,7 @@ public sealed partial class StateArena {
     );
 
     private bool TryValidateLoad(IReadOnlyList<StateRow>? rows, out List<(int RowOrdinal, StateRow Row)> admitted, out ArenaReservation? reservation, out long visibilityBytes, out string reason) {
+        AdmitStore();
         reservation = null;
         admitted = m_importRows;
         admitted.Clear();

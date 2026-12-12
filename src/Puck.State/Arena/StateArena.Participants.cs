@@ -6,14 +6,19 @@ public sealed partial class StateArena {
     /// <param name="lane">The participant or identity lane.</param>
     /// <param name="ordinal">The lane ordinal.</param>
     /// <returns><see langword="true"/> when the ordinal is joined.</returns>
-    public bool IsJoined(StateLane lane, int ordinal) => (
-        (lane is (StateLane.Participant or StateLane.Identity)) &&
-        (((uint)ordinal) < ((uint)m_layout.Options.Capacity(lane: lane))) &&
-        BitWords.Contains(
-        index: (m_layout.LaneRosterBase(lane: lane) + ordinal),
-        words: m_laneRoster
-    )
-    );
+    public bool IsJoined(StateLane lane, int ordinal) {
+        // A lane's roster is no document row, so no declaration names readers for it.
+        AdmitStore();
+
+        return (
+            (lane is (StateLane.Participant or StateLane.Identity)) &&
+            (((uint)ordinal) < ((uint)m_layout.Options.Capacity(lane: lane))) &&
+            BitWords.Contains(
+            index: (m_layout.LaneRosterBase(lane: lane) + ordinal),
+            words: m_laneRoster
+        )
+        );
+    }
     /// <summary>Attempts to admit one named ordinal of a slot lane, zeroing every slot it will answer.</summary>
     /// <param name="lane">The participant or identity lane.</param>
     /// <param name="ordinal">The ordinal to admit.</param>
@@ -23,6 +28,7 @@ public sealed partial class StateArena {
     /// already decided which slot the participant occupies; an arena-chosen ordinal would be a second allocation
     /// beside it.</remarks>
     public bool TryJoin(StateLane lane, int ordinal, out string reason) {
+        AdmitStore();
         if (lane is not (StateLane.Participant or StateLane.Identity)) {
             reason = $"lane '{lane}' admits no ordinals";
 
@@ -68,6 +74,7 @@ public sealed partial class StateArena {
     /// <param name="reason">Why the leave was refused, or empty on success.</param>
     /// <returns><see langword="true"/> when the ordinal left.</returns>
     public bool TryLeave(StateLane lane, int ordinal, out string reason) {
+        AdmitStore();
         if (!IsJoined(
             lane: lane,
             ordinal: ordinal
@@ -98,6 +105,7 @@ public sealed partial class StateArena {
     /// <param name="ordinals">The list the touched ordinals are appended to.</param>
     /// <exception cref="ArgumentNullException"><paramref name="ordinals"/> is <see langword="null"/>.</exception>
     public void CollectOpenLaneOrdinals(ReadOnlySpan<int> rows, List<int> ordinals) {
+        Admit(rows: rows);
         ArgumentNullException.ThrowIfNull(argument: ordinals);
         if (rows.IsEmpty) { return; }
 
@@ -127,6 +135,7 @@ public sealed partial class StateArena {
     /// <param name="value">The slot's value on success; otherwise the carrier holding no case.</param>
     /// <returns><see langword="true"/> when the ordinal has joined and the descriptor is a slot of its lane.</returns>
     public bool TryReadSlot(int rowOrdinal, int ordinal, out CellValue value) {
+        Admit(rowOrdinal: rowOrdinal);
         if (TryLaneSlot(
             index: out var index,
             layout: out var layout,
@@ -153,6 +162,7 @@ public sealed partial class StateArena {
     /// <param name="reason">Why the write was refused, or empty on success.</param>
     /// <returns><see langword="true"/> when the write was stored.</returns>
     public bool TryWriteSlot(int rowOrdinal, int ordinal, long operand, StateWriteKind write, out string reason) {
+        Admit(rowOrdinal: rowOrdinal);
         if (!TryLaneSlot(
             index: out var index,
             layout: out _,

@@ -8,6 +8,7 @@ public sealed partial class StateArena {
     public bool TryClaim(int poolOrdinal, out StateInstanceHandle handle, out string reason) => TryClaim(poolOrdinal: poolOrdinal, time: ArenaTime.Origin, handle: out handle, reason: out reason);
     /// <summary>Attempts to claim the lowest free slot, birthing timed fields at <paramref name="time"/>.</summary>
     public bool TryClaim(int poolOrdinal, in ArenaTime time, out StateInstanceHandle handle, out string reason) {
+        AdmitPool(poolOrdinal: poolOrdinal);
         handle = default;
         if (!TryPool(pool: out var pool, poolOrdinal: poolOrdinal, reason: out reason)) {
             return false;
@@ -36,6 +37,7 @@ public sealed partial class StateArena {
     }
     /// <summary>Attempts to release one live generation-checked pool instance.</summary>
     public bool TryRelease(StateInstanceHandle handle, out string reason) {
+        AdmitPool(poolOrdinal: handle.PoolOrdinal);
         m_poolMutationDepth++;
         try { return TryReleaseCore(handle: handle, reason: out reason); } finally { m_poolMutationDepth--; }
     }
@@ -109,6 +111,7 @@ public sealed partial class StateArena {
     public bool TryClaimPair(int poolOrdinal, StateInstanceHandle leftHandle, StateInstanceHandle rightHandle, out StateInstanceHandle handle, out string reason) => TryClaimPair(poolOrdinal: poolOrdinal, leftHandle: leftHandle, rightHandle: rightHandle, time: ArenaTime.Origin, handle: out handle, reason: out reason);
     /// <summary>Claims a pair and births its timed fields at <paramref name="time"/>.</summary>
     public bool TryClaimPair(int poolOrdinal, StateInstanceHandle leftHandle, StateInstanceHandle rightHandle, in ArenaTime time, out StateInstanceHandle handle, out string reason) {
+        AdmitPool(poolOrdinal: poolOrdinal);
         handle = default;
         if (!TryPool(pool: out var pool, poolOrdinal: poolOrdinal, reason: out reason) || !pool.IsPair) {
             reason = $"State pool ordinal {poolOrdinal} is not a pair pool.";
@@ -186,6 +189,7 @@ public sealed partial class StateArena {
 
     /// <summary>Resolves a live generation-checked instance to its fixed identity-slot storage position.</summary>
     public bool TryResolve(StateInstanceHandle handle, out int position) {
+        AdmitPool(poolOrdinal: handle.PoolOrdinal);
         var addresses = m_poolAddresses;
 
         if (
@@ -209,6 +213,7 @@ public sealed partial class StateArena {
     }
     /// <summary>Resolves the currently live lifetime occupying one pool slot.</summary>
     public bool TryResolvePoolSlot(int poolOrdinal, int slot, out StateInstanceHandle handle) {
+        AdmitPool(poolOrdinal: poolOrdinal);
         var addresses = m_poolAddresses;
 
         if (((uint)poolOrdinal) < ((uint)addresses.Length)) {
@@ -227,6 +232,7 @@ public sealed partial class StateArena {
     }
     /// <summary>Attempts to read one field of a live pool instance.</summary>
     public bool TryRead(StateInstanceHandle handle, int fieldOrdinal, out CellValue value) {
+        AdmitPool(poolOrdinal: handle.PoolOrdinal);
         if (TryFieldSlot(cell: out var cell, field: out var field, fieldOrdinal: fieldOrdinal, handle: handle)) {
             value = ValueAt(layout: in m_layout[field.RowOrdinal], slot: cell);
             return true;
@@ -236,6 +242,7 @@ public sealed partial class StateArena {
     }
     /// <summary>Attempts to read one field's effective value at <paramref name="time"/>.</summary>
     public bool TryReadLive(StateInstanceHandle handle, int fieldOrdinal, in ArenaTime time, out CellValue value) {
+        AdmitPool(poolOrdinal: handle.PoolOrdinal);
         if (!TryFieldSlot(cell: out var cell, field: out var field, fieldOrdinal: fieldOrdinal, handle: handle)) {
             value = default;
             return false;
@@ -260,6 +267,7 @@ public sealed partial class StateArena {
     /// <see cref="CellKind.Bool"/> one. A text or vector field holds no number and answers
     /// <see langword="false"/>.</remarks>
     public bool TryReadLiveRaw(StateInstanceHandle handle, int fieldOrdinal, in ArenaTime time, out long raw) {
+        AdmitPool(poolOrdinal: handle.PoolOrdinal);
         if (TryFieldSlot(cell: out var cell, field: out var field, fieldOrdinal: fieldOrdinal, handle: handle)) {
             if (field.Read == ArenaPoolFieldRead.Stored) {
                 raw = m_numbers[cell];
@@ -335,6 +343,7 @@ public sealed partial class StateArena {
     /// <summary>Attempts to read one vector field of a live pool instance.</summary>
     /// <remarks>The returned view is invalidated by an arena relayout or a structural edit of the pool.</remarks>
     public bool TryReadVector(StateInstanceHandle handle, int fieldOrdinal, out ReadOnlySpan<sbyte> components) {
+        AdmitPool(poolOrdinal: handle.PoolOrdinal);
         components = default;
         if (!TryResolve(handle: handle, position: out var position) ||
             (((uint)fieldOrdinal) >= ((uint)m_catalog.Pools[handle.PoolOrdinal].Fields.Count))) {
@@ -350,6 +359,7 @@ public sealed partial class StateArena {
     }
     /// <summary>Attempts to write one field of a live pool instance.</summary>
     public bool TryWrite(StateInstanceHandle handle, int fieldOrdinal, CellValue value, out string reason) {
+        AdmitPool(poolOrdinal: handle.PoolOrdinal);
         m_poolMutationDepth++;
         try { return TryWritePoolFieldCore(fieldOrdinal: fieldOrdinal, handle: handle, reason: out reason, value: value); } finally { m_poolMutationDepth--; }
     }
@@ -374,6 +384,7 @@ public sealed partial class StateArena {
 
     /// <summary>Attempts to write one vector field of a live pool instance.</summary>
     public bool TryWriteVector(StateInstanceHandle handle, int fieldOrdinal, ReadOnlySpan<sbyte> components, out string reason) {
+        AdmitPool(poolOrdinal: handle.PoolOrdinal);
         m_poolMutationDepth++;
         try {
             if (!TryResolve(handle: handle, position: out _)) {
@@ -400,6 +411,7 @@ public sealed partial class StateArena {
     }
     /// <summary>Attempts a numeric set or add against one field of a live pool instance.</summary>
     public bool TryWrite(StateInstanceHandle handle, int fieldOrdinal, long operand, StateWriteKind write, out string reason) {
+        AdmitPool(poolOrdinal: handle.PoolOrdinal);
         m_poolMutationDepth++;
         try {
             if (!TryResolve(handle: handle, position: out _)) {
@@ -421,6 +433,7 @@ public sealed partial class StateArena {
     }
     /// <summary>Attempts a numeric set or add against a field's effective value, rebasing its clock.</summary>
     public bool TryWriteLive(StateInstanceHandle handle, int fieldOrdinal, long operand, StateWriteKind write, in ArenaTime time, out string reason) {
+        AdmitPool(poolOrdinal: handle.PoolOrdinal);
         m_poolMutationDepth++;
         try {
             if (!TryResolve(handle: handle, position: out _)) { reason = "The state pool instance is absent or stale."; return false; }
@@ -433,6 +446,7 @@ public sealed partial class StateArena {
     }
     /// <summary>Returns a stable snapshot of the pool's live handles in ascending slot order.</summary>
     public IReadOnlyList<StateInstanceHandle> SnapshotPool(int poolOrdinal) {
+        AdmitPool(poolOrdinal: poolOrdinal);
         if (!TryPool(pool: out var pool, poolOrdinal: poolOrdinal, reason: out var reason)) {
             throw new ArgumentOutOfRangeException(paramName: nameof(poolOrdinal), actualValue: poolOrdinal, message: reason);
         }
@@ -445,6 +459,7 @@ public sealed partial class StateArena {
     /// <summary>Copies live handles in ascending slot order into caller-owned storage.</summary>
     /// <returns>The number copied, or the required count as a negative value when the destination is too short.</returns>
     public int CopyPoolSnapshot(int poolOrdinal, Span<StateInstanceHandle> destination) {
+        AdmitPool(poolOrdinal: poolOrdinal);
         if (!TryPool(pool: out var pool, poolOrdinal: poolOrdinal, reason: out _)) {
             return 0;
         }
@@ -483,6 +498,7 @@ public sealed partial class StateArena {
 
     /// <summary>Exports every pool declaration with its complete live allocator continuation.</summary>
     public IReadOnlyList<StatePool> ToPools() {
+        AdmitStore();
         var ordinary = m_catalog.Pools.Where(predicate: static pool => !pool.IsPair).ToArray();
         var pools = new StatePool[ordinary.Length];
 
@@ -499,6 +515,7 @@ public sealed partial class StateArena {
     }
     /// <summary>Exports every pair pool declaration with its complete allocator continuation.</summary>
     public IReadOnlyList<StatePairPool> ToPairPools() {
+        AdmitStore();
         var pairs = m_catalog.Pools.Where(predicate: static pool => pool.IsPair).ToArray();
         var result = new StatePairPool[pairs.Length];
 
@@ -559,9 +576,13 @@ public sealed partial class StateArena {
     /// <summary>Returns the slot the next claim of a compiled pool takes: its lowest free slot.</summary>
     /// <param name="poolOrdinal">The catalog-relative pool ordinal.</param>
     /// <returns>The slot, or <c>-1</c> when every slot holds a live instance or the ordinal names no pool.</returns>
-    public int FreePoolSlot(int poolOrdinal) => ((((uint)poolOrdinal) < ((uint)m_catalog.Pools.Count))
-        ? FirstFreePoolSlot(pool: m_catalog.Pools[poolOrdinal])
-        : -1);
+    public int FreePoolSlot(int poolOrdinal) {
+        AdmitPool(poolOrdinal: poolOrdinal);
+
+        return ((((uint)poolOrdinal) < ((uint)m_catalog.Pools.Count))
+            ? FirstFreePoolSlot(pool: m_catalog.Pools[poolOrdinal])
+            : -1);
+    }
     /// <summary>Walks a pool's live instances in slot order, over its occupancy words, and answers the lowest slot whose
     /// field holds a value, or how many hold it.</summary>
     /// <param name="poolOrdinal">The catalog-relative pool ordinal.</param>
@@ -570,6 +591,7 @@ public sealed partial class StateArena {
     /// <param name="count">Whether to count every match rather than stop at the first.</param>
     /// <returns>The lowest matching slot (or <c>-1</c>), or the number of matches when <paramref name="count"/>.</returns>
     public int MatchPoolSlots(int poolOrdinal, int fieldOrdinal, in CellValue value, bool count) {
+        AdmitPool(poolOrdinal: poolOrdinal);
         var matches = 0;
 
         if (((uint)poolOrdinal) >= ((uint)m_catalog.Pools.Count)) {

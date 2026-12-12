@@ -9,6 +9,7 @@ public sealed partial class StateArena {
     /// <returns><see langword="true"/> when the row is a lattice the arena stores and
     /// <paramref name="values"/> is long enough.</returns>
     public bool TryReadBoard(int rowOrdinal, Span<long> values) {
+        Admit(rowOrdinal: rowOrdinal);
         if (
             !TryRowLayout(
             layout: out var layout,
@@ -37,6 +38,7 @@ public sealed partial class StateArena {
     /// <returns><see langword="true"/> when the row is a lattice the arena stores and <paramref name="cell"/> is
     /// one of its cells.</returns>
     public bool TryReadBoardCell(int rowOrdinal, int cell, out long value) {
+        Admit(rowOrdinal: rowOrdinal);
         if (
             TryRowLayout(
             layout: out var layout,
@@ -75,6 +77,7 @@ public sealed partial class StateArena {
     /// <param name="reason">Why the write was refused, or empty on success.</param>
     /// <returns><see langword="true"/> when the write was admitted and stored.</returns>
     public bool TryWriteBoardCell(int rowOrdinal, int cell, long value, StateWriteKind write, out string reason) {
+        Admit(rowOrdinal: rowOrdinal);
         if (
             !TryRowLayout(
             layout: out var layout,

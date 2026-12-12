@@ -64,6 +64,7 @@ public sealed partial class StateArena {
     /// <returns>The digest.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="rowOrdinal"/> addresses no row.</exception>
     public ulong RowDigest(int rowOrdinal) {
+        Admit(rowOrdinal: rowOrdinal);
         if (((uint)rowOrdinal) >= ((uint)m_layout.RowCount)) {
             throw new ArgumentOutOfRangeException(
                 actualValue: rowOrdinal,
@@ -86,6 +87,7 @@ public sealed partial class StateArena {
     /// and one key table, as <see cref="RowDigest"/>'s does.</remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="rowOrdinal"/> addresses no row.</exception>
     public ulong LiveRowDigest(int rowOrdinal) {
+        Admit(rowOrdinal: rowOrdinal);
         if (((uint)rowOrdinal) >= ((uint)m_layout.RowCount)) {
             throw new ArgumentOutOfRangeException(actualValue: rowOrdinal, message: "The arena carries no row at that ordinal.", paramName: nameof(rowOrdinal));
         }
@@ -132,6 +134,7 @@ public sealed partial class StateArena {
     /// segment is sampled once per pass of the rotation. The caller excludes writers, as for
     /// <see cref="ComputeHash"/>.</remarks>
     public string? CheckDigests() {
+        AdmitStore();
         if ((m_journal.Scopes != 0) || !ReferenceEquals(objA: m_digestLayout, objB: m_layout) || !ReferenceEquals(objA: m_digestKeys, objB: m_keys)) { return null; }
         var rows = m_layout.RowCount;
 
@@ -159,6 +162,7 @@ public sealed partial class StateArena {
     }
 
     private ulong Digest(bool cached) {
+        AdmitStore();
         if (cached) { PrepareDigestCache(); }
         var hash = ProbeHash.Create();
         var rows = m_layout.RowCount;
@@ -243,6 +247,7 @@ public sealed partial class StateArena {
     /// <param name="column">The column to fold.</param>
     /// <returns>The hash value.</returns>
     public ulong ComputeColumnHash(ArenaColumn column) {
+        AdmitStore();
         var hash = ProbeHash.Create();
 
         FoldColumn(
@@ -269,6 +274,7 @@ public sealed partial class StateArena {
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="rowOrdinal"/> addresses no row.</exception>
     public void AddRowTo(ref ProbeHash hash, int rowOrdinal) {
+        Admit(rowOrdinal: rowOrdinal);
         if (((uint)rowOrdinal) >= ((uint)m_layout.RowCount)) {
             throw new ArgumentOutOfRangeException(
                 actualValue: rowOrdinal,

@@ -8,6 +8,7 @@ public sealed partial class StateArena {
     /// <summary>Captures selected plain document rows, including ring and draw cursors. Timed, vector and pool
     /// rows require a larger continuation boundary and are refused.</summary>
     public ArenaScopeSnapshot CaptureScope(IReadOnlySet<int> rows) {
+        AdmitStore();
         if (Journal.Scopes != 0) { throw new InvalidOperationException(message: "Cannot capture an open state transaction."); }
         RequireScopeRows(rows: rows);
         var image = CaptureImage(positions: ImagePositions(layout: m_layout, rows: rows), omitDefaults: false);
@@ -77,6 +78,7 @@ public sealed partial class StateArena {
     /// <exception cref="ArgumentNullException"><paramref name="image"/> or <paramref name="source"/> is
     /// <see langword="null"/>.</exception>
     public ArenaScopeSnapshot? CarryScope(ArenaScopeSnapshot image, StateArena source) {
+        AdmitStore();
         ArgumentNullException.ThrowIfNull(argument: image);
         ArgumentNullException.ThrowIfNull(argument: source);
 
@@ -139,6 +141,7 @@ public sealed partial class StateArena {
     // Plans the scope's changes of room and checks every position of the image against the layout they would leave,
     // a detached copy when a row's room changes, before any live column moves.
     private ArenaReservation PrepareScope(ArenaScopeSnapshot image) {
+        AdmitStore();
         if (Journal.Scopes != 0) { throw new InvalidOperationException(message: "Cannot restore an open state transaction."); }
         if ((image.Rows.Length != image.Capacities.Length) || (image.Rows.Length != image.CellStarts.Length) ||
             (image.Rows.Length != image.MaskWordStarts.Length) || (image.Rows.Distinct().Count() != image.Rows.Length)) {
@@ -190,6 +193,7 @@ public sealed partial class StateArena {
     /// so it never draws on what play may spend in the tick it runs in: play in that tick is admitted alike whatever
     /// room the restore found, as in a scoped recording and its later replays.</remarks>
     public void RestoreScope(ArenaScopeSnapshot image) {
+        AdmitStore();
         var reservation = PrepareScope(image: image);
         // The restore replaces its rows' live visibility payloads with the image's, so the totals judged are the ones it
         // leaves, whether or not it changes any room.

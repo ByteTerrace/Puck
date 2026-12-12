@@ -2598,121 +2598,150 @@ what that chair's seat may know, never from the other side's hidden rows.
 Rules are the authority's program and read any row, so "the computer's rules
 remember not to read it" is a convention, not a guarantee.
 
-**The invariant.** A rule that declares `audience:` decides, at every binding,
-from nothing withheld from any reader of that binding's audience. The audience
-is the readers a Text row lists, as a row declaring `readersFrom` that row
-admits them; a family names one such row per family index, and in a sweep over
-a row family the binding of index `m` decides for member `m`. Everything that
-can change what a binding decides (whether it fires, when, and what it writes)
-counts:
+**The invariant.** While a binding of a rule that declares `audience:` is
+evaluated, the arena serves it no row withheld from any reader of that
+binding's audience: not to read, not to write, and not to ask whether the row
+moved. The audience is the readers a Text row lists, as a row declaring
+`readersFrom` that row admits them; a family names one such row per family
+index, and in a sweep over a row family the binding of index `m` decides for
+member `m`. An evaluation that asks for a withheld row decides nothing: its
+firing rewinds, its latch keeps the verdict it last held, and the refusal is
+counted against the rule (`RuleEffectRefusal.WithheldFromAudience`).
 
-- the rule's own reads: the key set its sweep binds and what chooses a bounded
-  source's keys (an input sweep's owner), each live row's index, its locals,
-  its gate, every branch of its effects, a world rule's decision and a
-  transform's kernel rows;
-- every row a write door consults: a refusal that rests on what a row holds
-  tells the firing what it holds, so it is a read. An add's overflow, a text
-  edit's length, a mint past capacity or outside its domain, a remove of an
-  absent cell, an exhausted draw and a zone's move all consult their row; a
-  replacing write into a slot row's one cell consults nothing;
-- every ordered zone containing a read row's tokens, which decides who may see
-  where a token lies;
-- every other binding's reads, when the bindings are coupled: under a firing
-  ceiling (`maxFirings`) a later binding fires only if few enough earlier ones
-  did;
-- a rule group's trigger, its locals and every member's reads, since the
-  trigger arms the members, a staged cursor reaches a step only once the steps
-  before it commit, and a fixpoint pass repeats while any member's writes move.
+**The door is the arena.** A guarantee read off the compiled rule would rest
+on every fact naming every row its body reads, and a fact that left one out
+would break it silently. This one rests on no fact. `StateArena.ExchangeFence`
+installs an `ArenaFence`, and while one is installed every member of the arena
+that names a row (by ordinal, in a set, through a pool, an instance handle or
+an undo group) asks the fence first, and for a row it withholds throws
+`StateFenceException` before it reads or writes anything. A member that reads or replaces the whole store (a hash, an export, a
+snapshot, a load) serves a fenced arena nothing, and a feed (`TryReadMoves`,
+`TryReadCellMoves`, `FlagOpenRows`) leaves out the rows the fence withholds.
+Whatever asks, an operand, an effect's write door, a transform's kernel, a
+host's fact reading a row, a cache following a row's generation, reaches a row
+only through those members, so none can leave a read out. One law calls every
+public member of the arena under a fence and fails for a member that serves a
+withheld row or is not listed as naming none
+(`ArenaFenceLawTests.EveryMemberThatNamesARowRefusesAWithheldOne`), so a member
+added later is judged or is classified.
 
-**The door: one walk of the compiled form, one judgement.** What a binding
-consults is read off the same compiled rule the evaluator runs, by one walk,
-`RuleDataflow.CollectDecisions`: the rule's reads (`CompiledRule.CollectReads`)
-and every row its effects write, less the writes the row's shape proves blind
-(`RuleDataflow.IsBlindWrite`). The reads are themselves one walk over the parts
-the evaluator runs, in its order. `CompiledRule.CollectControls` takes the
-sweep's key set, the bounded source, every live row index in
-`ZoneTable.References` (the list `RuleEvaluator.RowsSelected` resolves before
-the gate, whatever the folded programs still spell), the locals and the gate.
-`CompiledRule.EffectArms` lists every root effect of every branch, a world
-rule's decision options included, and the one effect walk reads each
-(`RuleEffects.CollectReads`). The walk owns what the evaluator resolves around
-a fact rather than what the fact names. For every operand it takes each
-declared address (`IRuleOperand.Addresses`) unscoped, since the reader resolves
-every address for every binding before the operand runs
-(`RuleDataflow.CollectOperand`). For every effect at every depth it takes the
-declared sources, the value source, and an addressed destination's live key
-and live row index. A fact names only the reads its own body makes. The
-transform compiler checks its resolved record against the firing's disclosure
-walk (`ArenaTransforms.CollectAccesses`): a row the resolution writes that the
-walk leaves out stops the compile, and every row the walk writes is the
-effect's write.
+**What admits a row** is declarations alone (`ArenaFence.Judge`): the row's
+declared policy encloses every audience of the fence
+(`StateVisibility.Encloses`); so does every ordered zone containing the row's
+tokens, which decides who may see where a token lies, the token domain the row
+is keyed over, which a mint into it consults, and every row its clock is nested
+on (`StateCatalog.AdvanceChain`), whose line its live value follows; and none
+of them may carry cell policies of its own. A paced fold's walk rows
+(`StatePace`) are authority-only so no stream carries them, and are judged as
+the paced row they serve. Each arena resolves a fence to one bit a row over the
+declarations it holds, and again when it adopts others, so a redeclared policy
+is followed without a recompile.
 
-Each access carries the scope of the bindings that make it:
-`CellAccess.Member` is the family index of the only bindings that make it, or
--1 for any binding (`CellAccess.ReachedBy`). Only the places where the
-evaluator selects by the binding narrow it: a family member the binding's own
-key selects (`LiveRow`), a swept member's key set, and the body of the member a
-member operand's binding selects (`MemberOperand`). An access at a family index
-the rule's sweep never binds is never made, and the walk drops it
-(`CompiledRule.Binds`). Every analysis of the rule reads this walk: its
-schedule and due list (`RuleSchedule`, `RuleResponse`), a search judge's member
-scope (`RuleDataflow.InScope`), transform disclosure (`SettleDisclosure`, which
-keeps a scoped access its binding's alone whatever reaches it), the world's
-outcome disclosure (`WorldRuleDisclosure`) and the audience.
+**A row is served for writing on the terms it is served for reading.** A write
+door answers from what its row holds (an add's overflow, a text edit's length,
+a mint past capacity or outside its domain, a remove of an absent cell, an
+exhausted draw, a zone's move), and a committed write moves the row's version
+only when the value differed, which a fixpoint pass, a schedule and an undo
+turn then ask about. One predicate covers all of it, and matches what a player
+is held to: a player's mutation may name only rows its view admits. A rule that
+must leave something where its audience cannot read writes a row its audience
+can, and a rule declaring no audience carries it on.
 
-`RuleAudience.Resolve` resolves the audience once, kept on
-`CompiledRule.Audience`, into binding classes: one for a row audience, one per
-family index the sweep binds for a family (`AudienceUnknown` when the family
-lacks one, or the rule sweeps no family). `RuleAudience.Require` is the one
-judgement. Each access meets the binding classes its scope reaches: all of them
-when its scope is any or the bindings are coupled, otherwise the one class of
-its index. Its row and every ordered zone containing its tokens must have a
-declared policy enclosing that class's readers (`StateVisibility.Encloses`), or
-the compiler refuses `ReadsPastAudience`. The rule compiler calls it once any
-extension has added its branches, coupled under a firing ceiling. The group
-compiler (`RuleCompiler.CompileGroups`) calls it, coupled, for each member that
-declares an audience, over the trigger, its locals and every member's
-decisions.
+**One door installs the fence for each visit, and one for each binding.**
+`RuleEvaluator.EvaluateRule` is the door every visit of a rule enters, whoever
+asks for it: an in-place walk, a due list (`VisitDue`), a group's pass, a
+search's judge over its twin, and a host's own evaluation of a rule kind it
+claims (a decision, an interaction), which runs inside it. It installs the
+fence every binding's readers pass (`RuleAudience.Every`), which covers the
+sweep's key set and a bounded source's keys. `RuleEvaluator.EvaluateOnce`, the
+door every binding is evaluated through, installs that binding's own member's
+fence (`RuleAudience.FenceFor`), so a family audience's binding reads its own
+member's private rows; a swept member's key set is read under that member's
+fence too. Bindings under a firing ceiling (`maxFirings`) are coupled, since a
+later one fires only if few enough earlier ones did, so each runs under
+`Every`. A group any member of which declares an audience runs whole under the
+join of those members' fences (`CompiledRuleGroup.Fence`): its trigger and
+locals, its undo turn's books, every member's visit, and a fixpoint pass's
+question of whether its write set moved.
 
-**Why it cannot be bypassed.** Composition, addresses, sources, destinations,
-consulted writes and scope are taken from the shapes the evaluator dispatches
-on, not from what each fact chooses to list. A fact cannot leave out an address
-the reader resolves for it, an effect cannot leave out its key, its live row or
-a value it declares, and no effect's write escapes, since writes are already
-named for the schedule, the search and the disclosure walks. A composite cannot
-hide an arm the walk descends, a folded program cannot hide a selection the
-evaluator still makes, and no fact can narrow a read to one member except where
-the evaluator selects by the binding. Nothing outside the walk reinterprets a
-scope, so a literal or computed index into the swept family carries none and
-meets every binding. A resolved transform carries no placeholder for a live end
-(`ArenaTransform` holds -1 there, and the firing's binding supplies the row), so
-no walk of it, whether the arena's disclosure check, a fixed-read analysis or a
-price, counts one member as read or written by every binding.
+**Why it leaks nothing.**
 
-**Where it stops.** Cell policies are values a command changes without
-recompiling, so a row or containing zone whose cells may carry their own
-visibility is refused: no declaration shows the audience may read it. A check
-at the firing cannot back this one as `StateArena.ReadAudienceEncloses` backs a
-transform's or a search's result, since a decision refused there would itself
-tell the audience a withheld cell is there; the rule has to read the row as its
-audience reads it ([the open item](../plans/disclosure.md#open-items)). A paced
-fold's walk rows (`StatePace`) are authority-only so no stream carries them,
-and are judged as the paced row they serve: the walk is consulted only while
-its stamp names the inputs the firing reads now, and those are judged. Reads
-through a world fact beyond rows (bodies, fields, placements, hosted screens)
-are not judged, since what they disclose depends on what each recipient's view
-holds (`WorldRuleDisclosure`); the same open item covers them. A sweep carried
-to the next tick when the tick's rule allowance runs out is the shared work
-budget, a resource channel like the arena's byte ceiling. A computer's scratch
-rows take the seat's audience (an authority-only row does not enclose a
-seat's). A write is judged as the read its door makes, so the one write that
-may land in a row its audience cannot read is a replacing write into a slot
-row: its move is public, as a player's is, and a player's mutation may name
-only rows its view admits. The
-reads a fact's own body makes (the row an operand reads once its addresses
-resolve, a kernel's rows) are still named by that fact's `CollectReads`; the
-schedule rests on the same set, so a body read left out also leaves the rule
-asleep when that row moves. The hidden-rank game's computer
+- A refusal is decided by which row is asked for and by declarations, never by
+  a value. A cell policy is a value a command changes, so a row whose cells may
+  carry one is withheld by its declaration and no policy value is ever read to
+  judge.
+- Which row is asked for rests only on rows already served. Until the first
+  refusal an evaluation has seen its rule's program, the tick, and rows the
+  fence admitted, so that it reaches a withheld row at all, and which one, is a
+  function of what its audience may read.
+- Nothing computed after a refusal survives it. The exception unwinds to the
+  door; the firing's scope rewinds with everything it wrote and queued
+  (`Commit` with a faulted proposal); the latch entry is left as it stood and
+  no verdict stands for a schedule. `StateArena.FenceFaulted` latches the
+  refusal, and a firing reads it before it commits, so a handler that swallowed
+  the exception changes nothing.
+- The books kept beside an evaluation reach no decision. The due list's drain,
+  a family snapshot's check, and the host's work at a firing's commit or rewind
+  (its publication, a document it installs, its facts' versions) run with the
+  fence lifted (`LiftFence`), since they follow every rule's rows. They decide
+  only whether a binding is judged again, and judging a binding again whose
+  inputs stand reproduces its verdict: evaluating every binding every tick is
+  what a schedule stands for (`RuleEvaluator.SchedulingEnabled`), and a replay
+  runs both and compares the state. The stand checks a binding makes of its own
+  verdict (`VersionsMatch`, `CaptureVersions`) are inside the fence and judged
+  as reads.
+
+**What it costs.** With no fence installed, each row-taking member of the arena
+pays one field load and a branch never taken. Under a fence it also tests one
+bit. A fenced binding pays two exchanges, each a reference swap once the arena
+holds the fence's rows. Nothing allocates. A refusal costs an exception, which
+only a rule reaching past its audience pays.
+
+**The compiler refuses early what the compiled form shows.**
+`RuleAudience.Require` judges, by the same `ArenaFence.Judge`, every row the
+compiled rule names (`RuleDataflow.CollectDecisions`: its reads and its
+writes). Each access carries the scope of the bindings that make it
+(`CellAccess.Member`, the family index of the only bindings that make it, or -1
+for any), so an access meets the one binding class of its index, or every class
+when its scope is any or the bindings are coupled; an access at an index the
+sweep never binds is never made (`CompiledRule.Binds`). The group compiler
+judges the trigger, its locals, its undo rows and every member's accesses
+against each member's audience, coupled, and a rewinding rule against its
+group's rows once they are bound. This is the author's early, located refusal
+(`ReadsPastAudience`), exact wherever the compiled form names the row. It is
+not the guarantee: a row it does not show is refused by the arena when it is
+asked for.
+
+**Where it stops.**
+
+- **Rows only.** A read through a world fact beyond rows (bodies, fields,
+  placements, hosted screens) is not judged, since what it discloses depends on
+  what each recipient's view holds (`WorldRuleDisclosure`); [the open
+  item](../plans/disclosure.md#open-items) covers it and the rows whose cells
+  carry their own policies, which a fence withholds whole.
+- **Members that name no row.** The journal's entries, the key table, the
+  layout (a growable row's reserved room included) and the arena's move and
+  revision counters are the scheduler's and the host's books. No fact reads
+  them, but a fact is handed the whole arena (`IStateReader.Arena`), so that is
+  a convention the fence does not enforce; the same open item carries
+  narrowing what a fact is handed.
+- **A derived board is its own row.** What the arena derives into a board from
+  its tokens and codes rows is that board's content, served by the board's
+  declaration, as the wire serves it.
+- **A rewind is judged by its group's rows.** Whether the group kept a turn to
+  rewind also rests on what the group's own members decided; that is the
+  group's output, as a member's write is.
+- **A rule's write declassifies.** A rule that copies a row it may read into a
+  wider row has disclosed it, as every rule write may; a computer's scratch
+  rows take the seat's audience.
+- **The shared work budget.** A sweep carried to the next tick when the tick's
+  rule allowance runs out is a resource channel, like the arena's byte ceiling.
+- **One evaluation holds the arena at a time.** A host serves no other reader
+  while its tick runs, so a fence installed for a binding judges that binding's
+  work alone; a commit that replaces the arena leaves the retired one unfenced
+  and the live one fenced.
+
+The hidden-rank game's computer
 (`worlds/standard/games/hidden-ranks/rules.puck`) declares it on every rule
 that weighs or arranges for a side.
 

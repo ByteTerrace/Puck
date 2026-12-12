@@ -163,7 +163,7 @@ public static class WorldRuleDisclosure {
 
         switch (fact) {
             case IRuleOperand operand:
-                operand.CollectReads(into: reads);
+                RuleDataflow.CollectOperand(into: reads, operand: operand);
                 break;
             case IRuleKey key:
                 key.CollectReads(into: reads);

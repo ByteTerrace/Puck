@@ -8,6 +8,7 @@ public sealed partial class StateArena {
     /// <param name="audience">The destination's audience; null means public.</param>
     /// <returns>True when every applicable source restriction encloses the destination audience.</returns>
     public bool ReadAudienceEncloses(int rowOrdinal, StateVisibility? audience) {
+        Admit(rowOrdinal: rowOrdinal);
         if ((uint)rowOrdinal >= (uint)m_rows.Count) { return false; }
         var row = m_rows[rowOrdinal];
         Visit(lanes: 1L);

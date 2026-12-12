@@ -49,6 +49,7 @@ public sealed partial class StateArena {
     /// insert leaves the row untouched. A carrier holding no case is refused by row and cell name, so a member
     /// never exists without a value.</remarks>
     public bool TryInsert(int rowOrdinal, CellName name, CellValue value, int position, out CellKey key, out string reason) {
+        Admit(rowOrdinal: rowOrdinal);
         key = default;
 
         if ((m_poolMutationDepth == 0) && m_catalog.IsPoolRow(rowOrdinal: rowOrdinal)) {
@@ -147,6 +148,7 @@ public sealed partial class StateArena {
     /// position that call removes, so a caller reporting a victim and the insert that drops one can never name
     /// different cells.</remarks>
     public bool TryEvictionVictim(int rowOrdinal, out CellKey key) {
+        Admit(rowOrdinal: rowOrdinal);
         key = default;
 
         return (TryRowLayout(
@@ -174,6 +176,7 @@ public sealed partial class StateArena {
     /// <param name="reason">Why the mint was refused, or empty on success.</param>
     /// <returns><see langword="true"/> when the cell was minted.</returns>
     public bool TryMintEvicting(int rowOrdinal, CellName name, CellValue value, out CellKey key, out CellName? evicted, out string reason) {
+        Admit(rowOrdinal: rowOrdinal);
         evicted = (TryEvictionVictim(
             key: out var victim,
             rowOrdinal: rowOrdinal
@@ -341,6 +344,7 @@ public sealed partial class StateArena {
     /// <para>The slot the cursor lands on is cleared before the value is stored, so a ring's contents are decided
     /// by what has been pushed into it and never by what the overwritten slot carried.</para></remarks>
     public bool TryPush(int rowOrdinal, long value, out string reason) {
+        Admit(rowOrdinal: rowOrdinal);
         if (
             !TryRowLayout(
             layout: out var layout,
@@ -406,6 +410,7 @@ public sealed partial class StateArena {
     /// <param name="reason">Why the removal was refused, or empty on success.</param>
     /// <returns><see langword="true"/> when the cell was removed.</returns>
     public bool TryRemove(int rowOrdinal, CellKey key, out string reason) {
+        Admit(rowOrdinal: rowOrdinal);
         if ((m_poolMutationDepth == 0) && m_catalog.IsPoolRow(rowOrdinal: rowOrdinal)) {
             reason = $"row '{RowName(rowOrdinal: rowOrdinal)}' is owned by a state pool";
             return false;
@@ -455,6 +460,7 @@ public sealed partial class StateArena {
     /// clock, visibility, observation, and behavior override stay behind with the slot it
     /// left.</para></remarks>
     public bool TryTransfer(int fromOrdinal, int toOrdinal, CellKey key, bool insertFirst, out string reason) {
+        Admit(first: fromOrdinal, second: toOrdinal);
         if ((m_poolMutationDepth == 0) && (m_catalog.IsPoolRow(rowOrdinal: fromOrdinal) || m_catalog.IsPoolRow(rowOrdinal: toOrdinal))) {
             reason = "A state pool row cannot participate in a generic member transfer.";
             return false;
@@ -582,6 +588,7 @@ public sealed partial class StateArena {
     /// <param name="reason">Why the transfer was refused, or empty on success.</param>
     /// <returns><see langword="true"/> when the member moved.</returns>
     public bool TryTransferEnd(int fromOrdinal, int toOrdinal, bool takeFirst, bool insertFirst, out CellKey key, out string reason) {
+        Admit(first: fromOrdinal, second: toOrdinal);
         key = default;
 
         if (!TryMemberRow(
@@ -632,6 +639,7 @@ public sealed partial class StateArena {
     /// <para>A board derived from the row is recomputed, because two members naming one cell are resolved by their
     /// order.</para></remarks>
     public bool TryReorder(int rowOrdinal, ReadOnlySpan<int> order, out string reason) {
+        Admit(rowOrdinal: rowOrdinal);
         if ((m_poolMutationDepth == 0) && m_catalog.IsPoolRow(rowOrdinal: rowOrdinal)) {
             reason = $"row '{RowName(rowOrdinal: rowOrdinal)}' is owned by a state pool";
             return false;

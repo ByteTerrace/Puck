@@ -726,7 +726,7 @@ public readonly record struct RuleResponse(long Judged, long Fired, RuleLatching
         }
         void Add(IRuleOperand operand, HashSet<int> into) {
             scratch.Clear();
-            operand.CollectReads(into: scratch);
+            RuleDataflow.CollectOperand(into: scratch, operand: operand);
             foreach (var access in scratch) {
                 _ = into.Add(item: access.RowOrdinal);
             }

@@ -30,6 +30,7 @@ public sealed partial class StateArena {
     /// window (<see cref="BoardMask.TryPlaneWindow"/>). Any other row is read cell by cell instead
     /// (<see cref="TryReadBoardRange"/> does either).</returns>
     public bool TryReadBoardPlanes(int rowOrdinal, long lower, long upper, Span<ulong> mask) {
+        Admit(rowOrdinal: rowOrdinal);
         if (!TryBoardPlanes(planes: out var planes, rowOrdinal: rowOrdinal) || (mask.Length < planes.Words)) {
             return false;
         }
@@ -56,6 +57,7 @@ public sealed partial class StateArena {
     /// <param name="width">How many consecutive values the window holds, or zero.</param>
     /// <returns><see langword="true"/> when the row keeps planes.</returns>
     public bool TryBoardPlaneWindow(int rowOrdinal, out long lower, out int width) {
+        Admit(rowOrdinal: rowOrdinal);
         if ((((uint)rowOrdinal) >= ((uint)m_boardPlanes.Length)) || (m_boardPlanes[rowOrdinal] is not { } planes)) {
             lower = 0L;
             width = 0;
@@ -79,6 +81,7 @@ public sealed partial class StateArena {
     /// <returns><see langword="true"/> when the row is a lattice the arena stores and <paramref name="mask"/> is long
     /// enough.</returns>
     public bool TryReadBoardRange(int rowOrdinal, long lower, long upper, Span<ulong> mask) {
+        Admit(rowOrdinal: rowOrdinal);
         if (TryReadBoardPlanes(lower: lower, mask: mask, rowOrdinal: rowOrdinal, upper: upper)) {
             return true;
         }
@@ -115,6 +118,7 @@ public sealed partial class StateArena {
     /// <param name="reason">Why the write was refused, or empty on success.</param>
     /// <returns><see langword="true"/> when the write was admitted and stored; nothing is written on a refusal.</returns>
     public bool TryWriteBoardCells(int rowOrdinal, ReadOnlySpan<ulong> cells, long value, out string reason) {
+        Admit(rowOrdinal: rowOrdinal);
         if (
             !TryRowLayout(
             layout: out var layout,
