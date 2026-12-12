@@ -246,7 +246,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     private static SdfKernel[] OnDemandKernelsOf(RenderGraphPackageRecorderContext context) => context.Part switch {
         SdfWorldPackage.Resolve => [SdfKernel.Resolve],
         SdfWorldPackage.Parts.ViewsReflections => [SdfKernel.ViewsReflectionsTiles, SdfKernel.ViewsReflections, SdfKernel.ViewsReflectionsAnswer],
-        SdfWorldPackage.Parts.ViewsFilter => [SdfKernel.ViewsFilter, SdfKernel.ViewsFilterQuarter],
+        SdfWorldPackage.Parts.ViewsFilter => [SdfKernel.ViewsFilter],
         SdfWorldPackage.Parts.ViewsBins => [SdfKernel.ViewsBins],
         SdfWorldPackage.Parts.Field => [SdfKernel.FieldView],
         SdfWorldPackage.Parts.Views when ShadesInBins(context: context) => [SdfKernel.ViewsShade, SdfKernel.ViewsShadePlain],
@@ -465,7 +465,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             LightScale: view.Residency.Exposures.LightScaleOf(view: view.IndexIn(frame: view.Residency.Frame!)),
             Temporal: temporal,
             Unread: unread,
-            ViewsRate: (temporal && view.Residency.Frame?.Settings.ViewsRate is { MaxRate: > 1 } rate) ? rate : null,
+            ViewsRate: (temporal && view.Residency.Frame?.Settings.ViewsRate is { Interval: > 1 } rate) ? rate : null,
             Width: width
         );
     }

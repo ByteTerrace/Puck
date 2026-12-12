@@ -3,9 +3,10 @@ using Puck.Hosting;
 namespace Puck.Shaders;
 
 public static partial class SdfWorldPackage {
-    /// <summary>The sample spacing, history reuse flag and history output dimensions in pixels.</summary>
+    /// <summary>The frames between two shadings of a held tile (<c>SdfViewsRate.Interval</c>), a spare component, and
+    /// the output extent of the history a pass that surveys its tiles reads, in pixels, zero in any other pass.</summary>
     public const string ViewsRate = "viewsRate";
-    /// <summary>The limits on light change, local contrast and lobe roughness for temporal shading.</summary>
+    /// <summary>The relative light change past which a pixel's history restarts, in the first component.</summary>
     public const string ViewsRateBounds = "viewsRateBounds";
     /// <summary>The probe lookup's records as views reads them: <see cref="ViewsProbeWords"/> words a cell of
     /// <see cref="ViewsProbeRate"/> by <see cref="ViewsProbeRate"/> render-extent pixels. Each cell holds a record of

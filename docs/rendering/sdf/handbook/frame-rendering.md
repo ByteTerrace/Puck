@@ -1199,49 +1199,75 @@ never reconstructs (its quality restriction,
 view. Beyond that a nested view gives up only what the world's `render.nested`
 table says at its presented share of the display.
 
-A device or quality table's `viewsRate` controls temporal shading. The
+A device or quality table's `viewsRate` lets a temporal view that shades in
+bins hold the 8×8 render tiles whose shading inputs did not change. The
 standard's `high` tier sets these values in `worlds/standard/quality.puck`.
 
 | Field | Default | High | Meaning |
 |---|---:|---:|---|
-| `maxRate` | 1 | 2 | Maximum spacing in render pixels on both axes. At 1 every pixel shades. |
-| `lightChange` | 0 | 0.125 | Relative light change and absolute phase coverage change tolerated on a rated view. |
-| `detail` | 0 | 0.06 | Local contrast allowed while resampling history. |
-| `lobe` | 1 | 0.2 | Least roughness allowed on a specular surface, including what its program can write. |
-| `reuseHistory` | false | true | Unshaded pixels keep their own accepted history. |
+| `interval` | 1 | 4 | Frames from one shading of a held tile to the next. At 1 every tile shades on every frame; 4 is the one other value. |
+| `lightChange` | 0 | 0.125 | Relative change of a pixel's light, or absolute change of its coverage, between two samples of one jitter phase, past which its window restarts. |
 
-At 2 the surface pass surveys each 8×8 tile. It must show one stationary
-draw and material, with matching facing and tangent plane, no screen or
-narrow lobe and every pixel reprojecting to a reusable receiver. The bins
-pass checks the eight neighbours before sorting by program ownership. An
-eligible tile has one sample per 2×2 cell. Both the filter and views work
-on four such tiles per group. A view without bins shades every pixel.
+At `interval` 4 the surface pass surveys each tile as it writes the tile's
+records (`sdfViewsRateSurveyBegin`), and the bins pass holds a tile whose own
+survey and those about it name no cause (`sdfViewsRateHolds`). A held tile is
+in no bin: the filter and views do not visit it, its lit samples stand as its
+last shading wrote them, and the resolve shows its pixels' stored windows. On
+its turn, one frame in four, it shades whole through the same bins and kernels
+as any tile, so each phase of its window holds the sample that shading every
+frame gathers, and the converged picture is the one `interval` 1 shows. A view
+without bins shades every tile. `world.views-rate 1` and `world.views-rate 4`
+switch the interval and keep `lightChange`.
 
-With `reuseHistory`, the neighbour check uses the edge search's object,
-material, crease and depth comparisons. A copied colour has zero weight in
-the resolve. Fresh light is compared with the stored phase at rest and the
-unclipped reprojected light in motion. The offset steps back once each
-jitter period, visiting all four offsets at each phase without a full-tile
-refresh. Set `reuseHistory` to false for the cell's shared sample, the
-flatness mark at rest and in motion, the same-draw neighbour check and one
-full-tile refresh per period. `world.views-rate 1` and `world.views-rate 2`
-switch spacing while keeping the other fields.
+A cause is an input of some pixel's shading that changed since its history was
+written. The survey reads most of them from the settle mark the preceding
+resolve left in the pixel's history (the top two bits of its receiver word):
+
+| Row | The tile shades on every frame while |
+|---|---|
+| `rate-gathering` | a pixel's window is not whole: for a jitter period after its surface arrived, or after its light changed past `lightChange` |
+| `rate-new` | a pixel's history shows a draw that has since moved, left or changed its look |
+| `rate-glass` | glass shows within 24 render pixels: its shading reads the lit image about it |
+| `rate-changing` | a pixel shows a screen or a rippling opening |
+| `rate-timed` | a pixel's shading program reads the clock or a world lane, and that input moved since the preceding frame |
+| `rate-moved` | a pixel's draw moved since the preceding frame |
+| `rate-view` | the view moved since the preceding frame |
+
+A tile beside one with a cause shades too (`rate-neighbour`), so every pixel
+of a tile with a cause gathers its whole 3×3 of samples, and a change that
+crosses into a neighbour is shaded the frame it arrives. A change of light
+that starts inside held tiles is met on each tile's turn: the pixels that find
+it restart their windows, their tiles and the tiles beside them shade from the
+next frame, and from there the change is followed a tile a frame. A change
+smaller than `lightChange` restarts nothing and reaches a held tile's window
+over four jitter periods where a tile shading every frame takes one.
+
+The tiles lie in blocks of two by two, and a frame shades one of the four
+classes of block (`sdfViewsRateTurn`). A pixel any of whose 3×3 samples lies in
+a held tile stores no phase that frame (`sdfResolveHeld`), so a phase is always
+gathered from samples shaded together. The class steps back once each jitter
+period, which brings every class to every phase in four periods, and the
+blocks shift by a tile every four periods, so within sixteen every pixel has
+stood inside a block through every phase. Cadence keeps a view rendering for
+those sixteen periods after its last change before it lets the view stand.
+
+The four classes replace a phase on different frames, so light that flickers
+by less than `lightChange` reaches neighbouring blocks from different moments,
+and a wall lit by it can show the blocks faintly, by a few hundredths of its
+brightness at the standard's bound. `lightChange` is the bound on that: lower
+it and those tiles restart and shade on every frame (`rate-gathering`); at
+zero a tile holds only while its samples repeat exactly.
 
 Read the benchmark's `work` rows or use `world.counters gpu pass` with
 the pass name.
 
 - In `sdf.world$surface`, `rate-survey` counts surveyed tiles in steps
-  and pixels that read history in texels. `rate-miss`, `rate-surface`,
-  `rate-moved`, `rate-screen`, `rate-lobe`, `rate-history` and `rate-still`
-  partition the tiles by first failed test or success.
-- In `sdf.world$views-filter`, `rate-plan`, `rate-border`, `rate-turn`,
-  the six `rate-own-*` failures, `rate-neighbours` and `rate-quarter`
-  count the final decisions. Steps count tiles and texels count the subset
-  with a program. `rate-tiles` counts tiles reaching the own-survey check
-  and those passing it, respectively.
-- In `sdf.world$views-bins`, `no-program` and `program` count full tiles,
-  `no-program-quarter` and `program-quarter` the rest. Texels count the
-  whole tile at either rate.
+  and pixels that read history in texels.
+- In `sdf.world$views-bins`, `no-program` and `program` count the tiles each
+  bin shades this frame, with their pixels in texels. Every surveyed tile then
+  counts once: in `rate-held`, in `rate-turn`, in `rate-neighbour`, or in the
+  row of the highest cause it carries, in the table's order. Those rows sum to
+  the view's tiles, and all but `rate-held` to the two bins' rows.
 
 The probe lookup's detail rows count what its slots gave up. `lights-rounded` is
 the traced lights a slot's list of eight had no room for and rounded to seen
@@ -1368,13 +1394,12 @@ its source recovers.
 
 The resolve reads the render grid once for each group of 8×8 output pixels, into
 group memory: every sample's colour over the rectangle any of its footprints reads
-(the spatial path's 4×4 and the smooth marks' 5×5 included), and each sample's
+(the spatial path's 4×4 included), and each sample's
 surface (identity, ray distance, tangent plane and reactivity) only over the core
-its 3×3 footprints read (`sdfResolveTileCore`). The rate survey and the glass
-tiles are read once for each render tile the group touches. A pixel then reads its
+its 3×3 footprints read (`sdfResolveTileCore`). The bins pass's decision and the
+glass tiles are read once for each render tile the group touches. A pixel then reads its
 taps twice from group memory, their surfaces before it reaches its history and
-their colours after, and reads the contrast for its smooth marks last, once its
-picture is written, so no step holds what another needs: the kernel's register
+their colours after, so no step holds what another needs: the kernel's register
 count, which bounds how many groups a compute unit holds, is its largest step's,
 not their sum. A moving pixel's history is read as Catmull-Rom through nine
 bilinear taps (`puckCatmullRomBilinear`).
@@ -1390,8 +1415,8 @@ survive the current neighborhood's misses, so a sub-pixel detail (a device's
 power light, a label's stroke, a thin trim) that only some phases hit keeps the
 share a supersampled image gives it. Repeating the same phase inputs gives the
 same bits on every frame, without the newest-phase bias of an exponential mean
-capped at eight samples. Full-rate shading replaces every phase within one
-period. At quarter rate with history reuse this takes four periods.
+capped at eight samples. A tile that shades on every frame replaces every phase
+within one period, and a held tile within four.
 A rejected receiver, reactivity or motion past 0.05 output pixels
 restarts this window; the clipped resolve supplies the image while it fills, and
 a detail the jitter hits only in some phases pulses during those eight frames.

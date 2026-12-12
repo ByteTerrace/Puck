@@ -1139,7 +1139,7 @@
     },
     "viewsRate": {
       "$ref": "./common.schema.json#/$defs/SdfViewsRate",
-      "description": "The largest spacing of the views pass\u0027s shading samples (SdfViewsRate). Absent shades every pixel.",
+      "description": "How often the views pass shades the tiles whose inputs hold still (SdfViewsRate). Absent shades every tile on every frame.",
       "default": null
     },
     "farProduct": {

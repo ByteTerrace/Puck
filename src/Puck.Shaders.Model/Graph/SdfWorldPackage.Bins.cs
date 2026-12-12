@@ -11,8 +11,8 @@ public static partial class SdfWorldPackage {
     /// <summary>The views filter's record as the filter pass writes it.</summary>
     public const string ViewsFilterRecordsWritten = "sdfViewsFilterRecordsRW";
     /// <summary>The rate tiles as the bins pass reads them: one survey word a tile of the render extent, a view after
-    /// another, which says whether the tile shows one surface and whether it holds still on a reusable history
-    /// (<c>passes/sdf-views-rate.hlsli</c> owns the bits). The surface pass writes every tile's word in a frame whose view
+    /// another, which names what changed among the inputs of the tile's shading since its pixels' history was written
+    /// (<c>frame/sdf-view-tiles.hlsli</c> owns the bits). The surface pass writes every tile's word in a frame whose view
     /// decides its rate, and the bins pass reads them only in such a frame.</summary>
     public const string ViewsRateTiles = "sdfViewsRateTiles";
     /// <summary>The rate tiles as the surface pass writes them.</summary>
@@ -33,25 +33,16 @@ public static partial class SdfWorldPackage {
     public const string ShadeTilesWritten = "sdfShadeTilesRW";
     /// <summary>The binned views pass's indirect dispatch arguments as the bins pass writes them: per view, for each bin a
     /// record of three group counts for every tile, a bin's jobs in order, since a bin of jobs one tile wide holds a job a
-    /// tile; then for each listed bin and owner <see cref="ShadeOwnerJobs"/> records of that owner's jobs.</summary>
+    /// tile; then for each owner of the shaded bin <see cref="ShadeOwnerJobs"/> records of that owner's jobs.</summary>
     public const string ShadeArgumentsWritten = "sdfShadeArgumentsRW";
     /// <summary>The pass-group value holding each bin's job width in groups (zero for a bin the frame does not record),
-    /// one component a bin, which the bins pass's arguments and the binned views pass's jobs share, and whose quarter bins
-    /// gate the bins pass's rate (<c>sdfShadeQuarterRecorded</c>).</summary>
+    /// one component a bin, which the bins pass's arguments and the binned views pass's jobs share.</summary>
     public const string ShadeBinWidths = "shadeBinWidths";
-    /// <summary>The bins one binned views pass shades with, at most four (one component of
-    /// <see cref="ShadeBinWidths"/> each): bin zero runs the plain kernel over tiles no pixel of which has a program,
-    /// bin one the frame's shading selection over every other tile, and bins two and three are their quarter twins
-    /// (<see cref="ShadeBinQuarter"/>). <c>SdfIsaHlsl</c> generates it as <c>SDF_SHADE_BINS</c>.</summary>
-    public const uint ShadeBins = 4;
-    /// <summary>The bit of a bin's index that makes it the quarter twin of its full-rate bin: its tiles are those whose
-    /// shading rate the bins pass qualified (<c>passes/sdf-views-rate.hlsli</c>), and each of its groups shades one
-    /// sample a 2 by 2 cell, the sample the frame picks, over <see cref="ShadeQuarterTiles"/> tiles, writing it to
-    /// the whole cell. <c>SdfIsaHlsl</c> generates it as <c>SDF_SHADE_BIN_QUARTER</c>.</summary>
-    public const uint ShadeBinQuarter = 2;
-    /// <summary>The tiles one group of a quarter bin shades: a tile's sixteen cells take sixteen of the group's 64 lanes.
-    /// <c>SdfIsaHlsl</c> generates it as <c>SDF_SHADE_QUARTER_TILES</c>.</summary>
-    public const uint ShadeQuarterTiles = 4;
+    /// <summary>The bins one binned views pass shades with (one component of <see cref="ShadeBinWidths"/> each): bin
+    /// zero runs the plain kernel over tiles no pixel of which has a program, and bin one the frame's shading selection
+    /// over every other tile. A tile that holds this frame (<c>passes/sdf-views-rate.hlsli</c>) is in neither.
+    /// <c>SdfIsaHlsl</c> generates it as <c>SDF_SHADE_BINS</c>.</summary>
+    public const uint ShadeBins = 2;
     /// <summary>The planes of one word a tile at the head of a view's shade bins after its header: each tile's program
     /// mask, each tile's decision word, and the tile list sorted by bin. <c>SdfIsaHlsl</c> generates it as
     /// <c>SDF_SHADE_TILE_PLANES</c>.</summary>
@@ -66,23 +57,20 @@ public static partial class SdfWorldPackage {
     /// one owner's bit marks dispatches over that owner's tiles alone rather than walking the whole bin.
     /// <c>SdfIsaHlsl</c> generates it as <c>SDF_SHADE_OWNERS</c>.</summary>
     public const uint ShadeOwners = 32;
-    /// <summary>The bins listed by owner: the shaded bin and its quarter twin (bins one and three), in that order. The
-    /// plain bin needs no owner lists, since only the plain kernel walks it. <c>SdfIsaHlsl</c> generates it as
-    /// <c>SDF_SHADE_OWNER_BINS</c>.</summary>
-    public const uint ShadeOwnerBins = 2;
-    /// <summary>The first word of a view's shade-bins header that holds each owner's tile count in each listed bin,
-    /// <see cref="ShadeOwners"/> a bin; then each one's first entry in the owner list
-    /// (<see cref="ShadeOwnerOffsetWord"/>), each one's scatter cursor (<see cref="ShadeOwnerCursorWord"/>), and the word
-    /// that says the owner list overflowed (<see cref="ShadeOwnerOverflowWord"/>). <c>SdfIsaHlsl</c> generates each.</summary>
+    /// <summary>The first word of a view's shade-bins header that holds each owner's tile count in the shaded bin,
+    /// <see cref="ShadeOwners"/> of them (the plain bin needs no owner lists, since only the plain kernel walks it); then
+    /// each one's first entry in the owner list (<see cref="ShadeOwnerOffsetWord"/>), each one's scatter cursor
+    /// (<see cref="ShadeOwnerCursorWord"/>), and the word that says the owner list overflowed
+    /// (<see cref="ShadeOwnerOverflowWord"/>). <c>SdfIsaHlsl</c> generates each.</summary>
     public const uint ShadeOwnerCountWord = (ShadeLightPoolCursorWord + 1);
     /// <summary>The first header word of the owners' first entries in the owner list (<see cref="ShadeOwnerCountWord"/>).</summary>
-    public const uint ShadeOwnerOffsetWord = (ShadeOwnerCountWord + (ShadeOwnerBins * ShadeOwners));
+    public const uint ShadeOwnerOffsetWord = (ShadeOwnerCountWord + ShadeOwners);
     /// <summary>The first header word of the owners' scatter cursors (<see cref="ShadeOwnerCountWord"/>).</summary>
-    public const uint ShadeOwnerCursorWord = (ShadeOwnerOffsetWord + (ShadeOwnerBins * ShadeOwners));
+    public const uint ShadeOwnerCursorWord = (ShadeOwnerOffsetWord + ShadeOwners);
     /// <summary>The header word that is non-zero once the owners' tiles outnumber the owner list
     /// (<see cref="ShadeOwnerEntries"/> a tile): every owner's jobs then walk their whole bin, as a kernel of several owners
     /// always does.</summary>
-    public const uint ShadeOwnerOverflowWord = (ShadeOwnerCursorWord + (ShadeOwnerBins * ShadeOwners));
+    public const uint ShadeOwnerOverflowWord = (ShadeOwnerCursorWord + ShadeOwners);
     /// <summary>The words of a view's shade-bins header: each bin's tile count, its offset in the tile list, its scatter
     /// cursor, the view's light-index pool cursor (<see cref="ShadeLightPoolCursorWord"/>), and the owners' counts,
     /// offsets, cursors and overflow word (<see cref="ShadeOwnerCountWord"/>). <c>SdfIsaHlsl</c> generates it as
@@ -92,7 +80,7 @@ public static partial class SdfWorldPackage {
     /// marks, so the list holds tiles of up to this many owners on average over the whole view before it overflows
     /// (<see cref="ShadeOwnerOverflowWord"/>). <c>SdfIsaHlsl</c> generates it as <c>SDF_SHADE_OWNER_ENTRIES</c>.</summary>
     public const uint ShadeOwnerEntries = 4;
-    /// <summary>The most jobs one owner of a listed bin records, each a record of indirect arguments after the bins' own
+    /// <summary>The most jobs one owner of the shaded bin records, each a record of indirect arguments after the bins' own
     /// (<see cref="ShadeArgumentsWritten"/>). A bin whose plan records more jobs has its kernels walk the whole bin.
     /// <c>SdfIsaHlsl</c> generates it as <c>SDF_SHADE_OWNER_JOBS</c>.</summary>
     public const uint ShadeOwnerJobs = 256;
@@ -116,9 +104,9 @@ public static partial class SdfWorldPackage {
     /// <c>SDF_VIEWS_FILTER_WORDS</c>.</summary>
     public const uint ViewsFilterWords = 4;
 
-    /// <summary>Bins the view's tiles by program ownership and rate. The filter dispatches once over each
-    /// bin and adds its light lists. Views reads the filtered records and dispatches over each owner's tiles
-    /// in those same bins. A plain temporal view uses the same lists to compact quarter tiles.</summary>
+    /// <summary>Bins the view's tiles by program ownership, leaving out the tiles that hold this frame. The filter
+    /// dispatches once over each bin and adds its light lists. Views reads the filtered records and dispatches over each
+    /// owner's tiles in those same bins.</summary>
     /// <param name="fragment">The fragment, any of the package's.</param>
     /// <returns>The fragment with the filter and bins passes and their storages.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="fragment"/> is <see langword="null"/>.</exception>
@@ -181,7 +169,7 @@ public static partial class SdfWorldPackage {
                 Buffer(
                     count: [
                         .. PerTile(pixels: pixels, elements: (ShadeBins * 3)),
-                        Term((ShadeOwnerBins * ShadeOwners * ShadeOwnerJobs * 3), ShaderPipelineCountBasis.Viewports),
+                        Term((ShadeOwners * ShadeOwnerJobs * 3), ShaderPipelineCountBasis.Viewports),
                     ],
                     name: Parts.ShadeArguments,
                     sizeBytes: null,

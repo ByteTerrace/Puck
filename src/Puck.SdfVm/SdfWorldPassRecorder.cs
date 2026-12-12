@@ -24,8 +24,8 @@ namespace Puck.SdfVm;
 // residency's staged tables and frame, and writes only the recorder's own state, its own sets and the command buffer.
 internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackageEmitter, IRenderGraphPackageReadback {
     // Views attribute analytic sky lighting by layer; the bins pass counts each bin's tiles (sdf-world-views-bins.comp.hlsl),
-    // a row for every bin a plan gives a width (SdfShadeDispatch.PlanBins), so the quarter bins' rows count the tiles
-    // whose rate qualified (sdf-views-rate.hlsli); the probe lookup counts what its slots gave up
+    // a row for every bin a plan gives a width (SdfShadeDispatch.PlanBins), and every tile of a view that decides its
+    // rate in the row of what it did this frame (sdf-views-rate.hlsli); the probe lookup counts what its slots gave up
     // (sdf-world-views-probes.comp.hlsl): in
     // `lights-rounded` the lights a slot's list had no room for, as steps, and in `groups-without-extras` the groups of
     // cells the pool had no room for, as steps, with the extra gathers they asked for, as texels; the reflection pass
@@ -64,22 +64,21 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     // SdfSurfaceShadowDetail, sdf-surface-stage.hlsli): those a cell's representative took as steps and those a pixel no
     // cell matched took as texels, and for the shadows the jobs that searched and filtered a penumbra as sky evaluations.
     // Each shadow class reports its jobs as steps and lanes as texels. Filter lanes include wave padding.
-    private static readonly string[] SurfaceDetails = ["rate-survey", "ambient-jobs", "shadow-jobs", "lit", "umbra", "opaque-filter", "optical-filter",
-        "rate-miss", "rate-surface", "rate-moved", "rate-screen", "rate-lobe", "rate-history", "rate-still"];
+    private static readonly string[] SurfaceDetails = ["rate-survey", "ambient-jobs", "shadow-jobs", "lit", "umbra", "opaque-filter", "optical-filter"];
     private static readonly string[] ProbeDetails = ["lights-rounded", "groups-without-extras"];
     private static readonly string[] GlassProbeDetails = [
         .. ProbeDetails, "near-gathers-reused", "near-gathers", "history-store-incomplete", "history-store-empty",
         "history-no-camera-grid", "history-geometry", "history-reach", "history-plane", "history-facing",
         "history-window", "history-empty", "history-projection", "glass-bounds",
     ];
-    // In the order sdf-views-lights.hlsli names them (SdfViewsFilterDroppedDetail and the three after it); `rate-tiles`
-    // counts the tiles that decided their rate as steps and those whose own survey qualified as texels. The remaining
-    // rows partition surveyed tiles by verdict, with the tiles that carry a shading program as texels.
-    private static readonly string[] FilterDetails = ["lights-dropped", "cluster-lights", "tiles-unpooled", "rate-tiles",
-        "rate-plan", "rate-border", "rate-turn", "rate-own-miss", "rate-own-surface", "rate-own-moved",
-        "rate-own-screen", "rate-own-lobe", "rate-own-history", "rate-neighbours", "rate-quarter"];
-    // In bin order (SdfWorldPackage.ShadeBins): full rate, then the quarter twins (SdfWorldPackage.ShadeBinQuarter).
-    private static readonly string[] BinDetails = ["no-program", "program", "no-program-quarter", "program-quarter"];
+    // In the order sdf-views-lights.hlsli names them (SdfViewsFilterDroppedDetail and the two after it).
+    private static readonly string[] FilterDetails = ["lights-dropped", "cluster-lights", "tiles-unpooled"];
+    // The bins in bin order (SdfWorldPackage.ShadeBins), each the tiles it shades this frame; then one row for every tile
+    // of a view that decides its rate (sdfViewsRateHolds): held this frame, shaded on its turn, shaded for a cause of a
+    // tile near it, and shaded for its own cause, a row a cause in the order of sdfViewsRateCause. The rows from
+    // `rate-held` on sum to the view's tiles, and the two bins' rows to those from `rate-turn` on.
+    private static readonly string[] BinDetails = ["no-program", "program", "rate-held", "rate-turn", "rate-neighbour",
+        "rate-gathering", "rate-new", "rate-glass", "rate-changing", "rate-timed", "rate-moved", "rate-view"];
     // The world interface's scratch buffer members, each bound to the dummy unless a port binds it.
     private static readonly string[] ScratchMembers = [
         SdfWorldPackage.VisibilityRecords,
@@ -838,7 +837,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                         var bound = false;
 
                         for (var bin = 0; bin < m_shadePlan.Bins.Count; bin++) {
-                            var plain = SdfShadeDispatch.IsPlainBin(bin: bin);
+                            var plain = (bin == SdfShadeDispatch.PlainBin);
                             // A plain bin holds no programmed pixel, so the plain kernel alone walks it.
                             if ((m_shadePlan.Bins[bin].Jobs == 0) || (plain && (unit != -2))) { continue; }
                             if (!bound) {
@@ -852,11 +851,13 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                 }
             case SdfWorldPackage.Parts.ViewsFilter: {
                     // Each bin once, without the per-owner dispatches that follow in views.
+                    var pipeline = tables.Pipeline(kernel: SdfKernel.ViewsFilter);
+
+                    BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
                     for (var bin = 0; bin < m_shadePlan!.Bins.Count; bin++) {
-                        if (m_shadePlan.Bins[bin].Jobs == 0) { continue; }
-                        var pipeline = tables.Pipeline(kernel: ((bin & SdfWorldPackage.ShadeBinQuarter) == 0 ? SdfKernel.ViewsFilter : SdfKernel.ViewsFilterQuarter));
-                        BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
-                        m_shadePlan.RecordBin(bin: bin, pipeline: pipeline, recording: in recording);
+                        if (m_shadePlan.Bins[bin].Jobs != 0) {
+                            m_shadePlan.RecordBin(bin: bin, pipeline: pipeline, recording: in recording);
+                        }
                     }
                     return;
                 }

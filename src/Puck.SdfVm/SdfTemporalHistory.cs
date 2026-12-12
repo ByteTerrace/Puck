@@ -17,7 +17,8 @@ namespace Puck.SdfVm;
 /// output converges over one period and then stands.</param>
 /// <param name="Unread">The frames the instance's render graph has left it unread and absent from displayed outputs,
 /// including held consumer outputs: a view shown again after it was parked renders in a new epoch.</param>
-/// <param name="ViewsRate">An active coarse shading policy. Changing it restarts the color history.</param>
+/// <param name="ViewsRate">The policy of a view that holds tiles (<c>SdfViewsRate.Interval</c> above 1), or
+/// <see langword="null"/>. Changing it restarts the color history.</param>
 /// <param name="LightScale">The scale the view's stored light carries (<c>SdfViewExposures.LightScaleOf</c>): the history
 /// holds light at the scale it was stored at, so another scale restarts it.</param>
 public readonly record struct SdfTemporalEpoch(long Binding, long Cut, uint Width, uint Height, float Ceiling, bool Enabled, int Debug, bool Temporal = false, long Unread = 0, Puck.SignedDistance.SdfViewsRate? ViewsRate = null, float LightScale = 1f);

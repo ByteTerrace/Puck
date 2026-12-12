@@ -56,8 +56,9 @@ win comes from lowering quality, and a look changes only where it still meets
    on another's reading, and no single cost holds every lane.
 5. Shading reused under motion and the view atlas both go ahead, in the
    order [the lead's ruling](open-items.md#the-gallerys-per-pixel-cost-and-its-leads)
-   gives: the share of tiles shading at the quarter rate in motion is read
-   first, from the benchmark's `work` rows.
+   gives: the share of tiles a still view holds is read first, from the
+   benchmark's `work` rows, and [holding in motion](frame-budget.md#a-held-tile-in-motion)
+   is built on it.
 6. A lane's checkpoint is read as soon as it builds: the lead merges the
    lanes' checkpoints into one candidate, compares its pictures with the
    base on both backends (`puck sweep --tour` against a base report), lands
@@ -71,7 +72,7 @@ readings behind them are in the commits that changed this list.
 | Lead | Where it shows | Owner |
 |---|---|---|
 | A walk never stops baking mesh tiers. A tier whose mesh a coarser one equals is no longer asked, and the owed work's floor follows what the frame leaves; both wait for the partners' two-loop readings. Open: no group is admitted while a refinement waits for room, and the authoring pool is promised two to three times what the bakes hold; what a starved bake costs the mesh pass is unread; a heavy sample is still walked by one lane ([frame budget](frame-budget.md#open-steps), steps 3 and 11) | every machine; Ambertide, the highland and the moon most | the partners' readings, then one owner for the bake's admission: the next free slot |
-| The views pass: the quarter rate, which opens on a twentieth to a third of the view in motion where shade programs cover the picture (Ambertide, Lanternfray) and on most of it where they do not (Hearthlight) | every world | lane `perf-rate`, under [the lead's ruling](open-items.md#the-gallerys-per-pixel-cost-and-its-leads) |
+| The views pass: a still view holds the tiles whose inputs stand and shades each one frame in four, unmeasured; a moving view holds nothing until [holding in motion](frame-budget.md#a-held-tile-in-motion) is built | every world | the lead's still-view readings, then one lane, under [the lead's ruling](open-items.md#the-gallerys-per-pixel-cost-and-its-leads) |
 | The passes at output resolution (the composite is the RTX 2060's largest pass in Lanternfray, and the resolve follows), the views pass's light walk and the surface pass's shadow jobs: each lane's kernels wait for the partners' before and after pairs | every world | the lead and the partners |
 | The frame thread: the capture's emitters allocate every frame (two closures a riding body, a view snapshot a shared view), the level-3 portals record every view at the display's rate (the view atlas), and the recorder rebuilds its arrays a frame | the gallery | lane `perf-frame-thread` |
 | Ambertide's motion step, 5 to 9.5 ms a tick while its armies move, which holds the world under 55 frames a second on both partners: its walkers' relieved ground, solved whole every query, half of it in the ground snap's nine-solve bracket ([the item](open-items.md#collision-versus-drawn-mesh)) | Ambertide | lane `perf-tick-motion` built interior witnesses and the costly-move fork; the bracket and the Superellipsoid's field are next |

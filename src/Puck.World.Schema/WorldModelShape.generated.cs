@@ -505,11 +505,8 @@ public static partial class WorldModelShape {
         T(typeof(global::Puck.SignedDistance.SdfViewsRate), true, JsonTypeInfoKind.Object, null,
             [],
             [
-                M("maxRate", typeof(global::System.Int32), typeof(global::Puck.SignedDistance.SdfViewsRate), "MaxRate", Read | Write, static value => ((global::Puck.SignedDistance.SdfViewsRate)value).MaxRate),
+                M("interval", typeof(global::System.Int32), typeof(global::Puck.SignedDistance.SdfViewsRate), "Interval", Read | Write, static value => ((global::Puck.SignedDistance.SdfViewsRate)value).Interval),
                 M("lightChange", typeof(global::System.Single), typeof(global::Puck.SignedDistance.SdfViewsRate), "LightChange", Read | Write, static value => ((global::Puck.SignedDistance.SdfViewsRate)value).LightChange),
-                M("detail", typeof(global::System.Single), typeof(global::Puck.SignedDistance.SdfViewsRate), "Detail", Read | Write, static value => ((global::Puck.SignedDistance.SdfViewsRate)value).Detail),
-                M("lobe", typeof(global::System.Single), typeof(global::Puck.SignedDistance.SdfViewsRate), "Lobe", Read | Write, static value => ((global::Puck.SignedDistance.SdfViewsRate)value).Lobe),
-                M("reuseHistory", typeof(global::System.Boolean), typeof(global::Puck.SignedDistance.SdfViewsRate), "ReuseHistory", Read | Write, static value => ((global::Puck.SignedDistance.SdfViewsRate)value).ReuseHistory),
             ],
             []),
         T(typeof(global::Puck.State.ActionEffect), true, JsonTypeInfoKind.Object, null,

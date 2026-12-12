@@ -12,7 +12,10 @@
 //   sixty-thirds of SDF_HISTORY_WEIGHT_CAP in bits 14 to 19; the generation tag of the draw word 0 names in bits 20 to 28
 //   (0 for none, else the draw's generation % 511 + 1); the trail mark in bit 29, set while the pixel's colour still
 //   carries a surface that stood there before (sdf-resolve.comp.hlsl's trail), whose weight bits then hold the share of
-//   that surface left rather than a gathered weight; and two smooth-direction bits in 30 and 31 (x then y).
+//   that surface left rather than a gathered weight; and the settle mark in bits 30 and 31, what the pixel's window
+//   says of holding its shading (passes/sdf-views-rate.hlsli reads it the frame after): SdfHistorySettled once the window
+//   holds every phase unchanged, SdfHistoryChanging where the pixel shows a picture that changes by itself,
+//   SdfHistoryGlass where it lies under or beside glass, and SdfHistoryGathering otherwise.
 // - Word 2 (SdfHistoryPhasesWord): the stationary window's phases, a nibble a jitter phase from the low bit: zero where
 //   the window holds no sample of the phase, else one plus the phase's coverage in SDF_HISTORY_COVERAGE_STEPS steps, so a
 //   zeroed surface holds an empty window.
@@ -25,7 +28,11 @@ static const uint SdfHistoryGenShift = 20u;
 // Holds a draw's reprojection tag, 1..SDF_MESH_SURFACE_TAG_PERIOD (sdfHistoryIdentityGeneration), so it is at least that.
 static const uint SdfHistoryGenMask = 0x1FFu;
 static const uint SdfHistoryTrailBit = (1u << 29u);
-static const uint SdfHistoryRateShift = 30u;
+static const uint SdfHistorySettleShift = 30u;
+static const uint SdfHistoryGathering = 0u;
+static const uint SdfHistoryChanging = 1u;
+static const uint SdfHistoryGlass = 2u;
+static const uint SdfHistorySettled = 3u;
 static const uint SdfHistoryDistanceBits = 14u;
 
 // The address of history surface word `word` of output pixel `pixel` (its row-major index) in an output of `extent`: the
@@ -44,8 +51,8 @@ float sdfHistoryWeightOf(uint receiver) {
 uint sdfHistoryGenerationOf(uint receiver) {
     return ((receiver >> SdfHistoryGenShift) & SdfHistoryGenMask);
 }
-uint sdfHistoryRateOf(uint receiver) {
-    return (receiver >> SdfHistoryRateShift);
+uint sdfHistorySettleOf(uint receiver) {
+    return (receiver >> SdfHistorySettleShift);
 }
 bool sdfHistoryTrailOf(uint receiver) {
     return ((receiver & SdfHistoryTrailBit) != 0u);
@@ -55,14 +62,14 @@ float sdfHistoryTrailShareOf(uint receiver) {
     return (float((receiver >> SdfHistoryWeightShift) & SdfHistoryWeightMask) / float(SdfHistoryWeightMask));
 }
 // The receiver word of a receiver at `distance` along the output ray with `weight` gathered (held to
-// SDF_HISTORY_WEIGHT_CAP), the generation tag of its draw and its smooth-direction bits; or, for a trailing pixel
+// SDF_HISTORY_WEIGHT_CAP), the generation tag of its draw and its settle mark; or, for a trailing pixel
 // (`trail`), the trail mark with the share of the earlier surface left, `weight` over SDF_HISTORY_WEIGHT_CAP.
-uint sdfHistoryPackReceiver(float distance, float weight, uint generation, uint rate, bool trail) {
+uint sdfHistoryPackReceiver(float distance, float weight, uint generation, uint settle, bool trail) {
     uint held = puckHalfCode(distance, SdfHistoryDistanceBits);
     uint weighed = (uint)round(saturate(weight / SDF_HISTORY_WEIGHT_CAP) * float(SdfHistoryWeightMask));
 
     return (held | (weighed << SdfHistoryWeightShift) | ((generation & SdfHistoryGenMask) << SdfHistoryGenShift) |
-        (trail ? SdfHistoryTrailBit : 0u) | ((rate & 3u) << SdfHistoryRateShift));
+        (trail ? SdfHistoryTrailBit : 0u) | ((settle & 3u) << SdfHistorySettleShift));
 }
 
 // The phases word's nibble for jitter phase `phase`: zero for no sample, else one plus its coverage code.

@@ -1149,10 +1149,10 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
         value.normal = normal;
     }
 
-    // The rate survey starts here, so its reads overlap the jobs; their barriers publish its anchors (`fenced`).
+    // The rate survey starts here, so its reads overlap the jobs; their barriers publish each tile's first word (`fenced`).
     bool rateDecides = sdfViewsRateDecides(sdfViewMode(view));
-    uint2 rateKeys = uint2(value.visibility.identity, (asuint(value.visibility.material) & SdfVisibilityMaterialMask));
-    uint rateHistory = sdfViewsRateSurveyBegin(rateDecides, local, active, hit, rateKeys, surfacePoint, value.normal, resolved);
+    uint rateMaterial = (asuint(value.visibility.material) & SdfVisibilityMaterialMask);
+    uint rateBits = sdfViewsRateSurveyBegin(rateDecides, pixel, local, active, hit, value.visibility.identity, rateMaterial, resolved);
     bool fenced = false;
     bool ambientOn = sdfSurfaceAmbientOn();
     bool shadowsOn = sdfSurfaceShadowsOn();
@@ -1441,10 +1441,7 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
     if (active) {
         sdfStoreVisibilityLighting(record, curvature, ambient, shadows, shadowTint);
     }
-    // The survey's point and normal are taken again from what the jobs kept, so neither is held through them.
-    sdfViewsRateSurveyEnd(rateDecides, fenced, pixel, local, viewIndex, active, hit, rateKeys,
-        (view.position.xyz + (sdfSurfaceRayAt(rays, float2(pixel)) * depth)), normalize(sdfSurfaceNormalOf(packedNormal)), rateHistory,
-        view.position.xyz, pixelFootprint);
+    sdfViewsRateSurveyEnd(rateDecides, fenced, pixel, local, viewIndex, active, hit, rateMaterial, rateBits);
 }
 
 #endif

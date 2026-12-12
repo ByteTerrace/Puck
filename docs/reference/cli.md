@@ -3629,7 +3629,7 @@ puck measure run --holder lead --window-seconds 600 --repeats 5 --wait 600 --set
 puck measure withdraw <request-id> --reason 'its change landed; the question no longer decides anything'
 puck measure experiment request --name 'render knobs' \
   --commit HEAD \
-  --factor 'views-rate=world.views-rate 1|world.views-rate 2' \
+  --factor 'views-rate=world.views-rate 1|world.views-rate 4' \
   --factor 'shadows=world.shadows low|world.shadows high' \
   --factor 'gi=world.gi off|world.gi on' \
   --fraction 1 \

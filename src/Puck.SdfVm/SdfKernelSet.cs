@@ -145,7 +145,6 @@ public sealed class SdfKernelSet {
         SdfKernel.Views => "sdf-world-views",
         SdfKernel.ViewsPlain => "sdf-world-views-plain",
         SdfKernel.ViewsFilter => "sdf-world-views-filter",
-        SdfKernel.ViewsFilterQuarter => "sdf-world-views-filter-quarter",
         SdfKernel.ViewsBins => "sdf-world-views-bins",
         SdfKernel.ViewsShade => "sdf-world-views-shade",
         SdfKernel.ViewsShadePlain => "sdf-world-views-shade-plain",

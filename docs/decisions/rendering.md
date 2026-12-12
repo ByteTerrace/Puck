@@ -1060,42 +1060,54 @@ tier's period by a lead on the same floor (`PresentationPhases`), which only
 moves one update earlier and never onto a step's frame, so the spread costs no
 rate and needs no clock of its own ([visibility](../plans/visibility.md)).
 
-## A still tile shades at a quarter rate
+## A tile whose inputs stand shades one frame in four
 
-A temporal view can reuse three samples of each 2×2 cell. The lanes freed
-by reuse shade other tiles. See the [controls and counter rows](../rendering/sdf/handbook/frame-rendering.md#temporal-reconstruction).
+**The problem.** A still view shades every pixel on every frame although
+nothing its shading reads has changed. Thinning the samples in space, one of
+each 2×2 cell shaded and copied to the other three, cannot converge on the
+picture full shading shows: a pixel's window keeps one gather of its 3×3
+samples for each jitter phase, a copied sample changes every phase it enters,
+and keeping the true phases would take a store of every render sample at every
+phase. A thinned tile also needs its pixels to agree (one draw, one material,
+one plane, a lobe no narrower than a bound), which at rest leaves most of a
+furnished room at full rate.
 
-- **One decision for both passes.** The surface group surveys four 8×8
-  tiles as it writes their records. In the bins pass eight lanes test one
-  neighbour each. Any disagreement rules out the quarter rate. Where the
-  survey proves every pixel hits the same material, the anchor alone gives
-  program ownership and ink demand. Otherwise the group checks every active
-  pixel. A temporal view keeps its bins
-  when the last program leaves. An unrecorded quarter job or an undecided
-  frame always means full rate.
-- **One decision word.** The filter and views use the same tile lists and
-  indirect arguments. Resolve reads the recorded bin and the survey's motion
-  bits from the tile's word. Its output tiles still classify the reconstructed
-  picture. All three passes use `sdfShadeQuarterSample`.
-- **One receiver per tile.** The tile must show one stationary draw, material
-  and tangent plane. Every pixel must reproject to reusable history. The
-  camera can move. With `reuseHistory`, neighbouring anchors may cross draws
-  if the edge search sees a continuous object, material and surface. Cuts and
-  facing changes still close the gate. Quarter tiles skip ink search. Anchor
-  comparisons can miss a draw folded back within a footprint of itself.
-- **A copy adds no light to its receiver's history.** With `reuseHistory`,
-  resolve keeps the unshaded receiver's accepted history. Fresh samples must
-  agree with stored light. Moving samples must also pass the contrast bound.
-  The rotation visits every offset at every jitter phase in four periods.
-  A mature view gets that long to replace carried phases after an input
-  change before cadence can hold the image.
-- **Compact before dispatch.** A full group filters one tile. A quarter group
-  filters four, with separate windows and light lists. Wave reductions and
-  appends combine only lanes of one tile. All slots reach every group barrier,
-  even padding slots that store nothing. Glass keeps its full group. Leaving
-  three quarters of a wave idle once cost as much as shading every lane.
-  A fused filter and views kernel also measured slower because its
-  program-specialized jobs lost occupancy.
+**The ruling.** A temporal view holds whole tiles in time. See the
+[controls and counter rows](../rendering/sdf/handbook/frame-rendering.md#temporal-reconstruction).
+
+- **A held tile shades whole on its turn,** through the same bins and kernels
+  as any tile. There is no second sample pattern, kernel or filter, and the
+  phases its windows store are the ones shading every frame stores, so the
+  converged picture is equal by construction.
+- **A cause is an input that changed, never a capability.** The surface pass
+  surveys each tile from the settle mark the preceding resolve left for each
+  pixel and from the draws. A glossy material, a program or an edge between
+  two draws holds like anything else while nothing it reads changes. Every
+  surveyed tile counts in exactly one row of the bins pass, so a wrong
+  decision shows in a counter.
+- **A phase is gathered only from samples shaded together.** A pixel whose 3×3
+  reaches a held tile stores no phase that frame. The tiles take their turns
+  in blocks of two by two, and the blocks shift so that every pixel stands
+  inside one through every phase.
+- **A tile beside a cause shades.** Every pixel of a tile with a cause then
+  gathers whole footprints, and a change that crosses a tile's edge is shaded
+  the frame it arrives. Glass reaches further: its shading reads the lit
+  image up to 24 render pixels from where a glass pixel looks.
+- **One decision word.** The bins pass writes each tile's decision. The filter
+  and views read the lists it leaves a held tile out of, and the resolve reads
+  whether a tile holds and whether any draw in it moved.
+- **Compact before dispatch.** A held tile is left out of the lists, so no
+  group runs for it: leaving three quarters of a wave idle measured as much
+  as shading every lane. The filter and views stay two kernels, since a fused
+  kernel measured slower: its program-specialized jobs lost occupancy.
+- **A moving view holds nothing.** A held tile's lit samples, air and
+  reactivity are those of whatever stood at that place on the screen when it
+  last shaded, and the resolve, the sky's coverage read and the glass shade
+  all read them by place. [Holding through motion](../plans/frame-budget.md#a-held-tile-in-motion)
+  is open work.
+- **A view that cannot hold pays nothing.** At `interval` 1, without bins or
+  without a history, the fragment binds no rate tiles and the surface pass
+  writes no survey.
 
 ## A world's shadows are drawn once, and cost what moved
 

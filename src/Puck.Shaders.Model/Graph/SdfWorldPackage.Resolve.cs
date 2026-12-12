@@ -165,15 +165,16 @@ public static partial class SdfWorldPackage {
         return fragment.Resources.Any(predicate: static resource => (resource.History && (resource.Name == Parts.HistoryColor)));
     }
 
-    /// <summary>Returns a binned temporal fragment that decides each tile's shading rate before its views filter runs
-    /// (<c>passes/sdf-views-rate.hlsli</c>), so the binned views pass shades a qualified tile one sample a 2 by 2 cell
-    /// (<see cref="ShadeBinQuarter"/>): the surface pass reads the preceding resolve's history surface and writes each
-    /// tile's survey into <see cref="Parts.RateTiles"/>, one word a tile (<c>frame/sdf-view-tiles.hlsli</c>), the bins pass
-    /// decides from the tile's and its neighbours' surveys, and the resolve takes a still tile's motion from its
-    /// survey rather than from each sample's draw.</summary>
+    /// <summary>Returns a binned temporal fragment that decides which of its tiles hold each frame
+    /// (<c>passes/sdf-views-rate.hlsli</c>), so neither the views filter nor the binned views pass visits a tile whose
+    /// shading inputs did not change, except on its turn: the surface pass reads the preceding resolve's history surface
+    /// and writes each tile's survey into <see cref="Parts.RateTiles"/>, one word a tile
+    /// (<c>frame/sdf-view-tiles.hlsli</c>), the bins pass decides from the tile's survey and those about it, and the
+    /// resolve reads each tile's decision: a held tile's pixels show their stored history, and a tile no draw moved in
+    /// takes its motion from the decision rather than from each sample's draw.</summary>
     /// <param name="fragment">The fragment, a temporal one that shades in bins (<see cref="WithBins"/>).</param>
     /// <returns>The fragment with the rate tiles, the surface pass reading the preceding frame's history surface and
-    /// writing them, and the resolve reading the survey from the selected bin.</returns>
+    /// writing them, and the resolve reading the decisions from the shade bins.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="fragment"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="fragment"/> is not temporal, has no surface pass or views
     /// bins, or already decides a rate.</exception>

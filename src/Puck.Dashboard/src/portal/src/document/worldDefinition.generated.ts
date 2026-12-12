@@ -4416,29 +4416,17 @@ export type SdfSweepParameters = {
 };
 
 /**
- * The largest spacing a view's shading samples may take, in render pixels. A temporal view that shades in bins decides each 8 by 8 tile together: a tile whose image holds still shades one sample a 2 by 2 cell, the jitter's phase rotating it through the cell.
+ * How often a temporal view that shades in bins shades the parts of its image whose inputs hold still. The view decides each 8 by 8 tile of its render extent together. A tile shades on every frame while anything its shading reads has changed since its pixels' history was gathered: the view or a draw it shows moved, its light changed past LightChange, it shows a picture that changes by itself, glass looks through it, or its history is still gathering. Any other tile holds: it shades whole on one frame in Interval, and between those frames its pixels show the history they gathered, which is the picture shading every frame converges to.
  */
 export type SdfViewsRate = {
   /**
-   * Shading samples are at most this many pixels apart along each axis: 1, every pixel, or 2.
+   * The frames from one shading of a held tile to the next: 1, which shades every tile on every frame, or 4.
    */
-  maxRate?: number;
+  interval?: number;
   /**
-   * The relative light change a sample may show before its history restarts.
+   * The relative change of a pixel's light between two samples of one jitter phase past which its history restarts, so its tile shades on every frame until the history is whole again; from 0 to 1. A view whose interval is 1 restarts at the reciprocal of the jitter period instead.
    */
   lightChange?: number;
-  /**
-   * The local contrast a tile may retain while the view resamples its history.
-   */
-  detail?: number;
-  /**
-   * The least roughness of a specular material eligible for reuse.
-   */
-  lobe?: number;
-  /**
-   * Whether an unshaded pixel keeps its own history between fresh samples. When false the cell shares its current sample.
-   */
-  reuseHistory?: boolean;
 };
 
 /**
@@ -14442,7 +14430,7 @@ export type WorldQualityPreset = {
    */
   farShadows?: WorldFarShadows | null;
   /**
-   * The largest spacing of the views pass's shading samples (SdfViewsRate). Absent shades every pixel.
+   * How often the views pass shades the tiles whose inputs hold still (SdfViewsRate). Absent shades every tile on every frame.
    */
   viewsRate?: SdfViewsRate | null;
   /**
@@ -14819,7 +14807,7 @@ export type WorldRenderDefaults = {
    */
   farShadows?: WorldFarShadows | null;
   /**
-   * The largest spacing of the views pass's shading samples (SdfViewsRate). Absent shades every pixel.
+   * How often the views pass shades the tiles whose inputs hold still (SdfViewsRate). Absent shades every tile on every frame.
    */
   viewsRate?: SdfViewsRate | null;
   /**

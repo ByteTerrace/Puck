@@ -115,7 +115,7 @@ Decisions: [rendering](../decisions/rendering.md),
   compares how three open WebGPU projects keep a probe-lit, jittered image
   stable.
 - [The GPU frame's budget](frame-budget.md): the per-pixel pipeline on the
-  RTX 4070: the views chain, still tiles at quarter rate, the rate survey,
+  RTX 4070: the views chain, the tiles a still view holds, holding in motion,
   light walks, probe caches and what is left of the frame's architecture.
 - [The system map](system-map.md): where two CPU-side systems answer the same
   question (what changed, what is near, what a surface is, what work costs,

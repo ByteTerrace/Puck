@@ -73,11 +73,6 @@ void CSMain(uint3 group : SV_GroupID, uint index : SV_GroupIndex) {
     }
 
     sdfViewsTileLights(p, worldFinalShadingMode(p.viewMode), s.hit && (s.material < SDF_SCREEN_MATERIAL), surfacePoint, s.t);
-    uint verdict = sdfShadeTileVerdict(decision);
-    if ((lane == 0u) && sdfViewsTileActive && (verdict != SdfViewsRateDisabled)) {
-        puckCountDetail(SdfViewsFilterRateDetail, (verdict >= SdfViewsRateOwnFailed), (verdict >= SdfViewsRateNeighbours), 0u, 0u, 0u);
-        puckCountDetail(verdict, 1u, bin & SdfShadeBinShaded, 0u, 0u, 0u);
-    }
     puckCountWork(sdfWorkSteps, sdfWorkTexels);
     puckCountShapes(sdfWorkShapes, sdfWorkGradients);
 }

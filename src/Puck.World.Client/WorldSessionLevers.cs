@@ -138,12 +138,11 @@ public static partial class WorldSessionLevers {
     /// <returns>The texels a side in one accepted settings write.</returns>
     public static WorldSessionLever ShadowTexelsPolicy(WorldQualityPreset preset) => new(
         Section: WorldSection.Render, Name: ShadowTexels, A: (preset.ShadowTexels ?? 0));
-    /// <summary>Sets the spacing and reuse bounds in a single presentation write.</summary>
+    /// <summary>Creates the one lever that sets a view's held-tile interval and light bound together.</summary>
     /// <param name="rate">The view's shading policy.</param>
     /// <returns>The lever carrying the complete policy.</returns>
     public static WorldSessionLever ViewsRatePolicy(SdfViewsRate rate) => new(
-        Section: WorldSection.Render, Name: ViewsRate, A: (rate.MaxRate | (rate.ReuseHistory ? 4 : 0)),
-        B: rate.LightChange, C: rate.Detail, D: rate.Lobe);
+        Section: WorldSection.Render, Name: ViewsRate, A: rate.Interval, B: rate.LightChange);
     /// <summary>Creates the one lever that installs screen-space reflections, or removes them for none.</summary>
     /// <param name="reflections">The reflections, or <see langword="null"/> for none.</param>
     /// <returns>The cell edge and step budget in one accepted settings write.</returns>
@@ -379,8 +378,7 @@ public static partial class WorldSessionLevers {
         });
         sink.Register(name: NestedTable, setter: lever => settings.NestedTable = lever.View);
         sink.Register(name: ViewsRate, setter: lever => {
-            var rate = new SdfViewsRate(MaxRate: ((int)lever.A & ~4), LightChange: (float)lever.B,
-                Detail: (float)lever.C, Lobe: (float)lever.D, ReuseHistory: (((int)lever.A & 4) != 0));
+            var rate = new SdfViewsRate(Interval: (int)lever.A, LightChange: (float)lever.B);
             if (rate.Refusal(path: ViewsRate) is { } refusal) {
                 WorldClientDiagnostics.Report(channel: "world.quality", text: $"{refusal} — lever dropped");
                 return;

@@ -87,14 +87,14 @@ public sealed partial class SdfWorldPasses {
             entry.SurfaceLightless = lightless;
             entry.SurfaceShadows = shadows;
             var lingers = frame.Views[view.IndexIn(frame: frame)].Trail.Renders(displayHertz: displayHertz);
-            // A still receiver may carry the old light in every phase. Give each offset a fresh
-            // sample at each jitter phase (sdfShadeQuarterSample) before cadence holds the view.
-            // A new epoch has no old window and fills at full rate.
+            // A held tile meets a change of its light only on its turn (sdfViewsRateTurn): its turns take the interval's
+            // periods to meet every jitter phase, and a pixel on a block's rim stores a phase only while the blocks' shift
+            // puts it inside one, which takes as many shifts again. The view renders that long after its last change
+            // before cadence lets it stand, so a standing picture holds no phase older than the change. A new epoch has
+            // no window to hold and fills on every frame.
             if (view.Residency.ShadesInBins && (entry.Temporal.Frames >= SdfWorldPackage.TemporalPeriod) &&
-                (entry.Temporal.Epoch.ViewsRate is { MaxRate: > 1, ReuseHistory: true } reuse) && (reuse == frame.Settings.ViewsRate)) {
-                var offsets = (uint)(reuse.MaxRate * reuse.MaxRate);
-
-                lingers = Math.Max(val1: lingers, val2: (SdfWorldPackage.TemporalPeriod * offsets));
+                (entry.Temporal.Epoch.ViewsRate is { Interval: > 1 } held) && (held == frame.Settings.ViewsRate)) {
+                lingers = Math.Max(val1: lingers, val2: (SdfWorldPackage.TemporalPeriod * (uint)held.Interval * (uint)held.Interval));
             }
             entry.Temporal.Changed(moved: moved, frame: m_frame, displayHertz: displayHertz, lingers: lingers);
         }

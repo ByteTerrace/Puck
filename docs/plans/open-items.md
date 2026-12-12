@@ -382,7 +382,7 @@ node by at most about 2 ms, so the cost is the pipeline's fixed per-pixel work,
 not content. The [frame budget](frame-budget.md) tracks the cost of reading
 visibility, compacting render tiles, walking the lights and resolving the
 picture at output resolution. A fused views and filter pass is
-[rejected](../decisions/rendering.md#a-still-tile-shades-at-a-quarter-rate).
+[rejected](../decisions/rendering.md#a-tile-whose-inputs-stand-shades-one-frame-in-four).
 
 **The Steam Machine's gallery frame.** Its preset runs dynamic resolution
 beneath a 0.87 ceiling, so the `gallery-quick` route's median is the period in
@@ -392,8 +392,9 @@ period. [The frame budget](frame-budget.md#open-steps)'s steps 9 to 16 hold
 every lead with its check; the next session can act from them. In order of
 size:
 
-- The quarter share while moving, especially where programmed tiles cover
-  the view. Compare it with the night arcade at rest (step 14).
+- The held share: none while the view moves ([a held tile in
+  motion](frame-budget.md#a-held-tile-in-motion)), and at rest whatever the
+  cause rows leave. Compare it with the night arcade at rest (step 14).
 - The level-3 mirror's view (step 13): a second render of the atrium, not an
   over-render; two cuts at it measured nothing.
 - The shadows (step 15): 0.3 to 1.2 ms a frame, spread over each drawing's
@@ -410,10 +411,12 @@ first is ruled and the rest are undecided:
 1. **Shading while the camera moves, and the view atlas (the lead's ruling;
    the owner left the choice to the lead).** Both go ahead because the rate
    saves work per pixel and the atlas saves work per view.
-   - *Shading while moving* needs the [route and presented-picture
-     checks](frame-budget.md#the-views-pass-shades-still-tiles-at-quarter-rate).
-     Read the cause rows where programmed tiles stay at full rate and check
-     the filter and bins together. The [rate decision](../decisions/rendering.md#a-still-tile-shades-at-a-quarter-rate)
+   - *Shading while moving* is [designed and not
+     built](frame-budget.md#a-held-tile-in-motion): a moving view holds
+     nothing. The still view's [route and presented-picture
+     checks](frame-budget.md#the-views-pass-holds-the-tiles-whose-inputs-stand)
+     come first, since it stands on the same hold rule. The [rate
+     decision](../decisions/rendering.md#a-tile-whose-inputs-stand-shades-one-frame-in-four)
      applies to plain and programmed tiles alike.
    - *The view atlas* ([frame budget](frame-budget.md#the-frames-architecture-what-is-left),
      item 6) is built beside these on the frame thread's track, for the hub

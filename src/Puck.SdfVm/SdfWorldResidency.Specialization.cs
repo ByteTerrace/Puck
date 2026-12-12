@@ -147,7 +147,7 @@ public sealed partial class SdfWorldResidency {
             m_tables!.InvalidateShadeSelection();
         }
         m_shadeLevers = levers;
-        m_shadesInBins = levers.Bins && (m_shadeActive.Length != 0 || frame.Settings.ViewsRate is { MaxRate: > 1 });
+        m_shadesInBins = levers.Bins && (m_shadeActive.Length != 0 || frame.Settings.ViewsRate is { Interval: > 1 });
         m_shadeTier = ShadeTierOf(binned: m_shadesInBins);
         if ((m_shadeTier == SdfShadeTier.Interpreted) && !levers.Interpret) {
             var work = SdfResidencyWork.ProcessWork;

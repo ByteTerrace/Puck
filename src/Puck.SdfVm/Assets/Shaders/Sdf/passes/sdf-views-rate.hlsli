@@ -1,7 +1,10 @@
-// The surface pass surveys each 8x8 tile as it writes the visibility records. The bins pass
-// tests the survey against its neighbours before assigning the tile to a rate. Program ownership
-// changes which kernels run, never which samples they shade. The filter and resolve both read
-// the resulting decision (sdfShadeTileDecision).
+// The one decision of which tiles of a temporal view shade this frame (SdfViewsRate). The surface pass surveys each 8x8
+// tile as it writes the visibility records: which inputs of its pixels' shading changed since their history was written
+// (frame/sdf-view-tiles.hlsli names them). The bins pass holds a tile whose survey and those about it name no cause
+// (sdfViewsRateSurveyOf), except on the tile's turn (sdfViewsRateTurn). A held tile is in no bin, so neither the filter nor views visits
+// it, and the resolve shows its pixels' stored windows (sdf-resolve.comp.hlsl); on its turn it shades whole through the
+// same bins and kernels as any tile, so what its windows gather is what shading every frame gathers. Every surveyed tile
+// counts in one row of the bins pass's details (sdfViewsRateHolds).
 #ifndef PASSES_SDF_VIEWS_RATE_HLSLI
 #define PASSES_SDF_VIEWS_RATE_HLSLI
 #include "sdf-views-filter.hlsli"
@@ -9,34 +12,40 @@
 #include "../frame/sdf-history-surface.hlsli"
 #include "../frame/sdf-reprojection.hlsli"
 
-// The least cosine between two neighbouring tiles' anchor normals: with each pixel within SdfViewsProbeFacing (11.5
-// degrees) of its own anchor, two neighbouring pixels of the block turn less than the 30 degrees that seed a crease
-// (SdfViewsEdgeCreaseCosine).
-static const float SdfViewsRateAnchorFacing = 0.9925;
+// Whether the view stands where the preceding frame rendered it: its camera's rows are that frame's, the jitter aside. It
+// reads the pass block alone, so it is uniform across a dispatch.
+bool sdfViewsRateViewStands() {
+    float4 rows[6];
 
-// Whether a hit of `keys` (identity, material) shows one surface with an anchor: the anchor's keys, a normal within
-// the probe lookup's facing tolerance and a point on the anchor's tangent plane within its own pixel footprint
-// (`footprint`, the view's footprint a unit of distance, times its distance from the eye at `origin`).
-bool sdfViewsRateSameSurface(uint2 keys, float3 surfacePoint, float3 normal, uint2 anchorKeys, float3 anchorPoint, float3 anchorNormal,
-    float3 origin, float footprint) {
-    return (all(keys == anchorKeys) && (dot(normal, anchorNormal) >= SdfViewsProbeFacing)
-        && (abs(dot((surfacePoint - anchorPoint), anchorNormal)) <= (footprint * length(surfacePoint - origin))));
+    sdfCurrentViewRows(rows);
+    return and(and(and(all(rows[0].xyz == passGroup.previousView[0].xyz), all(rows[1] == passGroup.previousView[1])),
+            and(all(rows[2] == passGroup.previousView[2]), all(rows[3].xyz == passGroup.previousView[3].xyz))),
+        and(all(rows[4].xy == passGroup.previousView[4].xy), all(rows[5].xyz == passGroup.previousView[5].xyz)));
 }
 
 #if defined(SDF_SURFACE_PASS)
-// The survey of each tile the surface pass's group holds: its anchor's identity and material, point and normal, the word
-// its anchor's own tests give, and the survey word, which starts as the anchor's and every lane of the tile narrows.
+// The inputs a program may read (SdfShadeReads) that moved since the preceding frame, of those the pass block carries
+// both values of: the clock and each of the world's lanes. A program's other reads (a contact, a footprint, an instance
+// slot, a paint's coverage) reach a held tile as any change of its light does, on its turn. It reads the pass block
+// alone, so it is uniform across a dispatch.
+uint sdfViewsRateMovedReads() {
+    uint4 lanes = uint4(asuint(passGroup.previousFlowLanes) != asuint(passGroup.worldLanes));
+
+    return (((asuint(passGroup.previousView[3].w) != asuint(passGroup.flowClock)) ? SDF_SHADE_READS_CLOCK : 0u)
+        | (SDF_SHADE_READS_WORLD0 * (((lanes.x | (lanes.y << 1u)) | (lanes.z << 2u)) | (lanes.w << 3u))));
+}
+
+// The survey of each tile the surface pass's group holds: its first pixel's material (SdfViewsRateNoMaterial where that
+// pixel misses), and the survey word, which the first pixel starts and every lane of the tile adds its bits to.
 #define SDF_VIEWS_RATE_GROUP_TILES ((SDF_SURFACE_TILE_EDGE / SDF_VISIBILITY_GROUP_EDGE) * (SDF_SURFACE_TILE_EDGE / SDF_VISIBILITY_GROUP_EDGE))
-groupshared uint2 sdfViewsRateAnchorKeys[SDF_VIEWS_RATE_GROUP_TILES];
-groupshared float3 sdfViewsRateAnchorPoint[SDF_VIEWS_RATE_GROUP_TILES];
-groupshared float3 sdfViewsRateAnchorNormal[SDF_VIEWS_RATE_GROUP_TILES];
-groupshared uint sdfViewsRateAnchorWord[SDF_VIEWS_RATE_GROUP_TILES];
+groupshared uint sdfViewsRateAnchorMaterial[SDF_VIEWS_RATE_GROUP_TILES];
 groupshared uint sdfViewsRateSurveyWord[SDF_VIEWS_RATE_GROUP_TILES];
+static const uint SdfViewsRateNoMaterial = 0xFFFFFFFFu;
 // The surface pass's detail row (SdfWorldPassRecorder.SurfaceDetails, `rate-survey`): the tiles surveyed as steps and the
-// hit pixels that read the history as texels.
+// pixels that read the history as texels.
 static const uint SdfSurfaceRateDetail = 0u;
 
-// The tile of the surface pass's group that the lane at `local` lies in, and whether the lane is that tile's anchor.
+// The tile of the surface pass's group that the lane at `local` lies in, and whether the lane is that tile's first pixel.
 uint sdfViewsRateGroupTile(uint2 local) {
     uint2 tileLocal = (local / SDF_VISIBILITY_GROUP_EDGE);
 
@@ -46,85 +55,71 @@ bool sdfViewsRateGroupAnchor(uint2 local) {
     return all((local % SDF_VISIBILITY_GROUP_EDGE) == 0u);
 }
 
-// The surface row counts actual pairs of history loads. A hit can fail projection without
-// touching history. Keep that distinct from a receiver the resolve did not mark reusable.
-static const uint SdfRateUnread = 0u;
-static const uint SdfRateRejected = 1u;
-static const uint SdfRateReusable = 2u;
-uint sdfViewsRateReproject(float3 surfacePoint, uint identity) {
-    uint2 extent = passGroup.viewsRate.zw;
-    float3 relative = (surfacePoint - passGroup.previousView[0].xyz);
-    float2 previous;
-
-    if (!sdfProjectView(passGroup.previousView, relative, previous)) {
-        return SdfRateUnread;
-    }
-
-    float2 outputPixel = (previous * (float2(extent) / passGroup.previousView[4].xy));
-
-    if (any(outputPixel < 0.0) || any(outputPixel >= float2(extent))) {
-        return SdfRateUnread;
-    }
-
-    uint at = ((uint(outputPixel.y) * extent.x) + uint(outputPixel.x));
-    uint receiver = historySurface[sdfHistoryWord(at, SdfHistoryReceiverWord, extent)];
-    uint shown = historySurface[sdfHistoryWord(at, SdfHistoryIdentityWord, extent)];
-
-    bool reusable = ((sdfHistoryRateOf(receiver) == 3u) && sdfHistoryReceiverMatches(identity, shown, length(relative), sdfHistoryDistanceOf(receiver))
-        && (!sdfViewsReuseHistory() || (sdfHistoryGenerationOf(receiver) == sdfHistoryIdentityGeneration(identity))));
-    return reusable ? SdfRateReusable : SdfRateRejected;
-}
-
 // Starts the survey of the 8x8 tiles of the surface pass's group, as soon as a lane's record has its identity and
-// material (`keys`), point and shading normal, ahead of the group's first barrier, so its memory waits overlap the
-// occlusion and shadow work. The anchor's lane writes its tile's anchor and the word its own tests give: one surface where
-// it hits, unmoved where, besides, its resolved draw has not moved, and still where the unmoved draw's material is no
-// screen and carries no narrow specular lobe. Every lane returns its history read result for
-// sdfViewsRateSurveyEnd. It holds no barrier; `decides` (sdfViewsRateDecides) is uniform across the dispatch.
-uint sdfViewsRateSurveyBegin(bool decides, uint2 local, bool active, bool hit, uint2 keys, float3 surfacePoint, float3 normal,
-    SdfMeshHit resolved) {
+// material, ahead of the group's first barrier, so its memory waits overlap the occlusion and shadow work. A tile's first
+// pixel writes its material and starts the tile's word. Every lane returns the bits its own pixel adds to the word,
+// for sdfViewsRateSurveyEnd, with SdfViewsRateSurveyed where it read the history:
+// - its draw moved (SdfViewsRateMoved);
+// - under a view that stands, its material's program reads an input that moved (SdfViewsRateTimed, sdfViewsRateMovedReads);
+// - under a view that stands, the settle mark the preceding resolve left at the output pixel the sample falls in says
+//   the window there is not whole (SdfViewsRateGathering, SdfViewsRateChanging, SdfViewsRateGlass), or the receiver
+//   that window was kept for is no longer the draw standing there at the look it was stored with (SdfViewsRateNew). The
+//   sample's own identity need not be the stored one: the jitter puts either side of a still edge under a pixel, and a
+//   draw that arrives counts as moved in its first frame.
+// A view that moved reads no history: its tiles all carry SdfViewsRateView. `decides` (sdfViewsRateDecides) is uniform
+// across the dispatch, and the function holds no barrier.
+uint sdfViewsRateSurveyBegin(bool decides, uint2 pixel, uint2 local, bool active, bool hit, uint identity, uint material, SdfMeshHit resolved) {
     if (!decides || !active) {
-        return SdfRateUnread;
+        return 0u;
     }
+
+    bool stands = sdfViewsRateViewStands();
+
     if (sdfViewsRateGroupAnchor(local)) {
         uint tile = sdfViewsRateGroupTile(local);
-        uint word = 0u;
 
-        if (hit) {
-            word = SdfViewsRateSurface;
-            if (sdfMeshDrawUnmoved(resolved.record)) {
-                word |= SdfViewsRateUnmoved;
-                if (keys.y < SDF_SCREEN_MATERIAL) {
-                    SdfMaterialData material = sdfMaterialLoad((int)keys.y);
-
-                    // The lobe the material's program can narrow to, which views writes after this survey.
-                    sdfMaterialEnvelope((int)keys.y, material);
-                    word |= (((material.roughness < passGroup.viewsRateBounds.z) && ((material.specular > 0.0) || (material.metal > 0.0) || (material.coat > 0.0)))
-                        ? 0u : SdfViewsRateStill);
-                }
-            }
-        }
-        sdfViewsRateAnchorKeys[tile] = keys;
-        sdfViewsRateAnchorPoint[tile] = surfacePoint;
-        sdfViewsRateAnchorNormal[tile] = normal;
-        sdfViewsRateAnchorWord[tile] = word;
-        sdfViewsRateSurveyWord[tile] = word;
+        sdfViewsRateAnchorMaterial[tile] = (hit ? material : SdfViewsRateNoMaterial);
+        sdfViewsRateSurveyWord[tile] = (SdfViewsRateSurveyed | (stands ? 0u : SdfViewsRateView));
     }
-    // Only a tile with one draw and material can qualify. A screen or a draw without the
-    // placed bit cannot qualify even if this hit agrees with its history.
-    if (!hit || keys.y >= SDF_SCREEN_MATERIAL) { return SdfRateUnread; }
-    if ((sdfMeshStillOf(resolved.record) & SDF_MESH_STILL_PLACED) == 0u) { return SdfRateUnread; }
-    return sdfViewsRateReproject(surfacePoint, keys.x);
+
+    bool moved = (hit && !sdfMeshDrawUnmoved(resolved.record));
+    uint bits = (moved ? SdfViewsRateMoved : 0u);
+
+    if (!stands) {
+        return bits;
+    }
+
+    uint movedReads = sdfViewsRateMovedReads();
+
+    [branch] if (movedReads != 0u) {
+        bits |= ((hit && ((sdfMaterialShadeReads((int)material) & movedReads) != 0u)) ? SdfViewsRateTimed : 0u);
+    }
+
+    // Under a view that stands a sample falls where it fell, so its history is the output pixel its own center lies in.
+    uint2 extent = passGroup.viewsRate.zw;
+    uint2 at = min(uint2(((float2(pixel) + 0.5) * float2(extent)) / float2(passGroup.imageExtent)), (extent - 1u));
+    uint place = ((at.y * extent.x) + at.x);
+    uint receiver = historySurface[sdfHistoryWord(place, SdfHistoryReceiverWord, extent)];
+    uint settle = sdfHistorySettleOf(receiver);
+
+    if (settle != SdfHistorySettled) {
+        return ((bits | SdfViewsRateSurveyed) | ((settle == SdfHistoryChanging) ? SdfViewsRateChanging
+            : ((settle == SdfHistoryGlass) ? SdfViewsRateGlass : SdfViewsRateGathering)));
+    }
+
+    uint shown = historySurface[sdfHistoryWord(place, SdfHistoryIdentityWord, extent)];
+    bool stood = ((shown == identity) ? !moved : sdfHistoryReceiverStill(shown));
+
+    return ((bits | SdfViewsRateSurveyed)
+        | ((stood && (sdfHistoryGenerationOf(receiver) == sdfHistoryIdentityGeneration(shown))) ? 0u : SdfViewsRateNew));
 }
 
-// Ends the survey and writes each tile's word into the rate tiles: every lane of the tile whose anchor surveyed a surface
-// clears every bit where its pixel misses or shows another surface (sdfViewsRateSameSurface) and the still bit where it
-// has no reusable history (`historyRead`, sdfViewsRateSurveyBegin's answer). Every lane of the group calls it after its record
-// is stored, with what it gave sdfViewsRateSurveyBegin and whether a barrier of the group has run since (`fenced`, the
-// occlusion's or the shadows'), which publishes the anchors; it holds the group's barriers, so it returns at once for a view
-// that does not decide, which is uniform across the dispatch.
-void sdfViewsRateSurveyEnd(bool decides, bool fenced, uint2 pixel, uint2 local, uint viewIndex, bool active, bool hit, uint2 keys,
-    float3 surfacePoint, float3 normal, uint historyRead, float3 origin, float footprint) {
+// Ends the survey and writes each tile's word into the rate tiles: every lane adds the bits sdfViewsRateSurveyBegin gave
+// it (`bits`), and SdfViewsRateMixed where its pixel shows another material than the tile's first. Every lane of the
+// group calls it after its record is stored, with whether a barrier of the group has run since the survey began
+// (`fenced`, the occlusion's or the shadows'), which publishes the first pixels' words; it holds the group's barriers, so
+// it returns at once for a view that does not decide, which is uniform across the dispatch.
+void sdfViewsRateSurveyEnd(bool decides, bool fenced, uint2 pixel, uint2 local, uint viewIndex, bool active, bool hit, uint material, uint bits) {
     if (!decides) {
         return;
     }
@@ -134,48 +129,31 @@ void sdfViewsRateSurveyEnd(bool decides, bool fenced, uint2 pixel, uint2 local, 
 
     uint tile = sdfViewsRateGroupTile(local);
     bool anchor = (active && sdfViewsRateGroupAnchor(local));
-    uint cleared = 0u;
+    uint read = (bits & SdfViewsRateSurveyed);
 
-    // A lane past the extent shows nothing the bins pass reads, and its tile's anchor, past it too, wrote nothing.
-    if (active) {
-        uint survey = sdfViewsRateAnchorWord[tile];
-
-        if (survey != 0u) {
-            if (!hit || !sdfViewsRateSameSurface(keys, surfacePoint, normal, sdfViewsRateAnchorKeys[tile], sdfViewsRateAnchorPoint[tile],
-                    sdfViewsRateAnchorNormal[tile], origin, footprint)) {
-                cleared = ((SdfViewsRateSurface | SdfViewsRateStill) | SdfViewsRateUnmoved);
-            } else if (((survey & SdfViewsRateStill) != 0u) && (historyRead != SdfRateReusable)) {
-                cleared = SdfViewsRateStill;
-            }
-        }
+    // A lane past the extent shows nothing the bins pass reads, and its tile's first pixel, past it too, wrote nothing.
+    if (active && ((hit ? material : SdfViewsRateNoMaterial) != sdfViewsRateAnchorMaterial[tile])) {
+        bits |= SdfViewsRateMixed;
     }
     // One group atomic a tile a wave: a wave's lanes may hold any of the group's tiles, so each tile's lanes join their
-    // cleared bits among themselves.
+    // bits among themselves.
     [unroll]
     for (uint each = 0u; (each < SDF_VIEWS_RATE_GROUP_TILES); each++) {
         if (tile == each) {
-            uint waveCleared = WaveActiveBitOr(cleared);
+            uint waveBits = WaveActiveBitOr(bits);
 
-            if ((waveCleared != 0u) && WaveIsFirstLane()) {
-                InterlockedAnd(sdfViewsRateSurveyWord[each], ~waveCleared);
+            if ((waveBits != 0u) && WaveIsFirstLane()) {
+                InterlockedOr(sdfViewsRateSurveyWord[each], waveBits);
             }
         }
     }
     GroupMemoryBarrierWithGroupSync();
 
     if (anchor) {
-        uint word = sdfViewsRateSurveyWord[tile];
-        // Keep the failed test with the verdict so the owner mask can attribute it to programmed tiles.
-        uint cause = !hit ? 0u : ((word & SdfViewsRateSurface) == 0u) ? 1u
-            : ((word & SdfViewsRateUnmoved) == 0u) ? 2u : (keys.y >= SDF_SCREEN_MATERIAL) ? 3u
-            : ((sdfViewsRateAnchorWord[tile] & SdfViewsRateStill) == 0u) ? 4u
-            : ((word & SdfViewsRateStill) == 0u) ? 5u : 6u;
-        sdfViewsRateTilesRW[sdfViewsRateTileWord(viewIndex, sdfShadeTileOf(pixel))] = word | (cause << 3u);
-        puckCountDetail(7u + cause, 1u, 0u, 0u, 0u, 0u);
+        sdfViewsRateTilesRW[sdfViewsRateTileWord(viewIndex, sdfShadeTileOf(pixel))] = sdfViewsRateSurveyWord[tile];
     }
 
     uint surveyed = (anchor ? 1u : 0u);
-    uint read = (historyRead != SdfRateUnread ? 1u : 0u);
 
     if (WaveActiveAnyTrue((surveyed | read) != 0u)) {
         puckCountDetail(SdfSurfaceRateDetail, surveyed, read, 0u, 0u, 0u);
@@ -184,63 +162,46 @@ void sdfViewsRateSurveyEnd(bool decides, bool fenced, uint2 pixel, uint2 local, 
 #endif
 
 #if defined(SDF_VIEWS_FILTER_PASS)
+// The rows of the bins pass's details a surveyed tile counts in, one each, after the bins' own
+// (SdfWorldPassRecorder.BinDetails): held this frame; shaded on its turn; shaded for a neighbour's cause; and shaded for
+// its own cause, a row a cause in the order of sdfViewsRateCause.
+static const uint SdfViewsRateHeldRow = 2u;
+static const uint SdfViewsRateTurnRow = 3u;
+static const uint SdfViewsRateNeighbourRow = 4u;
 
-// The survey still proves every pixel in the tile belongs to its own draw. Only the comparison
-// between tiles can cross draws, where the edge search sees a continuous object.
-SdfViewsEdgeEntry sdfViewsRateAnchor(SdfPixel own, uint2 pixel, float2 invDims) {
-    uint record = worldVisibilityRecord(pixel, own.viewIndex);
-    SdfViewsEdgeEntry entry;
-    entry.t = asfloat(sdfVisibilityRecordBuffer[record + SdfVisibilityTWord]);
-    entry.ray = cameraRayDirection(own.view, (float2(pixel) + 0.5) * invDims);
-    entry.face = float4(sdfVisibilityUnpackNormal(sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord]), 0.0);
-    if (sdfViewsReuseHistory()) {
-        entry.keys = sdfVisibilityEdgeKeys(record);
-        entry.face.w = f16tof32(sdfViewsEdgeCurvature(record));
-    } else {
-        entry.keys = uint2(sdfVisibilityRecordBuffer[record + SdfVisibilityIdentityWord],
-            sdfVisibilityRecordBuffer[record + SdfVisibilityMaterialWord] & SdfVisibilityMaterialMask);
+// The tiles about a tile whose survey its decision reads, to each side, and the lane that reads the tile's own. The
+// reach is the glass shade's: it reads the lit image within SdfGlassFrostMaxPixels render pixels of where a glass pixel
+// looks (frame/sdf-glass-tiles.hlsli), which this many tiles cover from any pixel of a tile.
+static const uint SdfViewsRateReach = 3u;
+static const uint SdfViewsRateSpan = ((2u * SdfViewsRateReach) + 1u);
+static const uint SdfViewsRateOwnLane = ((SdfViewsRateReach * SdfViewsRateSpan) + SdfViewsRateReach);
+
+// The survey word lane `lane` of a tile's group reads for the tile's decision, a tile of the span a lane: its own from
+// SdfViewsRateOwnLane, the eight beside it whole, and of those farther only SdfViewsRateGlass. Zero, which names no
+// cause, from the lanes past the span, for a tile outside the view and in a view that does not decide (`decides`,
+// sdfViewsRateDecides), which binds the tables' dummy at the rate tiles.
+uint sdfViewsRateSurveyOf(bool decides, uint2 tile, uint lane, uint viewIndex) {
+    uint2 tiles = uint2(sdfShadeTilesAcross(), (sdfShadeTileCount() / sdfShadeTilesAcross()));
+    int2 offset = (int2((int)(lane % SdfViewsRateSpan), (int)(lane / SdfViewsRateSpan)) - (int)SdfViewsRateReach);
+    int2 at = (int2(tile) + offset);
+    uint survey = 0u;
+
+    [branch] if (and(decides, ((lane < (SdfViewsRateSpan * SdfViewsRateSpan)) && all(at >= 0) && all(uint2(at) < tiles)))) {
+        survey = sdfViewsRateTiles[sdfViewsRateTileWord(viewIndex, ((uint(at.y) * tiles.x) + uint(at.x)))];
     }
-    return entry;
+    return (all(abs(offset) <= 1) ? survey : (survey & SdfViewsRateGlass));
 }
+// Whether a tile holds this frame, from its own survey word and those about it joined (`around`), and the row it counts
+// in (`row`). A neighbour's cause shades the tile too: a change that crosses into it is then shaded the frame it
+// arrives, and every pixel of a tile with a cause has its whole 3x3 of samples shaded. So does glass within the reach,
+// whose shade reads this tile's lit samples.
+bool sdfViewsRateHolds(uint2 tile, uint own, uint around, out uint row) {
+    uint cause = sdfViewsRateCause(own);
+    bool turn = sdfViewsRateTurn(tile);
 
-// The first eight lanes each test one neighbour. Every earlier verdict is tile-wide.
-// A failed neighbour sorts below quarter, so the minimum gives the tile's one verdict.
-uint sdfViewsRateVerdictOf(SdfPixel own, uint lane, out uint survey) {
-    survey = 0u;
-    if (!sdfViewsRateDecides(own.viewMode)) { return SdfViewsRateDisabled; }
-    uint2 dims = worldViewDims(own.view);
-    uint2 index = (own.pixel / SDF_VISIBILITY_GROUP_EDGE);
-    uint2 tileOrigin = index * SDF_VISIBILITY_GROUP_EDGE;
-    // The survey writes only tiles with an active anchor.
-    if (all(tileOrigin < dims)) {
-        survey = sdfViewsRateTiles[sdfViewsRateTileWord(own.viewIndex, sdfShadeTileOf(tileOrigin))];
-    }
-    if (!sdfShadeQuarterRecorded()) { return SdfViewsRatePlan; }
-    if (or(any(index < 1u), any(((index + 1u) * SDF_VISIBILITY_GROUP_EDGE) >= dims))) { return SdfViewsRateBorder; }
-    if (and(!sdfViewsReuseHistory(), (((passGroup.historyFrames + index.x) + (3u * index.y)) % SDF_TEMPORAL_PERIOD) == 0u)) {
-        return SdfViewsRateTurn;
-    }
-    if ((survey & SdfViewsRateStill) == 0u) { return SdfViewsRateOwnFailed + (survey >> 3u); }
-    if (lane >= 8u) { return SdfViewsRateQuarter; }
-
-    uint neighbour = lane + uint(lane >= 4u);
-    uint2 pixel = tileOrigin + uint2(neighbour % 3u, neighbour / 3u) * SDF_VISIBILITY_GROUP_EDGE - SDF_VISIBILITY_GROUP_EDGE;
-    float2 invDims = (1.0 / float2(dims));
-    SdfViewsEdgeEntry anchor = sdfViewsRateAnchor(own, tileOrigin, invDims);
-    SdfViewsEdgeEntry other = sdfViewsRateAnchor(own, pixel, invDims);
-    uint word = sdfViewsRateTiles[sdfViewsRateTileWord(own.viewIndex, sdfShadeTileOf(pixel))];
-    bool same;
-    if (sdfViewsReuseHistory()) {
-        // A cut suppresses seeds for that pixel alone. It cannot certify the rest of a tile.
-        same = and(((anchor.keys.y | other.keys.y) & SdfViewsEdgeCut) == 0u,
-            sdfViewsEdgePair(own.pixelFootprint, anchor, other) == 0u);
-    } else {
-        same = sdfViewsRateSameSurface(other.keys, own.rayOrigin + other.ray * other.t, other.face.xyz,
-            anchor.keys, own.rayOrigin + anchor.ray * anchor.t, anchor.face.xyz, own.rayOrigin, own.pixelFootprint);
-    }
-    bool agrees = and((word & SdfViewsRateSurface) != 0u,
-        and(dot(other.face.xyz, anchor.face.xyz) >= SdfViewsRateAnchorFacing, same));
-    return agrees ? SdfViewsRateQuarter : SdfViewsRateNeighbours;
+    row = ((cause != 0u) ? (SdfViewsRateNeighbourRow + cause)
+        : ((sdfViewsRateCause(around) != 0u) ? SdfViewsRateNeighbourRow : (turn ? SdfViewsRateTurnRow : SdfViewsRateHeldRow)));
+    return (row == SdfViewsRateHeldRow);
 }
 #endif
 #endif

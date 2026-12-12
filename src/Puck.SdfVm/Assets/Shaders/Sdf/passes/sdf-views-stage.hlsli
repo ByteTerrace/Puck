@@ -70,18 +70,6 @@ bool sdfViewsStoresAir(uint viewIndex) {
     sampleAirRW.GetDimensions(count, stride);
     return (count > sdfReactivityIndex((passGroup.imageExtent - 1u), viewIndex, passGroup.imageExtent));
 }
-// The air of the sample at `pixel` from its visibility record alone, as the views stage forms its own pixel's.
-uint2 sdfViewsSampleAirAt(ViewportData view, uint2 pixel, uint viewIndex) {
-    SdfVisibility visibility = sdfLoadVisibility(worldVisibilityRecord(pixel, viewIndex));
-
-    if (!sdfVisibilityHit(visibility)) {
-        return uint2(0u, 0u);
-    }
-
-    SdfPixel q = sdfPixelAt(view, pixel, viewIndex);
-
-    return sdfPackSampleAir(sdfAirAlong(q.rayOrigin, q.rayDirection, visibility.t, true), visibility.t);
-}
 // The views stage: the pixel's light stage over its surface sample and the debug view, with the pixel's coverage and
 // reactivity (sdfLightStage). A hit's color leaves through the atmosphere's transmittance over its own ray
 // (sdf-transport.hlsli), so the resolve filters it with the coverage as one premultiplied quantity; the atmosphere's

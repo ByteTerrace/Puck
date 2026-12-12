@@ -41,10 +41,10 @@ let nestedCadence = [
 // own picture, over at most `steps` reads of it; what a ray does not reach answers with the irradiance volume. High
 // marches 40 steps and medium 24; low resolves no history to reflect and traces none.
 //
-// High shades one sample per 2 by 2 cell on eligible tiles. Unshaded pixels keep their own history.
-// lightChange limits relative light drift, detail bounds contrast during motion, and lobe is the least
-// specular roughness that can reuse a sample. Set reuseHistory to false to share each cell's colour
-// and refresh the tile once per jitter period. Medium and low shade every pixel.
+// How often a view shades the tiles whose inputs hold still (`viewsRate`): `interval` is the frames from one shading
+// of a held tile to the next, and `lightChange` the relative change of a pixel's light past which its history restarts
+// and its tile shades on every frame again. High holds a still tile for 4 frames; medium and low shade every tile on
+// every frame.
 //
 // The particles a view draws (`particles`): `budget` is the most its emitters generate together, shared out by need, so
 // a tier below it keeps each emitter's density in a smaller cell; `lightTexel` is the output pixels a texel of their light
@@ -61,10 +61,8 @@ let standardParking = {
 }
 
 let standardViewsRate = {
-  maxRate: 1
+  interval: 1
   lightChange: 0.125
-  detail: 0.06
-  lobe: 0.2
 }
 
 let qualityTiers = {
@@ -155,7 +153,7 @@ let qualityTiers = {
   }
   high {
     parking: standardParking
-    viewsRate: standardViewsRate with { maxRate: 2, reuseHistory: true }
+    viewsRate: standardViewsRate with { interval: 4 }
     particles {
       budget: 262144
       lightTexel: 2

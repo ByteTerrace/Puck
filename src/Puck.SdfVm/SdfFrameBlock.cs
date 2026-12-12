@@ -320,12 +320,12 @@ public static partial class SdfFrameBlock {
         var quality = snapshot.Quality;
         var rate = (frame.Settings.ViewsRate ?? SdfViewsRate.Full);
 
-        WriteUInt32(block: block, offset: ViewsRate, value: ((uint)rate.MaxRate));
-        WriteUInt32(block: block, offset: (ViewsRate + sizeof(uint)), value: (rate.ReuseHistory ? 1u : 0u));
-        block.Slice(length: (2 * sizeof(uint)), start: (ViewsRate + (2 * sizeof(uint)))).Clear();
-        // A full-rate phase contributes one period's reciprocal to the window. Only a rated view sets a reuse bound.
+        WriteUInt32(block: block, offset: ViewsRate, value: ((uint)rate.Interval));
+        block.Slice(length: (3 * sizeof(uint)), start: (ViewsRate + sizeof(uint))).Clear();
+        // A phase contributes one period's reciprocal to the window, which is the change a view that holds no tile
+        // restarts at. Only a view that holds tiles sets its own bound.
         WriteVector4(block: block, offset: Offset(member: SdfWorldPackage.ViewsRateBounds),
-            value: new Vector4((rate.MaxRate > 1 ? rate.LightChange : (1f / SdfWorldPackage.TemporalPeriod)), rate.Detail, rate.Lobe, 0f));
+            value: new Vector4((rate.Interval > 1 ? rate.LightChange : (1f / SdfWorldPackage.TemporalPeriod)), 0f, 0f, 0f));
 
         WriteUInt32(block: block, offset: ImageExtent, value: width);
         WriteUInt32(block: block, offset: (ImageExtent + sizeof(uint)), value: height);
