@@ -281,11 +281,10 @@ public sealed class WorldPresentationManifest {
         builder.SceneRows.UnionWith(other: WorldStateDocumentValues.ReferencedRows(definition: definition));
         // A nested row's value reads the lines of the rows its advance nests on, so a scene or a recipient reading it
         // reads them too (StateCatalog.AdvanceChain).
-        if ((builder.SceneRows.Count != 0) || (builder.ObservedRows.Count != 0)) {
+        if (builder.SceneRows.Count != 0) {
             var catalog = definition.StateCatalog;
 
             catalog.AddAdvanceChains(rows: builder.SceneRows);
-            catalog.AddAdvanceChains(rows: builder.ObservedRows);
         }
 
         return (((builder.Bindings.Count == 0) && (builder.BodyBindings.Count == 0) && (clocks.Length == 0) && (builder.SurfaceTexts.Count == 0) && (builder.SceneRows.Count == 0))

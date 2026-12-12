@@ -58,7 +58,6 @@ public sealed partial class WorldDisclosureImages {
 
         // Asks the observer everything a cell-by-cell reading of the row depends on, into scratch.
         public static RowMask Take(ref WorldStateDisclosure.Observer observer, StateArena arena, int row, ref byte[] scratch) {
-            var declaration = arena.Rows[row];
             var readsRow = observer.AdmitsRow(rowOrdinal: row);
             var cursor = 0;
             var index = 0;
@@ -72,7 +71,7 @@ public sealed partial class WorldDisclosureImages {
                     ArrayCapacity.EnsureLength(array: ref scratch, required: (at + 1));
                     scratch[at] = 0;
                 }
-                if (readsRow && observer.CanRead(key: key, row: declaration, rowOrdinal: row)) { scratch[at] |= ((byte)(1 << (index & 7))); }
+                if (readsRow && observer.CanRead(key: key, rowOrdinal: row)) { scratch[at] |= ((byte)(1 << (index & 7))); }
                 index++;
             }
             return new RowMask(reading: RowReading.Restricted, bits: scratch, length: (1 + index.CeilingDivide(divisor: 8)));

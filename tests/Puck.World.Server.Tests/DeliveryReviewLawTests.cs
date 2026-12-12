@@ -495,13 +495,17 @@ public sealed class DeliveryReviewLawTests {
     /// <summary>A presentation stream holds only what its recipient was delivered: no keys of a row its presentation never
     /// carried. Restricting such a row is hidden throughout, so the next visible delivery after it is a plain delta in the
     /// same generation, whether or not the row held cells, as in a world where the install never happened.</summary>
-    [Fact]
-    public void RestrictingARowAPresentationNeverCarriedCutsNothing() {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RestrictingARowAPresentationNeverCarriedCutsNothing(bool orderedZone) {
         var stash = new WorldStateRow(Name: CellName.Parse("stash"), Kind: CellKind.Int, Domain: StateDomain.Keys.Instance,
             Cells: [new StateCell(CellName.Parse("k"), CellValue.Int(1))]);
+        var zone = new WorldStateRow(Name: CellName.Parse("zone"), Kind: CellKind.Bool,
+            Domain: new StateDomain.KeysOf(stash.Name, Ordered: true), Visibility: new StateVisibility(Readers: ["seat1", "seat2"]));
         using var fixture = Fixtures.FreshServer(Fixtures.BuildDocument() with {
             Admission = [Admission(WorldDisclosureTier.Presentation)],
-            StateRaw = new WorldStateSection(World: [Row(secret: false), stash]),
+            StateRaw = new WorldStateSection(World: orderedZone ? [Row(secret: false), stash, zone] : [Row(secret: false), stash]),
         });
         var view = View(fixture, new WorldDisclosureImages(), WorldDisclosureTier.Presentation);
         var feed = new WorldProjectionFeed(Principal.Seat(1));
@@ -590,5 +594,82 @@ public sealed class DeliveryReviewLawTests {
         var observed = view.Project()!.Observations!.Select(row => row.Name).ToArray();
         Assert.Contains("secretTimer", observed);
         Assert.Contains("dayBase", observed);
+    }
+
+    [Fact]
+    public void InstallingOrRemovingAHiddenNestedRowDoesNotDeliverItsPublicParent() {
+        using var fixture = Fixtures.FreshServer(KeyedOn([Clock("dayBase")], "dayBase"));
+        var view = View(fixture, new WorldDisclosureImages(), WorldDisclosureTier.Presentation);
+        var feed = new WorldProjectionFeed(Principal.Seat(1));
+        var cursor = new WorldDeliveryCursor();
+        Assert.Null(feed.Compose(view, cursor).Projection!.Observations);
+
+        void Apply(WorldMutation mutation) {
+            fixture.Server.EnqueueMutation(mutation);
+            Assert.True(fixture.Server.DrainAdministrative());
+        }
+        Apply(new WorldMutation.UpsertStateRow(Principal.Console,
+            Clock("secretTimer", by: "dayBase", visibility: new StateVisibility(Readers: ["seat1"]))));
+        Assert.Contains(fixture.Server.Definition.AuthoredState, row => row.Name.Value == "secretTimer");
+        Assert.Equal(WorldProjectionDeliveryKind.None, feed.Compose(view, cursor).Kind);
+        Apply(new WorldMutation.RemoveStateRow(Principal.Console, "secretTimer"));
+        Assert.DoesNotContain(fixture.Server.Definition.AuthoredState, row => row.Name.Value == "secretTimer");
+        Assert.Equal(WorldProjectionDeliveryKind.None, feed.Compose(view, cursor).Kind);
+        Assert.Equal(1L, cursor.Sequence);
+    }
+
+    [Fact]
+    public void ACellBatchUsesTheLiveReaderListOfAnAncestorClock() {
+        var actor = Principal.Seat(0);
+        var readers = new WorldStateRow(Name: CellName.Parse("readers"), Kind: CellKind.Text, Domain: StateDomain.Keys.Instance,
+            Cells: [new StateCell(CellName.Parse("reader"), CellValue.Text(actor.Describe()))]);
+        var marker = new WorldStateRow(Name: CellName.Parse("marker"), Kind: CellKind.Int,
+            Cells: [new StateCell(StateRow.SlotKey, CellValue.Int(0))]);
+        using var fixture = Fixtures.FreshServer(Fixtures.BuildDocument().WithWorldState([
+            readers, Clock("parent", visibility: new StateVisibility(ReadersFrom: "readers")),
+            Clock("middle", by: "parent"), Clock("child", by: "middle"), marker]));
+        foreach (var row in new[] { "marker", "child" }) {
+            Assert.True(fixture.Server.GrantTable.TryGrant(new WorldGrant(actor, WorldCapability.Edit, GrantSubject.State(row), false),
+                Principal.Console, out var reason), reason);
+        }
+        var batch = new WorldMutation.Batch(actor, [
+            new WorldMutation.UpsertStateCell(actor, "marker", StateRow.SlotKey.Value, 9, WorldDocumentWriteKind.Set),
+            new WorldMutation.UpsertStateCell(actor, "child", StateRow.SlotKey.Value, 16384, WorldDocumentWriteKind.Set)]);
+        var results = new List<WorldSubmissionResult>();
+        fixture.Server.Submit(new SubmissionEnvelope(ConnectionId: SubmissionEnvelope.LocalConnectionId,
+            SessionGeneration: 0, Sequence: 1, CorrelationId: 1, Principal: actor, OperationId: Guid.NewGuid(),
+            Payload: new WorldSubmissionPayload.Mutation(batch)), results.Add);
+        fixture.Step();
+        var outcome = Assert.IsType<WorldSubmissionResult.Mutation>(Assert.Single(results)).Outcome;
+        var state = fixture.Server.ExportDefinition().State;
+        Assert.True(state.Single(row => row.Name.Value == "marker").Cells![0].Value.AsInt == 9, $"{outcome.Code} {outcome.Detail}");
+        Assert.Equal(16384L, state.Single(row => row.Name.Value == "child").Cells![0].Value.AsFixed);
+    }
+
+    [Fact]
+    public void LosingAnEmptyAncestorClockCutsAPreviouslyShownPlacementResponse() {
+        var parent = Clock("parent", visibility: new StateVisibility(Readers: ["seat2"])) with { Cells = [] };
+        var child = Clock("child", by: "parent") with { Cells = [new StateCell(StateRow.SlotKey, CellValue.Fixed(65536))] };
+        var beacon = new WorldPlacement(Id: "beacon", PrototypeId: "off", Position: new DocumentVector3(0, 0, 0), YawDegrees: 0, Scale: 1,
+            Respond: [new WorldPlacementResponse(new WorldPlacementResponseCondition.StateCondition(
+                State: "child", Comparison: ExpressionOp.GreaterOrEqual, Value: 1), "on")],
+            Holding: WorldResponseHolding.Single(0));
+        var definition = Fixtures.BuildDocument().WithWorldState([parent, child]) with {
+            CreationsRaw = [CreationFixtures.UnitSphere(id: "off"), CreationFixtures.UnitSphere(id: "on")],
+            PlacementRowsRaw = [beacon],
+        };
+        StateArena ArenaOf(WorldDefinition source) => new(catalog: source.StateCatalog, section: source.StateRaw, time: ArenaTime.Origin);
+        var arena = ArenaOf(definition);
+        var view = new WorldRecipientView(() => definition, () => arena, Principal.Seat(1), WorldDisclosureTier.Presentation,
+            () => true, new WorldDisclosureImages(), "boot", () => ArenaTime.Origin);
+        var feed = new WorldProjectionFeed(Principal.Seat(1));
+        var cursor = new WorldDeliveryCursor();
+        Assert.Equal("on", feed.Compose(view, cursor).Projection!.Placements!.Single().ShownPrototypeId);
+        Assert.True(view.ReadsWhole("child"));
+        definition = definition.WithWorldState([parent with { Visibility = new StateVisibility(Readers: ["seat1"]) }, child]);
+        arena = ArenaOf(definition);
+        Assert.Equal("off", feed.Compose(view, cursor).Projection!.Placements!.Single().ShownPrototypeId);
+        Assert.True(cursor.TakeCut());
+        Assert.Equal(1L, cursor.Generation);
     }
 }

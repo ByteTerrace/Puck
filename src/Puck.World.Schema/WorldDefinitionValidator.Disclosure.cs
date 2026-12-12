@@ -184,8 +184,7 @@ public static partial class WorldDefinitionValidator {
             (row.Kind != CellKind.Text) ||
             !row.IsKeyed ||
             (row.Visibility is not null) ||
-            ArenaLayout.DeclaresCellVisibility(row: row) ||
-            WorldPlacementAudiences.RestrictedByZone(definition: definition, row: row) ||
+            WorldPlacementAudiences.CanWithhold(definition: definition, row: row) ||
             (row.Name.Value == name)
         ) {
             errors.Add(item: $"state row '{name}': visibility.readersFrom must name a distinct keyed text row every recipient reads whole (no row, cell or containing-zone visibility).");

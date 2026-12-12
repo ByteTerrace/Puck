@@ -105,11 +105,7 @@ public sealed record WorldPlacementResponse(WorldPlacementResponseCondition When
         foreach (var index in placement.Holding) {
             if (
                 (index < responses.Count) &&
-                (responses[index]?.When switch {
-                    WorldPlacementResponseCondition.StateCondition state => (withheld(arg1: state.State, arg2: state.Key) || ((state.ComparandState is { } comparand) && withheld(arg1: comparand, arg2: state.ComparandKey))),
-                    WorldPlacementResponseCondition.FieldCondition { Value.Row: { } row } => withheld(arg1: row, arg2: null),
-                    _ => false,
-                })
+                Reads(responses[index]?.When, withheld)
             ) {
                 holding = holding.Without(entry: index);
             }
@@ -119,6 +115,13 @@ public sealed record WorldPlacementResponse(WorldPlacementResponseCondition When
             ? placement
             : (placement with { Holding = holding }));
     }
+    internal static bool Reads(WorldPlacementResponseCondition? condition, Func<string, string?, bool> test) => condition switch {
+        WorldPlacementResponseCondition.StateCondition state =>
+            test(state.State, state.Key) || (state.ComparandState is { } comparand && test(comparand, state.ComparandKey)),
+        WorldPlacementResponseCondition.FieldCondition field =>
+            test(field.Field, null) || (field.Value.Row is { } row && test(row, null)),
+        _ => false,
+    };
     /// <summary>Returns every prototype a row can show: its authored <see cref="WorldPlacement.PrototypeId"/>, then each
     /// response's, in authored order. A prototype two entries name is listed twice.</summary>
     /// <param name="placement">The placement.</param>

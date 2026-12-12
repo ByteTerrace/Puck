@@ -13,8 +13,7 @@ namespace Puck.World;
 /// without a merged mesh or a far product carrying what one of them is withheld.</remarks>
 public static class WorldPlacementAudiences {
     /// <summary>Returns whether a row's declarations let it withhold a member from some principal: a non-public policy of
-    /// its own, a cell policy its storage admits, or a containing ordered zone's. The declaration-only answer, for every
-    /// recipient at once, of the question <c>WorldStateDisclosure.Observer.ReadsWhole</c> answers for one.</summary>
+    /// its own, a cell policy its storage admits, or any restriction on its read path.</summary>
     /// <param name="definition">The document declaring the row.</param>
     /// <param name="row">The row.</param>
     /// <returns>Whether some principal can be withheld a member of the row.</returns>
@@ -22,44 +21,23 @@ public static class WorldPlacementAudiences {
         ArgumentNullException.ThrowIfNull(argument: definition);
         ArgumentNullException.ThrowIfNull(argument: row);
 
-        return (Restricts(row: row) || RestrictedByZone(definition: definition, row: row));
+        return Withholds(definition, row.Name.Value);
     }
-    /// <summary>Returns whether a row lies in an ordered zone whose own policy can withhold from some principal.</summary>
-    /// <param name="definition">The document declaring the row.</param>
-    /// <param name="row">The row.</param>
-    /// <returns>Whether a containing ordered zone restricts the row.</returns>
-    public static bool RestrictedByZone(WorldDefinition definition, WorldStateRow row) {
-        ArgumentNullException.ThrowIfNull(argument: definition);
-        ArgumentNullException.ThrowIfNull(argument: row);
+    private static readonly WorldDocumentDerivedTable<HashSet<string>> WithholdingRows = new();
 
-        return IndexOf(definition: definition).ZoneDomains.Contains(item: DomainOf(row: row));
-    }
-    // Whether a row's own policy, or a cell policy its storage admits, can withhold from some principal.
-    private static bool Restricts(WorldStateRow row) => StateVisibility.Restricts(policy: row.Visibility, cellPolicies: ArenaLayout.DeclaresCellVisibility(row: row));
-    // The domain an ordered zone keys a row by: the row it keys, or the row itself.
-    private static string DomainOf(WorldStateRow row) => ((row.EffectiveDomain is StateDomain.KeysOf keys) ? keys.Row : row.Name).Value;
-
-    // What a state section's declarations let withhold, by name: the domains a restricting ordered zone keys, and the rows
-    // CanWithhold answers true for, each name decided by its first declared row as FindStateRow finds it (a generated
-    // storage row withholds nothing by name). A pure function of the section's rows, derived once for each.
-    private sealed class WithholdingIndex {
-        public HashSet<string> ZoneDomains { get; } = new(comparer: StringComparer.Ordinal);
-        public HashSet<string> Rows { get; } = new(comparer: StringComparer.Ordinal);
-    }
-    private static readonly Puck.Abstractions.CodeDerivedTable<IReadOnlyList<WorldStateRow>, WithholdingIndex> Indexes = new();
-
-    private static WithholdingIndex IndexOf(WorldDefinition definition) => Indexes.GetValue(key: definition.State, derive: static rows => {
-        var index = new WithholdingIndex();
-        var named = new HashSet<string>(comparer: StringComparer.Ordinal);
-
-        foreach (var zone in rows) {
-            if ((zone?.EffectiveDomain is StateDomain.KeysOf { Ordered: true } ordered) && Restricts(row: zone)) { _ = index.ZoneDomains.Add(item: ordered.Row.Value); }
+    private static HashSet<string> IndexOf(WorldDefinition definition) => WithholdingRows.GetValue(definition, static candidate => {
+        var catalog = candidate.StateCatalog;
+        var rows = candidate.State;
+        var restricted = new HashSet<string>(StringComparer.Ordinal);
+        for (var row = 0; row < rows.Count; row++) {
+            foreach (var policy in catalog.ReadPolicies(row)) {
+                var source = rows[policy.Row];
+                if (!StateVisibility.Restricts(source.Visibility, ArenaLayout.DeclaresCellVisibility(source))) { continue; }
+                restricted.Add(rows[row].Name.Value);
+                break;
+            }
         }
-        foreach (var row in rows) {
-            if ((row is null) || !named.Add(item: row.Name.Value)) { continue; }
-            if (!row.Generated && (Restricts(row: row) || index.ZoneDomains.Contains(item: DomainOf(row: row)))) { _ = index.Rows.Add(item: row.Name.Value); }
-        }
-        return index;
+        return restricted;
     });
     /// <summary>Returns the dealt or variant row through which a deal template can withhold from some principal, or
     /// <see langword="null"/> when neither can, or the placement deals nothing.</summary>
@@ -108,16 +86,15 @@ public static class WorldPlacementAudiences {
 
         if (WorldPlacementDeal.IsPlaceholderId(id: placement.Id, template: out _)) { return true; }
         if ((DealtAncestor(placement: placement, placementsById: placementsById) is { } template) && (WithholdingRow(definition: definition, template: template) is not null)) { return true; }
-        foreach (var response in (placement.Respond ?? [])) {
-            var withholds = response?.When switch {
-                WorldPlacementResponseCondition.StateCondition state => (Withholds(definition: definition, name: state.State) || ((state.ComparandState is { } comparand) && Withholds(definition: definition, name: comparand))),
-                WorldPlacementResponseCondition.FieldCondition { Value.Row: { } row } => Withholds(definition: definition, name: row),
-                _ => false,
-            };
-            if (withholds) { return true; }
-        }
-        return false;
+        if (placement.Deal is null && placement.Respond is not { Count: > 0 }) { return false; }
+        var index = IndexOf(definition);
+        return Reads(placement, (row, _) => index.Contains(row));
     }
+    // The rows a placement reads, including a response's scalar or field inputs, tested in order.
+    internal static bool Reads(WorldPlacement placement, Func<string, string?, bool> test) =>
+        (placement.Deal is { } deal && (test(deal.Row, null) || (deal.Variants is { } variants && test(variants.Row, null)))) ||
+        (placement.Respond?.Any(response => WorldPlacementResponse.Reads(response?.When, test)) == true);
+
     // Whether the row a name declares can withhold from some principal.
-    private static bool Withholds(WorldDefinition definition, string name) => IndexOf(definition: definition).Rows.Contains(item: name);
+    private static bool Withholds(WorldDefinition definition, string name) => IndexOf(definition).Contains(name);
 }

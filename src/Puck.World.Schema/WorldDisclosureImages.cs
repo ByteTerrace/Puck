@@ -261,16 +261,33 @@ public sealed partial class WorldDisclosureImages {
     private ArenaChangedKeys? m_changes;
     private StateArena? m_windowArena;
     private ulong[] m_windowVersions = [];
-    // The rows a projection of the source presents (WorldProjection.PresentedRows), held for the last source asked
-    // about, since every row's inclusion asks it.
-    private WorldDefinition? m_presentedSource;
-    private IReadOnlySet<string> m_presented = new HashSet<string>();
-    internal IReadOnlySet<string> Presented(WorldDefinition source) {
-        if (!ReferenceEquals(m_presentedSource, source)) {
-            m_presented = WorldProjection.PresentedRows(definition: source);
-            m_presentedSource = source;
+    private readonly Dictionary<string, HashSet<int>> m_observationRows = new(StringComparer.Ordinal);
+    private WorldDefinition? m_observationSource;
+    private StateArena? m_observationArena;
+    private long m_observationRevision;
+
+    // The rows a projection delivers, shared by audiences whose policies answer alike. A restriction can change
+    // membership through a clock's cell or its zones, so the selection stands only for this disclosure revision.
+    internal HashSet<int> ObservationRows(WorldRecipientView view) {
+        var source = view.Source;
+        var arena = view.Arena;
+        var observer = view.Observer;
+        if (!Settled(arena)) {
+            return WorldStateDisclosure.ObservationRows(arena, source.AuthoredState.Count, WorldProjection.PresentedRows(source), ref observer);
         }
-        return m_presented;
+        if (!ReferenceEquals(source, m_observationSource) || !ReferenceEquals(arena, m_observationArena) ||
+            arena.DisclosureRevision != m_observationRevision) {
+            m_observationRows.Clear();
+            m_observationSource = source;
+            m_observationArena = arena;
+            m_observationRevision = arena.DisclosureRevision;
+        }
+        var audience = AudienceText(view);
+        if (!m_observationRows.TryGetValue(audience, out var rows)) {
+            rows = WorldStateDisclosure.ObservationRows(arena, source.AuthoredState.Count, WorldProjection.PresentedRows(source), ref observer);
+            m_observationRows.Add(audience, rows);
+        }
+        return rows;
     }
 
     /// <summary>Gets the row compositions during the current tick, independent of recipient count.</summary>
@@ -377,23 +394,13 @@ public sealed partial class WorldDisclosureImages {
         var rowDependencies = m_dependencyScratch;
         for (var row = 0; row < count; row++) {
             rowSet.Clear(); rowDependencies.Clear();
-            // A row answers for its own path and, since its value reads their lines, for the path of every row its
-            // advance nests on (StateCatalog.AdvanceChain), each of whose versions witnesses its slot cell's policy.
-            var chain = arena.Catalog.AdvanceChain(row);
-            for (var link = -1; link < chain.Length; link++) {
-                var source = ((link < 0) ? row : chain[link]);
-                if (link >= 0) { _ = rowDependencies.Add(source); }
-                if (m_rowPolicies[source] is { } own) { rowSet.UnionWith(own); }
-                var zones = arena.Catalog.ContainingZones(source);
-                for (var index = 0; index < zones.Length; index++) {
-                    var zone = zones[index];
-                    _ = rowDependencies.Add(zone);
-                    if (m_rowPolicies[zone] is { } zonePolicies) { rowSet.UnionWith(zonePolicies); }
-                }
+            foreach (var policy in arena.Catalog.ReadPolicies(row)) {
+                if (policy.Row != row) { _ = rowDependencies.Add(policy.Row); }
+                if (m_rowPolicies[policy.Row] is { } own) { rowSet.UnionWith(own); }
             }
             foreach (var policy in rowSet) {
                 policies.Add(policy);
-                if (policy.ReadersFrom is { } readers && arena.Catalog.TryResolve(StateLane.Document, readers, out var source)) { _ = rowDependencies.Add(source.Ordinal); }
+                if (arena.Catalog.ReadersOf(policy) is { IsValid: true } source) { _ = rowDependencies.Add(source.Ordinal); }
             }
             rowDependencies.Sort();
             if (ReferenceEquals(dependencies, m_dependencies) && rowDependencies.Members.SequenceEqual(m_dependencies[row])) { continue; }
@@ -411,7 +418,7 @@ public sealed partial class WorldDisclosureImages {
         m_policyGeneration++;
         var readerRows = new SortedSet<int>();
         foreach (var policy in m_policies) {
-            if (policy.ReadersFrom is { } readers && arena.Catalog.TryResolve(StateLane.Document, readers, out var source)) { readerRows.Add(source.Ordinal); }
+            if (arena.Catalog.ReadersOf(policy) is { IsValid: true } source) { readerRows.Add(source.Ordinal); }
         }
         m_policyReaderRows = [.. readerRows];
         m_dependencies = dependencies;

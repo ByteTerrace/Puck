@@ -566,7 +566,7 @@ public static class WorldProjection {
             recipient: recipient,
             unrestricted: unrestricted
         );
-        var observations = view is not null ? view.Observations(PresentedRows(definition: definition)) : WorldStateDisclosure.Compose(
+        var observations = view is not null ? view.ProjectionObservations() : WorldStateDisclosure.Compose(
             arena: arena,
             definition: definition,
             presented: PresentedRows(definition: definition),
@@ -767,11 +767,8 @@ public static class WorldProjection {
     // such read its manifest binds outside a section the projection does not carry,
     // Puck.World.Client.WorldPresentationManifest.ObservedRows), a carried bindable and a binding layer
     // (BindingLayerRows) reads, which cross as observations so the recipient reads the value the authority presents
-    // rather than its fallback. A nested row's value reads the lines of the rows its advance nests on, so the rows any
-    // presented row, or any row that crosses by its own declaration (WorldRecipientView.ObservesRow), nests on are
-    // presented too (StateCatalog.AdvanceChain), or a recipient handed the row could not evaluate it. A clock's source row
-    // crosses as the clock's anchors alone, a row a policy restricts still crosses only to a recipient the policy admits
-    // (WorldStateDisclosure.ComposeRow), and a field row crosses as the field it is, never also as an observation.
+    // rather than its fallback. WorldStateDisclosure chooses which of these rows cross and adds the clocks needed
+    // to evaluate those rows. A keyed clock's source crosses as anchors, and a physical field crosses as a field.
     // Derived once per document.
     internal static IReadOnlySet<string> PresentedRows(WorldDefinition definition) => PresentedRowTable.GetValue(
         definition: definition,
@@ -780,20 +777,23 @@ public static class WorldProjection {
 
             foreach (var bound in ReadsOf(definition: candidate).Bound) { _ = read.Add(item: bound.Binding.Row); }
             BindingLayerRows(definition: candidate, read: read);
-            foreach (var row in candidate.AuthoredState) {
-                if ((row.Visibility is not null) || ArenaLayout.DeclaresCellVisibility(row: row)) { _ = read.Add(item: row.Name.Value); }
-            }
-            if (read.Count == 0) { return new HashSet<string>(comparer: StringComparer.Ordinal); }
-            candidate.StateCatalog.AddAdvanceChains(rows: read);
-
-            var rows = new HashSet<string>(comparer: StringComparer.Ordinal);
-
-            foreach (var row in candidate.State) {
-                if ((row.Field is null) && read.Contains(item: row.Name.Value)) { _ = rows.Add(item: row.Name.Value); }
-            }
-            return rows;
+            return read;
         }
     );
+    private static readonly WorldDocumentDerivedTable<HashSet<string>> DerivedPresentationInputs = new();
+    internal static IReadOnlySet<string> PresentationInputs(WorldDefinition definition) => DerivedPresentationInputs.GetValue(
+        definition: definition,
+        derive: static candidate => {
+            var rows = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var placement in candidate.Placements) {
+                _ = WorldPlacementAudiences.Reads(placement, (name, _) => { rows.Add(name); return false; });
+            }
+            foreach (var region in candidate.FieldRegions) {
+                foreach (var field in region.Fields) { rows.Add(field.Name); }
+                if (region.TravelResistance?.Row is { } resistance) { rows.Add(resistance); }
+            }
+            return rows;
+        });
     // The rows the world's binding layers read on a seat's behalf, which a visitor's client composes its seat over: a
     // layer's condition, each state-backed context family (WorldStateBindingContext), each wheel's label and icon rows,
     // the layer bar's icon row, and every placeholder of a page's or an entry's label (WorldSeatLabels). Without them a
