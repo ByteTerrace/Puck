@@ -455,12 +455,15 @@ uint sdfViewsSearchEdges(SdfPixel p, bool hit) {
 // next phase. The views filter pass, which filters only some of its lanes' pixels, loads the window
 // (sdfViewsFilterLoad), runs the taps where it filters (sdfViewsFilterTaps), and frees it with a barrier of its own.
 //
-// A window entry is nine words, decoded once here for the sixteen taps that read it: its surface point; its occlusion
-// word, a half (-1 for none) with each shadow role's queried bit above it (SdfViewsFilterQueried); then its unit normal
-// as three halves, its four shadow slots' visibilities each times its queried bit as halves (zero for a slot not queried),
-// and the key light's transmitted colour times the primary slot's, ten bits a channel. Only a load that asks for `shadows`
-// fills the normal and the shadows; every other load leaves them zero.
-static const uint SdfViewsFilterQueried = 16u;
+// An entry holds the surface point, the occlusion half (-1 for a miss) paired
+// with the normal's Z half, the normal's XY halves, four measured visibility
+// halves and ten bits per transmitted channel with two role bits above them.
+// The second plane of each pair holds the extra fields for shadow filtering.
+uint4 sdfViewsFilterPositions(uint2 pixel) {
+    uint pairWords = 24u * SDF_VIEWS_FILTER_WINDOW_EDGE;
+    return pixel.y * SdfViewsFilterPitch + pixel.x + uint4(0u, 1u, 2u, 3u) * pairWords;
+}
+static const uint SdfViewsFilterQueried = 30u;
 static const float SdfViewsFilterTintScale = 1023.0;
 uint sdfViewsFilterHalves(float low, float high) {
     return ((f32tof16(low) & 0xFFFFu) | ((f32tof16(high) & 0xFFFFu) << 16u));
@@ -489,11 +492,11 @@ void sdfViewsFilterLoad(SdfPixel p, bool shadows) {
         uint index = (first + (k * SDF_LIGHT_TILE_LANES));
 
         if (index < SDF_VIEWS_FILTER_WINDOW_ENTRIES) {
-            int2 pixel = (origin + int2((index % SDF_VIEWS_FILTER_WINDOW_EDGE), (index / SDF_VIEWS_FILTER_WINDOW_EDGE)));
+            uint2 local = uint2(index % SDF_VIEWS_FILTER_WINDOW_EDGE, index / SDF_VIEWS_FILTER_WINDOW_EDGE);
+            int2 pixel = origin + int2(local);
             float3 entry = float3(0.0, 0.0, 0.0);
             uint occlusion = (f32tof16(-1.0) & 0xFFFFu);
             uint4 rest = uint4(0u, 0u, 0u, 0u);
-            uint restTint = 0u;
 
             if (all(pixel >= 0) && all(pixel < dims)) {
                 uint record = worldVisibilityRecord(uint2(pixel), p.viewIndex);
@@ -515,26 +518,24 @@ void sdfViewsFilterLoad(SdfPixel p, bool shadows) {
                         float4 measured = (queried * sdfUnpackShadowVisibility(shadowWord));
                         uint3 tint = (uint3)round(saturate(measured.x * sdfUnpackShadowTint(transmitted)) * SdfViewsFilterTintScale);
 
-                        occlusion |= ((((queried.x > 0.0) ? 1u : 0u) | ((queried.y > 0.0) ? 2u : 0u)) << SdfViewsFilterQueried);
-                        rest = uint4(sdfViewsFilterHalves(face.x, face.y), sdfViewsFilterHalves(face.z, 0.0), sdfViewsFilterHalves(measured.x, measured.y),
-                            sdfViewsFilterHalves(measured.z, measured.w));
-                        restTint = ((tint.x | (tint.y << 10u)) | (tint.z << 20u));
+                        uint roles = uint(queried.x) | (uint(queried.y) << 1u);
+                        occlusion |= f32tof16(face.z) << 16u;
+                        rest = uint4(sdfViewsFilterHalves(face.x, face.y), sdfViewsFilterHalves(measured.x, measured.y),
+                            sdfViewsFilterHalves(measured.z, measured.w), tint.x | (tint.y << 10u) | (tint.z << 20u) | (roles << SdfViewsFilterQueried));
                     }
                 }
             }
 
-            uint position = (4u * index);
-            uint decoded = (SDF_VIEWS_FILTER_REST_BASE + (SDF_VIEWS_FILTER_REST_WORDS * index));
-
-            sdfViewsTile[position] = asuint(entry.x);
-            sdfViewsTile[position + 1u] = asuint(entry.y);
-            sdfViewsTile[position + 2u] = asuint(entry.z);
-            sdfViewsTile[position + 3u] = occlusion;
-            sdfViewsTile[decoded] = rest.x;
-            sdfViewsTile[decoded + 1u] = rest.y;
-            sdfViewsTile[decoded + 2u] = rest.z;
-            sdfViewsTile[decoded + 3u] = rest.w;
-            sdfViewsTile[decoded + 4u] = restTint;
+            uint4 position = sdfViewsFilterPositions(local);
+            uint4 decoded = position + SdfViewsFilterSecond;
+            sdfViewsTile[position.x] = asuint(entry.x);
+            sdfViewsTile[position.y] = asuint(entry.y);
+            sdfViewsTile[position.z] = asuint(entry.z);
+            sdfViewsTile[position.w] = occlusion;
+            sdfViewsTile[decoded.x] = rest.x;
+            sdfViewsTile[decoded.y] = rest.y;
+            sdfViewsTile[decoded.z] = rest.z;
+            sdfViewsTile[decoded.w] = rest.w;
         }
     }
 
@@ -558,23 +559,22 @@ void sdfViewsFilterTaps(SdfPixel p, bool hit, float3 surfacePoint, float3 normal
         for (uint y = 0u; (y < 4u); y++) {
             [unroll]
             for (uint x = 0u; (x < 4u); x++) {
-                uint index = ((((lane.y + y) * SDF_VIEWS_FILTER_WINDOW_EDGE) + lane.x) + x);
-                uint position = (4u * index);
-                uint decoded = (SDF_VIEWS_FILTER_REST_BASE + (SDF_VIEWS_FILTER_REST_WORDS * index));
-                uint occlusion = sdfViewsTile[position + 3u];
-                float3 entry = asfloat(uint3(sdfViewsTile[position], sdfViewsTile[position + 1u], sdfViewsTile[position + 2u]));
+                uint4 position = sdfViewsFilterPositions(lane + uint2(x, y));
+                uint4 decoded = position + SdfViewsFilterSecond;
+                uint occlusion = sdfViewsTile[position.w];
+                float3 entry = asfloat(uint3(sdfViewsTile[position.x], sdfViewsTile[position.y], sdfViewsTile[position.z]));
                 float entryOcclusion = f16tof32(occlusion & 0xFFFFu);
-                float3 face = float3(sdfViewsFilterHalvesOf(sdfViewsTile[decoded]), f16tof32(sdfViewsTile[decoded + 1u] & 0xFFFFu));
-                float2 queried = float2(((occlusion >> SdfViewsFilterQueried) & 1u), ((occlusion >> (SdfViewsFilterQueried + 1u)) & 1u));
+                float3 face = float3(sdfViewsFilterHalvesOf(sdfViewsTile[decoded.x]), f16tof32(occlusion >> 16u));
+                uint transmitted = sdfViewsTile[decoded.w];
+                float2 queried = float2((transmitted >> SdfViewsFilterQueried) & 1u, transmitted >> (SdfViewsFilterQueried + 1u));
                 float w = ((entryOcclusion < 0.0) ? 0.0 : saturate(1.0 - (abs(dot((entry - surfacePoint), normal)) * invTolerance)));
                 float ws = (w * saturate((dot(face, normal) - SdfViewsShadowNormalLow) * (1.0 / (SdfViewsShadowNormalHigh - SdfViewsShadowNormalLow))));
-                uint transmitted = sdfViewsTile[decoded + 4u];
 
                 ambientSum += (w * entryOcclusion);
                 weight += w;
-                shadowSum += (ws * float4(sdfViewsFilterHalvesOf(sdfViewsTile[decoded + 2u]), sdfViewsFilterHalvesOf(sdfViewsTile[decoded + 3u])));
+                shadowSum += (ws * float4(sdfViewsFilterHalvesOf(sdfViewsTile[decoded.y]), sdfViewsFilterHalvesOf(sdfViewsTile[decoded.z])));
                 shadowWeight += (ws * queried);
-                tintSum += (ws * float3((transmitted & 0x3FFu), ((transmitted >> 10u) & 0x3FFu), (transmitted >> 20u)));
+                tintSum += (ws * float3((transmitted & 0x3FFu), ((transmitted >> 10u) & 0x3FFu), ((transmitted >> 20u) & 0x3FFu)));
             }
         }
     }

@@ -43,18 +43,24 @@ static bool sdfViewsTileActive = true;
 #error The edge search's seeding gives each lane a whole run of one column's entries.
 #endif
 
-// The filter's window: a position and occlusion word (four words) an entry, then its decoded normal and shadows (five
-// words) (sdfViewsFilterLoad).
-// The compact tile's four centres span seven positions, so their taps cover ten.
+// Eight planes in four pairs, each row padded to twelve words. Full tiles alternate
+// the two planes' rows. Compact tiles store the two planes consecutively. At either
+// rate the next row of lanes advances 24 banks, so a tap's four rows do not collide
+// on a 32-bank device. The odd compact stride puts adjacent tiles on opposite parity.
 #ifdef SDF_VIEWS_QUARTER
 #define SDF_VIEWS_FILTER_WINDOW_EDGE (SDF_VISIBILITY_GROUP_EDGE + 2u)
+static const uint SdfViewsFilterPitch = 12u;
+static const uint SdfViewsFilterSecond = 12u * SDF_VIEWS_FILTER_WINDOW_EDGE;
 #else
 #define SDF_VIEWS_FILTER_WINDOW_EDGE (SDF_VISIBILITY_GROUP_EDGE + 3u)
+static const uint SdfViewsFilterPitch = 24u;
+static const uint SdfViewsFilterSecond = 12u;
 #endif
 #define SDF_VIEWS_FILTER_WINDOW_ENTRIES (SDF_VIEWS_FILTER_WINDOW_EDGE * SDF_VIEWS_FILTER_WINDOW_EDGE)
-#define SDF_VIEWS_FILTER_REST_BASE (4u * SDF_VIEWS_FILTER_WINDOW_ENTRIES)
-#define SDF_VIEWS_FILTER_REST_WORDS 5u
-#define SDF_VIEWS_FILTER_PHASE_WORDS ((4u + SDF_VIEWS_FILTER_REST_WORDS) * SDF_VIEWS_FILTER_WINDOW_ENTRIES)
+#define SDF_VIEWS_FILTER_PHASE_WORDS (8u * 12u * SDF_VIEWS_FILTER_WINDOW_EDGE + 1u)
+#if (SDF_VIEWS_FILTER_WINDOW_EDGE > 12) || (SDF_VIEWS_FILTER_PHASE_WORDS < 2 * SDF_MAX_CLUSTER_LIGHTS)
+#error The filter window must fit the row pitch and hold both lists after the taps.
+#endif
 
 // The light lists: the near list, then the far list.
 #define SDF_VIEWS_LIGHT_PHASE_WORDS (2u * SDF_MAX_CLUSTER_LIGHTS)
