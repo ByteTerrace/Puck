@@ -155,6 +155,7 @@ let qualityTiers = {
       lightChange: 0.125
       detail: 0.06
       lobe: 0.2
+      reuseHistory: true
     }
     surface {
       aoRate: 2

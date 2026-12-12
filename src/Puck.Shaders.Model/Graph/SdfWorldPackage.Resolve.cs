@@ -118,7 +118,7 @@ public static partial class SdfWorldPackage {
             // no glass this frame binds the tables' dummy at both, which holds no tile.
             Read(element: ShaderValueType.Uint, name: GlassImage),
             Read(element: ShaderValueType.Uint, name: GlassTiles),
-            // The surface pass's survey of the render tiles in a view that decides a rate (WithRate); any other view binds
+            // The bins carry the survey and actual shading rate together for the resolve. Any other view binds
             // the tables' dummy and reads none of it (sdfViewsRateDecides).
             Read(element: ShaderValueType.Uint, name: ViewsRateTiles),
             ShaderWorkCounters.BufferMember,
@@ -173,7 +173,7 @@ public static partial class SdfWorldPackage {
     /// survey rather than from each sample's draw.</summary>
     /// <param name="fragment">The fragment, a temporal one that shades in bins (<see cref="WithBins"/>).</param>
     /// <returns>The fragment with the rate tiles, the surface pass reading the preceding frame's history surface and
-    /// writing them, and the views filter and the resolve reading them.</returns>
+    /// writing them, and the resolve reading the survey from the selected bin.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="fragment"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException"><paramref name="fragment"/> is not temporal, has no surface pass or views
     /// filter, or already decides a rate.</exception>
@@ -200,7 +200,7 @@ public static partial class SdfWorldPackage {
                 Outputs = [.. pass.Outputs, new ResourceReference(Name: Parts.RateTiles)],
                 OutputAccesses = [.. pass.OutputAccesses, RenderGraphPortAccess.ComputeWrite],
             } : (ReferenceEquals(objA: pass, objB: filter) || (pass.Name == Resolve)) ? pass with {
-                Inputs = [.. pass.Inputs, new ResourceReference(Name: Parts.RateTiles)],
+                Inputs = [.. pass.Inputs, new ResourceReference(Name: (pass.Name == Resolve ? Parts.ShadeBinned : Parts.RateTiles))],
                 InputAccesses = [.. pass.InputAccesses, RenderGraphPortAccess.ComputeRead],
             } : pass)],
             Resources = [

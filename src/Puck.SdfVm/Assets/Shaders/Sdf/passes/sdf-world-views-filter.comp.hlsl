@@ -146,7 +146,11 @@ void sdfViewsFilterStage(SdfPixel p) {
         uint tile = sdfShadeTileOf(p.pixel);
 
         sdfShadeTilesRW[sdfShadeTileProgramsWord(p.viewIndex, tile)] = sdfViewsTilePrograms;
-        sdfShadeTilesRW[sdfShadeTileBinWord(p.viewIndex, tile)] = tileBin;
+        uint survey = 0u;
+        [branch] if (verdict != SdfViewsRateDisabled) {
+            survey = sdfViewsRateTiles[sdfViewsRateTileWord(p.viewIndex, tile)];
+        }
+        sdfShadeTilesRW[sdfShadeTileBinWord(p.viewIndex, tile)] = sdfShadeTileDecision(tileBin, survey);
         InterlockedAdd(sdfShadeTilesRW[(sdfShadeBinsBase(p.viewIndex) + SdfShadeCountWord) + tileBin], 1u);
         // A shaded bin's tile counts once for each owner its program mask marks (SdfWorldPackage.ShadeOwners), which the
         // bins pass lists it under; at most one pass a bit of the mask.

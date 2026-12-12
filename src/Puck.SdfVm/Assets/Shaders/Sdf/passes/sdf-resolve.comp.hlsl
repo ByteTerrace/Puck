@@ -328,7 +328,7 @@ void sdfResolveTileFill(uint2 first, uint lane, uint2 extent, uint2 render, floa
 
         // A view that does not survey binds the tables' dummy at the rate tiles, which no lane may read past.
         [branch] if (and(surveys, all(tile < tiles))) {
-            survey = sdfViewsRateTiles[sdfViewsRateTileWord(0u, ((tile.y * tiles.x) + tile.x))];
+            survey = sdfViewsRateTiles[sdfShadeTileBinWord(0u, ((tile.y * tiles.x) + tile.x))];
         }
         sdfResolveTileSurvey[lane] = survey;
     } else if (lane < 18u) {
@@ -419,9 +419,19 @@ uint sdfResolveTileEntry(int2 position) {
 // (SdfWorldPasses' cadence bumps the sample revision otherwise), so then no draw has moved and sdfPreviousPoint finds
 // every hit unmoved.
 bool sdfResolveSampleUnmoved(int2 position, uint2 render) {
-    uint survey = sdfResolveTileSurvey[sdfResolveTileOf(sdfResolveClamp(position, render))];
+    uint survey = sdfShadeTileSurvey(sdfResolveTileSurvey[sdfResolveTileOf(sdfResolveClamp(position, render))]);
 
     return ((survey & (SdfViewsRateSurface | SdfViewsRateUnmoved)) == (SdfViewsRateSurface | SdfViewsRateUnmoved));
+}
+// The same tile decision and phase as the indirect views job. Geometry and coverage still belong
+// to the tap. Only the cell's shaded sample contributes new light or air.
+uint2 sdfResolveShadedPixel(uint2 pixel) {
+    uint decision = sdfResolveTileSurvey[sdfResolveTileOf(pixel)];
+    if (and(sdfViewsReuseHistory(), (decision & SDF_SHADE_BIN_QUARTER) != 0u)) {
+        uint2 local = pixel % SDF_VISIBILITY_GROUP_EDGE;
+        return sdfShadeQuarterSample(pixel - local, ((local.y / 2u) * 4u) + (local.x / 2u));
+    }
+    return pixel;
 }
 // One render sample's lit color from the group's tile. The lit image is half-float
 // (RenderGraphPackageCatalog.WorkingFormat), so the tile's packed color is the color loaded.
@@ -505,7 +515,7 @@ uint sdfResolveSmoothRate(int2 nearest, float tolerance) {
 // The air views stored for the render sample at a grid position (sdfPackSampleAir): its in-scatter weights and scaled
 // inverse distance per unit of coverage, zero for a sample with no surface.
 float4 sdfResolveAirAt(int2 position, uint2 render) {
-    return sdfUnpackTransport(sampleAir[sdfReactivityIndex(sdfResolveClamp(position, render), 0u, render)]);
+    return sdfUnpackTransport(sampleAir[sdfReactivityIndex(sdfResolveShadedPixel(sdfResolveClamp(position, render)), 0u, render)]);
 }
 // A sample's receiver distance along `receiverDirection` (sdfHistoryReceiverDistance): its tangent plane carried to that
 // ray, or its own ray distance where the ray has no finite, forward intersection within the view's reach.
@@ -871,6 +881,9 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
         }
     }
 
+    uint2 nearestPixel = sdfResolveClamp(nearest + closest, render);
+    bool copiedCenter = !skyHalo && any(sdfResolveShadedPixel(nearestPixel) != nearestPixel);
+    bool sparse = false;
     // The taps' colors: their weighted mean, the same weighted by each tap's brightness, and their YCoCg box, moments and
     // coverage range.
     [unroll] for (int dy = -1; dy <= 1; dy++) {
@@ -883,6 +896,12 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
                 luma = ((passGroup.viewsRate.x > 1u) ? sdfResolveTileLuma[entry] : sdfResolveLuma(color.rgb));
             }
             float weight = (((dx < 0) ? weightsX.x : ((dx == 0) ? weightsX.y : weightsX.z)) * ((dy < 0) ? weightsY.x : ((dy == 0) ? weightsY.y : weightsY.z)));
+            if (sdfViewsReuseHistory() && !skyHalo) {
+                uint2 pixel = sdfResolveClamp(nearest + int2(dx, dy), render);
+                bool copied = any(sdfResolveShadedPixel(pixel) != pixel);
+                sparse = sparse || copied;
+                if (copied) { weight = 0.0; }
+            }
             float3 ycocg = sdfToYCoCg(color.rgb, luma);
 
             sum += (weight * color);
@@ -898,6 +917,21 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
             momentTwo += (ycocg * ycocg);
             coverageMin = min(coverageMin, color.a);
             coverageMax = max(coverageMax, color.a);
+        }
+    }
+    // In a sparse footprint the nine adjacent taps can repeat a single sample. Each tap two
+    // pixels away names a distinct cell, whose copy holds its shaded colour even at a tile edge.
+    if (sparse) {
+        boxMin = float3(3.402823e+38, 3.402823e+38, 3.402823e+38);
+        boxMax = -boxMin;
+        momentOne = momentTwo = 0.0;
+        [loop] for (uint cell = 0u; cell < 9u; cell++) {
+            int2 at = nearest + 2 * (int2(cell % 3u, cell / 3u) - 1);
+            float3 sample = sdfToYCoCg(sdfResolveTileColorAt(at).rgb);
+            boxMin = min(boxMin, sample);
+            boxMax = max(boxMax, sample);
+            momentOne += sample;
+            momentTwo += sample * sample;
         }
     }
     float smoothTolerance = sdfResolveSmoothTolerance(boxMin, boxMax, historyRate);
@@ -983,7 +1017,21 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     uint storedPhases = (stationary ? historySurface[sdfHistoryWord(pixelIndex, SdfHistoryPhasesWord, extent)] : 0u);
 
     result.phases = 0u;
-    if (stationary && sampleValid) {
+    // A copy never replaces a phase. Keep the complete mean and its air at the same output
+    // address. An incomplete window can still use real neighbours in the moving blend.
+    bool hold = (copiedCenter && result.accepted && reactive <= 0.0 && !result.trail);
+    if (stationary && hold) {
+        result.phases = storedPhases;
+        result.complete = sdfHistoryPhasesComplete(storedPhases);
+        result.stationary = true;
+        if (result.complete) {
+            result.accumulated = historyColor.Load(int3(id.xy, 0));
+            result.total = SDF_HISTORY_WEIGHT_CAP;
+            result.air = sdfUnpackTransport(uint2(historyWindowRW[sdfHistoryWindowWord(id, SdfWindowAirWord, extent)],
+                historyWindowRW[sdfHistoryWindowWord(id, SdfWindowAirWord + 1u, extent)]));
+            result.aired = (result.air.y > 0.0);
+        }
+    } else if (stationary && sampleValid && !copiedCenter) {
         // The phase's coverage and its color over its coverage, the mean of the covered samples' colors.
         uint code = sdfHistoryCoverageCode(result.current.a);
         uint packed = puckPackSharedExponent((sum.a > 1.0e-6) ? (sum.rgb / sum.a) : float3(0.0, 0.0, 0.0));
@@ -1102,7 +1150,10 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
                 );
             }
         }
-        if (result.trail) {
+        if (hold && result.accepted && historyWeight >= 1.0) {
+            result.accumulated = previous;
+            result.total = historyWeight;
+        } else if (result.trail) {
             // The trail's colour, its share of what the history carried laid over this frame's samples; its total is the
             // share left, which the receiver word holds under the trail mark.
             result.accumulated = lerp(result.current, previous, trailShare);
@@ -1128,7 +1179,7 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     result.coherent = (oneReceiver && (firstIdentity == centerIdentity) && (centerIdentity != 0u));
     // Use the same neighborhood and motion acceptance that reconstructed this pixel. A moving receiver needs accumulated
     // weight; a stationary one must have completed its jitter window.
-    result.smooth = ((passGroup.viewsRate.x > 1u) && !result.trail && result.reusable && result.accepted && sampleValid && (coverageMin == 1.0) &&
+    result.smooth = ((passGroup.viewsRate.x > 1u) && !result.trail && result.reusable && result.accepted && (sampleValid || hold) && (coverageMin == 1.0) &&
         (result.complete || ((travel > SdfResolveStillTravel) && (historyWeightGathered >= 1.0))) &&
         oneReceiver && (firstIdentity == centerIdentity) && (smoothTolerance >= 0.0));
     result.smoothTolerance = smoothTolerance;

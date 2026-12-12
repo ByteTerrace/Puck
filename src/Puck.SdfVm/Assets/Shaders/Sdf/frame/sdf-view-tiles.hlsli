@@ -45,6 +45,30 @@ bool sdfViewsRateDecides(int viewMode) {
         and(and((passGroup.previousView[0].w != 0.0), (passGroup.debugMode == 0u)), worldFinalShadingMode(viewMode)));
 }
 
+uint sdfShadeViewWords() {
+    return (SDF_SHADE_TILE_HEADER_WORDS + ((((SDF_SHADE_TILE_PLANES + SDF_SHADE_TILE_CLUSTER_WORDS) + SDF_SHADE_TILE_SHARE_WORDS) + SDF_SHADE_OWNER_ENTRIES) * sdfShadeTileCount()));
+}
+uint sdfShadeBinsBase(uint viewIndex) {
+    return (viewIndex * sdfShadeViewWords());
+}
+// The word holding a tile's bin, which the filter pass writes and the bins pass scatters the tile by.
+uint sdfShadeTileBinWord(uint viewIndex, uint tile) {
+    return (((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + sdfShadeTileCount()) + tile);
+}
+// The pixel a quarter bin's group shades for 2x2 cell `cell` (in row order, four a row) of the tile whose first pixel is
+// `tileOrigin`: the jitter's phase rotates it through the cell. The filter, views and resolve all name it here.
+uint2 sdfShadeQuarterSample(uint2 tileOrigin, uint cell) {
+    uint phase = (passGroup.historyFrames % 4u);
+
+    return ((tileOrigin + (2u * uint2((cell % 4u), (cell / 4u)))) + uint2((phase % 2u), (phase / 2u)));
+}
+// The low two bits are the bin itself. Its upper bits carry the survey the classifier read.
+// The resolve never reads a survey as a verdict or races the survey's neighbour reads.
+uint sdfShadeTileDecision(uint bin, uint survey) { return bin | (survey * SDF_SHADE_BINS); }
+uint sdfShadeTileBin(uint decision) { return decision % SDF_SHADE_BINS; }
+uint sdfShadeTileSurvey(uint decision) { return decision / SDF_SHADE_BINS; }
+bool sdfViewsReuseHistory() { return and(passGroup.viewsRate.x == 2u, passGroup.viewsRate.y != 0u); }
+
 // The word of a tile's survey in the rate tiles: one word a tile of the render extent, in the row order the shade bins
 // count tiles in (sdfShadeTileOf), a view after another.
 uint sdfViewsRateTileWord(uint viewIndex, uint tile) {

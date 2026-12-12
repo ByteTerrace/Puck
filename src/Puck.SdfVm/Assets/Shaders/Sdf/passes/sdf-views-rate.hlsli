@@ -84,7 +84,8 @@ bool sdfViewsRateReprojectsSmooth(float3 surfacePoint, uint identity) {
     uint receiver = historySurface[sdfHistoryWord(at, SdfHistoryReceiverWord, extent)];
     uint shown = historySurface[sdfHistoryWord(at, SdfHistoryIdentityWord, extent)];
 
-    return ((sdfHistoryRateOf(receiver) == 3u) && sdfHistoryReceiverMatches(identity, shown, length(relative), sdfHistoryDistanceOf(receiver)));
+    return ((sdfHistoryRateOf(receiver) == 3u) && sdfHistoryReceiverMatches(identity, shown, length(relative), sdfHistoryDistanceOf(receiver))
+        && (!sdfViewsReuseHistory() || (sdfHistoryGenerationOf(receiver) == sdfHistoryIdentityGeneration(identity))));
 }
 
 // Starts the survey of the 8x8 tiles of the surface pass's group, as soon as a lane's record has its identity and

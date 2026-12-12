@@ -649,18 +649,8 @@ static const uint SdfShadeTileUnpooled = 0xFFFFFFFFu;
 
 // The words of one view's block, its pool aside. The filter pass's recorder clears only its first SDF_SHADE_TILE_HEADER_WORDS
 // words (SdfWorldPackage.ShadeTiles holds why every other word is written before it is read).
-uint sdfShadeViewWords() {
-    return (SDF_SHADE_TILE_HEADER_WORDS + ((((SDF_SHADE_TILE_PLANES + SDF_SHADE_TILE_CLUSTER_WORDS) + SDF_SHADE_TILE_SHARE_WORDS) + SDF_SHADE_OWNER_ENTRIES) * sdfShadeTileCount()));
-}
-uint sdfShadeBinsBase(uint viewIndex) {
-    return (viewIndex * sdfShadeViewWords());
-}
 uint sdfShadeTileProgramsWord(uint viewIndex, uint tile) {
     return ((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + tile);
-}
-// The word holding a tile's bin, which the filter pass writes and the bins pass scatters the tile by.
-uint sdfShadeTileBinWord(uint viewIndex, uint tile) {
-    return (((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + sdfShadeTileCount()) + tile);
 }
 uint sdfShadeListWord(uint viewIndex, uint entry) {
     return (((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + (2u * sdfShadeTileCount())) + entry);
@@ -714,14 +704,6 @@ bool sdfShadeQuarterRecorded() {
 // The tiles one group of a bin shades: one at full rate, SDF_SHADE_QUARTER_TILES in a quarter bin (SdfShadeDispatch.Bin).
 uint sdfShadeBinTilesPerGroup(uint bin) {
     return (((bin & SDF_SHADE_BIN_QUARTER) != 0u) ? SDF_SHADE_QUARTER_TILES : 1u);
-}
-// The pixel a quarter bin's group shades for 2x2 cell `cell` (in row order, four a row) of the tile whose first pixel is
-// `tileOrigin`: the jitter's phase rotates it through the cell. The filter pass filters a quarter tile at these pixels
-// alone, so both passes name them here.
-uint2 sdfShadeQuarterSample(uint2 tileOrigin, uint cell) {
-    uint phase = (passGroup.historyFrames % 4u);
-
-    return ((tileOrigin + (2u * uint2((cell % 4u), (cell / 4u)))) + uint2((phase % 2u), (phase / 2u)));
 }
 // The indirect argument records of one view (SdfWorldPackage.ShadeArgumentsWritten): a record for every tile of the
 // view a bin, since a bin's jobs are at least one tile wide, then SDF_SHADE_OWNER_JOBS records for each listed bin's
