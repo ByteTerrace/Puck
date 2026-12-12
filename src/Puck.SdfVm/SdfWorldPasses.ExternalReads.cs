@@ -33,6 +33,9 @@ public sealed partial class SdfWorldPasses {
         Screens,
     }
 
+    // The same classification controls which world passes take leases and populate the screen array.
+    internal static bool SamplesScreens(string part) => (ReadsOf(part: part) != ExternalReads.None);
+
     private static ExternalReads ReadsOf(string part) => part switch {
         SdfWorldPackage.Parts.Mesh or SdfWorldPackage.Parts.Pyramid or SdfWorldPackage.Parts.GlassClear or
             SdfWorldPackage.Parts.Glass or SdfWorldPackage.Parts.GlassTiles or SdfWorldPackage.Parts.GlassProbes or SdfWorldPackage.Parts.Surface or SdfWorldPackage.Parts.ViewsProbes or

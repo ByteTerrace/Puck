@@ -209,10 +209,11 @@ public sealed class RenderGraphExternalReads {
     /// <param name="leases">The frame's lease list, which retires the lease after the submission.</param>
     /// <param name="imageViewHandle">The sampled image-view handle when this returns <see langword="true"/>; otherwise
     /// zero.</param>
+    /// <param name="publication">The publication of that same acquisition, or default for a handle-only lease.</param>
     /// <returns><see langword="true"/> when a classified image with a non-zero view handle is bound and allowed at
     /// <paramref name="latch"/>.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="leases"/> is <see langword="null"/>.</exception>
-    public bool TrySample(int index, in DeliveryLatch latch, LeaseRetireList leases, out nint imageViewHandle) {
+    public bool TrySample(int index, in DeliveryLatch latch, LeaseRetireList leases, out nint imageViewHandle, out ReferenceRevision publication) {
         ArgumentNullException.ThrowIfNull(argument: leases);
 
         if (
@@ -220,6 +221,7 @@ public sealed class RenderGraphExternalReads {
             (read.ImageViewHandle == 0)
         ) {
             imageViewHandle = 0;
+            publication = default;
 
             return false;
         }
@@ -232,6 +234,7 @@ public sealed class RenderGraphExternalReads {
         }
 
         imageViewHandle = read.ImageViewHandle;
+        publication = read.Publication;
 
         return true;
     }

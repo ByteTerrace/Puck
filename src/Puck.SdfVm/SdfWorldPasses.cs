@@ -810,7 +810,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
         if (packs > 0) { PackPending(context: in context, jobs: jobs); }
         marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
-        StageMinimum(context: in context);
+        StageMinimum(context: in context, jobs: jobs);
         marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         StageOwedRetirements(context: in context);
         marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -836,11 +836,26 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     // render is scheduled, so its upload reaches the queue ahead of every view of the frame, as the shared mesh region's
     // owed copies require. Between minimums, each frame's upkeep (SdfWorldResidency.Upkeep) pumps the work against that
     // upload while no pack has moved its binding. A render later in the frame finds the residency staged.
-    private void StageMinimum(in FrameContext context) {
-        foreach (var residency in m_minimumServed) {
-            if (residency is { IsReleased: false, IsParked: false }) { _ = residency.Stage(context: in context); }
+    private void StageMinimum(in FrameContext context, JobPool? jobs) {
+        var beside = ((jobs is { Serial: false }) && (m_minimumServed.Count > 1));
+
+        try {
+            foreach (var residency in m_minimumServed) {
+                if (residency is not { IsReleased: false, IsParked: false }) { continue; }
+                if (beside && residency.BeginStage(context: in context)) {
+                    m_stageFork.Add(residency: residency);
+                    continue;
+                }
+                // A locked or withheld frame must submit in place. Finish the preceding run before it,
+                // keeping upload order even when an early stage carries the shared mesh region's copies.
+                if (beside) { SubmitStages(jobs: jobs); }
+                _ = residency.Stage(context: in context);
+            }
+            if (beside) { SubmitStages(jobs: jobs); }
+        } finally {
+            m_stageFork.Clear();
+            m_minimumServed.Clear();
         }
-        m_minimumServed.Clear();
     }
     // Invariant: a retirement that waits for an upload carrying its unbinding (SdfWorldTables.RetirementOwesUpload: a
     // retired irradiance table, replaced light masks) gets that upload within a frame, whether or not a view renders the
@@ -912,14 +927,21 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
                     fork.Add(residency: residency);
                 }
             }
-            fork.Run(jobs: jobs);
-            // Every upload is queued, in schedule order, before the first hand-off, which carries them all to the queue in
-            // one execute; each publishes only after that (SdfWorldTables.PublishUpload), and all of it precedes every view.
-            fork.Each(action: static residency => residency.QueueStage());
-            fork.Each(action: static residency => residency.EndStage());
+            SubmitStages(jobs: jobs);
         } finally {
             fork.Clear();
         }
+    }
+
+    // Both the minimum and scheduled renders use the same recording fork. Queue the uploads in opening
+    // order before the first hand-off. Each publishes only after that, before a view may read its tables.
+    private void SubmitStages(JobPool? jobs) {
+        var fork = m_stageFork;
+
+        fork.Run(jobs: jobs);
+        fork.Each(action: static residency => residency.QueueStage());
+        fork.Each(action: static residency => residency.EndStage());
+        fork.Clear();
     }
 
     private readonly ResidencyFork m_captureFork = new(beside: SdfCaptureWork.CapturePacks, onWorker: SdfCaptureWork.CapturePacksOnWorker, run: static residency => residency.RunCapturePacking());

@@ -176,15 +176,14 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
 
     // A compute part's frame and pass sets, one of each per frame slot.
     private readonly RenderGraphPackageSets? m_sets;
-    // Per frame slot: the tables the pass set's ports and dummies were written for, and each screen element's last written
-    // view.
+    // Per frame slot, the tables the pass set's ports and dummies were written for.
     private readonly SdfWorldTables?[] m_portTables;
     // Per frame slot, the shared shadows' binding revision the slot's pass set was written at.
     private readonly long[] m_portShadows;
     // Per frame slot, the counter buffer the slot's pass set binds: the node replaces a slot's buffer when its detail rows
     // grow, so the binding follows the buffer the recording names rather than the one the ports were first written with.
     private readonly IGpuBuffer?[] m_boundCounters;
-    private readonly nint[][] m_screens;
+    private readonly SdfScreenBindings? m_screens;
     // The mesh part's pool, its set per frame slot and tables ring slot (MeshSetOf), and a framebuffer over each instance
     // of its target and depth.
     private readonly nint m_meshPool;
@@ -264,8 +263,6 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         public bool ComparesThinning;
     }
     private Decided m_decided;
-    // The image each screen index samples this frame, which a compute part's decision took, or zero.
-    private readonly nint[] m_screenImages = new nint[SdfWorldTables.MaxScreenSurfaces];
 
     public SdfWorldPassRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldTables tables, SdfWorldView view) : base(owner: owner, instance: context.Instance, view: view) {
         m_context = context;
@@ -290,11 +287,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         m_portTables = new SdfWorldTables?[slots];
         m_portShadows = new long[slots];
         m_boundCounters = new IGpuBuffer?[slots];
-        m_screens = new nint[slots][];
-
-        for (var slot = 0; (slot < slots); slot++) {
-            m_screens[slot] = new nint[SdfWorldTables.MaxScreenSurfaces];
-        }
+        if (SdfWorldPasses.SamplesScreens(part: m_part)) { m_screens = new SdfScreenBindings(slots: slots); }
 
         if (!IsMesh) {
             m_sets = new RenderGraphPackageSets(
@@ -739,21 +732,13 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         }
         throw new InvalidOperationException(message: $"Pass '{m_context.Pass}' has no input read through '{member}'.");
     }
-    // The view follows the one the instance resolved this frame in place when its passes can record it
-    // (SdfWorldPasses.CanFollow); one they cannot record rebuilds them instead. A counter change holds recording until
-    // matching passes install. The ports and screens rebind for another residency's tables on this recording.
-    private protected override void FollowedResidency() {
-        foreach (var screens in m_screens) {
-            Array.Clear(array: screens);
-        }
-    }
     // Decides a compute part's frame: the screens' images it samples (taking their leases), the views' and filter's
     // shading plans and the kernels they record with, the bins' committed plan in the pass block, and the tables' World
     // set, written now so the emission only binds it.
     private void DecideCompute(in RenderGraphPackageRecording recording, SdfWorldTables tables) {
         var residency = m_view.Residency;
 
-        _ = residency.TakeScreenImages(images: m_screenImages, recording: in recording, shown: tables.ResidentScreens, tables: tables, view: m_view.View);
+        m_screens?.Take(residency: residency, view: m_view.View, shown: tables.ResidentScreens, tables: tables, recording: in recording);
         switch (m_part) {
             case SdfWorldPackage.Parts.Views: {
                     // The views kernels are the residency's shading selection, pinned for this recording's submission. A
@@ -821,11 +806,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
             set: set,
             tables: tables
         );
-        BindScreens(
-            recording: in recording,
-            set: set,
-            tables: tables
-        );
+        _ = m_screens?.Write(slot: recording.Slot, tables: tables, binding: ScreenSourcesBinding, set: set);
 
         switch (m_part) {
             case SdfWorldPackage.Parts.Views: {
@@ -1297,12 +1278,8 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         // The reflection pass's history colour is a history port (SdfHistoryPorts), bound after this; every other part
         // samples nothing there.
         bindings.WriteSampledImage(arrayElement: 0, binding: ReflectionHistoryBinding, descriptorSetHandle: set, imageViewHandle: tables.SampledFiller.ImageViewHandle);
-        Array.Clear(array: m_screens[slot]);
+        if (m_screens is null) { SdfScreenBindings.Fill(tables: tables, binding: ScreenSourcesBinding, set: set); }
     }
-    // Writes each declared screen's image, which the decision took (DecideCompute), into the slot's pass set.
-    private void BindScreens(in RenderGraphPackageRecording recording, nint set, SdfWorldTables tables) =>
-        SdfWorldResidency.WriteScreenImages(images: m_screenImages, bindings: tables.Bindings,
-            binding: ScreenSourcesBinding, set: set, filler: tables.SampledFiller.ImageViewHandle, bound: m_screens[recording.Slot]);
     // Where a part counts its march steps and texels written: every one counts
     // (RenderGraphFragmentPass.CountsKernelWork), so its node always hands it a row.
     private GpuKernelCounterRow WorkCountersOf(in RenderGraphPackageRecording recording) =>

@@ -417,7 +417,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
             var previousEnd = origin;
 
             foreach (var (name, start, end, sum) in spans) {
-                text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{(start - origin),10:0.000} +{(end - start),8:0.000} ms (per-submission) timed={sum:0.000} ms gap-before={(start - previousEnd),8:0.000} ms {name}");
+                text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{(start - origin),10:0.000} +{(end - start),8:0.000} ms (per-submission) timed={sum:0.000} ms gap-before={Math.Max(0d, (start - previousEnd)),8:0.000} ms {name}");
                 previousEnd = Math.Max(val1: previousEnd, val2: end);
             }
         }
@@ -525,32 +525,54 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
     // when the first was handed over.
     private readonly record struct GraphFrame(long Frame, double Start, double End, double Busy, double Covered, long SubmittedAt, string Nodes);
 
-    // The timed nodes and the frames of their latest completed window, oldest first, joined across nodes.
-    private static (List<(string Name, ShaderPipelineRenderNode Node)> Nodes, List<GraphFrame> Frames) ReadGraphFrames(RenderGraphRuntime runtime, long latest, bool details = false) {
+    // A joint interleaves the stages of several nodes. Their first-to-last spans can overlap even on one
+    // queue, so fold the union in start order. Only the pass pairs themselves are additive. Keep the
+    // numeric workspace across chapter readings, never a reference to a retired graph.
+    private readonly List<(GpuFrameTiming Timing, int Node)> m_samples = [];
+
+    private (List<(string Name, ShaderPipelineRenderNode Node)> Nodes, List<GraphFrame> Frames) ReadGraphFrames(RenderGraphRuntime runtime, long latest, bool details = false) {
         var nodes = new List<(string Name, ShaderPipelineRenderNode Node)>();
-        var byFrame = new Dictionary<long, (double Start, double End, double Busy, double Covered, long SubmittedAt, StringBuilder? Nodes)>(capacity: ShaderPipelineRenderNode.TimingWindow);
+        var frames = new List<GraphFrame>(capacity: ShaderPipelineRenderNode.TimingWindow);
         Span<GpuFrameTiming> buffer = stackalloc GpuFrameTiming[ShaderPipelineRenderNode.TimingWindow];
 
-        for (var index = 0; (index < runtime.Instances.Instances.Count); index++) {
-            if (runtime.Producer(instance: index) is not null) { continue; }
-            var node = runtime.Node(instance: index);
+        lock (m_samples) {
+            m_samples.Clear();
+            for (var index = 0; index < runtime.Instances.Instances.Count; index++) {
+                if (runtime.Producer(instance: index) is not null) { continue; }
+                var node = runtime.Node(instance: index);
 
-            if (node.TimingRefusal is not null) { continue; }
-            if (details) { nodes.Add(item: (runtime.Instances.Instances[index].Name, node)); }
-            foreach (ref readonly var record in node.FrameTimingsAt(frame: latest, destination: buffer)) {
-                var sample = (byFrame.TryGetValue(key: record.Frame, value: out var held)
-                    ? (Start: Math.Min(val1: held.Start, val2: record.StartMilliseconds), End: Math.Max(val1: held.End, val2: record.EndMilliseconds), Busy: (held.Busy + record.PassMilliseconds), Covered: (held.Covered + (record.EndMilliseconds - record.StartMilliseconds)), SubmittedAt: Math.Min(val1: held.SubmittedAt, val2: record.SubmittedAt), Nodes: held.Nodes)
-                    : (Start: record.StartMilliseconds, End: record.EndMilliseconds, Busy: record.PassMilliseconds, Covered: (record.EndMilliseconds - record.StartMilliseconds), SubmittedAt: record.SubmittedAt, Nodes: (details ? new StringBuilder() : null)));
+                if (node.TimingRefusal is not null) { continue; }
+                if (details) { nodes.Add(item: (runtime.Instances.Instances[index].Name, node)); }
+                foreach (ref readonly var record in node.FrameTimingsAt(frame: latest, destination: buffer)) {
+                    m_samples.Add(item: (record, index));
+                }
+            }
+            m_samples.Sort(comparison: static (left, right) => {
+                var order = left.Timing.Frame.CompareTo(right.Timing.Frame);
 
-                _ = sample.Nodes?.Append(provider: CultureInfo.InvariantCulture, handler: $"{((sample.Nodes.Length > 0) ? " " : "")}{runtime.Instances.Instances[index].Name}={record.PassMilliseconds:0.00}");
-                byFrame[record.Frame] = sample;
+                return ((order != 0) ? order : left.Timing.StartMilliseconds.CompareTo(right.Timing.StartMilliseconds));
+            });
+            var names = (details ? new StringBuilder() : null);
+
+            for (var at = 0; at < m_samples.Count;) {
+                var first = m_samples[at].Timing;
+                var end = first.StartMilliseconds;
+                var submitted = first.SubmittedAt;
+                var (busy, covered) = (0d, 0d);
+
+                names?.Clear();
+                while ((at < m_samples.Count) && (m_samples[at].Timing.Frame == first.Frame)) {
+                    var (record, index) = m_samples[at++];
+
+                    covered += Math.Max(0d, record.EndMilliseconds - Math.Max(end, record.StartMilliseconds));
+                    end = Math.Max(end, record.EndMilliseconds);
+                    busy += record.PassMilliseconds;
+                    submitted = Math.Min(submitted, record.SubmittedAt);
+                    names?.Append(provider: CultureInfo.InvariantCulture, handler: $"{((names.Length > 0) ? " " : "")}{runtime.Instances.Instances[index].Name}={record.PassMilliseconds:0.00}");
+                }
+                frames.Add(item: new GraphFrame(first.Frame, first.StartMilliseconds, end, busy, covered, submitted, names?.ToString() ?? string.Empty));
             }
         }
-
-        var frames = new List<GraphFrame>(capacity: byFrame.Count);
-
-        foreach (var (frame, sample) in byFrame) { frames.Add(item: new GraphFrame(frame, sample.Start, sample.End, sample.Busy, sample.Covered, sample.SubmittedAt, sample.Nodes?.ToString() ?? string.Empty)); }
-        frames.Sort(comparison: static (left, right) => left.Frame.CompareTo(right.Frame));
         return (nodes, frames);
     }
 
@@ -806,7 +828,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
     }
     // The queue's work outside the passes over the window of frames the nodes' completed timings hold, or null before two
     // frames are timed.
-    private static QueueWindow? WindowOf(RenderGraphRuntime runtime) =>
+    private QueueWindow? WindowOf(RenderGraphRuntime runtime) =>
         ((runtime.Latest is { } latest) ? ReadQueueWindow(frames: ReadGraphFrames(latest: latest.Frame, runtime: runtime).Frames) : null);
 
     private string DemandState => m_operator ? "on" : m_recording ? "on (recording)" : m_dynamicResolution ? "off (recording for dynamic resolution)" : m_allowance ? "off (recording for the background allowance)" : "off";

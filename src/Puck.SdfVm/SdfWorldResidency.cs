@@ -1,5 +1,6 @@
 using System.Numerics;
 using Puck.Abstractions;
+using Puck.Abstractions.Collections;
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
@@ -1360,85 +1361,21 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// <see langword="null"/>.</param>
     /// <param name="latch">The frame's delivery latch.</param>
     /// <param name="leases">The frame's lease list, which retires the lease after the frame's submission.</param>
+    /// <param name="publication">The publication of the acquired view, or default for an unknown image.</param>
     /// <returns>The image view, or zero when the screen shows nothing this frame.</returns>
-    public nint ScreenImage(int view, int screen, RenderGraphExternalReads? reads, in DeliveryLatch latch, LeaseRetireList leases) {
+    public nint ScreenImage(int view, int screen, RenderGraphExternalReads? reads, in DeliveryLatch latch, LeaseRetireList leases, out ReferenceRevision publication) {
         ArgumentNullException.ThrowIfNull(argument: leases);
+        publication = default;
 
         var handle = (((ScreenRead(reads: reads, screen: screen, view: view) is var index and >= 0) &&
             (reads is not null) &&
-            reads.TrySample(imageViewHandle: out var sampled, index: index, latch: in latch, leases: leases))
+            reads.TrySample(imageViewHandle: out var sampled, publication: out publication, index: index, latch: in latch, leases: leases))
             ? sampled
             : 0);
 
         if (((uint)screen) < ((uint)m_boundScreenSources.Length)) { m_boundScreenSources[screen] = handle; }
 
         return handle;
-    }
-    /// <summary>Writes into a pass set's screen array the image (<see cref="ScreenImage"/>) of each screen a filter marks,
-    /// and the filler at every other screen: a host's image on every call, since its handle is unique only among live
-    /// objects, and the filler only where the set does not already hold it.</summary>
-    /// <param name="view">The view's index in the residency's frame.</param>
-    /// <param name="shown">The slots whose screens' images the pass samples, a bit a slot (<see cref="SdfWorldTables.ResidentScreens"/>).</param>
-    /// <param name="tables">The tables whose slots <paramref name="shown"/> names.</param>
-    /// <param name="recording">The recording whose reads and lease list the images come from.</param>
-    /// <param name="bindings">The writer of the set's descriptors.</param>
-    /// <param name="binding">The screen array's binding in <paramref name="set"/>.</param>
-    /// <param name="set">The pass set.</param>
-    /// <param name="filler">The image view a screen that shows nothing samples.</param>
-    /// <param name="bound">The image view the set holds at each screen, which this updates, or empty for a set whose
-    /// holdings are not tracked, which is written at every screen.</param>
-    /// <returns>The screens bound an image, one bit per screen index.</returns>
-    internal UInt128 BindScreenImages(int view, UInt128 shown, SdfWorldTables tables, in RenderGraphPackageRecording recording, IGpuBindings bindings,
-        uint binding, nint set, nint filler, Span<nint> bound) {
-        Span<nint> images = stackalloc nint[SdfWorldTables.MaxScreenSurfaces];
-
-        var imaged = TakeScreenImages(images: images, recording: in recording, shown: shown, tables: tables, view: view);
-
-        WriteScreenImages(images: images, binding: binding, bindings: bindings, bound: bound, filler: filler, set: set);
-        return imaged;
-    }
-    /// <summary>Takes the image (<see cref="ScreenImage"/>) of each screen a filter marks, holding its lease in the
-    /// recording's lease list, and zero at every other screen: the half of <see cref="BindScreenImages"/> that changes the
-    /// recording's leases and the residency, which a pass's decision takes in pass order.</summary>
-    /// <param name="view">The view's index in the residency's frame.</param>
-    /// <param name="shown">The slots whose screens' images the pass samples, a bit a slot.</param>
-    /// <param name="tables">The tables whose slots <paramref name="shown"/> names (<see cref="SdfWorldTables.ScreenOfSlot"/>).</param>
-    /// <param name="recording">The recording whose reads and lease list the images come from.</param>
-    /// <param name="images">The image view each slot samples, or zero; <see cref="SdfWorldTables.MaxScreenSurfaces"/>
-    /// long.</param>
-    /// <returns>The slots bound an image, a bit a slot.</returns>
-    internal UInt128 TakeScreenImages(int view, UInt128 shown, SdfWorldTables tables, in RenderGraphPackageRecording recording, Span<nint> images) {
-        var imaged = UInt128.Zero;
-
-        images.Clear();
-        foreach (var slot in BitWords.Members(mask: shown)) {
-            images[slot] = ScreenImage(latch: recording.Latch, leases: recording.Leases, reads: recording.Reads, screen: tables.ScreenOfSlot(slot: slot), view: view);
-            if (images[slot] != 0) { imaged |= BitWords.Bit(index: slot); }
-        }
-        return imaged;
-    }
-    /// <summary>Writes into a pass set's screen array the images <see cref="TakeScreenImages"/> took, and the filler at
-    /// every screen it took none for: a host's image on every call, since its handle is unique only among live objects, and
-    /// the filler only where the set does not already hold it. It changes nothing but the set and
-    /// <paramref name="bound"/>, so a pass's emission writes it beside other passes'.</summary>
-    /// <param name="images">The image view each screen index samples, or zero.</param>
-    /// <param name="bindings">The writer of the set's descriptors.</param>
-    /// <param name="binding">The screen array's binding in <paramref name="set"/>.</param>
-    /// <param name="set">The pass set.</param>
-    /// <param name="filler">The image view a screen that shows nothing samples.</param>
-    /// <param name="bound">The image view the set holds at each screen, which this updates, or empty for a set whose
-    /// holdings are not tracked, which is written at every screen.</param>
-    internal static void WriteScreenImages(ReadOnlySpan<nint> images, IGpuBindings bindings, uint binding, nint set, nint filler, Span<nint> bound) {
-        for (var screen = 0; (screen < SdfWorldTables.MaxScreenSurfaces); screen++) {
-            var image = images[screen];
-
-            if (image == 0) {
-                if (!bound.IsEmpty && (bound[screen] == filler)) { continue; }
-                image = filler;
-            }
-            bindings.WriteSampledImage(arrayElement: ((uint)screen), binding: binding, descriptorSetHandle: set, imageViewHandle: image);
-            if (!bound.IsEmpty) { bound[screen] = image; }
-        }
     }
     /// <summary>Returns the instance a screen shows in one view (<see cref="ISdfScreenSources.ReadOf"/>), whose image
     /// the screen samples.</summary>

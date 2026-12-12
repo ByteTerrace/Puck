@@ -37,6 +37,7 @@ public sealed partial class SdfPassPlanLawTests {
         // The probe lookup, views and the composite only read the records the surface pass wrote.
         (SdfWorldPackage.Parts.Visibility, SdfWorldPackage.Parts.Surface, SdfWorldPackage.Parts.ViewsProbes, GpuAccess.ShaderWrite, GpuAccess.ShaderRead, GpuStage.ComputeShader, GpuStage.ComputeShader | GpuStage.FragmentShader),
         (SdfWorldPackage.Parts.Probes, SdfWorldPackage.Parts.ViewsProbes, SdfWorldPackage.Parts.Views, GpuAccess.ShaderWrite, GpuAccess.ShaderRead, GpuStage.ComputeShader, GpuStage.ComputeShader | GpuStage.FragmentShader),
+        (SdfWorldPackage.Parts.DrawThinning, SdfWorldPackage.Parts.Surface, SdfWorldPackage.Parts.Views, GpuAccess.ShaderWrite, GpuAccess.ShaderRead, GpuStage.ComputeShader, GpuStage.ComputeShader | GpuStage.FragmentShader),
     ];
     // A view's graph: the one pass running the package, publishing its color.
     private static RenderGraphPlan Plan { get; } = new RenderGraphCompiler(packages: RenderGraphPackageCatalog.Engine).Compile(definition: new RenderGraphDefinition(
@@ -62,6 +63,7 @@ public sealed partial class SdfPassPlanLawTests {
     // The bytes the kernels index a fragment buffer by at counts: one visibility record a pixel of every viewport, and
     // the depth pyramid's word a pixel.
     private static ulong BytesOf(string buffer, ShaderPipelineStorageCounts counts) => buffer switch {
+        SdfWorldPackage.Parts.DrawThinning => (((counts.Viewports * SdfWorldPackage.DrawThinningHeaderWords) + counts.MeshDrawMaskWords) * sizeof(uint)),
         SdfWorldPackage.Parts.Visibility => (((((ulong)counts.Width) * counts.Height) * counts.Viewports) * SdfWorldPackage.VisibilityPixelByteLength),
         SdfWorldPackage.Parts.MeshPyramid => ((((ulong)counts.Width) * counts.Height) * sizeof(uint)),
         // One probe record a cell of every viewport, over whole tiles, and one history entry a cell.
@@ -108,9 +110,9 @@ public sealed partial class SdfPassPlanLawTests {
             expected: [
                 (SdfWorldPackage.Parts.Mesh, "", $"{SdfWorldPackage.Parts.MeshTarget},{SdfWorldPackage.Parts.MeshDepth}"),
                 (SdfWorldPackage.Parts.Pyramid, SdfWorldPackage.Parts.MeshTarget, SdfWorldPackage.Parts.MeshPyramid),
-                (SdfWorldPackage.Parts.Surface, $"{SdfWorldPackage.Parts.MeshTarget},{SdfWorldPackage.Parts.MeshPyramid}", SdfWorldPackage.Parts.Visibility),
+                (SdfWorldPackage.Parts.Surface, $"{SdfWorldPackage.Parts.MeshTarget},{SdfWorldPackage.Parts.MeshPyramid}", $"{SdfWorldPackage.Parts.Visibility},{SdfWorldPackage.Parts.DrawThinning}"),
                 (SdfWorldPackage.Parts.ViewsProbes, $"{SdfWorldPackage.Parts.Visibility},{SdfWorldPackage.Parts.ProbeHistory}", $"{SdfWorldPackage.Parts.Probes},{SdfWorldPackage.Parts.ProbeHistory}"),
-                (SdfWorldPackage.Parts.Views, $"{SdfWorldPackage.Parts.Visibility},{SdfWorldPackage.Parts.Probes}", SdfWorldPackage.Parts.Lit),
+                (SdfWorldPackage.Parts.Views, $"{SdfWorldPackage.Parts.Visibility},{SdfWorldPackage.Parts.Probes},{SdfWorldPackage.Parts.DrawThinning}", SdfWorldPackage.Parts.Lit),
                 (SdfWorldPackage.Parts.Sky, SdfWorldPackage.Parts.Lit, string.Join(separator: ",", values: runs)),
                 (SdfWorldPackage.Parts.Composite, string.Join(separator: ",", values: [SdfWorldPackage.Parts.Lit, SdfWorldPackage.Parts.Visibility, .. runs]), SdfWorldPackage.Color),
             ]
@@ -160,12 +162,14 @@ public sealed partial class SdfPassPlanLawTests {
         ) {
             InstanceMaskWords = ((ulong)SdfProgram.InstanceMaskStorageWordCountFor(instanceCount: instances)),
             Instances = ((ulong)instances),
+            MeshDrawMaskWords = ((ulong)instances).CeilingDivide(divisor: 32UL),
             Viewports = 1,
         };
 
         Assert.Equal(
             actual: Buffers.Select(selector: static storage => PartOf(storage: storage.Name)).Order(comparer: StringComparer.Ordinal),
             expected: new[] {
+                SdfWorldPackage.Parts.DrawThinning,
                 SdfWorldPackage.Parts.MeshPyramid,
                 SdfWorldPackage.Parts.ProbeHistory,
                 SdfWorldPackage.Parts.Probes,
@@ -190,6 +194,7 @@ public sealed partial class SdfPassPlanLawTests {
         Assert.Equal(
             actual: retained,
             expected: new[] {
+                SdfWorldPackage.Parts.DrawThinning,
                 SdfWorldPackage.Parts.Lit,
                 SdfWorldPackage.Parts.MeshDepth,
                 SdfWorldPackage.Parts.MeshPyramid,
