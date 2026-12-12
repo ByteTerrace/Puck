@@ -59,24 +59,29 @@ public sealed partial class RuleEvaluator {
             return RunGroup(group: group, latch: latch, rules: rules, state: state, stepTicks: stepTicks);
         }
 
-        var outer = EnterFence(fence: fence);
-        var previous = m_groupFence;
-        var applied = false;
-        var faulted = false;
-        StateFenceException? refused = null;
+        var pass = (Group: group, Rules: rules, State: state, Latch: latch, StepTicks: stepTicks, Fence: fence);
+        var applied = UnderFence(
+            fence: fence,
+            refusal: out var refusal,
+            state: ref pass,
+            unanswered: false,
+            withheld: out var withheld,
+            // While the pass runs no member installs a fence of its own (m_groupFence), whatever ends it.
+            work: static (RuleEvaluator evaluator, ref (CompiledRuleGroup Group, CompiledRule[] Rules, RuleGroupState State, RuleLatch Latch, ulong StepTicks, ArenaFence Fence) held) => {
+                var previous = evaluator.m_groupFence;
 
-        m_groupFence = fence;
-        try {
-            applied = RunGroup(group: group, latch: latch, rules: rules, state: state, stepTicks: stepTicks);
-        } catch (StateFenceException refusal) {
-            refused = refusal;
-        } finally {
-            m_groupFence = previous;
-            faulted = LeaveFence(entered: true, outer: outer);
-        }
-        if (faulted || (refused is not null)) {
+                evaluator.m_groupFence = held.Fence;
+                try {
+                    return evaluator.RunGroup(group: held.Group, latch: held.Latch, rules: held.Rules, state: held.State, stepTicks: held.StepTicks);
+                } finally {
+                    evaluator.m_groupFence = previous;
+                }
+            }
+        );
+
+        if (withheld) {
             ReportRefusal(
-                detail: (refused?.Message ?? $"a row is withheld from the readers of {fence.Name}"),
+                detail: (refusal?.Message ?? $"a row is withheld from the readers of {fence.Name}"),
                 effect: $"group '{group.Name}'",
                 refusal: RuleEffectRefusal.WithheldFromAudience,
                 ruleName: group.Name,

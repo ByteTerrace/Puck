@@ -548,7 +548,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
 
             // A member's key set is read for that member's bindings alone, so under that member's readers' fence.
             var fence = FenceOf(rule: rule, member: member);
-            var outer = ((fence is null) ? null : EnterFence(fence: fence));
+            var outer = ((fence is null) ? null : m_host.Arena.ExchangeFence(fence: fence));
             var cursor = 0;
 
             try {
@@ -708,21 +708,20 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
             return VisitRule(applied: out applied, bindings: bindings, latch: latch, rule: rule, stepTicks: stepTicks);
         }
 
-        var outer = ((fence is null) ? null : EnterFence(fence: fence));
-        var outcome = RuleOutcome.Faulted;
-        var faulted = false;
-        StateFenceException? refused = null;
+        var visit = (Rule: rule, Latch: latch, Bindings: bindings, StepTicks: stepTicks, Applied: false);
+        var outcome = UnderFence(
+            fence: fence,
+            refusal: out var refusal,
+            state: ref visit,
+            unanswered: RuleOutcome.Faulted,
+            withheld: out var withheld,
+            work: static (RuleEvaluator evaluator, ref (CompiledRule Rule, RuleLatch Latch, RuleLatch.RuleState Bindings, ulong StepTicks, bool Applied) held) =>
+                evaluator.VisitRule(applied: out held.Applied, bindings: held.Bindings, latch: held.Latch, rule: held.Rule, stepTicks: held.StepTicks)
+        );
 
-        try {
-            outcome = VisitRule(applied: out applied, bindings: bindings, latch: latch, rule: rule, stepTicks: stepTicks);
-        } catch (StateFenceException refusal) {
-            refused = refusal;
-        } finally {
-            // Whatever ends the visit, the arena is left as the door found it.
-            faulted = LeaveFence(entered: (fence is not null), outer: outer);
-        }
-        if (faulted || (refused is not null)) {
-            NoteWithheldVisit(refusal: refused, rule: rule);
+        applied = visit.Applied;
+        if (withheld) {
+            NoteWithheldVisit(refusal: refusal, rule: rule);
             outcome = RuleOutcome.Faulted;
         }
 
@@ -895,35 +894,34 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         var fence = (((rule.Audience is null) || (m_groupFence is not null)) ? null : FenceOf(rule: rule, member: BoundMember(rule: rule)));
 
         if ((fence is null) && (m_groupFence is null)) {
-            m_host.BeginRuleEvaluation();
-            try { return EvaluateOnceCore(applied: out applied, binding: binding, latch: latch, rule: rule, state: state, stepTicks: stepTicks); } finally {
-                m_host.EndRuleEvaluation();
-                m_anyRerun |= m_rerun;
-            }
+            return JudgeOnce(applied: out applied, binding: binding, latch: latch, rule: rule, state: state, stepTicks: stepTicks);
         }
 
-        var outer = ((fence is null) ? null : EnterFence(fence: fence));
-        var outcome = RuleOutcome.Faulted;
-        var faulted = false;
-        StateFenceException? refused = null;
+        var once = (Rule: rule, Latch: latch, State: state, Binding: binding, StepTicks: stepTicks, Applied: false);
+        var outcome = UnderFence(
+            fence: fence,
+            refusal: out var refusal,
+            state: ref once,
+            unanswered: RuleOutcome.Faulted,
+            withheld: out var withheld,
+            work: static (RuleEvaluator evaluator, ref (CompiledRule Rule, RuleLatch Latch, RuleLatch.RuleState State, LatchKey Binding, ulong StepTicks, bool Applied) held) =>
+                evaluator.JudgeOnce(applied: out held.Applied, binding: held.Binding, latch: held.Latch, rule: held.Rule, state: held.State, stepTicks: held.StepTicks)
+        );
 
-        applied = false;
+        applied = (!withheld && once.Applied);
+
+        return (withheld ? Withheld(binding: binding, latch: latch, refusal: refusal, rule: rule, state: state) : outcome);
+    }
+    // One binding's evaluation as the host's rule evaluation it is, whatever ends it.
+    [Replaces(root: typeof(StateArena))]
+    private RuleOutcome JudgeOnce(CompiledRule rule, RuleLatch latch, RuleLatch.RuleState state, LatchKey binding, ulong stepTicks, out bool applied) {
         m_host.BeginRuleEvaluation();
         try {
-            outcome = EvaluateOnceCore(applied: out applied, binding: binding, latch: latch, rule: rule, state: state, stepTicks: stepTicks);
-        } catch (StateFenceException refusal) {
-            refused = refusal;
+            return EvaluateOnceCore(applied: out applied, binding: binding, latch: latch, rule: rule, state: state, stepTicks: stepTicks);
         } finally {
             m_host.EndRuleEvaluation();
             m_anyRerun |= m_rerun;
-            faulted = LeaveFence(entered: (fence is not null), outer: outer);
         }
-        if (faulted || (refused is not null)) {
-            applied = false;
-            outcome = Withheld(binding: binding, latch: latch, refusal: refused, rule: rule, state: state);
-        }
-
-        return outcome;
     }
 
     // The last sweep guard read: the rule, the member it was read under, the arena and the place in its moves it was
@@ -1023,22 +1021,24 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
 
         // The guard is the gate's own conjunct read for the run's member, so it is read under that member's fence.
         var fence = FenceOf(rule: rule, member: member);
-        var outer = ((fence is null) ? null : EnterFence(fence: fence));
-
-        m_host.BeginRuleEvaluation();
-
         Verdict verdict;
 
-        try {
-            var frame = new EvaluationFrame(reader: m_host);
-
-            verdict = RuleEvaluation.Decide(frame: ref frame, gate: guard);
-        } catch (StateFenceException) {
-            // The run is judged binding by binding, where each binding's own door meets the refusal and counts it.
-            verdict = Verdict.Faulted;
-        } finally {
-            m_host.EndRuleEvaluation();
-            _ = LeaveFence(entered: (fence is not null), outer: outer);
+        if ((fence is null) && (m_groupFence is null)) {
+            verdict = DecideGuard(guard: guard);
+        } else {
+            verdict = UnderFence(
+                fence: fence,
+                refusal: out _,
+                state: ref guard,
+                unanswered: Verdict.Faulted,
+                withheld: out var withheld,
+                work: static (RuleEvaluator evaluator, ref CompiledGate held) => evaluator.DecideGuard(guard: held)
+            );
+            // A guard the arena refused a row decided nothing: the run is judged binding by binding, where each
+            // binding's own door meets the refusal and counts it.
+            if (withheld) {
+                verdict = Verdict.Faulted;
+            }
         }
 
         // A judged binding over a schedule-less evaluation asks to be judged again (EvaluateOnceCore's m_rerun).
@@ -1049,6 +1049,17 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
             Verdict.Open or Verdict.Faulted => false,
             _ => throw new System.Diagnostics.UnreachableException(),
         });
+    }
+    // A sweep guard's verdict under the member bound now, read as the host's rule evaluation it is.
+    private Verdict DecideGuard(CompiledGate guard) {
+        m_host.BeginRuleEvaluation();
+        try {
+            var frame = new EvaluationFrame(reader: m_host);
+
+            return RuleEvaluation.Decide(frame: ref frame, gate: guard);
+        } finally {
+            m_host.EndRuleEvaluation();
+        }
     }
     // What judging one binding decided: the gate's verdict, or that its bindings could not evaluate, and whether a fault
     // decided nothing.

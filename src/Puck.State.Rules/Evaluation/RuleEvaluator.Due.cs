@@ -127,20 +127,20 @@ public sealed partial class RuleEvaluator {
             return Sweep(index: index, kind: kind, list: list, stepTicks: stepTicks, whole: out whole);
         }
 
-        var outer = EnterFence(fence: fence);
-        var moved = false;
-        var faulted = false;
-        StateFenceException? refused = null;
+        var sweep = (List: list, Index: index, Kind: kind, StepTicks: stepTicks, Whole: true);
+        var moved = UnderFence(
+            fence: fence,
+            refusal: out var refusal,
+            state: ref sweep,
+            unanswered: false,
+            withheld: out var withheld,
+            work: static (RuleEvaluator evaluator, ref (RuleDueList List, int Index, RuleDueList.Visit Kind, ulong StepTicks, bool Whole) held) =>
+                evaluator.Sweep(index: held.Index, kind: held.Kind, list: held.List, stepTicks: held.StepTicks, whole: out held.Whole)
+        );
 
-        try {
-            moved = Sweep(index: index, kind: kind, list: list, stepTicks: stepTicks, whole: out whole);
-        } catch (StateFenceException refusal) {
-            refused = refusal;
-        } finally {
-            faulted = LeaveFence(entered: true, outer: outer);
-        }
-        if (faulted || (refused is not null)) {
-            NoteWithheldVisit(refusal: refused, rule: rule);
+        whole = sweep.Whole;
+        if (withheld) {
+            NoteWithheldVisit(refusal: refusal, rule: rule);
             list.MarkNamed(name: rule.Name);
             whole = true;
         }

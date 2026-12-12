@@ -2698,7 +2698,11 @@ later one fires only if few enough earlier ones did, so each runs under
 `Every`. A group any member of which declares an audience runs whole under the
 join of those members' fences (`CompiledRuleGroup.Fence`): its trigger and
 locals, its undo turn's books, every member's visit, and a fixpoint pass's
-question of whether its write set moved.
+question of whether its write set moved. Each of these (a visit, a binding, a
+due sweep, a group's tick and a run's guard) installs its fence through one
+method, `RuleEvaluator.UnderFence`, which puts the arena back as it found it
+whatever ends the work and answers whether the arena refused the work a row,
+by an exception or by a refusal a handler swallowed.
 
 **Why it leaks nothing.**
 

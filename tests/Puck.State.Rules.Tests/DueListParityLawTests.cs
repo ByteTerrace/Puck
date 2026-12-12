@@ -227,9 +227,16 @@ public sealed class DueListParityLawTests {
                 var other = ((row == "p") ? "q" : "p");
 
                 return new Rule(Name: name, ForEach: row, Mode: mode, MaxFirings: ceiling,
+                    // The binding's own cell, and one read that reaches the bindings another way: a slot every binding
+                    // reads, the other row's cell under the same key, one literal cell of it, or its key count.
                     Gate: new ActionPredicate.All(Predicates: [
                         new ActionPredicate.CompareState(Comparison: ExpressionOp.GreaterOrEqual, Key: "$each", State: row, Value: bound),
-                        new ActionPredicate.CompareState(Comparison: ExpressionOp.GreaterOrEqual, State: "s", Value: random.Next(maxValue: 2)),
+                        random.Next(maxValue: 4) switch {
+                            0 => new ActionPredicate.CompareState(Comparison: ExpressionOp.GreaterOrEqual, State: "s", Value: random.Next(maxValue: 2)),
+                            1 => new ActionPredicate.CompareState(Comparison: ExpressionOp.GreaterOrEqual, Key: "$each", State: other, Value: random.Next(maxValue: 2)),
+                            2 => new ActionPredicate.CompareState(Comparison: ExpressionOp.LessOrEqual, Key: "a", State: other, Value: random.Next(maxValue: 3)),
+                            _ => new ActionPredicate.CompareValue(Comparison: ExpressionOp.GreaterOrEqual, Left: RulesFixture.Program(text: $"count({other})"), Right: RulesFixture.Program(text: $"{random.Next(minValue: 1, maxValue: 4)}")),
+                        },
                     ]),
                     Effects: [random.Next(maxValue: 5) switch {
                         0 => new ActionEffect.SetState(Key: "$each", State: "out", Expression: RulesFixture.Program(text: $"s + {row}[$each]")),
@@ -260,7 +267,10 @@ public sealed class DueListParityLawTests {
                     }]);
             default:
                 return new Rule(Name: name, ForEach: "deck", Mode: mode, MaxFirings: ceiling,
-                    Gate: new ActionPredicate.CompareValue(Comparison: ExpressionOp.GreaterOrEqual, Left: RulesFixture.Program(text: "deck[$member][$each]"), Right: RulesFixture.Program(text: $"{bound}")),
+                    Gate: new ActionPredicate.All(Predicates: [
+                        new ActionPredicate.CompareValue(Comparison: ExpressionOp.GreaterOrEqual, Left: RulesFixture.Program(text: "deck[$member][$each]"), Right: RulesFixture.Program(text: $"{bound}")),
+                        new ActionPredicate.CompareState(Comparison: ExpressionOp.LessOrEqual, Key: "$member", State: "held", Value: random.Next(minValue: 1, maxValue: 6)),
+                    ]),
                     Effects: [((random.Next(maxValue: 2) == 0)
                         ? new ActionEffect.SetState(Key: "$member", State: "held", Expression: RulesFixture.Program(text: "count(deck[$member])"))
                         : new ActionEffect.AddState(Key: "$member", State: "held", Expression: RulesFixture.Program(text: "deck[$member][$each]")))]);
@@ -311,7 +321,7 @@ public sealed class DueListParityLawTests {
             );
         }
 
-        for (var seed = 0; (seed < 400); seed++) {
+        for (var seed = 0; (seed < 500); seed++) {
             var inPlace = Trace(due: false, seed: seed);
             var scheduled = Trace(due: true, seed: seed);
 
