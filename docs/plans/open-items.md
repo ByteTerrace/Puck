@@ -144,19 +144,21 @@ merged, and every pair branch is caught up to it.
   change is landed first, then the owner walks the worlds with the lead; the
   calls held on [the owner's page](owner.md) (a rule decided over its
   audience's view, the Steam Machine's next effort) wait until after it.
-  The session that ended stopped starting lanes (the owner's word) and let two
-  run on.
-- **Two lanes ran on at hand-off, on the lead machine only.** `due-list-door`
+  The session that ended stopped starting lanes (the owner's word) and let the
+  running ones finish.
+- **One lane ran on at hand-off, on the lead machine only.** `due-list-door`
   (worktree `.claude/worktrees/agent-a8a75fd5ee3624511`, branch
-  `worktree-agent-a8a75fd5ee3624511`) owns [the due list's skip](#the-rules-engine);
-  `disclosure-chain` (worktree and branch `disclosure-chain`, its log and
-  hand-back under that worktree's `.claude/scratch/`) owns
-  [the nested-row chain's consumers](disclosure.md). Neither is pushed. A lane
-  whose last commit carries `Brief: <id> done` is landed as any other
-  (`puck landing handback`, the duplicate scan, then merge); a lane that stopped
-  short has its tree saved as a WIP commit and its plan item, which carries the
-  brief, finished on that branch. Both changes are review-only classes: start a
-  review by another family as each lands.
+  `worktree-agent-a8a75fd5ee3624511`, not pushed) owns
+  [the due list's skip](#the-rules-engine). If its last commit carries
+  `Brief: due-list-door done`, land it as any other (`puck landing handback`,
+  the duplicate scan, then merge); if it stopped short, save its tree as a WIP
+  commit and finish its plan item, which carries the brief, on that branch. It
+  is a determinism change: start a review by another family when it lands.
+- **Owed review:** the nested-row chain's one declaration path
+  (`StateCatalog.ReadPolicies`, read by the observer, the arena fence,
+  placement audiences, batch composition and mask invalidation) landed without
+  its review by another family, which a disclosure change gets; scope it to the
+  four consumers and the fence's shared judgement.
 - **Filed for after them:** the audience fence's eleven review findings
   ([disclosure](disclosure.md)), four of which wait on the due list's
   redesign; the fence's timing ([verification debts](#verification-debts)); a
