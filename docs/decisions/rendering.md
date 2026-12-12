@@ -1662,9 +1662,12 @@ selection can restart the cursor between directional and ranged lights.
 
 **What enforces it, and where that stops.** A tile can exclude only lights
 with zero share in every measured slot. An unanswered receiver disables
-this cull. The filter gets the received floor and slot reference together
-for each surrounding cell and each extra its pixels use. It takes one
-measured slot's zero-share IDs as candidates. Each other measured slot
+this cull. The probe writer marks the least luminous face of the packed
+cube, a positive measured weight and the presence of a listed zero share
+in the slot's state word. The filter needs one face per slot for its floor.
+A measured slot without a zero makes the intersection empty but still
+contributes its own floor. Otherwise the filter takes one measured slot's
+zero-share IDs as candidates. Each other measured slot
 checks those IDs in ascending order with the same cursor as the light walk
 (`sdfViewsListFind`). An absent ID, including one past the slot's capacity,
 keeps the light. The tile folds the votes separately from the candidate

@@ -660,7 +660,7 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
     SDF_TILE_FOLD(PUCK_WAVE_FOLD_OR, sdfViewsHasUnoccluded[sdfViewsTileSlot], 1u, unoccluded);
     SDF_TILE_FOLD(PUCK_WAVE_FOLD_MIN, sdfViewsRefSlot[sdfViewsTileSlot], measured, (measured != 0xFFFFFFFFu));
     if (passGroup.indirectApply.w > 0.0) {
-        least = unoccluded ? 0.0 : max(least, 0.0);
+        least = max(least, 0.0);
         SDF_TILE_FOLD(PUCK_WAVE_FOLD_MIN, sdfViewsLightReceived[sdfViewsTileSlot], asuint(least), (least < 3.0e38));
     }
 #else
