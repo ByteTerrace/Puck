@@ -1506,7 +1506,13 @@ template tideRules(player = 1) {
     setBodyState(key: $each, state: "tideUnitWrecked", expression: 0)
     setBodyState(key: $each, state: "tideStructureDown", expression: 0)
     designate(key: $each, kind: Clear, register: "order")
-    poseCell(key: `each`, topology: tideGrid, expression: e, offset: [0, shoreReserve + 0.6, 0])
+    // Turned as its placement stands it at boot, so no heading the last match left survives into this one: a match
+    // from a seed plays the same however many came before it.
+    if tideIsUnit(tideIs[$each]) {
+      poseCell(key: `each`, topology: tideGrid, expression: e, offset: [0, shoreReserve + 0.6, 0], yawDegrees: 0)
+    } else {
+      poseCell(key: `each`, topology: tideGrid, expression: e, offset: [0, shoreReserve + 0.6, 0], yawDegrees: 180)
+    }
   }
   // A court's opening steps go back into its plan, to be put in a fresh order as the opening stands: every step must be
   // in the plan when `tide-setup` arranges it, or the rank would name no arrangement of what is left.
