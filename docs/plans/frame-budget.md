@@ -93,9 +93,16 @@ What a held tile still reads late, each to be closed at its cause:
 
 - **A change of light that starts inside held tiles is met on their turns,**
   up to five frames later while the blocks stand and nine across a shift, and
-  for one frame the tiles on their turn show it before the rest. The exact
-  answer names the input: a bit a changed light sets in each cluster it
-  reaches, which the bins pass reads as a cause before any tile shades.
+  for one frame the tiles on their turn show it before the rest. From there
+  the tiles beside a changing one shade, so the change is followed while it
+  crosses no more than 8 render pixels a frame; a faster one (a fast body's
+  shadow, or its image in a mirror or through a portal) leads into held tiles
+  and shows there a turn late. The exact answer names each input: a bit a
+  changed light sets in each cluster it reaches, and a bit in an opening's
+  screen record on a frame its source view rendered a change, both read as
+  causes before any tile shades. Until then the tiles a change may cross in a
+  frame could be an authored reach about a gathering tile; the bins pass
+  already reads three tiles about each.
 - **Light that drifts by less than `lightChange` between two samples of one
   phase** is compared across four periods in a held tile and one in a shaded
   one, so a drift a shaded tile follows without a restart can restart a held
@@ -112,6 +119,12 @@ What a held tile still reads late, each to be closed at its cause:
 - **A program's reads of a contact, a footprint, an instance slot or a paint's
   coverage** are met as a change of light is. The pass block carries both
   values only of the clock and the world's lanes.
+- **A program that reads a world lane always shades in a frame without a mesh
+  bend** wherever the lane is not zero (`rate-timed`): the host carries the
+  preceding lanes and clock only for a bend (`SdfWorldPasses.TemporalOf`),
+  since a clock in the retained view would stop a still view from standing.
+  Carry the lanes whenever an admitted program reads one, which stands a view
+  exactly while they hold.
 
 Sharing a glossy surface's diffuse across a cell is ruled out with the cell:
 under whole-tile turns a lobe forces nothing at rest, and the wet waystation's

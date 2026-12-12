@@ -26,8 +26,10 @@ bool sdfViewsRateViewStands() {
 #if defined(SDF_SURFACE_PASS)
 // The inputs a program may read (SdfShadeReads) that moved since the preceding frame, of those the pass block carries
 // both values of: the clock and each of the world's lanes. A program's other reads (a contact, a footprint, an instance
-// slot, a paint's coverage) reach a held tile as any change of its light does, on its turn. It reads the pass block
-// alone, so it is uniform across a dispatch.
+// slot, a paint's coverage) reach a held tile as any change of its light does, on its turn. The host carries the
+// preceding values only in a frame with a mesh bend (SdfWorldPasses.TemporalOf) and zero otherwise, so without one the
+// clock always counts as moved, and a lane does wherever it is not zero. It reads the pass block alone, so it is uniform
+// across a dispatch.
 uint sdfViewsRateMovedReads() {
     uint4 lanes = uint4(asuint(passGroup.previousFlowLanes) != asuint(passGroup.worldLanes));
 

@@ -1235,12 +1235,16 @@ resolve left in the pixel's history (the top two bits of its receiver word):
 
 A tile beside one with a cause shades too (`rate-neighbour`), so every pixel
 of a tile with a cause gathers its whole 3×3 of samples, and a change that
-crosses into a neighbour is shaded the frame it arrives. A change of light
-that starts inside held tiles is met on each tile's turn: the pixels that find
-it restart their windows, their tiles and the tiles beside them shade from the
-next frame, and from there the change is followed a tile a frame. A change
-smaller than `lightChange` restarts nothing and reaches a held tile's window
-over four jitter periods where a tile shading every frame takes one.
+crosses into a neighbour is shaded the frame it arrives. A change the survey
+has no input for is a change of light: a shadow that moves, a lamp, a screen's
+glow on the room, and the picture beyond an opening that does not ripple (a
+portal or a mirror keeps a window like any surface). One that starts inside
+held tiles is met on each tile's turn: the pixels that find it restart their
+windows, their tiles and the tiles beside them shade from the next frame, and
+from there the change is followed while it crosses no more than a tile a
+frame. A change smaller than `lightChange` restarts nothing and reaches a held
+tile's window over four jitter periods where a tile shading every frame takes
+one.
 
 The tiles lie in blocks of two by two, and a frame shades one of the four
 classes of block (`sdfViewsRateTurn`). A pixel any of whose 3×3 samples lies in
