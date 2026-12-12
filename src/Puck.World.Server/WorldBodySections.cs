@@ -550,8 +550,8 @@ public partial struct BodyProgramSection : IContinuationSection<BodyProgramSecti
 /// <param name="Slots">The occupied slots.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct BodyContactsSection(
-    [WireSent(Cap = WorldPopulation.MaximumRigidContactSlotsPerBody)] ReadOnlyMemory<WorldRigidContactSlotImage> Slots
-) : IContinuationTableSection<BodyContactsSection, WorldRigidContactSlotImage> {
+    [WireSent(Cap = WorldPopulation.MaximumRigidContactSlotsPerBody)] ReadOnlyMemory<WorldRigidContactSlot> Slots
+) : IContinuationTableSection<BodyContactsSection, WorldRigidContactSlot> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Contacts;
 }

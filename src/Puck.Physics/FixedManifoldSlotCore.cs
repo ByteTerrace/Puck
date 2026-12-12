@@ -59,7 +59,7 @@ internal static class FixedManifoldSlotCore {
     /// <summary>Counts the slots associated with a candidate on the most recent association.</summary>
     /// <param name="slots">The slot array.</param>
     /// <returns>The number of non-idle slots.</returns>
-    internal static int ActiveCount<TSlot, TCandidate>(TSlot[] slots)
+    internal static int ActiveCount<TSlot, TCandidate>(ReadOnlySpan<TSlot> slots)
         where TSlot : struct, IManifoldSlot<TCandidate>
         where TCandidate : struct, IManifoldCandidate {
         var count = 0;
@@ -83,11 +83,11 @@ internal static class FixedManifoldSlotCore {
     /// <c>(idle count descending, accumulated impulse ascending, slot index)</c>. When every slot is already claimed this
     /// step, the overflow candidate is dropped rather than destroying a claimed contact and its warm-start impulse; a
     /// caller that cannot accept a dropped candidate bounds its candidates by the capacity.</remarks>
-    internal static void Associate<TSlot, TCandidate>(TSlot[] slots, bool[] claimed, List<TCandidate> candidates, int idleStepBudget)
+    internal static void Associate<TSlot, TCandidate>(Span<TSlot> slots, Span<bool> claimed, List<TCandidate> candidates, int idleStepBudget)
         where TSlot : struct, IManifoldSlot<TCandidate>
         where TCandidate : struct, IManifoldCandidate {
         ArgumentNullException.ThrowIfNull(argument: candidates);
-        Array.Clear(array: claimed);
+        claimed.Clear();
 
         for (var index = 0; (index < slots.Length); ++index) {
             slots[index].MarkIdle();
@@ -142,7 +142,7 @@ internal static class FixedManifoldSlotCore {
         }
     }
 
-    private static int FindFree<TSlot, TCandidate>(TSlot[] slots)
+    private static int FindFree<TSlot, TCandidate>(Span<TSlot> slots)
         where TSlot : struct, IManifoldSlot<TCandidate>
         where TCandidate : struct, IManifoldCandidate {
         for (var index = 0; (index < slots.Length); ++index) {
@@ -153,7 +153,7 @@ internal static class FixedManifoldSlotCore {
 
         return -1;
     }
-    private static int FindMatch<TSlot, TCandidate>(TSlot[] slots, bool[] claimed, in TCandidate candidate)
+    private static int FindMatch<TSlot, TCandidate>(Span<TSlot> slots, ReadOnlySpan<bool> claimed, in TCandidate candidate)
         where TSlot : struct, IManifoldSlot<TCandidate>
         where TCandidate : struct, IManifoldCandidate {
         var best = -1;
@@ -192,7 +192,7 @@ internal static class FixedManifoldSlotCore {
 
         return best;
     }
-    private static int SelectVictim<TSlot, TCandidate>(TSlot[] slots, bool[] claimed)
+    private static int SelectVictim<TSlot, TCandidate>(Span<TSlot> slots, ReadOnlySpan<bool> claimed)
         where TSlot : struct, IManifoldSlot<TCandidate>
         where TCandidate : struct, IManifoldCandidate {
         var victim = -1;
@@ -208,8 +208,8 @@ internal static class FixedManifoldSlotCore {
                 continue;
             }
 
-            ref readonly var candidate = ref slots[index];
-            ref readonly var current = ref slots[victim];
+            ref var candidate = ref slots[index];
+            ref var current = ref slots[victim];
 
             if (
                 (candidate.IdleSteps > current.IdleSteps) ||

@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.Physics;
 
@@ -31,7 +32,27 @@ public sealed partial class WorldPopulation {
 
     private readonly FixedRigidBody m_rigidSurface = new();
     private readonly List<FixedRigidBody> m_rigidStepBodies = [];
-    private readonly List<FixedRigidManifold> m_rigidStepManifolds = [];
+    // The step's contacts: one per pair the step's generation touched, each with its manifold loaded from the owner's
+    // stored slots and associated with the step's candidates, and where each lies; reused from step to step. A contact
+    // is touched this step exactly when it is here.
+    private RigidStepContact[] m_stepContacts = [];
+    private int m_stepContactCount;
+    private readonly Dictionary<long, int> m_stepContactIndex = [];
+    // The step's contacts ordered by owner then partner (the surface first), for an owner's run of them.
+    private long[] m_stepContactKeys = [];
+    private int[] m_stepContactOrder = [];
+    // The manifolds the step solves, in solve order, and the step contact each was copied from.
+    private FixedRigidManifold[] m_stepManifolds = [];
+    private int[] m_stepManifoldContacts = [];
+
+    // One contact the step touched: the owning body, its partner and the pair's manifold.
+    private struct RigidStepContact {
+        public int Owner;
+        public int Partner;
+        public FixedRigidManifold Manifold;
+    }
+    // A step contact's key: ascending by owner, then by partner with the surface (-1) first.
+    private static long StepContactKey(int owner, int partner) => ((((long)owner) << 32) | ((uint)(partner + 1)));
     private readonly List<int> m_rigidRoster = [];
     private readonly List<RigidSurfaceProbe> m_rigidProbes = [];
     private readonly RigidSurface[] m_rigidSurfaces = new RigidSurface[WorldBody.MaximumRigidSurfaces];
@@ -127,6 +148,8 @@ public sealed partial class WorldPopulation {
         RigidGuardSweepsThisTick = 0;
         m_rigidRoster.Clear();
         m_rigidProbes.Clear();
+        m_stepContactCount = 0;
+        m_stepContactIndex.Clear();
 
         if (m_rigidTickStepTicks == 0UL) {
             m_rigidPairHits.Clear();
@@ -181,7 +204,7 @@ public sealed partial class WorldPopulation {
             }
 
             if (m_rigidCandidates.Count > 0) {
-                Associate(contact: body.RigidContact(created: out _, partner: WorldRigidContacts.Surface));
+                Associate(owner: index, partner: WorldRigidContacts.Surface);
             }
         }
 
@@ -226,13 +249,7 @@ public sealed partial class WorldPopulation {
                 continue;
             }
 
-            var contact = ownerBody.RigidContact(created: out var created, partner: partner);
-
-            if (created) {
-                AddRigidReferrer(owner: owner, partner: partner);
-            }
-
-            Associate(contact: contact);
+            Associate(owner: owner, partner: partner);
         }
 
         m_rigidPairHits.Clear();
@@ -241,30 +258,36 @@ public sealed partial class WorldPopulation {
         // first and every surface contact last, so within each pass the static surfaces answer what the body contacts
         // did. A push between bodies is then met by the ground before the bodies integrate, rather than a pass later.
         m_rigidStepBodies.Clear();
-        m_rigidStepManifolds.Clear();
+        OrderStepContacts();
 
         foreach (var index in m_rigidRoster) {
             m_rigidStepBodies.Add(item: m_entries[index].Body!.RigidSolverHandle());
         }
 
+        var solved = 0;
+
         for (var surfaces = 0; (surfaces < 2); surfaces++) {
             foreach (var index in m_rigidRoster) {
-                AddRigidStepManifolds(index: index, surfaces: (surfaces == 1));
+                solved = AddRigidStepManifolds(index: index, solved: solved, surfaces: (surfaces == 1));
             }
             if (surfaces == 0) {
                 // A carried lower-index body can own the pair, but is never an integrated member of the roster.
                 for (var carry = 0; (carry < m_activeCarryCount); carry++) {
-                    AddRigidStepManifolds(index: m_activeCarries[carry].TargetIndex, surfaces: false);
+                    solved = AddRigidStepManifolds(index: m_activeCarries[carry].TargetIndex, solved: solved, surfaces: false);
                 }
             }
         }
 
         world.Step(
             bodies: CollectionsMarshal.AsSpan(list: m_rigidStepBodies),
-            manifolds: CollectionsMarshal.AsSpan(list: m_rigidStepManifolds)
+            manifolds: m_stepManifolds.AsSpan(length: solved, start: 0)
         );
+        // The solve's slots go back to the contacts they were copied from, which the support reads and the store take.
+        for (var position = 0; (position < solved); position++) {
+            m_stepContacts[m_stepManifoldContacts[position]].Manifold = m_stepManifolds[position];
+        }
         RigidBodiesThisTick = m_rigidRoster.Count;
-        RigidManifoldsThisTick = m_rigidStepManifolds.Count;
+        RigidManifoldsThisTick = solved;
         RigidContactPointsThisTick = world.LastStepConstraintCount;
 
         for (var ordinal = 0; (ordinal < m_rigidRoster.Count); ordinal++) {
@@ -282,13 +305,22 @@ public sealed partial class WorldPopulation {
             var body = m_entries[index].Body!;
 
             body.FinishRigidStep(
-                loadedPoint: LoadedSurfacePoint(body: body),
+                loadedPoint: LoadedSurfacePoint(index: index),
                 policy: m_rigidContactPolicy,
                 supported: RigidSupported(index: index)
             );
         }
 
-        // Released only once every body has read its support: a contact another body owns supports this one too.
+        // Stored only once every body has read its support: a contact another body owns supports this one too. Every
+        // contact the step touched stores what its association and solve left; then a stepped body's contact the step
+        // produced no candidates for is released.
+        for (var at = 0; (at < m_stepContactCount); at++) {
+            ref var contact = ref m_stepContacts[at];
+
+            if (!m_entries[contact.Owner].Body!.StoreRigidContact(manifold: ref contact.Manifold, partner: contact.Partner) && (contact.Partner >= 0)) {
+                RemoveRigidReferrer(owner: contact.Owner, partner: contact.Partner);
+            }
+        }
         foreach (var index in m_rigidRoster) {
             ReleaseUntouchedRigidContacts(index: index);
         }
@@ -296,17 +328,43 @@ public sealed partial class WorldPopulation {
             ReleaseUntouchedRigidContacts(index: m_activeCarries[carry].TargetIndex);
         }
     }
+    // Sorts the step's contacts by owner then partner, the order an owner's run of them is read in.
+    private void OrderStepContacts() {
+        ArrayCapacity.EnsureLength(ref m_stepContactKeys, m_stepContactCount);
+        ArrayCapacity.EnsureLength(ref m_stepContactOrder, m_stepContactCount);
+        for (var at = 0; (at < m_stepContactCount); at++) {
+            m_stepContactKeys[at] = StepContactKey(owner: m_stepContacts[at].Owner, partner: m_stepContacts[at].Partner);
+            m_stepContactOrder[at] = at;
+        }
+        Array.Sort(keys: m_stepContactKeys, items: m_stepContactOrder, index: 0, length: m_stepContactCount);
+    }
+    // The step contacts one body owns: a run of the sorted order, ascending by partner (the surface first).
+    private ReadOnlySpan<int> StepContactsOf(int owner) {
+        var keys = m_stepContactKeys.AsSpan(length: m_stepContactCount, start: 0);
+        var start = keys.BinarySearch((((long)owner) << 32));
+
+        start = ((start < 0) ? ~start : start);
+
+        var end = start;
+
+        while ((end < keys.Length) && ((keys[end] >> 32) == owner)) { end++; }
+        return m_stepContactOrder.AsSpan(length: (end - start), start: start);
+    }
+    // The step contact of a pair, or -1 when the step did not touch it.
+    private int StepContact(int owner, int partner) => (m_stepContactIndex.TryGetValue(key: StepContactKey(owner: owner, partner: partner), value: out var at) ? at : -1);
     // Adds one body's touched manifolds of one kind (its surface contact, or its body contacts) to the step, each with
-    // its solver views and the pair's coefficients.
-    private void AddRigidStepManifolds(int index, bool surfaces) {
+    // its solver views and the pair's coefficients, copied into the solve's order; answers the solve's new count.
+    private int AddRigidStepManifolds(int index, int solved, bool surfaces) {
         var body = m_entries[index].Body!;
 
-        foreach (var contact in body.RigidContacts) {
-            if (!contact.Touched || ((contact.Partner == WorldRigidContacts.Surface) != surfaces)) {
+        foreach (var at in StepContactsOf(owner: index)) {
+            ref var contact = ref m_stepContacts[at];
+
+            if ((contact.Partner == WorldRigidContacts.Surface) != surfaces) {
                 continue;
             }
 
-            var manifold = contact.Manifold;
+            ref var manifold = ref contact.Manifold;
 
             if (contact.Partner == WorldRigidContacts.Surface) {
                 manifold.BodyA = m_rigidSurface;
@@ -332,8 +390,13 @@ public sealed partial class WorldPopulation {
                 manifold.RollingResistance = body.RigidRollingResistance;
             }
 
-            m_rigidStepManifolds.Add(item: manifold);
+            ArrayCapacity.EnsureLength(ref m_stepManifolds, (solved + 1));
+            ArrayCapacity.EnsureLength(ref m_stepManifoldContacts, (solved + 1));
+            m_stepManifolds[solved] = manifold;
+            m_stepManifoldContacts[solved] = at;
+            solved++;
         }
+        return solved;
     }
     // Whether a pair with a sleeper is the resting contact the sleeper was parked in: an occupied contact between them
     // whose overlap reaches no deeper than the contact reach plus the rigid support travel (FieldWakeMargin).
@@ -346,39 +409,46 @@ public sealed partial class WorldPopulation {
         }
         var (owner, partner) = WorldRigidContacts.Owner(left: left, leftRigid: m_entries[left].Body!.IsRigid, right: right, rightRigid: m_entries[right].Body!.IsRigid);
 
-        return (
-            (FindRigidContact(body: m_entries[owner].Body!, partner: partner) is { } contact) &&
-            contact.Manifold.Slots.AnyOccupied &&
-            (depth <= FieldWakeMargin())
-        );
+        return (m_entries[owner].Body!.HasRigidContact(partner: partner) && (depth <= FieldWakeMargin()));
     }
-    private void Associate(WorldRigidContact contact) {
+    // Associates the step's candidates into a pair's contact, which the step touches: on its first touch this step its
+    // manifold is loaded from the owner's stored slots.
+    private void Associate(int owner, int partner) {
         if (m_rigidCandidates.Count > FixedPairManifoldSlotTable.Capacity) {
             throw new InvalidOperationException(message: $"a rigid contact generated {m_rigidCandidates.Count} candidates, past the {FixedPairManifoldSlotTable.Capacity} slots of its manifold.");
         }
 
-        contact.Manifold.Associate(candidates: m_rigidCandidates);
-        contact.Touched = true;
+        var key = StepContactKey(owner: owner, partner: partner);
+
+        if (!m_stepContactIndex.TryGetValue(key: key, value: out var at)) {
+            at = m_stepContactCount++;
+            ArrayCapacity.EnsureLength(ref m_stepContacts, m_stepContactCount);
+            m_stepContactIndex.Add(key: key, value: at);
+
+            ref var created = ref m_stepContacts[at];
+
+            created.Owner = owner;
+            created.Partner = partner;
+            created.Manifold = default;
+            m_entries[owner].Body!.LoadRigidContact(manifold: ref created.Manifold, partner: partner);
+            if (partner >= 0) { AddRigidReferrer(owner: owner, partner: partner); }
+        }
+        m_stepContacts[at].Manifold.Associate(candidates: m_rigidCandidates);
     }
     // Whether a contact under the walkable slope carried load this step, whichever body owns it.
     private bool RigidSupported(int index) {
-        var body = m_entries[index].Body!;
-
-        foreach (var contact in body.RigidContacts) {
+        foreach (var at in StepContactsOf(owner: index)) {
+            ref var contact = ref m_stepContacts[at];
             var ownerIsA = WorldRigidContacts.OwnerIsA(partnerRigid: ((contact.Partner >= 0) && (m_entries[contact.Partner].Body is { IsRigid: true })));
 
-            if (contact.Touched && Supports(manifold: contact.Manifold, towardB: !ownerIsA)) {
+            if (Supports(manifold: ref contact.Manifold, towardB: !ownerIsA)) {
                 return true;
             }
         }
 
         if ((index < m_rigidContactReferrers.Length) && (m_rigidContactReferrers[index] is { } referrers)) {
             foreach (var owner in referrers) {
-                if (
-                    (m_entries[owner].Body is { } ownerBody) &&
-                    (FindRigidContact(body: ownerBody, partner: index) is { Touched: true } contact) &&
-                    Supports(manifold: contact.Manifold, towardB: true)
-                ) {
+                if ((StepContact(owner: owner, partner: index) is var at and >= 0) && Supports(manifold: ref m_stepContacts[at].Manifold, towardB: true)) {
                     return true;
                 }
             }
@@ -386,7 +456,7 @@ public sealed partial class WorldPopulation {
 
         return false;
     }
-    private bool Supports(FixedRigidManifold manifold, bool towardB) {
+    private bool Supports(ref FixedRigidManifold manifold, bool towardB) {
         for (var slot = 0; (slot < FixedPairManifoldSlotTable.Capacity); slot++) {
             ref readonly var state = ref manifold.Slots[slot];
 
@@ -402,54 +472,42 @@ public sealed partial class WorldPopulation {
         return false;
     }
     // The world point of the most loaded surface contact point, for the contact diagnostics.
-    private static FixedVector3? LoadedSurfacePoint(WorldBody body) {
-        if (
-            (body.RigidContacts.Count == 0) ||
-            (body.RigidContacts[0] is not { Partner: WorldRigidContacts.Surface, Touched: true } surface)
-        ) {
+    private FixedVector3? LoadedSurfacePoint(int index) {
+        var at = StepContact(owner: index, partner: WorldRigidContacts.Surface);
+
+        if (at < 0) {
             return null;
         }
 
+        ref var surface = ref m_stepContacts[at].Manifold;
         var loaded = -1;
 
         for (var slot = 0; (slot < FixedPairManifoldSlotTable.Capacity); slot++) {
             if (
-                (surface.Manifold.Slots[slot].NormalImpulseRaw > 0L) &&
-                ((loaded < 0) || (surface.Manifold.Slots[slot].NormalImpulseRaw > surface.Manifold.Slots[loaded].NormalImpulseRaw))
+                (surface.Slots[slot].NormalImpulseRaw > 0L) &&
+                ((loaded < 0) || (surface.Slots[slot].NormalImpulseRaw > surface.Slots[loaded].NormalImpulseRaw))
             ) {
                 loaded = slot;
             }
         }
 
-        return ((loaded < 0) ? null : (body.RigidCenterOfMass + surface.Manifold.Slots[loaded].AnchorB));
+        return ((loaded < 0) ? null : (m_entries[index].Body!.RigidCenterOfMass + surface.Slots[loaded].AnchorB));
     }
-    private static WorldRigidContact? FindRigidContact(WorldBody body, int partner) {
-        foreach (var contact in body.RigidContacts) {
-            if (contact.Partner == partner) {
-                return contact;
-            }
-        }
-
-        return null;
-    }
-    // A contact the step produced no candidates for is released; the rest stay, their touch flags cleared.
+    // A stepped body's contact the step produced no candidates for is released; a touched one was stored.
     private void ReleaseUntouchedRigidContacts(int index) {
         var body = m_entries[index].Body!;
+        Span<int> untouched = stackalloc int[(WorldBodyContactPolicy.MaximumPairsPerBody + 1)];
+        var count = 0;
 
-        for (var position = (body.RigidContacts.Count - 1); (position >= 0); position--) {
-            var contact = body.RigidContacts[position];
-
-            if (contact.Touched) {
-                contact.Touched = false;
-
-                continue;
+        foreach (var partner in body.RigidContactPartners) {
+            if ((StepContact(owner: index, partner: partner) < 0) && (count < untouched.Length)) { untouched[count++] = partner; }
+        }
+        foreach (var partner in untouched[..count]) {
+            if (partner >= 0) {
+                RemoveRigidReferrer(owner: index, partner: partner);
             }
 
-            if (contact.Partner >= 0) {
-                RemoveRigidReferrer(owner: index, partner: contact.Partner);
-            }
-
-            body.ReleaseRigidContactAt(position: position);
+            body.ReleaseRigidContact(partner: partner);
         }
     }
     private void AddRigidReferrer(int owner, int partner) {
@@ -483,13 +541,12 @@ public sealed partial class WorldPopulation {
     /// they may touch.</param>
     private void ForgetRigidContacts(int index, bool keepReferred) {
         if (m_entries[index].Body is { } body) {
-            for (var position = (body.RigidContacts.Count - 1); (position >= 0); position--) {
-                if (body.RigidContacts[position].Partner >= 0) {
-                    RemoveRigidReferrer(owner: index, partner: body.RigidContacts[position].Partner);
+            foreach (var partner in body.RigidContactPartners) {
+                if (partner >= 0) {
+                    RemoveRigidReferrer(owner: index, partner: partner);
                 }
-
-                body.ReleaseRigidContactAt(position: position);
             }
+            body.ReleaseRigidContacts();
         }
 
         if (
@@ -505,11 +562,7 @@ public sealed partial class WorldPopulation {
                 continue;
             }
 
-            for (var position = (ownerBody.RigidContacts.Count - 1); (position >= 0); position--) {
-                if (ownerBody.RigidContacts[position].Partner == index) {
-                    ownerBody.ReleaseRigidContactAt(position: position);
-                }
-            }
+            ownerBody.ReleaseRigidContact(partner: index);
         }
 
         referrers.Clear();
@@ -529,48 +582,28 @@ public sealed partial class WorldPopulation {
                 continue;
             }
 
-            foreach (var contact in body.RigidContacts) {
-                if (contact.Partner >= 0) {
-                    AddRigidReferrer(owner: index, partner: contact.Partner);
+            foreach (var partner in body.RigidContactPartners) {
+                if (partner >= 0) {
+                    AddRigidReferrer(owner: index, partner: partner);
                 }
             }
         }
     }
     // Writes a checkpoint entry's contact slots into its body; the partner index is rebuilt after every entry.
-    private void ApplyRigidContactImages(int index, ReadOnlySpan<WorldRigidContactSlotImage> images) {
-        var body = m_entries[index].Body!;
-
-        for (var position = (body.RigidContacts.Count - 1); (position >= 0); position--) {
-            body.ReleaseRigidContactAt(position: position);
-        }
-
-        foreach (var image in images) {
-            ref var slot = ref body.RigidContact(partner: image.Partner, created: out _).Manifold.Slots[image.Slot];
-
-            slot = default;
-            slot.Occupied = true;
-            slot.SourceId = image.SourceId;
-            slot.FeatureId = image.FeatureId;
-            slot.AnchorA = image.AnchorA;
-            slot.AnchorB = image.AnchorB;
-            slot.Normal = image.Normal;
-            slot.NormalImpulseRaw = image.NormalImpulseRaw;
-            slot.FrictionImpulse = image.FrictionImpulse;
-            slot.IdleSteps = image.IdleSteps;
-        }
-    }
+    private void ApplyRigidContactImages(int index, ReadOnlySpan<WorldRigidContactSlot> images) =>
+        m_entries[index].Body!.RestoreRigidContactSlots(slots: images);
 
     /// <summary>Restores one live body's owned contacts from its captured image: the scoped replay's restore of a body
     /// continuation.</summary>
     /// <param name="index">The body's population index.</param>
     /// <param name="images">The captured contact slots.</param>
-    internal void RestoreRigidContacts(int index, ReadOnlySpan<WorldRigidContactSlotImage> images) {
+    internal void RestoreRigidContacts(int index, ReadOnlySpan<WorldRigidContactSlot> images) {
         ForgetRigidContacts(index: index, keepReferred: true);
         ApplyRigidContactImages(images: images, index: index);
 
-        foreach (var contact in m_entries[index].Body!.RigidContacts) {
-            if (contact.Partner >= 0) {
-                AddRigidReferrer(owner: index, partner: contact.Partner);
+        foreach (var partner in m_entries[index].Body!.RigidContactPartners) {
+            if (partner >= 0) {
+                AddRigidReferrer(owner: index, partner: partner);
             }
         }
     }

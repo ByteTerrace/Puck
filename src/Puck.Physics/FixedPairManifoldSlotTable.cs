@@ -160,27 +160,37 @@ public struct FixedPairManifoldSlot : IManifoldSlot<FixedTwoBodyContact> {
 }
 /// <summary>
 /// The persistent manifold slots one body pair carries, and the deterministic association that maps a step's candidates
-/// into them (<see cref="FixedManifoldSlotCore"/>): a fixed-capacity ordered array, association and solving both scanning
-/// it in index order, eviction by an explicit total key, no hash container anywhere.
+/// into them (<see cref="FixedManifoldSlotCore"/>): a fixed-capacity ordered array held inline, association and solving
+/// both scanning it in index order, eviction by an explicit total key, no hash container and no heap object anywhere.
+/// It is a value: reach it by reference (a manifold's field), never by copy.
 /// </summary>
-public sealed class FixedPairManifoldSlotTable {
+public struct FixedPairManifoldSlotTable {
     /// <summary>The number of slots one pair carries.</summary>
     public const int Capacity = 16;
     /// <summary>The number of associations a slot survives without being claimed.</summary>
     public const int IdleStepBudget = 4;
 
-    private readonly FixedPairManifoldSlot[] m_slots = new FixedPairManifoldSlot[Capacity];
-    private readonly bool[] m_claimed = new bool[Capacity];
+    private SlotArray m_slots;
+
+    [System.Runtime.CompilerServices.InlineArray(length: Capacity)]
+    private struct SlotArray {
+        private FixedPairManifoldSlot m_element;
+    }
 
     /// <summary>Gets the slot at an index.</summary>
     /// <param name="index">The slot index, below <see cref="Capacity"/>.</param>
     /// <returns>A reference to the slot.</returns>
+    [System.Diagnostics.CodeAnalysis.UnscopedRef]
     public ref FixedPairManifoldSlot this[int index] => ref m_slots[index];
+    /// <summary>Gets every slot, in index order.</summary>
+    [System.Diagnostics.CodeAnalysis.UnscopedRef]
+    public Span<FixedPairManifoldSlot> All => m_slots;
 
     /// <summary>Gets the number of slots associated with a candidate on the most recent association.</summary>
+    [System.Diagnostics.CodeAnalysis.UnscopedRef]
     public int ActiveCount => FixedManifoldSlotCore.ActiveCount<FixedPairManifoldSlot, FixedTwoBodyContact>(slots: m_slots);
     /// <summary>Gets whether any slot holds a live association.</summary>
-    public bool AnyOccupied {
+    public readonly bool AnyOccupied {
         get {
             for (var index = 0; (index < Capacity); ++index) {
                 if (m_slots[index].Occupied) {
@@ -195,13 +205,16 @@ public sealed class FixedPairManifoldSlotTable {
     /// <summary>Associates one step's candidates — already filtered to this pair, oriented from its A body toward its B
     /// body and in canonical order — into slots.</summary>
     /// <param name="candidates">The pair's candidates for the step.</param>
-    public void Associate(List<FixedTwoBodyContact> candidates) =>
+    public void Associate(List<FixedTwoBodyContact> candidates) {
+        Span<bool> claimed = stackalloc bool[Capacity];
+
         FixedManifoldSlotCore.Associate<FixedPairManifoldSlot, FixedTwoBodyContact>(
             candidates: candidates,
-            claimed: m_claimed,
+            claimed: claimed,
             idleStepBudget: IdleStepBudget,
             slots: m_slots
         );
+    }
     /// <summary>Clears every slot.</summary>
-    public void Clear() => Array.Clear(array: m_slots);
+    public void Clear() => ((Span<FixedPairManifoldSlot>)m_slots).Clear();
 }

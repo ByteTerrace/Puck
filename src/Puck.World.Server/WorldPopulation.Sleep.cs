@@ -133,9 +133,9 @@ public sealed partial class WorldPopulation {
         m_wakingIsland = true;
         if (m_sleepingBodies.Contains(item: index)) { WakeIsland(rootPlusOne: m_entries[index].Body!.RigidSleepRootPlusOne); }
         if (m_entries[index].Body is { } body) {
-            foreach (var contact in body.RigidContacts) {
-                if ((contact.Partner >= 0) && m_sleepingBodies.Contains(item: contact.Partner)) {
-                    WakeIsland(rootPlusOne: m_entries[contact.Partner].Body!.RigidSleepRootPlusOne);
+            foreach (var partner in body.RigidContactPartners) {
+                if ((partner >= 0) && m_sleepingBodies.Contains(item: partner)) {
+                    WakeIsland(rootPlusOne: m_entries[partner].Body!.RigidSleepRootPlusOne);
                 }
             }
         }
@@ -205,17 +205,16 @@ public sealed partial class WorldPopulation {
             var member = m_island[cursor];
 
             if (m_entries[member].Body is { } body) {
-                foreach (var contact in body.RigidContacts) {
-                    if ((contact.Partner >= 0) && contact.Manifold.Slots.AnyOccupied &&
-                        (m_entries[contact.Partner] is { Active: true, Body: { IsRigid: true } }) && m_islandVisited.Add(item: contact.Partner)) {
-                        m_island.Add(item: contact.Partner);
+                foreach (var partner in body.RigidContactPartners) {
+                    if ((partner >= 0) && (m_entries[partner] is { Active: true, Body: { IsRigid: true } }) && m_islandVisited.Add(item: partner)) {
+                        m_island.Add(item: partner);
                     }
                 }
             }
             if ((member < m_rigidContactReferrers.Length) && (m_rigidContactReferrers[member] is { } referrers)) {
                 foreach (var owner in referrers) {
                     if ((m_entries[owner] is { Active: true, Body: { IsRigid: true } ownerBody }) && !m_islandVisited.Contains(item: owner) &&
-                        (FindRigidContact(body: ownerBody, partner: member) is { } contact) && contact.Manifold.Slots.AnyOccupied) {
+                        ownerBody.HasRigidContact(partner: member)) {
                         m_islandVisited.Add(item: owner);
                         m_island.Add(item: owner);
                     }
@@ -415,17 +414,21 @@ public sealed partial class WorldPopulation {
         }
         // A body whose contact partner did not survive the restore (a retired remote human) has lost that contact: the
         // contact is released, and a sleeper holding it wakes.
+        Span<int> gone = stackalloc int[(WorldBodyContactPolicy.MaximumPairsPerBody + 1)];
+
         for (var index = 0; (index < Capacity); index++) {
             if (m_entries[index] is not { Active: true, Body: { } owner }) { continue; }
             var lost = false;
+            var goneCount = 0;
 
-            for (var position = (owner.RigidContacts.Count - 1); (position >= 0); position--) {
-                var partner = owner.RigidContacts[position].Partner;
-
-                if ((partner >= 0) && (m_entries[partner] is not { Active: true, Body: not null })) {
-                    owner.ReleaseRigidContactAt(position: position);
-                    lost = true;
+            foreach (var partner in owner.RigidContactPartners) {
+                if ((partner >= 0) && (m_entries[partner] is not { Active: true, Body: not null }) && (goneCount < gone.Length)) {
+                    gone[goneCount++] = partner;
                 }
+            }
+            foreach (var partner in gone[..goneCount]) {
+                owner.ReleaseRigidContact(partner: partner);
+                lost = true;
             }
             if (lost && m_sleepingBodies.Contains(item: index)) { WakeBodyIsland(index: index); }
         }

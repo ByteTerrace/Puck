@@ -285,6 +285,9 @@ public sealed partial class WorldBody {
         m_programSection = new VersionedRecord<BodyProgramSection>(binding: slot, value: BodyProgramSection.Initial);
         m_tapeSection = new VersionedRecord<BodyTapeSection>(binding: slot, value: BodyTapeSection.Empty);
         m_motionRecency = new VersionedArray<ulong>(binding: slot);
+        // The contacts are the population's to write, between steps: they note the same slot through a binding of
+        // their own, which no step's restore point puts back.
+        m_contacts = new VersionedArray<WorldRigidContactSlot>(binding: new SlotBinding());
         m_configuration = new Versioned<BodyContactConfiguration>(binding: slot, value: BodyContactConfiguration.Initial);
         m_action = new Versioned<BodyActionSection>(binding: slot);
         m_inputImages = new VersionedRecord<BodyInputImagesSection>(binding: slot);

@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using Puck.Abstractions.Memory;
 using Puck.Networking;
 
 namespace Puck.World.Server;
@@ -13,7 +12,7 @@ public sealed partial class WorldBody {
     private ulong[]? m_viewLaneRecency;
     private ulong[]? m_viewMotionRecency;
     private long[]? m_viewRegisters;
-    private WorldRigidContactSlotImage[] m_viewContacts = [];
+    private WorldRigidContactSlot[]? m_viewContacts;
     private WorldRegisterWriteImage[]? m_viewRegisterWrites;
 
     // The sections behind holders, one bit per WorldContinuationSectionKind: what HeldDigests digests and a fold's
@@ -31,7 +30,8 @@ public sealed partial class WorldBody {
         (1U << ((int)WorldContinuationSectionKind.DurableInput)) |
         (1U << ((int)WorldContinuationSectionKind.ScriptActors)) |
         (1U << ((int)WorldContinuationSectionKind.Tape)) |
-        (1U << ((int)WorldContinuationSectionKind.Program));
+        (1U << ((int)WorldContinuationSectionKind.Program)) |
+        (1U << ((int)WorldContinuationSectionKind.Contacts));
 
     /// <summary>Captures this body's sections, read live. A capture owns every table it holds. A view's tables are
     /// the body's own live storage, or scratch the body reuses for the ones that need assembling, so a view allocates
@@ -48,6 +48,10 @@ public sealed partial class WorldBody {
             sections = default;
         } else {
             var motionRecency = Assembled(alias: alias, length: m_motionRecency.Count, scratch: ref m_viewMotionRecency);
+            var contacts = Assembled(alias: alias, length: m_contacts.Count, scratch: ref m_viewContacts);
+
+            m_contacts.Read.CopyTo(destination: contacts);
+            sections.Contacts = new(Slots: contacts);
             var laneRecency = Assembled(alias: alias, length: m_laneRecency.Count, scratch: ref m_viewLaneRecency);
             var registerWrites = Assembled(alias: alias, length: m_registerWrites.Count, scratch: ref m_viewRegisterWrites);
 
@@ -68,12 +72,6 @@ public sealed partial class WorldBody {
             sections.Tape = Tape;
             sections.Program = Program;
         }
-
-        var occupied = CountRigidContactSlots();
-        var contacts = alias ? ArrayCapacity.EnsureScratch(ref m_viewContacts, occupied) : (occupied == 0 ? [] : new WorldRigidContactSlotImage[occupied]);
-
-        CopyRigidContactImages(destination: contacts);
-        sections.Contacts = new(Slots: contacts.AsMemory(length: occupied, start: 0));
 
         var registerImage = Assembled(alias: alias, length: m_actionStateDefinitions.Length, scratch: ref m_viewRegisters);
 
@@ -139,6 +137,10 @@ public sealed partial class WorldBody {
         );
         digests[((int)WorldContinuationSectionKind.Program)] = m_programSection.Digest<ContinuationSectionCodec<BodyProgramSection>, WireWriter>(
             work: ref work[((int)WorldContinuationSectionKind.Program)],
+            writer: writer
+        );
+        digests[((int)WorldContinuationSectionKind.Contacts)] = m_contacts.Digest<ContinuationTableCodec<BodyContactsSection, WorldRigidContactSlot>, WireWriter>(
+            work: ref work[((int)WorldContinuationSectionKind.Contacts)],
             writer: writer
         );
         return HeldSections;

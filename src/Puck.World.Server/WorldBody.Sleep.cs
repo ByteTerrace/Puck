@@ -26,6 +26,7 @@ public sealed partial class WorldBody {
         m_populationIndex = index;
         m_population = population;
         m_action.Binding.Bind(notes: population?.SlotNotes, slot: index);
+        m_contacts.Binding.Bind(notes: population?.SlotNotes, slot: index);
     }
     internal void ParkRigidIsland(int rootPlusOne, ulong contactFieldVersion) {
         ClocksEdit.RigidSleepRootPlusOne = rootPlusOne;

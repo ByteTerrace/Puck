@@ -20,7 +20,6 @@ namespace Puck.World.Server;
 internal sealed class WorldContinuationMemo {
     /// <summary>The sections the memo digests, one bit per <see cref="WorldContinuationSectionKind"/>.</summary>
     internal const uint Sections =
-        (1U << ((int)WorldContinuationSectionKind.Contacts)) |
         (1U << ((int)WorldContinuationSectionKind.Admission)) |
         (1U << ((int)WorldContinuationSectionKind.Designations)) |
         (1U << ((int)WorldContinuationSectionKind.Producer)) |
@@ -31,7 +30,6 @@ internal sealed class WorldContinuationMemo {
 
     // A section with no padding between its fields compares by raw bytes; one whose bools, nullables or narrow fields
     // leave padding compares by its own equality, since a fold's view does not promise what its padding holds.
-    private readonly VersionedArray<WorldRigidContactSlotImage> m_contacts;
     private readonly VersionedArray<WorldTargetDesignation> m_designations;
     private readonly VersionedRecord<EntryProducerSection> m_producer;
     private readonly VersionedRecord<EntrySteeringSection> m_steering;
@@ -57,7 +55,6 @@ internal sealed class WorldContinuationMemo {
     internal WorldContinuationMemo() {
         var binding = new SlotBinding();
 
-        m_contacts = new(binding: binding);
         m_designations = new(binding: binding);
         m_producer = new(binding: binding);
         m_steering = new(binding: binding);
@@ -81,17 +78,12 @@ internal sealed class WorldContinuationMemo {
     /// <param name="checkedNotes">The notes to verify cached digests against when checked mode is on.</param>
     /// <returns><see cref="Sections"/>: the sections whose digests were written.</returns>
     internal uint Digest(ref WorldPopulationEntryCheckpoint image, WireWriter writer, Span<ulong> digests, Span<SectionDigestWork> work, SlotNotes? checkedNotes = null) {
-        WriteIfChanged(elements: image.Body.Contacts.Slots.Span, holder: m_contacts);
         WriteIfChanged(elements: image.Designations.Targets.Span, holder: m_designations);
         m_producer.Write = image.Producer;
         m_steering.Write = image.Steering;
         m_cadence.Write = image.Cadence;
         m_navigation.Write = image.Navigation;
         WriteIfChanged(elements: image.Route.Path.Span, holder: m_route);
-        digests[((int)WorldContinuationSectionKind.Contacts)] = m_contacts.Digest<ContinuationTableCodec<BodyContactsSection, WorldRigidContactSlotImage>, WireWriter>(
-            work: ref work[((int)WorldContinuationSectionKind.Contacts)],
-            writer: writer
-        );
         digests[((int)WorldContinuationSectionKind.Admission)] = DigestAdmission(
             admission: in image.Admission,
             checkedNotes: checkedNotes,
