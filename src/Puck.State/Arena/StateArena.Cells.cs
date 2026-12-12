@@ -7,6 +7,7 @@ public sealed partial class StateArena {
     /// <param name="rowOrdinal">The row's catalog ordinal.</param>
     /// <returns>The live cell count; zero for a host-owned row.</returns>
     public int CellCount(int rowOrdinal) {
+        Admit(rowOrdinal: rowOrdinal);
         if (!TryRowLayout(
             layout: out var layout,
             rowOrdinal: rowOrdinal
@@ -61,6 +62,7 @@ public sealed partial class StateArena {
     /// <param name="value">The cell's value on success; otherwise the carrier holding no case.</param>
     /// <returns><see langword="true"/> when the row holds the cell.</returns>
     public bool TryRead(int rowOrdinal, CellKey key, out CellValue value) {
+        Admit(rowOrdinal: rowOrdinal);
         if (
             TryCellSlot(
             key: key,
@@ -92,6 +94,7 @@ public sealed partial class StateArena {
     /// <returns><see langword="true"/> when the position holds a cell.</returns>
     /// <exception cref="InvalidOperationException">The row belongs to a pool; use a handle or held-cell cursor.</exception>
     public bool TryReadAt(int rowOrdinal, int position, out CellValue value) {
+        Admit(rowOrdinal: rowOrdinal);
         RequirePositionalRow(rowOrdinal: rowOrdinal);
         if (
             TryRowLayout(
@@ -124,12 +127,16 @@ public sealed partial class StateArena {
     /// <remarks>Visits every stored row shape without allocating or minting names. Ring traversal uses physical
     /// slot order; <see cref="ReadWord(int, in ArenaTime, Span{long}, int)"/> supplies chronological history instead.
     /// Structural edits and relayout invalidate an active cursor; snapshot keys before changing membership.</remarks>
-    public bool TryNextCell(int rowOrdinal, ref int cursor, out CellKey key) => TryNextSlot(
-        cursor: ref cursor,
-        key: out key,
-        rowOrdinal: rowOrdinal,
-        slot: out _
-    );
+    public bool TryNextCell(int rowOrdinal, ref int cursor, out CellKey key) {
+        Admit(rowOrdinal: rowOrdinal);
+
+        return TryNextSlot(
+            cursor: ref cursor,
+            key: out key,
+            rowOrdinal: rowOrdinal,
+            slot: out _
+        );
+    }
     /// <summary>Visits the next held cell exactly as <see cref="TryNextCell"/> does and reads its live number from the
     /// slot the walk found, the answer <see cref="TryReadLiveNumber"/> gives for the returned key without resolving
     /// that key back to its slot.</summary>
@@ -141,6 +148,7 @@ public sealed partial class StateArena {
     /// <returns><see langword="true"/> when another held cell exists; a <see cref="CellKind.Text"/> or
     /// <see cref="CellKind.Vector"/> row holds no number and answers <see langword="false"/> at once.</returns>
     public bool TryNextLiveNumber(int rowOrdinal, ref int cursor, in ArenaTime time, out CellKey key, out long value) {
+        Admit(rowOrdinal: rowOrdinal);
         value = 0L;
         if ((((uint)rowOrdinal) < ((uint)m_layout.RowCount)) && (m_layout[rowOrdinal].Kind is (CellKind.Text or CellKind.Vector))) {
             key = default;
@@ -209,6 +217,7 @@ public sealed partial class StateArena {
     /// them is taken as touched; what was appended before the answer is then incomplete.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="keys"/> is <see langword="null"/>.</exception>
     public bool TryCollectOpenKeys(ReadOnlySpan<int> rows, List<CellKey> keys, bool ignoreOrder = false) {
+        Admit(rows: rows);
         ArgumentNullException.ThrowIfNull(argument: keys);
         if (rows.IsEmpty) { return true; }
 
@@ -262,6 +271,7 @@ public sealed partial class StateArena {
     /// <returns><see langword="true"/> when the position carries a key.</returns>
     /// <exception cref="InvalidOperationException">The row belongs to a pool; use a handle or held-cell cursor.</exception>
     public bool TryKeyAt(int rowOrdinal, int position, out CellKey key) {
+        Admit(rowOrdinal: rowOrdinal);
         RequirePositionalRow(rowOrdinal: rowOrdinal);
         Visit(lanes: 1L);
         if (TryRowLayout(
@@ -305,6 +315,7 @@ public sealed partial class StateArena {
     /// <param name="slot">The cell slot on success; otherwise <c>-1</c>.</param>
     /// <returns><see langword="true"/> when the key addresses a slot of the row.</returns>
     public bool TryCellSlot(int rowOrdinal, CellKey key, out int slot) {
+        Admit(rowOrdinal: rowOrdinal);
         slot = -1;
 
         if (((uint)rowOrdinal) >= ((uint)m_layout.RowCount)) {
@@ -368,6 +379,7 @@ public sealed partial class StateArena {
     /// <param name="reason">Why the write was refused, or empty on success.</param>
     /// <returns><see langword="true"/> when the write was admitted and stored.</returns>
     public bool TryWrite(int rowOrdinal, CellKey key, long operand, StateWriteKind write, out string reason) {
+        Admit(rowOrdinal: rowOrdinal);
         if ((m_poolMutationDepth == 0) && m_catalog.IsPoolRow(rowOrdinal: rowOrdinal)) {
             reason = $"row '{RowName(rowOrdinal: rowOrdinal)}' is owned by a state pool";
             return false;
@@ -446,6 +458,7 @@ public sealed partial class StateArena {
     /// <param name="reason">Why the write was refused, or empty on success.</param>
     /// <returns><see langword="true"/> when the write was admitted and stored.</returns>
     public bool TryWrite(int rowOrdinal, CellKey key, CellValue value, out string reason) {
+        Admit(rowOrdinal: rowOrdinal);
         if ((m_poolMutationDepth == 0) && m_catalog.IsPoolRow(rowOrdinal: rowOrdinal)) {
             reason = $"row '{RowName(rowOrdinal: rowOrdinal)}' is owned by a state pool";
             return false;
@@ -518,6 +531,7 @@ public sealed partial class StateArena {
     /// <param name="reason">Why the write was refused, or empty on success.</param>
     /// <returns><see langword="true"/> when the write was admitted and stored.</returns>
     public bool TryWriteText(int rowOrdinal, CellKey key, string text, out string reason) {
+        Admit(rowOrdinal: rowOrdinal);
         if (!TryWritableSlot(
             key: key,
             reason: out reason,

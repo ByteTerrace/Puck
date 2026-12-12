@@ -603,13 +603,22 @@ public sealed partial class StateArena {
     public void Commit(int mark) {
         m_journal.EnsureCloses(mark: mark);
 
-        if (m_journal.Scopes == 1) {
-            SettleVersions(mark: mark);
-            RetainCommittedEntries(mark: mark);
-            WindowCommitted(mark: mark);
-        }
+        // Closing a scope names no row and answers nothing, and settling reaches every row the scope wrote and every
+        // row derived from one, so it runs with the fence lifted.
+        var admitted = m_admitted;
 
-        m_journal.CommitScope(mark: mark);
+        m_admitted = null;
+        try {
+            if (m_journal.Scopes == 1) {
+                SettleVersions(mark: mark);
+                RetainCommittedEntries(mark: mark);
+                WindowCommitted(mark: mark);
+            }
+
+            m_journal.CommitScope(mark: mark);
+        } finally {
+            m_admitted = admitted;
+        }
     }
     /// <summary>Returns a row's generation: a counter that moves on every mutation of the row, including a no-op
     /// write and a rewind, and on every mutation of a row its clock nests on (<see cref="StateCatalog.NestedClocks"/>),
@@ -617,13 +626,21 @@ public sealed partial class StateArena {
     /// numbers at fixed clocks, invalidates on it.</summary>
     /// <param name="rowOrdinal">The row's catalog ordinal.</param>
     /// <returns>The generation.</returns>
-    public ulong RowGeneration(int rowOrdinal) => m_rowGenerations[rowOrdinal];
+    public ulong RowGeneration(int rowOrdinal) {
+        Admit(rowOrdinal: rowOrdinal);
+
+        return m_rowGenerations[rowOrdinal];
+    }
     /// <summary>Returns a row's version: a counter that moves only when a commit leaves the row's bytes different
     /// from what they held when the outermost scope opened, so two reads taken at the same version prove the row's
     /// content unchanged.</summary>
     /// <param name="rowOrdinal">The row's catalog ordinal.</param>
     /// <returns>The version.</returns>
-    public ulong RowVersion(int rowOrdinal) => m_rowVersions[rowOrdinal];
+    public ulong RowVersion(int rowOrdinal) {
+        Admit(rowOrdinal: rowOrdinal);
+
+        return m_rowVersions[rowOrdinal];
+    }
     /// <summary>Flags every row the open scopes have written. <see cref="RowVersion"/> settles when the outermost
     /// scope commits, so until then this is what says which rows may differ from what it last proved.</summary>
     /// <param name="rows">One flag per catalog ordinal; a written row's flag is set and no flag is cleared.</param>
@@ -674,6 +691,18 @@ public sealed partial class StateArena {
     /// innermost one.</exception>
     public void Rewind(int mark) {
         m_journal.EnsureCloses(mark: mark);
+
+        // As Commit: a rewind names no row and answers nothing, and restores every row the scope wrote.
+        var admitted = m_admitted;
+
+        m_admitted = null;
+        try {
+            RewindScope(mark: mark);
+        } finally {
+            m_admitted = admitted;
+        }
+    }
+    private void RewindScope(int mark) {
         m_journal.UndoParticipants();
 
         var epoch = ++m_reindexEpoch;
@@ -896,7 +925,11 @@ public sealed partial class StateArena {
     /// the same cells in the same order. No two moves, of any row, give the same value.</summary>
     /// <param name="rowOrdinal">The row's catalog ordinal.</param>
     /// <returns>The structure version; zero for a row no such commit has reached.</returns>
-    public ulong RowStructureVersion(int rowOrdinal) => ((((uint)rowOrdinal) < ((uint)m_rowStructures.Length)) ? m_rowStructures[rowOrdinal] : 0UL);
+    public ulong RowStructureVersion(int rowOrdinal) {
+        Admit(rowOrdinal: rowOrdinal);
+
+        return ((((uint)rowOrdinal) < ((uint)m_rowStructures.Length)) ? m_rowStructures[rowOrdinal] : 0UL);
+    }
 
     private bool[] m_deliveryRows = [];
 

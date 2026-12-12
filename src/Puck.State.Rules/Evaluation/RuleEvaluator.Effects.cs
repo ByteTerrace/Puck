@@ -124,6 +124,10 @@ public sealed partial class RuleEvaluator {
             throw;
         }
 
+        if (m_host.Arena.FenceFaulted) {
+            proposed = Step.Faulted;
+        }
+
         return Commit(
             applied: ref applied,
             firing: in firing,
@@ -156,8 +160,15 @@ public sealed partial class RuleEvaluator {
                 return RuleOutcome.Idle;
             case FiringDecision.Fires:
                 break;
-            default:
-                m_host.RewindStateTransaction(mark: mark);
+            default: {
+                    var rewinding = LiftFence();
+
+                    try {
+                        m_host.RewindStateTransaction(mark: mark);
+                    } finally {
+                        RestoreFence(lifted: rewinding);
+                    }
+                }
                 DiscardQueued(from: queued);
                 applied = false;
 
@@ -170,7 +181,16 @@ public sealed partial class RuleEvaluator {
         var tick = firing.Tick;
 
         m_firingsRun++;
-        m_commitArenaOnly = m_host.CommitStateTransaction(mark: mark);
+
+        // The host's own books at a commit (its publication, a document it installs, its facts' versions) are kept with
+        // the fence lifted (LiftFence); each arm is delivered under it, as the rule's own work.
+        var lifted = LiftFence();
+
+        try {
+            m_commitArenaOnly = m_host.CommitStateTransaction(mark: mark);
+        } finally {
+            RestoreFence(lifted: lifted);
+        }
 
         // An arm is the only work during rule evaluation that changes host state (a pose, a spawn, an install), so a
         // firing that queued one brings the host's fact versions up to date once its arms are delivered; arena writes
@@ -187,11 +207,16 @@ public sealed partial class RuleEvaluator {
         // delivery. Every firing reads the queue from its own mark up, so an arm left below it would never
         // fire again and never leave: the queue is emptied however the firing ends.
         try {
-            m_host.Committed(scope: mark);
+            lifted = LiftFence();
+            try {
+                m_host.Committed(scope: mark);
 
-            if (QueuedTransactional(from: queued)) {
-                m_host.CommitTransactional(firing: in firing);
-                applied = true;
+                if (QueuedTransactional(from: queued)) {
+                    m_host.CommitTransactional(firing: in firing);
+                    applied = true;
+                }
+            } finally {
+                RestoreFence(lifted: lifted);
             }
 
             for (var index = queued; (index < m_deferred.Count); index++) {
@@ -233,7 +258,12 @@ public sealed partial class RuleEvaluator {
         } finally {
             DiscardQueued(from: queued);
             if (armed) {
-                m_host.RefreshFacts();
+                lifted = LiftFence();
+                try {
+                    m_host.RefreshFacts();
+                } finally {
+                    RestoreFence(lifted: lifted);
+                }
             }
         }
 

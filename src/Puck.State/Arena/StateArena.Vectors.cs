@@ -11,6 +11,7 @@ public sealed partial class StateArena {
     /// <summary>Reads live vector bytes and, when requested, their exact squared norm.</summary>
     /// <remarks>The borrowed memory aliases the arena until its next write, rewind, or relayout.</remarks>
     public bool TryReadVectorMemory(int rowOrdinal, CellKey key, bool withNorm, out ReadOnlyMemory<sbyte> components, out int norm) {
+        Admit(rowOrdinal: rowOrdinal);
         norm = 0;
         if (!TryRowLayout(layout: out var layout, rowOrdinal: rowOrdinal) ||
             (layout.Kind != CellKind.Vector) ||
@@ -53,6 +54,7 @@ public sealed partial class StateArena {
     /// <returns><see langword="true"/> when the row holds the vector cell.</returns>
     /// <remarks>The span aliases the arena's storage: consume it before the next write, rewind, or relayout.</remarks>
     public bool TryReadVector(int rowOrdinal, CellKey key, out ReadOnlySpan<sbyte> components) {
+        Admit(rowOrdinal: rowOrdinal);
         if (
             TryRowLayout(
             layout: out var layout,
@@ -85,6 +87,7 @@ public sealed partial class StateArena {
     /// <param name="reason">Why the write was refused, or empty on success.</param>
     /// <returns><see langword="true"/> when the write was admitted and stored.</returns>
     public bool TryWriteVector(int rowOrdinal, CellKey key, ReadOnlySpan<sbyte> components, out string reason) {
+        Admit(rowOrdinal: rowOrdinal);
         if (!TryWritableSlot(
             key: key,
             reason: out reason,

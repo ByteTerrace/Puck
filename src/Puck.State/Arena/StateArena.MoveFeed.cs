@@ -55,6 +55,7 @@ public sealed partial class StateArena {
     /// unreported; a row no reader watches is not reported.</summary>
     /// <param name="rowOrdinal">The row's catalog ordinal; an ordinal the layout does not carry is ignored.</param>
     public void WatchCellMoves(int rowOrdinal) {
+        Admit(rowOrdinal: rowOrdinal);
         if (((uint)rowOrdinal) < ((uint)m_cellMoveWatched.Length)) {
             m_cellMoveWatched[rowOrdinal] = true;
         }
@@ -93,7 +94,13 @@ public sealed partial class StateArena {
             return false;
         }
         for (var at = since; (at < sequence); at++) {
-            into.Add(item: moves[(at & (moves.Length - 1))]);
+            var move = moves[(at & (moves.Length - 1))];
+
+            // The feed carries every watched row's moves, and a reader keeps its own row's alone, so a fenced arena
+            // leaves out the moves of rows its fence withholds.
+            if ((m_admitted is not { } admitted) || Puck.Maths.BitWords.Contains(index: move.Row, words: admitted)) {
+                into.Add(item: move);
+            }
         }
 
         return true;

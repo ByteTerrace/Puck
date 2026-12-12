@@ -30,6 +30,7 @@ public sealed partial class StateArena {
     /// <param name="start">The position the word starts at; a ring ignores it.</param>
     /// <returns>The word: the filled prefix of <paramref name="word"/>.</returns>
     public ReadOnlySpan<long> ReadWord(int rowOrdinal, int attributeOrdinal, in ArenaTime time, Span<long> word, int start = 0) {
+        Admit(first: rowOrdinal, second: attributeOrdinal);
         var first = Math.Max(
             val1: 0,
             val2: start
@@ -104,6 +105,7 @@ public sealed partial class StateArena {
     /// ring slot or a board cell; every other row answers its live value through
     /// <see cref="TryReadLiveNumberAt(int, int, in ArenaTime, out long)"/>.</remarks>
     public bool TryReadRawAt(int rowOrdinal, int position, out long raw) {
+        Admit(rowOrdinal: rowOrdinal);
         RequirePositionalRow(rowOrdinal: rowOrdinal);
         if (
             TryRowLayout(

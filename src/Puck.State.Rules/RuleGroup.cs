@@ -83,7 +83,13 @@ public static class RuleGroupCapacity {
 /// <param name="Locals">The locals the trigger's expression keys minted, in evaluation order. The trigger's
 /// local keys address these slots, so whoever evaluates the trigger evaluates these first.</param>
 /// <param name="Undo">The resolved retained turn plan, or <see langword="null"/>.</param>
-public sealed record CompiledRuleGroup(string Name, RuleGroupShape Shape, int[] Members, RuleGroupStepPolicy[] Policies, int[] WriteRows, CellSet WriteSet, int Passes, CompiledGate Trigger, int TerminalStep, string Describe, RuleNeeds Needs, CompiledRuleLocal[] Locals, ArenaUndoPlan? Undo = null);
+public sealed record CompiledRuleGroup(string Name, RuleGroupShape Shape, int[] Members, RuleGroupStepPolicy[] Policies, int[] WriteRows, CellSet WriteSet, int Passes, CompiledGate Trigger, int TerminalStep, string Describe, RuleNeeds Needs, CompiledRuleLocal[] Locals, ArenaUndoPlan? Undo = null) {
+    /// <summary>Gets the fence the group's every evaluation runs under (<see cref="ArenaFence"/>), or
+    /// <see langword="null"/> when no member decides for an audience: the join of every such member's
+    /// (<see cref="RuleAudience.Every"/>), since the trigger arms every member, a staged cursor reaches a step only once
+    /// the steps before it commit, and a fixpoint pass repeats while any member's writes move.</summary>
+    public ArenaFence? Fence { get; init; }
+}
 public static partial class RuleCompiler {
     /// <summary>Compiles every declared rule group against an already-compiled rule array, checking that each
     /// claims a unique, unreserved name, names only declared rules, and claims no rule another group claims.</summary>
@@ -161,6 +167,10 @@ public static partial class RuleCompiler {
             if (!undoNames.Contains(item: rewinds[0].Group)) {
                 throw new RuleException(detail: $"rewindGroup names '{rewinds[0].Group}', which is not an undo-enabled group", refusal: RuleRefusal.RuleGroupMalformed, ruleName: rule.Name);
             }
+            // A rewind restores the group's rows from the turns it kept, so they are the rows it writes, and a rule
+            // deciding for an audience is judged over them once they are known.
+            rewinds[0].Rows = compiled.Single(predicate: group => (group.Name == rewinds[0].Group)).Undo!.Rows;
+            rule.Audience?.Require(context: context, rule: rule);
         }
 
         var plans = compiled.Where(predicate: group => (group.Undo is not null)).Select(selector: group => group.Undo!).ToArray();
@@ -326,7 +336,7 @@ public static partial class RuleCompiler {
         var needs = context.Needs.Build();
 
         context.ClearScope();
-        RequireMembersWithinAudience(context: context, locals: locals, members: members, name: name, rules: rules, trigger: trigger);
+        var fence = RequireMembersWithinAudience(context: context, locals: locals, members: members, name: name, rules: rules, trigger: trigger, undo: undo);
 
         return new CompiledRuleGroup(
             Locals: locals,
@@ -344,31 +354,43 @@ public static partial class RuleCompiler {
             WriteRows: [.. writeRows],
             WriteSet: WriteSetOf(rows: writeRows, width: context.Catalog.Descriptors.Count),
             Undo: undo
-        );
+        ) { Fence = fence };
     }
     // A group decides when its members run: its trigger arms them, a staged cursor reaches a step only once the steps
-    // before it commit, and a fixpoint pass repeats while any member's writes move. So a member deciding for an audience
-    // (CompiledRule.Audience) rests on the trigger, its locals and every member's decisions (RuleDataflow.CollectDecisions),
-    // each binding on all of them.
-    private static void RequireMembersWithinAudience(int[] members, IReadOnlyList<CompiledRule> rules, CompiledGate trigger, CompiledRuleLocal[] locals, string name, RuleCompileContext context) {
-        if (!Array.Exists(array: members, match: member => (rules[member].Audience is not null))) {
-            return;
+    // before it commit, a fixpoint pass repeats while any member's writes move, and an undo turn is kept by what its rows
+    // held. So a member deciding for an audience (CompiledRule.Audience) rests on the trigger, its locals, the undo rows
+    // and every member's accesses (RuleDataflow.CollectDecisions), each binding on all of them: the whole group runs
+    // under the join of its members' fences, which is returned, and what the compiled forms already show reaching past
+    // it is refused here.
+    private static ArenaFence? RequireMembersWithinAudience(int[] members, IReadOnlyList<CompiledRule> rules, CompiledGate trigger, CompiledRuleLocal[] locals, ArenaUndoPlan? undo, string name, RuleCompileContext context) {
+        var fences = new List<ArenaFence>();
+
+        foreach (var member in members) {
+            if (rules[member].Audience is { } audience) {
+                fences.Add(item: audience.Every);
+            }
+        }
+        if (fences.Count == 0) {
+            return null;
         }
 
         var reads = new List<CellAccess>();
 
         RuleDataflow.CollectGate(gate: trigger, into: reads);
         foreach (var local in locals) { reads.AddRange(collection: local.Reads); }
-        foreach (var member in members) { RuleDataflow.CollectDecisions(catalog: context.Catalog, into: reads, rule: rules[member]); }
+        foreach (var member in members) { RuleDataflow.CollectDecisions(into: reads, rule: rules[member]); }
+        foreach (var row in (undo?.Rows ?? [])) { reads.Add(item: new CellAccess(Key: default, RowOrdinal: row)); }
         foreach (var member in members) {
             rules[member].Audience?.Require(
                 context: context,
                 coupled: true,
                 reads: reads,
                 ruleName: rules[member].Name,
-                through: $"; group '{name}' runs it, so it rests on what arms the group and on every member's reads"
+                through: $"; group '{name}' runs it, so it rests on what arms the group and on every member's reads and writes"
             );
         }
+
+        return ArenaFence.Join(fences: fences, name: $"group '{name}'");
     }
     private static CellSet WriteSetOf(IEnumerable<int> rows, int width) {
         var set = CellSet.Empty(length: width);

@@ -30,6 +30,7 @@ public sealed partial class StateArena {
     /// <exception cref="InvalidOperationException">A row names a topology, space, or capacity the arena cannot lay
     /// out.</exception>
     public bool TryRelayout(StateCatalog catalog, IStateSection? section, in ArenaTime time, out string reason) {
+        AdmitStore();
         ArgumentNullException.ThrowIfNull(argument: catalog);
 
         // A journal position names a column index, and a relayout moves every index, so an open scope could no
@@ -98,6 +99,7 @@ public sealed partial class StateArena {
     /// must be built from the same <see cref="ArenaOptions"/>, or the narrower lane bounds the copy.</remarks>
     /// <exception cref="ArgumentNullException"><paramref name="target"/> is <see langword="null"/>.</exception>
     public void CopyLanesTo(StateArena target) {
+        AdmitStore();
         ArgumentNullException.ThrowIfNull(argument: target);
 
         CarryLanes(target: target);
@@ -201,6 +203,7 @@ public sealed partial class StateArena {
         Array.Fill(m_deliveryRows, true);
         if (m_cellMoveWatched.Length != source.m_layout.RowCount) { Array.Resize(array: ref m_cellMoveWatched, newSize: source.m_layout.RowCount); }
         m_rows = source.m_rows;
+        ForgetFenceMasks();
         m_restrictingZones = source.m_restrictingZones;
         m_slotOfKey = source.m_slotOfKey;
         m_texts = source.m_texts;

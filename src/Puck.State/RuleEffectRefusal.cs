@@ -38,4 +38,10 @@ public enum RuleEffectRefusal : byte {
     /// <summary>A vector <c>mean</c> admits no candidate cell, or its candidates sum to the zero vector.</summary>
     [Refusal(door: "state.rule.fire", condition: "a vector mean admits no candidate, or its candidates sum to zero", kind: RefusalKind.Verdict)]
     VectorMeanEmpty,
+
+    /// <summary>An evaluation of a rule deciding for an audience (<c>audience:</c>) asked the arena for a row its readers
+    /// are withheld (<see cref="ArenaFence"/>). The evaluation decided nothing: its firing rewinds and its latch keeps
+    /// the verdict it last held.</summary>
+    [Refusal(door: "state.rule.fire", condition: "an evaluation playing for an audience asks for a row its readers are withheld", kind: RefusalKind.Verdict)]
+    WithheldFromAudience,
 }

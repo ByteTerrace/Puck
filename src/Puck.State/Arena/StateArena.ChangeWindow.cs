@@ -47,12 +47,16 @@ public sealed partial class StateArena {
         }
 
         m_windowOpen = false;
-        var changed = WindowDiffers(rows: rows);
+        try {
+            // The answer is what the rows held, so a fence judges them; a refusal closes the window all the same.
+            Admit(rows: rows);
 
-        // A closed window holds no entries, so no change of room re-addresses or prices what it no longer reads.
-        m_windowEntries.Clear();
-        m_windowOpaqueRows.Clear();
-        return changed;
+            return WindowDiffers(rows: rows);
+        } finally {
+            // A closed window holds no entries, so no change of room re-addresses or prices what it no longer reads.
+            m_windowEntries.Clear();
+            m_windowOpaqueRows.Clear();
+        }
     }
     private bool WindowDiffers(CellSet rows) {
         foreach (var row in m_windowOpaqueRows) {

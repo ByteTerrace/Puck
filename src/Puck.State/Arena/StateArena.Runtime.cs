@@ -5,26 +5,39 @@ public sealed partial class StateArena {
     /// <summary>Returns a draw site's cursor: how many samples it has ever consumed.</summary>
     /// <param name="rowOrdinal">The row's catalog ordinal.</param>
     /// <returns>The draw cursor.</returns>
-    public long DrawCursor(int rowOrdinal) => ((m_drawCursors is null)
-        ? 0L
-        : m_drawCursors[rowOrdinal]
-    );
+    public long DrawCursor(int rowOrdinal) {
+        Admit(rowOrdinal: rowOrdinal);
+
+        return ((m_drawCursors is null)
+            ? 0L
+            : m_drawCursors[rowOrdinal]
+        );
+    }
     /// <summary>Returns a ring row's history cursor: how many values have ever been pushed into it.</summary>
     /// <param name="rowOrdinal">The row's catalog ordinal.</param>
     /// <returns>The history cursor.</returns>
-    public long HistoryCursor(int rowOrdinal) => m_historyCursors[rowOrdinal];
+    public long HistoryCursor(int rowOrdinal) {
+        Admit(rowOrdinal: rowOrdinal);
+
+        return m_historyCursors[rowOrdinal];
+    }
     /// <summary>Returns a phase row's persisted progression sequence.</summary>
     /// <param name="rowOrdinal">The row's catalog ordinal.</param>
     /// <returns>The phase sequence.</returns>
-    public long PhaseSequence(int rowOrdinal) => ((m_phaseSequences is null)
-        ? 0L
-        : m_phaseSequences[rowOrdinal]
-    );
+    public long PhaseSequence(int rowOrdinal) {
+        Admit(rowOrdinal: rowOrdinal);
+
+        return ((m_phaseSequences is null)
+            ? 0L
+            : m_phaseSequences[rowOrdinal]
+        );
+    }
     /// <summary>Reads one drawn mask of a draw site.</summary>
     /// <param name="rowOrdinal">The row's catalog ordinal.</param>
     /// <param name="index">The mask's context ordinal.</param>
     /// <returns>The mask, or the empty set when the site carries none there or the ordinal names no row.</returns>
     public ClosedBitset256 DrawnMask(int rowOrdinal, int index) {
+        Admit(rowOrdinal: rowOrdinal);
         if (((uint)rowOrdinal) >= ((uint)m_layout.RowCount)) {
             return default;
         }
@@ -80,7 +93,11 @@ public sealed partial class StateArena {
     /// about current members, an enumeration shortcut only: a disclosure decision reads
     /// <see cref="DeclaresCellVisibility"/>.</summary>
     /// <param name="rowOrdinal">The row's catalog ordinal.</param>
-    public bool HasCellVisibility(int rowOrdinal) => (m_visibilities?.HasRow(row: rowOrdinal) == true);
+    public bool HasCellVisibility(int rowOrdinal) {
+        Admit(rowOrdinal: rowOrdinal);
+
+        return (m_visibilities?.HasRow(row: rowOrdinal) == true);
+    }
     /// <summary>Returns whether a row's declaration lets its cells carry their own audience restriction: the row
     /// declares cellVisibility, or a seed cell declares a visibility policy, so its storage holds the visibility column. A row that does
     /// not, and a host-owned row, which has no cell slots, can never hold a restricted cell. The answer depends on the
@@ -101,6 +118,7 @@ public sealed partial class StateArena {
     /// under no trait and a cell whose clock settled at the origin are told apart by this alone.</param>
     /// <returns><see langword="true"/> when the cell address resolves.</returns>
     public bool TryReadClock(int rowOrdinal, CellKey key, out long epochTick, out long epochEngineTick, out long y0, out long v0, out long substepTicks, out bool set) {
+        Admit(rowOrdinal: rowOrdinal);
         if (TryCellSlot(
             key: key,
             rowOrdinal: rowOrdinal,
@@ -151,6 +169,7 @@ public sealed partial class StateArena {
     /// <param name="reason">Why the write was refused, or empty on success.</param>
     /// <returns><see langword="true"/> when the clock was stored.</returns>
     public bool TryWriteClock(int rowOrdinal, CellKey key, long epochTick, long epochEngineTick, long y0, long v0, long substepTicks, out string reason) {
+        Admit(rowOrdinal: rowOrdinal);
         if (!WritesRuntimeColumn(column: ArenaColumn.ClockSet, rowOrdinal: rowOrdinal)) {
             reason = $"row '{RowName(rowOrdinal: rowOrdinal)}' declares no writable clock";
             return false;
@@ -192,17 +211,22 @@ public sealed partial class StateArena {
     /// <param name="key">The cell key.</param>
     /// <param name="behavior">The override to store.</param>
     /// <returns><see langword="true"/> when the cell address resolves.</returns>
-    public bool TryWriteBehavior(int rowOrdinal, CellKey key, StateCellBehavior behavior) => TryWriteCellNumber(
-        column: ArenaColumn.Behavior,
-        key: key,
-        rowOrdinal: rowOrdinal,
-        value: ((long)behavior)
-    );
+    public bool TryWriteBehavior(int rowOrdinal, CellKey key, StateCellBehavior behavior) {
+        Admit(rowOrdinal: rowOrdinal);
+
+        return TryWriteCellNumber(
+            column: ArenaColumn.Behavior,
+            key: key,
+            rowOrdinal: rowOrdinal,
+            value: ((long)behavior)
+        );
+    }
     /// <summary>Writes one draw site's cursor.</summary>
     /// <param name="rowOrdinal">The row's catalog ordinal.</param>
     /// <param name="cursor">The cursor to store; never negative.</param>
     /// <returns><see langword="true"/> when the row is a draw site and the cursor is not negative.</returns>
     public bool TryWriteDrawCursor(int rowOrdinal, long cursor) {
+        Admit(rowOrdinal: rowOrdinal);
         if (
             (cursor < 0L) ||
             !TryRowLayout(
@@ -228,6 +252,7 @@ public sealed partial class StateArena {
     /// <param name="mask">The mask to store.</param>
     /// <returns><see langword="true"/> when the row is a draw site with room for that context.</returns>
     public bool TryWriteDrawnMask(int rowOrdinal, int index, ClosedBitset256 mask) {
+        Admit(rowOrdinal: rowOrdinal);
         if (
             !TryRowLayout(
             layout: out var layout,
@@ -294,6 +319,7 @@ public sealed partial class StateArena {
     /// <remarks>The cursor counts every value ever pushed, so the slot a push lands on is the cursor modulo the
     /// ring's capacity and the cursor itself never wraps.</remarks>
     public bool TryWriteHistoryCursor(int rowOrdinal, long cursor) {
+        Admit(rowOrdinal: rowOrdinal);
         if (
             (cursor < 0L) ||
             !TryRowLayout(
@@ -318,12 +344,16 @@ public sealed partial class StateArena {
     /// <param name="key">The cell key.</param>
     /// <param name="observation">The stamp to store.</param>
     /// <returns><see langword="true"/> when the cell address resolves.</returns>
-    public bool TryWriteObservation(int rowOrdinal, CellKey key, StateObservation? observation) => TryWriteCellReference(
-        column: ArenaColumn.Observation,
-        key: key,
-        rowOrdinal: rowOrdinal,
-        value: observation
-    );
+    public bool TryWriteObservation(int rowOrdinal, CellKey key, StateObservation? observation) {
+        Admit(rowOrdinal: rowOrdinal);
+
+        return TryWriteCellReference(
+            column: ArenaColumn.Observation,
+            key: key,
+            rowOrdinal: rowOrdinal,
+            value: observation
+        );
+    }
     /// <summary>Writes one cell's persisted last-seen stamp, addressed by position.</summary>
     /// <param name="rowOrdinal">The row's catalog ordinal.</param>
     /// <param name="position">The position within the row — a lattice cell ordinal, a pile position, a ring slot,
@@ -333,6 +363,7 @@ public sealed partial class StateArena {
     /// <remarks>A lattice row's cells are addressed by topology cell ordinal without interning a key per cell,
     /// which is what a whole-board sweep needs.</remarks>
     public bool TryWriteObservationAt(int rowOrdinal, int position, StateObservation? observation) {
+        Admit(rowOrdinal: rowOrdinal);
         if (!WritesRuntimeColumn(column: ArenaColumn.Observation, rowOrdinal: rowOrdinal)) {
             return false;
         }
@@ -356,14 +387,18 @@ public sealed partial class StateArena {
     /// <param name="rowOrdinal">The row's catalog ordinal.</param>
     /// <param name="position">The position within the row.</param>
     /// <returns>The stamp, or <see langword="null"/> when the position holds no cell or carries none.</returns>
-    public StateObservation? ObservationAt(int rowOrdinal, int position) => ((TryPresentSlotAt(
-        position: position,
-        rowOrdinal: rowOrdinal,
-        slot: out var slot
-    ) && (m_observations is not null))
-        ? m_observations[slot]
-        : null
-    );
+    public StateObservation? ObservationAt(int rowOrdinal, int position) {
+        Admit(rowOrdinal: rowOrdinal);
+
+        return ((TryPresentSlotAt(
+            position: position,
+            rowOrdinal: rowOrdinal,
+            slot: out var slot
+        ) && (m_observations is not null))
+            ? m_observations[slot]
+            : null
+        );
+    }
     /// <summary>Writes a phase row's persisted progression sequence.</summary>
     /// <param name="rowOrdinal">The row's catalog ordinal.</param>
     /// <param name="sequence">The sequence to store; never negative.</param>
@@ -372,6 +407,7 @@ public sealed partial class StateArena {
     /// <remarks>A sequence belongs to the row that declares the phase, which is also the only row an export
     /// carries one back out of.</remarks>
     public bool TryWritePhaseSequence(int rowOrdinal, long sequence) {
+        Admit(rowOrdinal: rowOrdinal);
         if (
             (sequence < 0L) ||
             !TryRowLayout(
@@ -400,6 +436,7 @@ public sealed partial class StateArena {
     /// <remarks>The arena copies an arbitrary reader list into its immutable, tightly sized representation. Passing
     /// back a visibility read from the arena reuses that representation.</remarks>
     public bool TryWriteVisibility(int rowOrdinal, CellKey key, StateVisibility? visibility) {
+        Admit(rowOrdinal: rowOrdinal);
         if (!TryRuntimeSlot(column: ArenaColumn.Visibility, key: key, rowOrdinal: rowOrdinal, slot: out var slot) ||
             !StateVisibilityStorage.TryNormalize(
             bytes: out var bytes,

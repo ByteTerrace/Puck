@@ -93,13 +93,7 @@ public sealed partial class RuleEvaluator {
             m_anyRerun = false;
             m_minWake = ulong.MaxValue;
 
-            var whole = true;
-            var moved = (list.KindOf(index: index) switch {
-                RuleDueList.Visit.BodySweep => SweepBodies(index: index, list: list, stepTicks: stepTicks, whole: out whole),
-                RuleDueList.Visit.RowSweep => SweepRow(index: index, list: list, stepTicks: stepTicks, whole: out whole),
-                RuleDueList.Visit.FamilySweep => SweepFamily(index: index, list: list, stepTicks: stepTicks, whole: out whole),
-                _ => (EvaluateRule(applied: out var ruleMoved, bindings: list.States[index], latch: latch, rule: rules[index], stepTicks: stepTicks) != RuleOutcome.Idle) | ruleMoved,
-            });
+            var moved = VisitDue(index: index, latch: latch, list: list, stepTicks: stepTicks, whole: out var whole);
 
             applied |= moved;
             list.Settle(index: index, rerun: m_anyRerun);
@@ -113,6 +107,48 @@ public sealed partial class RuleEvaluator {
 
         return applied;
     }
+
+    // One due rule's visit, through the door every visit enters: a keyed sweep the list holds per binding runs under the
+    // fence EvaluateRule puts any other visit under, and a refusal outside a binding ends it, leaving the rule due in
+    // full, since the sweep reached only some of its bindings.
+    [Replaces(root: typeof(StateArena))]
+    private bool VisitDue(RuleDueList list, int index, RuleLatch latch, ulong stepTicks, out bool whole) {
+        var rule = list.Rules[index];
+        var kind = list.KindOf(index: index);
+
+        whole = true;
+        if (kind is not (RuleDueList.Visit.BodySweep or RuleDueList.Visit.RowSweep or RuleDueList.Visit.FamilySweep)) {
+            return ((EvaluateRule(applied: out var ruleMoved, bindings: list.States[index], latch: latch, rule: rule, stepTicks: stepTicks) != RuleOutcome.Idle) | ruleMoved);
+        }
+
+        var fence = FenceOf(rule: rule, member: -1L);
+
+        if (fence is null) {
+            return Sweep(index: index, kind: kind, list: list, stepTicks: stepTicks, whole: out whole);
+        }
+
+        var outer = EnterFence(fence: fence);
+        var moved = false;
+        StateFenceException? refused = null;
+
+        try {
+            moved = Sweep(index: index, kind: kind, list: list, stepTicks: stepTicks, whole: out whole);
+        } catch (StateFenceException refusal) {
+            refused = refusal;
+        }
+        if (LeaveFence(entered: true, outer: outer) || (refused is not null)) {
+            NoteWithheldVisit(refusal: refused, rule: rule);
+            list.MarkNamed(name: rule.Name);
+            whole = true;
+        }
+
+        return moved;
+    }
+    private bool Sweep(RuleDueList list, int index, RuleDueList.Visit kind, ulong stepTicks, out bool whole) => (kind switch {
+        RuleDueList.Visit.BodySweep => SweepBodies(index: index, list: list, stepTicks: stepTicks, whole: out whole),
+        RuleDueList.Visit.RowSweep => SweepRow(index: index, list: list, stepTicks: stepTicks, whole: out whole),
+        _ => SweepFamily(index: index, list: list, stepTicks: stepTicks, whole: out whole),
+    });
 
     // A traced rule is judged in full on every tick its trace wants evaluations: a trace wants every binding
     // computed fresh, and a rule that is not due would capture nothing.
@@ -245,7 +281,7 @@ public sealed partial class RuleEvaluator {
             latch.Forget(binding: bound, journal: m_host.Arena.Journal, state: state);
         }
         if ((outcome == RuleOutcome.Fired) && (m_firingsRun != firingsRun)) {
-            list.Drain();
+            DrainLifted(list: list);
         }
 
         return moved;
@@ -347,15 +383,31 @@ public sealed partial class RuleEvaluator {
         var state = list.States[index];
         var snapshot = list.FamilySnapshotOf(index: index);
         var family = rule.ForEachFamily!.Value;
-        var full = list.TakeFull(force: !list.FamilySnapshotStands(index: index), index: index);
+        // Whether the snapshot stands is the schedule's question of every member's row at once, asked lifted
+        // (LiftFence); the keys themselves are read member by member, each under its own readers' fence (FamilyKeys).
+        var lifted = LiftFence();
+        bool full;
+        bool stands;
+
+        try {
+            full = list.TakeFull(force: !list.FamilySnapshotStands(index: index), index: index);
+            stands = (!full || snapshot.Stands(arena: m_host.Arena, family: family));
+        } finally {
+            RestoreFence(lifted: lifted);
+        }
 
         whole = full;
         state.Spent.Visits++;
         if (full) {
             state.Spent.Sweeps++;
-            if (!snapshot.Stands(arena: m_host.Arena, family: family)) {
+            if (!stands) {
                 EachKeys(rule: rule);
-                snapshot.Take(arena: m_host.Arena, family: family, keys: m_eachKeyScratch, members: m_eachMemberScratch, span: RuleCompiler.FamilySpan(family: family));
+                lifted = LiftFence();
+                try {
+                    snapshot.Take(arena: m_host.Arena, family: family, keys: m_eachKeyScratch, members: m_eachMemberScratch, span: RuleCompiler.FamilySpan(family: family));
+                } finally {
+                    RestoreFence(lifted: lifted);
+                }
             }
             list.NoteFamilySwept(index: index);
         }

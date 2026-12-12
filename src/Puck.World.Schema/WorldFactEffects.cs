@@ -242,18 +242,20 @@ public sealed class WorldStateEditEffect : WorldFactEffect {
 
     /// <summary>Initializes the effect.</summary>
     /// <param name="row">The written row's name.</param>
+    /// <param name="rowOrdinal">The written row's catalog ordinal.</param>
     /// <param name="cell">The written cell's key.</param>
     /// <param name="kind">The row's kind, which the value is encoded in.</param>
     /// <param name="body">The body's literal key, or the live indirection that computes it.</param>
     /// <param name="value">The compiled value.</param>
     /// <param name="describe">The authored spelling, for the rules read-back.</param>
-    public WorldStateEditEffect(string row, string cell, CellKind kind, (CellKey Key, CompiledCellRef? KeyFrom) body, CompiledProgram value, string describe)
+    public WorldStateEditEffect(string row, int rowOrdinal, string cell, CellKind kind, (CellKey Key, CompiledCellRef? KeyFrom) body, CompiledProgram value, string describe)
         : base(describe: describe, reach: WorldDisclosureReach.Bodies) {
         ArgumentNullException.ThrowIfNull(argument: value);
 
         Cell = cell;
         Kind = kind;
         Row = row;
+        RowOrdinal = rowOrdinal;
         m_sources = [EffectSource.Key(keyFrom: body.KeyFrom, literal: body.Key), EffectSource.Expression(kind: ((kind == CellKind.Bool) ? CellKind.Int : kind), program: value)];
     }
 
@@ -263,8 +265,18 @@ public sealed class WorldStateEditEffect : WorldFactEffect {
     public CellKind Kind { get; }
     /// <summary>Gets the written row's name.</summary>
     public string Row { get; }
+    /// <summary>Gets the written row's catalog ordinal.</summary>
+    public int RowOrdinal { get; }
     /// <inheritdoc/>
     public override EffectSource[] Sources => m_sources;
+    /// <inheritdoc/>
+    /// <remarks>The write lands with the firing's commit, through the row's own write door, whose refusal rewinds the
+    /// firing, so the row is written by the firing as any state effect's is.</remarks>
+    public override void CollectWrites(List<CellAccess> into) {
+        ArgumentNullException.ThrowIfNull(argument: into);
+
+        into.Add(item: new CellAccess(IsSet: true, Key: default, RowOrdinal: RowOrdinal));
+    }
     /// <summary>Gets what firing needs: the write is committed with the firing, as one unit with its other rows.</summary>
     public override EffectNeeds Needs => (EffectNeeds.Irreversible | EffectNeeds.Transactional);
     /// <inheritdoc/>
