@@ -2565,10 +2565,9 @@ counted against the rule (`RuleEffectRefusal.WithheldFromAudience`).
 on every fact naming every row its body reads, and a fact that left one out
 would break it silently. This one rests on no fact. `StateArena.ExchangeFence`
 installs an `ArenaFence`, and while one is installed every member of the arena
-that names a
-row (by ordinal, in a set, through a pool, an instance handle or an undo group)
-asks the fence first and throws `StateFenceException` before it reads or writes
-anything. A member that reads or replaces the whole store (a hash, an export, a
+that names a row (by ordinal, in a set, through a pool, an instance handle or
+an undo group) asks the fence first, and for a row it withholds throws
+`StateFenceException` before it reads or writes anything. A member that reads or replaces the whole store (a hash, an export, a
 snapshot, a load) serves a fenced arena nothing, and a feed (`TryReadMoves`,
 `TryReadCellMoves`, `FlagOpenRows`) leaves out the rows the fence withholds.
 Whatever asks, an operand, an effect's write door, a transform's kernel, a

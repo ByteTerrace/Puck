@@ -16948,7 +16948,7 @@ export type WorldRule = {
    */
   maxFirings?: number | null;
   /**
-   * The row listing the readers the rule decides for (a seat's audience row, which private rows name as their readersFrom), or null for a rule that decides for the authority. A rule that plays a seat's part (a computer at an empty chair) names that seat's row, and the compiler refuses any read whose row withholds from a reader the named row lists (ReadsPastAudience): a public row and a row private to the same readers are read, a row private to anyone else is not. A family name pairs each binding of a sweep over a row family with the member at its family index, so a sweep over every table reads each table's private rows for that table's seat alone.
+   * The row listing the readers the rule decides for (a seat's audience row, which private rows name as their readersFrom), or null for a rule that decides for the authority. A rule that plays a seat's part (a computer at an empty chair) names that seat's row, and the rule is served, to read or to write, only rows every reader the named row lists may read (ReadsPastAudience): a public row and a row private to the same readers, never a row private to anyone else. A family name pairs each binding of a sweep over a row family with the member at its family index, so a sweep over every table is served each table's private rows for that table's seat alone.
    */
   audience?: string | null;
 };
