@@ -115,7 +115,7 @@ public sealed class PresentPacingPolicyLawTests {
         );
         Assert.Equal(
             actual: PresentPacingPolicy.Resolve(requestedHertz: 0.0, timing: DisplayTimingSnapshot.Unknown),
-            expected: new PresentPacingDecision(Basis: PresentPacingBasis.Unbounded, RefreshesPerPresent: 1U, TargetHertz: 0.0, TimerBoundsSwapChain: false)
+            expected: new PresentPacingDecision(Basis: PresentPacingBasis.Fallback, RefreshesPerPresent: 1U, TargetHertz: 60.0, TimerBoundsSwapChain: false)
         );
         _ = Assert.Throws<ArgumentOutOfRangeException>(testCode: () => PresentPacingPolicy.Resolve(requestedHertz: -1.0, timing: FixedSixty));
         _ = Assert.Throws<ArgumentOutOfRangeException>(testCode: () => PresentPacingPolicy.Resolve(requestedHertz: double.NaN, timing: FixedSixty));
@@ -139,7 +139,9 @@ public sealed class PresentPacingPolicyLawTests {
         // A timer bounding a swap chain runs a tenth of a percent ahead, so a fixed-signal display fills its queue and
         // paces every iteration.
         Assert.Equal(expected: 166_500L, actual: new PresentPacingDecision(Basis: PresentPacingBasis.ExplicitTarget, RefreshesPerPresent: 1U, TargetHertz: 60.0, TimerBoundsSwapChain: true).ToPeriodTicks(frequency: Frequency));
-        Assert.Equal(expected: 0L, actual: new PresentPacingDecision(Basis: PresentPacingBasis.Unbounded, RefreshesPerPresent: 1U, TargetHertz: 0.0, TimerBoundsSwapChain: false).ToPeriodTicks(frequency: Frequency));
+        var measured = PresentPacingPolicy.Resolve(requestedHertz: 0.0, timing: FixedSixty, unbounded: true);
+        Assert.Equal(expected: 0U, actual: measured.RefreshesPerPresent);
+        Assert.Equal(expected: 0L, actual: measured.ToPeriodTicks(frequency: Frequency));
         Assert.Equal(expected: long.MaxValue, actual: new PresentPacingDecision(Basis: PresentPacingBasis.ExplicitTarget, RefreshesPerPresent: 0U, TargetHertz: 1e-300, TimerBoundsSwapChain: false).ToPeriodTicks(frequency: Frequency));
         _ = Assert.Throws<InvalidOperationException>(testCode: () => new PresentPacingDecision(Basis: PresentPacingBasis.ExplicitTarget, RefreshesPerPresent: 0U, TargetHertz: -1.0, TimerBoundsSwapChain: false).ToPeriodTicks(frequency: Frequency));
         _ = Assert.Throws<ArgumentOutOfRangeException>(testCode: () => new PresentPacingDecision(Basis: PresentPacingBasis.ExplicitTarget, RefreshesPerPresent: 0U, TargetHertz: 60.0, TimerBoundsSwapChain: false).ToPeriodTicks(frequency: 0L));

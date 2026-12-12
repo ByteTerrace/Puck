@@ -1819,7 +1819,7 @@ says how one is reproduced and profiled.
   cost while baking, and a player's cost where a channel ships no cache. What
   is left to cut is [the churn list](engine-job-system.md#defects-beside-the-build)'s cold-bake entry.
 - [high] Every view renders every frame while a bake's draws are pending
-  (`SdfWorldResidency.IsUnchanged` answers false on
+  (`SdfWorldPasses.IsUnchanged` answers false on
   `SdfMeshPathBake.DrawsPending`). Let a still view stand while the bake runs,
   uploading without rendering (`SdfWorldTables.BindsBackgroundWork`), and
   measure the frame while baking.

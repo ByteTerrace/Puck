@@ -886,6 +886,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
             m_recording = new HostFrameRecording(reserve: (HostFrameRecording.InitialStorage * loops), capacity: ((int)Math.Min(val1: ((long)HostFrameRecording.MaxCapacity), val2: ((((long)(lastTick - firstTick)) * 24L) + 8192L)))) {
                 Flags = () => ((pacing?.TickLocked == true) ? LockstepFlag : 0),
                 Ticks = () => script.PublishedTick,
+                UnboundedPresentation = (m_requireSettledOpening && (host?.BenchmarkUncapped == true)),
             };
             m_deadline = (frames.Time.GetTimestamp() + (timeout * frames.Time.TimestampFrequency));
             // The wall-time limit ends the run in a console drain, where its end may read the authority and arm the

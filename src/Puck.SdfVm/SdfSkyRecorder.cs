@@ -63,7 +63,6 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
     private readonly bool m_resolved;
     private readonly bool m_hasGlassOverlay;
 
-    private int m_recordedView;
 
     // Per frame slot, the tables the slot's pass set was written against.
     private readonly SdfWorldTables?[] m_portTables;
@@ -112,7 +111,7 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         internal float Local;
     }
 
-    internal SdfSkyRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldTables tables, SdfWorldView view) : base(owner: owner, instance: context.Instance, view: view) {
+    internal SdfSkyRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldTables tables, SdfWorldView view) : base(owner: owner, context: context, view: view) {
         m_context = context;
         m_owner = owner;
         m_kernel = context.Part switch {
@@ -201,29 +200,6 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         ((m_kernel == SdfKernel.CompositeSurvey) ? SurveyDetails : m_view.Residency.SkyDetails.Labels);
     public bool NeedsDependencyDetails(in FrameContext context) =>
         ((m_kernel == SdfKernel.Composite) && (m_view.Residency.Frame is { } frame) && (m_view.SnapshotIn(frame: frame).SkyViews is { Count: > 0 }));
-    public ulong? Signature(in FrameContext context, RenderGraphExternalReads? reads) {
-        var signature = m_owner.SignatureOf(instance: m_context.Instance, part: m_context.Part!, temporal: m_temporal, context: in context, reads: reads);
-
-        if (signature is not { } value) { return null; }
-        ref readonly var snapshot = ref m_view.SnapshotIn(frame: m_view.Residency.Frame!);
-        var hash = ProbeHash.Create();
-
-        hash.Add(value: value);
-        hash.AddBits(value: snapshot.Quality.SkyFieldFraction);
-        // Particles drift with the presented tick, so a composite that draws any differs every frame the tick moves.
-        if ((m_kernel == SdfKernel.Composite) && (m_view.Residency.Frame is { Particles.Count: > 0 } drifting)) {
-            hash.Add(value: drifting.Clock.Whole);
-            hash.Add(value: BitConverter.DoubleToUInt64Bits(value: drifting.Clock.Fraction));
-        }
-        foreach (var binding in (snapshot.SkyViews ?? [])) {
-            var parameters = binding.Parameters;
-
-            hash.Add(value: binding.Layer);
-            hash.Add(value: binding.Producer);
-            hash.Add(values: MemoryMarshal.AsBytes(span: MemoryMarshal.CreateReadOnlySpan(length: 1, reference: in parameters)));
-        }
-        return hash.Value;
-    }
     private protected override void FollowedResidency() { }
     public RenderGraphPackageOutcome Record(in RenderGraphPackageRecording recording) {
         var residency = m_view.Residency;
@@ -318,13 +294,7 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
             meter.Local = ((frame.Exposure.Mode == SdfExposureMode.Auto) ? Math.Clamp(value: frame.Exposure.Local, min: 0f, max: 1f) : 0f);
             m_meterCopies!.Record(result: meter, slot: recording.Slot);
         }
-        m_recordedView = index;
         return RenderGraphPackageOutcome.Drew;
-    }
-    public void Submitted() {
-        if (m_kernel != SdfKernel.Composite) { return; }
-        m_view.Residency.MarkRendered(view: m_recordedView);
-        m_owner.MarkRendered(instance: m_context.Instance, view: in m_view);
     }
 
     // Returns a histogram or the particle light to the compute stage's read and write after a transfer.

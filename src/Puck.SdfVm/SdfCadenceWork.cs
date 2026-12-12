@@ -4,13 +4,13 @@ namespace Puck.SdfVm;
 
 /// <summary>
 /// The work the cadence does to decide whether a pass stands, process-wide: the pass signatures read
-/// (<see cref="SdfWorldTables.PassSignature(SdfFrame, int, string, long, long)"/>, <see cref="SdfWorldTables.ViewSignature"/>), the pass blocks written
+/// (<see cref="SdfWorldTables.PassSignature(SdfFrame, int, string, long, long)"/>), the pass blocks written
 /// (<see cref="SdfFrameBlock.Write"/>) and the shadow cascade sets fitted (<see cref="SdfMeshShadowCascades.Fit"/>). Over
 /// the same frames, <c>blocks</c> and <c>fits</c> against <c>signatures</c> is how much of each signature's input was
 /// built again rather than read. Counts of work, never compared with a wall clock.
 /// </summary>
 public static class SdfCadenceWork {
-    /// <summary>Counts the pass and view signatures read.</summary>
+    /// <summary>Counts the pass signatures read.</summary>
     public static readonly WorkKind Signatures = new(name: "sdf.cadence.signatures", unit: "signatures", workClass: WorkClass.Pacing);
     /// <summary>Counts the passes the cadence forced to render with no signature: the gate off, a pending pick, an
     /// active convergence, or another instance's image read with no publication to identify it by.</summary>

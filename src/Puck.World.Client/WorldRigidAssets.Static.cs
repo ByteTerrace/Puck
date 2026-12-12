@@ -568,7 +568,8 @@ public sealed partial class WorldRigidAssets {
         m_staticVolumes.Clear();
         m_staticVolumeOwners.Clear();
         m_ridingCopies.Clear();
-        m_carrierRows.Clear();
+        m_attachmentRows.Clear();
+        m_attachmentVersions.Clear();
         m_hasPlacementCarriers = false;
         m_continuousCopies.Clear();
         m_ridersByBody.Clear();
@@ -586,15 +587,14 @@ public sealed partial class WorldRigidAssets {
 
             m_carriedAudiences[occurrence.Audience] = true;
             if (occurrence.Placement.MovesRoot) {
-                // A riding copy keeps the pose its body last gave it, a turning one starts from its static frame; the next
-                // pack reads the body or the turn again (PackRiding).
-                var held = ((occurrence.Placement.Attach is null) ? new DynamicTransform(occurrence.Position, occurrence.Orientation) : previous.Transform);
-
-                _ = previous.Update(-1, occurrence.Target, occurrence.MotionKey, held, scale, true, null, null, 0, [], usesRootMaterialFrame: asset.Creation.LocalMaterials, templateRange: asset.Range, audience: occurrence.Audience);
+                // PackRiding places the copy once it knows whether its carrier is active.
                 // The carrier comes from an index, a placement occupant or a cell. Shifts and turns can
                 // interpolate between deliveries even when no body or state target changed.
                 if (occurrence.Placement is { Attach: { } attach, Turn: null, Shift: null }) {
-                    if (attach.State is { } row) { m_carrierRows.TryAdd(key: row, value: null); }
+                    if (attach.State is { } row) { m_attachmentRows.Add(item: row); }
+                    if (WorldStateDocumentValues.HasReference(graph: attach)) {
+                        WorldStateDocumentValues.CollectReferencedRows(graph: attach, rows: m_attachmentRows);
+                    }
                     m_hasPlacementCarriers |= (attach.Placement is not null);
                     m_ridingCopies.Add(item: index);
                 } else {
@@ -618,6 +618,7 @@ public sealed partial class WorldRigidAssets {
                 WorldVolumeOwners.Fill(count: m_staticVolumes.Count, owner: occurrence.Target, owners: m_staticVolumeOwners);
             }
         }
+        foreach (var row in m_attachmentRows) { m_attachmentVersions.Add(key: row, value: null); }
         m_volumesDirty = true;
         WorldCreationWork.ProcessWork.Add(WorldCreationWork.StaticCopies, m_staticCopies.Count);
         CopiesChanged();
@@ -626,7 +627,8 @@ public sealed partial class WorldRigidAssets {
     private readonly List<int> m_ridingCopies = [];
     private readonly List<int> m_continuousCopies = [];
     private readonly Puck.Abstractions.Gpu.GpuRowIndex<int> m_ridersByBody = new();
-    private readonly Dictionary<string, ulong?> m_carrierRows = new(comparer: StringComparer.Ordinal);
+    private readonly HashSet<string> m_attachmentRows = new(comparer: StringComparer.Ordinal);
+    private readonly Dictionary<string, ulong?> m_attachmentVersions = new(comparer: StringComparer.Ordinal);
     private bool m_hasPlacementCarriers;
     private bool m_ridersPlaced;
     private long m_riderAppearance;
@@ -648,13 +650,13 @@ public sealed partial class WorldRigidAssets {
             var appearance = (m_hasPlacementCarriers ? source.AppearanceChangesSerial : 0L);
             var rebind = (whole || !m_ridersPlaced || (m_hasPlacementCarriers && ((source.AppearanceChanges is null) || (appearance != m_riderAppearance))));
 
-            // Ask once per named row, however many keys ride bodies it names. An absent proof (including
+            // Ask once per row read by a carrier or a bound attachment value. An absent proof (including
             // a live clock) forces a fresh resolution, even when the previous answer was also absent.
-            foreach (var (row, previous) in m_carrierRows) {
+            foreach (var (row, previous) in m_attachmentVersions) {
                 var version = source.CarrierVersion(row: row);
 
                 rebind |= ((version is null) || (version != previous));
-                m_carrierRows[row] = version;
+                m_attachmentVersions[row] = version;
             }
             if (rebind) {
                 m_ridersPlaced = false;
@@ -685,11 +687,19 @@ public sealed partial class WorldRigidAssets {
             var copyIndex = (m_bodies.Count + index);
             var previous = m_copies[copyIndex];
 
-            var (position, orientation) = WorldTurnedPose.Root(orientation: occurrence.Orientation, position: occurrence.Position, reads: m_ridingReads, row: occurrence.Placement, source: source);
+            // An empty range removes the copy from the draw index while retaining its seat and wake subscriptions.
+            var range = occurrence.Asset.Range;
+            var transform = previous.Transform;
+            if ((occurrence.Placement.Attach is { } attach) && !WorldAttachedPose.IsRiding(attach: attach, source: source)) {
+                range = range with { InstanceCount = 0 };
+            } else {
+                var (position, orientation) = WorldTurnedPose.Root(orientation: occurrence.Orientation, position: occurrence.Position, reads: m_ridingReads, row: occurrence.Placement, source: source);
+                transform = new DynamicTransform(Position: position, Orientation: orientation);
+            }
 
             // A riding copy keeps the draw tag it was placed with: a copy one reader's disclosure chose is drawn into that
             // reader's views alone, whatever its pose.
-            if (previous.Update(-1, occurrence.Target, occurrence.MotionKey, new DynamicTransform(Position: position, Orientation: orientation), previous.Scale, true, null, null, 0, [], usesRootMaterialFrame: occurrence.Asset.Creation.LocalMaterials, templateRange: occurrence.Asset.Range, audience: occurrence.Audience)) {
+            if (previous.Update(-1, occurrence.Target, occurrence.MotionKey, transform, occurrence.Scale, true, null, null, 0, [], usesRootMaterialFrame: occurrence.Asset.Creation.LocalMaterials, templateRange: range, audience: occurrence.Audience)) {
                 m_changedCopies.Add(item: copyIndex);
             }
         }

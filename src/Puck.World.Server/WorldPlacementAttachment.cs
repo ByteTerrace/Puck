@@ -16,7 +16,7 @@ namespace Puck.World.Server;
 /// inactive-body verdict (the row contributes nothing); they differ only where every avatar pose already differs, in
 /// the interpolation between ticks.</remarks>
 public static class WorldPlacementAttachment {
-    private sealed record LocalFrame(FixedVector3 Offset, FixedQ4816 Yaw);
+    private sealed record LocalFrame(FixedVector3? LiteralOffset, FixedQ4816 Yaw);
 
     private static readonly Puck.Abstractions.CodeDerivedTable<WorldPlacementAttach, LocalFrame> LocalFrames = new();
 
@@ -59,10 +59,13 @@ public static class WorldPlacementAttachment {
             return false;
         }
 
+        // A bound document vector keeps its identity across writes and arena replacements.
         var local = LocalFrames.GetValue(attach, static value => new LocalFrame(
-            Offset: FixedVector3.FromVector3(value: value.LocalOffset), Yaw: FixedQ4816.FromDegrees(degrees: value.LocalYawDegrees)));
+            LiteralOffset: ((value.LocalOffset.Reference is null) ? FixedVector3.FromVector3(value: value.LocalOffset) : null),
+            Yaw: FixedQ4816.FromDegrees(degrees: value.LocalYawDegrees)));
+        var offset = (local.LiteralOffset ?? FixedVector3.FromVector3(value: attach.LocalOffset));
 
-        position = (body.FixedPosition + body.FixedOrientation.Rotate(vector: local.Offset));
+        position = (body.FixedPosition + body.FixedOrientation.Rotate(vector: offset));
         yawRadians = (body.FixedYaw + local.Yaw);
         reason = string.Empty;
 
