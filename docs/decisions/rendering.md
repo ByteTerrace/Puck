@@ -1652,10 +1652,11 @@ or makes the reader reconstruct the receiver.
 A bound at the contact floor fixes the width. A bound of one texel or less
 always selects the full spline. In both cases blocker distance cannot
 affect the filter. Other jobs use the harmonic mean gap of the blockers
-on the rotated spiral. Each tap contributes at most one unit of bilinear
+on the rotated spiral. The lane consumes each quad before gathering
+the next. Each remaining tap contributes at most one unit of bilinear
 weight. The sum of weight divided by gap can only grow. If that partial
-sum already limits the width to the spline even with twice the total
-possible weight, the remaining taps cannot affect the answer.
+sum already limits the width to the spline even with twice the sum of
+the weight so far and the remaining tap count, the search can stop.
 See [shadow sampling](../rendering/sdf/reference/shading-ao-shadows.md)
 for the tap budgets, coverage, and glass transmission.
 
@@ -1817,6 +1818,9 @@ Each cluster contains a light at most once. The grid separates globals
 from local entries and `sdfLightGridEntryFirstInRow` admits just the first
 cell shared by a query and a local light. When both boxes cover the same
 cells, the tile visits the entries once and tests reach against each box.
+The first row fills spare lanes alongside the global lights when the
+directory or light count proves the lists fit. Otherwise the row starts
+in a fresh group of lanes to preserve the order at the list limit.
 `sdfClusterLightsSort` checks both lists together and publishes a separate
 order verdict for each. One search from each entry of the shorter list
 then marks both positions of a match. The pool stores lights in three
@@ -1832,15 +1836,15 @@ selection can restart the cursor between directional and ranged lights.
 **What enforces it, and where that stops.** A tile can exclude only lights
 with zero share in every measured slot. An unanswered receiver disables
 this cull. The probe writer marks the least luminous face of the packed
-cube, a positive measured weight and the presence of a listed zero share
-in the slot's state word. The filter needs one face per slot for its floor.
-A measured slot without a zero makes the intersection empty but still
-contributes its own floor. Otherwise the filter takes one measured slot's
-zero-share IDs as candidates. Each other measured slot
-checks those IDs in ascending order with the same cursor as the light walk
-(`sdfViewsListFind`). An absent ID, including one past the slot's capacity,
-keeps the light. The tile folds the votes separately from the candidate
-mask, so no wave changes what another wave has to check.
+cube and positive measured weight. Two masks in the same word mark
+the positions of zero shares and their light IDs modulo the list capacity.
+Each tile needs just one face per slot for its floor. If no residue occurs
+in every measured slot, the tile has no common zero. Otherwise
+`sdfViewsIntersectSlots` takes one slot's candidates with those residues
+and checks the full IDs against the other slots' marked positions in
+ascending order. A collision can only cost comparisons. An absent ID,
+including one past the slot's capacity, keeps the light. The tile folds
+votes separately so every wave tests the same candidates.
 
 The guarantee rests on the probes' bits as every other
 reader does, so the bits answer geometry alone. A probe's bit for a traced

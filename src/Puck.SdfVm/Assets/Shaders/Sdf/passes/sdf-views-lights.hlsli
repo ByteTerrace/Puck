@@ -125,7 +125,7 @@ groupshared uint sdfViewsLightBoxes[12];
 groupshared uint sdfViewsLightReceived;
 // Tile-wide probe occlusion intersection over at most SdfViewsProbeListedLights (12) 16-bit (lightIndex + 1) IDs.
 groupshared uint sdfViewsRefSlot;
-groupshared uint sdfViewsHasUnoccluded;
+groupshared uint sdfViewsMissingZeros;
 groupshared uint sdfViewsReferenceMask;
 groupshared uint sdfViewsVisibleMask;
 groupshared uint sdfViewsOccludedIds[SdfViewsProbeListedLights];
@@ -144,29 +144,61 @@ int2 sdfViewsRingCell(uint2 pixel, uint index) {
     return origin + int2(index % SdfViewsRingEdge, index / SdfViewsRingEdge);
 }
 
-// A tile can exclude only IDs with zero share in its reference slot. Both lists are
-// ascending (sdfViewsProbesStoreSlot), so one cursor visits each smaller ID at most once.
-uint sdfViewsSlotZeroMask(uint slotRef, uint candidates) {
+// Walk only the positions the writer marked zero. A candidate missing from any
+// measured slot stays visible, even if another ID shares its residue.
+uint sdfViewsSlotZeroMask(uint2 slot, uint candidates) {
     uint first;
     uint stride;
-
-    sdfViewsDecodeSlotRef(slotRef, first, stride);
-
-    uint slotZeroMask = 0u;
-    uint cursor = 0u;
-    [loop] for (uint visit = 0u; visit < SdfViewsProbeListedLights && candidates != 0u; visit++) {
-        uint bit = firstbitlow(candidates);
-        uint id = sdfViewsOccludedIds[bit];
-        candidates &= candidates - 1u;
-        // The low half is the nonzero ID. Equality with the entire word also tests a zero share.
-        if (sdfViewsListFind(first, stride, id, false, cursor) == id) { slotZeroMask |= 1u << bit; }
-        if (cursor == SdfViewsProbeListedLights) { break; }
+    sdfViewsDecodeSlotRef(slot.x, first, stride);
+    uint matched = 0u;
+    [loop] for (uint visit = 0u; visit < SdfViewsProbeListedLights && slot.y != 0u && candidates != 0u; visit++) {
+        uint rank = firstbitlow(slot.y);
+        slot.y &= slot.y - 1u;
+        uint id = sdfViewsProbeRecordBuffer[first + ((SdfViewsProbeListedWord + rank) * stride)];
+        [loop] for (uint skip = 0u; skip < SdfViewsProbeListedLights && candidates != 0u; skip++) {
+            uint bit = firstbitlow(candidates);
+            uint target = sdfViewsOccludedIds[bit];
+            if (target > id) { break; }
+            candidates &= candidates - 1u;
+            if (target == id) { matched |= 1u << bit; break; }
+        }
     }
-    return slotZeroMask;
+    return matched;
+}
+
+void sdfViewsIntersectSlots(uint lane, uint2 cell, uint2 extra) {
+    uint refSlot = sdfViewsRefSlot;
+    uint surviving = ~sdfViewsMissingZeros;
+    bool test = and(surviving != 0u, refSlot != SdfViewsSlotNone);
+    // Every lane of the group reads the same two words after the barrier, so the whole group skips both barriers.
+    if (!test) { return; }
+    if (lane < SdfViewsProbeListedLights) {
+        uint refFirst;
+        uint refStride;
+        sdfViewsDecodeSlotRef(refSlot, refFirst, refStride);
+        uint entry = sdfViewsProbeRecordBuffer[refFirst + ((SdfViewsProbeListedWord + lane) * refStride)];
+        if ((entry != 0u) && ((entry >> 16u) == 0u) && ((surviving & sdfViewsZeroBit(entry)) != 0u)) {
+            sdfViewsOccludedIds[lane] = entry;
+            InterlockedOr(sdfViewsReferenceMask, 1u << lane);
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    uint common = sdfViewsReferenceMask;
+    if (common != 0u && cell.y != 0u && cell.x != refSlot) {
+        common = sdfViewsSlotZeroMask(cell, common);
+    }
+    if (common != 0u && extra.y != 0u && extra.x != refSlot) {
+        common = sdfViewsSlotZeroMask(extra, common);
+    }
+    // A single answering slot can rule out a rejection. The reference stays immutable
+    // until every wave of the group has voted.
+    PUCK_WAVE_FOLD_OR(sdfViewsVisibleMask, ~common, true);
+    GroupMemoryBarrierWithGroupSync();
 }
 
 bool sdfViewsTileOccludesTraced(uint lightIndex) {
-    uint mask = ~sdfViewsVisibleMask;
+    uint mask = sdfViewsReferenceMask & ~sdfViewsVisibleMask;
 
     if ((mask == 0u) || (lightIndex >= SdfViewsProbeMaxLightIndex)) {
         return false;
@@ -205,35 +237,39 @@ void sdfViewsAppendClusterCells(uint lane, uint lightLimit, float floorNits,
     uint3 secondHigh = sdfLightGridCellOf(grid, farHigh);
     bool split = farHeld && (any(low != secondLow) || any(high != secondHigh));
 
-    // The first range is the global prefix, already unique. Each later range is one
-    // contiguous X row whose canonical entries are selected by sdfLightGridEntryFirstInRow.
-    [loop] for (uint run = 0u; run < (split ? 3u : 2u); run++) {
-        bool global = run == 0u;
-        uint3 queryLow = global ? 0u : (run == 1u ? low : secondLow);
-        uint3 queryHigh = global ? 0u : (run == 1u ? high : secondHigh);
-        bool testNear = nearHeld && run != 2u;
-        bool testFar = farHeld && (!split || run != 1u);
+    uint globals = grid.globalCount;
+    bool oneRow = !split && all(low.yz == high.yz);
+    [loop] for (uint run = 0u; run <= uint(split); run++) {
+        uint3 queryLow = run == 0u ? low : secondLow;
+        uint3 queryHigh = run == 0u ? high : secondHigh;
+        bool testNear = nearHeld && run == 0u;
 
         [loop] for (uint z = queryLow.z; z <= queryHigh.z; z++) {
             [loop] for (uint y = queryLow.y; y <= queryHigh.y; y++) {
-                uint start = 8u;
-                uint end = start + grid.globalCount;
-                if (!global) {
-                    uint row = ((z * grid.dims.y) + y) * grid.dims.x;
-                    sdfLightGridCellRangeSpan(grid, row + queryLow.x, row + queryHigh.x, start, end);
-                }
+                uint row = ((z * grid.dims.y) + y) * grid.dims.x;
+                uint start;
+                uint end;
+                sdfLightGridCellRangeSpan(grid, row + queryLow.x, row + queryHigh.x, start, end);
+                uint count = end - min(start, end);
+                // Fill idle lanes beside the globals with the first row. Keep the original
+                // chunk boundaries if overflow could make wave order affect membership.
+                uint upper = oneRow ? globals + count : lightLimit;
+                uint prefix = upper <= SDF_MAX_CLUSTER_LIGHTS ? globals :
+                    ((globals + SDF_LIGHT_TILE_LANES - 1u) & ~(SDF_LIGHT_TILE_LANES - 1u));
 #if defined(SDF_VIEWS_FILTER_PASS)
                 // One step per directory entry read, even if it serves both boxes.
-                if (lane == 0u && sdfViewsTileActive) { sdfWorkSteps += end - start; }
+                if (lane == 0u && sdfViewsTileActive) { sdfWorkSteps += globals + count; }
 #endif
-                [loop] for (uint chunk = start; chunk < end; chunk += SDF_LIGHT_TILE_LANES) {
-                    uint entry = chunk + lane;
+                [loop] for (uint chunk = 0u; chunk < prefix + count; chunk += SDF_LIGHT_TILE_LANES) {
+                    uint offset = chunk + lane;
+                    bool global = offset < globals;
+                    bool testFar = farHeld && (global || !split || run != 0u);
                     uint index = lightLimit;
-                    if (entry < end) {
-                        uint packed = sdfLightGrid[entry];
-                        if (global) {
-                            index = packed;
-                        } else if (!sdfLightGridEntryFirstInRow(grid, entry, packed, queryLow, queryHigh.x, y, z, index)) {
+                    if (global) {
+                        index = sdfLightGrid[8u + offset];
+                    } else if (offset - prefix < count) {
+                        uint entry = start + (offset - prefix);
+                        if (!sdfLightGridEntryFirstInRow(grid, entry, sdfLightGrid[entry], queryLow, queryHigh.x, y, z, index)) {
                             index = lightLimit;
                         }
                     }
@@ -264,6 +300,7 @@ void sdfViewsAppendClusterCells(uint lane, uint lightLimit, float floorNits,
                         SDF_CLUSTER_LIGHTS_BUFFER[SDF_MAX_CLUSTER_LIGHTS + farSlot] = encoded;
                     }
                 }
+                globals = 0u;
             }
         }
     }
@@ -339,7 +376,7 @@ void sdfViewsStoreShares(SdfPixel p, uint lane, uint4 ids) {
     uint record = sdfViewsProbeRecord(uint2(clamp(cell, int2(0, 0), int2(sdfViewsProbeCells()) - 1)), p.viewIndex);
     uint stride = sdfViewsProbePlane();
     float weight = 0.0;
-    if ((sdfViewsProbeRecordBuffer[record + SdfViewsProbeStateWord * stride] & 0xFFFFu) != 0u) {
+    if ((sdfViewsProbeRecordBuffer[record + SdfViewsProbeStateWord * stride] & SdfViewsProbeAnswered) != 0u) {
         weight = sdfViewsSlotWeight(record, stride);
     }
 
@@ -577,7 +614,7 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
     if (lane == 0u) {
         sdfViewsLightReceived = asuint(3.0e38);
         sdfViewsRefSlot = 0xFFFFFFFFu;
-        sdfViewsHasUnoccluded = 0u;
+        sdfViewsMissingZeros = 0u;
         sdfViewsReferenceMask = 0u;
         sdfViewsVisibleMask = 0u;
     }
@@ -614,25 +651,23 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
         PUCK_WAVE_FOLD_MAX(sdfViewsLightBoxes[9u + axis], ordered, farLit);
     }
 
-    uint cellSlotRef = SdfViewsSlotNone;
-    uint extraSlotRef = SdfViewsSlotNone;
-
 #if !defined(SDF_VIEWS_OMIT_PROBES)
+    uint2 cell = uint2(SdfViewsSlotNone, 0u);
+    uint2 extra = cell;
     float least = 3.0e38;
+    uint possible = SdfViewsProbeRanks;
     if (lane < SdfViewsRingCells) {
-        cellSlotRef = sdfViewsCellSlotRef(sdfViewsRingCell(p.pixel, lane), p.viewIndex, least);
+        cell = sdfViewsCellSlotRef(sdfViewsRingCell(p.pixel, lane), p.viewIndex, least, possible);
     }
     if (lit) {
-        extraSlotRef = sdfViewsPixelExtraSlotRef(p, least);
+        extra = sdfViewsPixelExtraSlotRef(p, least, possible);
     }
 
-    // A ring cell's slot and the lane's own extra slot each mark the tile unoccluded or offer their measured slot.
-    bool unoccluded = ((cellSlotRef == SdfViewsSlotUnoccluded) || (extraSlotRef == SdfViewsSlotUnoccluded));
-    uint measured = min((sdfViewsSlotRefIsMeasured(cellSlotRef) ? cellSlotRef : 0xFFFFFFFFu),
-        (sdfViewsSlotRefIsMeasured(extraSlotRef) ? extraSlotRef : 0xFFFFFFFFu));
-
-    PUCK_WAVE_FOLD_OR(sdfViewsHasUnoccluded, 1u, unoccluded);
-    PUCK_WAVE_FOLD_MIN(sdfViewsRefSlot, measured, (measured != 0xFFFFFFFFu));
+    // Each slot a lane reads names the zero shares it could hold; a residue any slot lacks rules its lights out of the
+    // tile's common zeros, and the least measured slot is the tile's reference.
+    uint measured = min(cell.x, extra.x);
+    PUCK_WAVE_FOLD_OR(sdfViewsMissingZeros, ~possible, true);
+    PUCK_WAVE_FOLD_MIN(sdfViewsRefSlot, measured, (measured != SdfViewsSlotNone));
     if (passGroup.indirectApply.w > 0.0) {
         least = max(least, 0.0);
         PUCK_WAVE_FOLD_MIN(sdfViewsLightReceived, asuint(least), (least < 3.0e38));
@@ -640,7 +675,6 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
 #else
     if (lane == 0u) {
         sdfViewsLightReceived = 0u;
-        sdfViewsVisibleMask = 0xFFFFFFFFu;
     }
 #endif
     GroupMemoryBarrierWithGroupSync();
@@ -649,38 +683,7 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
     bool farHeld = (sdfViewsLightBoxes[6] <= sdfViewsLightBoxes[9]);
 
 #if !defined(SDF_VIEWS_OMIT_PROBES)
-    uint refSlot = sdfViewsRefSlot;
-
-    if ((nearHeld || farHeld) && (sdfViewsHasUnoccluded == 0u) && sdfViewsSlotRefIsMeasured(refSlot)) {
-        if (lane < SdfViewsProbeListedLights) {
-            uint refFirst;
-            uint refStride;
-
-            sdfViewsDecodeSlotRef(refSlot, refFirst, refStride);
-
-            uint entry = sdfViewsProbeRecordBuffer[refFirst + ((SdfViewsProbeListedWord + lane) * refStride)];
-
-            if ((entry != 0u) && ((entry >> 16u) == 0u)) {
-                sdfViewsOccludedIds[lane] = entry;
-                InterlockedOr(sdfViewsReferenceMask, (1u << lane));
-            } else {
-                sdfViewsOccludedIds[lane] = 0u;
-            }
-        }
-    }
-    GroupMemoryBarrierWithGroupSync();
-
-    uint common = sdfViewsReferenceMask;
-    if (common != 0u && sdfViewsSlotRefIsMeasured(cellSlotRef) && cellSlotRef != refSlot) {
-        common = sdfViewsSlotZeroMask(cellSlotRef, common);
-    }
-    if (common != 0u && sdfViewsSlotRefIsMeasured(extraSlotRef) && extraSlotRef != refSlot) {
-        common = sdfViewsSlotZeroMask(extraSlotRef, common);
-    }
-    // A single answering slot can rule out a rejection. The reference stays immutable
-    // until every wave of the group has voted.
-    PUCK_WAVE_FOLD_OR(sdfViewsVisibleMask, ~common, true);
-    GroupMemoryBarrierWithGroupSync();
+    sdfViewsIntersectSlots(lane, cell, extra);
 #endif
 
     float received = asfloat(sdfViewsLightReceived);

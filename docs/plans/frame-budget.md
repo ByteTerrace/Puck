@@ -87,11 +87,13 @@ beside the tiles it held.
    `world.tolerance lag 1` and first match the two bin counts. At the gallery
    spawn on the RTX 4070 at 2560×1440, look for `views-filter` plus
    `views-bins` below 1.6 ms. Compare the sum including `surface` and `views`
-   too. Include `views-probes` when judging the dimmest-face lookup. Use the
+   too. Include `views-probes` when judging the slot masks and the
+   dimmest-face lookup. Use the
    same settled camera and day, then repeat in motion and in the mirror.
    Compare the light lists, shares, packed ink, filtered shadows and tint by
    tile on both backends. Include ties at creases, portal cuts, glass, pool
-   exhaustion and the night arcade. Read the
+   exhaustion, different zero-share IDs with the same residue and the night
+   arcade. Read the
    [work rows](../rendering/sdf/handbook/frame-rendering.md#temporal-reconstruction)
    and check the live units' registers, spills and group memory. A group
    holds one tile at 64 lanes. A layout of 16 lanes a tile and four tiles a

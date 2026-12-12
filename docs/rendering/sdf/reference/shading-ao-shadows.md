@@ -67,7 +67,7 @@ blocks. Where the block leaves a choice of filter widths it searches the blocker
 (the tolerance's shadow taps, `SdfSurfaceQuality.ShadowTaps`, rotating temporally with `sdfMeshPattern`) for the
 penumbra's width, down to `shadowContactTexels` at contact, and filters it with
 `GatherRed` taps (4 to the same count, at most fourteen texels wide),
-gathering four taps at a time. A pixel takes its cell's answer where the
+one bilinear quad per spiral tap. A pixel takes its cell's answer where the
 representative lies on its surface, as the occlusion's pixels do, and answers
 alone otherwise, so no shadow crosses a silhouette or a crease. The `shadow-jobs` row (`world.counters gpu pass sdf.world$surface`)
 counts the representatives' jobs as steps, the lone pixels' as texels and the
