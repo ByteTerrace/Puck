@@ -154,7 +154,13 @@ template pokerStationSet(stations) {
       seats: 4,
       lifted: false
     )
-    cardRackPlacements(game: pokerNames, rack: pokerShownRack, station: gameStationTemplate, index: gameStationInstance, seats: 4)
+    cardRackPlacements(
+      game: pokerNames,
+      rack: pokerShownRack,
+      station: gameStationTemplate,
+      index: gameStationInstance,
+      seats: 4
+    )
   }
 }
 

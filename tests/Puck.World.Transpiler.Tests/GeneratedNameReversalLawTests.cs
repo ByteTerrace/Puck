@@ -24,6 +24,7 @@ public sealed class GeneratedNameReversalLawTests {
     private const string Avatars = "src/Puck.World.Schema/WorldAvatars.cs";
     private const string Captures = "src/Puck.World.Schema/WorldCaptures.cs";
     private const string Catalog = "src/Puck.State/StateCatalog.cs";
+    private const string Pace = "src/Puck.State/StatePace.cs";
     private const string Deal = "src/Puck.World.Schema/WorldPlacementDeal.cs";
     private const string Dig = "src/Puck.World.Schema/WorldDig.cs";
     private const string SharedGroups = "src/Puck.World.Presentation/WorldScreenBinder.Session.cs";
@@ -54,6 +55,7 @@ public sealed class GeneratedNameReversalLawTests {
         new(Calls: 1, File: ModuleResolver, Mints: "a library declaration its importer cannot see, renamed so the library's own reads of it still resolve"),
         new(Calls: 7, File: Tests, Mints: "a test's recorded keyed read, reduce key, witness row, world, sibling world, and verdict row and rule"),
         new(Calls: 2, File: Catalog, Mints: "a pool's live, generation and field rows"),
+        new(Calls: 2, File: Pace, Mints: "a paced row's walk field rows (cursor, chosen, score, member and inputs)"),
         new(Calls: 8, File: Identity, Mints: "an owned identity's rate, award, chat, controller and sequence rows"),
         new(Calls: 1, File: FactsCompiler, Mints: "an identity fact qualified under the namespace of the package that declares it"),
         new(Calls: 1, File: Avatars, Mints: "an installed avatar module's kit, look, creation and selector rows, qualified under the module's content key"),
@@ -391,6 +393,7 @@ public sealed class GeneratedNameReversalLawTests {
         new(Label: "test world and sibling world names stay files", Site: Tests, Check: static () => FileBackedTestWorlds(source: ComposedTest)),
         new(Label: "composed test's boot document", Site: Tests, Check: static () => RefusedComposedTest(source: ComposedTest)),
         new(Label: "pool rows", Site: Catalog, Check: static () => RefusedDocument(document: HandDocument(row: GeneratedName.Join("$pool", "pieces", "live")), name: GeneratedName.Join("$pool", "pieces", "live"))),
+        new(Label: "paced walk rows", Site: Pace, Check: static () => RefusedDocument(document: HandDocument(row: StatePace.FieldRow(row: CellName.Parse(candidate: "best"), field: StatePace.Cursor).Value), name: StatePace.FieldRow(row: CellName.Parse(candidate: "best"), field: StatePace.Cursor).Value)),
         new(Label: "identity rows", Site: Identity, Check: static () => RefusedDocument(document: HandDocument(row: WorldIdentityRows.MoveSpeed.Value), name: WorldIdentityRows.MoveSpeed.Value)),
         new(Label: "fresh instance name", Site: Sessions, Check: static () => FileBacked(site: Sessions)),
         new(Label: "later lifetime's authority identity", Site: InstanceHost, Check: static () => FileBacked(site: InstanceHost)),
