@@ -19,10 +19,9 @@ namespace Puck.Vulkan;
 /// </summary>
 /// <param name="device">The command table of the device that owns the queue.</param>
 /// <param name="queue">The device's graphics queue.</param>
-/// <param name="issue">What puts the device's queued sparse operations on the queue
-/// (<see cref="VulkanLogicalDevice.QueueSparse"/>), which a hand-over calls before its entries, since it reads the queue
-/// without passing the device's door.</param>
-internal sealed class VulkanSubmissionBatch(VulkanDeviceCommands device, VkQueue queue, Action issue) : GpuSubmissionBatch<VulkanBatchedSubmission> {
+/// <param name="mappings">The bindings ordered between submissions on this device, if supported.</param>
+internal sealed class VulkanSubmissionBatch(VulkanDeviceCommands device, VkQueue queue, GpuBufferMappings? mappings) : GpuSubmissionBatch<VulkanBatchedSubmission> {
+    protected override GpuBufferMappings? Mappings => mappings;
     private readonly Ranges m_deferred = new();
 
     /// <summary>Defers a submission when the batch is open and the submission is not empty, as
@@ -80,7 +79,7 @@ internal sealed class VulkanSubmissionBatch(VulkanDeviceCommands device, VkQueue
     }
 
     /// <inheritdoc/>
-    /// <remarks>Issues the device's queued sparse operations first. Arms the owner only once <c>vkQueueSubmit</c>
+    /// <remarks>Arms the owner only once <c>vkQueueSubmit</c>
     /// returned success: a failed submit leaves its fence untouched, so the batch abandons it rather than leaving a wait
     /// on a fence nothing signals.</remarks>
     protected override void Submit(ReadOnlySpan<VulkanBatchedSubmission> entries, GpuBatchedSubmissionFence? owner) {
@@ -88,9 +87,6 @@ internal sealed class VulkanSubmissionBatch(VulkanDeviceCommands device, VkQueue
         var ranges = m_deferred;
 
         try {
-            // Issue sparse bindings first. A queue read here belongs to this hand-off. A failed
-            // binding abandons the same entries as a refused submit, including their copied waits.
-            issue();
             ranges.Stages.Clear();
             for (var wait = 0; (wait < ranges.Waits.Count); wait++) { ranges.Stages.Add(item: VulkanPipelineStageFlags.AllCommands); }
             CollectionsMarshal.SetCount(list: ranges.Timelines, count: entries.Length);

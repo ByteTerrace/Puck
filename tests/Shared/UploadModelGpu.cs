@@ -278,10 +278,11 @@ internal sealed class UploadModelGpu :
     public HashSet<string> HostVisibleFamilies { get; } = new(comparer: StringComparer.Ordinal);
 
     IGpuStorageBuffer IGpuBufferFactory.CreateHostVisibleDeviceLocal(ulong sizeBytes, GpuBufferUsage usage, in GpuObjectName name) => Buffer(aperture: true, hostVisible: true, sizeBytes: sizeBytes, uniform: usage.HasFlag(flag: GpuBufferUsage.Uniform));
-    public Func<string?, ulong, GpuBufferPages?>? DestinationPages { get; set; }
+    public Func<GpuObjectName, ulong, GpuBufferPages?>? DestinationPages { get; set; }
     IGpuBuffer IGpuBufferFactory.CreateDeviceLocal(ulong sizeBytes, GpuBufferUsage usage, in GpuObjectName name) {
+        var pages = DestinationPages?.Invoke(name, sizeBytes);
         var buffer = Buffer(hostVisible: false, sizeBytes: sizeBytes, part: name.Part);
-        return DestinationPages?.Invoke(name.Part, sizeBytes) is { } pages ? new PagedBuffer(buffer, pages) : buffer;
+        return pages is null ? buffer : new PagedBuffer(buffer, pages);
     }
     private sealed class PagedBuffer(IGpuBuffer buffer, GpuBufferPages pages) : IGpuPagedBuffer {
         public GpuBufferPages Pages => pages;

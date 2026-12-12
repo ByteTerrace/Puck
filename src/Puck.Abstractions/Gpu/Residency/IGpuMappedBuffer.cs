@@ -2,7 +2,7 @@ namespace Puck.Abstractions.Gpu;
 
 /// <summary>
 /// A device-local buffer whose whole address range is reserved at creation and backed with device memory one chunk at a
-/// time (<see cref="ChunkBytes"/>): a Direct3D 12 reserved resource whose tiles are mapped to ranges of the device's heaps.
+/// time (<see cref="ChunkBytes"/>) on a Direct3D 12 reserved resource or Vulkan sparse buffer.
 /// A buffer that grows maps more chunks and keeps its handle, its descriptors and every word it holds, so growing never
 /// holds an old and a new buffer at once; one that shrinks gives its chunks back without allocating a replacement.
 /// <para>Its page authority (<see cref="IGpuPagedBuffer.Pages"/>) has one page a chunk. A chunk is writable only once its
@@ -10,7 +10,8 @@ namespace Puck.Abstractions.Gpu;
 /// <see cref="Unmap"/> revokes it, before its backing is released, which waits for the readers the caller retires it
 /// behind. Every byte of backing passes the device's memory admission and is counted in its ledger, named to the
 /// buffer's family.</para>
-/// <para>Called on the thread that records and submits the device's frames, as the region that owns it is.</para>
+/// <para>Placement may run on a packing worker. Only the submitter issues the prepared mappings, between submissions
+/// through <see cref="GpuSubmissionBatch{TEntry}"/>.</para>
 /// </summary>
 public interface IGpuMappedBuffer : IGpuPagedBuffer {
     /// <summary>Gets the bytes one mapping covers: a page of <see cref="IGpuPagedBuffer.Pages"/>.</summary>

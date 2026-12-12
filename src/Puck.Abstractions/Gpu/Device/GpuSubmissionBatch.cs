@@ -58,8 +58,7 @@ public abstract class GpuSubmissionBatch {
         finally { Volatile.Write(ref m_thread, 0); }
     }
     /// <summary>Hands the deferred submissions to the queue and keeps the batch open: whatever reaches the queue next
-    /// follows every submission made before it, and later submissions are still deferred. Nothing deferred does
-    /// nothing.</summary>
+    /// follows every submission made before it. Issues prepared mappings even when no commands are pending.</summary>
     /// <param name="cause">The reason the deferred work reaches the queue now, which the hand-off's execute counts
     /// under.</param>
     public abstract void Split(GpuQueueCause cause);
@@ -68,6 +67,10 @@ public abstract class GpuSubmissionBatch {
 /// <summary>A <see cref="GpuSubmissionBatch"/> whose deferred work is a list of backend entries.</summary>
 /// <typeparam name="TEntry">What one deferred submission adds: a command-list token, or a whole submit info.</typeparam>
 public abstract class GpuSubmissionBatch<TEntry> : GpuSubmissionBatch {
+    // The bind goes after every earlier reader and before admission of the first submission that could
+    // use the new pages. A producer racing admission cannot have published a lease used by that submission.
+    /// <summary>Gets this device generation's prepared mappings, if supported.</summary>
+    protected virtual GpuBufferMappings? Mappings => null;
     private readonly List<TEntry> m_entries = [];
     private readonly List<GpuQueueCategory> m_owners = [];
     private readonly List<GpuBatchedSubmissionFence> m_fences = [];
@@ -98,8 +101,9 @@ public abstract class GpuSubmissionBatch<TEntry> : GpuSubmissionBatch {
     protected bool Admit(GpuBatchedSubmissionFence? fence, bool empty) {
         RequireWritable();
         fence?.BeginSubmission();
-        if (!IsOpen) { return false; }
         try {
+            if (Mappings is { Pending: true }) { Split(GpuQueueCause.QueueDoor); }
+            if (!IsOpen) { return false; }
             if (empty) {
                 if (fence is not null) { Split(cause: GpuQueueCause.EmptyFence); }
                 return false;
@@ -173,8 +177,11 @@ public abstract class GpuSubmissionBatch<TEntry> : GpuSubmissionBatch {
         // signal. That read is part of this hand-off. It cannot submit these entries again.
         if (HandingOver && cause == GpuQueueCause.QueueDoor) { return; }
         if (HandingOver) { throw new InvalidOperationException($"Thread {Environment.CurrentManagedThreadId} cannot split its GPU batch during submission ({cause})."); }
-        if (m_entries.Count == 0) { return; }
+        if (m_entries.Count != 0) { SubmitPending(cause); }
+        Mappings?.Issue();
+    }
 
+    private void SubmitPending(GpuQueueCause cause) {
         var owner = ((m_fences.Count == 0) ? null : m_fences[^1]);
         // Taken before the hand-over, which moves it when it drains the queue behind a refused signal.
         var ownerGeneration = (owner?.Generation ?? 0L);

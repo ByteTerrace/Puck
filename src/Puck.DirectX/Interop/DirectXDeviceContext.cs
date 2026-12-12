@@ -255,6 +255,9 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
         }
     }
 
+    // A reserved buffer holds this instance for its lifetime, including across device replacement.
+    internal GpuBufferMappings<DirectXTileMapping> TileMappings => m_submitter.TileMappings;
+
     /// <summary>Gets the native queue without handing the batch's deferred submissions to it, for the submitter's own
     /// executes and signals, which are those submissions, and for reads that submit nothing (a timestamp frequency).</summary>
     internal nint SubmissionQueueHandle {

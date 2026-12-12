@@ -53,8 +53,23 @@ public sealed unsafe class DirectXGpuQueueSubmitter : IGpuQueueSubmitter {
 
         return raced;
     }
+    internal GpuBufferMappings<DirectXTileMapping> TileMappings { get; private set; }
+    private GpuBufferMappings<DirectXTileMapping> CreateMappings() => new(() => Timeline, IssueTiles);
+
+    // Updates are ordered by the direct queue. Only a release needs a checkpoint behind them.
+    private ulong? IssueTiles(ReadOnlySpan<(nint Buffer, DirectXTileMapping[] Bindings)> changes) {
+        var calls = DirectXDeviceCommandCalls.Of(deviceContext: m_deviceContext);
+        var queue = (ID3D12CommandQueue*)m_deviceContext.SubmissionQueueHandle;
+        foreach (var (buffer, updates) in changes) {
+            foreach (var update in updates) { calls.UpdateTileMappings(queue, (ID3D12Resource*)buffer, update); }
+        }
+        return null;
+    }
+
     // A recreated context must never reuse its previous device's completion values.
     internal void ReleaseTimeline() {
+        TileMappings.Close();
+        TileMappings = CreateMappings();
         Interlocked.Exchange(location1: ref m_timeline, value: null)?.Dispose();
     }
 
@@ -63,6 +78,7 @@ public sealed unsafe class DirectXGpuQueueSubmitter : IGpuQueueSubmitter {
     /// <param name="deviceContext">The device context whose queue receives the submissions; it owns the submitter.</param>
     public DirectXGpuQueueSubmitter(DirectXDeviceContext deviceContext) {
         m_deviceContext = deviceContext;
+        TileMappings = CreateMappings();
         m_batch = new Batch(submitter: this);
         m_drainQueue = deviceContext.WaitIdle;
     }
@@ -175,6 +191,7 @@ public sealed unsafe class DirectXGpuQueueSubmitter : IGpuQueueSubmitter {
     // The deferred command lists reach the queue in one ExecuteCommandLists, behind any external waits, with the owner's
     // signal queued right after them.
     private sealed class Batch(DirectXGpuQueueSubmitter submitter) : GpuSubmissionBatch<nint> {
+        protected override GpuBufferMappings Mappings => submitter.TileMappings;
         protected override void Submit(ReadOnlySpan<nint> entries, GpuBatchedSubmissionFence? owner) {
             submitter.Execute(cause: null, commandBufferHandles: entries);
             ((DirectXGpuSubmissionFence?)owner)?.Arm(commandQueue: ((ID3D12CommandQueue*)submitter.m_deviceContext.SubmissionQueueHandle), drainQueue: submitter.m_drainQueue);
