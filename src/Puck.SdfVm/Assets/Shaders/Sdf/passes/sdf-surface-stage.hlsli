@@ -65,9 +65,6 @@ static const uint SdfSurfaceOpticalFilterDetail = 6u;
 #if (SDF_SHADOW_ROLES != 2) || (SDF_SURFACE_TILE_EDGE != 16)
 #error A 16x16 group's pixels carry, queue and answer the occlusion and two shadow roles.
 #endif
-#if (SDF_MESH_SHADOW_ENTRIES > 4)
-#error A surface filter job packs the cascade into two bits.
-#endif
 
 // What a lane keeps of its hit for the jobs in one word of group memory: its geometric face normal as two 14-bit signed
 // octahedral coordinates, and above them its flags (SdfSurfaceKinds). A miss keeps no flags and no normal.
@@ -455,19 +452,21 @@ struct SdfShadowReceiver {
     float clearance;
 };
 
-// Only unresolved elected jobs need a receiver after classification. The two runs fill from opposite ends, with at
-// most one job per pixel per role between them. Cascade constants are read again from the same pass block.
-struct SdfSurfaceFilterJob {
-    float2 texel;
-    float2 gradient;
-    float receiver;
-    float texelWorld;
-    float clearance;
-    float maxFilterTexels;
-    uint address;
-};
+// Only unresolved elected jobs filter. Their two runs fill one queue from opposite ends, opaque from the bottom and
+// optical from the top, with at most one job per pixel per role between them. A slot names its job's lane and role
+// alone, two slots to a word a lane zeroes: the filter classifies the lane's carried surface again for its receiver,
+// because the group memory a kernel declares bounds how many of its groups a device runs at once.
 static const uint SdfSurfaceFilterCapacity = (SdfSurfaceLanes * SDF_SHADOW_ROLES);
-groupshared SdfSurfaceFilterJob sdfSurfaceFilterJobs[SdfSurfaceFilterCapacity];
+groupshared uint sdfSurfaceFilterQueue[SdfSurfaceFilterCapacity / 2u];
+#if (SDF_SHADOW_ROLES != 2)
+#error Each lane zeroes one word of the filter queue, which holds two slots.
+#endif
+void sdfSurfaceQueueFilter(uint slot, uint at, uint role) {
+    InterlockedOr(sdfSurfaceFilterQueue[slot / 2u], ((at | (role << 8u)) << (16u * (slot % 2u))));
+}
+uint sdfSurfaceFilterJob(uint slot) {
+    return ((sdfSurfaceFilterQueue[slot / 2u] >> (16u * (slot % 2u))) & 0xFFFFu);
+}
 
 struct SdfShadowProjection {
     uint cascade;
@@ -924,35 +923,6 @@ uint sdfSurfaceClassifyShadow(float3 surfacePoint, float3 face, uint role, float
     return sdfMeshShadowClass(block, r.c, r.side, r.texel, r.receiver, r.gradient, r.texelWorld, r.slope, r.cone, r.clearance,
         contactTexels, r.optical, maxFilterTexels);
 }
-SdfSurfaceFilterJob sdfSurfaceFilterJobOf(SdfShadowReceiver r, float maxFilterTexels, uint at, uint role) {
-    SdfSurfaceFilterJob job;
-
-    job.texel = r.texel;
-    job.gradient = r.gradient;
-    job.receiver = r.receiver;
-    job.texelWorld = r.texelWorld;
-    job.clearance = r.clearance;
-    job.maxFilterTexels = maxFilterTexels;
-    job.address = (at | (role << 8u) | (r.cascade << 9u) | ((r.exit ? 1u : 0u) << 11u) | (r.optical << 12u));
-    return job;
-}
-SdfShadowReceiver sdfSurfaceFilterReceiver(SdfSurfaceFilterJob job) {
-    SdfShadowReceiver r;
-
-    r.cascade = ((job.address >> 9u) & 3u);
-    r.c = sdfMeshCascadeAt(r.cascade);
-    r.side = puckComponent(passGroup.meshShadowTexels, r.cascade);
-    r.optical = (job.address >> 12u);
-    r.exit = ((job.address & (1u << 11u)) != 0u);
-    r.texel = job.texel;
-    r.receiver = job.receiver;
-    r.gradient = job.gradient;
-    r.texelWorld = job.texelWorld;
-    r.slope = puckComponent(passGroup.meshShadowSlopes, r.cascade);
-    r.cone = (1.0 / max(r.slope, 1.0e-4));
-    r.clearance = job.clearance;
-    return r;
-}
 // A lane's three answer words: the occlusion as a half beside the first role's visibility as UNORM16; the second role's
 // visibility as UNORM16 beside each role's coverage as UNORM8; the first role's transmitted colour (sdfPackShadowTint).
 static const uint SdfSurfaceAnswerAmbient = 0u;
@@ -1240,6 +1210,7 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
         if (lane <= SdfSurfaceOpticalFilter) {
             sdfSurfaceJobCounts[lane] = 0u;
         }
+        sdfSurfaceFilterQueue[lane] = 0u;
         GroupMemoryBarrierWithGroupSync();
 
         // Each kind's cells elect their representatives, a kind to each run of SdfSurfaceMaxCells lanes.
@@ -1323,7 +1294,8 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
             bool optical = false;
             bool lit = false;
             bool umbra = false;
-            SdfSurfaceFilterJob filterJob = (SdfSurfaceFilterJob)0;
+            uint filterAt = 0u;
+            uint filterRole = 0u;
 
             if (index < jobs) {
                 uint at = sdfSurfaceJobLane(kind, index);
@@ -1349,7 +1321,8 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
                     if (shadowClass == SdfShadowClassFilter) {
                         opaque = (receiver.optical == SdfShadowOpticalNone);
                         optical = !opaque;
-                        filterJob = sdfSurfaceFilterJobOf(receiver, maxFilterTexels, at, role);
+                        filterAt = at;
+                        filterRole = role;
                     } else {
                         lit = (shadowClass == SdfShadowClassLit);
                         umbra = !lit;
@@ -1362,9 +1335,7 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
             uint opticalIndex = sdfSurfaceReserveJob(SdfSurfaceOpticalFilter, optical);
 
             if (opaque || optical) {
-                uint indexInQueue = (opaque ? opaqueIndex : ((SdfSurfaceFilterCapacity - 1u) - opticalIndex));
-
-                sdfSurfaceFilterJobs[indexInQueue] = filterJob;
+                sdfSurfaceQueueFilter((opaque ? opaqueIndex : ((SdfSurfaceFilterCapacity - 1u) - opticalIndex)), filterAt, filterRole);
             }
             if (passGroup.workCounterRowDetail != 0u) {
                 if (lit || umbra) {
@@ -1386,13 +1357,19 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
                 uint index = (opaque ? slot : (slot - opticalStart));
 
                 if (index < (opaque ? opaqueJobs : opticalJobs)) {
-                    SdfSurfaceFilterJob job = sdfSurfaceFilterJobs[opaque ? index : ((SdfSurfaceFilterCapacity - 1u) - index)];
-                    uint at = (job.address & SdfSurfaceLaneMask);
-                    uint role = ((job.address >> 8u) & 1u);
+                    uint job = sdfSurfaceFilterJob(opaque ? index : ((SdfSurfaceFilterCapacity - 1u) - index));
+                    uint at = (job & SdfSurfaceLaneMask);
+                    uint role = ((job >> 8u) & 1u);
                     uint2 atPixel = sdfSurfacePixelOf(tileOrigin, at);
-                    SdfShadowReceiver receiver = sdfSurfaceFilterReceiver(job);
+                    float3 atPoint = (view.position.xyz + (sdfSurfaceRayAt(rays, float2(atPixel)) * sdfSurfaceDepths[at]));
+                    float coverage;
+                    float maxFilterTexels;
+                    SdfShadowReceiver receiver;
+
+                    sdfSurfaceClassifyShadow(atPoint, sdfSurfaceCarriedFace(sdfSurfaceCarries[at]), role, shadowContactTexels, coverage, receiver, maxFilterTexels);
+
                     float filterTexels = clamp((sdfMeshShadowSearchPenumbraWorld(atPixel, receiver, shadowSearchTaps) / receiver.texelWorld),
-                        shadowContactTexels, job.maxFilterTexels);
+                        shadowContactTexels, maxFilterTexels);
                     float3 transmitted;
                     float visibility = sdfMeshShadowFilter(atPixel, receiver, filterTexels, shadowContactTexels, shadowFilterTaps, transmitted);
 
