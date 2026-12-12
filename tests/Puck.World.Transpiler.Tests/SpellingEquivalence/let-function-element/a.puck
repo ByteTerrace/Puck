@@ -1,0 +1,19 @@
+// A function read out of a list of functions by a let, then called, is the function it names called directly.
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+function twice(v) = v * 2
+function thrice(v) = v * 3
+let steps = [twice, thrice]
+let step = steps[0]
+
+state {
+  world {
+    slot x = 1
+    slot out = 0
+  }
+}
+
+rule "step" {
+  out = step(x)
+}

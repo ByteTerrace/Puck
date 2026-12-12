@@ -130,6 +130,25 @@ public static partial class WorldDocumentEmitter {
     private static readonly DocumentAnnotation<IReadOnlySet<string>> RuleLocalsAnnotation = DocumentAnnotation<IReadOnlySet<string>>.Context(name: "RuleLocalNames",
         digest: static names => DocumentCatalogDigests.Texts(texts: names.Order(comparer: StringComparer.Ordinal)));
     private static IReadOnlySet<string>? RuleLocalsOf(DocumentScope scope) => RuleLocalsAnnotation.Read(scope: scope);
+    // The first rule local an interpolation's holes read by name where no compile-time binding of that name shadows it,
+    // or null: such a hole would lower to the local's own name.
+    private static string? InterpolatedRuleLocal(InterpolatedStringNode atom, DocumentScope scope) {
+        if (RuleLocalsOf(scope) is not { Count: > 0 }) { return null; }
+        foreach (var segment in atom.Segments) {
+            if ((segment is InterpolationSegment.Hole hole) && (Local(node: hole.Expression) is { } found)) { return found; }
+        }
+        return null;
+
+        string? Local(SyntaxNode node) {
+            if ((node is IdentifierExpressionNode id) && IsRuleLocal(name: id.Name, scope: scope) && !scope.TryReadBinding(id.Name, out _)) {
+                return id.Name;
+            }
+            foreach (var child in node.Children()) {
+                if (Local(node: child) is { } found) { return found; }
+            }
+            return null;
+        }
+    }
 
     internal static DocumentAnnotation<IReadOnlySet<string>>.Holding BindRuleLocals(DocumentScope scope, IReadOnlySet<string> names) =>
         RuleLocalsAnnotation.Hold(scope: scope, value: names);
@@ -540,6 +559,15 @@ public static partial class WorldDocumentEmitter {
                 case Syntax.SourceIndex index:
                     return WriteIndex(index, operand);
                 case Syntax.SourceAtom atom:
+                    if (InterpolatedRuleLocal(atom: AtomAt(atom.Index, operand), scope: scope) is { } local) {
+                        // An interpolation is spelled at compile time, so a hole naming a rule local would read the
+                        // local's own name, not the value the rule computes for it.
+                        Refuse(message: DiagnosticText.Compose(
+                            fix: $"Spell the name from values the compiler knows, or read the row through '{local}' as a key (row[{local}])",
+                            problem: $"The interpolated name reads '{local}', a rule local the rule evaluates at run time, and a name is spelled when the document compiles"
+                        ), span: operand.Span);
+                        return new Syntax.Literal(0m);
+                    }
                     return WriteValue(DocumentLowering.LowerValue(AtomAt(atom.Index, operand), scope), form, operand.Span);
                 case Syntax.SourceCall call:
                     return WriteCall(call, operand);
@@ -748,9 +776,26 @@ public static partial class WorldDocumentEmitter {
                     (argument.Value is Syntax.SourceName name && IsRuntimeName(name.Name) || argument.Value is Syntax.SourceAtom)) {
                     form = DocumentValueForm.Name;
                 }
-                arguments[index] = argument with { Value = Write(argument.Value, form, operand) };
+                var written = Write(argument.Value, form, operand);
+
+                if (!function && ChannelSpelling.TakesExpressionAt(call.Name, index, operation)) {
+                    written = FoldWholeArgument(value: written, operand: operand);
+                }
+                arguments[index] = argument with { Value = written };
             }
             return call with { Arguments = arguments };
+        }
+        // A channel argument constants decide is the literal they decide (`6 * check.sign` under a loop binding
+        // `check.sign = 1` is `6`), so it costs and lowers what the literal does; folded only when Int and exact
+        // arithmetic agree on one whole number, since the rule compiler reads the argument in its own kind.
+        private Syntax.SyntaxNode FoldWholeArgument(Syntax.SyntaxNode value, OperandExpressionNode operand) {
+            if ((value is Syntax.Literal) || !DocumentLowering.IsClosedArithmetic(node: value)) { return value; }
+            var integral = DocumentLowering.FoldInKind(kind: Puck.State.CellKind.Int, program: value, scope: scope, span: operand.Span);
+            var exact = DocumentLowering.FoldInKind(kind: Puck.State.CellKind.Fixed, program: value, scope: scope, span: operand.Span);
+
+            return ((DocumentNumbers.TryInteger(node: integral, number: out var whole) && DocumentNumbers.TryInteger(node: exact, number: out var same) && (whole == same))
+                ? new Syntax.Literal(Value: whole)
+                : value);
         }
         private Syntax.SyntaxNode WriteValue(JsonNode? value, DocumentValueForm form, SourceSpan span) {
             if (DocumentLowering.IsRefusedRead(value)) { return new Syntax.Literal(0m); }

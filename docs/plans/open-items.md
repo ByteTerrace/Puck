@@ -3598,13 +3598,20 @@ rigid solver's interface in `Puck.Physics`, and D12 is the physics lane's.
 Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
 `roles` module re-check.
 
-- [medium] **One source, two canonical forms.** A fragment compiled with imports writes a creation's shape defaults
-  sparsely, and the same fragment without imports writes them out (`blend: Union`, `group`, `id`, identity `rotation`,
-  `smooth`): Lanternfray's `lantern-ball` composes the same world either way, but its document, and so every identity
-  derived from it, differs by how the importing fragment is arranged. One canonical form, whatever the arrangement.
-- [medium] **Language gaps met in the game implementations:** an interpolated key that reads a runtime local
-  (`$"d{d}"`) is accepted where it should be refused; an inline list literal indexed at run time (`[1,3,2,0][x]`) is
-  refused while the same list through a `let` compiles; a `let` that holds functions (`let f = list[0]`) fails.
+- [high] **A library's body resolves names where it is composed, not where it is declared.** Library declarations are
+  flattened into the importer's constant table, so a function or template body reads every name it neither declares
+  nor imports in its importer's scope. Two consequences: an importer's (or a sibling library's) declaration captures a
+  builtin the body calls (`route-steps.puck` declaring `cross` captured `rainfall.puck`'s shade `cross(face, down)` in
+  the waystation lab; a probe with one library declaring `maximum(a)` and another calling the builtin `maximum(a, b)`
+  is refused), and a library works only beside the imports its importers happen to make, which many standard
+  libraries lean on (`climbing.puck` reads `paths.puck`'s `weylShare`, `architecture.puck` reads `rig.puck`'s `swing`,
+  the Moth's `contract.puck` reads `playerAvatar` and `playerForm`, `chess/station.puck` reads `gameStationGameOf`,
+  `companion.puck` reads `ridingCamera`, `player/actions.puck` reads `swimHold`). A rewrite pinning each unseen
+  builtin call in the module resolver closed the capture but broke incremental compilation
+  (`IncrementalCompositionLawTests.AServedCompileOfTheTreeLabIsTheCleanCompile`: a served compile kept the old document
+  after a library edit once the library's statements were rewritten), so it was reverted. The fix resolves a body's
+  names in its declaring library's scope (each library keeps a lexical scope of its own), after every library imports
+  what it calls; a transform statement's own call is a construct, never a function call.
 
 - [high] Compare empty-store compile wall time against the build before kept
   evaluations persisted. Run paired `compile --validate --measure` samples on

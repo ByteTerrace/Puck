@@ -223,6 +223,15 @@ public static partial class DocumentLowering {
                         _ = scope.TryGetExpression(expression: out _, lexical: out var lexical, name: name);
                         (expression, name, scope) = (declared, null, lexical);
                         continue;
+                    // A binding that selects an element (`let f = fns[0]`) holds whatever that element is, which a list of
+                    // functions holds as references, so the element is read and a reference calls the function it names.
+                    case IndexExpressionNode selection:
+                        _ = scope.TryGetExpression(expression: out _, lexical: out var selecting, name: name);
+                        if (!DocumentCallableReference.TryRead(member: DocumentCallableReference.FunctionMember, name: out var selected, value: EvaluateValue(expr: selection, scope: selecting))) {
+                            return null;
+                        }
+                        (name, scope, allowBuiltin) = (selected, selecting, false);
+                        continue;
                     default:
                         return null;
                 }
