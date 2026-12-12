@@ -88,7 +88,7 @@ Read registers and spills from the driver's own statistics:
 - `--capture-tool renderdoc` or `--debug-layers` writes one `[pipeline-statistics]` line per compute pipeline.
 - On NVIDIA, `Local Memory Size` carries its bytes in the low 32 bits.
 
-Occupancy is a capacity measure. Compare dispatch time and work on the target device before changing a register budget or workgroup shape. For bake diagnosis, use `puck mesh audit` and a private cache to reproduce a cold run. [GPU measurement](../../../docs/rendering/sdf/handbook/performance.md)
+Occupancy is a capacity measure. Compare dispatch time and work on the target device before changing a register budget or workgroup shape. Group memory counts the same way: the `groupshared` bytes a kernel declares bound how many of its groups a device runs at once, so a queue in group memory holds each job's identity (a lane, a role) and its reader derives the rest again, never the job's payload. Read `shared` before and after any change to a heavy kernel's group memory, and time the pass on the device by swapping the two kernel trees on one World. For bake diagnosis, use `puck mesh audit` and a private cache to reproduce a cold run. [GPU measurement](../../../docs/rendering/sdf/handbook/performance.md)
 
 Comparing two kernel trees or two builds:
 
