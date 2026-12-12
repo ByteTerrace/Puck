@@ -76,9 +76,10 @@ public sealed class WorldPresentationManifest {
     // Each text paint's slot at each instance it reads, its position in m_surfaceTexts, built on the first lookup.
     private readonly Lazy<Dictionary<WorldSurfaceText, int>> m_surfaceTextSlots;
 
-    private WorldPresentationManifest(WorldPresentationBinding[] bindings, WorldPresentationBinding[] bodyBindings, WorldClock[] clocks, Dictionary<object, WorldPresentationBinding[]> templates, WorldSurfaceText[]? surfaceTexts = null, WorldDefinition? definition = null, HashSet<string>? sceneRows = null) {
+    private WorldPresentationManifest(WorldPresentationBinding[] bindings, WorldPresentationBinding[] bodyBindings, WorldClock[] clocks, Dictionary<object, WorldPresentationBinding[]> templates, WorldSurfaceText[]? surfaceTexts = null, WorldDefinition? definition = null, HashSet<string>? sceneRows = null, HashSet<string>? observedRows = null) {
         SceneRows = (sceneRows ?? new HashSet<string>(comparer: StringComparer.Ordinal));
         Rows = new HashSet<string>(collection: bindings.Select(selector: static read => read.Binding.Row).Concat(second: bodyBindings.Select(selector: static read => read.Binding.Row)), comparer: StringComparer.Ordinal);
+        ObservedRows = (observedRows ?? Rows);
         m_surfaceTexts = (surfaceTexts ?? []);
         m_surfaceTextSlots = new Lazy<Dictionary<WorldSurfaceText, int>>(valueFactory: () => {
             var slots = new Dictionary<WorldSurfaceText, int>(capacity: m_surfaceTexts.Length);
@@ -108,6 +109,11 @@ public sealed class WorldPresentationManifest {
     /// overlay reads is absent; a row any scene part reads is present. <see cref="WorldSceneInputs"/> reads it, so a
     /// read the presentation binds into a scene is a row the scene's sharing is judged on.</summary>
     public IReadOnlySet<string> SceneRows { get; }
+    /// <summary>Gets the name of every state row the presentation reads through a binding other than a state clock's:
+    /// <see cref="Rows"/> less a row only a clock reads. A projection sends these as observations
+    /// (<c>WorldProjection.PresentedRows</c>); a clock's source row travels as the clock's anchors alone, so a write to it
+    /// that leaves the clock steady sends its recipient nothing.</summary>
+    public IReadOnlySet<string> ObservedRows { get; }
 
     /// <summary>Returns whether the document authors a presentation scalar at a path bound to a state binding: the
     /// identity of a bound field, which lasts exactly as long as the document keeps authoring it.</summary>
@@ -259,6 +265,8 @@ public sealed class WorldPresentationManifest {
         }
 
         var clocks = (definition.Timeline.Clocks ?? []).Where(predicate: static clock => (clock is not null)).ToArray();
+        // What a binding other than a clock's reads, taken before the clocks bind their rows (ObservedRows).
+        var observed = new HashSet<string>(collection: builder.Bindings.Select(selector: static read => read.Binding.Row).Concat(second: builder.BodyBindings.Select(selector: static read => read.Binding.Row)), comparer: StringComparer.Ordinal);
 
         foreach (var clock in clocks) {
             if (clock.IsStateClock) {
@@ -285,7 +293,8 @@ public sealed class WorldPresentationManifest {
                     keySelector: static pair => pair.Key
                 ),
                 definition: definition,
-                sceneRows: builder.SceneRows
+                sceneRows: builder.SceneRows,
+                observedRows: observed
             )
         );
     }
