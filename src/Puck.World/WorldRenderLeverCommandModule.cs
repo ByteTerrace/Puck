@@ -548,7 +548,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             bindability: CommandBindability.Bindable,
             name: "world.views-rate",
             forms: WorldViewsRateForms,
-            description: $"Sets the coarsest shading rate of the binned temporal views, live: {WorldViewsRateForms.Spelling} — no argument echoes it. At 2 the views filter rates each 8 by 8 tile whose picture holds still, and the views pass shades such a tile one sample a 2 by 2 cell; at 1 every pixel shades. A change rebuilds each view's graph once and restarts its colour history. The quality preset (world.quality, render.devices) sets it too. world.counters gpu pass sdf.world$views-bins reads the tiles of each bin, the quarter bins' rows those shaded at the coarser rate.",
+            description: $"Sets the coarsest shading rate of the binned temporal views, live: {WorldViewsRateForms.Spelling} — no argument echoes it. At 2 the bins pass checks each 8 by 8 tile for reuse. The filter and views sample each eligible tile once per 2 by 2 cell. At 1 every pixel shades. A change rebuilds each view's graph once and restarts its colour history. The quality preset (world.quality, render.devices) sets it too. world.counters gpu pass sdf.world$views-bins reads the tiles of each bin, the quarter bins' rows those shaded at the coarser rate.",
             handler: (context, args) => {
                 CommandResult Echo() => new(Output: $"[world.views-rate: {(settings.ViewsRate ?? SdfViewsRate.Full).MaxRate}]");
                 if (args.Count == 0) { return Echo(); }

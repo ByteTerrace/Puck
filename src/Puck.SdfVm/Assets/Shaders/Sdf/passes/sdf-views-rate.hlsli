@@ -46,42 +46,45 @@ bool sdfViewsRateGroupAnchor(uint2 local) {
     return all((local % SDF_VISIBILITY_GROUP_EDGE) == 0u);
 }
 
-// Whether a hit at `surfacePoint` reprojects into the preceding resolve's output onto the receiver it showed there, of
-// identity `identity`, which the resolve marked smooth along both axes. Both history words are read before either is
-// tested, so the lane waits on memory once.
-bool sdfViewsRateReprojectsSmooth(float3 surfacePoint, uint identity) {
+// The surface row counts actual pairs of history loads. A hit can fail projection without
+// touching history. Keep that distinct from a receiver the resolve did not mark reusable.
+static const uint SdfRateUnread = 0u;
+static const uint SdfRateRejected = 1u;
+static const uint SdfRateReusable = 2u;
+uint sdfViewsRateReproject(float3 surfacePoint, uint identity) {
     uint2 extent = passGroup.viewsRate.zw;
     float3 relative = (surfacePoint - passGroup.previousView[0].xyz);
     float2 previous;
 
     if (!sdfProjectView(passGroup.previousView, relative, previous)) {
-        return false;
+        return SdfRateUnread;
     }
 
     float2 outputPixel = (previous * (float2(extent) / passGroup.previousView[4].xy));
 
     if (any(outputPixel < 0.0) || any(outputPixel >= float2(extent))) {
-        return false;
+        return SdfRateUnread;
     }
 
     uint at = ((uint(outputPixel.y) * extent.x) + uint(outputPixel.x));
     uint receiver = historySurface[sdfHistoryWord(at, SdfHistoryReceiverWord, extent)];
     uint shown = historySurface[sdfHistoryWord(at, SdfHistoryIdentityWord, extent)];
 
-    return ((sdfHistoryRateOf(receiver) == 3u) && sdfHistoryReceiverMatches(identity, shown, length(relative), sdfHistoryDistanceOf(receiver))
+    bool reusable = ((sdfHistoryRateOf(receiver) == 3u) && sdfHistoryReceiverMatches(identity, shown, length(relative), sdfHistoryDistanceOf(receiver))
         && (!sdfViewsReuseHistory() || (sdfHistoryGenerationOf(receiver) == sdfHistoryIdentityGeneration(identity))));
+    return reusable ? SdfRateReusable : SdfRateRejected;
 }
 
 // Starts the survey of the 8x8 tiles of the surface pass's group, as soon as a lane's record has its identity and
 // material (`keys`), point and shading normal, ahead of the group's first barrier, so its memory waits overlap the
 // occlusion and shadow work. The anchor's lane writes its tile's anchor and the word its own tests give: one surface where
 // it hits, unmoved where, besides, its resolved draw has not moved, and still where the unmoved draw's material is no
-// screen and carries no narrow specular lobe. Every lane returns whether its hit reprojects smooth (sdfViewsRateReprojectsSmooth), for
+// screen and carries no narrow specular lobe. Every lane returns its history read result for
 // sdfViewsRateSurveyEnd. It holds no barrier; `decides` (sdfViewsRateDecides) is uniform across the dispatch.
-bool sdfViewsRateSurveyBegin(bool decides, uint2 local, bool active, bool hit, uint2 keys, float3 surfacePoint, float3 normal,
+uint sdfViewsRateSurveyBegin(bool decides, uint2 local, bool active, bool hit, uint2 keys, float3 surfacePoint, float3 normal,
     SdfMeshHit resolved) {
     if (!decides || !active) {
-        return false;
+        return SdfRateUnread;
     }
     if (sdfViewsRateGroupAnchor(local)) {
         uint tile = sdfViewsRateGroupTile(local);
@@ -107,17 +110,21 @@ bool sdfViewsRateSurveyBegin(bool decides, uint2 local, bool active, bool hit, u
         sdfViewsRateAnchorWord[tile] = word;
         sdfViewsRateSurveyWord[tile] = word;
     }
-    return (hit && sdfViewsRateReprojectsSmooth(surfacePoint, keys.x));
+    // Only a tile with one draw and material can qualify. A screen or a draw without the
+    // placed bit cannot qualify even if this hit agrees with its history.
+    if (!hit || keys.y >= SDF_SCREEN_MATERIAL) { return SdfRateUnread; }
+    if ((sdfMeshStillOf(resolved.record) & SDF_MESH_STILL_PLACED) == 0u) { return SdfRateUnread; }
+    return sdfViewsRateReproject(surfacePoint, keys.x);
 }
 
 // Ends the survey and writes each tile's word into the rate tiles: every lane of the tile whose anchor surveyed a surface
 // clears every bit where its pixel misses or shows another surface (sdfViewsRateSameSurface) and the still bit where it
-// does not reproject smooth (`smooth`, sdfViewsRateSurveyBegin's answer). Every lane of the group calls it after its record
+// has no reusable history (`historyRead`, sdfViewsRateSurveyBegin's answer). Every lane of the group calls it after its record
 // is stored, with what it gave sdfViewsRateSurveyBegin and whether a barrier of the group has run since (`fenced`, the
 // occlusion's or the shadows'), which publishes the anchors; it holds the group's barriers, so it returns at once for a view
 // that does not decide, which is uniform across the dispatch.
 void sdfViewsRateSurveyEnd(bool decides, bool fenced, uint2 pixel, uint2 local, uint viewIndex, bool active, bool hit, uint2 keys,
-    float3 surfacePoint, float3 normal, bool smooth, float3 origin, float footprint) {
+    float3 surfacePoint, float3 normal, uint historyRead, float3 origin, float footprint) {
     if (!decides) {
         return;
     }
@@ -129,7 +136,7 @@ void sdfViewsRateSurveyEnd(bool decides, bool fenced, uint2 pixel, uint2 local, 
     bool anchor = (active && sdfViewsRateGroupAnchor(local));
     uint cleared = 0u;
 
-    // A lane past the extent shows nothing the filter reads, and its tile's anchor, past it too, wrote nothing.
+    // A lane past the extent shows nothing the bins pass reads, and its tile's anchor, past it too, wrote nothing.
     if (active) {
         uint survey = sdfViewsRateAnchorWord[tile];
 
@@ -137,7 +144,7 @@ void sdfViewsRateSurveyEnd(bool decides, bool fenced, uint2 pixel, uint2 local, 
             if (!hit || !sdfViewsRateSameSurface(keys, surfacePoint, normal, sdfViewsRateAnchorKeys[tile], sdfViewsRateAnchorPoint[tile],
                     sdfViewsRateAnchorNormal[tile], origin, footprint)) {
                 cleared = ((SdfViewsRateSurface | SdfViewsRateStill) | SdfViewsRateUnmoved);
-            } else if (((survey & SdfViewsRateStill) != 0u) && !smooth) {
+            } else if (((survey & SdfViewsRateStill) != 0u) && (historyRead != SdfRateReusable)) {
                 cleared = SdfViewsRateStill;
             }
         }
@@ -168,7 +175,7 @@ void sdfViewsRateSurveyEnd(bool decides, bool fenced, uint2 pixel, uint2 local, 
     }
 
     uint surveyed = (anchor ? 1u : 0u);
-    uint read = ((active && hit) ? 1u : 0u);
+    uint read = (historyRead != SdfRateUnread ? 1u : 0u);
 
     if (WaveActiveAnyTrue((surveyed | read) != 0u)) {
         puckCountDetail(SdfSurfaceRateDetail, surveyed, read, 0u, 0u, 0u);

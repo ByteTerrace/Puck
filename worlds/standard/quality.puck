@@ -60,9 +60,17 @@ let standardParking = {
   wakeHoldSeconds: 1.5
 }
 
+let standardViewsRate = {
+  maxRate: 1
+  lightChange: 0.125
+  detail: 0.06
+  lobe: 0.2
+}
+
 let qualityTiers = {
   low {
     parking: standardParking
+    viewsRate: standardViewsRate
     particles {
       budget: 32768
       lightTexel: 2
@@ -99,6 +107,7 @@ let qualityTiers = {
   }
   medium {
     parking: standardParking
+    viewsRate: standardViewsRate
     particles {
       budget: 131072
       lightTexel: 2
@@ -146,16 +155,10 @@ let qualityTiers = {
   }
   high {
     parking: standardParking
+    viewsRate: standardViewsRate with { maxRate: 2, reuseHistory: true }
     particles {
       budget: 262144
       lightTexel: 2
-    }
-    viewsRate {
-      maxRate: 2
-      lightChange: 0.125
-      detail: 0.06
-      lobe: 0.2
-      reuseHistory: true
     }
     surface {
       aoRate: 2
@@ -207,6 +210,7 @@ render {
   // frame running past its period; streaming in play keeps the ordinary shares.
   awaitedWorkShare: 0.5
   parking: standardParking
+  viewsRate: standardViewsRate
   skyQuality: high
   shadowCoverage {
     near: 16
