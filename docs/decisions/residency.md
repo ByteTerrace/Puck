@@ -316,6 +316,16 @@ demand and priority rather than creating executors.
   and every world behind a small glass, at its floor: the debug world's
   floors alone are most of its mesh region and most of its groups draw
   theirs.
+- **A tier that changes nothing is not a rung.** A tier reaches a mesh only
+  through its final lattice, which spans the box the coarse search settled, so
+  once that box is known the lattices of every tier at or under the floor are
+  compared, and a run of tiers that refine alike is one mesh. A demand asks the
+  coarsest tier of such a run (`SdfMeshPathBake.CanonicalTier`), a bake already
+  started at a finer one loads the equal stored rung instead of sampling, and a
+  ladder fills only the rungs that differ. Each tier is its own store key, so
+  without this a large part whose refinement stops at its most factor bakes the
+  same mesh again under every finer tier's key, paying the refinement's seconds
+  and memory peak each time.
 - **The bias stops at the floor.** A budget's pressure coarsens a demand as
   far as the group's floor and no further (`SdfMeshTier.Demanded`); only what
   a view cannot resolve finer holds a coarser lattice. A bias that reached

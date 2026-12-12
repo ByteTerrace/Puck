@@ -417,7 +417,8 @@ public sealed partial class SdfMeshPathBake {
             while (ladder.Next >= group.FinestTier) {
                 var tier = ladder.Next;
 
-                if (tier == group.Tier) {
+                // A rung a coarser one equals is no mesh of its own, and no demand asks it (CanonicalTier).
+                if ((tier == group.Tier) || !OwnRung(group: group, tier: tier)) {
                     ladder.Next--;
                     continue;
                 }

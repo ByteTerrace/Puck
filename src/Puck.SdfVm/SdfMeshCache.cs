@@ -5,7 +5,8 @@ namespace Puck.SdfVm;
 /// <summary>
 /// What the bakes holding one library (<see cref="SdfMeshLibrary.Policy"/>) do about a rung of a group's tier ladder
 /// (<see cref="SdfMeshTier"/>: every tier between <see cref="SdfMeshBakeGroup.FinestTier"/> and
-/// <see cref="SdfMeshBakeGroup.CoarsestTier"/> is its own store entry) that neither the library nor its store holds.
+/// <see cref="SdfMeshBakeGroup.CoarsestTier"/> whose mesh no coarser rung equals is its own store entry) that neither the
+/// library nor its store holds.
 /// </summary>
 public enum SdfMeshCachePolicy : byte {
     /// <summary>Bakes the rung the demand asks, and no other: what an author's own boot does.</summary>
@@ -69,8 +70,14 @@ public static class SdfMeshCache {
     /// (<see cref="SdfMeshLibrary.LostRevision"/>): a miss, after which the taking group reads its entry again or bakes.
     /// Zero unless restores fail, as a restore refused workspace memory under host-memory pressure does.</summary>
     public static readonly WorkKind TakesLost = new(name: "sdf.mesh-cache.takes-lost", unit: "takes", workClass: WorkClass.Pacing);
+    /// <summary>Counts each geometry whose final lattice showed tiers of its ladder that a coarser rung equals, which no
+    /// demand asks from then on (the bake's <c>CanonicalTier</c>).</summary>
+    public static readonly WorkKind LaddersMerged = new(name: "sdf.mesh-cache.ladders-merged", unit: "geometries", workClass: WorkClass.Pacing);
+    /// <summary>Counts each group that began baking a tier whose mesh a stored rung of its geometry equals, found once its
+    /// box settled, and loaded that rung in place of sampling its final lattice.</summary>
+    public static readonly WorkKind RungsEqual = new(name: "sdf.mesh-cache.rungs-equal", unit: "groups", workClass: WorkClass.Pacing);
 
-    private static readonly WorkKind[] DeclaredKinds = [Dispatches, LiveDispatches, GroupsBaked, LiveBaked, RungsMissed, RungsMissedLive, LoadsDeclined, RungsFilled, RungsTaken, RungsShared, TakesLost];
+    private static readonly WorkKind[] DeclaredKinds = [Dispatches, LiveDispatches, GroupsBaked, LiveBaked, RungsMissed, RungsMissedLive, LoadsDeclined, RungsFilled, RungsTaken, RungsShared, TakesLost, LaddersMerged, RungsEqual];
 
     /// <summary>Gets the kinds the counters count, in report order, for a reader that registers the source before a
     /// library exists.</summary>

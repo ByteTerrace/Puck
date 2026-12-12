@@ -427,8 +427,9 @@ public sealed partial class SdfMeshPathBake {
             var index = group.Index;
             var pixel = group.DemandPixel;
             var demanded = DemandedTierOf(group: group, pixel: pixel);
-            // The tier a frame draws is the replaced group's while a replacement is still to land.
-            var resident = (group.Replaces ?? group).Tier;
+            // The tier a frame draws is the replaced group's while a replacement is still to land, read as the rung whose
+            // mesh it is (CanonicalTier): a stored rung a coarser one equals owes and spares nothing against that one.
+            var resident = CanonicalTier(group: group, tier: (group.Replaces ?? group).Tier);
             if (float.IsPositiveInfinity(pixel) && (demanded > resident)) {
                 // A reader can return on a cut. Release detail to the floor already held for this shape.
                 // Keep the current product until a reader or a real eviction requires another bake.
@@ -782,8 +783,8 @@ public sealed partial class SdfMeshPathBake {
             if (!drawn.Done || drawn.PlacementRefused || (drawn.Mesh is null)) { continue; }
 
             var finest = FinestTierNow(group: group);
-            var now = SdfMeshTier.Demanded(coarsest: group.CoarsestTier, finest: finest, floor: group.FloorTier, halfRungs: bias, pixel: group.DemandPixel);
-            var moved = SdfMeshTier.Demanded(coarsest: group.CoarsestTier, finest: finest, floor: group.FloorTier, halfRungs: (rise ? (bias + 1) : (bias - 1)), pixel: group.DemandPixel);
+            var now = CanonicalTier(group: group, tier: SdfMeshTier.Demanded(coarsest: group.CoarsestTier, finest: finest, floor: group.FloorTier, halfRungs: bias, pixel: group.DemandPixel));
+            var moved = CanonicalTier(group: group, tier: SdfMeshTier.Demanded(coarsest: group.CoarsestTier, finest: finest, floor: group.FloorTier, halfRungs: (rise ? (bias + 1) : (bias - 1)), pixel: group.DemandPixel));
 
             if (rise ? ((moved > now) && (moved >= drawn.Tier)) : ((moved < now) && (moved < drawn.Tier))) { return true; }
         }

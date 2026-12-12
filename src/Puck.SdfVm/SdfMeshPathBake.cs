@@ -3044,10 +3044,14 @@ public sealed partial class SdfMeshPathBake {
         }
         // The answer keeps this group in flight. Size the final lattice and its member regions before the frame can
         // contend for the bake gate. Publication is the only part that needs the gate.
-        var final = FinalFor(group);
+        var final = FinalFor(group, tier: group.Tier);
+        // The box is settled, so which tiers of the group's ladder change its mesh is known now (TierRungs).
+        var rungs = (RungsKnowable(group: group) ? (KnownRungs(group: group) ?? TierRungs(group: group)) : 0u);
+
         using (EnterGate(site: BakeGate.Refine)) {
             group.InFlight = false;
             if (GroupList.Holds(group: group)) {
+                if ((rungs != 0u) && TakesEqualRung(final: final, group: group, rungs: rungs)) { return; }
                 StartFinal(group, final);
                 return;
             }
@@ -3056,11 +3060,14 @@ public sealed partial class SdfMeshPathBake {
     }
     // Gives a group its final lattice over its box as it stands, a union's for several members, and makes that lattice's
     // first slab its next request. The lattice holds its description alone until that slab is answered (FinalLattice).
-    private static FinalLattice FinalFor(Group group) =>
-        (group.Members.Count > 1) ? UnionFinal(group: group) : OwnFinal(group: group);
+    // Built for any tier as it would be for the group planned at that tier: the tier enters the lattice only through its
+    // cell and whether it lies past the floor, since the box it spans is the coarse search's, which no tier reads
+    // (TierRungs compares the lattices of several tiers over one box).
+    private static FinalLattice FinalFor(Group group, int tier) =>
+        (group.Members.Count > 1) ? UnionFinal(group: group, tier: tier) : OwnFinal(group: group, tier: tier);
 
     private static void StartFinal(Group group, FinalLattice? final = null) {
-        group.Final = final ?? FinalFor(group);
+        group.Final = final ?? FinalFor(group, tier: group.Tier);
         group.Next = SlabOf(group: group);
     }
     // The final lattice of a group of one member (SdfMeshBakeGroup.Members): FinalSamples along its longest axis, no finer
@@ -3077,19 +3084,19 @@ public sealed partial class SdfMeshPathBake {
     // narrower than a cell between its flat boxes' faces (AddGapRegions) refines as a union's does: one instance of many
     // panes, a stained-glass window, is a group of one member, and a gap its lattice steps over is capped inside the
     // solid where the contour sees it and lost where it does not, and those caps fold and flip.
-    private static FinalLattice OwnFinal(Group group) {
+    private static FinalLattice OwnFinal(Group group, int tier) {
         // A fitted group holding glyphs is text alone: its glyphs' box is its own (a dynamic one's included), at its detail.
         var text = (group.Fitted && group.Geometry.ContainsGlyph);
         // Every cell of text the surface can enter refines (its glyph region is a bound's), so the slab's thin axis needs
         // only a sample through its middle; FinalMinimum there would have the refinement split cells already finer than
         // the stroke detail as many times again, spending the fine-sample budget across the slab's depth.
         // A tier past the group's floor coarsens the lattice itself, and its thin axes with it.
-        var longest = FinalLongest(group: group);
+        var longest = FinalLongest(group: group, tier: tier);
         var minimum = Math.Min(val1: (text ? TextMinimum : FinalMinimum), val2: longest);
         var lattice = (Lattice(gradients: true, group: group, longest: longest, minimum: minimum) with { Gradients = false });
         var coarse = VectorFunctions.MaxComponent(value: lattice.Cell);
         // The group's tier floors every spacing it asks: a view that resolves no finer cell is baked none.
-        var tierCell = SdfMeshTier.Cell(tier: group.Tier);
+        var tierCell = SdfMeshTier.Cell(tier: tier);
         var glyphs = (group.Glyphs ?? ((text && (group.Detail > 0f)) ? new SdfGlyphSpan(Detail: group.Detail, High: group.High, Low: group.Low) : null));
         var detail = ((group.Detail > 0f) ? MathF.Max(x: group.Detail, y: tierCell) : float.PositiveInfinity);
         var glyphDetail = ((glyphs is { Detail: > 0f } span) ? MathF.Max(x: span.Detail, y: tierCell) : float.PositiveInfinity);
@@ -3125,7 +3132,7 @@ public sealed partial class SdfMeshPathBake {
             return new FinalLattice(lattice: lattice, allocator: group.Allocator, owner: group.Memory) {
                 FineCell = (FineCell * group.Metre),
                 MostRefinement = MostRefinementOf(group: group),
-                PastFloor = (group.Tier > group.FloorTier),
+                PastFloor = (tier > group.FloorTier),
                 TierCell = tierCell,
             };
         }
@@ -3135,7 +3142,7 @@ public sealed partial class SdfMeshPathBake {
             FineCell = (FineCell * group.Metre),
             MostRefinement = MostRefinementOf(group: group),
             Regions = [.. regions],
-            PastFloor = (group.Tier > group.FloorTier),
+            PastFloor = (tier > group.FloorTier),
             TierCell = tierCell,
         };
     }
@@ -3147,9 +3154,8 @@ public sealed partial class SdfMeshPathBake {
         Math.Clamp(value: ((int)MathF.Ceiling(x: (MaxRefinement / group.Metre))), min: MaxRefinement, max: MaxDetailRefinement);
     // The samples a group's final lattice takes along the longest axis of its box as it stands: FinalSamples at or under
     // its floor tier, and past it the corners of the cells its tier's cell fits there (SdfMeshTier.LatticeSamples).
-    private static int FinalLongest(Group group) {
-        return SdfMeshTier.LatticeSamples(floor: group.FloorTier, longestExtent: VectorFunctions.MaxComponent(value: (group.High - group.Low)), most: FinalSamples, tier: group.Tier);
-    }
+    private static int FinalLongest(Group group, int tier) =>
+        SdfMeshTier.LatticeSamples(floor: group.FloorTier, longestExtent: VectorFunctions.MaxComponent(value: (group.High - group.Low)), most: FinalSamples, tier: tier);
     // The fine cells along each axis a region whose own spacing is `spacing` asks a final lattice of `coarse` spacing to
     // split a coarse cell into: the fewest that reach it, from two to `most`. The lattice splits each region cell the
     // fewest times the finest region's factor divides into by a power of two that still reach its own
@@ -3163,7 +3169,7 @@ public sealed partial class SdfMeshPathBake {
     // whose own spacing stays finer than that by more than RegionRatio, or that declares a detail finer than it, is a
     // region its refinement measures at its own factor (SdfSampledLattice.Refine), so one fine member refines no other
     // member's box. A member's own spacing is its bounding sphere's box at FinalSamples a side.
-    private static FinalLattice UnionFinal(Group group) {
+    private static FinalLattice UnionFinal(Group group, int tier) {
         var extent = Vector3.Max(value1: (group.High - group.Low), value2: new Vector3(value: 1.0e-4f));
         var longest = VectorFunctions.MaxComponent(value: extent);
         var finest = float.PositiveInfinity;
@@ -3173,14 +3179,14 @@ public sealed partial class SdfMeshPathBake {
         }
 
         // A tier past the group's floor coarsens the lattice itself: no member's own spacing is finer than its cell.
-        var samples = FinalLongest(group: group);
+        var samples = FinalLongest(group: group, tier: tier);
         var widest = (longest / (samples - 1));
         var lattice = BudgetedLattice(finest: ((samples < FinalSamples) ? widest : finest), group: group, minimum: Math.Min(val1: FinalMinimum, val2: samples), widest: widest);
         var spacing = lattice.Cell;
         var coarse = VectorFunctions.MaxComponent(value: spacing);
         var regions = new List<SdfLatticeRegion>();
         var factor = 0;
-        var tierCell = SdfMeshTier.Cell(tier: group.Tier);
+        var tierCell = SdfMeshTier.Cell(tier: tier);
 
         foreach (var (_, radius, detail, low, high) in group.Members) {
             // The group's tier floors each member's own spacing: a view that resolves no finer cell is baked none.
@@ -3210,7 +3216,7 @@ public sealed partial class SdfMeshPathBake {
             FineCell = (FineCell * group.Metre),
             MostRefinement = MostRefinementOf(group: group),
             Regions = [.. regions],
-            PastFloor = (group.Tier > group.FloorTier),
+            PastFloor = (tier > group.FloorTier),
             TierCell = tierCell,
         };
     }
@@ -4138,8 +4144,11 @@ public sealed partial class SdfMeshPathBake {
     }
     // Takes a group's mesh from the library's store; a group whose entry the store refuses or no longer holds bakes from
     // its coarse lattice.
+    // A group whose final lattice found an equal rung stored (TakesEqualRung) loads that rung's entry instead, and bakes
+    // its own final lattice when the read misses.
     private void Load(Group group) {
-        var loaded = Library.TryLoad(declined: out var declined, form: (group.Dynamic ? group.Form : null), geometry: (group.LoadsForm ? SdfMeshLibrary.FormGeometry(form: group.Form) : group.Sealed), identity: group.Identity, materials: group.MaterialOrder, mesh: out var mesh, refusal: out var refusal);
+        var equal = group.LoadsRung;
+        var loaded = Library.TryLoad(declined: out var declined, form: (group.Dynamic ? group.Form : null), geometry: (equal ?? (group.LoadsForm ? SdfMeshLibrary.FormGeometry(form: group.Form) : group.Sealed)), identity: group.Identity, materials: group.MaterialOrder, mesh: out var mesh, refusal: out var refusal);
 
         // A bake never bakes what the store holds because the account had no room to read it at once (a worker never
         // waits for room, MemoryAccount.NeverWaitOnThisThread), since the bake would need more room than the read.
@@ -4151,18 +4160,21 @@ public sealed partial class SdfMeshPathBake {
             return;
         }
         // A dynamic group whose own entry the store turned out not to hold loads the mesh stored of its form.
-        if (!loaded && !declined && !group.LoadsForm && HoldsForm(group: group)) {
+        if (!loaded && (equal is null) && !declined && !group.LoadsForm && HoldsForm(group: group)) {
             group.LoadsForm = true;
             ScheduleLoad(group: group);
             return;
         }
-        if (!loaded && ResumeCheckpoint(group)) {
+        if (!loaded && (equal is null) && ResumeCheckpoint(group)) {
             using (EnterGate(site: BakeGate.Load)) { m_loadsDone++; m_loadLast = Stopwatch.GetTimestamp(); }
             return;
         }
 
+        FinalLattice? unsampled = null;
+
         using (EnterGate(site: BakeGate.Load)) {
             group.Contouring = false;
+            group.LoadsRung = null;
             m_loadsDone++;
             m_loadLast = Stopwatch.GetTimestamp();
             if (refusal is not null) {
@@ -4171,14 +4183,22 @@ public sealed partial class SdfMeshPathBake {
             if (!loaded) {
                 group.LoadsForm = false;
                 group.Next = group.Deferred;
-                CountBaked(group: group, loadMissed: true);
+                // A group that read an equal rung was counted when it began, and samples its own final lattice now.
+                if (equal is null) { CountBaked(group: group, loadMissed: true); }
                 return;
             }
             m_accounts.Loaded++;
             group.Stored = true;
+            if (equal is not null) {
+                Library.Cache.Count(kind: SdfMeshCache.RungsEqual);
+                unsampled = group.Final;
+                group.Final = null;
+                group.Deferred = null;
+            }
             if (mesh is null) { group.FoundNoSurface(how: ", as stored before"); }
             CompleteDraw(group, mesh is null ? SdfProductOutcome.Empty : SdfProductOutcome.Ready, mesh);
         }
+        unsampled?.Dispose();
     }
     private void CompleteDraw(Group group, SdfProductOutcome outcome, SdfMesh? mesh = null, string? reason = null, SdfWorldTables? tables = null, SdfMeshNumbering? numbering = null) {
         var retry = outcome == SdfProductOutcome.Failed && LandsAhead && !group.Fill && !group.Retired && !group.FailureRetried;
@@ -5157,6 +5177,9 @@ public sealed partial class SdfMeshPathBake {
         // Whether the group loads the mesh the store holds of its form, baked at another pose, in place of its own
         // geometry's (SdfMeshLibrary.FormGeometry).
         public bool LoadsForm { get; set; }
+        // The stored rung of the group's ladder whose mesh its own tier's equals, which the group loads in place of
+        // sampling its final lattice (TakesEqualRung); null otherwise.
+        public SdfMeshGeometry? LoadsRung { get; set; }
         // Whether the group's geometry is made as the world runs: it reads an operand's pose, which no two runs stand
         // at alike, or it was planned again because a sampled field it reads published another snapshot (Revisit). No
         // cache made beforehand holds such geometry, so it bakes under every cache policy, is counted apart, and has
