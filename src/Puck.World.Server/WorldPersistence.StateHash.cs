@@ -165,7 +165,8 @@ public sealed partial class WorldPersistence {
                 Host.RuleHost.RuleGateHeld.AppendStateHash(
                     compiled: Host.RuleHost.Rules,
                     hash: ref hash,
-                    keyNames: Host.Arena.Keys.Names
+                    keyNames: Host.Arena.Keys.Names,
+                    recompute: recompute
                 );
 
                 break;
