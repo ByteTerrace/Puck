@@ -128,19 +128,7 @@ public static class WorldStateDisclosure {
             recipient: recipient
         );
 
-        return (!observer.TryRow(
-            ordinal: out var ordinal,
-            row: row
-        ) || observer.CanRead(
-            key: (arena.Keys.TryResolve(
-                key: out var interned,
-                name: key
-            )
-                ? interned
-                : default),
-            row: row,
-            rowOrdinal: ordinal
-        ));
+        return !observer.TryRow(row, out var ordinal) || observer.CanRead(ordinal, key);
     }
 
     // A live audience admits only while every recipient reads it whole: a decision read from cells some recipient
@@ -149,9 +137,9 @@ public static class WorldStateDisclosure {
     // state when a later install restricts the audience anyway, so it then admits no one.
     private static bool Allows(StateArena arena, StateVisibility? policy, string? recipient) {
         if ((policy is null) || policy.Allows(recipient: recipient)) { return true; }
-        if ((recipient is null) || (policy.ReadersFrom is null) ||
-            !arena.Catalog.TryResolve(lane: StateLane.Document, name: policy.ReadersFrom, handle: out var readers) ||
-            !new Observer(arena: arena, recipient: null).ReadsWhole(rowOrdinal: readers.Ordinal)) { return false; }
+        if (recipient is null) { return false; }
+        var readers = arena.Catalog.ReadersOf(policy);
+        if (!readers.IsValid || !new Observer(arena: arena, recipient: null).ReadsWhole(readers.Ordinal)) { return false; }
         var cursor = 0;
 
         while (arena.TryNextCell(rowOrdinal: readers.Ordinal, cursor: ref cursor, key: out var key)) {
@@ -182,18 +170,14 @@ public static class WorldStateDisclosure {
         );
         var result = new List<WorldObservedRow>();
 
-        foreach (var row in arena.Rows) {
-            // Physical cells cross through their disclosed region and snapshot stream, never twice as arena rows.
-            if (row.HostOwned) { continue; }
-            if (!observer.TryRow(
-                ordinal: out var rowOrdinal,
-                row: row
-            )) {
-                continue;
-            }
-            if (ComposeRow(arena: arena, reader: ref observer, presented: (presented?.Contains(item: row.Name.Value) == true), row: row, rowOrdinal: rowOrdinal) is { } observed) {
-                result.Add(item: observed);
-            }
+        var rows = ObservationRows(arena, definition.AuthoredState.Count, presented, ref observer);
+        for (var ordinal = 0; ordinal < definition.AuthoredState.Count; ordinal++) {
+            if (!rows.Contains(ordinal)) { continue; }
+            var row = arena.Rows[ordinal];
+            var cells = new List<WorldObservedCell>();
+            var pass = new RowPass { Observed = cells };
+            VisitRow(arena, row, ordinal, ref observer, whole: false, replicas: false, observes: true, ref pass);
+            result.Add(ObservedRow(row, cells, pass.Hidden));
         }
 
         return ((result.Count == 0)
@@ -201,11 +185,24 @@ public static class WorldStateDisclosure {
             : result
         );
     }
-    // What one reader of a row answers about it: whether the row's own policy admits the reader, and whether it may
-    // read each held cell. A live observer answers from the store's policies; the image table's recorded mask answers
-    // what an observer answered when the mask was taken. VisitRow asks either the same questions.
+    // Select what crosses before adding the clocks it needs. A clock cannot enter a recipient's observations on
+    // behalf of an observation that recipient is withheld.
+    internal static HashSet<int> ObservationRows(StateArena arena, int count, IReadOnlySet<string>? presented, ref Observer observer) {
+        var rows = new HashSet<int>();
+        for (var ordinal = 0; ordinal < count; ordinal++) {
+            var row = arena.Rows[ordinal];
+            if (row.HostOwned || (row.Visibility is null && !arena.DeclaresCellVisibility(ordinal) &&
+                presented?.Contains(row.Name.Value) != true) || !observer.AdmitsRow(ordinal)) { continue; }
+
+            rows.Add(ordinal);
+            foreach (var policy in arena.Catalog.ReadPolicies(ordinal)) {
+                if (policy.Clock && !policy.Zone && !arena.Rows[policy.Row].HostOwned) { rows.Add(policy.Row); }
+            }
+        }
+        return rows;
+    }
+    // A live observer and a recorded mask answer the same cell-read question for VisitRow.
     internal interface IRowReader {
-        bool ReadsRow(StateRow row, int rowOrdinal);
         // index counts the row's held cells in StateArena.TryNextCell order, the cell at key among them.
         bool ReadsCell(StateRow row, int rowOrdinal, CellKey key, int index);
     }
@@ -307,19 +304,6 @@ public static class WorldStateDisclosure {
         row.Max,
         row.Capacity
     );
-    // One document row's observation as Compose composes it, or null when the row does not cross: it declares no policy
-    // and is not presented, or its own policy excludes the reader.
-    internal static WorldObservedRow? ComposeRow<TReader>(StateArena arena, ref TReader reader, StateRow row, int rowOrdinal, bool presented)
-        where TReader : struct, IRowReader {
-        // Which rows cross is decided by declaration, never by whether a member is restricted now.
-        if ((row.Visibility is null) && !arena.DeclaresCellVisibility(rowOrdinal: rowOrdinal) && !presented) { return null; }
-        if (!reader.ReadsRow(row: row, rowOrdinal: rowOrdinal)) { return null; }
-        var cells = new List<WorldObservedCell>();
-        var pass = new RowPass { Observed = cells };
-
-        VisitRow(arena: arena, observes: true, pass: ref pass, reader: ref reader, replicas: false, row: row, rowOrdinal: rowOrdinal, whole: false);
-        return ObservedRow(row: row, cells: cells, hidden: pass.Hidden);
-    }
     /// <summary>Returns the live document as one recipient may read it: every authored state row keeps its
     /// declaration, and each keeps only the cells the recipient may read, with what was withheld recorded by row
     /// name. Pool storage carries no visibility and is left as it stands.
@@ -417,7 +401,6 @@ public static class WorldStateDisclosure {
                     )
                         ? interned
                         : default),
-                    row: row,
                     rowOrdinal: ordinal
                 )
                 ) {
@@ -708,7 +691,7 @@ public static class WorldStateDisclosure {
 
         while ((keyed || (slot < slots)) && arena.TryNextCell(cursor: ref cursor, key: out var cell, rowOrdinal: rowOrdinal)) {
             if (!arena.TryRead(key: cell, rowOrdinal: rowOrdinal, value: out _)) { continue; }
-            if (rowReadable && observer.CanRead(key: cell, row: row, rowOrdinal: rowOrdinal)) {
+            if (rowReadable && observer.CanRead(key: cell, rowOrdinal: rowOrdinal)) {
                 var key = arena.Keys[key: cell].Value;
                 var at = (keyed ? WorldPlacementDeal.SlotOfKey(key: key, slots: slots) : slot);
 
@@ -816,8 +799,7 @@ public static class WorldStateDisclosure {
 
         private string? m_name;
 
-        bool IRowReader.ReadsRow(StateRow row, int rowOrdinal) => AdmitsRow(rowOrdinal: rowOrdinal);
-        bool IRowReader.ReadsCell(StateRow row, int rowOrdinal, CellKey key, int index) => CanRead(key: key, row: row, rowOrdinal: rowOrdinal);
+        bool IRowReader.ReadsCell(StateRow row, int rowOrdinal, CellKey key, int index) => CanRead(key: key, rowOrdinal: rowOrdinal);
 
         // name, when given, is the recipient's canonical token already formatted (a view's, formatted once).
         public Observer(StateArena arena, Principal? recipient, bool unrestricted = false, string? name = null) {
@@ -834,19 +816,9 @@ public static class WorldStateDisclosure {
         // can withhold a cell from this recipient. Current members never enter it.
         public bool ReadsWhole(int rowOrdinal) {
             if (m_unrestricted) { return true; }
-            if (!ReadsOwnWhole(rowOrdinal: rowOrdinal)) { return false; }
-            foreach (var parent in m_arena.Catalog.AdvanceChain(rowOrdinal: rowOrdinal)) {
-                if (!ReadsOwnWhole(rowOrdinal: parent)) { return false; }
-            }
-            return true;
-        }
-        private bool ReadsOwnWhole(int rowOrdinal) {
-            if ((((uint)rowOrdinal) >= ((uint)m_arena.Rows.Count)) || !Allows(policy: m_arena.Rows[rowOrdinal].Visibility) ||
-                m_arena.DeclaresCellVisibility(rowOrdinal: rowOrdinal)) {
-                return false;
-            }
-            foreach (var zoneOrdinal in m_arena.Catalog.ContainingZones(rowOrdinal: rowOrdinal)) {
-                if (!Allows(policy: m_arena.Rows[zoneOrdinal].Visibility) || m_arena.DeclaresCellVisibility(rowOrdinal: zoneOrdinal)) { return false; }
+            if ((uint)rowOrdinal >= (uint)m_arena.Rows.Count) { return false; }
+            foreach (var policy in m_arena.Catalog.ReadPolicies(rowOrdinal)) {
+                if (!Allows(m_arena.Rows[policy.Row].Visibility) || m_arena.DeclaresCellVisibility(policy.Row)) { return false; }
             }
             return true;
         }
@@ -854,21 +826,7 @@ public static class WorldStateDisclosure {
         // of every row whose line the row's value reads (StateCatalog.AdvanceChain), since a nested row's cells are
         // settled from those lines. A row that does not admit the reader withholds every cell it holds or may hold.
         public bool AdmitsRow(int rowOrdinal) {
-            if (m_unrestricted) { return true; }
-            if ((((uint)rowOrdinal) >= ((uint)m_arena.Rows.Count)) || !Allows(policy: m_arena.Rows[rowOrdinal].Visibility)) { return false; }
-            return ReadsLines(rowOrdinal: rowOrdinal);
-        }
-        // Whether the recipient may read the slot cell of every row whose line the row's value reads.
-        private bool ReadsLines(int rowOrdinal) {
-            var chain = m_arena.Catalog.AdvanceChain(rowOrdinal: rowOrdinal);
-
-            if (chain.IsEmpty) { return true; }
-            var slot = (m_arena.Keys.TryResolve(key: out var interned, name: StateRow.SlotKey) ? interned : default);
-
-            foreach (var parent in chain) {
-                if (!CanReadOwn(key: slot, row: m_arena.Rows[parent], rowOrdinal: parent)) { return false; }
-            }
-            return true;
+            return m_unrestricted || ReadsPath(rowOrdinal, key: default, cell: false);
         }
         // Whether a reading of one cell (the slot cell for a null key) shows the recipient what the live cell holds. In a
         // row that can withhold, an absent cell answers as a withheld one, so the two never read apart.
@@ -878,44 +836,23 @@ public static class WorldStateDisclosure {
             return (CellName.TryParse(candidate: (key ?? StateRow.SlotKey.Value), name: out var name, reason: out _) &&
                 m_arena.Keys.TryResolve(key: out var interned, name: name) &&
                 m_arena.TryRead(rowOrdinal: rowOrdinal, key: interned, value: out _) &&
-                CanRead(row: m_arena.Rows[rowOrdinal], rowOrdinal: rowOrdinal, key: interned));
+                CanRead(rowOrdinal: rowOrdinal, key: interned));
         }
-        // Whether the recipient may read one cell: its own row's, cell's and zones' policies admit it, and it may read the
-        // line of every row the cell's row nests on (ReadsLines).
-        public bool CanRead(StateRow row, int rowOrdinal, CellKey key) => m_unrestricted || (CanReadOwn(key: key, row: row, rowOrdinal: rowOrdinal) && ReadsLines(rowOrdinal: rowOrdinal));
-        private bool CanReadOwn(StateRow row, int rowOrdinal, CellKey key) {
-            if (m_unrestricted) {
-                return true;
-            }
-            if (
-                !Allows(policy: row.Visibility) ||
-                !Allows(policy: m_arena.Visibility(
-                key: key,
-                rowOrdinal: rowOrdinal
-            ))
-            ) {
-                return false;
-            }
-
-            foreach (var zoneOrdinal in m_arena.Catalog.ContainingZones(rowOrdinal: rowOrdinal)) {
-                var zone = m_arena.Rows[zoneOrdinal];
-
-                if (!m_arena.TryCellSlot(
-                    key: key,
-                    rowOrdinal: zoneOrdinal,
-                    slot: out _
-                )) {
-                    continue;
+        public bool CanRead(int rowOrdinal, CellKey key) => m_unrestricted || ReadsPath(rowOrdinal, key, cell: true);
+        public bool CanRead(int rowOrdinal, CellName key) =>
+            CanRead(rowOrdinal, m_arena.Keys.TryResolve(key, out var interned) ? interned : default);
+        private bool ReadsPath(int rowOrdinal, CellKey key, bool cell) {
+            if ((uint)rowOrdinal >= (uint)m_arena.Rows.Count) { return false; }
+            var clock = false;
+            foreach (var policy in m_arena.Catalog.ReadPolicies(rowOrdinal)) {
+                if (policy.Clock && !clock) {
+                    clock = true;
+                    cell = true;
+                    _ = m_arena.Keys.TryResolve(StateRow.SlotKey, out key);
                 }
-                if (
-                    !Allows(policy: zone.Visibility) ||
-                    !Allows(policy: m_arena.Visibility(
-                    key: key,
-                    rowOrdinal: zoneOrdinal
-                ))
-                ) {
-                    return false;
-                }
+                if (policy.Zone && (!cell || !m_arena.TryCellSlot(policy.Row, key, out _))) { continue; }
+                if (!Allows(m_arena.Rows[policy.Row].Visibility) ||
+                    (cell && !Allows(m_arena.Visibility(policy.Row, key)))) { return false; }
             }
 
             return true;

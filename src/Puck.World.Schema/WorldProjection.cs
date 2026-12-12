@@ -451,21 +451,8 @@ public static class WorldProjection {
         // boundary before anything is composed, or nothing is.
         var reads = ReadsOf(definition: definition);
         var keyed = reads.Keyed;
-        var bound = reads.Bound;
-
         if (!unrestricted) {
-            RefuseHiddenClocks(
-                arena: arena,
-                definition: definition,
-                keyed: keyed,
-                recipient: recipient
-            );
-            RefuseHiddenBindings(
-                arena: arena,
-                bound: bound,
-                definition: definition,
-                recipient: recipient
-            );
+            RefuseHidden(definition, arena, recipient, reads);
         }
 
         // Placements cross as the recipient's disclosure deals them: a dealt placement reads the cells it was dealt
@@ -566,7 +553,7 @@ public static class WorldProjection {
             recipient: recipient,
             unrestricted: unrestricted
         );
-        var observations = view is not null ? view.Observations(PresentedRows(definition: definition)) : WorldStateDisclosure.Compose(
+        var observations = view is not null ? view.ProjectionObservations() : WorldStateDisclosure.Compose(
             arena: arena,
             definition: definition,
             presented: PresentedRows(definition: definition),
@@ -629,10 +616,12 @@ public static class WorldProjection {
     // stands. Both lists are the definition's, memoized, so the check walks nothing.
     internal static void RefuseHidden(WorldDefinition definition, StateArena arena, Principal? recipient, bool unrestricted) {
         if (unrestricted) { return; }
-        var reads = ReadsOf(definition: definition);
-
-        RefuseHiddenClocks(arena: arena, definition: definition, keyed: reads.Keyed, recipient: recipient);
-        RefuseHiddenBindings(arena: arena, bound: reads.Bound, definition: definition, recipient: recipient);
+        RefuseHidden(definition, arena, recipient, ReadsOf(definition));
+    }
+    private static void RefuseHidden(WorldDefinition definition, StateArena arena, Principal? recipient, AuthoredReads reads) {
+        var observer = new WorldStateDisclosure.Observer(arena, recipient);
+        RefuseHiddenClocks(definition, arena.Catalog, reads.Keyed, ref observer);
+        RefuseHiddenBindings(definition, arena.Catalog, reads.Bound, ref observer);
     }
     internal static WorldTimelineSection? ComposeTimeline(WorldDefinition definition, WorldClockAnchorLedger? anchors, StateArena arena, in ArenaTime time) =>
         CarriedClocks(
@@ -673,27 +662,17 @@ public static class WorldProjection {
     }
     // A state clock reads its row's slot, so a keyed value on it is a reading of that cell: a recipient that may not
     // read the cell is sent no value derived from it.
-    private static void RefuseHiddenClocks(WorldDefinition definition, StateArena arena, Dictionary<string, string> keyed, Principal? recipient) {
+    private static void RefuseHiddenClocks(WorldDefinition definition, StateCatalog catalog, Dictionary<string, string> keyed, ref WorldStateDisclosure.Observer observer) {
         foreach (var clock in (definition.Timeline.Clocks ?? [])) {
             if (
                 (clock?.State is not { } rowName) ||
                 !keyed.TryGetValue(key: clock.Name, value: out var path) ||
-                (definition.State.FirstOrDefault(predicate: row => string.Equals(
-                    a: row.Name.Value,
-                    b: rowName,
-                    comparisonType: StringComparison.Ordinal
-                )) is not { } row)
+                !catalog.TryResolve(StateLane.Document, rowName, out var row)
             ) {
                 continue;
             }
 
-            if (!WorldStateDisclosure.CanRead(
-                arena: arena,
-                definition: definition,
-                key: WorldStateRow.SlotKey,
-                recipient: recipient,
-                row: row
-            )) {
+            if (!observer.CanRead(row.Ordinal, StateRow.SlotKey)) {
                 throw new WorldDisclosureException(message: $"{path} keys on clock '{clock.Name}', which reads state row '{rowName}' this recipient may not read; a hidden source sends no derived value.");
             }
         }
@@ -701,42 +680,22 @@ public static class WorldProjection {
     // A bindable bound to a state cell is a reading of that cell, under the rule a state clock's keys are: a recipient
     // that may not read the cell, or, for a value read per body, every cell of its row, is sent no value derived from
     // it.
-    private static void RefuseHiddenBindings(WorldDefinition definition, StateArena arena, IReadOnlyList<WorldBoundValue> bound, Principal? recipient) {
+    private static void RefuseHiddenBindings(WorldDefinition definition, StateCatalog catalog, IReadOnlyList<WorldBoundValue> bound, ref WorldStateDisclosure.Observer observer) {
         foreach (var (path, binding, _, _) in bound) {
-            if (definition.State.FirstOrDefault(predicate: row => string.Equals(
-                a: row.Name.Value,
-                b: binding.Row,
-                comparisonType: StringComparison.Ordinal
-            )) is not { } row) {
-                continue;
+            if (!catalog.TryResolve(StateLane.Document, binding.Row, out var row)) { continue; }
+            bool reads;
+            if (binding.Key == StateBinding.BodyKey) {
+                reads = observer.CanRead(row.Ordinal, StateRow.SlotKey);
+                foreach (var cell in definition.State[row.Ordinal].Cells ?? []) {
+                    if (!reads) { break; }
+                    reads = observer.CanRead(row.Ordinal, cell.Key);
+                }
+            } else {
+                // The validator refuses a key that spells no cell.
+                reads = !CellName.TryParse(binding.Key ?? StateRow.SlotKey.Value, out var key, out _) ||
+                    observer.CanRead(row.Ordinal, key);
             }
-
-            bool Reads(CellName key) => WorldStateDisclosure.CanRead(
-                arena: arena,
-                definition: definition,
-                key: key,
-                recipient: recipient,
-                row: row
-            );
-            var perBody = string.Equals(
-                a: binding.Key,
-                b: StateBinding.BodyKey,
-                comparisonType: StringComparison.Ordinal
-            );
-
-            // A key no cell name spells reads nothing, which the validator refuses; a per-body read reads every cell.
-            var reads = (perBody
-                ? (Reads(key: WorldStateRow.SlotKey) && (row.Cells ?? []).All(predicate: held => Reads(key: held.Key)))
-                : (!CellName.TryParse(
-                    candidate: (binding.Key ?? WorldStateRow.SlotKey.Value),
-                    name: out var cell,
-                    reason: out _
-                ) || Reads(key: cell)));
-
-            if (reads) {
-                continue;
-            }
-
+            if (reads) { continue; }
             throw new WorldDisclosureException(message: $"{path} binds state row '{binding.Row}' this recipient may not read; a hidden source sends no derived value.");
         }
     }
@@ -767,11 +726,8 @@ public static class WorldProjection {
     // such read its manifest binds outside a section the projection does not carry,
     // Puck.World.Client.WorldPresentationManifest.ObservedRows), a carried bindable and a binding layer
     // (BindingLayerRows) reads, which cross as observations so the recipient reads the value the authority presents
-    // rather than its fallback. A nested row's value reads the lines of the rows its advance nests on, so the rows any
-    // presented row, or any row that crosses by its own declaration (WorldRecipientView.ObservesRow), nests on are
-    // presented too (StateCatalog.AdvanceChain), or a recipient handed the row could not evaluate it. A clock's source row
-    // crosses as the clock's anchors alone, a row a policy restricts still crosses only to a recipient the policy admits
-    // (WorldStateDisclosure.ComposeRow), and a field row crosses as the field it is, never also as an observation.
+    // rather than its fallback. WorldStateDisclosure chooses which of these rows cross and adds the clocks needed
+    // to evaluate those rows. A keyed clock's source crosses as anchors, and a physical field crosses as a field.
     // Derived once per document.
     internal static IReadOnlySet<string> PresentedRows(WorldDefinition definition) => PresentedRowTable.GetValue(
         definition: definition,
@@ -780,20 +736,23 @@ public static class WorldProjection {
 
             foreach (var bound in ReadsOf(definition: candidate).Bound) { _ = read.Add(item: bound.Binding.Row); }
             BindingLayerRows(definition: candidate, read: read);
-            foreach (var row in candidate.AuthoredState) {
-                if ((row.Visibility is not null) || ArenaLayout.DeclaresCellVisibility(row: row)) { _ = read.Add(item: row.Name.Value); }
-            }
-            if (read.Count == 0) { return new HashSet<string>(comparer: StringComparer.Ordinal); }
-            candidate.StateCatalog.AddAdvanceChains(rows: read);
-
-            var rows = new HashSet<string>(comparer: StringComparer.Ordinal);
-
-            foreach (var row in candidate.State) {
-                if ((row.Field is null) && read.Contains(item: row.Name.Value)) { _ = rows.Add(item: row.Name.Value); }
-            }
-            return rows;
+            return read;
         }
     );
+    private static readonly WorldDocumentDerivedTable<HashSet<string>> DerivedPresentationInputs = new();
+    internal static IReadOnlySet<string> PresentationInputs(WorldDefinition definition) => DerivedPresentationInputs.GetValue(
+        definition: definition,
+        derive: static candidate => {
+            var rows = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var placement in candidate.Placements) {
+                _ = WorldPlacementAudiences.Reads(placement, (name, _) => { rows.Add(name); return false; });
+            }
+            foreach (var region in candidate.FieldRegions) {
+                foreach (var field in region.Fields) { rows.Add(field.Name); }
+                if (region.TravelResistance?.Row is { } resistance) { rows.Add(resistance); }
+            }
+            return rows;
+        });
     // The rows the world's binding layers read on a seat's behalf, which a visitor's client composes its seat over: a
     // layer's condition, each state-backed context family (WorldStateBindingContext), each wheel's label and icon rows,
     // the layer bar's icon row, and every placeholder of a page's or an entry's label (WorldSeatLabels). Without them a

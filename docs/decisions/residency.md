@@ -482,7 +482,10 @@ the stores the overlay shares.
   the World's own residency with an audience of its own
   (`SdfViewSnapshot.Audience`), and the session's varying placements are placed
   as copies tagged for that audience alone (`WorldAudienceOverlay`,
-  `WorldRigidAssets.ReconcileStatic`).
+  `WorldRigidAssets.ReconcileStatic`). `WorldPlacementAudiences.Varies` checks
+  each state input through the same policy path as recipient disclosure
+  (`StateCatalog.ReadPolicies`). A response driven by a public row with a
+  restricted clock ancestor requires an audience tag too.
 - **A scene's read set is the presentation's own reads, so a read cannot be
   missing from it.** The invariant: every state row a scene drawn from a
   document reads is in the rows that decide whether two streams share it

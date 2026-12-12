@@ -79,6 +79,55 @@ public readonly record struct StateDescriptor(
     /// <summary>Gets the declaration's stable ordinal in its catalog, or <c>-1</c> for a default descriptor.</summary>
     public int Ordinal => Handle.Ordinal;
 }
+/// <summary>A declaration governing a row read, evaluated at the requested key or at the clock's slot.</summary>
+/// <param name="Row">The declaration's ordinal.</param>
+/// <param name="Zone">Whether the policy applies only to keys held by this ordered zone.</param>
+/// <param name="Clock">Whether the key is that of an ancestor clock rather than the original read.</param>
+public readonly record struct StateReadPolicy(int Row, bool Zone = false, bool Clock = false);
+
+/// <summary>Walks a row's declarations and each ancestor clock's declarations without expanding their shared zone lists.</summary>
+public ref struct StateReadPolicies {
+    private readonly StateCatalog m_catalog;
+    private readonly ReadOnlySpan<int> m_ancestors;
+    private ReadOnlySpan<int> m_zones;
+    private int m_row;
+    private int m_clock;
+    private int m_zone;
+
+    internal StateReadPolicies(StateCatalog catalog, int row) {
+        m_catalog = catalog;
+        m_row = row;
+        m_ancestors = catalog.AdvanceChain(row);
+        m_zones = catalog.ContainingZones(row);
+        m_zone = -1;
+    }
+
+    /// <summary>Gets the current declaration.</summary>
+    public StateReadPolicy Current { get; private set; }
+    /// <summary>Gets the policy path's enumerator.</summary>
+    /// <returns>A walk of the policy declarations.</returns>
+    public readonly StateReadPolicies GetEnumerator() => this;
+    /// <summary>Moves to the next governing declaration.</summary>
+    /// <returns>Whether the walk has another declaration.</returns>
+    public bool MoveNext() {
+        if (m_row < 0) { return false; }
+        if (m_zone >= 0) {
+            while (m_zone < m_zones.Length) {
+                var zone = m_zones[m_zone++];
+                if (zone == m_row) { continue; }
+                Current = new StateReadPolicy(Row: zone, Zone: true, Clock: m_clock != 0);
+                return true;
+            }
+            if (m_clock == m_ancestors.Length) { return false; }
+            m_row = m_ancestors[m_clock++];
+            m_zones = m_catalog.ContainingZones(m_row);
+        }
+        m_zone = 0;
+        Current = new StateReadPolicy(Row: m_row, Clock: m_clock != 0);
+        return true;
+    }
+}
+
 /// <summary>Compiles an <see cref="IStateSection"/> into immutable typed descriptors and catalog-instance-relative
 /// handles. Descriptor ordinals are assigned deterministically in document, participant, then identity declaration
 /// order.</summary>
@@ -298,6 +347,17 @@ public sealed class StateCatalog {
     /// <param name="rowOrdinal">The source row's catalog ordinal.</param>
     /// <returns>The zones over the row's token domain, or an empty list.</returns>
     public ReadOnlySpan<int> ContainingZones(int rowOrdinal) => RowsOf(table: m_containingZones, rowOrdinal: rowOrdinal);
+    /// <summary>Gets every declaration governing a read, starting with the row and its ordered zones, then each
+    /// ancestor clock and its zones. Use the installed declarations for the policies, since visibility can change
+    /// while the catalog's shape stands.</summary>
+    /// <param name="rowOrdinal">The document row's catalog ordinal.</param>
+    /// <returns>The policy path, empty for an ordinal outside the document lane.</returns>
+    public StateReadPolicies ReadPolicies(int rowOrdinal) => new(this, (uint)rowOrdinal < (uint)m_rows.Count ? rowOrdinal : -1);
+    /// <summary>Resolves a policy's live reader list in the document lane.</summary>
+    /// <param name="policy">The policy that may name the list.</param>
+    /// <returns>The reader list's handle, or an invalid handle when none resolves.</returns>
+    public StateHandle ReadersOf(StateVisibility? policy) =>
+        policy?.ReadersFrom is { } name && TryResolve(StateLane.Document, name, out var handle) ? handle : default;
     /// <summary>Gets the ordinals of every row keyed over the supplied row as its token domain (<see cref="StateDomain.KeysOf"/>,
     /// ordered or not). A write that changes the row's membership is validated against each of them
     /// (<see cref="StateArena.TryValidateRelations(ReadOnlySpan{bool}, out string)"/>), so they are the row's declared write

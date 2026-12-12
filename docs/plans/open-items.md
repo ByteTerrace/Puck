@@ -139,7 +139,37 @@ launches and [the main checkout](../../.claude/skills/orchestration/SKILL.md#the
 fast-forward before each fan-out.
 
 **Where things stand.** `pair-integration` is pushed with every finished lane
-merged.
+merged, and every pair branch is caught up to it.
+- **Before any owner decision, the walkthrough (the owner's ruling).** Every
+  change is landed first, then the owner walks the worlds with the lead; the
+  calls held on [the owner's page](owner.md) (a rule decided over its
+  audience's view, the Steam Machine's next effort) wait until after it.
+  The session that ended stopped starting lanes (the owner's word) and let two
+  run on.
+- **Two lanes ran on at hand-off, on the lead machine only.** `due-list-door`
+  (worktree `.claude/worktrees/agent-a8a75fd5ee3624511`, branch
+  `worktree-agent-a8a75fd5ee3624511`) owns [the due list's skip](#the-rules-engine);
+  `disclosure-chain` (worktree and branch `disclosure-chain`, its log and
+  hand-back under that worktree's `.claude/scratch/`) owns
+  [the nested-row chain's consumers](disclosure.md). Neither is pushed. A lane
+  whose last commit carries `Brief: <id> done` is landed as any other
+  (`puck landing handback`, the duplicate scan, then merge); a lane that stopped
+  short has its tree saved as a WIP commit and its plan item, which carries the
+  brief, finished on that branch. Both changes are review-only classes: start a
+  review by another family as each lands.
+- **Filed for after them:** the audience fence's eleven review findings
+  ([disclosure](disclosure.md)), four of which wait on the due list's
+  redesign; the fence's timing ([verification debts](#verification-debts)); a
+  remote seat drawing the neutral theme ([disclosure](disclosure.md)); a
+  library body resolving names where it is composed
+  ([language and authoring](#language-and-authoring)); a flight sampled along a
+  chord ([rigid bodies](#rigid-bodies-and-physics)).
+- **Remote branches left for the owner.** `lane/glass-extents` is held on
+  purpose (its commit says why); `optimize_shader_frame_rate` and
+  `lane/sfr-engine-quality` are the owner's measurement branches;
+  `p2060/resolve-crawl-isa` and `worktree-agent-a134def572bc215ca` were
+  superseded by rewritten commits that landed, but deleting a branch with
+  unmerged commits is the owner's.
 - **Readings.** Each machine's baseline is [the wave's](wave.md#each-machines-first-moves);
   one machine's readings otherwise go in commits (AGENTS.md rule 9). Each
   device's bar is its profile in `worlds/standard/quality.puck`
@@ -517,6 +547,12 @@ its window and whether the world was settled.
 
 On the labs and the gallery root:
 
+- **The arena's audience fence, timed.** Every row-naming `StateArena` member now opens with `Admit` (a field load and
+  a branch never taken while unfenced; one bit test more while fenced), and an audience binding swaps the fence twice
+  per firing. Under `puck measure run` in a quiet window, compare the build before the fence with the build after on
+  the hidden-ranks and Go stations settled with computers in both chairs: rule-pass time per tick and frame time, plus
+  `puck bench` on `StateKernelBenchmarks`; read `world.rule.failures` for any `WithheldFromAudience`. Read a headless
+  boot's per-tick allocation beside it (expected none).
 - **The Steam Machine's renderer changes on Direct3D 12.** The 2060 booted
   the gallery clean after the surface stage and the resolve were rewritten.
   Unrun there since: the reflection pass's tile survey and answer kernel, the
@@ -2674,10 +2710,14 @@ left worse, then the buried terrain masses' colliders.
 Owner: physics lane · ordinary · Next: the joint constraint, then the
 lifecycle lows as one pass.
 
-- [medium] A flight's path (`WorldBody.FlightPathEnd`) slides along static geometry, but the strike stage samples a
-  straight chord from start to the slid end, which can cut a convex corner or leave an oblique impact point; and
-  `start + travel` wraps unchecked when the body has no contact field. Sweep the flight as its own path (and its own
-  collider, the open item in [play](play.md)).
+- [medium] A flight's path (`WorldBody.FlightPathEnd`) slides along static geometry, but the strike stage
+  (`WorldPopulation.ResolveStriker`) samples a straight chord from start to the slid end, which can cut a convex corner
+  or leave an oblique impact point. The sweep's real path is a polyline: the field solver's proved advance and then its
+  endpoint push (`FixedFieldContactSolver.ResolveSweep`), the static solver's resolved slices
+  (`FixedStaticContactSolver.ResolveSweep`), and whatever each composite field (`WorldColliderSet`,
+  `WorldSolidField`, `WorldAdjacencyContactField`, `WorldPortalHoleContactField`) forwards. Let a sweep report its path
+  (each leg's end and its share of the step) to a caller that asks, sample the flight along it with a sample at every
+  corner, and meet the flight as its own collider (the open item in [play](play.md)).
 
 - [low · unconfirmed] A field lattice's travel resistance may go stale when
   lattices reinstall without the population rebuilding.
@@ -3782,6 +3822,18 @@ price. The rules engine is rock solid and fast. In order:
 
 Beside them:
 
+- [high] **The due list's skip is not yet structural (lane `due-list-door`, a Fable lane, running at hand-off).** A
+  sweep the due list skips (`RuleEvaluator.EvaluateDue`) must be one the in-place sweep reproduces exactly, bindings,
+  latches and `maxFirings` spend included. A review by another family, argued from source, names five breaks: S1 an
+  owned interaction's carrier rows (`WorldRuleHost.TryScheduleIteration`) wake the sweep only on structural moves, so
+  a held cell's value toggling never marks it due; S2 a settled Level binding skipped on a partial sweep stops spending
+  `maxFirings`; S3 `RuleDueList.ApplyFactMoves` routes whole-source fact readers (`FactRead.Whole`, as a group
+  member's `LiveBodiesSource` read) through `MarkBody`, waking one binding; S4 `$players`
+  (`WorldPlayerIteration.TrySchedule`) watches only `IsActive`, missing a slot that swaps a remote human for a
+  non-human body; S5 a partial body sweep consumes a later body's retirement mid-sweep and orphans its latch entry.
+  The brief: verify each, then one door declares what can change each sweep's binding set and each firing's verdict
+  by kind and granularity, and the due list routes only from it; consider a scheduled-against-in-place parity leg
+  beside `puck test --reproduce`; then give the audience fence's four enter-and-leave copies in the evaluator one door.
 - [medium] A paced fold is priced every tick at every station, so Go's computer on a paced fold priced 389,244 units
   (8.7 ms on the RTX 2060) against 3.5 ms for weighing each tick, and was reverted; a fold that stamps a whole-row
   input by the row's version would price only the ticks it weighs.

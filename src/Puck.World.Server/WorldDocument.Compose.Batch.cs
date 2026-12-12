@@ -42,17 +42,19 @@ public sealed partial class WorldDocument {
             if (member is WorldMutation.UpsertStateCell upsert) { seeded.Add(item: upsert.Row); } else if (member is WorldMutation.RemoveStateCell remove) { seeded.Add(item: remove.Row); } else { seeded = null; break; }
         }
         if (!authority.IsOperator(principal: batch.Principal) && (seeded is not null)) {
-            // Partial cell composition still needs the public audience rows its targeted declarations read.
-            // Include them before loading scratch, so sequential policy checks see earlier audience writes too.
-            var policies = WorldStateReader.Arena(definition: current);
+            // Load the same declarations and reader lists that admission reads, including the clocks a write settles.
+            var catalog = current.StateCatalog;
 
             foreach (var member in batch.Mutations) {
                 var name = StateRowOf(mutation: member)!;
 
-                if (!policies.Catalog.TryResolve(handle: out var handle, lane: StateLane.Document, name: name)) { continue; }
-                if (policies.Rows[handle.Ordinal].Visibility?.ReadersFrom is { } readers) { seeded.Add(item: readers); }
-                foreach (var zone in policies.Catalog.ContainingZones(rowOrdinal: handle.Ordinal)) {
-                    if (policies.Rows[zone].Visibility?.ReadersFrom is { } audience) { seeded.Add(item: audience); }
+                if (!catalog.TryResolve(handle: out var handle, lane: StateLane.Document, name: name)) { continue; }
+                foreach (var policy in catalog.ReadPolicies(handle.Ordinal)) {
+                    var source = current.State[policy.Row];
+                    seeded.Add(source.Name.Value);
+                    if (catalog.ReadersOf(source.Visibility) is { IsValid: true } readers) {
+                        seeded.Add(catalog[readers].Name);
+                    }
                 }
             }
         }

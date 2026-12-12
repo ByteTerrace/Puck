@@ -2284,35 +2284,36 @@ observation, a clock anchor, a flattened document value, a scene drawn from it)
 is a reading of each ancestor. A row may still declare a wider policy than its
 parent; the narrower one governs what its readers are shown.
 
-What enforces it is one closure every consumer reads. `StateCatalog.AdvanceChain`
-names each row's chain once per catalog, from declarations, nearest parent
-first and as deep as a read follows:
+`StateCatalog.ReadPolicies` supplies the declarations that govern the read.
+It walks the row and its ordered zones, then each ancestor in
+`StateCatalog.AdvanceChain` and that ancestor's zones. A cell read checks the
+zone at the cell's key and checks each ancestor at its slot. A whole-row read
+checks whether any of those declarations can withhold a cell.
+`StateCatalog.ReadersOf` resolves the public list a policy reads. The policies
+come from the installed declarations, since a policy edit can preserve the
+catalog's shape.
 
-- `WorldStateDisclosure.Observer` answers every disclosure question through it:
-  `ReadsWhole` asks it of every row on the chain, and `CanRead` and `AdmitsRow`
-  ask whether the recipient may read each ancestor's slot cell. The replica
-  document, observations, row images, the write door, scene sharing, the
-  refusals of hidden clocks and bindings and flattened values all ask the
-  observer, so none of them walks the chain or can miss it.
-- `WorldDisclosureImages` files each ancestor among a row's dependencies, so a
-  change to an ancestor's policy or line asks the row's mask again and names
-  the row as moved.
-- The presentation manifest closes its scene rows and observed rows over the
-  chain, and `WorldProjection.PresentedRows` closes every presented row and
-  every row that crosses by its own policy over it, so a recipient handed a
-  nested row is handed the parents it needs to evaluate it.
+`WorldStateDisclosure.Observer` evaluates the path for a recipient.
+`ArenaFence.Judge` checks the same path by declaration for every possible
+member of a rule's audience. Its judgement also covers the token domain a
+write may consult. Placement audience classification asks whether any
+declaration on the path can withhold. `WorldDisclosureImages` uses the path
+and its reader lists to invalidate masks. A partial batch loads those
+declarations and reader lists so each member's admission sees the state the
+previous members left.
+
+`WorldStateDisclosure.ObservationRows` selects observations for one recipient
+before adding their clock ancestors. A parent appears on behalf of a nested
+row only when that row crosses for the recipient. The one-off projection,
+incremental projection and delivery cursor use that selection. The cursor
+also tracks rows read by the projection's placements and fields so a loss
+there can cut the stream.
 
 The same composition reads only what a projection carries. A read in a section
 the projection does not carry (the theme and the interface surfaces,
 `WorldPresentationLayer.Local`) is neither observed, anchored nor refused for a
 recipient, and a state clock's row is a scene row only when a scene part keys
 on the clock.
-
-**Why:** each check that walked a parent chain itself covered one consumer, and
-the consumers it did not cover leaked the parent: a scene shared with a
-recipient the parent withheld from, a clock anchor carrying the parent's rate,
-and a nested row's observation crossing without the parent it needs. One
-closure answered by the observer leaves a new consumer nothing to re-walk.
 
 ### A delta is a difference of views, owned by the stream
 

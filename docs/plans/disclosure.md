@@ -1241,7 +1241,46 @@ and D7's rebuild preservation, none of which exists yet.
   (`IStateReader.Arena`), so the members that name no row (the journal's entries, the key table, the layout, the move
   and revision counters) are withheld from facts by convention: hand a fact a reader that carries only the row
   members. A transform's and a search's firing refusal (`ArenaTransforms.TryEncloseAudience`, `ArenaSearch`) tell a
-  destination's readers that a withheld cell exists; settle whether they owe a declaration-only judgement too.
+  destination's readers that a withheld cell exists; settle whether they owe a declaration-only judgement too. Their
+  source check (`StateArena.ReadAudienceEncloses`) also omits a source's clock ancestors, as do the compiler's early
+  judgement and its cost bound: a public nested source over a restricted clock is the failing case. Update the three
+  together, reading `StateCatalog.ReadPolicies`.
+- **The cursor-less feed overloads** (`WorldProjectionFeed.Compose` and `Step` taking a definition and arena) are
+  reached only by `ProjectionAnchorLawTests`, `ProjectionPrototypeLawTests` and
+  `DeliveryReviewLawTests.AFeedWithoutACursorSendsNoProvenanceAloneAndSealsItsSteps`: move those laws to a view and
+  cursor and delete the overloads.
+- [high] **The audience fence's first review (another family, argued from source, unverified).** Its stated invariant
+  (while a fence is installed no `StateArena` member serves a withheld row, and nothing a fenced firing decides depends
+  on a withheld row) fails in eleven places. Verify each against the code before fixing; F1, F2, F3 and F11 sit in the
+  scheduling code the due list's redesign reworks, so take them after it lands.
+  - High, leaks or divergence: F1 `RuleEvaluator.SweepFamily` lifts the fence around `FamilySnapshot.Stands`, so a
+    fenced family sweep reuses another rule's snapshot of withheld members (judge each member's structure version under
+    that member's fence instead); F2 `WorldRuleHost.TryFactVersion` runs `DeriveFacts` (every rule's facts) inside the
+    fence (run the host's bookkeeping unfenced: it decides only versions); F3 `RuleEvaluator.ClockWake` asks
+    `NextLiveChange` of every clock row under one member's fence (project clock rows by member as `RowsFor` does);
+    F4 rewinding an undo group whose members wrote a withheld row outside the group's rows (judge the group's audience
+    over every member's decisions, and carry that closure on the undo plan); F7 `ArenaFence.Judge` unwraps a paced walk
+    row after the zone and token-domain checks and follows zones, token domains and chains one hop only (unwrap first,
+    judge transitively with a cycle guard, as `WorldStateDisclosure.Observer.ReadsWhole` does).
+  - High, false refusals or state left behind: F5 `PrepareTransactional` and `ProposedPairLive` materialize the whole
+    arena under the fence, so every audience rule that queues a document effect faults (stage a document-only effect
+    without materializing); F6 a decision binding's state (`DecisionBinding`) changes outside any journal scope before a
+    fence fault unwinds (restore it on the fault).
+  - Medium: F8 `StateArena.TryWriteLive` settles nested clocks through the fenced arena, faulting a legal write to a
+    public clock that a private nested chain hangs off (settle through an unfenced adapter, as `Commit` does); F9 the
+    `key.IsValid` pre-checks before arena calls (`RuleReads`, `Operands`, `RuleEvaluation`, `RuleEvaluator.Effects`)
+    make the unfenced key table decide whether addressing a withheld row faults or reads absent (let the arena admit
+    first); F10 `ArenaFenceLawTests` skips every property (`Rows`, `Layout`, `Journal`, `Keys`, `MoveSequence` and the
+    revision counters), classes `WatchLaneTouches` as naming no row, and `FlagOpenRows` does not filter the lane
+    roster's rows.
+  - Low: F11 `RuleEvaluator.GuardCloses` lets a fence fault escape where `ClosesRun` catches it, so binding order and
+    scheduling decide which conjunct faults.
+- [high] **A remote seat gets the neutral theme and interface.** `WorldProjectionDocument` carries neither the
+  `theme` nor the `interface` section, so `WorldProjection.TryToDefinition` rebuilds a definition without them and a
+  remote seat draws the engine's defaults (`WorldThemeResolve` reads `WorldDefinition.Theme`) where a local seat draws
+  the authored ones, against the bar that a seat on another machine plays exactly as a local one. Carry both sections,
+  and observe, anchor and refuse their state reads as an overlay layer (`WorldPresentationLayer.Overlay`) as the HUD's
+  are, rather than leaving them unobserved as now.
 - **Seat-reachable control verbs:** audit `player.confirm` (`PlayerCommandModule.Admission.cs`), `player.assign` (`PlayerAssignmentCommand.cs`) and `pipeline.commit` (`CommandAudience.Anyone`) and restrict them like `player.claim`/`pipeline.load`.
 - **Growth reservation leak:** a growth's price (`ArenaReservation.Price`) is proportional to the growing row, but `WorldRuleHost.Growth` still admits it against the arena byte and retained-journal ceilings, which every row's reserved room fills, hidden rows included; admit memory against declared ceilings once at load.
 - **Search plan validation:** `WorldSearchCompilation` currently inspects live token counts/positions on every install; replace with declared relations (codes keyed over tokens, companion named by key).

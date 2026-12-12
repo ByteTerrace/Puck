@@ -304,6 +304,7 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
         m_heldAudienceKey = view.Images.Audience(view).Text;
         m_heldDisclosureRevision = arena.DisclosureRevision;
         m_movesRead = arena.MoveSequence;
+        m_observationRows = view.Images.ObservationRows(view);
         RecordReferences(view: view, source: source);
         return true;
     }
@@ -318,13 +319,13 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
         var count = source.AuthoredState.Count;
         var digests = new Puck.Abstractions.Sha256Digest[count];
         var observedAt = new int[count];
-        var presented = images.Presented(source);
+        var observed = images.ObservationRows(view);
         var next = 0;
         for (var row = 0; row < count; row++) {
             observedAt[row] = -1;
-            if (!view.ObservesRow(row, presented)) { continue; }
+            if (!observed.Contains(row)) { continue; }
             digests[row] = images.RowDigest(audience, row);
-            // The composition's observations are in row order, each a row ObservesRow admits whose image observes.
+            // The selected observations are in row order.
             if ((observations is not null) && (next < observations.Count) &&
                 string.Equals(observations[next].Name, arena.Rows[row].Name.Value, StringComparison.Ordinal)) {
                 observedAt[row] = next++;
@@ -397,7 +398,10 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
         m_moved.Clear();
         m_affected.Clear();
         var named = arena.TryReadMoves(ref m_movesRead, m_moved);
-        var every = !named || !ReferenceEquals(source, m_heldSource);
+        var observed = images.ObservationRows(view);
+        var membershipMoved = !ReferenceEquals(observed, m_observationRows) && !observed.SetEquals(m_observationRows);
+        m_observationRows = observed;
+        var every = !named || !ReferenceEquals(source, m_heldSource) || membershipMoved;
         m_heldSource = source;
         ReadOnlySpan<int> rows;
         if (every) {
@@ -414,7 +418,6 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
         }
         WorldProjectionWork.Count(amount: rows.Length, kind: WorldProjectionWork.RowsRead);
 
-        var presented = images.Presented(source);
         var observations = held.Observations ?? [];
         WorldObservedRow[]? next = null;
         List<int>? replaced = null;
@@ -422,7 +425,7 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
         foreach (var row in rows) {
             if (row >= count) { break; }
             if (!m_cursorWhole) { m_undelivered.Add(row); }
-            var observes = view.ObservesRow(row, presented);
+            var observes = observed.Contains(row);
             var digest = observes ? images.RowDigest(audience, row) : default;
             if (digest == m_rowDigests[row]) { continue; }
             m_rowDigests[row] = digest;
@@ -483,6 +486,7 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
     }
     // The rows a value composition found entering or leaving the observations, by row, with the observation entering.
     private List<(int Row, WorldObservedRow? Observation)>? m_reshapedRows;
+    private HashSet<int> m_observationRows = [];
 
     // A value composition whose observed rows changed in number or order (a row turning readable, or no longer
     // crossing): the observations are composed again in row order and travel as the document delta of the observation
@@ -874,6 +878,7 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
         m_referencedDependencies = [];
         m_rowDigests = [];
         m_observedAt = [];
+        m_observationRows = [];
         m_movesRead = -1L;
         m_undelivered.Clear();
         m_cursorWhole = true;
