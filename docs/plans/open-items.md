@@ -179,20 +179,21 @@ merged, and every pair branch is caught up to it.
   and drain it in a quiet window.
 - **What of that branch is left, worth porting, in this order** (each with its
   numbers under [other frame-time findings](#other-frame-time-findings)): the
-  composite's split into a lean kernel for summarized sky and an indirect one
-  for every other sky tile, which carries the branch's stars and per-tile
-  culling of view-kind sky layers (the one fixed kernel whose registers bind;
-  a whole-frame lean variant was measured and spills); per-program shading
-  specializations (final-only, omit paints, omit layers); the small kernel
-  trims (history loads skipped at wider filter radii, a reflection air guard,
-  no probe reflection share where screen-space reflections cover everything,
-  two glass-reflection tiles a group, one cascade selection across
-  projections, an all-umbra early-out, and wave folds for the filter's edge
-  atomics and the probes' light culling); the copy a glass view still makes of
-  its whole picture; and a work-detail counting gate that reports zero demand
-  for the infinity views a frame cannot show. Ahead of all of them, though not
-  from that branch: `sdf-particles` spills 1,904 bytes a thread and each
-  specialized `sdf-glass` 496. Refused unless they return as authored
+  reflection trims (history colour skipped where the filter footprint is wide,
+  an air guard, and no probe reflection share where screen-space reflections
+  cover everything); two glass-reflection tiles a group; a tile-local cull of
+  the sky's view-kind layers, which the branch advertised and never had; a
+  bound that skips a shadow tap's texels when all of them are blocked or all
+  open; and its compiler experiments (an F1-only search, layer scalarization,
+  slab payloads, loop rolling). Ahead of them, though not from that branch:
+  `sdf-particles` spills 1,904 bytes a thread. On the head since, and owed
+  the same timing as the seven above: the composite split into an ordinary
+  kernel and a deferred one for exceptional output tiles, with the stars'
+  early rejection; per-program shading specializations (`SdfShadeVariant`:
+  final-only, no paints, no layers); the filter's and the probes' wave
+  reductions; resolved glass written only on marked output tiles; the
+  accepted cascade's projection reused; and work details gated by diagnostics
+  and runtime demand. Refused unless they return as authored
   settings or a judged look change: the branch's RTX 4070 profile, coarser
   mesh detail, the probe cap and AO pyramid shift, the alpha snap, the
   `precise` removal, quarter-rate glossy shading and render-resolution air in
