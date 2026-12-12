@@ -2833,6 +2833,7 @@ public sealed partial class SdfMeshPathBake {
     // Counts a group that reaches a lattice because neither the library nor its store held its geometry, and names why
     // its tier was asked; live geometry is counted apart and named by nothing, since no store holds it.
     private void CountBaked(Group group, bool loadMissed) {
+        group.BegunAt = Stopwatch.GetTimestamp();
         if (group.Live) {
             Library.Cache.Count(kind: SdfMeshCache.LiveBaked);
             return;
@@ -2844,6 +2845,13 @@ public sealed partial class SdfMeshPathBake {
             : (group.Replaces is { } replaced) ? (group.FirstDetail ? "first-detail" : (group.Tier < replaced.Tier) ? "finer" : (group.Tier > replaced.Tier) ? "coarser" : "rebake")
             : "arrival");
 
+        Library.Cache.Count(kind: why switch {
+            "arrival" => SdfMeshCache.BegunArrival,
+            "first-detail" => SdfMeshCache.BegunFirstDetail,
+            "finer" => SdfMeshCache.BegunFiner,
+            "coarser" => SdfMeshCache.BegunCoarser,
+            _ => SdfMeshCache.BegunOther,
+        });
         SdfMeshBakeReport.BakeBegun(drawn: (group.Replaces?.Tier ?? -1), group: group, loadMissed: loadMissed, name: NameOf(group: group, picks: Volatile.Read(location: ref m_picks)), residency: Residency, why: why);
     }
     // The host's name for a group's first instance; null for the world group, which holds none, or a host naming nothing.
@@ -4914,6 +4922,9 @@ public sealed partial class SdfMeshPathBake {
         public bool RefusedBox => ClosingBox.HasValue && (BoxSign == SdfBakeBoxSign.Empty);
         // When the account first deferred the group's admission (a Stopwatch timestamp), zero once admitted; under the gate.
         public long DeferredAt { get; set; }
+        // When the group began baking because nothing held its geometry (CountBaked), zero for one that took or loaded its
+        // mesh: the age the wait census reads (DescribeWaits).
+        public long BegunAt { get; set; }
         // Whether a stage of the group threw, so no later program keeps it.
         public bool Failed {
             get => m_failed;

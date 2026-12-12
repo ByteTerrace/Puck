@@ -77,7 +77,20 @@ public static class SdfMeshCache {
     /// box settled, and loaded that rung in place of sampling its final lattice.</summary>
     public static readonly WorkKind RungsEqual = new(name: "sdf.mesh-cache.rungs-equal", unit: "groups", workClass: WorkClass.Pacing);
 
-    private static readonly WorkKind[] DeclaredKinds = [Dispatches, LiveDispatches, GroupsBaked, LiveBaked, RungsMissed, RungsMissedLive, LoadsDeclined, RungsFilled, RungsTaken, RungsShared, TakesLost, LaddersMerged, RungsEqual];
+    /// <summary>Counts each group of <see cref="GroupsBaked"/> by why its tier was asked, as its <c>bake-begun</c> line names
+    /// it: an arrival, a first detail over a floor, a finer or a coarser tier than the one drawn, a ladder's fill, an
+    /// evicted detail's floor, or the drawn tier again.</summary>
+    public static readonly WorkKind BegunArrival = new(name: "sdf.mesh-cache.begun.arrival", unit: "groups", workClass: WorkClass.Pacing);
+    /// <inheritdoc cref="BegunArrival"/>
+    public static readonly WorkKind BegunFirstDetail = new(name: "sdf.mesh-cache.begun.first-detail", unit: "groups", workClass: WorkClass.Pacing);
+    /// <inheritdoc cref="BegunArrival"/>
+    public static readonly WorkKind BegunFiner = new(name: "sdf.mesh-cache.begun.finer", unit: "groups", workClass: WorkClass.Pacing);
+    /// <inheritdoc cref="BegunArrival"/>
+    public static readonly WorkKind BegunCoarser = new(name: "sdf.mesh-cache.begun.coarser", unit: "groups", workClass: WorkClass.Pacing);
+    /// <inheritdoc cref="BegunArrival"/>
+    public static readonly WorkKind BegunOther = new(name: "sdf.mesh-cache.begun.other", unit: "groups", workClass: WorkClass.Pacing);
+
+    private static readonly WorkKind[] DeclaredKinds = [Dispatches, LiveDispatches, GroupsBaked, LiveBaked, RungsMissed, RungsMissedLive, LoadsDeclined, RungsFilled, RungsTaken, RungsShared, TakesLost, LaddersMerged, RungsEqual, BegunArrival, BegunFirstDetail, BegunFiner, BegunCoarser, BegunOther];
 
     /// <summary>Gets the kinds the counters count, in report order, for a reader that registers the source before a
     /// library exists.</summary>

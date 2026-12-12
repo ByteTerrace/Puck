@@ -55,6 +55,10 @@ public sealed partial class SdfMeshPathBake {
     // latest frame; the coarser tiers landed; and the half rungs every demand is coarsened by (SdfMeshTier.Biased):
     // the presentation's one bias as the bake last read it from its grant, zero for a bake no residency observes.
     private int m_tiersSpare;
+    // The bytes the draws named at the latest decision, and the bytes the spare groups would give back at their demanded
+    // tiers (SdfMeshTier.BytesAt): what the draws hold past what the demand asks, which world.residency prints beside them.
+    private long m_decidedNamedBytes;
+    private long m_spareBytes;
     private int m_tiersHeldBack;
     private int m_coarsened;
     // The spare tiers given back with the budget's room once the demand had moved away for SdfMeshTier.SpareKeptFrames.
@@ -548,6 +552,8 @@ public sealed partial class SdfMeshPathBake {
         m_owedFrames = frames;
         NoteOwed(error: error, frames: frames);
         m_tiersSpare = spares;
+        m_decidedNamedBytes = named;
+        m_spareBytes = spareSaving;
         candidates.Sort(comparison: static (left, right) => ((left.Pixel.CompareTo(value: right.Pixel) is var order and not 0) ? order : left.Index.CompareTo(value: right.Index)));
 
         var replaced = false;
