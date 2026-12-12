@@ -173,15 +173,13 @@ void sdfViewsRateSurveyEnd(bool decides, bool fenced, uint2 pixel, uint2 local, 
 
     if (anchor) {
         uint word = sdfViewsRateSurveyWord[tile];
-        sdfViewsRateTilesRW[sdfViewsRateTileWord(viewIndex, sdfShadeTileOf(pixel))] = word;
-        // SurfaceDetails after the shadow classes. Attribute each tile to the first test it failed.
-        if (passGroup.workCounterRow != PuckWorkDisabledRow) {
-            uint detail = !hit ? 7u : ((word & SdfViewsRateSurface) == 0u) ? 8u
-                : ((word & SdfViewsRateUnmoved) == 0u) ? 9u : (keys.y >= SDF_SCREEN_MATERIAL) ? 10u
-                : ((sdfViewsRateAnchorWord[tile] & SdfViewsRateStill) == 0u) ? 11u
-                : ((word & SdfViewsRateStill) == 0u) ? 12u : 13u;
-            puckCountDetail(detail, 1u, 0u, 0u, 0u, 0u);
-        }
+        // Keep the failed test with the verdict so the owner mask can attribute it to programmed tiles.
+        uint cause = !hit ? 0u : ((word & SdfViewsRateSurface) == 0u) ? 1u
+            : ((word & SdfViewsRateUnmoved) == 0u) ? 2u : (keys.y >= SDF_SCREEN_MATERIAL) ? 3u
+            : ((sdfViewsRateAnchorWord[tile] & SdfViewsRateStill) == 0u) ? 4u
+            : ((word & SdfViewsRateStill) == 0u) ? 5u : 6u;
+        sdfViewsRateTilesRW[sdfViewsRateTileWord(viewIndex, sdfShadeTileOf(pixel))] = word | (cause << 3u);
+        puckCountDetail(7u + cause, 1u, 0u, 0u, 0u, 0u);
     }
 
     uint surveyed = (anchor ? 1u : 0u);
@@ -200,8 +198,8 @@ static const uint SdfViewsRatePlan = 4u;
 static const uint SdfViewsRateBorder = 5u;
 static const uint SdfViewsRateTurn = 6u;
 static const uint SdfViewsRateOwnFailed = 7u;
-static const uint SdfViewsRateNeighbours = 8u;
-static const uint SdfViewsRateQuarter = 9u;
+static const uint SdfViewsRateNeighbours = 13u;
+static const uint SdfViewsRateQuarter = 14u;
 
 uint sdfViewsRateVerdictOf(SdfPixel own) {
     if (!sdfViewsRateDecides(own.viewMode)) { return SdfViewsRateDisabled; }
@@ -219,9 +217,8 @@ uint sdfViewsRateVerdictOf(SdfPixel own) {
     float3 anchorPoint = (own.rayOrigin + (cameraRayDirection(own.view, ((float2(tileOrigin) + 0.5) * invDims))
         * asfloat(sdfVisibilityRecordBuffer[record + SdfVisibilityTWord])));
     float3 anchorNormal = sdfVisibilityUnpackNormal(sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord]);
-    bool qualifies = ((sdfViewsRateTiles[sdfViewsRateTileWord(own.viewIndex, sdfShadeTileOf(tileOrigin))] & (SdfViewsRateSurface | SdfViewsRateStill))
-        == (SdfViewsRateSurface | SdfViewsRateStill));
-    if (!qualifies) { return SdfViewsRateOwnFailed; }
+    uint survey = sdfViewsRateTiles[sdfViewsRateTileWord(own.viewIndex, sdfShadeTileOf(tileOrigin))];
+    if ((survey & SdfViewsRateStill) == 0u) { return SdfViewsRateOwnFailed + (survey >> 3u); }
     bool neighbours = true;
 
     [unroll]

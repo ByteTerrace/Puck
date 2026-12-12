@@ -76,7 +76,8 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     // counts the tiles that decided their rate as steps and those whose own survey qualified as texels. The remaining
     // rows partition surveyed tiles by verdict, with the tiles that carry a shading program as texels.
     private static readonly string[] FilterDetails = ["lights-dropped", "cluster-lights", "tiles-unpooled", "rate-tiles",
-        "rate-plan", "rate-border", "rate-turn", "rate-own", "rate-neighbours", "rate-quarter"];
+        "rate-plan", "rate-border", "rate-turn", "rate-own-miss", "rate-own-surface", "rate-own-moved",
+        "rate-own-screen", "rate-own-lobe", "rate-own-history", "rate-neighbours", "rate-quarter"];
     // In bin order (SdfWorldPackage.ShadeBins): full rate, then the quarter twins (SdfWorldPackage.ShadeBinQuarter).
     private static readonly string[] BinDetails = ["no-program", "program", "no-program-quarter", "program-quarter"];
     // The world interface's scratch buffer members, each bound to the dummy unless a port binds it.
