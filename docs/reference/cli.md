@@ -3488,9 +3488,11 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   sampled position, its phase split and its collections), each GPU pass's mean and maximum (`gpu`: the rolling window mean
   `world.gpu-timing` prints, sampled every 30 ticks), and the queue breakdown. The `queue/` rows use the same
   consecutive frame pairs. The `end-to-end` interval between frame ends sums `passes`, `upload`, `background`,
-  `unmarked` (time inside a node's submission outside its timed passes) and `idle-upper-bound` (gaps between
-  measured submissions, which can also include presentation and waits). Each chapter counts dispatch and draw commands at graph submission, including each
-  indirect command once. The summary divides these counts and instance records written by recorded frames.
+  `unmarked` (time within the nodes' first and last marks outside their timed passes) and `idle-upper-bound`
+  (gaps between measured submissions, which can also include presentation and waits). A joint interleaves several
+  nodes' stages, so their overlapping spans count once. Each chapter counts dispatch and draw commands at graph
+  submission, including each indirect command once. The summary divides these counts and instance records written
+  by recorded frames.
   The separate samples of completed work can include generated draws and a held view's last submission.
   `frames.allocatedBytesPerIteration` covers the process. `frameThread` reports the thread's own
   `allocatedBytes`, `allocatedBytesPerIteration`, `allocatingIterations` and the bytes each part allocated on the thread
