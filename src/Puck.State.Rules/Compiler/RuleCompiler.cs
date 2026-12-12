@@ -973,21 +973,11 @@ public static partial class RuleCompiler {
     );
     // The cells one effect writes only after the firing commits: its own writes when the effect itself cannot be
     // rewound, and otherwise the same question asked of each arm it holds.
-    private static void DeferredWrites(IRuleEffect effect, List<CellAccess> into) {
-        if (effect.Needs.HasFlag(flag: EffectNeeds.Irreversible)) {
-            effect.CollectWrites(into: into);
-
-            return;
-        }
-        foreach (var arm in effect.Arms) {
-            foreach (var nested in arm) {
-                DeferredWrites(
-                    effect: nested,
-                    into: into
-                );
-            }
-        }
-    }
+    private static void DeferredWrites(IRuleEffect effect, List<CellAccess> into) => RuleEffects.CollectWritesWhere(
+        effect: effect,
+        into: into,
+        matches: static effect => effect.Needs.HasFlag(flag: EffectNeeds.Irreversible)
+    );
 
     /// <summary>Refuses a later effect of the same firing that reads what an effect the evaluator will defer past
     /// the commit writes.</summary>

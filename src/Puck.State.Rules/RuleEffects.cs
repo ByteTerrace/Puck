@@ -51,6 +51,26 @@ public static class RuleEffects {
             effect.CollectWrites(into: into);
         }
     }
+    /// <summary>Appends what an effect writes where it matches, and otherwise what each effect nested in its arms writes
+    /// where that one matches: the writes of the outermost matching effects.</summary>
+    /// <param name="effect">The effect.</param>
+    /// <param name="matches">Whether an effect's writes are wanted.</param>
+    /// <param name="into">The write set being collected.</param>
+    public static void CollectWritesWhere(IRuleEffect effect, Func<IRuleEffect, bool> matches, List<CellAccess> into) {
+        ArgumentNullException.ThrowIfNull(argument: effect);
+        ArgumentNullException.ThrowIfNull(argument: matches);
+
+        if (matches(arg: effect)) {
+            effect.CollectWrites(into: into);
+
+            return;
+        }
+        foreach (var arm in effect.Arms) {
+            foreach (var nested in arm) {
+                CollectWritesWhere(effect: nested, into: into, matches: matches);
+            }
+        }
+    }
     /// <summary>Returns whether an effect list, or any arm nested in it, carries a <see cref="RewindGroupEffect"/>.</summary>
     /// <param name="effects">The effect list.</param>
     /// <returns><see langword="true"/> when some effect at any depth is a rewind.</returns>

@@ -276,7 +276,7 @@ public static class RuleDataflow {
         rule.CollectReads(into: accesses);
         rule.CollectWrites(into: writes);
         foreach (var effect in rule.EffectArms()) {
-            CollectBlindWrites(blind: blind, catalog: catalog, effect: effect);
+            RuleEffects.CollectWritesWhere(effect: effect, into: blind, matches: candidate => IsBlindWrite(catalog: catalog, effect: candidate));
         }
         // Each blind write takes out one access it made; a consulting write to the same cell keeps its own.
         foreach (var write in blind) {
@@ -302,17 +302,6 @@ public static class RuleDataflow {
             (effect is not WriteEffect { IsTextEdit: true }) &&
             (((uint)write.RowOrdinal) < ((uint)catalog.Rows.Count)) &&
             (catalog.Rows[write.RowOrdinal] is { IsSlot: true, IsDraw: false });
-    }
-
-    private static void CollectBlindWrites(IRuleEffect effect, StateCatalog catalog, List<CellAccess> blind) {
-        if (IsBlindWrite(catalog: catalog, effect: effect)) {
-            effect.CollectWrites(into: blind);
-        }
-        foreach (var arm in effect.Arms) {
-            foreach (var nested in arm) {
-                CollectBlindWrites(blind: blind, catalog: catalog, effect: nested);
-            }
-        }
     }
 
     // Scheduling must see every body a firing can reach, including either arm of a choice.

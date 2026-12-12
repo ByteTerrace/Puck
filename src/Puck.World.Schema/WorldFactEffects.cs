@@ -86,17 +86,6 @@ public abstract class WorldFactEffect : EffectFact<IWorldFacts>, IRuleEffect, IW
     /// <inheritdoc/>
     public virtual EffectSource[] Sources => [];
 
-    // Every cell a set of sources reads: a key's live indirection, a program's reads and an operand's.
-    private protected static void CollectSourceReads(EffectSource[] sources, List<CellAccess> into) {
-        ArgumentNullException.ThrowIfNull(argument: into);
-
-        foreach (var source in sources) {
-            CompiledCellRef.CollectReference(into: into, reference: source.KeyFrom);
-            RuleDataflow.CollectExpression(into: into, tokens: source.Program);
-            source.Operand?.CollectReads(into: into);
-        }
-    }
-
     // The sources of an arm that writes a value to an addressed body: the body's index, then the value unless it is a
     // literal, which the arm reads as the source's raw value (see the ValueSource positions of its subclasses).
     private protected static EffectSource[] BodyValueSources(CellKey key, CompiledCellRef? keyFrom, in CompiledValueSource source, CellKind kind) =>
@@ -235,8 +224,6 @@ public sealed class WorldAimEditEffect : WorldFactEffect {
     public override EffectNeeds Needs => (EffectNeeds.Irreversible | EffectNeeds.Transactional);
     /// <inheritdoc/>
     public override bool SubmitsMutation => true;
-    /// <inheritdoc/>
-    public override void CollectReads(List<CellAccess> into) => CollectSourceReads(into: into, sources: m_sources);
 
     /// <inheritdoc/>
     // The document write every mutation pays, a held creation's solid at a few shapes' scale, and the aim's solve.
@@ -282,8 +269,6 @@ public sealed class WorldStateEditEffect : WorldFactEffect {
     public override EffectNeeds Needs => (EffectNeeds.Irreversible | EffectNeeds.Transactional);
     /// <inheritdoc/>
     public override bool SubmitsMutation => true;
-    /// <inheritdoc/>
-    public override void CollectReads(List<CellAccess> into) => CollectSourceReads(into: into, sources: m_sources);
 
     /// <inheritdoc/>
     // The document write every mutation pays and the one cell it carries.
