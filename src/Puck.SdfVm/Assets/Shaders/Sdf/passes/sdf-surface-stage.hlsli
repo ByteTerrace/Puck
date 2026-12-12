@@ -634,14 +634,21 @@ void sdfMeshShadowTexelTerm(SdfShadowReceiver r, float2 at, float depth, float s
 // others' only where none do.
 static const float SdfMeshShadowOutOfCone = 0.0625;
 
+// The bilinear quad about `texel + offset` whose depths `raw` were gathered (sdfMeshShadowSpiralGather).
+SdfShadowBilinearQuad sdfMeshShadowTapQuad(SdfShadowReceiver r, float2 offset, float4 raw) {
+    SdfShadowBilinearQuad quad = sdfMeshShadowQuadAbout((r.texel + offset) - 0.5);
+
+    quad.raw = raw;
+    return quad;
+}
 // One blocker-search tap: the 2x2 texels about `texel + offset` (their gathered depths `raw`), each a blocker where its
 // caster stands in front of the receiver's plane carried to it, weighed by its bilinear share, so a tap's blockers come
 // and go continuously as the receiver moves rather than a texel at a time, its glass read once at its centre. Adds each
 // blocker's weight (its share, times SdfMeshShadowOutOfCone outside the light's cone over the receiver) to `blockers.x`
 // and that weight over its gap to `blockers.y`.
-void sdfMeshShadowSearchTap(SdfShadowReceiver r, float2 centre, float invSide, inout float2 blockers) {
-    SdfShadowBilinearQuad quad = sdfMeshShadowBilinearQuad(r.cascade, centre - 0.5, invSide, r.exit);
-    SdfShadowGlass glass = sdfMeshShadowGlassAt(r, int2(floor(centre)));
+void sdfMeshShadowSearchTap(SdfShadowReceiver r, float2 offset, float4 raw, inout float2 blockers) {
+    SdfShadowBilinearQuad quad = sdfMeshShadowTapQuad(r, offset, raw);
+    SdfShadowGlass glass = sdfMeshShadowGlassAt(r, int2(floor(r.texel + offset)));
 
     [unroll]
     for (uint corner = 0u; (corner < 4u); corner++) {
@@ -663,10 +670,11 @@ void sdfMeshShadowSearchTap(SdfShadowReceiver r, float2 centre, float invSide, i
         }
     }
 }
-// One filter tap, with the glass read once at its centre.
-void sdfMeshShadowFilterTap(SdfShadowReceiver r, float2 centre, float invSide, float share, float invSoft, inout SdfShadowSums sums) {
-    SdfShadowBilinearQuad quad = sdfMeshShadowBilinearQuad(r.cascade, centre - 0.5, invSide, r.exit);
-    SdfShadowGlass glass = sdfMeshShadowGlassAt(r, int2(floor(centre)));
+// One filter tap: the bilinearly weighted 2x2 texels about `texel + offset` (their gathered depths `raw`), weighed by
+// `share`, the tap's part of the filter, its glass read once at its centre.
+void sdfMeshShadowFilterTap(SdfShadowReceiver r, float2 offset, float4 raw, float share, float invSoft, inout SdfShadowSums sums) {
+    SdfShadowBilinearQuad quad = sdfMeshShadowTapQuad(r, offset, raw);
+    SdfShadowGlass glass = sdfMeshShadowGlassAt(r, int2(floor(r.texel + offset)));
 
     [unroll]
     for (uint corner = 0u; (corner < 4u); corner++) {
@@ -682,6 +690,17 @@ float2 sdfMeshShadowSpiralOffset(uint tap, uint taps, float rotation, float radi
 
     return (float2(cos(angle), sin(angle)) * (radius * reach));
 }
+// Four spiral taps (sdfMeshShadowSpiralOffset) from `first`, gathered together: their offsets, and the depths of the quads
+// about them, which each tap rebuilds its quad around (sdfMeshShadowTapQuad), so a batch holds no more than these.
+void sdfMeshShadowSpiralGather(SdfShadowReceiver r, float invSide, uint first, uint taps, float rotation, float radial, float reach,
+    out float2 offset0, out float2 offset1, out float2 offset2, out float2 offset3, out float4 raw0, out float4 raw1, out float4 raw2, out float4 raw3) {
+    offset0 = sdfMeshShadowSpiralOffset(first, taps, rotation, radial, reach);
+    offset1 = sdfMeshShadowSpiralOffset((first + 1u), taps, rotation, radial, reach);
+    offset2 = sdfMeshShadowSpiralOffset((first + 2u), taps, rotation, radial, reach);
+    offset3 = sdfMeshShadowSpiralOffset((first + 3u), taps, rotation, radial, reach);
+    sdfMeshShadowGatherQuads(r.cascade, r.exit, invSide, floor((r.texel + offset0) - 0.5), floor((r.texel + offset1) - 0.5),
+        floor((r.texel + offset2) - 0.5), floor((r.texel + offset3) - 0.5), raw0, raw1, raw2, raw3);
+}
 // The contact-hardening blocker search over a disc of SdfMeshShadowMaxTexels texels, its taps on the rotated spiral of
 // the 4x4 pattern synced with `views-filter` (sdfMeshPattern): the world-space penumbra radius, in metres, the light's
 // slope times the blockers' harmonic mean gap (sdfMeshShadowSearchTap's weights), or 0.0 where no blocker stands in front
@@ -695,16 +714,23 @@ float sdfMeshShadowSearchPenumbraWorld(uint2 patternPixel, SdfShadowReceiver r, 
     float2 blockers = float2(0.0, 0.0);
 
     [loop]
-    for (uint tap = 0u; tap < searchTaps; tap++) {
-        float2 offset = sdfMeshShadowSpiralOffset(tap, searchTaps, rotation, pattern.y, SdfMeshShadowMaxTexels);
-        sdfMeshShadowSearchTap(r, r.texel + offset, invSide, blockers);
-        sdfWorkSteps++;
+    for (uint first = 0u; (first < searchTaps); first += SdfSurfaceTapBatch) {
+        float2 offset0, offset1, offset2, offset3;
+        float4 raw0, raw1, raw2, raw3;
 
-        // The reciprocal sum cannot decrease. Each remaining tap adds at most one
-        // unit of weight. Allow twice that total for rounding and retain the world
-        // minimum even on a map with texels finer than the minimum.
-        uint left = searchTaps - tap - 1u;
-        if ((left != 0u) && (blockers.y * r.texelWorld > 2.0 * (blockers.x + float(left)) * r.slope)) {
+        sdfMeshShadowSpiralGather(r, invSide, first, searchTaps, rotation, pattern.y, SdfMeshShadowMaxTexels,
+            offset0, offset1, offset2, offset3, raw0, raw1, raw2, raw3);
+        sdfMeshShadowSearchTap(r, offset0, raw0, blockers);
+        if ((first + 1u) < searchTaps) { sdfMeshShadowSearchTap(r, offset1, raw1, blockers); }
+        if ((first + 2u) < searchTaps) { sdfMeshShadowSearchTap(r, offset2, raw2, blockers); }
+        if ((first + 3u) < searchTaps) { sdfMeshShadowSearchTap(r, offset3, raw3, blockers); }
+        sdfWorkSteps += min(SdfSurfaceTapBatch, searchTaps - first);
+
+        // A tap contributes at most one unit of weight, and the reciprocal sum can only grow.
+        // Even allowing twice the total weight for rounding, the finished width below this
+        // bound uses only the spline. Keep the same minimum world width for very fine maps.
+        if ((first + SdfSurfaceTapBatch < searchTaps) && (blockers.y > 0.0) &&
+            (blockers.y * r.texelWorld > (2.0 * float(searchTaps)) * r.slope)) {
             return 1.0e-5;
         }
     }
@@ -783,9 +809,16 @@ float sdfMeshShadowFilter(uint2 pixel, SdfShadowReceiver r, float filterTexels, 
         texels += 4u * taps;
 
         [loop]
-        for (uint tap = 0u; tap < taps; tap++) {
-            float2 offset = sdfMeshShadowSpiralOffset(tap, taps, rotation, pattern.y, filterTexels);
-            sdfMeshShadowFilterTap(r, r.texel + offset, invSide, share, invSoft, sums);
+        for (uint first = 0u; (first < taps); first += SdfSurfaceTapBatch) {
+            float2 offset0, offset1, offset2, offset3;
+            float4 raw0, raw1, raw2, raw3;
+
+            sdfMeshShadowSpiralGather(r, invSide, first, taps, rotation, pattern.y, filterTexels,
+                offset0, offset1, offset2, offset3, raw0, raw1, raw2, raw3);
+            sdfMeshShadowFilterTap(r, offset0, raw0, share, invSoft, sums);
+            if ((first + 1u) < taps) { sdfMeshShadowFilterTap(r, offset1, raw1, share, invSoft, sums); }
+            if ((first + 2u) < taps) { sdfMeshShadowFilterTap(r, offset2, raw2, share, invSoft, sums); }
+            if ((first + 3u) < taps) { sdfMeshShadowFilterTap(r, offset3, raw3, share, invSoft, sums); }
         }
     }
     return sdfMeshShadowFiltered(sdfMeshShadowSumsLit(sums), sdfMeshShadowSumsKnown(sums), transmitted);

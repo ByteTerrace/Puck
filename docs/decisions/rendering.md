@@ -1652,11 +1652,10 @@ or makes the reader reconstruct the receiver.
 A bound at the contact floor fixes the width. A bound of one texel or less
 always selects the full spline. In both cases blocker distance cannot
 affect the filter. Other jobs use the harmonic mean gap of the blockers
-on the rotated spiral. The lane consumes each quad before gathering
-the next. Each remaining tap contributes at most one unit of bilinear
+on the rotated spiral. Each tap contributes at most one unit of bilinear
 weight. The sum of weight divided by gap can only grow. If that partial
-sum already limits the width to the spline even with twice the sum of
-the weight so far and the remaining tap count, the search can stop.
+sum already limits the width to the spline even with twice the total
+possible weight, the remaining taps cannot affect the answer.
 See [shadow sampling](../rendering/sdf/reference/shading-ao-shadows.md)
 for the tap budgets, coverage, and glass transmission.
 
