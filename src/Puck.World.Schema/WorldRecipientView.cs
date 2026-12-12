@@ -184,13 +184,8 @@ public sealed partial class WorldRecipientView(Func<WorldDefinition> definition,
     // members, which a transient cannot track as they move.
     private bool ReadsUnderStableAudience(int row) {
         var arena = Arena;
-        var chain = arena.Catalog.AdvanceChain(row);
-        for (var link = -1; link < chain.Length; link++) {
-            var source = ((link < 0) ? row : chain[link]);
-            if (arena.Rows[source].Visibility?.ReadersFrom is not null) { return false; }
-            foreach (var zone in arena.Catalog.ContainingZones(source)) {
-                if (arena.Rows[zone].Visibility?.ReadersFrom is not null) { return false; }
-            }
+        foreach (var policy in arena.Catalog.ReadPolicies(row)) {
+            if (arena.Rows[policy.Row].Visibility?.ReadersFrom is not null) { return false; }
         }
         return true;
     }
@@ -208,47 +203,34 @@ public sealed partial class WorldRecipientView(Func<WorldDefinition> definition,
     public bool Discloses(int row, string? key) => Includes(row) && Observer.Discloses(row, key);
     /// <summary>Resolves a named row inside the capability, exposing no arena.</summary>
     public bool Discloses(string row, string? key) => Arena.Catalog.TryResolve(StateLane.Document, row, out var handle) && Discloses(handle.Ordinal, key);
-    // Whether the row's content reaches the recipient at its ceiling as rows do: every row at a replica, and below it a
-    // presented row and every row that can withhold, whether by its own policy, a cell policy or a containing zone's. A
-    // row restricted only by its zone is a restricted row like any other: what is dealt, varied or sized from it reaches
-    // a presentation recipient, so its image, the recipient's document identity and its stream's cuts follow it.
+    // The cursor remembers rows the recipient receives as observations or reads through a placement or field.
     internal bool Includes(int row) => Observes && (ceiling == WorldDisclosureTier.Replica ||
-        (Arena.Rows[row].HostOwned || Arena.Rows[row].Visibility is not null || Arena.DeclaresCellVisibility(row) || ZoneRestricted(row) ||
-        images.Presented(Source).Contains(Arena.Rows[row].Name.Value)));
+        images.ObservationRows(this).Contains(row) || WorldProjection.PresentationInputs(Source).Contains(Arena.Rows[row].Name.Value));
     // Whether nothing on the row's path can withhold a member from the recipient, whatever its ceiling carries of the row:
     // a delivery cursor holds such a row whole, as the keys it was delivered (none for a row Includes leaves out), so a
     // row that stops crossing (a zone removed from a row nobody presents) is no loss. At a replica it answers as
     // ReadsWhole does.
     internal bool HoldsWhole(int row) => Observes && Observer.ReadsWhole(row);
-    // Whether a zone containing the row declares a policy of its own or per cell, so that membership can withhold the
-    // row's members.
-    private bool ZoneRestricted(int row) {
-        var arena = Arena;
-        foreach (var zone in arena.Catalog.ContainingZones(row)) {
-            if ((arena.Rows[zone].Visibility is not null) || arena.DeclaresCellVisibility(zone)) { return true; }
-        }
-        return false;
-    }
     /// <summary>One immutable observable row, shared by content and audience.</summary>
     public WorldRecipientImage Image(int row) => images.Image(this, row);
     /// <summary>The live observations, including rows a presentation explicitly reads.</summary>
-    public IReadOnlyList<WorldObservedRow>? Observations(IReadOnlySet<string>? presented = null) {
+    public IReadOnlyList<WorldObservedRow>? Observations() {
         if (!Observes) { return null; }
         using var hold = Admit();
+        var observer = Observer;
+        return ObserveRows(WorldStateDisclosure.ObservationRows(Arena, Source.AuthoredState.Count, presented: null, ref observer));
+    }
+    internal IReadOnlyList<WorldObservedRow>? ProjectionObservations() {
+        using var hold = Admit();
+        return ObserveRows(images.ObservationRows(this));
+    }
+    private IReadOnlyList<WorldObservedRow>? ObserveRows(HashSet<int> rows) {
         var result = new List<WorldObservedRow>();
         var audience = images.Audience(this);
         for (var row = 0; row < Source.AuthoredState.Count; row++) {
-            if (ObservesRow(row, presented) && (images.Image(audience, row).Observation is { } observation)) { result.Add(observation); }
+            if (rows.Contains(row) && (images.Image(audience, row).Observation is { } observation)) { result.Add(observation); }
         }
         return result.Count == 0 ? null : result;
-    }
-    // Whether a row can cross as an observation: a row a policy restricts by its own declaration or per cell, or one a
-    // presentation reads, and never a host-owned row. Whether it does is its image's (an observation the recipient's
-    // mask reads); every composition of a projection's observations asks this one question.
-    internal bool ObservesRow(int row, IReadOnlySet<string>? presented) {
-        var declaration = Arena.Rows[row];
-        return !declaration.HostOwned && ((declaration.Visibility is not null) || Arena.DeclaresCellVisibility(row) ||
-            (presented?.Contains(declaration.Name.Value) == true));
     }
     /// <summary>The recipient's placement projection, composed again only when something it reads moved
     /// (<see cref="WorldDisclosureImages"/>); read on the thread that steps the world.</summary>

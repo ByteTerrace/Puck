@@ -1241,19 +1241,14 @@ and D7's rebuild preservation, none of which exists yet.
   (`IStateReader.Arena`), so the members that name no row (the journal's entries, the key table, the layout, the move
   and revision counters) are withheld from facts by convention: hand a fact a reader that carries only the row
   members. A transform's and a search's firing refusal (`ArenaTransforms.TryEncloseAudience`, `ArenaSearch`) tell a
-  destination's readers that a withheld cell exists; settle whether they owe a declaration-only judgement too.
-- [high] **A nested row's chain is not read by every consumer (lane `disclosure-chain`, a Codex Sol lane, running at
-  hand-off).** `StateCatalog.AdvanceChain` and `WorldStateDisclosure.Observer` answer whether a recipient reads a row
-  nested on others, but a review by another family, argued from source, finds four consumers judging a row by its own
-  policy and zones alone: P1 (high) `WorldPlacementAudiences` tags a responding placement that reads a public row
-  nested on a restricted parent as neutral, so a shared residency draws it to excluded viewers; P2
-  `WorldProjection.PresentedRows` adds chain parents for every recipient rather than per recipient; P3
-  `WorldDocument.TryComposeBatch` seeds `ReadersFrom` audience rows without the chain and refuses authorized writers;
-  P4 `WorldRecipientView.Includes` at the presentation tier disagrees with what the projection reads. The brief: one
-  door answers what governs whether a recipient may read a row (its policy, containing zones, chain and readers-from
-  rows), shared with `ArenaFence.Judge` if they ask the same question, and every consumer reads it; a law per real
-  finding; then resolve `RefuseHiddenClocks` and `RefuseHiddenBindings` through the catalog, and move the projection
-  laws to a view and cursor so the cursor-less feed overloads can go.
+  destination's readers that a withheld cell exists; settle whether they owe a declaration-only judgement too. Their
+  source check (`StateArena.ReadAudienceEncloses`) also omits a source's clock ancestors, as do the compiler's early
+  judgement and its cost bound: a public nested source over a restricted clock is the failing case. Update the three
+  together, reading `StateCatalog.ReadPolicies`.
+- **The cursor-less feed overloads** (`WorldProjectionFeed.Compose` and `Step` taking a definition and arena) are
+  reached only by `ProjectionAnchorLawTests`, `ProjectionPrototypeLawTests` and
+  `DeliveryReviewLawTests.AFeedWithoutACursorSendsNoProvenanceAloneAndSealsItsSteps`: move those laws to a view and
+  cursor and delete the overloads.
 - [high] **The audience fence's first review (another family, argued from source, unverified).** Its stated invariant
   (while a fence is installed no `StateArena` member serves a withheld row, and nothing a fenced firing decides depends
   on a withheld row) fails in eleven places. Verify each against the code before fixing; F1, F2, F3 and F11 sit in the

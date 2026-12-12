@@ -85,8 +85,8 @@ public sealed record WorldPlacementResponse(WorldPlacementResponseCondition When
     }
     /// <summary>Returns a responsive row as one reader may read it: its <see cref="WorldPlacement.Holding"/> without
     /// the bit of any entry that reads a cell withheld from the reader.
-    /// <para>What remains is what the reader could compute itself: an entry over cells it reads, or over the lattice,
-    /// which is not hidden state, holds for it exactly when it holds. So the row shows the reader the first entry that
+    /// <para>An entry over cells or a field the reader may read holds for it exactly when it holds. The row shows
+    /// the reader the first entry that
     /// holds over what it may read, and its authored prototype when none does.</para></summary>
     /// <param name="placement">The live placement carrying a <see cref="WorldPlacement.Respond"/> facet.</param>
     /// <param name="withheld">Determines whether a cell is withheld from the reader: the row's name, and the cell's
@@ -105,11 +105,7 @@ public sealed record WorldPlacementResponse(WorldPlacementResponseCondition When
         foreach (var index in placement.Holding) {
             if (
                 (index < responses.Count) &&
-                (responses[index]?.When switch {
-                    WorldPlacementResponseCondition.StateCondition state => (withheld(arg1: state.State, arg2: state.Key) || ((state.ComparandState is { } comparand) && withheld(arg1: comparand, arg2: state.ComparandKey))),
-                    WorldPlacementResponseCondition.FieldCondition { Value.Row: { } row } => withheld(arg1: row, arg2: null),
-                    _ => false,
-                })
+                Reads(responses[index]?.When, withheld)
             ) {
                 holding = holding.Without(entry: index);
             }
@@ -119,6 +115,13 @@ public sealed record WorldPlacementResponse(WorldPlacementResponseCondition When
             ? placement
             : (placement with { Holding = holding }));
     }
+    internal static bool Reads(WorldPlacementResponseCondition? condition, Func<string, string?, bool> test) => condition switch {
+        WorldPlacementResponseCondition.StateCondition state =>
+            test(state.State, state.Key) || (state.ComparandState is { } comparand && test(comparand, state.ComparandKey)),
+        WorldPlacementResponseCondition.FieldCondition field =>
+            test(field.Field, null) || (field.Value.Row is { } row && test(row, null)),
+        _ => false,
+    };
     /// <summary>Returns every prototype a row can show: its authored <see cref="WorldPlacement.PrototypeId"/>, then each
     /// response's, in authored order. A prototype two entries name is listed twice.</summary>
     /// <param name="placement">The placement.</param>

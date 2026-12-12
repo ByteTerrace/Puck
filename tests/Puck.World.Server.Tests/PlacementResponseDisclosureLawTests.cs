@@ -190,11 +190,10 @@ public sealed class PlacementResponseDisclosureLawTests {
         Assert.Equal(expected: Open, actual: served.ShownPrototypeId);
         Assert.Equal(expected: WorldResponseHolding.Of(words: [1UL]), actual: served.Holding);
     }
-    // A gate opens on seat 1's hidden slot and embers on the lattice's heat, and both hold. The lattice is not hidden
-    // state, so seat 2's peer is handed the ember the heat holds, never the open gate the hidden slot holds and never
-    // the authored one; seat 1's peer is handed the open gate, the first entry.
-    [Fact]
-    public void AFieldEntryHoldsForAReaderAHiddenCellEntryIsWithheldFrom() {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AFieldEntryHoldsOnlyForReadersOfTheField(bool restricted) {
         var document = Document();
         var gate = Gate(
             id: "forgeGate",
@@ -230,7 +229,8 @@ public sealed class PlacementResponseDisclosureLawTests {
                         Domain: new StateDomain.CellsOf(Topology: "world"),
                         Field: new WorldStateFieldTrait(Initial: 0f, Max: 1f, Min: 0f),
                         Kind: CellKind.Fixed,
-                        Name: CellName.Parse(candidate: FieldName)
+                        Name: CellName.Parse(candidate: FieldName),
+                        Visibility: restricted ? new StateVisibility(Readers: ["seat1"]) : null
                     ),
                 ],
             },
@@ -246,12 +246,13 @@ public sealed class PlacementResponseDisclosureLawTests {
         // The control: both entries hold on the server, which shows the first.
         Assert.Equal(expected: WorldResponseHolding.Of(words: [3UL]), actual: live.Holding);
         Assert.Equal(expected: Open, actual: live.ShownPrototypeId);
-        Assert.Equal(expected: Ember, actual: forSeatTwo.ShownPrototypeId);
-        Assert.Equal(expected: WorldResponseHolding.Of(words: [2UL]), actual: forSeatTwo.Holding);
+        var face = restricted ? Shut : Ember;
+        Assert.Equal(expected: face, actual: forSeatTwo.ShownPrototypeId);
+        Assert.Equal(expected: restricted ? default : WorldResponseHolding.Of(words: [2UL]), actual: forSeatTwo.Holding);
         Assert.Equal(expected: Open, actual: Find(id: "forgeGate", placements: Served(fixture: fixture, recipient: SeatOne)).ShownPrototypeId);
         Assert.Contains(
             actualString: fixture.Server.DescribePlacements(view: WorldStateReadView.Of(reader: SeatTwo, server: fixture.Server)),
-            expectedSubstring: $"'forgeGate' prototype={Ember}"
+            expectedSubstring: $"'forgeGate' prototype={face}"
         );
     }
 }

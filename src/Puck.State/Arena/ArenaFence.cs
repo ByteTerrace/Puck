@@ -111,9 +111,13 @@ public sealed class ArenaFence {
         if (own.Verdict != FenceVerdict.Admitted) {
             return own;
         }
-        foreach (var zone in catalog.ContainingZones(rowOrdinal: rowOrdinal)) {
-            if ((zone != rowOrdinal) && (JudgeDeclaration(catalog: catalog, declared: declared, judged: zone, relation: FenceRelation.Zone, row: rowOrdinal) is { Verdict: not FenceVerdict.Admitted } contained)) {
-                return contained;
+        var path = catalog.ReadPolicies(rowOrdinal: rowOrdinal);
+        foreach (var policy in path) {
+            if (policy.Row == rowOrdinal && !policy.Clock) { continue; }
+            var relation = policy.Zone ? FenceRelation.Zone : FenceRelation.Clock;
+            if (JudgeDeclaration(catalog: catalog, declared: declared, judged: policy.Row, relation: relation, row: rowOrdinal) is
+                { Verdict: not FenceVerdict.Admitted } withheld) {
+                return withheld;
             }
         }
         if ((declared(arg: rowOrdinal) is { Shape.EffectiveDomain: StateDomain.KeysOf keys }) &&
@@ -121,12 +125,6 @@ public sealed class ArenaFence {
             (JudgeDeclaration(catalog: catalog, declared: declared, judged: domain.Ordinal, relation: FenceRelation.Domain, row: rowOrdinal) is { Verdict: not FenceVerdict.Admitted } keyed)) {
             return keyed;
         }
-        foreach (var parent in catalog.AdvanceChain(rowOrdinal: rowOrdinal)) {
-            if (JudgeDeclaration(catalog: catalog, declared: declared, judged: parent, relation: FenceRelation.Clock, row: rowOrdinal) is { Verdict: not FenceVerdict.Admitted } nested) {
-                return nested;
-            }
-        }
-
         return own;
     }
 
