@@ -126,7 +126,13 @@ public unsafe sealed class VulkanNativeDescriptorApi : IVulkanDescriptorApi {
             SType = StructureTypeWriteDescriptorSet,
         };
 
-        request.Device.WriteDescriptor(&write);
+        request.Device.UpdateDescriptorSets(
+            request.Device.Handle,
+            1,
+            ((nint)(&write)),
+            0,
+            0
+        );
     }
     /// <inheritdoc/>
     public void WriteImage(VulkanDescriptorImageWriteRequest request) {
@@ -145,6 +151,12 @@ public unsafe sealed class VulkanNativeDescriptorApi : IVulkanDescriptorApi {
             SType = StructureTypeWriteDescriptorSet,
         };
 
-        request.Device.WriteDescriptor(&write);
+        request.Device.UpdateDescriptorSets(
+            request.Device.Handle,
+            1,
+            ((nint)(&write)),
+            0,
+            0
+        );
     }
 }

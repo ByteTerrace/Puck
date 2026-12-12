@@ -95,18 +95,6 @@ public sealed class WorldViewInstances {
     /// <summary>Gets the views, cameras before sessions.</summary>
     public IReadOnlyList<WorldView> Views { get; }
 
-    internal bool OnlySkySightChanged(WorldViewInstances previous) {
-        if (Views.Count != previous.Views.Count || !NestedSources.SequenceEqual(previous.NestedSources)) { return false; }
-        for (var index = 0; index < Views.Count; index++) {
-            var held = previous.Views[index];
-            var next = Views[index];
-
-            if (((held.Demand ^ next.Demand) & ~WorldViewDemand.SkySeen) != 0 ||
-                (held with { Demand = next.Demand }) != next) { return false; }
-        }
-        return true;
-    }
-
     /// <summary>Creates a set over a list of views.</summary>
     /// <param name="views">The views, each name unique.</param>
     /// <param name="nestedSources">The source instances only sessions' own screens show
@@ -294,12 +282,9 @@ public sealed class WorldViewSet {
             )) {
                 entry.Seen = true;
 
-                if (entry.View.FilmsWorld != view.FilmsWorld) {
+                if (entry.View != view) {
                     m_entries.RemoveAt(index: index);
                     Set(view: in view);
-                } else if (entry.View != view) {
-                    entry.View = view;
-                    m_changed = true;
                 }
 
                 return;
@@ -369,6 +354,6 @@ public sealed class WorldViewSet {
     // One view and whether the frame being updated set it.
     private sealed class Entry {
         public bool Seen { get; set; }
-        public required WorldView View { get; set; }
+        public required WorldView View { get; init; }
     }
 }

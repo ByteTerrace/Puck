@@ -150,11 +150,7 @@ public sealed partial class WorldScreenBinder {
             );
         }
         // An audience no feed shows any more is let go, and is handed to another viewer only once no copy carries it.
-        foreach (var mirror in m_audiences.Keys) {
-            if (m_overlaidMirrors.Contains(item: mirror)) { continue; }
-            _ = m_audiences.Remove(key: mirror);
-            _ = m_narratedOverlays.Remove(key: mirror);
-        }
+        foreach (var mirror in m_audiences.Keys.Where(predicate: mirror => !m_overlaidMirrors.Contains(item: mirror)).ToArray()) { m_audiences.Remove(key: mirror); m_narratedOverlays.Remove(key: mirror); }
         presenter.SetAudienceOverlays(overlays: m_overlays);
     }
     // The view audience each session mirror a home view draws for holds while a feed shows it, the overlays this frame

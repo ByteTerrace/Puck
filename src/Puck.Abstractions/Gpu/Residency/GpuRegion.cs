@@ -216,8 +216,7 @@ public sealed unsafe class GpuRegion : IDisposable {
     private GpuRegionRunCopy? m_gathers;
 
     // Exact, so carrying unmapped debt never joins it across words an exact source was not owed.
-    // Only a staged region clips copies to page leases. Host and ring blocks never need this ledger.
-    private GpuUploadRuns? m_deferredCopies;
+    private readonly GpuUploadRuns m_deferredCopies = new(MaxCopyRuns, exact: true);
     private readonly List<(int Start, int Length, GpuBufferPages.Lease Lease)> m_copyRuns = [];
 
     /// <summary>Asks this destination for proof that an entire byte range can be written. The proof stays valid
@@ -982,17 +981,6 @@ public sealed unsafe class GpuRegion : IDisposable {
     public GpuResidencyPolicy Policy { get; private set; }
     /// <summary>Gets the number of frame slots the region serves.</summary>
     public int SlotCount { get; }
-
-    /// <summary>Gets a ring's per-slot buffers in slot order for binding during installation.
-    /// Borrowed until the next growth or disposal.</summary>
-    /// <exception cref="InvalidOperationException">This region has no per-slot ring.</exception>
-    public IReadOnlyList<IGpuBuffer> RingBuffers {
-        get {
-            ObjectDisposedException.ThrowIf(m_disposed, this);
-            return Policy == GpuResidencyPolicy.Ring ? m_hostBuffers
-                : throw new InvalidOperationException("Only a ring has a distinct bound buffer per slot.");
-        }
-    }
 
     /// <summary>Returns the buffer a slot's GPU work binds for the region: the slot's own host-visible buffer under
     /// the ring, the destination under the staged policy, and the one host-visible buffer every slot shares in place.
@@ -2393,7 +2381,7 @@ public sealed unsafe class GpuRegion : IDisposable {
         m_pages!.OweChanged(after: m_pageRevision, bytes: (((long)m_knownWords) * sizeof(uint)), offset: (((long)m_destinationWord) * sizeof(uint)), owed: owed);
         m_pageRevision = m_pages.Revision;
         m_copyRuns.Clear();
-        m_deferredCopies?.Clear();
+        m_deferredCopies.Clear();
         ReleaseBlock(slot: slot);
         m_header[0] = 0;
         if (owed.Count == 0) {
@@ -2401,7 +2389,6 @@ public sealed unsafe class GpuRegion : IDisposable {
             m_stagedSlot = slot;
             return;
         }
-        m_deferredCopies ??= new(MaxCopyRuns, exact: true);
         for (var run = 0; (run < owed.Count); run++) {
             m_pages!.Clip(owed.Start(index: run), owed.Length(index: run), m_destinationWord, m_copyRuns, m_deferredCopies);
         }

@@ -52,12 +52,6 @@ public interface IGpuBindings {
     /// whose pools are their own and never refused by a heap.</summary>
     long HeapReleaseRevision { get; }
 
-    /// <summary>Identifies the set and the updates that invalidate commands binding it.
-    /// An unknown set or a backend without a proof returns the default and records afresh.</summary>
-    /// <param name="descriptorSetHandle">The live descriptor set.</param>
-    /// <returns>The publication a closed list may still bind.</returns>
-    Collections.ReferenceRevision CommandPublication(nint descriptorSetHandle) => default;
-
     /// <summary>Allocates a single descriptor set of the given layout from a pool. A set allocated against a group's
     /// layout handle (<see cref="IGpuComputePipeline.GroupLayoutHandles"/>, <see cref="IGpuPipeline.GroupLayoutHandles"/>)
     /// belongs to that group, and <see cref="IGpuRecorder.BindDescriptorSet"/> binds it only at that group's ordinal;

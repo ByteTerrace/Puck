@@ -163,9 +163,7 @@ public sealed partial class WorldScreenBinder {
             readsOf: root.ReadsOf,
             tierOf: (consumer.TierOf ??= TierOf(consumer: consumer, root: root)));
         _ = consumer.Views.TryPublish(instances: out _);
-        var views = consumer.Views.Instances.Views;
-        for (var at = 0; at < views.Count; at++) {
-            var view = views[at];
+        foreach (var view in consumer.Views.Instances.Views) {
             var planned = (PlannedOf(fit: fit, view: view.Name) ?? throw new InvalidOperationException(message: $"No planned layer renders through '{view.Name}'."));
             var entry = root.Entries[planned.Name];
             var frame = fit.FrameOf(name: planned.Name);
@@ -239,9 +237,7 @@ public sealed partial class WorldScreenBinder {
         m_infinityOutputs.Clear();
         foreach (var root in m_infinityRoots.Values) {
             foreach (var consumer in root.Consumers.Values) {
-                var views = consumer.Views.Instances.Views;
-                for (var at = 0; at < views.Count; at++) {
-                    var view = views[at];
+                foreach (var view in consumer.Views.Instances.Views) {
                     if ((PlannedOf(fit: consumer.Fit, view: view.Name) is { } planned) && root.Entries.TryGetValue(key: planned.Name, value: out var entry) && entry.Indices.TryGetValue(key: consumer, value: out var index)) {
                         m_infinityOutputs[view.Name] = new InfinityOutput(Entry: entry, Index: index);
                     }
@@ -312,9 +308,7 @@ public sealed partial class WorldScreenBinder {
     private void SetInfinityViews() {
         foreach (var root in m_infinityRoots.Values) {
             foreach (var consumer in root.Consumers.Values) {
-                var views = consumer.Views.Instances.Views;
-                for (var at = 0; at < views.Count; at++) {
-                    var view = views[at];
+                foreach (var view in consumer.Views.Instances.Views) {
                     if (m_infinityOutputs.ContainsKey(key: view.Name)) { m_views.Set(view: view); }
                 }
             }

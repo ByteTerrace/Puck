@@ -26,8 +26,6 @@ namespace Puck.DirectX;
 [SupportedOSPlatform("windows10.0.10240")]
 public sealed unsafe partial class DirectXGpuRecorder(DirectXDeviceContext deviceContext) : IGpuRecorder {
     /// <inheritdoc/>
-    public bool SupportsResubmission => true;
-    /// <inheritdoc/>
     /// <remarks>A recording abandoned by a throw before its close leaves the list open, and its allocator then refuses a
     /// reset; the buffer takes a new allocator and list and begins on those, so one failed recording costs that recording
     /// alone.</remarks>

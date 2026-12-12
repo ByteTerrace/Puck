@@ -164,7 +164,6 @@ public sealed partial class RenderGraphRuntime {
         }
 
         if (!TryBindAll(
-            previous: m_inputs,
             graphs: effective,
             inputs: out var inputs,
             packages: m_packages,
@@ -428,7 +427,6 @@ public sealed partial class RenderGraphRuntime {
         graphs[index] = graph;
 
         if (!TryBindAll(
-            previous: m_inputs,
             graphs: graphs,
             inputs: out var inputs,
             packages: m_packages,

@@ -121,7 +121,7 @@ public sealed partial class WorldScreenBinder {
         return routed;
     }
     // The screens of every infinity layer that has them.
-    // The level an infinity output or a world view routed to another world shows, and whether the view is one of them.
+    private IEnumerable<WorldNestedScreens<SessionFeed>> InfinityLevels() => InfinityEntries().Select(selector: static entry => entry.Screens).OfType<WorldNestedScreens<SessionFeed>>();    // The level an infinity output or a world view routed to another world shows, and whether the view is one of them.
     private (bool Known, WorldNestedScreens<SessionFeed>? Level) PresentedLevelOf(string view) {
         if (m_infinityOutputs.TryGetValue(key: view, value: out var infinity)) {
             return (true, infinity.Entry.Screens);

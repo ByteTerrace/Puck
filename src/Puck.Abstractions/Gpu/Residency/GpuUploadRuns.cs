@@ -16,8 +16,8 @@ namespace Puck.Abstractions.Gpu;
 public sealed class GpuUploadRuns {
     private int[] m_ends;
     // The gaps between the runs in order, and the same gaps sorted, as a coarsening reads them.
-    private readonly int[] m_gaps;
-    private readonly int[] m_widths;
+    private int[] m_gaps;
+    private int[] m_widths;
     private readonly int m_mergeGap;
     private readonly bool m_exact;
     private int[] m_starts;
@@ -39,12 +39,11 @@ public sealed class GpuUploadRuns {
         ArgumentOutOfRangeException.ThrowIfNegative(value: mergeGap);
 
         m_ends = new int[capacity];
-        // Exact runs grow and never coarsen, so they have no gap selection scratch.
-        m_gaps = exact ? [] : new int[capacity];
+        m_gaps = new int[capacity];
         m_mergeGap = mergeGap;
         m_exact = exact;
         m_starts = new int[capacity];
-        m_widths = exact ? [] : new int[capacity];
+        m_widths = new int[capacity];
     }
 
     /// <summary>Gets the number of runs held.</summary>
@@ -213,6 +212,8 @@ public sealed class GpuUploadRuns {
 
         Array.Resize(array: ref m_starts, newSize: capacity);
         Array.Resize(array: ref m_ends, newSize: capacity);
+        Array.Resize(array: ref m_gaps, newSize: capacity);
+        Array.Resize(array: ref m_widths, newSize: capacity);
     }
     // Halves the run count by closing the smallest gaps: the runs are already ordered, and each gap no wider
     // than the one that leaves half the runs is closed, so the units re-sent are the narrowest gaps between runs and never

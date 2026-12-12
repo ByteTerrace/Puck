@@ -1,6 +1,5 @@
 using Puck.Abstractions.Collections;
 using Puck.Abstractions.Gpu;
-using Puck.Abstractions.Memory;
 using Puck.Abstractions.Presentation;
 using Puck.Hosting;
 
@@ -58,7 +57,6 @@ public sealed partial class RenderGraphRuntime {
         private Output[] m_displaced;
 
         public OutputRecords(int count) {
-            Count = count;
             m_current = new Output[count];
             m_previous = new Output[count];
             m_displaced = new Output[count];
@@ -160,26 +158,27 @@ public sealed partial class RenderGraphRuntime {
             Array.Fill(array: m_displaced, value: Output.None);
         }
         public void Reconfigure(int count, ReadOnlySpan<int> kept, int[] renumbered) {
-            // No reservation is live across a set change. Rotate through its spare bank
-            // so even a permutation reads all of one generation before overwriting it.
-            ArrayCapacity.EnsureScratch(ref m_displaced, count);
-            ArrayCapacity.EnsureLength(ref m_current, count);
-            ArrayCapacity.EnsureLength(ref m_previous, count);
-            Remap(m_current, m_displaced, kept, renumbered);
-            Remap(m_previous, m_current, kept, renumbered);
-            (m_current, m_previous, m_displaced) = (m_displaced, m_current, m_previous);
-            Array.Clear(m_displaced);
-            if (Count > count) { Array.Clear(m_previous, count, Count - count); }
-            Count = count;
+            var current = new Output[count];
+            var previous = new Output[count];
 
-            static void Remap(Output[] from, Output[] to, ReadOnlySpan<int> kept, int[] renumbered) {
-                for (var index = 0; index < kept.Length; index++) {
-                    var old = kept[index];
-                    to[index] = old >= 0 ? Renumbered(in from[old], renumbered) : Output.None;
-                }
+            m_displaced = new Output[count];
+            Array.Fill(array: m_displaced, value: Output.None);
+
+            for (var index = 0; (index < count); index++) {
+                var old = kept[index];
+
+                current[index] = ((old >= 0)
+                    ? Renumbered(output: in m_current[old], renumbered: renumbered)
+                    : Output.None);
+                previous[index] = ((old >= 0)
+                    ? Renumbered(output: in m_previous[old], renumbered: renumbered)
+                    : Output.None);
             }
+
+            m_current = current;
+            m_previous = previous;
         }
-        public int Count { get; private set; }
+        public int Count => m_current.Length;
         // What the current record stands for, which says nothing of its content.
         public Standing StandsFor(int index) => m_current[index].StandsFor;
         // The producer the current record stands for, or -1 when it stands for none or the latch refuses it.
@@ -206,8 +205,8 @@ public sealed partial class RenderGraphRuntime {
         }
     }
     private void RebuildStandingCandidates() {
-        ClearStandingCandidates();
-        ArrayCapacity.EnsureScratch(ref m_standingCandidateMark, m_outputs.Count);
+        m_standingCandidates.Clear();
+        m_standingCandidateMark = new bool[m_outputs.Count];
 
         for (var index = 0; (index < m_outputs.Count); index++) {
             if (m_outputs.IsStandingCandidate(index: index)) {

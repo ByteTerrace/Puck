@@ -91,7 +91,7 @@ public sealed partial class ShaderPipelineRenderNode {
     private bool LeaveRunToJoint(List<nint> commands) {
         // An exported frame must begin its native write before anything touches the export. Keep its work in one
         // submission so a failed BeginWrite can still abandon its entire recording.
-        if (!JoinsRun || (m_laneCount != 0) || (m_open.Exported is not null) || (m_emissions.Count == 0) || (m_segments[0].RunCount == 0)) { return false; }
+        if (!JoinsRun || (m_open.Exported is not null) || (m_emissions.Count == 0) || (m_segments[0].RunCount == 0)) { return false; }
         for (var segment = 1; (segment < m_segments.Count); segment++) {
             if (m_segments[segment].RunCount > 0) { return false; }
         }

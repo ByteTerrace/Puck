@@ -309,10 +309,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
             if (string.Equals(a: m_part, b: SdfWorldPackage.Parts.ViewsFilter, comparisonType: StringComparison.Ordinal)) {
                 m_lightDemand = owner.LightPoolOf(instance: context.Instance).DemandReadback(context: context);
             }
-            m_slotObservers = (m_pick is not null) ? [m_shade, m_pick, m_diagnosticPick!]
-                : (FieldBands is not null) ? [m_shade, FieldBands]
-                : (m_lightDemand is not null) ? [m_shade, m_lightDemand]
-                : [m_shade];
+            m_slotObservers = [.. new IRenderGraphSlotObserver?[] { m_shade, m_pick, m_diagnosticPick, FieldBands, m_lightDemand }.OfType<IRenderGraphSlotObserver>()];
 
             return;
         }
@@ -670,9 +667,6 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
 
         return RenderGraphPackageOutcome.Drew;
     }
-    public int DispatchTurn => m_part is SdfWorldPackage.Parts.Views or SdfWorldPackage.Parts.ViewsFilter
-        ? m_decided.Tables!.CurrentSlot : -1;
-
     // Records what the frame's decision chose (Decide): only the recorder's own state, its own sets and the command buffer
     // change here, and the residency's staged tables and frame are only read, so the instance's passes emit side by side.
     public void Emit(in RenderGraphPackageRecording recording) {
