@@ -275,7 +275,7 @@ public sealed partial class RenderGraphRuntime : ICaptureRequestTarget, IDisposa
     );
     // Validates one instance's graph against its instance and resolves its inputs to producer indices. A host buffer port
     // (an uploaded source's region) is the host's to bind, never an instance's output.
-    private static bool TryResolve(RenderGraphInstanceSet set, int index, RenderGraphRuntimeGraph graph, IReadOnlyList<RenderGraphRuntimeGraph?> graphs, RenderGraphPackageRecorders packages, Published?[] published, [NotNullWhen(returnValue: true)] out Binding[]? bindings, [NotNullWhen(returnValue: false)] out RenderGraphRuntimeRefusal? refusal) {
+    private static bool TryResolve(RenderGraphInstanceSet set, int index, RenderGraphRuntimeGraph graph, IReadOnlyList<RenderGraphRuntimeGraph?> graphs, RenderGraphPackageRecorders packages, Published?[] published, Binding[]? previous, [NotNullWhen(returnValue: true)] out Binding[]? bindings, [NotNullWhen(returnValue: false)] out RenderGraphRuntimeRefusal? refusal) {
         var instance = set.Instances[index];
         var plan = graph.Pipeline.Plan;
 
@@ -319,7 +319,7 @@ public sealed partial class RenderGraphRuntime : ICaptureRequestTarget, IDisposa
         var facts = plan.Derived;
         var external = facts.External;
         var inputs = (graph.Inputs ?? []);
-        var resolved = new Binding[inputs.Count];
+        var resolved = previous?.Length == inputs.Count ? previous : (inputs.Count == 0 ? [] : new Binding[inputs.Count]);
         var storages = plan.Storages.Count;
         // Which external storages an input binds, by storage index.
         var bound = ((storages <= 256) ? stackalloc bool[storages] : new bool[storages]);
@@ -431,7 +431,7 @@ public sealed partial class RenderGraphRuntime : ICaptureRequestTarget, IDisposa
                 return false;
             }
 
-            resolved[position] = new Binding(
+            var binding = new Binding(
                 Format: ((storage.Declaration.Kind == ShaderPipelineResourceKind.Image)
                     ? ShaderPipelineRenderNode.ParseFormat(format: storage.Declaration.Format)
                     : default),
@@ -444,6 +444,13 @@ public sealed partial class RenderGraphRuntime : ICaptureRequestTarget, IDisposa
                 SampledByName: input.SampledByName,
                 Version: input.Version!
             );
+            if (ReferenceEquals(resolved, previous)) {
+                // Mutability is decided across all instances below. Keep the prior verdict
+                // until that walk and compare every field resolved here.
+                if (binding == (resolved[position] with { RetainsPublication = true })) { continue; }
+                resolved = (Binding[])resolved.Clone();
+            }
+            resolved[position] = binding;
         }
 
         string? unbound = null;
@@ -722,7 +729,7 @@ public sealed partial class RenderGraphRuntime : ICaptureRequestTarget, IDisposa
         return null;
     }
     // Resolves every installed graph's inputs against what each producer publishes.
-    private static bool TryBindAll(RenderGraphInstanceSet set, IReadOnlyList<RenderGraphRuntimeGraph?> graphs, IRenderGraphExternalProducer?[] producers, RenderGraphPackageRecorders packages, [NotNullWhen(returnValue: true)] out Binding[][]? inputs, [NotNullWhen(returnValue: false)] out RenderGraphRuntimeRefusal? refusal) {
+    private static bool TryBindAll(RenderGraphInstanceSet set, IReadOnlyList<RenderGraphRuntimeGraph?> graphs, IRenderGraphExternalProducer?[] producers, RenderGraphPackageRecorders packages, [NotNullWhen(returnValue: true)] out Binding[][]? inputs, [NotNullWhen(returnValue: false)] out RenderGraphRuntimeRefusal? refusal, Binding[][]? previous = null) {
         var published = new Published?[graphs.Count];
 
         for (var index = 0; (index < graphs.Count); index++) {
@@ -748,6 +755,7 @@ public sealed partial class RenderGraphRuntime : ICaptureRequestTarget, IDisposa
                 index: index,
                 packages: packages,
                 published: published,
+                previous: previous is not null && index < previous.Length ? previous[index] : null,
                 refusal: out refusal,
                 set: set
             )) {
@@ -774,7 +782,8 @@ public sealed partial class RenderGraphRuntime : ICaptureRequestTarget, IDisposa
 
         // Imported writes can alter any alias a producer exports without a new producer publication.
         // Resolve this once for every binding, including readers in other instances and named outputs.
-        var mutableProducers = new bool[graphs.Count];
+        var mutableProducers = ((graphs.Count <= 256) ? stackalloc bool[graphs.Count] : new bool[graphs.Count]);
+        mutableProducers.Clear();
 
         for (var index = 0; (index < graphs.Count); index++) {
             if (graphs[index] is not { } graph) { continue; }
@@ -784,9 +793,17 @@ public sealed partial class RenderGraphRuntime : ICaptureRequestTarget, IDisposa
                 if (graph.Pipeline.Plan.Derived.Writes(storage: storage)) { mutableProducers[binding.Producer] = true; }
             }
         }
-        foreach (var bindings in inputs) {
-            for (var index = 0; (index < bindings.Length); index++) {
-                if (mutableProducers[bindings[index].Producer]) { bindings[index] = bindings[index] with { RetainsPublication = false }; }
+        for (var instance = 0; instance < inputs.Length; instance++) {
+            var bindings = inputs[instance];
+
+            for (var index = 0; index < bindings.Length; index++) {
+                var retains = !mutableProducers[bindings[index].Producer];
+
+                if (retains == bindings[index].RetainsPublication) { continue; }
+                if (previous is not null && instance < previous.Length && ReferenceEquals(bindings, previous[instance])) {
+                    inputs[instance] = bindings = (Binding[])bindings.Clone();
+                }
+                bindings[index] = bindings[index] with { RetainsPublication = retains };
             }
         }
 

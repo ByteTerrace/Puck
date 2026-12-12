@@ -114,14 +114,15 @@ public sealed partial class ShaderPipelineRenderNode {
                     bytes = checked((bytes + (((ulong)region.ByteCount) * ((ulong)region.SlotCount))));
                 }
             }
-            foreach (var region in (pass?.RowRegions ?? []).Select(selector: static row => row.Region).Concat(second: (pass?.Regions ?? []))) {
-                // What the live region holds now, its staging ring included, not the estimate a planned one is admitted by.
-                if (region is not null) {
-                    var owned = region.OwnedBytes;
+            foreach (var row in (pass?.RowRegions ?? [])) { AddOwned(row.Region); }
+            foreach (var region in (pass?.Regions ?? [])) { AddOwned(region); }
+        }
 
-                    bytes = checked(((bytes + owned.DeviceLocal) + owned.HostVisible));
-                }
-            }
+        void AddOwned(GpuRegion? region) {
+            if (region is null) { return; }
+            var owned = region.OwnedBytes;
+
+            bytes = checked(((bytes + owned.DeviceLocal) + owned.HostVisible));
         }
 
         foreach (var resource in resources) {

@@ -159,6 +159,8 @@ public sealed class VulkanGpuRecorder(IVulkanDeviceContext deviceContext, IVulka
     }
 
     /// <inheritdoc/>
+    public bool SupportsResubmission => true;
+    /// <inheritdoc/>
     public void BeginCommandBuffer(nint commandBufferHandle) {
         recordingApi.BeginCommandBuffer(
             commandBufferHandle: commandBufferHandle,

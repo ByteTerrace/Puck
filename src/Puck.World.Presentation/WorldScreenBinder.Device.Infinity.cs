@@ -209,8 +209,10 @@ public sealed partial class WorldScreenBinder {
                 root.Entries.Add(key: planned.Name, value: JoinInfinity(root, planned, source, prototypes, key));
             }
         }
-        foreach (var (name, entry) in root.Entries.ToArray()) {
-            if (plan.Views.Any(predicate: view => (view.Name == name))) { continue; }
+        foreach (var (name, entry) in root.Entries) {
+            var index = 0;
+            while (index < plan.Views.Count && plan.Views[index].Name != name) { index++; }
+            if (index != plan.Views.Count) { continue; }
             _ = root.Entries.Remove(key: name);
             LeaveInfinity(entry: entry, root: root);
         }

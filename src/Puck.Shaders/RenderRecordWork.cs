@@ -26,7 +26,9 @@ namespace Puck.Shaders;
 /// piece of recording, a job's walk or one lane. A job whose walk queued one run leaves it to a joint, which emits the runs
 /// of consecutive jobs that read nothing of one another stage by stage into shared lists: <c>joints</c> counts the joints
 /// and <c>joints.members</c> the jobs they joined, so <c>joints.members</c> over <c>joints</c> is how many instances' passes
-/// a joint's stages run side by side.
+/// a joint's stages run side by side. Of dispatch lists attempted, <c>lists.kept</c> count closed lists reused,
+/// <c>lists.rewritten</c> fresh recordings eligible on their next turn and <c>lists.unproven</c> recordings
+/// without proof to reuse. <c>handoffs</c> counts deferred submissions handed off before the next fork joins.
 /// </summary>
 public sealed class RenderRecordWork : WorkLedger<WorkCounterSet> {
     private static readonly WorkKind Frames = Kind(name: "render.record.frames", unit: "count");
@@ -54,7 +56,11 @@ public sealed class RenderRecordWork : WorkLedger<WorkCounterSet> {
     private static readonly WorkKind JointMembers = Kind(name: "render.record.joints.members", unit: "count");
     private static readonly WorkKind PortsResolved = Kind(name: "render.record.ports.resolved", unit: "count");
     private static readonly WorkKind PortsStood = Kind(name: "render.record.ports.stood", unit: "count");
-    private static readonly WorkKind[] Kinds = [Frames, Jobs, Failed, InvalidatedJobs, Prepare, Record, Commit, Longest, PackagePreparation, PassesRecorded, PassesStood, PassesSkipped, Waves, Partitions, WorkerJobs, WorkerPasses, Lists, Dispatches, Draws, EmitLanes, PassesEmitted, Joints, JointMembers, PortsResolved, PortsStood];
+    private static readonly WorkKind Kept = Kind(name: "render.record.lists.kept", unit: "count");
+    private static readonly WorkKind Rewritten = Kind(name: "render.record.lists.rewritten", unit: "count");
+    private static readonly WorkKind Unproven = Kind(name: "render.record.lists.unproven", unit: "count");
+    private static readonly WorkKind Overlapped = Kind(name: "render.record.handoffs", unit: "count");
+    private static readonly WorkKind[] Kinds = [Kept, Rewritten, Unproven, Overlapped, Frames, Jobs, Failed, InvalidatedJobs, Prepare, Record, Commit, Longest, PackagePreparation, PassesRecorded, PassesStood, PassesSkipped, Waves, Partitions, WorkerJobs, WorkerPasses, Lists, Dispatches, Draws, EmitLanes, PassesEmitted, Joints, JointMembers, PortsResolved, PortsStood];
 
     private RenderRecordWork() : base(counters: new(name: "render.record", kinds: Kinds)) { }
 
@@ -106,6 +112,8 @@ public sealed class RenderRecordWork : WorkLedger<WorkCounterSet> {
     /// <summary>Counts one wave's emission lanes.</summary>
     /// <param name="lanes">The lanes the wave's second fork emitted.</param>
     internal void Lanes(int lanes) => Counters.Add(EmitLanes, lanes);
+    internal void DispatchList(bool kept, bool proven) => Counters.Count(kept ? Kept : proven ? Rewritten : Unproven);
+    internal void HandedOff() => Counters.Count(Overlapped);
     /// <summary>Counts the passes one lane emitted, and whether a worker thread emitted them rather than the frame
     /// thread.</summary>
     /// <param name="passes">The passes the lane emitted.</param>
