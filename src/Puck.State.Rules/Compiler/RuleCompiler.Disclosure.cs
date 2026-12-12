@@ -65,7 +65,7 @@ public static partial class RuleCompiler {
             accesses.Clear();
             end?.CollectRows(into: accesses, isSet: false);
             if (end is { SelectsOwnMember: true }) {
-                bound.UnionWith(other: accesses.Where(predicate: static access => access.OwnMember).Select(selector: static access => (access.RowOrdinal, access.Member)));
+                bound.UnionWith(other: accesses.Where(predicate: static access => (access.Member >= 0)).Select(selector: static access => (access.RowOrdinal, access.Member)));
             }
             return accesses.Select(selector: static access => access.RowOrdinal).Distinct().ToArray();
         }
@@ -79,8 +79,10 @@ public static partial class RuleCompiler {
         accesses.Clear();
         scalar.CollectFixedReads(into: accesses);
         accesses.AddRange(collection: controls);
+        // A read only one family index's bindings make, whatever reaches it (a member row, a cell under its key, its key
+        // set), is that binding's alone.
         foreach (var access in accesses) {
-            if (!access.OwnMember) {
+            if (access.Member < 0) {
                 if (!reads.Contains(item: access.RowOrdinal)) { reads.Add(item: access.RowOrdinal); }
             } else if (!bound.Contains(item: (access.RowOrdinal, access.Member))) {
                 var member = new CellAccess(Key: default, Member: access.Member, Reach: CellReach.Member, RowOrdinal: access.RowOrdinal);
@@ -131,7 +133,7 @@ public static partial class RuleCompiler {
 
                 // The audience refusal reads every row a live end can select, a member the binding's own key selects
                 // paired only with what that binding reaches; the per-firing check reads only the bound ones.
-                scalar.CollectReads(into: readAccesses);
+                RuleEffects.CollectReads(effects: [scalar], into: readAccesses);
                 ArenaTransforms.CollectAccesses(transform: scalar.Arena, catalog: context.Catalog, binding: ArenaTransformBinding.None, reads: reads, writes: writes);
                 scalar.CollectWrites(into: writeAccesses);
                 RequireEnclosedAudience(
@@ -146,7 +148,7 @@ public static partial class RuleCompiler {
                 vector.DisclosureControls = vector.DisclosureControls.Concat(controls.Select(static read => read.RowOrdinal)).Distinct().ToArray();
                 RequireEnclosedAudience(reads: vector.DisclosureControls, writes: [vector.RowOrdinal], context: context, ruleName: ruleName);
                 var reads = new List<CellAccess>();
-                vector.CollectReads(into: reads);
+                RuleEffects.CollectReads(effects: [vector], into: reads);
                 vector.DisclosureCost = DisclosureCost(reads: reads.Select(static read => read.RowOrdinal).Concat(vector.DisclosureControls), writes: [vector.RowOrdinal], context: context);
             }
             if (effect.Arms.Count == 0) { continue; }
@@ -155,7 +157,7 @@ public static partial class RuleCompiler {
                 RuleDataflow.CollectGate(gate: branch.Condition, into: nested);
             } else {
                 // A savepoint's fallback, pool loop or claim can be selected by any read its composite performs.
-                effect.CollectReads(into: nested);
+                RuleEffects.CollectReads(effects: [effect], into: nested);
             }
             foreach (var arm in effect.Arms) {
                 RequireTransformControlAudience(effects: arm, controls: nested, context: context, ruleName: ruleName);

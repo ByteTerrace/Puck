@@ -132,7 +132,6 @@ public sealed class WindowPushEffect : RuleEffect, IValueSourcedEffect {
     public override void CollectReads(List<CellAccess> into) {
         ArgumentNullException.ThrowIfNull(argument: into);
 
-        Source.CollectReads(into: into);
         LiveRow.CollectWholeRowReads(into: into, live: RowFrom, rowOrdinal: RowOrdinal);
     }
     /// <inheritdoc/>

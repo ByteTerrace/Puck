@@ -379,7 +379,6 @@ public sealed class StaticInstanceFieldWriteEffect : RuleEffect, IValueSourcedEf
 
     /// <inheritdoc/>
     public override void CollectReads(List<CellAccess> into) {
-        Source.CollectReads(into: into);
         into.Add(item: new CellAccess(Pool.DomainRowOrdinal, default));
         into.Add(item: new CellAccess(Pool.GenerationRowOrdinal, default));
         if (Write == StateWriteKind.Add) {
@@ -418,7 +417,6 @@ public sealed class InstanceFieldWriteEffect : RuleEffect, IValueSourcedEffect {
 
     /// <inheritdoc/>
     public override void CollectReads(List<CellAccess> into) {
-        Source.CollectReads(into: into);
         into.Add(item: new CellAccess(Key: default, RowOrdinal: Pool.DomainRowOrdinal));
         into.Add(item: new CellAccess(Key: default, RowOrdinal: Pool.GenerationRowOrdinal));
         if (Write == StateWriteKind.Add) {

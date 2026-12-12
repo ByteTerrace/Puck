@@ -104,23 +104,6 @@ public static partial class RuleCompiler {
                 declared: locals
             );
 
-            var controls = new List<CellAccess>();
-
-            RuleDataflow.CollectGate(gate: gate, into: controls);
-            foreach (var local in compiledLocals) {
-                RuleDataflow.CollectExpression(
-                    into: controls,
-                    tokens: local.Expression
-                );
-            }
-            if (forEachOrdinal >= 0) { controls.Add(item: new CellAccess(RowOrdinal: forEachOrdinal, Key: default)); }
-            if (context.ForEachFamily is { } sweptFamily) {
-                foreach (var member in sweptFamily.Ordinals()) { controls.Add(item: new CellAccess(RowOrdinal: member, Key: default)); }
-            }
-            if (poolForEach is not null) { controls.Add(item: new CellAccess(RowOrdinal: poolForEach.DomainRowOrdinal, Key: default)); }
-            context.Iteration?.CollectReads(into: controls);
-            RequireTransformControlAudience(effects: effects, controls: controls, context: context, ruleName: rule.Name);
-
             RuleDataflow.CollectGateFacts(
                 gate: gate,
                 into: context.Needs
@@ -168,7 +151,11 @@ public static partial class RuleCompiler {
                 Iteration = context.Iteration,
                 MaxFirings = (rule.MaxFirings ?? 0),
             };
+            // What decides whether the transforms run is what the compiled rule reads before its effects.
+            var controls = new List<CellAccess>();
 
+            compiled.CollectControls(into: controls);
+            RequireTransformControlAudience(effects: effects, controls: controls, context: context, ruleName: rule.Name);
             declare?.Invoke(compiled);
             if (extension is not null) {
                 var needs = new RuleExtensionNeeds();
@@ -986,21 +973,11 @@ public static partial class RuleCompiler {
     );
     // The cells one effect writes only after the firing commits: its own writes when the effect itself cannot be
     // rewound, and otherwise the same question asked of each arm it holds.
-    private static void DeferredWrites(IRuleEffect effect, List<CellAccess> into) {
-        if (effect.Needs.HasFlag(flag: EffectNeeds.Irreversible)) {
-            effect.CollectWrites(into: into);
-
-            return;
-        }
-        foreach (var arm in effect.Arms) {
-            foreach (var nested in arm) {
-                DeferredWrites(
-                    effect: nested,
-                    into: into
-                );
-            }
-        }
-    }
+    private static void DeferredWrites(IRuleEffect effect, List<CellAccess> into) => RuleEffects.CollectWritesWhere(
+        effect: effect,
+        into: into,
+        matches: static effect => effect.Needs.HasFlag(flag: EffectNeeds.Irreversible)
+    );
 
     /// <summary>Refuses a later effect of the same firing that reads what an effect the evaluator will defer past
     /// the commit writes.</summary>
@@ -1024,7 +1001,7 @@ public static partial class RuleCompiler {
                 for (var later = (index + 1); (later < effects.Length); later++) {
                     var reads = new List<CellAccess>();
 
-                    effects[later].CollectReads(into: reads);
+                    RuleEffects.CollectReads(effects: effects.AsSpan(start: later, length: 1), into: reads);
                     foreach (var read in reads) {
                         foreach (var write in writes) {
                             if (read.Overlaps(other: write)) {

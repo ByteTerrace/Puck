@@ -416,8 +416,11 @@ whose every index it covers, and the audience row must be a Text row. Every
 ordered zone containing a read row's tokens is judged too, and a row declaring
 cell visibility is refused. A rule with `maxFirings`, or one in a rule group, is
 judged with every binding resting on every read, and a group member also on the
-group's trigger and its other members' reads. What the rule writes is not
-judged: a decision is published as a player's move is. The rule's own working
+group's trigger and its other members' reads. A row the rule writes is judged
+as a read whenever the write can refuse on what the row holds (an add, a text
+edit, a remove, a new cell in a keyed row, a draw, a transform), since the
+refusal would tell the rule what the row holds; replacing a slot row's value is
+the one write a row the audience cannot read takes. The rule's own working
 rows take the seat's audience too, since an authority-only row withholds from
 the seat
 ([the decision](../../decisions/state-and-language.md#a-rule-that-plays-for-a-reader-reads-as-that-reader)).

@@ -29,7 +29,7 @@ public static partial class RuleCompiler {
             var effect = ResolveStateTransformCore(context: context, resolved: out var resolved, ruleName: string.Empty, transform: transform);
             var reads = new List<CellAccess>();
 
-            effect.CollectReads(into: reads);
+            RuleEffects.CollectReads(effects: [effect], into: reads);
             effect.CollectWrites(into: reads);
             foreach (var access in reads) { rows.Add(item: access.RowOrdinal); }
             if (resolved is not null) {
@@ -205,7 +205,7 @@ public static partial class RuleCompiler {
         var readAccesses = new List<CellAccess>();
         var writeAccesses = new List<CellAccess>();
 
-        effect.CollectReads(into: readAccesses);
+        RuleEffects.CollectReads(effects: [effect], into: readAccesses);
         effect.CollectWrites(into: writeAccesses);
         var reads = readAccesses.Select(selector: static access => access.RowOrdinal).Distinct().ToList();
         var writes = writeAccesses.Select(selector: static access => access.RowOrdinal).Distinct().ToList();
@@ -1102,6 +1102,15 @@ public static partial class RuleCompiler {
         var kernelWrites = new List<int>();
 
         ArenaTransforms.CollectAccesses(transform: resolved!, catalog: context.Catalog, binding: ArenaTransformBinding.None, reads: reads, writes: kernelWrites);
+        // The firing's disclosure check judges the rows that walk names written, so a row this resolution writes and the
+        // walk leaves out would reach readers unjudged: the two descriptions of the one record must agree, and every row
+        // the walk writes is the effect's write too.
+        foreach (var row in writes) {
+            if ((row >= 0) && !kernelWrites.Contains(item: row)) {
+                throw new InvalidOperationException(message: $"The disclosure walk of '{DescribeTransform(transform: transform)}' leaves out row {row}, which its resolution writes (ArenaTransforms.CollectAccesses).");
+            }
+        }
+        writes.AddRange(collection: kernelWrites.Where(predicate: row => !writes.Contains(item: row)));
         return new TransformStateEffect(
             arena: resolved!,
             cost: (TransformCost(

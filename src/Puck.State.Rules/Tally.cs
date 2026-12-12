@@ -123,8 +123,6 @@ public sealed class TallyAddEffect : RuleEffect, IStateAddressedEffect, IValueSo
     public override void CollectReads(List<CellAccess> into) {
         ArgumentNullException.ThrowIfNull(argument: into);
 
-        Source.CollectReads(into: into);
-        CompiledCellRef.CollectReference(into: into, reference: KeyFrom);
         LiveRow.CollectWholeRowReads(into: into, live: RowFrom, rowOrdinal: RowOrdinal);
     }
     /// <inheritdoc/>

@@ -96,13 +96,11 @@ public sealed record CompiledWorldFactsRule : CompiledRule {
             return;
         }
 
+        // The decision's effects are branches EffectArms lists, which the base walk reads.
         RuleDataflow.CollectGate(
             gate: (decision.Interrupt ?? []),
             into: into
         );
-        foreach (var effect in decision.OnNoChoice) {
-            effect.CollectReads(into: into);
-        }
         foreach (var option in decision.Options) {
             RuleDataflow.CollectGate(
                 gate: option.Gate,
@@ -112,9 +110,6 @@ public sealed record CompiledWorldFactsRule : CompiledRule {
                 into: into,
                 tokens: option.Score
             );
-            foreach (var effect in option.Effects) {
-                effect.CollectReads(into: into);
-            }
         }
     }
     /// <inheritdoc/>

@@ -81,13 +81,17 @@ public static partial class ArenaTransforms {
                     foreach (var input in solve.Inputs) { Read(row: input); }
                     foreach (var output in solve.Outputs) { Write(row: output); }
                     Write(row: solve.Refusal);
+                    Write(row: solve.Count);
+                    Write(row: solve.CountExact);
                     break;
                 case ArenaTransform.SolveAssignment assignment:
                     Read(row: assignment.OpenTargets);
+                    Read(row: assignment.Variant);
                     Write(row: assignment.Checkpoint, read: true);
                     Write(row: assignment.WorkRow);
                     Write(row: assignment.Optimum);
                     Write(row: assignment.Refusal);
+                    Write(row: assignment.Alternatives);
                     foreach (var source in assignment.Sources) {
                         if (assignment.CheckOnly) { Read(row: source); } else { Write(row: source); }
                     }
