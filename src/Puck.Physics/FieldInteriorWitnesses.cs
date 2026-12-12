@@ -1,4 +1,6 @@
-namespace Puck.Maths;
+using Puck.Maths;
+
+namespace Puck.Physics;
 
 /// <summary>
 /// Points an immutable scalar field reads at or below zero, kept by cell, so a clearance proof over a box that holds one
@@ -122,8 +124,15 @@ public sealed class FieldInteriorWitnesses {
         Interlocked.MemoryBarrier();
         return (Volatile.Read(location: ref slot.Sequence) == sequence);
     }
-    private static int SlotOf(long x, long y, long z) =>
-        ((int)(InvertibleBitMix.Mix64(value: unchecked(((ulong)x * 0x9E3779B97F4A7C15UL) ^ ((ulong)y * 0xC2B2AE3D27D4EB4FUL) ^ ((ulong)z * 0x165667B19E3779F9UL)))) & (Slots - 1));
+    // A cell's slot: its coordinates folded as the bounds cache folds a box's, so the slot is the same in every process.
+    private static int SlotOf(long x, long y, long z) {
+        var hash = ProbeHash.Create();
+
+        hash.Add(value: x);
+        hash.Add(value: y);
+        hash.Add(value: z);
+        return ((int)(hash.Value & (Slots - 1)));
+    }
     private Slot[] Allocate() {
         var fresh = new Slot[Slots];
 

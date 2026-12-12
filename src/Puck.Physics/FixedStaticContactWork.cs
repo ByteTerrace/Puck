@@ -39,7 +39,7 @@ public sealed class FixedStaticContactWork : WorkLedger<ShardedWorkCounterSet> {
     /// known interior point did not refuse first (<see cref="FieldInterior"/>), so a pacing count.</summary>
     public static WorkKind FieldBounds { get; } = new(name: "physics.contact.field-bounds", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gets the kind counting the clearance proofs a field query refused without an envelope evaluation, its box
-    /// holding a point the field had read inside its solid (<see cref="Puck.Maths.FieldInteriorWitnesses"/>): each is
+    /// holding a point the field had read inside its solid (<see cref="FieldInteriorWitnesses"/>): each is
     /// an evaluation that could only have failed. Which proofs a witness catches follows the order queries ran in, so
     /// this kind, and <see cref="FieldBounds"/> beside it, is a pacing count.</summary>
     public static WorkKind FieldInterior { get; } = new(name: "physics.contact.field-interior", unit: "count", workClass: WorkClass.Pacing);
