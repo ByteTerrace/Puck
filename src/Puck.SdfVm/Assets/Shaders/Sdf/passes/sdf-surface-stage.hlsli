@@ -652,6 +652,47 @@ void sdfMeshShadowTexelTerm(SdfShadowReceiver r, float2 at, float depth, float s
         sums.knownLoss += (blocked * (1.0 - saturate((coned - caster) * invSoft)));
     }
 }
+
+// Bounds both ramps over the texel centres from base through base + last. The furthest delta on each axis bounds the
+// receiver's plane tilt, and its L1 length bounds the lateral distance used by both clearance and the cone. A reversed-Z
+// layer stores finite depths in [0,1], so its largest sample is the nearest caster and its smallest the farthest.
+uint sdfMeshShadowTapClass(SdfShadowReceiver r, float2 base, float last, float nearDepth, float farDepth, float invSoft) {
+    float2 reach = max(abs((base + 0.5) - r.texel), abs(((base + last) + 0.5) - r.texel));
+    float tilt = dot(abs(r.gradient), reach);
+    float lateral = (reach.x + reach.y);
+    float clearance = (r.texelWorld * sdfMeshShadowCleared(r.clearance, lateral));
+    float cone = (r.texelWorld * max(((lateral - SdfMeshShadowNearTexels) * r.cone), 0.0));
+    float nearCaster = sdfMeshShadowCaster(r.c, nearDepth);
+    float farCaster = sdfMeshShadowCaster(r.c, farDepth);
+
+    // Use 32 binary32 epsilons on the sum of the input magnitudes of the depth, plane and cone arithmetic. This
+    // covers rounding in the bounds and the original texel expressions, including cancellation and fused operations.
+    // The unit floor also covers flushed subnormals. Strict tests leave an inconclusive tap on the ordinary path.
+    float magnitude = (1.0 + abs(r.c.near) + abs(r.c.far) + abs(r.receiver) + tilt + clearance + cone);
+    float margin = (3.814697265625e-6 * magnitude);
+    if (((r.receiver + tilt) - nearCaster) < -margin) {
+        return SdfShadowClassLit;
+    }
+    float lowest = min(((r.receiver - tilt) - clearance), (r.receiver - cone));
+    if (isfinite(invSoft) && (invSoft > 0.0) && ((((lowest - farCaster) - margin) * invSoft) > 1.0)) {
+        return SdfShadowClassUmbra;
+    }
+    return SdfShadowClassFilter;
+}
+
+float sdfMeshShadowNearest(float4 raw) {
+    return max(max(raw.x, raw.y), max(raw.z, raw.w));
+}
+float sdfMeshShadowFarthest(float4 raw) {
+    return min(min(raw.x, raw.y), min(raw.z, raw.w));
+}
+// An open texel loses no share. A fully umbral texel loses its lit share but keeps its known share. Keep each original
+// weighted addition at its original position in the sums, including in the spline's quad order.
+void sdfMeshShadowBoundedTerm(uint tapClass, float share, inout SdfShadowSums sums) {
+    sums.share += share;
+    sums.litLoss += ((tapClass == SdfShadowClassUmbra) ? share : 0.0);
+}
+
 // The weight a blocker outside the light's cone over the receiver takes in the penumbra estimate against one inside it:
 // the penumbra is the in-cone blockers' wherever any stand, so a sunlit spot under a slab keeps the slab's, and the
 // others' only where none do.
@@ -697,6 +738,17 @@ void sdfMeshShadowSearchTap(SdfShadowReceiver r, float2 offset, float4 raw, inou
 // `share`, the tap's part of the filter, its glass read once at its centre.
 void sdfMeshShadowFilterTap(SdfShadowReceiver r, float2 offset, float4 raw, float share, float invSoft, inout SdfShadowSums sums) {
     SdfShadowBilinearQuad quad = sdfMeshShadowTapQuad(r, offset, raw);
+    if (r.optical == SdfShadowOpticalNone) {
+        uint tapClass = sdfMeshShadowTapClass(r, quad.base, 1.0, sdfMeshShadowNearest(raw), sdfMeshShadowFarthest(raw), invSoft);
+
+        if (tapClass != SdfShadowClassFilter) {
+            [unroll]
+            for (uint corner = 0u; (corner < 4u); corner++) {
+                sdfMeshShadowBoundedTerm(tapClass, (share * quad.weights[corner]), sums);
+            }
+            return;
+        }
+    }
     SdfShadowGlass glass = sdfMeshShadowGlassAt(r, int2(floor(r.texel + offset)));
 
     [unroll]
@@ -769,6 +821,14 @@ void sdfMeshShadowSplineTap(SdfShadowReceiver r, float invSide, float invSoft, f
     sdfMeshShadowGatherQuads(r.cascade, r.exit, invSide, (corner - 1.0), (corner + float2(1.0, -1.0)), (corner + float2(-1.0, 1.0)), (corner + 1.0),
         raw[0], raw[1], raw[2], raw[3]);
 
+    uint tapClass = SdfShadowClassFilter;
+    if (r.optical == SdfShadowOpticalNone) {
+        float4 upper = max(max(raw[0], raw[1]), max(raw[2], raw[3]));
+        float4 lower = min(min(raw[0], raw[1]), min(raw[2], raw[3]));
+
+        tapClass = sdfMeshShadowTapClass(r, (corner - 1.0), 3.0, sdfMeshShadowNearest(upper), sdfMeshShadowFarthest(lower), invSoft);
+    }
+
     [unroll]
     for (uint quad = 0u; (quad < 4u); quad++) {
         uint2 first = uint2((2u * (quad & 1u)), (2u * (quad >> 1u)));
@@ -777,8 +837,13 @@ void sdfMeshShadowSplineTap(SdfShadowReceiver r, float invSide, float invSoft, f
         [unroll]
         for (uint texel = 0u; (texel < 4u); texel++) {
             uint2 at = (first + uint2((texel & 1u), (texel >> 1u)));
+            float weight = (wx[at.x] * wy[at.y]);
 
-            sdfMeshShadowTexelTerm(r, (base + sdfMeshShadowCornerOffset(texel)), sdfMeshShadowQuadDepth(raw[quad], texel), (wx[at.x] * wy[at.y]), invSoft, glass, sums);
+            if (tapClass == SdfShadowClassFilter) {
+                sdfMeshShadowTexelTerm(r, (base + sdfMeshShadowCornerOffset(texel)), sdfMeshShadowQuadDepth(raw[quad], texel), weight, invSoft, glass, sums);
+            } else {
+                sdfMeshShadowBoundedTerm(tapClass, weight, sums);
+            }
         }
     }
 }
