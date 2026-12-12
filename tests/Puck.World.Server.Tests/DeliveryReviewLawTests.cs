@@ -464,4 +464,31 @@ public sealed class DeliveryReviewLawTests {
         Assert.Equal(2L, cursor.Sequence);
         Assert.Equal(5L, Assert.Single(Assert.Single(feed.Held!.Observations!).Cells).Value);
     }
+
+    [Fact]
+    public void AWholeCompositionAfterAHiddenOnlyInstallDeliversNothingTheRecipientIsNotShown() {
+        // A hidden-only install whose cell brings a policy the store did not hold changes every audience's key, so the
+        // next move the recipient's identity follows (a cell added to a public row its presentation does not carry) is
+        // composed whole. That composition shows the recipient nothing new and is owed no delivery, as in a world where
+        // the install never happened.
+        var pile = new WorldStateRow(Name: CellName.Parse("pile"), Kind: CellKind.Int, Cells: [new StateCell(CellName.Parse("top"), CellValue.Int(0))]);
+        using var fixture = Fixtures.FreshServer(Fixtures.BuildDocument() with {
+            Admission = [Admission(WorldDisclosureTier.Presentation)],
+            StateRaw = new WorldStateSection(World: [Row(secret: false), pile]),
+        });
+        var images = new WorldDisclosureImages();
+        var view = View(fixture, images, WorldDisclosureTier.Presentation);
+        var feed = new WorldProjectionFeed(Principal.Seat(1));
+        var cursor = new WorldDeliveryCursor();
+        Assert.Equal(WorldProjectionDeliveryKind.Document, feed.Compose(view, cursor).Kind);
+        var before = WorldProjection.SerializeCompact(feed.Held!);
+        fixture.Server.EnqueueMutation(new WorldMutation.UpsertStateRow(Principal.Console, Row()));
+        fixture.Step();
+        Assert.Equal(WorldProjectionDeliveryKind.None, feed.Compose(view, cursor).Kind);
+        fixture.Server.EnqueueMutation(new WorldMutation.UpsertStateCell(Principal.Console, "pile", "next", 1, WorldDocumentWriteKind.Add));
+        fixture.Step();
+        Assert.Equal(WorldProjectionDeliveryKind.None, feed.Compose(view, cursor).Kind);
+        Assert.Equal(1L, cursor.Sequence);
+        Assert.Equal(before, WorldProjection.SerializeCompact(feed.Held!));
+    }
 }
