@@ -43,7 +43,7 @@ The machines are one team, run from a plan, not from the inbox. The owner should
 
 ## Write and track assignments
 
-A brief gives the outcome and the constraints, never the method or the order of edits, and ends with the lane's own next one or two items so it keeps working without waiting. Each item has exactly one owner. A lane starts no sub-agents; the lead splits work. [Lane work](references/lane-work.md#delegated-work) lists what every brief contains. Add:
+A brief gives the outcome and the constraints, never the method or the order of edits, and ends with the lane's own next one or two items so it keeps working without waiting. Each item has exactly one owner. The lead splits work across lanes, and a lane may split its own across sub-agents (AGENTS.md). [Lane work](references/lane-work.md#delegated-work) lists what every brief contains. Add:
 
 - an id, used in the brief's file name, the `Brief:` trailer and every message;
 - its family and model with a one-line reason ([select models](#select-models-and-route-findings)); a batch briefed entirely to one family is a lapse to correct;

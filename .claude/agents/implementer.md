@@ -4,7 +4,6 @@ description: "Sonnet 5.5 writer, the default lane: a brief with a known cause or
 model: claude-sonnet-5-5
 effort: high
 isolation: worktree
-disallowedTools: Agent
 skills: [delegate]
 color: blue
 ---

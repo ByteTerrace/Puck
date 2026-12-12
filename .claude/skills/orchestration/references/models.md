@@ -106,12 +106,23 @@ when the check ends, and leaves one running only when the owner asks to play or 
 
 ## Codex models
 
-Codex runs any model; Astra (`gpt-6.2-astra`) is an escalation, not a default (AGENTS.md). Sol (`gpt-6.2-sol`)
-is the default (a launch refused with `model_not_in_accessible_catalog` after `Model metadata for <model> not found`
-means the CLI predates the model: update it with `codex update`, and `codex debug models` lists what it knows), a peer of `specialist` and `implementer` for implementation, diagnosis,
-invariant-heavy work and review. Pass the model and effort on every launch
-([review-passes](../../review-passes/SKILL.md#before-launching)). Sol takes `low` to `max`, defaults to
-`medium`, and refuses `none` and `minimal`. The companion's `--effort` stops at `xhigh`; `max` needs
+Codex runs any model in the catalogue its CLI knows: `codex debug models` lists it, and a launch refused with
+`model_not_in_accessible_catalog` after `Model metadata for <model> not found` means the CLI predates the model, so
+update it with `codex update` (from PowerShell on Windows, [contributing](../../../../docs/development/contributing.md#setting-up-a-machine)).
+Pass the model and effort on every launch ([review-passes](../../review-passes/SKILL.md#before-launching)): the
+CLI's defaults differ by model and never decide a lane.
+
+| Model | Slug | Role | Effort |
+|---|---|---|---|
+| Sol | `gpt-6.2-sol` | The default, peer of `specialist` and `implementer`: implementation, diagnosis, invariant-heavy work, review | `low` to `max` |
+| Astra | `gpt-6.3-astra` | The frontier model, an escalation (AGENTS.md), peer of `principal`: the hardest design, diagnosis and trust-boundary work | `low` to `max` |
+| Terra | `gpt-6.1-terra` | The efficient middle tier, strongest of the family at visual understanding and computer use: reading captures and stills, multimodal checks | `low` to `max` |
+| Luna | `gpt-6-luna` | The fast, cheap tier, peer of `scout`: finding, tallying, log triage, mechanical edits | `low` to `max` |
+
+The previous generation (`gpt-6.2-astra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`) is not launched. Every model
+refuses `none` and `minimal`. `ultra` adds delegation of parts of the task to sub-agents, which a lane may use for
+its own brief (AGENTS.md). Astra's `persistent` works toward a deadline up to a day out; a brief that asks for it
+names that deadline, and the lane's stall checks still apply. The companion's `--effort` stops at `xhigh`; `max` needs
 `codex exec -c model_reasoning_effort='"max"'`. Raising effort never supplies a missing file, tool or
 permission; fix the brief first.
 
@@ -137,8 +148,8 @@ large-context analysis (about a million tokens through the API; Antigravity's do
 The Orchestrator models (`gemini-pro-orchestrator-neon`, `gemini-pro-orchestrator` for Carbon,
 `gemini-pro-orchestrator-argon`) keep one agent: the named model plans read-only, Hydrogen edits and
 runs the tests, and control returns to the planner when the executor meets friction. It works
-headless, takes no `--effort`, and fits a lane because it is one agent; Antigravity's parallel modes
-(`/swarm`, subagents, Boost, Teamwork) start sub-agents, which a lane never does, and a brief says so.
+headless and takes no `--effort`. Antigravity's parallel modes (`/swarm`, subagents, Boost, Teamwork) start
+sub-agents, which a lane may use for its own brief (AGENTS.md).
 Whether an Orchestrator lane beats a single model on Puck's work is unmeasured, so a lane whose
 measured checkpoint regresses is given a decision there (fix it within a stated budget, or split the
 losing part out and land the rest), and the [stall table](../SKILL.md#no-bad-loops) sets how long an Orchestrator

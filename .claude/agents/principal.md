@@ -4,7 +4,6 @@ description: "Fable 5.2 lane, an escalation rather than a default (AGENTS.md): w
 model: claude-fable-5-2
 effort: high
 isolation: worktree
-disallowedTools: Agent
 skills: [delegate]
 color: orange
 ---

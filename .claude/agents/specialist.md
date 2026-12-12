@@ -4,7 +4,6 @@ description: "Opus 5.5 judgement lane: diagnosing a defect whose cause is unknow
 model: claude-opus-5-5
 effort: high
 isolation: worktree
-disallowedTools: Agent
 skills: [delegate]
 color: purple
 ---
