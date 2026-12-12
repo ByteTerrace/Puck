@@ -1,6 +1,6 @@
 // GPU cull and level selection. Pass controls are SdfMeshOcclusion.Stage, SdfMeshCull.WriteGpu and
 // SdfMeshDetail.WriteGpu. Draw metadata is the record's selection flags and its look entry's words. The box itself is
-// read through frame/sdf-mesh-box.hlsli, which the glass raster shares.
+// read through frame/sdf-mesh-box.hlsli.
 #include "sdf-mesh-box.hlsli"
 // A cluster's world box (SdfMeshClusters): its object-space box in the draw's cluster table through the pose and carry
 // the draw's vertices go through, as sdfSelectionBox places a slot-frame box, so it holds every vertex of the cluster's

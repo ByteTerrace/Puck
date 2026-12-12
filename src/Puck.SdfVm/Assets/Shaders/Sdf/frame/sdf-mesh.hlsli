@@ -25,6 +25,9 @@ static const uint SdfMeshDrawMask = ((1u << SDF_MESH_LEVEL_SHIFT) - 1u);
 // are then the word in the draws buffer where its instances' own identities stand, one a word in instance order
 // (sdfMeshRasterIdentity). A draw's identity leaves the bit clear, its level segment standing well below it.
 static const uint SdfMeshInstancedFlag = 0x80000000u;
+// A view draws glass only at level zero. The last segment below the instancing bit denotes level zero
+// accumulating from the opaque hit. SdfMeshRegion.WriteMesh checks the segment range before upload.
+static const uint SdfMeshRelativeGlass = (SdfMeshInstancedFlag >> SDF_MESH_LEVEL_SHIFT) - 1u;
 
 // The first word of a draw's record.
 uint sdfMeshRecord(uint draw) {
@@ -51,7 +54,7 @@ uint sdfMeshClusterSegment(uint levels, uint clusters, uint level, uint cluster)
 // segment past the levels (sdfMeshClusterSegment). A draw of the segment adds it to its vertex id, which counts from zero
 // on every backend, so the triangle a vertex names is the segment's.
 uint sdfMeshLevelIndex(uint record, uint level) {
-    if (level == 0u) { return 0u; }
+    if (level == 0u || level == SdfMeshRelativeGlass) { return 0u; }
     uint table = sdfMeshLookWord(record, SDF_MESH_ENTRY_LEVEL_TABLE_WORD);
     uint count = sdfMeshLookWord(record, SDF_MESH_ENTRY_LEVEL_TABLE_WORD + 1u);
     uint clusterTable = table + 3u * (count + 1u);

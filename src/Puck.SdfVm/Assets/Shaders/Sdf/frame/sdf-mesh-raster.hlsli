@@ -16,6 +16,7 @@ struct MeshRasterVertex {
     float4 position : SV_Position;
     float clip : SV_ClipDistance0;
     float3 world : WORLD;
+    // First triangle, or the accumulation mode for a view's glass, whose first triangle is always zero.
     nointerpolation uint levelTriangle : MESHLEVELTRIANGLE;
     nointerpolation uint draw : MESHDRAW;
 };

@@ -6,8 +6,8 @@ using Puck.Hosting.Jobs;
 namespace Puck.SdfVm;
 
 // What the raster passes selected of the staged draws, read back from their GPU selection (SdfMeshOcclusion): every
-// SelectionMarkFrames stages of a pass its kernel marks each draw a phase emitted a command for with the level it draws,
-// and the marks land here once the node proves the slot complete. They give the triangles each pass draws by level and
+// SelectionMarkFrames stages while armed, a view counts the triangles each draw submits and a cascade marks each
+// draw's level. The marks land here once the node proves the slot complete. They give the triangles each pass draws by level and
 // by the tier its mesh was baked at, and the placed mesh bytes no pass selected within a window. A mark names a row of
 // the list it was staged under: one whose list's rows have changed since (MeshRowEpoch) names nothing and is counted
 // stale, never read as unselected.
@@ -39,10 +39,17 @@ public sealed partial class SdfWorldTables {
     // Each raster selection's latest read marks, by the occlusion that read them.
     private readonly ConcurrentDictionary<object, SelectionSummary> m_selections = new(comparer: ReferenceEqualityComparer.Instance);
 
-    private sealed record SelectionSummary(string Part, long[] Levels, long[] Tiers, long Draws);
+    // An observation is filled before publication. Only the reporting thread adds them into its own totals.
+    private sealed class SelectionSummary(string part) {
+        public readonly string Part = part;
+        public readonly long[] Levels = new long[SdfKernelInterfaces.MeshLevelTriangleWords];
+        public readonly long[] Tiers = new long[SdfMeshTier.Last + 2];
+        public readonly long[] TierDraws = new long[SdfMeshTier.Last + 2];
+        public long Draws, Pixels, SubpixelHits, UnseenDraws, UnseenTriangles;
+        public bool Surveyed;
+    }
 
-    // The levels a mark names apart: its value less one, the field's largest value naming every level past it.
-    private const int MarkedLevels = ((1 << SdfKernelInterfaces.MeshMarkBits) - 1);
+    // A cascade packs its levels plus one. Zero means no draw.
     private const uint MarkMask = ((1u << SdfKernelInterfaces.MeshMarkBits) - 1u);
     private const int DrawsPerMarkWord = (32 / SdfKernelInterfaces.MeshMarkBits);
 
@@ -62,17 +69,18 @@ public sealed partial class SdfWorldTables {
         if (row < m_rowSelectedAt.Length) { m_rowSelectedAt[row] = 0UL; }
     }
 
-    /// <summary>Reads one raster pass's selection marks, on the frame thread once its submission completed: each draw's
-    /// <see cref="SdfKernelInterfaces.MeshMarkBits"/> bits hold the level it drew plus one, or zero where no phase drew it.
+    /// <summary>Reads one raster pass's selection marks on the frame thread once its submission completed.
     /// Marks staged under another row epoch are counted stale and read nothing.</summary>
     /// <param name="source">The selection that read the marks, which <see cref="ForgetSelectionMarks"/> forgets.</param>
     /// <param name="epoch">The row epoch the marks were staged under (<see cref="MeshRowEpoch"/>).</param>
     /// <param name="draws">The draws the pass selected among.</param>
-    /// <param name="marks">The mark words, the lowest draw in the lowest bits.</param>
+    /// <param name="marks">A cascade packs levels plus one, the lowest draw in the lowest bits. A view has three
+    /// words per draw, the triangles submitted, the pixels won, and those won by subpixel triangles.</param>
     /// <param name="levelTriangles">The triangles a view's compaction counted it drew at each level, a cluster's at its
     /// own (<see cref="SdfKernelInterfaces.MeshLevelTriangleBase"/>), which the triangles by level are read from; empty
     /// for a cascade, whose marks name each draw's level.</param>
-    internal void ObserveSelectionMarks(SdfMeshOcclusion source, long epoch, uint draws, ReadOnlySpan<uint> marks, ReadOnlySpan<uint> levelTriangles) {
+    /// <param name="surveyed">Whether the marked frame surveyed the opaque target after its last raster.</param>
+    internal void ObserveSelectionMarks(SdfMeshOcclusion source, long epoch, uint draws, ReadOnlySpan<uint> marks, ReadOnlySpan<uint> levelTriangles, bool surveyed) {
         if (m_disposed) { return; }
         if ((epoch != m_meshRowEpoch) || (draws != ((uint)m_stagedCount))) {
             m_marksStale++;
@@ -84,36 +92,43 @@ public sealed partial class SdfWorldTables {
         // The triangle sums are the report's alone: kept only while a reading asked within the window, as the byte sums
         // are (CountUnselected). The selection stamps always are, so the window is whole when a reading asks.
         var summarized = ((m_uploads - Volatile.Read(location: ref m_selectionAskedAt)) <= SelectionWindowUploads);
-        var levels = (summarized ? new long[MarkedLevels] : null);
-        var tiers = (summarized ? new long[(SdfMeshTier.Last + 2)] : null);
-        var selected = 0L;
+        var summary = summarized ? new SelectionSummary(source.Part) { Surveyed = surveyed } : null;
         var stamp = (m_uploads + 1UL);
 
-        for (var word = 0; (word < marks.Length); word++) {
-            var bits = marks[word];
-
-            for (var draw = (word * DrawsPerMarkWord); ((bits != 0u) && (draw < draws)); draw++, bits >>= SdfKernelInterfaces.MeshMarkBits) {
-                var level = ((int)(bits & MarkMask) - 1);
-
-                var staged = StagedDraw(row: draw);
-
-                if ((level < 0) || (staged.Mesh is not { } mesh)) { continue; }
-                m_rowSelectedAt[draw] = stamp;
-                selected++;
-                if ((levels is null) || (tiers is null)) { continue; }
-
-                // A draw a view drew in clusters is marked at its finest cluster's level and counted in its tier at that
-                // level's whole mesh, an upper bound; its level sums come from the view's own counts below.
+        for (var draw = 0; draw < draws; draw++) {
+            var mark = levelTriangles.IsEmpty
+                ? (marks[draw / DrawsPerMarkWord] >> ((draw % DrawsPerMarkWord) * SdfKernelInterfaces.MeshMarkBits)) & MarkMask
+                : marks[3 * draw];
+            if (mark == 0u) { continue; }
+            m_rowSelectedAt[draw] = stamp;
+            if (summary is null) { continue; }
+            var staged = StagedDraw(row: draw);
+            if (staged.Mesh is not { } mesh) { continue; }
+            var tier = Math.Clamp(staged.Tier + 1, 0, summary.Tiers.Length - 1);
+            summary.Draws++;
+            summary.TierDraws[tier]++;
+            if (levelTriangles.IsEmpty) {
+                var level = (int)mark - 1;
                 var triangles = mesh.LevelOf(level: level).TriangleCount;
-
-                if (levelTriangles.IsEmpty) { levels[level] += triangles; }
-                tiers[Math.Clamp(value: (staged.Tier + 1), min: 0, max: (tiers.Length - 1))] += triangles;
+                summary.Levels[level] += triangles;
+                summary.Tiers[tier] += triangles;
+                continue;
+            }
+            summary.Tiers[tier] += mark;
+            if (summary.Surveyed) {
+                var hits = marks[3 * draw + 1];
+                summary.Pixels += hits;
+                summary.SubpixelHits += marks[3 * draw + 2];
+                if (hits == 0u) {
+                    summary.UnseenDraws++;
+                    summary.UnseenTriangles += mark;
+                }
             }
         }
-        if ((levels is not null) && !levelTriangles.IsEmpty) {
-            for (var level = 0; (level < Math.Min(val1: levels.Length, val2: levelTriangles.Length)); level++) { levels[level] = levelTriangles[level]; }
+        if (summary is not null) {
+            for (var level = 0; level < Math.Min(summary.Levels.Length, levelTriangles.Length); level++) { summary.Levels[level] = levelTriangles[level]; }
+            m_selections[source] = summary;
         }
-        if ((levels is not null) && (tiers is not null)) { m_selections[source] = new SelectionSummary(Draws: selected, Levels: levels, Part: source.Part, Tiers: tiers); }
         CountUnselected();
     }
     /// <summary>Forgets a raster selection's marks, for one that is disposed or now selects another residency's
@@ -172,25 +187,38 @@ public sealed partial class SdfWorldTables {
 
         Volatile.Write(location: ref m_selectionAskedAt, value: m_uploads);
         Volatile.Write(location: ref m_selectionAsked, value: true);
-        var parts = new SortedDictionary<string, (long[] Levels, long[] Tiers, long Draws)>(comparer: StringComparer.Ordinal);
+        var parts = new SortedDictionary<string, SelectionSummary>(comparer: StringComparer.Ordinal);
 
         foreach (var summary in m_selections.Values) {
-            if (!parts.TryGetValue(key: summary.Part, value: out var sum)) { sum = (new long[MarkedLevels], new long[summary.Tiers.Length], 0L); }
-            for (var level = 0; (level < MarkedLevels); level++) { sum.Levels[level] += summary.Levels[level]; }
-            for (var tier = 0; (tier < summary.Tiers.Length); tier++) { sum.Tiers[tier] += summary.Tiers[tier]; }
-            parts[summary.Part] = (sum.Levels, sum.Tiers, (sum.Draws + summary.Draws));
+            if (!parts.TryGetValue(key: summary.Part, value: out var sum)) { parts[summary.Part] = sum = new SelectionSummary(summary.Part); }
+            for (var level = 0; (level < sum.Levels.Length); level++) { sum.Levels[level] += summary.Levels[level]; }
+            for (var tier = 0; tier < summary.Tiers.Length; tier++) {
+                sum.Tiers[tier] += summary.Tiers[tier];
+                sum.TierDraws[tier] += summary.TierDraws[tier];
+            }
+            sum.Draws += summary.Draws;
+            sum.Surveyed |= summary.Surveyed;
+            sum.Pixels += summary.Pixels;
+            sum.SubpixelHits += summary.SubpixelHits;
+            sum.UnseenDraws += summary.UnseenDraws;
+            sum.UnseenTriangles += summary.UnseenTriangles;
         }
         _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"selection-marks={Volatile.Read(location: ref m_marksRead)} marks-stale={Volatile.Read(location: ref m_marksStale)} selected-bytes={Volatile.Read(location: ref m_selectedBytes)}B unselected-bytes={Volatile.Read(location: ref m_unselectedBytes)}B unselected-meshes={Volatile.Read(location: ref m_unselectedMeshes)}");
         _ = line.Append(CultureInfo.InvariantCulture, $" unselected-native-host-bytes={Volatile.Read(ref m_unselectedHostBytes)}B");
-        foreach (var (part, (levels, tiers, draws)) in parts) {
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" drawn.{part}.draws={draws} drawn.{part}.triangles={levels.Sum()}tri drawn.{part}.level0={levels[0]}tri");
+        foreach (var (part, sum) in parts) {
+            var levels = sum.Levels;
+            _ = line.Append(CultureInfo.InvariantCulture, $" drawn.{part}.draws={sum.Draws} drawn.{part}.triangles={levels.Sum()}tri drawn.{part}.level0={levels[0]}tri");
+            if (sum.Surveyed) {
+                _ = line.Append(CultureInfo.InvariantCulture, $" drawn.{part}.pixels={sum.Pixels} drawn.{part}.subpixel-hits={sum.SubpixelHits} drawn.{part}.unseen-draws={sum.UnseenDraws} drawn.{part}.unseen-triangles={sum.UnseenTriangles}tri");
+            }
             for (var level = 1; (level < levels.Length); level++) {
                 if (levels[level] == 0) { continue; }
                 _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" drawn.{part}.level{level}={levels[level]}tri");
             }
-            for (var tier = 0; (tier < tiers.Length); tier++) {
-                if (tiers[tier] == 0) { continue; }
-                _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" drawn.{part}.tier{((tier == 0) ? "-none" : (tier - 1).ToString(provider: CultureInfo.InvariantCulture))}={tiers[tier]}tri");
+            for (var tier = 0; tier < sum.Tiers.Length; tier++) {
+                if (sum.TierDraws[tier] == 0) { continue; }
+                var name = tier == 0 ? "-none" : (tier - 1).ToString(CultureInfo.InvariantCulture);
+                _ = line.Append(CultureInfo.InvariantCulture, $" drawn.{part}.tier{name}={sum.Tiers[tier]}tri drawn.{part}.tier{name}-draws={sum.TierDraws[tier]}");
             }
         }
 
