@@ -582,11 +582,14 @@ uint sdfViewsListFind(uint first, uint stride, uint target, bool header, inout u
     }
     return 0u;
 }
+float sdfViewsSlotWeight(uint first, uint stride) {
+    return asfloat(SDF_CHECKED(sdfViewsProbeRecordBuffer, (first + (SdfViewsProbeLightsWeightWord * stride)), SdfGlassSiteProbeSlotRead));
+}
 // The share of the probes about one slot's receiver that see a traced light (sdfMeshLightVisibility), from the slot's
 // measured weight `allWeight` and occluded-light list (`first`, `stride`): `allWeight` for any light absent from the list,
 // and the listed UNORM16 share for one in it.
 float sdfViewsSlotLightVisibility(uint first, uint stride, uint lightIndex, uint slot = 0u) {
-    float allWeight = asfloat(SDF_CHECKED(sdfViewsProbeRecordBuffer, (first + (SdfViewsProbeLightsWeightWord * stride)), SdfGlassSiteProbeSlotRead));
+    float allWeight = sdfViewsSlotWeight(first, stride);
 
     if (!(allWeight > 0.0)) {
         return 0.0;
@@ -720,7 +723,7 @@ uint sdfViewsSlotBounds(uint first, uint stride, inout float least) {
             least = min(least, dot(puckUnpackSharedExponent(packed), PuckRec709Luminance));
         }
     }
-    if (!(asfloat(SDF_CHECKED(sdfViewsProbeRecordBuffer, (first + (SdfViewsProbeLightsWeightWord * stride)), SdfGlassSiteProbeSlotRead)) > 0.0)) {
+    if (!(sdfViewsSlotWeight(first, stride) > 0.0)) {
         return SdfViewsSlotUnmeasured;
     }
     return ((first + 1u) | ((stride == 1u) ? SdfViewsSlotPoolBit : 0u));

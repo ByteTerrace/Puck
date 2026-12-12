@@ -146,6 +146,13 @@ static const uint SdfViewsListMaskWords = (SDF_MAX_CLUSTER_LIGHTS / 32u);
 groupshared uint sdfViewsSharedMasks[SDF_LIGHT_TILES_PER_GROUP][2u * SdfViewsListMaskWords];
 #endif
 
+static const uint SdfViewsRingEdge = SDF_VISIBILITY_GROUP_EDGE / SDF_VIEWS_PROBE_RATE + 2u;
+static const uint SdfViewsRingCells = SdfViewsRingEdge * SdfViewsRingEdge;
+int2 sdfViewsRingCell(uint2 pixel, uint index) {
+    int2 origin = int2(pixel / SDF_VISIBILITY_GROUP_EDGE) * int(SDF_VISIBILITY_GROUP_EDGE / SDF_VIEWS_PROBE_RATE) - 1;
+    return origin + int2(index % SdfViewsRingEdge, index / SdfViewsRingEdge);
+}
+
 // A tile can exclude only IDs with zero share in its reference slot. Both lists are
 // ascending (sdfViewsProbesStoreSlot), so one cursor visits each smaller ID at most once.
 uint sdfViewsSlotZeroMask(uint slotRef, uint candidates) {
@@ -338,41 +345,42 @@ uint sdfViewsPoolEntry(uint encoded) {
 
     return ((rank != 0u) ? (SdfLightRanked | (rank << 16u) | index) : index);
 }
-// One pair of the cell's shares. No walk reads a pair past the last ranked light.
-void sdfViewsStorePair(SdfPixel p, uint lane, uint pairIds) {
-    if (pairIds == 0u) { return; }
-    uint first = sdfShadeTileSharesWord(p.viewIndex, sdfShadeTileOf(p.pixel));
-    uint cellIndex = (lane / 4u);
-    uint pair = (lane % 4u);
-    int2 cell = (((int2(p.pixel / SDF_VISIBILITY_GROUP_EDGE) * int(SDF_VISIBILITY_GROUP_EDGE / SDF_VIEWS_PROBE_RATE)) - 1) + int2((cellIndex % 4u), (cellIndex / 4u)));
-    float2 shares = float2(0.0, 0.0);
+// One compact lane owns a ring cell. A full tile splits the same walk across four
+// lanes per cell. Both ID producers pack ranks densely, so the first empty pair ends it.
+void sdfViewsStoreShares(SdfPixel p, uint lane, uint4 ids) {
+    uint firstPair = lane / SdfViewsRingCells;
+    if (puckComponent(ids, firstPair) == 0u) { return; }
 
-    // A cell outside the view reads the nearest one inside it, as the probe lookup reads a pixel's corner there
-    // (sdfViewsProbesAt), so a tile at the view's edge answers its pixels as their own slots would.
-    uint record = sdfViewsProbeRecord(uint2(clamp(cell, int2(0, 0), (int2(sdfViewsProbeCells()) - 1))), p.viewIndex);
+    uint index = lane % SdfViewsRingCells;
+    int2 cell = sdfViewsRingCell(p.pixel, index);
+    // Match the clamped corner in sdfViewsProbesAt at a view boundary.
+    uint record = sdfViewsProbeRecord(uint2(clamp(cell, int2(0, 0), int2(sdfViewsProbeCells()) - 1)), p.viewIndex);
     uint stride = sdfViewsProbePlane();
-
-    if ((sdfViewsProbeRecordBuffer[record + (SdfViewsProbeStateWord * stride)] & 0xFFFFu) != 0u) {
-        uint id0 = (pairIds & 0xFFFFu);
-        uint id1 = (pairIds >> 16u);
-
-        if (id0 != 0u) {
-            shares.x = sdfViewsSlotLightVisibility(record, stride, (id0 - 1u));
-        }
-        if (id1 != 0u) {
-            shares.y = sdfViewsSlotLightVisibility(record, stride, (id1 - 1u));
-        }
+    float weight = 0.0;
+    if ((sdfViewsProbeRecordBuffer[record + SdfViewsProbeStateWord * stride] & 0xFFFFu) != 0u) {
+        weight = sdfViewsSlotWeight(record, stride);
     }
 
-    uint2 bits = (uint2)round(saturate(shares) * 65535.0);
+    uint first = sdfShadeTileSharesWord(p.viewIndex, sdfShadeTileOf(p.pixel)) + (index + 1u) * SdfShadeTileShareHeaderWords;
+    uint fallback = weight > 0.0 ? uint(round(saturate(weight) * 65535.0)) : 0u;
+    uint cursor = 0u;
+    uint previous = 0u;
+    [loop] for (uint pair = firstPair; pair < SdfShadeTileShareHeaderWords; pair += SDF_LIGHT_TILE_LANES / SdfViewsRingCells) {
+        uint packed = puckComponent(ids, pair);
+        if (packed == 0u) { break; }
 
-    sdfShadeTilesRW[(first + SdfShadeTileShareHeaderWords) + ((cellIndex * (SDF_SHADE_TILE_SHARED_LIGHTS / 2u)) + pair)] = (bits.x | (bits.y << 16u));
-}
-
-void sdfViewsStoreShares(SdfPixel p, uint lane, uint pairIds) {
-    // The stride is a multiple of four, so every pair a lane writes uses the same two IDs.
-    [loop] for (uint pair = lane; pair < 64u; pair += SDF_LIGHT_TILE_LANES) {
-        sdfViewsStorePair(p, pair, pairIds);
+        uint shares = 0u;
+        [unroll] for (uint shift = 0u; shift < 32u; shift += 16u) {
+            uint id = (packed >> shift) & 0xFFFFu;
+            if (id != 0u && weight > 0.0) {
+                // The untiled selection can restart at the boundary between light kinds.
+                if (id <= previous) { cursor = 0u; }
+                previous = id;
+                uint entry = sdfViewsListFind(record, stride, id, false, cursor);
+                shares |= (entry != 0u ? entry >> 16u : fallback) << shift;
+            }
+        }
+        sdfShadeTilesRW[first + pair] = shares;
     }
 }
 // The grid visits each index once per cluster. A match therefore names both mask
@@ -571,10 +579,8 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
         // A binned view walking its selection still reads its tile's traced-light shares (sdfViewsProbesTile).
         if (shades && sdfViewsTileActive) {
             // SdfViewLights packs the first eight indices once for the view, four per word.
-            uint word = (((lane & 2u) == 0u) ? passGroup.viewBlendLights.x : passGroup.viewBlendLights.y);
-            uint ids = (word >> (16u * (lane & 1u)));
-
-            sdfViewsStoreShares(p, lane, ((ids & 255u) | ((ids & 0xFF00u) << 8u)));
+            uint4 ids = passGroup.viewBlendLights.xxyy >> uint4(0u, 16u, 0u, 16u);
+            sdfViewsStoreShares(p, lane, (ids & 255u) | ((ids & 0xFF00u) << 8u));
         }
 #endif
         return viewList;
@@ -638,13 +644,9 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
     uint extraSlotRef = SdfViewsSlotNone;
 
 #if !defined(SDF_VIEWS_OMIT_PROBES)
-    uint ringEdge = ((SDF_VISIBILITY_GROUP_EDGE / SDF_VIEWS_PROBE_RATE) + 2u);
-    int2 ringCell = ((int2(p.pixel / SDF_VISIBILITY_GROUP_EDGE) * int(SDF_VISIBILITY_GROUP_EDGE / SDF_VIEWS_PROBE_RATE))
-        + (int2((lane % ringEdge), (lane / ringEdge)) - 1));
-
     float least = 3.0e38;
-    if (lane < (ringEdge * ringEdge)) {
-        cellSlotRef = sdfViewsCellSlotRef(ringCell, p.viewIndex, least);
+    if (lane < SdfViewsRingCells) {
+        cellSlotRef = sdfViewsCellSlotRef(sdfViewsRingCell(p.pixel, lane), p.viewIndex, least);
     }
     if (lit) {
         extraSlotRef = sdfViewsPixelExtraSlotRef(p, least);
@@ -764,7 +766,7 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
     GroupMemoryBarrierWithGroupSync();
 
     if (!sdfViewsTileActive) { return viewList; }
-    sdfViewsStoreShares(p, lane, puckComponent(sdfViewsShareIds[sdfViewsTileSlot], (lane & 3u)));
+    sdfViewsStoreShares(p, lane, sdfViewsShareIds[sdfViewsTileSlot]);
 
     uint bufferWords;
     uint bufferStride;

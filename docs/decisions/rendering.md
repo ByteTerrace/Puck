@@ -1649,6 +1649,12 @@ then marks both positions of a match. The pool stores lights in three
 ascending runs, near only, shared and far only. Each cluster can read its
 own contiguous slice.
 
+The filter stores up to eight UNORM16 visibility shares per surrounding
+cell. A compact lane walks one cell's sorted slot once. At full rate four
+lanes take one pair each. A listed share is already packed. An absent
+light takes the cell's measured weight, rounded once. The untiled view's
+selection can restart the cursor between directional and ranged lights.
+
 **What enforces it, and where that stops.** A tile can exclude only lights
 with zero share in every measured slot. An unanswered receiver disables
 this cull. The filter gets the received floor and slot reference together
