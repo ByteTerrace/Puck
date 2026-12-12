@@ -1313,8 +1313,14 @@ public sealed partial class SdfFieldEvaluator {
     // SdfSuperellipsoid over a box. The point side scales each ratio q_i/m into [0, 1] (each q_i is at most the largest,
     // m), raises it, sums, and roots the sum; the largest axis's ratio is exactly one and so is its power, so the sum is
     // at least one, which keeps the lower bound the gauge's own m − min(r), each ratio scaled by min(r) as the point side
-    // carries it. A box reaching the centre (m = 0) joins the centre arm, −min(r).
+    // carries it. A box reaching the centre (m = 0) joins the centre arm, −min(r). The field is the greater of that gauge
+    // and the distance to the box of its radii, so its enclosure is the greater of the two enclosures.
     private static FixedInterval SuperellipsoidBounds(IntervalVector3 p, IntervalVector3 radii, FixedInterval exponent) {
+        var gauge = SuperellipsoidGaugeBounds(exponent: exponent, p: p, radii: radii);
+
+        return (gauge.IsUnbounded ? gauge : FixedInterval.Max(first: gauge, second: BoxBounds(cornerRadius: Point(value: FixedQ4816.Zero), halfExtents: radii, p: p)));
+    }
+    private static FixedInterval SuperellipsoidGaugeBounds(IntervalVector3 p, IntervalVector3 radii, FixedInterval exponent) {
         var minimumRadius = FixedInterval.Min(first: radii.X, second: FixedInterval.Min(first: radii.Y, second: radii.Z));
         var q = SuperellipsoidScaledRatioBounds(absolute: p.Abs(), minimumRadius: minimumRadius, radii: radii);
 

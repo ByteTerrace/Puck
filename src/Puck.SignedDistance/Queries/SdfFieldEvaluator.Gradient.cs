@@ -79,6 +79,9 @@ public sealed partial class SdfFieldEvaluator {
             var distance = (FixedGradient)FixedQ4816.MaxValue;
 
             foreach (var region in mask.Regions) {
+                // Past its band's end the region leaves the weight and its slope alike (ReliefRegionFixed.Far).
+                if (region.Far(q: q.Value)) { continue; }
+
                 var u = FixedGradients.Subtract(a: q, b: region.Origin);
 
                 if (!region.Identity) {

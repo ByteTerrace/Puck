@@ -916,6 +916,14 @@ public static partial class PuckPrinter {
                             Expression(expression: undo, level: level);
                             m_builder.Append(value: ')');
                         }
+                        if (workflow.UntilCondition is { } until) {
+                            m_builder.Append(value: " until ");
+                            Predicate(
+                                level: level,
+                                parenthesize: false,
+                                predicate: until
+                            );
+                        }
                         Body(
                             closing: workflow.Trivia.Inner,
                             level: level,

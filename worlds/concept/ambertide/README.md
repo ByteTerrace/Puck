@@ -95,10 +95,12 @@ The console says the same in words: `tide.match <seed> [easy|normal|hard] [seat|
 match, `tide.go`, `tide.advance`, `tide.pick`, `tide.stop`, `tide.hold`, `tide.brace`, `tide.deploy`, `tide.rally`,
 `tide.make` and `tide.place` give the seat's orders, and `help tide` lists them.
 
-- **The match.** `tide.match` clears every row the last match wrote and stands both openings. Everything a match draws
-  (the second court's opening) comes from its seed, so a seed replays the same match under the same orders; seed 0
-  draws one. The second word picks the second court's level. The third gives the seat's court to a plan as well, so
-  two plans play a whole match against each other. For the first two minutes (the grace) no push sets out and no
+- **The match.** `tide.match` clears every row the last match wrote and every board the rules derive (the steps'
+  cost, each court's sight, threat and reach), restarts every beat it keeps (the keeps' yield, each court's sight and
+  plan, the seat's order slots), turns every body as it stands at boot, parks the shots and stands both openings.
+  Everything a match draws (the second court's opening) comes from its seed, so a seed replays the same match under
+  the same orders however many matches came before; seed 0 draws one. The second word picks the second court's
+  level. The third gives the seat's court to a plan as well, so two plans play a whole match against each other. For the first two minutes (the grace) no push sets out and no
   scout flies; then the match runs until a court has no keep and no ark, and everything stops where it stands. A match
   from seed 3 runs about twenty minutes, and the owner ruled that length right: a match is not shortened.
 - **The status panel** reads the court's amber and its income over the last minute, its supply against its cap, the

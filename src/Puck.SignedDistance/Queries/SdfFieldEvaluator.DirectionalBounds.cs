@@ -108,8 +108,9 @@ public sealed partial class SdfFieldEvaluator {
                 SdfShapeType.Sphere => FixedDual.Magnitude(dx, dy, dz).Dual,
                 SdfShapeType.Plane => PlaneBounds(m_local, instruction.BoundsVector, offset: default),
                 SdfShapeType.Box => Spread(m_local.Length),
+                // The greater of the gauge and the box distance takes either one's slope.
                 SdfShapeType.Superellipsoid when instruction.Bounds0W == Point(FixedQ4816.FromInteger(2)) =>
-                    EllipsoidSlope(dx, dy, dz, instruction.BoundsVector, instruction.BoundsVector1),
+                    FixedInterval.Union(first: EllipsoidSlope(dx, dy, dz, instruction.BoundsVector, instruction.BoundsVector1), second: Spread(m_local.Length)),
                 _ => FixedInterval.Entire,
             };
 

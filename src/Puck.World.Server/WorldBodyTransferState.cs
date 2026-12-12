@@ -92,7 +92,7 @@ namespace Puck.World.Server;
 /// restored body reads a correct surface (or none) on its very next tick regardless of what it held before
 /// detaching. <c>m_position</c>/<c>m_previousPosition</c>/
 /// <c>m_yaw</c> — captured/restored outside this struct entirely, via <c>RestoreDetachedSeat</c>'s own
-/// position/yaw parameters into <see cref="WorldBody.Pose(FixedVector3, FixedQ4816, FixedQ4816, FixedQ4816)"/> (this
+/// position/yaw parameters into <see cref="WorldBody.Pose(FixedVector3, FixedQ4816, FixedQ4816, FixedQ4816, bool)"/> (this
 /// struct's own top-level remarks already say so). <c>m_positionAccumulator</c>/
 /// <c>m_rotationAccumulator</c>/<c>m_verticalVelocityAccumulator</c> — position-integration remainders tied to
 /// the old position's coordinate frame; <see cref="WorldBody.CommitTeleport"/> legitimately collapses these on every hard
