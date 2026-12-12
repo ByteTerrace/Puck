@@ -71,12 +71,13 @@ public enum RowReach : byte {
 /// <param name="UnprovenRows">The rows that made the schedule volatile — a host-owned row no version covers, or an
 /// ordinal the layout does not carry — ascending, for the read-back.</param>
 /// <param name="UnversionedFacts">The kinds of the host facts no version names, for the read-back.</param>
-/// <param name="IterationRows">The rows whose version moves when a sweep's binding set changes: the keyed row a sweep
-/// iterates.</param>
+/// <param name="IterationRows">The rows whose structure moves when a sweep's binding set changes: the keyed row a sweep
+/// iterates, or every member row of the family it iterates. A due list visits the sweep in full when one moves, since an
+/// in-place sweep would judge a binding that joined and close the latch entry of one that left.</param>
 /// <param name="IterationFacts">The host sources whose version moves when a sweep's binding set changes: the live-body
 /// roster a body sweep iterates.</param>
 /// <param name="IterationVersioned">Whether the rule's binding set is one these dependencies name: a rule evaluated
-/// once, a keyed-row sweep, or a body sweep over a versioned roster. A pool, zone or document-owned sweep is not, and
+/// once, a keyed-row or row-family sweep, or a body sweep over a versioned roster. A pool, zone or document-owned sweep is not, and
 /// a due list visits it every tick; its bindings' own skip is unaffected.</param>
 /// <param name="Deadline">The gate's deadline conjunct, whose tick read is the wake a closed verdict carries rather
 /// than a read that makes the schedule volatile, or <see langword="null"/>.</param>
@@ -177,13 +178,15 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
     /// (<see cref="IStateReader.TryScheduleFact"/>).</param>
     /// <param name="reader">The host, which names the facts' dependencies and whose layout the trait test reads.</param>
     /// <param name="iterationRow">The keyed row a sweep iterates, or -1.</param>
+    /// <param name="iterationFamily">The row family a sweep iterates, every member of which is an iteration row, or
+    /// <see langword="null"/>.</param>
     /// <param name="iteratesBodies">Whether the rule sweeps the live bodies.</param>
     /// <param name="iterationVersioned">Whether the rule's binding set is one a version can name: no sweep, a keyed
-    /// row, or the live bodies.</param>
+    /// row, a row family, or the live bodies.</param>
     /// <param name="deadline">The gate's deadline conjunct, whose tick side <paramref name="reads"/> and
     /// <paramref name="needs"/> leave out, or <see langword="null"/>.</param>
     /// <returns>The schedule.</returns>
-    public static RuleSchedule Build(IReadOnlyList<CellAccess> reads, RuleNeeds needs, IReadOnlyList<ICompiledFact> facts, IStateReader reader, int iterationRow = -1, bool iteratesBodies = false, bool iterationVersioned = true, RuleDeadline? deadline = null) {
+    public static RuleSchedule Build(IReadOnlyList<CellAccess> reads, RuleNeeds needs, IReadOnlyList<ICompiledFact> facts, IStateReader reader, int iterationRow = -1, RowFamily? iterationFamily = null, bool iteratesBodies = false, bool iterationVersioned = true, RuleDeadline? deadline = null) {
         ArgumentNullException.ThrowIfNull(argument: needs);
         ArgumentNullException.ThrowIfNull(argument: facts);
         ArgumentNullException.ThrowIfNull(argument: reader);
@@ -316,6 +319,12 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
 
         if (iterationRow >= 0) {
             iterationRows.Add(item: iterationRow);
+        }
+        // A family sweep binds every member's keys, so a member joining or leaving any of its rows changes the set.
+        if (iterationFamily is { } family) {
+            foreach (var member in family.Ordinals()) {
+                iterationRows.Add(item: member);
+            }
         }
 
         return new RuleSchedule(

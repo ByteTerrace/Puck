@@ -170,7 +170,9 @@ template mothCreations(companions) {
   // on, so she takes off and climbs. Only a suit with a jetpack flies. One rule over every player's body, a seat's or a
   // visitor's.
   rule "fly" {
-    when channel(each, rise) >= 1 and channel(each, jump) == 0 and bodyState(each, flightFuel) == 0 and wearsJetpack(each)
+    when channel(each, rise) >= 1 and channel(each, jump) == 0 and bodyState(each, flightFuel) == 0 and wearsJetpack(
+        each
+      )
     mode: Level
     forEach: $players
     setBodyState(key: $each, state: "flightFuel", expression: 1000)

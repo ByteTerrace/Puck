@@ -268,6 +268,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
             facts: needs.FacetFacts,
             iteratesBodies: rule.ForEachBodies,
             iterationRow: rule.ForEachOrdinal,
+            iterationFamily: rule.ForEachFamily,
             iterationVersioned: ((rule.PoolForEach is null) && !rule.ForEachZones && (rule.Iteration is null)),
             needs: needs.Build(),
             reader: m_host,

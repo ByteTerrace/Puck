@@ -449,9 +449,9 @@ public static class WorldProjection {
 
         // Every state clock a carried value keys on is a dependency of a derived value: it must pass the disclosure
         // boundary before anything is composed, or nothing is.
-        var authored = WorldKeyedValues.AuthoredBy(definition: definition);
-        var keyed = KeyedClocks(definition: definition, values: authored.Keyed);
-        var bound = authored.Bound;
+        var reads = ReadsOf(definition: definition);
+        var keyed = reads.Keyed;
+        var bound = reads.Bound;
 
         if (!unrestricted) {
             RefuseHiddenClocks(
@@ -566,13 +566,10 @@ public static class WorldProjection {
             recipient: recipient,
             unrestricted: unrestricted
         );
-        var observations = view is not null ? view.Observations(PresentedRows(definition, bound)) : WorldStateDisclosure.Compose(
+        var observations = view is not null ? view.Observations(PresentedRows(definition: definition)) : WorldStateDisclosure.Compose(
             arena: arena,
             definition: definition,
-            presented: PresentedRows(
-                bound: bound,
-                definition: definition
-            ),
+            presented: PresentedRows(definition: definition),
             recipient: recipient,
             unrestricted: unrestricted
         );
@@ -592,20 +589,50 @@ public static class WorldProjection {
         );
     }
 
-    private static readonly WorldDocumentDerivedTable<Dictionary<string, string>> KeyedClockTable = new();
+    // What a document's values read of its clocks and cells, derived once per document: every clock a carried value keys
+    // on by the path that first names it, the clocks a scene part keys on, and the bound values a projection carries.
+    private sealed record AuthoredReads(Dictionary<string, string> Keyed, HashSet<string> SceneClocks, IReadOnlyList<WorldBoundValue> Bound);
 
-    private static Dictionary<string, string> KeyedClocksFor(WorldDefinition definition) => KeyedClockTable.GetValue(
+    private static readonly WorldDocumentDerivedTable<AuthoredReads> AuthoredReadTable = new();
+
+    private static AuthoredReads ReadsOf(WorldDefinition definition) => AuthoredReadTable.GetValue(
         definition: definition,
-        derive: static candidate => KeyedClocks(definition: candidate, values: WorldKeyedValues.AuthoredBy(definition: candidate).Keyed)
+        derive: static candidate => {
+            var authored = WorldKeyedValues.AuthoredBy(definition: candidate);
+            var keyed = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
+            var scene = new HashSet<string>(comparer: StringComparer.Ordinal);
+
+            foreach (var (clock, path, layer) in KeyedClockSites(definition: candidate, values: authored.Keyed)) {
+                // A value in a section the projection does not carry is never composed for a recipient.
+                if (layer != WorldPresentationLayer.Local) { _ = keyed.TryAdd(key: clock, value: path); }
+                if (layer == WorldPresentationLayer.Scene) { _ = scene.Add(item: clock); }
+            }
+            return new AuthoredReads(
+                Bound: (authored.Bound.All(predicate: static bound => (bound.Layer != WorldPresentationLayer.Local))
+                    ? authored.Bound
+                    : [.. authored.Bound.Where(predicate: static bound => (bound.Layer != WorldPresentationLayer.Local))]),
+                Keyed: keyed,
+                SceneClocks: scene
+            );
+        }
     );
+    private static Dictionary<string, string> KeyedClocksFor(WorldDefinition definition) => ReadsOf(definition: definition).Keyed;
+    /// <summary>Returns the clocks a scene drawn from a document keys on: the render section's lighting and sky clocks, each
+    /// directional light's orbit clocks, and every keyed value's outside an overlay section
+    /// (<see cref="WorldPresentationLayer.Scene"/>).</summary>
+    /// <param name="definition">The document.</param>
+    /// <returns>The clock names, each once, memoized for the document's lifetime.</returns>
+    internal static IReadOnlySet<string> SceneClocks(WorldDefinition definition) => ReadsOf(definition: definition).SceneClocks;
 
     // Refuses, as a composition does before anything is composed, a recipient that may no longer read a state clock a
     // carried value keys on or a cell a bindable binds: what a policy move asks again of a projection whose document
     // stands. Both lists are the definition's, memoized, so the check walks nothing.
     internal static void RefuseHidden(WorldDefinition definition, StateArena arena, Principal? recipient, bool unrestricted) {
         if (unrestricted) { return; }
-        RefuseHiddenClocks(arena: arena, definition: definition, keyed: KeyedClocksFor(definition: definition), recipient: recipient);
-        RefuseHiddenBindings(arena: arena, bound: WorldKeyedValues.AuthoredBy(definition: definition).Bound, definition: definition, recipient: recipient);
+        var reads = ReadsOf(definition: definition);
+
+        RefuseHiddenClocks(arena: arena, definition: definition, keyed: reads.Keyed, recipient: recipient);
+        RefuseHiddenBindings(arena: arena, bound: reads.Bound, definition: definition, recipient: recipient);
     }
     internal static WorldTimelineSection? ComposeTimeline(WorldDefinition definition, WorldClockAnchorLedger? anchors, StateArena arena, in ArenaTime time) =>
         CarriedClocks(
@@ -616,19 +643,17 @@ public static class WorldProjection {
             time: in time
         );
 
-    // Every clock a value of the document keys on, by the path that first names it: a keyed section's own clock and
-    // each keyed value's.
-    private static Dictionary<string, string> KeyedClocks(WorldDefinition definition, IReadOnlyList<WorldKeyedValue> values) {
-        var keyed = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
-
+    // Every place a value of the document keys on a clock, with the path naming it and the layer it sits in: a keyed
+    // section's own clock, each keyed value's, and each orbit of a light's source. The render section's are the scene's.
+    private static IEnumerable<(string Clock, string Path, WorldPresentationLayer Layer)> KeyedClockSites(WorldDefinition definition, IReadOnlyList<WorldKeyedValue> values) {
         foreach (var (path, clock) in new[] { ("render.lighting", definition.Render.Lighting?.Clock), ("render.sky", definition.Render.Sky?.Clock) }) {
             if (clock is not null) {
-                _ = keyed.TryAdd(key: clock, value: path);
+                yield return (clock, path, WorldPresentationLayer.Scene);
             }
         }
 
         foreach (var value in values) {
-            _ = keyed.TryAdd(key: value.Track.Clock, value: value.Path);
+            yield return (value.Track.Clock, value.Path, value.Layer);
         }
 
         // A light's source rides each of its orbits on a clock, which the recipient reads to place it.
@@ -640,13 +665,11 @@ public static class WorldProjection {
 
                 for (var orbit = 0; (orbit < orbits.Count); orbit++) {
                     if (orbits[orbit]?.Clock is { } orbitClock) {
-                        _ = keyed.TryAdd(key: orbitClock, value: $"render.lighting.lights[{index}].source.orbits[{orbit}]");
+                        yield return (orbitClock, $"render.lighting.lights[{index}].source.orbits[{orbit}]", WorldPresentationLayer.Scene);
                     }
                 }
             }
         }
-
-        return keyed;
     }
     // A state clock reads its row's slot, so a keyed value on it is a reading of that cell: a recipient that may not
     // read the cell is sent no value derived from it.
@@ -738,38 +761,39 @@ public static class WorldProjection {
 
         return null;
     }
-    // The rows the presentation reads through a binding other than a state clock's (every such read its manifest binds,
-    // Puck.World.Client.WorldPresentationManifest.ObservedRows), a presented bindable and a binding layer
+    private static readonly WorldDocumentDerivedTable<IReadOnlySet<string>> PresentedRowTable = new();
+
+    // The rows a projection presents: the rows the presentation reads through a binding other than a state clock's (every
+    // such read its manifest binds outside a section the projection does not carry,
+    // Puck.World.Client.WorldPresentationManifest.ObservedRows), a carried bindable and a binding layer
     // (BindingLayerRows) reads, which cross as observations so the recipient reads the value the authority presents
-    // rather than its fallback; a clock's source row crosses as the clock's anchors alone, a row a policy restricts still
-    // crosses only to a recipient the policy admits (WorldStateDisclosure.ComposeRow), and a field row crosses as the
-    // field it is, never also as an observation.
-    internal static HashSet<string>? PresentedRows(WorldDefinition definition, IReadOnlyList<WorldBoundValue> bound) {
-        var read = new HashSet<string>(collection: Puck.World.Client.WorldPresentationManifest.Of(definition: definition).ObservedRows, comparer: StringComparer.Ordinal);
+    // rather than its fallback. A nested row's value reads the lines of the rows its advance nests on, so the rows any
+    // presented row, or any row that crosses by its own declaration (WorldRecipientView.ObservesRow), nests on are
+    // presented too (StateCatalog.AdvanceChain), or a recipient handed the row could not evaluate it. A clock's source row
+    // crosses as the clock's anchors alone, a row a policy restricts still crosses only to a recipient the policy admits
+    // (WorldStateDisclosure.ComposeRow), and a field row crosses as the field it is, never also as an observation.
+    // Derived once per document.
+    internal static IReadOnlySet<string> PresentedRows(WorldDefinition definition) => PresentedRowTable.GetValue(
+        definition: definition,
+        derive: static candidate => {
+            var read = new HashSet<string>(collection: Puck.World.Client.WorldPresentationManifest.Of(definition: candidate).ObservedRows, comparer: StringComparer.Ordinal);
 
-        foreach (var (_, binding, _, _) in bound) { _ = read.Add(item: binding.Row); }
-        BindingLayerRows(definition: definition, read: read);
-        if (read.Count == 0) {
-            return null;
-        }
-
-        var rows = new HashSet<string>(comparer: StringComparer.Ordinal);
-        var grew = true;
-
-        // A nested advance reads its parent's slot, so a recipient that evaluates a presented nested row is presented
-        // its chain of parents too; each pass adds one more link, and the validator bounds a chain's depth.
-        for (var pass = 0; (grew && (pass <= StateAdvance.MaxNestingDepth)); pass++) {
-            grew = false;
-
-            foreach (var row in definition.State) {
-                if ((row.Field is null) && read.Contains(item: row.Name.Value) && rows.Add(item: row.Name.Value) && (row.Advance?.By is { } parent)) {
-                    grew |= read.Add(item: parent);
-                }
+            foreach (var bound in ReadsOf(definition: candidate).Bound) { _ = read.Add(item: bound.Binding.Row); }
+            BindingLayerRows(definition: candidate, read: read);
+            foreach (var row in candidate.AuthoredState) {
+                if ((row.Visibility is not null) || ArenaLayout.DeclaresCellVisibility(row: row)) { _ = read.Add(item: row.Name.Value); }
             }
-        }
+            if (read.Count == 0) { return new HashSet<string>(comparer: StringComparer.Ordinal); }
+            candidate.StateCatalog.AddAdvanceChains(rows: read);
 
-        return rows;
-    }
+            var rows = new HashSet<string>(comparer: StringComparer.Ordinal);
+
+            foreach (var row in candidate.State) {
+                if ((row.Field is null) && read.Contains(item: row.Name.Value)) { _ = rows.Add(item: row.Name.Value); }
+            }
+            return rows;
+        }
+    );
     // The rows the world's binding layers read on a seat's behalf, which a visitor's client composes its seat over: a
     // layer's condition, each state-backed context family (WorldStateBindingContext), each wheel's label and icon rows,
     // the layer bar's icon row, and every placeholder of a page's or an entry's label (WorldSeatLabels). Without them a
@@ -907,7 +931,8 @@ public static class WorldProjection {
             }
         }
 
-        foreach (var (clock, path) in KeyedClocks(definition: definition, values: WorldKeyedValues.Of(definition: definition))) {
+        // A hydrated document draws every section it holds, so every keyed value's clock must stand, whatever its layer.
+        foreach (var (clock, path, _) in KeyedClockSites(definition: definition, values: WorldKeyedValues.Of(definition: definition))) {
             if (!WorldKeyResolver.TryClock(
                 clock: out _,
                 name: clock,
@@ -966,22 +991,7 @@ public static class WorldProjection {
         ArgumentNullException.ThrowIfNull(argument: store);
 
         bytes = null;
-        var authored = WorldKeyedValues.AuthoredBy(definition: definition);
-
-        if (!unrestricted) {
-            RefuseHiddenClocks(
-                arena: arena,
-                definition: definition,
-                keyed: KeyedClocks(definition: definition, values: authored.Keyed),
-                recipient: recipient
-            );
-            RefuseHiddenBindings(
-                arena: arena,
-                bound: authored.Bound,
-                definition: definition,
-                recipient: recipient
-            );
-        }
+        RefuseHidden(arena: arena, definition: definition, recipient: recipient, unrestricted: unrestricted);
 
         var pinText = pin.ToString();
 

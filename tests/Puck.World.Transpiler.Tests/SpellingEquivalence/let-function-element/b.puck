@@ -1,0 +1,15 @@
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+function twice(v) = v * 2
+
+state {
+  world {
+    slot x = 1
+    slot out = 0
+  }
+}
+
+rule "step" {
+  out = twice(x)
+}

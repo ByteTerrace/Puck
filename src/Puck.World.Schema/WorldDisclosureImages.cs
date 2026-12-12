@@ -261,12 +261,14 @@ public sealed partial class WorldDisclosureImages {
     private ArenaChangedKeys? m_changes;
     private StateArena? m_windowArena;
     private ulong[] m_windowVersions = [];
+    // The rows a projection of the source presents (WorldProjection.PresentedRows), held for the last source asked
+    // about, since every row's inclusion asks it.
     private WorldDefinition? m_presentedSource;
     private IReadOnlySet<string> m_presented = new HashSet<string>();
     internal IReadOnlySet<string> Presented(WorldDefinition source) {
         if (!ReferenceEquals(m_presentedSource, source)) {
+            m_presented = WorldProjection.PresentedRows(definition: source);
             m_presentedSource = source;
-            m_presented = WorldProjection.PresentedRows(source, WorldKeyedValues.AuthoredBy(source).Bound) ?? [];
         }
         return m_presented;
     }
@@ -332,7 +334,8 @@ public sealed partial class WorldDisclosureImages {
     // leaves the table as the scope found it. The policy index alone is exact inside a scope (Prepare).
     private static bool Settled(StateArena arena) => (arena.Journal.Scopes == 0);
     // Brings the policy index current to the view's store. The index is a function of the store's declared and cell
-    // policies, the zones containing each row and the rows a policy reads its readers from, every one of which moves
+    // policies, the zones containing each row, the rows each row's advance nests on (the catalog's, whose adoption
+    // moves the generation) and the rows a policy reads its readers from, every one of which moves
     // StateArena.PolicyGeneration when it can change, inside an open scope and on a rewind as on a commit, and the
     // generation never repeats: an index taken at the store's current generation is the index a walk would derive now,
     // so a recipient is never judged by policies the store no longer holds, and the walk runs only when one could have
@@ -374,12 +377,19 @@ public sealed partial class WorldDisclosureImages {
         var rowDependencies = m_dependencyScratch;
         for (var row = 0; row < count; row++) {
             rowSet.Clear(); rowDependencies.Clear();
-            if (m_rowPolicies[row] is { } own) { rowSet.UnionWith(own); }
-            var zones = arena.Catalog.ContainingZones(row);
-            for (var index = 0; index < zones.Length; index++) {
-                var zone = zones[index];
-                _ = rowDependencies.Add(zone);
-                if (m_rowPolicies[zone] is { } zonePolicies) { rowSet.UnionWith(zonePolicies); }
+            // A row answers for its own path and, since its value reads their lines, for the path of every row its
+            // advance nests on (StateCatalog.AdvanceChain), each of whose versions witnesses its slot cell's policy.
+            var chain = arena.Catalog.AdvanceChain(row);
+            for (var link = -1; link < chain.Length; link++) {
+                var source = ((link < 0) ? row : chain[link]);
+                if (link >= 0) { _ = rowDependencies.Add(source); }
+                if (m_rowPolicies[source] is { } own) { rowSet.UnionWith(own); }
+                var zones = arena.Catalog.ContainingZones(source);
+                for (var index = 0; index < zones.Length; index++) {
+                    var zone = zones[index];
+                    _ = rowDependencies.Add(zone);
+                    if (m_rowPolicies[zone] is { } zonePolicies) { rowSet.UnionWith(zonePolicies); }
+                }
             }
             foreach (var policy in rowSet) {
                 policies.Add(policy);

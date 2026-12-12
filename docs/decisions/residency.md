@@ -492,14 +492,17 @@ the stores the overlay shares.
   through it, since a mirror slot exists only for a binding it registered, and
   the same walk records each row it binds outside an overlay section (the HUD,
   the interface, the theme and the seats' binding layers, which each view draws
-  from its own mirror over the scene) as a scene row (`SceneRows`), beside the
-  two reads that bind no slot: a field region's rows, which cross as the field
-  view, and every row a document value names
-  (`WorldStateDocumentValues.ReferencedRows`). `WorldSceneInputs.Rows` is that
-  set and holds no list of its own, and a projection's presented rows are the
-  manifest's `Rows`. A new bindable surface the manifest registers is a scene
-  row unless it sits under an overlay section, so the default is the safe one:
-  over-including a row only costs a stream its share.
+  from its own mirror over the scene, `WorldPresentationLayer`) as a scene row
+  (`SceneRows`), beside the reads that bind no slot: a field region's rows,
+  which cross as the field view, every row a document value names
+  (`WorldStateDocumentValues.ReferencedRows`), and the row of each state clock
+  a scene part keys on (`WorldProjection.SceneClocks`). The set is closed over
+  the rows a nested row's line reads (`StateCatalog.AdvanceChain`,
+  [the disclosure rule](state-and-language.md#a-nested-row-is-read-through-the-rows-it-nests-on)).
+  `WorldSceneInputs.Rows` is that set and holds no list of its own. A new
+  bindable surface the manifest registers is a scene row unless it sits under
+  an overlay section, so the default is the safe one: over-including a row only
+  costs a stream its share.
 - **No view's draw list holds a draw disclosed to another audience.** Each draw
   carries its tag (`SdfMeshDraw.Audience`, `SdfMeshRecord.AudienceShift`), and
   each raster pass's selection is staged with its view's audience

@@ -1621,8 +1621,9 @@ Values: `chessStationSquare`, `chessStationPieceScale`, `chessStationX0`, `chess
 | `dominoFitsEnd(tile, endVal, boardCount)` | Whether tile 'tile' matches open end value 'endVal' (or any tile when the line is empty). |
 | `dominoHeldMatching(s, t, pip, maxPip)` | How many tiles in seat s's hand at table t match 'pip' (-1 matches nothing). |
 | `dominoCanPlay(s, t, maxPip)` | Whether seat s at table t holds at least one playable tile. |
+| `dominoHandPips(s, t, tiles)` |  |
 | `dominoesGrants(players, t = 0, budget = 1024)` | The grants players of standalone table t need to act through console cell writes. |
-| `dominoesState(count, seats = 4, maxPip = 6, handSize = null, target = 100, pace = 30, playing = 1, players = [], computers = [], auto = 0)` | The state for 'count' tables of 'seats' seats (2 to 4), inside 'state.world' beside 'dominoDeckState(maxPip)': 'maxPip' sets the tile set (6 for double-six, 28 tiles), 'handSize' tiles per seat (null picks 7 for 2 seats or 5 for 3-4 seats), and 'target' the match-winning score (100 by default). |
+| `dominoesState(count, seats = 4, maxPip = 6, handSize = null, target = 100, pace = 30, playing = 1, players = [], computers = [], auto = 0, boneyards = [])` | The state for 'count' tables of 'seats' seats (2 to 4), inside 'state.world' beside 'dominoDeckState(maxPip)': 'maxPip' sets the tile set (6 for double-six, 28 tiles), 'handSize' tiles per seat (null picks 7 for 2 seats or 5 for 3-4 seats), and 'target' the match-winning score (100 by default). |
 | `dominoCommitPlay(t, s, seats, tile, empty, useRight, slot, flip, nextLeft, nextRight, centre)` | Plays tile 'tile' from seat s onto end 'endChoice' (0 left/first, 1 right) at table t, using precomputed locals. |
 | `dominoesGame(seats = 4, maxPip = 6)` | The rules of draw dominoes for tables of 'seats' seats over a double-'maxPip' set, once at the world's top level. |
 | `dominoComputerActs(s, t)` | ---- Computer player ----------------------------------------------------------------------------------------------- Whether the computer acts for seat s at table t this tick. |
@@ -2545,7 +2546,7 @@ Values: `noAction`, `notFlying`.
 | `bodyCamera(height)` | The chase camera's offsets on a body 'height' metres tall, in its own frame: the look's pivot, the targets it migrates to as geometry shortens the boom (fading the body, or cutting away above it), and the first-person eye. |
 | `wornScreenMount(mount, screens, side = "wornScreenSide")` | A suit's worn screen slot (../worn-screen.puck): 'mount' is where the screen sits, in the suit look's left-side frame ('part' the forearm it rides, 'at' the middle of its face, 'shoulder' and 'elbow' the pivots its raise turns about), mirrored for the right; 'screens' the palette slots of the left and right glass; 'side' the body register that says which side wears it (the menu's 'wornScreenSide'). |
 | `playerForm(name, kit, look, height, radius, value = 0, speed = 4, stepHeight = 0.3, snap = 0.3, actions = [], camera = null, wornScreen = null, gravity = standardGravity, sink = standardSink, motion = {}, mass = 0)` | One form, as the contract above describes it. |
-| `playerAvatar(name, body, suits = [], worn = null, companion = null)` | One avatar, as the contract above describes it. |
+| `playerAvatar(name, body, suits = [], worn = null, companion = null, creations = null)` | One avatar, as the contract above describes it. |
 | `wornForm(avatar)` | The form an avatar's body is born in. |
 | `formsGranting(avatar, action)` | The worn-suit register's values of the forms granting an action (actions.puck's names: "jetpack", "dash", …), so a rule asks whether a body's form grants it rather than listing the suits that do:  when any(formsGranting(avatar, "jetpack"), v => bodyState(each, suit) == v) |
 | `avatarRegisters(avatar)` | The body registers every form's actions use, declared once. |

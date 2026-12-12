@@ -727,21 +727,17 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
     public WorldProjectionDelivery Step(WorldRecipientView view, WorldDeliveryCursor cursor, ulong tick, ulong engineTick) {
         if (StepTimeline(view.Source, tick, engineTick, view.Arena) is not { } timeline) { return WorldProjectionDelivery.Nothing; }
         cursor.Delivered();
-        return StepDelta(timeline: timeline, provenance: m_held!.Provenance with { Revision = checked((int)cursor.Sequence) });
+        return StepDelta(timeline: timeline, revision: checked((int)cursor.Sequence));
     }
-    // The delta a step owes: the timeline's changed clocks, and the provenance that numbers the delivery when a cursor
-    // numbered it.
-    private WorldProjectionDelivery StepDelta(WorldTimelineSection timeline, WorldProjectionProvenance? provenance) {
+    // The delta a step owes: the timeline's changed clocks, and the provenance numbering the delivery at revision and
+    // carrying the seal of what the recipient holds once it applies, which a changed timeline moves.
+    private WorldProjectionDelivery StepDelta(WorldTimelineSection timeline, int revision) {
         var previous = m_held!.Timeline;
-        m_held = Sealed(m_held with { Provenance = provenance ?? m_held.Provenance, Timeline = timeline });
+        m_held = Sealed(m_held with { Provenance = (m_held.Provenance with { Revision = revision }), Timeline = timeline });
         m_delta.ResetWrittenCount();
-        m_delta.Write("{"u8);
-        if (provenance is not null) {
-            m_delta.Write("\"provenance\":"u8);
-            m_delta.Write(CanonicalJsonDocument.SerializeCompact(m_held.Provenance, WorldJsonContext.Default.For<WorldProjectionProvenance>()));
-            m_delta.Write(","u8);
-        }
-        m_delta.Write("\"timeline\":"u8);
+        m_delta.Write("{\"provenance\":"u8);
+        m_delta.Write(CanonicalJsonDocument.SerializeCompact(m_held.Provenance, WorldJsonContext.Default.For<WorldProjectionProvenance>()));
+        m_delta.Write(",\"timeline\":"u8);
         WriteTimeline(previous, timeline);
         m_delta.Write("}"u8);
         return Partial(projection: m_held, payload: m_delta.WrittenSpan.ToArray(), valuesOnly: true, timelineOnly: true);
@@ -776,21 +772,31 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
             time: in time
         )!;
 
-        projection = Sealed(projection);
-        m_anchors.Retain(clocks: (projection.Timeline?.Clocks ?? []));
-        var payload = WorldProjection.SerializeCompact(projection: projection);
-
         if (m_held is not { } heldProjection) {
-            return Whole(projection: projection, payload: payload);
+            projection = Sealed(projection);
+            m_anchors.Retain(clocks: (projection.Timeline?.Clocks ?? []));
+            return Whole(projection: projection, payload: WorldProjection.SerializeCompact(projection: projection));
         }
 
+        // The revision and the seal are the stream's own bookkeeping, as for a whole composition through a view: the
+        // content is diffed under the held ones, so a revision that moved over unchanged content sends nothing, and a
+        // delivery numbers and seals the projection again below.
         var held = HeldTree(heldProjection);
-        var tree = WorldProjectionDelta.Tree(utf8Json: payload);
+        var tree = WorldProjectionDelta.Tree(utf8Json: WorldProjection.SerializeCompact(projection: (projection with {
+            Provenance = (projection.Provenance with { Check = heldProjection.Provenance.Check, Revision = heldProjection.Provenance.Revision }),
+        })));
         var delta = WorldProjectionDelta.Diff(held: held, next: tree);
 
-        if (delta is null) {
-            return Whole(projection: projection, payload: payload);
+        if (delta is { Count: 0 }) {
+            return WorldProjectionDelivery.Nothing;
         }
+
+        projection = Sealed(projection);
+        m_anchors.Retain(clocks: (projection.Timeline?.Clocks ?? []));
+        if (delta is null) {
+            return Whole(projection: projection, payload: WorldProjection.SerializeCompact(projection: projection));
+        }
+        delta[ProvenanceMember] = WorldProjectionDelta.Tree(projection.Provenance, WorldJsonContext.Default.For<WorldProjectionProvenance>());
 
         var valuesOnly = WorldProjectionDelta.IsValuesOnly(
             delta: delta,
@@ -800,13 +806,11 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
 
         m_held = projection;
 
-        return ((delta.Count == 0)
-            ? WorldProjectionDelivery.Nothing
-            : Partial(
-                delta: delta,
-                projection: projection,
-                valuesOnly: valuesOnly
-            ));
+        return Partial(
+            delta: delta,
+            projection: projection,
+            valuesOnly: valuesOnly
+        );
     }
     /// <summary>Steps the recipient's anchors at an authoritative tick: a timeline delta when a held prediction misses
     /// the authority's phase, and nothing otherwise. Observations need no step: each carries the trait that moves it,
@@ -817,7 +821,7 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
     /// <param name="engineTick">The engine tick that simulation tick stands at.</param>
     /// <returns>The delivery owed.</returns>
     public WorldProjectionDelivery Step(WorldDefinition definition, ulong tick, ulong engineTick, StateArena? arena = null) {
-        return (StepTimeline(definition, tick, engineTick, arena) is { } timeline) ? StepDelta(timeline: timeline, provenance: null) : WorldProjectionDelivery.Nothing;
+        return (StepTimeline(definition, tick, engineTick, arena) is { } timeline) ? StepDelta(timeline: timeline, revision: m_held!.Provenance.Revision) : WorldProjectionDelivery.Nothing;
     }
     // The timeline a step owes the recipient, or null when every held prediction stands: each anchored clock carries
     // what the ledger holds, which is nothing once a stale anchor was dropped with no seed to replace it.
