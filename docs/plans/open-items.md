@@ -3822,18 +3822,19 @@ price. The rules engine is rock solid and fast. In order:
 
 Beside them:
 
-- [high] **The due list's skip is not yet structural (lane `due-list-door`, a Fable lane, running at hand-off).** A
-  sweep the due list skips (`RuleEvaluator.EvaluateDue`) must be one the in-place sweep reproduces exactly, bindings,
-  latches and `maxFirings` spend included. A review by another family, argued from source, names five breaks: S1 an
-  owned interaction's carrier rows (`WorldRuleHost.TryScheduleIteration`) wake the sweep only on structural moves, so
-  a held cell's value toggling never marks it due; S2 a settled Level binding skipped on a partial sweep stops spending
-  `maxFirings`; S3 `RuleDueList.ApplyFactMoves` routes whole-source fact readers (`FactRead.Whole`, as a group
-  member's `LiveBodiesSource` read) through `MarkBody`, waking one binding; S4 `$players`
-  (`WorldPlayerIteration.TrySchedule`) watches only `IsActive`, missing a slot that swaps a remote human for a
-  non-human body; S5 a partial body sweep consumes a later body's retirement mid-sweep and orphans its latch entry.
-  The brief: verify each, then one door declares what can change each sweep's binding set and each firing's verdict
-  by kind and granularity, and the due list routes only from it; consider a scheduled-against-in-place parity leg
-  beside `puck test --reproduce`; then give the audience fence's four enter-and-leave copies in the evaluator one door.
+- [medium] **Nothing proves a sweep's set names everything its collection reads.** The due list wakes a rule only
+  from its schedule's declarations (`RuleDueList.Follow`), and whoever chooses a sweep's bindings declares what the
+  choice reads (`SweepSet`), but a declaration that leaves an input out is caught only by a parity law or the
+  reproduce replay, never refused. A recorder over the collection (`RuleIteration.Collect`, a host's
+  `IRuleOwner.TryEvaluateOwn` up to its first binding) that compares the rows and host sources it read with the
+  declared set would refuse it where the set is built. The pool-carrier half of an interaction's set (the generation
+  and carrier-field rows, declared by value) has no parity case yet; the tag-row half does
+  (`RuleScheduleParityLawTests`).
+- [medium] **A Level binding that stays open under `maxFirings` is met every tick.** It stays on the due list so its
+  spend is counted as an in-place sweep counts it, which costs one version check a tick for each such binding. Whether
+  `RuleResponse.Of` prices those checks for a capped line whose firing settles is unchecked: read
+  `world.budget.rules --spent` against the sheet for a capped Level line at rest (`worlds/standard/editor.puck`,
+  `worlds/debug/labs/rules.puck`).
 - [medium] A paced fold is priced every tick at every station, so Go's computer on a paced fold priced 389,244 units
   (8.7 ms on the RTX 2060) against 3.5 ms for weighing each tick, and was reverted; a fold that stamps a whole-row
   input by the row's version would price only the ticks it weighs.
