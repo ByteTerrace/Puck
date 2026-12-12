@@ -381,11 +381,11 @@ void sdfResolveTileFill(uint2 first, uint lane, uint2 extent, uint2 render, floa
         }
         sdfResolveTileColor[entry] = color;
         sdfResolveTileGlass[entry] = glass;
-        if (lumaCache) {
-            float luma = sdfResolveLuma(puckUnpackHalf4(color).rgb);
-            sdfResolveTileLuma[entry] = luma;
-            content |= (isfinite(luma) ? 0u : SdfResolveHaloNonFinite);
-        }
+        // Stored whatever the dispatch reads, so no dispatch-wide flag branches inside the fill.
+        float luma = sdfResolveLuma(puckUnpackHalf4(color).rgb);
+
+        sdfResolveTileLuma[entry] = luma;
+        content |= (and(lumaCache, !isfinite(luma)) ? SdfResolveHaloNonFinite : 0u);
         content |= (((color.x | color.y | glass) != 0u) ? SdfResolveHaloNonEmpty : 0u);
     }
     [loop] for (uint entry = lane; entry < SdfResolveCoreSamples; entry += 64u) {
@@ -1323,14 +1323,15 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
     bool glassFootprint = false;
     bool glassNear = false;
 
-    // The tile's barrier publishes this before any lane marks it: a glass-windowed view is temporal, so it fills the tile.
+    // The barrier publishes the cleared words before any wave folds into them: the fill folds its tile's content ahead of
+    // its own barrier, and a wave's clear would otherwise erase another's fold. No dispatch-wide flag guards a clear
+    // (docs/upstream/nvidia-turing-resolve-fill.md).
     if (lane == 0u) {
         sdfResolveHaloContent = 0u;
         sdfResolveOutputRejected = 0u;
-        if (glassWindowed) {
-            sdfGlassWindowWanted = 0u;
-        }
+        sdfGlassWindowWanted = 0u;
     }
+    GroupMemoryBarrierWithGroupSync();
     // Every pixel but an exact copy of its own sample reads its footprint's samples from the group's tile; the choice is
     // the dispatch's, so the whole group reaches the tile's barrier. Only a view without the temporal fragment
     // (sdfResolveSpatial's glass taps) and one with a glass output read the tile's glass words, and only a temporal view
@@ -1338,8 +1339,6 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint lan
     if (or(temporal, any(render != extent))) {
         sdfResolveTileFill((groupId.xy * 8u), lane, extent, render, jitter, temporal, or(!keeps, glassOutput), glassWindowed,
             and(temporal, sdfViewsRateDecides(sdfViewMode(worldView()))));
-    } else {
-        GroupMemoryBarrierWithGroupSync();
     }
     if (glassWindowed) {
         if (all(id.xy < extent)) {

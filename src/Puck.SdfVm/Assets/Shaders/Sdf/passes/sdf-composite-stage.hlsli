@@ -383,6 +383,8 @@ void CSMain(uint3 groupId : SV_GroupID, uint3 thread : SV_GroupThreadID, uint la
     for (uint cleared = lane; (cleared <= SDF_EXPOSURE_METER_BINS); cleared += 64u) {
         sdfMeterBins[cleared] = 0u;
     }
+    // Publishes the cleared bins before any wave adds to them: a wave's clear would otherwise erase another's adds.
+    GroupMemoryBarrierWithGroupSync();
 #if !defined(SDF_COMPOSITE_DEFERRED) && !defined(SDF_COMPOSITE_ORDINARY)
     volumes = sdfCompositeVolumeMask(id.xy, group, lane, (inside ? read.span : 0.0));
 #endif
