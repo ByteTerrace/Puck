@@ -764,7 +764,7 @@ public static partial class SdfWorldPackage {
                 StrideBytes: VisibilityPixelByteLength,
                 Retained: true
             ),
-            Buffer(count: [Term(DrawThinningHeaderWords), Term(1, ShaderPipelineCountBasis.MeshDrawMaskWords)],
+            Buffer(count: [Term(DrawThinningHeaderWords, ShaderPipelineCountBasis.Viewports), Term(1, ShaderPipelineCountBasis.MeshDrawMaskWords)],
                 name: Parts.DrawThinning, sizeBytes: null, strideBytes: sizeof(uint)),
             ProbeRecords,
             ProbeHistory,
