@@ -296,7 +296,7 @@ public sealed class GpuDeviceProbeKernelHost : IRenderedProbeKernelHost {
                     return;
                 }
 
-                m_fence ??= device.Services.QueueSubmitter.CreateSubmissionFence();
+                m_fence ??= device.Services.QueueSubmitter.CreateSubmissionFence(new("probe kernel", "commands"));
                 Record(boundMask: boundMask, now: now, objects: objects, registers: registers, slot: slot);
             } catch (Exception exception) {
                 ReleaseHeld();

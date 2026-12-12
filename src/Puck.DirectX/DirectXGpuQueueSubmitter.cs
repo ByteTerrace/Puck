@@ -97,14 +97,10 @@ public sealed unsafe class DirectXGpuQueueSubmitter : IGpuQueueSubmitter {
         var native = ((DirectXGpuSubmissionFence)fence);
 
         if (m_batch.TryDefer(entries: commandBufferHandles, fence: native, lists: commandBufferHandles.Length)) { return; }
-        native.RequireDrained();
         try {
-            // An empty fenced submission still completes all work submitted before it.
-            if (commandBufferHandles.IsEmpty) { m_batch.Split(cause: GpuQueueCause.EmptyFence); }
             Execute(cause: GpuQueueCause.Unbatched, commandBufferHandles: commandBufferHandles);
         } catch {
-            // A split that failed before the deferred work reached the queue, or a refused external wait, which comes
-            // before ExecuteCommandLists, the one call that cannot fail: nothing of this submission reached the queue.
+            // External waits precede ExecuteCommandLists. A refused wait leaves the submission off the queue.
             native.Abandon();
 
             throw;
@@ -126,11 +122,11 @@ public sealed unsafe class DirectXGpuQueueSubmitter : IGpuQueueSubmitter {
     /// (<see cref="DirectXDeviceContext.CommandQueueHandle"/>) calls it.</summary>
     internal void Split() => m_batch.Split(cause: GpuQueueCause.QueueDoor);
     /// <inheritdoc/>
-    public IGpuSubmissionFence CreateSubmissionFence() {
+    public IGpuSubmissionFence CreateSubmissionFence(GpuObjectName name = default) {
         // The queue submitter is not behind the services' door, so its one creation holds the device itself.
         using var hold = m_deviceContext.HoldDevice();
 
-        return new DirectXGpuSubmissionFence(device: hold.Device);
+        return new DirectXGpuSubmissionFence(device: hold.Device, name: name);
     }
 
     // Counts the execute it makes; a batch's hand-off is counted by the batch and passes no cause.
@@ -214,8 +210,9 @@ public sealed unsafe class DirectXGpuSubmissionFence : GpuBatchedSubmissionFence
 
     /// <summary>Creates a reusable submission fence on the caller-owned device.</summary>
     /// <param name="device">The device, retained by the caller until the fence is disposed.</param>
+    /// <param name="name">The owner and slot whose submission the fence covers.</param>
     /// <exception cref="DirectXException">An event could not be created.</exception>
-    public DirectXGpuSubmissionFence(ID3D12Device* device) {
+    public DirectXGpuSubmissionFence(ID3D12Device* device, GpuObjectName name = default) : base(name) {
         m_device = ((nint)device);
         Renew();
         m_fenceEvent = CreateAutoResetEvent();

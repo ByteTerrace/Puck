@@ -8,6 +8,8 @@ namespace Puck.Abstractions.Gpu;
 /// a reader takes two readings on the thread whose waits it attributes and differences them. Presenter waits for the
 /// swap chain are not submission fences and are not counted here.</summary>
 public static class GpuFenceBlocking {
+    [ThreadStatic] internal static GpuBatchedSubmissionFence? Current;
+
     [ThreadStatic] private static long BlockedTicks;
     [ThreadStatic] private static long LongestTicks;
     [ThreadStatic] private static string? LongestSite;
@@ -33,18 +35,22 @@ public static class GpuFenceBlocking {
     internal static void Add(long ticks) {
         BlockedTicks += ticks;
         if ((ticks >= SiteTicks) && (ticks > LongestTicks)) {
-            (LongestTicks, LongestSite) = (ticks, SiteOf(trace: new StackTrace(fNeedFileInfo: false)));
+            (LongestTicks, LongestSite) = (ticks, SiteNow(limit: SiteFrames));
         }
     }
-    private static string SiteOf(StackTrace trace) {
-        var names = new List<string>(capacity: SiteFrames);
-
-        foreach (var frame in trace.GetFrames()) {
-            if ((frame.GetMethod() is not { DeclaringType: { } type } method) || (type.Namespace == typeof(GpuFenceBlocking).Namespace)) { continue; }
-            names.Add(item: $"{type.Name}.{method.Name}");
-            if (names.Count == SiteFrames) { break; }
+    // A stall reported from inside the native wait needs room for the backend's own stack, too.
+    internal static string SiteNow(int limit = 10) {
+        try {
+            var names = new List<string>(capacity: limit);
+            foreach (var frame in new StackTrace(fNeedFileInfo: false).GetFrames()) {
+                if ((frame.GetMethod() is not { DeclaringType: { } type } method) || (type.Namespace == typeof(GpuFenceBlocking).Namespace)) { continue; }
+                names.Add(item: $"{type.Name}.{method.Name}");
+                if (names.Count == limit) { break; }
+            }
+            return string.Join(separator: " < ", values: names);
+        } catch (Exception) {
+            // Missing stack metadata must never interrupt a live wait or prevent retirement.
+            return "unavailable";
         }
-
-        return string.Join(separator: " < ", values: names);
     }
 }

@@ -568,9 +568,9 @@ file sealed class CountingQueueSubmitter(IGpuQueueSubmitter inner, GpuWorkLedger
     public GpuQueueTimeline Timeline => inner.Timeline;
     public void AddExternalWait(GpuExternalWait wait) =>
         inner.AddExternalWait(wait: wait);
-    public IGpuSubmissionFence CreateSubmissionFence() =>
+    public IGpuSubmissionFence CreateSubmissionFence(GpuObjectName name = default) =>
         new GpuWorkCountingFence(
-            inner: inner.CreateSubmissionFence(),
+            inner: inner.CreateSubmissionFence(name),
             ledger: Ledger
         );
     public void Submit(ReadOnlySpan<nint> commandBufferHandles) {

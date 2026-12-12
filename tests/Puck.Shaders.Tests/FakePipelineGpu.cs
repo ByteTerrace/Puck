@@ -704,10 +704,10 @@ internal sealed class FakePipelineGpu : IGpuDeviceContext,
         ? new FakeReadback(gpu: this)
         : throw new NotSupportedException());
     public nint CreateSampler(GpuSamplerFilter filter = GpuSamplerFilter.Linear) => Create(kind: "sampler").Handle;
-    public IGpuSubmissionFence CreateSubmissionFence() => new FakeFence(
-        created: Create(kind: "fence"),
-        gpu: this
-    );
+    public IGpuSubmissionFence CreateSubmissionFence(GpuObjectName name = default) {
+        var created = Create(kind: "fence");
+        return m_batch is null ? new FakeFence(this, created) : new BatchFence(this, created, name);
+    }
     public IGpuSurfaceUpload CreateUpload() => throw new NotSupportedException();
     public bool TryImportFence(nint sharedHandle, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IGpuSharedFence? fence, out string refusal) {
         fence = null;
@@ -768,10 +768,18 @@ internal sealed class FakePipelineGpu : IGpuDeviceContext,
     }
     public void SetScissor(nint commandBufferHandle, GpuPixelRect rect) { }
     public void Submit(ReadOnlySpan<nint> commandBufferHandles) {
+        if (m_batch?.TryDefer(commandBufferHandles, commandBufferHandles.Length, null) == true) { return; }
         Submissions++;
         _ = Submitted(commandBufferHandles: commandBufferHandles);
     }
     public void Submit(ReadOnlySpan<nint> commandBufferHandles, IGpuSubmissionFence fence) {
+        if (fence is BatchFence batched) {
+            if (!m_batch!.TryDefer(commandBufferHandles, commandBufferHandles.Length, batched)) {
+                batched.Arm(Submitted(commandBufferHandles));
+            }
+            Submissions++;
+            return;
+        }
         if (LoseNextSubmission) { LoseNextSubmission = false; throw new DeviceLostException(message: "Injected loss before submission."); }
         if (RefuseNextSubmission) { RefuseNextSubmission = false; throw new InvalidOperationException(message: "Injected pre-submit failure."); }
         if (AbandonNextSubmission && (fence is FakeFence abandoned)) {
@@ -789,18 +797,52 @@ internal sealed class FakePipelineGpu : IGpuDeviceContext,
         }
     }
     public void SubmitAndWait(ReadOnlySpan<nint> commandBufferHandles) {
+        m_batch?.Split(GpuQueueCause.Drain);
         Submissions++;
         Complete(through: Submitted(commandBufferHandles: commandBufferHandles));
     }
 
-    // The fake submits at once, so a batch only counts the frames that flushed one.
+    // Order-sensitive laws use the backends' actual hand-off and aliasing. Other laws count individual submissions.
+    private Batch? m_batch;
+    public Action<IGpuSubmissionFence>? BeforeQueue { get; set; }
+    public void BatchSubmissions() => m_batch = new Batch(this);
     public int BatchesFlushed { get; private set; }
 
-    public void BeginBatch() { }
-    public void FlushBatch() => BatchesFlushed++;
+    public void BeginBatch() => m_batch?.Begin();
+    public void FlushBatch() {
+        BatchesFlushed++;
+        m_batch?.Flush();
+    }
+
+    private sealed class Batch(FakePipelineGpu gpu) : GpuSubmissionBatch<nint> {
+        protected override void Submit(ReadOnlySpan<nint> entries, GpuBatchedSubmissionFence? owner) {
+            if (owner is not null) { gpu.BeforeQueue?.Invoke(owner); }
+            var number = gpu.Submitted(entries);
+            ((BatchFence?)owner)?.Arm(number);
+        }
+    }
+
+    private sealed class BatchFence(FakePipelineGpu gpu, Created created, GpuObjectName name) : GpuBatchedSubmissionFence(name) {
+        private long m_number;
+        public void Arm(long number) {
+            m_number = number;
+            MarkArmed();
+        }
+        protected override bool NativeSignaled() => m_number <= gpu.CompletedThrough;
+        protected override void WaitNative() {
+            Assert.True(m_number > 0, "The driver was asked to wait before submission.");
+            created.Wait();
+            gpu.Complete(m_number);
+        }
+        protected override void DrainNative() => m_number = 0;
+        protected override void DisposeNative() => created.Dispose();
+        protected override bool TrySignalNative(EventWaitHandle signal) => signal.Set();
+        protected override bool WaitNativeFor(TimeSpan slice) => throw new NotSupportedException();
+    }
     public void TransitionBuffer(nint commandBufferHandle, nint bufferHandle, GpuAccess sourceAccessMask, GpuAccess destinationAccessMask, GpuStage sourceStageMask, GpuStage destinationStageMask) => RecordBarrierIn(commandBufferHandle: commandBufferHandle, barrier: new ShaderPipelineBarrier(DestinationAccess: destinationAccessMask, DestinationStage: destinationStageMask, Kind: ShaderPipelineBarrierKind.Buffer, NewLayout: GpuImageLayout.Undefined, OldLayout: GpuImageLayout.Undefined, SourceAccess: sourceAccessMask, SourceStage: sourceStageMask), handle: bufferHandle);
     public void TransitionImageLayout(nint commandBufferHandle, nint imageHandle, GpuImageLayout oldLayout, GpuImageLayout newLayout, GpuAccess sourceAccessMask, GpuAccess destinationAccessMask, GpuStage sourceStageMask, GpuStage destinationStageMask) => RecordImageBarrier(commandBufferHandle: commandBufferHandle, imageHandle: imageHandle, barrier: new ShaderPipelineBarrier(DestinationAccess: destinationAccessMask, DestinationStage: destinationStageMask, Kind: ShaderPipelineBarrierKind.Image, NewLayout: newLayout, OldLayout: oldLayout, SourceAccess: sourceAccessMask, SourceStage: sourceStageMask));
     public void WaitIdle() {
+        m_batch?.Split(GpuQueueCause.Drain);
         WaitIdleCount++;
         Record(text: "device drain");
         Complete(through: m_submitted);
@@ -946,6 +988,7 @@ internal sealed class FakePipelineGpu : IGpuDeviceContext,
         private readonly Queue<(ulong Value, long Submission)> m_checkpoints = new();
         private ulong m_completed;
 
+        protected override void BeforeCheckpoint() => gpu.m_batch?.Split(GpuQueueCause.QueueDoor);
         protected override void Signal(ulong value) => m_checkpoints.Enqueue((value, gpu.SubmissionsMade));
 
         protected override ulong ReadCompleted() {

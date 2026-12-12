@@ -34,11 +34,13 @@ public sealed class VulkanGpuQueueSubmitter(IVulkanDeviceContext deviceContext, 
     private bool Defers(ReadOnlySpan<nint> commandBufferHandles, VulkanGpuSubmissionFence? fence) {
         bool deferred;
 
+        var batch = deviceContext.LogicalDevice.Batch;
+        batch.RequireWritable();
         fence?.RequireDrained();
         try {
-            deferred = deviceContext.LogicalDevice.Batch.TryDefer(commandBuffers: commandBufferHandles, fence: fence, waitSemaphores: WaitSemaphores, waitValues: WaitValues);
+            deferred = batch.TryDefer(commandBuffers: commandBufferHandles, fence: fence, waitSemaphores: WaitSemaphores, waitValues: WaitValues);
         } catch {
-            m_waitCount = 0;
+            ClearWaitsAfter(commandBufferHandles);
 
             throw;
         }
@@ -70,6 +72,7 @@ public sealed class VulkanGpuQueueSubmitter(IVulkanDeviceContext deviceContext, 
         }
         if (GpuQueueWork.Process.Waits(reached: wait.IsReached)) { return; }
 
+        deviceContext.LogicalDevice.Batch.RequireWritable();
         if (m_waitCount == m_waitSemaphores.Length) {
             var capacity = Math.Max(
                 val1: 4,
@@ -91,13 +94,14 @@ public sealed class VulkanGpuQueueSubmitter(IVulkanDeviceContext deviceContext, 
         ++m_waitCount;
     }
     /// <inheritdoc/>
-    public IGpuSubmissionFence CreateSubmissionFence() {
+    public IGpuSubmissionFence CreateSubmissionFence(GpuObjectName name = default) {
         // The queue submitter is not behind the services' door, so its creations hold the device themselves.
         using var hold = deviceContext.HoldDevice();
 
         return new VulkanGpuSubmissionFence(
             device: deviceContext.LogicalDevice.Commands,
-            frameSynchronizationApi: frameSynchronizationApi
+            frameSynchronizationApi: frameSynchronizationApi,
+            name: name
         );
     }
     /// <inheritdoc/>
@@ -131,11 +135,7 @@ public sealed class VulkanGpuQueueSubmitter(IVulkanDeviceContext deviceContext, 
         var vkFence = ((VulkanGpuSubmissionFence)fence);
 
         if (Defers(commandBufferHandles: commandBufferHandles, fence: vkFence)) { return; }
-        vkFence.RequireDrained();
         try {
-            // An empty fenced submission still completes all work submitted before it; a split that fails leaves the
-            // fence abandoned below, since the checkpoint it asked for never reached the queue.
-            if (commandBufferHandles.IsEmpty) { logicalDevice.Batch.Split(cause: GpuQueueCause.EmptyFence); }
             queueSubmitter.Submit(
                 commandBufferHandles: commandBufferHandles,
                 device: logicalDevice.Commands,
@@ -190,7 +190,7 @@ internal sealed class VulkanGpuSubmissionFence : GpuBatchedSubmissionFence {
 
     private nint m_fenceHandle;
 
-    internal VulkanGpuSubmissionFence(VulkanDeviceCommands device, IVulkanFrameSynchronizationApi frameSynchronizationApi) {
+    internal VulkanGpuSubmissionFence(VulkanDeviceCommands device, IVulkanFrameSynchronizationApi frameSynchronizationApi, GpuObjectName name) : base(name) {
         m_device = device;
         m_frameSynchronizationApi = frameSynchronizationApi;
         m_frameSynchronizationApi.CreateFence(
