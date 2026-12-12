@@ -354,13 +354,13 @@ template tideStructureMast(label, foot, height, bottom, top, bays, bar, material
   let tilt = arcTangent2(lean, height)
   let fit = maximum(slant / 2, bottom + bar) + 0.02
   let reach = (bottom + top) / 2
-  let face = tideStructureMastFace(slant, bottom, top, bays, bar, fit)
+  let mastFace = tideStructureMastFace(slant, bottom, top, bays, bar, fit)
   shape Prism $"{label}-face-z" {
     material: material
     position: foot + [0, height / 2, reach]
     rotation: rotate([1, 0, 0], (0 - tilt) * 1rad)
     scale [fit, fit, bar * 0.8]
-    profile: face
+    profile: mastFace
     domain [tideStructureMirrorZ(foot[2])]
     group: group
     parent: parent
