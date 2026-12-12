@@ -445,19 +445,22 @@ struct SdfShadowReceiver {
     float clearance;
 };
 
-void sdfMeshShadowBuildReceiver(uint cascade, float3 surfacePoint, float3 face, out SdfShadowReceiver r, out SdfShadowBlock block) {
-    float4 parameters = passGroup.meshShadowParameters;
+struct SdfShadowProjection {
+    uint cascade;
+    float facing;
+    float texelWorld;
+    float2 plane;
+    float depth;
+};
+
+void sdfMeshShadowBuildReceiver(SdfShadowProjection projection, float3 face, out SdfShadowReceiver r, out SdfShadowBlock block) {
+    uint cascade = projection.cascade;
     uint side = puckComponent(passGroup.meshShadowTexels, cascade);
     float texels = float(side);
     SdfMeshCascade c = sdfMeshCascadeAt(cascade);
-    float facing = dot(face, c.forward);
+    float facing = projection.facing;
     bool exit = (facing > 0.0);
-    float texelWorld = ((2.0 * c.halfHeight) / texels);
-    float3 biased = (surfacePoint + ((exit ? -c.forward : face) * (parameters.y * texelWorld)));
-    float2 plane;
-    float depth;
-
-    sdfMeshCascadeProject(c, biased, plane, depth);
+    float texelWorld = projection.texelWorld;
 
     uint opticalWords = 0u, opticalStride;
     if (cascade == 0u) { meshShadowNearOptical.GetDimensions(opticalWords, opticalStride); }
@@ -475,8 +478,8 @@ void sdfMeshShadowBuildReceiver(uint cascade, float3 surfacePoint, float3 face, 
     r.side = side;
     r.optical = optical;
     r.exit = exit;
-    r.texel = sdfMeshCascadeTexel(plane, texels);
-    r.receiver = (depth - parameters.x);
+    r.texel = sdfMeshCascadeTexel(projection.plane, texels);
+    r.receiver = (projection.depth - passGroup.meshShadowParameters.x);
     r.gradient = (float2((-lightNormal.x * c.aspect), lightNormal.y) * (texelWorld / lightNormal.z));
     r.texelWorld = texelWorld;
     r.slope = puckComponent(passGroup.meshShadowSlopes, cascade);
@@ -510,12 +513,13 @@ void sdfMeshShadowBuildReceiver(uint cascade, float3 surfacePoint, float3 face, 
     r.clearance *= own;
 }
 
-bool sdfMeshShadowSelectCascade(float3 surfacePoint, float3 face, uint role, out uint answeringCascade, out float coverage) {
+// Only the first valid projection feeds the receiver. Later valid entries can still raise the coverage.
+bool sdfMeshShadowSelectCascade(float3 surfacePoint, float3 face, uint role, out SdfShadowProjection projection, out float coverage) {
     float4 parameters = passGroup.meshShadowParameters;
     bool answered = false;
     uint count = min(passGroup.meshShadowCount, SDF_MESH_SHADOW_ENTRIES);
 
-    answeringCascade = SDF_MESH_SHADOW_ENTRIES;
+    projection = (SdfShadowProjection)0;
     coverage = 0.0;
 
     [loop]
@@ -526,7 +530,8 @@ bool sdfMeshShadowSelectCascade(float3 surfacePoint, float3 face, uint role, out
         uint side = puckComponent(passGroup.meshShadowTexels, cascade);
         float texels = float(side);
         SdfMeshCascade c = sdfMeshCascadeAt(cascade);
-        bool exit = (dot(face, c.forward) > 0.0);
+        float facing = dot(face, c.forward);
+        bool exit = (facing > 0.0);
         float texelWorld = ((2.0 * c.halfHeight) / texels);
         float3 biased = (surfacePoint + ((exit ? -c.forward : face) * (parameters.y * texelWorld)));
         float2 plane;
@@ -540,7 +545,11 @@ bool sdfMeshShadowSelectCascade(float3 surfacePoint, float3 face, uint role, out
         coverage = max(coverage, saturate(((0.97 - max(abs(plane.x), abs(plane.y))) * (0.5 * texels)) / SdfMeshShadowBandTexels));
         if (!answered) {
             answered = true;
-            answeringCascade = cascade;
+            projection.cascade = cascade;
+            projection.facing = facing;
+            projection.texelWorld = texelWorld;
+            projection.plane = plane;
+            projection.depth = depth;
         }
         if (coverage >= 1.0) {
             break;
@@ -809,11 +818,11 @@ float sdfMeshShadowFilter(uint2 pixel, SdfShadowReceiver r, float filterTexels, 
 // filters over it (`filtered`). A point no entry of the role holds is fully visible with no coverage.
 float sdfSurfaceShadowAnswer(uint2 pixel, float3 surfacePoint, float3 face, uint role, uint searchTaps, uint filterTaps, float contactTexels,
     out float coverage, out float3 transmitted, out bool filtered) {
-    uint cascade;
+    SdfShadowProjection projection;
 
     transmitted = float3(1.0, 1.0, 1.0);
     filtered = false;
-    if (!sdfMeshShadowSelectCascade(surfacePoint, face, role, cascade, coverage)) {
+    if (!sdfMeshShadowSelectCascade(surfacePoint, face, role, projection, coverage)) {
         return 1.0;
     }
 
@@ -821,7 +830,7 @@ float sdfSurfaceShadowAnswer(uint2 pixel, float3 surfacePoint, float3 face, uint
     SdfShadowBlock block;
     float maxFilterTexels;
 
-    sdfMeshShadowBuildReceiver(cascade, surfacePoint, face, r, block);
+    sdfMeshShadowBuildReceiver(projection, face, r, block);
 
     uint shadowClass = sdfMeshShadowClass(block, r.c, r.side, r.texel, r.receiver, r.gradient, r.texelWorld, r.slope, r.cone, r.clearance,
         contactTexels, r.optical, maxFilterTexels);
