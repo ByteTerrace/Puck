@@ -362,6 +362,10 @@ uint sdfViewsEdgesWord(SdfPixel p) {
             sdfViewsEdgeEntryAt(p.view, origin, invDims, occluded.y)) : 0.0));
 }
 
+// A hit's positive curvature in the half-precision representation shared by the edge search and rate gate.
+uint sdfViewsEdgeCurvature(uint record) {
+    return f32tof16(max(f16tof32(sdfVisibilityRecordBuffer[record + SdfVisibilityShadingWord] & 0xFFFFu), 0.0)) & 0x7FFFu;
+}
 // The edge search: loads the group's tile from the visibility records, seeds it (every pair of neighbouring entries,
 // once, into the masks of its row or its column), and returns a hit's edges as their record word (sdfViewsEdgesWord),
 // SdfViewsEdgesNone for a lane that is no hit. Every lane of the group calls it, a lane past the render extent included,
@@ -387,7 +391,7 @@ uint sdfViewsSearchEdges(SdfPixel p, bool hit) {
                 float t = asfloat(sdfVisibilityRecordBuffer[record + SdfVisibilityTWord]);
                 uint normal = sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord];
                 // The curvature's half with its sign and a NaN cleared, as max(curvature, 0) clears them.
-                uint curvature = (f32tof16(max(f16tof32(sdfVisibilityRecordBuffer[record + SdfVisibilityShadingWord] & 0xFFFFu), 0.0)) & 0x7FFFu);
+                uint curvature = sdfViewsEdgeCurvature(record);
                 uint2 keys = sdfVisibilityEdgeKeys(record);
 
                 // A miss records the far distance.

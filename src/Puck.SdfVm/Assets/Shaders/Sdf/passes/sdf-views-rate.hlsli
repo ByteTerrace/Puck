@@ -202,6 +202,24 @@ static const uint SdfViewsRateOwnFailed = 7u;
 static const uint SdfViewsRateNeighbours = 13u;
 static const uint SdfViewsRateQuarter = 14u;
 
+// The survey still proves every pixel in the tile belongs to its own draw. Only the comparison
+// between tiles can cross draws, where the edge search sees a continuous object.
+SdfViewsEdgeEntry sdfViewsRateAnchor(SdfPixel own, uint2 pixel, float2 invDims) {
+    uint record = worldVisibilityRecord(pixel, own.viewIndex);
+    SdfViewsEdgeEntry entry;
+    entry.t = asfloat(sdfVisibilityRecordBuffer[record + SdfVisibilityTWord]);
+    entry.ray = cameraRayDirection(own.view, (float2(pixel) + 0.5) * invDims);
+    entry.face = float4(sdfVisibilityUnpackNormal(sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord]), 0.0);
+    if (sdfViewsReuseHistory()) {
+        entry.keys = sdfVisibilityEdgeKeys(record);
+        entry.face.w = f16tof32(sdfViewsEdgeCurvature(record));
+    } else {
+        entry.keys = uint2(sdfVisibilityRecordBuffer[record + SdfVisibilityIdentityWord],
+            sdfVisibilityRecordBuffer[record + SdfVisibilityMaterialWord] & SdfVisibilityMaterialMask);
+    }
+    return entry;
+}
+
 uint sdfViewsRateVerdictOf(SdfPixel own) {
     if (!sdfViewsRateDecides(own.viewMode)) { return SdfViewsRateDisabled; }
     if (!sdfShadeQuarterRecorded()) { return SdfViewsRatePlan; }
@@ -211,32 +229,30 @@ uint sdfViewsRateVerdictOf(SdfPixel own) {
     if ((((passGroup.historyFrames + index.x) + (3u * index.y)) % SDF_TEMPORAL_PERIOD) == 0u) { return SdfViewsRateTurn; }
 
     uint2 tileOrigin = (own.pixel - (own.pixel % SDF_VISIBILITY_GROUP_EDGE));
-    uint record = worldVisibilityRecord(tileOrigin, own.viewIndex);
-    float2 invDims = (1.0 / float2(worldViewDims(own.view)));
-    uint2 anchorKeys = uint2(sdfVisibilityRecordBuffer[record + SdfVisibilityIdentityWord],
-        (sdfVisibilityRecordBuffer[record + SdfVisibilityMaterialWord] & SdfVisibilityMaterialMask));
-    float3 anchorPoint = (own.rayOrigin + (cameraRayDirection(own.view, ((float2(tileOrigin) + 0.5) * invDims))
-        * asfloat(sdfVisibilityRecordBuffer[record + SdfVisibilityTWord])));
-    float3 anchorNormal = sdfVisibilityUnpackNormal(sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord]);
     uint survey = sdfViewsRateTiles[sdfViewsRateTileWord(own.viewIndex, sdfShadeTileOf(tileOrigin))];
     if ((survey & SdfViewsRateStill) == 0u) { return SdfViewsRateOwnFailed + (survey >> 3u); }
+
+    float2 invDims = (1.0 / float2(dims));
+    SdfViewsEdgeEntry anchor = sdfViewsRateAnchor(own, tileOrigin, invDims);
+    float3 anchorPoint = own.rayOrigin + anchor.ray * anchor.t;
     bool neighbours = true;
 
-    [unroll]
-    for (uint neighbour = 0u; (neighbour < 9u); neighbour++) {
+    [unroll] for (uint neighbour = 0u; neighbour < 9u; neighbour++) {
         if (neighbour != 4u) {
-            uint2 pixel = ((tileOrigin + (uint2((neighbour % 3u), (neighbour / 3u)) * SDF_VISIBILITY_GROUP_EDGE)) - SDF_VISIBILITY_GROUP_EDGE);
-            uint at = worldVisibilityRecord(pixel, own.viewIndex);
-            uint2 keys = uint2(sdfVisibilityRecordBuffer[at + SdfVisibilityIdentityWord],
-                (sdfVisibilityRecordBuffer[at + SdfVisibilityMaterialWord] & SdfVisibilityMaterialMask));
-            float3 surfacePoint = (own.rayOrigin + (cameraRayDirection(own.view, ((float2(pixel) + 0.5) * invDims))
-                * asfloat(sdfVisibilityRecordBuffer[at + SdfVisibilityTWord])));
-            float3 normal = sdfVisibilityUnpackNormal(sdfVisibilityRecordBuffer[at + SdfVisibilityNormalWord]);
-
-            // and() keeps every neighbour's reads unconditional, so none waits on the one before it.
-            neighbours = and(and(neighbours, ((sdfViewsRateTiles[sdfViewsRateTileWord(own.viewIndex, sdfShadeTileOf(pixel))] & SdfViewsRateSurface) != 0u)),
-                and((dot(normal, anchorNormal) >= SdfViewsRateAnchorFacing),
-                    sdfViewsRateSameSurface(keys, surfacePoint, normal, anchorKeys, anchorPoint, anchorNormal, own.rayOrigin, own.pixelFootprint)));
+            uint2 pixel = tileOrigin + uint2(neighbour % 3u, neighbour / 3u) * SDF_VISIBILITY_GROUP_EDGE - SDF_VISIBILITY_GROUP_EDGE;
+            SdfViewsEdgeEntry other = sdfViewsRateAnchor(own, pixel, invDims);
+            uint word = sdfViewsRateTiles[sdfViewsRateTileWord(own.viewIndex, sdfShadeTileOf(pixel))];
+            bool same;
+            if (sdfViewsReuseHistory()) {
+                // A cut suppresses seeds for that pixel alone. It cannot certify the rest of a tile.
+                same = and(((anchor.keys.y | other.keys.y) & SdfViewsEdgeCut) == 0u,
+                    sdfViewsEdgePair(own.pixelFootprint, anchor, other) == 0u);
+            } else {
+                same = sdfViewsRateSameSurface(other.keys, own.rayOrigin + other.ray * other.t, other.face.xyz,
+                    anchor.keys, anchorPoint, anchor.face.xyz, own.rayOrigin, own.pixelFootprint);
+            }
+            neighbours = and(and(neighbours, (word & SdfViewsRateSurface) != 0u),
+                and(dot(other.face.xyz, anchor.face.xyz) >= SdfViewsRateAnchorFacing, same));
         }
     }
     return neighbours ? SdfViewsRateQuarter : SdfViewsRateNeighbours;
