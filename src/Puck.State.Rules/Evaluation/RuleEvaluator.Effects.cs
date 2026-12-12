@@ -232,6 +232,7 @@ public sealed partial class RuleEvaluator {
 
                 bool delivered;
                 EffectRefusal refusal;
+                StateFenceException? withheld = null;
 
                 try {
                     delivered = Deliver(
@@ -239,11 +240,25 @@ public sealed partial class RuleEvaluator {
                         firing: (firing with { Values = ValuesOf(index: index) }),
                         refusal: out refusal
                     );
+                } catch (StateFenceException refused) {
+                    delivered = false;
+                    refusal = EffectRefusal.None;
+                    withheld = refused;
                 } finally {
                     m_host.ApplyBinding(binding: current);
                 }
 
-                if (delivered) {
+                // Past the commit nothing rewinds, so a delivery the arena refused a row to is one refused delivery:
+                // counted here, where the latch is taken, and never the committed firing's fault.
+                if (m_host.Arena.TakeFenceFault() || (withheld is not null)) {
+                    ReportRefusal(
+                        detail: (withheld?.Message ?? "a row is withheld from the readers the firing's rule decides for"),
+                        effect: arm.Describe,
+                        refusal: RuleEffectRefusal.WithheldFromAudience,
+                        ruleName: ruleName,
+                        tick: tick
+                    );
+                } else if (delivered) {
                     applied |= arm.SubmitsMutation;
                 } else {
                     ReportRefusal(

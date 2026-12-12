@@ -62,6 +62,7 @@ public sealed partial class RuleEvaluator {
         var outer = EnterFence(fence: fence);
         var previous = m_groupFence;
         var applied = false;
+        var faulted = false;
         StateFenceException? refused = null;
 
         m_groupFence = fence;
@@ -71,8 +72,9 @@ public sealed partial class RuleEvaluator {
             refused = refusal;
         } finally {
             m_groupFence = previous;
+            faulted = LeaveFence(entered: true, outer: outer);
         }
-        if (LeaveFence(entered: true, outer: outer) || (refused is not null)) {
+        if (faulted || (refused is not null)) {
             ReportRefusal(
                 detail: (refused?.Message ?? $"a row is withheld from the readers of {fence.Name}"),
                 effect: $"group '{group.Name}'",

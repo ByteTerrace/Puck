@@ -24,7 +24,21 @@ public sealed partial class StateArena {
     public bool TryReadMoves(ref long place, List<int> into) {
         ArgumentNullException.ThrowIfNull(argument: into);
 
+        var from = into.Count;
+
         if (m_rowVersions.TryReadMoves(into: into, place: ref place)) {
+            // A fenced arena hands over the moves of the rows its fence admits alone.
+            if (m_admitted is { } admitted) {
+                var kept = from;
+
+                for (var index = from; (index < into.Count); index++) {
+                    if (Puck.Maths.BitWords.Contains(index: into[index], words: admitted)) {
+                        into[kept++] = into[index];
+                    }
+                }
+                into.RemoveRange(count: (into.Count - kept), index: kept);
+            }
+
             return true;
         }
 
@@ -109,7 +123,7 @@ public sealed partial class StateArena {
     // moves a rule schedule follows hear the same thing. Only a Cell move names a key to the carrier; every other kind
     // marks it whole, and carries its member key, if any, to the move readers alone.
     private void NoteChange(int row, ArenaCellMoveKind kind, CellKey key = default) {
-        ChangedKeys.Mark(row: row, key: ((kind == ArenaCellMoveKind.Cell) ? key.Ordinal : -1));
+        m_changedKeys.Mark(row: row, key: ((kind == ArenaCellMoveKind.Cell) ? key.Ordinal : -1));
         if ((m_cellMoves is not { } moves) || (((uint)row) >= ((uint)m_cellMoveWatched.Length)) || !m_cellMoveWatched[row]) {
             return;
         }
@@ -125,7 +139,7 @@ public sealed partial class StateArena {
     }
     // Every version restarts at once (adoption of a rebuilt store): every reader must take every row as moved.
     private void ResetRowVersions(ulong version) {
-        ChangedKeys.Clear();
+        m_changedKeys.Clear();
         for (var row = 0; row < m_layout.RowCount; row++) { MarkDisclosureRow(row); }
         // The rows' declarations and the catalog's zones may be another store's now, which no row's columns describe.
         PolicyGeneration++;

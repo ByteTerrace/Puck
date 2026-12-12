@@ -129,14 +129,17 @@ public sealed partial class RuleEvaluator {
 
         var outer = EnterFence(fence: fence);
         var moved = false;
+        var faulted = false;
         StateFenceException? refused = null;
 
         try {
             moved = Sweep(index: index, kind: kind, list: list, stepTicks: stepTicks, whole: out whole);
         } catch (StateFenceException refusal) {
             refused = refusal;
+        } finally {
+            faulted = LeaveFence(entered: true, outer: outer);
         }
-        if (LeaveFence(entered: true, outer: outer) || (refused is not null)) {
+        if (faulted || (refused is not null)) {
             NoteWithheldVisit(refusal: refused, rule: rule);
             list.MarkNamed(name: rule.Name);
             whole = true;

@@ -70,10 +70,10 @@ namespace Puck.State;
 /// what it runs and is priced by it.</param>
 /// <param name="Audience">The row listing the readers the rule decides for (a seat's audience row, which private rows name
 /// as their <c>readersFrom</c>), or <see langword="null"/> for a rule that decides for the authority. A rule that plays a
-/// seat's part (a computer at an empty chair) names that seat's row, and the compiler refuses any read whose row withholds
-/// from a reader the named row lists (<see cref="RuleRefusal.ReadsPastAudience"/>): a public row and a row private to the
-/// same readers are read, a row private to anyone else is not. A family name pairs each binding of a sweep over a row
-/// family with the member at its family index, so a sweep over every table reads each table's private rows for that
+/// seat's part (a computer at an empty chair) names that seat's row, and the rule is served, to read or to write, only rows
+/// every reader the named row lists may read (<see cref="RuleRefusal.ReadsPastAudience"/>): a public row and a row private
+/// to the same readers, never a row private to anyone else. A family name pairs each binding of a sweep over a row
+/// family with the member at its family index, so a sweep over every table is served each table's private rows for that
 /// table's seat alone.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public record Rule(

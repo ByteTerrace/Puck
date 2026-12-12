@@ -678,7 +678,8 @@ public sealed partial class StateArena {
                 index: entry.Index
             );
 
-            if ((row >= 0) && !rows[row]) {
+            // A fenced arena flags the rows its fence admits alone, as every feed of it does.
+            if ((row >= 0) && !rows[row] && ((m_admitted is not { } admitted) || BitWords.Contains(index: row, words: admitted))) {
                 rows[row] = true;
                 written?.Add(item: row);
             }
@@ -935,7 +936,15 @@ public sealed partial class StateArena {
 
     /// <summary>The committed key changes carried with <see cref="CopyChangedRows"/>. Cleared by that method when
     /// it consumes a publication; a caller needing the keys copies them before consuming the rows.</summary>
-    public ArenaChangedKeys ChangedKeys { get; } = new();
+    public ArenaChangedKeys ChangedKeys {
+        get {
+            // The carrier names every row's changed keys, so a fenced arena hands it to no one.
+            AdmitStore();
+
+            return m_changedKeys;
+        }
+    }
+    private readonly ArenaChangedKeys m_changedKeys = new();
 
     /// <summary>Gets a counter that moves on every committed change to a row beyond a held cell's value, clock,
     /// behaviour or observation stamp: its members, their order, a cursor, a cell's audience.</summary>
@@ -957,11 +966,12 @@ public sealed partial class StateArena {
 
     /// <summary>Copies rows reached by committed journal positions, and optionally clears the delivery marks.</summary>
     public void CopyChangedRows(Span<bool> rows, bool clear = false) {
+        AdmitStore();
         for (var i = 0; (i < Math.Min(val1: rows.Length, val2: m_deliveryRows.Length)); i++) {
             rows[i] |= m_deliveryRows[i];
             if (clear) { m_deliveryRows[i] = false; }
         }
-        if (clear) { ChangedKeys.Clear(); }
+        if (clear) { m_changedKeys.Clear(); }
     }
 
     // Reverse-walks the closing scope so the last entry seen for a position is the first write to it, whose

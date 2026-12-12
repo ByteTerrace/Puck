@@ -683,15 +683,18 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
 
         var outer = ((fence is null) ? null : EnterFence(fence: fence));
         var outcome = RuleOutcome.Faulted;
+        var faulted = false;
         StateFenceException? refused = null;
 
         try {
             outcome = VisitRule(applied: out applied, bindings: bindings, latch: latch, rule: rule, stepTicks: stepTicks);
         } catch (StateFenceException refusal) {
             refused = refusal;
+        } finally {
+            // Whatever ends the visit, the arena is left as the door found it.
+            faulted = LeaveFence(entered: (fence is not null), outer: outer);
         }
-
-        if (LeaveFence(entered: (fence is not null), outer: outer) || (refused is not null)) {
+        if (faulted || (refused is not null)) {
             NoteWithheldVisit(refusal: refused, rule: rule);
             outcome = RuleOutcome.Faulted;
         }
@@ -861,7 +864,8 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     public RuleOutcome EvaluateOnce(CompiledRule rule, RuleLatch latch, RuleLatch.RuleState state, LatchKey binding, ulong stepTicks, out bool applied) {
         ArgumentNullException.ThrowIfNull(argument: rule);
 
-        var fence = FenceOf(rule: rule, member: BoundMember(rule: rule));
+        // A rule that decides for no audience, outside a group that does, pays nothing here.
+        var fence = (((rule.Audience is null) || (m_groupFence is not null)) ? null : FenceOf(rule: rule, member: BoundMember(rule: rule)));
 
         if ((fence is null) && (m_groupFence is null)) {
             m_host.BeginRuleEvaluation();
@@ -873,6 +877,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
 
         var outer = ((fence is null) ? null : EnterFence(fence: fence));
         var outcome = RuleOutcome.Faulted;
+        var faulted = false;
         StateFenceException? refused = null;
 
         applied = false;
@@ -884,8 +889,9 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         } finally {
             m_host.EndRuleEvaluation();
             m_anyRerun |= m_rerun;
+            faulted = LeaveFence(entered: (fence is not null), outer: outer);
         }
-        if (LeaveFence(entered: (fence is not null), outer: outer) || (refused is not null)) {
+        if (faulted || (refused is not null)) {
             applied = false;
             outcome = Withheld(binding: binding, latch: latch, refusal: refused, rule: rule, state: state);
         }

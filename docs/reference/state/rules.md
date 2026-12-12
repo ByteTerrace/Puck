@@ -184,7 +184,7 @@ refusal inside the rule, such as `gate`, `locals[0]`, or
 | `ReduceChannelMalformed`, `SymmetryChannelMalformed`, `ArgRowNotKeyed` | A malformed reserved channel, or a key-yielding read over an unkeyed row. |
 | `ZoneTableMalformed` | An empty zone table, an entry that isn't an ordered zone, entries over different token domains or kinds, or `forEach: $zones` with no table. |
 | `BodiesUnserved` | `forEach: $bodies` against a document that declares no bodies. |
-| `ReadsPastAudience`, `AudienceUnknown` | A rule declaring `audience:` reads a row withheld from the readers that row lists, or names no declared row or family ([Decide for a seat](#decide-for-a-seat)). |
+| `ReadsPastAudience`, `AudienceUnknown` | A rule declaring `audience:` reads or writes a row withheld from the readers that row lists, or names no declared row or family ([Decide for a seat](#decide-for-a-seat)). |
 | `RuleGroupMalformed` | A malformed rule group or undo declaration. |
 | `IrreversibleResultRead` | A later effect reads what an irreversible arm writes. |
 | `Vector…` | A vector operand, mix, filter, or destination refused; see [Vectors and embedding spaces](vectors.md). |
@@ -404,25 +404,30 @@ rule "computer-weigh" {
 }
 ```
 
-The compiler judges every row the rule reads, its gate, locals, effects, sweep
-and a world rule's decision included, against the readers that row lists
-(`RuleAudience.Require`): a public row and a row private to the same readers are
-read, and a row private to anyone else is refused with `ReadsPastAudience`.
+While a binding of the rule is evaluated, the arena serves it only rows the
+readers that row lists may read (`ArenaFence`): a public row and a row private
+to the same readers are served, for reading and for writing alike, and a row
+private to anyone else is not. A row is judged by its declaration, with every
+ordered zone containing its tokens and the token domain it is keyed over, and a
+row whose cells may carry visibility of their own is withheld. The rule's own
+working rows take the seat's audience too, since an authority-only row
+withholds from the seat, and a rule that must leave something where its
+audience cannot read writes a row its audience can and lets a rule with no
+audience carry it on.
+
 Naming a family pairs each binding with the member at its family index, so one
-rule sweeping every table reads each table's private rows for that table's seat
-alone; a read of a named row, or of a member by a literal or computed index, is
-judged against every member. A family audience needs a rule sweeping a family
-whose every index it covers, and the audience row must be a Text row. Every
-ordered zone containing a read row's tokens is judged too, and a row declaring
-cell visibility is refused. A rule with `maxFirings`, or one in a rule group, is
-judged with every binding resting on every read, and a group member also on the
-group's trigger and its other members' reads. A row the rule writes is judged
-as a read whenever the write can refuse on what the row holds (an add, a text
-edit, a remove, a new cell in a keyed row, a draw, a transform), since the
-refusal would tell the rule what the row holds; replacing a slot row's value is
-the one write a row the audience cannot read takes. The rule's own working
-rows take the seat's audience too, since an authority-only row withholds from
-the seat
+rule sweeping every table is served each table's private rows for that table's
+seat alone; a row named outright, or a member reached by a literal or computed
+index, must be readable by every member. A family audience needs a rule
+sweeping a family whose every index it covers, and the audience row must be a
+Text row. A rule with `maxFirings` runs every binding under the readers of
+every member, and a rule group any member of which declares an audience runs
+whole under its members' readers: its trigger, its undo rows and every member.
+
+The compiler refuses, with `ReadsPastAudience`, every reach past the audience
+the compiled rule shows (`RuleAudience.Require`). A reach it does not show is
+refused by the arena when the binding makes it: the evaluation decides nothing,
+its firing rewinds, and the ledger counts `WithheldFromAudience`
 ([the decision](../../decisions/state-and-language.md#a-rule-that-plays-for-a-reader-reads-as-that-reader)).
 
 ## Choose Level or Edge
@@ -962,6 +967,7 @@ rule does something you don't expect, start from the stage:
 | Mutation | `MutationRejected` or a host's own category | The row's envelope and capacity, authority, and transform requirements. |
 | After commit | `IrreversibleArmFailed` | The host that delivers the arm. |
 | Groups | `GroupPassCeiling` | A fixpoint that didn't settle; see [Rule groups and turn undo](rule-groups.md). |
+| Audience | `WithheldFromAudience` | The row the detail names, and the rule's `audience:`; see [Decide for a seat](#decide-for-a-seat). |
 | Unexpected firing or silence | The rule's trace and its latch | Rule order, the bound key, zone selections, and `Edge` versus `Level`. |
 
 ## Trace a rule and read the refusal ledger
@@ -1003,7 +1009,7 @@ latest tick, rule, effect, and detail. A host that implements
 `Level` rule refusing every tick never becomes an unbounded stream. The
 evaluator's own categories are `RuleEffectRefusal` members:
 `Arithmetic`, `MutationRejected`, `IrreversibleArmFailed`, `GroupPassCeiling`,
-and `JournalCeiling`. The vector transforms report their data-dependent
+`JournalCeiling`, and `WithheldFromAudience`. The vector transforms report their data-dependent
 refusals, `VectorMixZero` and `VectorMeanEmpty`, with the same enum. A host that serves no arm of an effect's kind
 reports `StateEffectRefusal.ArmUnbound`. `ExpressionFault` names why an
 expression failed: `Domain`, `Forever`, or `Absent`.
