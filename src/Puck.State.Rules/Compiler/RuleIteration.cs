@@ -19,7 +19,9 @@ public abstract record RuleIteration(int Capacity) {
     /// <see cref="CellKeyTable.TryResolveIndex(long, out CellKey)"/> gives that index), bound in ascending index order. A due list then
     /// visits such a sweep per body, as it visits <c>forEach: $bodies</c>: a move of one body's fact, or of the cell a
     /// body's key names, reaches that body's binding alone, and a move of the set itself (<see cref="TrySchedule"/>)
-    /// reaches the bodies that joined or left it.</summary>
+    /// reaches the bodies that joined or left it. A due list tells who joined or left by body index alone, so such a
+    /// source names each binding's lifetime by its index too: <see cref="Generation"/> answers one value for every
+    /// key.</summary>
     public virtual bool BindsBodies => false;
     /// <summary>Gets a value indicating whether the sweep binds only events that arrived this tick, each for the one
     /// tick that admitted it: the set is empty on a tick at rest, and one event adds one binding, so the work sheet

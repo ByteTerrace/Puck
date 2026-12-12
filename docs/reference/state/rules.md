@@ -1083,6 +1083,7 @@ decisions](../../decisions/state-and-language.md).
 | `RuleEvaluator`, `RuleOutcome`, `IRuleOwner` | `Puck.State.Rules` | Evaluation. |
 | `RuleEvaluation`, `RuleExpressions`, `RuleReads` | `Puck.State.Rules` | The shared read side: gate folding and value sources, expression evaluation, and key resolution and cell reads. |
 | `RuleLatch`, `LatchKey` | `Puck.State.Rules` | Edge history and scheduler caches. |
+| `RuleSchedule`, `SweepSet`, `FactRead` | `Puck.State.Rules`, `Puck.State` | What a rule's verdicts and a sweep's bindings depend on, which the scheduler keeps a verdict by and wakes a rule from. |
 | `RuleTraceEvaluation`, `RuleRuntimeDiagnostic`, `IRuleRefusalSink` | `Puck.State.Rules` | Tracing and the refusal ledger. |
 | `RuleEffectRefusal` | `Puck.State` | Runtime refusal categories. |
 | `ExpressionFault` | `Puck.State` | Why an expression failed. |
