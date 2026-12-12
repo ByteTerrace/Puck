@@ -208,8 +208,14 @@ public sealed partial class WorldScreenBinder {
 
         var nested = new List<RenderGraphInstance>();
 
-        foreach (var screens in m_feeds.Select(selector: static feed => feed.Nested).OfType<WorldNestedScreens<SessionFeed>>().Concat(second: InfinityLevels())) {
-            foreach (var source in screens.Sources) {
+        foreach (var feed in m_feeds) { AddSources(feed.Nested); }
+        foreach (var entry in InfinityEntries()) { AddSources(entry.Screens); }
+        m_nestedSources = nested;
+
+        void AddSources(WorldNestedScreens<SessionFeed>? screens) {
+            if (screens is null) { return; }
+            for (var index = 0; index < screens.Sources.Count; index++) {
+                var source = screens.Sources[index];
                 if (
                     !WorldSourceInstances.Holds(
                         instances: Mappings.Sources.Instances,
@@ -224,8 +230,6 @@ public sealed partial class WorldScreenBinder {
                 }
             }
         }
-
-        m_nestedSources = nested;
     }
 
     /// <summary>Describes every level the presentation nests, one segment each: the nesting depth, then each world seats
