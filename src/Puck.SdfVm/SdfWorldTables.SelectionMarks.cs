@@ -6,8 +6,8 @@ using Puck.Hosting.Jobs;
 namespace Puck.SdfVm;
 
 // What the raster passes selected of the staged draws, read back from their GPU selection (SdfMeshOcclusion): every
-// SelectionMarkFrames stages of a pass its kernel marks each draw a phase emitted a command for with the level it draws,
-// and the marks land here once the node proves the slot complete. They give the triangles each pass draws by level and
+// SelectionMarkFrames stages while armed, a view counts the triangles each draw submits and a cascade marks each
+// draw's level. The marks land here once the node proves the slot complete. They give the triangles each pass draws by level and
 // by the tier its mesh was baked at, and the placed mesh bytes no pass selected within a window. A mark names a row of
 // the list it was staged under: one whose list's rows have changed since (MeshRowEpoch) names nothing and is counted
 // stale, never read as unselected.
@@ -42,15 +42,14 @@ public sealed partial class SdfWorldTables {
     // An observation is filled before publication. Only the reporting thread adds them into its own totals.
     private sealed class SelectionSummary(string part) {
         public readonly string Part = part;
-        public readonly long[] Levels = new long[MarkedLevels];
+        public readonly long[] Levels = new long[SdfKernelInterfaces.MeshLevelTriangleWords];
         public readonly long[] Tiers = new long[SdfMeshTier.Last + 2];
         public readonly long[] TierDraws = new long[SdfMeshTier.Last + 2];
         public long Draws, Pixels, SubpixelHits, UnseenDraws, UnseenTriangles;
         public bool Surveyed;
     }
 
-    // The levels a mark names apart: its value less one, the field's largest value naming every level past it.
-    private const int MarkedLevels = ((1 << SdfKernelInterfaces.MeshMarkBits) - 1);
+    // A cascade packs its levels plus one. Zero means no draw.
     private const uint MarkMask = ((1u << SdfKernelInterfaces.MeshMarkBits) - 1u);
     private const int DrawsPerMarkWord = (32 / SdfKernelInterfaces.MeshMarkBits);
 
@@ -192,7 +191,7 @@ public sealed partial class SdfWorldTables {
 
         foreach (var summary in m_selections.Values) {
             if (!parts.TryGetValue(key: summary.Part, value: out var sum)) { parts[summary.Part] = sum = new SelectionSummary(summary.Part); }
-            for (var level = 0; (level < MarkedLevels); level++) { sum.Levels[level] += summary.Levels[level]; }
+            for (var level = 0; (level < sum.Levels.Length); level++) { sum.Levels[level] += summary.Levels[level]; }
             for (var tier = 0; tier < summary.Tiers.Length; tier++) {
                 sum.Tiers[tier] += summary.Tiers[tier];
                 sum.TierDraws[tier] += summary.TierDraws[tier];

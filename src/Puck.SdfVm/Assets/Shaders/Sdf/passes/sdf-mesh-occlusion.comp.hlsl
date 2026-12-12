@@ -9,7 +9,8 @@
 //   level zero surveys the final target after both raster phases.
 // - late: one invocation a candidate. Its box is projected as the mesh vertex stage projects a vertex, and the smallest
 //   2x2 texels of a level that cover every pixel center the box can reach, a pixel past it each way, are read: the box is
-//   hidden when its nearest corner lies beyond the farthest of them. A box reaching the near plane is never hidden. The
+//   hidden when its nearest corner lies beyond the farthest of them. For a view, refine an open cell against the
+//   box's footprint and the faces that point toward the eye. A box reaching the near plane is never hidden. The
 //   visible set takes the verdict, and a visible candidate the first phase did not draw is drawn by the second phase.
 // - count, then compact: one invocation a candidate, after the early step (its phases) or the late step (the second
 //   phase), flag one below the shift naming the late one. Each group counts the commands a phase emitted in its slots;
@@ -458,23 +459,61 @@ bool sdfOcclusionOpen(uint depth, float nearest) {
     return depth == SdfOcclusionUncovered || asfloat(depth) * 1.0001 + 1.0e-3 >= nearest;
 }
 
-// A coarse cell can straddle the edge of the projected box. A gap outside the box then admits the whole mesh.
-// Only such a cell needs refinement. Cover its intersection with the box by at most 4x4 children, stopping at
-// the first inconclusive child. An interior cell's farthest sample already lies inside the box's rectangle.
-bool sdfOcclusionEdgeOpen(uint2 dims, uint level, uint2 cell, uint2 first, uint2 last, float nearest) {
+// In camera coordinates a ray at forward depth d is d * (u, v, 1). For each pair of box axes the cross
+// product gives a face normal, also for a sheared box. Orient the normal toward the box and bound the box
+// by dot(n, point) >= distance. A zero normal (a flat box) gives no restriction. Use the full support radius
+// even on the axes that the cross product should annihilate.
+float4 sdfOcclusionFace(float3 n, float3 c, float3 x, float3 y, float3 z, float margin) {
+    float middle = dot(n, c);
+    float distance = abs(middle) - sdfSelectionRadius(n, x, y, z) - dot(abs(n), margin.xxx);
+    return float4(middle < 0.0 ? -n : n, distance);
+}
+
+// The largest dot product on the cell is at one of its corners. Even there a ray stopped at the
+// cell's farthest depth must reach every supporting plane between the eye and the box. An uncovered
+// cell still rules out rays pointing away from the box. Use the same depth bias as the corner test.
+bool sdfOcclusionReaches(float4 face, float2 uv, float2 radius, float depth) {
+    float reach = dot(face.xyz, float3(uv, 1.0)) + dot(abs(face.xy), radius);
+    return !(face.w > 0.0 && max(reach, 0.0) * depth < face.w);
+}
+
+// A gap outside the box can admit a whole mesh. Cover the intersection by at most 4x4 children.
+// For larger cells also exclude the empty wedges between a sloping box and its nearest corner.
+bool sdfOcclusionCellOpen(uint2 dims, uint level, uint2 cell, uint2 first, uint2 last, float nearest,
+                          float3 center, float3 halfX, float3 halfY, float3 halfZ, ViewportData view) {
     uint shift = min(level, 2u);
     uint2 low = max(first >> (level - shift), cell << shift);
     uint2 high = min(last >> (level - shift), ((cell + 1u) << shift) - 1u);
-    if (all(high - low == (1u << shift) - 1u)) { return true; }
+    bool faces = level >= 4u;
+    if (!faces && all(high - low == (1u << shift) - 1u)) { return true; }
     uint child = level - shift;
     uint pitch = sdfOcclusionExtent(dims, child).x;
     uint base = sdfOcclusionWord(dims, child, 0u);
+    float3x3 camera = float3x3(view.right.xyz, view.up.xyz, view.forward.xyz);
+    float3 c = mul(camera, center - view.position.xyz);
+    float3 a = mul(camera, halfX);
+    float3 b = mul(camera, halfY);
+    float3 h = mul(camera, halfZ);
+    // Allow for rounding at world scale in both the vertex stage and the box transform.
+    float margin = 1.0e-5 * (length(center) + length(view.position.xyz) + length(a) + length(b) + length(h) + 1.0);
+    float4 fa = sdfOcclusionFace(cross(b, h), c, a, b, h, margin);
+    float4 fb = sdfOcclusionFace(cross(h, a), c, a, b, h, margin);
+    float4 fh = sdfOcclusionFace(cross(a, b), c, a, b, h, margin);
+    float2 lens = float2(view.up.w, -1.0) * view.right.w;
+    float2 step = 2.0 * lens / float2(dims);
+    float side = float(1u << child);
+    float2 radius = abs(step) * (0.5 * side + 1.0);
     [loop] for (uint y = low.y; y <= high.y; y++) {
         [loop] for (uint x = low.x; x <= high.x; x++) {
             uint depth;
             if (child == 0u) { depth = sdfOcclusionPixel(uint2(x, y)); }
             else { depth = sdfMeshOcclusionDepthRW[base + y * pitch + x]; }
-            if (sdfOcclusionOpen(depth, nearest)) { return true; }
+            if (!sdfOcclusionOpen(depth, nearest)) { continue; }
+            if (!faces) { return true; }
+            float2 uv = (float2(x, y) + 0.5) * side * step - lens + view.lens.yz;
+            float farthest = min(asfloat(depth) * 1.0001 + 1.0e-3, asfloat(0x7F7FFFFFu));
+            if (sdfOcclusionReaches(fa, uv, radius, farthest) && sdfOcclusionReaches(fb, uv, radius, farthest) &&
+                sdfOcclusionReaches(fh, uv, radius, farthest)) { return true; }
         }
     }
     return false;
@@ -540,7 +579,7 @@ bool sdfOcclusionMaySee(float3 center, float3 halfX, float3 halfY, float3 halfZ,
         for (uint x = a.x; (x <= b.x); x++) {
             if (sdfOcclusionOpen(sdfMeshOcclusionDepthRW[base + y * pitch + x], nearest)) {
                 if (cascade || span != SdfOcclusionDrawSpan ||
-                    sdfOcclusionEdgeOpen(dims, level, uint2(x, y), x0y0, x1y1, nearest)) { return true; }
+                    sdfOcclusionCellOpen(dims, level, uint2(x, y), x0y0, x1y1, nearest, center, halfX, halfY, halfZ, view)) { return true; }
             }
         }
     }
@@ -726,7 +765,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
         return;
     }
 
-    // One workgroup tests the consumer's portal slabs with exactly the draw test and the same pyramid.
+    // Portal slabs use the same pyramid with a wider span and keep their own sight test.
     // Four rows per screen follow the selection controls. Sight counts follow the draw phase counts.
     if (step == SDF_OCCLUSION_SIGHT_STEP) {
         uint rows;

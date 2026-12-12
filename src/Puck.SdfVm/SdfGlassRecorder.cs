@@ -90,13 +90,12 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
         LeaveView();
     }
     // The pass's detail rows (passes/sdf-glass-stage.hlsli, CSMain), each counted as steps: the tiles the list dispatched a
-    // group for and those of them that show glass, spatially served near pixels (against all pixels that need glass as
-    // texels, excluding a shown tile's passthrough pixels), far interfaces reusing the near layer's
+    // group for and those of them that show glass, spatially served near pixels, far interfaces reusing the near layer's
     // probe/light state, curved/custom far interfaces that walk lights of their own, and the screen-space mirror rays the
-    // nearest faces traced; then the glass bounds check's first out-of-range access, which a build with the check on writes
-    // (frame/sdf-glass-bounds.hlsli) and any other leaves zero.
+    // nearest faces traced, the glass bounds check's first out-of-range access (frame/sdf-glass-bounds.hlsli)
+    // and the layers shaded including starting media, with the pixels needing glass as texels.
     public IReadOnlyList<string> WorkDetails(in FrameContext context) => ShadeDetails;
-    private static readonly string[] ShadeDetails = ["tiles-listed", "tiles-shown", "spatial-pixels", "far-reused", "far-light-walks", "reflection-rays", "glass-bounds"];
+    private static readonly string[] ShadeDetails = ["tiles-listed", "tiles-shown", "spatial-pixels", "far-reused", "far-light-walks", "reflection-rays", "glass-bounds", "layers"];
     public RenderGraphPackageOutcome Record(in RenderGraphPackageRecording recording) {
         var residency = m_view.Residency;
         var tables = residency.Staged(context: recording.Context);

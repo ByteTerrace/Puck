@@ -52,6 +52,8 @@ void PSMain(MeshRasterVertex input, uint primitive : SV_PrimitiveID) {
                 materialId, input.draw, triangleIndex, relative);
             crossing = 1u;
         }
+        // FoldWork collects named rows, including the fraction of rasterized fragments that reached the sums.
+        puckCountDetail(0u, crossing, 1u, 0u, 0u, 0u);
     }
     puckCountFragmentWork(crossing, 1u);
 }

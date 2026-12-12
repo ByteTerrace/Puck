@@ -33,6 +33,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     // with their re-aimed reads (SdfWorldPackage.ReflectionOutcomes).
     public IReadOnlyList<string> WorkDetails(in FrameContext context) => m_part switch {
         SdfWorldPackage.Parts.Mesh => MeshDetails,
+        SdfWorldPackage.Parts.Glass => GlassDetails,
         SdfWorldPackage.Parts.Views => ViewDetails(),
         SdfWorldPackage.Parts.Surface => SurfaceDetails,
         SdfWorldPackage.Parts.ViewsProbes => ProbeDetails,
@@ -63,6 +64,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     // The view's selection by level before instancing, with commands as steps and triangles as texels.
     private static readonly string[] MeshDetails = Enumerable.Range(0, SdfKernelInterfaces.MeshLevelTriangleWords)
         .Select(static level => $"level{level}").ToArray();
+    private static readonly string[] GlassDetails = ["crossings"];
     // The surface pass's rate survey (SdfSurfaceRateDetail, sdf-views-rate.hlsli): the tiles it surveyed as steps and the hit
     // pixels that read the history as texels; then its occlusion jobs and its shadow jobs (SdfSurfaceAmbientDetail and
     // SdfSurfaceShadowDetail, sdf-surface-stage.hlsli): those a cell's representative took as steps and those a pixel no

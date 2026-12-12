@@ -371,7 +371,8 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
             sourceAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite | GpuAccess.IndirectCommandRead,
             sourceStageMask: GpuStage.ComputeShader | GpuStage.VertexShader | GpuStage.DrawIndirect
         );
-        recorder.ClearStorageBuffer(commandBufferHandle: commandBuffer, bufferHandle: m_storage.Counts.Buffer!.BufferHandle, sizeBytes: m_storage.Counts.Buffer!.SizeBytes);
+        // The verdicts and phase counts start at zero every frame. Only a marked stage touches the per-draw tail.
+        recorder.ClearStorageBuffer(commandBufferHandle: commandBuffer, bufferHandle: m_storage.Counts.Buffer!.BufferHandle, sizeBytes: (m_marking ? MarkedBytes(draws: m_count) : MeasuredBytes));
         Ready(buffer: m_storage.Counts.Buffer!, commandBuffer: commandBuffer, recorder: recorder, source: GpuAccess.TransferWrite, sourceStage: GpuStage.Transfer);
 
         if (!m_storage.VisibleCleared) {

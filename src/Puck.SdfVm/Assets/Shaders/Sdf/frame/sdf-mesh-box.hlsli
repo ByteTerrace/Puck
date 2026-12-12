@@ -1,6 +1,5 @@
-// A draw's world box, derived from its record and the look entry it names: the one reader of the box for the selection
-// kernel (frame/sdf-mesh-selection.hlsli) and the glass raster (passes/sdf-mesh-glass.frag.hlsl), the GPU twin of
-// SdfMeshRegion.ReadBox.
+// The selection kernel places one world box for culling, detail and the glass near-plane test. Its inputs
+// are the draw's record and the look entry it names, as in SdfMeshRegion.ReadBox.
 #ifndef FRAME_SDF_MESH_BOX_HLSLI
 #define FRAME_SDF_MESH_BOX_HLSLI
 

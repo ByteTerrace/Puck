@@ -138,8 +138,15 @@ The mesh pass then skips what the view's own depth hides
 (`SdfMeshOcclusion`). It draws in two phases: first, through a counted indirect
 draw, the draws its previous frame found visible and every draw with no box;
 then the occlusion kernel (`sdf-mesh-occlusion.comp.hlsl`) builds a pyramid of
-the farthest forward depth the first phase wrote (the target's fourth channel),
-tests each box the box cull kept against it, keeps the verdict as the next
+the farthest forward depth the first phase wrote (the target's fourth channel).
+One group reduces a 16×16 block through four levels. An uncovered pixel
+keeps its block open. The kernel tests each surviving box against at most
+four blocks. Where a block could show the box, the camera test checks up
+to 4×4 smaller blocks that overlap its footprint. For blocks at least 16
+pixels across it also checks whether any ray in each smaller block could
+reach the box's near faces before the depth limit. This keeps a gap
+beside a wall or a sloping face from admitting a whole draw.
+The kernel keeps the verdict as the next
 frame's visible set and writes the second phase's draws, the visible ones the
 first phase missed, which draw over the first's target and depth. Together the
 phases draw everything a pixel shows in the frame it shows it. Each phase keeps
@@ -1044,7 +1051,12 @@ lies wholly beyond the near plane, which no ray can start inside: its faces'
 near-plane terms cancel along every ray, so measuring from the opaque hit gives
 the same sum, its winding and material terms sum to zero and are left out, and
 a face behind the opaque hit writes nothing, so glass hidden behind a wall
-costs the raster no writes and the shading pass no tiles.
+costs the raster no writes and the shading pass no tiles. Selection classifies
+the placed box once per draw. Glass uses level zero, so its flat first-triangle
+word can carry this choice to every fragment. In the glass detail row `crossings`,
+texels count fragments and steps count crossings that reach accumulation.
+In glass-shade, divide steps by texels in `layers` for layers
+shaded per covered pixel, including starting media.
 
 If the ray begins inside a closed solid, its back faces outnumber its front
 faces. The winding and material key include faces hidden by the opaque hit,
@@ -2127,11 +2139,21 @@ level, the split a plan buys, the transition ring) is open work in
 
 ### Floors, eviction and one placement per world
 
-Every eighth stage of a raster pass marks the draws it selects with the level
-each draws, read back with the portal sight verdicts
-(`SdfWorldTables.ObserveSelectionMarks`), and `world.residency`'s selection
-line prints the triangles each pass draws by level and by tier and the placed
-mesh bytes no pass selected.
+`world.residency` arms selection marks for 128 uploads. Read it again after
+at least eight stages and completion of the marked slot. Each pass marks
+every eighth stage. The selection line aggregates the latest marks by
+pass across views (`SdfWorldTables.ObserveSelectionMarks`). It gives
+submitted triangles by level and bake tier, staged draws per tier and
+the placed bytes no pass selected. A view counts each emitted cluster at
+its own level. The mesh counter details also give commands before instancing
+as steps and triangles as texels per level.
+
+On a marked stage the opaque pass reads the final target. Its `pixels`
+count excludes misses and hits beyond the far distance. `subpixel-hits`
+counts those pixels won by triangles projecting to less than one render
+pixel of area with every vertex beyond the near plane. `unseen-draws`
+and `unseen-triangles` count submitted rows that won no pixels and all
+their triangles. Take timings outside this survey window.
 
 A group's floor is its coarsest rung. A group arriving in view with nothing to
 draw plans its floor first, starts its demanded tier once the floor lands,

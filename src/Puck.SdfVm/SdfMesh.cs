@@ -1130,10 +1130,18 @@ public static partial class SdfMeshRegion {
     /// <paramref name="destination"/>.</param>
     /// <param name="destination">The words the placement counts from.</param>
     /// <exception cref="ArgumentNullException">The hold names no mesh.</exception>
+    /// <exception cref="ArgumentException">A level or cluster would use a reserved indirect draw segment.</exception>
     public static void WriteMesh(in SdfMesh.Held held, SdfMeshRegionMesh placement, Span<uint> destination) {
         var mesh = held.Mesh;
 
         ArgumentNullException.ThrowIfNull(argument: mesh, paramName: nameof(held));
+
+        // The highest identity bit names an instanced command. The last segment below it is SdfMeshRelativeGlass.
+        const int RelativeGlass = ((1 << (31 - SdfKernelInterfaces.MeshLevelShift)) - 1);
+        var last = mesh.Levels.Count + (mesh.Clusters is { } partition ? partition.Count * partition.Levels : 0);
+        if (last >= RelativeGlass) {
+            throw new ArgumentException(message: "The mesh's levels and clusters exceed the indirect draw identity.", paramName: nameof(held));
+        }
 
         var positions = held.Positions.Span;
         var normals = held.Normals.Span;

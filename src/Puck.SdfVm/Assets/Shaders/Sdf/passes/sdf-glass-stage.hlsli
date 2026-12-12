@@ -88,6 +88,7 @@ static const uint SdfGlassTilesShownDetail = 1u;
 static const uint SdfGlassSpatialPixelsDetail = 2u;
 static const uint SdfGlassFarReusedDetail = 3u;
 static const uint SdfGlassFarLightWalksDetail = 4u;
+static const uint SdfGlassLayersDetail = 7u;
 static const uint SdfGlassSingleShadeBit = 0x10000u;
 // The factor over a layer entry's decoded distance that a light bound takes as the face's farthest place along the ray:
 // a code holds its distance to a few millionths (frame/sdf-glass.hlsli), and the face's plane along the pixel's ray lies
@@ -1087,10 +1088,11 @@ void CSMain(uint3 group : SV_GroupID, uint place : SV_GroupIndex) {
         if (gathers) {
             probes = sdfViewsProbesAt(sdfPixelAt(worldView(), pixel, 0u));
         }
-        if (needsPixel) {
-            puckCountDetail(SdfGlassSpatialPixelsDetail, probes.slotStride != 0u ? 1u : 0u, 1u, 0u, 0u, 0u);
-        }
         sdfGlassPixel(pixel, slot, probes, tileLights, farReused, farLightWalks);
+        if (needsPixel) {
+            puckCountDetail(SdfGlassSpatialPixelsDetail, probes.slotStride != 0u ? 1u : 0u, 0u, 0u, 0u, 0u);
+            puckCountDetail(SdfGlassLayersDetail, sdfWorkSteps, 1u, 0u, 0u, 0u);
+        }
     }
     if (WaveActiveAnyTrue(farReused != 0u)) {
         puckCountDetail(SdfGlassFarReusedDetail, farReused, 0u, 0u, 0u, 0u);
