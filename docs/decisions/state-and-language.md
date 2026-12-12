@@ -1191,6 +1191,13 @@ dropped at any time without moving a hash.
   (`RuleDataflow.CollectOperandFacts`).
 - Every row version moves through one door, `StateArena.BumpRowVersion`, which
   feeds the due list; adoption marks every row moved.
+- A sweep's binding set is a dependency like any read. An in-place sweep
+  judges a key that joined, so an Edge over it can fire with no gate input
+  moving, and closes the edge bit of a key that left (`RuleLatch.EndSweep`),
+  which the state hash reads. So `RuleSchedule.Build` names the rows whose
+  structure decides the set as the schedule's iteration rows (the swept row,
+  or every member of a swept row family), and a membership move in any of
+  them makes the sweep due in full, whatever its gate reads.
 - A host fact's version is derived from the value its read answers, never
   recorded by a writer: `WorldRuleHost.RefreshFacts` marks the facts stale, and
   the next read compares each body's pose, facts and liveness with the last

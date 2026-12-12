@@ -889,7 +889,10 @@ The due list keeps one snapshot of (member, key) positions per family
 (`RuleDueList.FamilySnapshot`): a move of member `m`'s row, or of the cell keyed
 `m` that a rule reads under `$member`, marks member `m`'s bindings; a move of a
 cell read under `$each` marks that key in every member; and a change to any
-member's structure runs the next visit in full. The sheet multiplies the rule by
+member's structure (a key joining or leaving, or a reorder) marks the rule due
+in full, since the members are the schedule's iteration rows, so a key that
+joined is judged and the edge bit of a key that left is closed on that tick, as
+an in-place sweep does. The sheet multiplies the rule by
 every member's capacity and prices one change at one member's bindings. Two such
 lines whose gates pin one row's cell under `$member` to disjoint ranges
 (`klondikeStationSyncScan[$member] == turn`) share one allowance, as literal pins do,

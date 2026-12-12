@@ -1,3 +1,5 @@
+using Puck.Maths;
+
 using Xunit;
 
 namespace Puck.State.Rules.Tests;
@@ -107,5 +109,69 @@ public sealed class FamilySweepDueLawTests {
         // the card joins, the shared scale reaches both, and each station counts its own cards.
         Assert.Contains("9: slot0=a=20,b=500 slot1=a=60,b=700 held=0=2,1=2", inPlace[^1], StringComparison.Ordinal);
         Assert.Equal(expected: inPlace, actual: Run(due: true).Trace);
+    }
+
+    // An Edge sweep's binding set is part of what it answers: an in-place sweep judges a card that joins (and fires it
+    // when its station's gate already holds) and closes the edge bit of a card that leaves, so a card that leaves and
+    // joins again crosses afresh. A due list must visit the sweep for a membership move alone, even when nothing its
+    // gate reads moved, or its latch and the cells its firings write part from the in-place evaluation.
+    [Fact]
+    public void ADueEdgeFamilySweepFollowsItsMembersJoiningAndLeaving() {
+        static List<string> Run(bool due) {
+            var section = Section();
+            var context = TransformFixture.Context(section: section);
+            var rules = RuleCompiler.CompileAll(context: context, rules: [
+                // Each card of a station that is on adds its value to the station's tally once, as it crosses.
+                new Rule(
+                    Name: TransformFixture.Name(value: "tally"), ForEach: "cards", Mode: ActionTriggerMode.Edge,
+                    Gate: new ActionPredicate.CompareState(Comparison: ExpressionOp.Equal, Key: "$member", State: "on", Value: 1m),
+                    Effects: [new ActionEffect.SetState(Key: "$member", State: "held", Expression: RulesFixture.Program(text: "held[$member] + cards[$member][$each]"))]),
+            ]);
+            var host = TransformFixture.Host(context: context, section: section);
+            var evaluator = new RuleEvaluator(host: host) { SchedulingEnabled = due };
+            var latch = new RuleLatch();
+            var trace = new List<string>();
+            int Ordinal(string row) => TransformFixture.Ordinal(context: context, name: row);
+            void Change(Func<int, CellKey, string?> change, string row, string key) {
+                var mark = host.Arena.BeginScope();
+
+                Assert.Null(change(Ordinal(row: row), host.Arena.Keys.Intern(name: TransformFixture.Name(value: key))));
+                host.Arena.Commit(mark: mark);
+            }
+            void Mint(string row, string key, long value) => Change(row: row, key: key, change: (ordinal, _) =>
+                host.Arena.TryMint(key: out _, name: TransformFixture.Name(value: key), reason: out var reason, rowOrdinal: ordinal, value: CellValue.Int(value: value)) ? null : reason);
+            void Remove(string row, string key) => Change(row: row, key: key, change: (ordinal, cell) =>
+                host.Arena.TryRemove(key: cell, reason: out var reason, rowOrdinal: ordinal) ? null : reason);
+
+            for (var tick = 0UL; (tick < 10UL); tick++) {
+                switch (tick) {
+                    case 2UL: Remove(row: "cards0", key: "a"); break;         // a crossed card leaves
+                    case 4UL: Mint(row: "cards0", key: "c", value: 4L); break; // a card joins a station that is on
+                    case 6UL: Mint(row: "cards0", key: "a", value: 8L); break; // the card that left joins again
+                    case 8UL: Remove(row: "cards1", key: "a"); break;         // an uncrossed card leaves
+                }
+                host.Advance(engineTick: tick, tick: tick);
+                _ = (due
+                    ? evaluator.EvaluateDue(latch: latch, rules: rules, stepTicks: 1UL)
+                    : evaluator.Evaluate(latch: latch, rules: rules, stepTicks: 1UL));
+
+                var hash = ProbeHash.Create();
+
+                latch.AppendStateHash(compiled: rules, hash: ref hash, keyNames: host.Arena.Keys.Names);
+                trace.Add(item: $"{tick}: held={TransformFixture.Listing(arena: host.Arena, rowOrdinal: Ordinal(row: "held"))} latch={latch.Count}/{hash.Value:x16}");
+            }
+            Assert.Empty(evaluator.Diagnostics());
+
+            return trace;
+        }
+
+        var inPlace = Run(due: false);
+
+        // In place, station 0's cards cross at once (1 + 2), the joining card crosses as it joins (+4) and the card
+        // that left crosses afresh when it joins again (+8); station 1 never turns on, and its card leaves uncrossed.
+        Assert.Contains("1: held=0=3,1=0 latch=3/", inPlace[1], StringComparison.Ordinal);
+        Assert.Contains("2: held=0=3,1=0 latch=2/", inPlace[2], StringComparison.Ordinal);
+        Assert.Contains("9: held=0=15,1=0 latch=3/", inPlace[^1], StringComparison.Ordinal);
+        Assert.Equal(expected: inPlace, actual: Run(due: true));
     }
 }

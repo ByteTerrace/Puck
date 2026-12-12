@@ -325,8 +325,9 @@ internal sealed class RuleDueList {
                     // A family member the binding's own key selects: any move of the row, a cell or the row whole,
                     // reaches the one binding whose key spells the member's index. Only a keyed sweep has such a
                     // binding; any other rule reading it, or a row read some other way too, is reached whole.
-                    // A family sweep's swept rows are read for their members too, which the snapshot stands on: a move
-                    // that changes a member's structure makes the sweep run in full when it is next visited.
+                    // A family sweep's swept rows are read for their members too, which the snapshot stands on; the
+                    // schedule's iteration rows (below) name every member, so a move that changes a member's structure
+                    // makes the sweep due in full.
                     var memberOnly = ((kind == Visit.FamilySweep) ? (reach & ~RowReach.Members) : reach);
 
                     if ((memberOnly == RowReach.Member) && (member >= 0) && (kind is Visit.RowSweep or Visit.BodySweep or Visit.FamilySweep)) {
