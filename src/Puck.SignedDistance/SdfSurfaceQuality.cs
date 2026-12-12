@@ -42,6 +42,19 @@ public sealed record SdfSurfaceQuality(
     /// <summary>Gets the neutral engine default when a world or quality row omits <c>surface</c>.</summary>
     public static SdfSurfaceQuality Default { get; } = new();
 
+    /// <summary>Returns the row a reference render takes in place of this one (<see cref="SdfTolerance.Reference"/>):
+    /// every evaluation serves its own pixel and reads the most taps a kernel takes, and the contact floor, which is a
+    /// look and not a budget, stays as authored.</summary>
+    /// <returns>The reference row.</returns>
+    public SdfSurfaceQuality AtReference() => (this with {
+        AoRate = 1,
+        AoSamples = MaxAoSamples,
+        ShadowSearchRate = 1,
+        ShadowSearchTaps = MaxShadowTaps,
+        ShadowFilterTaps = MaxShadowTaps,
+        GlassFrostTaps = MaxGlassFrostTaps,
+    });
+
     /// <summary>Returns why the setting cannot be authored, or <see langword="null"/> when it can.</summary>
     /// <param name="path">The document path the refusal names.</param>
     /// <returns>The refusal, or <see langword="null"/>.</returns>

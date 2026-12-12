@@ -52,6 +52,11 @@ public readonly record struct SdfFrameSettings {
     public SdfAmbientOcclusion AmbientObscurance { get; init; }
     /// <summary>The display-linear RGB colour and key-light share of an unbound screen face. Default is black.</summary>
     public System.Numerics.Vector4 ScreenStandby { get; init; }
+    /// <summary>How far the frame's views may stand from their reference (<c>render.tolerance</c> under the presenting
+    /// device's scale): the detail its draws are baked and drawn at reads <see cref="SdfTolerance.BakeRows"/> and
+    /// <see cref="SdfTolerance.DetailRows"/>. The default is <see cref="SdfTolerance.Bound"/>. The cadence signature folds
+    /// it, so a change re-renders.</summary>
+    public SdfTolerance Tolerance { get; init; } = SdfTolerance.Bound;
     /// <summary>The device table’s maximum shading footprint and classification tile. Absent shades every pixel.</summary>
     public SdfViewsRate? ViewsRate { get; init; }
     /// <summary>The device table's screen-space reflections (<c>render.reflections</c> or the device table's row), which a

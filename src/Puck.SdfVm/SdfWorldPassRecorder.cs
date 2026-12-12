@@ -664,7 +664,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
             m_decided.Detail = (IsGlass
                 ? SdfMeshDetail.Finest
                 : (frame.MeshDetail switch {
-                    SdfMeshDetailLevel.Auto => SdfMeshDetail.Of(camera: snapshot.Camera, displayHeight: recording.FrameHeight),
+                    SdfMeshDetailLevel.Auto => SdfMeshDetail.Of(camera: snapshot.Camera, displayHeight: recording.FrameHeight, rows: frame.Settings.Tolerance.DetailRows),
                     _ => SdfMeshDetail.Forced(level: (((int)frame.MeshDetail) - 1)),
                 }));
         } else {

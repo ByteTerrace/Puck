@@ -113,6 +113,12 @@ public static class WorldApplicationDefaults {
 /// <param name="Particles">The particles a view draws on this device (<see cref="SdfParticleQuality"/>): how many its
 /// emitters generate together and the output pixels a texel of their light spans. Absent runs
 /// <see cref="SdfParticleQuality.Default"/>.</param>
+/// <param name="Tolerance">The tolerances the preset runs in place of the world's <c>render.tolerance</c>
+/// (<see cref="SdfTolerance"/>), for a table whose balance of form, edges, light and lag differs from the look's own.
+/// Absent runs the world's.</param>
+/// <param name="ToleranceScale">The share of the tolerances the preset runs (<see cref="SdfTolerance.Scaled"/>): one
+/// runs them as authored, two runs every member twice as coarse, so a device that cannot afford a look keeps the
+/// look's balance at a coarser whole.</param>
 [method: JsonConstructor]
 public readonly record struct WorldQualityPreset(
     ShadowTier Shadows,
@@ -139,7 +145,9 @@ public readonly record struct WorldQualityPreset(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfScreenReflections? Reflections = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfSurfaceQuality? Surface = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfResidencyParking? Parking = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfParticleQuality? Particles = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfParticleQuality? Particles = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfTolerance? Tolerance = null,
+    float ToleranceScale = 1f
 ) {
     /// <summary>The fewest texels a side <see cref="ShadowTexels"/> takes.</summary>
     public const int MinShadowTexels = 256;
@@ -369,6 +377,11 @@ public sealed record WorldRenderParticleLanding(int Texels = 512) {
 /// Read off the live definition every frame.</param>
 /// <param name="Parking">The residency-parking timings the world boots with (<see cref="SdfResidencyParking"/>); a
 /// quality preset's row replaces it. Absent runs <see cref="SdfResidencyParking.None"/>.</param>
+/// <param name="Tolerance">How far the world's views may stand from their reference (<see cref="SdfTolerance"/>): the
+/// pixels a surface and a shading edge may sit from their place, the pixels a smooth light term may be shared across and
+/// the frames a standing pixel's shading may wait. The look's own statement of what it can lose, which a quality
+/// table scales (<see cref="WorldQualityPreset.ToleranceScale"/>) or replaces. Absent runs
+/// <see cref="SdfTolerance.Bound"/>, what the display itself resolves.</param>
 public sealed record WorldRenderDefaults(
     ShadowTier Shadows = ShadowTier.Off,
     bool AmbientOcclusion = false,
@@ -411,7 +424,8 @@ public sealed record WorldRenderDefaults(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldScreenStandby? ScreenStandby = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfSurfaceQuality? Surface = null,
     [property: DocumentUnit("%")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? AwaitedWorkShare = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfResidencyParking? Parking = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfResidencyParking? Parking = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfTolerance? Tolerance = null
 ) {
     /// <summary>The largest <see cref="AwaitedWorkShare"/> the validator admits: all of the frame's idle time, past which
     /// an edit's bake would hold a frame beyond its period.</summary>

@@ -4416,6 +4416,48 @@ export type SdfSweepParameters = {
 };
 
 /**
+ * How far a view's picture may stand from its reference, the image the view converges to when no decision trades accuracy for work. Every member is in the display's own units, so one authored value means the same on every device, at every window size and through every nested view: a tolerance is what the display may show wrong, never a count of samples, taps or texels. Each decision that draws a coarser mesh, shades fewer samples or shows an earlier frame's shading is admitted against its member, and the readings the members derive are the only place those decisions take a number from. The members scale together (Scaled), so a device that cannot afford a look's tolerances runs them all a share coarser and keeps the look's balance. Zero in every member is the reference itself. Presentation only.
+ */
+export type SdfTolerance = {
+  /**
+   * The display pixels a drawn surface may sit from the surface its field describes: a mesh is baked at the coarsest cell under this at its nearest viewer, never finer than BoundPixels, and drawn at the coarsest level whose measured error projects to at most twice it.
+   */
+  form?: number;
+  /**
+   * The display pixels a shading edge (a silhouette, a line, a band of a cel look, a contact shadow) may sit from its place: a view shades one sample to every two of these along each axis and reconstructs the rest over time.
+   */
+  edges?: number;
+  /**
+   * The display pixels across which a smooth light term may be shared: an ambient-occlusion evaluation, a penumbra's blocker search and a glossy reflection's ray each serve a square cell twice this on a side.
+   */
+  light?: number;
+  /**
+   * The frames a pixel whose inputs stand may show shading gathered on an earlier frame.
+   */
+  lag?: number;
+  /**
+   * Gets the share of a display's rows a draw's detail is chosen for: one at BoundPixels, half at a pixel, so a level's error and a tier's cell are weighed against a display that many rows tall. Positive infinity at zero, where every draw takes its mesh's own triangles.
+   */
+  detailRows?: number;
+  /**
+   * Gets the share of a display's rows a bake's demand is measured for: DetailRows, at most one, since no view resolves a cell under BoundPixels and none is baked for one.
+   */
+  bakeRows?: number;
+  /**
+   * Gets the fraction of the display's width and height a view shades at most: one sample to every two Edges along each axis, never more than one a pixel.
+   */
+  grid?: number;
+  /**
+   * Gets the edge, in render pixels, of the square cell one evaluation of a smooth light term serves: the largest of 1, 2 and 4 within twice Light.
+   */
+  lightCell?: number;
+  /**
+   * Gets the frames from one shading of a held tile to the next: HoldInterval once Lag reaches it, otherwise one, which shades every tile on every frame.
+   */
+  holdFrames?: number;
+};
+
+/**
  * How often a temporal view that shades in bins shades the parts of its image whose inputs hold still. The view decides each 8 by 8 tile of its render extent together. A tile shades on every frame while anything its shading reads has changed since its pixels' history was gathered: a draw it shows moved, its light changed past LightChange, it shows a picture that changes by itself, glass looks through it, or its history is still gathering. Any other tile holds: it shades whole on one frame in Interval, and between those frames its pixels show the history they gathered, which is the picture shading every frame converges to. While the view moves, a tile holds only where every pixel's history, reprojected, still shows the pixel's surface and stays within Detail and Lobe; at their defaults a moving view shades every tile.
  */
 export type SdfViewsRate = {
@@ -14492,6 +14534,14 @@ export type WorldQualityPreset = {
    * The particles a view draws on this device (SdfParticleQuality): how many its emitters generate together and the output pixels a texel of their light spans. Absent runs Default.
    */
   particles?: SdfParticleQuality | null;
+  /**
+   * The tolerances the preset runs in place of the world's render.tolerance (SdfTolerance), for a table whose balance of form, edges, light and lag differs from the look's own. Absent runs the world's.
+   */
+  tolerance?: SdfTolerance | null;
+  /**
+   * The share of the tolerances the preset runs (Scaled): one runs them as authored, two runs every member twice as coarse, so a device that cannot afford a look keeps the look's balance at a coarser whole.
+   */
+  toleranceScale?: number;
 };
 
 export type WorldReaction = WorldReactionDiffuse | WorldReactionDecay | WorldReactionTransform | WorldReactionEmit | WorldReactionExpose | WorldReactionFlow | null;
@@ -14869,6 +14919,10 @@ export type WorldRenderDefaults = {
    * The residency-parking timings the world boots with (SdfResidencyParking); a quality preset's row replaces it. Absent runs None.
    */
   parking?: SdfResidencyParking | null;
+  /**
+   * How far the world's views may stand from their reference (SdfTolerance): the pixels a surface and a shading edge may sit from their place, the pixels a smooth light term may be shared across and the frames a standing pixel's shading may wait. The look's own statement of what it can lose, which a quality table scales (ToleranceScale) or replaces. Absent runs Bound, what the display itself resolves.
+   */
+  tolerance?: SdfTolerance | null;
 };
 
 export type WorldRenderEnvironment = {

@@ -387,6 +387,8 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
         );
         var rate = preset.ViewsRate ?? SdfViewsRate.Full;
         link.SubmitSessionLever(lever: WorldSessionLevers.ViewsRatePolicy(rate: rate), principal: principal);
+        link.SubmitSessionLever(lever: WorldSessionLevers.TolerancePolicy(tolerance: preset.Tolerance), principal: principal);
+        link.SubmitSessionLever(lever: WorldSessionLevers.ToleranceScalePolicy(scale: preset.ToleranceScale, reference: false), principal: principal);
         SubmitLever(link, principal, WorldSessionLevers.SkyFieldScale, preset.SkyFieldScale);
         SubmitLever(link, principal, WorldSessionLevers.BloomQuality, ((double)preset.Bloom));
         SubmitLever(link, principal, WorldSessionLevers.RayQueries, (preset.RayQueries ? 1.0 : 0.0));
@@ -409,6 +411,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
     /// <inheritdoc/>
     public IEnumerable<CommandDefinition> GetCommands() {
         yield return BloomCommand();
+        yield return ToleranceCommand();
         yield return CommandDefinition.WithWireArgs(
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Bindable,

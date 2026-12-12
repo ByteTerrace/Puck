@@ -391,6 +391,7 @@ public sealed partial class SdfWorldTables {
         geometry.Add(value: inputs.Geometry);
         geometry.Add(value: (ulong)frame.MeshCull);
         geometry.Add(value: (ulong)frame.MeshDetail);
+        geometry.AddBits(value: frame.Settings.Tolerance.DetailRows);
         geometry.AddBits(value: frame.ViewAt(view).FarDistance);
         var unmoved = geometry;
 

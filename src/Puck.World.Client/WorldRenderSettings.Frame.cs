@@ -41,8 +41,9 @@ public sealed partial class WorldRenderSettings {
             DistantShadows = WorldRenderFarDistance.ResolveDistantShadows(authored: ((levers is { } distant) ? distant.DistantShadows : render.DistantShadows)),
             FarShadows = WorldRenderFarDistance.ResolveFarShadows(authored: ((levers is { } far) ? far.FarShadows : render.FarShadows)),
             ShadowTexels = ResolveShadowTexels(row: levers?.ShadowTexels),
-            Reflections = ((levers is { } reflecting) ? reflecting.Reflections : render.Reflections),
-            SurfaceQuality = ((levers is { } surfacing) ? surfacing.SurfaceQuality : render.Surface),
+            Tolerance = (levers?.ToleranceOf(render: render) ?? (render.Tolerance ?? SdfTolerance.Bound)),
+            Reflections = ReflectionsOf(authored: ((levers is { } reflecting) ? reflecting.Reflections : render.Reflections), reference: (levers?.Reference ?? false)),
+            SurfaceQuality = SurfaceOf(authored: ((levers is { } surfacing) ? surfacing.SurfaceQuality : render.Surface), reference: (levers?.Reference ?? false)),
             Parking = ((levers is { } parking) ? parking.Parking : render.Parking),
             IndirectSources = environment.Indirect.Gains.Sources,
             IndirectGains = environment.Indirect.Gains,
@@ -58,4 +59,10 @@ public sealed partial class WorldRenderSettings {
             ShadeDeclared = DeclaredShades(definition: definition),
         };
     }
+
+    // A reference render keeps what a device's row chose to draw (reflections or none) and takes each budget's most.
+    private static SdfScreenReflections? ReflectionsOf(SdfScreenReflections? authored, bool reference) =>
+        ((reference && (authored is not null)) ? SdfScreenReflections.Reference : authored);
+    private static SdfSurfaceQuality? SurfaceOf(SdfSurfaceQuality? authored, bool reference) =>
+        (reference ? (authored ?? SdfSurfaceQuality.Default).AtReference() : authored);
 }

@@ -1,0 +1,82 @@
+namespace Puck.SignedDistance;
+
+/// <summary>How far a view's picture may stand from its reference, the image the view converges to when no decision
+/// trades accuracy for work. Every member is in the display's own units, so one authored value means the same on every
+/// device, at every window size and through every nested view: a tolerance is what the display may show wrong, never a
+/// count of samples, taps or texels. Each decision that draws a coarser mesh, shades fewer samples or shows an earlier
+/// frame's shading is admitted against its member, and the readings the members derive are the only place those
+/// decisions take a number from. The members scale together (<see cref="Scaled"/>), so a device that cannot afford a
+/// look's tolerances runs them all a share coarser and keeps the look's balance. Zero in every member is the reference
+/// itself. Presentation only.</summary>
+/// <param name="Form">The display pixels a drawn surface may sit from the surface its field describes: a mesh is baked
+/// at the coarsest cell under this at its nearest viewer, never finer than <see cref="BoundPixels"/>, and drawn at the
+/// coarsest level whose measured error projects to at most twice it.</param>
+/// <param name="Edges">The display pixels a shading edge (a silhouette, a line, a band of a cel look, a contact shadow)
+/// may sit from its place: a view shades one sample to every two of these along each axis and reconstructs the rest over
+/// time.</param>
+/// <param name="Light">The display pixels across which a smooth light term may be shared: an ambient-occlusion
+/// evaluation, a penumbra's blocker search and a glossy reflection's ray each serve a square cell twice this on a
+/// side.</param>
+/// <param name="Lag">The frames a pixel whose inputs stand may show shading gathered on an earlier frame.</param>
+public sealed record SdfTolerance(float Form = SdfTolerance.BoundPixels, float Edges = SdfTolerance.BoundPixels, float Light = SdfTolerance.BoundPixels, float Lag = 1f) {
+    /// <summary>The place error a display cannot show: half a pixel, the farthest a point can lie from the centre of the
+    /// pixel that holds it along one axis.</summary>
+    public const float BoundPixels = 0.5f;
+    /// <summary>The largest tolerance a member takes in pixels: sixty-four, a detail the size of a thumbnail.</summary>
+    public const float MaxPixels = 64f;
+    /// <summary>The largest <see cref="Lag"/>, in frames: sixty-four, about a second of a display's refresh.</summary>
+    public const float MaxLag = 64f;
+    /// <summary>The frames a held tile waits between its shadings when <see cref="Lag"/> admits a hold.</summary>
+    public const int HoldInterval = 4;
+
+    /// <summary>Gets the tolerance of a display's own resolution: half a pixel in every place and no frame of lag, what a
+    /// world that authors none runs.</summary>
+    public static SdfTolerance Bound { get; } = new();
+    /// <summary>Gets the reference: no tolerance in any member, so every decision takes its finest answer.</summary>
+    public static SdfTolerance Reference { get; } = new(Form: 0f, Edges: 0f, Light: 0f, Lag: 0f);
+
+    /// <summary>Gets the share of a display's rows a draw's detail is chosen for: one at <see cref="BoundPixels"/>, half
+    /// at a pixel, so a level's error and a tier's cell are weighed against a display that many rows tall. Positive
+    /// infinity at zero, where every draw takes its mesh's own triangles.</summary>
+    public float DetailRows => ((Form > 0f) ? (BoundPixels / Form) : float.PositiveInfinity);
+    /// <summary>Gets the share of a display's rows a bake's demand is measured for: <see cref="DetailRows"/>, at most
+    /// one, since no view resolves a cell under <see cref="BoundPixels"/> and none is baked for one.</summary>
+    public float BakeRows => MathF.Min(x: 1f, y: DetailRows);
+    /// <summary>Gets the fraction of the display's width and height a view shades at most: one sample to every two
+    /// <see cref="Edges"/> along each axis, never more than one a pixel.</summary>
+    public float Grid => ((Edges > BoundPixels) ? (BoundPixels / Edges) : 1f);
+    /// <summary>Gets the edge, in render pixels, of the square cell one evaluation of a smooth light term serves: the
+    /// largest of 1, 2 and 4 within twice <see cref="Light"/>.</summary>
+    public int LightCell => ((Light >= 2f) ? 4 : ((Light >= 1f) ? 2 : 1));
+    /// <summary>Gets the frames from one shading of a held tile to the next: <see cref="HoldInterval"/> once
+    /// <see cref="Lag"/> reaches it, otherwise one, which shades every tile on every frame.</summary>
+    public int HoldFrames => ((Lag >= HoldInterval) ? HoldInterval : 1);
+
+    /// <summary>Returns the tolerance with every member multiplied by one scale: a device's share of a look's
+    /// tolerances.</summary>
+    /// <param name="scale">The scale, zero or more; one returns this tolerance and zero the reference.</param>
+    /// <returns>The scaled tolerance, each member held within its range.</returns>
+    public SdfTolerance Scaled(float scale) => ((scale == 1f) ? this : new(
+        Form: MathF.Min(x: MaxPixels, y: (Form * scale)),
+        Edges: MathF.Min(x: MaxPixels, y: (Edges * scale)),
+        Light: MathF.Min(x: MaxPixels, y: (Light * scale)),
+        Lag: MathF.Min(x: MaxLag, y: (Lag * scale))));
+
+    /// <summary>Returns why the tolerance cannot be authored, or <see langword="null"/> when it can.</summary>
+    /// <param name="path">The document path the refusal names.</param>
+    /// <returns>The refusal of the first invalid member, or <see langword="null"/>.</returns>
+    public string? Refusal(string path) =>
+        !Within(value: Form, most: MaxPixels) ? $"{path}.form must be from 0 through {MaxPixels} pixels."
+        : !Within(value: Edges, most: MaxPixels) ? $"{path}.edges must be from 0 through {MaxPixels} pixels."
+        : !Within(value: Light, most: MaxPixels) ? $"{path}.light must be from 0 through {MaxPixels} pixels."
+        : !Within(value: Lag, most: MaxLag) ? $"{path}.lag must be from 0 through {MaxLag} frames."
+        : null;
+    /// <summary>Returns why a scale cannot be authored, or <see langword="null"/> when it can.</summary>
+    /// <param name="scale">The scale.</param>
+    /// <param name="path">The document path the refusal names.</param>
+    /// <returns>The refusal, or <see langword="null"/>.</returns>
+    public static string? ScaleRefusal(float scale, string path) =>
+        (Within(value: scale, most: MaxPixels) ? null : $"{path} must be from 0 through {MaxPixels}.");
+
+    private static bool Within(float value, float most) => (float.IsFinite(f: value) && (value >= 0f) && (value <= most));
+}

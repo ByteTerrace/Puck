@@ -121,8 +121,9 @@ public sealed partial class WorldRenderSettings {
 
         return Math.Min(val1: WorldRenderScaleTiers.Scale(tier: tier), val2: Ceiling(view: view));
     }
-    /// <summary>Whether this view adapts or holds a pin.</summary>
+    /// <summary>Whether this view adapts or holds a pin; never while the views render their reference.</summary>
     public bool Enabled(string view) {
+        if (m_reference) { return false; }
         if (m_renderViews.TryGetValue(key: view, value: out var state)) {
             if (state.Pin > 0f) { return true; }
             if (state.Automatic is { } on) { return on; }
@@ -218,8 +219,9 @@ public sealed partial class WorldRenderSettings {
     // with its nested row's below it (NestedCeiling), unless a views.quality row or a lever names it.
     private static bool IsPlayerView(string view) => ((view == WorldViewGraphs.WorldInstance) || (WorldViewNames.ViewOf(instance: view) is not null));
     private static bool Governed(string view) => ((view == "*") || IsPlayerView(view: view));
-    private float Authored(string view) => (Quality(view: view)?.RenderScale ??
-        (Governed(view: view) ? (Quality(view: "*")?.RenderScale ?? RenderScale) : NestedCeiling(view: view)));
+    // A reference render shades every view at its own extent, whatever a row or a nested table gives up.
+    private float Authored(string view) => (m_reference ? 1f : (Quality(view: view)?.RenderScale ??
+        (Governed(view: view) ? (Quality(view: "*")?.RenderScale ?? RenderScale) : NestedCeiling(view: view))));
     private WorldViewQuality? Quality(string view) => m_renderQuality.GetValueOrDefault(key: view);
     private QualityTier? GraphTier(string view) {
         if (m_resolutionDefinition?.Views.Graphs is { } graphs) {

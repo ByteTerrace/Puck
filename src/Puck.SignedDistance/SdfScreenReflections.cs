@@ -11,6 +11,10 @@ public sealed record SdfScreenReflections(int Cell = 2, int Steps = 32) {
     /// <summary>The most steps a ray may take.</summary>
     public const int MaxSteps = 256;
 
+    /// <summary>Gets the reflections a reference render traces (<see cref="SdfTolerance.Reference"/>): a ray for every
+    /// glossy pixel, marched its whole budget.</summary>
+    public static SdfScreenReflections Reference { get; } = new(Cell: 1, Steps: MaxSteps);
+
     /// <summary>Returns why the setting cannot be authored, or <see langword="null"/> when it can.</summary>
     /// <param name="path">The document path the refusal names.</param>
     /// <returns>The refusal, or <see langword="null"/>.</returns>

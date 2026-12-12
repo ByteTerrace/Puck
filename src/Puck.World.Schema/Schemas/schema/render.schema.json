@@ -1234,6 +1234,11 @@
       "$ref": "./common.schema.json#/$defs/SdfResidencyParking",
       "description": "The residency-parking timings the world boots with (SdfResidencyParking); a quality preset\u0027s row replaces it. Absent runs None.",
       "default": null
+    },
+    "tolerance": {
+      "$ref": "./common.schema.json#/$defs/SdfTolerance",
+      "description": "How far the world\u0027s views may stand from their reference (SdfTolerance): the pixels a surface and a shading edge may sit from their place, the pixels a smooth light term may be shared across and the frames a standing pixel\u0027s shading may wait. The look\u0027s own statement of what it can lose, which a quality table scales (ToleranceScale) or replaces. Absent runs Bound, what the display itself resolves.",
+      "default": null
     }
   },
   "additionalProperties": false,

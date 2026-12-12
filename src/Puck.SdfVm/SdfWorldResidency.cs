@@ -1616,8 +1616,10 @@ public sealed partial class SdfWorldResidency : IDisposable {
         var demand = frame.CaptureDemandIfNeeded(height: m_height, previous: m_lastDisplayDemand);
         m_lastDisplayDemand = demand;
         marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
-        if (!ReferenceEquals(demand, DisplayDemand)) {
-            MeshDemand.Observe(demand: demand);
+        var rows = frame.Settings.Tolerance.BakeRows;
+
+        if (!ReferenceEquals(demand, DisplayDemand) || (rows != MeshDemand.Rows)) {
+            MeshDemand.Observe(demand: demand, rows: rows);
         }
         marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         // The capture never waits for the bake: a dress that would stands on the groups it read last (SdfMeshDresser.Dress).

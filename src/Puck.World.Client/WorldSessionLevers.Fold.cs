@@ -96,7 +96,7 @@ public static partial class WorldSessionLevers {
         if ((render is null) && (settings.RenderScale == WorldRenderDefaults.Absent.RenderScale) &&
             (settings.SkyQuality == WorldRenderDefaults.Absent.SkyQuality) &&
             (settings.IndirectTier == Puck.SignedDistance.SdfIndirectTier.Off) && (settings.SkyFieldScale == 1f) && settings.ShadeOverride is null &&
-            !settings.RayQueries && settings.DistantShadows is null && settings.FarShadows is null && settings.ViewsRate is null && settings.Reflections is null && settings.SurfaceQuality is null && settings.Parking is null && settings.IndirectBudget is null) {
+            !settings.RayQueries && settings.DistantShadows is null && settings.FarShadows is null && settings.ViewsRate is null && settings.Tolerance is null && settings.Reflections is null && settings.SurfaceQuality is null && settings.Parking is null && settings.IndirectBudget is null) {
             return null;
         }
 
@@ -114,6 +114,7 @@ public static partial class WorldSessionLevers {
             DistantShadows = settings.DistantShadows,
             FarShadows = settings.FarShadows,
             ViewsRate = settings.ViewsRate,
+            Tolerance = (settings.Tolerance ?? render.Tolerance),
             Reflections = settings.Reflections,
             Surface = settings.SurfaceQuality,
             Parking = settings.Parking,

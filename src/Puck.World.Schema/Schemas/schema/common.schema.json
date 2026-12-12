@@ -387,6 +387,57 @@
       "additionalProperties": false,
       "title": "SdfParticleQuality"
     },
+    "SdfTolerance": {
+      "description": "How far a view\u0027s picture may stand from its reference, the image the view converges to when no decision trades accuracy for work. Every member is in the display\u0027s own units, so one authored value means the same on every device, at every window size and through every nested view: a tolerance is what the display may show wrong, never a count of samples, taps or texels. Each decision that draws a coarser mesh, shades fewer samples or shows an earlier frame\u0027s shading is admitted against its member, and the readings the members derive are the only place those decisions take a number from. The members scale together (Scaled), so a device that cannot afford a look\u0027s tolerances runs them all a share coarser and keeps the look\u0027s balance. Zero in every member is the reference itself. Presentation only.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "form": {
+          "description": "The display pixels a drawn surface may sit from the surface its field describes: a mesh is baked at the coarsest cell under this at its nearest viewer, never finer than BoundPixels, and drawn at the coarsest level whose measured error projects to at most twice it.",
+          "type": "number",
+          "default": 0.5
+        },
+        "edges": {
+          "description": "The display pixels a shading edge (a silhouette, a line, a band of a cel look, a contact shadow) may sit from its place: a view shades one sample to every two of these along each axis and reconstructs the rest over time.",
+          "type": "number",
+          "default": 0.5
+        },
+        "light": {
+          "description": "The display pixels across which a smooth light term may be shared: an ambient-occlusion evaluation, a penumbra\u0027s blocker search and a glossy reflection\u0027s ray each serve a square cell twice this on a side.",
+          "type": "number",
+          "default": 0.5
+        },
+        "lag": {
+          "description": "The frames a pixel whose inputs stand may show shading gathered on an earlier frame.",
+          "type": "number",
+          "default": 1
+        },
+        "detailRows": {
+          "description": "Gets the share of a display\u0027s rows a draw\u0027s detail is chosen for: one at BoundPixels, half at a pixel, so a level\u0027s error and a tier\u0027s cell are weighed against a display that many rows tall. Positive infinity at zero, where every draw takes its mesh\u0027s own triangles.",
+          "type": "number"
+        },
+        "bakeRows": {
+          "description": "Gets the share of a display\u0027s rows a bake\u0027s demand is measured for: DetailRows, at most one, since no view resolves a cell under BoundPixels and none is baked for one.",
+          "type": "number"
+        },
+        "grid": {
+          "description": "Gets the fraction of the display\u0027s width and height a view shades at most: one sample to every two Edges along each axis, never more than one a pixel.",
+          "type": "number"
+        },
+        "lightCell": {
+          "description": "Gets the edge, in render pixels, of the square cell one evaluation of a smooth light term serves: the largest of 1, 2 and 4 within twice Light.",
+          "type": "integer"
+        },
+        "holdFrames": {
+          "description": "Gets the frames from one shading of a held tile to the next: HoldInterval once Lag reaches it, otherwise one, which shades every tile on every frame.",
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "title": "SdfTolerance"
+    },
     "WorldQualityPreset": {
       "type": [
         "object",
@@ -531,6 +582,16 @@
           "$ref": "#/$defs/SdfParticleQuality",
           "description": "The particles a view draws on this device (SdfParticleQuality): how many its emitters generate together and the output pixels a texel of their light spans. Absent runs Default.",
           "default": null
+        },
+        "tolerance": {
+          "$ref": "#/$defs/SdfTolerance",
+          "description": "The tolerances the preset runs in place of the world\u0027s render.tolerance (SdfTolerance), for a table whose balance of form, edges, light and lag differs from the look\u0027s own. Absent runs the world\u0027s.",
+          "default": null
+        },
+        "toleranceScale": {
+          "description": "The share of the tolerances the preset runs (Scaled): one runs them as authored, two runs every member twice as coarse, so a device that cannot afford a look keeps the look\u0027s balance at a coarser whole.",
+          "type": "number",
+          "default": 1
         }
       },
       "required": [
