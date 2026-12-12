@@ -1,10 +1,10 @@
 // The one decision of which tiles of a temporal view shade this frame (SdfViewsRate). The surface pass surveys each 8x8
 // tile as it writes the visibility records: which inputs of its pixels' shading changed since their history was written
 // (frame/sdf-view-tiles.hlsli names them). The bins pass holds a tile whose survey and those about it name no cause
-// (sdfViewsRateSurveyOf), except on the tile's turn (sdfViewsRateTurn). A held tile is in no bin, so neither the filter nor views visits
-// it, and the resolve shows its pixels' stored windows (sdf-resolve.comp.hlsl); on its turn it shades whole through the
-// same bins and kernels as any tile, so what its windows gather is what shading every frame gathers. Every surveyed tile
-// counts in one row of the bins pass's details (sdfViewsRateHolds).
+// (sdfViewsRateSurveyOf), except on the tile's turn (sdfViewsRateTurn). A held tile is in no bin, so neither the filter
+// nor views visits it, and the resolve shows its pixels' stored windows (sdf-resolve.comp.hlsl); on its turn it shades
+// whole through the same bins and kernels as any tile, so what its windows gather is what shading every frame gathers.
+// Every surveyed tile counts in one row of the bins pass's details (sdfViewsRateHolds).
 #ifndef PASSES_SDF_VIEWS_RATE_HLSLI
 #define PASSES_SDF_VIEWS_RATE_HLSLI
 #include "sdf-views-filter.hlsli"
@@ -179,14 +179,16 @@ static const uint SdfViewsRateOwnLane = ((SdfViewsRateReach * SdfViewsRateSpan) 
 // The survey word lane `lane` of a tile's group reads for the tile's decision, a tile of the span a lane: its own from
 // SdfViewsRateOwnLane, the eight beside it whole, and of those farther only SdfViewsRateGlass. Zero, which names no
 // cause, from the lanes past the span, for a tile outside the view and in a view that does not decide (`decides`,
-// sdfViewsRateDecides), which binds the tables' dummy at the rate tiles.
+// sdfViewsRateDecides), which binds the tables' dummy at the rate tiles. Under a view that moved a tile's own word
+// carries SdfViewsRateView, which outranks every cause about it, so only the own lane reads.
 uint sdfViewsRateSurveyOf(bool decides, uint2 tile, uint lane, uint viewIndex) {
     uint2 tiles = uint2(sdfShadeTilesAcross(), (sdfShadeTileCount() / sdfShadeTilesAcross()));
     int2 offset = (int2((int)(lane % SdfViewsRateSpan), (int)(lane / SdfViewsRateSpan)) - (int)SdfViewsRateReach);
     int2 at = (int2(tile) + offset);
+    bool reads = and(decides, or((lane == SdfViewsRateOwnLane), sdfViewsRateViewStands()));
     uint survey = 0u;
 
-    [branch] if (and(decides, ((lane < (SdfViewsRateSpan * SdfViewsRateSpan)) && all(at >= 0) && all(uint2(at) < tiles)))) {
+    [branch] if (and(reads, ((lane < (SdfViewsRateSpan * SdfViewsRateSpan)) && all(at >= 0) && all(uint2(at) < tiles)))) {
         survey = sdfViewsRateTiles[sdfViewsRateTileWord(viewIndex, ((uint(at.y) * tiles.x) + uint(at.x)))];
     }
     return (all(abs(offset) <= 1) ? survey : (survey & SdfViewsRateGlass));
