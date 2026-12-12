@@ -14,8 +14,8 @@ public sealed class ArenaFenceLawTests {
     private static readonly StateVisibility Authority = new(Readers: []);
 
     // A seat's readers, a row each policy answers for, an ordered zone and an attribute row over one token domain whose
-    // other zone is another seat's, a row whose cells may carry policies of their own, a paced row, a pool, and an undo
-    // group over a withheld row.
+    // other zone is another seat's, a row whose cells may carry policies of their own, a paced row, a public row whose
+    // clock is nested on a withheld one, a pool, and an undo group over a withheld row.
     private static (StateArena Arena, StateCatalog Catalog) Arrange() {
         static StateRow Slot(string name, StateVisibility? visibility) => new(
             Name: Name(value: name), Kind: CellKind.Int, Visibility: visibility, Cells: [new StateCell(Key: StateRow.SlotKey, Value: CellValue.Int(value: 3L))]);
@@ -46,6 +46,10 @@ public sealed class ArenaFenceLawTests {
                 new StateRow(Name: Name(value: "keyed"), Kind: CellKind.Int, Capacity: 4, Domain: new StateDomain.KeysOf(Ordered: false, Row: Name(value: "vault")), Cells: []),
                 new StateRow(Name: Name(value: "marked"), Kind: CellKind.Int, Capacity: 4, CellVisibility: true, Cells: []),
                 new StateRow(Name: Name(value: "best"), Kind: CellKind.Int, Capacity: 4, Visibility: Seat, Cells: []) { Paced = true },
+                new StateRow(Name: Name(value: "pulse"), Kind: CellKind.Int, Visibility: Authority, Advance: new StateAdvance(PerSecondDenominator: 1L, PerSecondNumerator: 1L),
+                    Cells: [new StateCell(Key: StateRow.SlotKey, Value: CellValue.Int(value: 0L))]),
+                new StateRow(Name: Name(value: "paced"), Kind: CellKind.Int, Advance: new StateAdvance(By: "pulse", PerSecondDenominator: 1L, PerSecondNumerator: 1L),
+                    Cells: [new StateCell(Key: StateRow.SlotKey, Value: CellValue.Int(value: 0L))]),
             ]
         );
         var catalog = StateCatalog.Compile(section: section);
@@ -75,6 +79,8 @@ public sealed class ArenaFenceLawTests {
         Assert.False(condition: Admits(row: "deck"));
         // A mint consults the row's token domain.
         Assert.False(condition: Admits(row: "keyed"));
+        // A nested clock's live value follows its parent's line.
+        Assert.False(condition: Admits(row: "paced"));
         // A cell policy is a value, which no declaration answers for.
         Assert.False(condition: Admits(row: "marked"));
         // A paced row's walk rows are authority-only so no stream carries them, and are judged as the row they serve.

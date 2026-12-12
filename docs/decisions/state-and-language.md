@@ -2628,9 +2628,10 @@ added later is judged or is classified.
 **What admits a row** is declarations alone (`ArenaFence.Judge`): the row's
 declared policy encloses every audience of the fence
 (`StateVisibility.Encloses`); so does every ordered zone containing the row's
-tokens, which decides who may see where a token lies, and the token domain the
-row is keyed over, which a mint into it consults; and neither the row nor such
-a zone may carry cell policies of its own. A paced fold's walk rows
+tokens, which decides who may see where a token lies, the token domain the row
+is keyed over, which a mint into it consults, and every row its clock is nested
+on (`StateCatalog.AdvanceChain`), whose line its live value follows; and none
+of them may carry cell policies of its own. A paced fold's walk rows
 (`StatePace`) are authority-only so no stream carries them, and are judged as
 the paced row they serve. Each arena resolves a fence to one bit a row over the
 declarations it holds, and again when it adopts others, so a redeclared policy
@@ -2724,9 +2725,8 @@ asked for.
   them, but a fact is handed the whole arena (`IStateReader.Arena`), so that is
   a convention the fence does not enforce; the same open item carries
   narrowing what a fact is handed.
-- **Derived content is its row's.** What the arena derives into a row from
-  other rows (a derived board from its tokens and codes, a clock advanced by
-  another row's value) is that row's content, served by that row's
+- **A derived board is its own row.** What the arena derives into a board from
+  its tokens and codes rows is that board's content, served by the board's
   declaration, as the wire serves it.
 - **A rewind is judged by its group's rows.** Whether the group kept a turn to
   rewind also rests on what the group's own members decided; that is the

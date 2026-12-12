@@ -22,6 +22,8 @@ public enum FenceRelation : byte {
     Zone,
     /// <summary>The token domain the row is keyed over.</summary>
     Domain,
+    /// <summary>A row the row's clock is nested on, whose line its live value follows.</summary>
+    Clock,
 }
 /// <summary>One row's judgement against a fence: the verdict, and the row whose declaration decided it.</summary>
 /// <param name="Verdict">What was decided.</param>
@@ -49,9 +51,10 @@ public sealed class StateFenceException : Exception {
 /// <para>A row is admitted by declarations alone, never by anything a row holds, so whether the arena refuses is a
 /// fact of the document and of which row was asked for, and which row is asked for rests only on rows already
 /// served. The row's own declared policy must enclose every audience (<see cref="StateVisibility.Encloses"/>), and so
-/// must every ordered zone containing the row's tokens, which decides who may see where a token lies, and the token
-/// domain the row is keyed over, which a mint into the row consults. A row or zone whose cells may carry visibility of
-/// their own is withheld: a cell policy is a value a command changes, so no declaration shows the readers may read it.
+/// must every ordered zone containing the row's tokens, which decides who may see where a token lies, the token
+/// domain the row is keyed over, which a mint into the row consults, and every row its clock is nested on
+/// (<see cref="StateCatalog.AdvanceChain"/>), whose line its live value follows. A row or zone whose cells may carry
+/// visibility of their own is withheld: a cell policy is a value a command changes, so no declaration shows the readers may read it.
 /// A paced row's generated walk row is judged as the paced row it serves.</para>
 /// <para>A fence is immutable and shared by every arena its compiled rule runs over; each arena resolves it to a bit
 /// per row once per set of declarations it holds.</para>
@@ -117,6 +120,11 @@ public sealed class ArenaFence {
             catalog.TryResolve(handle: out var domain, lane: StateLane.Document, name: keys.Row.Value) &&
             (JudgeDeclaration(catalog: catalog, declared: declared, judged: domain.Ordinal, relation: FenceRelation.Domain, row: rowOrdinal) is { Verdict: not FenceVerdict.Admitted } keyed)) {
             return keyed;
+        }
+        foreach (var parent in catalog.AdvanceChain(rowOrdinal: rowOrdinal)) {
+            if (JudgeDeclaration(catalog: catalog, declared: declared, judged: parent, relation: FenceRelation.Clock, row: rowOrdinal) is { Verdict: not FenceVerdict.Admitted } nested) {
+                return nested;
+            }
         }
 
         return own;

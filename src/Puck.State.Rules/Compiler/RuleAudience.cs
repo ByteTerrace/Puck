@@ -170,6 +170,7 @@ public sealed class RuleAudience {
         var spelling = (refusal.Relation switch {
             FenceRelation.Zone => $"'{Spell(ordinal: refusal.Row)}', whose tokens lie in '{Spell(ordinal: refusal.Judged)}',",
             FenceRelation.Domain => $"'{Spell(ordinal: refusal.Row)}', which is keyed over '{Spell(ordinal: refusal.Judged)}',",
+            FenceRelation.Clock => $"'{Spell(ordinal: refusal.Row)}', whose clock is nested on '{Spell(ordinal: refusal.Judged)}',",
             _ => $"'{Spell(ordinal: refusal.Row)}'",
         });
         var detail = (refusal.Verdict switch {

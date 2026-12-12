@@ -899,8 +899,9 @@ serves a fenced arena nothing, and the feeds (`TryReadMoves`,
 `Commit` and `Rewind` name no row and run whatever fence is installed.
 
 `ArenaFence.Judge` admits a row from declarations alone: its policy, every
-ordered zone containing its tokens and the token domain it is keyed over must
-enclose every audience, and none of them may carry cell policies. The arena
+ordered zone containing its tokens, the token domain it is keyed over and every
+row its clock is nested on must enclose every audience, and none of them may
+carry cell policies. The arena
 resolves a fence to one bit a row, once for the declarations it holds, so an
 unfenced read pays one field load and a branch and a fenced one a bit test
 more. The rule evaluator is the one caller

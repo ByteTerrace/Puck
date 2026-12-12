@@ -408,8 +408,9 @@ While a binding of the rule is evaluated, the arena serves it only rows the
 readers that row lists may read (`ArenaFence`): a public row and a row private
 to the same readers are served, for reading and for writing alike, and a row
 private to anyone else is not. A row is judged by its declaration, with every
-ordered zone containing its tokens and the token domain it is keyed over, and a
-row whose cells may carry visibility of their own is withheld. The rule's own
+ordered zone containing its tokens, the token domain it is keyed over and every
+row its clock is nested on, and a row whose cells may carry visibility of their
+own is withheld. The rule's own
 working rows take the seat's audience too, since an authority-only row
 withholds from the seat, and a rule that must leave something where its
 audience cannot read writes a row its audience can and lets a rule with no
