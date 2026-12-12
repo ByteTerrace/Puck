@@ -543,17 +543,12 @@ public sealed partial class SdfMeshPathBake {
         Refinement.Drop(bake: this);
     }
 
-    // The weight of the residency's views on the display (SdfGpuWorkBudget.WeightOf of its frame's display share), which
-    // orders this bake's work against every other residency's on what they share: the pool's workers (TakeWork), the
-    // refinement door (Refinement.Enqueue) and the account's room, within it and past it (HeavierWantsRoom, WantsRoom). A world shown through a window,
-    // a sky or a portal weighs its share of the display, so its bake fills the capacity the world the player stands in
-    // leaves and never stands on that world's critical path. One until a frame is prepared. Set on the frame thread,
-    // read anywhere; it orders work and never changes a mesh.
+    // Display share orders the workers and the continuation queue. The account decides room in bytes.
     private double m_weight = 1.0;
 
     /// <summary>Gets or sets the weight of the residency's views on the display, between
     /// <see cref="SdfGpuWorkBudget.LeastWeight"/> and one, by which the bake's work is ordered against other residencies'
-    /// on the workers, the refinement door and the memory account's room; set each prepared frame.</summary>
+    /// on the workers and the continuation queue, set each prepared frame.</summary>
     internal double Weight {
         get => Volatile.Read(location: ref m_weight);
         set => Volatile.Write(location: ref m_weight, value: SdfGpuWorkBudget.WeightOf(share: value));

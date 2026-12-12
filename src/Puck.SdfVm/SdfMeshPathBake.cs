@@ -1471,8 +1471,7 @@ public sealed partial class SdfMeshPathBake {
     }
 
     private bool TryTake(SdfProgram? field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMeshBakeBatch? batch, TakeLimit limit, bool owedOnly, out long heldWork) {
-        // A slot the pool gave back since a worker last ran the refinement queue's door (a group landed, a residency's
-        // tables let go) starts its head here, off the gate.
+        // Work released since the last worker ran can make a continuation ready. Never queue a take behind it.
         Refinement.Start();
         return TakeUnderGate(field, out batch, limit, owedOnly, out heldWork);
     }
@@ -1546,9 +1545,8 @@ public sealed partial class SdfMeshPathBake {
                 m_accounts.WorkingGroups += working;
             }
             var stop = 0;
-            // The first group the account defers holds its place: no group behind it starts its final lattice
-            // before it does, so a large group never starves behind a stream of smaller ones.
             var admissionWaits = false;
+            var leastDeferred = long.MaxValue;
             var queued = -1;
             var heap = m_takeHeap;
             // Set once a lattice of an admitted group in view or owed to the frame finds no readback room: the room the
@@ -1559,13 +1557,7 @@ public sealed partial class SdfMeshPathBake {
             // A take that ended in a throw left its heap filled; nothing of it stands for this take.
             heap.Clear();
             if (waiting > 0) {
-                // While a refinement waits for room, or the pool holds the stages an admission's lead would only wait
-                // behind, no group can begin its final lattice, so the groups wanting an admission are not read at all: a
-                // refinement finishes a group already admitted and gives its room back, so the room goes to it before any
-                // new group's, and a group admitted behind the pool would only wait there holding its lattice.
-                if (Refinement.Waiting > 0) {
-                    admissionWaits = true;
-                } else if (admitted > 0) {
+                if (admitted > 0) {
                     queued = BakeWorkers.QueuedStages();
                     admissionWaits = BakeWorkers.Backlogged(awaiting: awaiting, queued: queued);
                 }
@@ -1642,26 +1634,17 @@ public sealed partial class SdfMeshPathBake {
                         continue;
                     }
 
-                    // The group's sampling job: what the group holds already, its lattice's samples and its refinement's
-                    // plan, in one slot of the authoring pool, taken before the first slab is submitted. A refused group
-                    // holds its place and waits; the take asks for it again only once the room epoch moves, so a wait is
-                    // one ask a change of room. While a heavier residency's bake waits for a slot, this one takes none
-                    // (HeavierWantsRoom).
-                    var peak = checked(group.Memory.Bytes + AdmissionPeakOf(final: group.Final!));
-                    var epoch = HostAccount.RoomEpoch;
-
-                    if ((epoch == m_admissionRefusedEpoch) || BakeWorkers.HeavierWantsRoom(weight: Weight) || !group.Memory.TryReserve(peak: peak)) {
-                        if (epoch != m_admissionRefusedEpoch) {
-                            m_admissionRefusedEpoch = epoch;
-                            _ = BakeWorkers.WantsRoom(weight: Weight);
-                        }
+                    // The same owner holds this admission through storage. A miss says nothing about smaller groups.
+                    var peak = checked(group.Memory.Bytes + AdmissionPeakOf(group.Final!));
+                    if (peak >= leastDeferred) { continue; }
+                    if (!group.Memory.TryReserve(peak)) {
+                        leastDeferred = peak;
                         if (!group.DeferredReported) {
                             SdfMeshBakeReport.Deferred(account: HostAccount, admitted: admitted, peak: peak, residency: Residency, selector: group.Selector);
                             group.DeferredReported = true;
                             group.DeferredAt = Stopwatch.GetTimestamp();
                             m_accounts.Deferrals++;
                         }
-                        admissionWaits = true;
                         continue;
                     }
                     // The answers to its slabs land in storage the slot holds, made here, so the reader that decodes
@@ -1742,9 +1725,6 @@ public sealed partial class SdfMeshPathBake {
         }
     }
 
-    // The account's room epoch at which a take last found no slot for a group's sampling job; read and written by the take
-    // alone, under the gate.
-    private long m_admissionRefusedEpoch = -1L;
     private readonly List<(int First, ReadOnlyMemory<Vector4> Rows)> m_takenPoses = [];
     private readonly List<SampleKeys?> m_takenKeys = [];
     // The snapshots the batch being taken samples, by handle.
@@ -3331,13 +3311,10 @@ public sealed partial class SdfMeshPathBake {
         }
         emptied?.Dispose();
         if (!refines) { return; }
-        // The refinement is planned here, within the admission (AdmissionPeakOf), so the queue's door reserves the fine
-        // samples it will measure, not their bound; it then waits in the queue for room for that peak, holding the lattice,
-        // the plan's masks and no worker (Refinement).
+        // Count the fine samples inside the first reservation before requesting their storage.
         if (!planned) { PlanRefinement(group: group, final: final); }
-        Refinement.Enqueue(bake: this, final: final, group: group, peak: Math.Max(val1: PeakOf(final: final), val2: group.Memory.Bytes),
-            hold: static group => group.HoldRefinement(),
-            run: static refinement => refinement.Bake.Run(refinement: refinement));
+        Refinement.Enqueue(this, group, final, PeakOf(final),
+            static (bake, group, final) => bake.Prepare(group, final));
     }
     // Builds a group's sampled lattice from its final lattice and chooses the cells it refines (SdfSampledLattice.Plan),
     // recording how many fine samples the choice measures at most (FinalLattice.PlannedFine) or why the lattice was
@@ -3365,16 +3342,9 @@ public sealed partial class SdfMeshPathBake {
             final.PlannedFine = 0L;
         }
         Account(detail: new(Count: ((int)(final.PlannedFine ?? 0L)), Dims: final.Lattice.Dims, Factor: null, Measured: null), group: group, since: started, stage: BakeStage.Prepare);
-        _ = group.Memory.TryReserve(peak: group.Memory.Bytes);
+        group.Memory.Narrow(group.Memory.Bytes);
     }
-    // Carries out a group's planned refinement (PlanRefinement): its fine samples are measured next, or, with none, the
-    // gradients the contour reads. Runs only as a refinement the queue's door started, which reserved the refinement's
-    // peak (Refinement.Start).
-    private void Prepare(Refinement refinement) {
-        if (!refinement.Started) { throw new InvalidOperationException(message: "A refinement runs only once the refinement queue has reserved its peak."); }
-
-        var group = refinement.Group;
-        var final = refinement.Final;
+    private void Prepare(Group group, FinalLattice final) {
         if (!RefinementIsCurrent(group: group, final: final)) { return; }
         ReadOnlyMemory<Vector4> points = default;
         var refusal = final.PlanRefusal;
@@ -3403,10 +3373,7 @@ public sealed partial class SdfMeshPathBake {
             if (refusal is not null) { SdfMeshBakeReport.Refused(refusal: refusal, selector: group.Selector); }
             else if (RefinementIsCurrent(group: group, final: final)) { StoreEmpty(group); }
         } else {
-            // The refinement now names its fine samples, so the reservation the queue's door took narrows from the plan's
-            // bound of them to their count; a lattice whose second round is still to choose holds the plan's bound until
-            // that round names its own (ChooseNear).
-            _ = group.Memory.TryReserve(peak: PeakOf(final: final, fineSamples: ((final.Stage == FinalStage.Refinement) ? final.Sampled!.MostFineSamples : 0)));
+            group.Memory.Narrow(PeakOf(final, final.Stage == FinalStage.Refinement ? final.Sampled!.MostFineSamples : 0));
             final.Points = points;
         }
 
@@ -3564,21 +3531,10 @@ public sealed partial class SdfMeshPathBake {
         final.Points = points;
         AwaitContourRoom(group: group, final: final);
     }
-    // The contour's door. Once a lattice's surface rows are chosen its crossings are known, and with them what the contour
-    // will hold (SdfSampledLattice.ContourWorkspaceBytes), which no earlier estimate could count: the group's finishing
-    // reservation grows to cover it before the rows are answered, so the contour, the creases and the material points run
-    // within the group's slot. The group waits at the refinement queue's door for that slot, holding its lattice and no
-    // worker, and the rows are published to the take only once it holds it (PublishSurface). Off any bake's gate.
+    // Only now are the crossings known. Keep the rows under the same owner and publish once its slot covers contour.
     private void AwaitContourRoom(Group group, FinalLattice final) =>
-        Refinement.Enqueue(bake: this, final: final, group: group, peak: checked(group.Memory.Bytes + final.Sampled!.ContourWorkspaceBytes),
-            hold: static _ => { },
-            run: static door => door.Bake.EnqueueStage(group: door.Group, urgent: true, work: () => {
-                try {
-                    door.Bake.PublishSurface(final: door.Final, group: door.Group);
-                } finally {
-                    door.Finish();
-                }
-            }));
+        Refinement.Enqueue(this, group, final, checked(group.Memory.Bytes + final.Sampled!.ContourWorkspaceBytes),
+            static (bake, group, final) => bake.PublishSurface(group, final));
     // Hands a group's chosen surface rows to the take, its contour's room reserved (AwaitContourRoom).
     private void PublishSurface(Group group, FinalLattice final) {
         using (EnterGate(site: BakeGate.Crossings)) {
@@ -3611,7 +3567,7 @@ public sealed partial class SdfMeshPathBake {
         _ = Interlocked.Add(location1: ref m_accounts.NearMeasured, value: measured);
         _ = Interlocked.Add(location1: ref m_accounts.NearInterpolated, value: interpolated);
         Account(detail: new(Count: points.Length, Dims: final.Lattice.Dims, Factor: sampled.Refinement, Measured: sampled.MeasuredCells), group: group, since: started, stage: BakeStage.Prepare);
-        _ = group.Memory.TryReserve(peak: PeakOf(final: final, fineSamples: sampled.MostFineSamples));
+        group.Memory.Narrow(PeakOf(final, sampled.MostFineSamples));
         if (points.Length == 0) {
             ChooseSurface(final: final, group: group);
             return;
@@ -4139,7 +4095,7 @@ public sealed partial class SdfMeshPathBake {
             var started = SdfMeshBakeReport.StageStart.Now();
             var baked = mesh;
 
-            _ = group.Memory.TryReserve(peak: group.Memory.Bytes);
+            group.Memory.Narrow(group.Memory.Bytes);
             try {
                 mesh = StageCodeCurrent(group)
                     ? Library.Store(form: (group.Dynamic ? group.Form : null), geometry: group.Sealed, identity: group.Identity, materials: group.MaterialOrder, mesh: baked)
