@@ -16,9 +16,7 @@
 #define PASSES_SDF_VIEWS_TILE_HLSLI
 
 // A group holds one tile, a lane a pixel of it.
-#define SDF_LIGHT_TILES_PER_GROUP 1u
 #define SDF_LIGHT_TILE_LANES 64u
-static uint sdfViewsTileSlot = 0u;
 static bool sdfViewsTileActive = true;
 #define SDF_VIEWS_TILE_LANES (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)
 

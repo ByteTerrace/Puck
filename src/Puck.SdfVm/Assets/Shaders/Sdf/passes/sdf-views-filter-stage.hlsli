@@ -1,5 +1,5 @@
-// The two filter kernels share the views job's tile order. Padding slots read the last valid
-// tile and participate in every barrier, without writing records or reserving light storage.
+// The two filter kernels share the views job's tile order. A group past the last tile reads the last valid
+// tile and participates in every barrier, without writing records or reserving light storage.
 #define SDF_VIEWS_FILTER_PASS
 #include "sdf-pixel-pass.hlsli"
 #include "sdf-light-stage.hlsli"
@@ -15,16 +15,14 @@ void CSMain(uint3 group : SV_GroupID, uint index : SV_GroupIndex) {
     uint count = sdfShadeTilesRW[base + SdfShadeCountWord + bin];
     if (count == 0u) { return; }
 
-    uint lane = index % SDF_LIGHT_TILE_LANES;
-    sdfViewsTileSlot = index / SDF_LIGHT_TILE_LANES;
-    uint entry = (pushedIndex.index >> SDF_SHADE_ENTRY_SHIFT) + group.x * SDF_LIGHT_TILES_PER_GROUP + sdfViewsTileSlot;
+    uint entry = (pushedIndex.index >> SDF_SHADE_ENTRY_SHIFT) + group.x;
     sdfViewsTileActive = entry < count;
     uint offset = sdfShadeTilesRW[base + SdfShadeOffsetWord + bin];
     uint tile = sdfShadeTilesRW[sdfShadeListWord(viewIndex, offset + min(entry, count - 1u))];
     uint decision = sdfShadeTilesRW[sdfShadeTileBinWord(viewIndex, tile)];
     uint across = sdfShadeTilesAcross();
     uint2 origin = uint2(tile % across, tile / across) * SDF_VISIBILITY_GROUP_EDGE;
-    uint2 pixel = origin + uint2(lane % SDF_VISIBILITY_GROUP_EDGE, lane / SDF_VISIBILITY_GROUP_EDGE);
+    uint2 pixel = origin + uint2(index % SDF_VISIBILITY_GROUP_EDGE, index / SDF_VISIBILITY_GROUP_EDGE);
     SdfPixel p = sdfPixelAt(worldView(), pixel, viewIndex);
     bool shadowFilter = sdfViewsFiltersShadows(p.viewMode);
     bool windowed = or(sdfViewsFiltersAmbient(p.viewMode), shadowFilter);
