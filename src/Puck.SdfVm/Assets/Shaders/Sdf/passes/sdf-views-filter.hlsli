@@ -74,13 +74,9 @@ SdfShadeEdges sdfViewsEdgesUnpack(uint word) {
 
 #if defined(SDF_SHADE_HLSLI) && !defined(SDF_VIEWS_BINNED)
 #include "sdf-views-tile.hlsli"
-// The edge search's tile and the filter's window lie in the group's tile memory (sdf-views-tile.hlsli), one after the
-// other. An edge entry is four words: its distance along its ray as a float, -1 where it holds no hit; its normal as the
-// visibility record packs it; its material, with the low fifteen bits of its positive mean curvature as a half above it
-// (SdfVisibilityShadingWord's curvature, which bounds a convex rim's silhouette reach); and its draw's object key, with
-// SdfViewsEdgeCut set where the entry seeds no edge. The keys are what the search compares, as the visibility record holds
-// them (sdfVisibilityEdgeKeys): neither names a draw, so two chunks of one mesh have nothing to differ by, and the search
-// reads no draw record.
+// Pairs on both axes and the winning edge read the same ray and normal. Decode
+// each once at tile load. The other three words hold the ray distance, material
+// with positive half curvature above it, and object key (sdfVisibilityEdgeKeys).
 #if (SDF_VISIBILITY_MATERIAL_BITS + 15) > 32
 #error An edge entry's material word holds the material and fifteen bits of a half above it.
 #endif
@@ -89,20 +85,10 @@ SdfShadeEdges sdfViewsEdgesUnpack(uint word) {
 static const uint SdfViewsEdgeCut = 0x80000000u;
 static const float SdfViewsEdgeMiss = -1.0;
 
-float sdfViewsEdgeDepth(uint entry) {
-    return asfloat(sdfViewsTile[SDF_VIEWS_EDGE_ENTRY_WORDS * entry]);
-}
-// An entry's unit normal and its positive mean curvature; a miss holds zeros.
-float4 sdfViewsEdgeFace(uint entry) {
-    uint base = (SDF_VIEWS_EDGE_ENTRY_WORDS * entry);
-
-    return float4(sdfVisibilityUnpackNormal(sdfViewsTile[base + 1u]), f16tof32(sdfViewsTile[base + 2u] >> SDF_VISIBILITY_MATERIAL_BITS));
-}
-// An entry's material and object key (sdfVisibilityEdgeKeys).
-uint2 sdfViewsEdgeKeys(uint entry) {
-    uint base = (SDF_VIEWS_EDGE_ENTRY_WORDS * entry);
-
-    return uint2((sdfViewsTile[base + 2u] & SdfVisibilityMaterialMask), sdfViewsTile[base + 3u]);
+// Flip the row's low bit on alternate four-row runs. Both the load's adjacent
+// rows and the seed lanes' rows four apart then use opposite halves of 32 banks.
+uint sdfViewsEdgeBase(uint entry) {
+    return SDF_VIEWS_EDGE_ENTRY_WORDS * (entry ^ ((entry >> 2u) & SDF_VIEWS_EDGE_TILE_EDGE));
 }
 
 // The classes of the tile's seeds. A seed lies between two neighbouring entries that jump: an occlusion the first entry
@@ -136,29 +122,22 @@ static const float SdfViewsEdgeCreaseCosine = 0.866;
 static const float SdfViewsShadowNormalLow = 0.5;
 static const float SdfViewsShadowNormalHigh = 0.9;
 
-// A tile entry as a pair reads it: its ray distance (SdfViewsEdgeMiss for none), its keys (sdfViewsEdgeKeys), and for a hit
-// its unit normal and positive mean curvature (sdfViewsEdgeFace) and its pixel's camera ray, zeros for a miss, which no
-// pair reads. The seeding reads a lane's own entry once for both pairs it seeds and each neighbour once.
 struct SdfViewsEdgeEntry {
     float t;
     uint2 keys;
     float4 face;
     float3 ray;
 };
-SdfViewsEdgeEntry sdfViewsEdgeEntryAt(ViewportData view, int2 origin, float2 invDims, uint entry) {
+SdfViewsEdgeEntry sdfViewsEdgeEntryAt(uint entry) {
+    uint base = sdfViewsEdgeBase(entry);
     SdfViewsEdgeEntry read;
 
-    read.t = sdfViewsEdgeDepth(entry);
-    read.keys = sdfViewsEdgeKeys(entry);
-    read.face = float4(0.0, 0.0, 0.0, 0.0);
-    read.ray = float3(0.0, 0.0, 0.0);
-    if (read.t >= 0.0) {
-        uint2 at = uint2((entry % SDF_VIEWS_EDGE_TILE_EDGE), (entry / SDF_VIEWS_EDGE_TILE_EDGE));
-
-        read.face = sdfViewsEdgeFace(entry);
-        read.ray = cameraRayDirection(view, ((float2(origin + int2(at)) + 0.5) * invDims));
-    }
-
+    read.t = asfloat(sdfViewsTile[base]);
+    uint material = sdfViewsTile[base + 1u];
+    read.keys = uint2(material & SdfVisibilityMaterialMask, sdfViewsTile[base + 2u]);
+    read.face = float4(asfloat(uint3(sdfViewsTile[base + 3u], sdfViewsTile[base + 4u], sdfViewsTile[base + 5u])),
+        f16tof32(material >> SDF_VISIBILITY_MATERIAL_BITS));
+    read.ray = asfloat(uint3(sdfViewsTile[base + 6u], sdfViewsTile[base + 7u], sdfViewsTile[base + 8u]));
     return read;
 }
 
@@ -332,13 +311,10 @@ uint sdfViewsEdgesWord(SdfPixel p) {
     uint2 second = first + select((best.xy & 256u) != 0u, 1u, SDF_VIEWS_EDGE_TILE_EDGE);
     float4 nearest = float4(best >> 9u) + 0.25;
     float reach = float(SDF_EDGE_REACH * SDF_EDGE_REACH);
-    int2 origin = int2(p.pixel - lane) - (int)SDF_EDGE_REACH;
-    float2 invDims = 1.0 / float2(worldViewDims(p.view));
 
     return sdfViewsEdgesPack(sqrt(nearest),
-        nearest.y <= reach ? dot(sdfViewsEdgeFace(first.y).xyz, sdfViewsEdgeFace(second.y).xyz) : 1.0,
-        nearest.x <= reach ? sdfViewsEdgeClearance(p.pixelFootprint, sdfViewsEdgeEntryAt(p.view, origin, invDims, first.x),
-            sdfViewsEdgeEntryAt(p.view, origin, invDims, second.x)) : 0.0);
+        nearest.y <= reach ? dot(sdfViewsEdgeEntryAt(first.y).face.xyz, sdfViewsEdgeEntryAt(second.y).face.xyz) : 1.0,
+        nearest.x <= reach ? sdfViewsEdgeClearance(p.pixelFootprint, sdfViewsEdgeEntryAt(first.x), sdfViewsEdgeEntryAt(second.x)) : 0.0);
 }
 
 // A hit's positive curvature in the half-precision representation shared by the edge search and rate gate.
@@ -354,6 +330,7 @@ uint sdfViewsSearchEdges(SdfPixel p, bool hit) {
     uint first = ((lane.y * SDF_VISIBILITY_GROUP_EDGE) + lane.x);
     int2 origin = (int2(p.pixel - lane) - (int)SDF_EDGE_REACH);
     int2 dims = int2(worldViewDims(p.view));
+    float2 invDims = 1.0 / float2(dims);
     uint index;
 
     // Each lane's entries are loaded together, every word a hit needs read whether or not the entry is a hit, so the
@@ -379,12 +356,18 @@ uint sdfViewsSearchEdges(SdfPixel p, bool hit) {
                     : uint4(asuint(SdfViewsEdgeMiss), SDF_VISIBILITY_ZERO_NORMAL, 0u, 0u));
             }
 
-            uint base = (SDF_VIEWS_EDGE_ENTRY_WORDS * index);
-
+            float3 face = sdfVisibilityUnpackNormal(words.y);
+            float3 ray = asfloat(words.x) >= 0.0 ? cameraRayDirection(p.view, (float2(pixel) + 0.5) * invDims) : 0.0;
+            uint base = sdfViewsEdgeBase(index);
             sdfViewsTile[base] = words.x;
-            sdfViewsTile[base + 1u] = words.y;
-            sdfViewsTile[base + 2u] = words.z;
-            sdfViewsTile[base + 3u] = words.w;
+            sdfViewsTile[base + 1u] = words.z;
+            sdfViewsTile[base + 2u] = words.w;
+            sdfViewsTile[base + 3u] = asuint(face.x);
+            sdfViewsTile[base + 4u] = asuint(face.y);
+            sdfViewsTile[base + 5u] = asuint(face.z);
+            sdfViewsTile[base + 6u] = asuint(ray.x);
+            sdfViewsTile[base + 7u] = asuint(ray.y);
+            sdfViewsTile[base + 8u] = asuint(ray.z);
         }
     }
     // The masks and the seeded word after them.
@@ -394,10 +377,9 @@ uint sdfViewsSearchEdges(SdfPixel p, bool hit) {
 
     GroupMemoryBarrierWithGroupSync();
 
-    float2 invDims = (1.0 / float2(dims));
     uint column = (first % SDF_VIEWS_EDGE_TILE_EDGE);
     uint top = ((first / SDF_VIEWS_EDGE_TILE_EDGE) * SDF_VIEWS_EDGE_SEED_ROWS);
-    SdfViewsEdgeEntry entry = sdfViewsEdgeEntryAt(p.view, origin, invDims, ((top * SDF_VIEWS_EDGE_TILE_EDGE) + column));
+    SdfViewsEdgeEntry entry = sdfViewsEdgeEntryAt(top * SDF_VIEWS_EDGE_TILE_EDGE + column);
     bool marked = false;
 
     // A lane seeds a run of one column's entries, each with the entry across and the entry below it, so the entry below
@@ -410,10 +392,10 @@ uint sdfViewsSearchEdges(SdfPixel p, bool hit) {
         uint down = 0u;
 
         if (column < (SDF_VIEWS_EDGE_TILE_EDGE - 1u)) {
-            across = sdfViewsEdgePair(p.pixelFootprint, entry, sdfViewsEdgeEntryAt(p.view, origin, invDims, (at + 1u)));
+            across = sdfViewsEdgePair(p.pixelFootprint, entry, sdfViewsEdgeEntryAt(at + 1u));
         }
         if (row < (SDF_VIEWS_EDGE_TILE_EDGE - 1u)) {
-            below = sdfViewsEdgeEntryAt(p.view, origin, invDims, (at + SDF_VIEWS_EDGE_TILE_EDGE));
+            below = sdfViewsEdgeEntryAt(at + SDF_VIEWS_EDGE_TILE_EDGE);
             down = sdfViewsEdgePair(p.pixelFootprint, entry, below);
         }
         sdfViewsEdgeMark(row, column, across);
