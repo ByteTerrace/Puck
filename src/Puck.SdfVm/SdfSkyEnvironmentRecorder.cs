@@ -22,6 +22,7 @@ internal sealed class SdfSkyEnvironmentRecorder : IRenderGraphPackageRecorder, I
     private readonly SdfSkyEnvironmentPasses.Built m_built;
     private readonly SdfWorldPasses m_views;
     private readonly RenderGraphPackageSets m_sets;
+    private readonly SdfScreenBindings m_screens;
     private readonly RenderGraphPackageWorkCounters m_work;
     private readonly Part m_part;
     // Each slot's submitted publication sequence, latched complete only by the node's proof; the publication and the
@@ -46,6 +47,7 @@ internal sealed class SdfSkyEnvironmentRecorder : IRenderGraphPackageRecorder, I
         SdfSkyEnvironmentPasses.Built built, SdfWorldPasses views) {
         m_context = context;
         m_built = built;
+        m_screens = new SdfScreenBindings(slots: context.InFlightFrames);
         m_views = views;
         m_part = context.Part switch {
             SdfSkyEnvironmentGraph.Candidate => Part.Candidate,
@@ -134,10 +136,9 @@ internal sealed class SdfSkyEnvironmentRecorder : IRenderGraphPackageRecorder, I
             Part.Publish => SdfWorldTables.SkyEnvironmentRole.Publish,
             _ => SdfWorldTables.SkyEnvironmentRole.Screens,
         });
-        var emissionMask = m_built.Residency.BindScreenImages(view: m_built.View,
-            shown: m_part switch { Part.Screens => tables.ScreenEmissionScreens, Part.Candidate => tables.SkyEnvironmentScreens, _ => UInt128.Zero }, tables: tables,
-            recording: in recording, bindings: m_context.Services.Bindings, binding: m_sets.BindingOf(member: SdfWorldPackage.ScreenSources), set: set,
-            filler: tables.SampledFiller.ImageViewHandle, bound: default);
+        m_screens.Take(residency: m_built.Residency, view: m_built.View, tables: tables, recording: in recording,
+            shown: m_part switch { Part.Screens => tables.ScreenEmissionScreens, Part.Candidate => tables.SkyEnvironmentScreens, _ => UInt128.Zero });
+        var emissionMask = m_screens.Write(slot: recording.Slot, tables: tables, binding: m_sets.BindingOf(member: SdfWorldPackage.ScreenSources), set: set);
         SdfWorldInterfaces.EnvironmentParameters.WriteExtent(block: recording.PassBlock, width: SdfSkyEnvironment.Size, height: SdfSkyEnvironment.Size);
         var maskBlock = recording.PassBlock[((int)SdfWorldInterfaces.EnvironmentParameters.BlockOffsetOf(member: SdfKernelInterfaces.ScreenEmissionMask))..];
 

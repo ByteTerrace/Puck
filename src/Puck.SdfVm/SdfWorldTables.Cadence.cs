@@ -20,7 +20,9 @@ namespace Puck.SdfVm;
 // m_meshRevision), and with what it reads of the shared shadow layers (SdfWorldShadows.ContentRevisionOf), which moves
 // when the distant map draws a changed static caster again: every pass of the view signs with one of those scopes or with
 // the layers it reads, so no change a pass can show leaves the whole view standing. A view the tables hold no scope for
-// yet signs with the residency's revisions.
+// yet signs with the residency's revisions. NoteEmission lights every shading scope the changed screens reach,
+// so a reduction outside every scope leaves the view standing. The kept occluder records may move without
+// changing their mask in the block, so both the lighting passes and the whole view sign with those records.
 // Whole-view coverage:
 //   - m_programRevision  : changed program words and every kernel reload. The geometry signature uses the separate
 //                          m_programGeometryRevision, which excludes only palette values with identical bindings.
@@ -542,18 +544,23 @@ public sealed partial class SdfWorldTables {
         var hash = ProbeHash.Create();
         var inputs = InputsOf(frame: frame, view: view);
         var scopes = 0;
+        var shades = false;
 
         foreach (var scope in m_motionScopes) {
             if (scope.View != view) { continue; }
             hash.Add(value: unchecked((ulong)scope.Revision));
             hash.Add(value: unchecked((ulong)scope.Lighting));
+            shades |= (scope.Reader == SdfMotionReader.Shading);
             scopes++;
         }
         hash.Add(value: ((uint)scopes));
         hash.Add(value: ((scopes > 0) ? m_tablesStillSignature : m_tablesSignature));
         hash.Add(value: SkyEnvironmentTerm);
-        hash.Add(value: unchecked((ulong)m_screenEmission.Publication.Renders));
+        if (!shades || (m_screenEmission.Publication.Submitted is null)) {
+            hash.Add(value: unchecked((ulong)m_screenEmission.Publication.Renders));
+        }
         hash.Add(value: inputs.Whole);
+        hash.Add(value: inputs.OccluderRecords);
         hash.Add(value: unchecked((ulong)inputs.Shadows));
         hash.AddBits(value: frame.ViewAt(view).Quality.SkyFieldFraction);
         hash.AddBits(value: frame.ViewAt(view).FarDistance);
