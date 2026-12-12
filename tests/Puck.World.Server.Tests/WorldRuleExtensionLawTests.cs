@@ -1230,7 +1230,7 @@ public sealed class WorldRuleExtensionLawTests {
         );
         Assert.Equal(
             expected: -1,
-            actual: body.CaptureIntegrationResidue().AffectingSubject
+            actual: body.CaptureState().Motion.AffectingSubject
         );
         Assert.Equal(
             expected: 1,

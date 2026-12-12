@@ -52,9 +52,9 @@ public sealed class WorldAuthorityCheckpointHostRoundtripControlTests : IDisposa
             disposable.Dispose();
         }
     }
-    // Control 1 — corrupt one WorldBodyIntegrationResidue remainder by one raw unit.
+    // Control 1 — corrupt one integrator remainder of the motion section by one raw unit.
     [Fact]
-    public void Control_CorruptedIntegrationResidueRemainder_ReadsRed() {
+    public void Control_CorruptedIntegratorRemainder_ReadsRed() {
         using var fixture = Fixtures.FreshServer();
 
         Assert.True(condition: fixture.Server.ApplySession(request: new SessionRequest.Join(
@@ -74,7 +74,14 @@ public sealed class WorldAuthorityCheckpointHostRoundtripControlTests : IDisposa
 
         var entries = checkpoint!.Population.Entries;
         var original = entries[0].Body.Motion;
-        var corruptedMotion = original with { PositionRemainder = ((original.PositionRemainder.X + 1), original.PositionRemainder.Y, original.PositionRemainder.Z) };
+        var corruptedMotion = original with {
+            PositionAccumulator = Puck.Maths.FixedVector3RateAccumulator.FromRemainders(
+                ticksPerSecond: original.PositionAccumulator.TicksPerSecond,
+                xRemainder: ((original.PositionAccumulator.XRemainder + 1) % original.PositionAccumulator.TicksPerSecond),
+                yRemainder: original.PositionAccumulator.YRemainder,
+                zRemainder: original.PositionAccumulator.ZRemainder
+            ),
+        };
         var corrupted = checkpoint with {
             Population = checkpoint.Population with {
                 Entries = [entries[0] with { Body = entries[0].Body with { Motion = corruptedMotion } }, .. entries.Skip(count: 1)],
@@ -82,15 +89,15 @@ public sealed class WorldAuthorityCheckpointHostRoundtripControlTests : IDisposa
         };
 
         var restored = Restore(checkpoint: corrupted);
-        var restoredResidue = restored.Body(index: entries[0].Index)!.CaptureIntegrationResidue();
+        var restoredMotion = restored.Body(index: entries[0].Index)!.CaptureState().Motion;
 
         Assert.NotEqual(
-            expected: original.PositionRemainder.X,
-            actual: restoredResidue.PositionRemainderX
+            expected: original.PositionAccumulator.XRemainder,
+            actual: restoredMotion.PositionAccumulator.XRemainder
         );
         Assert.Equal(
-            expected: corruptedMotion.PositionRemainder.X,
-            actual: restoredResidue.PositionRemainderX
+            expected: corruptedMotion.PositionAccumulator.XRemainder,
+            actual: restoredMotion.PositionAccumulator.XRemainder
         );
     }
     // Control 2 — drop (falsify) m_ruleGateHeld: a rule whose gate has never held is captured with no latch entry;

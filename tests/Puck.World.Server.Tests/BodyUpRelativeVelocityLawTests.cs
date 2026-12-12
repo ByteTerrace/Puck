@@ -36,10 +36,10 @@ public sealed class BodyUpRelativeVelocityLawTests {
     // population's admission leaves it.
     private static WorldBody PoseFaller(WorldBody body, FixedVector3 at, FixedVector3 up, FixedQ4816 fallSpeed, FixedVector3? planar = null) {
         body.Pose(pitchRadians: FixedQ4816.Zero, position: at, rollRadians: FixedQ4816.Zero, yawRadians: FixedQ4816.Zero);
-        body.ApplyIntegrationResidue(residue: body.CaptureIntegrationResidue() with {
-            OrdinaryAdvanceAdmitted = true,
-            Up = up,
-            UpNeedsReseat = false,
+        Fixtures.EditState(body: body, edit: (ref sections) => {
+            sections.Clocks.OrdinaryAdvanceAdmitted = true;
+            sections.Pose.Up = up;
+            sections.Clocks.UpNeedsReseat = false;
         });
         body.ApplyTransferState(state: body.CaptureTransferState() with {
             PlanarVelocity = (planar ?? FixedVector3.Zero),

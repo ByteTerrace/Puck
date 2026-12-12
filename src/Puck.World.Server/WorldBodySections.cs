@@ -439,13 +439,22 @@ public readonly partial record struct BodyDurableInputSection(
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.DurableInput;
 
+    /// <summary>A register with nothing staged: no writer (the empty name, which is what the wire reads back for one).</summary>
+    public static WorldDurableInputImage Unstaged { get; } = new(Present: false, Timer: 0UL, Value: FixedQ4816.Zero, Writer: string.Empty);
+
     /// <summary>Returns the section of a body with the given number of registers and nothing staged.</summary>
     /// <param name="registers">The number of registers.</param>
     /// <returns>The section.</returns>
-    public static BodyDurableInputSection Empty(int registers) => new(
-        Rows: ((registers == 0) ? [] : ImmutableArray.Create(items: new WorldDurableInputImage[registers])),
-        Tick: 0UL
-    );
+    public static BodyDurableInputSection Empty(int registers) {
+        if (registers == 0) {
+            return new(Rows: [], Tick: 0UL);
+        }
+
+        var rows = new WorldDurableInputImage[registers];
+
+        Array.Fill(array: rows, value: Unstaged);
+        return new(Rows: ImmutableArray.Create(items: rows), Tick: 0UL);
+    }
 }
 /// <summary>Who authorized each channel's scripted input: the actor of its timed press and of its pending tap, one
 /// per channel ordinal. The tape's actors travel with its segments (<see cref="BodyTapeSection"/>). The tables are
@@ -559,7 +568,14 @@ public readonly partial record struct BodyContactsSection(
 /// (<see cref="WorldBody.CaptureSections"/>). Its fields, in order, are those sections' place in the continuation
 /// (<see cref="WorldPopulationEntryCheckpoint.Walk"/>).</summary>
 [WireRecord(Deltas = true)]
-public partial struct WorldBodySections {
+public partial struct WorldBodySections : IEquatable<WorldBodySections> {
+    /// <inheritdoc/>
+    public readonly bool Equals(WorldBodySections other) => WireEquals(left: in this, right: in other);
+    /// <inheritdoc/>
+    public override readonly bool Equals(object? obj) => ((obj is WorldBodySections other) && Equals(other: other));
+    /// <inheritdoc/>
+    public override readonly int GetHashCode() => HashCode.Combine(Pose, Clocks);
+
     /// <summary>Where the body is and how it stands.</summary>
     [WireSent] public BodyPoseSection Pose;
     /// <summary>How the body moves.</summary>

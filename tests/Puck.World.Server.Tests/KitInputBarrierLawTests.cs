@@ -46,7 +46,7 @@ public sealed class KitInputBarrierLawTests {
         fixture.Step();
         var sourceBody = fixture.Server.Body(index: 0)!;
 
-        sourceBody.ApplyIntegrationResidue(sourceBody.CaptureIntegrationResidue() with { AffectingSubject = 1 });
+        Fixtures.EditState(body: sourceBody, edit: static (ref sections) => sections.Motion.AffectingSubject = 1);
         if (refuseSweep) {
             sourceBody.Pose(new(X: FixedQ4816.One, Y: (FixedQ4816.MaxValue - FixedQ4816.FromDouble(value: 0.25)), Z: FixedQ4816.One),
                 FixedQ4816.Zero, FixedQ4816.Zero, FixedQ4816.Zero);

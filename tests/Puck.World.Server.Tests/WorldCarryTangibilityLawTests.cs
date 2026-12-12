@@ -171,13 +171,11 @@ public sealed class WorldCarryTangibilityLawTests {
             yawRadians: 0f,
             z: -1f
         );
-        var residue = carrier.CaptureIntegrationResidue();
-
-        carrier.ApplyIntegrationResidue(residue: residue with {
-            RigidResting = true,
-            RigidRestingHoldTicks = 1UL,
-            RigidVelocity = FixedVector3.Zero,
-            RigidAngularVelocity = FixedVector3.Zero,
+        Fixtures.EditState(body: carrier, edit: static (ref sections) => {
+            sections.Motion.RigidResting = true;
+            sections.Clocks.RigidRestingHoldTicks = 1UL;
+            sections.Motion.RigidVelocity = FixedVector3.Zero;
+            sections.Motion.RigidAngularVelocity = FixedVector3.Zero;
         });
 
         Assert.True(condition: carrier.Resting);
@@ -208,13 +206,11 @@ public sealed class WorldCarryTangibilityLawTests {
         var before = carrier.FixedPosition;
         var free = fixture.Server.Body(index: (BallIndex + 1))!;
         var freeBefore = free.FixedPosition;
-        var residue = carrier.CaptureIntegrationResidue();
-
-        carrier.ApplyIntegrationResidue(residue: residue with {
-            RigidResting = true,
-            RigidRestingHoldTicks = 1UL,
-            RigidVelocity = FixedVector3.Zero,
-            RigidAngularVelocity = FixedVector3.Zero,
+        Fixtures.EditState(body: carrier, edit: static (ref sections) => {
+            sections.Motion.RigidResting = true;
+            sections.Clocks.RigidRestingHoldTicks = 1UL;
+            sections.Motion.RigidVelocity = FixedVector3.Zero;
+            sections.Motion.RigidAngularVelocity = FixedVector3.Zero;
         });
 
         Assert.True(condition: carrier.Resting);
@@ -247,18 +243,16 @@ public sealed class WorldCarryTangibilityLawTests {
         var free = fixture.Server.Body(index: freeIndex)!;
 
         free.Pose(pitchRadians: 0f, rollRadians: 0f, x: 0f, y: 1f, yawRadians: 0f, z: -0.89f);
-        free.ApplyIntegrationResidue(residue: free.CaptureIntegrationResidue() with { OrdinaryAdvanceAdmitted = true });
+        Fixtures.EditState(body: free, edit: static (ref sections) => sections.Clocks.OrdinaryAdvanceAdmitted = true);
         Assert.True(condition: population.TryBeginCarry(carrierIndex: CarrierIndex, reason: out var reason, targetIndex: carriedIndex), userMessage: reason);
         Assert.False(condition: population.TryEndCarry(carrierIndex: CarrierIndex, reason: out _));
-        carrier.ApplyIntegrationResidue(residue: carrier.CaptureIntegrationResidue() with {
-            RigidVelocity = new FixedVector3(X: FixedQ4816.Zero, Y: FixedQ4816.Zero, Z: -FixedQ4816.One),
-        });
+        Fixtures.EditState(body: carrier, edit: static (ref sections) => sections.Motion.RigidVelocity = new FixedVector3(X: FixedQ4816.Zero, Y: FixedQ4816.Zero, Z: -FixedQ4816.One));
         fixture.Step();
 
         Assert.True(condition: (population.RigidManifoldsThisTick > 0));
-        Assert.True(condition: (free.CaptureIntegrationResidue().RigidVelocity.Z < -FixedQ4816.FromDouble(value: 0.5d)),
-            userMessage: $"the free body received no velocity impulse: {free.CaptureIntegrationResidue().RigidVelocity}");
-        Assert.Equal(expected: -FixedQ4816.One, actual: carrier.CaptureIntegrationResidue().RigidVelocity.Z);
+        Assert.True(condition: (free.CaptureState().Motion.RigidVelocity.Z < -FixedQ4816.FromDouble(value: 0.5d)),
+            userMessage: $"the free body received no velocity impulse: {free.CaptureState().Motion.RigidVelocity}");
+        Assert.Equal(expected: -FixedQ4816.One, actual: carrier.CaptureState().Motion.RigidVelocity.Z);
         Assert.True(condition: fixture.Server.TryCaptureCheckpoint(hostRow: WorldAuthorityHostRowCheckpoint.Empty,
             checkpoint: out var checkpoint, reason: out reason), userMessage: reason);
         fixture.Server.RestoreCheckpoint(checkpoint: checkpoint!);

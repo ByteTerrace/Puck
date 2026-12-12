@@ -262,18 +262,17 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant {
         for (var at = 0; (at < compiled.Length); at++) {
             hash.Add(value: names[at]);
 
-            if (!m_byRule.TryGetValue(
-                key: compiled[at].Name,
-                value: out var state
-            )) {
-                hash.Add(value: 0U);
-
-                continue;
-            }
-
-            hash.Add(value: RuleDigest(keyNames: keyNames, recompute: recompute, state: state));
+            // A rule holding no edge bit folds as one with no state at all: a state is minted by the rule's first
+            // evaluation and not by a restore, so a live latch and the one restored from its checkpoint differ in
+            // whether an empty rule has one.
+            hash.Add(value: (m_byRule.TryGetValue(key: compiled[at].Name, value: out var state)
+                ? RuleDigest(keyNames: keyNames, recompute: recompute, state: state)
+                : EmptyRuleDigest
+            ));
         }
     }
+    // The digest of a rule that holds no edge bit, whether or not the latch has minted its state.
+    private const ulong EmptyRuleDigest = 0UL;
     // The compiled rules' name digests, taken once per compiled table.
     private ulong[] RuleNameDigests(CompiledRule[] compiled) {
         if (!ReferenceEquals(objA: m_nameDigestsFor, objB: compiled)) {
@@ -307,7 +306,7 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant {
                 ? 1
                 : 0)));
         }
-        state.HashDigest = digest.Value;
+        state.HashDigest = (ordered.IsEmpty ? EmptyRuleDigest : digest.Value);
         state.HashDigestVersion = state.EdgeVersion;
         state.HashDigestKeys = keyNames;
         state.HashDigestKeyCount = keyCount;

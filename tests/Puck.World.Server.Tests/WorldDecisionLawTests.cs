@@ -699,6 +699,18 @@ public sealed class WorldDecisionLawTests {
         using var restored = Fixtures.FreshServer(Document(Rule(policy)));
 
         restored.Server.RestoreCheckpoint(checkpoint: decoded!);
+        Assert.Empty(collection: WorldStateHashComposition.DifferingComponents(
+            left: WorldStateHashComposition.AuthoritativeComponents(server: original.Server, tick: 0),
+            right: WorldStateHashComposition.AuthoritativeComponents(server: original.Server, tick: 0, recompute: true)
+        ));
+        Assert.Empty(collection: WorldStateHashComposition.DifferingComponents(
+            left: WorldStateHashComposition.AuthoritativeComponents(server: restored.Server, tick: 0),
+            right: WorldStateHashComposition.AuthoritativeComponents(server: restored.Server, tick: 0, recompute: true)
+        ));
+        Assert.Empty(collection: WorldStateHashComposition.DifferingComponents(
+            left: WorldStateHashComposition.AuthoritativeComponents(server: original.Server, tick: 0),
+            right: WorldStateHashComposition.AuthoritativeComponents(server: restored.Server, tick: 0)
+        ));
         Assert.Equal(
             WorldStateHashComposition.HashAuthoritative(
                 server: original.Server,
