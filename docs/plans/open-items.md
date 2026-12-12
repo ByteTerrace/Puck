@@ -155,14 +155,13 @@ merged, and every pair branch is caught up to it.
   audience's view, the Steam Machine's next effort) wait until after it.
   The session that ended stopped starting lanes (the owner's word), and every
   lane it ran has landed; no lane runs.
-- **Owed reviews by another family**, one each, beside the next work:
-  - the due list's declaration (`SweepSet`, routed by `RuleDueList.Follow`;
-    determinism): whether any sweep kind's set leaves out an input its
-    `Collect` reads;
-  - the nested-row chain's one declaration path (`StateCatalog.ReadPolicies`,
-    read by the observer, the arena fence, placement audiences, batch
-    composition and mask invalidation; disclosure), scoped to the four
-    consumers and the fence's shared judgement.
+- **An owed review by another family**, beside the next work: the nested-row
+  chain's one declaration path (`StateCatalog.ReadPolicies`, read by the
+  observer, the arena fence, placement audiences, batch composition and mask
+  invalidation; disclosure), scoped to the four consumers and the fence's
+  shared judgement. Codex's content safeguards refuse this review, so it goes
+  to an Antigravity lane. The due list's review is done and its findings are
+  filed with [the sweep set's item](#the-rules-engine).
 - **Owed timing for the frame ports.** Seven pieces of the owner's
   `optimize_shader_frame_rate` branch are on the head, each rebuilt on the
   current kernels so it changes no output: a fixed-grid floor's NTSC divisor
@@ -3904,7 +3903,24 @@ Beside them:
   `IRuleOwner.TryEvaluateOwn` up to its first binding) that compares the rows and host sources it read with the
   declared set would refuse it where the set is built. The pool-carrier half of an interaction's set (the generation
   and carrier-field rows, declared by value) has no parity case yet; the tag-row half does
-  (`RuleScheduleParityLawTests`).
+  (`RuleScheduleParityLawTests`). A review by another family read every sweep kind's collection against its set and
+  found none that leaves an input out on the committed tick path, so the remaining risk is the missing enforcement;
+  its smallest form is a binding reader handed to a versioned collector that exposes only declared inputs, each row or
+  host-fact handle carrying both its read and the dependency `Follow` indexes.
+- [medium] **A family's shared snapshot can outlive the arena it was taken from** (a review's reading of the source,
+  not reproduced). `RuleDueList.Drain` (`src/Puck.State.Rules/Evaluation/RuleDueList.cs:609`) invalidates the row
+  snapshots and each rule's last-seen family generation but leaves the shared family snapshot, and
+  `FamilySnapshot.Stands` compares only row structure numbers, which are local to an arena
+  (`src/Puck.State/Arena/StateArena.cs:912`). Failing case: a family member holds `a` in one arena and `b` at the same
+  structure number in its replacement; when the host replaces the arena during the due walk, a later family rule
+  judges the cached `a` and misses an Edge that opens for `b`. The snapshot is keyed by its arena's identity.
+- [medium] **An open journal scope hides a membership move from the due list** (a review's reading of the source, not
+  reproduced; no World tick caller was found that enters this way). Collection reads live arena storage, the row move
+  feed publishes scoped writes at the outermost commit (`src/Puck.State/Arena/StateArena.Members.cs:115`), and
+  `EvaluateDue` (`src/Puck.State.Rules/Evaluation/RuleEvaluator.Due.cs:52`) has no scope guard. Failing case: settle an
+  Edge sweep over an empty keyed row, open a parent scope, insert its first key and evaluate before committing; an
+  in-place sweep fires and the due sweep skips it until a walk after the commit. The due list evaluates in place while
+  a scope is open, or refuses the call.
 - [medium] **A Level binding that stays open under `maxFirings` is met every tick.** It stays on the due list so its
   spend is counted as an in-place sweep counts it, which costs one version check a tick for each such binding. Whether
   `RuleResponse.Of` prices those checks for a capped line whose firing settles is unchecked: read
