@@ -3039,7 +3039,7 @@ lead's presented striped-neck check is listed under
   (`wonderland-room`, `view.override camera look 8.8 1.6 33.5 1.4 0.9 28`),
   gone with `world.shadows off`: the same cause as the session cut lab's
   streaks, a receiver's plane and clearance carried through the ceiling over
-  it, which `sdfMeshShadowBuildReceiver` withholds from a receiver under a
+  it, which `sdfMeshShadowApplyPlane` withholds from a receiver under a
   separate surface. Confirm both views settled on D3D12 and Vulkan.
 
 ### Water

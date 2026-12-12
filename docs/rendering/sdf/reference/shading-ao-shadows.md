@@ -62,7 +62,7 @@ The surface pass answers each with a percentage-closer soft shadow from the
 first cascade holding the point (`SdfSurfaceQuality`), a job of each cell of
 `shadowSearchRate` pixels a side that the shadow serves, as the occlusion's
 jobs are: the cell's representative classifies its receiver against the shadow
-blocks, and where it is neither lit nor in umbra searches the blockers
+blocks. Where the block leaves a choice of filter widths it searches the blockers
 (`shadowSearchTaps`, rotating temporally with `sdfMeshPattern`) for the
 penumbra's width, down to `shadowContactTexels` at contact, and filters it with
 `GatherRed` taps (`4` to `shadowFilterTaps`, at most fourteen texels wide),
@@ -70,7 +70,8 @@ gathering four taps at a time. A pixel takes its cell's answer where the
 representative lies on its surface, as the occlusion's pixels do, and answers
 alone otherwise, so no shadow crosses a silhouette or a crease. The `shadow-jobs` row (`world.counters gpu pass sdf.world$surface`)
 counts the representatives' jobs as steps, the lone pixels' as texels and the
-jobs that filtered as sky evaluations; `ambient-jobs` counts the occlusion's.
+jobs that filtered as sky evaluations. The pass's steps count blocker taps
+actually taken. The `ambient-jobs` row counts the occlusion jobs.
 Filter taps follow the occlusion's 4×4 tap tile, and views averages the
 visibilities over the same plane-aware window as the occlusion. The visibilities occupy the K word's 8-bit
 lanes. A directional outside those slots shades unshadowed,

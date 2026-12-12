@@ -453,16 +453,18 @@ struct SdfShadowReceiver {
 };
 
 // Only unresolved elected jobs filter. Their two runs fill one queue from opposite ends, opaque from the bottom and
-// optical from the top, with at most one job per pixel per role between them. A slot names its job's lane and role
-// alone, two slots to a word a lane zeroes: the filter classifies the lane's carried surface again for its receiver,
-// because the group memory a kernel declares bounds how many of its groups a device runs at once.
+// optical from the top, with at most one job per pixel per role between them. The queue names the
+// lane, role, cascade and optical mode. Only two measured values survive compaction, the receiver's
+// own-plane share and the block's width bound. Everything else follows from the selected projection.
 static const uint SdfSurfaceFilterCapacity = (SdfSurfaceLanes * SDF_SHADOW_ROLES);
 groupshared uint sdfSurfaceFilterQueue[SdfSurfaceFilterCapacity / 2u];
-#if (SDF_SHADOW_ROLES != 2)
-#error Each lane zeroes one word of the filter queue, which holds two slots.
+groupshared float2 sdfSurfaceFilterBounds[SdfSurfaceFilterCapacity];
+#if (SDF_SHADOW_ROLES != 2) || (SDF_MESH_SHADOW_ENTRIES > 4)
+#error Each lane zeroes two slots, each naming one of two roles and one of four cascades.
 #endif
-void sdfSurfaceQueueFilter(uint slot, uint at, uint role) {
-    InterlockedOr(sdfSurfaceFilterQueue[slot / 2u], ((at | (role << 8u)) << (16u * (slot % 2u))));
+void sdfSurfaceQueueFilter(uint slot, uint job, float2 bounds) {
+    InterlockedOr(sdfSurfaceFilterQueue[slot / 2u], job << (16u * (slot % 2u)));
+    sdfSurfaceFilterBounds[slot] = bounds;
 }
 uint sdfSurfaceFilterJob(uint slot) {
     return ((sdfSurfaceFilterQueue[slot / 2u] >> (16u * (slot % 2u))) & 0xFFFFu);
@@ -476,7 +478,19 @@ struct SdfShadowProjection {
     float depth;
 };
 
-void sdfMeshShadowBuildReceiver(SdfShadowProjection projection, float3 face, out SdfShadowReceiver r, out SdfShadowBlock block) {
+SdfShadowProjection sdfMeshShadowProjection(float3 surfacePoint, float3 face, uint cascade) {
+    SdfMeshCascade c = sdfMeshCascadeAt(cascade);
+    SdfShadowProjection projection;
+    projection.cascade = cascade;
+    projection.facing = dot(face, c.forward);
+    projection.texelWorld = (2.0 * c.halfHeight) / float(puckComponent(passGroup.meshShadowTexels, cascade));
+    float3 biased = surfacePoint + ((projection.facing > 0.0 ? -c.forward : face) * (passGroup.meshShadowParameters.y * projection.texelWorld));
+    sdfMeshCascadeProject(c, biased, projection.plane, projection.depth);
+    return projection;
+}
+
+SdfShadowReceiver sdfMeshShadowReceiver(SdfShadowProjection projection, float3 face, uint optical) {
+    SdfShadowReceiver r;
     uint cascade = projection.cascade;
     uint side = puckComponent(passGroup.meshShadowTexels, cascade);
     float texels = float(side);
@@ -484,14 +498,6 @@ void sdfMeshShadowBuildReceiver(SdfShadowProjection projection, float3 face, out
     float facing = projection.facing;
     bool exit = (facing > 0.0);
     float texelWorld = projection.texelWorld;
-
-    uint opticalWords = 0u, opticalStride;
-    if (cascade == 0u) { meshShadowNearOptical.GetDimensions(opticalWords, opticalStride); }
-    else if (cascade == 1u) { meshShadowFarOptical.GetDimensions(opticalWords, opticalStride); }
-    else if (cascade == 2u) { meshShadowSecondOptical.GetDimensions(opticalWords, opticalStride); }
-    bool opticalPresent = (opticalWords >= sdfShadowOpticalBitmap(side));
-    uint optical = (!opticalPresent ? SdfShadowOpticalNone
-        : (sdfShadowOpticalHoldsColor(opticalWords, side) ? SdfShadowOpticalColor : SdfShadowOpticalGrey));
 
     float edgeOn = ((facing > 0.0) ? max(facing, SdfMeshShadowEdgeOnFacing) : min(facing, -SdfMeshShadowEdgeOnFacing));
     float3 lightNormal = float3(dot(face, c.right), dot(face, c.up), edgeOn);
@@ -510,6 +516,14 @@ void sdfMeshShadowBuildReceiver(SdfShadowProjection projection, float3 face, out
     r.clearance = (SdfMeshShadowSlopeBias + (length(float2((lightNormal.x * c.aspect), lightNormal.y))
         * max(((1.0 / max(abs(facing), 1.0e-3)) - (1.0 / abs(edgeOn))), 0.0)));
 
+    return r;
+}
+void sdfMeshShadowApplyPlane(inout SdfShadowReceiver r, float own) {
+    r.gradient *= own;
+    r.clearance *= own;
+}
+
+float sdfMeshShadowMeasurePlane(SdfShadowReceiver r) {
     // The plane and the clearance stand for the receiver's own surface about it as the light sees it, so they hold only
     // while the light sees that surface there. Where the layer at the receiver's own texels holds a caster in front of the
     // plane by more than the clearance grants at the near band, the receiver lies under a separate surface (a wall under
@@ -517,28 +531,23 @@ void sdfMeshShadowBuildReceiver(SdfShadowProjection projection, float3 face, out
     // the receiver's own, so the taps compare against the receiver's own depth instead. The share eases out over a second
     // allowance and is read bilinearly over the 2x2 texels about the receiver, each against the plane at its centre, so it
     // moves continuously with the receiver. The block class, the blocker search and the filter all take the receiver from
-    // here, which keeps the class's bounds exact for the taps. The receiver's block record (`block`) is read beside the
-    // gather, so the class waits on memory with it rather than after it.
-    block = sdfMeshShadowBlockAt(cascade, side, r.texel, exit);
-
-    SdfShadowBilinearQuad ownQuad = sdfMeshShadowBilinearQuad(cascade, (r.texel - 0.5), (1.0 / texels), exit);
-    float allowance = ((SdfMeshShadowSlopeBias * SdfMeshShadowNearTexels) * texelWorld);
+    // here, which keeps the class's bounds exact for the taps.
+    SdfShadowBilinearQuad ownQuad = sdfMeshShadowBilinearQuad(r.cascade, (r.texel - 0.5), (1.0 / float(r.side)), r.exit);
+    float allowance = ((SdfMeshShadowSlopeBias * SdfMeshShadowNearTexels) * r.texelWorld);
     float own = 0.0;
 
     [unroll]
     for (uint corner = 0u; (corner < 4u); corner++) {
         float2 next = sdfMeshShadowCornerOffset(corner);
-        float lead = ((r.receiver + dot(r.gradient, (((ownQuad.base + next) + 0.5) - r.texel))) - sdfMeshShadowCaster(c, sdfMeshShadowQuadDepth(ownQuad.raw, corner)));
+        float lead = ((r.receiver + dot(r.gradient, (((ownQuad.base + next) + 0.5) - r.texel))) - sdfMeshShadowCaster(r.c, sdfMeshShadowQuadDepth(ownQuad.raw, corner)));
 
         own += (ownQuad.weights[corner] * saturate(2.0 - (lead / allowance)));
     }
-    r.gradient *= own;
-    r.clearance *= own;
+    return own;
 }
 
 // Only the first valid projection feeds the receiver. Later valid entries can still raise the coverage.
 bool sdfMeshShadowSelectCascade(float3 surfacePoint, float3 face, uint role, out SdfShadowProjection projection, out float coverage) {
-    float4 parameters = passGroup.meshShadowParameters;
     bool answered = false;
     uint count = min(passGroup.meshShadowCount, SDF_MESH_SHADOW_ENTRIES);
 
@@ -553,26 +562,15 @@ bool sdfMeshShadowSelectCascade(float3 surfacePoint, float3 face, uint role, out
         uint side = puckComponent(passGroup.meshShadowTexels, cascade);
         float texels = float(side);
         SdfMeshCascade c = sdfMeshCascadeAt(cascade);
-        float facing = dot(face, c.forward);
-        bool exit = (facing > 0.0);
-        float texelWorld = ((2.0 * c.halfHeight) / texels);
-        float3 biased = (surfacePoint + ((exit ? -c.forward : face) * (parameters.y * texelWorld)));
-        float2 plane;
-        float depth;
-
-        sdfMeshCascadeProject(c, biased, plane, depth);
-        if (any(abs(plane) > 0.97) || (depth <= c.near) || (depth >= c.far)) {
+        SdfShadowProjection candidate = sdfMeshShadowProjection(surfacePoint, face, cascade);
+        if (any(abs(candidate.plane) > 0.97) || (candidate.depth <= c.near) || (candidate.depth >= c.far)) {
             continue;
         }
 
-        coverage = max(coverage, saturate(((0.97 - max(abs(plane.x), abs(plane.y))) * (0.5 * texels)) / SdfMeshShadowBandTexels));
+        coverage = max(coverage, saturate(((0.97 - max(abs(candidate.plane.x), abs(candidate.plane.y))) * (0.5 * texels)) / SdfMeshShadowBandTexels));
         if (!answered) {
             answered = true;
-            projection.cascade = cascade;
-            projection.facing = facing;
-            projection.texelWorld = texelWorld;
-            projection.plane = plane;
-            projection.depth = depth;
+            projection = candidate;
         }
         if (coverage >= 1.0) {
             break;
@@ -907,21 +905,30 @@ float sdfMeshShadowFilter(uint2 pixel, SdfShadowReceiver r, float filterTexels, 
 
 // Classifies one elected job. A point no entry of the role holds is fully visible with no coverage.
 uint sdfSurfaceClassifyShadow(float3 surfacePoint, float3 face, uint role, float contactTexels,
-    out float coverage, out SdfShadowReceiver r, out float maxFilterTexels) {
+    out float coverage, out SdfShadowReceiver r, out float2 bounds) {
     SdfShadowProjection projection;
 
     r = (SdfShadowReceiver)0;
-    maxFilterTexels = 0.0;
+    bounds = 0.0;
     if (!sdfMeshShadowSelectCascade(surfacePoint, face, role, projection, coverage)) {
         return SdfShadowClassLit;
     }
 
-    SdfShadowBlock block;
-
-    sdfMeshShadowBuildReceiver(projection, face, r, block);
+    uint cascade = projection.cascade;
+    uint side = puckComponent(passGroup.meshShadowTexels, cascade);
+    uint opticalWords = 0u, opticalStride;
+    if (cascade == 0u) { meshShadowNearOptical.GetDimensions(opticalWords, opticalStride); }
+    else if (cascade == 1u) { meshShadowFarOptical.GetDimensions(opticalWords, opticalStride); }
+    else if (cascade == 2u) { meshShadowSecondOptical.GetDimensions(opticalWords, opticalStride); }
+    uint optical = opticalWords < sdfShadowOpticalBitmap(side) ? SdfShadowOpticalNone
+        : (sdfShadowOpticalHoldsColor(opticalWords, side) ? SdfShadowOpticalColor : SdfShadowOpticalGrey);
+    r = sdfMeshShadowReceiver(projection, face, optical);
+    SdfShadowBlock block = sdfMeshShadowBlockAt(cascade, side, r.texel, r.exit);
+    bounds.x = sdfMeshShadowMeasurePlane(r);
+    sdfMeshShadowApplyPlane(r, bounds.x);
 
     return sdfMeshShadowClass(block, r.c, r.side, r.texel, r.receiver, r.gradient, r.texelWorld, r.slope, r.cone, r.clearance,
-        contactTexels, r.optical, maxFilterTexels);
+        contactTexels, r.optical, bounds.y);
 }
 // A lane's three answer words: the occlusion as a half beside the first role's visibility as UNORM16; the second role's
 // visibility as UNORM16 beside each role's coverage as UNORM8; the first role's transmitted colour (sdfPackShadowTint).
@@ -1294,8 +1301,8 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
             bool optical = false;
             bool lit = false;
             bool umbra = false;
-            uint filterAt = 0u;
-            uint filterRole = 0u;
+            uint filterJob = 0u;
+            float2 bounds = 0.0;
 
             if (index < jobs) {
                 uint at = sdfSurfaceJobLane(kind, index);
@@ -1312,17 +1319,15 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
                 } else {
                     uint role = (kind - 1u);
                     float coverage;
-                    float maxFilterTexels;
                     SdfShadowReceiver receiver;
                     uint shadowClass = sdfSurfaceClassifyShadow(atPoint, sdfSurfaceCarriedFace(sdfSurfaceCarries[at]), role,
-                        shadowContactTexels, coverage, receiver, maxFilterTexels);
+                        shadowContactTexels, coverage, receiver, bounds);
 
                     InterlockedOr(sdfSurfaceAnswers[SdfSurfaceAnswerShadows + at], (sdfSurfaceUnorm(coverage, 255.0) << (16u + (8u * role))));
                     if (shadowClass == SdfShadowClassFilter) {
                         opaque = (receiver.optical == SdfShadowOpticalNone);
                         optical = !opaque;
-                        filterAt = at;
-                        filterRole = role;
+                        filterJob = at | (role << 8u) | (receiver.cascade << 9u) | (receiver.optical << 11u);
                     } else {
                         lit = (shadowClass == SdfShadowClassLit);
                         umbra = !lit;
@@ -1335,7 +1340,7 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
             uint opticalIndex = sdfSurfaceReserveJob(SdfSurfaceOpticalFilter, optical);
 
             if (opaque || optical) {
-                sdfSurfaceQueueFilter((opaque ? opaqueIndex : ((SdfSurfaceFilterCapacity - 1u) - opticalIndex)), filterAt, filterRole);
+                sdfSurfaceQueueFilter((opaque ? opaqueIndex : ((SdfSurfaceFilterCapacity - 1u) - opticalIndex)), filterJob, bounds);
             }
             if (passGroup.workCounterRowDetail != 0u) {
                 if (lit || umbra) {
@@ -1357,19 +1362,26 @@ void sdfSurfaceTileStage(uint2 pixel, uint2 local, uint lane, uint viewIndex) {
                 uint index = (opaque ? slot : (slot - opticalStart));
 
                 if (index < (opaque ? opaqueJobs : opticalJobs)) {
-                    uint job = sdfSurfaceFilterJob(opaque ? index : ((SdfSurfaceFilterCapacity - 1u) - index));
+                    uint queued = opaque ? index : ((SdfSurfaceFilterCapacity - 1u) - index);
+                    uint job = sdfSurfaceFilterJob(queued);
+                    float2 bounds = sdfSurfaceFilterBounds[queued];
                     uint at = (job & SdfSurfaceLaneMask);
                     uint role = ((job >> 8u) & 1u);
                     uint2 atPixel = sdfSurfacePixelOf(tileOrigin, at);
                     float3 atPoint = (view.position.xyz + (sdfSurfaceRayAt(rays, float2(atPixel)) * sdfSurfaceDepths[at]));
-                    float coverage;
-                    float maxFilterTexels;
-                    SdfShadowReceiver receiver;
+                    float3 atFace = sdfSurfaceCarriedFace(sdfSurfaceCarries[at]);
+                    SdfShadowProjection projection = sdfMeshShadowProjection(atPoint, atFace, (job >> 9u) & 3u);
+                    SdfShadowReceiver receiver = sdfMeshShadowReceiver(projection, atFace, job >> 11u);
+                    sdfMeshShadowApplyPlane(receiver, bounds.x);
 
-                    sdfSurfaceClassifyShadow(atPoint, sdfSurfaceCarriedFace(sdfSurfaceCarries[at]), role, shadowContactTexels, coverage, receiver, maxFilterTexels);
-
-                    float filterTexels = clamp((sdfMeshShadowSearchPenumbraWorld(atPixel, receiver, shadowSearchTaps) / receiver.texelWorld),
-                        shadowContactTexels, maxFilterTexels);
+                    // A width at or below one texel always uses the entire spline. A bound
+                    // at the contact floor fixes the radius even for wider authored contacts.
+                    float filterTexels = bounds.y;
+                    if (filterTexels > max(shadowContactTexels, 1.0)) {
+                        filterTexels = clamp(sdfMeshShadowSearchPenumbraWorld(atPixel, receiver, shadowSearchTaps) / receiver.texelWorld,
+                            shadowContactTexels, filterTexels);
+                        sdfWorkSteps += shadowSearchTaps;
+                    }
                     float3 transmitted;
                     float visibility = sdfMeshShadowFilter(atPixel, receiver, filterTexels, shadowContactTexels, shadowFilterTaps, transmitted);
 

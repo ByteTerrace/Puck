@@ -1464,33 +1464,27 @@ transitions, with the device's entry region read back beside its records
 
 ## Surface visibility terms and stacked glass scale with where they change
 
-Evaluating screen-space ambient occlusion and soft-shadow blocker searches at
-every render pixel spends most of `sdf.world$surface` on flat lit or umbra spans
-that `sdfViewsFilter` then smooths over a 4×4 tangent-plane window, while four
-scalar depth loads per percentage-closer filter tap and unconditional reads of
-the shadow optical-extinction buffer tax every penumbra pixel whenever stained
-glass is resident. The surface pass instead runs as a 16×16 shared-tile compute
-workgroup (`SdfWorldPackage.SurfaceTileEdge`, `passes/sdf-surface-stage.hlsli`).
-All 256 lanes decode their rasterized mesh hit once and elect one representative
-per reduced-rate cell via `InterlockedMin` into a compact 64-cell shared grid
-holding exact world positions and unquantized geometric face normals. Ambient
-occlusion evaluates on a compacted queue of those cell representatives (`aoRate`
-1, 2 or 4, `aoSamples` 6 by default) with precomputed linear ray increments and
-upsamples bilaterally by world-space tangent-plane distance and normal turn,
-falling back to a direct pixel sample only when no surrounding cell sits on the
-pixel's plane. Shadow classification runs per pixel against the reduced
-shadow-block bounds (`sdfMeshShadowClass`), narrowing optical extinction to none
-whenever `SdfShadowBlockGlass` is clear in the block's apron and skipping the
-entire shadow search and filter when no pixel in the 16×16 tile lands in
-`SdfShadowClassFilter`. In penumbra tiles, only cells touched by a penumbra
-pixel enter the compacted blocker search (`shadowSearchRate` 1, 2 or 4,
-`shadowSearchTaps` 8 by default), which rotates temporally with `sdfMeshPattern`
-and takes the nearest blocker distance so penumbra width hardens down to
-`shadowContactTexels` at contact without blotches on grazing faces; penumbra
-pixels whose cell representatives searched lit take one center `GatherRed` quad
-to confirm lit or catch sub-cell contact casters, and genuine penumbra pixels
-fetch each 2×2 filter tap with one `GatherRed` instruction, scaling tap count
-from four at tight contact up to `shadowFilterTaps` (`12` by default).
+The surface group reconstructs each hit once. For ambient occlusion and
+each shadow role, `sdfSurfaceElect` picks one served pixel per cell, rotating
+the starting position in temporal views. A pixel takes its own job if the
+representative misses its tangent plane or turns too far from its normal.
+The group compacts those jobs by kind. Views applies the plane-aware 4×4
+window to the answers at the selected pixels.
+
+A shadow job selects one cascade, measures how much of the receiver's own
+plane to trust, and tests the shadow block. Lit and umbral jobs finish
+there. The others enter separate opaque and optical runs. Each entry names
+a pixel, role, cascade and optical mode. Keeping the plane share and maximum
+width at full precision costs two words per possible job and saves a
+second block read and depth gather. The filter reconstructs the receiver
+from the winning projection with `sdfMeshShadowReceiver` and applies the
+same plane share as the classifier.
+
+A bound at the contact floor fixes the width. A bound of one texel or less
+always selects the full spline. In both cases blocker distance cannot
+affect the filter. Other jobs use the harmonic mean gap of the blockers
+on the rotated spiral. See [shadow sampling](../rendering/sdf/reference/shading-ao-shadows.md)
+for the tap budgets, coverage, and glass transmission.
 
 Stacked glass (`SDF_GLASS_LAYERS`, `passes/sdf-glass-stage.hlsli`) previously
 priced its indirect jobs against all scene shade programs, dispatched the
