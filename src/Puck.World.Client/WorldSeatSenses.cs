@@ -122,10 +122,7 @@ public sealed class WorldSeatSenses(WorldSeatAuthorityRouter routes, WorldClient
         ) {
             var previous = (document.LastNavigation ?? ((definition.DocumentId is { Length: > 0 } named) ? AnyNavigationFor(documentId: named) : null));
 
-            document.LastNavigation = WorldDocumentReads.Record(
-                build: () => navigation(arg1: definition, arg2: previous),
-                inputs: out document.NavigationInputs
-            );
+            document.LastNavigation = BuildNavigation(definition: definition, previous: previous, inputs: out document.NavigationInputs);
             document.NavigationSource = definition;
             document.NavigationRevision++;
         }
@@ -135,6 +132,9 @@ public sealed class WorldSeatSenses(WorldSeatAuthorityRouter routes, WorldClient
         cache.NavigationRevision = document.NavigationRevision;
         return document.LastNavigation;
     }
+    private IWorldSeatNavigation BuildNavigation(WorldDefinition definition, IWorldSeatNavigation? previous, out WorldDocumentInputs inputs) =>
+        WorldDocumentReads.Record(build: () => navigation(arg1: definition, arg2: previous), inputs: out inputs);
+
     /// <summary>The distance, in metres, by which the authority may last have missed a prediction for it still to be
     /// steered from: a miss wider than a walker's corner reach turns the next corner on a body that is not there, and the
     /// seat steers from the delivery until the authority confirms the prediction again.</summary>

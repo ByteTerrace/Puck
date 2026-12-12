@@ -699,7 +699,7 @@ public sealed partial class WorldRigidAssets {
 
             VisitCount = count;
         }
-        PackRiding(source: source);
+        PackRiding(source: source, whole: whole);
         PackPreviews();
         StepFormPlays(deltaSeconds: deltaSeconds);
         m_formsArmed = true;
