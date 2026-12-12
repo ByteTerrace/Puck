@@ -9,15 +9,14 @@ public sealed partial class SdfMeshPathBake {
     private enum WaitStage : byte {
         // Sampling its coarse lattices, which narrow its box.
         Search,
-        // Holding its final lattice, waiting for admission: a refinement waiting at the queue's door, the pool's backlog
-        // or the account holds every admission (TakeUnderGate).
+        // Its first slab waits on the backlog, readback window or account.
         Admission,
         // Admitted, with a lattice no dispatch has taken: the GPU work's allowance, the split lattice in flight or the
         // readback room holds it.
         Dispatch,
         // A lattice in flight on the GPU.
         Flying,
-        // A stage on the pool or queued for one: a load, the refinement (waiting at its door or running), the contour.
+        // A load, an active or queued worker stage, or a continuation waiting for more room.
         Working,
     }
 

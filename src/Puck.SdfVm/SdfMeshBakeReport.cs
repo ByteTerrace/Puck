@@ -888,8 +888,7 @@ internal static class SdfMeshBakeReport {
 
         Say(output: output, line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] slow residency={residency} group={selector} {(dynamic ? "dynamic" : $"instances={instances}")} stage={stage.ToString().ToLowerInvariant()} seconds={(ticks / ((double)Stopwatch.Frequency)):0.00} {text}"));
     }
-    // The bake's own pool, which its admissions wait on: the authoring pool's budget and its free and carved slots by
-    // class (play's room in a player's build), the progress slot's takes and the bytes charged past slots.
+    // Read the pool's budget, slot counts, progress grants and overruns together.
     private static string AuthoringRoom(MemoryAccount account) {
         var host = account.ReadAdmission(pool: Puck.Abstractions.Memory.PhysicalMemory.Host);
 
@@ -964,6 +963,7 @@ internal static class SdfMeshBakeReport {
     /// geometry (<see cref="SdfMeshCache.GroupsBaked"/>), naming why the bake asked for that tier, so a boot over a warm
     /// store can say which tiers it lacked.</summary>
     /// <param name="residency">The residency's name.</param>
+    /// <param name="identity">The bake generation's store identity.</param>
     /// <param name="group">The group as planned: its selector, shape, geometry, tier and ladder.</param>
     /// <param name="why">Why the tier was asked: <c>arrival</c>, <c>first-detail</c>, <c>finer</c> or <c>coarser</c> than
     /// the tier the group drew (<paramref name="drawn"/>), <c>fill</c> or <c>evict</c>.</param>
@@ -972,12 +972,21 @@ internal static class SdfMeshBakeReport {
     /// <param name="name">The host's name for the group's first instance (<see cref="ISdfPickMap.Name"/>: its placement
     /// or body and its creation), or <see langword="null"/> for a group the host names nothing of.</param>
     /// <exception cref="ArgumentNullException"><paramref name="group"/> is <see langword="null"/>.</exception>
-    public static void BakeBegun(string residency, SdfMeshBakeGroup group, string why, int drawn, bool loadMissed, string? name) {
+    public static void BakeBegun(string residency, UInt128 identity, SdfMeshBakeGroup group, string why, int drawn, bool loadMissed, string? name) {
         ArgumentNullException.ThrowIfNull(argument: group);
         if (Output is { } output) {
-            Say(output: output, line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] bake-begun residency={residency} group={group.Selector} {(group.IsWorld ? "world" : group.Dynamic ? "dynamic" : "static")} {(string.IsNullOrEmpty(value: name) ? "unnamed" : name)} {group.Keys} why={why} tier={group.Tier} drawn={drawn} tiers={group.FinestTier}-{group.CoarsestTier} floor={group.FloorTier}{(loadMissed ? " load-missed" : string.Empty)}"));
+            Say(output: output, line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] bake-begun residency={residency} group={group.Selector} {(group.IsWorld ? "world" : group.Dynamic ? "dynamic" : "static")} {(string.IsNullOrEmpty(value: name) ? "unnamed" : name)} {group.Keys} identity={identity:x32} why={why} tier={group.Tier} drawn={drawn} tiers={group.FinestTier}-{group.CoarsestTier} floor={group.FloorTier}{(loadMissed ? " load-missed" : string.Empty)}"));
         }
     }
+
+    // Only CountBaked starts an attempt. Cache hits and unchanged draws have no corresponding end.
+    internal static void BakeEnded(string residency, UInt128 identity, SdfMeshBakeGroup group, SdfProductOutcome outcome) {
+        if (Output is { } output) {
+            Say(output, string.Create(CultureInfo.InvariantCulture,
+                $"[sdf.mesh-bake] bake-ended residency={residency} group={group.Selector} {group.Keys} identity={identity:x32} tier={group.Tier} outcome={outcome}"));
+        }
+    }
+
     /// <summary>Writes the line for a group that began baking a tier whose mesh a stored rung of its geometry equals, found
     /// once its box settled, and loads that rung instead (<see cref="SdfMeshCache.RungsEqual"/>).</summary>
     /// <param name="residency">The residency's name.</param>

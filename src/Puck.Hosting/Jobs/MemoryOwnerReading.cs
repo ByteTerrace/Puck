@@ -90,7 +90,7 @@ public readonly record struct MemoryRowReading(string Name, PhysicalMemory Pool,
 /// readers, as their holders state it (<see cref="MemoryAccount.DeviceReservation.Retiring"/>, the
 /// <see cref="MemoryCategory.Retirement"/> category).</param>
 /// <param name="Alone">The reservations admitted past the room because nothing else could make progress, over the
-/// account's life: finishing work given the authoring pool's progress slot
+/// account's life. These include the authoring pool's last runnable group
 /// (<see cref="MemoryAccount.Owner.TryReserve(long)"/>), and a play store read admitted while no other owner held a
 /// promise (<see cref="MemoryAccount.Owner.TryReserveWithin"/>); host memory only.</param>
 /// <param name="Overrun">The most bytes authoring owners have held past their reservations at once, summed over the
@@ -128,8 +128,7 @@ public sealed record MemoryAdmissionReading(PhysicalMemory Pool, long? Limit, lo
     /// <summary>Gets the charges authoring owners made past their reservations over the account's life; host memory
     /// only.</summary>
     public long OverrunCharges { get; init; }
-    /// <summary>Gets the budget the authoring pool was last carved from, in bytes: the OS's free memory at the carving,
-    /// with what the account's owners held then, less the margin and what the host pool held and had promised; or
+    /// <summary>Gets the host authoring budget at the last slot decision in bytes, or
     /// <see langword="null"/> while no carving stands, and outside host memory.</summary>
     public long? AuthoringBudget { get; init; }
     /// <summary>Gets the most bytes the authoring pool's budget has held over the account's life, across its carvings and
@@ -140,8 +139,7 @@ public sealed record MemoryAdmissionReading(PhysicalMemory Pool, long? Limit, lo
     /// <summary>Gets the times the authoring pool was carved over the account's life: once each time a slot was asked
     /// for with none held; host memory only.</summary>
     public long Carvings { get; init; }
-    /// <summary>Gets the times the authoring pool grew or shrank while slots were held: grown when the OS's free memory
-    /// came back past the carving, shrunk by retiring slots as they came back free when it fell; host memory only.</summary>
+    /// <summary>Gets the count of changes to the host authoring budget during slot decisions.</summary>
     public long PoolResizes { get; init; }
     /// <summary>Gets the reservations that had to exceed the pool for a job to progress.</summary>
     public long PastPool { get; init; }

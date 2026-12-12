@@ -51,8 +51,8 @@ public readonly record struct MemoryReading(long Live, long Reserved, long Cache
 /// <see cref="Owner.TryReserve(long)"/>, a device reservation's <see cref="DeviceReservation.TryReserve"/>, and the
 /// device memory ledger's grant before each native allocation (<see cref="DeviceOwners"/>,
 /// <see cref="IGpuMemoryOwners.Admit"/>), which also holds the allocation to its segment's own limit. Three admissions
-/// pass a limit, and each is counted: work admitted because nothing else could make progress (the authoring pool's
-/// progress slot, a play store read with no other promise standing; <see cref="MemoryAdmissionReading.Alone"/>), so work
+/// pass a limit, and each is counted. Work needed to progress (the authoring pool's last runnable job or a play store
+/// read with no other promise standing, <see cref="MemoryAdmissionReading.Alone"/>) is admitted so work
 /// always settles; an authoring charge past its owner's slot (<see cref="MemoryAdmissionReading.Overrun"/>); and storage
 /// whose class cannot give way (<see cref="MemoryClasses.GivesWay"/>), since refusing it would end the presentation.
 /// </para>
