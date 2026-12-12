@@ -191,6 +191,7 @@ public static class MeshCpuBake {
         } finally {
             dresser.Dispose();
             bake.Retire();
+            SdfMeshPathBake.FlushReports();
         }
     }
 

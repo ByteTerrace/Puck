@@ -511,6 +511,11 @@ public sealed partial class SdfMeshPathBake {
     /// <returns><see langword="true"/> when work finished since <paramref name="since"/>; <see langword="false"/> on
     /// timeout.</returns>
     public static bool WaitForProgress(long since, TimeSpan timeout) => BakeWorkers.WaitForProgress(since: since, timeout: timeout);
+
+    /// <summary>Waits for reports already queued by completed bakes. An offline command calls this before
+    /// closing its output. A frame never waits for the report writer.</summary>
+    public static void FlushReports() => SdfMeshBakeReport.Flush();
+
     // Whether the bake's residency is letting it go (EndReports, Retire): its groups end from then on because they were
     // let go, so the bake reports no done line (SettleCompletion). Under the gate.
     private bool m_retiring;
