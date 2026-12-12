@@ -112,6 +112,11 @@ SdfAir sdfAirAlong(float3 origin, float3 direction, float distance, bool fog) {
 
     return air;
 }
+// Whether the frame's atmosphere scatters anything along any ray. With no fog, haze or medium every optical depth is zero
+// (sdfAirDepth), so a ray's weights are zero and its transmittance one, and a reader of the in-scatter alone skips the ray.
+bool sdfAirScatters() {
+    return ((sdfSky[0].FogExtinction > 0.0) || (sdfSky[0].HazeExtinction > 0.0) || (sdfSky[0].MediumExtinction > 0.0));
+}
 // Whether the sky share of a pixel along unit `direction` passes through any of the atmosphere: the haze and the medium
 // lie before the sky everywhere, and the fog below the horizon (sdfAirBeforeSkyAlong).
 bool sdfAirBeforeSky(float3 direction) {

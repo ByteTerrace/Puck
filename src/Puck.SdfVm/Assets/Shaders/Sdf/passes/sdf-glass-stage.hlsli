@@ -169,12 +169,16 @@ SdfReflectionShare sdfGlassReflectionShare(SdfMeshProbes probes, float3 reflectD
 // its ray distance. The sky is read once for both. The pixel kernel calls this from one place, since each call inlines the
 // volume's reflection, the sky and the screen read whole.
 float3 sdfGlassEnvironment(SdfPixel p, float3 surfacePoint, float3 face, float t, SdfMeshProbes probes, float3 reflectDirection, int materialId, float roughness, bool screen) {
-    SdfReflectionShare share = sdfGlassReflectionShare(probes, reflectDirection);
+    SdfReflectionShare share = (SdfReflectionShare)0;
     SdfViewsScreenRead read = sdfViewsScreenNone();
 
     if (screen) {
         float traced = sdfMaterialGloss(materialId, roughness.xxxx).x;
         read = sdfViewsScreenAt(sdfViewsScreenRead(p, surfacePoint, face, t), roughness, traced);
+    }
+    // Where the cells answer the whole lobe the volume's reflection has no weight and is not read.
+    if (sdfViewsReflectionReadsVolume(read)) {
+        share = sdfGlassReflectionShare(probes, reflectDirection);
     }
     bool open = (read.kept && (read.open > 0.0));
     float3 sky = (((share.sky > 0.0) || open) ? worldEnvironmentReflection(reflectDirection, roughness) : float3(0.0, 0.0, 0.0));

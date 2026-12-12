@@ -53,11 +53,12 @@ static const float SdfReflectEdge = 0.08;
 // What the preceding frame's history shows of a hit about a position in its pixels, the hit at `previousT` from the
 // preceding camera: the bilinear weights of the four history pixels about the position whose receiver stands no nearer
 // than the hit (within SdfHistoryDepthTolerance of its distance) or that show no surface, and in `color` those pixels'
-// history colour under the same weights. A pixel whose receiver stands nearer showed an occluder the hit stood behind, so
-// its colour is not the hit's; one showing a farther surface lies across the hit's own silhouette, where the colour is
-// the edge the screen showed. The weight is the share of the history's read that shows the hit, which falls continuously
-// to nothing as the hit's place crosses behind an occluder's edge.
-float sdfReflectHistoryRead(float2 position, uint2 extent, float previousT, out float4 color) {
+// history colour under the same weights where `colored`, and nothing otherwise: a footprint that reads a prefiltered
+// level takes no colour from the history's own pixels (sdfReflectColorFine). A pixel whose receiver stands nearer showed
+// an occluder the hit stood behind, so its colour is not the hit's; one showing a farther surface lies across the hit's
+// own silhouette, where the colour is the edge the screen showed. The weight is the share of the history's read that
+// shows the hit, which falls continuously to nothing as the hit's place crosses behind an occluder's edge.
+float sdfReflectHistoryRead(float2 position, uint2 extent, float previousT, bool colored, out float4 color) {
     float2 at = (position - 0.5);
     float2 corner = floor(at);
     float2 f = (at - corner);
@@ -76,7 +77,9 @@ float sdfReflectHistoryRead(float2 position, uint2 extent, float previousT, out 
         float weight = (((shown != 0u) && (shownT < (previousT * (1.0 - SdfHistoryDepthTolerance)))) ? 0.0 : (axes.x * axes.y));
 
         visible += weight;
-        color += (weight * sdfReflectionHistory.Load(int3(int2(texel), 0)));
+        if (colored) {
+            color += (weight * sdfReflectionHistory.Load(int3(int2(texel), 0)));
+        }
     }
     color = ((visible > 0.0) ? (color / visible) : float4(0.0, 0.0, 0.0, 0.0));
     return visible;
@@ -438,18 +441,23 @@ bool sdfReflectRead(float3 previousPoint, float travelled, float roughness, floa
     }
 
     float4 shown;
+    float blend;
+    uint fine = sdfReflectColorFine(radius, blend);
 
-    visible = sdfReflectHistoryRead((uv * float2(historyDims)), historyDims, previousT, shown);
+    visible = sdfReflectHistoryRead((uv * float2(historyDims)), historyDims, previousT, (fine == 0u), shown);
     if (visible <= 0.0) {
         return true;
     }
-    color = sdfReflectColorFootprint(uv, historyDims, radius, shown);
+    color = sdfReflectColorFootprint(uv, historyDims, fine, blend, shown);
 
-    // The air between the preceding camera and the point, which the composite added after the history was written.
-    float3 previousDirection = (previousRay / max(previousT, 1.0e-6));
+    // The air between the preceding camera and the point, which the composite added after the history was written. A
+    // frame whose air scatters nothing, or a screen at full fidelity, adds none, and the ray is not formed.
+    if (sdfAirScatters() && (saturate(passGroup.screenFidelity) < 1.0)) {
+        float3 previousDirection = (previousRay / max(previousT, 1.0e-6));
 
-    color.rgb += (sdfReflectInScatter(sdfSampleTransport(saturate(color.a), previousT, passGroup.previousView[0].xyz, previousDirection), previousDirection)
-        * sdfStoredLightScale(passGroup.debugMode, passGroup.lightScale));
+        color.rgb += (sdfReflectInScatter(sdfSampleTransport(saturate(color.a), previousT, passGroup.previousView[0].xyz, previousDirection), previousDirection)
+            * sdfStoredLightScale(passGroup.debugMode, passGroup.lightScale));
+    }
     return true;
 }
 

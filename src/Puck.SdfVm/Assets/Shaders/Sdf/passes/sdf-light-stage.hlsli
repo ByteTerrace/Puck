@@ -310,8 +310,13 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
                 // material layers' surfaces are traced at the row's, as before.
                 float traced = (programmed ? sdfMaterialGloss(material, shadeMaterial.roughness.xxxx).x : shadeMaterial.roughness);
                 SdfViewsScreenRead screenRead = sdfViewsScreenAt(sdfViewsScreenRead(p, surfacePoint, s.normal, s.t), shadeMaterial.roughness, traced);
-                SdfReflectionShare reflectionShare = sdfViewsReflectionShare(probes, reflectDirection);
+                // Where the rays answer the whole lobe the volume's reflection has no weight and its slots are not read.
+                SdfReflectionShare reflectionShare = (SdfReflectionShare)0;
                 float3 sky = 0.0;
+
+                if (sdfViewsReflectionReadsVolume(screenRead)) {
+                    reflectionShare = sdfViewsReflectionShare(probes, reflectDirection);
+                }
 
                 if (sdfViewsReflectionReadsSky(screenRead, reflectionShare)) {
                     sky = worldEnvironmentReflection(reflectDirection, shadeMaterial.roughness);
