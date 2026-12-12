@@ -28,18 +28,27 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
     // The common frame values copy by name from the world layout, whose block the one frame writer lays out.
     private static readonly SdfFrameBlock.Copy[] FrameCopies = SdfFrameBlock.CopiesInto(layout: SdfWorldInterfaces.SkyParameters);
     private static readonly int ResolvedSurfaceOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.ResolvedSurface));
+    private static readonly int HasGlassOverlayOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.HasGlassOverlay));
     private static readonly int SkyFieldExtentOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.SkyFieldExtent));
     private static readonly int SkyViewsOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.SkyViews));
     private static readonly int ExposureCenterOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.ExposureCenter));
     private static readonly int ParticleDriftOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.ParticleDrift));
     private static readonly int ParticleLightTexelOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.ParticleLightTexel));
+    private static readonly int HasVolumesOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.HasVolumes));
+    private static readonly int DebugModeOffset = ((int)SdfWorldInterfaces.SkyParameters.BlockOffsetOf(member: SdfWorldPackage.DebugMode));
     // The meter's device and readback words: SdfExposure.MeterSlices copies of the reading, which ReadMeter sums.
     private const ulong MeterBytes = ((SdfExposure.MeterSlices * SdfExposure.MeterWords) * sizeof(uint));
     // The interface's image members a port reads through, and those a port writes through.
-    private static readonly string[] SampledMembers = [SdfWorldPackage.LitImage, SdfWorldPackage.SkyBaseImage, .. SdfWorldPackage.SkyUpperImages];
+    private static readonly string[] SampledMembers = [SdfWorldPackage.LitImage, SdfWorldPackage.Parts.GlassOverlay, SdfWorldPackage.SkyBaseImage, .. SdfWorldPackage.SkyUpperImages];
     private static readonly string[] StorageMembers = [SdfWorldPackage.SkyBaseWritten, .. SdfWorldPackage.SkyUpperWritten, SdfWorldPackage.Output];
     private static readonly string[] ReadParts = [SdfWorldPackage.Parts.SkyUpper0, SdfWorldPackage.Parts.SkyUpper1, SdfWorldPackage.Parts.SkyUpper2];
-    private static readonly string[] BufferMembers = [SdfWorldPackage.VisibilityRecords, SdfWorldPackage.TransportRead, SdfWorldPackage.ExposureMeterWritten, SdfWorldPackage.FieldColors, SdfWorldPackage.GlassImage, SdfWorldPackage.GlassTiles, SdfWorldPackage.ParticleLightWritten];
+    private static readonly string[] BufferMembers = [
+        SdfWorldPackage.VisibilityRecords, SdfWorldPackage.TransportRead, SdfWorldPackage.ExposureMeterWritten, SdfWorldPackage.FieldColors,
+        SdfWorldPackage.GlassImage, SdfWorldPackage.GlassTiles, SdfWorldPackage.ParticleLightWritten, SdfWorldPackage.CompositeTilesRead,
+        SdfWorldPackage.CompositeTilesWritten, SdfWorldPackage.CompositeListRead, SdfWorldPackage.CompositeListWritten, SdfWorldPackage.CompositeArgumentsWritten,
+        SdfWorldPackage.ResolvedTilesRead,
+    ];
+    private static readonly string[] SurveyDetails = ["ordinary output tiles", "deferred output tiles"];
     // The recordings a composite makes with no particle before it gives its slots' particle light back.
     private const int ParticleIdleRecordings = 600;
 
@@ -52,6 +61,7 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
     private readonly RenderGraphPackageWorkCounters m_work;
     private readonly SdfKernel m_kernel;
     private readonly bool m_resolved;
+    private readonly bool m_hasGlassOverlay;
 
     private int m_recordedView;
 
@@ -105,12 +115,17 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
     internal SdfSkyRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldTables tables, SdfWorldView view) : base(owner: owner, instance: context.Instance, view: view) {
         m_context = context;
         m_owner = owner;
-        m_kernel = ((context.Part == SdfWorldPackage.Parts.Composite) ? SdfKernel.Composite : SdfKernel.Sky);
+        m_kernel = context.Part switch {
+            SdfWorldPackage.Parts.Composite => SdfKernel.Composite,
+            SdfWorldPackage.Parts.CompositeSurvey => SdfKernel.CompositeSurvey,
+            _ => SdfKernel.Sky,
+        };
 
         var fragment = owner.FragmentOf(instance: context.Instance)!;
 
         m_resolved = fragment.Passes.Any(predicate: static pass => (pass.Name == SdfWorldPackage.Resolve));
         m_fragmentPass = fragment.Passes.Single(predicate: pass => string.Equals(a: pass.Name, b: context.Part, comparisonType: StringComparison.Ordinal));
+        m_hasGlassOverlay = m_fragmentPass.Inputs.Any(predicate: static input => (input.Name == SdfWorldPackage.Parts.GlassOverlay));
         m_portTables = new SdfWorldTables?[context.InFlightFrames];
         m_portLit = new nint[context.InFlightFrames];
         m_shade = new SdfShadeSlots(slots: context.InFlightFrames, generation: context.Generation);
@@ -185,7 +200,10 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         LeaveView();
     }
     // The sky's detail rows: its runs', then every layer label the composition's skies have packed, which only grow.
-    public IReadOnlyList<string> WorkDetails(in FrameContext context) => m_view.Residency.SkyDetails.Labels;
+    public IReadOnlyList<string> WorkDetails(in FrameContext context) =>
+        ((m_kernel == SdfKernel.CompositeSurvey) ? SurveyDetails : m_view.Residency.SkyDetails.Labels);
+    public bool NeedsDependencyDetails(in FrameContext context) =>
+        ((m_kernel == SdfKernel.Composite) && (m_view.Residency.Frame is { } frame) && (m_view.SnapshotIn(frame: frame).SkyViews is { Count: > 0 }));
     public ulong? Signature(in FrameContext context, RenderGraphExternalReads? reads) {
         var signature = m_owner.SignatureOf(instance: m_context.Instance, part: m_context.Part!, temporal: m_temporal, context: in context, reads: reads);
 
@@ -216,7 +234,9 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         var frame = residency.Frame!;
         var index = m_owner.WriteFrameInto(recording: in recording, instance: m_context.Instance, view: in m_view, tables: tables, copies: FrameCopies, temporalEnabled: m_temporal);
 
-        BinaryPrimitives.WriteUInt32LittleEndian(destination: recording.PassBlock[ResolvedSurfaceOffset..], value: ((m_resolved && (m_kernel == SdfKernel.Composite)) ? 1u : 0u));
+        BinaryPrimitives.WriteUInt32LittleEndian(destination: recording.PassBlock[ResolvedSurfaceOffset..], value: ((m_resolved && (m_kernel != SdfKernel.Sky)) ? 1u : 0u));
+        BinaryPrimitives.WriteUInt32LittleEndian(destination: recording.PassBlock[HasGlassOverlayOffset..], value: (m_hasGlassOverlay ? 1u : 0u));
+        BinaryPrimitives.WriteUInt32LittleEndian(destination: recording.PassBlock[HasVolumesOffset..], value: ((frame.Volumes.Count != 0) ? 1u : 0u));
         var fieldFraction = frame.Views[index].Quality.SkyFieldFraction;
         var fieldWidth = ((fieldFraction == .5f) ? ((recording.RenderWidth + 1u) / 2u) : recording.RenderWidth);
         var fieldHeight = ((fieldFraction == .5f) ? ((recording.RenderHeight + 1u) / 2u) : recording.RenderHeight);
@@ -234,7 +254,9 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         BindPorts(recording: in recording, set: set, tables: tables);
         // The shelter a falling particle is hidden by, the layer the frame block's cover camera was drawn from.
         tables.WriteShadowCover(set: set, binding: m_sets.BindingOf(member: SdfWorldPackage.MeshShadowCover), view: index);
-        BindScreens(frame: frame, recording: in recording, set: set, tables: tables);
+        if (m_kernel != SdfKernel.CompositeSurvey) {
+            BindScreens(frame: frame, recording: in recording, set: set, tables: tables);
+        }
         BindInfinityViews(sky: frame.Sky, view: frame.Views[index], recording: in recording, set: set, tables: tables);
         var pipeline = tables.Pipeline(kernel: m_kernel);
         var meter = ((m_kernel == SdfKernel.Composite) ? m_meters[recording.Slot] : null);
@@ -257,11 +279,30 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
                 destinationAccessMask: (GpuAccess.ShaderRead | GpuAccess.ShaderWrite), destinationStageMask: GpuStage.ComputeShader,
                 sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader);
         }
-        BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets);
         var dispatchWidth = ((m_kernel == SdfKernel.Sky) ? fieldWidth : recording.Width);
         var dispatchHeight = ((m_kernel == SdfKernel.Sky) ? fieldHeight : recording.Height);
+        var groupsX = dispatchWidth.CeilingDivide(divisor: 8u);
+        var groupsY = dispatchHeight.CeilingDivide(divisor: 8u);
+        var final = (BinaryPrimitives.ReadUInt32LittleEndian(source: recording.PassBlock[DebugModeOffset..]) == 0u);
 
-        recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: dispatchWidth.CeilingDivide(divisor: 8u), groupCountY: dispatchHeight.CeilingDivide(divisor: 8u), groupCountZ: 1);
+        if (m_kernel == SdfKernel.CompositeSurvey) {
+            BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets);
+            recording.Recorder.DispatchStep(commandBufferHandle: recording.CommandBuffer, pipelineLayoutHandle: pipeline.LayoutHandle, index: 0u, groupCountX: 1u);
+            if (final) {
+                recording.Recorder.OrderComputeBuffer(commandBufferHandle: recording.CommandBuffer, bufferHandle: recording.Outputs[1].Buffer!.BufferHandle);
+                recording.Recorder.OrderComputeBuffer(commandBufferHandle: recording.CommandBuffer, bufferHandle: recording.Outputs[2].Buffer!.BufferHandle);
+                recording.Recorder.DispatchStep(commandBufferHandle: recording.CommandBuffer, pipelineLayoutHandle: pipeline.LayoutHandle, index: 1u, groupCountX: groupsX, groupCountY: groupsY);
+            }
+        } else if (final && (m_kernel == SdfKernel.Composite) && (recording.Arguments is { } arguments)) {
+            BindCompute(pipeline: tables.Pipeline(kernel: SdfKernel.CompositeOrdinary), recording: in recording, tables: tables, sets: m_sets);
+            recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: groupsX, groupCountY: groupsY, groupCountZ: 1u);
+            recording.Recorder.OrderComputeBuffer(commandBufferHandle: recording.CommandBuffer, bufferHandle: meter!.Histogram.BufferHandle);
+            BindCompute(pipeline: tables.Pipeline(kernel: SdfKernel.CompositeDeferred), recording: in recording, tables: tables, sets: m_sets);
+            recording.Recorder.DispatchIndirect(commandBufferHandle: recording.CommandBuffer, argumentBufferHandle: arguments.BufferHandle, argumentBufferOffset: 0u);
+        } else {
+            BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets);
+            recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: groupsX, groupCountY: groupsY, groupCountZ: 1u);
+        }
         if (meter is not null) {
             var recorder = recording.Recorder;
             var commandBuffer = recording.CommandBuffer;
@@ -442,7 +483,14 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
             }
         }
         for (var port = 0; (port < m_fragmentPass.Outputs.Count); port++) {
-            bindings.WriteStorageImage(arrayElement: 0, binding: m_sets.BindingOf(member: WrittenMemberOf(version: m_fragmentPass.Outputs[port].Name)), descriptorSetHandle: set, imageViewHandle: recording.Outputs[port].ReadImage(latch: recording.Latch).ImageViewHandle);
+            var member = WrittenMemberOf(version: m_fragmentPass.Outputs[port].Name);
+            var bound = recording.Outputs[port];
+
+            if (bound.Buffer is { } buffer) {
+                tables.WriteInterfaceBuffer(buffer: buffer, layout: layout, member: member, set: set);
+            } else {
+                bindings.WriteStorageImage(arrayElement: 0, binding: m_sets.BindingOf(member: member), descriptorSetHandle: set, imageViewHandle: bound.ReadImage(latch: recording.Latch).ImageViewHandle);
+            }
         }
         Array.Clear(array: m_screens[slot]);
         m_portTables[slot] = tables;
@@ -535,6 +583,10 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         _ when SdfGlassTilesRecorder.IsTilesVersion(name: version) => SdfWorldPackage.GlassTiles,
         SdfWorldPackage.Parts.Visibility => SdfWorldPackage.VisibilityRecords,
         SdfWorldPackage.Parts.Transport => SdfWorldPackage.TransportRead,
+        SdfWorldPackage.Parts.GlassOverlay => SdfWorldPackage.Parts.GlassOverlay,
+        SdfWorldPackage.Parts.ResolvedTiles => SdfWorldPackage.ResolvedTilesRead,
+        SdfWorldPackage.Parts.CompositeTiles => SdfWorldPackage.CompositeTilesRead,
+        SdfWorldPackage.Parts.CompositeList => SdfWorldPackage.CompositeListRead,
         SdfWorldPackage.Parts.FieldColors => SdfWorldPackage.FieldColors,
         SdfWorldPackage.Parts.SkyBase => SdfWorldPackage.SkyBaseImage,
         SdfWorldPackage.Parts.SkyUpper0 or SdfWorldPackage.Parts.SkyUpper1 or SdfWorldPackage.Parts.SkyUpper2 => SdfWorldPackage.SkyUpperImages[Array.IndexOf(array: ReadParts, value: version)],
@@ -543,6 +595,9 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
     // The member a pass writes a fragment version through.
     private static string WrittenMemberOf(string version) => version switch {
         SdfWorldPackage.Parts.SkyBase => SdfWorldPackage.SkyBaseWritten,
+        SdfWorldPackage.Parts.CompositeTiles => SdfWorldPackage.CompositeTilesWritten,
+        SdfWorldPackage.Parts.CompositeList => SdfWorldPackage.CompositeListWritten,
+        SdfWorldPackage.Parts.CompositeArguments => SdfWorldPackage.CompositeArgumentsWritten,
         SdfWorldPackage.Parts.SkyUpper0 or SdfWorldPackage.Parts.SkyUpper1 or SdfWorldPackage.Parts.SkyUpper2 => SdfWorldPackage.SkyUpperWritten[Array.IndexOf(array: ReadParts, value: version)],
         SdfWorldPackage.Color or SdfWorldPackage.SceneLight => SdfWorldPackage.Output,
         _ => throw new InvalidOperationException(message: $"The sky interface writes no version '{version}'."),

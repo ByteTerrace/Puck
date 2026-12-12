@@ -18,8 +18,9 @@ namespace Puck.Shaders;
 /// through <c>puckAddRowWork</c>, which tests the row before scaling it, since the disabled row's words wrap to indices
 /// just below the buffer; a kernel counts through these functions and never scales the row itself.
 /// <c>puckCountDetail</c> adds to a
-/// named row per active invocation, including divergent layer branches, and is gated by its own detail row alone, which
-/// consumers that decide from named counts rely on; <c>puckCountShapes</c> adds a group's primitive
+/// named diagnostic row per active invocation, including divergent layer branches. <c>puckCountDependencyDetail</c>
+/// reaches the same rows when the package requests runtime dependency counts independently of diagnostics.
+/// <c>puckCountShapes</c> adds a group's primitive
 /// evaluations to the pass row, and <c>puckCountRejectedHit()</c> adds one hit the mesh hit door rejected
 /// (<see cref="GpuWork.MeshHitsRejected"/>) from the rejecting lane. <c>puckCountLights</c> adds a wave's
 /// light visits (<see cref="GpuWork.LightsVisited"/>), face light visits (<see cref="GpuWork.FaceLightsVisited"/>)
@@ -90,6 +91,8 @@ public static class ShaderWorkCounters {
                 void puckCountWork(uint steps, uint texels) {
                 }
                 void puckCountDetail(uint detail, uint steps, uint texels, uint evaluations, uint hashes, uint loads) {
+                }
+                void puckCountDependencyDetail(uint detail, uint evaluations, uint loads) {
                 }
                 void puckCountShapes(uint shapes, uint gradients) {
                 }
@@ -245,7 +248,7 @@ public static class ShaderWorkCounters {
             // Each visit retires at least the lane holding the least pending row, so a wave's lanes are all retired within
             // WaveGetLaneCount() visits however the device groups them; the count bounds the loop on that alone, so it ends on
             // any device, whatever its wave width and whether or not its wave operations meet the lanes the code expects.
-            void puckCountDetail(uint detail, uint steps, uint texels, uint evaluations, uint hashes, uint loads) {
+            void puckAddDetail(uint detail, uint steps, uint texels, uint evaluations, uint hashes, uint loads) {
                 if (passGroup.{{DetailRow}} == 0u) {
                     return;
                 }
@@ -276,6 +279,15 @@ public static class ShaderWorkCounters {
                     }
                     pending = (pending && !mine);
                 }
+            }
+            void puckCountDetail(uint detail, uint steps, uint texels, uint evaluations, uint hashes, uint loads) {
+                if (passGroup.{{Row}} != PuckWorkDisabledRow) {
+                    puckAddDetail(detail, steps, texels, evaluations, hashes, loads);
+                }
+            }
+            void puckCountDependencyDetail(uint detail, uint evaluations, uint loads) {
+                // The consumer reads evaluations. Texture-load counts describe diagnostics only.
+                puckAddDetail(detail, 0u, 0u, evaluations, 0u, ((passGroup.{{Row}} != PuckWorkDisabledRow) ? loads : 0u));
             }
             void puckCountShapes(uint shapes, uint gradients) {
                 if (passGroup.{{Row}} == PuckWorkDisabledRow) {

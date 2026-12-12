@@ -44,7 +44,7 @@ public sealed class SdfShadeKernelsSourceLawTests {
         Assert.NotEqual(expected: new SdfShadeKernels(kernels: running, programs: []).Identity, actual: new SdfShadeKernels(kernels: edited, programs: []).Identity);
     }
     [Fact]
-    public async Task ReplacingAKernelsBytecodeReplacesItsSourceAndAnUnknownSourceRefusesTheSet() {
+    public void ReplacingAKernelsBytecodeReplacesItsSourceAndAnUnknownSourceRefusesTheSet() {
         using var scratch = new TemporaryDirectory(prefix: "puck-shade-provenance-");
         _ = WriteTree(root: scratch.RootPath);
         var running = KernelsOf(directory: SdfKernelSet.PassesDirectory(tree: scratch.RootPath));
@@ -56,8 +56,7 @@ public sealed class SdfShadeKernelsSourceLawTests {
         Assert.Null(running.SourceOf(kernel: SdfKernel.Surface));
 
         var request = new SdfShadeKernels(kernels: bytecodeOnly, programs: []);
-        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(testCode: () => request.CompileAsync(
-            cancellationToken: TestContext.Current.CancellationToken,
+        var refusal = Assert.Throws<InvalidOperationException>(testCode: () => request.PlanUnit(
             compiler: new ShaderCompiler(cacheDirectory: Path.Combine(path1: scratch.RootPath, path2: "cache")),
             target: ShaderTarget.Dxil
         ));

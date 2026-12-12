@@ -87,6 +87,7 @@ public readonly record struct RenderGraphRefresh(int Divisor, int Hertz, int Flo
             return false;
         }
 
+        if (rate.Unbounded && (Hertz > 0)) { return (elapsedSeconds < (1d / Hertz)); }
         return ((Floor > 0)
             ? rate.Holds(elapsedSeconds: elapsedSeconds, frameSeconds: frameSeconds, hertz: Floor, leadSeconds: LeadSeconds)
             : (frames < divisor));

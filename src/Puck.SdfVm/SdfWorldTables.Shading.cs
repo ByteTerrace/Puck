@@ -26,21 +26,11 @@ public sealed partial class SdfWorldTables {
     private uint[] m_shadeGlossFirsts = [];
     private (SdfViewShade.Bindings Bindings, uint First)[] m_shadeViewTables = [];
 
-    private long m_shadeViewRevision;
     private (SdfProgram Program, SdfShadePipelines[] Selection)? m_shadePublished;
-    private (SdfAppearance Appearance, SdfShadeProgram? Default, long Views, long HostGlass, SdfShadePipelines[] Ready)? m_glassSelectionKey;
-
+    private (ShadeBindings Bindings, SdfShadePipelines[] Ready)? m_glassSelectionKey;
     private SdfShadePipelines[] m_glassSelection = [];
-
-    private (SdfAppearance Appearance, SdfShadeProgram? Default, long Views, long HostGlass)? m_glassAllIdentitiesKey;
-
-    private IReadOnlySet<string> m_glassAllIdentities = new HashSet<string>(comparer: StringComparer.Ordinal);
-
-    private (SdfAppearance Appearance, SdfShadeProgram? Default, long HostGlass)? m_glassBaseKey;
-
-    private SdfShadeProgram[] m_glassPrograms = [];
-    private HashSet<string> m_glassBaseIdentities = new(comparer: StringComparer.Ordinal);
-    private readonly Dictionary<SdfViewShade.Bindings, SdfShadeProgram[]> m_glassViewPrograms = new(comparer: ReferenceEqualityComparer.Instance);
+    private (SdfAppearance Appearance, SdfShadeProgram? Default, long HostGlass)? m_shadeBindingKey;
+    private ShadeBindings? m_shadeBindings;
 
     private IReadOnlyList<SdfMeshDraw>? m_hostDraws;
     private long m_hostDrawRevision;
@@ -52,7 +42,7 @@ public sealed partial class SdfWorldTables {
     // Derives the sorted distinct material indices carried by host-supplied glass draws (frame.MeshDraws where Glass is
     // true), bumping the host-glass revision only when that set changes. PrepareShade keys on the revision so host glass
     // draws added, removed or remapped trigger specialization updates without reacting to unrelated draw moves.
-    internal long HostGlassRevision(SdfFrame frame) {
+    private long HostGlassRevision(SdfFrame frame) {
         if (ReferenceEquals(objA: m_hostDraws, objB: frame.MeshDraws) && (m_hostDrawRevision == frame.MeshDrawsRevision)) {
             return m_hostGlassRevision;
         }
@@ -86,66 +76,78 @@ public sealed partial class SdfWorldTables {
         if (!m_hostGlassMaterials.AsSpan().SequenceEqual(other: next)) {
             m_hostGlassMaterials = next;
             m_hostGlassRevision++;
-            m_glassViewPrograms.Clear();
         }
         return m_hostGlassRevision;
     }
 
-    // The single cached walk over palette glass materials and host glass draws' own materials, producing both the
-    // distinct shade programs (for dispatch pricing) and their identities (for specialization needs and glass selection).
-    private long UpdateGlassMaterials(SdfFrame frame) {
-        var hostGlass = HostGlassRevision(frame: frame);
-        var key = (frame.Program.Appearance, frame.ShadeDefault, hostGlass);
+    // A host draw can use any palette row, including a glass row on an opaque draw. Visit every row of each
+    // distinct binding table once. A unit may omit only what every row reaching any of its arms can omit.
+    internal sealed class ShadeBindings(SdfViewShade.Bindings?[] views) {
+        internal const string Plain = "plain";
+        private const SdfShadeVariant All = SdfShadeVariant.NoPaint | SdfShadeVariant.NoLayers | SdfShadeVariant.NoEmissiveLane;
+        private readonly Dictionary<string, SdfShadeVariant> m_variants = new(StringComparer.Ordinal) { [Plain] = All };
+        internal SdfViewShade.Bindings?[] Views { get; } = views;
+        internal HashSet<string> Glass { get; } = new(StringComparer.Ordinal);
+        internal SdfShadeProgram[] BaseGlass = [];
+        internal Dictionary<SdfViewShade.Bindings, SdfShadeProgram[]> ViewGlass { get; } = new(ReferenceEqualityComparer.Instance);
 
-        if (m_glassBaseKey == key) { return hostGlass; }
-        var materials = frame.Program.Appearance.Materials;
-        var seen = new HashSet<string>(comparer: StringComparer.Ordinal);
-        var list = new List<SdfShadeProgram>();
+        internal SdfShadeProgram[] Collect(SdfFrame frame, SdfViewShade.Bindings? bindings, int[] hostGlass) {
+            var materials = frame.Program.Appearance.Materials;
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var glass = new List<SdfShadeProgram>();
 
-        void Add(int index) {
-            if ((((uint)index) < ((uint)materials.Count)) && ((materials[index].Shade ?? frame.ShadeDefault) is { } shade) && seen.Add(item: shade.Identity)) {
-                list.Add(item: shade);
+            for (var index = 0; index < materials.Count; index++) {
+                var material = materials[index];
+                var program = bindings?.ByMaterial[index] ?? material.Shade ?? frame.ShadeDefault;
+                var identity = program?.Identity ?? Plain;
+                var variant = m_variants.GetValueOrDefault(identity, All);
+
+                // Paint can already have changed albedo before a program reads the stamp. A surface phase
+                // replaces only the procedural layers, even when the view suppresses the material's style.
+                if (material.Paints is { Count: > 0 }) { variant &= ~SdfShadeVariant.NoPaint; }
+                if ((material.Inset is not null || material.Weathering is not null || material.Flow is not null) &&
+                    !(program?.Authors(phase: SdfShadePhase.Surface) ?? false)) { variant &= ~SdfShadeVariant.NoLayers; }
+                if (material.EmissiveLane is not null) { variant &= ~SdfShadeVariant.NoEmissiveLane; }
+                m_variants[identity] = variant;
+
+                if (program is not null && (material.IsGlass || Array.BinarySearch(hostGlass, index) >= 0) && seen.Add(identity)) {
+                    Glass.Add(identity);
+                    glass.Add(program);
+                }
             }
+            return [.. glass];
         }
-        for (var i = 0; (i < materials.Count); i++) {
-            if (materials[i].IsGlass) { Add(index: i); }
-        }
-        for (var i = 0; (i < m_hostGlassMaterials.Length); i++) {
-            Add(index: m_hostGlassMaterials[i]);
-        }
-        m_glassPrograms = [.. list];
-        m_glassBaseIdentities = seen;
-        m_glassBaseKey = key;
-        return hostGlass;
-    }
-    private IReadOnlyList<SdfShadeProgram> GlassProgramsOf(SdfViewShade.Bindings bindings) {
-        if (m_hostGlassMaterials.Length == 0) { return bindings.GlassPrograms; }
-        if (m_glassViewPrograms.TryGetValue(key: bindings, value: out var cached)) { return cached; }
-        var seen = new HashSet<string>(comparer: StringComparer.Ordinal);
-        var list = new List<SdfShadeProgram>(capacity: (bindings.GlassPrograms.Count + m_hostGlassMaterials.Length));
 
-        foreach (var shade in bindings.GlassPrograms) {
-            if (seen.Add(item: shade.Identity)) { list.Add(item: shade); }
-        }
-        for (var i = 0; (i < m_hostGlassMaterials.Length); i++) {
-            var index = m_hostGlassMaterials[i];
+        internal SdfShadeVariant VariantOf(IReadOnlyList<SdfShadeProgram> programs, SdfShadeVariant view) {
+            if (programs.Count == 0) { return view | m_variants[Plain]; }
+            var omissions = All;
 
-            if ((((uint)index) < ((uint)bindings.ByMaterial.Count)) && seen.Add(item: bindings.ByMaterial[index].Identity)) {
-                list.Add(item: bindings.ByMaterial[index]);
+            for (var index = 0; index < programs.Count; index++) {
+                if (!m_variants.TryGetValue(programs[index].Identity, out var allowed)) { return SdfShadeVariant.Full; }
+                omissions &= allowed;
             }
+            return view | omissions;
         }
-        cached = [.. list];
-        m_glassViewPrograms.Add(key: bindings, value: cached);
-        return cached;
     }
 
-    // The distinct shade programs a view's glass materials run (palette glass materials plus any host glass draw's own
-    // materials): the view's own bindings' where it binds its materials a program of its own.
+    internal ShadeBindings BindingsOf(SdfFrame frame) {
+        var key = (frame.Program.Appearance, frame.ShadeDefault, HostGlassRevision(frame: frame));
+
+        if (m_shadeBindingKey == key && m_shadeBindings is { } held && frame.ShadeBindingsStand(held: held.Views)) { return held; }
+        var result = new ShadeBindings(views: frame.ShadeBindings());
+        result.BaseGlass = result.Collect(frame, null, m_hostGlassMaterials);
+        foreach (var bindings in result.Views) {
+            if (bindings is null || result.ViewGlass.ContainsKey(bindings)) { continue; }
+            result.ViewGlass.Add(bindings, result.Collect(frame, bindings, m_hostGlassMaterials));
+        }
+        m_shadeBindingKey = key;
+        return m_shadeBindings = result;
+    }
+
     internal IReadOnlyList<SdfShadeProgram> GlassShadePrograms(SdfFrame frame, int view) {
-        _ = UpdateGlassMaterials(frame: frame);
-        return ((frame.ShadeBindingsOf(view: view) is { } bindings)
-            ? GlassProgramsOf(bindings: bindings)
-            : m_glassPrograms);
+        var bindings = BindingsOf(frame);
+
+        return frame.ShadeBindingsOf(view: view) is { } table ? bindings.ViewGlass[table] : bindings.BaseGlass;
     }
     // Baked glass groups contain only glass shapes (SdfProgram.IsGlassRange), and host glass draws contribute their own
     // materials (HostGlassRevision). Both paths still interpret mixed interface stacks. A unit built without the glass
@@ -155,11 +157,11 @@ public sealed partial class SdfWorldTables {
         if (ready.Length == 0) { return ready; }
 
         // One selection serves every view of the frame, so it holds every program any view's glass runs.
-        var hostGlass = HostGlassRevision(frame: frame);
-        var key = (frame.Program.Appearance, frame.ShadeDefault, m_shadeViewRevision, hostGlass, ready);
+        var bindings = BindingsOf(frame);
+        var key = (bindings, ready);
 
         if (m_glassSelectionKey != key) {
-            var identities = GlassShadeIdentitiesCached(frame: frame, hostGlass: hostGlass);
+            var identities = bindings.Glass;
 
             m_glassSelection = Array.FindAll(array: ready, match: unit => (unit.Holds(kernel: SdfKernel.Glass) && unit.Request.Programs.Any(predicate: program => identities.Contains(item: program.Identity))));
             m_glassSelectionKey = key;
@@ -167,36 +169,12 @@ public sealed partial class SdfWorldTables {
         return m_glassSelection;
     }
 
-    private IReadOnlySet<string> GlassShadeIdentitiesCached(SdfFrame frame, long hostGlass) {
-        var key = (frame.Program.Appearance, frame.ShadeDefault, m_shadeViewRevision, hostGlass);
-
-        if (m_glassAllIdentitiesKey != key) {
-            m_glassAllIdentities = GlassShadeIdentities(frame: frame, views: m_shadeViewBindings);
-            m_glassAllIdentitiesKey = key;
-        }
-        return m_glassAllIdentities;
-    }
-
-    // The identities of the programs a frame's glass runs: its palette's glass materials' (or the default's, which a
-    // glass material without one inherits), the host glass draws' own materials', and those each view's own bindings
-    // give their glass. Never null.
-    internal IReadOnlySet<string> GlassShadeIdentities(SdfFrame frame, IReadOnlyList<SdfViewShade.Bindings?> views) {
-        _ = UpdateGlassMaterials(frame: frame);
-        HashSet<string>? identities = null;
-
-        for (var i = 0; (i < views.Count); i++) {
-            if (views[i] is not { } bindings) { continue; }
-            identities ??= new HashSet<string>(collection: m_glassBaseIdentities, comparer: StringComparer.Ordinal);
-            foreach (var shade in GlassProgramsOf(bindings: bindings)) { identities.Add(item: shade.Identity); }
-        }
-        return (identities ?? m_glassBaseIdentities);
-    }
     // True when every programmed glass material in the scene resolves to the one specialized pipeline in `selection`;
     // unprogrammed physical glass and non-glass tile pixels already take their default paths inside that pipeline, so no
     // interface stack can mix two programs or require the interpreter dispatch.
     internal bool GlassSingleShade(SdfFrame frame, IReadOnlyList<SdfShadePipelines> selection) {
         if (selection.Count != 1) { return false; }
-        var identities = GlassShadeIdentitiesCached(frame: frame, hostGlass: HostGlassRevision(frame: frame));
+        var identities = BindingsOf(frame).Glass;
 
         return ((identities.Count == 1) && selection[0].Holds(kernel: SdfKernel.Glass) && selection[0].Request.Programs.Any(predicate: program => identities.Contains(item: program.Identity)));
     }
@@ -384,8 +362,6 @@ public sealed partial class SdfWorldTables {
         m_shadeViewFirsts = firsts;
         m_shadeGlossFirsts = glosses;
         m_shadeViewTables = [.. tables];
-        m_shadeViewRevision++;
-        m_glassViewPrograms.Clear();
         // The selection's readiness rows are written again over the fresh tables.
         m_shadePublished = null;
         m_programRevision++;

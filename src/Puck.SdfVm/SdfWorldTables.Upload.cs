@@ -155,6 +155,7 @@ public sealed partial class SdfWorldTables {
         }
         marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
         // Writes the posing's jobs into the pose table, which the copies below carry to the kernel (RecordPosing).
+        PlanPreviousLeans(keepsMotion: keepsMotion, stillOwed: stillOwed);
         PlanPosing(slot: slot);
         marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         RecordRegionCopies();
@@ -224,6 +225,7 @@ public sealed partial class SdfWorldTables {
         m_shadows?.Submitted(slot: slot);
         // The buffer this upload posed now holds the vertices of what its posing read.
         m_posedRing.Commit(slot: slot);
+        m_poseFlowWords.AsSpan(start: 0, length: SdfMeshPosed.FlowInputWords).CopyTo(destination: m_consumedPoseFlow);
         m_uploads = checked((m_uploads + 1UL));
         if (m_meshPublicationOwed) {
             m_meshPublicationUpload = m_uploads;

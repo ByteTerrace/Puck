@@ -118,7 +118,13 @@ internal static class BenchmarkSummary {
             }
         }
         if (chapter["gpu"] is JsonArray { Count: > 0 } passes) {
-            _ = text.Append(value: "- GPU passes, mean ms a frame (heaviest eight): ").Append(value: string.Join(separator: ", ", values: passes.OfType<JsonObject>()
+            var groups = passes.OfType<JsonObject>().ToLookup(keySelector: static pass => (pass["pass"]?.GetValue<string>().StartsWith("queue/", StringComparison.Ordinal) == true));
+
+            if (groups.Contains(true)) {
+                _ = text.Append(value: "- Queue, mean ms between consecutive frame ends, including gaps between timed submissions as an upper bound on idle time. ").Append(value: string.Join(separator: ", ", values: groups[true]
+                    .Select(selector: static pass => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{pass["pass"]} {Number(node: pass["meanMs"]):0.000}")))).Append(value: '\n');
+            }
+            _ = text.Append(value: "- GPU passes, mean ms a frame (heaviest eight): ").Append(value: string.Join(separator: ", ", values: groups[false]
                 .OrderByDescending(keySelector: static pass => Number(node: pass["meanMs"]))
                 .Take(count: 8)
                 .Select(selector: static pass => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{pass["pass"]} {Number(node: pass["meanMs"]):0.00} (max {Number(node: pass["maxMs"]):0.00})")))).Append(value: '\n');

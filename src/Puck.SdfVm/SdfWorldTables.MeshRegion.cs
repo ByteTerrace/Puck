@@ -362,6 +362,7 @@ public sealed partial class SdfWorldTables {
 
     /// <summary>Gets the draws the latest frame's mesh passes rasterize in each view, the glass draws among them.</summary>
     public uint MeshDrawCount => m_meshDrawCount;
+    internal int MeshDrawCapacity => m_meshDrawCapacity;
     /// <summary>Gets the commands a view's selection can emit past one a staged draw: one for each cluster past the
     /// first that each staged row's entry's mesh is drawn in (<see cref="SdfMesh.Clusters"/>), which sizes every view's
     /// compact command lists (<see cref="SdfMeshOcclusion"/>). Kept per entry, the rows naming it times its mesh's clusters
@@ -539,7 +540,7 @@ public sealed partial class SdfWorldTables {
         m_meshPublicationOwed |= m_stagedDraws[row].NamesEntry;
         RowChanged(row: row);
         if (draw.IsStatic) { StaticCasterChanged(was: in draw, now: default); }
-        NoteBentRow(was: in draw, now: default);
+        NoteDrawDeformation(was: in draw, now: default);
         MoveRowEntry(now: -1, row: row, was: (m_stagedDraws[row].NamesEntry ? m_stagedDraws[row].Entry : -1));
         m_glassIndices.Remove(item: row); ForgetPosedRow(row: row);
         m_stagedDraws[row] = default; m_stagedOccupancies[row] = 0; m_stagedCasterState[row] = CasterNeverStood;
@@ -623,7 +624,7 @@ public sealed partial class SdfWorldTables {
                     if (draw.Glass && shows) { _ = m_glassIndices.Add(item: index); } else { _ = m_glassIndices.Remove(item: index); }
                     NoteStagedRow(row: index, wasLive: wasLive, before: in before, wasGlass: wasGlass, wasCaster: wasCaster, draw: in draw, previous: in previous, record: record,
                         after: EntryWordsOf(entry: entry));
-                    NoteBentRow(was: in previous, now: in draw);
+                    NoteDrawDeformation(was: in previous, now: in draw);
                     NotePosedRow(row: index, record: record, draw: in draw, live: shows, recordChanged: (mask != 0UL));
                     // A grown region's new bytes are unknown to its host copy, so its zeros are not evidence of device
                     // zeros: initialize every word of a newly exposed record.
@@ -641,7 +642,7 @@ public sealed partial class SdfWorldTables {
                     if ((draw.IsStatic || previous.IsStatic) && !draw.SameCaster(other: in previous)) {
                         StaticCasterChanged(was: in previous, now: in draw);
                     }
-                    NoteBentRow(was: in previous, now: in draw);
+                    NoteDrawDeformation(was: in previous, now: in draw);
                     m_stagedDraws[index] = row;
                 }
             }

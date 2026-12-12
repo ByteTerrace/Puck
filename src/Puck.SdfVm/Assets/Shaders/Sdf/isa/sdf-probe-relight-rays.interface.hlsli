@@ -32,6 +32,8 @@ void puckCountWork(uint steps, uint texels) {
 }
 void puckCountDetail(uint detail, uint steps, uint texels, uint evaluations, uint hashes, uint loads) {
 }
+void puckCountDependencyDetail(uint detail, uint evaluations, uint loads) {
+}
 void puckCountShapes(uint shapes, uint gradients) {
 }
 void puckCountFragmentWork(uint steps, uint texels) {

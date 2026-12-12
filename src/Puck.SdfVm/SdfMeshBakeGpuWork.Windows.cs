@@ -217,47 +217,63 @@ internal sealed partial class SdfMeshBakeGpuWork {
 
         // Moves one in-flight window to answered or untaken, then completes or abandons the lattice when that was the
         // last it waited for.
+        // Invariant: the lattice resolves once, to its bake's Complete or its Abandon, and only the resolver touches its
+        // samples after. The one door is the claim under m_gate (Claim): it sets m_finished and takes m_samples out of
+        // the lattice in the same hold, so a Cancel or Dispose on the taking thread that races the last answer's
+        // completion on a reader finds the lattice finished and leaves it, rather than abandoning it and releasing the
+        // samples Complete is decoding.
         private void Settle(SdfMeshPathBake bake, int answered, (int First, int Count) returned) {
             bool complete;
             bool abandon;
+            SdfMeshPathBake.AnsweredSamples? samples = null;
+            var sampled = false;
 
             lock (m_gate) {
                 m_inFlight--;
                 m_answered += answered;
                 if (returned.Count > 0) { m_returned.Add(item: returned); }
-                complete = (!m_cancelled && (m_answered == m_request.Samples));
-                abandon = (m_cancelled && (m_inFlight == 0));
+                complete = (!m_cancelled && (m_answered == m_request.Samples) && Claim(samples: out samples, sampled: out _));
+                abandon = (m_cancelled && (m_inFlight == 0) && Claim(samples: out samples, sampled: out sampled));
             }
             if (complete) {
                 try {
-                    bake.Complete(LogicalBatch, m_samples!);
+                    bake.Complete(LogicalBatch, samples!);
                 } catch {
-                    lock (m_gate) {
-                        m_cancelled = true;
-                        m_failed = true;
-                    }
-                    Abandon(bake: bake);
+                    samples!.Release();
+                    bake.Abandon(LogicalBatch, sampled: true);
                     throw;
                 }
-                m_samples!.Release();
-                m_samples = null;
-                m_finished = true;
+                samples!.Release();
             } else if (abandon) {
-                Abandon(bake: bake);
+                Resolve(bake: bake, samples: samples, sampled: sampled);
             }
         }
 
         private void Abandon(SdfMeshPathBake bake) {
+            SdfMeshPathBake.AnsweredSamples? samples;
             bool sampled;
 
             lock (m_gate) {
-                if (m_finished) { return; }
-                m_finished = true;
-                sampled = (m_failed || (m_answered != 0));
+                if (!Claim(samples: out samples, sampled: out sampled)) { return; }
             }
-            m_samples?.Release();
-            m_samples = null;
+            Resolve(bake: bake, samples: samples, sampled: sampled);
+        }
+        // Hands a claimed lattice back to its group, releasing what it had answered.
+        private void Resolve(SdfMeshPathBake bake, SdfMeshPathBake.AnsweredSamples? samples, bool sampled) {
+            samples?.Release();
             bake.Abandon(LogicalBatch, sampled);
+        }
+        // The one claim of the lattice's resolution, under m_gate: false when another already claimed it, otherwise the
+        // lattice is finished and its samples are the claimer's.
+        private bool Claim(out SdfMeshPathBake.AnsweredSamples? samples, out bool sampled) {
+            samples = null;
+            sampled = false;
+            if (m_finished) { return false; }
+            m_finished = true;
+            sampled = (m_failed || (m_answered != 0));
+            samples = m_samples;
+            m_samples = null;
+            return true;
         }
     }
 }

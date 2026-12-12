@@ -141,6 +141,10 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
 
         return Geometry.FormAt(cell: SdfMeshTier.Cell(tier: held), tier: held, transforms: transforms);
     }
+    /// <summary>Gets the group's geometry at its floor tier (<see cref="SealedAt"/>): what every rung of its ladder shares
+    /// but the tier, which names the ladder whatever tier the group was planned at; <see langword="null"/> before the group
+    /// is sealed and for a group that reads an operand.</summary>
+    public SdfMeshGeometry? LadderKey { get; private set; }
     /// <summary>Returns the geometry the group would seal at another tier, held to its rungs as its own is, or
     /// <see langword="null"/> for a group that reads an operand, whose snapped pose moves with the tier's cell, so only
     /// planning it again answers.</summary>
@@ -926,6 +930,7 @@ public class SdfMeshBakeGroup(int selector, bool dynamic) {
         Selection = (IsWorld ? SdfMeshBakeSelection.None : SdfMeshBakeSelection.Of(instances: m_instances));
         Geometry.Seal();
         Sealed = Geometry.Geometry;
+        LadderKey = SealedAt(tier: FloorTier);
         Form = Geometry.Form;
         MaterialOrder = [.. Geometry.Materials];
         SampledSnapshots = [.. Geometry.Sampled.Select(selector: static entry => (entry.Key, entry.Value))];

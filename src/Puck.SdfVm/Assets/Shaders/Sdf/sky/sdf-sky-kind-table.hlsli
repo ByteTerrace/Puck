@@ -3,60 +3,90 @@
 #ifndef SDF_SKY_KIND_TABLE_HLSLI
 #define SDF_SKY_KIND_TABLE_HLSLI
 
+#ifndef SDF_SKY_SUMMARIZED_FIELDS
 #include "kinds/gradient.hlsli"
+#endif
 #include "kinds/stars.hlsli"
+#ifndef SDF_SKY_SUMMARIZED_FIELDS
 #include "kinds/clouds.hlsli"
+#endif
+#ifndef SDF_SKY_SUMMARIZED_FIELDS
 #include "kinds/aurora.hlsli"
+#endif
+#ifndef SDF_SKY_SUMMARIZED_FIELDS
 #include "kinds/noise.hlsli"
+#endif
+#ifndef SDF_SKY_SUMMARIZED_FIELDS
 #include "kinds/pattern.hlsli"
+#endif
+#ifndef SDF_SKY_SUMMARIZED_FIELDS
 #include "kinds/panorama.hlsli"
+#endif
 #include "kinds/disc.hlsli"
+#ifndef SDF_COMPOSITE_ORDINARY
 #include "kinds/panel.hlsli"
+#endif
+#ifndef SDF_COMPOSITE_ORDINARY
 #include "kinds/view.hlsli"
+#endif
 
 // A layer's colour and alpha at a sample, by its kind's module; a kind the table does not hold draws nothing.
 float4 sdfSkyKindEvaluate(SdfSkyLayer layer, SdfSkySample sample) {
     switch (layer.Kind) {
+#ifndef SDF_SKY_SUMMARIZED_FIELDS
     case SDF_SKY_KIND_GRADIENT:
         return sdfSkyGradientLayer(sdfSkyGradientOf(layer), layer, sample);
+#endif
     case SDF_SKY_KIND_STARS:
         return sdfSkyStarsLayer(sdfSkyStarsOf(layer), layer, sample);
+#ifndef SDF_SKY_SUMMARIZED_FIELDS
     case SDF_SKY_KIND_CLOUDS:
         return sdfSkyCloudsLayer(sdfSkyCloudsOf(layer), layer, sample);
+#endif
+#ifndef SDF_SKY_SUMMARIZED_FIELDS
     case SDF_SKY_KIND_AURORA:
         return sdfSkyAuroraLayer(sdfSkyAuroraOf(layer), layer, sample);
+#endif
+#ifndef SDF_SKY_SUMMARIZED_FIELDS
     case SDF_SKY_KIND_NOISE:
         return sdfSkyNoiseLayer(sdfSkyNoiseOf(layer), layer, sample);
+#endif
+#ifndef SDF_SKY_SUMMARIZED_FIELDS
     case SDF_SKY_KIND_PATTERN:
         return sdfSkyPatternLayer(sdfSkyPatternOf(layer), layer, sample);
+#endif
+#ifndef SDF_SKY_SUMMARIZED_FIELDS
     case SDF_SKY_KIND_PANORAMA:
         return sdfSkyPanoramaLayer(sdfSkyPanoramaOf(layer), layer, sample);
+#endif
     case SDF_SKY_KIND_DISC:
         return sdfSkyDiscLayer(sdfSkyDiscOf(layer), layer, sample);
+#ifndef SDF_COMPOSITE_ORDINARY
     case SDF_SKY_KIND_PANEL:
         return sdfSkyPanelLayer(sdfSkyPanelOf(layer), layer, sample);
+#endif
+#ifndef SDF_COMPOSITE_ORDINARY
     case SDF_SKY_KIND_VIEW:
         return sdfSkyViewLayer(sdfSkyViewOf(layer), layer, sample);
+#endif
     default:
         return float4(0.0, 0.0, 0.0, 0.0);
     }
 }
-// A point layer's colour and alpha at a sample, as sdfSkyKindEvaluate gives it; a field kind, which the sky pass
-// evaluates and summarizes with its run, draws nothing here, so a kernel that reads only the summaries holds no field
-// kind's code.
-float4 sdfSkyKindEvaluatePoint(SdfSkyLayer layer, SdfSkySample sample) {
+#ifdef SDF_COMPOSITE_CLASSIFY
+// Whether a camera-visible layer requires the full point evaluator anywhere in this tile.
+bool sdfSkyKindNeedsFull(SdfSkyLayer layer, uint index, float3 a, float3 b, float3 c, float3 d) {
     switch (layer.Kind) {
-    case SDF_SKY_KIND_STARS:
-        return sdfSkyStarsLayer(sdfSkyStarsOf(layer), layer, sample);
     case SDF_SKY_KIND_DISC:
-        return sdfSkyDiscLayer(sdfSkyDiscOf(layer), layer, sample);
+        return sdfSkyDiscOf(layer).Screen >= 0;
     case SDF_SKY_KIND_PANEL:
-        return sdfSkyPanelLayer(sdfSkyPanelOf(layer), layer, sample);
+        return true;
     case SDF_SKY_KIND_VIEW:
-        return sdfSkyViewLayer(sdfSkyViewOf(layer), layer, sample);
+        return !sdfSkyFittedViewMisses(index, a, b, c, d);
     default:
-        return float4(0.0, 0.0, 0.0, 0.0);
+        return false;
     }
 }
+#endif
 
 #endif // SDF_SKY_KIND_TABLE_HLSLI

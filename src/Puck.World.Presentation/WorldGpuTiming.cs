@@ -173,13 +173,13 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
         };
     }
     // The queue's work outside the passes over the nodes' window, a presented frame at a time: each residency's upload and
-    // its parts, each kind of background job and the untimed remainder; empty before two frames are timed.
+    // its parts, each kind of background job and the gaps within and between submissions. Only adjacent frames contribute.
     private JsonObject CaptureQueue() {
         var report = new JsonObject();
 
         if ((probe?.Root?.Runtime is not { } runtime) || (WindowOf(runtime: runtime) is not { } window)) { return report; }
 
-        var frames = Math.Max(val1: 1, val2: window.Frames);
+        var frames = window.Frames;
         var uploads = new JsonArray();
         var background = new JsonArray();
 
@@ -208,8 +208,10 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
         report["frames"] = window.Frames;
         report["uploads"] = uploads;
         report["background"] = background;
-        report["untimedMs"] = ((window.Pairs > 0) ? (window.Untimed / window.Pairs) : null);
-        report["endToEndMs"] = ((window.Pairs > 0) ? (window.EndToEnd / window.Pairs) : null);
+        report["passesMs"] = (window.Passes / frames);
+        report["idleUpperBoundMs"] = (window.IdleUpperBound / frames);
+        report["unmarkedMs"] = (window.Unmarked / frames);
+        report["endToEndMs"] = (window.EndToEnd / frames);
         return report;
     }
     // Dynamic resolution's demand, a new demand only when it moves what the nodes record.
@@ -381,7 +383,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
     }
 
     // Each timed node's latest submission as a span on the shared queue clock, with the residencies' uploads and the
-    // background jobs that ran among them, ordered by start and relative to the earliest, with the untimed queue time
+    // background jobs that ran among them, ordered by start and relative to the earliest, with the gap
     // before each: the queue's own order of work and what no timestamp covers between.
     /// <summary>Describes the latest completed queue spans.</summary>
     /// <returns>The diagnostic readout.</returns>
@@ -415,7 +417,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
             var previousEnd = origin;
 
             foreach (var (name, start, end, sum) in spans) {
-                text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{(start - origin),10:0.000} +{(end - start),8:0.000} ms (per-submission) timed={sum:0.000} ms untimed-before={(start - previousEnd),8:0.000} ms {name}");
+                text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{(start - origin),10:0.000} +{(end - start),8:0.000} ms (per-submission) timed={sum:0.000} ms gap-before={(start - previousEnd),8:0.000} ms {name}");
                 previousEnd = Math.Max(val1: previousEnd, val2: end);
             }
         }
@@ -425,8 +427,8 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
     /// <summary>Reads each pass whose completed window the nodes hold, by the name the readout prints (the node's name, a
     /// slash, the pass), and the queue's work outside them over the same window: each residency's upload
     /// (<c>upload/&lt;residency&gt;</c>) and its parts (<c>…/copies</c>, <c>…/still</c>, <c>…/pose</c>,
-    /// <c>…/shadows</c>), each kind of background job (<c>background/&lt;kind&gt;</c>) and the untimed remainder
-    /// (<c>queue/untimed</c>). Nodes that refuse timing or hold no completed window have none.</summary>
+    /// <c>…/shadows</c>), each kind of background job (<c>background/&lt;kind&gt;</c>), and the split of the interval
+    /// between consecutive frame ends (<c>queue/</c>). Nodes that refuse timing or hold no completed window have none.</summary>
     /// <returns>The readings; empty while no consumer asks for timestamps.</returns>
     public List<GpuPassTiming> Readings() {
         var readings = new List<GpuPassTiming>();
@@ -444,7 +446,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
         }
         if (WindowOf(runtime: runtime) is not { } window) { return readings; }
 
-        var frames = Math.Max(val1: 1, val2: window.Frames);
+        var frames = window.Frames;
 
         foreach (var (residency, sum) in window.Uploads) {
             Add(pass: $"upload/{residency}", milliseconds: sum.Milliseconds, samples: sum.Count, most: sum.Most);
@@ -454,9 +456,12 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
             Add(pass: $"upload/{residency}/shadows", milliseconds: sum.Shadows, samples: sum.Count);
         }
         foreach (var (kind, sum) in window.Background) { Add(pass: $"background/{kind}", milliseconds: sum.Milliseconds, samples: sum.Count, most: sum.Most); }
-        if (window.Pairs > 0) {
-            readings.Add(item: new GpuPassTiming(LastSubmission: window.Pairs, Milliseconds: (window.Untimed / window.Pairs), Pass: "queue/untimed", PerFrameMs: (window.Untimed / window.Pairs), Samples: window.Pairs));
-        }
+        Add(pass: "queue/passes", milliseconds: window.Passes, samples: frames);
+        Add(pass: "queue/upload", milliseconds: window.UploadTime, samples: frames);
+        Add(pass: "queue/background", milliseconds: window.BackgroundTime, samples: frames);
+        Add(pass: "queue/unmarked", milliseconds: window.Unmarked, samples: frames);
+        Add(pass: "queue/idle-upper-bound", milliseconds: window.IdleUpperBound, samples: frames);
+        Add(pass: "queue/end-to-end", milliseconds: window.EndToEnd, samples: frames);
         return readings;
 
         // A sum over the window as a reading: per sample, per presented frame, and marked read (LastSubmission) so a
@@ -518,12 +523,12 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
 
     // One frame of the render graph as the queue ran it: the nodes' submissions of the frame joined, with the host's clock
     // when the first was handed over.
-    private readonly record struct GraphFrame(long Frame, double Start, double End, double Busy, long SubmittedAt, string Nodes);
+    private readonly record struct GraphFrame(long Frame, double Start, double End, double Busy, double Covered, long SubmittedAt, string Nodes);
 
     // The timed nodes and the frames of their latest completed window, oldest first, joined across nodes.
     private static (List<(string Name, ShaderPipelineRenderNode Node)> Nodes, List<GraphFrame> Frames) ReadGraphFrames(RenderGraphRuntime runtime, long latest) {
         var nodes = new List<(string Name, ShaderPipelineRenderNode Node)>();
-        var byFrame = new SortedDictionary<long, (double Start, double End, double Busy, long SubmittedAt, StringBuilder Nodes)>();
+        var byFrame = new SortedDictionary<long, (double Start, double End, double Busy, double Covered, long SubmittedAt, StringBuilder Nodes)>();
 
         for (var index = 0; (index < runtime.Instances.Instances.Count); index++) {
             if (runtime.Producer(instance: index) is not null) { continue; }
@@ -533,8 +538,8 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
             nodes.Add(item: (runtime.Instances.Instances[index].Name, node));
             foreach (var record in node.FrameTimingsAt(frame: latest)) {
                 var sample = (byFrame.TryGetValue(key: record.Frame, value: out var held)
-                    ? (Start: Math.Min(val1: held.Start, val2: record.StartMilliseconds), End: Math.Max(val1: held.End, val2: record.EndMilliseconds), Busy: (held.Busy + record.PassMilliseconds), SubmittedAt: Math.Min(val1: held.SubmittedAt, val2: record.SubmittedAt), Nodes: held.Nodes)
-                    : (Start: record.StartMilliseconds, End: record.EndMilliseconds, Busy: record.PassMilliseconds, SubmittedAt: record.SubmittedAt, Nodes: new StringBuilder()));
+                    ? (Start: Math.Min(val1: held.Start, val2: record.StartMilliseconds), End: Math.Max(val1: held.End, val2: record.EndMilliseconds), Busy: (held.Busy + record.PassMilliseconds), Covered: (held.Covered + (record.EndMilliseconds - record.StartMilliseconds)), SubmittedAt: Math.Min(val1: held.SubmittedAt, val2: record.SubmittedAt), Nodes: held.Nodes)
+                    : (Start: record.StartMilliseconds, End: record.EndMilliseconds, Busy: record.PassMilliseconds, Covered: (record.EndMilliseconds - record.StartMilliseconds), SubmittedAt: record.SubmittedAt, Nodes: new StringBuilder()));
 
                 _ = sample.Nodes.Append(provider: CultureInfo.InvariantCulture, handler: $"{((sample.Nodes.Length > 0) ? " " : "")}{runtime.Instances.Instances[index].Name}={record.PassMilliseconds:0.00}");
                 byFrame[record.Frame] = sample;
@@ -543,42 +548,83 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
 
         var frames = new List<GraphFrame>(capacity: byFrame.Count);
 
-        foreach (var (frame, sample) in byFrame) { frames.Add(item: new GraphFrame(frame, sample.Start, sample.End, sample.Busy, sample.SubmittedAt, sample.Nodes.ToString())); }
+        foreach (var (frame, sample) in byFrame) { frames.Add(item: new GraphFrame(frame, sample.Start, sample.End, sample.Busy, sample.Covered, sample.SubmittedAt, sample.Nodes.ToString())); }
         return (nodes, frames);
     }
 
-    // What the queue spent from the previous frame's last pass to this frame's last (End − the previous End, both on the
-    // queue's clock): the graph's passes, the residencies' uploads and the background jobs that began in that span, each
-    // counted in the one frame whose span holds its start, and the remainder no timestamp covers.
-    private readonly record struct FrameQueue(double EndToEnd, double Passes, double Uploads, double Background) {
-        // Queue time no timed span covers: barriers and commands between and around the timed spans, or idle.
-        public double Untimed => (EndToEnd - Passes - Uploads - Background);
+    // Each node's first and last marks enclose both its passes and its unmarked commands. A gap between those
+    // envelopes, uploads and jobs can include an uninstrumented submit (such as presentation). GPU marks alone
+    // bound idle time from above. A host submit stamp has a different epoch and can precede a batch flush.
+    private readonly record struct FrameQueue(double EndToEnd, double Passes, double Uploads, double Background, double Unmarked) {
+        public double IdleUpperBound => Math.Max(0d, (EndToEnd - Passes - Uploads - Background - Unmarked));
     }
-    // The queue's time in a frame whose predecessor is `previous`, from the logged uploads and jobs.
-    private static FrameQueue QueueOf(GraphFrame frame, GraphFrame previous, SdfVm.SdfUploadSpan[] uploads, SdfVm.SdfGpuJobSpan[] jobs) {
+    // Charge the same frame pairs in the breakdown and in every total. Refuse overlapping windows and spans
+    // crossing a boundary. A single queue cannot run a job across a frame's last pass.
+    private static FrameQueue? QueueOf(GraphFrame frame, GraphFrame previous, SdfVm.SdfUploadSpan[] uploads, SdfVm.SdfGpuJobSpan[] jobs, QueueWindow? window = null) {
+        if ((previous.Frame != (frame.Frame - 1L)) || (frame.Start < previous.End)) { return null; }
+
         var (upload, background) = (0d, 0d);
 
         foreach (var span in uploads) {
-            if (StartsIn(start: span.StartMilliseconds, from: previous.End, to: frame.End)) { upload += span.Milliseconds; }
+            if ((span.EndMilliseconds <= previous.End) || (span.StartMilliseconds >= frame.End)) { continue; }
+            if ((span.StartMilliseconds < previous.End) || (span.EndMilliseconds > frame.End)) { return null; }
+            upload += span.Milliseconds;
         }
         foreach (var job in jobs) {
-            if (StartsIn(start: job.StartMilliseconds, from: previous.End, to: frame.End)) { background += (job.EndMilliseconds - job.StartMilliseconds); }
+            if ((job.EndMilliseconds <= previous.End) || (job.StartMilliseconds >= frame.End)) { continue; }
+            if ((job.StartMilliseconds < previous.End) || (job.EndMilliseconds > frame.End)) { return null; }
+            background += (job.EndMilliseconds - job.StartMilliseconds);
         }
-        return new FrameQueue(Background: background, EndToEnd: (frame.End - previous.End), Passes: frame.Busy, Uploads: upload);
-    }
-    // Whether a span starting at `start` is counted in the frame whose queue span is (from, to].
-    private static bool StartsIn(double start, double from, double to) => ((start > from) && (start <= to));
+        var queue = new FrameQueue(Background: background, EndToEnd: (frame.End - previous.End), Passes: frame.Busy, Unmarked: Math.Max(0d, (frame.Covered - frame.Busy)), Uploads: upload);
 
-    // The window's work outside the graph's passes, a frame at a time: each residency's uploads and their parts, each kind
-    // of background job, and the untimed remainder of the frames whose predecessor the window holds. Frames counts the
-    // frames the uploads and jobs are spread over, the window's last frame number less its first.
+        // The absolute marks are converted to milliseconds separately. Allow a nanosecond of round-off.
+        if ((queue.Passes + queue.Unmarked + upload + background) > (queue.EndToEnd + 1e-6)) { return null; }
+        if (window is not null) {
+            window.Frames++;
+            window.Passes += queue.Passes;
+            window.UploadTime += upload;
+            window.BackgroundTime += background;
+            window.Unmarked += queue.Unmarked;
+            window.IdleUpperBound += queue.IdleUpperBound;
+            window.EndToEnd += queue.EndToEnd;
+            foreach (var span in uploads) {
+                if (StartsIn(start: span.StartMilliseconds, from: previous.End, to: frame.End)) { window.Add(span); }
+            }
+            foreach (var job in jobs) {
+                if (StartsIn(start: job.StartMilliseconds, from: previous.End, to: frame.End)) { window.Add(job); }
+            }
+        }
+        return queue;
+    }
+    private static bool StartsIn(double start, double from, double to) => ((start >= from) && (start < to));
+
     private sealed class QueueWindow {
         public int Frames;
-        public int Pairs;
-        public double Untimed;
+        public double Passes;
+        public double UploadTime;
+        public double BackgroundTime;
+        public double Unmarked;
+        public double IdleUpperBound;
         public double EndToEnd;
         public readonly SortedDictionary<string, UploadSum> Uploads = new(comparer: StringComparer.Ordinal);
         public readonly SortedDictionary<GpuQueueCategory, JobSum> Background = [];
+
+        public void Add(in SdfVm.SdfUploadSpan span) {
+            if (!Uploads.TryGetValue(key: span.Residency, value: out var sum)) { Uploads[span.Residency] = sum = new UploadSum(); }
+            sum.Count++;
+            sum.Milliseconds += span.Milliseconds;
+            sum.Most = Math.Max(val1: sum.Most, val2: span.Milliseconds);
+            sum.Copies += span.CopiesMilliseconds;
+            sum.Still += span.StillMilliseconds;
+            sum.Pose += span.PoseMilliseconds;
+            sum.Shadows += span.ShadowsMilliseconds;
+        }
+        public void Add(in SdfVm.SdfGpuJobSpan job) {
+            if (!Background.TryGetValue(key: job.Kind, value: out var sum)) { Background[job.Kind] = sum = new JobSum(); }
+            sum.Count++;
+            sum.Milliseconds += (job.EndMilliseconds - job.StartMilliseconds);
+            sum.Most = Math.Max(val1: sum.Most, val2: (job.EndMilliseconds - job.StartMilliseconds));
+        }
     }
     private sealed class UploadSum {
         public int Count;
@@ -601,42 +647,15 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
         var (first, last) = (frames[0], frames[^1]);
         var uploads = SdfVm.SdfGpuJobLog.UploadsBetween(fromMilliseconds: first.End, toMilliseconds: last.End);
         var jobs = SdfVm.SdfGpuJobLog.Between(fromMilliseconds: first.End, toMilliseconds: last.End);
-        var window = new QueueWindow { Frames = (int)(last.Frame - first.Frame) };
+        var window = new QueueWindow();
 
-        foreach (var span in uploads) {
-            if (!StartsIn(start: span.StartMilliseconds, from: first.End, to: last.End)) { continue; }
-            if (!window.Uploads.TryGetValue(key: span.Residency, value: out var sum)) { window.Uploads[span.Residency] = sum = new UploadSum(); }
-            sum.Count++;
-            sum.Milliseconds += span.Milliseconds;
-            sum.Most = Math.Max(val1: sum.Most, val2: span.Milliseconds);
-            sum.Copies += span.CopiesMilliseconds;
-            sum.Still += span.StillMilliseconds;
-            sum.Pose += span.PoseMilliseconds;
-            sum.Shadows += span.ShadowsMilliseconds;
-        }
-        foreach (var job in jobs) {
-            if (!StartsIn(start: job.StartMilliseconds, from: first.End, to: last.End)) { continue; }
-
-            if (!window.Background.TryGetValue(key: job.Kind, value: out var sum)) { window.Background[job.Kind] = sum = new JobSum(); }
-            sum.Count++;
-            sum.Milliseconds += (job.EndMilliseconds - job.StartMilliseconds);
-            sum.Most = Math.Max(val1: sum.Most, val2: (job.EndMilliseconds - job.StartMilliseconds));
-        }
         for (var index = 1; (index < frames.Count); index++) {
-            if (frames[index - 1].Frame != (frames[index].Frame - 1L)) { continue; }
-
-            var queue = QueueOf(frame: frames[index], jobs: jobs, previous: frames[index - 1], uploads: uploads);
-
-            window.Pairs++;
-            window.Untimed += queue.Untimed;
-            window.EndToEnd += queue.EndToEnd;
+            _ = QueueOf(frame: frames[index], jobs: jobs, previous: frames[index - 1], uploads: uploads, window: window);
         }
-        return window;
+        return ((window.Frames > 0) ? window : null);
     }
-    // Appends the window's lines beside the passes: each residency's upload with its parts, each kind of background job,
-    // and the untimed remainder, a presented frame at a time over the window.
     private static void DescribeQueue(QueueWindow window, StringBuilder text) {
-        var frames = Math.Max(val1: 1, val2: window.Frames);
+        var frames = window.Frames;
 
         foreach (var (residency, sum) in window.Uploads) {
             text.Append(provider: CultureInfo.InvariantCulture, handler: $"\nupload/{residency}: per-presented-frame={(sum.Milliseconds / frames):0.000} ms per-upload={(sum.Milliseconds / sum.Count):0.000} ms uploads={sum.Count} frames={window.Frames} copies={(sum.Copies / frames):0.000} still={(sum.Still / frames):0.000} pose={(sum.Pose / frames):0.000} shadows={(sum.Shadows / frames):0.000} ms a frame max-upload={sum.Most:0.000} ms");
@@ -644,15 +663,13 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
         foreach (var (kind, sum) in window.Background) {
             text.Append(provider: CultureInfo.InvariantCulture, handler: $"\nbackground/{kind}: per-presented-frame={(sum.Milliseconds / frames):0.000} ms per-job={(sum.Milliseconds / sum.Count):0.000} ms jobs={sum.Count} frames={window.Frames} max-job={sum.Most:0.000} ms");
         }
-        if (window.Pairs > 0) {
-            text.Append(provider: CultureInfo.InvariantCulture, handler: $"\nuntimed: per-presented-frame={(window.Untimed / window.Pairs):0.000} ms of end-to-end {(window.EndToEnd / window.Pairs):0.000} ms frames={window.Pairs} (queue time no timestamp covers: barriers and commands between and around the timed spans, or idle)");
-        }
+        text.Append(provider: CultureInfo.InvariantCulture, handler: $"\nqueue: per-presented-frame end-to-end={window.EndToEnd / frames:0.000} ms passes={window.Passes / frames:0.000} upload={window.UploadTime / frames:0.000} background={window.BackgroundTime / frames:0.000} unmarked={window.Unmarked / frames:0.000} idle-upper-bound={window.IdleUpperBound / frames:0.000} frames={frames} (unmarked within submissions, idle at most the gaps between timed submissions)");
     }
 
     // Says which frame of the window was longest on the queue and where every millisecond of it went: each frame's span
     // from the previous frame's last pass to its own last (end-to-end, which a saturated queue runs at the host's interval)
-    // split into the graph's passes, the residencies' uploads, the background jobs that began in it and the untimed
-    // remainder. The longest frame names its passes, its uploads with their parts and its background jobs, the gap
+    // split into the graph's passes, the residencies' uploads, the background jobs and the gaps within and between submissions.
+    // The longest frame names its passes, its uploads with their parts and its background jobs, the gap
     // between the host's hand-over of it and of the frame before it and the host's interval between the two. A focus
     // frame, when the window holds it, is described in the longest one's place (a held spike's own frame).
     private void DescribeFrames(long? focus, RenderGraphRuntime runtime, StringBuilder text) {
@@ -668,15 +685,13 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
         var slowest = frames[0];
         var longest = double.NegativeInfinity;
 
-        text.Append(value: "\nframes (frame:end-to-end=passes+upload+background+untimed ms; end-to-end runs on the queue's clock from the previous frame's last pass to this frame's last, upload and background count the spans that began in it, untimed is queue time no timestamp covers: barriers and commands between and around the timed spans, or idle):");
+        text.Append(value: "\nframes (frame:end-to-end=passes+upload+background+unmarked+idle-upper-bound ms between consecutive frame ends, '-' without a complete pair):");
         for (var index = 0; (index < frames.Count); index++) {
             var frame = frames[index];
 
-            if ((index > 0) && (frames[index - 1].Frame == (frame.Frame - 1L))) {
-                var queue = QueueOf(frame: frame, jobs: jobs, previous: frames[index - 1], uploads: uploads);
-
+            if ((index > 0) && (QueueOf(frame: frame, jobs: jobs, previous: frames[index - 1], uploads: uploads) is { } queue)) {
                 queues[frame.Frame] = queue;
-                text.Append(provider: CultureInfo.InvariantCulture, handler: $" {frame.Frame}:{queue.EndToEnd:0.0}={queue.Passes:0.0}+{queue.Uploads:0.0}+{queue.Background:0.0}+{queue.Untimed:0.0}");
+                text.Append(provider: CultureInfo.InvariantCulture, handler: $" {frame.Frame}:{queue.EndToEnd:0.0}={queue.Passes:0.0}+{queue.Uploads:0.0}+{queue.Background:0.0}+{queue.Unmarked:0.0}+{queue.IdleUpperBound:0.0}");
             } else {
                 text.Append(provider: CultureInfo.InvariantCulture, handler: $" {frame.Frame}:-={frame.Busy:0.0}+-");
             }
@@ -693,9 +708,9 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
         var previous = frames.Find(match: frame => (frame.Frame == (slowest.Frame - 1L)));
         var hostInterval = HostIntervalMilliseconds(frame: slowest.Frame);
         var submitGap = ((previous.Nodes is not null) ? ((slowest.SubmittedAt - previous.SubmittedAt) * 1000d / Stopwatch.Frequency) : double.NaN);
-        var share = (queues.TryGetValue(key: slowest.Frame, value: out var found) ? found : new FrameQueue(Background: double.NaN, EndToEnd: double.NaN, Passes: slowest.Busy, Uploads: double.NaN));
+        var share = (queues.TryGetValue(key: slowest.Frame, value: out var found) ? found : new FrameQueue(Background: double.NaN, EndToEnd: double.NaN, Passes: slowest.Busy, Unmarked: double.NaN, Uploads: double.NaN));
 
-        text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{((focus is null) ? "slowest-frame" : "spike-frame")}: frame={slowest.Frame} end-to-end={Show(share.EndToEnd)} ms passes={slowest.Busy:0.000} ms upload={Show(share.Uploads)} ms background={Show(share.Background)} ms untimed={Show(share.Untimed)} ms span={(slowest.End - slowest.Start):0.000} ms start-gap={Show((previous.Nodes is not null) ? (slowest.Start - previous.End) : double.NaN)} ms submit-gap={Show(submitGap)} ms host-interval={Show(hostInterval)} ms nodes: {slowest.Nodes}");
+        text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{((focus is null) ? "slowest-frame" : "spike-frame")}: frame={slowest.Frame} end-to-end={Show(share.EndToEnd)} ms passes={slowest.Busy:0.000} ms upload={Show(share.Uploads)} ms background={Show(share.Background)} ms unmarked={Show(share.Unmarked)} ms idle-upper-bound={Show(share.IdleUpperBound)} ms span={(slowest.End - slowest.Start):0.000} ms start-gap={Show((previous.Nodes is not null) ? (slowest.Start - previous.End) : double.NaN)} ms submit-gap={Show(submitGap)} ms host-interval={Show(hostInterval)} ms nodes: {slowest.Nodes}");
 
         foreach (var (name, node) in nodes) {
             var passes = node.PassMillisecondsAt(renderedFrame: slowest.Frame);
@@ -715,9 +730,6 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
         foreach (var job in jobs) {
             if (!StartsIn(start: job.StartMilliseconds, from: from, to: slowest.End)) { continue; }
             text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n  background {job.Kind}: {(job.EndMilliseconds - job.StartMilliseconds):0.000} ms at {(job.StartMilliseconds - slowest.Start):+0.000;-0.000} ms from the frame's start");
-        }
-        if (!double.IsNaN(share.Untimed)) {
-            text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n  untimed: {share.Untimed:0.000} ms (queue time no timestamp covers: barriers and commands between and around the timed spans, or idle)");
         }
         return;
 

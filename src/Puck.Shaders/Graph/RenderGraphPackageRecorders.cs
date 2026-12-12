@@ -161,6 +161,12 @@ public interface IRenderGraphPackageRecorder : IDisposable {
     /// <param name="context">The frame being prepared, before any pass records.</param>
     /// <returns>The named detail labels in kernel index order.</returns>
     IReadOnlyList<string> WorkDetails(in FrameContext context) => [];
+    /// <summary>Whether a kernel can produce detail data that a runtime consumer needs this frame, even outside a
+    /// diagnostic work reading. When no such work is possible, an executed pass reports zero and a standing pass keeps
+    /// its preceding result.</summary>
+    /// <param name="context">The same frame supplying the pass's bindings.</param>
+    /// <returns>True when the pass can produce dependency detail counts.</returns>
+    bool NeedsDependencyDetails(in FrameContext context) => false;
     /// <summary>Records the pass's work for one frame. It must not submit, wait or create a pipeline, and records no
     /// barrier on a bound version but to move it and return it within the recording (a mesh pass reading its own
     /// target between two draws of it): the instance submits the command buffer with the rest of its frame, the

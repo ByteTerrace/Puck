@@ -46,14 +46,7 @@ float4 sdfSkyLayerValue(SdfSkyLayer layer, uint index, float3 world) {
     sample.tier = sdfSky[0].Quality;
     sample.layer = index;
 
-    // A kernel that reads every field run from the sky pass's summaries (SDF_SKY_SUMMARIZED_FIELDS: the composite, whose
-    // pixels the sky pass's dilated grid always covers) evaluates the point kinds alone, so it holds no field kind's code:
-    // the clouds alone held the composite at NVIDIA's whole 255-register budget, and the panorama its group memory.
-#ifdef SDF_SKY_SUMMARIZED_FIELDS
-    float4 value = sdfSkyKindEvaluatePoint(layer, sample);
-#else
     float4 value = sdfSkyKindEvaluate(layer, sample);
-#endif
 
     return float4(value.rgb, (value.a * mask));
 }

@@ -15,6 +15,7 @@ public sealed partial class SdfWorldPasses {
     private static readonly Puck.Abstractions.CodeDerivedTable<RenderGraphPackageFragment, RenderGraphPackageFragment> RatedFragments = new();
     // Each fragment with the field pass (SdfWorldPackage.WithField), made once for the same reason.
     private static readonly Puck.Abstractions.CodeDerivedTable<RenderGraphPackageFragment, RenderGraphPackageFragment> FieldFragments = new();
+    private static readonly Puck.Abstractions.CodeDerivedTable<RenderGraphPackageFragment, RenderGraphPackageFragment> CompositeFragments = new();
     // Each temporal fragment with the reflection pass (SdfWorldPackage.WithReflections), one per cell edge in
     // SdfWorldPackage.ReflectionCells' order, made once for the same reason.
     private static readonly Puck.Abstractions.CodeDerivedTable<RenderGraphPackageFragment, RenderGraphPackageFragment[]> ReflectedFragments = new();
@@ -169,7 +170,8 @@ public sealed partial class SdfWorldPasses {
                 fragment = Derived(derive: SdfWorldPackage.WithBins, fragment: fragment, requested: RequestsBins, table: BinnedFragments);
                 fragment = Derived(derive: SdfWorldPackage.WithRate, fragment: fragment, requested: RequestsViewsRate, table: RatedFragments);
                 fragment = Derived(derive: SdfWorldPackage.WithGlass, fragment: fragment, requested: RequestsGlass, table: GlassFragments);
-                return Derived(derive: SdfWorldPackage.WithField, fragment: fragment, requested: RequestsField, table: FieldFragments);
+                fragment = Derived(derive: SdfWorldPackage.WithField, fragment: fragment, requested: RequestsField, table: FieldFragments);
+                return CompositeFragments.GetValue(key: fragment, derive: SdfWorldPackage.WithCompositeTiles);
             }
         }
 

@@ -177,7 +177,7 @@ public sealed partial class WorldBenchmarkCommandModule {
             ["backend"] = ((host is null) ? null : (host.Headless ? "headless" : (host.HostsOnDirectX ? "directx" : "vulkan"))),
             ["os"] = System.Runtime.InteropServices.RuntimeInformation.OSDescription,
             ["cpus"] = Environment.ProcessorCount,
-            ["window"] = ((host is null || host.Headless) ? null : new JsonObject { ["presentation"] = host.Presentation.ToString(), ["width"] = host.Width, ["height"] = host.Height, ["presentMode"] = host.PresentMode.ToString() }),
+            ["window"] = ((host is null || host.Headless) ? null : new JsonObject { ["presentation"] = host.Presentation.ToString(), ["width"] = host.Width, ["height"] = host.Height, ["presentMode"] = host.PresentMode.ToString(), ["pacing"] = (host.UnboundedPresentation ? "unbounded" : "display") }),
             ["loopsRequested"] = m_loops,
             ["iterationsDropped"] = (recording?.Dropped ?? 0L),
             ["iterations"] = (recording?.Count ?? 0),

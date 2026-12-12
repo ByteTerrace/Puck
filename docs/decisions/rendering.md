@@ -508,12 +508,28 @@ refused there. Nothing changes for the renderer: it already compiled programs
 by content and specialized by identity. The bake never reads a program.
 
 **Specialize each program independently while preserving its appearance.**
-A program compiles to its own views, glass and binned-views permutations.
-`SdfShadeKernels.Plan` generates one program per closure, so an edit invalidates
-only its three outputs. The shared compiler cache, compile turns and
-`world prepare` exports serve those same units. A completed program publishes
+A program compiles to its own views, glass, binned views and particle kernels
+as needed. `SdfShadeKernels.Plan` generates one program per closure, so an
+edit invalidates only that program's outputs. The compiler cache and compile
+turns serve both `world prepare` and the runtime. A completed program publishes
 without waiting for other programs; visible draw programs enter the first
 compile wave, followed by other active programs and unused declarations.
+
+The binned kernel may omit work only when every binding of every arm permits
+it. `SdfWorldTables.ShadeBindings` intersects the omissions across the base
+and per-view tables, including glass rows that host draws can use as opaque.
+The empty unit covers unprogrammed rows. A plan that temporarily sends other
+rows to plain uses the unrestricted kernel. Paint affects albedo even if no
+program reads coverage. Only an authored surface phase replaces the layers.
+The view adds final mode and the packed light table's single-word selection
+when applicable. The variant enters the unit identity and generated source.
+The residency reconciles requests before taking completions or replacing a
+stand-in, and parked units and boot hints must match the variant.
+
+`world prepare` knows the declared programs before a host binds materials.
+It exports the general kernels and both final binned walks for each program
+and for plain pixels. A player without DXC selects from those variants.
+With DXC, the live binding tables can also rule out material work.
 
 Pending programs run through the fixed interpreter. Published permutations
 hold no interpreter arm: readiness in the material tables partitions pixels

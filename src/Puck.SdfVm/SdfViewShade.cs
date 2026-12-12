@@ -73,7 +73,6 @@ public sealed class SdfViewShade {
         private readonly Dictionary<SdfShadeProgram, SdfShadeProgram> m_composed;
         private readonly SdfShadeProgram[] m_byMaterial;
         private readonly SdfShadeProgram[] m_programs;
-        private readonly SdfShadeProgram[] m_glassPrograms;
 
         internal Bindings(SdfViewShade shade, SdfAppearance appearance, SdfShadeProgram? fallback, Bindings? earlier) {
             Appearance = appearance;
@@ -82,9 +81,7 @@ public sealed class SdfViewShade {
 
             var materials = appearance.Materials;
             var programs = new List<SdfShadeProgram>();
-            var glass = new List<SdfShadeProgram>();
             var seen = new HashSet<SdfShadeProgram>(comparer: ReferenceEqualityComparer.Instance);
-            var seenGlass = new HashSet<SdfShadeProgram>(comparer: ReferenceEqualityComparer.Instance);
             var demand = ProbeHash.Create();
 
             m_byMaterial = new SdfShadeProgram[materials.Count];
@@ -94,14 +91,11 @@ public sealed class SdfViewShade {
 
                 m_byMaterial[index] = bound;
                 if (seen.Add(item: bound)) { programs.Add(item: bound); }
-                if (material.IsGlass && seenGlass.Add(item: bound)) { glass.Add(item: bound); }
                 demand.AddBits(value: bound.Demand.Cosine(baseWrap: material.Wrap));
             }
             m_programs = [.. programs];
-            m_glassPrograms = [.. glass];
             ByMaterial = Array.AsReadOnly(array: m_byMaterial);
             Programs = Array.AsReadOnly(array: m_programs);
-            GlassPrograms = Array.AsReadOnly(array: m_glassPrograms);
             Reads = appearance.ResolveShadeReads(bound: m_byMaterial);
             Gloss = new SdfShadeGlossTable(materials: materials, programOf: index => m_byMaterial[index]);
             demand.Add(value: Gloss.Signature);
@@ -116,8 +110,6 @@ public sealed class SdfViewShade {
         public IReadOnlyList<SdfShadeProgram> ByMaterial { get; }
         /// <summary>Gets the distinct programs the materials wear, in first-use order.</summary>
         public IReadOnlyList<SdfShadeProgram> Programs { get; }
-        /// <summary>Gets the distinct programs the glass materials wear, in first-use order.</summary>
-        public IReadOnlyList<SdfShadeProgram> GlassPrograms { get; }
         /// <summary>Gets what the palette reads wearing these programs (<see cref="SdfAppearance.ResolveShadeReads(IReadOnlyList{SdfShadeProgram})"/>).</summary>
         public SdfShadeReads Reads { get; }
         /// <summary>Gets each material's glossiest point under its bound program, which the view's gloss table carries

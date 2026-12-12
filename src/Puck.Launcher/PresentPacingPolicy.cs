@@ -5,7 +5,7 @@ namespace Puck.Launcher;
 
 /// <summary>The display fact that determined an effective present-rate target.</summary>
 public enum PresentPacingBasis {
-    /// <summary>No rate could be resolved; presentation remains unpaced.</summary>
+    /// <summary>The timer has no target because the signal is unknown or a benchmark requested unbounded presentation.</summary>
     Unbounded,
 
     /// <summary>An explicit application target, capped only by the fastest rate the display can show.</summary>
@@ -114,15 +114,16 @@ public static class PresentPacingPolicy {
     /// <param name="timing">The display timing snapshot the decision was resolved from.</param>
     /// <param name="decision">The decision.</param>
     /// <returns>The grid's rate, in hertz, or zero for none.</returns>
-    public static double GridHertz(DisplayTimingSnapshot timing, PresentPacingDecision decision) => ((timing.Signal.IsKnown && !decision.TimerBoundsSwapChain)
+    public static double GridHertz(DisplayTimingSnapshot timing, PresentPacingDecision decision) => ((timing.Signal.IsKnown && !decision.TimerBoundsSwapChain && (decision.Basis != PresentPacingBasis.Unbounded))
         ? timing.Signal.Hertz
         : 0d);
     /// <summary>Resolves an effective present-rate target.</summary>
     /// <param name="timing">The current display timing snapshot.</param>
     /// <param name="requestedHertz">A positive explicit target, or zero for display-aware automatic pacing.</param>
+    /// <param name="unbounded">Whether the benchmark asks for neither a timer nor a refresh wait.</param>
     /// <returns>The effective target and the fact that selected it.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="requestedHertz"/> is negative or not finite.</exception>
-    public static PresentPacingDecision Resolve(DisplayTimingSnapshot timing, double requestedHertz) {
+    public static PresentPacingDecision Resolve(DisplayTimingSnapshot timing, double requestedHertz, bool unbounded = false) {
         if (
             !double.IsFinite(d: requestedHertz) ||
             (requestedHertz < 0.0)
@@ -132,6 +133,10 @@ public static class PresentPacingPolicy {
                 actualValue: requestedHertz,
                 message: "A present-rate request must be finite and non-negative."
             );
+        }
+
+        if (unbounded) {
+            return new PresentPacingDecision(Basis: PresentPacingBasis.Unbounded, RefreshesPerPresent: 0U, TargetHertz: 0d, TimerBoundsSwapChain: false);
         }
 
         var variableRefreshCeiling = ResolveVariableRefreshCeiling(timing: timing);

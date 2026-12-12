@@ -45,8 +45,10 @@ public readonly record struct PresentationRate(int DisplayHertz, double GridHert
     /// step and a half.</summary>
     public const double PacedFrameHigh = 1.25;
 
-    /// <summary>Gets whether the host paces presentation to a display, the only case a floor holds anything.</summary>
-    public bool IsPaced => (DisplayHertz > 0);
+    /// <summary>Gets whether a benchmark counts time directly, without assuming frames land at the display target.</summary>
+    public bool Unbounded { get; init; }
+    /// <summary>Gets whether presentation has a clock for rate decisions, including an unbounded window.</summary>
+    public bool IsPaced => ((DisplayHertz > 0) || Unbounded);
 
     /// <summary>Returns the presentation rate a frame context describes.</summary>
     /// <param name="context">The host's frame context.</param>
@@ -56,7 +58,7 @@ public readonly record struct PresentationRate(int DisplayHertz, double GridHert
         GridHertz: context.GridHertz,
         Steps: context.Steps,
         StepsNext: context.StepsNext
-    );
+    ) { Unbounded = context.UnboundedPresentation };
     // The frames a hold decided now must cover: this one, and the next too when this frame runs no step and the next
     // runs one, so an item held now never falls due on the step's frame.
     private int FramesHeld => ((!Steps && StepsNext) ? 2 : 1);
@@ -68,7 +70,7 @@ public readonly record struct PresentationRate(int DisplayHertz, double GridHert
     // hitch, a display running off its target) is no step of it and is counted by its time.
     private double LandingHertz(double frameSeconds) => ((GridHertz > 0d)
         ? GridHertz
-        : (((DisplayHertz > 0) && (frameSeconds > (PacedFrameLow / DisplayHertz)) && (frameSeconds < (PacedFrameHigh / DisplayHertz)))
+        : ((!Unbounded && (DisplayHertz > 0) && (frameSeconds > (PacedFrameLow / DisplayHertz)) && (frameSeconds < (PacedFrameHigh / DisplayHertz)))
             ? DisplayHertz
             : 0d));
     // The steps of a grid a floor's period spans: the most whole steps that still update at least `hertz` times a

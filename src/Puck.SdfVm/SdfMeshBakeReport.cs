@@ -967,6 +967,19 @@ internal static class SdfMeshBakeReport {
             Say(output: output, line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] bake-begun residency={residency} group={group.Selector} {(group.IsWorld ? "world" : group.Dynamic ? "dynamic" : "static")} {(string.IsNullOrEmpty(value: name) ? "unnamed" : name)} {group.Keys} why={why} tier={group.Tier} drawn={drawn} tiers={group.FinestTier}-{group.CoarsestTier} floor={group.FloorTier}{(loadMissed ? " load-missed" : string.Empty)}"));
         }
     }
+    /// <summary>Writes the line for a group that began baking a tier whose mesh a stored rung of its geometry equals, found
+    /// once its box settled, and loads that rung instead (<see cref="SdfMeshCache.RungsEqual"/>).</summary>
+    /// <param name="residency">The residency's name.</param>
+    /// <param name="group">The group as planned.</param>
+    /// <param name="tier">The stored rung's tier.</param>
+    /// <param name="rungs">The tiers at and under the group's floor that mesh differently, one bit a tier.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="group"/> is <see langword="null"/>.</exception>
+    public static void RungEqual(string residency, SdfMeshBakeGroup group, int tier, uint rungs) {
+        ArgumentNullException.ThrowIfNull(argument: group);
+        if (Output is { } output) {
+            Say(output: output, line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] rung-equal residency={residency} group={group.Selector} {(group.Dynamic ? "dynamic" : "static")} {group.Keys} tier={group.Tier} takes={tier} rungs={rungs:x8} tiers={group.FinestTier}-{group.CoarsestTier} floor={group.FloorTier}"));
+        }
+    }
     /// <summary>Writes the line for the tiers missed of a sampled field's reader geometry that its field then moved past
     /// (<see cref="SdfMeshCache.RungsMissedLive"/>): its earlier <c>rung-missed</c> lines name live geometry.</summary>
     /// <param name="residency">The residency's name.</param>

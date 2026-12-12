@@ -9,8 +9,11 @@
 #define SDF_DYNAMIC_TRANSFORMS
 // The screens a panorama layer or a textured disc samples (sky/kinds/panorama.hlsli, sky/kinds/disc.hlsli).
 #define SDF_SCREEN_SOURCES
+#ifndef SDF_COMPOSITE_ORDINARY
 #define SDF_SKY_SCREENS
 #define SDF_SKY_VIEWS
+#endif
+#define SDF_SKY_COST_VIEW (passGroup.debugMode == SDF_DEBUG_VIEW_SKY_COST)
 #include "../isa/sdf-sky.interface.hlsli"
 #include "../frame/sdf-viewport.hlsli"
 #include "../frame/sdf-visibility.hlsli"
@@ -21,6 +24,7 @@
 #include "../shade/sdf-sky-environment.hlsli"
 #include "../shade/sdf-transport.hlsli"
 #include "../frame/sdf-glass-tiles.hlsli"
+#include "../frame/sdf-output-tiles.hlsli"
 
 // The render grid's color at a render pixel: the glass image where the glass tiles show the pixel's tile, the lit image
 // views wrote everywhere else (frame/sdf-glass-tiles.hlsli). A view with no glass this frame binds the tables' dummy at
@@ -31,12 +35,21 @@ float4 sdfSkyPassRenderLit(uint2 pixel) {
     return (sdfGlassTileShownSlot(sdfGlassTiles, pixel, passGroup.imageExtent, slot) ? sdfGlassImageColor(sdfGlassImage, slot, pixel) : lit.Load(int3(pixel, 0)));
 }
 // The lit image at a pixel, clamped to the output: the color premultiplied by its coverage, the coverage in alpha. A
-// resolved composite reads the resolve's lit image, which already holds the glass; every other pass reads the render
-// grid's color (sdfSkyPassRenderLit).
+// resolved composite reads the glass overlay only where the resolve wrote it this frame. Its base image and the
+// overlay share the same storage format, so a tile without glass reads the opaque history at the same precision.
 float4 sdfSkyPassLit(int2 pixel) {
     uint2 clamped = (uint2)clamp(pixel, int2(0, 0), (int2(passGroup.extent) - 1));
 
-    return ((passGroup.resolvedSurface != 0u) ? lit.Load(int3(clamped, 0)) : sdfSkyPassRenderLit(clamped));
+    if (passGroup.resolvedSurface != 0u) {
+        if (passGroup.hasGlassOverlay != 0u) {
+            uint tile = sdfOutputTileIndex(clamped / SdfOutputTileEdge, passGroup.extent);
+            if ((resolvedTiles[tile] & SdfOutputGlass) != 0u) {
+                return glassOverlay.Load(int3(clamped, 0));
+            }
+        }
+        return lit.Load(int3(clamped, 0));
+    }
+    return sdfSkyPassRenderLit(clamped);
 }
 // The transport of the surface share a pixel shows, of coverage `coverage`, along its ray from `origin` along `direction`
 // (sdf-transport.hlsli): each atmosphere kind's in-scatter weight, fog in x, haze in y and medium in z, each at most its
