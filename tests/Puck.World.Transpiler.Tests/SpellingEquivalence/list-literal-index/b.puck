@@ -1,0 +1,15 @@
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+let order = [1, 3, 2, 0]
+
+state {
+  world {
+    slot pick = 1
+    slot out = 0
+  }
+}
+
+rule "order" {
+  out = order[pick]
+}

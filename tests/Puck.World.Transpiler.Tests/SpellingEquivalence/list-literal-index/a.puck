@@ -1,0 +1,14 @@
+// A list written in place and indexed by a value the rule reads is the same choice chain as the list bound by a let.
+schema: "puck.world.definition.v1"
+documentId: "pair"
+
+state {
+  world {
+    slot pick = 1
+    slot out = 0
+  }
+}
+
+rule "order" {
+  out = [1, 3, 2, 0][pick]
+}

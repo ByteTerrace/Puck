@@ -807,6 +807,10 @@ public static partial class WorldDocumentEmitter {
                     case Syntax.SourceAccess access: node = access.Target; break;
                     case Syntax.SourceIndex index: node = index.Target; break;
                     case Syntax.SourceCall call: return IsCompileTimeCall(call: call);
+                    // A list written in place of compile-time values is read through as the same list bound by a `let`
+                    // is, so `[1, 3, 2, 0][k]` costs and lowers what `order[k]` does.
+                    case Syntax.SourceList list: return IsCompileTime(node: list);
+                    case Syntax.SourceGroup group: node = group.Value; break;
                     default: return false;
                 }
             }
