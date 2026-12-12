@@ -24,24 +24,18 @@ void CSMain(uint3 group : SV_GroupID, uint index : SV_GroupIndex) {
     uint decision = sdfShadeTilesRW[sdfShadeTileBinWord(viewIndex, tile)];
     uint across = sdfShadeTilesAcross();
     uint2 origin = uint2(tile % across, tile / across) * SDF_VISIBILITY_GROUP_EDGE;
-#ifdef SDF_VIEWS_QUARTER
-    uint2 pixel = sdfShadeQuarterSample(origin, lane);
-#else
     uint2 pixel = origin + uint2(lane % SDF_VISIBILITY_GROUP_EDGE, lane / SDF_VISIBILITY_GROUP_EDGE);
-#endif
     SdfPixel p = sdfPixelAt(worldView(), pixel, viewIndex);
     bool shadowFilter = sdfViewsFiltersShadows(p.viewMode);
     bool windowed = or(sdfViewsFiltersAmbient(p.viewMode), shadowFilter);
     uint visibility = worldVisibilityRecord(pixel, viewIndex);
     uint edges = SdfViewsEdgesNone;
-#ifndef SDF_VIEWS_QUARTER
     // Keep only the hit bit live across the search. Every lane participates, including the apron.
     if (sdfShadeTileSearches(decision)) {
         bool hit = false;
         if (p.active) { hit = sdfVisibilityHit(sdfLoadVisibility(visibility)); }
         edges = sdfViewsSearchEdges(p, hit);
     }
-#endif
     SdfSurfaceSample s = (SdfSurfaceSample)0;
     if (p.active) { s = sdfLoadSurfaceSample(visibility); }
     bool stores = s.hit && sdfViewsTileActive;

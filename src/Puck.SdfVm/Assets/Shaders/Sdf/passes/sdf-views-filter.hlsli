@@ -215,7 +215,6 @@ uint sdfViewsEdgePair(float pixelFootprint, SdfViewsEdgeEntry first, SdfViewsEdg
 
     return classes;
 }
-#ifndef SDF_VIEWS_QUARTER
 // Marks a pair's classes in its line's masks.
 void sdfViewsEdgeMark(uint strip, uint pair, uint classes) {
     if (classes == 0u) {
@@ -418,7 +417,6 @@ uint sdfViewsSearchEdges(SdfPixel p, bool hit) {
     GroupMemoryBarrierWithGroupSync();
     return word;
 }
-#endif
 
 // The filter: loads the window its taps read from the visibility records (the normals, K words and tints only when
 // `shadows` asks for them), and returns a hit's occlusion and shadow visibilities averaged over the 4x4 window at offsets
@@ -455,21 +453,12 @@ float2 sdfViewsFilterHalvesOf(uint word) {
 }
 void sdfViewsFilterLoad(SdfPixel p, bool shadows) {
     uint2 lane = (p.pixel % SDF_VISIBILITY_GROUP_EDGE);
-#ifdef SDF_VIEWS_QUARTER
-    uint first = ((lane.y / 2u) * 4u) + (lane.x / 2u);
-    int2 origin = int2(p.pixel - (lane & ~1u)) - 2;
-#else
     uint first = ((lane.y * SDF_VISIBILITY_GROUP_EDGE) + lane.x);
     int2 origin = (int2(p.pixel - lane) - 2);
-#endif
     int2 dims = int2(worldViewDims(p.view));
     uint tintPlane = (shadows ? sdfVisibilityTintPlane() : 0u);
 
-#ifdef SDF_VIEWS_QUARTER
-    [loop]
-#else
     [unroll]
-#endif
     for (uint k = 0u; (k < ((SDF_VIEWS_FILTER_WINDOW_ENTRIES + (SDF_LIGHT_TILE_LANES - 1u)) / SDF_LIGHT_TILE_LANES)); k++) {
         uint index = (first + (k * SDF_LIGHT_TILE_LANES));
 
@@ -526,9 +515,6 @@ void sdfViewsFilterLoad(SdfPixel p, bool shadows) {
 
 void sdfViewsFilterTaps(SdfPixel p, bool hit, float3 surfacePoint, float3 normal, float t, out float ambient, out float4 shadowsOut, out float3 tint) {
     uint2 lane = (p.pixel % SDF_VISIBILITY_GROUP_EDGE);
-#ifdef SDF_VIEWS_QUARTER
-    lane &= ~1u;
-#endif
     float invTolerance = (1.0 / (2.0 * (p.pixelFootprint * t)));
     float ambientSum = 0.0;
     float4 shadowSum = float4(0.0, 0.0, 0.0, 0.0);

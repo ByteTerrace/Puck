@@ -471,12 +471,10 @@ uint4 sdfViewsNarrowSelectionOccluders(uint lane, uint4 viewOccluders, bool lit,
     }
     GroupMemoryBarrierWithGroupSync();
     // Read from group memory after its barrier, so uniform across the group.
-#ifndef SDF_VIEWS_QUARTER
     if (!(sdfViewsLightBoxes[sdfViewsTileSlot][0] <= sdfViewsLightBoxes[sdfViewsTileSlot][3])) {
         return uint4(0u, 0u, 0u, 0u);
     }
 
-#endif
     float3 low = float3(puckFloatFromOrdered(sdfViewsLightBoxes[sdfViewsTileSlot][0]), puckFloatFromOrdered(sdfViewsLightBoxes[sdfViewsTileSlot][1]), puckFloatFromOrdered(sdfViewsLightBoxes[sdfViewsTileSlot][2]));
     float3 high = float3(puckFloatFromOrdered(sdfViewsLightBoxes[sdfViewsTileSlot][3]), puckFloatFromOrdered(sdfViewsLightBoxes[sdfViewsTileSlot][4]), puckFloatFromOrdered(sdfViewsLightBoxes[sdfViewsTileSlot][5]));
     uint occluderCount = worldOccluderCount();
@@ -551,11 +549,7 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
     return viewList;
 #endif
     uint2 corner = (p.pixel % SDF_VISIBILITY_GROUP_EDGE);
-#ifdef SDF_VIEWS_QUARTER
-    uint lane = (corner.y / 2u) * 4u + corner.x / 2u;
-#else
     uint lane = ((corner.y * SDF_VISIBILITY_GROUP_EDGE) + corner.x);
-#endif
 
     if (or(!shades, !sdfViewsTilesLights())) {
         // The mode, the levers and the view's masks are uniform across the dispatch, so every lane reaches the
@@ -618,12 +612,10 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
     // lane's depth is a non-negative float's bits and never all ones; every lane reads it alike after the barrier. Such
     // a tile holds neither cluster, so it keeps no light, no occluder and no share, and it writes and returns what the
     // walk below would for it without reading the probe ring or the light grid.
-#ifndef SDF_VIEWS_QUARTER
     if (sdfViewsLightDepths[sdfViewsTileSlot][0] == 0xFFFFFFFFu) {
         return sdfViewsUnlitTileLights(p, lane, viewList, (clampedT > split), split);
     }
 
-#endif
     // A lit lane joins the near box (words 0..5) or the far one (6..11) by its depth against the split.
     bool nearLit = (lit && !(clampedT > split));
     bool farLit = (lit && (clampedT > split));

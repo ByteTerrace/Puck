@@ -15,13 +15,9 @@
 #ifndef PASSES_SDF_VIEWS_TILE_HLSLI
 #define PASSES_SDF_VIEWS_TILE_HLSLI
 
-#ifdef SDF_VIEWS_QUARTER
-#define SDF_LIGHT_TILES_PER_GROUP SDF_SHADE_QUARTER_TILES
-#define SDF_LIGHT_TILE_LANES 16u
-#else
+// A group holds one tile, a lane a pixel of it.
 #define SDF_LIGHT_TILES_PER_GROUP 1u
 #define SDF_LIGHT_TILE_LANES 64u
-#endif
 static uint sdfViewsTileSlot = 0u;
 static bool sdfViewsTileActive = true;
 #define SDF_VIEWS_TILE_LANES (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)
@@ -43,19 +39,11 @@ static bool sdfViewsTileActive = true;
 #error The edge search's seeding gives each lane a whole run of one column's entries.
 #endif
 
-// Eight planes in four pairs, each row padded to twelve words. Full tiles alternate
-// the two planes' rows. Compact tiles store the two planes consecutively. At either
-// rate the next row of lanes advances 24 banks, so a tap's four rows do not collide
-// on a 32-bank device. The odd compact stride puts adjacent tiles on opposite parity.
-#ifdef SDF_VIEWS_QUARTER
-#define SDF_VIEWS_FILTER_WINDOW_EDGE (SDF_VISIBILITY_GROUP_EDGE + 2u)
-static const uint SdfViewsFilterPitch = 12u;
-static const uint SdfViewsFilterSecond = 12u * SDF_VIEWS_FILTER_WINDOW_EDGE;
-#else
+// Eight planes in four pairs, each row padded to twelve words, the two planes of a pair alternating rows. The next row
+// of lanes advances 24 banks, so a tap's four rows do not collide on a 32-bank device.
 #define SDF_VIEWS_FILTER_WINDOW_EDGE (SDF_VISIBILITY_GROUP_EDGE + 3u)
 static const uint SdfViewsFilterPitch = 24u;
 static const uint SdfViewsFilterSecond = 12u;
-#endif
 #define SDF_VIEWS_FILTER_WINDOW_ENTRIES (SDF_VIEWS_FILTER_WINDOW_EDGE * SDF_VIEWS_FILTER_WINDOW_EDGE)
 #define SDF_VIEWS_FILTER_PHASE_WORDS (8u * 12u * SDF_VIEWS_FILTER_WINDOW_EDGE + 1u)
 #if (SDF_VIEWS_FILTER_WINDOW_EDGE > 12) || (SDF_VIEWS_FILTER_PHASE_WORDS < 2 * SDF_MAX_CLUSTER_LIGHTS)
@@ -69,13 +57,7 @@ static const uint SdfViewsFilterSecond = 12u;
 #define SDF_VIEWS_TILE_WORDS SDF_VIEWS_TILE_MAX(SDF_VIEWS_EDGE_PHASE_WORDS, SDF_VIEWS_TILE_MAX(SDF_VIEWS_FILTER_PHASE_WORDS, SDF_VIEWS_LIGHT_PHASE_WORDS))
 
 #if defined(SDF_VIEWS_PASS) && !defined(SDF_VIEWS_BINNED)
-#ifdef SDF_VIEWS_QUARTER
-// There is no edge search in this kernel. The lists reuse the windows after their last barrier.
-groupshared uint sdfViewsWindows[SDF_LIGHT_TILES_PER_GROUP][SDF_VIEWS_FILTER_PHASE_WORDS];
-#define sdfViewsTile sdfViewsWindows[sdfViewsTileSlot]
-#else
 groupshared uint sdfViewsTile[SDF_VIEWS_TILE_WORDS];
-#endif
 #endif
 
 #endif
