@@ -146,6 +146,7 @@ public sealed partial class WorldInputOwner {
         m_eventId = checkpoint.EventId;
         m_step = checkpoint.Step;
         m_stepEvents = checkpoint.StepEvents;
+        TouchScalars();
         checkpoint.Sources.CopyTo(array: m_sources, index: 0);
         // Script sources never await neutral: the owner knows its own state, so whatever installs them starts them armed.
         for (var index = m_profileCount; (index < m_sources.Length); index++) { m_sources[index] = m_sources[index] with { AwaitingNeutral = false }; }
@@ -185,15 +186,16 @@ public sealed partial class WorldInputOwner {
     /// only an event, a press, its admission or countdown, an expiry, a switch, a consumption or a restore changes, fold
     /// once per such write as one digest.</remarks>
     public void AppendStateHash(ref ProbeHash hash, bool recompute = false) {
-        hash.Add(value: Revision); hash.Add(value: Epoch); hash.Add(value: Mapping.Id);
-        Image.AppendStateHash(hash: ref hash);
-        hash.Add(value: Calibration.Value); hash.Add(value: RefusedBatches); hash.Add(value: m_profile.Sequence); hash.Add(value: m_eventId);
-        AddInterval(hash: ref hash, interval: m_profile.LastCapture); hash.Add(value: m_profile.LastOffset.Value); hash.Add(value: m_step); hash.Add(value: ((uint)m_stepEvents));
-        hash.Add(value: (recompute ? SourceRegistryDigest(sources: m_sources) : m_sourceRegistryDigest));
-        // The profile's levels fold each time; the script stream's, which move only when a scripted press starts or ends,
-        // fold with the retained state.
-        foreach (var source in Sources) {
-            hash.Add(value: source.RawValue); hash.Add(value: source.Activation); hash.Add(value: ((byte)(source.AwaitingNeutral ? 1 : 0)));
+        if (recompute) {
+            hash.Add(value: ScalarsDigest(recompute: true));
+        } else {
+            if (!m_scalarsDigestKnown || (m_scalarsDigestVersion != m_scalarsVersion)) {
+                m_scalarsDigest = ScalarsDigest(recompute: false);
+                m_scalarsDigestVersion = m_scalarsVersion;
+                m_scalarsDigestKnown = true;
+                ScalarsDigestFolds++;
+            }
+            hash.Add(value: m_scalarsDigest);
         }
         if (recompute) {
             hash.Add(value: RetainedDigest());
@@ -221,6 +223,36 @@ public sealed partial class WorldInputOwner {
     private bool m_retainedDigestKnown;
 
     private void TouchRetained() => m_retainedVersion++;
+
+    /// <summary>Gets how many times this owner folded its scalars and source levels for a hash.</summary>
+    public long ScalarsDigestFolds { get; private set; }
+
+    // The scalars' and the profile's source levels' digest and the write it was folded after, under the same discipline
+    // as the retained state's: every method that writes a scalar (the revision, epoch, mapping, image, calibration,
+    // refusals, a stream's sequence, capture and offset, the event id, the step and its events) or a source's level
+    // moves m_scalarsVersion (TouchScalars) before it returns, and the full recompute catches a write that skipped it.
+    private ulong m_scalarsVersion;
+    private ulong m_scalarsDigestVersion;
+    private ulong m_scalarsDigest;
+    private bool m_scalarsDigestKnown;
+
+    private void TouchScalars() => m_scalarsVersion++;
+
+    // The owner's scalars and its profile sources' levels as one digest. The script stream's levels, which move only
+    // when a scripted press starts or ends, fold with the retained state.
+    private ulong ScalarsDigest(bool recompute) {
+        var hash = ProbeHash.Create();
+
+        hash.Add(value: Revision); hash.Add(value: Epoch); hash.Add(value: Mapping.Id);
+        Image.AppendStateHash(hash: ref hash);
+        hash.Add(value: Calibration.Value); hash.Add(value: RefusedBatches); hash.Add(value: m_profile.Sequence); hash.Add(value: m_eventId);
+        AddInterval(hash: ref hash, interval: m_profile.LastCapture); hash.Add(value: m_profile.LastOffset.Value); hash.Add(value: m_step); hash.Add(value: ((uint)m_stepEvents));
+        hash.Add(value: (recompute ? SourceRegistryDigest(sources: m_sources) : m_sourceRegistryDigest));
+        foreach (var source in Sources) {
+            hash.Add(value: source.RawValue); hash.Add(value: source.Activation); hash.Add(value: ((byte)(source.AwaitingNeutral ? 1 : 0)));
+        }
+        return hash.Value;
+    }
 
     // The sources' registrations, fixed from the constructor on (a restore refuses a different registry), folded once
     // there into m_sourceRegistryDigest.

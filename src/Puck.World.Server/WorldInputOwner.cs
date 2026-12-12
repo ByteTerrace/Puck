@@ -597,6 +597,7 @@ public sealed partial class WorldInputOwner {
         Expire(now: admission);
         if (batch.CaptureLost) {
             RefusedBatches++;
+            TouchScalars();
             Switch(Mapping, admission, reset: true);
             reason = "input.capture: capture loss reset the owner";
             return false;
@@ -605,6 +606,7 @@ public sealed partial class WorldInputOwner {
 
         if (batch.Events.Length > Room(tick: admission.Tick)) {
             RefusedBatches++;
+            TouchScalars();
             Array.Clear(array: m_history);
             m_head = 0;
             m_count = 0;
@@ -864,6 +866,7 @@ public sealed partial class WorldInputOwner {
         }
         stream.Image = folded;
         stream.Steady = true;
+        TouchScalars();
         if (hasEvents || imageChanged) {
             Array.Clear(array: m_matchCached);
         }
@@ -930,6 +933,7 @@ public sealed partial class WorldInputOwner {
     private bool TryStageEvent(WorldInputRecord record, ref int count, int prior, WorldInputInterval admission, out string reason) {
         if ((count >= (m_scratchCapacity - prior)) || (count >= Math.Max(val1: 0, val2: (m_policy.EventCapacity - m_count)))) {
             RefusedBatches++;
+            TouchScalars();
             Array.Clear(array: m_history);
             m_head = 0;
             m_count = 0;
@@ -961,6 +965,7 @@ public sealed partial class WorldInputOwner {
         m_profile.Steady = false;
         m_script.Image = default;
         m_script.Steady = false;
+        TouchScalars();
         m_scriptActivation = previous.m_scriptActivation;
         Array.Clear(array: m_holds);
         Epoch = checked((previous.Epoch + 1));
@@ -1010,6 +1015,7 @@ public sealed partial class WorldInputOwner {
         Expire(now: interval);
         if (m_switchCount == m_switchCapacity) {
             RefusedBatches++;
+            TouchScalars();
             reset = true;
             Array.Clear(array: m_switches);
             m_switchHead = 0;
@@ -1035,6 +1041,7 @@ public sealed partial class WorldInputOwner {
             if (!keep && (index >= m_profileCount)) {
                 // The owner's own press ends with the level the boundary drops, so its source has nothing to rearm.
                 m_sources[index] = source with { RawValue = 0, AwaitingNeutral = false };
+                TouchScalars();
                 EndPress(index: index);
                 continue;
             }
@@ -1072,6 +1079,7 @@ public sealed partial class WorldInputOwner {
         if ((m_count + cancellations) > m_historyCapacity) {
             // A terminal boundary cannot be refused. Overflow resets all continuation and uses the reserved cancellation slots.
             RefusedBatches++;
+            TouchScalars();
             Array.Clear(array: m_history);
             m_head = 0;
             m_count = 0;
@@ -1124,6 +1132,7 @@ public sealed partial class WorldInputOwner {
             if (reset || !m_catalog.Keeps(previous, next, m_crossings[crossing].Channel)) { m_crossingHeld[crossing] = false; }
         }
         Epoch = epoch;
+        TouchScalars();
         LastSwitch = new(interval, Epoch, previous.Id, next.Id, consumedActivations.ToArray(), reset, decisions.ToArray());
         ReserveSwitches(count: (m_switchCount + 1));
         m_switches[((m_switchHead + m_switchCount++) % m_switches.Length)] = LastSwitch;
@@ -1172,6 +1181,7 @@ public sealed partial class WorldInputOwner {
         if (value == Calibration) { return true; }
         Switch(Mapping, interval, reset: true);
         Calibration = value;
+        TouchScalars();
         return true;
     }
 
