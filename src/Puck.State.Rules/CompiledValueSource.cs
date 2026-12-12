@@ -71,7 +71,8 @@ public readonly record struct CompiledValueSource(long RawValue = 0L, IRuleOpera
     /// <summary>Appends every state cell this source reads.</summary>
     /// <param name="into">The read set being collected.</param>
     public void CollectReads(List<CellAccess> into) {
-        Operand?.CollectReads(into: into);
+        // An operand source resolves the operand's addresses itself before it reads (RuleOperandReads).
+        RuleDataflow.CollectOperand(into: into, operand: Operand);
         if (Expression is { } expression) {
             RuleDataflow.CollectExpression(
                 into: into,

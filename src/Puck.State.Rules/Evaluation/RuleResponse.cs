@@ -467,7 +467,7 @@ public readonly record struct RuleResponse(long Judged, long Fired, RuleLatching
                         Computed(effects: savepoint.OnFailure, into: into);
                         break;
                     default:
-                        effect.CollectReads(into: into);
+                        RuleEffects.CollectReads(effects: [effect], into: into);
                         break;
                 }
             }

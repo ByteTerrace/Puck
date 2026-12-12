@@ -45,6 +45,10 @@ public sealed class RuleAudienceLawTests {
                 Keyed("shared1", null, ("0", 0L)),
                 Keyed("shared2", new StateVisibility(Readers: []), ("0", 0L)),
                 Keyed("out", null, ("0", 0L), ("1", 0L)),
+                new StateRow(Name: TransformFixture.Name(value: "pile"), Kind: CellKind.Bool, Capacity: 4,
+                    Domain: new StateDomain.KeysOf(Ordered: true, Row: TransformFixture.Name(value: "cards1")), Cells: []),
+                // A slot row only the authority reads.
+                new StateRow(Name: TransformFixture.Name(value: "ledger"), Kind: CellKind.Int, Visibility: new StateVisibility(Readers: [])),
             ]));
     }
     private static Rule Decide(string expression, string forEach = "station", string audience = "seat", int? maxFirings = null) => new(
@@ -84,6 +88,31 @@ public sealed class RuleAudienceLawTests {
     [Fact]
     public void AFiringCeilingMakesEveryBindingRestOnEveryRead() =>
         Refused(rule: Decide(expression: "secret[$member][0]", maxFirings: 1));
+    // Coupled bindings, and a row audience over a family sweep, still read nothing at an index the sweep never binds.
+    [Fact]
+    public void ACoupledOrRowAudienceReadsNoUnboundMember() {
+        _ = Compile(rule: Decide(expression: "shared[$member][0]", maxFirings: 1));
+        _ = Compile(rule: Decide(expression: "shared[$member][0]", audience: "seat0"));
+    }
+    // A write door that refuses on what its row holds tells the firing what the row holds; a replacing write into a slot
+    // row consults nothing.
+    [Fact]
+    public void AWriteThatConsultsItsRowReadsIt() {
+        Rule Writes(ActionEffect effect) => Decide(expression: "1") with { Effects = [effect] };
+
+        _ = Compile(rule: Writes(effect: new ActionEffect.SetState(State: "ledger", Value: 1m)));
+        Refused(rule: Writes(effect: new ActionEffect.AddState(State: "ledger", Value: 1m)));
+        Refused(rule: Writes(effect: new ActionEffect.RemoveStateCell(Key: "0", State: "secret1")));
+        Refused(rule: Writes(effect: new ActionEffect.SetState(State: "secret1", Key: "0", Value: 1m)));
+        // A savepoint's fallback runs on its steps' refusal, so its steps' writes are judged with it.
+        Refused(rule: Writes(effect: new ActionEffect.Transaction(
+            Effects: [new ActionEffect.AddState(State: "ledger", Value: 1m)],
+            OnFailure: [new ActionEffect.SetState(State: "out", Key: "0", Value: 1m)])));
+    }
+    // A live row the rule spells is selected before the gate whatever a folded program still spells.
+    [Fact]
+    public void AZoneSelectionFoldedAwayIsStillRead() =>
+        Refused(rule: Decide(expression: "(0 == 1) ? $reduce:count:$zones[(secret1[0])] : 1") with { Zones = ["pile"] });
     // A live end is a family member the binding selects, read by that binding alone: no member stands in the resolved
     // transform for every binding, so a station's copy rests on its own seat's rows.
     [Fact]
@@ -101,6 +130,14 @@ public sealed class RuleAudienceLawTests {
         transform.CollectFixedReads(into: fixedReads);
         Assert.Equal(expected: (-1, -1), actual: (((ArenaTransform.CopyRow)transform.Arena).FromRowOrdinal, ((ArenaTransform.CopyRow)transform.Arena).RowOrdinal));
         Assert.DoesNotContain(collection: fixedReads, filter: access => (access.RowOrdinal == TransformFixture.Ordinal(context: context, name: "secret0")));
+        // Sweeping the per-seat family itself: each member's key set binds its own station's bindings alone, for the
+        // transform's audience check as for the rule's.
+        _ = Compile(context: context, rule: new Rule(
+            Name: TransformFixture.Name(value: "keep-swept"),
+            Effects: [new ActionEffect.TransformState(Transform: new StateTransform.CopyRow(Row: "kept[$member]", From: "secret[$member]"))],
+            ForEach: "secret",
+            Audience: "seat"
+        ));
     }
     [Fact]
     public void AGroupMemberRestsOnTheGroupsTriggerAndEveryMembersReads() {

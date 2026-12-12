@@ -298,22 +298,20 @@ public record CompiledRule(string Name, ActionTriggerMode Mode, CompiledGate Gat
     /// <returns><see langword="true"/> when the local waits for the firing.</returns>
     public bool IsDeferred(int ordinal) => ((Deferred is { } deferred) && (((uint)ordinal) < ((uint)deferred.Length)) && deferred[ordinal]);
 
-    /// <summary>Appends every state cell one evaluation reads: the gate, the locals, and the effects. A document
-    /// project's rule appends the branches it alone carries.</summary>
+    /// <summary>Returns whether some binding of the rule has a family index: every index outside a sweep over a row family
+    /// (where the index is what <c>$each</c> spells, which only the swept row's keys decide), and in one only an index the
+    /// swept family has a member at. An access only bindings of an index no binding has would make is never made.</summary>
+    /// <param name="member">The family index, or <c>-1</c> for any binding.</param>
+    /// <returns><see langword="true"/> unless the rule sweeps a family that has no member at <paramref name="member"/>.</returns>
+    public bool Binds(int member) => ((member < 0) || (ForEachFamily is not { } family) || family.TryGetOrdinal(index: member, ordinal: out _));
+    /// <summary>Appends every state cell that decides whether, and for which bindings, the rule's effects run, in the
+    /// order the evaluator reads them: the key set its sweep binds (and what chooses a bounded source's keys), each live
+    /// row's index, which is selected before the gate whatever the gate then decides (<c>RuleEvaluator.RowsSelected</c>),
+    /// the locals, and the gate.</summary>
     /// <param name="into">The read set being collected.</param>
-    public virtual void CollectReads(List<CellAccess> into) {
+    public void CollectControls(List<CellAccess> into) {
         ArgumentNullException.ThrowIfNull(argument: into);
 
-        RuleDataflow.CollectGate(
-            gate: Gate,
-            into: into
-        );
-        foreach (var local in (Locals ?? [])) {
-            RuleDataflow.CollectExpression(
-                into: into,
-                tokens: local.Expression
-            );
-        }
         // Membership controls whether and how often a rule fires, even when its body never reads a cell value.
         if (ForEachOrdinal >= 0) {
             into.Add(new CellAccess(Key: default, Reach: CellReach.Members, RowOrdinal: ForEachOrdinal));
@@ -328,7 +326,29 @@ public record CompiledRule(string Name, ActionTriggerMode Mode, CompiledGate Gat
         }
         // What decides the keys a bounded source binds (an input sweep's owner) decides whether the rule fires at all.
         Iteration?.CollectReads(into: into);
-        RuleEffects.CollectReads(effects: Effects, into: into);
+        // The selections the evaluator resolves before the gate are this list, whatever the folded programs still spell.
+        foreach (var live in (Zones?.References ?? [])) {
+            live.CollectIndexReads(into: into);
+        }
+        foreach (var local in (Locals ?? [])) {
+            RuleDataflow.CollectExpression(
+                into: into,
+                tokens: local.Expression
+            );
+        }
+        RuleDataflow.CollectGate(
+            gate: Gate,
+            into: into
+        );
+    }
+    /// <summary>Appends every state cell one evaluation reads: its controls (<see cref="CollectControls"/>) and every
+    /// effect of every branch it can fire (<see cref="EffectArms"/>), each through the one effect walk
+    /// (<see cref="RuleEffects.CollectReads"/>). A document project's rule appends what else it alone evaluates, its
+    /// effects excepted, which <see cref="EffectArms"/> already lists.</summary>
+    /// <param name="into">The read set being collected.</param>
+    public virtual void CollectReads(List<CellAccess> into) {
+        CollectControls(into: into);
+        RuleEffects.CollectReads(effects: [.. EffectArms()], into: into);
     }
     /// <summary>Enumerates the root effects in every branch the rule or its extension can run.</summary>
     public virtual IEnumerable<IRuleEffect> EffectArms() => Effects;

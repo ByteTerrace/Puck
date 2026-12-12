@@ -77,18 +77,20 @@ public sealed class RuleAudience {
 
         return new RuleAudience(bindings: [.. bindings], name: name);
     }
-    /// <summary>Refuses a compiled rule whose own reads (<see cref="CompiledRule.CollectReads"/>) reach past its audience.
-    /// A rule whose bindings share a firing ceiling (<see cref="CompiledRule.MaxFirings"/>) couples them: whether a later
-    /// binding fires rests on how many earlier ones did, so every read is judged against every binding's readers.</summary>
+    /// <summary>Refuses a compiled rule whose decisions (<see cref="RuleDataflow.CollectDecisions"/>: its reads and the rows
+    /// its effects' write doors consult) reach past its audience. A rule whose bindings share a firing ceiling
+    /// (<see cref="CompiledRule.MaxFirings"/>) couples them: whether a later binding fires rests on how many earlier ones
+    /// did, so every read is judged against every binding's readers.</summary>
     /// <param name="rule">The compiled rule, every branch included.</param>
     /// <param name="context">The compile context.</param>
     /// <exception cref="RuleException">A read reaches past the audience (<see cref="RuleRefusal.ReadsPastAudience"/>).</exception>
     public void Require(CompiledRule rule, RuleCompileContext context) {
         ArgumentNullException.ThrowIfNull(argument: rule);
+        ArgumentNullException.ThrowIfNull(argument: context);
 
         var reads = new List<CellAccess>();
 
-        rule.CollectReads(into: reads);
+        RuleDataflow.CollectDecisions(catalog: context.Catalog, into: reads, rule: rule);
         Require(
             context: context,
             coupled: (rule.MaxFirings > 0),

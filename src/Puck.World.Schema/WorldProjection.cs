@@ -738,13 +738,14 @@ public static class WorldProjection {
 
         return null;
     }
-    // The rows the presentation reads (every read its manifest binds, Puck.World.Client.WorldPresentationManifest.Rows),
-    // a presented bindable and a binding layer (BindingLayerRows) reads, which cross as observations so the recipient
-    // reads the value the authority presents rather than its fallback; a row a policy restricts still crosses only to a
-    // recipient the policy admits (WorldStateDisclosure.ComposeRow), and a field row crosses as the field it is, never
-    // also as an observation.
+    // The rows the presentation reads through a binding other than a state clock's (every such read its manifest binds,
+    // Puck.World.Client.WorldPresentationManifest.ObservedRows), a presented bindable and a binding layer
+    // (BindingLayerRows) reads, which cross as observations so the recipient reads the value the authority presents
+    // rather than its fallback; a clock's source row crosses as the clock's anchors alone, a row a policy restricts still
+    // crosses only to a recipient the policy admits (WorldStateDisclosure.ComposeRow), and a field row crosses as the
+    // field it is, never also as an observation.
     internal static HashSet<string>? PresentedRows(WorldDefinition definition, IReadOnlyList<WorldBoundValue> bound) {
-        var read = new HashSet<string>(collection: Puck.World.Client.WorldPresentationManifest.Of(definition: definition).Rows, comparer: StringComparer.Ordinal);
+        var read = new HashSet<string>(collection: Puck.World.Client.WorldPresentationManifest.Of(definition: definition).ObservedRows, comparer: StringComparer.Ordinal);
 
         foreach (var (_, binding, _, _) in bound) { _ = read.Add(item: binding.Row); }
         BindingLayerRows(definition: definition, read: read);

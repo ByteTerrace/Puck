@@ -100,7 +100,7 @@ public static partial class ArenaTransforms {
         }
 
         var reads = new List<CellAccess>();
-        effect.CollectReads(into: reads);
+        RuleEffects.CollectReads(effects: [effect], into: reads);
         transform.DisclosureReads = reads.Select(static access => access.RowOrdinal)
             .Concat((effect as VectorEffect)?.DisclosureControls ?? []).Distinct().ToArray();
         return true;

@@ -3804,15 +3804,6 @@ price. The rules engine is rock solid and fast. In order:
 
 Beside them:
 
-- [high] **The rule audience check failed its third review.** Reads the one scoped read set misses: state-writing effects (`WriteEffect`, `RemoveStateCellEffect`, `GenerateEffect`) read
-  their target rows and refuse on a withheld one without naming it in `CollectReads`; constant folding drops
-  `Zones.References` index reads that `RuleEvaluator.RowsSelected` still evaluates; a one-member `MemberOperand` tags
-  its unconditional reads `Member = 0`, so other bindings go unjudged. Also: sound family-sweeping transforms refused
-  where `RuleCompiler.cs:118` and `SettleDisclosure` miss `CellReach.Members`; `DisclosureAccesses.Collect` omits
-  `SolveAssignment.Variant`, `.Alternatives`, `SolveFinite.Count` and `.CountExact`; unreachable family indices judged
-  under `coupled` or a single-row audience; `RuleCompiler.CloseZoneIndex`'s invocation test omits `ExpressionOp.Call` and let slots.
-  The door's claim that every evaluator read is named in the set is held by convention, not structure: the next fix
-  makes it structural (the read set derived from the same compiled form the evaluator runs).
 - [medium] A paced fold is priced every tick at every station, so Go's computer on a paced fold priced 389,244 units
   (8.7 ms on the RTX 2060) against 3.5 ms for weighing each tick, and was reverted; a fold that stamps a whole-row
   input by the row's version would price only the ticks it weighs.

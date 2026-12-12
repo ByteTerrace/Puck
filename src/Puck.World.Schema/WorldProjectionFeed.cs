@@ -234,26 +234,27 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
         if (RecordBasis(view: view, frame: frame)) {
             (m_rowDigests, m_observedAt) = RecordRows(view: view, observations: projection.Observations);
         }
-        if (m_held is null) {
+        if (m_held is not { } held) {
             // Nothing held to diff against: the recipient is owed the whole projection.
             var first = Sealed(projection with { Provenance = projection.Provenance with { Revision = DeliveredWhole(view: view, cursor: cursor) } });
             m_anchors.Retain(first.Timeline?.Clocks ?? []);
             return Whole(first, WorldProjection.SerializeCompact(first));
         }
+        // The diff is of content. The revision and the seal are the stream's own bookkeeping: the composition is numbered
+        // at the held revision above, and takes the held seal here, since a fresh composition carries none and the seal
+        // alone would then differ, delivering a composition that changes nothing the recipient may read. A delivery
+        // numbers and seals the projection again below.
+        projection = projection with { Provenance = projection.Provenance with { Check = held.Provenance.Check } };
         var payload = WorldProjection.SerializeCompact(projection);
         var tree = WorldProjectionDelta.Tree(payload);
         tree.Remove(ObservationsMember, out var nextObservations);
-        var observationsChanged = !(projection.Observations ?? []).SequenceEqual(m_held?.Observations ?? []);
-        JsonObject? delta = null;
-        JsonNode? previousObservations = null;
-        if (m_held is { } held) {
-            var heldTree = HeldTree(held);
-            heldTree.Remove(ObservationsMember, out previousObservations);
-            delta = WorldProjectionDelta.Diff(heldTree, tree);
-        }
+        var observationsChanged = !(projection.Observations ?? []).SequenceEqual(held.Observations ?? []);
+        var heldTree = HeldTree(held);
+        heldTree.Remove(ObservationsMember, out var previousObservations);
+        var delta = WorldProjectionDelta.Diff(heldTree, tree);
         // The common document merge keys arrays by name/key, so a new observation array is not a replacement: diff the
         // observation trees apart, including removal markers for clocks, traits and cells that disappeared.
-        var stateDelta = ((m_held is not null) && observationsChanged) ? DiffObservations(previousObservations, nextObservations) : null;
+        var stateDelta = observationsChanged ? DiffObservations(previousObservations, nextObservations) : null;
         // Reclaimed images can have new typed references with identical content. Only a semantic difference can
         // advance this stream; adopt the current shared rows even when their payload owes no delivery.
         if (delta is { Count: 0 } && (!observationsChanged || stateDelta is { Count: 0 })) {

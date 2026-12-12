@@ -731,10 +731,28 @@ public static partial class RuleCompiler {
         }
         return NeedsInvocation(index) ? null : index;
 
-        static bool NeedsInvocation(CompiledProgram program) => program.Tokens.Any(token =>
-            token.Operation is ExpressionOp.Member or ExpressionOp.Argument ||
-            (token.Call is { } call && (token.Operation is ExpressionOp.Let or ExpressionOp.LetRead || Deferred(token.Operation)) &&
-                (NeedsInvocation(call.Body) || (call.Alternative is { } alternative && NeedsInvocation(alternative)))));
+        // Whether the program reads a fold member or a function argument its own tokens do not bind. A body that runs in the
+        // program's frame (a lexical scope, an inlined binding, a short-circuit arm) and a slot's initializer read the
+        // enclosing ones; a fold's body binds its own member, and a called subprogram binds its own arguments and reads the
+        // member of the scope that declared it, never one a fold around the call binds.
+        static bool NeedsInvocation(CompiledProgram program, bool ownMember = false, bool ownArguments = false) => program.Tokens.Any(token =>
+            ((token.Operation is ExpressionOp.Member) && !ownMember) ||
+            ((token.Operation is ExpressionOp.Argument) && !ownArguments) ||
+            ((token.Fold is { } fold) && NeedsInvocation(fold.Body, ownMember: true, ownArguments: ownArguments)) ||
+            ((token.Call is { } call) && Enters(token: token, call: call, ownMember: ownMember, ownArguments: ownArguments)));
+        static bool Enters(in CompiledExpressionToken token, CompiledSubprogram call, bool ownMember, bool ownArguments) {
+            var sameFrame = ((token.Operation is ExpressionOp.Let or ExpressionOp.LetRead) || Deferred(token.Operation) ||
+                ((token.Operation is ExpressionOp.Call) && (call is CompiledLet { Parameters: [] })));
+            var arguments = (ownArguments || !sameFrame);
+            var member = (ownMember && sameFrame);
+
+            if (!sameFrame && (token.Step != ExpressionStep.Call)) {
+                return false;
+            }
+            return NeedsInvocation(call.Body, ownMember: member, ownArguments: arguments) ||
+                ((call.Alternative is { } alternative) && NeedsInvocation(alternative, ownMember: member, ownArguments: arguments)) ||
+                ((call is CompiledLet let) && let.Slots.Any(slot => NeedsInvocation(slot.Initializer, ownMember: ownMember, ownArguments: ownArguments)));
+        }
     }
 
     private static CompiledExpressionToken Literal(long raw) => new(

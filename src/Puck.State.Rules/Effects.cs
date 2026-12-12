@@ -59,15 +59,6 @@ public sealed class WriteEffect : RuleEffect, IStateWriteEffect, IValueSourcedEf
     public StateWriteKind Write { get; }
 
     /// <inheritdoc/>
-    public override void CollectReads(List<CellAccess> into) {
-        Source.CollectReads(into: into);
-        CompiledCellRef.CollectReference(
-            into: into,
-            reference: KeyFrom
-        );
-        RowFrom?.CollectIndexReads(into: into);
-    }
-    /// <inheritdoc/>
     public override void CollectWrites(List<CellAccess> into) {
         ArgumentNullException.ThrowIfNull(argument: into);
 
@@ -159,14 +150,6 @@ public sealed class RemoveStateCellEffect : RuleEffect, IStateAddressedEffect {
     public int RowOrdinal { get; }
 
     /// <inheritdoc/>
-    public override void CollectReads(List<CellAccess> into) {
-        CompiledCellRef.CollectReference(
-            into: into,
-            reference: KeyFrom
-        );
-        RowFrom?.CollectIndexReads(into: into);
-    }
-    /// <inheritdoc/>
     public override void CollectWrites(List<CellAccess> into) {
         ArgumentNullException.ThrowIfNull(argument: into);
 
@@ -214,11 +197,6 @@ public sealed class ScheduleStateEffect : RuleEffect, IStateWriteEffect {
     /// <summary>Always <see cref="StateWriteKind.Set"/> — a schedule overwrites the due tick.</summary>
     public StateWriteKind Write => StateWriteKind.Set;
 
-    /// <inheritdoc/>
-    public override void CollectReads(List<CellAccess> into) => CompiledCellRef.CollectReference(
-        into: into,
-        reference: KeyFrom
-    );
     /// <inheritdoc/>
     public override void CollectWrites(List<CellAccess> into) =>
         CollectWriteAccess(effect: this, into: into);
@@ -299,8 +277,6 @@ public sealed class PushStateEffect : RuleEffect, IValueSourcedEffect {
     /// <inheritdoc/>
     public CompiledValueSource Source { get; }
 
-    /// <inheritdoc/>
-    public override void CollectReads(List<CellAccess> into) => Source.CollectReads(into: into);
     /// <inheritdoc/>
     public override void CollectWrites(List<CellAccess> into) {
         ArgumentNullException.ThrowIfNull(argument: into);

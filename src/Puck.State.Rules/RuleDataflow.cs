@@ -237,12 +237,79 @@ public static class RuleDataflow {
         WalkExpression(tokens: tokens, reads: null, facts: into, includeKeyDependencies: includeKeyDependencies);
     }
 
+    /// <summary>Appends every state cell reading an operand touches: what the operand's own read names, and every address
+    /// it declares (<see cref="IRuleOperand.Addresses"/>), which whoever reads the operand resolves first, for every
+    /// binding, before the operand runs (<see cref="RuleOperandReads"/>). The addresses are taken here, unscoped, whatever
+    /// the operand names, so no operand can leave one out or narrow it to the bindings of one member.</summary>
+    /// <param name="operand">The operand, or <see langword="null"/>.</param>
+    /// <param name="into">The read set being collected.</param>
+    public static void CollectOperand(IRuleOperand? operand, List<CellAccess> into) {
+        ArgumentNullException.ThrowIfNull(argument: into);
+
+        if (operand is null) {
+            return;
+        }
+
+        operand.CollectReads(into: into);
+        foreach (var address in operand.Addresses) {
+            CompiledCellRef.CollectReference(into: into, reference: address.Reference);
+        }
+    }
+    /// <summary>Appends everything a binding of a rule consults while it decides whether it fires, when, and what it
+    /// writes: its reads (<see cref="CompiledRule.CollectReads"/>) and every row its effects write, since a write door
+    /// that refuses on the row's current state (an add's overflow, a text edit's length, a mint past capacity or outside
+    /// its domain, a remove of an absent cell, an exhausted draw, a zone's move) tells the firing what the row holds. The
+    /// one write left out is one the row's shape proves blind (<see cref="IsBlindWrite"/>). An access only bindings of a
+    /// family index the rule's sweep never binds would make is never made, and is left out.</summary>
+    /// <param name="rule">The compiled rule, every branch included.</param>
+    /// <param name="catalog">The catalog the rule's ordinals address.</param>
+    /// <param name="into">The accesses being collected.</param>
+    public static void CollectDecisions(CompiledRule rule, StateCatalog catalog, List<CellAccess> into) {
+        ArgumentNullException.ThrowIfNull(argument: rule);
+        ArgumentNullException.ThrowIfNull(argument: catalog);
+        ArgumentNullException.ThrowIfNull(argument: into);
+
+        var accesses = new List<CellAccess>();
+        var writes = new List<CellAccess>();
+        var blind = new List<CellAccess>();
+
+        rule.CollectReads(into: accesses);
+        rule.CollectWrites(into: writes);
+        foreach (var effect in rule.EffectArms()) {
+            RuleEffects.CollectWritesWhere(effect: effect, into: blind, matches: candidate => IsBlindWrite(catalog: catalog, effect: candidate));
+        }
+        // Each blind write takes out one access it made; a consulting write to the same cell keeps its own.
+        foreach (var write in blind) {
+            _ = writes.Remove(item: write);
+        }
+        accesses.AddRange(collection: writes);
+        foreach (var access in accesses) {
+            if (rule.Binds(member: access.Member)) {
+                into.Add(item: access);
+            }
+        }
+    }
+    /// <summary>Returns whether an effect's write consults nothing the row holds: a replacing write of a value into a slot
+    /// row's one cell, which exists or is minted whatever the row held, and is admitted by the written value and the row's
+    /// declaration alone (<see cref="StateRowShape.TryAdmitWrite"/>). Every other write is a consulting one.</summary>
+    /// <param name="effect">The effect.</param>
+    /// <param name="catalog">The catalog its ordinals address.</param>
+    /// <returns><see langword="true"/> when the write's outcome rests on nothing the row holds.</returns>
+    public static bool IsBlindWrite(IRuleEffect effect, StateCatalog catalog) {
+        ArgumentNullException.ThrowIfNull(argument: catalog);
+
+        return (effect is IStateWriteEffect { Write: StateWriteKind.Set, RowFrom: null } write) &&
+            (effect is not WriteEffect { IsTextEdit: true }) &&
+            (((uint)write.RowOrdinal) < ((uint)catalog.Rows.Count)) &&
+            (catalog.Rows[write.RowOrdinal] is { IsSlot: true, IsDraw: false });
+    }
+
     // Scheduling must see every body a firing can reach, including either arm of a choice.
     private static void WalkExpression(CompiledExpressionToken[]? tokens, List<CellAccess>? reads, RuleNeedsBuilder? facts,
         bool includeKeyDependencies, HashSet<CompiledExpressionToken[]>? visited = null) {
         foreach (var token in (tokens ?? [])) {
             if (reads is not null) {
-                token.Operand?.CollectReads(into: reads);
+                CollectOperand(into: reads, operand: token.Operand);
             }
             if (facts is not null) {
                 CollectOperandFacts(includeKeyDependencies: includeKeyDependencies, into: facts, operand: token.Operand);
