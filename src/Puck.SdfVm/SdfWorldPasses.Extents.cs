@@ -148,9 +148,11 @@ public sealed partial class SdfWorldPasses {
         // allocates its colours (SdfWorldPackage.WithField); a view showing neither pays nothing for them.
         private bool RequestsField => (View?.Residency.ShowsField ?? false);
 
-        // Whether the view's surface pass surveys its tiles and decides which hold (SdfWorldPackage.WithRate): a temporal
-        // view that shades in bins and whose quality lets a tile hold. A view that shades unbinned shades every pixel.
-        private bool RequestsViewsRate => RequestsTemporal && RequestsBins && View?.Residency.Frame?.Settings.ViewsRate is { Interval: > 1 };
+        // Whether the view's surface pass surveys its tiles (SdfWorldPackage.WithRate): a temporal view that shades in
+        // bins. Whether a tile may hold is the quality's interval, which the pass block carries (SdfViewsRate.Interval);
+        // at 1 the survey reads no history and writes only each tile's materials and motion, which spare the bins pass
+        // and the resolve their own reads of them. A view that shades unbinned shades every pixel.
+        private bool RequestsViewsRate => RequestsTemporal && RequestsBins;
         // The cell edge the view traces its reflections at, or zero for none: only a temporal view keeps the preceding
         // frame's picture the reflection pass reads.
         private uint ReflectionCell => ((RequestsTemporal && (View?.Residency.Frame?.Settings.Reflections is { } reflections)) ? (uint)reflections.Cell : 0u);

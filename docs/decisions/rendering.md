@@ -1142,9 +1142,12 @@ furnished room at full rate.
   each by the parity of the frame, and a settled pixel's detail takes the
   bits of its receiver word that held a weight a settled pixel does not
   need.
-- **A view that cannot hold pays nothing.** At `interval` 1, without bins or
-  without a history, the fragment binds no rate tiles and the surface pass
-  writes no survey.
+- **A view that cannot hold pays nothing for the hold.** Without bins or
+  without a history the fragment binds no rate tiles and the surface pass
+  writes no survey. At `interval` 1 a binned temporal view reads no history
+  and decides nothing; its survey writes only whether a tile shows one
+  material and whether a draw in it moved, which the bins pass and the
+  resolve would otherwise each read again from every pixel.
 
 ## A world's shadows are drawn once, and cost what moved
 

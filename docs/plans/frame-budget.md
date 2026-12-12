@@ -156,14 +156,15 @@ What a held tile still reads late, each to be closed at its cause:
   since a clock in the retained view would stop a still view from standing.
   Carry the lanes whenever an admitted program reads one, which stands a view
   exactly while they hold.
-- **A view that decides no rate classifies every tile from all its pixels.**
-  The bins pass reads 64 records and shade bindings a tile at `interval` 1,
-  and one where the survey found a single material: 0.36 ms against 0.19 at
-  the night arcade on the RTX 4070 at 2560×1440. The surface pass knows each
-  tile's first material and whether a pixel differs without reading any
-  history, so a binned view that holds nothing can still write that word.
-  *Check:* `views-bins` at `interval` 1 reads what it reads at 4, and
-  `surface` does not grow.
+- **A view that decides no rate still surveys its tiles' materials and
+  motion,** unmeasured. The bins pass read 64 records and shade bindings a
+  tile at `interval` 1, and one where the survey found a single material:
+  0.37 ms against 0.13 at the night arcade on the RTX 4070 at 2560×1440; the
+  resolve read each sample's draw where the survey found none moved.
+  *Check:* at `interval` 1 `views-bins` and `resolve` read what they read at
+  4, and `surface` grows by less than 0.1 ms; if it does not pay, a binned
+  view at `interval` 1 goes back to binding no rate tiles
+  (`SdfWorldPasses`' `RequestsViewsRate`).
 
 Sharing a glossy surface's diffuse across a cell is ruled out with the cell:
 under whole-tile turns a lobe forces nothing at rest, and the wet waystation's
