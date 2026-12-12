@@ -97,9 +97,12 @@ public readonly record struct WorldInputInterval(ulong Tick, ulong EngineStart, 
     public bool Contains(FixedQ4816 offset) => ((offset.Value >= 0) &&
         ((((UInt128)((ulong)offset.Value)) * FixedTickConversion.TicksPerSecond) < (((UInt128)EngineDuration) << FixedQ4816.FractionBitCount)));
     /// <summary>Gets the latest sub-tick timestamp the half-open interval contains, in Q48.16 seconds: what an offset
-    /// past the interval's end is clamped to.</summary>
+    /// past the interval's end is clamped to. An empty interval (zero width, which no captured interval has, only a
+    /// default one) contains no offset and answers zero, its start.</summary>
     public FixedQ4816 LastOffset {
         get {
+            if (EngineDuration == 0UL) { return FixedQ4816.Zero; }
+
             var end = (((UInt128)EngineDuration) << FixedQ4816.FractionBitCount);
             var whole = (end / FixedTickConversion.TicksPerSecond);
 
