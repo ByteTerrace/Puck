@@ -48,12 +48,18 @@ public interface IRuleOwner {
     [Replaces(root: typeof(StateArena))]
     bool TryEvaluateOwn(RuleEvaluator evaluator, CompiledRule rule, RuleLatch latch, RuleLatch.RuleState bindings, ulong stepTicks, out bool applied, out RuleOutcome outcome);
     /// <summary>Returns whether <see cref="TryEvaluateOwn"/> claims a rule: the same answer it gives for that rule on
-    /// every tick. The owner can name its binding dependencies through <see cref="TryScheduleIteration"/>.</summary>
+    /// every tick. The owner declares what its bindings depend on through <see cref="TryScheduleSet"/>.</summary>
     /// <param name="rule">The compiled rule.</param>
     /// <returns><see langword="true"/> when the host evaluates the rule itself.</returns>
     bool Owns(CompiledRule rule);
-    /// <summary>Names the rows and host facts that determine this owned rule's binding set.</summary>
-    bool TryScheduleIteration(CompiledRule rule, List<int> rows, List<FactRead> facts) => false;
+    /// <summary>Declares everything <see cref="TryEvaluateOwn"/> reads to choose the bindings it evaluates a rule
+    /// under, so a due list can leave the rule unvisited while none of it moves.</summary>
+    /// <param name="rule">A compiled rule the host owns.</param>
+    /// <param name="set">The rule's binding set, declared into: each row at the reach the host reads it with, each
+    /// host fact for the scope it reads.</param>
+    /// <returns><see langword="true"/> when what was declared names every change to the bindings;
+    /// <see langword="false"/>, the default, for a rule the host evaluates every tick.</returns>
+    bool TryScheduleSet(CompiledRule rule, SweepSet.Builder set) => false;
 }
 /// <summary>Evaluates compiled rules over a host: gates in document order, edge latching per binding, bindings
 /// computed before the gate, and one arena journal scope per firing. The evaluator is the evaluation in flight —
@@ -266,26 +272,11 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         var schedule = RuleSchedule.Build(
             deadline: deadline,
             facts: needs.FacetFacts,
-            iteratesBodies: rule.ForEachBodies,
-            iterationRow: rule.ForEachOrdinal,
-            iterationFamily: rule.ForEachFamily,
-            iterationVersioned: ((rule.PoolForEach is null) && !rule.ForEachZones && (rule.Iteration is null)),
             needs: needs.Build(),
             reader: m_host,
-            reads: m_readScratch
+            reads: m_readScratch,
+            set: SetOf(rule: rule)
         );
-        // A sweep whose binding set the host or a host iteration chooses names that set's dependencies itself.
-        var owned = ((m_owner is { } owner) && owner.Owns(rule: rule));
-
-        if (owned || (rule.Iteration is not null)) {
-            var rows = new List<int>();
-            var facts = new List<FactRead>();
-            var tracked = (owned
-                ? m_owner!.TryScheduleIteration(rule: rule, rows: rows, facts: facts)
-                : rule.Iteration!.TrySchedule(facts: facts, reader: m_host, rows: rows));
-
-            schedule = schedule with { IterationRows = [.. rows], IterationFacts = [.. facts], IterationVersioned = tracked };
-        }
         var locals = (rule.Locals ?? []);
         var localSchedules = new RuleSchedule[locals.Length];
 
@@ -301,6 +292,41 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         state.ScheduleEpoch = m_host.FactScheduleEpoch;
 
         return schedule;
+    }
+    // What decides the bindings a rule's visit holds, by the kind of sweep it is: the one place a sweep's set is
+    // declared, so each kind names its dependencies beside the code that binds it (VisitRule, EachKeys). Whoever
+    // chooses the bindings declares them: a host that evaluates the rule itself, a host iteration, or the evaluator for
+    // the kinds it binds. A kind that declares nothing is swept every tick.
+    private SweepSet SetOf(CompiledRule rule) {
+        var set = new SweepSet.Builder();
+
+        if ((m_owner is { } owner) && owner.Owns(rule: rule)) {
+            return (owner.TryScheduleSet(rule: rule, set: set) ? set.Build() : SweepSet.Unversioned);
+        }
+        if (rule.Iteration is { } iteration) {
+            return (iteration.TrySchedule(reader: m_host, set: set) ? set.Build() : SweepSet.Unversioned);
+        }
+        if (rule.EvaluatesOnce) {
+            return SweepSet.None;
+        }
+        // A pool's live instances and a zone table's entries are bound afresh every tick.
+        if ((rule.PoolForEach is not null) || rule.ForEachZones) {
+            return SweepSet.Unversioned;
+        }
+        if (rule.ForEachBodies) {
+            return (m_host.TryScheduleLiveBodies(set: set) ? set.Build() : SweepSet.Unversioned);
+        }
+        // A keyed sweep binds the keys its row holds, in cell order, and a family sweep every member's: a key joining,
+        // leaving or moving in any of them changes the set, and no cell's value does.
+        if (rule.ForEachFamily is { } family) {
+            foreach (var member in family.Ordinals()) {
+                set.Members(rowOrdinal: member);
+            }
+        } else {
+            set.Members(rowOrdinal: rule.ForEachOrdinal);
+        }
+
+        return set.Build();
     }
     // Everything one firing of a rule observes or writes (RuleDataflow.CollectFiring), for the rules whose firing can
     // be taken as settled: a Level rule fires every tick its gate holds, so a firing that changed nothing is the one

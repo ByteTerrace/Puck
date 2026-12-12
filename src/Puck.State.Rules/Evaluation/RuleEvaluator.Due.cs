@@ -165,9 +165,10 @@ public sealed partial class RuleEvaluator {
             list.MarkNamed(name: traced);
         }
     }
-    // One visit of a body sweep the list holds per body: every body the sweep binds when the rule is due in full (a row,
-    // the set or the whole roster it reads moved, or its list was just built), otherwise only the bodies due. Each
-    // binding still passes the version door, so a due body whose own facts did not move keeps its verdict.
+    // One visit of a body sweep the list holds per body: every body the sweep binds when the rule is due in full (a row
+    // every binding reads moved, or its list was just built), otherwise only the bodies due, which include every body
+    // that joined or left the set since the last visit bound it (RuleDueList.SnapshotLive). Each binding still passes
+    // the version door, so a due body whose own facts did not move keeps its verdict.
     private bool SweepBodies(int index, RuleDueList list, ulong stepTicks, out bool whole) {
         var state = list.States[index];
         var latch = list.Latch;
@@ -180,7 +181,7 @@ public sealed partial class RuleEvaluator {
         state.Spent.Visits++;
         state.Spent.Sweeps++;
         CollectSweptBodies(into: m_dueLive, rule: list.Rules[index]);
-        list.SnapshotLive(index: index, live: m_dueLive);
+        list.SnapshotLive(full: full, index: index, live: m_dueLive);
         latch.BeginSweep();
 
         var cap = new FiringCap(limit: list.Rules[index].MaxFirings);
@@ -200,8 +201,7 @@ public sealed partial class RuleEvaluator {
 
                 continue;
             }
-            applied |= SweepBinding(binding: body, full: full, index: index, key: key, list: list, stepTicks: stepTicks, outcome: out var outcome);
-            cap.Count(outcome: outcome);
+            applied |= SweepBinding(binding: body, cap: ref cap, full: full, index: index, key: key, list: list, stepTicks: stepTicks);
         }
 
         m_host.BoundEachKey = default;
@@ -247,10 +247,11 @@ public sealed partial class RuleEvaluator {
     // interned every index the swept family carries.
     private CellKey MemberKey(int member) => (((member >= 0) && m_host.Arena.Keys.TryResolveIndex(index: member, key: out var key)) ? key : default);
     // One binding of a keyed sweep the list holds per binding (a body's index, or a row sweep's snapshot position),
-    // judged under its key. A verdict that must be judged again keeps the binding due; a binding a partial sweep
-    // could not evaluate is closed exactly as a full sweep's end closes it; and a firing's moves are drained at once,
-    // so a binding later in the order that the firing reaches is judged this tick.
-    private bool SweepBinding(RuleDueList list, int index, int binding, CellKey key, bool full, ulong stepTicks, out RuleOutcome outcome, int member = -1) {
+    // judged under its key. A verdict that must be judged again keeps the binding due, and so does an outcome that
+    // spends the sweep's firing ceiling (FiringCap.Count); a binding a partial sweep could not evaluate is closed
+    // exactly as a full sweep's end closes it; and a firing's moves are drained at once, so a binding later in the
+    // order that the firing reaches is judged this tick.
+    private bool SweepBinding(RuleDueList list, int index, int binding, CellKey key, bool full, ulong stepTicks, ref FiringCap cap, int member = -1) {
         var state = list.States[index];
         var latch = list.Latch;
         var bound = SweepLatchKey(key: key, member: member, rule: list.Rules[index]);
@@ -265,7 +266,7 @@ public sealed partial class RuleEvaluator {
 
         m_minWake = ulong.MaxValue;
 
-        outcome = EvaluateOnce(
+        var outcome = EvaluateOnce(
             applied: out var moved,
             binding: bound,
             latch: latch,
@@ -277,7 +278,7 @@ public sealed partial class RuleEvaluator {
         list.RecordBindingWake(binding: binding, index: index, wake: m_minWake);
         m_minWake = Math.Min(val1: visitWake, val2: m_minWake);
 
-        if (m_rerun) {
+        if (cap.Count(outcome: outcome) | m_rerun) {
             list.MarkBindingNext(binding: binding, index: index);
         }
         if (!full && !latch.TouchedInSweep(binding: bound, state: state)) {
@@ -290,16 +291,23 @@ public sealed partial class RuleEvaluator {
         return moved;
     }
     // A sweep's firing ceiling (CompiledRule.MaxFirings): the evaluations that did not answer idle, counted in the order
-    // the sweep judges its bindings, as an in-place sweep counts them. A limit of zero never spends.
+    // the sweep judges its bindings, as an in-place sweep counts them. A limit of zero never spends. The ceiling
+    // couples a sweep's bindings: whether a binding is judged this tick depends on what every binding before it
+    // answered. A visit of the due bindings counts what an in-place sweep counts only while every binding it leaves
+    // alone answers idle, so Count answers whether an outcome spent under a ceiling, and a binding that did stays due
+    // (SweepBinding): a settled Level firing, which answers fired without running, is met and counted every tick.
     private struct FiringCap(int limit) {
         private int m_spent;
 
         public readonly bool Spent => ((limit > 0) && (m_spent >= limit));
 
-        public void Count(RuleOutcome outcome) {
-            if (outcome != RuleOutcome.Idle) {
-                m_spent++;
+        public bool Count(RuleOutcome outcome) {
+            if (outcome == RuleOutcome.Idle) {
+                return false;
             }
+            m_spent++;
+
+            return (limit > 0);
         }
     }
     // A binding a sweep reached after its firings were spent, its own cap's or the tick's allowance: left as it stands,
@@ -365,8 +373,7 @@ public sealed partial class RuleEvaluator {
 
                 continue;
             }
-            applied |= SweepBinding(binding: position, full: full, index: index, key: keys[position], list: list, member: member, outcome: out var outcome, stepTicks: stepTicks);
-            cap.Count(outcome: outcome);
+            applied |= SweepBinding(binding: position, cap: ref cap, full: full, index: index, key: keys[position], list: list, member: member, stepTicks: stepTicks);
         }
 
         m_host.BoundEachKey = default;

@@ -7,15 +7,31 @@ namespace Puck.State.Rules;
 /// Built per compiled array, latch and host fact epoch; never hashed, and dropped whenever anything it relied on could
 /// have moved unseen (the arena replaced, the latch's scheduler caches forgotten), which marks every rule due.</summary>
 /// <remarks>
-/// <para>The invariant is <see cref="RuleEvaluator"/>'s: a binding left off the list is one whose in-place evaluation
-/// would reproduce its last verdict bit for bit. A rule goes on in full when its schedule is volatile or names a
-/// sweep set no version covers (always), when its last visit left a verdict to judge again (a Level gate that held,
-/// a refusal), or when something every one of its bindings reads moved. One binding of a keyed sweep goes on when a
-/// cell it reads under its own key, or a host fact read for its own body, moved (<see cref="RowReach.Each"/>,
-/// <see cref="FactRead.EachBody"/>). The only producers of a move are the arena's moved-cell feed, fed by the one
-/// door every committed change is described through (<see cref="StateArena.TryReadCellMoves"/>), and the host's
-/// moved-fact feed (<see cref="IStateReader.DrainFactMoves"/>), whose versions are what <see cref="RuleEvaluator"/>'s
-/// version door reads; a dependency neither feed can report keeps its schedule volatile.</para>
+/// <para>The invariant is <see cref="RuleEvaluator"/>'s: a sweep the list leaves alone is one an in-place sweep would
+/// reproduce, in the bindings it holds, each binding's verdict, the latch and the firings it spends. The list routes a
+/// move from nothing but what the rule's schedules declare (<see cref="RuleSchedule"/>), each dependency at the
+/// granularity declared for it, and one method turns the declarations into the readers a move reaches
+/// (<c>Follow</c>):</para>
+/// <list type="bullet">
+/// <item><description>What decides a sweep's bindings (<see cref="RuleSchedule.Set"/>): a row for its members
+/// (<see cref="SetReach.Members"/>) is reached by a move that takes the row whole, a row for its values
+/// (<see cref="SetReach.Values"/>) by any move of it, and a host fact by any move the host reports for its scope. A
+/// body sweep's next visit then finds who joined or left by comparing the bodies it binds with those its last visit
+/// bound (<see cref="SnapshotLive"/>); any other rule is due in full.</description></item>
+/// <item><description>What a judgement or a settled firing reads: a row by how the judgement reaches its cells
+/// (<see cref="RowReach"/>), a host fact by the scope it is read for. A read under the binding's own key or for its
+/// own body (<see cref="RowReach.Each"/>, <see cref="FactRead.EachBody"/>) is reached as the one binding the move
+/// names; a read of one host scope by that scope's moves, and a read of a whole source
+/// (<see cref="FactRead.Whole"/>) by any move of the source, in full.</description></item>
+/// </list>
+/// <para>A rule also goes on in full when its schedule is volatile or its set is one no version covers (always), and
+/// when its last visit left a verdict to judge again (a Level gate that held, a refusal); a binding stays on while
+/// its outcome spends a firing ceiling the sweep's later bindings are counted against
+/// (<see cref="RuleEvaluator"/>'s <c>FiringCap</c>). The only producers of a move are the arena's moved-cell feed, fed
+/// by the one door every committed change is described through (<see cref="StateArena.TryReadCellMoves"/>), and the
+/// host's moved-fact feed (<see cref="IStateReader.DrainFactMoves"/>), whose versions are what
+/// <see cref="RuleEvaluator"/>'s version door reads; a dependency neither feed can report keeps its schedule volatile
+/// or its set unversioned.</para>
 /// <para>Order: a mark lands where the walk has not yet reached (this tick) or has passed (next tick), which is exactly
 /// where an in-place version check would first see the move.</para>
 /// </remarks>
@@ -204,7 +220,11 @@ internal sealed class RuleDueList {
     // The due bindings of a keyed sweep: by body index for a body sweep, by position in the row's snapshot for a row
     // sweep.
     private readonly ulong[]?[] m_bindings;
+    // The bodies a body sweep's last visit bound, and whether something that decides them moved since
+    // (RuleSchedule.Set): the visit that follows compares the bodies it binds with these.
     private readonly ulong[]?[] m_live;
+    private readonly bool[] m_setMoved;
+    private ulong[] m_liveScratch = [];
     // A row sweep's snapshot, and the structure version of the row the rule's due positions were marked against.
     private readonly RowSnapshot?[] m_snapshots;
     private readonly ulong[] m_sweptStructure;
@@ -212,12 +232,16 @@ internal sealed class RuleDueList {
     private readonly FamilySnapshot?[] m_familySnapshots;
     private readonly long[] m_sweptGeneration;
     private readonly int m_epoch;
+    // A rule a move reaches whole, and whether the move reached what decides its bindings (RuleSchedule.Set) rather
+    // than something a judgement or a settled firing reads.
+    private readonly record struct Reader(int Rule, bool Set);
+
     // Readers by how they reach a row: every cell (any move of the row), the cell under $each (the binding the moved
     // key names), a literal cell (that cell's moves), and every reader of the row for a move that names it whole.
-    private readonly Dictionary<int, int[]> m_anyRowReaders;
+    private readonly Dictionary<int, Reader[]> m_anyRowReaders;
     private readonly Dictionary<int, int[]> m_eachRowReaders;
-    private readonly Dictionary<(int Row, int Key), int[]> m_cellReaders;
-    private readonly Dictionary<int, int[]> m_wholeRowReaders;
+    private readonly Dictionary<(int Row, int Key), Reader[]> m_cellReaders;
+    private readonly Dictionary<int, Reader[]> m_wholeRowReaders;
     // The keyed sweeps that read a row as the family member one binding's key selects, with that member's index.
     private readonly Dictionary<int, (int Rule, int Member)[]> m_memberRowReaders;
     // The family sweeps that read the cell under $each of the member $member selects: a move of cell k of member m's row
@@ -226,14 +250,15 @@ internal sealed class RuleDueList {
     // The family sweeps that read a row's cell under $member: a move of the cell whose key spells index m reaches
     // member m's bindings.
     private readonly Dictionary<int, int[]> m_memberKeyRowReaders;
-    private readonly Dictionary<(int Source, int Body), int[]> m_literalFactReaders;
-    // Every literal reader of a source, whatever body it names: a move the host reports for the source as a whole
-    // (FactRead.Whole) reaches each of them, as it reaches the source's $each and whole readers.
-    private readonly Dictionary<int, int[]> m_literalFactReadersBySource;
+    // Readers by the scope they read a host source for: one scope the host names (that scope's moves), the body bound
+    // to $each (the binding the moved body is), and the source as a whole (any move of it).
+    private readonly Dictionary<(int Source, int Body), Reader[]> m_scopedFactReaders;
+    // Every reader of one scope of a source, whatever scope it names: a move the host reports for the source as a
+    // whole (FactRead.Whole) reaches each of them, as it reaches the source's $each and whole readers.
+    private readonly Dictionary<int, Reader[]> m_scopedFactReadersBySource;
     private readonly Dictionary<int, int[]> m_eachFactReaders;
-    private readonly Dictionary<int, int[]> m_wholeFactReaders;
+    private readonly Dictionary<int, Reader[]> m_wholeFactReaders;
     private readonly List<ArenaCellMove> m_moves = [];
-    private readonly List<int> m_liveNow = [];
 
     private StateArena? m_arena;
     // The list's place in the arena's cell moves: every cell that moved before it has been pushed onto the list.
@@ -262,166 +287,177 @@ internal sealed class RuleDueList {
         m_bindingWakes = new Dictionary<int, ulong>?[rules.Length];
         m_bindings = new ulong[]?[rules.Length];
         m_live = new ulong[]?[rules.Length];
+        m_setMoved = new bool[rules.Length];
         m_snapshots = new RowSnapshot?[rules.Length];
         m_sweptStructure = new ulong[rules.Length];
         Array.Fill(array: m_sweptStructure, value: ulong.MaxValue);
         m_familySnapshots = new FamilySnapshot?[rules.Length];
         m_sweptGeneration = new long[rules.Length];
 
-        var anyRow = new Dictionary<int, List<int>>();
-        var eachRow = new Dictionary<int, List<int>>();
-        var cell = new Dictionary<(int Row, int Key), List<int>>();
-        var wholeRow = new Dictionary<int, List<int>>();
-        var literal = new Dictionary<(int Source, int Body), List<int>>();
-        var literalBySource = new Dictionary<int, List<int>>();
-        var each = new Dictionary<int, List<int>>();
-        var whole = new Dictionary<int, List<int>>();
-        var snapshots = new Dictionary<int, RowSnapshot>();
-        var familySnapshots = new Dictionary<string, FamilySnapshot>(comparer: StringComparer.Ordinal);
-        var memberRow = new Dictionary<int, List<(int Rule, int Member)>>();
-        var memberEachRow = new Dictionary<int, List<(int Rule, int Member)>>();
-        var memberKeyRow = new Dictionary<int, List<int>>();
+        var index = new Index();
 
-        static void Add<TKey>(Dictionary<TKey, List<int>> index, TKey key, int rule) where TKey : notnull {
-            if (!index.TryGetValue(key: key, value: out var readers)) {
-                index[key] = readers = [];
-            }
-            if ((readers.Count == 0) || (readers[^1] != rule)) {
-                readers.Add(item: rule);
-            }
-        }
+        for (var rule = 0; (rule < rules.Length); rule++) {
+            var schedule = evaluator.ScheduleOf(rule: rules[rule], state: States[rule]);
+            var kind = Classify(evaluator: evaluator, rule: rules[rule], schedule: schedule);
 
-        for (var index = 0; (index < rules.Length); index++) {
-            var rule = rules[index];
-            var schedule = evaluator.ScheduleOf(rule: rule, state: States[index]);
-            var kind = Classify(evaluator: evaluator, rule: rule, schedule: schedule);
-
-            m_kinds[index] = kind;
+            m_kinds[rule] = kind;
             if (kind == Visit.Always) {
                 continue;
             }
             if (kind is (Visit.RowSweep or Visit.BodySweep or Visit.FamilySweep)) {
-                m_bindingWakes[index] = [];
+                m_bindingWakes[rule] = [];
             }
             if (kind == Visit.RowSweep) {
-                if (!snapshots.TryGetValue(key: rule.ForEachOrdinal, value: out var snapshot)) {
-                    snapshots[rule.ForEachOrdinal] = snapshot = new RowSnapshot();
-                }
-                m_snapshots[index] = snapshot;
+                m_snapshots[rule] = index.Snapshot(row: rules[rule].ForEachOrdinal);
             }
-            if ((kind == Visit.FamilySweep) && (rule.ForEachFamily is { } swept)) {
-                if (!familySnapshots.TryGetValue(key: swept.Name.Value, value: out var familySnapshot)) {
-                    familySnapshots[swept.Name.Value] = familySnapshot = new FamilySnapshot();
-                }
-                m_familySnapshots[index] = familySnapshot;
-            }
-
-            void Rows(RuleSchedule read) {
-                for (var position = 0; (position < read.Rows.Length); position++) {
-                    var row = read.Rows[position];
-                    var reach = ((position < read.Reaches.Length) ? read.Reaches[position] : RowReach.Any);
-                    var member = ((position < read.MemberIndices.Length) ? read.MemberIndices[position] : -1);
-
-                    // A family member the binding's own key selects: any move of the row, a cell or the row whole,
-                    // reaches the one binding whose key spells the member's index. Only a keyed sweep has such a
-                    // binding; any other rule reading it, or a row read some other way too, is reached whole.
-                    // A family sweep's swept rows are read for their members too, which the snapshot stands on; the
-                    // schedule's iteration rows (below) name every member, so a move that changes a member's structure
-                    // makes the sweep due in full.
-                    var memberOnly = ((kind == Visit.FamilySweep) ? (reach & ~RowReach.Members) : reach);
-
-                    if ((memberOnly == RowReach.Member) && (member >= 0) && (kind is Visit.RowSweep or Visit.BodySweep or Visit.FamilySweep)) {
-                        if (!memberRow.TryGetValue(key: row, value: out var readers)) {
-                            memberRow[row] = readers = [];
-                        }
-                        readers.Add(item: (index, member));
-
-                        continue;
-                    }
-                    // The cell under $each of the member $member selects: a move of cell k reaches member m's binding
-                    // keyed k, and a move of the row whole member m's bindings.
-                    if ((memberOnly == RowReach.MemberEach) && (member >= 0) && (kind == Visit.FamilySweep)) {
-                        if (!memberEachRow.TryGetValue(key: row, value: out var cellReaders)) {
-                            memberEachRow[row] = cellReaders = [];
-                        }
-                        cellReaders.Add(item: (index, member));
-
-                        continue;
-                    }
-                    // A cell under $member: a move of the cell keyed m reaches member m's bindings, and a move of the
-                    // row whole every binding.
-                    if ((kind == Visit.FamilySweep) && (memberOnly == RowReach.MemberKey)) {
-                        Add(index: wholeRow, key: row, rule: index);
-                        if (!memberKeyRow.TryGetValue(key: row, value: out var keyReaders)) {
-                            memberKeyRow[row] = keyReaders = [];
-                        }
-                        keyReaders.Add(item: index);
-
-                        continue;
-                    }
-                    if ((reach & (RowReach.Member | RowReach.MemberKey | RowReach.MemberEach)) != RowReach.None) {
-                        reach = RowReach.Any;
-                    }
-
-                    Add(index: wholeRow, key: row, rule: index);
-                    // Only a keyed sweep has a binding a moved key can name; any other rule that reads under $each is
-                    // evaluated whole.
-                    // A row named for its key set alone is reached only by a move that names it whole.
-                    if (
-                        ((reach & RowReach.Any) != RowReach.None) ||
-                        (reach == RowReach.None) ||
-                        (((reach & RowReach.Each) != RowReach.None) && (kind == Visit.Whole))
-                    ) {
-                        Add(index: anyRow, key: row, rule: index);
-                    } else if ((reach & RowReach.Each) != RowReach.None) {
-                        Add(index: eachRow, key: row, rule: index);
-                    }
-                }
-                foreach (var read1 in read.Cells) {
-                    Add(index: cell, key: (read1.RowOrdinal, read1.Key.Ordinal), rule: index);
-                }
-            }
-
-            Rows(read: schedule);
-            // A sweep's set changes only with the swept row's structure, which a move names whole.
-            foreach (var row in schedule.IterationRows) {
-                Add(index: wholeRow, key: row, rule: index);
+            if ((kind == Visit.FamilySweep) && (rules[rule].ForEachFamily is { } swept)) {
+                m_familySnapshots[rule] = index.FamilySnapshot(family: swept.Name.Value);
             }
             // A Level firing taken as settled stands on everything the firing reads or writes, so a move of any of it
             // puts the rule, or the binding it reaches, back on the list.
-            var firing = ((States[index].FiringSchedule is { Volatile: false } settles) ? settles : null);
+            Follow(firing: ((States[rule].FiringSchedule is { Volatile: false } settles) ? settles : null), index: index, kind: kind, rule: rule, schedule: schedule);
+        }
 
-            if (firing is not null) {
-                Rows(read: firing);
+        m_anyRowReaders = Freeze(index: index.AnyRow);
+        m_eachRowReaders = Freeze(index: index.EachRow);
+        m_cellReaders = Freeze(index: index.Cell);
+        m_wholeRowReaders = Freeze(index: index.WholeRow);
+        m_scopedFactReaders = Freeze(index: index.ScopedFact);
+        m_scopedFactReadersBySource = Freeze(index: index.ScopedFactBySource);
+        m_eachFactReaders = Freeze(index: index.EachFact);
+        m_wholeFactReaders = Freeze(index: index.WholeFact);
+        m_memberRowReaders = Freeze(index: index.MemberRow);
+        m_memberEachRowReaders = Freeze(index: index.MemberEachRow);
+        m_memberKeyRowReaders = Freeze(index: index.MemberKeyRow);
+        MarkAll();
+    }
+
+    // The dependency index as it is gathered: one list of readers per thing that can move. A rule that reaches one
+    // thing twice (through its judgement and its firing) is listed twice here and once in the frozen index.
+    private sealed class Index {
+        public readonly Dictionary<int, List<Reader>> AnyRow = [];
+        public readonly Dictionary<int, List<int>> EachRow = [];
+        public readonly Dictionary<(int Row, int Key), List<Reader>> Cell = [];
+        public readonly Dictionary<int, List<Reader>> WholeRow = [];
+        public readonly Dictionary<int, List<(int Rule, int Member)>> MemberRow = [];
+        public readonly Dictionary<int, List<(int Rule, int Member)>> MemberEachRow = [];
+        public readonly Dictionary<int, List<int>> MemberKeyRow = [];
+        public readonly Dictionary<(int Source, int Body), List<Reader>> ScopedFact = [];
+        public readonly Dictionary<int, List<Reader>> ScopedFactBySource = [];
+        public readonly Dictionary<int, List<int>> EachFact = [];
+        public readonly Dictionary<int, List<Reader>> WholeFact = [];
+
+        private readonly Dictionary<int, RowSnapshot> m_snapshots = [];
+        private readonly Dictionary<string, FamilySnapshot> m_familySnapshots = new(comparer: StringComparer.Ordinal);
+
+        // One snapshot per swept row and per swept family, shared by every rule sweeping it.
+        public RowSnapshot Snapshot(int row) => (m_snapshots.TryGetValue(key: row, value: out var held) ? held : (m_snapshots[row] = new RowSnapshot()));
+        public FamilySnapshot FamilySnapshot(string family) => (m_familySnapshots.TryGetValue(key: family, value: out var held) ? held : (m_familySnapshots[family] = new FamilySnapshot()));
+
+        public static void Add<TKey, TReader>(Dictionary<TKey, List<TReader>> index, TKey key, TReader reader) where TKey : notnull {
+            if (!index.TryGetValue(key: key, value: out var readers)) {
+                index[key] = readers = [];
             }
-            foreach (var fact in schedule.Facts.Concat(schedule.IterationFacts).Concat(firing?.Facts ?? [])) {
-                switch (fact.Body) {
-                    case FactRead.EachBody:
-                        Add(index: each, key: fact.Source, rule: index);
-                        break;
-                    case FactRead.Whole:
-                        Add(index: whole, key: fact.Source, rule: index);
-                        break;
-                    default:
-                        Add(index: literal, key: (fact.Source, fact.Body), rule: index);
-                        Add(index: literalBySource, key: fact.Source, rule: index);
-                        break;
-                }
+            readers.Add(item: reader);
+        }
+    }
+
+    // The one place a rule's declared dependencies become the readers a move reaches: what decides its bindings
+    // (schedule.Set), what its judgement reads (schedule) and what its settled firing reads (firing). Drain and
+    // ApplyFactMoves route by the index this fills and by nothing else, so a dependency reaches a rule only as its
+    // schedule declared it.
+    private static void Follow(Index index, int rule, Visit kind, RuleSchedule schedule, RuleSchedule? firing) {
+        var whole = new Reader(Rule: rule, Set: false);
+        var set = new Reader(Rule: rule, Set: true);
+
+        foreach (var row in schedule.Set.Rows) {
+            // The row's members and order move only with a move that takes it whole; its values with any move.
+            Index.Add(index: index.WholeRow, key: row.Row, reader: set);
+            if (row.Reach == SetReach.Values) {
+                Index.Add(index: index.AnyRow, key: row.Row, reader: set);
+            }
+        }
+        foreach (var fact in schedule.Set.Facts) {
+            Fact(fact: fact, reader: set);
+        }
+        Rows(read: schedule);
+        if (firing is not null) {
+            Rows(read: firing);
+        }
+        foreach (var fact in schedule.Facts.Concat(second: (firing?.Facts ?? []))) {
+            if (fact.Body == FactRead.EachBody) {
+                Index.Add(index: index.EachFact, key: fact.Source, reader: rule);
+            } else {
+                Fact(fact: fact, reader: whole);
             }
         }
 
-        m_anyRowReaders = Freeze(index: anyRow);
-        m_eachRowReaders = Freeze(index: eachRow);
-        m_cellReaders = Freeze(index: cell);
-        m_wholeRowReaders = Freeze(index: wholeRow);
-        m_literalFactReaders = Freeze(index: literal);
-        m_literalFactReadersBySource = Freeze(index: literalBySource);
-        m_eachFactReaders = Freeze(index: each);
-        m_wholeFactReaders = Freeze(index: whole);
-        m_memberRowReaders = memberRow.ToDictionary(keySelector: static pair => pair.Key, elementSelector: static pair => pair.Value.Distinct().ToArray());
-        m_memberEachRowReaders = memberEachRow.ToDictionary(keySelector: static pair => pair.Key, elementSelector: static pair => pair.Value.Distinct().ToArray());
-        m_memberKeyRowReaders = memberKeyRow.ToDictionary(keySelector: static pair => pair.Key, elementSelector: static pair => pair.Value.Distinct().ToArray());
-        MarkAll();
+        // A fact read for one scope the host names, or for its source as a whole. A set's facts are always one of
+        // the two, since a set is chosen before any binding is bound (SweepSet.Builder.Fact).
+        void Fact(FactRead fact, Reader reader) {
+            if (fact.Body == FactRead.Whole) {
+                Index.Add(index: index.WholeFact, key: fact.Source, reader: reader);
+            } else {
+                Index.Add(index: index.ScopedFact, key: (fact.Source, fact.Body), reader: reader);
+                Index.Add(index: index.ScopedFactBySource, key: fact.Source, reader: reader);
+            }
+        }
+        void Rows(RuleSchedule read) {
+            for (var position = 0; (position < read.Rows.Length); position++) {
+                var row = read.Rows[position];
+                var reach = ((position < read.Reaches.Length) ? read.Reaches[position] : RowReach.Any);
+                var member = ((position < read.MemberIndices.Length) ? read.MemberIndices[position] : -1);
+
+                // A family member the binding's own key selects: any move of the row, a cell or the row whole,
+                // reaches the one binding whose key spells the member's index. Only a keyed sweep has such a
+                // binding; any other rule reading it, or a row read some other way too, is reached whole.
+                // A family sweep's swept rows are read for their members too, which the snapshot stands on; the
+                // schedule's set names every member, so a move that changes a member's structure makes the sweep due
+                // in full.
+                var memberOnly = ((kind == Visit.FamilySweep) ? (reach & ~RowReach.Members) : reach);
+
+                if ((memberOnly == RowReach.Member) && (member >= 0) && (kind is Visit.RowSweep or Visit.BodySweep or Visit.FamilySweep)) {
+                    Index.Add(index: index.MemberRow, key: row, reader: (rule, member));
+
+                    continue;
+                }
+                // The cell under $each of the member $member selects: a move of cell k reaches member m's binding
+                // keyed k, and a move of the row whole member m's bindings.
+                if ((memberOnly == RowReach.MemberEach) && (member >= 0) && (kind == Visit.FamilySweep)) {
+                    Index.Add(index: index.MemberEachRow, key: row, reader: (rule, member));
+
+                    continue;
+                }
+                // A cell under $member: a move of the cell keyed m reaches member m's bindings, and a move of the
+                // row whole every binding.
+                if ((kind == Visit.FamilySweep) && (memberOnly == RowReach.MemberKey)) {
+                    Index.Add(index: index.WholeRow, key: row, reader: whole);
+                    Index.Add(index: index.MemberKeyRow, key: row, reader: rule);
+
+                    continue;
+                }
+                if ((reach & (RowReach.Member | RowReach.MemberKey | RowReach.MemberEach)) != RowReach.None) {
+                    reach = RowReach.Any;
+                }
+
+                Index.Add(index: index.WholeRow, key: row, reader: whole);
+                // Only a keyed sweep has a binding a moved key can name; any other rule that reads under $each is
+                // evaluated whole.
+                // A row named for its key set alone is reached only by a move that names it whole.
+                if (
+                    ((reach & RowReach.Any) != RowReach.None) ||
+                    (reach == RowReach.None) ||
+                    (((reach & RowReach.Each) != RowReach.None) && (kind == Visit.Whole))
+                ) {
+                    Index.Add(index: index.AnyRow, key: row, reader: whole);
+                } else if ((reach & RowReach.Each) != RowReach.None) {
+                    Index.Add(index: index.EachRow, key: row, reader: rule);
+                }
+            }
+            foreach (var cell in read.Cells) {
+                Index.Add(index: index.Cell, key: (cell.RowOrdinal, cell.Key.Ordinal), reader: whole);
+            }
+        }
     }
 
     /// <summary>Gets the compiled family.</summary>
@@ -451,11 +487,11 @@ internal sealed class RuleDueList {
     public Visit KindOf(int index) => m_kinds[index];
     /// <summary>Puts a visited rule back on the list for next tick when its verdict must be judged again: always for a
     /// rule no schedule names, when any binding's verdict asks for it, and for a keyed sweep while any binding (or
-    /// the whole sweep) is still due.</summary>
+    /// the whole sweep) is still due or its set moved after the visit bound it.</summary>
     public void Settle(int index, bool rerun) {
         var again = m_kinds[index] switch {
             Visit.Always => true,
-            Visit.BodySweep or Visit.RowSweep or Visit.FamilySweep => (m_full[index] || AnyBinding(index: index)),
+            Visit.BodySweep or Visit.RowSweep or Visit.FamilySweep => (m_full[index] || m_setMoved[index] || AnyBinding(index: index)),
             _ => rerun,
         };
 
@@ -614,7 +650,8 @@ internal sealed class RuleDueList {
                     }
                 }
                 // A membership or order move names a member for readers that follow numbers by key; a sweep takes
-                // every such move whole, since a member joining or leaving adds or drops one of its bindings.
+                // every such move as a move of its set, since a member joining or leaving adds or drops one of its
+                // bindings, and a reader of the row's cells takes it whole.
                 if (!move.NamesCell) {
                     MarkReaders(index: m_wholeRowReaders, key: move.Row, row: move.Row);
 
@@ -649,11 +686,13 @@ internal sealed class RuleDueList {
             return;
         }
         foreach (var moved in moves) {
+            // A reader of the source as a whole takes every move of it, whichever scope the move names.
+            MarkReaders(cause: RuleFullCause.Whole, index: m_wholeFactReaders, key: moved.Source);
             if (moved.Body >= 0) {
-                MarkReaders(cause: RuleFullCause.Fact, index: m_literalFactReaders, key: (moved.Source, moved.Body));
+                MarkReaders(cause: RuleFullCause.Fact, index: m_scopedFactReaders, key: (moved.Source, moved.Body));
             }
             if (moved.Body == FactRead.Whole) {
-                MarkReaders(cause: RuleFullCause.Fact, index: m_literalFactReadersBySource, key: moved.Source);
+                MarkReaders(cause: RuleFullCause.Fact, index: m_scopedFactReadersBySource, key: moved.Source);
             }
             if (m_eachFactReaders.TryGetValue(key: moved.Source, value: out var each)) {
                 // A source that names its moves by key reaches the keyed sweep's binding under that key; any other
@@ -674,11 +713,6 @@ internal sealed class RuleDueList {
                             MarkBody(index: reader, body: moved.Body);
                         }
                     }
-                }
-            }
-            if (m_wholeFactReaders.TryGetValue(key: moved.Source, value: out var whole)) {
-                foreach (var reader in whole) {
-                    MarkBody(index: reader, body: moved.Body);
                 }
             }
         }
@@ -745,52 +779,72 @@ internal sealed class RuleDueList {
     public bool SnapshotStands(int index, ulong structure) => ((m_sweptStructure[index] == structure) && (m_snapshots[index]!.Structure == structure));
     /// <summary>Records the structure of the swept row a row sweep's full visit ran over.</summary>
     public void NoteSwept(int index, ulong structure) => m_sweptStructure[index] = structure;
-    /// <summary>Records the bodies live as a body sweep's visit begins: the set its bindings are judged over, as a full
-    /// sweep snapshots its keys.</summary>
-    public void SnapshotLive(int index, List<int> live) {
-        var words = ((Max(live: live) + 64) >> 6);
-        var set = m_live[index];
+    /// <summary>Records the bodies a body sweep's visit binds, and marks due each body that joined or left the set
+    /// since the sweep's last visit bound it: a body that joined is judged by this visit, as an in-place sweep judges
+    /// it on the first tick it binds it, and one that left has its binding closed by this visit
+    /// (<see cref="ForgetUnswept"/>), as that sweep's end closes it. The comparison is the visit's own, of the bodies
+    /// it binds now with the bodies it bound then, so which bodies moved never rests on what a feed reported: a move
+    /// of the set (<see cref="RuleSchedule.Set"/>) has only to bring the visit about.</summary>
+    /// <param name="index">The rule.</param>
+    /// <param name="live">The bodies the visit binds, in ascending index order.</param>
+    /// <param name="full">Whether the visit judges every body it binds and its end closes every other binding, so no
+    /// body is marked.</param>
+    public void SnapshotLive(int index, List<int> live, bool full) {
+        var words = ((((live.Count == 0) ? 0 : live[^1]) + 64) >> 6);
 
-        if ((set is null) || (set.Length < words)) {
-            m_live[index] = set = new ulong[Math.Max(val1: words, val2: (set?.Length ?? 0))];
-        } else {
-            Array.Clear(array: set);
+        if (m_liveScratch.Length < words) {
+            m_liveScratch = new ulong[words];
         }
+
+        var now = m_liveScratch.AsSpan(start: 0, length: words);
+
+        now.Clear();
         foreach (var body in live) {
-            BitWords.Add(index: body, words: set);
+            BitWords.Add(index: body, words: now);
         }
 
-        static int Max(List<int> live) => ((live.Count == 0) ? 0 : live[^1]);
+        var bound = m_live[index];
+
+        if (!full && (bound is not null)) {
+            for (var word = 0; (word < Math.Max(val1: words, val2: bound.Length)); word++) {
+                var moved = (((word < words) ? now[word] : 0UL) ^ ((word < bound.Length) ? bound[word] : 0UL));
+
+                while (moved != 0UL) {
+                    SetBinding(binding: ((word << 6) + System.Numerics.BitOperations.TrailingZeroCount(value: moved)), index: index);
+                    moved &= (moved - 1UL);
+                }
+            }
+        }
+        if ((bound is null) || (bound.Length < words)) {
+            m_live[index] = bound = new ulong[words];
+        } else {
+            Array.Clear(array: bound);
+        }
+        now.CopyTo(destination: bound);
+        // The visit binds the set as it stands, so it has taken every move of the set so far.
+        m_setMoved[index] = false;
     }
-    /// <summary>Closes a body sweep's visit over the bodies still due that the visit did not judge because they were
-    /// not live as it began: each one's binding is forgotten as a full sweep's end forgets a key it no longer holds
-    /// (already done by that end after a full sweep), and the body stays due only when it is live now, having joined
-    /// during the sweep.</summary>
+    /// <summary>Closes a body sweep's visit over the bodies still due that the visit did not judge because it does not
+    /// bind them: each one's binding is forgotten as a full sweep's end forgets a key it no longer holds (already done
+    /// by that end after a full sweep), and its mark is cleared. A body that joins after the visit bound its set is
+    /// found by the next visit (<see cref="SnapshotLive"/>).</summary>
     public void ForgetUnswept(int index, ArenaJournal journal, CellKeyTable keys, RuleLatch latch, RuleLatch.RuleState state, bool swept) {
         if ((m_bindings[index] is not { } bodies) || !AnyBinding(index: index)) {
             return;
         }
 
         var live = m_live[index];
-        var gathered = false;
 
         for (var word = 0; (word < bodies.Length); word++) {
             var bits = bodies[word] & ~(((live is not null) && (word < live.Length)) ? live[word] : 0UL);
 
+            bodies[word] &= ~bits;
             while (bits != 0UL) {
-                var bit = System.Numerics.BitOperations.TrailingZeroCount(value: bits);
-                var body = ((word << 6) + bit);
+                var body = ((word << 6) + System.Numerics.BitOperations.TrailingZeroCount(value: bits));
 
                 bits &= (bits - 1UL);
                 if (!swept && keys.TryResolveIndex(index: body, key: out var key)) {
                     latch.Forget(binding: m_evaluator.SweepLatchKey(key: key, rule: Rules[index]), journal: journal, state: state);
-                }
-                if (!gathered) {
-                    m_evaluator.CollectSweptBodies(into: m_liveNow, rule: Rules[index]);
-                    gathered = true;
-                }
-                if (m_liveNow.BinarySearch(item: body) < 0) {
-                    bodies[word] &= ~(1UL << bit);
                 }
             }
         }
@@ -801,7 +855,7 @@ internal sealed class RuleDueList {
         // (RuleEvaluator's Defer), so it judges the bindings left and those something moved.
         if (
             schedule.Volatile ||
-            !schedule.IterationVersioned ||
+            !schedule.Set.Versioned ||
             (rule.Zones is { References.Count: > 0, PerBinding: false })
         ) {
             return Visit.Always;
@@ -828,21 +882,38 @@ internal sealed class RuleDueList {
 
         return (((rule.ForEachOrdinal >= 0) && (rule.Iteration is null)) ? Visit.RowSweep : Visit.Whole);
     }
-    private static Dictionary<TKey, int[]> Freeze<TKey>(Dictionary<TKey, List<int>> index) where TKey : notnull {
-        var frozen = new Dictionary<TKey, int[]>(capacity: index.Count);
+    private static Dictionary<TKey, TReader[]> Freeze<TKey, TReader>(Dictionary<TKey, List<TReader>> index) where TKey : notnull {
+        var frozen = new Dictionary<TKey, TReader[]>(capacity: index.Count);
 
         foreach (var (key, readers) in index) {
-            frozen[key] = [.. readers];
+            frozen[key] = [.. readers.Distinct()];
         }
 
         return frozen;
     }
-    private void MarkReaders<TKey>(Dictionary<TKey, int[]> index, TKey key, int row = -1, RuleFullCause cause = RuleFullCause.Row) where TKey : notnull {
+    private void MarkReaders<TKey>(Dictionary<TKey, Reader[]> index, TKey key, int row = -1, RuleFullCause cause = RuleFullCause.Row) where TKey : notnull {
         if (index.TryGetValue(key: key, value: out var readers)) {
             foreach (var reader in readers) {
-                MarkFull(cause: cause, index: reader, row: row);
+                if (reader.Set) {
+                    MarkSet(cause: cause, index: reader.Rule, row: row);
+                } else {
+                    MarkFull(cause: cause, index: reader.Rule, row: row);
+                }
             }
         }
+    }
+    // A move of something that decides a sweep's bindings. A body sweep's next visit finds who joined or left by
+    // comparing the bodies it binds with those its last visit bound (SnapshotLive), so the move has only to bring that
+    // visit about. Any other rule is due in full: a positional sweep numbers its bindings by a snapshot the move
+    // ended, and a rule its host evaluates binds what the host chooses.
+    private void MarkSet(int index, RuleFullCause cause, int row) {
+        if (m_kinds[index] != Visit.BodySweep) {
+            MarkFull(cause: cause, index: index, row: row);
+
+            return;
+        }
+        m_setMoved[index] = true;
+        SetDue(index: index);
     }
     private void SetDue(int index) => BitWords.Add(index: index, words: m_due);
     private void MarkFull(int index, RuleFullCause cause = RuleFullCause.Whole, int row = -1) {
@@ -892,18 +963,17 @@ internal sealed class RuleDueList {
     }
     // Whether a move read for one body, under $each, can reach a binding of a body sweep: the body was in the set the
     // sweep's last visit bound (SnapshotLive), so its binding stands. A body outside that set has no binding to judge
-    // until the set itself moves, and every move of the set reaches the sweep through the set's own schedule (the live
-    // bodies' move for the body that joined or left, a region's occupancy move in full), never through this read. A
-    // sweep never visited yet is due in full, so nothing is filtered for it.
+    // until the set itself moves, and every move of the set reaches the sweep through the set's own declaration
+    // (MarkSet), never through this read. A sweep never visited yet is due in full, so nothing is filtered for it.
     private bool Binds(int index, int body) => (
         (m_kinds[index] != Visit.BodySweep) ||
         (body < 0) ||
         (m_live[index] is not { } live) ||
         BitWords.Contains(index: body, words: live)
     );
-    // A move of one body's fact: that body's binding of a keyed sweep, or the whole rule otherwise. A move reported
-    // for the source as a whole marks the rule in full. A row sweep's binding for a body is the key that spells the
-    // body's index, which is what the host binds $each to for the read.
+    // A move of a fact read for the body bound to $each: that body's binding of a keyed sweep, or the whole rule
+    // otherwise. A move reported for the source as a whole marks the rule in full. A row sweep's binding for a body is
+    // the key that spells the body's index, which is what the host binds $each to for the read.
     private void MarkBody(int index, int body) {
         if (body < 0) {
             MarkFull(index: index);
