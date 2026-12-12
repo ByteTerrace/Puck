@@ -346,7 +346,7 @@ public static partial class SdfWorldPackage {
     /// <summary>The two words naming the current frame of per-view draw thinning.</summary>
     public const string DrawThinningFrame = "drawThinningFrame";
     /// <summary>The frame number and draw count before the comparison bits.</summary>
-    public const uint DrawThinningHeaderWords = 3u;
+    public const uint DrawThinningHeaderWords = 13u;
     /// <summary>The image a pass writes its color to: the lit image views shades, the resolved lit image the resolve
     /// writes, and the view's output the composite writes.</summary>
     public const string Output = "output";

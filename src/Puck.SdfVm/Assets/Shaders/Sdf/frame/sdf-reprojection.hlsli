@@ -60,8 +60,8 @@ float4 sdfPreviousThinViewer() {
 #define SDF_DRAW_THINNING_BUFFER sdfDrawThinning
 #endif
 
-// A surface recording publishes comparisons from this view and frame. A retained surface, or a draw past the old
-// capacity during a graph resize, can leave the comparison owed. In those cases compute it from its original inputs.
+// A surface recording publishes comparisons for its frame, two camera positions and pose overlay. Reuse requires the
+// header's exact inputs and a covered draw. Otherwise evaluate from this recording's inputs.
 bool sdfMeshDrawThinned(uint record) {
     uint draw = (record / SDF_MESH_DRAW_WORDS);
     uint word = (SDF_DRAW_THINNING_HEADER_WORDS + (draw >> 5u));
@@ -71,8 +71,14 @@ bool sdfMeshDrawThinned(uint record) {
     if (word < words) {
         uint2 frame = uint2(SDF_DRAW_THINNING_BUFFER[0u], SDF_DRAW_THINNING_BUFFER[1u]);
 
-        if (all(frame == passGroup.drawThinningFrame) && (draw < SDF_DRAW_THINNING_BUFFER[2u])) {
-            return ((SDF_DRAW_THINNING_BUFFER[word] & (1u << (draw & 31u))) != 0u);
+        if (and(all(frame == passGroup.drawThinningFrame), (draw < SDF_DRAW_THINNING_BUFFER[2u]))) {
+            uint4 viewer = uint4(SDF_DRAW_THINNING_BUFFER[3u], SDF_DRAW_THINNING_BUFFER[4u], SDF_DRAW_THINNING_BUFFER[5u], SDF_DRAW_THINNING_BUFFER[6u]);
+            uint3 previous = uint3(SDF_DRAW_THINNING_BUFFER[7u], SDF_DRAW_THINNING_BUFFER[8u], SDF_DRAW_THINNING_BUFFER[9u]);
+            uint3 overlay = uint3(SDF_DRAW_THINNING_BUFFER[10u], SDF_DRAW_THINNING_BUFFER[11u], SDF_DRAW_THINNING_BUFFER[12u]);
+
+            if (and(and(all(viewer == asuint(SDF_THIN_VIEWER)), all(previous == asuint(passGroup.previousView[0].xyz))), all(overlay == SDF_POSE_OVERLAY.xyz))) {
+                return ((SDF_DRAW_THINNING_BUFFER[word] & (1u << (draw & 31u))) != 0u);
+            }
         }
     }
     return sdfMeshThinSizeChanged(record, SDF_THIN_VIEWER, passGroup.previousView[0].xyz);
@@ -92,7 +98,9 @@ uint sdfMeshStillOf(uint record) {
 bool sdfMeshDrawPlacedStill(uint record) {
     uint still = sdfMeshStillOf(record);
     if ((still & SDF_MESH_STILL_PLACED) == 0u) return false;
-    if (((still & SDF_MESH_STILL_THINNED) != 0u) && any(SDF_THIN_VIEWER.xyz != passGroup.previousView[0].xyz) && sdfMeshDrawThinned(record)) return false;
+    if (and(((still & SDF_MESH_STILL_THINNED) != 0u), any(SDF_THIN_VIEWER.xyz != passGroup.previousView[0].xyz))) {
+        if (sdfMeshDrawThinned(record)) return false;
+    }
     if (SDF_POSE_OVERLAY.y != 0u) {
         uint slot = sdfMeshRecordWord(record + SDF_MESH_FRAME_SLOT_WORD);
         if (sdfViewPoseSlot(slot) != slot) return false;

@@ -485,7 +485,7 @@ void sdfMeshPlaced(uint record, SdfMeshPose pose, float3 object, float3 objectNo
 // to the distance where the two meet (gone), so a lower rank stands farther out; over the last `shrink` of that life it
 // shrinks smoothly to nothing, so no copy appears or vanishes at more than nothing. Zero past the far edge.
 struct SdfMeshThinning {
-    float3 root;
+    precise float3 root;
     float rank;
     float shrink;
     float nearEdge;
@@ -503,7 +503,7 @@ SdfMeshThinning sdfMeshThinningOf(uint record) {
     thinning.root = sdfMeshCarryPoint(record, sdfMeshPoseOf(record).origin);
     return thinning;
 }
-float sdfMeshThinScaleAt(SdfMeshThinning thinning, float3 viewer) {
+precise float sdfMeshThinScaleAt(SdfMeshThinning thinning, float3 viewer) {
     float along = saturate((distance(viewer, thinning.root) - thinning.nearEdge) / max((thinning.farEdge - thinning.nearEdge), 1.0e-6));
     float life = (((1.0 - along) - thinning.rank) / max((1.0 - thinning.rank), 1.0e-6));
 
@@ -513,14 +513,14 @@ float sdfMeshThinScaleAt(SdfMeshThinning thinning, float3 viewer) {
     return ((thinning.shrink > 0.0) ? smoothstep(0.0, thinning.shrink, life) : 1.0);
 }
 float sdfMeshThinScale(uint record, float4 viewer) {
-    if ((viewer.w == 0.0) || ((sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD) & SDF_MESH_THIN_FLAG) == 0u)) {
+    if (or((viewer.w == 0.0), ((sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD) & SDF_MESH_THIN_FLAG) == 0u))) {
         return 1.0;
     }
     return sdfMeshThinScaleAt(sdfMeshThinningOf(record), viewer.xyz);
 }
 // Both camera distances are from the current root, even when the draw's pose changed.
 bool sdfMeshThinSizeChanged(uint record, float4 viewer, float3 previousViewer) {
-    if ((viewer.w == 0.0) || ((sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD) & SDF_MESH_THIN_FLAG) == 0u)) {
+    if (or((viewer.w == 0.0), ((sdfMeshRecordWord(record + SDF_MESH_FLAGS_WORD) & SDF_MESH_THIN_FLAG) == 0u))) {
         return false;
     }
     SdfMeshThinning thinning = sdfMeshThinningOf(record);

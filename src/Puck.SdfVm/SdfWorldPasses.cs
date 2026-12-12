@@ -1292,6 +1292,8 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         private long m_revision;
         private long m_revisionCapacity;
         private long m_revisionSwitches;
+        private int m_drawMaskWords;
+        private long m_drawMaskRevision;
         private SdfWorldView? m_view;
 
         // The frame the entry was last resolved in.
@@ -1361,9 +1363,21 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             GlassTiles = Glass.CapacityAt(height: height, width: width),
             ShadeLightPool = LightPool.CapacityAt(height: height, width: width),
         };
-        // The glass pool's and the light pool's moves rebuild the graph beside the installed one, which renders until the
-        // rebuild lands (SdfGlassPool, SdfShadeLightPool). Each revision only rises, so their sum moves whenever either does.
-        public long PreferredRevision => (Glass.PreferredRevision + LightPool.PreferredRevision + (Residency?.DrawMaskWords ?? 0L));
+        // Preferred storage changes rebuild beside the installed graph. The draw mask's capacity can fall. Count each
+        // change so the sum of the three revisions moves whenever any of them does.
+        public long PreferredRevision {
+            get {
+                lock (m_gate) {
+                    var words = (Residency?.DrawMaskWords ?? 0);
+
+                    if (words != m_drawMaskWords) {
+                        m_drawMaskWords = words;
+                        m_drawMaskRevision++;
+                    }
+                    return (Glass.PreferredRevision + LightPool.PreferredRevision + m_drawMaskRevision);
+                }
+            }
+        }
         // The view's shade bins' light-index pool, fitted to what its filter pass's tiles ask for.
         public SdfShadeLightPool LightPool { get; } = new();
     }

@@ -34,6 +34,16 @@ void CSMain(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             sdfDrawThinningRW[0u] = passGroup.drawThinningFrame.x;
             sdfDrawThinningRW[1u] = passGroup.drawThinningFrame.y;
             sdfDrawThinningRW[2u] = count;
+            sdfDrawThinningRW[3u] = asuint(SDF_THIN_VIEWER.x);
+            sdfDrawThinningRW[4u] = asuint(SDF_THIN_VIEWER.y);
+            sdfDrawThinningRW[5u] = asuint(SDF_THIN_VIEWER.z);
+            sdfDrawThinningRW[6u] = asuint(SDF_THIN_VIEWER.w);
+            sdfDrawThinningRW[7u] = asuint(passGroup.previousView[0].x);
+            sdfDrawThinningRW[8u] = asuint(passGroup.previousView[0].y);
+            sdfDrawThinningRW[9u] = asuint(passGroup.previousView[0].z);
+            sdfDrawThinningRW[10u] = SDF_POSE_OVERLAY.x;
+            sdfDrawThinningRW[11u] = SDF_POSE_OVERLAY.y;
+            sdfDrawThinningRW[12u] = SDF_POSE_OVERLAY.z;
         }
     }
 }
