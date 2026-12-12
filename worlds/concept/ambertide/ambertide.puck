@@ -16,6 +16,9 @@ import "shore"
 import "rules"
 import "court-units"
 import "court-structures"
+import "../../standard/benchmark"
+import "../../standard/route-steps"
+import "../../standard/seat-programs"
 
 metadata {
   title: "Ambertide"
@@ -62,6 +65,91 @@ tideDownRig()
 looks: concat(tideUnitLooks(), tideStructureLooks(), [stillLook("tide-none", creation(prototypeId: "tide-none"))])
 
 floorSlab("shore-reserve", shoreHalf + 4, shoreHalf + 4, [0, shoreReserve, 0])
+
+// The match as a player plays it, for the frame bar (`world.benchmark run ambertide-match`). The seat is the view over the
+// shore, so its program glides the view's focus (seat-programs.puck's `panner`) and every order is the game's own button on
+// its channel: with no mouse the cell a button aims at is the cell under the focus, so a route picks by gliding onto a unit
+// and taps `confirm`, drags a box by holding it through a glide, and sends by gliding onto a cell and tapping `cancel`.
+// The second court plays itself as it does in any match, and the tide's clock runs from the match's first tick, so the
+// last chapter meets the turn of the tide and the flood.
+panSeatProgram()
+let routeHeight = shoreTop + 0.3
+function viewAt(x, z) = [x, routeHeight, z]
+// The view over the middle of the cell `x` along and `z` down the grid (the cells' centres stand 2 m apart).
+function viewOver(x, z) = viewAt(tideCentreX(tideCellAt(x, z)), tideCentreZ(tideCellAt(x, z)))
+routes [
+  {
+    name: "ambertide-match"
+    program: "panner"
+    chapters [
+      {
+        name: "the home headland at work"
+        steps [
+          spawnAt("view")
+          stand(3)
+          // The works makes a lancer and a bulwark, which roll out to the rally ground.
+          tap("tideMake12")
+          stand(0.6)
+          tap("tideMake13")
+          stand(0.6)
+          panTo(viewAt(-14, 34))
+          stand(2)
+          panTo(viewAt(-36, 34))
+          stand(2)
+          panTo(viewAt(-25, 21))
+          stand(2)
+          panTo(viewAt(-25, 28))
+          stand(2)
+        ]
+      }
+      {
+        name: "the army sets out for the foe's headland"
+        steps [
+          // A box drag over the opening's row of four lancers and two bulwarks, then an advance sent to the foe's base.
+          panTo(viewOver(6, 40))
+          stand(0.6)
+          tap("confirm", 1.8)
+          panTo(viewOver(13, 42))
+          stand(1.4)
+          tap("tideAdvance")
+          stand(0.4)
+          panTo(viewOver(35, 12), "run")
+          stand(0.8)
+          tap("cancel")
+          stand(1)
+          panTo(viewAt(-22, 10), "run")
+          stand(2)
+        ]
+      }
+      {
+        name: "across the fords and the bar"
+        steps [
+          panTo(viewAt(-16, 2))
+          stand(3)
+          panTo(viewAt(2, 2))
+          stand(3.5)
+          panTo(viewAt(18, -4))
+          stand(3.5)
+          panTo(viewAt(25, -17))
+          stand(3)
+        ]
+      }
+      {
+        name: "the fight on the foe's headland and the flood"
+        steps: concat(
+          [
+            panTo(viewAt(24, -22))
+            stand(12)
+            panTo(viewAt(0, 0))
+            stand(1)
+          ],
+          wheel(-19),
+          [stand(10)]
+        )
+      }
+    ]
+  }
+]
 
 prototypes {
   shorePrototypes()

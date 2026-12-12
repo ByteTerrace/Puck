@@ -94,6 +94,24 @@ ring, the cells it may step to a cyan one, and a foe it may strike a red one.
 - **The world's own clock.** The game's hours write the sky's clock, so the sun,
   the moon and the hearths' light follow the rounds.
 
+## The benchmark route
+
+The route `hearthlight-hours` plays the game's hours as a player plays them, for the frame bar
+(`puck benchmark --world worlds/concept/hearthlight --route hearthlight-hours`, or `world.benchmark run hearthlight-hours`
+in a running World). Its seat program is the standard's `panner` ([seat-programs.puck](../../standard/seat-programs.puck)):
+the left stick glides the view over one heading, and the game's buttons are pressed on their channels. The seat has no mouse
+in a benchmark, so a button aims at the cell under the view's focus: the route glides onto a unit's cell and taps `confirm`
+to pick it, onto a neighbouring cell and taps it again to step, and ends its court's hour with the End button after each
+glide. The hour closes once the computer's two courts have ended theirs, so the sun, the moon, the hearths' light and the
+gloom follow the route's taps.
+
+| Chapter | The view | What moves |
+|---|---|---|
+| the first hearth at dawn | Over the Moth Court's hearth, picking and stepping its guard | The first hours; the other courts' kindlers and tenders |
+| across the island to the second court | Over the island's middle, then the Beetle Court's hearth and the shore beside it | Hours close; the second court's units and lights |
+| the third court on the far shore | The same for the Wasp Court | Hours close; the third court's units and lights |
+| the whole island at its farthest | The island's middle at the farthest zoom, still while four hours close | Every court's lights, units and fog at once |
+
 ## What is open
 
 - Only the screen's own court is played by a seat. A second player, on the same

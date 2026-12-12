@@ -24,5 +24,15 @@ function fly(point, pace, within = null, lands = false) = ({ $type: "fly", point
 } : { within: within }))
 function press(action, seconds) = { $type: "press", action: action, seconds: seconds }
 function consoleLine(text) = { $type: "line", text: text }
-// A console press of `channel` at full strength for `seconds`, as a pad's button press is.
+// A console press of `channel` at full strength for `seconds`, as a pad's button press is. A press held longer than a tap
+// is a button held down through the steps that follow, such as a drag.
 function tap(channel, seconds = 0.1) = consoleLine($"body.press {channel} 1 {seconds}")
+// A glide of an overhead view (`panSeatProgram` in seat-programs.puck) straight to a point, with no path planned: the view
+// hovers over whatever lies below it.
+function panTo(point, pace = "walk", within = 0.6) = goTo(point, pace, within, true)
+// A turn of the mouse wheel by `notches` through the seat's own bindings, one line a notch so a wheel that takes one notch a
+// sample counts the same: forward (positive) brings an orbit camera nearer, backward (negative) takes it farther.
+function wheel(notches) = let direction = ((notches < 0) ? -1 : 1) in map(
+  range(0, absolute(notches)),
+  notch => consoleLine($"player.signal mouse.wheel 0 {direction}")
+)
