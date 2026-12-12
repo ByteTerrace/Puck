@@ -245,6 +245,8 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
     private bool m_lockstepAtEntry;
     // Whether presentation was unbounded when the run began, which its end restores.
     private bool m_unboundedAtEntry;
+    // Whether the run presented unbounded, read at its end before the pacing it found is restored; the report names it.
+    private bool m_unboundedPlayed;
     private bool m_running;
     private bool m_requireSettledOpening;
     private string m_closingStamp = MeasurementState.Unknown;
@@ -1232,6 +1234,7 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
             m_closingStamp = ((reason is null) ? m_chapters[^1].SettledAtEnd! : MeasurementState.Stamp(state: measurement));
         }
         m_running = false;
+        m_unboundedPlayed = (pacing?.Pacing == PresentationPacing.Unbounded);
         pacing?.HoldMode(held: false);
         if (pacing?.UnboundedCapable == true) { pacing.SetUnbounded(unbounded: m_unboundedAtEntry); }
         m_deadline = 0L;
