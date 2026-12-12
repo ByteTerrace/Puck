@@ -676,8 +676,9 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
 
         return RenderGraphPackageOutcome.Drew;
     }
-    public int DispatchTurn => m_part is SdfWorldPackage.Parts.Views or SdfWorldPackage.Parts.ViewsFilter
-        ? m_decided.Tables!.CurrentSlot : -1;
+    /// <inheritdoc/>
+    /// <remarks>The view's shading and its filter, the instance's longest emissions.</remarks>
+    public bool EmitsApart => (m_part is SdfWorldPackage.Parts.Views or SdfWorldPackage.Parts.ViewsFilter);
 
     // Records what the frame's decision chose (Decide): only the recorder's own state, its own sets and the command buffer
     // change here, and the residency's staged tables and frame are only read, so the instance's passes emit side by side.

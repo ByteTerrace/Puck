@@ -46,9 +46,6 @@ public sealed class VulkanGpuBindings(IVulkanDeviceContext deviceContext, Vulkan
     /// <inheritdoc/>
     /// <remarks>Zero: each pool is a <c>VkDescriptorPool</c> of its own, never refused by a shared heap.</remarks>
     public long HeapReleaseRevision => 0L;
-    /// <inheritdoc/>
-    public Puck.Abstractions.Collections.ReferenceRevision CommandPublication(nint descriptorSetHandle) =>
-        Device.SetGroups.PublicationOf(descriptorSetHandle);
 
     /// <inheritdoc/>
     /// <remarks>A set of a group's layout is recorded under that group in the device's

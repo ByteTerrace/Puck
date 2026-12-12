@@ -3504,8 +3504,7 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   (gaps between measured submissions, which can also include presentation and waits). A joint interleaves several
   nodes' stages, so their overlapping spans count once. Each chapter counts dispatch and draw commands at graph
   submission, including each indirect command once. The summary divides these counts and instance records written
-  by recorded frames. `render.record.lists.kept`, `.rewritten` and `.unproven` split the attempts
-  to reuse a dispatch list into hits, fresh reusable recordings and recordings missing a proof.
+  by recorded frames.
   `render.record.handoffs` counts committed batches sent ahead of the next recording or emission join.
   The separate samples of completed work can include generated draws and a held view's last submission.
   `frames.allocatedBytesPerIteration` covers the process. `frameThread` reports the thread's own

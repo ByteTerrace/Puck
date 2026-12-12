@@ -358,21 +358,15 @@ most for the least risk, each with its check:
    the driver. A failed hand-off names the owner of each abandoned
    submission. Check the two-upload ring under pressure and collect the
    owner's name and queue breadcrumbs if a queued signal stops advancing.
-8. **Keep a closed dispatch list.** The cadence decision still owns whether
-   to render. For a pass that renders, renew leases, descriptors, the pass
-   block, barriers, timing and readbacks every time. Keep only its compute
-   commands. The slot fence guards reuse. The command stream itself must
-   compare equal, including pipeline and argument objects, descriptor
-   publications, offsets and pushed values. A recycled handle proves
-   nothing. On Vulkan every native descriptor update invalidates the
-   publication. Direct3D 12 binds volatile tables in a fixed heap.
-
-   The dispatch list is the only route to resubmission. Count commands
-   through the same ledger on a hit or a miss. Keep a separate list for
-   each turn of the tables within a frame slot, discard a failed recording
-   and record normally where a proof is unavailable. Compare eligible,
-   kept and rewritten lists, dispatch counts and pictures across slot
-   turns, a replaced feed, an edited program and device recovery.
+8. **Retain what a change of view leaves standing.** A view's shading and
+   its filter each record into a list of their own every frame
+   (`IRenderGraphPackageEmitter.EmitsApart`), on a lane beside the node's
+   others, so the runtime can hand the nodes before it to the queue while
+   it records (`RenderGraphRuntime.EmissionCut`). A closed list is never
+   submitted again: [the driver stops the queue](../upstream/nvidia-d3d12-resubmitted-list.md),
+   and recording one costs tens of microseconds on a worker. Read
+   `render.record.handoffs` and the queue's idle gap on both backends to
+   see what the hand-off buys.
 
    Reconfiguration runs between frames. `OutputRecords.Reconfigure` can
    use the displaced records as scratch because a reservation cannot

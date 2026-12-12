@@ -441,7 +441,7 @@ public sealed partial class RenderGraphRuntime {
         var producer = false;
         for (var job = 0; job < m_waveJobs.Count; job++) {
             var node = m_waveJobs[job].Node;
-            if (node.EmitLanes == 0 || !node.HasDispatchList) { continue; }
+            if (node.EmitLanes == 0 || !node.EmitsApart) { continue; }
             if (producer) { cut = job; }
             producer = true;
         }

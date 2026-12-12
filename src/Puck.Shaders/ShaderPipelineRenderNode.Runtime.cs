@@ -207,16 +207,8 @@ public sealed partial class ShaderPipelineRenderNode {
         public GpuImageLayout[]? PackageOutputLayouts;
         // The version an indirectly dispatched package pass reads its group counts from, or null.
         public string? PackageArguments;
-        public DispatchList?[][]? DispatchLists;
 
         public void Dispose(GpuDeviceServices gpu, IGpuDeviceContext device, Action<IDisposable?> later) {
-            if (DispatchLists is { } turns) {
-                foreach (var slots in turns) {
-                    if (slots is null) { continue; }
-                    foreach (var list in slots) { list?.Dispose(); }
-                }
-                DispatchLists = null;
-            }
             Package?.Dispose();
             Package = null;
             PackageFactory = null;

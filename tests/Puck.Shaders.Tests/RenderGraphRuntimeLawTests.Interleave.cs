@@ -59,7 +59,7 @@ public sealed partial class RenderGraphRuntimeLawTests {
         gpu.BatchSubmissions();
         using var jobs = new Puck.Hosting.Jobs.JobPool(new Puck.Hosting.Jobs.JobWorkers(requested: 2));
         var recorders = new Recorders { Jobs = jobs };
-        var view = new ViewPackage { DispatchTurn = 0, EmitTags = new() { [PackageView] = ViewTag, [Neighbour] = NeighbourTag } };
+        var view = new ViewPackage { EmitsApart = true, EmitTags = new() { [PackageView] = ViewTag, [Neighbour] = NeighbourTag } };
         recorders.Registry.Register(factory: view, package: RenderGraphPackageCatalog.SdfWorld);
         using var runtime = Runtime(gpu, recorders, Set(PackageInstance(), PackageInstance() with {
             Name = Neighbour, Reads = [new RenderGraphRead(Producer: PackageView)]
@@ -98,13 +98,11 @@ public sealed partial class RenderGraphRuntimeLawTests {
     }
 
     [Fact]
-    public void AClosedDispatchRunsInOrderAndFollowsTheCurrentArguments() {
+    public void AnEmissionApartRunsInOrderAndItsFramesAllocateNothing() {
         var gpu = new FakePipelineGpu { TracksQueueOrder = true };
         gpu.BatchSubmissions();
         var recorders = new Recorders();
-        using var module = gpu.Create(GpuShaderStage.Compute, ReadOnlyMemory<byte>.Empty);
-        using var pipeline = gpu.Create(module, new GpuComputePipelineDescription("view", [], null), default);
-        var view = new ViewPackage { Pipeline = pipeline, DispatchTurn = 0, EmitTags = new() { [PackageView] = ViewTag, [Neighbour] = NeighbourTag } };
+        var view = new ViewPackage { EmitsApart = true, EmitTags = new() { [PackageView] = ViewTag, [Neighbour] = NeighbourTag } };
         recorders.Registry.Register(factory: view, package: RenderGraphPackageCatalog.SdfWorld);
         using var runtime = Runtime(gpu, recorders, Set(PackageInstance(), PackageInstance() with {
             Name = Neighbour, Reads = [new RenderGraphRead(Producer: PackageView)]
@@ -112,16 +110,10 @@ public sealed partial class RenderGraphRuntimeLawTests {
         var frames = new Frames(runtime, [new(Height: 1, Instance: PackageView, Width: 1), new(Height: 1, Instance: Neighbour, Width: 1)],
             [new(Consumer: Neighbour, Height: 1, Producer: PackageView, Width: 1)]);
         frames.Settle();
-        for (var frame = 0; frame < 12; frame++) {
-            view.DispatchTurn = frame % 2;
-            _ = frames.Next();
-        }
+        frames.Next(12);
         gpu.Recording = true;
-        Check(offset: 0, recorded: false);
-        Check(offset: 100, recorded: true);
-        Check(offset: 0, recorded: false);
-        gpu.DescriptorRevision++;
-        Check(offset: 0, recorded: true);
+        Check(offset: 0);
+        Check(offset: 100);
 
         gpu.Recording = false;
         frames.Next(12);
@@ -133,11 +125,7 @@ public sealed partial class RenderGraphRuntimeLawTests {
             frames.Next(12);
         }));
 
-        gpu.Recording = true;
-        gpu.SupportsResubmission = false;
-        Check(offset: 0, recorded: true);
-
-        void Check(uint offset, bool recorded) {
+        void Check(uint offset) {
             view.Offset = offset;
             gpu.QueueOrder.Clear();
             gpu.Dispatches.Clear();
@@ -146,7 +134,7 @@ public sealed partial class RenderGraphRuntimeLawTests {
             var expected = new[] { ViewTag, NeighbourTag }.SelectMany(tag =>
                 Enumerable.Range(1, SdfWorldPackage.NativeFragment.Passes.Count).Select(stage => (tag, offset + (uint)stage)));
             Assert.Equal(expected, Tagged(gpu.QueueOrder).Select(at => gpu.QueueOrder[at]!.Value));
-            Assert.Equal(recorded, gpu.Dispatches.Any(command => command.X == ViewTag && command.Y == 2 + offset));
+            Assert.Contains(gpu.Dispatches, command => ((command.X == ViewTag) && (command.Y == (2 + offset))));
         }
     }
 

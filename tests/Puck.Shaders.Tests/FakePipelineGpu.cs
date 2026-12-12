@@ -479,10 +479,6 @@ internal sealed class FakePipelineGpu : IGpuDeviceContext,
         CopiedImages.Add(item: (sourceImageHandle, destinationImageHandle));
     }
 
-    public bool SupportsResubmission { get; set; } = true;
-    public long DescriptorRevision { get; set; }
-    public Puck.Abstractions.Collections.ReferenceRevision CommandPublication(nint descriptorSetHandle) =>
-        new(this, DescriptorRevision);
     public uint CopyRowAlignment => 1U;
 
     public void CopyBufferToImage(nint commandBufferHandle, nint bufferHandle, nint imageHandle, in GpuCopyFootprint footprint) =>

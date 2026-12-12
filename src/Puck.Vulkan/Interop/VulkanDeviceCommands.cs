@@ -205,14 +205,8 @@ public sealed unsafe class VulkanDeviceCommands {
     public readonly delegate* unmanaged[Cdecl]<nint, in VkDebugUtilsObjectNameInfoExt, VkResult> SetDebugUtilsObjectNameExt;
     /// <summary>The <c>vkUnmapMemory</c> entry point.</summary>
     public readonly delegate* unmanaged[Cdecl]<nint, nint, void> UnmapMemory;
-    private readonly delegate* unmanaged[Cdecl]<nint, uint, nint, uint, nint, void> m_updateDescriptorSets;
-    internal VulkanDescriptorSetGroups SetGroups { get; } = new();
-
-    // A native write invalidates executable lists that bound this set, even for an identical value.
-    internal void WriteDescriptor(VkWriteDescriptorSet* write) {
-        SetGroups.Invalidate(write->DstSet);
-        m_updateDescriptorSets(Handle, 1, (nint)write, 0, 0);
-    }
+    /// <summary>The <c>vkUpdateDescriptorSets</c> entry point.</summary>
+    public readonly delegate* unmanaged[Cdecl]<nint, uint, nint, uint, nint, void> UpdateDescriptorSets;
     /// <summary>The <c>vkWaitForFences</c> entry point.</summary>
     public readonly delegate* unmanaged[Cdecl]<nint, uint, in nint, uint, ulong, VkResult> WaitForFences;
     /// <summary>The <c>vkWaitForPresentKHR</c> entry point; <see langword="null"/> unless <c>VK_KHR_present_wait</c> is enabled.</summary>
@@ -618,7 +612,7 @@ public sealed unsafe class VulkanDeviceCommands {
             deviceHandle: deviceHandle,
             functionName: "vkUnmapMemory"u8
         ));
-        m_updateDescriptorSets = ((delegate* unmanaged[Cdecl]<nint, uint, nint, uint, nint, void>)procedures.ResolveDeviceProc(
+        UpdateDescriptorSets = ((delegate* unmanaged[Cdecl]<nint, uint, nint, uint, nint, void>)procedures.ResolveDeviceProc(
             deviceHandle: deviceHandle,
             functionName: "vkUpdateDescriptorSets"u8
         ));

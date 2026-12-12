@@ -262,10 +262,11 @@ public interface IRenderGraphPackageEmitter : IRenderGraphPackageRecorder {
     /// block, which the instance uploaded when the decision returned, no external reads and no leases to take.</summary>
     /// <param name="recording">The frame's command buffer, begun, with the pass's planned barriers recorded.</param>
     void Emit(in RenderGraphPackageRecording recording);
-    /// <summary>Gets the table ring turn for an emission consisting solely of compute pipeline and
-    /// set binds, pushed indices and direct or indirect dispatches through the recording's arguments.
-    /// The default keeps the emission in its ordinary run.</summary>
-    int DispatchTurn => -1;
+    /// <summary>Gets whether an emission that drew records into a command list of its own, which a lane begins, records
+    /// and ends beside the instance's other lanes, rather than in a run the instance's passes share. An instance with
+    /// such an emission joins no other instance's run, and the runtime may hand the instances before it to the queue
+    /// while it records. The default keeps the emission in its ordinary run.</summary>
+    bool EmitsApart => false;
     RenderGraphPackageOutcome IRenderGraphPackageRecorder.Record(in RenderGraphPackageRecording recording) {
         var outcome = Decide(recording: in recording);
 

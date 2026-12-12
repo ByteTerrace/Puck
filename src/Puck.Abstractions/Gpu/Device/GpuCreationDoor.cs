@@ -108,7 +108,6 @@ file sealed class DoorBindings(IGpuBindings inner, Func<ReleaseGate.Hold> hold, 
     public ulong MaxConstantBufferBytes => inner.MaxConstantBufferBytes;
     public ulong MaxStorageBufferBytes => inner.MaxStorageBufferBytes;
     public long HeapReleaseRevision => inner.HeapReleaseRevision;
-    public Collections.ReferenceRevision CommandPublication(nint descriptorSetHandle) => inner.CommandPublication(descriptorSetHandle);
 
     public nint AllocateSet(nint poolHandle, nint descriptorSetLayoutHandle, in GpuObjectName name) {
         using var held = Hold();

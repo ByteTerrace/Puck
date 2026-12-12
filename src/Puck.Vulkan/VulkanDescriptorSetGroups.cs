@@ -14,18 +14,7 @@ namespace Puck.Vulkan;
 public sealed class VulkanDescriptorSetGroups {
     private readonly ConcurrentDictionary<nint, uint> m_layouts = new();
     private readonly ConcurrentDictionary<nint, List<nint>> m_poolSets = new();
-    private sealed class Set(uint group) {
-        public readonly uint Group = group;
-        public long Revision;
-    }
-    private readonly ConcurrentDictionary<nint, Set> m_sets = new();
-
-    internal Puck.Abstractions.Collections.ReferenceRevision PublicationOf(nint handle) =>
-        m_sets.TryGetValue(handle, out var set) ? new(set, Volatile.Read(ref set.Revision)) : default;
-
-    internal void Invalidate(nint handle) {
-        if (m_sets.TryGetValue(handle, out var set)) { Interlocked.Increment(ref set.Revision); }
-    }
+    private readonly ConcurrentDictionary<nint, uint> m_sets = new();
 
     /// <summary>Gets the group sets recorded now, across every pool.</summary>
     public int LiveSets => m_sets.Count;
@@ -64,7 +53,7 @@ public sealed class VulkanDescriptorSetGroups {
             sets.Add(item: setHandle);
         }
 
-        m_sets[setHandle] = new Set(group);
+        m_sets[setHandle] = group;
     }
     /// <summary>Returns the group a set belongs to: the group of the layout it was allocated against, or 0.</summary>
     /// <param name="setHandle">The native <c>VkDescriptorSet</c> handle.</param>
@@ -73,7 +62,7 @@ public sealed class VulkanDescriptorSetGroups {
         key: setHandle,
         value: out var group
     )
-        ? group.Group
+        ? group
         : 0U);
     /// <summary>Forgets a pipeline's group set layouts, before they are destroyed.</summary>
     /// <param name="setLayoutHandles">The handles <see cref="AddLayouts"/> recorded.</param>

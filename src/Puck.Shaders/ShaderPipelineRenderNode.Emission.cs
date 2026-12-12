@@ -67,8 +67,9 @@ public sealed partial class ShaderPipelineRenderNode {
         public int PostCount;
         public int BlockStart;
         public int BlockLength;
+        // Whether the emission records into a list of its own, outside every run (QueueApart).
+        public bool Apart;
         // Whether the decision drew, so the recorder emits; otherwise only the pass's reads' barriers are recorded.
-        public int? DispatchTurn;
         public bool Emits;
         // Whether the frame's kernel counters are cleared ahead of this pass, the first the frame records.
         public bool ClearsCounters;
@@ -86,8 +87,8 @@ public sealed partial class ShaderPipelineRenderNode {
         public ulong SourceOffsetBytes;
         public ulong DestinationOffsetBytes;
     }
-    // A stretch of the frame's lists: a serial list (RunCount zero), or a run of emissions whose first lane continues the
-    // serial list before it.
+    // A stretch of the frame's lists: a serial list or an emission's own list (RunCount zero), or a run of emissions whose
+    // first lane continues the serial list before it.
     private readonly record struct FrameSegment(nint List, int Extra, int RunStart, int RunCount);
     // One lane's stages and the list it records them into and ends. A lane of the node's own run emits its emissions
     // First to First + Count - 1; a joint lane (ShaderPipelineRenderNode.Joint.cs) emits those stages of every member's
@@ -105,7 +106,6 @@ public sealed partial class ShaderPipelineRenderNode {
         public int Extra;
         // Whether the lane begins its list: a further list the walk took but did not begin, rather than the serial list
         // before the run, which the lane continues.
-        public DispatchList? Dispatch;
         public bool Begins;
         public bool Emitted;
         public long Ticks;
@@ -176,7 +176,7 @@ public sealed partial class ShaderPipelineRenderNode {
         m_emitOps.Clear();
         m_segments.Clear();
         m_emitBlockBytes = 0;
-        HasDispatchList = false;
+        EmitsApart = false;
         m_laneCount = 0;
         m_passesRecordedSerially = 0;
         m_serialList = command;
@@ -226,9 +226,13 @@ public sealed partial class ShaderPipelineRenderNode {
     }
     // Queues an emitter pass, decided by DecidePackage, into the run the walk is in, opening one after a serial list.
     private void QueueEmission(in PassEmission emission, IGpuBuffer? arguments) {
-        if (emission.DispatchTurn is { } turn) {
-            QueueDispatch(in emission, arguments, turn);
+        if (emission.Apart) {
+            QueueApart(arguments: arguments, emission: in emission);
             return;
+        }
+        // A run opens after a serial list, which an emission's own list is not.
+        if ((m_serialList == 0) && (m_segments[^1].RunCount == 0)) {
+            _ = SerialList(slot: m_open.Job.Slot);
         }
         if (m_serialList != 0) {
             var serial = m_segments[^1];
@@ -240,6 +244,32 @@ public sealed partial class ShaderPipelineRenderNode {
         m_emitArguments[m_emissions.Count] = arguments;
         m_emissions.Add(item: emission);
         m_segments[^1] = m_segments[^1] with { RunCount = (m_segments[^1].RunCount + 1) };
+    }
+    /// <summary>Gets whether the open frame's recording queued an emission into a list of its own
+    /// (<see cref="IRenderGraphPackageEmitter.EmitsApart"/>), so no joint holds the node's emissions.</summary>
+    internal bool EmitsApart { get; private set; }
+
+    // Queues an emission apart: one stage in a list of its own, which its lane begins, records and ends beside the
+    // node's other lanes. The serial list before it ends here, and whatever the walk records next opens another. A node
+    // with such a lane leaves no run to a joint (LeaveRunToJoint), which is what lets the runtime cut a wave at it
+    // (RenderGraphRuntime.EmissionCut).
+    private void QueueApart(in PassEmission emission, IGpuBuffer? arguments) {
+        var slot = m_open.Job.Slot;
+        var stage = m_emissions.Count;
+
+        EmitsApart = true;
+        if (m_serialList != 0) {
+            EndRecordedList(command: m_serialList);
+            m_serialList = 0;
+        }
+        ArrayCapacity.EnsureLength(array: ref m_emitArguments, required: (stage + 1));
+        m_emitArguments[stage] = arguments;
+        m_emissions.Add(item: emission);
+
+        var (list, extra) = TakeExtraList(slot: slot);
+
+        m_segments.Add(item: new FrameSegment(Extra: extra, List: list, RunCount: 0, RunStart: 0));
+        AddLane(begins: true, count: 1, extra: extra, first: stage, list: list, members: null, memberCount: 1);
     }
     // Reserves a pass block's copy for an emission. It holds whatever an earlier frame's block left: FillPassBlock
     // writes every byte of it before anything reads one.
@@ -292,8 +322,7 @@ public sealed partial class ShaderPipelineRenderNode {
         ApplyOutcome(outcome: outcome, pass: pass, slot: slot);
         pass.Drew = (outcome == RenderGraphPackageOutcome.Drew);
         QueueEmission(arguments: arguments, emission: emission with {
-            DispatchTurn = pass.Drew && emitter.DispatchTurn is >= 0 and var turn && m_gpu.Recorder.SupportsResubmission
-                ? turn % m_slots.Length : null,
+            Apart = (pass.Drew && emitter.EmitsApart),
             Emits = pass.Drew,
             PostCount = (m_emitOps.Count - preEnd),
             PostStart = preEnd,
@@ -350,7 +379,7 @@ public sealed partial class ShaderPipelineRenderNode {
         var total = 0L;
 
         foreach (var emission in m_emissions) {
-            if (emission.DispatchTurn is null) { total += m_passEmitTicks[emission.Pass]; }
+            if (!emission.Apart) { total += m_passEmitTicks[emission.Pass]; }
         }
 
         var target = Math.Max(val1: (total / budget), val2: MinLaneTicks);
@@ -397,7 +426,6 @@ public sealed partial class ShaderPipelineRenderNode {
 
         var lane = m_lanes[m_laneCount++];
 
-        lane.Dispatch = null;
         lane.First = first;
         lane.Count = count;
         lane.Members = members;
@@ -438,18 +466,6 @@ public sealed partial class ShaderPipelineRenderNode {
         held.Emitted = true;
 
         var started = Stopwatch.GetTimestamp();
-
-        if (held.Dispatch is { } dispatch) {
-            try {
-                EmitDispatch(held.First, dispatch);
-            } catch (Exception error) {
-                held.Error = ExceptionDispatchInfo.Capture(error);
-            } finally {
-                held.Dispatch = null;
-                held.Ticks = Stopwatch.GetTimestamp() - started;
-            }
-            return;
-        }
 
         if (held.Begins) {
             // A list the lane never began is not open, so neither an end below nor an abandonment touches it.

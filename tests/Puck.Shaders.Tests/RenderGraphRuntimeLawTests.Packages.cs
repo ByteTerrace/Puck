@@ -538,9 +538,9 @@ public sealed partial class RenderGraphRuntimeLawTests {
         // When set, each instance's recorders emit apart (IRenderGraphPackageEmitter), each emission one dispatch whose X is
         // its instance's tag and whose Y is its part's place in the fragment, counting from one.
         public Dictionary<string, uint>? EmitTags { get; set; }
-        public int DispatchTurn = -1;
+        // Whether each instance's second part emits into a list of its own (IRenderGraphPackageEmitter.EmitsApart).
+        public bool EmitsApart;
         public uint Offset;
-        public IGpuComputePipeline? Pipeline;
 
         public Dictionary<string, List<long>> AskedUnreadBy { get; } = [];
 
@@ -612,12 +612,8 @@ public sealed partial class RenderGraphRuntimeLawTests {
                 lock (owner.Parts) { owner.Parts.Add(item: part); }
                 return RenderGraphPackageOutcome.Drew;
             }
-            public int DispatchTurn => m_stage == 2 ? owner.DispatchTurn : -1;
+            public bool EmitsApart => ((m_stage == 2) && owner.EmitsApart);
             public void Emit(in RenderGraphPackageRecording recording) {
-                if (DispatchTurn >= 0 && owner.Pipeline is { } pipeline) {
-                    recording.Recorder.BindComputePipeline(recording.CommandBuffer, pipeline);
-                    recording.Recorder.BindDescriptorSet(recording.CommandBuffer, GpuBindPoint.Compute, pipeline.LayoutHandle, 0, descriptorSetHandle: 1);
-                }
                 recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: tag, groupCountY: m_stage + owner.Offset, groupCountZ: 1u);
             }
         }
