@@ -140,6 +140,15 @@ fast-forward before each fan-out.
 
 **Where things stand.** `pair-integration` is pushed with every finished lane
 merged, and every pair branch is caught up to it.
+- **First, the replay.** The last whole replay of the test worlds (523 of
+  them, every verdict and every authority reproduced) passed before the due
+  list's redesign and the nested-row chain landed; since then every root
+  validates, the solution builds clean and both backends boot clean, but the
+  replay of the head was stopped unfinished. Run
+  `puck test worlds/debug/*-tests.puck --reproduce --jobs 2` on the head
+  before any other work: the due list changed what a scheduled sweep skips,
+  and a moved recorded hash there is that correction, re-recorded (AGENTS.md
+  rule 4).
 - **Before any owner decision, the walkthrough (the owner's ruling).** Every
   change is landed first, then the owner walks the worlds with the lead; the
   calls held on [the owner's page](owner.md) (a rule decided over its
@@ -154,16 +163,42 @@ merged, and every pair branch is caught up to it.
     read by the observer, the arena fence, placement audiences, batch
     composition and mask invalidation; disclosure), scoped to the four
     consumers and the fence's shared judgement.
-- **Owed timing:** the three frame ports from the owner's
-  `optimize_shader_frame_rate` branch (an unlit tile's light clustering
-  skipped, wave folds in place of group atomics, adjacent identical draws as
-  one instanced command) are proved by counts (`mesh.folded` against
-  `mesh.commands`) and by clean boots on both backends, not yet by time: queue
-  them with `puck measure request --figures gpu-passes` over a gallery
-  benchmark route and drain it in a quiet window. The rest of that branch waits
-  on a piece-by-piece port judged against the bar at native resolution; its
-  profile change, mesh-detail and probe-cap constants, alpha snap and `precise`
-  removal are refused unless they return as authored settings.
+- **Owed timing for the frame ports.** Seven pieces of the owner's
+  `optimize_shader_frame_rate` branch are on the head, each rebuilt on the
+  current kernels so it changes no output: a fixed-grid floor's NTSC divisor
+  (`PresentationRate.SignalTolerance`); an unlit tile's light clustering
+  skipped (`sdfViewsUnlitTileLights`); wave folds in place of group atomics
+  (`Shared/wave-fold.hlsli`); adjacent identical draws as one instanced command
+  (`SdfMeshInstancedFlag`); the mesh pass's early-depth stage where nothing
+  discards (`SdfWorldPassRecorder.SolidMeshes`); the edge search only where a
+  program reads edges or inks; and the tint plane only where light comes
+  through tinted (`SdfVisibilityTintCarried`). They are proved by counts
+  (`world.counters sdf.residency`: `mesh.folded` against `mesh.commands`, 61%
+  of the gallery's shadow commands folded) and by clean boots on both backends
+  under validation, not yet by time: queue them with
+  `puck measure request --figures gpu-passes` over a gallery benchmark route
+  and drain it in a quiet window.
+- **What of that branch is left, worth porting, in this order** (each with its
+  numbers under [other frame-time findings](#other-frame-time-findings)): the
+  composite's split into a lean kernel for summarized sky and an indirect one
+  for every other sky tile, which carries the branch's stars and per-tile
+  culling of view-kind sky layers (the one fixed kernel whose registers bind;
+  a whole-frame lean variant was measured and spills); per-program shading
+  specializations (final-only, omit paints, omit layers); the small kernel
+  trims (history loads skipped at wider filter radii, a reflection air guard,
+  no probe reflection share where screen-space reflections cover everything,
+  two glass-reflection tiles a group, one cascade selection across
+  projections, an all-umbra early-out, and wave folds for the filter's edge
+  atomics and the probes' light culling); the copy a glass view still makes of
+  its whole picture; and a work-detail counting gate that reports zero demand
+  for the infinity views a frame cannot show. Ahead of all of them, though not
+  from that branch: `sdf-particles` spills 1,904 bytes a thread and each
+  specialized `sdf-glass` 496. Refused unless they return as authored
+  settings or a judged look change: the branch's RTX 4070 profile, coarser
+  mesh detail, the probe cap and AO pyramid shift, the alpha snap, the
+  `precise` removal, quarter-rate glossy shading and render-resolution air in
+  the composite. Its CPU sky projection is moot: the head's GPU sky pass
+  decides whether the sky changed.
 - **Filed for after them:** the audience fence's eleven review findings
   ([disclosure](disclosure.md)), four of which wait on the due list's
   redesign; the fence's timing ([verification debts](#verification-debts)); a
@@ -172,9 +207,14 @@ merged, and every pair branch is caught up to it.
   ([language and authoring](#language-and-authoring)); a flight sampled along a
   chord ([rigid bodies](#rigid-bodies-and-physics)).
 - **Remote branches left for the owner.** `lane/glass-extents` is held on
-  purpose (its commit says why); `optimize_shader_frame_rate` and
-  `lane/sfr-engine-quality` are the owner's measurement branches. Deleting a
-  branch with unmerged commits is the owner's.
+  purpose (its commit says why); `optimize_shader_frame_rate` stays until the
+  pieces above are ported, and `lane/sfr-engine-quality` is that branch plus a
+  local measurement commit. Deleting a branch with unmerged commits is the
+  owner's.
+- **Tooling on the lead machine.** Codex is at 0.177.3 and knows
+  `gpt-6.3-astra` ([the roster](../../.claude/skills/orchestration/references/models.md#codex-models));
+  update it from PowerShell, since its installer under Git Bash reaches Git's
+  GNU `tar`. Lanes may start sub-agents (the owner's ruling in AGENTS.md).
 - **Readings.** Each machine's baseline is [the wave's](wave.md#each-machines-first-moves);
   one machine's readings otherwise go in commits (AGENTS.md rule 9). Each
   device's bar is its profile in `worlds/standard/quality.puck`
