@@ -534,10 +534,16 @@ SdfMeshProbes sdfViewsProbesAt(SdfPixel p) {
     return probes;
 }
 
+#if defined(SDF_VIEWS_BINNED)
+static uint sdfWorkShareHits = 0u;
+static uint sdfWorkSlotFallbacks = 0u;
+static uint sdfWorkListScans = 0u;
+static uint sdfWorkScannedSlots = 0u;
+#endif
 // The share of the probes about one slot's receiver that see a traced light (sdfMeshLightVisibility), from the slot's
 // measured weight `allWeight` and occluded-light list (`first`, `stride`): `allWeight` for any light absent from the list,
 // and the listed UNORM16 share for one in it.
-float sdfViewsSlotLightVisibility(uint first, uint stride, uint lightIndex) {
+float sdfViewsSlotLightVisibility(uint first, uint stride, uint lightIndex, uint slot = 0u) {
     float allWeight = asfloat(SDF_CHECKED(sdfViewsProbeRecordBuffer, (first + (SdfViewsProbeLightsWeightWord * stride)), SdfGlassSiteProbeSlotRead));
 
     if (!(allWeight > 0.0)) {
@@ -547,6 +553,10 @@ float sdfViewsSlotLightVisibility(uint first, uint stride, uint lightIndex) {
         return allWeight;
     }
 
+#if defined(SDF_VIEWS_BINNED)
+    sdfWorkListScans++;
+    sdfWorkScannedSlots |= (1u << slot);
+#endif
     uint target = (lightIndex + 1u);
     float share = allWeight;
 
@@ -605,10 +615,12 @@ float sdfViewsLightVisibility(SdfMeshProbes probes, uint lightIndex, uint rank) 
 
             share += (weights[slot] * (float((pairWord >> shift) & 0xFFFFu) / 65535.0));
         }
+        sdfWorkShareHits++;
         return share;
     }
 #endif
     // One lookup body on both targets. A zero corner used to repeat a live slot with weight zero.
+    sdfWorkSlotFallbacks++;
     uint stride = ((single && (mix != 0u)) ? 1u : sdfViewsProbePlane());
 
     [loop] for (uint slot = 0u; (slot < (single ? 1u : 4u)); slot++) {
@@ -617,7 +629,7 @@ float sdfViewsLightVisibility(SdfMeshProbes probes, uint lightIndex, uint rank) 
         if (weight > 0.0) {
             uint record = (probes.baseRecord + (slot & 1u) + ((slot >> 1u) * sdfViewsProbeCells().x));
 
-            share += (weight * sdfViewsSlotLightVisibility(record, stride, lightIndex));
+            share += (weight * sdfViewsSlotLightVisibility(record, stride, lightIndex, slot));
         }
     }
     return share;

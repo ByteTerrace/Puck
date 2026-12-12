@@ -163,6 +163,16 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
 #if !defined(SDF_SURFACE_PASS) && !defined(SDF_VIEWS_FILTER_PASS)
     puckCountLights(sdfWorkLights, sdfWorkFaceLights, sdfWorkLightsWithoutResponse);
     puckCountShading(sdfWorkShadeOperations, sdfWorkEnvironmentLookups);
+#if defined(SDF_VIEWS_BINNED)
+    // A repeated scan revisits the same slot for another light at this pixel.
+    if (passGroup.workCounterRowDetail != 0u) {
+        uint repeated = (sdfWorkListScans - countbits(sdfWorkScannedSlots));
+
+        if (sdfWorkShareHits != 0u) { puckCountDetail(0u, sdfWorkShareHits, 0u, 0u, 0u, 0u); }
+        if (sdfWorkSlotFallbacks != 0u) { puckCountDetail(1u, sdfWorkSlotFallbacks, 0u, 0u, 0u, 0u); }
+        if (repeated != 0u) { puckCountDetail(2u, repeated, 0u, 0u, 0u, 0u); }
+    }
+#endif
 #endif
 }
 

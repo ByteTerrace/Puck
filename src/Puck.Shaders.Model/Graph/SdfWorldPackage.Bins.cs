@@ -106,10 +106,10 @@ public static partial class SdfWorldPackage {
     /// for the near cluster, <c>(offset, count)</c> for the far cluster, the depth split float bits, then four words of
     /// the analytic occluder mask. <c>SdfIsaHlsl</c> generates it as <c>SDF_SHADE_TILE_CLUSTER_WORDS</c>.</summary>
     public const uint ShadeTileClusterWords = 9;
-    /// <summary>The words of one tile's traced-light shares in the shade bins, after every tile's cluster headers: four
-    /// words of up to <see cref="ShadeTileSharedLights"/> packed 16-bit <c>(lightIndex + 1)</c> identifiers, then for each
-    /// cell of the four by four the tile's pixels blend, two UNORM16 shares a word for each of those lights in list order.
-    /// <c>SdfIsaHlsl</c> generates it as <c>SDF_SHADE_TILE_SHARE_WORDS</c>.</summary>
+    /// <summary>Each tile reserves four words for the packed identifiers used on pool overflow, then
+    /// sixteen cells of paired UNORM16 shares. A pooled light carries its one-based rank in bits 16 to 19
+    /// with bit 31 set. The untiled selection carries its own membership mask and ordered identifiers.
+    /// <c>SdfIsaHlsl</c> generates the size as <c>SDF_SHADE_TILE_SHARE_WORDS</c>.</summary>
     public const uint ShadeTileShareWords = (4 + (16 * (ShadeTileSharedLights / 2)));
     /// <summary>The most traced lights a tile's shares resolve (<see cref="ShadeTileShareWords"/>); a tile's walk reads any
     /// other traced light's share from its pixels' slots. <c>SdfIsaHlsl</c> generates it as

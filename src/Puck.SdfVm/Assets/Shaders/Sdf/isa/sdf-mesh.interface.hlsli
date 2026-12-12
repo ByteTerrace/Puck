@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-mesh' (sha256/c1be2c83eb677cd72461805d51a913c85fa2e5b6d64d4e640dacf21c84b947dc). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-mesh' (sha256/f14eacc1aaf36465b6ec45e5620ef3ce6b10a524325083e7f2d41343885c3d79). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_MESH
 #define PUCK_SHADER_INTERFACE_SDF_MESH
 
@@ -151,11 +151,10 @@ struct SdfMeshPass {
     [[vk::offset(3680)]] float4 thinViewer;
     [[vk::offset(3696)]] uint viewBase;
     [[vk::offset(3700)]] uint _pad3700;
-    [[vk::offset(3704)]] uint _pad3704;
-    [[vk::offset(3708)]] uint _pad3708;
+    [[vk::offset(3704)]] uint2 viewBlendLights;
     [[vk::offset(3712)]] float4 viewClip;
     [[vk::offset(3728)]] float3 viewForward;
-    [[vk::offset(3740)]] uint _pad3740;
+    [[vk::offset(3740)]] uint viewLightShares;
     [[vk::offset(3744)]] float3 viewPosition;
     [[vk::offset(3756)]] uint _pad3756;
     [[vk::offset(3760)]] float3 viewRight;

@@ -609,7 +609,17 @@ bool sdfLightNext(inout SdfLightWalk walk, out SdfLightSource light, uint sides)
         light.facing = (face ? record.SpotAxis : float3(0.0, 0.0, 0.0));
         light.index = (int)index;
 #if defined(SDF_VIEWS_BINNED)
-        if (walk.direct != 0u) { light.shareRank = ~0u; }
+        if (walk.direct != 0u) {
+            uint bit = (1u << (index & 31u));
+            uint preceding = (bit - 1u);
+            uint directionalMask = passGroup.directionalLightMask.x;
+            uint before = ((sides == SdfLightSidesDirectional) ? (preceding & directionalMask) : (preceding | directionalMask));
+            uint mask = passGroup.viewLightShares;
+
+            // Only an unpooled tile of a large view lacks ranks in its selection.
+            light.shareRank = ((tableCount > SDF_VIEWS_UNTILED_LIGHTS) ? ~0u :
+                (((mask & bit) != 0u) ? (1u + countbits(mask & before)) : 0u));
+        }
 #endif
         light.record = record;
         sdfWorkLights++;
