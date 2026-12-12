@@ -58,14 +58,12 @@ public sealed class SdfShadeKernels {
         Identity = IdentityOf(interpreter: Interpreter, programs: m_programs, variant: Variant);
     }
 
-    /// <summary>Returns the same request for other programs: the same running kernels and readiness bits.</summary>
-    /// <param name="programs">The admitted programs; duplicates by identity are ignored.</param>
-    /// <returns>The request.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="programs"/> is <see langword="null"/>.</exception>
-    public SdfShadeKernels With(IEnumerable<SdfShadeProgram> programs) {
-        ArgumentNullException.ThrowIfNull(programs);
-
-        return new SdfShadeKernels(from: this, programs: SdfShadeHlsl.Canonical(programs: programs));
+    // A hinted boot unit can inherit the request's proof only for a nonempty subset of its arms.
+    internal SdfShadeKernels Narrow(SdfShadeProgram[] programs) {
+        if (programs.Length == 0 || programs.Any(p => !m_programs.Contains(p))) {
+            throw new ArgumentException("A cached shade unit must hold a subset of the requested programs.", nameof(programs));
+        }
+        return new SdfShadeKernels(from: this, programs: programs);
     }
     /// <summary>Gets a name for status lines: the author name of the one program, or how many programs the request holds.</summary>
     public string Name => (m_programs.Length == 0) ? "plain" : (m_programs.Length == 1) ? m_programs[0].Name : string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{m_programs.Length} programs");

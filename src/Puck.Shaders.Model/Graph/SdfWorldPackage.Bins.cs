@@ -24,12 +24,10 @@ public static partial class SdfWorldPackage {
     /// (<see cref="ShadeTileClusterWords"/> words a tile) and each tile's traced-light shares
     /// (<see cref="ShadeTileShareWords"/> words a tile); then each view's light-index pool, as many words as the host fits
     /// it to (<see cref="ShaderPipelineCountBasis.ShadeLightPool"/>; <c>sdf-views-filter.hlsli</c> owns the
-    /// layout). The filter pass's recorder clears only each view's header, whose counts and pool cursor groups add to;
-    /// every other word is written before it is read. The filter pass writes a tile's program mask and bin whatever its
-    /// view shades; when the view shades finally (<c>worldFinalShadingMode</c>, uniform across the view), every group also
-    /// writes its tile's nine cluster words and all <see cref="ShadeTileShareWords"/> share words (each lane stores
-    /// one, <c>sdfViewsStoreTileShares</c>), and the binned views kernels read those only under the same condition; the
-    /// bins pass writes the tile list, and a pool word is read only through a range its tile's cluster words name.</summary>
+    /// layout). The recorder clears each view's counters. The filter writes each tile's program mask and bin.
+    /// For final shading it writes the cluster ranges, the occluder mask when needed and only the pairs of
+    /// shares named by a rank. Only an unpooled tile writes or reads the packed IDs. The bins pass writes
+    /// the tile list. The binned walk reads pool words only inside a cluster's published range.</summary>
     public const string ShadeTiles = "sdfShadeTiles";
     /// <summary>The shade bins as the filter pass (tile bins, counts and cluster light lists) and the bins pass (offsets
     /// and the tile list) write them.</summary>

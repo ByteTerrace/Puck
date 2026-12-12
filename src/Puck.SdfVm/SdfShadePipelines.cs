@@ -100,7 +100,7 @@ internal sealed class SdfShadePipelines : IDisposable {
                     bytecodes[index] = (kernels[index], bytecode);
                 }
             }
-            if (whole) { return (request.With(programs: held), bytecodes); }
+            if (whole) { return (request.Narrow(programs: held), bytecodes); }
         }
         return null;
     }

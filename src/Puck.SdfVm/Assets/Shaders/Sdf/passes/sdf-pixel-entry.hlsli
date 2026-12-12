@@ -164,7 +164,7 @@ void CSMain(uint3 id : SV_DispatchThreadID) {
     puckCountLights(sdfWorkLights, sdfWorkFaceLights, sdfWorkLightsWithoutResponse);
     puckCountShading(sdfWorkShadeOperations, sdfWorkEnvironmentLookups);
 #if defined(SDF_VIEWS_BINNED)
-    // A repeated scan revisits the same slot for another light at this pixel.
+    // Count only restarts from rank zero. A query continuing the merge keeps its cursor.
     if (passGroup.workCounterRowDetail != 0u) {
         uint repeated = (sdfWorkListScans - countbits(sdfWorkScannedSlots));
 

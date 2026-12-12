@@ -539,7 +539,47 @@ static uint sdfWorkShareHits = 0u;
 static uint sdfWorkSlotFallbacks = 0u;
 static uint sdfWorkListScans = 0u;
 static uint sdfWorkScannedSlots = 0u;
+// Low half: one four-bit cursor per corner, each at most SdfViewsProbeListedLights (12).
+// High half: the last target, saturated at the largest ID any slot can hold. The slot writer
+// merges the two stages in ascending order. Each invocation consumes one pixel's mix.
+static uint sdfViewsSlotCursors = 0u;
+#if !defined(SDF_SHADE_UNTILED) && !defined(SDF_VIEWS_OMIT_LIGHT_TILES)
+static uint sdfViewsUnpooledCursor = 0u;
 #endif
+#endif
+
+// Merge a run of increasing queries with a slot or an unpooled tile's sorted header. Leave
+// the cursor on the first entry the next query might need. A result's high half is the slot's
+// visibility or the header's one-based rank. The zero terminator exhausts the list.
+uint sdfViewsListFind(uint first, uint stride, uint target, bool header, inout uint cursor) {
+    uint count = SdfViewsProbeListedLights;
+#if defined(SDF_VIEWS_BINNED) && !defined(SDF_SHADE_UNTILED) && !defined(SDF_VIEWS_OMIT_LIGHT_TILES)
+    if (header) { count = SDF_SHADE_TILE_SHARED_LIGHTS; }
+#endif
+    [loop] while (cursor < count) {
+        uint entry;
+#if defined(SDF_VIEWS_BINNED) && !defined(SDF_SHADE_UNTILED) && !defined(SDF_VIEWS_OMIT_LIGHT_TILES)
+        if (header) {
+            uint pair = sdfShadeTiles[first + (cursor >> 1u)];
+
+            entry = (((cursor + 1u) << 16u) | ((pair >> ((cursor & 1u) * 16u)) & 0xFFFFu));
+        } else
+#endif
+        {
+            entry = SDF_CHECKED(sdfViewsProbeRecordBuffer, (first + ((SdfViewsProbeListedWord + cursor) * stride)), SdfGlassSiteProbeSlotRead);
+        }
+        uint id = (entry & 0xFFFFu);
+
+        if (id == 0u) {
+            cursor = count;
+            break;
+        }
+        if (id > target) { break; }
+        cursor++;
+        if (id == target) { return entry; }
+    }
+    return 0u;
+}
 // The share of the probes about one slot's receiver that see a traced light (sdfMeshLightVisibility), from the slot's
 // measured weight `allWeight` and occluded-light list (`first`, `stride`): `allWeight` for any light absent from the list,
 // and the listed UNORM16 share for one in it.
@@ -553,32 +593,24 @@ float sdfViewsSlotLightVisibility(uint first, uint stride, uint lightIndex, uint
         return allWeight;
     }
 
+    uint cursor = 0u;
 #if defined(SDF_VIEWS_BINNED)
-    sdfWorkListScans++;
-    sdfWorkScannedSlots |= (1u << slot);
-#endif
-    uint target = (lightIndex + 1u);
-    float share = allWeight;
+    uint shift = (slot * 4u);
 
-    [loop] for (uint rank = 0u; (rank < SdfViewsProbeListedLights); rank++) {
-        uint entry = SDF_CHECKED(sdfViewsProbeRecordBuffer, (first + ((SdfViewsProbeListedWord + rank) * stride)), SdfGlassSiteProbeSlotRead);
-        uint id = (entry & 0xFFFFu);
-
-        // The probe writer merges the two stages in ascending order.
-        if ((id == 0u) || (id > target)) {
-            break;
-        }
-        if (id == target) {
-            share = (float(entry >> 16u) / 65535.0);
-            break;
-        }
+    cursor = ((sdfViewsSlotCursors >> shift) & 15u);
+    if (cursor == 0u) {
+        sdfWorkListScans++;
+        sdfWorkScannedSlots |= (1u << slot);
     }
-
-    return share;
+#endif
+    uint entry = sdfViewsListFind(first, stride, lightIndex + 1u, false, cursor);
+#if defined(SDF_VIEWS_BINNED)
+    sdfViewsSlotCursors = ((sdfViewsSlotCursors & ~(15u << shift)) | (cursor << shift));
+#endif
+    return ((entry != 0u) ? (float(entry >> 16u) / 65535.0) : allWeight);
 }
-#if defined(SDF_VIEWS_BINNED) || defined(SDF_VIEWS_FILTER_PASS)
-// One-based rank in the filter's packed IDs. Only a selection without pool entries needs the
-// IDs at shading time. The pool stores this result beside the index.
+#if defined(SDF_VIEWS_FILTER_PASS)
+// The producer stores the one-based rank beside each pooled index.
 uint sdfViewsShareRank(uint4 ids, uint lightIndex) {
     uint target = (lightIndex + 1u);
     uint rank = 0u;
@@ -607,15 +639,26 @@ float sdfViewsLightVisibility(SdfMeshProbes probes, uint lightIndex, uint rank) 
     bool single = ((mix & 0x0FFFFFFFu) == 0u);
     float4 weights = sdfViewsBlendWeights(mix);
     float share = 0.0;
-#if !defined(SDF_VIEWS_OMIT_LIGHT_TILES)
-#if !defined(SDF_SHADE_UNTILED)
-    [branch] if (!single && (rank == ~0u)) {
-        uint first = probes.tileShares;
-        uint4 ids = uint4(sdfShadeTiles[first], sdfShadeTiles[first + 1u], sdfShadeTiles[first + 2u], sdfShadeTiles[first + 3u]);
+    // A side change or a change of part in a pool run can restart the ordered merge.
+    [branch] if (single || (rank == 0u) || (rank == ~0u)) {
+        uint target = (lightIndex + 1u);
 
-        rank = sdfViewsShareRank(ids, lightIndex);
-    }
+        if (target <= (sdfViewsSlotCursors >> 16u)) {
+            sdfViewsSlotCursors = 0u;
+#if !defined(SDF_SHADE_UNTILED) && !defined(SDF_VIEWS_OMIT_LIGHT_TILES)
+            sdfViewsUnpooledCursor = 0u;
 #endif
+        }
+        sdfViewsSlotCursors = ((sdfViewsSlotCursors & 0xFFFFu) | (min(target, 0xFFFFu) << 16u));
+#if !defined(SDF_SHADE_UNTILED) && !defined(SDF_VIEWS_OMIT_LIGHT_TILES)
+        // Pool exhaustion replaces the tile lists with the selection. Preserve the tile's
+        // rounded shares on the intersection, and the original slot precision everywhere else.
+        [branch] if (!single && (rank == ~0u)) {
+            rank = (sdfViewsListFind(probes.tileShares, 0u, target, true, sdfViewsUnpooledCursor) >> 16u);
+        }
+#endif
+    }
+#if !defined(SDF_VIEWS_OMIT_LIGHT_TILES)
     if (!single && (rank != 0u)) {
         uint pair = ((rank - 1u) >> 1u);
         uint shift = (16u * ((rank - 1u) & 1u));

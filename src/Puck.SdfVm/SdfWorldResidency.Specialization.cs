@@ -159,7 +159,11 @@ public sealed partial class SdfWorldResidency {
         var changed = false;
         var bindings = m_tables!.BindingsOf(frame);
         var view = (m_tables.DebugMode == 0) ? SdfShadeVariant.Final : SdfShadeVariant.Full;
-        if (m_tables.Lights.Count <= SdfViewLights.UntiledLights) { view |= SdfShadeVariant.Untiled; }
+        // A pending frame can start compilation while the preceding frame still owns the tables.
+        // Its authored lights give a lower bound. PrepareShade reconciles again after PackFaceLights.
+        if (frame.Lights.Count <= SdfViewLights.UntiledLights && m_tables.Lights.Count <= SdfViewLights.UntiledLights) {
+            view |= SdfShadeVariant.Untiled;
+        }
         var key = (frame.Program, frame.ShadePrograms, frame.ShadeDeclared, m_kernels, bindings, view, levers.Bins);
         if (m_shadeKey != key || !frame.ParticleProgramsStand(held: m_shadeParticles)) {
             m_shadeParticles = [.. frame.ParticlePrograms];

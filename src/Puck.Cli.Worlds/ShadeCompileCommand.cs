@@ -58,7 +58,8 @@ public static class ShadeCompileCommand {
 
                     Directory.CreateDirectory(programDirectory);
                     File.WriteAllText(Path.Combine(programDirectory, SdfShadeHlsl.FileName), IncludeOf(index));
-                    Console.WriteLine($"program={NameOf(index)} include={CliPaths.ToDisplay(Path.Combine(programDirectory, SdfShadeHlsl.FileName))}");
+                    var label = plain ? "plain" : $"{programs[index].Name} identity={programs[index].Identity}";
+                    Console.WriteLine($"program={label} include={CliPaths.ToDisplay(Path.Combine(programDirectory, SdfShadeHlsl.FileName))}");
                 }
                 return CliExit.Success;
             }
