@@ -371,9 +371,13 @@ rule "read-batch" {
 Once that many bindings have fired (a refused firing counts too) the sweep
 stops for this tick. Every binding after it keeps its latch exactly as it
 stood, as if the sweep hadn't reached it: an open edge stays held, and a Level
-binding fires on a later tick that reaches it. The due list keeps exactly the
-bindings the bound left due, so the next tick judges them and whatever else
-moved, never the whole sweep again. The work sheet prices the rule's firings,
+binding fires on a later tick that reaches it. The due list keeps the bindings
+the bound left and the bindings whose firing spent it, so the next tick meets
+them and whatever else moved, never the whole sweep again. A Level binding that
+stays open keeps spending the bound every tick, whether or not its firing still
+changes anything, and the due list counts it the same way: it meets the
+binding, which answers as fired without running once its firing has settled.
+The work sheet prices the rule's firings,
 and the writes it counts against an exclusive cell, at `maxFirings` instead of
 at the row's capacity; its checks are priced by change, or for every binding
 when one tick's firings can pass the bound and leave bindings waiting

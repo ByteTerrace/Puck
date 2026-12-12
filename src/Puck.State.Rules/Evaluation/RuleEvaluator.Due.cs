@@ -215,7 +215,7 @@ public sealed partial class RuleEvaluator {
     // The bodies a body sweep binds now, in ascending index order: the live bodies for `forEach: $bodies`, or the body
     // index each key of a body-binding iteration spells (RuleIteration.BindsBodies). An in-place sweep binds the same
     // keys through EachKeys, so the scheduled and the in-place sweep judge one set.
-    internal void CollectSweptBodies(CompiledRule rule, List<int> into) {
+    private void CollectSweptBodies(CompiledRule rule, List<int> into) {
         into.Clear();
         if (rule.Iteration is not { BindsBodies: true } iteration) {
             ((ILiveBodies)m_host).CollectLiveBodies(into: into);
