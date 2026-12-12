@@ -65,6 +65,19 @@ win comes from lowering quality, and a look changes only where it still meets
    old one in one paired request. The lanes own different passes, so one
    pair attributes each gain.
 
+**The leads the baselines gave, heaviest first.** Each has one owner; the
+readings behind them are in the commits that changed this list.
+
+| Lead | Where it shows | Owner |
+|---|---|---|
+| A walk never stops baking mesh tiers: the bake waits on memory promises and holds, tiers a store holds are baked again, and the frame pays in background GPU time, a mesh pass that grows with the backlog and a frame thread blocked on the GPU fence ([frame budget](frame-budget.md#open-steps), steps 3 and 11) | every machine; Ambertide, the highland and the moon most | lane `perf-bake-walk` |
+| The views pass: its light walk, then the quarter rate, which opens on a twentieth to a third of the view in motion where shade programs cover the picture (Ambertide, Lanternfray) and on most of it where they do not (Hearthlight) | every world | lane `perf-light-walk`, then a rate lane under [the lead's ruling](open-items.md#the-gallerys-per-pixel-cost-and-its-leads) |
+| The passes at output resolution: the composite is the RTX 2060's largest pass in Lanternfray, and the resolve follows | the two 1920 by 1080 machines | lane `perf-output-classes` |
+| The surface pass's shadow jobs | the highland, Undermoon | lane `perf-surface-jobs` |
+| The frame thread: the level-3 portals' recording (the view atlas), and allocation a frame | the gallery | unowned: the next free slot |
+| Ambertide's motion step, several milliseconds a tick while its armies move | the Steam Machine | unowned: the next free slot |
+| Instruments that mislead: `queue/untimed` is the idle remainder of a display period under vsync, so it is read only from uncapped runs; a chapter's `work` rows for the views bins stop once a route stands; the bake logs no line when a group finishes; `puck sweep`'s bake-counter and budget signals read sources that no longer exist | every reading | unowned: folded into the lane whose pass each one counts |
+
 **Helpers on the lead machine (owner).** The lead delegates as it sees fit
 under AGENTS.md's lane cap: Claude, Codex and Antigravity lanes write code, and
 Codex's Astra holds one continuous read-only session of the lead's own for
