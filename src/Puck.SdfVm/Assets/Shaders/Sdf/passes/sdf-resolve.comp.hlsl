@@ -610,18 +610,6 @@ struct SdfResolveTemporalResult {
     bool trail;
 };
 
-// A coherent wave shares the generation read. Mixed waves keep the addressed read on each participating lane.
-uint sdfResolveIdentityGeneration(uint identity) {
-    if (WaveActiveAllEqual(identity)) {
-        uint generation = 0u;
-        [branch] if (WaveIsFirstLane()) {
-            generation = sdfHistoryIdentityGeneration(identity);
-        }
-        return WaveReadLaneFirst(generation);
-    }
-    return sdfHistoryIdentityGeneration(identity);
-}
-
 // The temporal path: this frame's 3x3 samples joined by the history the pixel's motion reaches.
 SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render, float2 jitter, float3 airDirection, bool skyHalo) {
     SdfResolveTemporalResult result;
@@ -793,7 +781,10 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
                 // History written for a draw that has since vanished or whose slot a new draw took is never accepted.
                 uint historyGeneration = sdfHistoryGenerationOf(historyReceiver);
 
-                historyIdentityGeneration = sdfResolveIdentityGeneration(historyIdentity);
+                // Each lane reads its own draw's generation. A read the wave's first lane makes for the others is unsafe
+                // here: the accept below branches on the identity the read branches on, and the compiler then moves the
+                // wave's read into the first lane's own paths (the rendering skill's rule for a first-lane read).
+                historyIdentityGeneration = sdfHistoryIdentityGeneration(historyIdentity);
 
                 bool historyAlive = ((historyIdentity == 0u) ||
                     ((historyGeneration != 0u) && (historyIdentityGeneration == historyGeneration)));
@@ -1095,7 +1086,12 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
     }
     result.identity = centerIdentity;
     result.distance = centerT;
-    result.generation = ((reached && (centerIdentity == historyIdentity)) ? historyIdentityGeneration : sdfResolveIdentityGeneration(centerIdentity));
+    // A pixel that keeps the receiver its history named, as nearly every pixel of a still view does, stores the
+    // generation read for it above; only a pixel whose receiver changed reads its draw.
+    result.generation = historyIdentityGeneration;
+    [branch] if (!reached || (centerIdentity != historyIdentity)) {
+        result.generation = sdfHistoryIdentityGeneration(centerIdentity);
+    }
     result.coherent = (oneReceiver && (firstIdentity == centerIdentity) && (centerIdentity != 0u));
     // The settle mark: settled while the pixel stands still with its window whole, which is when the window shows what
     // shading the pixel's samples again would store; changing where a sample of its footprint shows a picture that
