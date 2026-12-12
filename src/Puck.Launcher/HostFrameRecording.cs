@@ -131,9 +131,6 @@ public readonly record struct HostFrameDistribution(double Mean, double P50, dou
 /// </summary>
 /// <remarks>The timeline writes on the host pump; a reader on that thread sees every completed iteration.</remarks>
 public sealed class HostFrameRecording {
-    /// <summary>Gets whether this throughput recording requests unbounded presentation while the timeline writes it.</summary>
-    public bool UnboundedPresentation { get; init; }
-
     /// <summary>The most iterations one recording holds.</summary>
     public const int MaxCapacity = (1 << 20);
 

@@ -3468,12 +3468,15 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   and whether that is `in-process` or `remote`. The profile is one of the report's conditions, so a comparison sets
   runs under different profiles apart.
 - **Pace.** The host normally follows the display. The run turns lockstep presentation off and
-  records that it did. `--uncapped` requests immediate presentation for the window and removes
-  the timer and refresh waits only while the measured route records (`settled required`).
-  Boot and warm-up stay paced. Closing or stopping the recording restores pacing in the same
-  window. An iteration without a present always waits. During the recording the graph counts
-  content rates by elapsed presentation time. The lighting and render scale budgets stand.
-  Device and swapchain backpressure still apply. The report gives `pacing` and `presentMode`.
+  records that it did. `--uncapped` boots the windowed World with `--unbounded-presentation`
+  (immediate presentation that begins paced) and removes the timer and refresh waits only while
+  the measured route records (`settled required`). Boot and warm-up stay paced, and the end of
+  the recording restores the mode that stood before it. An operator's World takes the same
+  flag from `puck_world_start`'s `unbounded` and switches the mode itself with `world.unbounded`,
+  which refuses while a run plays. An iteration without a present always waits. Unbounded, the
+  graph counts content rates by elapsed presentation time. The lighting and render scale
+  budgets stand. Device and swapchain backpressure still apply. The report gives `pacing` and
+  `presentMode`.
   `--timeout-seconds` (default 600) is the run's wall-time limit: a run that passes it, that `world.benchmark stop` ends,
   or whose World shuts down, drops its armed lines, lets go the controls its lines left held and writes a partial report
   that names the reason, lists every requested loop and marks each chapter ended, unfinished or unreached. The verb itself

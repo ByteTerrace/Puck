@@ -96,7 +96,13 @@ median and range, its share of the adapter's highest clock, and the adapter's ut
 ends, so the first readout after turning timing on may say it has too few readings), and `render-scale:` gives the world view's mode, grid
 and ceiling. Under vsync a driver lowers the clock until a light scene only just makes the frame interval, so a clock
 under 80% of the maximum means the milliseconds read high, and the line says so; with no adapter provider it says
-`unavailable` and why. The inspector's FPS and timing
+`unavailable` and why. A `presentation:` line then says how presentation was paced over the window (`unbounded`, `paced`
+or `changed-within-window`, from `PresentPacingControl.PacingSince`), and a paced or changed window that held an idle
+gap of a millisecond or more (its `idle-upper-bound`) adds one `!!` line, since the passes cost more for the frames after
+an idle gap and the window's means then mix two GPU states. Each pass row prints `median-submission` beside the mean
+per submission, a node's row in `summary` prints its median per presented frame, and a `queue-median` line follows the
+queue line; a mean far from its median is a window that held two states. `world.fps` names the same mode for its window.
+The inspector's FPS and timing
 rows follow that toggle. Timing starts off and creates no timestamp objects or
 commands until requested; dynamic resolution (see [Graphics options](#graphics-options))
 also requests them while it reads the views' GPU frame time, in which case the
@@ -2883,6 +2889,14 @@ followers as for a new occupant, which a `body.pose` teleport deliberately does
 not. The procedure is in
 the `puck-world` skill's
 [captures reference](../../.claude/skills/puck-world/references/running.md#tick-exact-debug-capture).
+
+`--unbounded-presentation` boots a window with immediate presentation that begins paced
+(`PresentPacingControl.UnboundedCapable`). `world.unbounded on|off` then removes or restores the present timer and the
+refresh wait
+(`PresentPacingControl.SetUnbounded`) while the World runs. It refuses on a window booted without the flag, naming how
+to boot one, and while a benchmark play holds the mode. A pass or tree timing at a pose is read with the switch on,
+since a paced queue idles between frames and the passes cost more for the frames after an idle gap.
+`puck_world_start` takes the flag as `unbounded`, with `windowed`.
 
 `world.flag <exhibit|near> [note…]` is a player's "this looks wrong" mark, for
 the gallery and anything else a document names by a token; `near` names the

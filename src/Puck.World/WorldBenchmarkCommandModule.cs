@@ -243,6 +243,8 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
     private int m_bootEnd;
     private long m_bootDropped;
     private bool m_lockstepAtEntry;
+    // Whether presentation was unbounded when the run began, which its end restores.
+    private bool m_unboundedAtEntry;
     private bool m_running;
     private bool m_requireSettledOpening;
     private string m_closingStamp = MeasurementState.Unknown;
@@ -875,6 +877,11 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
         m_lockstepAtEntry = (pacing?.TickLocked == true);
         // A run plays as a player takes it, so it establishes display pacing before its span and says what it found.
         pacing?.SetTickLocked(locked: false);
+        // The presentation mode is the run's for its span: a measured play in a window booted able to present unbounded
+        // plays so, any other play keeps the mode that stood, and the operator's world.unbounded refuses while it plays.
+        m_unboundedAtEntry = (pacing?.Unbounded == true);
+        if (m_requireSettledOpening && (pacing?.UnboundedCapable == true)) { pacing.SetUnbounded(unbounded: true); }
+        pacing?.HoldMode(held: true);
         // A run armed before the first tick starts from the boot image on ticks its caller chose, so its hashes compare
         // with another such run's; one armed later starts wherever the world stood.
         m_entry = string.Create(provider: CultureInfo.InvariantCulture, handler: $"{((script.CompletedTick == 0UL) ? "fresh" : "attached")}: armed at tick {script.CompletedTick}, first line at tick {firstTick}; lockstep {(m_lockstepAtEntry ? "was on and is off for the run" : "off")}");
@@ -886,7 +893,6 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
             m_recording = new HostFrameRecording(reserve: (HostFrameRecording.InitialStorage * loops), capacity: ((int)Math.Min(val1: ((long)HostFrameRecording.MaxCapacity), val2: ((((long)(lastTick - firstTick)) * 24L) + 8192L)))) {
                 Flags = () => ((pacing?.TickLocked == true) ? LockstepFlag : 0),
                 Ticks = () => script.PublishedTick,
-                UnboundedPresentation = (m_requireSettledOpening && (host?.BenchmarkUncapped == true)),
             };
             m_deadline = (frames.Time.GetTimestamp() + (timeout * frames.Time.TimestampFrequency));
             // The wall-time limit ends the run in a console drain, where its end may read the authority and arm the
@@ -1226,6 +1232,8 @@ public sealed partial class WorldBenchmarkCommandModule(WorldTickScript script, 
             m_closingStamp = ((reason is null) ? m_chapters[^1].SettledAtEnd! : MeasurementState.Stamp(state: measurement));
         }
         m_running = false;
+        pacing?.HoldMode(held: false);
+        if (pacing?.UnboundedCapable == true) { pacing.SetUnbounded(unbounded: m_unboundedAtEntry); }
         m_deadline = 0L;
         script.Ticked -= OnTicked;
         ReturnSeats();

@@ -76,8 +76,8 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         DefaultValueFactory = static _ => null,
         Description = "Override the swapchain presentation algorithm: vsync, mailbox, immediate, or adaptive. Absent uses the world document's host.presentMode.",
     };
-    var uncappedOption = new Option<bool>(name: "--benchmark-uncapped") {
-        Description = "Use immediate presentation and remove display pacing only while recording a measured benchmark (settled required).",
+    var unboundedOption = new Option<bool>(name: "--unbounded-presentation") {
+        Description = "Boot a window able to present unbounded: immediate presentation that begins paced, as a player's window is. world.unbounded on removes the present timer and the refresh wait while the World runs, so a reading of the frame's GPU work never sees the queue idle between frames, and a measured benchmark play does the same for its span. Requires a window with immediate presentation.",
     };
     var worldOption = new Option<string?>(name: "--world") {
         DefaultValueFactory = static _ => null,
@@ -324,7 +324,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         heightOption,
         listenOption,
         presentModeOption,
-        uncappedOption,
+        unboundedOption,
         recordingOption,
         storageConfigFileOption,
         updateConfigFileOption,
@@ -713,12 +713,12 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         presentationOverride: presentationOverride,
         listenOverride: parseResult.GetValue(option: listenOption)
     );
-    if (parseResult.GetValue(option: uncappedOption)) {
+    if (parseResult.GetValue(option: unboundedOption)) {
         if (hostSettings.Headless || hostSettings.Offscreen || (presentModeOverride is not (null or PresentMode.Immediate))) {
-            Console.Error.WriteLine(value: "--benchmark-uncapped requires a window with immediate presentation.");
+            Console.Error.WriteLine(value: "--unbounded-presentation requires a window with immediate presentation.");
             return 1;
         }
-        hostSettings = hostSettings with { PresentMode = PresentMode.Immediate, BenchmarkUncapped = true };
+        hostSettings = hostSettings with { PresentMode = PresentMode.Immediate, UnboundedCapable = true };
     }
     var unpaced = parseResult.GetValue(option: unpacedOption);
 

@@ -8,7 +8,9 @@ namespace Puck.World;
 /// <param name="FrameCount">The composed frames the window holds.</param>
 /// <param name="StalledSeconds">How long no frame has been composed, when that gap is a stall rather than a slow frame;
 /// 0 otherwise.</param>
-public readonly record struct FrameRateSummary(float AverageFps, float WorstFps, int FrameCount, float StalledSeconds) {
+/// <param name="SpanSeconds">How far back the window reaches from the reading instant: the composed frames it holds and
+/// the frame in progress; 0 when no frame was sampled.</param>
+public readonly record struct FrameRateSummary(float AverageFps, float WorstFps, int FrameCount, float StalledSeconds, float SpanSeconds = 0f) {
     /// <summary>Gets whether the renderer has stopped composing frames.</summary>
     public bool Stalled => (StalledSeconds > 0f);
 }
@@ -104,6 +106,7 @@ public sealed class FrameRateMonitor(TimeProvider? timeProvider = null) {
             return new FrameRateSummary(
                 AverageFps: 0f,
                 FrameCount: count,
+                SpanSeconds: (keptSeconds + pendingSeconds),
                 StalledSeconds: pendingSeconds,
                 WorstFps: (1f / pendingSeconds)
             );
@@ -118,6 +121,7 @@ public sealed class FrameRateMonitor(TimeProvider? timeProvider = null) {
         return new FrameRateSummary(
             AverageFps: (count / (keptSeconds + overrunSeconds)),
             FrameCount: count,
+            SpanSeconds: (keptSeconds + pendingSeconds),
             StalledSeconds: 0f,
             WorstFps: (1f / MathF.Max(
                 x: longestDelta,

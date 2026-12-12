@@ -535,7 +535,7 @@ public static partial class BenchmarkCommand {
                             ? new[] { "--federation-key-file", pair!.ClientKeyFile, "--federation-subject", pair.ClientSubject }
                             : ((parse.GetValue(options.Authentication) is { } signIn) ? new[] { "--authentication-config-file", Path.GetFullPath(path: signIn) } : []))),
                     .. jitter.Arguments(side: "client"),
-                    .. ((parse.GetValue(options.Uncapped) && (shape == WorldShape.Windowed)) ? new[] { "--benchmark-uncapped" } : [])],
+                    .. ((parse.GetValue(options.Uncapped) && (shape == WorldShape.Windowed)) ? new[] { "--unbounded-presentation" } : [])],
                 Backend = leg.Backend,
                 ExitAfterSeconds = WorldLaunch.Backstop(budget.Remaining),
                 Shape = shape,

@@ -68,8 +68,10 @@ public sealed record WorldHostSettings(
     /// pipeline with no window and no swapchain. One of the three predicates <c>Program.cs</c> branches boot-shape
     /// registration on.</summary>
     public bool Offscreen => (Presentation == WorldHostPresentation.Offscreen);
-    /// <summary>Gets whether a measured benchmark recording in this window requests unbounded presentation.</summary>
-    public bool BenchmarkUncapped { get; init; }
+    /// <summary>Gets whether this window boots able to present unbounded (<c>--unbounded-presentation</c>): immediate
+    /// presentation that begins paced; <c>world.unbounded</c>, and a measured benchmark play for its span, remove the present
+    /// timer and the refresh wait.</summary>
+    public bool UnboundedCapable { get; init; }
     /// <summary>The launcher present target: the boot Hz, or <see langword="null"/> for automatic display pacing (the
     /// <c>0</c>-means-automatic convention <see cref="Puck.Launcher.PresentPacingControl"/> uses).</summary>
     public double? TargetRenderRate => ((TargetHertz > 0.0)

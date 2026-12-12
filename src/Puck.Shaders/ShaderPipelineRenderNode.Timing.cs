@@ -17,6 +17,7 @@ public sealed partial class ShaderPipelineRenderNode {
     private long m_timingWindowAt = -1;
     private long m_timingSince;
     private int m_timingWindowFrames;
+    private double m_timingFrameMedian;
     private long m_timingRevision = -1;
     private bool m_timingEnabled;
     private long m_timingEpoch;
@@ -113,6 +114,11 @@ public sealed partial class ShaderPipelineRenderNode {
     /// <summary>Gets the number of render graph frames the latest <see cref="TimingsAt"/> window covered: the window's
     /// width, or fewer while the current graph's timing is younger than it.</summary>
     public int TimingWindowFrames => (HasCompletedTiming ? m_timingWindowFrames : 0);
+    /// <summary>Gets the median, over the latest <see cref="TimingsAt"/> window's frames, of the summed pass time the node's
+    /// submission took in each, a frame it did not render counting as zero: the middle of what the node cost a frame, where
+    /// the sum of its passes' <see cref="GpuPassTiming.PerFrameMs"/> is the mean. Valid after <see cref="TimingsAt"/>;
+    /// zero while it is empty.</summary>
+    public double TimingFrameMedianMilliseconds => (HasCompletedTiming ? m_timingFrameMedian : 0d);
     /// <summary>Gets how many timed submissions this node has read back, which moves with each one and never repeats.</summary>
     public long TimingFrames => m_timingFrames;
     /// <summary>Gets the summed pass time, in milliseconds, of the latest timed submission read back for the current graph,
@@ -345,6 +351,8 @@ public sealed partial class ShaderPipelineRenderNode {
         var first = Math.Max(val1: (last - TimingWindow + 1), val2: m_timingSince);
         var frames = (int)Math.Clamp(value: ((last - first) + 1), min: 1L, max: TimingWindow);
 
+        Span<double> samples = stackalloc double[TimingWindow];
+
         for (var pass = 0; pass < m_timings.Length; pass++) {
             var count = 0;
             var total = 0d;
@@ -353,20 +361,32 @@ public sealed partial class ShaderPipelineRenderNode {
             foreach (var (submission, sampled, milliseconds) in m_timingValues.AsSpan(pass * TimingWindow, TimingWindow)) {
                 if ((submission == 0) || (sampled < first) || (sampled > last)) { continue; }
                 total += milliseconds;
-                count++;
+                samples[count++] = milliseconds;
                 if ((longestFrame < 0L) || (milliseconds > longest)) {
                     longest = milliseconds;
                     longestFrame = sampled;
                 }
             }
+            samples[..count].Sort();
             m_timings[pass] = m_timings[pass] with {
                 Milliseconds = (count == 0 ? 0 : total / count),
                 Samples = count,
                 PerFrameMs = total / frames,
                 MaxMilliseconds = longest,
                 MaxFrame = longestFrame,
+                MedianMilliseconds = ((count == 0) ? 0d : Puck.Maths.OrderStatistics.Quantile(ascending: samples[..count], fraction: 0.5)),
             };
         }
+        // The node's whole-frame total over the window's frames, a frame it did not render counting as zero, as PerFrameMs does.
+        var rendered = 0;
+
+        foreach (var record in m_timingFrameRecords) {
+            if ((record.Submission != 0) && (record.Frame >= first) && (record.Frame <= last) && (rendered < frames)) { samples[rendered++] = record.PassMilliseconds; }
+        }
+        samples[..rendered].Sort();
+        samples[..rendered].CopyTo(destination: samples[(frames - rendered)..frames]);
+        samples[..(frames - rendered)].Clear();
+        m_timingFrameMedian = Puck.Maths.OrderStatistics.Quantile(ascending: samples[..frames], fraction: 0.5);
         m_timingWindowFrames = frames;
         m_timingWindowAt = frame;
     }

@@ -517,9 +517,9 @@ public sealed class WindowHostPresentation {
                             (window.Height > 0)
                         );
 
-                        // Commands can start or end a recording during this iteration. Latch the same decision for
+                        // A command or a measured play can switch the mode during this iteration. Latch the same decision for
                         // the frame's rate sources and the wait, restarting the grid as soon as pacing resumes.
-                        var throughput = (presents && !tickLocked && (m_timeline.Recording?.UnboundedPresentation == true));
+                        var throughput = (presents && !tickLocked && m_presentPacing.Unbounded);
                         if (timingChanged || (throughput != unbounded) || (m_presentPacing.Version != presentPacingVersion)) {
                             timingChanged = false;
                             presentPacingVersion = m_presentPacing.Version;
