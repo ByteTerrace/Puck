@@ -1053,7 +1053,8 @@ void CSMain(uint3 group : SV_GroupID, uint place : SV_GroupIndex) {
     if (place == 0u) { sdfGlassTileNeeded = 0u; }
     GroupMemoryBarrierWithGroupSync();
     // Bit 0: some pixel needs the glass image; bit 1: this dispatch shades some pixel.
-    if (slotted && covered && sdfGlassPixelNeeds(pixel, slot, gathers)) {
+    bool needsPixel = slotted && covered && sdfGlassPixelNeeds(pixel, slot, gathers);
+    if (needsPixel) {
         InterlockedOr(sdfGlassTileNeeded, 1u);
     }
     if (ownsPixel) {
@@ -1085,7 +1086,9 @@ void CSMain(uint3 group : SV_GroupID, uint place : SV_GroupIndex) {
         SdfMeshProbes probes = sdfMeshProbesNone();
         if (gathers) {
             probes = sdfViewsProbesAt(sdfPixelAt(worldView(), pixel, 0u));
-            puckCountDetail(SdfGlassSpatialPixelsDetail, probes.slotStride != 0u ? 1u : 0u, 0u, 0u, 0u, 0u);
+        }
+        if (needsPixel) {
+            puckCountDetail(SdfGlassSpatialPixelsDetail, probes.slotStride != 0u ? 1u : 0u, 1u, 0u, 0u, 0u);
         }
         sdfGlassPixel(pixel, slot, probes, tileLights, farReused, farLightWalks);
     }

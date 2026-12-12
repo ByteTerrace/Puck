@@ -32,6 +32,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     // counts each mirror ray, as a texel with its reads as steps, by what it answered, and the pixels it answers from them
     // with their re-aimed reads (SdfWorldPackage.ReflectionOutcomes).
     public IReadOnlyList<string> WorkDetails(in FrameContext context) => m_part switch {
+        SdfWorldPackage.Parts.Mesh => MeshDetails,
         SdfWorldPackage.Parts.Views => ViewDetails(),
         SdfWorldPackage.Parts.Surface => SurfaceDetails,
         SdfWorldPackage.Parts.ViewsProbes => ProbeDetails,
@@ -59,6 +60,9 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         return m_viewDetails;
     }
 
+    // The view's selection by level before instancing, with commands as steps and triangles as texels.
+    private static readonly string[] MeshDetails = Enumerable.Range(0, SdfKernelInterfaces.MeshLevelTriangleWords)
+        .Select(static level => $"level{level}").ToArray();
     // The surface pass's rate survey (SdfSurfaceRateDetail, sdf-views-rate.hlsli): the tiles it surveyed as steps and the hit
     // pixels that read the history as texels; then its occlusion jobs and its shadow jobs (SdfSurfaceAmbientDetail and
     // SdfSurfaceShadowDetail, sdf-surface-stage.hlsli): those a cell's representative took as steps and those a pixel no
@@ -1078,6 +1082,9 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
             RecordMeshPhase(commandBuffer: commandBuffer, phase: 1, pipeline: pipeline, recorder: recorder, selection: occlusion, set: set);
             recorder.EndRenderPass(commandBufferHandle: commandBuffer);
         }
+        if (target is not null && occlusion is { SurveysCoverage: true }) {
+            occlusion.RecordCoverage(commandBuffer: commandBuffer, pipeline: tables.OcclusionPipeline, recorder: recorder, set: m_occlusionSets[((meshSet * OcclusionSetsPerMesh) + 1)], target: target.ImageHandle);
+        }
     }
     // Writes a mesh set's tables and counters, stages the selection's draws into it and records the selection's first
     // step: the set and its two selection sets are one group's (meshSet), and `target` is the image the selection's second
@@ -1147,7 +1154,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
             tables.WriteMeshAccumulation(bound: ref bound[SdfWorldTables.MeshSetGlassSums], buffer: tables.DummyBuffer, set: occlusionSet);
             tables.WriteMeshBuffer(bound: ref bound[SdfWorldTables.MeshSetGlassTiles], buffer: tables.DummyBuffer, member: SdfWorldPackage.GlassTilesWritten, set: occlusionSet);
             occlusion.Bind(bound: bound, boundTarget: ref m_occlusionSetTargets[index], first: SdfWorldTables.MeshSetBuffers, set: occlusionSet, tables: tables,
-                target: ((twoPhase && (phase != 0) && (target is not null)) ? target.ImageViewHandle : tables.SampledFiller.ImageViewHandle));
+                target: (((twoPhase || occlusion.SurveysCoverage) && (phase != 0) && (target is not null)) ? target.ImageViewHandle : tables.SampledFiller.ImageViewHandle));
         }
         occlusion.RecordEarly(commandBuffer: recording.CommandBuffer, pipeline: tables.OcclusionPipeline, recorder: recording.Recorder, set: m_occlusionSets[(meshSet * OcclusionSetsPerMesh)]);
     }
