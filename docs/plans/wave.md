@@ -19,91 +19,71 @@ While it stands it overrides the partners' area ownership in
 The items below stay open work: a row a partner owns waits, or the lead takes
 it. The lead deletes this section when the owner ends the mode.
 
-**The goal.** The three focused worlds, the waystation
-(`worlds/debug/labs/waystation.puck`: rain, glass, lanterns at dusk), the
-highland (`worlds/debug/labs/highland.puck`: procedural ground, scatter and a
-far rim streamed to the horizon) and the moon (`worlds/moon`: a large curved
-world and another world in its sky), each meet the frame bar with room on all
-three machines, and the gallery, which stresses everything at once, follows. A
-world meets it when, settled and in motion at the highest quality on the
-machine's frame-bar profile:
-- 99 % of frames take under 16.7 ms;
-- the mean GPU frame takes at most about 13.3 ms, a fifth of the bar spare;
+**The goal (owner).** Every bar machine runs a quarter past its frame bar: a
+frame of 13.3 ms or less, which is 75 frames a second where the bar is 60,
+settled and in motion at the highest quality on the machine's frame-bar
+profile. Every concept world ([worlds/concept](../../worlds/concept/README.md):
+Ambertide, Hearthlight, Lanternfray and Undermoon), the gallery (the official
+world's `gallery-quick` and `gallery` routes) and the moon (`worlds/moon`)
+meet it on all three machines. A world meets it when, on its route:
+- 99 % of display-paced frames take under 16.7 ms;
+- the mean GPU frame takes at most 13.3 ms, and the route played uncapped
+  holds 75 frames a second;
 - the frame thread takes a few milliseconds an iteration;
 - host and device memory stay inside the profile's bars.
+
+The waystation (`worlds/debug/labs/waystation.puck`: rain, glass, lanterns at
+dusk) and the highland (`worlds/debug/labs/highland.puck`: procedural ground,
+scatter and a far rim streamed to the horizon) are the diagnostic worlds: each
+shows one family of cost plainly, so a win is read there first where it shows
+most, and the verdict is read in the worlds above.
 
 It takes whatever the cause needs: engine work, better `.puck`, or both. No
 win comes from lowering quality, and a look changes only where it still meets
 [the visual bar](../game/art/README.md#the-visual-bar).
 
 **The approach.**
-1. Benchmark routes for the highland and the moon, written by the lead as the
-   campaign's first step, so each focused world is measured the same way (the
-   waystation has `waystation-walk`).
-2. A baseline of each focused world on every machine, and the gallery once as
-   the reference.
+1. A benchmark route in every world the goal names, so each is measured the
+   same way; a concept world without one gets one.
+2. A baseline of each world on every machine.
 3. The loop: the largest cost, in the world that shows it most plainly, is
    rebuilt at its cause, structurally wherever the system's shape limits the
    engine ([AGENTS.md](../../AGENTS.md#how-the-engine-is-built)), and the win
    is read in that world on every machine.
-4. The gallery after a batch of wins, as the whole-system check, never as the
-   inner loop.
+4. Readings are batched: one build of a pushed commit serves every reading
+   taken at it, a batch of changes is read together, and a per-pass question
+   is a lever toggled in one World rather than a build pair. No machine waits
+   on another's reading, and no single cost holds every lane.
+5. Which of shading reused under motion and the view atlas comes first
+   ([the gallery's per-pixel cost](open-items.md#the-gallerys-per-pixel-cost-and-its-leads))
+   is the lead's call (owner), made from the baselines.
 
-**Helpers on the lead machine (owner).** Claude subagents, Codex and
-Antigravity give second opinions only: they read and review, and never edit,
-build, test or boot. Codex and Antigravity each keep one continuous session
-of the lead's own for the whole campaign
-([continuous second-opinion sessions](../../.claude/skills/orchestration/references/partner-launch.md#continuous-second-opinion-sessions)),
-so each holds the campaign's context without a fresh brief, reading a
-worktree the lead moves to the commit under review.
+**Helpers on the lead machine (owner).** The lead delegates as it sees fit
+under AGENTS.md's lane cap: Claude, Codex and Antigravity lanes write code, and
+Codex's Astra holds one continuous read-only session of the lead's own for
+design reads and reviews
+([continuous second-opinion sessions](../../.claude/skills/orchestration/references/partner-launch.md#continuous-second-opinion-sessions)).
 
 **Updates (owner).** The lead reports to the owner only when something needs
 the owner. When the owner asks a question, the lead answers, adjusts and
 carries on.
 
 **Roles.**
-- **The lead machine (RTX 4070) writes the campaign's code.** It changes code,
-  builds, tests, reads its own hardware first, and lands on
-  `pair-integration`. It develops on `pair-desktop-4070` and fast-forwards
-  `pair-integration` to it before asking for a reading, so every request
-  names a pushed integration commit.
-- **The RTX 2060 deduplicates the worlds' `.puck` code (owner).** On
-  `pair-desktop-2060` it abstracts designs repeated across the worlds into
-  standard library modules where they belong and optimizes the `.puck` code,
-  and the lead merges that branch like any other. It still answers benchmark
-  requests, with its own work set aside while a reading runs.
-- **The Steam Machine is a read-only researcher.** It changes no tracked file,
-  commits and pushes nothing, and starts no lanes or subagents. It builds only
-  what a request needs and runs only what a request names, so nothing of its
-  own can taint a reading. Between requests it reads the code and its own
-  reports and sends findings.
+- **The lead machine (RTX 4070) leads and lands.** It briefs the lanes, reads
+  its own hardware first, and lands on `pair-integration`. It develops on
+  `pair-desktop-4070` and fast-forwards `pair-integration` to it before asking
+  for a reading, so every request names a pushed integration commit.
+- **The partners bake and measure (owner).** The RTX 2060 and the Steam
+  Machine take the bakes, boots and benchmark legs the lead requests, so the
+  lead machine's GPU is not the campaign's bottleneck. Each sets its own work
+  aside while a request runs, and takes it up again between requests: the
+  RTX 2060 deduplicates the worlds' `.puck` code into the standard on
+  `pair-desktop-2060`, and the Steam Machine builds the concept worlds on
+  `pair-steam-machine` (each world's README holds its brief). Codex is
+  installed on both, and a partner runs a coding lane when the lead briefs
+  one.
 - **No player installs this session.** The partners measure Release builds
   from source at the requested commit, labelled developer builds.
-- **The Steam Machine builds the strategy worlds (owner).** The owner gave
-  that machine's session its own work beside the campaign: dedicated worlds, in
-  `.puck` alone, each a strategy genre with a shipped game as the benchmark to
-  measure against and an identity wholly its own. Hearthlight is the hex
-  turn-based one, with Civilization as its benchmark
-  ([worlds/concept/hearthlight](../../worlds/concept/hearthlight/README.md)). Ambertide is the
-  real-time one, with Tiberian Sun and Emperor: Battle for Dune as its
-  benchmark and their quality as its bar, built first as one slice at that bar
-  ([worlds/concept/ambertide](../../worlds/concept/ambertide/README.md)). It writes on
-  `pair-steam-machine`, engine fixes the world needs included, and the lead
-  merges it as any pair branch.
-- **The Steam Machine builds Undermoon (owner).** The owner gave that
-  machine's session a side-on exploration game as a dedicated world, apart
-  from the gallery: one cohesive zone of a few rooms, the Moth restyled for
-  it, one save point and one ability to unlock, with enemies, combat and
-  audio left for later ([worlds/concept/undermoon](../../worlds/concept/undermoon/README.md)).
-  Hollow Knight, Silksong, Metroid Dread and Ori are the benchmark for how it
-  moves, and Metroid Prime and Silksong for its mood; its look is Puck's own.
-  Its depth layers stand in one world, each a module in its own frame, so a
-  layer can later be another world. It holds 60 FPS on that machine at
-  1920×1080. The session fixes the engine gaps and design flaws the world
-  meets as it builds, and runs researchers, implementers and look critics at
-  its own discretion. While this work runs the Steam Machine answers no
-  benchmark request: the lead reads that machine's hardware when the session
-  ends.
 
 **A benchmark request** comes from the lead by message: an id (`perf-<n>`),
 one or two commits on `pair-integration`, the exact command, and what the

@@ -238,12 +238,12 @@ names, and the session names below are the last ones seen. Nothing in the
 plan depends on an earlier session: every lead works from this file and
 [the wave](wave.md).
 
-**This session (owner):** the lead machine writes the performance campaign's
-code, the RTX 2060 deduplicates and optimizes the worlds' `.puck` code on its
-own branch, and the Steam Machine is a read-only researcher that builds and
-runs only what the lead's benchmark requests name.
-[The wave](wave.md#this-session-the-performance-campaign) holds the protocol,
-which overrides the ownership and habits below while it stands.
+**This session (owner):** the three machines run the performance campaign.
+The lead machine leads and lands it, and the RTX 2060 and the Steam Machine
+bake and measure what the lead requests, each setting its own work aside while
+a request runs. [The wave](wave.md#this-session-the-performance-campaign)
+holds the goal, the roles and the request protocol, which override the
+ownership and habits below while it stands.
 
 | Session | Machine | Owns and use it for |
 |---|---|---|
@@ -412,10 +412,12 @@ size:
   as its terrain streams.
 
 Choices open with the owner. Put each to the owner before building it; none
-is decided:
+is decided, the first excepted:
 
 1. **The next effort: shading while the camera moves, or the view atlas.**
-   The owner was asked and has not answered.
+   The owner left the choice to the lead, which makes it from the
+   performance campaign's baselines
+   ([the wave](wave.md#this-session-the-performance-campaign)).
    - *Shading while the camera moves.* Views and its filter cost 5 to 7 ms
      in the gallery, the waystation and the highland, and the quarter rate
      opens only for a tile that holds still, so every walking frame shades
