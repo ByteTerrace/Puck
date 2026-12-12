@@ -39,23 +39,20 @@ public sealed partial class WorldBody {
         }
         return hash.Value;
     }
+    // The action state as the holders digest it: the register file's declaration, then the action track and the lanes'
+    // clocks, each the digest its holder hands out (cached while the section is unchanged), so a body whose action
+    // state did not move costs two cached reads.
     internal void AppendActionStateHash(ref ProbeHash hash) {
+        var writer = (DigestWriter ??= new Puck.Networking.WireWriter());
+        var work = default(SectionDigestWork);
+
         hash.Add(value: m_actionStateDeclarationDigest);
-        hash.Add(value: ((uint)ActionLaneCount));
-
-        for (var lane = 0; (lane < ActionLaneCount); lane++) {
-            hash.Add(value: Action.LaneLatch[lane]);
-            hash.Add(value: Action.LaneFactHeld[lane]);
-            hash.Add(value: Action.LaneFiredTick[lane]);
-            hash.Add(value: Action.LaneFiredTime[lane].Value);
-            var recency = LaneRecency(lane: lane);
-
-            hash.Add(value: ((uint)recency.Length));
-            for (var index = 0; (index < recency.Length); index++) {
-                hash.Add(value: recency[index]);
-            }
-        }
+        hash.Add(value: m_action.Digest<ContinuationSectionCodec<BodyActionSection>, Puck.Networking.WireWriter>(work: ref work, writer: writer));
+        hash.Add(value: m_laneRecency.Digest<ContinuationTableCodec<BodyLaneRecencySection, ulong>, Puck.Networking.WireWriter>(work: ref work, writer: writer));
     }
+    // The scratch a holder digest outside the continuation fold encodes into, one per thread.
+    [ThreadStatic]
+    private static Puck.Networking.WireWriter? DigestWriter;
     internal void AppendDurableStateDeclarations(List<(string Name, ActionStateKind Kind)> declarations) {
         foreach (var definition in m_actionStateDefinitions) {
             if (definition.Lifetime == ActionStateLifetime.Durable) {

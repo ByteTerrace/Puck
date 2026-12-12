@@ -54,28 +54,50 @@ public sealed partial class WorldPopulation {
         m_factDirtySlots.Clear();
         m_factAllSlotsDirty = false;
     }
+    // Where fact derivation last read the slots' moves, and the contact-field version it last scanned under.
+    private long m_factPlace = -1L;
+    private ulong m_factFieldVersion;
+    private readonly List<int> m_factMovedSlots = [];
+    private ulong m_factSampleCursor;
+
+    // The slots fact derivation compares: the ones written since its last read (every write to a pose, a motion
+    // section, a producer's stand-down, an occupant or an activity notes its slot), the ones marked dirty, and under
+    // checked notes a rotating sample of the rest, so a write that reached a fact without noting it heals within a
+    // bounded number of ticks. Every slot is compared on the first read, after a wholesale reset, and when the contact
+    // field moved: the gravity and support facts read it, and no slot notes its change. Ascending, so the derivation
+    // walks the slots in one order whatever wrote them.
     internal void CollectFactCandidateSlots(List<int> into, out bool fullScan) {
         into.Clear();
-        if (m_factAllSlotsDirty) {
+        _ = m_slotNotes.Publish();
+        m_factMovedSlots.Clear();
+
+        var moved = m_slotNotes.Versions.TryReadMoves(into: m_factMovedSlots, place: ref m_factPlace);
+
+        if (m_factAllSlotsDirty || !moved || (m_factFieldVersion != ContactFieldVersion)) {
             m_factAllSlotsDirty = false;
+            m_factFieldVersion = ContactFieldVersion;
             m_factDirtySlots.Clear();
             fullScan = true;
             return;
         }
         fullScan = false;
         m_factCandidateSet.Clear();
-        foreach (var index in m_awakeBodies) {
-            if (m_entries[index].Body is { Asleep: false }) {
-                m_factCandidateSet.Add(index: index);
-            }
+        foreach (var index in m_factMovedSlots) {
+            if (((uint)index) < ((uint)m_entries.Length)) { m_factCandidateSet.Add(index: index); }
         }
         foreach (var index in m_factDirtySlots.Members) {
             m_factCandidateSet.Add(index: index);
         }
         m_factDirtySlots.Clear();
+        if (m_slotNotes.Checked && (m_entries.Length > 0)) {
+            for (var sample = 0; (sample < 4); sample++) {
+                m_factCandidateSet.Add(index: (int)(m_factSampleCursor++ % (ulong)m_entries.Length));
+            }
+        }
         foreach (var index in m_factCandidateSet.Members) {
             into.Add(item: index);
         }
+        into.Sort();
     }
 
     /// <summary>Number of rigid bodies parked outside the tick's integration and contact work sets.</summary>

@@ -93,7 +93,6 @@ public sealed partial class WorldPersistence {
                     if (body is not null) {
                         hash.Add(value: ((uint)index));
                         body.AppendActionStateHash(hash: ref hash);
-                        WorldStateHashComposition.AppendIdentityRecords(hash: ref hash, identity: body.Profile);
                     }
                 }
 
