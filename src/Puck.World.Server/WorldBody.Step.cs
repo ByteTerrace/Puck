@@ -2080,8 +2080,11 @@ public sealed partial class WorldBody {
         return m_faceSlots;
     }
 
+    [NotSection(NotSectionKind.Derived)]
     private (int Active, int X, int Z) m_faceSlots = (-1, -1, -1);
+    [NotSection(NotSectionKind.Derived)]
     private CompiledBodyMotionProgram? m_faceSlotsFor;
+    [NotSection(NotSectionKind.Derived)]
     private CompiledActionStateSlot[]? m_faceSlotsAgainst;
 
     private void SnapYaw(ref BodyMotionScratch scratch, FixedQ4816 yaw) {

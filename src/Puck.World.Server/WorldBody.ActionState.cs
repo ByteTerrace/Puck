@@ -25,6 +25,7 @@ public sealed partial class WorldBody {
     // per-lane trigger runtime. The stored values are the arena's own, folded by the Arena component.
     // The declaration's digest is folded once, where the declaration is compiled (CompileActionState, its one writer):
     // the names are fixed for the declaration's life, so the hash folds no name per body per tick.
+    [NotSection(NotSectionKind.Derived)]
     private ulong m_actionStateDeclarationDigest = ActionStateDeclarationDigest(definitions: []);
 
     private static ulong ActionStateDeclarationDigest(CompiledActionStateSlot[] definitions) {
@@ -169,6 +170,7 @@ public sealed partial class WorldBody {
     // The version of the register writes' holder as the last drain left it (TakeDurableStateOutputs): a memo of this
     // process, never state. Zero is no holder's version, so a body drains at least once, and new register definitions
     // resize the holder, which moves its version.
+    [NotSection(NotSectionKind.Diagnostic)]
     private ulong m_registerWritesDrained;
 
     public WorldSubmittedInput TakeSubmittedInput() {
@@ -189,6 +191,7 @@ public sealed partial class WorldBody {
     }
     // The press instants the step's submission carried (NextIntent takes them as it takes the submission), which the
     // press triggers read: rewritten by every step before any trigger reads it, so no part of the body's continuation.
+    [NotSection(NotSectionKind.Scratch)]
     private WorldPressImage m_stepPresses;
 
     // Drops the staged press instants with the submission they arrived with.

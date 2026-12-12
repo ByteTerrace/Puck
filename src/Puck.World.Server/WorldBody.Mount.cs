@@ -6,6 +6,7 @@ public sealed partial class WorldBody {
     // The population index of the body this one rides, or -1. WorldEngagement.ResolveMounts derives it from the
     // participant's control set and the driven body's kit at the top of every tick, before any body advances, so no
     // checkpoint holds it: a restored authority derives the same value before its first step.
+    [NotSection(NotSectionKind.Binding)]
     private int m_mountIndex = -1;
 
     /// <summary>Gets the population index of the body this body rides, or <see langword="null"/> when it moves on its
@@ -23,6 +24,7 @@ public sealed partial class WorldBody {
 
     // The chair this body is held in, derived like m_mountIndex at the top of every tick from the participant's control
     // set and the document (WorldEngagement.ResolveMounts), so no checkpoint holds it.
+    [NotSection(NotSectionKind.Binding)]
     private WorldTabletopFrame.Chair? m_chair;
 
     /// <summary>Gets the chair the body sits in this tick, or <see langword="null"/> when it sits in none or in one

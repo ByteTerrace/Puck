@@ -4,7 +4,9 @@ using Puck.Physics.Motion;
 namespace Puck.World.Server;
 
 public sealed partial class WorldBody {
+    [NotSection(NotSectionKind.Configuration)]
     private SecondOrderDynamics m_followerSource;
+    [NotSection(NotSectionKind.Derived)]
     private SecondOrderStep m_localFollower;
 
     private SecondOrderStep FollowerStep(in FixedMotionDynamics dynamics, ulong ticks) {

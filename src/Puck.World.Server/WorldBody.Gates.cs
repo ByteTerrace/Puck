@@ -4,6 +4,7 @@ using Puck.World.Protocol;
 namespace Puck.World.Server;
 
 public sealed partial class WorldBody {
+    [NotSection(NotSectionKind.Derived)]
     private BodyGateReader? m_gateReader;
 
     // Compiler admission restricts these programs to action facts. No arena, binding, or expression can be read.

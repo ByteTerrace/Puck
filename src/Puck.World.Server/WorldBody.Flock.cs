@@ -6,9 +6,12 @@ namespace Puck.World.Server;
 
 public sealed partial class WorldBody {
     // Tick-local binding, rebuilt before Advance; no domain object or diagnostic counter belongs in a checkpoint.
+    [NotSection(NotSectionKind.Configuration)]
     private NavigationRuntime.Domain? m_flockMovementDomain;
 
+    [NotSection(NotSectionKind.Scratch)]
     internal bool FlockMotionChecked { get; private set; }
+    [NotSection(NotSectionKind.Scratch)]
     internal bool FlockMotionRefused { get; private set; }
 
     internal void SetFlockMovementDomain(NavigationRuntime.Domain? domain) {

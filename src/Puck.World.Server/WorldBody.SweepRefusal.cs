@@ -15,10 +15,13 @@ namespace Puck.World.Server;
 // and body.where carries the refusal while it holds.
 public sealed partial class WorldBody {
     // The refusal the body's most recent swept step met, or None when its last swept step was resolved.
+    [NotSection(NotSectionKind.Diagnostic)]
     private ContactRefusal m_sweepRefusal;
     // The refusal the population last narrated for this body, so each transition is reported once.
+    [NotSection(NotSectionKind.Diagnostic)]
     private ContactRefusal m_reportedSweepRefusal;
     // Whether any swept step this body took this tick was refused; the population clears it once the tick completes.
+    [NotSection(NotSectionKind.Diagnostic)]
     private bool m_sweepRefusedThisTick;
 
     /// <summary>Gets why this body's most recent swept step was refused, or <see cref="ContactRefusal.None"/> when it

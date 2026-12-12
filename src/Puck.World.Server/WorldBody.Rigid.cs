@@ -67,17 +67,27 @@ internal readonly record struct RigidSurfaceProbe(bool Refused, int Count, Fixed
 public sealed partial class WorldBody {
     // The persistent solver view TwoBodyHandle() maintains — allocated once, mutated in place every call, so steady-state
     // rigid contact allocates nothing.
+    [NotSection(NotSectionKind.Derived)]
     private FixedRigidBody? m_rigidHandle;
+    [NotSection(NotSectionKind.Scratch)]
     private readonly FixedBodyColliderVolume[] m_staticContactVolume = new FixedBodyColliderVolume[1];
     // The step the rigid solve is preparing: its engine ticks (zero when no step is prepared) and the body's state at its
     // start, which a refused sweep restores.
+    [NotSection(NotSectionKind.Scratch)]
     private ulong m_rigidStepTicks;
+    [NotSection(NotSectionKind.Scratch)]
     private ulong m_rigidLocalTicks;
+    [NotSection(NotSectionKind.Scratch)]
     private FixedQ4816 m_rigidClockRatio = FixedQ4816.One;
+    [NotSection(NotSectionKind.Scratch)]
     private FixedVector3 m_rigidStartPosition;
+    [NotSection(NotSectionKind.Scratch)]
     private FixedQuaternion m_rigidStartOrientation;
+    [NotSection(NotSectionKind.Scratch)]
     private FixedVector3 m_rigidStartVelocity;
+    [NotSection(NotSectionKind.Scratch)]
     private FixedVector3 m_rigidStartAngularVelocity;
+    [NotSection(NotSectionKind.Scratch)]
     private FixedVector3 m_rigidAcceleration;
 
     /// <summary>Gets whether this body's kit carries a <c>rigid</c> facet — a passive rigid entity the population's rigid

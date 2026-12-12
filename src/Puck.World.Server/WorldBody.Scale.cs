@@ -6,9 +6,11 @@ namespace Puck.World.Server;
 public sealed partial class WorldBody {
     // m_collider's volumes scaled by m_scale, or null while the scale is one and the kit's own volumes serve. Derived
     // wholly from those two fields, so it is rebuilt wherever either is written and never carried by a checkpoint.
+    [NotSection(NotSectionKind.Derived)]
     private FixedBodyColliderVolume[]? m_scaledColliderVolumes;
     // The enclosing sphere of the scaled volumes, derived with them in RescaleColliderVolumes, the one place either
     // input is written, so the per-tick broadphase reads it instead of taking three roots per volume per body.
+    [NotSection(NotSectionKind.Derived)]
     private FixedQ4816 m_broadphaseRadius;
 
     private FixedQ4816 MotionFactor(int input) => input switch {
@@ -24,6 +26,7 @@ public sealed partial class WorldBody {
     public FixedQ4816 BroadphaseRadius => m_broadphaseRadius;
     /// <summary>Gets how many times this body has derived <see cref="BroadphaseRadius"/>: once per write of its scale
     /// or collider, and never on a tick that writes neither.</summary>
+    [NotSection(NotSectionKind.Diagnostic)]
     public long BroadphaseRadiusComputations { get; private set; }
 
     /// <summary>Applies the reach factor selected by the motion program to an interaction radius.</summary>
@@ -35,6 +38,7 @@ public sealed partial class WorldBody {
     // How many halvings the growth search takes between the size held and the size asked for.
     private const int ClearanceSearchSteps = 4;
     // The candidate volumes the growth search asks about, reused from search to search; never read outside it.
+    [NotSection(NotSectionKind.Derived)]
     private FixedBodyColliderVolume[]? m_clearanceVolumes;
 
     /// <summary>Sets this body's live scale multiplier from its register, holding growth to the room about it. Shrinking

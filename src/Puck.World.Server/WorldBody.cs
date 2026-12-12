@@ -28,6 +28,7 @@ namespace Puck.World.Server;
 /// guards this state.
 /// </para>
 /// </remarks>
+[SectionOwner]
 public sealed partial class WorldBody {
     // The channel-vector ceiling every per-ordinal action-track array is sized to (see ChannelLimits). A binding
     // exists only at the ordinals a kit's Actions map resolves; every other ordinal's entry stays null/zero and is
@@ -46,10 +47,14 @@ public sealed partial class WorldBody {
     /// <summary>The engine backstop for a timed channel press, in seconds. A grant row may narrow it; a held live
     /// key/button has no timer.</summary>
     public const float MaxActionHoldSeconds = 60f;
+    [NotSection(NotSectionKind.Derived)]
     private CompiledBodyMotionProgram m_bodyMotionProgram;
+    [NotSection(NotSectionKind.Derived)]
     private bool m_usesLocalAttitude;
+    [NotSection(NotSectionKind.Derived)]
     private bool m_usesLocalTargetVelocity;
     // The construction-validated program table and the program this body executes.
+    [NotSection(NotSectionKind.Configuration)]
     private IReadOnlyDictionary<string, CompiledBodyMotionProgram> m_bodyMotionPrograms;
     // The input images that arrive and their routing, behind their write door (InputImages reads, InputImagesEdit
     // writes). Submitted and Producer are the two one-tick images below the tape, consumed by the next Advance so a
@@ -78,16 +83,21 @@ public sealed partial class WorldBody {
     private ref BodyInputImagesSection InputImagesEdit => ref m_inputImages.Write;
     private ref readonly BodyInputReadbacksSection InputReadbacks => ref m_inputReadbacks.Read;
     private ref BodyInputReadbacksSection InputReadbacksEdit => ref m_inputReadbacks.Write;
+    [NotSection(NotSectionKind.Configuration)]
     private FixedWorldCollider? m_collider;
     // The kit's rigid-dynamics facet, or null for a locomotion kit — see WorldBody.Rigid.cs. Non-null routes Advance
     // through the population's rigid solve instead of the grounded/free motion program entirely.
+    [NotSection(NotSectionKind.Configuration)]
     private FixedWorldRigid? m_rigid;
     // The kit's carry facet, or null for a kit that can never pick up a rigid body — see WorldBody.Carry.cs.
+    [NotSection(NotSectionKind.Configuration)]
     private FixedWorldCarry? m_carry;
     // The kit's inertial mass at scale one: what a locomotion body weighs held by a carrier.
+    [NotSection(NotSectionKind.Configuration)]
     private FixedQ4816 m_inertialMass;
     // The kit's tether facet, or null for a kit that carries no rope — see WorldBody.Tether.cs. Null makes
     // body.attach/body.detach/body.reel refuse by name; the runtime attach state is m_tether itself.
+    [NotSection(NotSectionKind.Configuration)]
     private FixedWorldTether? m_tetherFacet;
 
     // The world contact field this body solves its swept grounded position against (null before a population assigns
@@ -107,21 +117,27 @@ public sealed partial class WorldBody {
 
     private FixedQ4816 ContactUpTurnHalfRate => m_tuning.UpTurn.Contact;
 
+    [NotSection(NotSectionKind.Configuration)]
     private IContactField? m_contactField;
 
     // The population's live gravity field and this body's index into it, refreshed per Advance.
+    [NotSection(NotSectionKind.Binding)]
     private int m_entityIndex = -1;
 
+    [NotSection(NotSectionKind.Configuration)]
     private WorldGravityField? m_gravityField;
 
     // The last grounded Advance's standing witness for the world.contacts read-back.
+    [NotSection(NotSectionKind.Diagnostic)]
     private int m_lastContactCount;
+    [NotSection(NotSectionKind.Configuration)]
     private FixedQ4816 m_maxSmoothError;
     // world.contacts' obstruction witness — LATCHED, not a raw per-tick read (see UpdateObstructionWitness): the
     // last non-walkable push's normal, held across ticks while the body stays actively driven and hasn't moved
     // since, so a solver tick that happens not to re-register the push (fully depenetrated already, or a query
     // sitting exactly on a quantization boundary) can never flicker the witness back to "none" mid-obstruction.
     // Zero when nothing obstructs the body. Read-back only, exactly like m_lastContactCount above.
+    [NotSection(NotSectionKind.Diagnostic)]
     private FixedVector3 m_obstructionWitness;
     // How many more ENGINE ticks (FixedTickConversion.TicksPerSecond = 50400/s — the stepTicks unit every Advance
     // call decrements this by, NOT the 240Hz simulation-step counter world.wait/console echoes count in; one fixed
@@ -132,16 +148,20 @@ public sealed partial class WorldBody {
     // under SmoothUnionContact blending, which can drift in and out of the walkable classification for many
     // consecutive simulation steps while genuinely never clearing) so that noise can never flicker the witness.
     // Reset to the full window every time a fresh push actually lands.
+    [NotSection(NotSectionKind.Diagnostic)]
     private ulong m_obstructionWitnessGraceTicks;
     // The body position when m_obstructionWitness was last (re)latched — the reference point the "has it actually
     // moved clear" displacement check measures from.
+    [NotSection(NotSectionKind.Diagnostic)]
     private FixedVector3 m_obstructionWitnessPosition;
+    [NotSection(NotSectionKind.Configuration)]
     private RoleChannelOrdinals m_roleOrdinals;
 
     // The compiled locomotion feel. A seated player reads its live
     // profile's move/turn speed instead (that is what makes identity.motion real-time); a profileless stand-in falls back
     // to the tuning's speeds. Swapped in place by
     // RecompileKit when the body's kit row is retuned live (pose survives; only the compiled feel changes).
+    [NotSection(NotSectionKind.Configuration)]
     private FixedMotionTuning m_tuning;
     // Sampled fresh every tick, before this body's own Advance, from the population's field lattice at this body's
     // coupled cell — never captured/restored (see WorldBody.Transfer.cs's own remarks): a pure function of this
@@ -149,8 +169,10 @@ public sealed partial class WorldBody {
     // A point and the lattice's own frame normal (world +Y — the lattice carries no rotation of its own); the medium
     // hold's law projects displacement along the BODY's own resolved gravity-up, not this normal, so a tilted gravity
     // area's medium still measures depth correctly.
+    [NotSection(NotSectionKind.Configuration)]
     private FixedFieldSurface? m_mediumSurface;
 
+    [NotSection(NotSectionKind.Configuration)]
     private FixedQ4816 m_travelMultiplier = FixedQ4816.One;
 
     /// <summary>Installs the current region resistance, derived afresh before each motion step.</summary>
@@ -212,22 +234,31 @@ public sealed partial class WorldBody {
     // The per-channel action runtime: the compiled binding (null = unbound), its press latch and fact-edge memory (in
     // the Action section), and one recency clock per Recently-predicate instance. Named counters and timers live in the kit-wide action-state register file below.
     // A role ordinal never has a binding, so it is naturally inert here.
+    [NotSection(NotSectionKind.Configuration)]
     private readonly CompiledActionSpec?[] m_laneBindings = new CompiledActionSpec?[ActionLaneCount];
     // The lanes' Recently-gate clocks behind their write door, every lane's in lane order: a lane's clocks start at
     // m_laneRecencyStart[lane] and number its binding's recency facts. The layout is configuration, laid whenever the
     // bindings are set (LayoutLaneRecency).
     private readonly VersionedArray<ulong> m_laneRecency;
+    [NotSection(NotSectionKind.Derived)]
     private readonly int[] m_laneRecencyStart = new int[(ActionLaneCount + 1)];
+    [NotSection(NotSectionKind.Scratch)]
     private ulong[] m_laneRecencyScratch = [];
+    [NotSection(NotSectionKind.Configuration)]
     private CompiledActionStateSlot[] m_actionStateDefinitions = [];
 
     // Named counters and timers are stored in the arena's slot lanes, addressed by this body's own entity index —
     // the body holds the address, never the values.
+    [NotSection(NotSectionKind.Binding)]
     private WorldActionStateLane? m_stateLane;
 
+    [NotSection(NotSectionKind.Binding)]
     private int m_stateOrdinal = -1;
+    [NotSection(NotSectionKind.Diagnostic)]
     private long[] m_actionStateRequested = [];
+    [NotSection(NotSectionKind.Diagnostic)]
     private string[] m_actionStateLastWriter = [];
+    [NotSection(NotSectionKind.Diagnostic)]
     private string[] m_actionStateLastReason = [];
     // The durable register writes staged for the profile, one row per register, behind their write door.
     private readonly VersionedArray<WorldRegisterWriteImage> m_registerWrites;
@@ -237,6 +268,7 @@ public sealed partial class WorldBody {
     // The world's declared binary crossing threshold per ordinal, bound or not — resolved once from the world's
     // channel table at construction/recompile; the engage-channel probe and the previous-bit image read unbound
     // ordinals too.
+    [NotSection(NotSectionKind.Configuration)]
     private readonly FixedQ4816[] m_channelThresholds = new FixedQ4816[ActionLaneCount];
 
 
@@ -244,11 +276,14 @@ public sealed partial class WorldBody {
     // held-image overlay below composes a channel whether or not a kit binds an action to it. Resolved once from the
     // world's channel table at construction/recompile; an unpopulated slot defaults to Bipolar (ChannelShape's zero
     // value), the same fallback WorldServer uses for an undeclared ordinal.
+    [NotSection(NotSectionKind.Configuration)]
     private readonly ChannelShape[] m_channelShapes = new ChannelShape[ActionLaneCount];
+    [NotSection(NotSectionKind.Configuration)]
     private readonly bool[] m_roleChannels = new bool[ActionLaneCount];
     // How this tick's pose change should be presented — the snapshot's per-entity continuity hint. Hard teleports
     // (Warp/Face/Pose/SetBodyMotionProgram, and an over-ceiling Reconcile) write Teleport; a smoothed Reconcile writes Correction.
     // Last write wins within a tick; TakeContinuity consumes it at snapshot emit.
+    [NotSection(NotSectionKind.Scratch)]
     private EntityContinuity m_continuity = EntityContinuity.Continuous;
 
     /// <summary>Initializes a new instance of the <see cref="WorldBody"/> class under a compiled locomotion tuning,

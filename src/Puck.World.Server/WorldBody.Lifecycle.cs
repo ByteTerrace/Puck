@@ -1151,6 +1151,7 @@ public sealed partial class WorldBody {
         }
     }
     // The motion section's facts, kept beside the holder they were derived from.
+    [NotSection(NotSectionKind.Derived)]
     private readonly Derived<BodyMotionFacts> m_motionFacts = new();
     /// <summary>Gets the latched resolved obstruction normal — <see cref="FixedVector3.Zero"/> when nothing
     /// obstructs the body, a unit surface normal otherwise. A walkable push (the ground, a ramp) never sets this —
@@ -1181,6 +1182,7 @@ public sealed partial class WorldBody {
     /// <summary>Gets the profile this player is seated on — the live source of its move/turn speeds and look-invert (read
     /// every <see cref="Advance"/>, so an <c>identity.motion</c> edit is real-time) and the color the avatar renders. May be
     /// <see langword="null"/> before a profile is assigned, in which case the tuning's default rates apply.</summary>
+    [NotSection(NotSectionKind.Binding)]
     public WorldIdentity? Profile { get; set; }
     /// <summary>Gets what fills this entity's intent gaps between tape segments — the per-entity axis (the
     /// <c>body.control</c> verb's read/write). <see cref="IntentSource.Live"/> by default; see

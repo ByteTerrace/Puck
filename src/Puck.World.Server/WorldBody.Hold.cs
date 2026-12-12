@@ -6,6 +6,7 @@ using Puck.World.Protocol;
 namespace Puck.World.Server;
 
 public sealed partial class WorldBody {
+    [NotSection(NotSectionKind.Configuration)]
     private FixedBodyHoldList m_holds = FixedBodyHoldList.Empty;
 
     /// <summary>Gets the name of the hold this body currently holds, or <see langword="null"/> when nothing holds
@@ -127,8 +128,11 @@ public sealed partial class WorldBody {
     // A view derived from m_holds and m_actionStateDefinitions, both replaced whole and never written in place, so the
     // pair of references it was resolved against is its version. HoldSlots is its only reader and rebuilds it when
     // either reference has moved on, so no write of either can leave a stale slot behind.
+    [NotSection(NotSectionKind.Derived)]
     private HoldRowSlots[] m_holdSlots = [];
+    [NotSection(NotSectionKind.Derived)]
     private FixedBodyHoldList? m_holdSlotsFor;
+    [NotSection(NotSectionKind.Derived)]
     private CompiledActionStateSlot[]? m_holdSlotsAgainst;
 
     private ref readonly HoldRowSlots HoldSlots(int index) {
@@ -158,6 +162,7 @@ public sealed partial class WorldBody {
     // collider, a restore, a rebuilt field or another body's passes moves the stamp, and the memo empties. A field that
     // cannot stamp its answers keeps them only for the ResolveHold in progress, across which nothing moves a collider.
     // The memo never changes an answer, so it is no simulation state: checkpoints and replays ignore it.
+    [NotSection(NotSectionKind.Scratch)]
     private HoldCastMemo m_holdCasts;
 
     private struct HoldCastMemo {

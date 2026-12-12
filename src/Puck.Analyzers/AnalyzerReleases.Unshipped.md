@@ -22,6 +22,7 @@ OUTCOME004 | Puck.Outcomes | Error | OutcomeAnalyzer, [Documentation not provide
 DOOR001 | Puck.Door | Error | DoorAnalyzer, [Documentation not provided]
 DOOR002 | Puck.Door | Error | DoorAnalyzer, [Documentation not provided]
 DOOR003 | Puck.Door | Error | DoorAnalyzer, [Documentation not provided]
+DOOR004 | Puck.Door | Error | DoorAnalyzer, [Documentation not provided]
 DOOR005 | Puck.Door | Error | DoorAnalyzer, [Documentation not provided]
 WAIT001 | Puck.Waits | Warning | WaitAnalyzer, [Documentation not provided]
 PUCKFIELD001 | Puck.Field | Error | SdfFieldCatalogueGenerator, [Documentation not provided]

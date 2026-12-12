@@ -11,7 +11,9 @@ namespace Puck.World.Server;
 /// islands in the population. A change to any member wakes the whole island before its next solve.
 /// </summary>
 public sealed partial class WorldBody {
+    [NotSection(NotSectionKind.Binding)]
     private WorldPopulation? m_population;
+    [NotSection(NotSectionKind.Binding)]
     private int m_populationIndex;
 
     /// <summary>Gets the name of the kit row the body runs, or <see langword="null"/> for a body bound to no population.</summary>
@@ -62,6 +64,7 @@ public sealed partial class WorldBody {
     internal FixedVector3? SolvedGravity => TrySolvedGravity(out var acceleration) ? acceleration : null;
     // The population's ContactFieldVersion as of this body's last Advance (ordinary or deferred) — compared on the
     // next tick to decide whether the surface it sleeps against could now answer differently.
+    [NotSection(NotSectionKind.Binding)]
     private ulong m_lastContactFieldVersion;
 
     /// <summary>Gets a value indicating whether this body is asleep.</summary>

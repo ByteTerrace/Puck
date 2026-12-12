@@ -26,6 +26,9 @@ namespace Puck.Analyzers;
 /// rule reads the member called and its type arguments, never where a value came from.</item>
 /// <item><see cref="Door003MutableRecordSectionField"/>: a field of a <c>VersionedRecord&lt;T&gt;</c> section whose
 /// type is not unmanaged, <c>string</c>, a readonly struct of such fields, or an immutable array of them.</item>
+/// <item><see cref="Door004UnlabelledOwnerField"/>: an instance field of a type marked <c>Puck.State.SectionOwner</c>
+/// (a property's backing field included) that is neither a holder, the slot binding, nor labelled
+/// <c>Puck.State.NotSection</c> with what it is.</item>
 /// <item><see cref="Door005KeptWriteReference"/>: a <c>ref</c> local, a <c>ref</c> field or a <c>Span&lt;T&gt;</c> local
 /// initialised from a holder's write side, which would keep a writable reference alive past its statement.</item>
 /// </list>
@@ -68,6 +71,16 @@ public sealed class DoorAnalyzer : DiagnosticAnalyzer {
         isEnabledByDefault: true,
         description: "A VersionedRecord<T> section may carry references, which the compiler's readonly reference does not follow. Every field must be deeply immutable."
     );
+    /// <summary>DOOR004: a section owner declares a field that is neither a holder nor labelled.</summary>
+    public static readonly DiagnosticDescriptor Door004UnlabelledOwnerField = new(
+        id: "DOOR004",
+        title: "A section owner's field that is neither a holder nor labelled",
+        messageFormat: "'{0}.{1}' is a '{2}' on a [SectionOwner] type: keep it behind a holder, or label it [NotSection] with what it is (configuration, derived, scratch, diagnostic, binding, or a noting door)",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true,
+        description: "Every instance field of a section owner is continuation behind a holder, the binding its holders note through, or labelled as something a checkpoint neither hashes nor restores as state."
+    );
     /// <summary>DOOR005: a writable reference from a holder's write side is kept in a local or a field.</summary>
     public static readonly DiagnosticDescriptor Door005KeptWriteReference = new(
         id: "DOOR005",
@@ -88,6 +101,7 @@ public sealed class DoorAnalyzer : DiagnosticAnalyzer {
         Door001MutatingCallThroughReadSide,
         Door002ReinterpretingCall,
         Door003MutableRecordSectionField,
+        Door004UnlabelledOwnerField,
         Door005KeptWriteReference
     );
 
@@ -124,6 +138,10 @@ public sealed class DoorAnalyzer : DiagnosticAnalyzer {
             start.RegisterSymbolAction(
                 action: AnalyzeField,
                 symbolKinds: SymbolKind.Field
+            );
+            start.RegisterSymbolAction(
+                action: AnalyzeOwner,
+                symbolKinds: SymbolKind.NamedType
             );
         });
     }
@@ -341,6 +359,47 @@ public sealed class DoorAnalyzer : DiagnosticAnalyzer {
                 ));
             }
         }
+    }
+    // DOOR004: every instance field of a [SectionOwner] type, the backing fields of its properties included, is a holder,
+    // the slot binding, or labelled [NotSection] (on the field, or on the property it backs).
+    private static void AnalyzeOwner(SymbolAnalysisContext context) {
+        var type = ((INamedTypeSymbol)context.Symbol);
+
+        if (!HasAttribute(symbol: type, name: "SectionOwnerAttribute")) {
+            return;
+        }
+        foreach (var member in type.GetMembers()) {
+            if (member is IFieldSymbol field) {
+                AnalyzeOwnerField(context: context, field: field);
+            }
+        }
+    }
+    private static void AnalyzeOwnerField(SymbolAnalysisContext context, IFieldSymbol field) {
+        if (field.IsStatic || field.IsConst) {
+            return;
+        }
+        if (IsHolder(type: field.Type) || Is(type: field.Type, @namespace: StateNamespace, name: "SlotBinding")) {
+            return;
+        }
+        if (HasAttribute(symbol: field, name: "NotSectionAttribute") || ((field.AssociatedSymbol is { } property) && HasAttribute(symbol: property, name: "NotSectionAttribute"))) {
+            return;
+        }
+
+        var declared = (field.AssociatedSymbol ?? field);
+
+        context.ReportDiagnostic(diagnostic: Diagnostic.Create(
+            descriptor: Door004UnlabelledOwnerField,
+            location: (declared.Locations.IsEmpty ? Location.None : declared.Locations[0]),
+            messageArgs: [field.ContainingType.Name, declared.Name, field.Type.ToDisplayString(format: SymbolDisplayFormat.CSharpShortErrorMessageFormat)]
+        ));
+    }
+    private static bool HasAttribute(ISymbol symbol, string name) {
+        foreach (var attribute in symbol.GetAttributes()) {
+            if ((attribute.AttributeClass is { } type) && (type.Name == name) && (type.ContainingNamespace?.ToDisplayString() == StateNamespace)) {
+                return true;
+            }
+        }
+        return false;
     }
     private static bool IsImmutable(ITypeSymbol type, HashSet<ITypeSymbol> visiting) {
         if (type.IsUnmanagedType || (type.SpecialType == SpecialType.System_String)) {

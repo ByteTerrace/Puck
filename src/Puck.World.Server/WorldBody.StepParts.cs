@@ -50,6 +50,7 @@ public sealed partial class WorldBody {
 
     // Where this body reports to its population while a kit partition steps it: bound by the partition around the
     // body's step, so a wake or fact change lands in the partition's log and the population applies it at the join.
+    [NotSection(NotSectionKind.Scratch)]
     private WorldBodyStepLog? m_stepLog;
 
     internal void BindStepLog(WorldBodyStepLog? log) => m_stepLog = log;
@@ -57,8 +58,11 @@ public sealed partial class WorldBody {
     // The context button's probe for one tick (ArmEngageProbe) and the tick its rising edge last fired. Both are stamped
     // with the tick they belong to, so a body nothing armed this tick probes nothing without a reset pass, and neither is
     // part of the body's continuation: the tick that arms a probe reads its edge back.
+    [NotSection(NotSectionKind.Scratch)]
     private ulong m_engageProbeTick;
+    [NotSection(NotSectionKind.Scratch)]
     private int m_engageProbeOrdinal;
+    [NotSection(NotSectionKind.Scratch)]
     private ulong m_engagedTick;
 
     /// <summary>Arms the context-sensitive button (the RPG A-button) for this body's step on one tick: the step tests the
@@ -181,9 +185,12 @@ public sealed partial class WorldBody {
     // an ordinary step then. A body resolves an intent only on a tick whose pass found it could, so it never moves on
     // an observation the input runtime did not admit; TryBeginStep is the one reader and throws when no pass ran. Both
     // are rewritten by every pass before any step reads them, so they are no part of the body's continuation.
+    [NotSection(NotSectionKind.Scratch)]
     private ulong m_inputPassTick;
+    [NotSection(NotSectionKind.Scratch)]
     private bool m_inputPassSteps;
     // The engine ticks of the authority tick the pass ran on, which a press's instant is a share of.
+    [NotSection(NotSectionKind.Scratch)]
     private ulong m_inputPassTickTicks;
 
     /// <summary>Runs the body's part of a tick's input pass: decides whether the body takes an ordinary step this tick,
@@ -357,7 +364,9 @@ public sealed partial class WorldBody {
         ((ReadOnlySpan<bool>)Action.PendingPress).Contains(value: true));
     // The part of StepIsLocal the compiled kit decides, kept until a write of what it reads marks it stale: SetTuning
     // (holds), CopyChannelBindings, CompileActionState, and the facet assignments in the constructor and RecompileKit.
+    [NotSection(NotSectionKind.Derived)]
     private bool m_kitLocal;
+    [NotSection(NotSectionKind.Derived)]
     private bool m_kitLocalStale = true;
 
     private void MarkKitLocalStale() => m_kitLocalStale = true;

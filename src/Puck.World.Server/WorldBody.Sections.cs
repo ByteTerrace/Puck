@@ -9,10 +9,15 @@ namespace Puck.World.Server;
 // (WorldBody.Transfer.cs) projects the same sections into the destination's frame.
 public sealed partial class WorldBody {
     // Scratch a view assembles into, reused from one view to the next and shared with no capture.
+    [NotSection(NotSectionKind.Scratch)]
     private ulong[]? m_viewLaneRecency;
+    [NotSection(NotSectionKind.Scratch)]
     private ulong[]? m_viewMotionRecency;
+    [NotSection(NotSectionKind.Scratch)]
     private long[]? m_viewRegisters;
+    [NotSection(NotSectionKind.Scratch)]
     private WorldRigidContactSlot[]? m_viewContacts;
+    [NotSection(NotSectionKind.Scratch)]
     private WorldRegisterWriteImage[]? m_viewRegisterWrites;
 
     // The sections behind holders, one bit per WorldContinuationSectionKind: what HeldDigests digests and a fold's

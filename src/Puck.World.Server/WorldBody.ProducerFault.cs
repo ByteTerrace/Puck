@@ -10,6 +10,7 @@ namespace Puck.World.Server;
 // is a deterministic consequence of the document and its input, so a replay faults the same body on the same run.
 public sealed partial class WorldBody {
     // The fault the body's most recent producer run met, or null when that run completed.
+    [NotSection(NotSectionKind.Diagnostic)]
     private string? m_producerFault;
 
     /// <summary>Gets why this body's most recent producer run was refused (the producer, the exception's type and its

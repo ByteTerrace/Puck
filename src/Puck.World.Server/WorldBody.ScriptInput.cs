@@ -28,8 +28,10 @@ public sealed partial class WorldBody {
 
         if (replaced != ScriptActors) { m_scriptActors.Write = replaced; }
     }
+    [NotSection(NotSectionKind.Scratch)]
     private readonly Principal[] m_inputScriptActorScratch = new Principal[ActionLaneCount];
 
+    [NotSection(NotSectionKind.Scratch)]
     private List<Principal>? m_scriptActorScratch;
 
     // What the tick's input pass admitted for the input this body holds for its actors (AdmitBodyScripts): each timed
@@ -37,10 +39,15 @@ public sealed partial class WorldBody {
     // the pass's output, rewritten by every pass before the step that reads them (TryBeginStep refuses a step whose pass
     // did not run), so they are no part of the body's continuation; a mapping install re-addresses them for the rest of
     // the tick (InstallInputMapping).
+    [NotSection(NotSectionKind.Scratch)]
     private PlayerIntent m_scriptAccepted;
+    [NotSection(NotSectionKind.Scratch)]
     private int m_passTapeSlot = -1;
+    [NotSection(NotSectionKind.Scratch)]
     private Principal m_passTapeActor;
+    [NotSection(NotSectionKind.Scratch)]
     private PlayerIntent m_passTapeIntent;
+    [NotSection(NotSectionKind.Scratch)]
     private PlayerIntent m_passTapeAccepted;
 
     // Admits the input this body holds for its actors this tick: each actor's timed presses, and the front tape segment's

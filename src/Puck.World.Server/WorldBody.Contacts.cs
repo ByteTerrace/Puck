@@ -5,9 +5,11 @@ using Puck.World.Protocol;
 namespace Puck.World.Server;
 
 public sealed partial class WorldBody {
+    [NotSection(NotSectionKind.Diagnostic)]
     private FixedVector3? m_diagnosticManifoldPoint;
 
     /// <summary>The actual last analytic support solve, absent when ungrounded or not evaluated by that provider.</summary>
+    [NotSection(NotSectionKind.Diagnostic)]
     public ContactSupportWitness? DiagnosticSupport { get; private set; }
     /// <summary>The authored snap search reach, information only, never a diagnostic hover tolerance.</summary>
     public double DiagnosticSnapReach => ((double)GroundSnap);
