@@ -348,7 +348,8 @@ public static partial class RuleCompiler {
     }
     // A group decides when its members run: its trigger arms them, a staged cursor reaches a step only once the steps
     // before it commit, and a fixpoint pass repeats while any member's writes move. So a member deciding for an audience
-    // (CompiledRule.Audience) rests on the trigger, its locals and every member's reads, each binding on all of them.
+    // (CompiledRule.Audience) rests on the trigger, its locals and every member's decisions (RuleDataflow.CollectDecisions),
+    // each binding on all of them.
     private static void RequireMembersWithinAudience(int[] members, IReadOnlyList<CompiledRule> rules, CompiledGate trigger, CompiledRuleLocal[] locals, string name, RuleCompileContext context) {
         if (!Array.Exists(array: members, match: member => (rules[member].Audience is not null))) {
             return;
@@ -358,7 +359,7 @@ public static partial class RuleCompiler {
 
         RuleDataflow.CollectGate(gate: trigger, into: reads);
         foreach (var local in locals) { reads.AddRange(collection: local.Reads); }
-        foreach (var member in members) { rules[member].CollectReads(into: reads); }
+        foreach (var member in members) { RuleDataflow.CollectDecisions(catalog: context.Catalog, into: reads, rule: rules[member]); }
         foreach (var member in members) {
             rules[member].Audience?.Require(
                 context: context,

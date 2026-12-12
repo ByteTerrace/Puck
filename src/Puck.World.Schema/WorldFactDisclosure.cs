@@ -169,7 +169,7 @@ public static class WorldRuleDisclosure {
                 key.CollectReads(into: reads);
                 break;
             case IRuleEffect effect:
-                effect.CollectReads(into: reads);
+                RuleEffects.CollectReads(effects: [effect], into: reads);
                 effect.CollectWrites(into: reads);
                 break;
         }

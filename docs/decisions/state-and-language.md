@@ -2554,9 +2554,15 @@ a row family the binding of index `m` decides for member `m`. Everything that
 can change what a binding decides (whether it fires, when, and what it writes)
 counts:
 
-- the rule's own reads: its gate, locals and every branch of its effects, a
-  world rule's decision, a transform's kernel rows, the key set its sweep binds
-  and what chooses a bounded source's keys (an input sweep's owner);
+- the rule's own reads: the key set its sweep binds and what chooses a bounded
+  source's keys (an input sweep's owner), each live row's index, its locals,
+  its gate, every branch of its effects, a world rule's decision and a
+  transform's kernel rows;
+- every row a write door consults: a refusal that rests on what a row holds
+  tells the firing what it holds, so it is a read. An add's overflow, a text
+  edit's length, a mint past capacity or outside its domain, a remove of an
+  absent cell, an exhausted draw and a zone's move all consult their row; a
+  replacing write into a slot row's one cell consults nothing;
 - every ordered zone containing a read row's tokens, which decides who may see
   where a token lies;
 - every other binding's reads, when the bindings are coupled: under a firing
@@ -2566,41 +2572,70 @@ counts:
   trigger arms the members, a staged cursor reaches a step only once the steps
   before it commit, and a fixpoint pass repeats while any member's writes move.
 
-**The door: one scoped read set, one judgement.** `CompiledRule.CollectReads`
-is the one place a compiled rule's reads are produced, and each read carries
-the scope of the bindings that make it: `CellAccess.Member` is the family index
-of the only bindings that make the read, or -1 for any binding
-(`CellAccess.ReachedBy`). The scope is set where the read is compiled, by the
-compiled fact that makes it: a family member the binding's own key selects
-(`LiveRow`), a swept member's key set, and the member a member operand's
-binding selects (`MemberOperand`). Every analysis of the rule derives from this
-set: its schedule and due list (`RuleSchedule`, `RuleResponse`), a search
-judge's member scope (`RuleDataflow.InScope`), transform disclosure
-(`SettleDisclosure`), the world's outcome disclosure (`WorldRuleDisclosure`)
-and the audience. `RuleAudience.Resolve` resolves the audience once, kept on
+**The door: one walk of the compiled form, one judgement.** What a binding
+consults is read off the same compiled rule the evaluator runs, by one walk,
+`RuleDataflow.CollectDecisions`: the rule's reads (`CompiledRule.CollectReads`)
+and every row its effects write, less the writes the row's shape proves blind
+(`RuleDataflow.IsBlindWrite`). The reads are themselves one walk over the parts
+the evaluator runs, in its order. `CompiledRule.CollectControls` takes the
+sweep's key set, the bounded source, every live row index in
+`ZoneTable.References` (the list `RuleEvaluator.RowsSelected` resolves before
+the gate, whatever the folded programs still spell), the locals and the gate.
+`CompiledRule.EffectArms` lists every root effect of every branch, a world
+rule's decision options included, and the one effect walk reads each
+(`RuleEffects.CollectReads`). The walk owns what the evaluator resolves around
+a fact rather than what the fact names. For every operand it takes each
+declared address (`IRuleOperand.Addresses`) unscoped, since the reader resolves
+every address for every binding before the operand runs
+(`RuleDataflow.CollectOperand`). For every effect at every depth it takes the
+declared sources, the value source, and an addressed destination's live key
+and live row index. A fact names only the reads its own body makes. The
+transform compiler checks its resolved record against the firing's disclosure
+walk (`ArenaTransforms.CollectAccesses`): a row the resolution writes that the
+walk leaves out stops the compile, and every row the walk writes is the
+effect's write.
+
+Each access carries the scope of the bindings that make it:
+`CellAccess.Member` is the family index of the only bindings that make it, or
+-1 for any binding (`CellAccess.ReachedBy`). Only the places where the
+evaluator selects by the binding narrow it: a family member the binding's own
+key selects (`LiveRow`), a swept member's key set, and the body of the member a
+member operand's binding selects (`MemberOperand`). An access at a family index
+the rule's sweep never binds is never made, and the walk drops it
+(`CompiledRule.Binds`). Every analysis of the rule reads this walk: its
+schedule and due list (`RuleSchedule`, `RuleResponse`), a search judge's member
+scope (`RuleDataflow.InScope`), transform disclosure (`SettleDisclosure`, which
+keeps a scoped access its binding's alone whatever reaches it), the world's
+outcome disclosure (`WorldRuleDisclosure`) and the audience.
+
+`RuleAudience.Resolve` resolves the audience once, kept on
 `CompiledRule.Audience`, into binding classes: one for a row audience, one per
 family index the sweep binds for a family (`AudienceUnknown` when the family
 lacks one, or the rule sweeps no family). `RuleAudience.Require` is the one
-judgement: each read meets the binding classes its scope reaches (all of them
-when its scope is any, or when the bindings are coupled; the one of its index
-otherwise; none when no binding has its index, since such a read is never
-made), and its row and every ordered zone containing its tokens must have a
-declared policy enclosing that class's readers (`StateVisibility.Encloses`),
-or the compiler refuses `ReadsPastAudience`. The rule compiler calls it over
-the rule's own reads once any extension has added its branches, coupled under
-a firing ceiling; the group compiler (`RuleCompiler.CompileGroups`) calls it
-for each member that declares an audience over the trigger, its locals and
-every member's reads, coupled.
+judgement. Each access meets the binding classes its scope reaches: all of them
+when its scope is any or the bindings are coupled, otherwise the one class of
+its index. Its row and every ordered zone containing its tokens must have a
+declared policy enclosing that class's readers (`StateVisibility.Encloses`), or
+the compiler refuses `ReadsPastAudience`. The rule compiler calls it once any
+extension has added its branches, coupled under a firing ceiling. The group
+compiler (`RuleCompiler.CompileGroups`) calls it, coupled, for each member that
+declares an audience, over the trigger, its locals and every member's
+decisions.
 
-**Why it cannot be bypassed.** The evaluator reads state only through compiled
-facts, and each fact names its reads in `CollectReads`, the set the schedule
-rests on: a read left out of it would also leave the rule asleep when that row
-moves. Nothing outside the set reinterprets a read's scope, so a literal or
-computed index into the swept family carries none and meets every binding. A
-resolved transform carries no placeholder for a live end (`ArenaTransform`
-holds -1 there, and the firing's binding supplies the row), so no walk of it,
-the arena's disclosure check, a fixed-read analysis or a price included, counts
-one member as read or written by every binding.
+**Why it cannot be bypassed.** Composition, addresses, sources, destinations,
+consulted writes and scope are taken from the shapes the evaluator dispatches
+on, not from what each fact chooses to list. A fact cannot leave out an address
+the reader resolves for it, an effect cannot leave out its key, its live row or
+a value it declares, and no effect's write escapes, since writes are already
+named for the schedule, the search and the disclosure walks. A composite cannot
+hide an arm the walk descends, a folded program cannot hide a selection the
+evaluator still makes, and no fact can narrow a read to one member except where
+the evaluator selects by the binding. Nothing outside the walk reinterprets a
+scope, so a literal or computed index into the swept family carries none and
+meets every binding. A resolved transform carries no placeholder for a live end
+(`ArenaTransform` holds -1 there, and the firing's binding supplies the row), so
+no walk of it, whether the arena's disclosure check, a fixed-read analysis or a
+price, counts one member as read or written by every binding.
 
 **Where it stops.** Cell policies are values a command changes without
 recompiling, so a row or containing zone whose cells may carry their own
@@ -2618,8 +2653,14 @@ holds (`WorldRuleDisclosure`); the same open item covers them. A sweep carried
 to the next tick when the tick's rule allowance runs out is the shared work
 budget, a resource channel like the arena's byte ceiling. A computer's scratch
 rows take the seat's audience (an authority-only row does not enclose a
-seat's), and what the rule writes is not judged: its move is public, as a
-player's is. The hidden-rank game's computer
+seat's). A write is judged as the read its door makes, so the one write that
+may land in a row its audience cannot read is a replacing write into a slot
+row: its move is public, as a player's is, and a player's mutation may name
+only rows its view admits. The
+reads a fact's own body makes (the row an operand reads once its addresses
+resolve, a kernel's rows) are still named by that fact's `CollectReads`; the
+schedule rests on the same set, so a body read left out also leaves the rule
+asleep when that row moves. The hidden-rank game's computer
 (`worlds/standard/games/hidden-ranks/rules.puck`) declares it on every rule
 that weighs or arranges for a side.
 

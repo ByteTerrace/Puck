@@ -4,12 +4,43 @@ namespace Puck.State.Rules;
 /// compilation, a search judge's admission and the rule compiler's placement of bound reads read a rule's rewinds
 /// through.</summary>
 public static class RuleEffects {
-    /// <summary>Appends every state cell an evaluation of each effect of a list reads.</summary>
+    /// <summary>Appends every state cell an evaluation of each effect of a list reads: what each effect names
+    /// (<see cref="IRuleEffect.CollectReads"/>), and, for it and every effect nested in its arms, what the evaluator
+    /// resolves around the effect whatever the effect names: the values it declares for an arm that fires outside the
+    /// arena (<see cref="IRuleEffect.Sources"/>), its value source, and an addressed destination's live key and live
+    /// row index.</summary>
     /// <param name="effects">The effect list.</param>
     /// <param name="into">The read set being collected.</param>
     public static void CollectReads(ReadOnlySpan<IRuleEffect> effects, List<CellAccess> into) {
+        ArgumentNullException.ThrowIfNull(argument: into);
+
         foreach (var effect in effects) {
             effect.CollectReads(into: into);
+            CollectResolved(effect: effect, into: into);
+        }
+    }
+    // What the evaluator reads to fire an effect before the effect's own work: taken from the shapes the evaluator
+    // dispatches on, at every depth, so an effect cannot leave one out.
+    private static void CollectResolved(IRuleEffect effect, List<CellAccess> into) {
+        foreach (var source in effect.Sources) {
+            RuleDataflow.CollectOperand(into: into, operand: source.Operand);
+            RuleDataflow.CollectExpression(into: into, tokens: source.Program);
+            CompiledCellRef.CollectReference(into: into, reference: source.KeyFrom);
+        }
+        if (effect is IValueSourcedEffect valued) {
+            valued.Source.CollectReads(into: into);
+        }
+        if (effect is IFactSettingEffect setting) {
+            setting.Source.CollectReads(into: into);
+        }
+        if (effect is IStateAddressedEffect addressed) {
+            CompiledCellRef.CollectReference(into: into, reference: addressed.KeyFrom);
+            addressed.RowFrom?.CollectIndexReads(into: into);
+        }
+        foreach (var arm in effect.Arms) {
+            foreach (var nested in arm) {
+                CollectResolved(effect: nested, into: into);
+            }
         }
     }
     /// <summary>Appends every state cell an evaluation of each effect of a list writes.</summary>
