@@ -2212,6 +2212,9 @@ public sealed partial class SdfMeshPathBake {
         }
         // A group planned in a listed group's place ranks as that group last did, until a sweep measures it.
         if (!ReferenceEquals(objA: displaced, objB: group) && displaced.Listed) {
+            if (group.Shape == displaced.Shape && group.Generation == displaced.Generation) {
+                group.ViewTier = displaced.ViewTier;
+            }
             group.Priority = displaced.Priority;
             group.InView = displaced.InView;
         }
@@ -5184,11 +5187,8 @@ public sealed partial class SdfMeshPathBake {
         // The frames in a row the demand has asked a coarser tier than it draws, and, for a tier's replacement, the
         // bytes of mesh region it is expected to add (a finer tier) or give back (a coarser one, negative).
         public int SpareFrames { get; set; }
-        // Of those frames, the ones up to the latest tier decision that found the rung the demand pixel selects
-        // (SdfMeshTier.Of) moved, and that rung: how long the demand has moved away while the group stayed spare, which a
-        // still demand never advances (SdfMeshTier.SpareKeptFrames).
-        public int SpareMovedFrames { get; set; }
-        public int SpareMovedRung { get; set; }
+        // Last choice from measured pixels, before equivalence and far demand. Only view measurements move it.
+        public int ViewTier { get; set; } = -1;
         public long RetierDeltaBytes { get; set; }
         public TierDecline DeclinedTier { get; set; }
         // Whether the latest GPU take passed the group over because the device did not bind the glyph atlas its geometry

@@ -1167,9 +1167,8 @@ public sealed partial class SdfMeshPathBake {
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" tiers-dropped=[empty:{m_tiersDropped[(int)TierDecline.Empty]},failed:{m_tiersDropped[(int)TierDecline.Failed]},shape-refused:{m_tiersDropped[(int)TierDecline.ShapeRefused]},placement-refused:{m_tiersDropped[(int)TierDecline.PlacementRefused]},no-plan:{m_tiersDropped[(int)TierDecline.NoPlan]},evicted:{m_tiersDropped[(int)TierDecline.Evicted]}]");
             // The residency's budget from its presentation's selector (Retier): the bytes the frame's draws name
             // against it, the meshes the region refuses, the groups drawing a finer tier than their demand asks, the
-            // finer tiers the budget holds back, the coarser tiers landed, the spare tiers given back with room once the
-            // demand had moved away from them (SdfMeshTier.SpareKeptFrames), and the half rungs every demand
-            // is coarsened by, the selector's one bias, with its steps up and down.
+            // finer tiers the budget holds back, coarser tiers landed, unobserved detail returned to kept floors,
+            // and the selector's bias in half rungs, with its steps up and down.
             // The demand watch (SdfMeshPathBake.Demand.cs): the groups the tier decisions read, those waiting on each of
             // the demand points' clocks, the boxes a whole reset sweep reads, the groups such a sweep still owes, and the
             // groups the watch measured since the bake began, by route.

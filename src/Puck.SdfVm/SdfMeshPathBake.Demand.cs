@@ -775,6 +775,8 @@ public sealed partial class SdfMeshPathBake {
         // standing pixel demands with it.
         var finestMoved = (FinestTierAt(group: group, units: watch.Units) != FinestTierAt(group: group, units: reading.Units));
 
+        var previous = group.ViewTier;
+        group.ViewTier = ViewTierOf(group, pixel, bias);
         group.DemandPixel = pixel;
         watch.Pixel = reading.Anchor;
         watch.Slack = reading.Slack;
@@ -785,8 +787,9 @@ public sealed partial class SdfMeshPathBake {
         (watch.Top, watch.Focal, watch.Clearance) = (reading.Top, reading.Bounds.Focal, reading.Bounds.Clearance);
         watch.PlaneSlack = reading.Bounds.PlaneSlack;
         Schedule(group: group, clocks: in clocks);
-        if ((bias > 0) && (finestMoved ||float.IsNaN(f: before) || (FinerTierOf(bias: bias, group: group, pixel: before) != FinerTierOf(bias: bias, group: group, pixel: pixel)))) { m_finerDemandRevision++; }
-        if (finestMoved || float.IsNaN(f: before) || (DemandedTierOf(group: group, pixel: before) != DemandedTierOf(group: group, pixel: pixel))) { Attend(group: group); }
+        var changed = finestMoved || float.IsNaN(before) || previous != group.ViewTier || float.IsFinite(before) != float.IsFinite(pixel);
+        if (bias > 0 && (changed || FinerTierOf(bias, group, before) != FinerTierOf(bias, group, pixel))) { m_finerDemandRevision++; }
+        if (changed) { Attend(group); }
     }
     // Leaves a measured group due on each clock at half what its band leaves there, from the readings its measure took:
     // travel at half its tier band's slack in travel units, and scale where a pixel half that far past its band's top
@@ -825,6 +828,7 @@ public sealed partial class SdfMeshPathBake {
                 Queue(clock: 0, group: group);
                 continue;
             }
+            group.ViewTier = ViewTierOf(group, group.DemandPixel, bias);
             group.Watch.Slack = DemandSlack(bias: bias, group: group, pixel: group.DemandPixel);
             Schedule(group: group, clocks: in clocks);
             if (DemandedTierOf(group: group, pixel: group.DemandPixel) != group.DemandedTier) { Attend(group: group); }
@@ -899,10 +903,13 @@ public sealed partial class SdfMeshPathBake {
     // (SdfMeshTier.Demanded), a tier whose mesh a coarser rung equals asks that rung (CanonicalTier), and an owed far
     // product's far tier is demanded beside it (WithFarTier). The one rule every plan and decision asks.
     private int DemandedTierOf(SdfMeshBakeGroup group, float pixel, BakeGeneration? generation = null) => WithFarTier(group: group,
-        demanded: CanonicalTier(generation: generation, group: group, tier: SdfMeshTier.Demanded(coarsest: group.CoarsestTier, finest: FinestTierNow(group: group), floor: group.FloorTier, halfRungs: Volatile.Read(location: ref m_bias), pixel: pixel)));
+        demanded: CanonicalTier(generation: generation, group: group, tier: ViewTierOf(group, pixel, Volatile.Read(ref m_bias))));
+
+    private int ViewTierOf(SdfMeshBakeGroup group, float pixel, int bias) =>
+        SdfMeshTier.ViewTier(pixel, bias, FinestTierNow(group), group.FloorTier, group.CoarsestTier, ((Group)group).ViewTier);
     // The tier half a rung finer than the bias asks, held to the group's rungs: what the bias would demand one step back.
     private int FinerTierOf(int bias, Group group, float pixel) =>
-        CanonicalTier(group: group, tier: SdfMeshTier.Demanded(coarsest: group.CoarsestTier, finest: FinestTierNow(group: group), floor: group.FloorTier, halfRungs: (bias - 1), pixel: pixel));
+        CanonicalTier(group, ViewTierOf(group, pixel, bias - 1));
     // How far a group's pixel may move, in its own units, before the tier it demands under the bias changes, or the tier
     // half a rung finer does while the bias holds any (Retier's finer figure); infinity where no move can change either.
     private float DemandSlack(int bias, Group group, float pixel) {

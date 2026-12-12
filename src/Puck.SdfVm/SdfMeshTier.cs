@@ -28,13 +28,8 @@ public static class SdfMeshTier {
     /// <summary>The frames a finer tier must stay demanded before a group is planned again at it, so a view standing at a
     /// rung's boundary does not bake the group at both.</summary>
     public const int HoldFrames = 8;
-    /// <summary>The frames a group keeps a tier finer than its demand asks while the budget has room
-    /// (<see cref="SdfMeshPathBake"/>'s tier decision): half a minute of frames at a 60 Hz display, counted only up to
-    /// the latest tier decision that found the rung its demand selects (<see cref="Of"/>) moved, so a still view keeps every tier it draws and a
-    /// settled scene owes no giveback. Within it a viewer who turns or walks back finds the detail standing; past it the
-    /// group is planned again at the tier its demand asks, and a later demand brings the finer tier back from the library
-    /// or the store.</summary>
-    public const int SpareKeptFrames = 1800;
+    // A pixel must grow by half a rung past an edge before a view gives that rung back.
+    private static readonly float DeadBand = MathF.Sqrt(2f);
     /// <summary>The frames a residency's bake spreads one measure of every group's demand over: each frame measures
     /// that share of the boxes its groups stand at, so the measure's cost a frame is that share of the resident
     /// world's, and a group's demanded tier is at most this many frames behind its demand points. A group is
@@ -254,18 +249,28 @@ public static class SdfMeshTier {
 
         return ((biased <= floor) ? biased : Math.Max(val1: floor, val2: Clamp(coarsest: coarsest, finest: finest, tier: Of(pixel: pixel))));
     }
-    /// <summary>Returns how far a demand pixel may move before the tier <see cref="Demanded"/> answers changes, never
-    /// more than it can: the nearer of the biased ladder's edges up to the floor and the unbiased ladder's past it
-    /// (<see cref="Slack"/> of each).</summary>
+
+    // The previous raw view choice is independent of the resident, the far product and any learned equivalence.
+    internal static int ViewTier(float pixel, int halfRungs, int finest, int floor, int coarsest, int previous) {
+        var requested = Demanded(pixel, halfRungs, finest, floor, coarsest);
+        if (previous < 0 || previous >= requested) { return requested; }
+        return Math.Max(previous, Demanded(pixel / DeadBand, halfRungs, finest, floor, coarsest));
+    }
+
+    /// <summary>Returns the smaller clearance to either edge of the view's half-rung dead band, in pixel units.</summary>
     /// <param name="pixel">The metres one display pixel covers at the group's box, in the group's units.</param>
     /// <param name="halfRungs">The bias, from zero to <see cref="MaxBias"/>.</param>
     /// <param name="finest">The group's finest tier.</param>
     /// <param name="floor">The group's floor tier.</param>
     /// <param name="coarsest">The group's coarsest tier.</param>
     /// <returns>The distance, in the pixel's units; never negative.</returns>
-    public static float DemandedSlack(float pixel, int halfRungs, int finest, int floor, int coarsest) => MathF.Min(
-        x: Slack(coarsest: floor, finest: finest, halfRungs: halfRungs, pixel: pixel),
-        y: Slack(coarsest: coarsest, finest: Math.Max(val1: finest, val2: floor), halfRungs: 0, pixel: pixel));
+    public static float DemandedSlack(float pixel, int halfRungs, int finest, int floor, int coarsest) {
+        var lower = Math.Max(finest, floor);
+        var finer = MathF.Min(Slack(pixel, halfRungs, finest, floor), Slack(pixel, 0, lower, coarsest));
+        var scaled = pixel / DeadBand;
+        var coarser = MathF.Min(Slack(scaled, halfRungs, finest, floor), Slack(scaled, 0, lower, coarsest));
+        return MathF.Min(finer, coarser * DeadBand);
+    }
     /// <summary>Returns the least pixel that still demands a group's coarsest tier by <see cref="Demanded"/>: the
     /// unbiased ladder's edge where the coarsest rung lies past the floor, else the biased one's
     /// (<see cref="CoarsestEdge"/>).</summary>
