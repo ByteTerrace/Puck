@@ -226,7 +226,9 @@ uint sdfViewsRateVerdictOf(SdfPixel own) {
     uint2 dims = worldViewDims(own.view);
     uint2 index = (own.pixel / SDF_VISIBILITY_GROUP_EDGE);
     if (or(any(index < 1u), any(((index + 1u) * SDF_VISIBILITY_GROUP_EDGE) >= dims))) { return SdfViewsRateBorder; }
-    if ((((passGroup.historyFrames + index.x) + (3u * index.y)) % SDF_TEMPORAL_PERIOD) == 0u) { return SdfViewsRateTurn; }
+    if (and(!sdfViewsReuseHistory(), (((passGroup.historyFrames + index.x) + (3u * index.y)) % SDF_TEMPORAL_PERIOD) == 0u)) {
+        return SdfViewsRateTurn;
+    }
 
     uint2 tileOrigin = (own.pixel - (own.pixel % SDF_VISIBILITY_GROUP_EDGE));
     uint survey = sdfViewsRateTiles[sdfViewsRateTileWord(own.viewIndex, sdfShadeTileOf(tileOrigin))];

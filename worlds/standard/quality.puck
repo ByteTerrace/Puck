@@ -41,10 +41,10 @@ let nestedCadence = [
 // own picture, over at most `steps` reads of it; what a ray does not reach answers with the irradiance volume. High
 // marches 40 steps and medium 24; low resolves no history to reflect and traces none.
 //
-// The views pass's coarsest shading rate (`viewsRate`): at `maxRate: 2` a temporal view shades an
-// 8 by 8 tile whose picture holds still (one surface, unmoved, smooth in the last resolve, no glint, no ink line near)
-// one sample a 2 by 2 cell, rotating the sample through the cell with the jitter, and every tile at full rate once a
-// jitter period. High shades so; medium and low shade every pixel.
+// High shades one sample per 2 by 2 cell on eligible tiles. Unshaded pixels keep their own history.
+// lightChange limits relative light drift, detail bounds contrast during motion, and lobe is the least
+// specular roughness that can reuse a sample. Set reuseHistory to false to share each cell's colour
+// and refresh the tile once per jitter period. Medium and low shade every pixel.
 //
 // The particles a view draws (`particles`): `budget` is the most its emitters generate together, shared out by need, so
 // a tier below it keeps each emitter's density in a smaller cell; `lightTexel` is the output pixels a texel of their light
