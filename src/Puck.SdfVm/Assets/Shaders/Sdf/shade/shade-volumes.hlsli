@@ -9,17 +9,21 @@
 #ifndef SDF_SHADE_VOLUMES_HLSLI
 #define SDF_SHADE_VOLUMES_HLSLI
 #include "Shared/low-discrepancy.hlsli"
+#include "Shared/wave-fold.hlsli"
 #include "../field/sdf-noise.hlsli"
 #include "../field/sdf-quaternion.hlsli"
 #include "sdf-atmosphere.hlsli"
 #include "../isa/sdf-render.hlsli"
 #include "../frame/sdf-lanes.hlsli"
 // The table's capacity in volumes is SDF_MAX_VOLUMES (SdfProgramBuilder.MaxVolumes).
-struct SdfVolumeData {
+struct SdfVolumeSlab {
     float3 position;
     int dynamicSlot;
     float4 rotation;
     float3 halfExtent;
+};
+struct SdfVolumeData {
+    SdfVolumeSlab slab;
     float axis;
     float width;
     float advection;    // the host-baked drift in noise cells: along the column (a flow) or X (a cloud)
@@ -46,14 +50,19 @@ struct SdfVolumeData {
     float noiseDepth;   // the share of a flow's density its noise modulates
     float4 ramp[4];
 };
+SdfVolumeSlab sdfLoadVolumeSlab(uint b, out float axis) {
+    SdfVolumeSlab slab;
+    float4 r0 = sdfVolumes[b];
+    slab.position = r0.xyz; slab.dynamicSlot = (int)r0.w;
+    slab.rotation = sdfVolumes[b + 1u];
+    float4 r2 = sdfVolumes[b + 2u];
+    slab.halfExtent = r2.xyz; axis = r2.w;
+    return slab;
+}
 SdfVolumeData sdfLoadVolume(uint index) {
     uint b = index * SDF_VOLUME_VECTORS_PER_ENTRY;
     SdfVolumeData v;
-    float4 r0 = sdfVolumes[b];
-    v.position = r0.xyz; v.dynamicSlot = (int)r0.w;
-    v.rotation = sdfVolumes[b + 1u];
-    float4 r2 = sdfVolumes[b + 2u];
-    v.halfExtent = r2.xyz; v.axis = r2.w;
+    v.slab = sdfLoadVolumeSlab(b, v.axis);
     float4 r3 = sdfVolumes[b + 3u];
     v.width = r3.x; v.advection = r3.y; v.seed = asuint(r3.z); v.steps = r3.w;
     float4 r4 = sdfVolumes[b + 4u];
@@ -75,7 +84,7 @@ SdfVolumeData sdfLoadVolume(uint index) {
 // transform (unless dynamicSlot is SDF_TRANSFORM_SLOT_NONE), matching how a dynamic shape instance resolves its
 // bound (field/sdf-map.hlsli's rigidBasePosition), then undo the volume's own Position/Rotation offset within that
 // frame. A direction only undoes the rotations (no translation).
-float3 sdfVolumeLocalPoint(SdfVolumeData v, float3 worldPoint) {
+float3 sdfVolumeLocalPoint(SdfVolumeSlab v, float3 worldPoint) {
     float3 p = worldPoint;
 
     if (v.dynamicSlot != SDF_TRANSFORM_SLOT_NONE) {
@@ -88,7 +97,7 @@ float3 sdfVolumeLocalPoint(SdfVolumeData v, float3 worldPoint) {
 
     return rotatePointByInverseQuaternion((p - v.position), v.rotation);
 }
-float3 sdfVolumeLocalDirection(SdfVolumeData v, float3 worldDirection) {
+float3 sdfVolumeLocalDirection(SdfVolumeSlab v, float3 worldDirection) {
     float3 d = worldDirection;
 
     if (v.dynamicSlot != SDF_TRANSFORM_SLOT_NONE) {
@@ -114,7 +123,7 @@ float3 sdfVolumeWorldCenter(float3 position, int dynamicSlot) {
 // Whether the ray from `origin` along the unit `direction` passes within the volume's bounding sphere between ray distances
 // `near` and `far`, with a margin past the rounding of the test: a ray it answers false for meets no point of the slab
 // in that span.
-bool sdfVolumeSphereMeets(SdfVolumeData v, float3 origin, float3 direction, float near, float far) {
+bool sdfVolumeSphereMeets(SdfVolumeSlab v, float3 origin, float3 direction, float near, float far) {
     float3 toward = (sdfVolumeWorldCenter(v.position, v.dynamicSlot) - origin);
     float radius = ((length(v.halfExtent) * 1.001) + 1.0e-4);
     float along = dot(toward, direction);
@@ -126,7 +135,7 @@ bool sdfVolumeSphereMeets(SdfVolumeData v, float3 origin, float3 direction, floa
 // An absent lane uses constant gain; a slot lane without a riding slot reads zero.
 float sdfVolumeIntensityScale(SdfVolumeData v) {
     if (v.intensityLane < 0) return 1.0;
-    float4 slotLanes = ((v.dynamicSlot != SDF_TRANSFORM_SLOT_NONE) ? sdfDynamicTransforms[3u * (uint)v.dynamicSlot + 2u] : float4(0.0, 0.0, 0.0, 0.0));
+    float4 slotLanes = ((v.slab.dynamicSlot != SDF_TRANSFORM_SLOT_NONE) ? sdfDynamicTransforms[3u * (uint)v.slab.dynamicSlot + 2u] : float4(0.0, 0.0, 0.0, 0.0));
     return max(sdfLane(slotLanes, (uint)v.intensityLane), 0.0);
 }
 
@@ -166,7 +175,7 @@ float3 sdfVolumeRamp(SdfVolumeData v, float density) {
 // illumination; this does not trace cloud shadows or multiple scattering. The octaves scale by whole numbers, so each
 // stays periodic in the lattice's period and the host-reduced advection never shows a seam.
 float sdfCloudDensity(SdfVolumeData v, float3 p) {
-    float3 unit = p / v.halfExtent;
+    float3 unit = p / v.slab.halfExtent;
     float envelope = smoothstep(0.0, 0.3, 1.0 - dot(unit, unit));
     float3 q = ((p / v.noiseScale) + float3(v.advection, 0.0, v.advectionZ));
     float noise = 0.5 + 0.5 * (
@@ -181,7 +190,7 @@ float sdfCloudDensity(SdfVolumeData v, float3 p) {
 // pi L along every axis, so the mean over the sphere is the faces' mean over pi; the vertical faces lean toward the side
 // the sample stands on, so a medium's top reads the light from above.
 float3 sdfVolumeIncoming(SdfVolumeData v, float3 p, float3 bodies) {
-    float height = saturate(0.5 + 0.5 * p.y / max(v.halfExtent.y, 1.0e-6));
+    float height = saturate(0.5 + 0.5 * p.y / max(v.slab.halfExtent.y, 1.0e-6));
     float3 vertical = lerp(v.lightDown, v.lightUp, height);
     return bodies + ((4.0 * v.lightSide + 2.0 * vertical) / (6.0 * 3.14159265));
 }
@@ -202,7 +211,7 @@ void sdfIntegrateVolume(SdfVolumeData v, float3 localOrigin, float3 localDirecti
         if (v.kind == 1u) {
             density = saturate(sdfCloudDensity(v, p) * v.pulse);
         } else {
-            float axial = (v.halfExtent.y - p.y) / v.axis;
+            float axial = (v.slab.halfExtent.y - p.y) / v.axis;
             if (axial < 0.0 || axial >= 1.0) continue;
             // The radius runs linearly from width at the mouth to width times spread at the far end; the density falls
             // by the remaining share to the fade's power, and the noise modulates the noise depth's share of it. A unit
@@ -264,10 +273,8 @@ void sdfVolumeTileBegin(uint lane) {
 // Widens the cone about `axis` (unit, the same for every lane of the group) to hold the lane's ray `direction`, and the
 // group's span to hold the lane's `span`, zero for a lane that composites no volume.
 void sdfVolumeTileBound(float3 axis, float3 direction, float span) {
-    InterlockedMin(sdfVolumeTileCosine, asuint(clamp(dot(axis, direction), -1.0, 1.0) + 2.0));
-    if (span > 0.0) {
-        InterlockedMax(sdfVolumeTileSpan, asuint(span));
-    }
+    PUCK_WAVE_FOLD_MIN(sdfVolumeTileCosine, asuint(clamp(dot(axis, direction), -1.0, 1.0) + 2.0), true);
+    PUCK_WAVE_FOLD_MAX(sdfVolumeTileSpan, asuint(span), (span > 0.0));
 }
 // Marks the volumes whose bounding sphere meets the cone from `origin` about `axis` within the group's span; a group whose
 // pixels composite no volume marks none. A volume riding a dynamic slot is placed as sdfVolumeLocalPoint places it.
@@ -326,10 +333,7 @@ uint2 sdfVolumeTileCandidates() {
 // and held in its scalar registers: the tests walk the group's candidates, the same for every lane, and the integration
 // visits each distinct volume the wave's lanes selected in turn (a lane's own order is its ranking's). A medium's record
 // held a lane would otherwise hold the whole composite at the integrator's register count.
-// `covered` is one where any volume composites over the ray's span. Nothing reads it: the composite alone integrates volumes,
-// after the views pass, and a temporal view's reactivity is written by the views pass only, so a covered volume is not reactive.
-float3 shadeVolumes(float3 surface, float surfaceCoverage, float surfaceDistance, float3 sky, float3 rayOrigin, float3 rayDirection, float nearDistance, float farDistance, uint2 pixel, uint2 candidates, out float covered) {
-    covered = 0.0;
+float3 shadeVolumes(float3 surface, float surfaceCoverage, float surfaceDistance, float3 sky, float3 rayOrigin, float3 rayDirection, float nearDistance, float farDistance, uint2 pixel, uint2 candidates) {
     bool surfaceShare = (surfaceCoverage > 0.0);
     bool skyShare = (surfaceCoverage < 1.0);
     float skyCoverage = (1.0 - surfaceCoverage);
@@ -348,7 +352,8 @@ float3 shadeVolumes(float3 surface, float surfaceCoverage, float surfaceDistance
         [loop] while (bits != 0u) {
             uint bit = firstbitlow(bits);
             bits &= (bits - 1u);
-            SdfVolumeData v = sdfLoadVolume((word * 32u) + bit);
+            float unusedAxis;
+            SdfVolumeSlab v = sdfLoadVolumeSlab((((word * 32u) + bit) * SDF_VOLUME_VECTORS_PER_ENTRY), unusedAxis);
 
             // A ray that passes the volume's bounding sphere within its span meets no point of its slab there; the
             // sphere's test, with a margin past rounding, spares that ray the slab's frame transforms.
@@ -377,7 +382,8 @@ float3 shadeVolumes(float3 surface, float surfaceCoverage, float surfaceDistance
                 uint bit = firstbitlow(bits);
                 uint index = ((word * 32u) + bit);
                 bits &= (bits - 1u);
-                SdfVolumeData v = sdfLoadVolume(index);
+                float unusedAxis;
+                SdfVolumeSlab v = sdfLoadVolumeSlab((index * SDF_VOLUME_VECTORS_PER_ENTRY), unusedAxis);
                 float2 interval = sdfVolumeSlabInterval(sdfVolumeLocalPoint(v, rayOrigin), sdfVolumeLocalDirection(v, rayDirection), v.halfExtent);
                 bool beforeCursor = interval.x < previousNear || (interval.x == previousNear && index < previousIndex);
                 bool nearerChoice = interval.x > selectedNear || (interval.x == selectedNear && index > selected);
@@ -401,9 +407,9 @@ float3 shadeVolumes(float3 surface, float surfaceCoverage, float surfaceDistance
                 pending = false;
 
                 SdfVolumeData v = sdfLoadVolume(current);
-                float3 localOrigin = sdfVolumeLocalPoint(v, rayOrigin);
-                float3 localDirection = sdfVolumeLocalDirection(v, rayDirection);
-                float2 interval = sdfVolumeSlabInterval(localOrigin, localDirection, v.halfExtent);
+                float3 localOrigin = sdfVolumeLocalPoint(v.slab, rayOrigin);
+                float3 localDirection = sdfVolumeLocalDirection(v.slab, rayDirection);
+                float2 interval = sdfVolumeSlabInterval(localOrigin, localDirection, v.slab.halfExtent);
                 float begin = max(interval.x, nearDistance);
                 float skyEnd = min(interval.y, farDistance);
                 float surfaceEnd = min(interval.y, surfaceDistance);
@@ -433,7 +439,6 @@ float3 shadeVolumes(float3 surface, float surfaceCoverage, float surfaceDistance
                     if (surfaceSpan) {
                         surface = ((surfaceCoverage * radiance) + (transmission * surface));
                     }
-                    covered = 1.0;
                 }
             }
         }

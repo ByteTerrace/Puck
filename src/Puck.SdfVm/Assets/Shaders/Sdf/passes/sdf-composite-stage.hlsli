@@ -278,7 +278,6 @@ void sdfCompositePixel(uint3 id, SdfCompositeSurface read, uint2 volumes, bool o
         }
 
         float far = worldFarDistance(view);
-        float covered;
 
         color = float3(0.0, 0.0, 0.0);
         if (!geometryOnly || (coverage > 0.0)) {
@@ -290,7 +289,7 @@ void sdfCompositePixel(uint3 id, SdfCompositeSurface read, uint2 volumes, bool o
 #ifdef SDF_COMPOSITE_ORDINARY
             color = (volumeSurface + sky);
 #else
-            color = shadeVolumes(volumeSurface, volumeCoverage, ((t > 0.0) ? t : far), sky, origin, direction, worldRayDistanceAt(view, direction, worldNearDistance(view)), far, id.xy, volumes, covered);
+            color = shadeVolumes(volumeSurface, volumeCoverage, ((t > 0.0) ? t : far), sky, origin, direction, worldRayDistanceAt(view, direction, worldNearDistance(view)), far, id.xy, volumes);
 #endif
             if (geometryOnly) { color *= coverage; }
             else if (fidelity > 0.0) { color = lerp(color, (surface + sky), fidelity); }
@@ -413,12 +412,18 @@ void CSMain(uint3 groupId : SV_GroupID, uint3 thread : SV_GroupThreadID, uint la
 
     uint slice = ((sdfOutputTileIndex(group, passGroup.extent) % SDF_EXPOSURE_METER_SLICES) * (SDF_EXPOSURE_METER_BINS + 1u));
 
+    uint meterAtomics = 0u;
     for (uint bin = lane; (bin <= SDF_EXPOSURE_METER_BINS); bin += 64u) {
         uint weight = sdfMeterBins[bin];
 
         if (weight != 0u) {
             InterlockedAdd(exposureMeterRW[slice + bin], weight);
+            meterAtomics++;
         }
+    }
+    // The base composite detail row uses texture loads for the field run and steps for device histogram additions.
+    if (meterAtomics != 0u) {
+        puckCountDetail(0u, meterAtomics, 0u, 0u, 0u, 0u);
     }
     puckCountWork(sdfWorkSteps, sdfWorkTexels);
 }
