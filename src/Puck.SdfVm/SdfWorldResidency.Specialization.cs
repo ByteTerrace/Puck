@@ -278,10 +278,13 @@ public sealed partial class SdfWorldResidency {
                 if (!entry.Started && (entry.Request.Ready != entry.Need)) { entry.Request = RequestOf(entry.Request.Programs, ready: entry.Need); }
             }
         }
-        changed |= FollowStandIns(reconcile: needsChanged, bins: levers.Bins);
+        // A build that lands behind a unit can plan the next one (a replaced stand-in's reserve) on a frame whose needs did
+        // not change, so what the follow changed starts builds too.
+        var followed = FollowStandIns(reconcile: needsChanged, bins: levers.Bins);
 
+        changed |= followed;
         // Only launches consume slots. A delayed program stays on the interpreter and can gain priority on a later frame.
-        if (needsChanged || (m_shadeQueuedWork && m_pipelines.Catalog.HasSpecializationRoom)) {
+        if (needsChanged || followed || (m_shadeQueuedWork && m_pipelines.Catalog.HasSpecializationRoom)) {
             changed |= StartQueuedShadeBuilds(device: device, frame: frame);
         }
         return changed;
