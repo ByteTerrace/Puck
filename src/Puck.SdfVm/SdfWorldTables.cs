@@ -361,7 +361,8 @@ public sealed partial class SdfWorldTables : IDisposable {
             usage: GpuBufferUsage.Storage
         ));
 
-        var tablePass = new byte[SdfFrameBlock.SizeBytes];
+        // The buffer is bound whole as a constant buffer, so it is created at the block's size in whole views.
+        var tablePass = new byte[IGpuBindings.ConstantBufferBytes(blockBytes: (uint)SdfFrameBlock.SizeBytes)];
 
         SdfFrameBlock.WriteWorkCounterRow(block: tablePass, row: GpuKernelCounters.DisabledRow);
         m_tablePassBlock = scope.Own(created: gpu.BufferFactory.CreateHostVisible(
