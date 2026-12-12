@@ -55,10 +55,15 @@ uint sdfShadeBinsBase(uint viewIndex) {
 uint sdfShadeTileBinWord(uint viewIndex, uint tile) {
     return (((sdfShadeBinsBase(viewIndex) + SDF_SHADE_TILE_HEADER_WORDS) + sdfShadeTileCount()) + tile);
 }
+bool sdfViewsReuseHistory() { return and(passGroup.viewsRate.x == 2u, passGroup.viewsRate.y != 0u); }
+
 // The pixel a quarter bin's group shades for 2x2 cell `cell` (in row order, four a row) of the tile whose first pixel is
 // `tileOrigin`: the jitter's phase rotates it through the cell. The filter, views and resolve all name it here.
 uint2 sdfShadeQuarterSample(uint2 tileOrigin, uint cell) {
-    uint phase = (passGroup.historyFrames % 4u);
+    // Step back one offset per period. Every offset meets every jitter phase over four periods.
+    // At a boundary one offset repeats, so the longest interval is five renders.
+    uint frame = passGroup.historyFrames;
+    uint phase = (frame - (sdfViewsReuseHistory() ? frame / SDF_TEMPORAL_PERIOD : 0u)) % 4u;
 
     return ((tileOrigin + (2u * uint2((cell % 4u), (cell / 4u)))) + uint2((phase % 2u), (phase / 2u)));
 }
@@ -67,7 +72,6 @@ uint2 sdfShadeQuarterSample(uint2 tileOrigin, uint cell) {
 uint sdfShadeTileDecision(uint bin, uint survey) { return bin | (survey * SDF_SHADE_BINS); }
 uint sdfShadeTileBin(uint decision) { return decision % SDF_SHADE_BINS; }
 uint sdfShadeTileSurvey(uint decision) { return decision / SDF_SHADE_BINS; }
-bool sdfViewsReuseHistory() { return and(passGroup.viewsRate.x == 2u, passGroup.viewsRate.y != 0u); }
 
 // The word of a tile's survey in the rate tiles: one word a tile of the render extent, in the row order the shade bins
 // count tiles in (sdfShadeTileOf), a view after another.
