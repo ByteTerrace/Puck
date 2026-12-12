@@ -21,8 +21,8 @@ it. The lead deletes this section when the owner ends the mode.
 
 **The goal (owner).** Every bar machine runs a quarter past its frame bar: a
 frame of 13.3 ms or less, which is 75 frames a second where the bar is 60,
-settled and in motion at the highest quality on the machine's frame-bar
-profile. Every concept world ([worlds/concept](../../worlds/concept/README.md):
+settled and in motion at the tolerance the machine's bar names
+([AGENTS.md](../../AGENTS.md#the-bars)), on its frame-bar profile. Every concept world ([worlds/concept](../../worlds/concept/README.md):
 Ambertide, Hearthlight, Lanternfray and Undermoon), the gallery (the official
 world's `gallery-quick` and `gallery` routes) and the moon (`worlds/moon`)
 meet it on all three machines. A world meets it when, on its route:
@@ -39,7 +39,9 @@ shows one family of cost plainly, so a win is read there first where it shows
 most, and the verdict is read in the worlds above.
 
 It takes whatever the cause needs: engine work, better `.puck`, or both. No
-win comes from lowering quality, and a look changes only where it still meets
+win comes from a tolerance coarser than the machine's bar names: a change is
+judged by measuring its still against the reference (`puck look --reference`)
+beside its frame time, and a look changes only where it still meets
 [the visual bar](../game/art/README.md#the-visual-bar).
 
 **The approach.**
