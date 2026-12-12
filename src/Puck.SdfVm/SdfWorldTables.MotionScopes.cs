@@ -179,6 +179,8 @@ public sealed partial class SdfWorldTables {
     private bool m_bentGlass;
     private bool m_bentUnbounded;
     private int m_bentRows;
+    private int m_thinnedRows;
+    internal bool HasThinnedDraws => (m_thinnedRows > 0);
     // The flow the bent casters were last staged under (SdfFrameBlock.FlowClockOf, WorldLanesOf), and whether this
     // staging's flow differs from it, which moves their surfaces inside m_bentCasters (NoteBentFlow).
     private (float Clock, Vector4 Lanes) m_bentFlow;
@@ -186,7 +188,8 @@ public sealed partial class SdfWorldTables {
 
     // Takes a staged row's change into the bent casters: a row that bends adds its box, and the count follows the rows
     // that bend, the box going once none does.
-    private void NoteBentRow(in SdfMeshDraw was, in SdfMeshDraw now) {
+    private void NoteDrawDeformation(in SdfMeshDraw was, in SdfMeshDraw now) {
+        m_thinnedRows += (((now.Mesh is not null) && now.Thin.Thins) ? 1 : 0) - (((was.Mesh is not null) && was.Thin.Thins) ? 1 : 0);
         var bent = BentCaster(draw: in now);
         var wasBent = BentCaster(draw: in was);
 

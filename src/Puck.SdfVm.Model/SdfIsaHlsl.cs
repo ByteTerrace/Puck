@@ -560,6 +560,8 @@ public static class SdfIsaHlsl {
         declarations.Bits(name: "SDF_MESH_POSED_BEND", value: SdfMeshPosed.BendFlag);
         declarations.Bits(name: "SDF_MESH_POSE_BEND_JOB", value: SdfMeshPosed.BendJob);
         declarations.Count(name: "SDF_MESH_POSE_FLOW_WORDS", value: SdfMeshPosed.FlowWords);
+        declarations.Count(name: "SDF_MESH_POSE_FLOW_INPUT_WORDS", value: SdfMeshPosed.FlowInputWords);
+        declarations.Count(name: "SDF_DRAW_THINNING_HEADER_WORDS", value: SdfWorldPackage.DrawThinningHeaderWords);
         declarations.Count(name: "SDF_MESH_POSE_HEADER_WORDS", value: SdfMeshPosed.HeaderWords);
         declarations.Section(title: "The still words (SdfMeshStill).");
         declarations.Count(name: "SDF_MESH_STILL_DRAWS", value: SdfMeshStill.Draws);

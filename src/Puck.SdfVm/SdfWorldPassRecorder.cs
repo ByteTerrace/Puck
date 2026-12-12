@@ -63,6 +63,8 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     private static readonly string[] ScratchMembers = [
         SdfWorldPackage.VisibilityRecords,
         SdfWorldPackage.VisibilityRecordsWritten,
+        SdfWorldPackage.DrawThinning,
+        SdfWorldPackage.DrawThinningWritten,
         SdfWorldPackage.ReactivityWritten,
         SdfWorldPackage.SampleAirWritten,
         SdfWorldPackage.MeshPyramid,
@@ -218,6 +220,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     // What made the latest views render read external content, or null when nothing did.
     private string? m_sourceTaint;
     private bool m_readsHistory;
+    private bool m_drawThinningInitialized;
 
     private readonly SdfWorldPickReadback? m_pick;
     private readonly SdfWorldPickReadback? m_diagnosticPick;
@@ -245,6 +248,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         public SdfMeshDetail Detail;
         // The views pass's kernels, pinned for the recording's submission.
         public SdfShadeSelection Selection;
+        public bool ComparesThinning;
     }
     private Decided m_decided;
     // The image each screen index samples this frame, which a compute part's decision took, or zero.
@@ -556,6 +560,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         if (m_part == SdfWorldPackage.Parts.Views) {
             m_owner.SubmittedTaint(m_context.Instance, m_sourceTaint, m_readsHistory);
         }
+        if (m_part == SdfWorldPackage.Parts.Surface) { m_drawThinningInitialized = true; }
         if ((m_part == SdfWorldPackage.Parts.Views) && !m_resolved) { m_owner.MarkSampleRendered(instance: m_context.Instance); }
         m_fieldBands?.Recorded();
     }
@@ -613,7 +618,13 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         m_owner.ScreenWindowsOf(residency: residency, tables: tables, view: view, windows: windows);
         SdfFrameBlock.WriteScreenWindows(block: recording.PassBlock, windows: windows);
         SdfFrameBlock.WriteTemporal(block: recording.PassBlock, jitter: temporal.Jitter, historyFrames: temporal.Frames, temporal: m_temporal, moved: temporal.Moving, trail: temporal.TrailOf(trail: frame.Views[view].Trail));
-        SdfFrameBlock.WritePreviousView(block: recording.PassBlock, view: temporal.PreviousView, valid: temporal.HasPreviousView);
+        var previousView = temporal.PreviousView;
+
+        SdfFrameBlock.WritePreviousView(block: recording.PassBlock, view: previousView, valid: temporal.HasPreviousView,
+            posedFlow: (frame.HasMeshBend && tables.PosedPreviousFlowMatches(view: in previousView)));
+        SdfFrameBlock.WriteDrawThinningFrame(block: recording.PassBlock, frame: m_owner.DrawThinningFrame);
+        m_decided.ComparesThinning = ((m_part == SdfWorldPackage.Parts.Surface) && tables.HasThinnedDraws &&
+            (frame.Views[view].Camera.Position != (temporal.HasPreviousView ? previousView.Camera.Position : default)));
         SdfFrameBlock.WriteScreenReflections(block: recording.PassBlock, cell: m_reflectionCell, steps: (uint)(frame.Settings.Reflections?.Steps ?? 0));
 
         if (m_readsRateHistory) {
@@ -977,6 +988,9 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                         recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: pipeline.LayoutHandle, index: band.First, groupCountX: band.Tiles);
                         return;
                     }
+                    if (m_part == SdfWorldPackage.Parts.Surface) {
+                        RecordDrawThinning(recording: in recording, tables: tables);
+                    }
                     BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
                     if (m_part == SdfWorldPackage.Parts.GlassProbes) {
                         // A group for each block of tiles the glass tiles pass listed, from the arguments' last record
@@ -1000,6 +1014,29 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     return;
                 }
         }
+    }
+    private void RecordDrawThinning(in RenderGraphPackageRecording recording, SdfWorldTables tables) {
+        var buffer = recording.Outputs[OutputIndexOf(member: SdfWorldPackage.DrawThinningWritten)].Buffer!;
+        var recorder = recording.Recorder;
+        var command = recording.CommandBuffer;
+
+        if (!m_decided.ComparesThinning) {
+            if (!m_drawThinningInitialized) {
+                recorder.ClearComputeBuffer(commandBufferHandle: command, bufferHandle: buffer.BufferHandle,
+                    sizeBytes: ((ulong)SdfWorldPackage.DrawThinningHeaderWords * sizeof(uint)));
+            }
+            return;
+        }
+
+        var pipeline = tables.Pipeline(kernel: SdfKernel.DrawThinning);
+        var words = ((buffer.SizeBytes / sizeof(uint)) - SdfWorldPackage.DrawThinningHeaderWords);
+        var draws = (uint)Math.Min(val1: ((ulong)tables.MeshDrawCount), val2: (words * 32UL));
+        var groups = Math.Max(val1: 1u, val2: draws.CeilingDivide(divisor: SdfKernelInterfaces.MeshSelectionGroupSize));
+
+        BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
+        recorder.Dispatch(commandBufferHandle: command, groupCountX: Math.Min(val1: groups, val2: SdfKernelInterfaces.MeshSelectionGroupsPerRow),
+            groupCountY: groups.CeilingDivide(divisor: SdfKernelInterfaces.MeshSelectionGroupsPerRow), groupCountZ: 1u);
+        recorder.OrderComputeBuffer(commandBufferHandle: command, bufferHandle: buffer.BufferHandle);
     }
     // The mesh set a frame slot draws through while the tables upload into their current ring slot. The tables' ring and
     // the frame slots' turn at different lengths, so a set per pair keeps each set's buffers those of one ring slot, and
@@ -1290,6 +1327,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     // The member a pass reads a fragment buffer through, or null for one it reads through no member.
     private static string? ReadMemberOf(string version) => version switch {
         SdfWorldPackage.Parts.Visibility => SdfWorldPackage.VisibilityRecords,
+        SdfWorldPackage.Parts.DrawThinning => SdfWorldPackage.DrawThinning,
         SdfWorldPackage.Parts.MeshPyramid => SdfWorldPackage.MeshPyramid,
         SdfWorldPackage.Parts.Filter => SdfWorldPackage.ViewsFilterRecords,
         SdfWorldPackage.Parts.RateTiles => SdfWorldPackage.ViewsRateTiles,
@@ -1315,6 +1353,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     // The member a pass writes a fragment buffer through, or null for one it writes through no member.
     private static string? WrittenMemberOf(string version) => version switch {
         SdfWorldPackage.Parts.Visibility => SdfWorldPackage.VisibilityRecordsWritten,
+        SdfWorldPackage.Parts.DrawThinning => SdfWorldPackage.DrawThinningWritten,
         SdfWorldPackage.Parts.Reactivity => SdfWorldPackage.ReactivityWritten,
         SdfWorldPackage.Parts.SampleAir => SdfWorldPackage.SampleAirWritten,
         SdfWorldPackage.Parts.MeshPyramid => SdfWorldPackage.MeshPyramidWritten,

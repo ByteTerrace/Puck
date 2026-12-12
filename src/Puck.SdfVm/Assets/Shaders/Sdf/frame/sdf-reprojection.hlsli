@@ -3,7 +3,7 @@
 // SdfWorldTables.Motion.cs.
 #ifndef SDF_REPROJECTION_HLSLI
 #define SDF_REPROJECTION_HLSLI
-#include "sdf-mesh.hlsli"
+#include "sdf-mesh-previous-pose.hlsli"
 #include "sdf-visibility.hlsli"
 #include "sdf-history-surface.hlsli"
 #include "../field/sdf-quaternion.hlsli"
@@ -28,25 +28,18 @@ bool sdfHistoryReceiverMatches(uint identity, uint previousIdentity, float previ
         (abs(historyT - previousT) <= (SdfHistoryDepthTolerance * previousT)));
 }
 
-// The first of a draw's pose words in the preceding consumed frame. The previous table holds compact pose words
-// (SdfMeshRecord.PoseWords) rather than geometry/selection records; callers still pass the current mesh record's address.
-uint sdfMeshPreviousPoseWord(uint record) {
-    return ((record / SDF_MESH_DRAW_WORDS) * SDF_MESH_POSE_WORDS);
-}
-float3 sdfMeshPreviousPoseRow(uint word) {
-    return asfloat(uint3(sdfPreviousMeshTransforms[word], sdfPreviousMeshTransforms[(word + 1u)], sdfPreviousMeshTransforms[(word + 2u)]));
-}
-// A draw's pose in the preceding consumed frame, as sdfMeshPoseOf reads its current one: a draw riding its frame slot from
-// the slot's previous row, through the view's overlay, at its previous scale; any other from its previous matrix.
-SdfMeshPose sdfMeshPreviousPoseOf(uint record) {
-    uint word = sdfMeshPreviousPoseWord(record);
-    int slot = asint(sdfMeshRecordWord(record + SDF_MESH_FRAME_SLOT_WORD));
-    if (slot != SDF_TRANSFORM_SLOT_NONE) {
-        uint shown = sdfViewPoseSlot((uint)slot);
-        return sdfMeshPoseOfRow(sdfPreviousDynamicTransforms[3u * shown], sdfPreviousDynamicTransforms[3u * shown + 1u],
-            asfloat(sdfPreviousMeshTransforms[word + SDF_MESH_SCALE_WORD]));
+// SdfFrameBlock.WritePreviousView marks the view's flow as posed only when it matches the upload's preceding flow bits.
+// A skipped view can carry an older flow and samples its own answer. The caller supplies the preceding pose or a pose
+// already proved equal by sdfMeshDrawPlacedStill.
+SdfMeshBendPose sdfMeshPreviousBendOf(uint record, SdfMeshPose pose, uint word) {
+    if ((passGroup.previousView[0].w == 2.0) && sdfMeshPosedBends(word)) {
+        SdfMeshBendPose bend;
+
+        bend.reach = asfloat(sdfMeshPosed[sdfMeshPosedBendWord(word) + 1u]);
+        bend.height = asfloat(sdfMeshRecordWord(record + SDF_MESH_BEND_WORD + 1u));
+        return bend;
     }
-    return sdfMeshPoseOfRows(sdfMeshPreviousPoseRow(word), sdfMeshPreviousPoseRow(word + 3u), sdfMeshPreviousPoseRow(word + 6u), sdfMeshPreviousPoseRow(word + 9u));
+    return sdfMeshBendOf(record, pose, passGroup.previousView[3].w, passGroup.previousFlowLanes);
 }
 // Whether a bent draw (SDF_MESH_BEND_FLAG) holds the bend the preceding frame drew: the same flow clock and world lanes,
 // which give the same reach bit for bit, or a flow calm in both frames (sdfMeshBendStrength), which leaves it at rest.
@@ -63,6 +56,27 @@ bool sdfMeshBendStill(uint record) {
 float4 sdfPreviousThinViewer() {
     return float4(passGroup.previousView[0].xyz, SDF_THIN_VIEWER.w);
 }
+#ifndef SDF_DRAW_THINNING_BUFFER
+#define SDF_DRAW_THINNING_BUFFER sdfDrawThinning
+#endif
+
+// A surface recording publishes comparisons from this view and frame. A retained surface, or a draw past the old
+// capacity during a graph resize, can leave the comparison owed. In those cases compute it from its original inputs.
+bool sdfMeshDrawThinned(uint record) {
+    uint draw = (record / SDF_MESH_DRAW_WORDS);
+    uint word = (SDF_DRAW_THINNING_HEADER_WORDS + (draw >> 5u));
+    uint words, stride;
+
+    SDF_DRAW_THINNING_BUFFER.GetDimensions(words, stride);
+    if (word < words) {
+        uint2 frame = uint2(SDF_DRAW_THINNING_BUFFER[0u], SDF_DRAW_THINNING_BUFFER[1u]);
+
+        if (all(frame == passGroup.drawThinningFrame) && (draw < SDF_DRAW_THINNING_BUFFER[2u])) {
+            return ((SDF_DRAW_THINNING_BUFFER[word] & (1u << (draw & 31u))) != 0u);
+        }
+    }
+    return sdfMeshThinSizeChanged(record, SDF_THIN_VIEWER, passGroup.previousView[0].xyz);
+}
 // A staged draw record's still bits (SdfMeshStill), which the residency's upload wrote from the records and the previous
 // tables every pass of the frame reads (passes/sdf-mesh-still.comp.hlsl).
 uint sdfMeshStillOf(uint record) {
@@ -78,8 +92,7 @@ uint sdfMeshStillOf(uint record) {
 bool sdfMeshDrawPlacedStill(uint record) {
     uint still = sdfMeshStillOf(record);
     if ((still & SDF_MESH_STILL_PLACED) == 0u) return false;
-    if (((still & SDF_MESH_STILL_THINNED) != 0u) && any(SDF_THIN_VIEWER.xyz != sdfPreviousThinViewer().xyz) &&
-        (sdfMeshThinScale(record, SDF_THIN_VIEWER) != sdfMeshThinScale(record, sdfPreviousThinViewer()))) return false;
+    if (((still & SDF_MESH_STILL_THINNED) != 0u) && any(SDF_THIN_VIEWER.xyz != passGroup.previousView[0].xyz) && sdfMeshDrawThinned(record)) return false;
     if (SDF_POSE_OVERLAY.y != 0u) {
         uint slot = sdfMeshRecordWord(record + SDF_MESH_FRAME_SLOT_WORD);
         if (sdfViewPoseSlot(slot) != slot) return false;
@@ -161,7 +174,7 @@ bool sdfMeshTriangleMotion(uint mesh, uint first, float3 a, float3 b, float3 c, 
         float height = asfloat(sdfMeshRecordWord(mesh + SDF_MESH_BEND_WORD + 1u));
         SdfMeshPose pose = sdfMeshPoseOf(mesh);
         float2 reach = (sdfMeshPosedBends(word) ? sdfMeshPosedBend(mesh, word).reach : float2(0.0, 0.0));
-        float2 change = (sdfMeshBendOf(mesh, pose, passGroup.previousView[3].w, passGroup.previousFlowLanes).reach - reach);
+        float2 change = (sdfMeshPreviousBendOf(mesh, pose, word).reach - reach);
 
         if (!(height > 0.0) || all(change == 0.0)) {
             return true;
@@ -187,7 +200,9 @@ bool sdfMeshTriangleMotion(uint mesh, uint first, float3 a, float3 b, float3 c, 
     float3 pa, pb, pc, na, nb, nc;
     [branch]
     if (sdfMeshBends(mesh)) {
-        sdfMeshBentTriangle(mesh, first, sdfMeshPreviousPoseOf(mesh), passGroup.previousView[3].w, passGroup.previousFlowLanes,
+        SdfMeshPose pose = sdfMeshPreviousPoseOf(mesh);
+
+        sdfMeshBentTriangleBy(mesh, first, pose, sdfMeshPreviousBendOf(mesh, pose, sdfMeshPosedFirst(mesh)),
             sdfMeshThinScale(mesh, sdfPreviousThinViewer()), pa, pb, pc, na, nb, nc);
     } else {
         pa = sdfMeshPreviousPosition(mesh, first);

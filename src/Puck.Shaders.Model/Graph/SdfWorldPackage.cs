@@ -339,6 +339,14 @@ public static partial class SdfWorldPackage {
     public const string VisibilityRecords = "sdfVisibilityRecords";
     /// <summary>The visibility records, written by the surface pass.</summary>
     public const string VisibilityRecordsWritten = "sdfVisibilityRecordsRW";
+    /// <summary>The surface pass's per-draw thinning comparison for this view.</summary>
+    public const string DrawThinning = "sdfDrawThinning";
+    /// <summary>The writable binding of <see cref="DrawThinning"/>.</summary>
+    public const string DrawThinningWritten = "sdfDrawThinningRW";
+    /// <summary>The two words naming the current frame of per-view draw thinning.</summary>
+    public const string DrawThinningFrame = "drawThinningFrame";
+    /// <summary>The frame number and draw count before the comparison bits.</summary>
+    public const uint DrawThinningHeaderWords = 3u;
     /// <summary>The image a pass writes its color to: the lit image views shades, the resolved lit image the resolve
     /// writes, and the view's output the composite writes.</summary>
     public const string Output = "output";
@@ -569,6 +577,7 @@ public static partial class SdfWorldPackage {
         ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: MeshIrradianceLevelCount, name: MeshIrradianceLevels, type: ShaderValueType.Int4),
         ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: MeshIrradianceLevelCount, name: MeshIrradianceSpacings, type: ShaderValueType.Float4),
         Value(name: MeshIrradianceGeometry, type: ShaderValueType.Uint2),
+        Value(name: DrawThinningFrame, type: ShaderValueType.Uint2),
         ShaderWorkCounters.RowMember,
         ShaderWorkCounters.DetailRowMember,
     ];
@@ -704,6 +713,8 @@ public static partial class SdfWorldPackage {
         Read(element: ShaderValueType.Uint2, name: ReflectionPixels),
         Written(element: ShaderValueType.Uint2, name: ReflectionPixelsWritten),
         Written(element: ShaderValueType.Uint, name: ReflectionTilesWritten),
+        Read(element: ShaderValueType.Uint, name: DrawThinning),
+        Written(element: ShaderValueType.Uint, name: DrawThinningWritten),
         .. Tables,
     ];
     /// <summary>Gets the fragment a native view runs as: one view's dispatch set, its scratch retained and counted, its
@@ -719,9 +730,9 @@ public static partial class SdfWorldPackage {
         Passes: [
             Raster(depth: Parts.MeshDepth, name: Parts.Mesh, target: Parts.MeshTarget),
             Pass(inputs: [Parts.MeshTarget], name: Parts.Pyramid, outputs: [Parts.MeshPyramid]),
-            Pass(inputs: [Parts.MeshTarget, Parts.MeshPyramid], name: Parts.Surface, outputs: [Parts.Visibility]),
+            Pass(inputs: [Parts.MeshTarget, Parts.MeshPyramid], name: Parts.Surface, outputs: [Parts.Visibility, Parts.DrawThinning]),
             ProbeLookup,
-            Pass(inputs: [Parts.Visibility, Parts.Probes], name: Parts.Views, outputs: [Parts.Lit]),
+            Pass(inputs: [Parts.Visibility, Parts.Probes, Parts.DrawThinning], name: Parts.Views, outputs: [Parts.Lit]),
             Pass(inputs: [Parts.Lit], name: Parts.Sky, outputs: SkyRuns) with { Members = SkyMembers },
             Pass(inputs: [Parts.Lit, Parts.Visibility, .. SkyRuns], name: Parts.Composite, outputs: [Color]) with { Members = SkyMembers },
         ],
@@ -753,6 +764,8 @@ public static partial class SdfWorldPackage {
                 StrideBytes: VisibilityPixelByteLength,
                 Retained: true
             ),
+            Buffer(count: [Term(DrawThinningHeaderWords), Term(1, ShaderPipelineCountBasis.MeshDrawMaskWords)],
+                name: Parts.DrawThinning, sizeBytes: null, strideBytes: sizeof(uint)),
             ProbeRecords,
             ProbeHistory,
         ]
@@ -878,6 +891,8 @@ public static partial class SdfWorldPackage {
         public const string MeshTarget = "meshTarget";
         /// <summary>The mesh pass's depth attachment.</summary>
         public const string MeshDepth = "meshDepth";
+        /// <summary>The surface pass's compact table of draws whose thinning changed in this view.</summary>
+        public const string DrawThinning = "drawThinning";
         /// <summary>The visibility records the surface pass writes.</summary>
         public const string Visibility = "visibility";
         /// <summary>The reactivity buffer views writes where it shades and the resolve reads.</summary>

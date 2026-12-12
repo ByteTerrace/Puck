@@ -21,6 +21,7 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
     private static readonly string[] Inputs = [
         SdfWorldPackage.VisibilityRecords,
         SdfWorldPackage.SampleAir,
+        SdfWorldPackage.DrawThinning,
     ];
     // The temporal fragment's resolve inputs after those, by the member each binds at, in port order. The stationary
     // window is an input the resolve updates in place, bound read-write.

@@ -12,7 +12,13 @@
 static uint4 sdfPoseSet;
 #define SDF_POSE_OVERLAY sdfPoseSet
 #include "../isa/sdf-mesh.interface.hlsli"
-#include "../frame/sdf-mesh.hlsli"
+#include "../frame/sdf-mesh-previous-pose.hlsli"
+
+SdfMeshBendPose sdfPosedLean(uint record, SdfMeshPose pose, uint flow) {
+    float4 lanes = asfloat(uint4(sdfMeshPoseTable[flow + 1u], sdfMeshPoseTable[flow + 2u], sdfMeshPoseTable[flow + 3u], sdfMeshPoseTable[flow + 4u]));
+
+    return sdfMeshBendOf(record, pose, asfloat(sdfMeshPoseTable[flow]), lanes);
+}
 
 [numthreads(SDF_MESH_POSE_GROUP_SIZE, 1, 1)]
 void CSMain(uint lane : SV_GroupIndex, uint3 group : SV_GroupID) {
@@ -33,12 +39,12 @@ void CSMain(uint lane : SV_GroupIndex, uint3 group : SV_GroupID) {
 
     if (sdfMeshPoseTable[job + 1u] == SDF_MESH_POSE_BEND_JOB) {
         uint record = sdfMeshRecord(sdfMeshPoseTable[job] + lane);
-        float4 lanes = asfloat(uint4(sdfMeshPoseTable[flow + 1u], sdfMeshPoseTable[flow + 2u], sdfMeshPoseTable[flow + 3u], sdfMeshPoseTable[flow + 4u]));
-        SdfMeshBendPose bend = sdfMeshBendOf(record, sdfMeshPoseOf(record), asfloat(sdfMeshPoseTable[flow]), lanes);
         uint place = (2u * ((sdfPoseSet.w + sdfMeshPoseTable[job + 3u]) + lane));
+        SdfMeshBendPose bend = sdfPosedLean(record, sdfMeshPoseOf(record), flow);
+        SdfMeshBendPose prior = sdfPosedLean(record, sdfMeshPreviousPoseOf(record), (flow + SDF_MESH_POSE_FLOW_INPUT_WORDS));
 
         sdfMeshPosedRW[place] = asuint(bend.reach);
-        sdfMeshPosedRW[place + 1u] = uint2(0u, 0u);
+        sdfMeshPosedRW[place + 1u] = asuint(prior.reach);
         return;
     }
 
