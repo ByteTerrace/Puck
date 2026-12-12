@@ -144,10 +144,9 @@ public sealed partial class SdfWorldPasses {
         // Whether the view's program holds a glass shape, so the view runs the glass passes and allocates their
         // storages (SdfWorldPackage.WithGlass); a view of any other program pays nothing for them.
         private bool RequestsGlass => (View?.Residency.Frame?.Program.HasGlass ?? false);
-        // Whether the view's residency shades authored programs in bins (SdfWorldResidency.ShadesInBins), so the view
-        // runs the binned views passes and allocates their storages (SdfWorldPackage.WithBins); a view of a frame with no
-        // program pays nothing for them.
-        private bool RequestsBins => (View?.Residency.ShadesInBins ?? false);
+        // A temporal view needs the same bins for a plain tile as for a programmed one.
+        private bool RequestsBins => View?.Residency is { ShadesInBins: true } residency &&
+            (RequestsTemporal || residency.ShadeTier != SdfShadeTier.Neutral);
         // Whether the view shows a field view (the proximity debug view or a slicing plane), so it runs the field pass and
         // allocates its colours (SdfWorldPackage.WithField); a view showing neither pays nothing for them.
         private bool RequestsField => (View?.Residency.ShowsField ?? false);

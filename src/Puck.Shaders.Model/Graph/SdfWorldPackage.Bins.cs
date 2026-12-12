@@ -117,13 +117,12 @@ public static partial class SdfWorldPackage {
     /// <c>SDF_VIEWS_FILTER_WORDS</c>.</summary>
     public const uint ViewsFilterWords = 4;
 
-    /// <summary>Returns a fragment whose views pass shades in bins, for a view whose frame runs authored programs: the
+    /// <summary>Returns a fragment whose views pass shades in bins, for programs or a temporal shading rate. The
     /// views filter's tile gather moves into <see cref="Parts.ViewsFilter"/>, which writes each pixel's filtered
     /// occlusion and shadows into a record of its own and each 8 by 8 tile's bin and light masks into the shade bins;
     /// <see cref="Parts.ViewsBins"/> counts the bins into offsets, the indirect arguments of each bin's jobs and the tile
     /// list sorted by bin; and <see cref="Parts.Views"/> dispatches each bin's jobs indirectly with that bin's kernel, so
-    /// a tile with no program never carries the registers of one. A view of a frame with no program runs the fragment as
-    /// it stands and allocates none of this.</summary>
+    /// a tile with no program never carries the registers of one. A plain temporal view uses the same lists to compact quarter tiles.</summary>
     /// <param name="fragment">The fragment, any of the package's.</param>
     /// <returns>The fragment with the filter and bins passes and their storages.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="fragment"/> is <see langword="null"/>.</exception>

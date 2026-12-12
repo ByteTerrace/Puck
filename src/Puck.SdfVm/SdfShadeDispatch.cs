@@ -130,7 +130,7 @@ public sealed class SdfShadeDispatch {
     /// <param name="selectedLights">The count of lights the view selects (<see cref="SdfWorldTables.SelectedLightCountOf"/>).</param>
     /// <param name="glass">Whether the pass shades glass, pricing every interface a pixel shades (<see cref="SdfShadeProgram.GlassInterfaces"/>).</param>
     /// <param name="tier">The kernel tier the residency records the frame with.</param>
-    /// <param name="binned">Whether to produce a binned plan when the tier runs programs.</param>
+    /// <param name="binned">Whether the view's graph dispatches through tile lists.</param>
     /// <param name="glassPrograms">The narrowed list of shading programs referenced by glass materials, or <see langword="null"/> to price the full scene list.</param>
     /// <returns>The standing or newly built plan.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="frame"/> is <see langword="null"/>.</exception>
@@ -148,7 +148,7 @@ public sealed class SdfShadeDispatch {
         // A binned view whose quality asks for a coarser rate records the quarter bins its filter pass may fill
         // (passes/sdf-views-rate.hlsli). The filter rates a tile only while the plan records them, reading their widths
         // from the same committed plan the bins pass writes (SdfWorldPassRecorder.WriteCommittedBins), so a plan without
-        // them (unrated, or unsplit for want of a program) never meets a quarter tile.
+        // them never meets a quarter tile. The graph decides the dispatch shape even with no programs.
         var rated = (binned && !glass && (frame.Settings.ViewsRate is { MaxRate: > 1 }));
         var key = new PlanKey(
             bindings: bindings,
@@ -173,10 +173,9 @@ public sealed class SdfShadeDispatch {
         // A view's own bindings hold every program its pixels run, the default's composition included.
         var appearancePrograms = (usePrograms ? (glassNarrowed ? glassPrograms! : (bindings?.Programs ?? frame.Program.Appearance.ShadingPrograms)) : []);
         var fallback = ((usePrograms && !glassNarrowed && (bindings is null)) ? frame.ShadeDefault : null);
-        var hasPrograms = ((appearancePrograms.Count != 0) || (fallback is not null));
         var straight = (tier == SdfShadeTier.Straight);
         var (pixelWork, identities) = PriceList(appearancePrograms: appearancePrograms, fallback: fallback, lights: lights, straight: straight);
-        var plan = ((binned && hasPrograms)
+        var plan = (binned
             ? BuildBins(height: height, identities: identities, lights: lights, rated: rated, shadedWork: pixelWork, straight: straight, width: width)
             : BuildUnsplit(glass: glass, height: height, identities: identities, pixelWork: pixelWork, straight: straight, width: width));
 

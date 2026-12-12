@@ -108,8 +108,8 @@ public sealed partial class SdfWorldResidency {
     public bool InterpretShade { get => m_interpretShade; set => m_interpretShade = value; }
     /// <summary>Enables the views filter and tile bins.</summary>
     public bool BinShade { get => m_binShade; set => m_binShade = value; }
-    /// <summary>Gets whether the views shade in bins now: <see cref="BinShade"/> is on and an authored program is
-    /// active, so the views filter pass and its light pool run.</summary>
+    /// <summary>Gets whether the views shade in bins now: <see cref="BinShade"/> is on and either a program or a
+    /// coarse rate needs the bin lists.</summary>
     public bool ShadesInBins => m_shadesInBins;
     /// <summary>Gets a thread-safe snapshot of individual build states.</summary>
     public IReadOnlyList<SdfShadeStatus> ShadeStatus => Volatile.Read(ref m_shadeStatus);
@@ -139,7 +139,7 @@ public sealed partial class SdfWorldResidency {
             m_tables!.InvalidateShadeSelection();
         }
         m_shadeLevers = levers;
-        m_shadesInBins = levers.Bins && m_shadeActive.Length != 0;
+        m_shadesInBins = levers.Bins && (m_shadeActive.Length != 0 || frame.Settings.ViewsRate is { MaxRate: > 1 });
         m_shadeTier = ShadeTierOf(binned: m_shadesInBins);
         m_tables!.PublishShadeSelection(frame, m_shadeSelection);
     }
