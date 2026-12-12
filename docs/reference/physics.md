@@ -673,7 +673,12 @@ exhausted, as the deterministic `physics.sweep` work source; the World registers
 its `Process` ledger, and a law hands its solver a ledger of its own. The
 analytic solver counts into `FixedStaticContactWork.Process`, the
 `physics.contact` source: resolves, exact collider queries, the convex queries
-past their bounds rejection with their support evaluations, and pushes.
+past their bounds rejection with their support evaluations, and pushes. A field
+collider's queries count their bounds walks, samples and unproved answers, and
+the clearance proofs refused without a walk (`field-interior`): a field whose
+program never changes keeps the points its solves read inside its solid
+(`FieldInteriorWitnesses`), and a box holding one cannot be proved clear, so its
+walk is skipped and every answer stays the same.
 
 A step-sampling sweep has two tunnelling classes the certified sweep closes. A
 field that overstates its distance (a gradient above one) lets a sample-trusting
