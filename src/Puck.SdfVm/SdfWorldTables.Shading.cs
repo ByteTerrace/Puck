@@ -237,14 +237,21 @@ public sealed partial class SdfWorldTables {
         var result = new HashSet<string>(comparer: StringComparer.Ordinal);
         var materials = frame.Program.Appearance.Materials;
         var draws = frame.DrawRows;
+        var demand = frame.DisplayDemand;
 
         for (var row = 0; (row < draws.Count); row++) {
             var draw = draws[row];
             // A free row, or one naming an empty slot of its group's stride, draws nothing.
             if (draw.Mesh is null) { continue; }
             // A draw whose box the host cannot read (a skinned one) counts visible, so its programs are not starved.
-            if (SdfMeshBox.TryOf(box: out var box, draw: in draw, transforms: m_motionTransforms)
-                && !frame.DisplayDemand.Observers.Any(predicate: view => box.MaySee(camera: view.Camera, far: view.FarDistance, margin: SdfMeshBox.ViewMargin))) { continue; }
+            if (SdfMeshBox.TryOf(box: out var box, draw: in draw, transforms: m_motionTransforms)) {
+                var visible = false;
+
+                foreach (var view in demand.Observers) {
+                    if (box.MaySee(camera: view.Camera, far: view.FarDistance, margin: SdfMeshBox.ViewMargin)) { visible = true; break; }
+                }
+                if (!visible) { continue; }
+            }
             if (draw.MaterialIndices is { } indices) {
                 foreach (var material in indices) { Add(material: material); }
             } else { Add(material: draw.Material); }

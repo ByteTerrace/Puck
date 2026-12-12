@@ -816,23 +816,26 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
             );
         }
 
-        // The template slots first: a frame whose slots moved owes every copy, since a copy's group membership reads them.
-        var slots = 0;
-        var slotsMoved = false;
+        // An emitter with a copy journal also changes its roster revision whenever its template seats
+        // move. Compare the concatenated slots only if an owner cannot prove its part stood.
         var copyCount = 0;
+        var slotCount = 0;
+        var checkSlots = (everything || repack || (m_copyRevisions.Length != m_emitters.Count));
 
         m_meshPreviews = 0;
         for (var owner = 0; (owner < m_emitters.Count); owner++) {
-            var assets = m_emitters[owner].MeshAssetSlots;
+            var emitter = m_emitters[owner];
 
-            copyCount += m_emitters[owner].MeshInstances.Count;
-            m_meshPreviews += m_emitters[owner].MeshPreviewCount;
-            for (var at = 0; (at < assets.Count); at++, slots++) {
-                if (slots == m_meshAssetSlots.Count) { m_meshAssetSlots.Add(item: assets[at]); slotsMoved = true; }
-                else if (m_meshAssetSlots[slots] != assets[at]) { m_meshAssetSlots[slots] = assets[at]; slotsMoved = true; }
+            copyCount += emitter.MeshInstances.Count;
+            m_meshPreviews += emitter.MeshPreviewCount;
+            if (!checkSlots) {
+                var slots = emitter.MeshAssetSlots.Count;
+
+                slotCount += slots;
+                checkSlots = ((emitter.MeshInstancesRevision != m_copyRevisions[owner]) || ((slots > 0) && (emitter.MeshInstanceChanges is null)));
             }
         }
-        if (slots < m_meshAssetSlots.Count) { m_meshAssetSlots.RemoveRange(index: slots, count: (m_meshAssetSlots.Count - slots)); slotsMoved = true; }
+        var slotsMoved = ((checkSlots || (slotCount != m_meshAssetSlots.Count)) && RefreshTemplateSlots());
         // The copies are the ones the packs posed (ISdfSceneEmitter.MeshInstances), and a pack may lengthen a roster
         // PrepareCapture counted before it ran (a copy left behind by a leaving body): the root seats grow to the roster
         // the packs left, and a table they outgrow is laid again, which owes the whole table. This is the one place copies
@@ -907,6 +910,20 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         }
 
         m_transformsPacked = true;
+    }
+    private bool RefreshTemplateSlots() {
+        var slots = 0;
+        var changed = false;
+        for (var owner = 0; (owner < m_emitters.Count); owner++) {
+            var assets = m_emitters[owner].MeshAssetSlots;
+
+            for (var at = 0; (at < assets.Count); at++, slots++) {
+                if (slots == m_meshAssetSlots.Count) { m_meshAssetSlots.Add(item: assets[at]); changed = true; }
+                else if (m_meshAssetSlots[slots] != assets[at]) { m_meshAssetSlots[slots] = assets[at]; changed = true; }
+            }
+        }
+        if (slots < m_meshAssetSlots.Count) { m_meshAssetSlots.RemoveRange(index: slots, count: (m_meshAssetSlots.Count - slots)); changed = true; }
+        return changed;
     }
     // The rows a root seat holds (m_rootChunks), as a shift: a copy's position names its seat and its row in the seat.
     private const int RootChunkShift = 6;
