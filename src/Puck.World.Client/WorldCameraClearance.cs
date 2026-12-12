@@ -524,18 +524,22 @@ public sealed class WorldCameraClearance {
         );
         // In cutaway the body outranks geometry; fade allows the eye into the body's shell while preserving the room.
         var keepOut = (cutaway ? probe.KeepOut(direction: presented) : 0f);
-        var held = MathF.Min(
-            x: (Math.Clamp(
-                max: 1f,
-                min: 0f,
-                value: eased.X
-            ) * length),
-            y: probe.Room(
-                direction: presented,
-                question: HeldQuestion,
-                radius: FixedQ4816.FromDouble(value: (clearance.SurfaceSkin * scale))
-            )
-        );
+        // An open goal on this very path clears the full eye radius, even when ClearanceQuery.Covers
+        // supplied it. Leave both margins of the narrower sweep inside that radius. An obstructed target
+        // can report full length because the shell hid the start of the sweep, so it proves nothing.
+        var margin = FixedQ4816.FromDouble(value: (ReuseMargin * scale));
+        var clearRadius = (((mode == WorldCameraClearanceMode.Open) && (rise == 0f) && !targetObstructed)
+            ? (FixedQ4816.FromDouble(value: eyeRadius) - (margin + margin))
+            : -FixedQ4816.One);
+        var surface = FixedQ4816.FromDouble(value: (clearance.SurfaceSkin * scale));
+        var room = length;
+
+        if ((surface >= FixedQ4816.Zero) && (surface <= clearRadius)) {
+            WorldFieldQueryWork.Clearance.Skip();
+        } else {
+            room = probe.Room(direction: presented, question: HeldQuestion, radius: surface);
+        }
+        var held = MathF.Min(x: (Math.Clamp(max: 1f, min: 0f, value: eased.X) * length), y: room);
         var placed = MathF.Max(
             x: held,
             y: keepOut
@@ -549,11 +553,15 @@ public sealed class WorldCameraClearance {
 
         // Geometry between the eye and the target's side of it (an eye the body put beyond a wall) is cut away: the image
         // begins at the face nearest the target, and the near plane stops short of every part of the body in view.
-        var face = ((!cutaway) ? length : probe.Room(
-            direction: presented,
-            question: FaceQuestion,
-            radius: FixedQ4816.Zero
-        ));
+        var face = length;
+
+        if (cutaway) {
+            if (clearRadius >= FixedQ4816.Zero) {
+                WorldFieldQueryWork.Clearance.Skip();
+            } else {
+                face = probe.Room(direction: presented, question: FaceQuestion, radius: FixedQ4816.Zero);
+            }
+        }
 
         var retraction = (clearance.RetractionSkin * scale);
 
