@@ -31,6 +31,10 @@ public sealed partial class WorldRuleHost {
     // A body's channels as its body integrated them: its version moves when a watched channel of the body reads
     // another value, a change of occupancy included (a body no human occupies reads every channel as zero).
     private const int ChannelSource = 14;
+    // Who holds a body: whether it is live, the principal it stands for and whether a player holds it (Occupant). Its
+    // version moves when any of the three differs, so a body a visitor leaves and a stand-in takes between two
+    // derivations moves it though the body stayed live.
+    private const int OccupantSource = 15;
 
     // The facts versioned by the value they answer: a read that names no binding (a literal seat, a compiled census)
     // and answers from host state alone, so its value moves only where the host's state does. Each is read again
@@ -78,23 +82,34 @@ public sealed partial class WorldRuleHost {
         }
     }
 
-    bool IRuleOwner.TryScheduleIteration(CompiledRule rule, List<int> rows, List<FactRead> facts) {
+    // What an interaction's bindings are chosen from (EvaluateInteraction, InteractionCarriers): the live bodies; each
+    // side's carriers, which a tag row names by the value of each body's cell and a pool by its live instances, their
+    // lifetimes and the body each instance's carrier field names; and where those carriers stand, by distance or
+    // inside the region.
+    bool IRuleOwner.TryScheduleSet(CompiledRule rule, SweepSet.Builder set) {
         if (rule is not CompiledWorldFactsRule { Interaction: { } interaction }) { return false; }
         var distance = interaction.CoOccurrence == WorldInteractionCoOccurrence.Distance;
-        facts.Add(new FactRead(LiveBodiesSource, FactRead.Whole));
+        var facts = new List<FactRead> { new(Body: FactRead.Whole, Source: LiveBodiesSource) };
         var tracked = Side(interaction.Left, interaction.LeftPool, interaction.LeftCarrier);
         if (distance) {
             tracked &= Side(interaction.Right, interaction.RightPool, interaction.RightCarrier);
         } else {
             facts.Add(new FactRead(OccupancySource, Host.PlacementOrdinalOf(id: interaction.Right)));
         }
+        foreach (var fact in facts) {
+            // A carrier names its body by itself, never through a sweep's binding.
+            if (fact.Body == FactRead.EachBody) { return false; }
+            set.Fact(fact: fact);
+        }
         return tracked;
 
         bool Side(string name, StatePoolDescriptor? pool, CompiledPoolBodyCarrier? carrier) {
             if (pool is not null && carrier is not null) {
-                rows.Add(pool.DomainRowOrdinal);
-                rows.Add(pool.GenerationRowOrdinal);
-                rows.Add(pool.Fields[carrier.FieldOrdinal].RowOrdinal);
+                // The live instances are the domain row's members; a slot's generation and the body its carrier field
+                // names are values of held cells.
+                set.Members(rowOrdinal: pool.DomainRowOrdinal);
+                set.Values(rowOrdinal: pool.GenerationRowOrdinal);
+                set.Values(rowOrdinal: pool.Fields[carrier.FieldOrdinal].RowOrdinal);
                 foreach (var binding in carrier.Bindings) {
                     if (binding.Kind == CompiledBodyRefKind.Placement || (distance && binding.Index >= 0)) {
                         _ = TrySchedulePose(body: binding, facts: facts);
@@ -108,7 +123,8 @@ public sealed partial class WorldRuleHost {
             if (Arena.Catalog.Descriptors[row].HostOwned) {
                 if (!TryScheduleHostOwnedRow(facts: facts, rowOrdinal: row)) { return false; }
             } else {
-                rows.Add(row);
+                // A carrier is a body whose cell reads nonzero (Carriers), so a held cell's write changes the set.
+                set.Values(rowOrdinal: row);
             }
             if (distance) {
                 WatchPoses();
@@ -153,6 +169,21 @@ public sealed partial class WorldRuleHost {
     private int[] m_inhabitedPlacement = [];
     private ulong m_inhabitantsFor = ulong.MaxValue;
     private bool m_watchPlacements;
+
+    // What a read of who holds a body answers of one population slot: the principal it stands for while it is live
+    // (Read(GroupMemberOperand)) and whether a player holds it (CollectPlayers). An empty slot answers the default.
+    private readonly record struct Occupant(bool Live, Puck.Commands.Principal Principal, bool Player) {
+        public static Occupant Of(WorldPopulation population, int index) {
+            var live = population.IsActive(index: index);
+
+            return new Occupant(Live: live, Player: population.IsHumanOccupied(bodyIndex: index), Principal: (live ? population.OccupantPrincipal(index: index) : default));
+        }
+    }
+
+    private Occupant[] m_seenOccupants = [];
+    private ulong[] m_occupantVersions = [];
+    private ulong m_occupantsVersion;
+    private bool m_watchOccupants;
 
     private BodyPose[] m_seenPose = [];
     private BodyFacts[] m_seenFacts = [];
@@ -379,10 +410,11 @@ public sealed partial class WorldRuleHost {
                 facts.Add(item: new FactRead(Body: identityScope, Source: IdentitySource));
 
                 return true;
-            // Membership follows the group's roster and which principal holds the body, which moves with its liveness.
-            case GroupMemberOperand member when TryBodyScope(body: member.Body, scope: out _):
+            // Membership follows the group's roster and who holds the body the read names.
+            case GroupMemberOperand member when TryBodyScope(body: member.Body, scope: out var memberScope):
+                WatchOccupants();
                 facts.Add(item: new FactRead(Body: WatchGroup(group: member.Group), Source: GroupSource));
-                facts.Add(item: new FactRead(Body: FactRead.Whole, Source: LiveBodiesSource));
+                facts.Add(item: new FactRead(Body: memberScope, Source: OccupantSource));
 
                 return true;
             // A literal body's index, and the index a sweep bound, are its binding's own: nothing moves them.
@@ -418,12 +450,22 @@ public sealed partial class WorldRuleHost {
         return true;
     }
     /// <inheritdoc/>
-    public bool TryScheduleLiveBodies(List<FactRead> facts) {
-        ArgumentNullException.ThrowIfNull(argument: facts);
+    /// <remarks>The live bodies are the active slots (<see cref="CollectLiveBodies"/>), which the roster source
+    /// compares slot by slot.</remarks>
+    public bool TryScheduleLiveBodies(SweepSet.Builder set) {
+        ArgumentNullException.ThrowIfNull(argument: set);
 
-        facts.Add(item: new FactRead(Body: FactRead.Whole, Source: LiveBodiesSource));
+        set.Fact(fact: new FactRead(Body: FactRead.Whole, Source: LiveBodiesSource));
 
         return true;
+    }
+    /// <inheritdoc/>
+    /// <remarks>The players' bodies are the slots a human occupies (<see cref="CollectPlayers"/>), which is part of
+    /// what the occupant source compares slot by slot.</remarks>
+    public FactRead SchedulePlayers() {
+        WatchOccupants();
+
+        return new FactRead(Body: FactRead.Whole, Source: OccupantSource);
     }
     /// <inheritdoc/>
     /// <remarks>A body source's <c>$each</c> is the body index the bound key spells; the placement source's is the
@@ -529,6 +571,14 @@ public sealed partial class WorldRuleHost {
                 version = m_liveVersion;
 
                 return true;
+            case OccupantSource when (body == FactRead.Whole):
+                version = m_occupantsVersion;
+
+                return m_watchOccupants;
+            case OccupantSource when (((uint)body) < ((uint)m_occupantVersions.Length)):
+                version = m_occupantVersions[body];
+
+                return m_watchOccupants;
             default:
                 return false;
         }
@@ -567,6 +617,7 @@ public sealed partial class WorldRuleHost {
         IdentitySource => "identity",
         GroupSource => "group",
         ChannelSource => "channels",
+        OccupantSource => "occupants",
         _ => $"source {source}",
     });
 
@@ -668,6 +719,8 @@ public sealed partial class WorldRuleHost {
             Array.Resize(array: ref m_factsVersions, newSize: capacity);
             Array.Resize(array: ref m_seenProducer, newSize: capacity);
             Array.Resize(array: ref m_producerVersions, newSize: capacity);
+            Array.Resize(array: ref m_seenOccupants, newSize: capacity);
+            Array.Resize(array: ref m_occupantVersions, newSize: capacity);
             population.ResetFactCandidateTracking();
             SeeEverything();
             m_factMovesAll = true;
@@ -690,6 +743,9 @@ public sealed partial class WorldRuleHost {
             var index = (fullScan ? cursor : m_factSlotScratch[cursor]);
 
             _ = See(move: new FactRead(Body: index, Source: LiveBodiesSource), now: population.IsActive(index: index), seen: ref m_seenLive[index], version: ref m_liveVersion);
+            if (m_watchOccupants && See(move: new FactRead(Body: index, Source: OccupantSource), now: Occupant.Of(index: index, population: population), seen: ref m_seenOccupants[index], version: ref m_occupantVersions[index])) {
+                m_occupantsVersion++;
+            }
             if (m_watchProducers) {
                 _ = See(move: new FactRead(Body: index, Source: ProducerSource), now: population.ProducerStandDown(index: index), seen: ref m_seenProducer[index], version: ref m_producerVersions[index]);
             }
@@ -1086,6 +1142,13 @@ public sealed partial class WorldRuleHost {
         m_watchProducers = true;
         SeeEverything();
     }
+    private void WatchOccupants() {
+        if (m_watchOccupants) {
+            return;
+        }
+        m_watchOccupants = true;
+        SeeEverything();
+    }
     // Takes what every slot answers now as seen, moving every version so nothing captured before can match.
     private void SeeEverything() {
         var population = Host.Population;
@@ -1097,11 +1160,14 @@ public sealed partial class WorldRuleHost {
             m_seenPose[index] = BodyPose.Of(body: body);
             m_seenFacts[index] = ((body is not null) ? body.Facts : BodyFacts.None);
             m_seenProducer[index] = population.ProducerStandDown(index: index);
+            m_seenOccupants[index] = Occupant.Of(index: index, population: population);
             m_poseVersions[index]++;
             m_factsVersions[index]++;
             m_producerVersions[index]++;
+            m_occupantVersions[index]++;
         }
         m_liveVersion++;
+        m_occupantsVersion++;
         m_factMovesAll = true;
     }
     // The body a reference names for every evaluation, when a version can follow it: a literal index, or the body bound

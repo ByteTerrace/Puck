@@ -18,8 +18,10 @@ public abstract record RuleIteration(int Capacity) {
     /// <summary>Gets a value indicating whether every key the sweep binds is a body's index key (the key
     /// <see cref="CellKeyTable.TryResolveIndex(long, out CellKey)"/> gives that index), bound in ascending index order. A due list then
     /// visits such a sweep per body, as it visits <c>forEach: $bodies</c>: a move of one body's fact, or of the cell a
-    /// body's key names, reaches that body's binding alone, and only a move of the set itself
-    /// (<see cref="TrySchedule"/>) reaches every binding.</summary>
+    /// body's key names, reaches that body's binding alone, and a move of the set itself (<see cref="TrySchedule"/>)
+    /// reaches the bodies that joined or left it. A due list tells who joined or left by body index alone, so such a
+    /// source names each binding's lifetime by its index too: <see cref="Generation"/> answers one value for every
+    /// key.</summary>
     public virtual bool BindsBodies => false;
     /// <summary>Gets a value indicating whether the sweep binds only events that arrived this tick, each for the one
     /// tick that admitted it: the set is empty on a tick at rest, and one event adds one binding, so the work sheet
@@ -31,12 +33,12 @@ public abstract record RuleIteration(int Capacity) {
     public virtual void CollectReads(List<CellAccess> into) { }
     /// <summary>Distinguishes successive lifetimes which reuse a bounded key.</summary>
     public abstract long Generation(IEffectHost host, CellKey key);
-    /// <summary>Names the rows and host facts whose versions move whenever the set of keys a sweep binds changes, so
-    /// a due list can leave the rule unvisited while they stand.</summary>
+    /// <summary>Declares everything <see cref="Collect"/> reads to choose the keys a sweep binds, so a due list can
+    /// leave the rule unvisited while none of it moves.</summary>
     /// <param name="reader">The host the sweep runs over.</param>
-    /// <param name="rows">The rows the key set depends on, appended to.</param>
-    /// <param name="facts">The host facts the key set depends on, appended to.</param>
-    /// <returns><see langword="true"/> when the appended dependencies name every change to the key set;
+    /// <param name="set">The sweep's binding set, declared into: each row at the reach <see cref="Collect"/> reads it
+    /// with, each host fact for the scope it reads.</param>
+    /// <returns><see langword="true"/> when what was declared names every change to the key set;
     /// <see langword="false"/>, the default, for a source no version names, which is swept every tick.</returns>
-    public virtual bool TrySchedule(IStateReader reader, List<int> rows, List<FactRead> facts) => false;
+    public virtual bool TrySchedule(IStateReader reader, SweepSet.Builder set) => false;
 }

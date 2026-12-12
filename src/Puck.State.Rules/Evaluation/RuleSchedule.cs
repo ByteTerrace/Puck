@@ -58,30 +58,33 @@ public enum RowReach : byte {
     /// <c>k</c>, and a move of the row whole that member's bindings.</summary>
     MemberEach = 64,
 }
-/// <summary>A rule's or a binding's memoized read schedule: every dependency one judgement can have — the arena rows
-/// its locals, live-row selection and gate read, and the host facts they read, each versioned — and, for a sweep, the
-/// dependencies of the set of bindings it sweeps. A schedule names a dependency or is volatile: an elided or reused
-/// evaluation is admitted only when the schedule is not volatile and every dependency's version is the one captured
-/// with the verdict (<see cref="RuleEvaluator"/>'s one door). Built once per compiled rule, evaluator and host fact
-/// epoch, and cached in the rule's latch state; never hashed.</summary>
+/// <summary>A rule's or a binding's memoized read schedule, the one declaration of what can change what the rule
+/// does: every dependency one judgement can have (the arena rows its locals, live-row selection and gate read, each
+/// with how the judgement reaches its cells, and the host facts they read, each for the scope it is read for) and, for
+/// a sweep, what decides the bindings it holds (<see cref="Set"/>). A schedule names a dependency or is volatile: an
+/// elided or reused evaluation is admitted only when the schedule is not volatile and every dependency's version is
+/// the one captured with the verdict (<see cref="RuleEvaluator"/>'s one door), and a due list wakes a rule or a
+/// binding from nothing but what a schedule declares (<see cref="RuleDueList"/>). Built once per compiled rule,
+/// evaluator and host fact epoch, and cached in the rule's latch state; never hashed.</summary>
 /// <param name="Rows">The distinct catalog row ordinals a judgement reads, ascending.</param>
-/// <param name="Facts">The distinct host facts a judgement reads, in walk order.</param>
+/// <param name="Facts">The distinct host facts a judgement reads, in walk order: each for a scope the host names, for
+/// the body bound to <c>$each</c> (<see cref="FactRead.EachBody"/>), which a move of one body reaches one binding
+/// through, or for its source as a whole (<see cref="FactRead.Whole"/>), which any move of the source reaches every
+/// binding through.</param>
 /// <param name="Volatility">Why versions alone cannot prove the reads unchanged; <see cref="RuleVolatility.None"/>
 /// when they can.</param>
 /// <param name="UnprovenRows">The rows that made the schedule volatile — a host-owned row no version covers, or an
 /// ordinal the layout does not carry — ascending, for the read-back.</param>
 /// <param name="UnversionedFacts">The kinds of the host facts no version names, for the read-back.</param>
-/// <param name="IterationRows">The rows whose structure moves when a sweep's binding set changes: the keyed row a sweep
-/// iterates, or every member row of the family it iterates. A due list visits the sweep in full when one moves, since an
-/// in-place sweep would judge a binding that joined and close the latch entry of one that left.</param>
-/// <param name="IterationFacts">The host sources whose version moves when a sweep's binding set changes: the live-body
-/// roster a body sweep iterates.</param>
-/// <param name="IterationVersioned">Whether the rule's binding set is one these dependencies name: a rule evaluated
-/// once, a keyed-row or row-family sweep, or a body sweep over a versioned roster. A pool, zone or document-owned sweep is not, and
-/// a due list visits it every tick; its bindings' own skip is unaffected.</param>
+/// <param name="Set">What decides the bindings a sweep holds (<see cref="SweepSet"/>): the keyed row a sweep iterates
+/// or every member row of the family it iterates, for their members; the roster a body sweep iterates; whatever a host
+/// iteration or a host-evaluated rule kind declares. A due list visits the sweep when one of them moves, since an
+/// in-place sweep would judge a binding that joined and close the latch entry of one that left; a set no version names
+/// (<see cref="SweepSet.Versioned"/> false) is swept every tick, its bindings' own skip unaffected.
+/// <see cref="SweepSet.None"/> for a rule evaluated once and for a schedule of one judgement alone.</param>
 /// <param name="Deadline">The gate's deadline conjunct, whose tick read is the wake a closed verdict carries rather
 /// than a read that makes the schedule volatile, or <see langword="null"/>.</param>
-public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility Volatility, int[] UnprovenRows, string[] UnversionedFacts, int[] IterationRows, FactRead[] IterationFacts, bool IterationVersioned, RuleDeadline? Deadline = null) {
+public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility Volatility, int[] UnprovenRows, string[] UnversionedFacts, SweepSet Set, RuleDeadline? Deadline = null) {
     /// <summary>Gets how the judgement reaches each row of <see cref="Rows"/>, aligned with it: what a due list reads
     /// to wake one binding, rather than every one, when one cell moves.</summary>
     public RowReach[] Reaches { get; init; } = [];
@@ -177,16 +180,12 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
     /// <param name="facts">The facet-bearing facts the judgement reads, each asked of the host
     /// (<see cref="IStateReader.TryScheduleFact"/>).</param>
     /// <param name="reader">The host, which names the facts' dependencies and whose layout the trait test reads.</param>
-    /// <param name="iterationRow">The keyed row a sweep iterates, or -1.</param>
-    /// <param name="iterationFamily">The row family a sweep iterates, every member of which is an iteration row, or
-    /// <see langword="null"/>.</param>
-    /// <param name="iteratesBodies">Whether the rule sweeps the live bodies.</param>
-    /// <param name="iterationVersioned">Whether the rule's binding set is one a version can name: no sweep, a keyed
-    /// row, a row family, or the live bodies.</param>
+    /// <param name="set">What decides the bindings the rule's sweep holds, or <see langword="null"/> for a schedule of
+    /// one judgement, which holds one binding (<see cref="SweepSet.None"/>).</param>
     /// <param name="deadline">The gate's deadline conjunct, whose tick side <paramref name="reads"/> and
     /// <paramref name="needs"/> leave out, or <see langword="null"/>.</param>
     /// <returns>The schedule.</returns>
-    public static RuleSchedule Build(IReadOnlyList<CellAccess> reads, RuleNeeds needs, IReadOnlyList<ICompiledFact> facts, IStateReader reader, int iterationRow = -1, RowFamily? iterationFamily = null, bool iteratesBodies = false, bool iterationVersioned = true, RuleDeadline? deadline = null) {
+    public static RuleSchedule Build(IReadOnlyList<CellAccess> reads, RuleNeeds needs, IReadOnlyList<ICompiledFact> facts, IStateReader reader, SweepSet? set = null, RuleDeadline? deadline = null) {
         ArgumentNullException.ThrowIfNull(argument: needs);
         ArgumentNullException.ThrowIfNull(argument: facts);
         ArgumentNullException.ThrowIfNull(argument: reader);
@@ -312,28 +311,11 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
             Reach(ordinal: access.RowOrdinal, reach: (access.Each ? RowReach.Each : RowReach.Any));
         }
 
-        var iterationRows = new List<int>(capacity: 1);
-        var iterationFacts = new List<FactRead>(capacity: 1);
-
-        var versionedIteration = (iterationVersioned && (!iteratesBodies || reader.TryScheduleLiveBodies(facts: iterationFacts)));
-
-        if (iterationRow >= 0) {
-            iterationRows.Add(item: iterationRow);
-        }
-        // A family sweep binds every member's keys, so a member joining or leaving any of its rows changes the set.
-        if (iterationFamily is { } family) {
-            foreach (var member in family.Ordinals()) {
-                iterationRows.Add(item: member);
-            }
-        }
-
         return new RuleSchedule(
             Deadline: deadline,
             Facts: [.. factReads.Distinct()],
-            IterationFacts: [.. iterationFacts],
-            IterationRows: [.. iterationRows],
-            IterationVersioned: versionedIteration,
             Rows: [.. seen],
+            Set: (set ?? SweepSet.None),
             UnprovenRows: [.. unproven],
             UnversionedFacts: [.. unversioned],
             Volatility: volatility
@@ -362,14 +344,21 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
         for (var index = 0; (index < Facts.Length); index++) {
             text.Append(value: ((index > 0) ? "," : string.Empty)).Append(value: DescribeFact(reader: reader, fact: Facts[index]));
         }
-        if ((IterationRows.Length > 0) || (IterationFacts.Length > 0)) {
+        if ((Set.Rows.Length > 0) || (Set.Facts.Length > 0)) {
             text.Append(value: "; sweeps ");
-            AppendRows(reader: reader, rows: IterationRows, text: text, none: false);
-            foreach (var fact in IterationFacts) {
-                text.Append(value: ((IterationRows.Length > 0) ? "," : string.Empty)).Append(value: DescribeFact(reader: reader, fact: fact));
+            if (Set.Rows.Length > 0) {
+                // A row the set holds by value says so, since a held cell's write moves the set; a family's members
+                // collapse to one spelling.
+                Puck.Abstractions.Text.NameRuns.Append(
+                    names: [.. Set.Rows.Select(selector: row => (RowName(reader: reader, rowOrdinal: row.Row) + ((row.Reach == SetReach.Values) ? "(values)" : string.Empty)))],
+                    text: text
+                );
+            }
+            foreach (var fact in Set.Facts) {
+                text.Append(value: ((Set.Rows.Length > 0) ? "," : string.Empty)).Append(value: DescribeFact(reader: reader, fact: fact));
             }
         }
-        if (!IterationVersioned) {
+        if (!Set.Versioned) {
             text.Append(value: "; sweeps a set no version names");
         }
         if (Deadline is { } deadline) {
@@ -446,11 +435,9 @@ public sealed record RuleSchedule(int[] Rows, FactRead[] Facts, RuleVolatility V
     // A row read only under the key bound to $each is spelled with it, since a move of one of its cells wakes one
     // binding; every other row wakes every binding. A family's members collapse to one spelling (NameRuns), so a rule
     // over twelve instances names each family once.
-    private static void AppendRows(IStateReader reader, int[] rows, StringBuilder text, bool none = true, RowReach[]? reaches = null) {
+    private static void AppendRows(IStateReader reader, int[] rows, StringBuilder text, RowReach[]? reaches = null) {
         if (rows.Length == 0) {
-            if (none) {
-                text.Append(value: "none");
-            }
+            text.Append(value: "none");
 
             return;
         }

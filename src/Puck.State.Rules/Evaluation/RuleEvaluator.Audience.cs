@@ -15,20 +15,39 @@ public sealed partial class RuleEvaluator {
         : (((rule.MaxFirings > 0) || (member < 0)) ? audience.Every : audience.FenceFor(member: member)));
     // The family index the binding in flight is of, which names the readers it decides for.
     private long BoundMember(CompiledRule rule) => ((rule.ForEachFamily is null) ? -1L : (RuleReads.BoundOwnIndex(reader: m_host) ?? -1L));
-    // Installs a fence on the arena the host serves and answers what it replaced, which LeaveFence puts back.
-    private ArenaFence? EnterFence(ArenaFence fence) => m_host.Arena.ExchangeFence(fence: fence);
-    // Ends a door's work under a fence: puts back what EnterFence replaced, when the door entered one of its own rather
-    // than ran under the group's, on the arena the host serves now, and answers whether the arena refused a row
-    // meanwhile. An exception carries a refusal to its door; the latch carries one a handler swallowed.
-    private bool LeaveFence(bool entered, ArenaFence? outer) {
-        var arena = m_host.Arena;
-        var faulted = arena.TakeFenceFault();
+    // Work that runs behind the fence door: one of the evaluator's own methods, with its arguments and whatever it
+    // answers beside its result held in `state`.
+    private delegate TResult FencedWork<TState, TResult>(RuleEvaluator evaluator, ref TState state);
 
-        if (entered) {
-            _ = arena.ExchangeFence(fence: outer);
+    // The one door work enters a fence through: a rule's visit, a binding's evaluation, a due sweep, a group's tick and
+    // a run's guard. It installs `fence` on the arena the host serves, or none for work that runs under the fence
+    // already standing (a member under its group's), runs the work, and leaves the arena as it found it whatever ends
+    // the work, on the arena the host serves then. `withheld` answers whether the arena refused the work a row: an
+    // exception carries a refusal here and is kept in `refusal`, and the arena's fault latch carries one a handler
+    // swallowed. Work the arena refused a row decided nothing, so its result is the caller's to replace; work a
+    // refusal ended answers `unanswered`.
+    [Replaces(root: typeof(StateArena))]
+    private TResult UnderFence<TState, TResult>(ArenaFence? fence, ref TState state, FencedWork<TState, TResult> work, TResult unanswered, out bool withheld, out StateFenceException? refusal) {
+        var outer = ((fence is null) ? null : m_host.Arena.ExchangeFence(fence: fence));
+        var result = unanswered;
+
+        refusal = null;
+        withheld = false;
+        try {
+            result = work(evaluator: this, state: ref state);
+        } catch (StateFenceException refused) {
+            refusal = refused;
+        } finally {
+            var arena = m_host.Arena;
+
+            withheld = arena.TakeFenceFault();
+            if (fence is not null) {
+                _ = arena.ExchangeFence(fence: outer);
+            }
         }
+        withheld |= (refusal is not null);
 
-        return faulted;
+        return result;
     }
     // Lifts whatever fence is installed for work that is not the rule's own and feeds nothing back into what it
     // decides: the host's books at a firing's commit or rewind (its publication, its facts' versions, a document it

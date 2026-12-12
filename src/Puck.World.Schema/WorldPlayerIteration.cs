@@ -8,6 +8,10 @@ public interface IWorldPlayers : IFacet {
     /// an admitted remote human's, parked through its grace included), in ascending body index order.</summary>
     /// <param name="into">The list the keys are appended to.</param>
     void CollectPlayers(List<CellKey> into);
+    /// <summary>Names the versioned fact that moves whenever <see cref="CollectPlayers"/> would answer another set (a
+    /// player taking a body or letting one go, whether or not the body stays live), starting its versioning.</summary>
+    /// <returns>The fact a schedule names for which bodies players hold.</returns>
+    FactRead SchedulePlayers();
 }
 /// <summary>A compiled <c>forEach: $players</c> sweep: one binding of <c>$each</c> per body a player occupies, keyed by
 /// the body's index, in ascending index order. A rule about what any player does (a press, a toggle) is one rule over
@@ -49,13 +53,15 @@ public sealed record WorldPlayerIteration(int Players, int BodyCapacity) : RuleI
     /// that stops being a player's is not swept, so its binding closes with the sweep.</remarks>
     public override long Generation(IEffectHost host, CellKey key) => 0L;
     /// <inheritdoc/>
-    /// <remarks>Which bodies players hold changes only when a slot's liveness does: a local seat's body is a player's
-    /// exactly while it is active, and a remote human's mark is set when its slot activates and cleared when it
-    /// retires (<c>Server.WorldPopulation</c>'s admission and retirement writers), so the live-bodies version names
-    /// every change to the key set.</remarks>
-    public override bool TrySchedule(IStateReader reader, List<int> rows, List<FactRead> facts) {
-        ArgumentNullException.ThrowIfNull(argument: reader);
+    /// <remarks>Which bodies players hold is the host's own answer (<see cref="IWorldPlayers.SchedulePlayers"/>), not
+    /// which bodies are live: a body a visitor leaves and a stand-in takes stays live and stops being a player's.</remarks>
+    public override bool TrySchedule(IStateReader reader, SweepSet.Builder set) {
+        ArgumentNullException.ThrowIfNull(argument: set);
+        if (reader is not IWorldPlayers players) {
+            return false;
+        }
+        set.Fact(fact: players.SchedulePlayers());
 
-        return reader.TryScheduleLiveBodies(facts: facts);
+        return true;
     }
 }

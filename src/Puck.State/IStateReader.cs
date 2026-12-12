@@ -74,11 +74,12 @@ public interface IStateReader {
     /// <param name="facts">The host sources the row's values depend on, appended.</param>
     /// <returns><see langword="true"/> when the host versions the row's storage.</returns>
     bool TryScheduleHostOwnedRow(int rowOrdinal, List<FactRead> facts) => false;
-    /// <summary>Names the versioned source a sweep over the live bodies depends on: the roster, whose version moves
-    /// when a body joins or leaves.</summary>
-    /// <param name="facts">The host sources the roster depends on, appended.</param>
-    /// <returns><see langword="true"/> when the host versions its roster.</returns>
-    bool TryScheduleLiveBodies(List<FactRead> facts) => false;
+    /// <summary>Declares what the set of live bodies (<see cref="ILiveBodies.CollectLiveBodies"/>) depends on: the
+    /// roster, a source the host moves whenever a body joins or leaves.</summary>
+    /// <param name="set">The set a sweep over the live bodies binds, declared into.</param>
+    /// <returns><see langword="true"/> when the host versions its roster, so what was declared names every change to
+    /// the live bodies.</returns>
+    bool TryScheduleLiveBodies(SweepSet.Builder set) => false;
     /// <summary>Returns one host source's version for one body (or for the source as a whole): a counter that moves
     /// whenever what the source answers for that body changes, read after <see cref="RefreshFacts"/>.</summary>
     /// <param name="source">The host's source number.</param>

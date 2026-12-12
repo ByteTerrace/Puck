@@ -1173,12 +1173,24 @@ not every rule ([the state reference](../reference/state/analysis.md#skip-rules-
 describes each part as it runs).
 
 **The invariant.** An evaluation the scheduler elides is one the in-place
-evaluation would reproduce bit for bit. One door enforces it,
-`RuleEvaluator.VersionsMatch`: a verdict is kept only when the schedule is not
-volatile, the tick is before the verdict's deadline, and every dependency the
-schedule names reports the version captured with the verdict. A dependency a
-schedule cannot name keeps it volatile, and a volatile rule is judged every
-tick. Nothing the scheduler keeps enters the state hash
+evaluation would reproduce bit for bit, and a sweep the due list leaves alone
+is one the in-place sweep would reproduce: the same bindings, the same verdict
+for each, the same latch and the same `maxFirings` spend. Two doors enforce
+it, both reading one declaration, the rule's `RuleSchedule`:
+
+- `RuleEvaluator.VersionsMatch` keeps a verdict only when the schedule is not
+  volatile, the tick is before the verdict's deadline, and every dependency the
+  schedule names reports the version captured with the verdict.
+- `RuleDueList.Follow` turns the same declaration into the readers a move
+  reaches, and the two feeds (`Drain`, `ApplyFactMoves`) route by that index
+  and nothing else. Each dependency carries its granularity: a row by how the
+  judgement reaches its cells (`RowReach`), a host fact by the scope it is read
+  for (one scope, the body bound to `$each`, or the whole source,
+  `FactRead.Whole`, which any move of the source reaches), and what decides a
+  sweep's bindings by a declaration of its own (`SweepSet`, below).
+
+A dependency a schedule cannot name keeps it volatile, and a volatile rule is
+judged every tick. Nothing the scheduler keeps enters the state hash
 (`RuleLatch.AppendStateHash` folds only the edge bits), so every cache can be
 dropped at any time without moving a hash.
 
@@ -1194,10 +1206,30 @@ dropped at any time without moving a hash.
 - A sweep's binding set is a dependency like any read. An in-place sweep
   judges a key that joined, so an Edge over it can fire with no gate input
   moving, and closes the edge bit of a key that left (`RuleLatch.EndSweep`),
-  which the state hash reads. So `RuleSchedule.Build` names the rows whose
-  structure decides the set as the schedule's iteration rows (the swept row,
-  or every member of a swept row family), and a membership move in any of
-  them makes the sweep due in full, whatever its gate reads.
+  which the state hash reads. So whoever chooses a sweep's bindings declares
+  what the choice reads as the schedule's `SweepSet`, in one place per kind:
+  `RuleEvaluator.SetOf` for a keyed row, a row family and the live bodies, a
+  host iteration's `RuleIteration.TrySchedule`, and `IRuleOwner.TryScheduleSet`
+  for a rule kind a host evaluates itself. The declaration's builder has no
+  member that leaves the granularity unsaid: a row is named for its members
+  (`SetReach.Members`: only a key joining, leaving or moving changes the set)
+  or for its values too (`SetReach.Values`: an interaction's carriers are the
+  bodies whose tag cell reads nonzero, so a held cell's write changes its
+  pairs), and a host fact for one scope or for its whole source. A kind that
+  declares nothing is swept every tick.
+- A move of a set makes a rule due in full, except a sweep over bodies: its
+  next visit compares the bodies it binds with the bodies its last visit bound
+  (`RuleDueList.SnapshotLive`), judges the ones that joined and closes the
+  bindings of the ones that left, so a set move has only to bring that visit
+  about. Who moved is never taken from what a feed reported, and a body whose
+  departure is reported while its sweep runs is closed by the next tick's
+  visit, where the in-place sweep's end closes it.
+- A firing ceiling couples a sweep's bindings: a binding is judged only while
+  the bindings before it have spent fewer than `maxFirings`. A binding the due
+  list leaves alone must therefore answer idle, so a binding whose outcome
+  spent under a ceiling stays due (`RuleEvaluator.SweepBinding`), a settled
+  Level firing included: it is met every tick, answers fired through the
+  version door without running, and is counted.
 - A host fact's version is derived from the value its read answers, never
   recorded by a writer: `WorldRuleHost.RefreshFacts` marks the facts stale, and
   the next read compares each body's pose, facts and liveness with the last
@@ -1276,14 +1308,13 @@ never by adding a second sweep to the evaluator. A set whose keys are body
 indices says so (`RuleIteration.BindsBodies`), and the due list then visits it
 per body, as it visits `$bodies`: a move of one body's fact, or of the cell its
 key names, reaches that body's binding alone, a move for a body outside the set
-the sweep last bound reaches nothing, and only a move of the set itself (its
-`TrySchedule` dependencies) reaches every binding. So a rule about a place
-costs, tick by tick, one visit when an occupant does something, never one per
-body that moved anywhere. A channel read for the body bound to `$each` has no
-per-body version yet (`WorldRuleHost`'s value watch derives one value with no
-binding in place), so a rule that reads one, a press or a toggle, is judged
-every tick over its set's current members
-([the open item](../plans/open-items.md#language-and-authoring)).
+the sweep last bound reaches nothing, and a move of the set itself (its
+`TrySchedule` dependencies) reaches the bodies that joined or left it. So a
+rule about a place costs, tick by tick, one visit when an occupant does
+something or a body comes or goes, never one per body that moved anywhere. A
+channel read for the body bound to `$each` moves by that body
+(`WorldRuleHost.DeriveChannels`), so a press or a toggle is judged for the
+player whose input moved.
 
 **Options weighed.**
 
@@ -1341,11 +1372,16 @@ replay with every schedule off (`puck test --reproduce`) compares the same
 bindings. A scoped replay reads a `$players` rule's `$each` write as a write to
 a player's body, which reaches its scope only through a scope body a player can
 hold (`WorldScopedReplayRuntime`), so a scope of pieces is not refused for the
-players' toggles. What nothing enforces: that a set's `TrySchedule` names every change
-to its members. `$players` rests on the population changing who players hold
-only when a slot's liveness changes (`WorldPlayerIteration.TrySchedule`); a
-writer that marked a slot human without activating it would be a wrong skip the
-replay catches, not one the compiler refuses.
+players' toggles. A set names its own source: `$players` schedules who holds
+each body (`IWorldPlayers.SchedulePlayers`, the host's occupant source, which
+compares liveness, the principal and whether a player holds the body), never
+the live bodies, since a body a visitor leaves and a stand-in takes stays live.
+What nothing enforces: that a set's `TrySchedule` names everything its `Collect`
+reads. A set that left a dependency out would be a wrong skip the replay
+catches, not one the compiler refuses. `DueListParityLawTests` and
+`RuleScheduleParityLawTests` run one script scheduled and in place for a set
+held by value, a fact read for a named body, the players, a body retired while
+its sweep runs and a settled firing under a ceiling.
 
 **Rulings it rests on.** Ergonomic is optimal (one rule costs what one rule
 does); Puck code over engine code (the rule stays authored, the engine only
@@ -2663,7 +2699,11 @@ later one fires only if few enough earlier ones did, so each runs under
 `Every`. A group any member of which declares an audience runs whole under the
 join of those members' fences (`CompiledRuleGroup.Fence`): its trigger and
 locals, its undo turn's books, every member's visit, and a fixpoint pass's
-question of whether its write set moved.
+question of whether its write set moved. Each of these (a visit, a binding, a
+due sweep, a group's tick and a run's guard) installs its fence through one
+method, `RuleEvaluator.UnderFence`, which puts the arena back as it found it
+whatever ends the work and answers whether the arena refused the work a row,
+by an exception or by a refusal a handler swallowed.
 
 **Why it leaks nothing.**
 

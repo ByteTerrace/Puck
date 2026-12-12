@@ -695,8 +695,10 @@ schedule names:
   the host reads each one again wherever its state may have moved, which is
   before a walk, after a firing that delivered an arm, and after a commit that
   resynchronised gates, input owners or body cells;
-- for a sweep, the set it sweeps: the keyed row it iterates, or the live-body
-  roster;
+- for a sweep, what decides its bindings (`RuleSchedule.Set`): the members of
+  the keyed row it iterates or of every member of a row family, the live-body
+  roster, who holds each body for a sweep over the players, a region's
+  occupancy, or the carriers of an interaction, a tag row by its values;
 - a **deadline**: every gate comparison of an affine tick expression with a
   side that reads no tick (`$tick >= X`, `$tick < since + pace`,
   `$tick != X`, either way round, anywhere in the gate's `and`, `or` and `not`
@@ -793,7 +795,9 @@ The binding then records the firing schedule's versions and the step's engine
 ticks. While every one of them stands and the deadline is ahead, the firing is
 not run: fired again it would read the same values and write what is already
 there. The skip answers `RuleOutcome.Fired`, which is what the firing answered,
-so a `maxFirings` budget and a staged group's step count it as before. A firing
+so a `maxFirings` budget and a staged group's step count it as before; under a
+`maxFirings` budget the binding stays on the due list, so the skip is met and
+counted every tick. A firing
 schedule is volatile for the same reasons a judgement's is, and also when an
 effect kind reads the tick (`EffectNeeds.ReadsTick`) or the rule holds a read of
 `$tick` beyond its deadline's; an arm a firing queues is left out of the
@@ -820,13 +824,23 @@ deadline comes, or when a row or host fact it names moves; a settled Level rule
 is also due when a row or fact its firing schedule names moves. Interactions have their own
 due list after the groups. A distance interaction follows its carriers' positions,
 and a region interaction follows the event feed's occupancy for its placement.
-Both follow carrier membership and pool instance lifetimes. When due, each visits
+Both follow which bodies carry (a tag row's values, since a carrier is a body
+whose cell reads nonzero, and a pool's live instances, their lifetimes and the
+body each one's carrier field names). When due, each visits
 pairs in its original order. Decisions, rules with live rows, and sweeps over
-a set no version names are due every tick. A
-`forEach: region(placement)` sweep is due in full when the region's occupants
-change, and a `forEach: $players` sweep for the body that joined or left the
-players; otherwise either is due for the occupant or player whose own fact or
-cell moved, as a body sweep is (`RuleIteration.BindsBodies`). A channel read
+a set no version names are due every tick.
+
+What decides a sweep's bindings is declared apart from what its judgements
+read, as the schedule's set (`RuleSchedule.Set`, a `SweepSet`), and each
+dependency says which of its changes matter: a row's members and order, a row's
+values too, one scope of a host fact, or a whole source. `world.budget.rules
+--why` spells it after `sweeps`, with `(values)` on a row held by value. A move
+of a set makes a rule due in full, except a sweep over bodies
+(`forEach: $bodies`, `forEach: $players`, `forEach: region(placement)`,
+`RuleIteration.BindsBodies`): its next visit compares the bodies it binds with
+the bodies its last visit bound, judges the ones that joined and closes the
+bindings of the ones that left (`RuleDueList.SnapshotLive`). Otherwise such a
+sweep is due for the body whose own fact or cell moved. A channel read
 for the body bound to `$each` moves by that body: the host keeps, per
 human-occupied body, the values of every channel a schedule reads that way and
 moves the body's version when one differs (`WorldRuleHost.DeriveChannels`), so
@@ -835,11 +849,12 @@ a menu, a wheel or an interact edge is judged for the player whose input moved.
 A sweep bounded by `maxFirings` is due by change like any other sweep. Once
 its firings are spent, every binding the visit reaches after that point keeps
 its latch entry and stays due for the next tick (`RuleEvaluator`'s `Defer`),
-so the due list holds exactly the bindings the cap left and the cap spreads
-the work over ticks, where judging the whole sweep every tick would repeat
-every binding's check. Because a binding left off the list answers idle, a
-visit of the due bindings counts the same firings, in the same order, as an
-in-place sweep. The sheet prices such a line by change too, but while one
+so the cap spreads the work over ticks, where judging the whole sweep every
+tick would repeat every binding's check. A binding whose outcome spent a firing
+stays due too (`RuleEvaluator.SweepBinding`), a settled Level firing included,
+so every binding left off the list answers idle and a visit of the due
+bindings counts the same firings, in the same order, as an in-place sweep. The
+sheet prices such a line by change too, but while one
 tick's firings at rest plus one change can pass the cap, the bindings left can
 pile up, so it charges every binding a check.
 
@@ -890,7 +905,7 @@ The due list keeps one snapshot of (member, key) positions per family
 `m` that a rule reads under `$member`, marks member `m`'s bindings; a move of a
 cell read under `$each` marks that key in every member; and a change to any
 member's structure (a key joining or leaving, or a reorder) marks the rule due
-in full, since the members are the schedule's iteration rows, so a key that
+in full, since the schedule's set names every member, so a key that
 joined is judged and the edge bit of a key that left is closed on that tick, as
 an in-place sweep does. The sheet multiplies the rule by
 every member's capacity and prices one change at one member's bindings. Two such

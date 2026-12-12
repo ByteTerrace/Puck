@@ -42,12 +42,12 @@ public sealed record WorldRegionIteration(string PlacementId, int Occupants, int
     /// not swept, so its binding closes with the sweep, and re-entering starts a fresh one.</remarks>
     public override long Generation(IEffectHost host, CellKey key) => 0L;
     /// <inheritdoc/>
-    public override bool TrySchedule(IStateReader reader, List<int> rows, List<FactRead> facts) {
-        ArgumentNullException.ThrowIfNull(argument: facts);
+    public override bool TrySchedule(IStateReader reader, SweepSet.Builder set) {
+        ArgumentNullException.ThrowIfNull(argument: set);
         if (reader is not IWorldRegionOccupants occupants) {
             return false;
         }
-        facts.Add(item: occupants.ScheduleRegionOccupancy(placementId: PlacementId));
+        set.Fact(fact: occupants.ScheduleRegionOccupancy(placementId: PlacementId));
 
         return true;
     }
