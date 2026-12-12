@@ -237,12 +237,14 @@ public static class RenderGraphScheduler {
         return (unled && ((refresh.LeadSeconds == 0d) || Holds(frame: frame, history: history, index: index, refresh: refresh, stale: stale)));
     }
     private static bool Holds(RenderGraphRefresh refresh, RenderGraphFrame frame, RenderGraphHistory history, int index, bool[] stale) {
-        var last = history.LatestFrame(index: index);
-
         if ((refresh.Floor > 0) && stale[index]) {
             return false;
         }
 
+        return Holds(refresh: refresh, frame: frame, history: history, index: index);
+    }
+    private static bool Holds(RenderGraphRefresh refresh, RenderGraphFrame frame, RenderGraphHistory history, int index) {
+        var last = history.LatestFrame(index: index);
         var presented = history.LatestPresented(index: index);
 
         return refresh.Holds(
@@ -600,6 +602,9 @@ public static class RenderGraphScheduler {
                     (frame.Tick != history.LatestTick(index: index))
                 );
             default:
+                var hertz = (int)Math.Min(val1: state.Cadence.RateHz, val2: int.MaxValue);
+
+                if (frame.UnboundedPresentation) { return !Holds(refresh: RenderGraphRefresh.AtMost(hertz: hertz), frame: frame, history: history, index: index); }
                 // A rate counted in frames of a display whose rate is unknown would render on every frame; the source is
                 // refused instead (RenderGraphInstanceStatus.Refused).
                 if (frame.DisplayHertz <= 0) {
@@ -607,10 +612,7 @@ public static class RenderGraphScheduler {
                 }
 
                 // A source's own rate is a cap: it never writes faster than its producer does.
-                divisor = frame.Rate.FramesAtMost(hertz: ((int)Math.Min(
-                    val1: state.Cadence.RateHz,
-                    val2: int.MaxValue
-                )));
+                divisor = frame.Rate.FramesAtMost(hertz: hertz);
 
                 return (
                     (rendered < 0) ||
@@ -620,7 +622,7 @@ public static class RenderGraphScheduler {
     }
     // Whether a source's producer declares a rate cadence on a frame whose display rate is unknown, which refuses it.
     private static bool RefusesRate(RenderGraphFrame frame, int index, bool[] hasSourceState, RenderGraphSourceState[] resolvedSources) => (
-        (frame.DisplayHertz <= 0) &&
+        !frame.UnboundedPresentation && (frame.DisplayHertz <= 0) &&
         hasSourceState[index] &&
         (resolvedSources[index].Cadence.Refresh == ImageRefresh.Rate) &&
         (resolvedSources[index].HasNewImage is null)
@@ -788,7 +790,7 @@ public static class RenderGraphScheduler {
 
             var refresh = set.Instances[index].Refresh;
 
-            divisor[index] = refresh.ResolveDivisor(displayHertz: frame.DisplayHertz);
+            divisor[index] = refresh.ResolveDivisor(displayHertz: (frame.UnboundedPresentation ? 0 : frame.DisplayHertz));
             due[index] = (
                 forced[index] ||
                 (history.LatestFrame(index: index) < 0) ||

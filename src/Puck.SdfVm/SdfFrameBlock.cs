@@ -99,6 +99,7 @@ public static partial class SdfFrameBlock {
     private static readonly int GridWorldPitch = Offset(member: SdfWorldPackage.GridWorldPitch);
     private static readonly int PreviousView = Offset(member: SdfWorldPackage.PreviousView);
     private static readonly int PreviousFlowLanes = Offset(member: SdfWorldPackage.PreviousFlowLanes);
+    private static readonly int DrawThinningFrame = Offset(member: SdfWorldPackage.DrawThinningFrame);
     private static readonly int Jitter = Offset(member: SdfWorldPackage.Jitter);
 
     internal static readonly int ViewsRate = Offset(member: SdfWorldPackage.ViewsRate);
@@ -113,6 +114,8 @@ public static partial class SdfFrameBlock {
     private static readonly int OccluderMask = Offset(member: SdfWorldPackage.OccluderMask);
     private static readonly int DirectionalLightMask = Offset(member: SdfWorldPackage.DirectionalLightMask);
     private static readonly int RangedLightMask = Offset(member: SdfWorldPackage.RangedLightMask);
+    private static readonly int ViewBlendLights = Offset(member: SdfWorldPackage.ViewBlendLights);
+    private static readonly int ViewLightShares = Offset(member: SdfWorldPackage.ViewLightShares);
     private static readonly int Exposure = Offset(member: SdfWorldPackage.Exposure);
     private static readonly int LightScale = Offset(member: SdfWorldPackage.LightScale);
     private static readonly int StyleMode = Offset(member: SdfWorldPackage.StyleMode);
@@ -171,7 +174,8 @@ public static partial class SdfFrameBlock {
     // the view's cascade set, the instance's temporal sample and the preceding view, laid out by this one writer and copied
     // by name, so every pass reads them as the world passes do.
     internal static void WriteInto(Span<byte> passBlock, ReadOnlySpan<Copy> copies, in SdfPassValues tables, SdfFrame frame, int view,
-        uint width, uint height, SdfTemporalHistory temporal, bool temporalEnabled, SdfWorldResidency residency, in SdfMeshShadowCascades cascades, SdfViewLights? selection = null) {
+        uint width, uint height, SdfTemporalHistory temporal, bool temporalEnabled, SdfWorldResidency residency, in SdfMeshShadowCascades cascades,
+        ulong drawThinningFrame, SdfViewLights? selection = null) {
         Span<byte> block = stackalloc byte[SizeBytes];
 
         block.Clear();
@@ -180,9 +184,14 @@ public static partial class SdfFrameBlock {
         WriteMeshShadows(block: block, cascades: in cascades);
         WriteTemporal(block: block, jitter: temporal.Jitter, historyFrames: temporal.Frames, temporal: temporalEnabled, moved: temporal.Moving, trail: temporal.TrailOf(trail: frame.Views[view].Trail));
         WritePreviousView(block: block, view: temporal.PreviousView, valid: temporal.HasPreviousView);
+        WriteDrawThinningFrame(block: block, frame: drawThinningFrame);
         foreach (var copy in copies) {
             block.Slice(length: copy.Length, start: copy.Source).CopyTo(destination: passBlock.Slice(length: copy.Length, start: copy.Destination));
         }
+    }
+    internal static void WriteDrawThinningFrame(Span<byte> block, ulong frame) {
+        WriteUInt32(block: block, offset: DrawThinningFrame, value: unchecked((uint)frame));
+        WriteUInt32(block: block, offset: (DrawThinningFrame + sizeof(uint)), value: ((uint)(frame >> 32)));
     }
     // Sets or clears the single-specialized-program flag in a glass shading pass block's `surfaceQuality.z` word.
     internal static void SetGlassSingleShade(Span<byte> passBlock, bool singleShade) {
@@ -357,6 +366,9 @@ public static partial class SdfFrameBlock {
         }
 
         WriteUInt32(block: block, offset: OccluderCount, value: ((uint)occluders.Count));
+        WriteUInt32(block: block, offset: ViewBlendLights, value: unchecked((uint)shaded.SharedLights));
+        WriteUInt32(block: block, offset: (ViewBlendLights + sizeof(uint)), value: (uint)(shaded.SharedLights >> 32));
+        WriteUInt32(block: block, offset: ViewLightShares, value: shaded.SharedMask);
         for (var word = 0; (word < 4); word++) {
             WriteUInt32(block: block, offset: (OccluderMask + (word * sizeof(uint))), value: BitWords.Word32(mask: shaded.Occluders, word: word));
             WriteUInt32(block: block, offset: (DirectionalLightMask + (word * sizeof(uint))), value: BitWords.Word32(mask: shaded.Directional, word: word));

@@ -40,8 +40,8 @@ public sealed partial class ShaderPipelineRenderNode : IGpuWorkSource, IWorkCoun
     /// row) for the next <see cref="KernelCountingHold"/> submissions. A frame with no demand standing records every
     /// counting pass with <see cref="GpuKernelCounters.DisabledRow"/>, so its kernels skip counting uniformly and add
     /// nothing, and its sample reads <see cref="GpuWorkSample.KernelCountsIncluded"/> false; a reading that wants the
-    /// counts demands them and reads again once a submission recorded under the demand completes. Named detail rows
-    /// are not gated: a consumer that decides from them (the infinity views' demand) reads them every frame.</summary>
+    /// counts demands them and reads again once a submission recorded under the demand completes. A package can also
+    /// declare detail counts its runtime consumers need independently of this demand.</summary>
     public void DemandKernelCounting() =>
         Volatile.Write(location: ref m_kernelCountingUntil, value: (m_submissions + KernelCountingHold));
 
@@ -111,17 +111,8 @@ public sealed partial class ShaderPipelineRenderNode : IGpuWorkSource, IWorkCoun
         BeginEmissions(command: command);
 
         try {
-            PrepareWorkDetails(context: in context, counters: counters, slot: slot);
-            // A node with no counting pass has no kernel counts to miss. The rest count while a reading's demand stands,
-            // and otherwise record only the named detail rows some consumer decides from; a frame with neither needs no
-            // counter clear, copy or readback.
             m_kernelCounting = ((counters is null) || (m_submissions < Volatile.Read(location: ref m_kernelCountingUntil)));
-            var countersNeeded = m_kernelCounting;
-
-            // An indexed loop, not a predicate: every recording of every node asks, and a predicate's enumerator allocates.
-            for (var index = 0; (!countersNeeded && (index < passes.Length)); index++) {
-                countersNeeded = (passes[index].WorkDetailRow != 0u);
-            }
+            PrepareWorkDetails(context: in context, counters: counters, slot: slot);
 
             var countersWritten = false;
             var (recorded, stood, skipped) = (0, 0, 0);
@@ -153,7 +144,7 @@ public sealed partial class ShaderPipelineRenderNode : IGpuWorkSource, IWorkCoun
                     stood++;
                     continue;
                 }
-                var clears = (!countersWritten && counters is not null && countersNeeded);
+                var clears = (!countersWritten && counters is not null && (m_kernelCounting || (pass.WorkDetailRow != 0u)));
 
                 countersWritten |= clears;
                 if (m_lanesEnabled && (pass.Package is IRenderGraphPackageEmitter)) {

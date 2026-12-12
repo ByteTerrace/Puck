@@ -11,7 +11,7 @@ uint sdfMeshStillBitsOf(uint record) {
 
     if (sdfMeshSkinned(record) || (sdfMeshDisplacementEntry(record) != SDF_FRAME_SAMPLED_NONE)) { return bits; }
 
-    // The draw's pose words in the previous table, which holds them alone (sdfMeshPreviousPoseWord).
+    // The draw's pose words in the previous table, which holds them alone.
     uint word = ((record / SDF_MESH_DRAW_WORDS) * SDF_MESH_POSE_WORDS);
 
     [unroll] for (uint at = 0u; (at < SDF_MESH_POSE_WORDS); at++) {

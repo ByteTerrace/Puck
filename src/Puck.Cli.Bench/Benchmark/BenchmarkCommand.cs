@@ -69,7 +69,7 @@ public static partial class BenchmarkCommand {
         public readonly Option<int> Loops = CliOptions.Count("--loops", $"Play the route this many times from one boot, each loop from the state the one before left (1..{MaxLoops}, default 1). Reported as cold (the first), warm (the second) and steady (the rest).", 1, 1, MaxLoops);
         public readonly Option<string> Profile = new("--profile") { DefaultValueFactory = _ => "auto", Description = "The device profile the run plays under, applied before the first chapter (`world.device-profile`): a name of the world's render.devices, auto (the one matching the adapter, the default) or none. Its quality table, memory bars and frame bar are the run's conditions, and the report names them." };
         public readonly Option<string[]> ConsoleSettings = new("--setting") { Description = "Console line applied after world.device-profile before settling (repeatable), e.g. 'world.shadows low'. Recorded in conditions so comparisons never mix unlike settings." };
-        public readonly Option<bool> Uncapped = new("--uncapped") { Description = "Boot with the present mode that does not wait for the display (immediate), for a throughput trend; never a frame bar. The report says it ran uncapped and a comparison refuses to set it beside a paced run." };
+        public readonly Option<bool> Uncapped = new("--uncapped") { Description = "Measure windowed throughput with immediate presentation, no host timer and no refresh wait. The report distinguishes these runs from paced play." };
         public readonly Option<double?> Budget = CliOptions.Amount("--budget", "The host work, in milliseconds, past which an iteration is over (default the period of the device profile's frame bar, else 16.667).", 0.1);
         public readonly Option<int> Timeout = CliOptions.Count("--timeout-seconds", $"Each run's wall-time limit (1..7200, default {DefaultTimeoutSeconds}): a run that passes it ends itself and keeps a partial report, and a route whose navigation is still baking after as long reports it never started and fails the verb. The verb waits a further {BudgetGraceSeconds} s for the boot and collection.", 1, DefaultTimeoutSeconds, 7200);
         public readonly Option<int> Settle = CliOptions.Count("--settle-seconds", $"How long a booted World may take to settle before its route is armed (1..7200, default {DefaultSettleSeconds}): a cold store bakes every mesh first, which a slow device may take longer than the default for. A World that has not settled by then fails the leg.", 1, DefaultSettleSeconds, 7200);
@@ -535,7 +535,7 @@ public static partial class BenchmarkCommand {
                             ? new[] { "--federation-key-file", pair!.ClientKeyFile, "--federation-subject", pair.ClientSubject }
                             : ((parse.GetValue(options.Authentication) is { } signIn) ? new[] { "--authentication-config-file", Path.GetFullPath(path: signIn) } : []))),
                     .. jitter.Arguments(side: "client"),
-                    .. ((parse.GetValue(options.Uncapped) && (shape == WorldShape.Windowed)) ? new[] { "--present-mode", "immediate" } : [])],
+                    .. ((parse.GetValue(options.Uncapped) && (shape == WorldShape.Windowed)) ? new[] { "--benchmark-uncapped" } : [])],
                 Backend = leg.Backend,
                 ExitAfterSeconds = WorldLaunch.Backstop(budget.Remaining),
                 Shape = shape,
@@ -912,6 +912,8 @@ public static partial class BenchmarkCommand {
         conditions["overlay"] = run["overlay"]?["enabledAtEntry"]?.DeepClone();
         conditions["width"] = run["window"]?["width"]?.DeepClone();
         conditions["height"] = run["window"]?["height"]?.DeepClone();
+        conditions["pacing"] = run["window"]?["pacing"]?.DeepClone();
+        conditions["presentMode"] = run["window"]?["presentMode"]?.DeepClone();
         run["backend"] = backend;
         run["leg"] = leg;
         run["conditions"] = conditions;

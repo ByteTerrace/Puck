@@ -896,13 +896,13 @@ public sealed partial class SdfMeshPathBake {
     // The finest tier a group's demand may ask at a slot scale of `units` (SdfMeshBakeGroup.FinestTierAt).
     private static int FinestTierAt(SdfMeshBakeGroup group, float units) => group.FinestTierAt(scaleSteps: SdfMeshTier.ScaleSteps(units: units));
     // The tier a group demands at a pixel under the bias, held to its rungs: the bias reaches its floor and no further
-    // (SdfMeshTier.Demanded), and an owed far product's far tier is demanded beside it (WithFarTier). The one rule every
-    // plan and decision asks.
+    // (SdfMeshTier.Demanded), a tier whose mesh a coarser rung equals asks that rung (CanonicalTier), and an owed far
+    // product's far tier is demanded beside it (WithFarTier). The one rule every plan and decision asks.
     private int DemandedTierOf(SdfMeshBakeGroup group, float pixel) => WithFarTier(group: group,
-        demanded: SdfMeshTier.Demanded(coarsest: group.CoarsestTier, finest: FinestTierNow(group: group), floor: group.FloorTier, halfRungs: Volatile.Read(location: ref m_bias), pixel: pixel));
+        demanded: CanonicalTier(group: group, tier: SdfMeshTier.Demanded(coarsest: group.CoarsestTier, finest: FinestTierNow(group: group), floor: group.FloorTier, halfRungs: Volatile.Read(location: ref m_bias), pixel: pixel)));
     // The tier half a rung finer than the bias asks, held to the group's rungs: what the bias would demand one step back.
     private int FinerTierOf(int bias, Group group, float pixel) =>
-        SdfMeshTier.Demanded(coarsest: group.CoarsestTier, finest: FinestTierNow(group: group), floor: group.FloorTier, halfRungs: (bias - 1), pixel: pixel);
+        CanonicalTier(group: group, tier: SdfMeshTier.Demanded(coarsest: group.CoarsestTier, finest: FinestTierNow(group: group), floor: group.FloorTier, halfRungs: (bias - 1), pixel: pixel));
     // How far a group's pixel may move, in its own units, before the tier it demands under the bias changes, or the tier
     // half a rung finer does while the bias holds any (Retier's finer figure); infinity where no move can change either.
     private float DemandSlack(int bias, Group group, float pixel) {

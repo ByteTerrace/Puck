@@ -212,13 +212,14 @@ public static partial class SdfWorldPackage {
             // where the history shows that surface.
             passes.Add(item: new RenderGraphFragmentPass(
                 CountsKernelWork: true,
-                InputAccesses: [.. Enumerable.Repeat(count: 5, element: RenderGraphPortAccess.ComputeRead)],
+                InputAccesses: [.. Enumerable.Repeat(count: 6, element: RenderGraphPortAccess.ComputeRead)],
                 Inputs: [
                     new ResourceReference(Name: Parts.MeshTarget),
                     new ResourceReference(Name: Parts.Visibility),
                     new ResourceReference(Name: Parts.HistoryColor, PreviousFrame: true),
                     new ResourceReference(Name: Parts.HistorySurface, PreviousFrame: true),
                     new ResourceReference(Name: Parts.ReflectionDepth),
+                    new ResourceReference(Name: Parts.DrawThinning),
                 ],
                 Name: Parts.ViewsReflections,
                 OutputAccesses: [RenderGraphPortAccess.ComputeWrite, RenderGraphPortAccess.ComputeWrite, RenderGraphPortAccess.ComputeWrite, RenderGraphPortAccess.ComputeWrite],

@@ -1474,7 +1474,11 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// <param name="width">The view's width, in pixels.</param>
     /// <param name="height">The view's height, in pixels.</param>
     /// <returns>The counts.</returns>
-    public ShaderPipelineStorageCounts CountsAt(uint width, uint height) => CountsFor(height: height, instances: CountedInstances, width: width);
+    public ShaderPipelineStorageCounts CountsAt(uint width, uint height) => CountsFor(height: height, instances: CountedInstances, width: width) with {
+        MeshDrawMaskWords = (ulong)DrawMaskWords,
+    };
+
+    internal int DrawMaskWords => (m_tables?.MeshDrawCapacity ?? 0).CeilingDivide(divisor: 32);
     /// <summary>Returns the counts a view of a residency allocates its counted scratch by: one viewport, and the
     /// instances it is provisioned for and their mask words.</summary>
     /// <param name="width">The view's width, in pixels.</param>

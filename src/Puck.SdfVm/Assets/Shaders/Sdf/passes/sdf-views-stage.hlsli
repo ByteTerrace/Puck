@@ -91,6 +91,9 @@ uint2 sdfViewsSampleAirAt(ViewportData view, uint2 pixel, uint viewIndex) {
 // caller never stores. `sampleAir` receives the sample's air (sdfPackSampleAir) from that one evaluation of the
 // atmosphere, zero for a miss, which a view that resolves stores for its resolve.
 float3 sdfViewsStage(SdfPixel p, inout bool shadesPixel, out float coverage, out float reactivity, out uint2 sampleAir) {
+#if defined(SDF_SHADE_FINAL)
+    p.viewMode = 0;
+#endif
     coverage = 0.0;
     reactivity = 0.0;
     sampleAir = uint2(0u, 0u);

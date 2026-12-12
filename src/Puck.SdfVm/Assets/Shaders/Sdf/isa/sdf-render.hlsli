@@ -168,6 +168,7 @@
 #define SDF_SHADE_TILE_CLUSTER_WORDS        9u
 #define SDF_SHADE_TILE_SHARE_WORDS          68u
 #define SDF_SHADE_TILE_SHARED_LIGHTS        8u
+#define SDF_VIEWS_UNTILED_LIGHTS            32u
 #define SDF_VIEWS_FILTER_WORDS              4u
 #define SDF_VIEWS_REFLECTION_WORDS          4u
 #define SDF_REFLECTION_PIXEL_WORDS          2u
@@ -277,14 +278,17 @@
 #define SDF_MESH_MOST_CLUSTER_LEVELS          4u
 
 // The posed vertices and their pose table (SdfMeshPosed).
-#define SDF_MESH_POSED_VERTEX_WORDS 4u
-#define SDF_MESH_UNPOSED            0xFFFFFFFFu
-#define SDF_MESH_POSE_JOB_WORDS     4u
-#define SDF_MESH_POSE_GROUP_SIZE    64u
-#define SDF_MESH_POSED_BEND         0x80000000u
-#define SDF_MESH_POSE_BEND_JOB      0xFFFFFFFFu
-#define SDF_MESH_POSE_FLOW_WORDS    8u
-#define SDF_MESH_POSE_HEADER_WORDS  2u
+#define SDF_MESH_POSED_VERTEX_WORDS    4u
+#define SDF_MESH_POSED_HEADER_PAIRS    4u
+#define SDF_MESH_UNPOSED               0xFFFFFFFFu
+#define SDF_MESH_POSE_JOB_WORDS        4u
+#define SDF_MESH_POSE_GROUP_SIZE       64u
+#define SDF_MESH_POSED_BEND            0x80000000u
+#define SDF_MESH_POSE_BEND_JOB         0xFFFFFFFFu
+#define SDF_MESH_POSE_FLOW_WORDS       12u
+#define SDF_MESH_POSE_FLOW_INPUT_WORDS 5u
+#define SDF_DRAW_THINNING_HEADER_WORDS 13u
+#define SDF_MESH_POSE_HEADER_WORDS     2u
 
 // The still words (SdfMeshStill).
 #define SDF_MESH_STILL_DRAWS   8u

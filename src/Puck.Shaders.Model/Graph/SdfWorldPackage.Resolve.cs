@@ -76,6 +76,8 @@ public static partial class SdfWorldPackage {
     /// lapsed slot as its pixels first need one and keeps it while they do; a pool too small for the glass on screen leaves
     /// the unslotted tiles showing the current glass, as a footprint in motion does (<c>passes/sdf-resolve.comp.hlsl</c>).</summary>
     public const string GlassWindowWritten = "glassWindowRW";
+    /// <summary>The resolve's output-tile decisions.</summary>
+    public const string ResolvedTilesWritten = "resolvedTilesRW";
     /// <summary>The words one output pixel holds in a slot of <see cref="GlassWindowWritten"/>: a jitter phase's
     /// premultiplied color, a shared-exponent word, per phase, its alpha as a half float two phases a word, and the word of
     /// the phases it holds. The glass image's alpha is not a coverage the opaque window's codes round without loss.</summary>
@@ -111,6 +113,7 @@ public static partial class SdfWorldPackage {
             Written(element: ShaderValueType.Uint, name: HistoryWindowWritten),
             // A view with no glass binds the tables' dummy, which holds no slot.
             Written(element: ShaderValueType.Uint, name: GlassWindowWritten),
+            Written(element: ShaderValueType.Uint, name: ResolvedTilesWritten),
             // The render-grid color is the glass image where the glass tiles show a sample's tile (GlassTiles); a view with
             // no glass this frame binds the tables' dummy at both, which holds no tile.
             Read(element: ShaderValueType.Uint, name: GlassImage),
@@ -119,6 +122,7 @@ public static partial class SdfWorldPackage {
             // the tables' dummy and reads none of it (sdfViewsRateDecides).
             Read(element: ShaderValueType.Uint, name: ViewsRateTiles),
             ShaderWorkCounters.BufferMember,
+            Read(element: ShaderValueType.Uint, name: DrawThinning),
             .. Tables,
         ];
     }
@@ -143,6 +147,11 @@ public static partial class SdfWorldPackage {
     /// the history: it is evaluated and composited after the resolve. The preceding frame's history color is also what a
     /// reflecting view's reflection pass reads its mirror rays' hits from (<see cref="WithReflections"/>).</summary>
     public static RenderGraphPackageFragment TemporalFragment => TemporalDeclaration.Value;
+
+    public static partial class Parts {
+        /// <summary>One word per output tile, written by the resolve.</summary>
+        public const string ResolvedTiles = "resolvedTiles";
+    }
     /// <summary>Returns whether a fragment reconstructs over time: it is <see cref="TemporalFragment"/> or one derived
     /// from it (with glass, bins, a rate (<see cref="WithRate"/>) or a display stage added), the fragments that
     /// keep the resolve's history color. Every view keeps the probe lookup's history (<see cref="ViewsProbeHistory"/>),
@@ -203,12 +212,12 @@ public static partial class SdfWorldPackage {
 
     // The resolve's inputs in either mode, in port order: the render-grid color, then the visibility records the samples
     // are read through and the samples' air.
-    private static string[] ResolveInputs => [CurrentColor, Parts.Visibility, Parts.SampleAir];
-    // The spatial resolve's outputs, in port order: the lit image and the surface transport.
-    private static string[] ResolveOutputs => [Parts.Lit, Parts.Transport];
+    private static string[] ResolveInputs => [CurrentColor, Parts.Visibility, Parts.SampleAir, Parts.DrawThinning];
+    // The spatial resolve's outputs, in port order: the lit image, the surface transport and the output tile decisions.
+    private static string[] ResolveOutputs => [Parts.Lit, Parts.Transport, Parts.ResolvedTiles];
     // The temporal resolve's outputs, in port order: the surface transport, then the history color it shows and the
     // history surface, the history this frame writes.
-    private static string[] TemporalResolveOutputs => [Parts.Transport, Parts.HistoryColor, Parts.HistorySurface];
+    private static string[] TemporalResolveOutputs => [Parts.Transport, Parts.HistoryColor, Parts.HistorySurface, Parts.ResolvedTiles];
     // The sky's inputs in either mode: the render-grid color views writes, whose coverage says where the sky is seen. The
     // sky evaluates its field runs on the render grid, and the composite reads them at the output extent.
     private static string[] SkyInputs => [CurrentColor];
@@ -238,6 +247,7 @@ public static partial class SdfWorldPackage {
                 Image(format: RenderGraphPackageCatalog.WorkingFormat, from: null, name: CurrentColor, retained: true) with { Dimensions = ShaderPipelineDimensions.Render() },
                 Image(format: RenderGraphPackageCatalog.WorkingFormat, from: null, name: Parts.Lit, retained: true),
                 Buffer(count: [Term(1, ShaderPipelineCountBasis.Extent, ShaderPipelineCountBasis.Viewports)], name: Parts.Transport, sizeBytes: null, strideBytes: (2 * sizeof(uint))),
+                Buffer(count: [Term(1, ShaderPipelineCountBasis.ExtentTiles)], name: Parts.ResolvedTiles, sizeBytes: null, strideBytes: sizeof(uint)),
                 Buffer(count: [Term(1, ShaderPipelineCountBasis.RenderExtent, ShaderPipelineCountBasis.Viewports)], name: Parts.SampleAir, sizeBytes: null, strideBytes: (2 * sizeof(uint))),
                 .. SkyResources.Select(selector: static resource => resource with { Dimensions = ShaderPipelineDimensions.Render() }),
                 Image(format: RenderGraphPackageCatalog.WorkingFormat, from: null, name: Color, retained: false),
@@ -256,7 +266,7 @@ public static partial class SdfWorldPackage {
                 Pass(inputs: SkyInputs, name: Parts.Sky, outputs: SkyRuns) with { Members = SkyMembers },
                 // The composite reads the render grid's visibility records for what it draws on surfaces after the
                 // picture is made (the editor grid), beside the transport the resolve wrote at the output extent.
-                Pass(inputs: [Parts.Lit, Parts.Transport, Parts.Visibility, .. SkyRuns], name: Parts.Composite, outputs: [Color]) with { Members = SkyMembers },
+                Pass(inputs: [Parts.Lit, Parts.Transport, Parts.Visibility, Parts.ResolvedTiles, .. SkyRuns], name: Parts.Composite, outputs: [Color]) with { Members = SkyMembers },
             ]
         );
 

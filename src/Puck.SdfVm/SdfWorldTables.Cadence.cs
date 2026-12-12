@@ -80,6 +80,7 @@ public sealed partial class SdfWorldTables {
         SdfWorldPackage.ShadePrograms, SdfWorldPackage.ShadeDefault, SdfWorldPackage.ShadeView, SdfWorldPackage.ShadeGloss, SdfWorldPackage.ShadeIdentity, SdfWorldPackage.ShadeDemand,
         SdfWorldPackage.StyleMode, SdfWorldPackage.DisplayPixels, SdfWorldPackage.InkEdges,
         SdfWorldPackage.ScreenStandby, SdfWorldPackage.AmbientObscurance,
+        SdfWorldPackage.ViewBlendLights, SdfWorldPackage.ViewLightShares,
         SdfWorldPackage.LightCount, SdfWorldPackage.FrameLightCount, SdfWorldPackage.OccluderCount, SdfWorldPackage.OccluderMask, SdfWorldPackage.DirectionalLightMask, SdfWorldPackage.RangedLightMask, SdfWorldPackage.Exposure, SdfWorldPackage.ExposeShare, SdfWorldPackage.AirLight, SdfWorldPackage.MeterLuminance, SdfWorldPackage.MeterLight, SdfWorldPackage.LocalAdaptation, SdfWorldPackage.LocalReflectance, SdfWorldPackage.LocalAdaptationRange, SdfWorldPackage.SkyPeakLuminance, SdfWorldPackage.FlowClock, SdfWorldPackage.WorldLanes, SdfWorldPackage.IndirectSources,
         SdfWorldPackage.IndirectSourceGains, SdfWorldPackage.IndirectApply, SdfWorldPackage.IndirectContact,
         SdfWorldPackage.ViewsRate, SdfWorldPackage.GridFlags, SdfWorldPackage.GridLineWidth, SdfWorldPackage.GridPlaneY,
@@ -468,10 +469,11 @@ public sealed partial class SdfWorldTables {
                 }
                 break;
             case SdfWorldPackage.Parts.Sky:
+            case SdfWorldPackage.Parts.CompositeSurvey:
             case SdfWorldPackage.Parts.Composite:
                 hash.Add(value: lighting);
                 hash.Add(value: m_visualSignature);
-                if (part == SdfWorldPackage.Parts.Composite) {
+                if (part != SdfWorldPackage.Parts.Sky) {
                     hash.Add(value: inputs.Composite);
                     hash.Add(value: m_fieldViewRevision);
                 }

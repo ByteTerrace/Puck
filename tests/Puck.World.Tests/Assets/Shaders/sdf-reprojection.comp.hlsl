@@ -30,8 +30,12 @@ struct MotionPass {
     float4 previousFlowLanes;
     float4 worldLanes;
     float4 thinViewer;
+    uint2 drawThinningFrame;
 };
 static MotionPass passGroup;
+// No surface recording published thinning comparisons for these cases: the one-word stand-in holds no draw's word, so
+// a thinned draw's size is compared from the case's own viewers (sdfMeshThinSizeChanged).
+#define SDF_DRAW_THINNING_BUFFER sdfFrameSampled
 // The still words of the four draws, one word: CSMain fills it as the still kernel would.
 static uint sdfMeshDrawStill[1];
 void puckCountRejectedHit() {

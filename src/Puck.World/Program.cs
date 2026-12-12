@@ -76,6 +76,9 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         DefaultValueFactory = static _ => null,
         Description = "Override the swapchain presentation algorithm: vsync, mailbox, immediate, or adaptive. Absent uses the world document's host.presentMode.",
     };
+    var uncappedOption = new Option<bool>(name: "--benchmark-uncapped") {
+        Description = "Measure windowed throughput with immediate presentation and no display pacing.",
+    };
     var worldOption = new Option<string?>(name: "--world") {
         DefaultValueFactory = static _ => null,
         Description = "The world to boot (required): an asset package folder (or its manifest.json), whose puck.asset-package.v1 manifest names the entry document beside it; a .puck source compiled in memory; or a .world.json document (puck.world.definition.v1). A .puck source that declares several worlds boots its entry world (see --entry). A missing or invalid world FAILS the boot with a named reason and exit 1, and so does a boot without --world: the engine has no default world.",
@@ -321,6 +324,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         heightOption,
         listenOption,
         presentModeOption,
+        uncappedOption,
         recordingOption,
         storageConfigFileOption,
         updateConfigFileOption,
@@ -709,6 +713,13 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         presentationOverride: presentationOverride,
         listenOverride: parseResult.GetValue(option: listenOption)
     );
+    if (parseResult.GetValue(option: uncappedOption)) {
+        if (hostSettings.Headless || hostSettings.Offscreen || (presentModeOverride is not (null or PresentMode.Immediate))) {
+            Console.Error.WriteLine(value: "--benchmark-uncapped requires a window with immediate presentation.");
+            return 1;
+        }
+        hostSettings = hostSettings with { PresentMode = PresentMode.Immediate, UnboundedPresentation = true };
+    }
     var unpaced = parseResult.GetValue(option: unpacedOption);
 
     if (unpaced && !hostSettings.Headless) {

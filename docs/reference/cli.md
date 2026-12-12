@@ -937,7 +937,7 @@ puck shaders interface <source> [--write] [--echo]
 puck shaders loop-weight <file>... [--toolchain <directory>]
 puck shaders package <source> --output <directory> [--root <directory>] [--toolchain <directory>] [--cache <directory>] [--json]
 puck shaders pipeline <source> [--inspect] [--toolchain <directory>] [--cache <directory>]
-puck shaders specialize <world> [--tree <directory>] [--target dxil|spirv] [--cache <directory>] [--includes] [--compile] [--serial] [--profile <directory>] [--edit-probe] [--output <directory>] [--set]
+puck shaders specialize <world> [--tree <directory>] [--target dxil|spirv] [--cache <directory>] [--includes] [--compile] [--serial] [--profile <directory>] [--edit-probe] [--output <directory>] [--emit <directory>] [--set] [--unit <name-or-identity-prefix>] [--binned <flags>]
 ```
 
 `compile` writes SPIR-V and DXIL for one HLSL source stage; `--entry` names its
@@ -972,7 +972,15 @@ unit at a time for offline diagnosis; each completion reports elapsed time and
 bytecode bytes. `--profile` saves DXC pass timing reports on cache misses.
 `--edit-probe` adds a final round that changes one program's admitted output,
 reports changed and reused keys, and compiles its misses. That round refuses
-if the edit changes anything other than that program's three outputs.
+if the edit changes any keys outside the edited program or misses one of its kernels.
+
+Use `--unit cel` to inspect a named program or pass an identity prefix to
+isolate one definition. `--binned Full` selects just the binned views kernel.
+Use comma-separated `SdfShadeVariant` flags such as `--binned Final,NoPaint`
+to compile a particular variant offline. These flags supply assumptions for
+the audit. The running World derives them from the bindings and view.
+`--binned Final --unit plain` selects the kernel for unprogrammed pixels.
+
 With `--compile`, `--output` writes one directory a program: the deployed
 kernels with that program's specialized kernels in their place, which
 `puck kernel-statistics --directory` reads, and the program's generated
@@ -3460,9 +3468,11 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   and whether that is `in-process` or `remote`. The profile is one of the report's conditions, so a comparison sets
   runs under different profiles apart.
 - **Pace.** A run is display-paced with the ordinary lighting budget; nothing in it pauses, settles or waits, and the run
-  turns lockstep presentation off at its start and records that it did. `--uncapped` boots with the immediate present mode for a throughput
-  trend, and the report records it in the run's conditions; the presentation target itself is the host's own cap (`world.target`
-  is bounded by the display), so an uncapped run is bounded only by what the present mode lets the swapchain do.
+  turns lockstep presentation off at its start and records that it did. For a throughput reading, `--uncapped`
+  asks the windowed World for immediate presentation and unbounded pacing. The host waits for neither a timer
+  nor a refresh and uses no display grid. The lighting and render scale budgets stand, and the graph counts
+  content rates by elapsed presentation time. Device and swapchain backpressure still apply. The run records
+  `pacing` and `presentMode` in its conditions. Selecting immediate presentation alone keeps ordinary display pacing.
   `--timeout-seconds` (default 600) is the run's wall-time limit: a run that passes it, that `world.benchmark stop` ends,
   or whose World shuts down, drops its armed lines, lets go the controls its lines left held and writes a partial report
   that names the reason, lists every requested loop and marks each chapter ended, unfinished or unreached. The verb itself
@@ -3484,7 +3494,10 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   deviation, ticks stepped, collections and pauses, bytes allocated per iteration, the longest span that stepped no tick),
   its `hitches` (the count of iterations whose work passed the budget and the longest 32, each with its tick, the body's last
   sampled position, its phase split and its collections), each GPU pass's mean and maximum (`gpu`: the rolling window mean
-  `world.gpu-timing` prints, sampled every 30 ticks), its `frameThread` parts with the bytes each part allocated on the thread
+  `world.gpu-timing` prints, sampled every 30 ticks), and the queue breakdown. The `queue/` rows use the same
+  consecutive frame pairs. The `end-to-end` interval between frame ends sums `passes`, `upload`, `background`,
+  `unmarked` (time inside a node's submission outside its timed passes) and `idle-upper-bound` (gaps between
+  measured submissions, which can also include presentation and waits). Each chapter lists its `frameThread` parts with the bytes each part allocated on the thread
   that ran it (`partsBytes`, totals over the chapter, which `summary.md` lists per iteration), and the change across the
   chapter of each
   `world.residency` degradation count, the `render.record`, `gpu.queue`, `gpu`, `sdf`, `world.field-queries`,

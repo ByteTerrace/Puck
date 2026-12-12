@@ -3,6 +3,7 @@
 // each answer's rate and one for each pixel its cell's representative does not lie on the surface of. It calls no field
 // query, so the interpreter compiles out of it.
 #define SDF_SURFACE_PASS
+#define SDF_DRAW_THINNING_BUFFER sdfDrawThinningRW
 #include "sdf-pixel-pass.hlsli"
 #include "sdf-surface-stage.hlsli"
 
