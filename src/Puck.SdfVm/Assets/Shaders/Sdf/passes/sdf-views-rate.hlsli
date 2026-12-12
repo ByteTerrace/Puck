@@ -43,9 +43,14 @@ uint sdfViewsRateMovedReads() {
 groupshared uint sdfViewsRateAnchorMaterial[SDF_VIEWS_RATE_GROUP_TILES];
 groupshared uint sdfViewsRateSurveyWord[SDF_VIEWS_RATE_GROUP_TILES];
 static const uint SdfViewsRateNoMaterial = 0xFFFFFFFFu;
-// The surface pass's detail row (SdfWorldPassRecorder.SurfaceDetails, `rate-survey`): the tiles surveyed as steps and the
-// pixels that read the history as texels.
+// The surface pass's detail row (SdfWorldPassRecorder.SurfaceDetails, `rate-survey`): the tiles surveyed as steps, the
+// pixels that read the history as texels, and the two ways a settled pixel counts as SdfViewsRateNew, in the row's
+// evaluations and hashes: its receiver did not stand, and its receiver's generation is not its draw's.
 static const uint SdfSurfaceRateDetail = 0u;
+// A lane's own marks for that row, above the survey word's bits, which sdfViewsRateSurveyEnd counts and clears.
+static const uint SdfViewsRateUnstood = (1u << 16u);
+static const uint SdfViewsRateRetagged = (1u << 17u);
+static const uint SdfViewsRateWordBits = (SdfViewsRateUnstood - 1u);
 
 // The tile of the surface pass's group that the lane at `local` lies in, and whether the lane is that tile's first pixel.
 uint sdfViewsRateGroupTile(uint2 local) {
@@ -111,9 +116,10 @@ uint sdfViewsRateSurveyBegin(bool decides, uint2 pixel, uint2 local, bool active
 
     uint shown = historySurface[sdfHistoryWord(place, SdfHistoryIdentityWord, extent)];
     bool stood = ((shown == identity) ? !moved : sdfHistoryReceiverStill(shown));
+    bool tagged = (sdfHistoryGenerationOf(receiver) == sdfHistoryIdentityGeneration(shown));
 
-    return ((bits | SdfViewsRateSurveyed)
-        | ((stood && (sdfHistoryGenerationOf(receiver) == sdfHistoryIdentityGeneration(shown))) ? 0u : SdfViewsRateNew));
+    return (((bits | SdfViewsRateSurveyed) | ((stood && tagged) ? 0u : SdfViewsRateNew))
+        | ((stood ? 0u : SdfViewsRateUnstood) | (tagged ? 0u : SdfViewsRateRetagged)));
 }
 
 // Ends the survey and writes each tile's word into the rate tiles: every lane adds the bits sdfViewsRateSurveyBegin gave
@@ -132,7 +138,10 @@ void sdfViewsRateSurveyEnd(bool decides, bool fenced, uint2 pixel, uint2 local, 
     uint tile = sdfViewsRateGroupTile(local);
     bool anchor = (active && sdfViewsRateGroupAnchor(local));
     uint read = (bits & SdfViewsRateSurveyed);
+    uint unstood = (((bits & SdfViewsRateUnstood) != 0u) ? 1u : 0u);
+    uint retagged = (((bits & SdfViewsRateRetagged) != 0u) ? 1u : 0u);
 
+    bits &= SdfViewsRateWordBits;
     // A lane past the extent shows nothing the bins pass reads, and its tile's first pixel, past it too, wrote nothing.
     if (active && ((hit ? material : SdfViewsRateNoMaterial) != sdfViewsRateAnchorMaterial[tile])) {
         bits |= SdfViewsRateMixed;
@@ -158,7 +167,7 @@ void sdfViewsRateSurveyEnd(bool decides, bool fenced, uint2 pixel, uint2 local, 
     uint surveyed = (anchor ? 1u : 0u);
 
     if (WaveActiveAnyTrue((surveyed | read) != 0u)) {
-        puckCountDetail(SdfSurfaceRateDetail, surveyed, read, 0u, 0u, 0u);
+        puckCountDetail(SdfSurfaceRateDetail, surveyed, read, unstood, retagged, 0u);
     }
 }
 #endif
