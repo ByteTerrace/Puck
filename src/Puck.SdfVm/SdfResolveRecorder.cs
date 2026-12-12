@@ -62,7 +62,7 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
 
     private bool m_disposed;
 
-    internal SdfResolveRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldTables tables, SdfWorldView view) : base(owner: owner, instance: context.Instance, view: view) {
+    internal SdfResolveRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldTables tables, SdfWorldView view) : base(owner: owner, context: context, view: view) {
         m_context = context;
         m_owner = owner;
         m_portTables = new SdfWorldTables?[context.InFlightFrames];
@@ -119,9 +119,8 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
         recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: recording.Width.CeilingDivide(divisor: 8u), groupCountY: recording.Height.CeilingDivide(divisor: 8u), groupCountZ: 1);
         return RenderGraphPackageOutcome.Drew;
     }
-    public ulong? Signature(in Puck.Hosting.FrameContext context, Puck.Hosting.RenderGraphExternalReads? reads) => m_owner.SignatureOf(instance: m_context.Instance, part: SdfWorldPackage.Resolve, temporal: m_temporal, context: in context, reads: reads);
     public IReadOnlyList<string> WorkDetails(in Puck.Hosting.FrameContext context) => ResolveDetails;
-    public void Submitted() => m_owner.MarkSampleRendered(instance: m_context.Instance);
+    private protected override void Commit() => m_owner.MarkSampleRendered(instance: m_context.Instance);
 
     // Ordinary ports follow the slot. History follows its writer, so refresh cached bindings whenever the resolved
     // history handles change, even on a slot whose tables stay the same. The color input's handle is part of the key too,

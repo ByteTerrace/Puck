@@ -116,9 +116,6 @@ public sealed partial class SdfWorldResidency : IDisposable {
     private int m_meshDrawCount;
     private int m_glassDrawCount;
 
-    // Each view's signature at its latest render, or null before one: the cadence compares this frame's against it.
-    private ulong?[] m_renderedSignatures = [];
-
     // Concrete Dictionary<,> (not the read-only interface) so the per-frame foreach binds the struct enumerator instead
     // of boxing IEnumerator on the render thread every frame; the ctor copies the caller's map to match.
     private static readonly Dictionary<int, Func<SdfScreenSurfaceTransform?>> EmptyScreenSurfaceTransforms = new();
@@ -594,7 +591,6 @@ public sealed partial class SdfWorldResidency : IDisposable {
         if (deviceLost) {
             LoseShade();
             Array.Clear(array: m_boundScreenSources);
-            Array.Clear(array: m_renderedSignatures);
             m_frameSource.NotifyDeviceLost();
         } else {
             MeshIrradiance.Dispose();
@@ -865,7 +861,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
     // Invariant: while the pack runs on the lane, the frame thread changes nothing the pack reads or writes of this
     // residency. The pack keeps to the residency (the RunPack invariant above), so the frame thread can go on with other
     // residencies' captures; every member of this residency that steps its frame or reads what the pack writes joins
-    // the lane first: BeginFrame, Upkeep, Prepare (and through it Stage, BeginStage and IsUnchanged), RunPack, EndPack,
+    // the lane first: BeginFrame, Upkeep, Prepare (and through it Stage, BeginStage and SdfWorldPasses.IsUnchanged), RunPack, EndPack,
     // Park and the release of the device objects. Frame and Tables stand while the pack runs: BeginPack set both, and
     // the pack replaces neither. Nothing checks a new member that reads pack state without joining; review holds that.
     private JobLane? m_packLane;
@@ -1143,32 +1139,6 @@ public sealed partial class SdfWorldResidency : IDisposable {
         return true;
     }
 
-    /// <summary>Returns whether a view's latest render stands for this frame as far as the residency's own inputs go: the
-    /// cadence gate is on and the view's signature is the one it last rendered at. The images of other instances the
-    /// view samples (a screen's source, a sky layer's infinity image) change behind their handles where no signature sees
-    /// them; <see cref="SdfWorldPasses.IsUnchanged"/> holds those to their publications. A residency that filmed nothing
-    /// this frame keeps its latest frame, which every view rendered already.</summary>
-    /// <param name="context">The host's frame context.</param>
-    /// <param name="view">The view's index in the frame's views.</param>
-    /// <returns><see langword="true"/> when the view need not render.</returns>
-    public bool IsUnchanged(in FrameContext context, int view) {
-        if (
-            !Prepare(context: in context) ||
-            MeshPathBake.DrawsPending || (SourceWaiting is not null) ||
-            (m_frame is not { } frame) ||
-            (view >= frame.Views.Count) ||
-            (view >= m_renderedSignatures.Length) ||
-            (m_renderedSignatures[view] is not { } rendered) ||
-            !frame.EnableCadenceGate
-        ) {
-            return false;
-        }
-
-        return (rendered == m_tables!.ViewSignature(
-            frame: frame,
-            view: view
-        ));
-    }
     /// <summary>Stages the frame: prepares it (<see cref="Prepare"/>), then submits its upload and pumps the tables'
     /// background GPU work against it (<see cref="SdfGpuWork.Pump"/>), or drives it while the graph withholds the frame
     /// (<see cref="FrameWithheld"/>, <see cref="SdfGpuWork.Drive"/>), once a frame, whoever asks first. The render graph's
@@ -1327,30 +1297,6 @@ public sealed partial class SdfWorldResidency : IDisposable {
         } catch (Exception error) when (error is not DeviceLostException) {
             work.Fail(exception: error);
         }
-    }
-    /// <summary>Records that a view rendered the frame the residency holds, whose signature it stands for until one it
-    /// renders from changes.</summary>
-    /// <param name="view">The view's index in the frame's views.</param>
-    public void MarkRendered(int view) {
-        if (
-            (m_tables is not { } tables) ||
-            (m_frame is not { } frame) ||
-            (view >= frame.Views.Count)
-        ) {
-            return;
-        }
-
-        if (view >= m_renderedSignatures.Length) {
-            Array.Resize(
-                array: ref m_renderedSignatures,
-                newSize: (view + 1)
-            );
-        }
-
-        m_renderedSignatures[view] = tables.ViewSignature(
-            frame: frame,
-            view: view
-        );
     }
     /// <summary>Returns the image a screen samples this frame from the images a view's render graph hands its pass, taking
     /// the image's lease into the frame's lease list the first time a pass of the frame samples it.</summary>
@@ -1763,7 +1709,6 @@ public sealed partial class SdfWorldResidency : IDisposable {
         PackRefused = false;
         m_programPending = false;
         ForgetContent();
-        Array.Clear(array: m_renderedSignatures);
         _ = Volatile.Read(location: ref m_tablesBuilt).TrySetResult();
 
         return true;

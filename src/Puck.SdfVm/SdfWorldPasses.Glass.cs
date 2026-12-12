@@ -70,7 +70,7 @@ public sealed partial class SdfWorldPasses {
         }
 
         var camera = view.SnapshotIn(frame: frame).Camera;
-        var cull = CullOf(frame: frame, view: frame.ViewIndex(view.View), height: entry.GlassHeight, width: entry.GlassWidth);
+        var cull = CullOf(frame: frame, view: view.View, height: entry.GlassHeight, width: entry.GlassWidth);
         var seen = residency.Staged(context: in context).GlassBounds(bounds: bounds, camera: in camera, cull: in cull, whole: out var whole);
 
         entry.Glass.Decide(bounds: bounds, height: entry.GlassHeight, whole: whole, width: entry.GlassWidth);

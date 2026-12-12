@@ -687,6 +687,16 @@ bookmark can use the same placement as its subject. The simulation resolves
 the frame in fixed point through `WorldPlacementFrameCompilation`. A spatial
 volume with `CarriesBodies` carries travellers standing inside it.
 
+An attachment contributes only while its carrier is active. The creation
+packer and both paths through `WorldRigidAssets.PackRiding` ask
+`WorldAttachedPose.IsRiding`. A missing carrier empties the rigid copy's draw
+range. The copy stays subscribed so it can reappear. The body journal covers
+pose and activity, the appearance journal covers a placement's occupant,
+and the state row versions cover the carrier cell and every document
+binding on the attachment. On the authority `WorldPlacementAttachment`
+caches the fixed conversion of a literal offset. For a bound offset it
+converts the current value when contact or gravity resolves the pose.
+
 `WorldSolidField` groups static solids under the nearest moving frame. Its
 distance grid and exact query program stay in local coordinates.
 `WorldColliderSet` publishes the posed analytic colliders to navigation.
@@ -827,8 +837,15 @@ sign with its scope.
   A screen's light is eased to exactly zero at its range, sized from its peak
   luminance as a point light's is, so a view past the range shows none of it.
   Emission moves a scope's lighting revision, not its revision, since no pose
-  changed. The whole view signs with its scopes' revisions in place of the
-  residency's.
+  changed.
+- **A standing view.** `SdfWorldPasses` keeps the pass signatures of each
+  instance's last submission. `PassesStand` asks the same `PassInputs` as
+  recording for every part, including conditional passes and the optical
+  tail. A missing signature requires recording. `Entry.Fit` selects the
+  captured camera once for constants, shadow layers and screen routing.
+  The image signature includes each sampled slot's producer or absence
+  and a value copy of the fitted sky parameters. The graph must still
+  vouch for every sampled publication.
 - **Where the guarantee stops.** A kernel that starts reading a transform slot
   for something that list does not name leaves a pass standing on a stale image,
   and nothing but that list catches it. An opening (a portal's window) shows

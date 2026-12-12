@@ -297,8 +297,23 @@ most for the least risk, each with its check:
    only its own parity's buffers. Look latency stays one frame; world state
    becomes two. *Check:* `host.frames` produce falls to the larger of capture
    plus pack and prepare plus record, rather than their sum.
-8. **A recording that costs what changed in its commands.** Most frames a pass
-   records the commands it recorded the last time its ring slot came round,
+8. **A recording that costs what changed in its commands.** Start here
+   for the level-three portals. In the warm chapter the frame thread spent
+   more time in `RenderWaves` than in capture. The recording jobs and their
+   joins are work a pipeline would still pay. The profile covers the whole
+   wave, so the saving from keeping commands remains to be measured.
+
+   **First slice.** Read the warm chapter's recorded passes, jobs and
+   dispatches before starting. After the slot fence retires, have the
+   views pass's decision produce the dispatch and binds once. Keep the list
+   across changes to buffer contents. A different pipeline, descriptor
+   write, pushed word or argument range makes that slot record again.
+   Acquire the current frame's leases and write its block on both paths.
+   Count lists eligible for reuse and reads that forced a fresh recording
+   before extending this to joints.
+
+   Most frames a pass records the commands it recorded the last time its
+   ring slot came round,
    and only the buffers they read have changed. Both backends can run a closed
    list again: Vulkan begins every list with no one-time flag and resets it
    only at its next begin (`VulkanNativeCommandBufferRecordingApi.BeginCommandBuffer`),
