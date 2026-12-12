@@ -207,7 +207,7 @@ public sealed partial class SdfWorldTables {
         if (!ReferenceEquals(objA: inputs.MaskFrame, objB: frame) || (inputs.MaskEpoch != m_viewInputsEpoch)
             || (BitConverter.SingleToUInt32Bits(value: inputs.MaskExposure) != BitConverter.SingleToUInt32Bits(value: exposure))) {
             SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.LightSelections);
-            var snapshot = frame.Views[index];
+            ref readonly var snapshot = ref frame.ViewAt(index);
             var camera = snapshot.Camera;
             var far = snapshot.FarDistanceOf(sceneDistance: frame.FarDistance);
             inputs.Lights = SdfLightSelection.SelectView(camera: in camera, count: out var count, exposure: exposure, far: far, lights: m_shadedLights, occluders: frame.Occluders, selected: ref inputs.SelectedLights);
@@ -461,7 +461,7 @@ public sealed partial class SdfWorldTables {
             case SdfWorldPackage.Resolve:
                 hash.Add(value: lighting);
                 if (part == SdfWorldPackage.Resolve) {
-                    hash.AddBits(value: frame.Views[view].UpscaleSharpness);
+                    hash.AddBits(value: frame.ViewAt(view).UpscaleSharpness);
                 }
                 if (part == SdfWorldPackage.Parts.ViewsReflections) {
                     hash.Add(value: ((uint)(frame.Settings.Reflections?.Steps ?? 0)));
@@ -487,7 +487,7 @@ public sealed partial class SdfWorldTables {
         // The optical tail's own values: the lens's scatter for the pyramid, and for the display pass the sharpen, the
         // fidelity and the world's tone curve as well. Its scene light is an input the graph checks itself.
         if ((part == SdfWorldPackage.Display) || part.StartsWith(comparisonType: StringComparison.Ordinal, value: "bloom-")) {
-            var snapshot = frame.Views[view];
+            ref readonly var snapshot = ref frame.ViewAt(view);
             var bloom = (snapshot.Bloom ?? default);
 
             hash.AddBits(value: bloom.Scatter);
@@ -555,14 +555,14 @@ public sealed partial class SdfWorldTables {
         hash.Add(value: unchecked((ulong)m_screenEmission.Publication.Renders));
         hash.Add(value: inputs.Whole);
         hash.Add(value: unchecked((ulong)inputs.Shadows));
-        hash.AddBits(value: frame.Views[view].Quality.SkyFieldFraction);
-        hash.AddBits(value: frame.Views[view].FarDistance);
-        var bloom = frame.Views[view].Bloom;
+        hash.AddBits(value: frame.ViewAt(view).Quality.SkyFieldFraction);
+        hash.AddBits(value: frame.ViewAt(view).FarDistance);
+        var bloom = frame.ViewAt(view).Bloom;
 
         hash.AddBits(value: (bloom?.Scatter ?? 0f));
         hash.AddBits(value: (bloom?.Radius ?? 0f));
         hash.AddBits(value: (bloom?.Cutoff ?? 0f));
-        hash.Add(value: ((uint)frame.Views[view].BloomQuality));
+        hash.Add(value: ((uint)frame.ViewAt(view).BloomQuality));
         hash.Add(value: ((ulong)frame.MeshCull));
         hash.Add(value: ((ulong)frame.MeshDetail));
         hash.Add(value: inputs.Owners);

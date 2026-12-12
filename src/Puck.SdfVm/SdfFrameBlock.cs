@@ -178,7 +178,7 @@ public static partial class SdfFrameBlock {
         Write(block: block, frame: frame, height: height, selection: selection, tables: tables, view: view, width: width);
         WriteMeshIrradiance(block: block, volume: residency.MeshIrradianceParameters);
         WriteMeshShadows(block: block, cascades: in cascades);
-        WriteTemporal(block: block, jitter: temporal.Jitter, historyFrames: temporal.Frames, temporal: temporalEnabled, moved: temporal.Moving, trail: temporal.TrailOf(trail: frame.Views[view].Trail));
+        WriteTemporal(block: block, jitter: temporal.Jitter, historyFrames: temporal.Frames, temporal: temporalEnabled, moved: temporal.Moving, trail: temporal.TrailOf(trail: frame.ViewAt(view).Trail));
         WritePreviousView(block: block, view: temporal.PreviousView, valid: temporal.HasPreviousView);
         foreach (var copy in copies) {
             block.Slice(length: copy.Length, start: copy.Source).CopyTo(destination: passBlock.Slice(length: copy.Length, start: copy.Destination));
@@ -305,7 +305,7 @@ public static partial class SdfFrameBlock {
         WriteTemporal(block: block, jitter: Vector2.Zero, historyFrames: 0, temporal: false);
         WritePreviousView(block: block, valid: false, view: default);
 
-        var snapshot = frame.Views[view];
+        ref readonly var snapshot = ref frame.ViewAt(view);
         var camera = snapshot.Camera;
         var far = snapshot.FarDistanceOf(sceneDistance: frame.FarDistance);
         var quality = snapshot.Quality;

@@ -190,7 +190,7 @@ internal sealed class SdfSkyRecorder : SdfViewRecorder, IRenderGraphPackageRecor
         var signature = m_owner.SignatureOf(instance: m_context.Instance, part: m_context.Part!, temporal: m_temporal, context: in context, reads: reads);
 
         if (signature is not { } value) { return null; }
-        var snapshot = m_view.SnapshotIn(frame: m_view.Residency.Frame!);
+        ref readonly var snapshot = ref m_view.SnapshotIn(frame: m_view.Residency.Frame!);
         var hash = ProbeHash.Create();
 
         hash.Add(value: value);

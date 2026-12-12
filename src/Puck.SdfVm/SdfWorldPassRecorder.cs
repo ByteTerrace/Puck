@@ -611,7 +611,8 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
 
         m_owner.ScreenWindowsOf(residency: residency, tables: tables, view: view, windows: windows);
         SdfFrameBlock.WriteScreenWindows(block: recording.PassBlock, windows: windows);
-        SdfFrameBlock.WriteTemporal(block: recording.PassBlock, jitter: temporal.Jitter, historyFrames: temporal.Frames, temporal: m_temporal, moved: temporal.Moving, trail: temporal.TrailOf(trail: frame.Views[view].Trail));
+        ref readonly var snapshot = ref frame.ViewAt(view);
+        SdfFrameBlock.WriteTemporal(block: recording.PassBlock, jitter: temporal.Jitter, historyFrames: temporal.Frames, temporal: m_temporal, moved: temporal.Moving, trail: temporal.TrailOf(trail: snapshot.Trail));
         SdfFrameBlock.WritePreviousView(block: recording.PassBlock, view: temporal.PreviousView, valid: temporal.HasPreviousView);
         SdfFrameBlock.WriteScreenReflections(block: recording.PassBlock, cell: m_reflectionCell, steps: (uint)(frame.Settings.Reflections?.Steps ?? 0));
 
@@ -630,12 +631,12 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
             // Build ports carry the storage declaration; the recording carries the version this pass reads.
             m_pick.Prepare(slot: recording.Slot, width: width, height: height, frame: frame, heldVolumes: tables.HeldVolumesOf(frame: frame),
                 visibility: recording.Inputs[InputIndexOf(member: SdfWorldPackage.VisibilityRecords)].Version,
-                sample: new SdfReprojectionView(Camera: frame.Views[view].Camera, Jitter: temporal.Jitter, Width: width, Height: height),
-                cut: frame.Views[view].CutRevision, rowStamp: m_owner.MeshRowsOf(instance: m_context.Instance));
+                sample: new SdfReprojectionView(Camera: snapshot.Camera, Jitter: temporal.Jitter, Width: width, Height: height),
+                cut: snapshot.CutRevision, rowStamp: m_owner.MeshRowsOf(instance: m_context.Instance));
             m_diagnosticPick?.Prepare(slot: recording.Slot, width: width, height: height, frame: frame, heldVolumes: tables.HeldVolumesOf(frame: frame),
                 visibility: recording.Inputs[InputIndexOf(member: SdfWorldPackage.VisibilityRecords)].Version,
-                sample: new SdfReprojectionView(Camera: frame.Views[view].Camera, Jitter: temporal.Jitter, Width: width, Height: height),
-                cut: frame.Views[view].CutRevision, rowStamp: m_owner.MeshRowsOf(instance: m_context.Instance));
+                sample: new SdfReprojectionView(Camera: snapshot.Camera, Jitter: temporal.Jitter, Width: width, Height: height),
+                cut: snapshot.CutRevision, rowStamp: m_owner.MeshRowsOf(instance: m_context.Instance));
         }
 
         SdfFrameBlock.WriteMeshIrradiance(block: recording.PassBlock, volume: residency.MeshIrradianceParameters);
@@ -644,13 +645,13 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         if (IsMesh) {
             m_owner.NoteDrawn(height: height, instance: m_context.Instance, part: m_part, width: width);
             m_decided.Occlude = (frame.MeshCull is SdfMeshCullLevel.Occlusion or SdfMeshCullLevel.Camera);
-            m_decided.Solid = (!IsGlass && SolidMeshes(frame: frame, view: frame.Views[view]));
+            m_decided.Solid = (!IsGlass && SolidMeshes(frame: frame, view: snapshot));
             m_decided.Cull = SdfWorldPasses.CullOf(frame: frame, height: height, view: view, width: width);
             // The glass pass's thickness is the sums of its own triangles' ray distances, so glass draws its own.
             m_decided.Detail = (IsGlass
                 ? SdfMeshDetail.Finest
                 : (frame.MeshDetail switch {
-                    SdfMeshDetailLevel.Auto => SdfMeshDetail.Of(camera: frame.Views[view].Camera, displayHeight: recording.FrameHeight),
+                    SdfMeshDetailLevel.Auto => SdfMeshDetail.Of(camera: snapshot.Camera, displayHeight: recording.FrameHeight),
                     _ => SdfMeshDetail.Forced(level: (((int)frame.MeshDetail) - 1)),
                 }));
         } else {
@@ -1121,7 +1122,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         }
 
         var frame = m_view.Residency.Frame!;
-        var view = m_view.SnapshotIn(frame: frame);
+        ref readonly var view = ref m_view.SnapshotIn(frame: frame);
 
         occlusion.Stage(tables: tables, count: tables.MeshDrawCount, height: recording.RenderHeight, width: recording.RenderWidth, slot: recording.Slot, cull: in cull, detail: in detail, held: tables.HoldsFrame, glass: IsGlass, occlude: twoPhase,
             audience: view.Audience, camera: view.Camera);

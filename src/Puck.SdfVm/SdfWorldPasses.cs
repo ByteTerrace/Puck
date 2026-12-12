@@ -21,7 +21,7 @@ public readonly record struct SdfWorldView(SdfWorldResidency Residency, int View
     /// <summary>Returns the view the instance renders in a frame (<see cref="IndexIn"/>).</summary>
     /// <param name="frame">The frame, which carries at least one view.</param>
     /// <returns>The view's snapshot.</returns>
-    public SdfViewSnapshot SnapshotIn(SdfFrame frame) => frame.Views[IndexIn(frame: frame)];
+    public ref readonly SdfViewSnapshot SnapshotIn(SdfFrame frame) => ref frame.ViewAt(IndexIn(frame: frame));
 }
 /// <summary>
 /// The <c>sdf.world</c> package's recorders: each instance of the package is a view of a residency's frame, run as the
@@ -424,7 +424,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             var frame = view.Residency.Frame!;
             var bends = frame.HasMeshBend;
             entry.Temporal.Prepare(
-                camera: SnapshotOf(view: view).Camera,
+                camera: view.SnapshotIn(frame: view.Residency.Frame!).Camera,
                 counted: ((entry.Convergence is { IsActive: true } convergence) ? convergence.Samples : null),
                 currentPoses: poses.Poses,
                 held: view.Residency.HoldsFrame,
@@ -448,16 +448,8 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         return entry.Temporal;
     }
 
-    private static SdfViewSnapshot SnapshotOf(SdfWorldView view) {
-        var views = view.Residency.Frame!.Views;
-
-        return views[Math.Min(
-            val1: view.View,
-            val2: (views.Count - 1)
-        )];
-    }
     private static SdfTemporalEpoch EpochOf(Entry entry, SdfWorldView view, uint width, uint height, int debug, bool temporal, long unread) {
-        var snapshot = SnapshotOf(view: view);
+        ref readonly var snapshot = ref view.SnapshotIn(frame: view.Residency.Frame!);
 
         return new SdfTemporalEpoch(
             Binding: entry.Bindings,
