@@ -9,7 +9,6 @@ import "../standard/player/player"
 import "../standard/player/actions"
 import "../standard/worn-screen"
 import "../standard/companions/kinds"
-import "avatars/moth/contract"
 import "avatars/moth/moth"
 
 // While her menu is open the camera focuses in on her worn screen, fully when she stands and a little as she moves.
@@ -21,6 +20,8 @@ companionKindCreations()
 // What an importer binds: the worn screen's raise, which the player's camera focus reads (`wornScreenFocus`).
 exports {
   bindings [menuRaiseLeft, menuRaiseRight]
+  reads [pilotHold]
+  actions [pilotHold]
 }
 
 // The climb's stamina wheel, low on the view while it is not full.

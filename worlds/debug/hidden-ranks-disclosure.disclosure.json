@@ -19,7 +19,7 @@
           "run": "world.row.set state hiddenRanksRank1Of0 cells[key=3].value 12"
         },
         {
-          "at": 80,
+          "at": 81,
           "run": "world.row.set state hiddenRanksRank1Of0 cells[key=30].value 2"
         }
       ]

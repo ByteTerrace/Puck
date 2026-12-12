@@ -133,4 +133,4 @@ let mothScoutSuit = playerForm(
 // The bell suit grants what the mech suit does; only what it wears differs.
 let mothBellSuit = mothMechSuit with { name: "bell", kit: "bell", look: "moth-bell", value: 3 }
 
-let mothAvatar = playerAvatar(name: "moth", body: mothBody, suits: [mothMechSuit, mothScoutSuit, mothBellSuit], worn: 1)
+let mothForms = playerAvatar(name: "moth", body: mothBody, suits: [mothMechSuit, mothScoutSuit, mothBellSuit], worn: 1)
