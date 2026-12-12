@@ -12,18 +12,45 @@
 #ifndef SKY_KINDS_VIEW_HLSLI
 #define SKY_KINDS_VIEW_HLSLI
 
-float4 sdfSkyViewLayer(SdfSkyView view, SdfSkyLayer layer, SdfSkySample sample) {
 #ifdef SDF_SKY_VIEWS
+SdfSkyView sdfSkyFittedView(uint index) {
     // Reuse the generated parameter decoder over the per-consumer payload, preserving the authored header/detail row.
-    uint row = (sample.layer * SDF_SKY_VIEW_ROWS);
-    SdfSkyLayer fitted = layer;
+    uint row = (index * SDF_SKY_VIEW_ROWS);
+    SdfSkyLayer fitted = (SdfSkyLayer)0;
 
     fitted.P0 = passGroup.skyViews[row];
     fitted.P1 = passGroup.skyViews[row + 1u];
     fitted.P2 = passGroup.skyViews[row + 2u];
     fitted.P3 = passGroup.skyViews[row + 3u];
     fitted.P4 = passGroup.skyViews[row + 4u];
-    view = sdfSkyViewOf(fitted);
+    return sdfSkyViewOf(fitted);
+}
+
+// A positive answer certifies a whole tile against the same plane. The perspective ray before normalization is affine
+// across the tile, and normalization preserves these homogeneous signs. Leave a margin for the packed basis, ray
+// normalization, and the evaluator's dot products and divisions at the rectangle's edges.
+bool sdfSkyFittedViewMisses(uint index, float3 a, float3 b, float3 c, float3 d) {
+    SdfSkyView view = sdfSkyFittedView(index);
+    if ((view.Intensity <= 0.0) || any(view.Rect.zw <= view.Rect.xy)) {
+        return true;
+    }
+
+    float4 forward = float4(dot(a, view.Forward), dot(b, view.Forward), dot(c, view.Forward), dot(d, view.Forward));
+    float4 right = float4(dot(a, view.Right), dot(b, view.Right), dot(c, view.Right), dot(d, view.Right));
+    float4 up = float4(dot(a, view.Up), dot(b, view.Up), dot(c, view.Up), dot(d, view.Up));
+    float4 slack = (1.0e-4 * (1.0 + abs(view.Rect)));
+
+    return all(forward < -1.0e-4)
+        || all((right - (view.Rect.x * forward)) < -slack.x)
+        || all(((view.Rect.z * forward) - right) < -slack.z)
+        || all((up - (view.Rect.y * forward)) < -slack.y)
+        || all(((view.Rect.w * forward) - up) < -slack.w);
+}
+#endif
+
+float4 sdfSkyViewLayer(SdfSkyView view, SdfSkyLayer layer, SdfSkySample sample) {
+#ifdef SDF_SKY_VIEWS
+    view = sdfSkyFittedView(sample.layer);
     if (view.Intensity <= 0.0) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }

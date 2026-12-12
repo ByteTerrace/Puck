@@ -107,6 +107,12 @@ public enum SdfKernel {
     Sky,
     /// <summary>The composite: the sky's runs, the lit image over them by its coverage, the fog and the bounded media.</summary>
     Composite,
+    /// <summary>Classifies output tiles and compacts the ones needing full composition.</summary>
+    CompositeSurvey,
+    /// <summary>Composes tiles that need no bounded volume or image-backed sky layer.</summary>
+    CompositeOrdinary,
+    /// <summary>Composes the tiles listed by the composite survey.</summary>
+    CompositeDeferred,
     /// <summary>The particle pass: every particle the frame's emitters generate in the view, then every mote its form
     /// bands raise off or settle onto a surface, one invocation each, each a closed form of its seed and time, drawn into
     /// the light the composite adds. Run by the composite's recorder before the composite, only while one flies. This one

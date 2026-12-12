@@ -9,8 +9,11 @@
 #define SDF_DYNAMIC_TRANSFORMS
 // The screens a panorama layer or a textured disc samples (sky/kinds/panorama.hlsli, sky/kinds/disc.hlsli).
 #define SDF_SCREEN_SOURCES
+#ifndef SDF_COMPOSITE_ORDINARY
 #define SDF_SKY_SCREENS
 #define SDF_SKY_VIEWS
+#endif
+#define SDF_SKY_COST_VIEW (passGroup.debugMode == SDF_DEBUG_VIEW_SKY_COST)
 #include "../isa/sdf-sky.interface.hlsli"
 #include "../frame/sdf-viewport.hlsli"
 #include "../frame/sdf-visibility.hlsli"

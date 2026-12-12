@@ -26,6 +26,18 @@ public static partial class SdfWorldPackage {
     /// the output pixels whose exposed luminance falls in its log bin, which the composite adds to and its recorder reads
     /// back (<c>uint</c>).</summary>
     public const string ExposureMeterWritten = "exposureMeterRW";
+    /// <summary>Whether the frame submits bounded media for the composite.</summary>
+    public const string HasVolumes = "hasVolumes";
+    /// <summary>The composite's output-tile flags and candidate medium masks.</summary>
+    public const string CompositeTilesRead = "compositeTiles";
+    /// <summary>The tile classifier's output flags and masks.</summary>
+    public const string CompositeTilesWritten = "compositeTilesRW";
+    /// <summary>The count of deferred tiles followed by their output tile indices.</summary>
+    public const string CompositeListRead = "compositeList";
+    /// <summary>The list the tile classifier appends to.</summary>
+    public const string CompositeListWritten = "compositeListRW";
+    /// <summary>The three indirect dispatch argument words the classifier writes.</summary>
+    public const string CompositeArgumentsWritten = "compositeArgumentsRW";
     /// <summary>The particles' light over the output extent, a texel spanning <see cref="ParticleLightTexel"/> output pixels
     /// a side, <see cref="ParticleLightTexelWords"/> words a texel (fixed point, <c>SDF_PARTICLE_LIGHT_SCALE</c> a nit),
     /// which the particle pass adds every visible particle into and the composite adds to its pixel before the exposure
@@ -76,6 +88,49 @@ public static partial class SdfWorldPackage {
     /// binds a filler at every member it does not read or write.</summary>
     public static IReadOnlyList<ShaderInterfaceMember> SkyMembers => SkyDeclaration.Members;
 
+    /// <summary>Adds the output-tile survey and the bounded indirect list to the installed composite.</summary>
+    public static RenderGraphPackageFragment WithCompositeTiles(RenderGraphPackageFragment fragment) {
+        var passes = new List<RenderGraphFragmentPass>(capacity: (fragment.Passes.Count + 1));
+        foreach (var pass in fragment.Passes) {
+            if (pass.Name != Parts.Composite) {
+                passes.Add(item: pass);
+                continue;
+            }
+            var inputs = pass.Inputs.Where(predicate: static input => !SkyRuns.Contains(input.Name) && (input.Name != Parts.FieldColors)).ToArray();
+
+            passes.Add(item: Pass(name: Parts.CompositeSurvey, outputs: [Parts.CompositeTiles, Parts.CompositeList, Parts.CompositeArguments]) with {
+                Inputs = inputs,
+                InputAccesses = [.. inputs.Select(selector: static _ => RenderGraphPortAccess.ComputeRead)],
+                Members = SkyMembers,
+            });
+            passes.Add(item: pass with {
+                Dispatch = ShaderPipelineDispatch.Indirect(arguments: Parts.CompositeArguments),
+                Inputs = [.. pass.Inputs, new ResourceReference(Name: Parts.CompositeTiles), new ResourceReference(Name: Parts.CompositeList)],
+                InputAccesses = [.. pass.InputAccesses, RenderGraphPortAccess.ComputeRead, RenderGraphPortAccess.ComputeRead],
+            });
+        }
+        return fragment with {
+            Passes = passes,
+            Resources = [
+                .. fragment.Resources,
+                Buffer(count: [Term(1, ShaderPipelineCountBasis.ExtentTiles)], name: Parts.CompositeTiles, sizeBytes: null, strideBytes: (4 * sizeof(uint))),
+                Buffer(count: [Term(1, ShaderPipelineCountBasis.ExtentTiles), Term(1, ShaderPipelineCountBasis.Viewports)], name: Parts.CompositeList, sizeBytes: null, strideBytes: sizeof(uint)),
+                Buffer(count: null, name: Parts.CompositeArguments, sizeBytes: ShaderPipelineDispatch.ArgumentBytes, strideBytes: sizeof(uint)),
+            ],
+        };
+    }
+
+    public static partial class Parts {
+        /// <summary>The output tile classifier before composition.</summary>
+        public const string CompositeSurvey = "composite-survey";
+        /// <summary>One row of flags and medium candidates per output tile.</summary>
+        public const string CompositeTiles = "compositeTiles";
+        /// <summary>One entry per deferred tile and the count of entries.</summary>
+        public const string CompositeList = "compositeList";
+        /// <summary>The dispatch arguments for the full composition of deferred tiles.</summary>
+        public const string CompositeArguments = "compositeArguments";
+    }
+
     // The sky's field-run images, in the order the sky writes them: the base run, then the upper runs' packed images. A
     // property, so the fragments that name them read them whatever order the partial files initialize in.
     private static string[] SkyRuns => [Parts.SkyBase, Parts.SkyUpper0, Parts.SkyUpper1, Parts.SkyUpper2];
@@ -93,6 +148,7 @@ public static partial class SdfWorldPackage {
             Value(name: SkyFieldExtent, type: ShaderValueType.Uint2),
             Value(name: ExposureCenter, type: ShaderValueType.Float),
             Value(name: ParticleLightTexel, type: ShaderValueType.Uint),
+            Value(name: HasVolumes, type: ShaderValueType.Uint),
             ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: (SkyViewCount * SkyViewRows), name: SkyViews, type: ShaderValueType.Float4),
             ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: (ParticleEmitterCount * 2), name: ParticleDrift, type: ShaderValueType.Float4),
             ShaderInterfaceMember.SampledImage(group: ShaderInterfaceGroup.Pass, length: SkyViewCount, name: SkyViewImages, type: ShaderValueType.Float4),
@@ -101,6 +157,11 @@ public static partial class SdfWorldPackage {
             Read(element: ShaderValueType.Uint2, name: TransportRead),
             Written(element: ShaderValueType.Uint, name: ExposureMeterWritten),
             Written(element: ShaderValueType.Uint, name: ParticleLightWritten),
+            Read(element: ShaderValueType.Uint4, name: CompositeTilesRead),
+            Written(element: ShaderValueType.Uint4, name: CompositeTilesWritten),
+            Read(element: ShaderValueType.Uint, name: CompositeListRead),
+            Written(element: ShaderValueType.Uint, name: CompositeListWritten),
+            Written(element: ShaderValueType.Uint, name: CompositeArgumentsWritten),
             Read(element: ShaderValueType.Uint, name: FieldColors),
             // The glass image and the glass tiles (GlassTiles): every view's sky and a native view's composite read the
             // glass image where the tiles show a pixel's tile, and the composite tints the sky behind glass by the image's

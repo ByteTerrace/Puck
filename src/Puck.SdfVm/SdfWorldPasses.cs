@@ -272,7 +272,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
                 ? new SdfOpticsRecorder(context: context, groups: groups, owner: this, tables: tables, view: view)
                 : (context.Part == SdfWorldPackage.Resolve)
                     ? new SdfResolveRecorder(context: context, groups: groups, owner: this, tables: tables, view: view)
-                    : ((context.Part == SdfWorldPackage.Parts.Sky) || (context.Part == SdfWorldPackage.Parts.Composite))
+                    : (context.Part is SdfWorldPackage.Parts.Sky or SdfWorldPackage.Parts.Composite or SdfWorldPackage.Parts.CompositeSurvey)
                         ? new SdfSkyRecorder(context: context, groups: groups, owner: this, tables: tables, view: view)
                         : (context.Part == SdfWorldPackage.Parts.GlassShade)
                             ? new SdfGlassRecorder(context: context, groups: groups, owner: this, tables: tables, view: view)
