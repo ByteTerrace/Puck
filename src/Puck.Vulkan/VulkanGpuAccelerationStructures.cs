@@ -114,7 +114,7 @@ public sealed unsafe class VulkanGpuAccelerationStructures(IVulkanDeviceContext 
             SType = StructureTypeWriteDescriptorSet,
         };
 
-        Device.UpdateDescriptorSets(Device.Handle, 1, ((nint)(&write)), 0, 0);
+        Device.WriteDescriptor(&write);
     }
 
     /// <summary>Records a build of a structure over its inputs, without barriers.</summary>
