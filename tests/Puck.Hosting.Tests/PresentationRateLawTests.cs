@@ -54,6 +54,23 @@ public sealed class PresentationRateLawTests {
         Assert.Equal(expected: (refreshes / (double)signal), actual: rate.PeriodSeconds(hertz: hertz), tolerance: 1e-12);
         Assert.True(condition: (rate.PeriodSeconds(hertz: hertz) <= (1d / hertz)));
     }
+    // NTSC fractional display signals (60000/1001, 120000/1001, 144000/1001) keep their nominal whole-frame divisors
+    // rather than dropping every rated view or body one full refresh step faster.
+    [InlineData(60000d / 1001d, 30, 2)]
+    [InlineData(60000d / 1001d, 20, 3)]
+    [InlineData(60000d / 1001d, 15, 4)]
+    [InlineData(60000d / 1001d, 10, 6)]
+    [InlineData(60000d / 1001d, 5, 12)]
+    [InlineData(120000d / 1001d, 30, 4)]
+    [InlineData(144000d / 1001d, 24, 6)]
+    [Theory]
+    public void AnNtscFractionalSignalKeepsNominalWholeFrameDivisors(double signal, int hertz, int refreshes) {
+        var rate = new PresentationRate(DisplayHertz: (int)Math.Round(a: signal), GridHertz: signal);
+        var period = rate.PeriodSeconds(hertz: hertz);
+
+        Assert.Equal(expected: (refreshes / signal), actual: period, tolerance: 1e-12);
+        Assert.True(condition: (period <= ((1d / hertz) + PresentationRate.ToleranceSeconds)));
+    }
     // A fixed signal that misses frames counts the refreshes they took: a run of frames each two refreshes long updates
     // the 30 Hz tier every frame rather than every second frame, so it stays at 30 Hz.
     [Fact]
