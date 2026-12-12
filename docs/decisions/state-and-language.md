@@ -2350,7 +2350,12 @@ Implementation choices:
   their retained JSON diff tree. A read may warm the shared image cache but
   changes neither a cursor nor a feed. A changed typed reference is only an
   invalidation hint: the transient state diff must contain a semantic change
-  before the cursor advances, even after an obsolete image is reclaimed.
+  before the cursor advances, even after an obsolete image is reclaimed. The
+  stream's own bookkeeping is never such a change: a whole composition is
+  diffed under the held projection's revision and seal
+  (`WorldProjectionFeed.ComposeWhole`), so one that a hidden-only change forced
+  (an install that brings a new cell policy, which moves every audience key)
+  delivers nothing when the recipient is shown nothing new.
   The earlier composer overloads remain for existing callers until the read
   and retirement steps migrate them.
 - The shared table's work/byte counters are visible only in the operator's

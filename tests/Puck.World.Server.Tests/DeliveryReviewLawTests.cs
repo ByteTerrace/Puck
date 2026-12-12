@@ -467,13 +467,14 @@ public sealed class DeliveryReviewLawTests {
 
     [Fact]
     public void AWholeCompositionAfterAHiddenOnlyInstallDeliversNothingTheRecipientIsNotShown() {
-        // A hidden-only install re-declares the row, which replaces the arena, so the next move the recipient's identity
-        // follows (a write to a public row its presentation does not carry) is composed whole. That composition shows the
-        // recipient nothing new and is owed no delivery, as in a world where the install never happened.
+        // A hidden-only install whose cell brings a policy the store did not hold changes every audience's key, so the
+        // next move the recipient's identity follows (a write to a public row its presentation does not carry) is
+        // composed whole. That composition shows the recipient nothing new and is owed no delivery, as in a world where
+        // the install never happened.
         var pile = new WorldStateRow(Name: CellName.Parse("pile"), Kind: CellKind.Int, Cells: [new StateCell(CellName.Parse("top"), CellValue.Int(0))]);
         using var fixture = Fixtures.FreshServer(Fixtures.BuildDocument() with {
             Admission = [Admission(WorldDisclosureTier.Presentation)],
-            StateRaw = new WorldStateSection(World: [Row(), pile]),
+            StateRaw = new WorldStateSection(World: [Row(secret: false), pile]),
         });
         var images = new WorldDisclosureImages();
         var view = View(fixture, images, WorldDisclosureTier.Presentation);
@@ -481,16 +482,10 @@ public sealed class DeliveryReviewLawTests {
         var cursor = new WorldDeliveryCursor();
         Assert.Equal(WorldProjectionDeliveryKind.Document, feed.Compose(view, cursor).Kind);
         var before = WorldProjection.SerializeCompact(feed.Held!);
-        var arena = fixture.Server.Arena;
-        var row = Row();
-        fixture.Server.EnqueueMutation(new WorldMutation.UpsertStateRow(Principal.Console, row with {
-            Cells = row.Cells!.Append(new StateCell(CellName.Parse("secret2"), CellValue.Int(19),
-                Visibility: new StateVisibility(Readers: ["seat1"]))).ToArray()
-        }));
+        fixture.Server.EnqueueMutation(new WorldMutation.UpsertStateRow(Principal.Console, Row()));
         fixture.Step();
-        Assert.NotSame(arena, fixture.Server.Arena);
         Assert.Equal(WorldProjectionDeliveryKind.None, feed.Compose(view, cursor).Kind);
-        fixture.Server.EnqueueMutation(new WorldMutation.UpsertStateCell(Principal.Console, "pile", "top", 1, WorldDocumentWriteKind.Set));
+        fixture.Server.EnqueueMutation(new WorldMutation.UpsertStateCell(Principal.Console, "pile", "next", 1, WorldDocumentWriteKind.Add));
         fixture.Step();
         Assert.Equal(WorldProjectionDeliveryKind.None, feed.Compose(view, cursor).Kind);
         Assert.Equal(1L, cursor.Sequence);
