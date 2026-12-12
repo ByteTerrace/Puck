@@ -1349,6 +1349,26 @@ waits behind that replacement. The bar is read with `bench frames`,
 `host.frames`, `world.residency`'s `gpu-work` line, `world.counters
 sdf.mesh-gi` and sampled thread time.
 
+Register pressure and spills, read with `puck kernel-statistics` and `world.shaders.status` on the RTX 4070 (Vulkan):
+
+- [high] `sdf-particles` spills 1,904 bytes of private memory a thread wherever particles run, and every specialized
+  `sdf-glass` kernel 496; the interpreter's `sdf-world-views`, `sdf-world-views-shade` and `sdf-glass` spill about
+  3.5 KB, but run only while a program compiles. Find each spill's array or carried state (a dynamically indexed local,
+  a stamp or carry held across a loop) and keep it in registers or group memory.
+- [medium] `sdf-composite` holds 168 registers (about a quarter occupancy) and spills nothing; the owner's
+  `optimize_shader_frame_rate` branch split it into a lean surface kernel (64 registers) and an indirect final kernel
+  over the tiles that need volumes or a fallback sky, its stars drawn inside the lean one. Port that split onto the
+  head's composite, which already reads the history colour in the lit image's place; its sky fallback list is the one
+  place stars and view-kind sky layers can be culled per tile. The resolve (80 registers) and the reflections (already
+  three kernels) need no split.
+- [medium] A view that shows glass still copies its whole picture into the resolve's `output`
+  (`passGroup.resolveGlassOutput`) where only its glass tiles differ from the history colour; a per-tile marker the
+  composite reads would let the resolve write only those tiles.
+- [medium] Work-detail rows count on every frame; counting them only while a reading demands them would save the
+  kernels' detail atomics and the readback, but the composite's detail rows feed infinity-view demand
+  (`WorldInfinityViews.Report`), so a frame that stops counting must report zero for every view it cannot show, or a
+  view that leaves the frustum keeps rendering on its last count (the branch's version left it so).
+
 What a delivered document still costs, in proportion to the document:
 
 - [high] A response change rebuilds whole products on background threads,
