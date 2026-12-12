@@ -92,6 +92,7 @@ Occupancy is a capacity measure. Compare dispatch time and work on the target de
 
 Comparing two kernel trees or two builds:
 
+- To isolate work in `views-filter`, change the producer in `sdf-views-filter-stage.hlsli` alone. Write `SdfViewsEdgesNone` for an omitted search and neutral values for an omitted window. Use `sdfViewsUnlitTileLights` on active tiles for empty lists. Simply skipping a writer lets views follow stale offsets after the light pool changes size. Read both filter kernels and the four bin counts. A change in the picture can change the next frame's rate, so compare like populations.
 - Swap kernels on one World with `world.shaders.reload <tree>`, where the tree is a copy of `src/Puck.SdfVm/Assets/Shaders` and `src/Puck.Shaders/Assets/Shaders` under one root (`git archive <commit> <both paths> | tar -x -C <root>`), and read only once `pgrep -x dxc` prints nothing: a reload compiles every shade unit again, and until they land the views pass runs its interpreted fallback, far slower.
 - The gallery's day moves the light, and a still view's lighting keeps settling after a reload. Set the day (`world.state.cell.set day $value 0.5`), wait a few hundred ticks, and judge a look only after the lighting has had its time.
 - A preset that runs dynamic resolution holds the frame by its grid, which hides a pass's gain. Take a pass or frame verdict with `world.render-scale auto off` (the benchmark's `--setting`), and read `world.render-scale` for the grid a frame time was bought at.
