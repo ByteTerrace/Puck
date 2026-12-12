@@ -1359,8 +1359,10 @@ Register pressure and spills, read with `puck kernel-statistics` and `world.shad
   `optimize_shader_frame_rate` branch split it into a lean surface kernel (64 registers) and an indirect final kernel
   over the tiles that need volumes or a fallback sky, its stars drawn inside the lean one. Port that split onto the
   head's composite, which already reads the history colour in the lit image's place; its sky fallback list is the one
-  place stars and view-kind sky layers can be culled per tile. The resolve (80 registers) and the reflections (already
-  three kernels) need no split.
+  place stars and view-kind sky layers can be culled per tile. The pressure is the full sky composition, not the media:
+  the composite compiled without the media's cull and march, the grid and the field view takes 128 registers and spills
+  128 bytes, so the lean kernel must compose only summarized sky and leave every other sky tile to the list. The resolve
+  (80 registers) and the reflections (already three kernels) need no split.
 - [medium] A view that shows glass still copies its whole picture into the resolve's `output`
   (`passGroup.resolveGlassOutput`) where only its glass tiles differ from the history colour; a per-tile marker the
   composite reads would let the resolve write only those tiles.
