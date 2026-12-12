@@ -522,9 +522,43 @@ The empty unit covers unprogrammed rows. A plan that temporarily sends other
 rows to plain uses the unrestricted kernel. Paint affects albedo even if no
 program reads coverage. Only an authored surface phase replaces the layers.
 The view adds final mode and the packed light table's single-word selection
-when applicable. The variant enters the unit identity and generated source.
-The residency reconciles requests before taking completions or replacing a
-stand-in, and parked units and boot hints must match the variant.
+when applicable. The variant enters the generated source of the binned views
+kernel alone, so it enters the identity of a unit that holds that kernel and
+the pipeline names of no other kernel (`SdfShadeKernels.VariantOf`,
+`SdfShadeKernels.IdentityOf`): a change of variant compiles one kernel a
+program and joins the rest to the pipelines already built.
+
+**A unit serves for as long as it is correct for the frame.** Every variant
+flag is an omission: the kernel compiled without it decides the same thing at
+run time from what the frame binds (the view mode, the light table's count
+against `SdfViewLights.UntiledLights`, the material rows), as the interpreter
+does, and the filter pass decides tiling from the same count whatever unit
+shades. So a unit serves while every omission it compiled is still proved
+(`SdfShadeKernels.Serves`), and the residency's one door
+(`SdfWorldResidency.Keeps`) holds every unit in service to that rule whenever
+what the frame proves changes, before any completion is taken. A unit that
+serves but is not exactly the frame's request (it compiled fewer omissions, or
+lacks a kernel its uses now need) stands in: its program's exact unit builds
+behind it and replaces it once whole, the same mechanism that retires the boot
+unit. A unit is built once; a larger or other unit always builds behind it.
+
+A frame can also lose a proof, and then the unit that omitted it cannot
+serve. For the proof play moves, the light table's size
+(`SdfShadeKernels.PlayProofs`), each exact unit that omits it keeps a reserve
+without it, built after every other build and parked, so lamps crossing the
+threshold shade with a unit already compiled. A threshold with hysteresis
+was rejected: it is a look the engine would pick for authors. Final mode is
+not reserved, since only an operator's debug view loses it, and the binding
+omissions move with a document's content, whose edit compiles anyway. The
+parked budget grows with the wanted programs, two units each, so a reserve
+and the unit a flip set aside never evict one another. Parked units and boot
+hints match the variant.
+
+The interpreter therefore runs only for a program that has no unit that
+serves the frame. `world.counters sdf.residency.shade` reads it: frames and
+programs interpreted, the part whose program had a unit before, successors,
+reserves and dropped units, and one `moved` kind per variant flag;
+`world.shaders.tier` counts the programs standing.
 
 `world prepare` knows the declared programs before a host binds materials.
 It exports the general kernels and both final binned walks for each program
@@ -549,7 +583,8 @@ values live across it and the unit runs at a lower occupancy than any arm alone
 (on RADV the waystation's seven programs took 256 registers together and 168
 each). Each of its programs then builds its own unit behind every other build,
 and they replace the boot unit together once all are whole, so no program is
-shaded by two units at once.
+shaded by two units at once; a unit whose variant or kernels moved stands in
+the same way.
 Drawing pending programs as plain materials was rejected because it removed
 their authored appearance while compiling. Both execution tiers still derive
 from the same typed op functions with precise results and sanitized outputs;
