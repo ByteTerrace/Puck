@@ -75,10 +75,17 @@ settled and moving windows, with the same scale and topology.
    same settled camera and day, then repeat in motion and in the mirror.
    Compare the light lists, shares, packed ink, filtered shadows and tint by
    tile on both backends. Include ties at creases, portal cuts, glass, pool
-   exhaustion and the night arcade. Compare 16 lanes with 64 over the same
-   sixteen points, including partial groups on both wave sizes. Read the
+   exhaustion and the night arcade. Read the
    [work rows](../rendering/sdf/handbook/frame-rendering.md#temporal-reconstruction)
-   and check the live units' registers, spills and group memory.
+   and check the live units' registers, spills and group memory. The compact
+   layout (16 lanes a tile, four tiles a group) has no kernel since the
+   quarter filter went: its code stands behind `SDF_VIEWS_QUARTER` in the
+   filter's and the light lists' headers, which nothing defines, and names a
+   sample placement and a group width that no longer exist
+   (`sdfShadeQuarterSample`, `SDF_SHADE_QUARTER_TILES`). Give it a kernel
+   under its own name if the sub-tile light lists want it, and compare
+   16 lanes with 64 over the same sixteen points, including partial groups on
+   both wave sizes; delete the branches otherwise.
 6. *Attribute the surface pass at the stations.* Separate ambient taps,
    shadow classification, blocker search, filtering and record writes on
    one settled view. Match `ambient-jobs`, `shadow-jobs`, `opaque-filter`
