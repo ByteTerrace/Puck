@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-sky' (sha256/91d5dbef63896658b11b26470c218d6e495af40ba26e202682b2296894fc6ae8). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-sky' (sha256/aa2ef8daf9a01f7ba3cc5da113be97b8036393f92a410c1d73f4cd0deef85805). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_SKY
 #define PUCK_SHADER_INTERFACE_SDF_SKY
 
@@ -211,145 +211,156 @@ struct SdfSkyPass {
     [[vk::offset(432)]] float3 gridWorldOrigin;
     [[vk::offset(444)]] uint _pad444;
     [[vk::offset(448)]] float3 gridWorldPitch;
-    [[vk::offset(460)]] uint historyFrames;
-    [[vk::offset(464)]] float2 historyTrail;
-    [[vk::offset(472)]] uint2 imageExtent;
-    [[vk::offset(480)]] float4 indirectApply;
-    [[vk::offset(496)]] float indirectContact;
-    [[vk::offset(500)]] uint _pad500;
-    [[vk::offset(504)]] uint _pad504;
-    [[vk::offset(508)]] uint _pad508;
-    [[vk::offset(512)]] float4 indirectSourceGains;
-    [[vk::offset(528)]] uint indirectSources;
-    [[vk::offset(532)]] uint inkEdges;
-    [[vk::offset(536)]] float2 jitter;
-    [[vk::offset(544)]] uint lightCount;
-    [[vk::offset(548)]] float lightScale;
-    [[vk::offset(552)]] float localAdaptation;
-    [[vk::offset(556)]] float localAdaptationRange;
-    [[vk::offset(560)]] float localReflectance;
-    [[vk::offset(564)]] uint meshDraws;
-    [[vk::offset(568)]] uint meshEntries;
-    [[vk::offset(572)]] uint _pad572;
-    [[vk::offset(576)]] uint2 meshIrradianceGeometry;
-    [[vk::offset(584)]] uint _pad584;
+    [[vk::offset(460)]] uint hasGlassOverlay;
+    [[vk::offset(464)]] uint hasVolumes;
+    [[vk::offset(468)]] uint historyFrames;
+    [[vk::offset(472)]] float2 historyTrail;
+    [[vk::offset(480)]] uint2 imageExtent;
+    [[vk::offset(488)]] uint _pad488;
+    [[vk::offset(492)]] uint _pad492;
+    [[vk::offset(496)]] float4 indirectApply;
+    [[vk::offset(512)]] float indirectContact;
+    [[vk::offset(516)]] uint _pad516;
+    [[vk::offset(520)]] uint _pad520;
+    [[vk::offset(524)]] uint _pad524;
+    [[vk::offset(528)]] float4 indirectSourceGains;
+    [[vk::offset(544)]] uint indirectSources;
+    [[vk::offset(548)]] uint inkEdges;
+    [[vk::offset(552)]] float2 jitter;
+    [[vk::offset(560)]] uint lightCount;
+    [[vk::offset(564)]] float lightScale;
+    [[vk::offset(568)]] float localAdaptation;
+    [[vk::offset(572)]] float localAdaptationRange;
+    [[vk::offset(576)]] float localReflectance;
+    [[vk::offset(580)]] uint meshDraws;
+    [[vk::offset(584)]] uint meshEntries;
     [[vk::offset(588)]] uint _pad588;
-    [[vk::offset(592)]] int4 meshIrradianceLevels[3];
-    [[vk::offset(640)]] float4 meshIrradianceSpacings[3];
-    [[vk::offset(688)]] float4 meshShadowCascades[16];
-    [[vk::offset(944)]] uint meshShadowCount;
-    [[vk::offset(948)]] uint _pad948;
-    [[vk::offset(952)]] uint _pad952;
-    [[vk::offset(956)]] uint _pad956;
-    [[vk::offset(960)]] float4 meshShadowCoverCamera[4];
-    [[vk::offset(1024)]] uint meshShadowCoverTexels;
-    [[vk::offset(1028)]] uint _pad1028;
-    [[vk::offset(1032)]] uint _pad1032;
-    [[vk::offset(1036)]] uint _pad1036;
-    [[vk::offset(1040)]] float4 meshShadowParameters;
-    [[vk::offset(1056)]] uint4 meshShadowRoles;
-    [[vk::offset(1072)]] float4 meshShadowSlopes;
-    [[vk::offset(1088)]] uint4 meshShadowTexels;
-    [[vk::offset(1104)]] float4 meterLight[6];
-    [[vk::offset(1200)]] float meterLuminance;
-    [[vk::offset(1204)]] float nearDistance;
-    [[vk::offset(1208)]] uint occluderCount;
-    [[vk::offset(1212)]] uint _pad1212;
-    [[vk::offset(1216)]] uint4 occluderMask;
-    [[vk::offset(1232)]] float4 particleDrift[16];
-    [[vk::offset(1488)]] uint particleLightTexel;
-    [[vk::offset(1492)]] uint _pad1492;
-    [[vk::offset(1496)]] uint _pad1496;
-    [[vk::offset(1500)]] uint _pad1500;
-    [[vk::offset(1504)]] uint4 poseOverlay;
-    [[vk::offset(1520)]] float4 preview;
-    [[vk::offset(1536)]] float3 previewTint;
-    [[vk::offset(1548)]] uint _pad1548;
-    [[vk::offset(1552)]] float4 previousFlowLanes;
-    [[vk::offset(1568)]] float4 previousView[6];
-    [[vk::offset(1664)]] uint4 rangedLightMask;
-    [[vk::offset(1680)]] uint reflectionSteps;
-    [[vk::offset(1684)]] uint resolvedSurface;
-    [[vk::offset(1688)]] uint screenCount;
-    [[vk::offset(1692)]] float screenFidelity;
-    [[vk::offset(1696)]] uint screenReflections;
-    [[vk::offset(1700)]] uint _pad1700;
-    [[vk::offset(1704)]] uint _pad1704;
-    [[vk::offset(1708)]] uint _pad1708;
-    [[vk::offset(1712)]] float4 screenStandby;
-    [[vk::offset(1728)]] float4 screenWindows[128];
-    [[vk::offset(3776)]] uint4 shadeBinWidths;
-    [[vk::offset(3792)]] uint4 shadeDefault;
-    [[vk::offset(3808)]] float4 shadeDemand;
-    [[vk::offset(3824)]] uint shadeGloss;
-    [[vk::offset(3828)]] uint _pad3828;
-    [[vk::offset(3832)]] uint _pad3832;
-    [[vk::offset(3836)]] uint _pad3836;
-    [[vk::offset(3840)]] uint4 shadeIdentity[1];
-    [[vk::offset(3856)]] uint shadePrograms;
-    [[vk::offset(3860)]] uint shadeView;
-    [[vk::offset(3864)]] uint shadowFadeCount;
-    [[vk::offset(3868)]] uint _pad3868;
-    [[vk::offset(3872)]] int4 shadowRoles;
-    [[vk::offset(3888)]] uint shadowSlotCount;
-    [[vk::offset(3892)]] uint _pad3892;
-    [[vk::offset(3896)]] uint _pad3896;
-    [[vk::offset(3900)]] uint _pad3900;
-    [[vk::offset(3904)]] int4 shadowSlots;
-    [[vk::offset(3920)]] uint2 skyFieldExtent;
-    [[vk::offset(3928)]] float skyPeakLuminance;
-    [[vk::offset(3932)]] uint _pad3932;
-    [[vk::offset(3936)]] float4 skyViews[40];
-    [[vk::offset(4576)]] float3 stampFade;
-    [[vk::offset(4588)]] float styleMode;
-    [[vk::offset(4592)]] uint4 surfaceQuality;
-    [[vk::offset(4608)]] float tanHalfFieldOfView;
-    [[vk::offset(4612)]] uint temporal;
-    [[vk::offset(4616)]] uint temporalMoved;
-    [[vk::offset(4620)]] uint _pad4620;
-    [[vk::offset(4624)]] float4 thinViewer;
-    [[vk::offset(4640)]] uint viewBase;
-    [[vk::offset(4644)]] uint _pad4644;
-    [[vk::offset(4648)]] uint2 viewBlendLights;
-    [[vk::offset(4656)]] float4 viewClip;
-    [[vk::offset(4672)]] float3 viewForward;
-    [[vk::offset(4684)]] uint viewLightShares;
-    [[vk::offset(4688)]] float3 viewPosition;
-    [[vk::offset(4700)]] uint _pad4700;
-    [[vk::offset(4704)]] float3 viewRight;
+    [[vk::offset(592)]] uint2 meshIrradianceGeometry;
+    [[vk::offset(600)]] uint _pad600;
+    [[vk::offset(604)]] uint _pad604;
+    [[vk::offset(608)]] int4 meshIrradianceLevels[3];
+    [[vk::offset(656)]] float4 meshIrradianceSpacings[3];
+    [[vk::offset(704)]] float4 meshShadowCascades[16];
+    [[vk::offset(960)]] uint meshShadowCount;
+    [[vk::offset(964)]] uint _pad964;
+    [[vk::offset(968)]] uint _pad968;
+    [[vk::offset(972)]] uint _pad972;
+    [[vk::offset(976)]] float4 meshShadowCoverCamera[4];
+    [[vk::offset(1040)]] uint meshShadowCoverTexels;
+    [[vk::offset(1044)]] uint _pad1044;
+    [[vk::offset(1048)]] uint _pad1048;
+    [[vk::offset(1052)]] uint _pad1052;
+    [[vk::offset(1056)]] float4 meshShadowParameters;
+    [[vk::offset(1072)]] uint4 meshShadowRoles;
+    [[vk::offset(1088)]] float4 meshShadowSlopes;
+    [[vk::offset(1104)]] uint4 meshShadowTexels;
+    [[vk::offset(1120)]] float4 meterLight[6];
+    [[vk::offset(1216)]] float meterLuminance;
+    [[vk::offset(1220)]] float nearDistance;
+    [[vk::offset(1224)]] uint occluderCount;
+    [[vk::offset(1228)]] uint _pad1228;
+    [[vk::offset(1232)]] uint4 occluderMask;
+    [[vk::offset(1248)]] float4 particleDrift[16];
+    [[vk::offset(1504)]] uint particleLightTexel;
+    [[vk::offset(1508)]] uint _pad1508;
+    [[vk::offset(1512)]] uint _pad1512;
+    [[vk::offset(1516)]] uint _pad1516;
+    [[vk::offset(1520)]] uint4 poseOverlay;
+    [[vk::offset(1536)]] float4 preview;
+    [[vk::offset(1552)]] float3 previewTint;
+    [[vk::offset(1564)]] uint _pad1564;
+    [[vk::offset(1568)]] float4 previousFlowLanes;
+    [[vk::offset(1584)]] float4 previousView[6];
+    [[vk::offset(1680)]] uint4 rangedLightMask;
+    [[vk::offset(1696)]] uint reflectionSteps;
+    [[vk::offset(1700)]] uint resolvedSurface;
+    [[vk::offset(1704)]] uint screenCount;
+    [[vk::offset(1708)]] float screenFidelity;
+    [[vk::offset(1712)]] uint screenReflections;
+    [[vk::offset(1716)]] uint _pad1716;
+    [[vk::offset(1720)]] uint _pad1720;
+    [[vk::offset(1724)]] uint _pad1724;
+    [[vk::offset(1728)]] float4 screenStandby;
+    [[vk::offset(1744)]] float4 screenWindows[128];
+    [[vk::offset(3792)]] uint4 shadeBinWidths;
+    [[vk::offset(3808)]] uint4 shadeDefault;
+    [[vk::offset(3824)]] float4 shadeDemand;
+    [[vk::offset(3840)]] uint shadeGloss;
+    [[vk::offset(3844)]] uint _pad3844;
+    [[vk::offset(3848)]] uint _pad3848;
+    [[vk::offset(3852)]] uint _pad3852;
+    [[vk::offset(3856)]] uint4 shadeIdentity[1];
+    [[vk::offset(3872)]] uint shadePrograms;
+    [[vk::offset(3876)]] uint shadeView;
+    [[vk::offset(3880)]] uint shadowFadeCount;
+    [[vk::offset(3884)]] uint _pad3884;
+    [[vk::offset(3888)]] int4 shadowRoles;
+    [[vk::offset(3904)]] uint shadowSlotCount;
+    [[vk::offset(3908)]] uint _pad3908;
+    [[vk::offset(3912)]] uint _pad3912;
+    [[vk::offset(3916)]] uint _pad3916;
+    [[vk::offset(3920)]] int4 shadowSlots;
+    [[vk::offset(3936)]] uint2 skyFieldExtent;
+    [[vk::offset(3944)]] float skyPeakLuminance;
+    [[vk::offset(3948)]] uint _pad3948;
+    [[vk::offset(3952)]] float4 skyViews[40];
+    [[vk::offset(4592)]] float3 stampFade;
+    [[vk::offset(4604)]] float styleMode;
+    [[vk::offset(4608)]] uint4 surfaceQuality;
+    [[vk::offset(4624)]] float tanHalfFieldOfView;
+    [[vk::offset(4628)]] uint temporal;
+    [[vk::offset(4632)]] uint temporalMoved;
+    [[vk::offset(4636)]] uint _pad4636;
+    [[vk::offset(4640)]] float4 thinViewer;
+    [[vk::offset(4656)]] uint viewBase;
+    [[vk::offset(4660)]] uint _pad4660;
+    [[vk::offset(4664)]] uint2 viewBlendLights;
+    [[vk::offset(4672)]] float4 viewClip;
+    [[vk::offset(4688)]] float3 viewForward;
+    [[vk::offset(4700)]] uint viewLightShares;
+    [[vk::offset(4704)]] float3 viewPosition;
     [[vk::offset(4716)]] uint _pad4716;
-    [[vk::offset(4720)]] float3 viewUp;
-    [[vk::offset(4732)]] uint viewportCount;
-    [[vk::offset(4736)]] uint4 viewsRate;
-    [[vk::offset(4752)]] uint workCounterRow;
-    [[vk::offset(4756)]] uint workCounterRowDetail;
-    [[vk::offset(4760)]] uint _pad4760;
-    [[vk::offset(4764)]] uint _pad4764;
-    [[vk::offset(4768)]] float4 worldLanes;
+    [[vk::offset(4720)]] float3 viewRight;
+    [[vk::offset(4732)]] uint _pad4732;
+    [[vk::offset(4736)]] float3 viewUp;
+    [[vk::offset(4748)]] uint viewportCount;
+    [[vk::offset(4752)]] uint4 viewsRate;
+    [[vk::offset(4768)]] uint workCounterRow;
+    [[vk::offset(4772)]] uint workCounterRowDetail;
+    [[vk::offset(4776)]] uint _pad4776;
+    [[vk::offset(4780)]] uint _pad4780;
+    [[vk::offset(4784)]] float4 worldLanes;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfSkyPass> passGroupIsaCB9E1D5F : register(b0, space3);
-#define passGroup passGroupIsaCB9E1D5F
+[[vk::binding(0, 3)]] ConstantBuffer<SdfSkyPass> passGroupIsa9B62CF84 : register(b0, space3);
+#define passGroup passGroupIsa9B62CF84
 [[vk::binding(1, 3)]] Texture2D<float4> skyViewImages[8] : register(t1, space3);
 [[vk::binding(9, 3)]] Texture2D<float4> lit : register(t9, space3);
-[[vk::binding(10, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t10, space3);
-[[vk::binding(11, 3)]] StructuredBuffer<uint2> transport : register(t11, space3);
-[[vk::binding(12, 3)]] RWStructuredBuffer<uint> exposureMeterRW : register(u12, space3);
-[[vk::binding(13, 3)]] RWStructuredBuffer<uint> particleLightRW : register(u13, space3);
-[[vk::binding(14, 3)]] StructuredBuffer<uint> sdfFieldColors : register(t14, space3);
-[[vk::binding(15, 3)]] StructuredBuffer<uint> sdfGlassImage : register(t15, space3);
-[[vk::binding(16, 3)]] StructuredBuffer<uint> sdfGlassTiles : register(t16, space3);
-[[vk::binding(17, 3)]] Texture2D<float4> skyBase : register(t17, space3);
-[[vk::binding(18, 3)]] Texture2D<float4> skyUpper0 : register(t18, space3);
-[[vk::binding(19, 3)]] Texture2D<float4> skyUpper1 : register(t19, space3);
-[[vk::binding(20, 3)]] Texture2D<float4> skyUpper2 : register(t20, space3);
-[[vk::binding(21, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> skyBaseRW : register(u21, space3);
-[[vk::binding(22, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> skyUpper0RW : register(u22, space3);
-[[vk::binding(23, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> skyUpper1RW : register(u23, space3);
-[[vk::binding(24, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> skyUpper2RW : register(u24, space3);
-[[vk::binding(25, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> output : register(u25, space3);
-[[vk::binding(26, 3)]] Texture2D<float4> screenSources[128] : register(t26, space3);
-[[vk::binding(154, 3)]] Texture2D<float4> meshShadowCover : register(t154, space3);
-[[vk::binding(155, 3)]] RWStructuredBuffer<uint> workCounters : register(u155, space3);
+[[vk::binding(10, 3)]] Texture2D<float4> glassOverlay : register(t10, space3);
+[[vk::binding(11, 3)]] StructuredBuffer<uint> resolvedTiles : register(t11, space3);
+[[vk::binding(12, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t12, space3);
+[[vk::binding(13, 3)]] StructuredBuffer<uint2> transport : register(t13, space3);
+[[vk::binding(14, 3)]] RWStructuredBuffer<uint> exposureMeterRW : register(u14, space3);
+[[vk::binding(15, 3)]] RWStructuredBuffer<uint> particleLightRW : register(u15, space3);
+[[vk::binding(16, 3)]] StructuredBuffer<uint4> compositeTiles : register(t16, space3);
+[[vk::binding(17, 3)]] RWStructuredBuffer<uint4> compositeTilesRW : register(u17, space3);
+[[vk::binding(18, 3)]] StructuredBuffer<uint> compositeList : register(t18, space3);
+[[vk::binding(19, 3)]] RWStructuredBuffer<uint> compositeListRW : register(u19, space3);
+[[vk::binding(20, 3)]] RWStructuredBuffer<uint> compositeArgumentsRW : register(u20, space3);
+[[vk::binding(21, 3)]] StructuredBuffer<uint> sdfFieldColors : register(t21, space3);
+[[vk::binding(22, 3)]] StructuredBuffer<uint> sdfGlassImage : register(t22, space3);
+[[vk::binding(23, 3)]] StructuredBuffer<uint> sdfGlassTiles : register(t23, space3);
+[[vk::binding(24, 3)]] Texture2D<float4> skyBase : register(t24, space3);
+[[vk::binding(25, 3)]] Texture2D<float4> skyUpper0 : register(t25, space3);
+[[vk::binding(26, 3)]] Texture2D<float4> skyUpper1 : register(t26, space3);
+[[vk::binding(27, 3)]] Texture2D<float4> skyUpper2 : register(t27, space3);
+[[vk::binding(28, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> skyBaseRW : register(u28, space3);
+[[vk::binding(29, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> skyUpper0RW : register(u29, space3);
+[[vk::binding(30, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> skyUpper1RW : register(u30, space3);
+[[vk::binding(31, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> skyUpper2RW : register(u31, space3);
+[[vk::binding(32, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> output : register(u32, space3);
+[[vk::binding(33, 3)]] Texture2D<float4> screenSources[128] : register(t33, space3);
+[[vk::binding(161, 3)]] Texture2D<float4> meshShadowCover : register(t161, space3);
+[[vk::binding(162, 3)]] RWStructuredBuffer<uint> workCounters : register(u162, space3);
 
 // The pushed index: Vulkan push constants at offset 0, Direct3D 12 root constants at register b0, space 4.
 struct SdfSkyPushedIndex {
@@ -491,7 +502,7 @@ void puckCountWork(uint steps, uint texels) {
 // Each visit retires at least the lane holding the least pending row, so a wave's lanes are all retired within
 // WaveGetLaneCount() visits however the device groups them; the count bounds the loop on that alone, so it ends on
 // any device, whatever its wave width and whether or not its wave operations meet the lanes the code expects.
-void puckCountDetail(uint detail, uint steps, uint texels, uint evaluations, uint hashes, uint loads) {
+void puckAddDetail(uint detail, uint steps, uint texels, uint evaluations, uint hashes, uint loads) {
     if (passGroup.workCounterRowDetail == 0u) {
         return;
     }
@@ -522,6 +533,15 @@ void puckCountDetail(uint detail, uint steps, uint texels, uint evaluations, uin
         }
         pending = (pending && !mine);
     }
+}
+void puckCountDetail(uint detail, uint steps, uint texels, uint evaluations, uint hashes, uint loads) {
+    if (passGroup.workCounterRow != PuckWorkDisabledRow) {
+        puckAddDetail(detail, steps, texels, evaluations, hashes, loads);
+    }
+}
+void puckCountDependencyDetail(uint detail, uint evaluations, uint loads) {
+    // The consumer reads evaluations. Texture-load counts describe diagnostics only.
+    puckAddDetail(detail, 0u, 0u, evaluations, 0u, ((passGroup.workCounterRow != PuckWorkDisabledRow) ? loads : 0u));
 }
 void puckCountShapes(uint shapes, uint gradients) {
     if (passGroup.workCounterRow == PuckWorkDisabledRow) {

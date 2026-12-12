@@ -8,6 +8,7 @@ public sealed partial class ShaderPipelineRenderNode {
 
     private void PrepareWorkDetails(in FrameContext context, GpuKernelCounters? counters, int slot) {
         var count = 0;
+        var rows = m_passes.Length;
 
         foreach (var pass in m_passes) {
             var details = (pass.Package?.WorkDetails(context: in context) ?? []);
@@ -26,8 +27,16 @@ public sealed partial class ShaderPipelineRenderNode {
                 }
             }
             if (details.Count > pass.WorkDetails.Count) { pass.WorkDetails = details.ToArray(); }
-            pass.WorkDetailRow = ((details.Count == 0) ? 0u : checked((uint)((m_passes.Length + count) + 1)));
-            if (details.Count != 0) { count = checked(((count + details.Count) + 1)); }
+
+            // Physical rows retain the same ledger indices even when a pass counts nothing this frame. The cleared
+            // CPU detail rows are the explicit zero for an executed pass that had no dependency inputs.
+            var enabled = ((details.Count != 0) && (m_kernelCounting || (pass.Package?.NeedsDependencyDetails(context: in context) == true)));
+
+            pass.WorkDetailRow = (enabled ? checked((uint)((m_passes.Length + count) + 1)) : 0u);
+            if (details.Count != 0) {
+                count = checked(((count + details.Count) + 1));
+                if (enabled) { rows = checked((m_passes.Length + count)); }
+            }
         }
         if (m_workDetailRows.Length < count) { m_workDetailRows = new GpuWorkDetail[count]; }
         var next = 0;
@@ -41,8 +50,6 @@ public sealed partial class ShaderPipelineRenderNode {
         }
         m_work.ConfigureDetails(details: m_workDetailRows.AsSpan(length: count, start: 0));
         if (counters is null) { return; }
-        var rows = checked((m_passes.Length + count));
-
         if ((rows <= counters.RowsOf(slot: slot)) || TryGrowWorkDetails(counters: counters, rows: rows, slot: slot)) { return; }
         // The frame keeps the rows the slot has. A pass whose named rows lie past them reads detail row zero, which the
         // generated puckCountDetail treats as no details, so no kernel writes past the buffer; its named work goes

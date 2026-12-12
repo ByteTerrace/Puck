@@ -38,7 +38,7 @@ public sealed partial class SdfWorldPasses {
             SdfWorldPackage.Parts.Glass or SdfWorldPackage.Parts.GlassTiles or SdfWorldPackage.Parts.GlassProbes or SdfWorldPackage.Parts.Surface or SdfWorldPackage.Parts.ViewsProbes or
             SdfWorldPackage.Parts.ViewsReflections or SdfWorldPackage.Parts.Field or
             SdfWorldPackage.Parts.ViewsFilter or SdfWorldPackage.Parts.ViewsBins or SdfWorldPackage.Parts.GlassShade or
-            SdfWorldPackage.Resolve or SdfWorldPackage.Display => ExternalReads.None,
+            SdfWorldPackage.Resolve or SdfWorldPackage.Display or SdfWorldPackage.Parts.CompositeSurvey => ExternalReads.None,
         SdfWorldPackage.Parts.Sky or SdfWorldPackage.Parts.Composite => ExternalReads.Sky,
         _ when part.StartsWith(value: "bloom-", comparisonType: StringComparison.Ordinal) => ExternalReads.None,
         _ => ExternalReads.Screens,

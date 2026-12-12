@@ -469,10 +469,11 @@ public sealed partial class SdfWorldTables {
                 }
                 break;
             case SdfWorldPackage.Parts.Sky:
+            case SdfWorldPackage.Parts.CompositeSurvey:
             case SdfWorldPackage.Parts.Composite:
                 hash.Add(value: lighting);
                 hash.Add(value: m_visualSignature);
-                if (part == SdfWorldPackage.Parts.Composite) {
+                if (part != SdfWorldPackage.Parts.Sky) {
                     hash.Add(value: inputs.Composite);
                     hash.Add(value: m_fieldViewRevision);
                 }

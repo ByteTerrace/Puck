@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-resolve' (sha256/3405eaed80d0cba31ee03bae6cac9b57a5f3fff542f1a1531bf83e14c34bc1a5). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-resolve' (sha256/33d1df315a2c918bbf460eed9393f0810e382abbc7c2d8106d3353387ca5b57b). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_RESOLVE
 #define PUCK_SHADER_INTERFACE_SDF_RESOLVE
 
@@ -322,8 +322,8 @@ struct SdfResolvePass {
     [[vk::offset(3852)]] uint _pad3852;
     [[vk::offset(3856)]] float4 worldLanes;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfResolvePass> passGroupIsaCB9E1D5F : register(b0, space3);
-#define passGroup passGroupIsaCB9E1D5F
+[[vk::binding(0, 3)]] ConstantBuffer<SdfResolvePass> passGroupIsa9B62CF84 : register(b0, space3);
+#define passGroup passGroupIsa9B62CF84
 [[vk::binding(1, 3)]] Texture2D<float4> currentColor : register(t1, space3);
 [[vk::binding(2, 3)]] [[vk::image_format("rgba16f")]] RWTexture2D<float4> output : register(u2, space3);
 [[vk::binding(3, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t3, space3);
@@ -336,11 +336,12 @@ struct SdfResolvePass {
 [[vk::binding(10, 3)]] RWStructuredBuffer<uint> historySurfaceRW : register(u10, space3);
 [[vk::binding(11, 3)]] RWStructuredBuffer<uint> historyWindowRW : register(u11, space3);
 [[vk::binding(12, 3)]] RWStructuredBuffer<uint> glassWindowRW : register(u12, space3);
-[[vk::binding(13, 3)]] StructuredBuffer<uint> sdfGlassImage : register(t13, space3);
-[[vk::binding(14, 3)]] StructuredBuffer<uint> sdfGlassTiles : register(t14, space3);
-[[vk::binding(15, 3)]] StructuredBuffer<uint> sdfViewsRateTiles : register(t15, space3);
-[[vk::binding(16, 3)]] RWStructuredBuffer<uint> workCounters : register(u16, space3);
-[[vk::binding(17, 3)]] StructuredBuffer<uint> sdfDrawThinning : register(t17, space3);
+[[vk::binding(13, 3)]] RWStructuredBuffer<uint> resolvedTilesRW : register(u13, space3);
+[[vk::binding(14, 3)]] StructuredBuffer<uint> sdfGlassImage : register(t14, space3);
+[[vk::binding(15, 3)]] StructuredBuffer<uint> sdfGlassTiles : register(t15, space3);
+[[vk::binding(16, 3)]] StructuredBuffer<uint> sdfViewsRateTiles : register(t16, space3);
+[[vk::binding(17, 3)]] RWStructuredBuffer<uint> workCounters : register(u17, space3);
+[[vk::binding(18, 3)]] StructuredBuffer<uint> sdfDrawThinning : register(t18, space3);
 
 // The pass's own work, added to its row of the node's kernel counters (GpuKernelCounters, which reads the rows
 // back): each counted kind in GpuWork.KernelKinds order, march steps, texels written, sky evaluations, sky hashes,
@@ -476,7 +477,7 @@ void puckCountWork(uint steps, uint texels) {
 // Each visit retires at least the lane holding the least pending row, so a wave's lanes are all retired within
 // WaveGetLaneCount() visits however the device groups them; the count bounds the loop on that alone, so it ends on
 // any device, whatever its wave width and whether or not its wave operations meet the lanes the code expects.
-void puckCountDetail(uint detail, uint steps, uint texels, uint evaluations, uint hashes, uint loads) {
+void puckAddDetail(uint detail, uint steps, uint texels, uint evaluations, uint hashes, uint loads) {
     if (passGroup.workCounterRowDetail == 0u) {
         return;
     }
@@ -507,6 +508,15 @@ void puckCountDetail(uint detail, uint steps, uint texels, uint evaluations, uin
         }
         pending = (pending && !mine);
     }
+}
+void puckCountDetail(uint detail, uint steps, uint texels, uint evaluations, uint hashes, uint loads) {
+    if (passGroup.workCounterRow != PuckWorkDisabledRow) {
+        puckAddDetail(detail, steps, texels, evaluations, hashes, loads);
+    }
+}
+void puckCountDependencyDetail(uint detail, uint evaluations, uint loads) {
+    // The consumer reads evaluations. Texture-load counts describe diagnostics only.
+    puckAddDetail(detail, 0u, 0u, evaluations, 0u, ((passGroup.workCounterRow != PuckWorkDisabledRow) ? loads : 0u));
 }
 void puckCountShapes(uint shapes, uint gradients) {
     if (passGroup.workCounterRow == PuckWorkDisabledRow) {

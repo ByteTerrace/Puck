@@ -176,37 +176,60 @@ public static class SdfSkyKindsHlsl {
         Line(line: $"#define {TableGuard}");
         Line();
         foreach (var kind in kinds) {
+            BeginCapability(kind: kind, line: Line);
             Line(line: $"#include \"{kind.Module}\"");
+            EndCapability(kind: kind, line: Line);
         }
         Line();
         Line(line: "// A layer's colour and alpha at a sample, by its kind's module; a kind the table does not hold draws nothing.");
         Line(line: "float4 sdfSkyKindEvaluate(SdfSkyLayer layer, SdfSkySample sample) {");
         Line(line: "    switch (layer.Kind) {");
         foreach (var kind in kinds) {
+            BeginCapability(kind: kind, line: Line);
             Line(line: $"    case {ConstantOf(kind: kind)}:");
             Line(line: $"        return {kind.Evaluator}({kind.Decoder}(layer), layer, sample);");
+            EndCapability(kind: kind, line: Line);
         }
         Line(line: "    default:");
         Line(line: "        return float4(0.0, 0.0, 0.0, 0.0);");
         Line(line: "    }");
         Line(line: "}");
-        Line(line: "// A point layer's colour and alpha at a sample, as sdfSkyKindEvaluate gives it; a field kind, which the sky pass");
-        Line(line: "// evaluates and summarizes with its run, draws nothing here, so a kernel that reads only the summaries holds no field");
-        Line(line: "// kind's code.");
-        Line(line: "float4 sdfSkyKindEvaluatePoint(SdfSkyLayer layer, SdfSkySample sample) {");
+        Line(line: "#ifdef SDF_COMPOSITE_CLASSIFY");
+        Line(line: "// Whether a camera-visible layer requires the full point evaluator anywhere in this tile.");
+        Line(line: "bool sdfSkyKindNeedsFull(SdfSkyLayer layer, uint index, float3 a, float3 b, float3 c, float3 d) {");
         Line(line: "    switch (layer.Kind) {");
-        foreach (var kind in kinds.Where(predicate: static kind => (kind.Class != SdfSkyLayerClass.Field))) {
+        foreach (var kind in kinds) {
+            var requirement = kind.Kind switch {
+                SdfSkyLayerKind.Disc => $"{kind.Decoder}(layer).Screen >= 0",
+                SdfSkyLayerKind.View => "!sdfSkyFittedViewMisses(index, a, b, c, d)",
+                _ when NeedsFullKind(kind: kind) => "true",
+                _ => null,
+            };
+            if (requirement is null) { continue; }
             Line(line: $"    case {ConstantOf(kind: kind)}:");
-            Line(line: $"        return {kind.Evaluator}({kind.Decoder}(layer), layer, sample);");
+            Line(line: $"        return {requirement};");
         }
         Line(line: "    default:");
-        Line(line: "        return float4(0.0, 0.0, 0.0, 0.0);");
+        Line(line: "        return false;");
         Line(line: "    }");
         Line(line: "}");
+        Line(line: "#endif");
         Line();
         Line(line: $"#endif // {TableGuard}");
 
         return text.ToString();
+    }
+
+    private static bool NeedsFullKind(SdfSkyKindDeclaration kind) =>
+        ((kind.Class != SdfSkyLayerClass.Field) && (kind.Kind is not (SdfSkyLayerKind.Stars or SdfSkyLayerKind.Disc)));
+
+    private static void BeginCapability(SdfSkyKindDeclaration kind, Action<string> line) {
+        if (kind.Class == SdfSkyLayerClass.Field) { line("#ifndef SDF_SKY_SUMMARIZED_FIELDS"); }
+        else if (NeedsFullKind(kind: kind)) { line("#ifndef SDF_COMPOSITE_ORDINARY"); }
+    }
+
+    private static void EndCapability(SdfSkyKindDeclaration kind, Action<string> line) {
+        if ((kind.Class == SdfSkyLayerClass.Field) || NeedsFullKind(kind: kind)) { line("#endif"); }
     }
     /// <summary>Returns the HLSL expression a decoder reads one parameter field with: the payload lanes at the field's C#
     /// offset, reinterpreted for an integer field.</summary>

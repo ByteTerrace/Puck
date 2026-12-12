@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-world' (sha256/a964c43cea948019bde31afada49927f765ffb10d8d8f3c0447725f25f57e44a). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-world' (sha256/c761bbc07a4d770321319d25321491162e85e3382c0017d59e6cac2643a27b76). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_WORLD
 #define PUCK_SHADER_INTERFACE_SDF_WORLD
 
@@ -318,8 +318,8 @@ struct SdfWorldPass {
     [[vk::offset(3836)]] uint _pad3836;
     [[vk::offset(3840)]] float4 worldLanes;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfWorldPass> passGroupIsaCB9E1D5F : register(b0, space3);
-#define passGroup passGroupIsaCB9E1D5F
+[[vk::binding(0, 3)]] ConstantBuffer<SdfWorldPass> passGroupIsa9B62CF84 : register(b0, space3);
+#define passGroup passGroupIsa9B62CF84
 [[vk::binding(1, 3)]] StructuredBuffer<uint> sdfVisibilityRecords : register(t1, space3);
 [[vk::binding(2, 3)]] RWStructuredBuffer<uint> sdfVisibilityRecordsRW : register(u2, space3);
 [[vk::binding(3, 3)]] RWStructuredBuffer<float> reactivityRW : register(u3, space3);
@@ -513,7 +513,7 @@ void puckCountWork(uint steps, uint texels) {
 // Each visit retires at least the lane holding the least pending row, so a wave's lanes are all retired within
 // WaveGetLaneCount() visits however the device groups them; the count bounds the loop on that alone, so it ends on
 // any device, whatever its wave width and whether or not its wave operations meet the lanes the code expects.
-void puckCountDetail(uint detail, uint steps, uint texels, uint evaluations, uint hashes, uint loads) {
+void puckAddDetail(uint detail, uint steps, uint texels, uint evaluations, uint hashes, uint loads) {
     if (passGroup.workCounterRowDetail == 0u) {
         return;
     }
@@ -544,6 +544,15 @@ void puckCountDetail(uint detail, uint steps, uint texels, uint evaluations, uin
         }
         pending = (pending && !mine);
     }
+}
+void puckCountDetail(uint detail, uint steps, uint texels, uint evaluations, uint hashes, uint loads) {
+    if (passGroup.workCounterRow != PuckWorkDisabledRow) {
+        puckAddDetail(detail, steps, texels, evaluations, hashes, loads);
+    }
+}
+void puckCountDependencyDetail(uint detail, uint evaluations, uint loads) {
+    // The consumer reads evaluations. Texture-load counts describe diagnostics only.
+    puckAddDetail(detail, 0u, 0u, evaluations, 0u, ((passGroup.workCounterRow != PuckWorkDisabledRow) ? loads : 0u));
 }
 void puckCountShapes(uint shapes, uint gradients) {
     if (passGroup.workCounterRow == PuckWorkDisabledRow) {

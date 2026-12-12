@@ -14,6 +14,7 @@ namespace Puck.SdfVm;
 // reads the surface pass's survey of the render tiles.
 // The sky and the composite follow it, so it leaves the render to the composite to complete.
 internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageRecorder {
+    private static readonly string[] ResolveDetails = ["glass overlay tiles written", "pure sky tiles", "opaque stationary tiles", "general reconstruction tiles"];
     // Resolve-only values may shift common members. Compile the name-based copies once; native pass blocks retain
     // their established layout, and the one frame writer remains authoritative for common values.
     private static readonly SdfFrameBlock.Copy[] FrameCopies = SdfFrameBlock.CopiesInto(layout: SdfWorldInterfaces.ResolveParameters);
@@ -57,6 +58,7 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
     private readonly int m_rateTilesInput;
     private readonly IGpuBuffer?[] m_portRateTiles;
     private readonly int m_litOutput;
+    private readonly int m_resolvedTilesOutput;
 
     private bool m_disposed;
 
@@ -73,7 +75,10 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
         m_glassWindowInput = Array.IndexOf(array: inputs, value: SdfWorldPackage.Parts.GlassWindow);
         m_rateTilesInput = Array.IndexOf(array: inputs, value: SdfWorldPackage.Parts.RateTiles);
         m_portRateTiles = new IGpuBuffer?[context.InFlightFrames];
-        m_litOutput = Array.IndexOf(array: LocalNames(pass: context.Pass, part: SdfWorldPackage.Resolve, ports: context.Outputs), value: SdfWorldPackage.Parts.Lit);
+        var outputs = LocalNames(pass: context.Pass, part: SdfWorldPackage.Resolve, ports: context.Outputs);
+
+        m_litOutput = Array.IndexOf(array: outputs, value: (m_temporal ? SdfWorldPackage.Parts.GlassOverlay : SdfWorldPackage.Parts.Lit));
+        m_resolvedTilesOutput = Array.IndexOf(array: outputs, value: SdfWorldPackage.Parts.ResolvedTiles);
         m_sets = new RenderGraphPackageSets(context: context, groups: groups, groupLayoutHandles: tables.Pipeline(kernel: SdfKernel.Resolve).GroupLayoutHandles);
         m_work = new RenderGraphPackageWorkCounters(context: context, sets: m_sets);
     }
@@ -115,6 +120,7 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
         return RenderGraphPackageOutcome.Drew;
     }
     public ulong? Signature(in Puck.Hosting.FrameContext context, Puck.Hosting.RenderGraphExternalReads? reads) => m_owner.SignatureOf(instance: m_context.Instance, part: SdfWorldPackage.Resolve, temporal: m_temporal, context: in context, reads: reads);
+    public IReadOnlyList<string> WorkDetails(in Puck.Hosting.FrameContext context) => ResolveDetails;
     public void Submitted() => m_owner.MarkSampleRendered(instance: m_context.Instance);
 
     // Ordinary ports follow the slot. History follows its writer, so refresh cached bindings whenever the resolved
@@ -155,6 +161,8 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
         tables.WriteInterfaceBuffer(buffer: glass.Item1!, layout: SdfWorldInterfaces.ResolveParameters.Layout, member: SdfWorldPackage.GlassImage, set: set);
         tables.WriteInterfaceBuffer(buffer: glass.Item2!, layout: SdfWorldInterfaces.ResolveParameters.Layout, member: SdfWorldPackage.GlassTiles, set: set);
         tables.WriteInterfaceBuffer(buffer: glass.Item3, layout: SdfWorldInterfaces.ResolveParameters.Layout, member: SdfWorldPackage.GlassWindowWritten, set: set);
+        tables.WriteInterfaceBuffer(buffer: recording.Outputs[m_resolvedTilesOutput].Buffer!,
+            layout: SdfWorldInterfaces.ResolveParameters.Layout, member: SdfWorldPackage.ResolvedTilesWritten, set: set);
         m_portGlass[slot] = glass;
 
         bindings.WriteSampledImage(arrayElement: 0, binding: m_sets.BindingOf(member: SdfWorldPackage.CurrentColor), descriptorSetHandle: set, imageViewHandle: current);
