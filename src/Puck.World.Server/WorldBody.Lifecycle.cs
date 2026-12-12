@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using Puck.Commands;
 using System.Numerics;
@@ -73,45 +74,43 @@ public sealed partial class WorldBody {
     // body's own. The same kit produces the same lengths; a decoded checkpoint is untrusted input.
     private static void CopyClamped<T>(ReadOnlySpan<T> source, Span<T> destination) =>
         source[..Math.Min(val1: source.Length, val2: destination.Length)].CopyTo(destination: destination);
-    // Advance the ring past its front segment (a FIFO dequeue): step the head and shrink the live count.
-    private void DropFrontSegment() {
-        m_tapeHead = ((m_tapeHead + 1) % m_tape.Length);
-        m_tapeCount--;
-    }
-    // Grow the tape ring to twice its capacity, copying the live segments into FIFO order from index 0 (head reset).
-    // Only when a burst would exceed the current slots; amortized O(1).
-    private void GrowTape() {
-        var grown = new TapeSegment[(m_tape.Length * 2)];
+    // Sizes the shaping table's recency clocks to the tuning's table and zeroes them: they are bound to the table's shape.
+    // Clocks already that long and all zero are left alone.
+    private void ResetMotionRecency() {
+        var slots = m_tuning.RecencySlots;
 
-        for (var offset = 0; (offset < m_tapeCount); offset++) {
-            grown[offset] = m_tape[((m_tapeHead + offset) % m_tape.Length)];
+        if ((m_motionRecency.Count != slots) || m_motionRecency.Read.ContainsAnyExcept(value: 0UL)) {
+            m_motionRecency.Resize(count: slots).Clear();
         }
-
-        m_tape = grown;
-        m_tapeHead = 0;
     }
-    // Empties the tape ring and sizes it for count segments a restore then writes from index 0, in dequeue order. A
-    // restore writes exact tick counts and never goes through EnqueueRun: re-deriving ticks from rounded seconds would
-    // drift a segment's remaining duration from the count that was live at capture.
-    private void ResetTape(int count) {
-        m_tapeHead = 0;
-        m_tapeCount = 0;
-        while (m_tape.Length < count) {
-            GrowTape();
-        }
-
-        m_tapeCount = count;
-    }
-    // Rewrites the whole tape from captured segments, oldest first.
+    // The number of live tape segments.
+    private int TapeCount => Tape.Count;
+    // Dequeues the front segment: the next one starts with nothing spent.
+    private void DropFrontSegment() => TapeEdit = new BodyTapeSection { FrontSpentTicks = 0UL, Segments = Tape.Segments.RemoveAt(index: 0) };
+    // Rewrites the whole tape from captured segments, oldest first, each with the exact ticks it has left. A restore
+    // never goes through EnqueueRun: re-deriving ticks from rounded seconds would drift a segment's remaining duration
+    // from the count that was live at capture. A tape already equal to the capture is left alone.
     private void RestoreTape(ReadOnlySpan<WorldTapeSegmentImage> segments) {
-        ResetTape(count: segments.Length);
-        for (var index = 0; (index < segments.Length); index++) {
-            m_tape[index] = new TapeSegment { Actor = segments[index].Actor, Intent = segments[index].Intent, RemainingTicks = segments[index].RemainingTicks };
+        if ((Tape.FrontSpentTicks == 0UL) && Tape.Segments.AsSpan().SequenceEqual(other: segments)) {
+            return;
+        }
+        TapeEdit = new BodyTapeSection { FrontSpentTicks = 0UL, Segments = ImmutableArray.Create(items: segments) };
+    }
+    // The live segments as a capture carries them: each with the ticks it has left, the front one's less what it has run.
+    private void CopyTape(Span<WorldTapeSegmentImage> destination) {
+        ref readonly var tape = ref Tape;
+
+        for (var index = 0; (index < tape.Count); index++) {
+            destination[index] = (tape.Segments[index] with { RemainingTicks = tape.Remaining(index: index) });
         }
     }
     private void CacheProgramTraits(CompiledBodyMotionProgram program) {
         m_usesLocalAttitude = program.Contains(operation: BodyMotionOp.IntegrateLocalAttitude);
         m_usesLocalTargetVelocity = program.Contains(operation: BodyMotionOp.ComputeLocalTargetVelocity);
+        // The program section names the program the body runs: every adoption of a program passes here.
+        if (!string.Equals(a: Program.BodyMotionProgramName, b: program.Name, comparisonType: StringComparison.Ordinal)) {
+            ProgramEdit.BodyMotionProgramName = program.Name;
+        }
     }
     private void SetBodyMotionProgram(CompiledBodyMotionProgram program) {
         if (string.Equals(
@@ -132,24 +131,21 @@ public sealed partial class WorldBody {
             || program.Contains(operation: BodyMotionOp.ResolveDriveFrame));
 
         if (resolvesYawAttitude) {
-            m_yaw = m_orientation.Yaw();
-            m_drivePitch = FixedQ4816.Zero;
-            m_orientation = FixedQuaternion.FromAxisAngle(
-                angle: m_yaw,
+            PoseEdit.Yaw = PoseSection.Orientation.Yaw();
+            MotionEdit.DrivePitch = FixedQ4816.Zero;
+            PoseEdit.Orientation = FixedQuaternion.FromAxisAngle(
+                angle: PoseSection.Yaw,
                 axis: FixedVector3.UnitY
             );
         } else if (program.Contains(operation: BodyMotionOp.IntegrateLocalAttitude)) {
-            m_yaw = m_orientation.Yaw();
+            PoseEdit.Yaw = PoseSection.Orientation.Yaw();
         }
 
-        m_motionRecency = ((m_tuning.RecencySlots > 0)
-            ? new ulong[m_tuning.RecencySlots]
-            : []
-        );
+        ResetMotionRecency();
         // A program that lacks the medium law must not leave stale medium facts behind — a switch away from one
         // clears them here; a switch back rewrites them next tick.
-        m_inMedium = false;
-        m_atMediumBand = false;
+        MotionEdit.InMedium = false;
+        MotionEdit.AtMediumBand = false;
         CommitTeleport(resetVertical: program.OwnsVerticalContactState);
         m_continuity = EntityContinuity.Teleport;
     }
@@ -161,14 +157,14 @@ public sealed partial class WorldBody {
         MarkKitLocalStale();
         m_holds = (holds ?? FixedBodyHoldList.Empty);
 
-        if (m_holdIndex >= m_holds.Length) {
+        if (Motion.HoldIndex >= m_holds.Length) {
             // A retune that shortened (or dropped) the list cannot leave the body holding a row that no longer
             // exists; the next ResolveHold re-takes from the new list.
-            m_holdIndex = -1;
-            m_holdAnchor = FixedVector3.Zero;
-            m_holdNormal = FixedVector3.Zero;
-            m_holdSpendAccumulator.Reset();
-            m_holdRestoreAccumulator.Reset();
+            MotionEdit.HoldIndex = -1;
+            MotionEdit.HoldAnchor = FixedVector3.Zero;
+            MotionEdit.HoldNormal = FixedVector3.Zero;
+            MotionEdit.HoldSpendAccumulator.Reset();
+            MotionEdit.HoldRestoreAccumulator.Reset();
         }
 
         m_tuning = tuning;
@@ -176,16 +172,13 @@ public sealed partial class WorldBody {
 
     /// <summary>Clears the scripted tape, dropping every queued segment. The held keys (if any) resume driving.</summary>
     public void ClearTape() {
-        // Drop the live range without releasing the ring's backing array — the slots are struct storage, reused next
-        // enqueue. The stale segment structs are never read while m_tapeCount is 0.
-        m_tapeHead = 0;
-        m_tapeCount = 0;
+        if (TapeCount != 0) { TapeEdit = BodyTapeSection.Empty; }
     }
     /// <summary>Formats the avatar's planar pose for the roster's <c>world.players</c> glance — position X/Z and heading,
     /// culture-invariant. The full 6DOF pose is <see cref="DescribeWhere"/>.</summary>
     /// <returns>A line of the form <c>pos=(x.xx, z.zz) yaw=ddd°</c>.</returns>
     public string DescribePose() {
-        var position = m_position.ToVector3();
+        var position = PoseSection.Position.ToVector3();
 
         return string.Create(
             provider: CultureInfo.InvariantCulture,
@@ -219,16 +212,16 @@ public sealed partial class WorldBody {
     /// <returns>The full bracketed <c>body.where</c> echo line.</returns>
     public string DescribeWhere(int index) {
         var (yaw, pitch, roll) = EulerRadians();
-        var home = m_home.ToVector3();
-        var position = m_position.ToVector3();
+        var home = Motion.Home.ToVector3();
+        var position = PoseSection.Position.ToVector3();
         // A rigid body moves by its rigid velocity alone; the kit channels do not move it.
         var (planarVelocity, verticalVelocity) = (IsRigid
-            ? (m_rigidVelocity.ToVector3(), (double)m_rigidVelocity.Y)
-            : (((m_planarVelocity + m_overlayVelocity) + m_ballisticTangent).ToVector3(), (double)m_verticalVelocity));
+            ? (Motion.RigidVelocity.ToVector3(), (double)Motion.RigidVelocity.Y)
+            : (((Motion.PlanarVelocity + Motion.OverlayVelocity) + Motion.BallisticTangent).ToVector3(), (double)Motion.VerticalVelocity));
         var timerSuffix = string.Join(separator: ",", values: m_actionStateDefinitions.Select(selector: (definition, slot) => (definition, slot))
             .Where(predicate: item => (item.definition.Kind == ActionStateKind.Timer))
             .Select(selector: item => FormattableString.Invariant(formattable: $"{item.definition.Name}:{((double)FixedTickConversion.SecondsOf(ratePerSecond: FixedTickConversion.TicksPerSecond, ticks: StateTimer(slot: item.slot))):0.###}")));
-        var scale = ((double)m_scale);
+        var scale = ((double)PoseSection.Scale);
         var com = (IsRigid
             ? RigidCenterOfMass.ToVector3()
             : default
@@ -292,24 +285,17 @@ public sealed partial class WorldBody {
         if (duration <= FixedQ4816.Zero) {
             return true;
         }
-        if (m_tapeCount >= MaxTapeSegments) {
+        if (TapeCount >= MaxTapeSegments) {
             return false;
         }
 
-        // Grow the ring (doubling) before writing when it is full; steady-state this branch never fires, so the enqueue
-        // allocates nothing. MaxTapeSegments is a power of two, so the last doubling lands on it exactly.
-        if (m_tapeCount == m_tape.Length) {
-            GrowTape();
-        }
+        var segment = new WorldTapeSegmentImage(
+            Actor: actor,
+            Intent: Clamped(intent: in intent),
+            RemainingTicks: FixedTickConversion.DurationEngineTicks(seconds: duration)
+        );
 
-        var tail = ((m_tapeHead + m_tapeCount) % m_tape.Length);
-
-        m_tape[tail] = new TapeSegment {
-            Intent = Clamped(intent: in intent),
-            RemainingTicks = FixedTickConversion.DurationEngineTicks(seconds: duration),
-            Actor = actor,
-        };
-        m_tapeCount++;
+        TapeEdit.Segments = (Tape.Segments.IsDefault ? [segment] : Tape.Segments.Add(item: segment));
         return true;
     }
     /// <summary>Reads this tick's continuity hint without consuming it — the non-consuming counterpart to
@@ -346,29 +332,29 @@ public sealed partial class WorldBody {
     /// FixedQ4816, FixedQ4816, FixedQ4816, bool)"/> snaps. Use it for incremental movement. A long move interpolates across the gap for one tick.</summary>
     /// <param name="position">The new world position.</param>
     public void Glide(FixedVector3 position) {
-        if (m_position == position) { return; }
+        if (PoseSection.Position == position) { return; }
         WakeUp();
         InvalidateRigidRest();
-        m_position = position;
+        PoseEdit.Position = position;
     }
     // Change coordinates at a frame discontinuity. Velocities measure distance in the moving space.
     internal void TravelWithFrame(CompiledPlacementFrame before, CompiledPlacementFrame after) {
         var rotation = after.FixedRotation * before.FixedRotation.Conjugate();
         var ratio = after.FixedScale / before.FixedScale;
-        m_position = after.ToWorld(before.ToLocal(m_position));
-        m_orientation = rotation * m_orientation;
-        m_yaw = FixedQ4816.WrapAngle(m_yaw + after.FixedYawRadians - before.FixedYawRadians);
-        m_rigidVelocity = rotation.Rotate(m_rigidVelocity * ratio);
-        m_angularVelocity = rotation.Rotate(m_angularVelocity);
-        m_planarVelocity = rotation.Rotate(m_planarVelocity * ratio);
-        m_verticalVelocity *= ratio;
-        m_directVerticalVelocity *= ratio;
-        m_ballisticTangent = rotation.Rotate(m_ballisticTangent * ratio);
-        m_up = rotation.Rotate(m_up);
-        m_upNeedsReseat = true;
-        m_grounded = false;
-        m_resting = false;
-        m_restingHoldTicks = 0;
+        PoseEdit.Position = after.ToWorld(before.ToLocal(PoseSection.Position));
+        PoseEdit.Orientation = rotation * PoseSection.Orientation;
+        PoseEdit.Yaw = FixedQ4816.WrapAngle(PoseSection.Yaw + after.FixedYawRadians - before.FixedYawRadians);
+        MotionEdit.RigidVelocity = rotation.Rotate(Motion.RigidVelocity * ratio);
+        MotionEdit.RigidAngularVelocity = rotation.Rotate(Motion.RigidAngularVelocity);
+        MotionEdit.PlanarVelocity = rotation.Rotate(Motion.PlanarVelocity * ratio);
+        MotionEdit.VerticalVelocity *= ratio;
+        MotionEdit.DirectVerticalVelocity *= ratio;
+        MotionEdit.BallisticTangent = rotation.Rotate(Motion.BallisticTangent * ratio);
+        PoseEdit.Up = rotation.Rotate(PoseSection.Up);
+        ClocksEdit.UpNeedsReseat = true;
+        MotionEdit.Grounded = false;
+        MotionEdit.RigidResting = false;
+        ClocksEdit.RigidRestingHoldTicks = 0;
         m_lastContactCount = 0;
         CommitTeleport(resetVertical: false);
         m_continuity = EntityContinuity.Teleport;
@@ -384,21 +370,21 @@ public sealed partial class WorldBody {
     /// <param name="keepVelocity">Whether the body keeps the velocity it had, its spin included, rather than arriving at
     /// rest.</param>
     public void Pose(FixedVector3 position, FixedQ4816 yawRadians, FixedQ4816 pitchRadians, FixedQ4816 rollRadians, bool keepVelocity = false) {
-        var (planar, vertical, tangent, rigid, angular) = (m_planarVelocity, m_verticalVelocity, m_ballisticTangent, m_rigidVelocity, m_angularVelocity);
+        var (planar, vertical, tangent, rigid, angular) = (Motion.PlanarVelocity, Motion.VerticalVelocity, Motion.BallisticTangent, Motion.RigidVelocity, Motion.RigidAngularVelocity);
 
-        m_position = position;
-        m_yaw = yawRadians;
+        PoseEdit.Position = position;
+        PoseEdit.Yaw = yawRadians;
         // The drive pitch scalar mirrors the posed pitch inside its own clamp, so the next drive frame rebuilds
         // an equivalent (never inverted) attitude from its scalars.
-        m_drivePitch = FixedQ4816.Clamp(
+        MotionEdit.DrivePitch = FixedQ4816.Clamp(
             maximum: MaxDrivePitch,
             minimum: -MaxDrivePitch,
             value: pitchRadians
         );
-        m_orientation = FixedQuaternion.FromYawPitchRoll(
+        PoseEdit.Orientation = FixedQuaternion.FromYawPitchRoll(
             pitch: pitchRadians,
             roll: rollRadians,
-            yaw: m_yaw
+            yaw: PoseSection.Yaw
         );
         // A teleport invalidates the CONTACT state, not just the pose. The body did not walk anywhere: it is
         // somewhere else, standing on nothing, and whatever surface it was grounded on a moment ago says nothing
@@ -408,27 +394,27 @@ public sealed partial class WorldBody {
         //
         // The axis is re-seated rather than steered: the rate limit that keeps a walked reorientation continuous is
         // exactly wrong here, because nothing continuous happened.
-        m_grounded = false;
-        m_groundNormal = FixedVector3.Zero;
-        m_groundLine = default;
+        MotionEdit.Grounded = false;
+        MotionEdit.GroundNormal = FixedVector3.Zero;
+        MotionEdit.GroundLine = default;
         m_lastContactCount = 0;
         m_obstructionWitness = FixedVector3.Zero;
         m_obstructionWitnessGraceTicks = 0;
-        m_upNeedsReseat = true;
+        ClocksEdit.UpNeedsReseat = true;
 
         if (m_rigid is not null) {
             // A rigid kit's contact state is its rest latch and its contact manifolds: a body a moment ago resting on
             // the floor it just left is not resting on wherever it landed. CommitTeleport's discontinuity door forgets
             // the manifolds, whose warm-start impulses describe contacts it no longer has.
-            m_rigidVelocity = FixedVector3.Zero;
-            m_angularVelocity = FixedVector3.Zero;
-            m_resting = false;
-            m_restingHoldTicks = 0UL;
+            MotionEdit.RigidVelocity = FixedVector3.Zero;
+            MotionEdit.RigidAngularVelocity = FixedVector3.Zero;
+            MotionEdit.RigidResting = false;
+            ClocksEdit.RigidRestingHoldTicks = 0UL;
         }
 
         CommitTeleport();
         if (keepVelocity) {
-            (m_planarVelocity, m_verticalVelocity, m_ballisticTangent, m_rigidVelocity, m_angularVelocity) = (planar, vertical, tangent, rigid, angular);
+            (MotionEdit.PlanarVelocity, MotionEdit.VerticalVelocity, MotionEdit.BallisticTangent, MotionEdit.RigidVelocity, MotionEdit.RigidAngularVelocity) = (planar, vertical, tangent, rigid, angular);
         }
         m_continuity = EntityContinuity.Teleport;
     }
@@ -600,7 +586,7 @@ public sealed partial class WorldBody {
     public void RecompileKit(FixedMotionTuning tuning, CompiledActionSpec?[]? actions, FixedQ4816[]? actionThresholds, ChannelShape[]? actionShapes, bool[]? roleMask, RoleChannelOrdinals roleOrdinals, CompiledActionStateSlot[]? actionState, CompiledBodyMotionProgram program, IReadOnlyDictionary<string, CompiledBodyMotionProgram> programs, FixedWorldCollider? collider, FixedQ4816 maxSmoothError, FixedQ4816 inertialMass, FixedBodyHoldList? holds = null, FixedWorldRigid? rigid = null, FixedWorldCarry? carry = null, FixedWorldTether? tether = null, WorldChannelTable? channels = null) {
         // An idle sleeper whose program, holds or feel change would answer differently than the one it fell asleep
         // under (a hold list that no longer supports it falls), so it wakes; a rebind to the same kit leaves it asleep.
-        if ((m_asleepSinceTick != 0UL) && ((m_tuning != tuning) || !ReferenceEquals(objA: m_holds, objB: (holds ?? FixedBodyHoldList.Empty)) ||
+        if ((Clocks.AsleepSinceTick != 0UL) && ((m_tuning != tuning) || !ReferenceEquals(objA: m_holds, objB: (holds ?? FixedBodyHoldList.Empty)) ||
             !ReferenceEquals(objA: m_bodyMotionProgram, objB: program) || !SameVolumes(left: m_collider, right: collider) || (m_rigid != rigid))) {
             WakeUp();
         }
@@ -633,7 +619,7 @@ public sealed partial class WorldBody {
         }
 
         m_collider = collider;
-        m_grounded &= CanBeGrounded;
+        MotionEdit.Grounded &= CanBeGrounded;
         RescaleColliderVolumes();
         m_rigid = rigid;
 
@@ -648,16 +634,16 @@ public sealed partial class WorldBody {
             // body's stale state leak forward: slot reuse must never inherit a previous occupant's simulation state.
             // A live retune that keeps the facet (mass/friction/etc change while staying rigid) does NOT hit this —
             // its velocity survives, on the same terms m_planarVelocity survives a locomotion retune.
-            m_rigidVelocity = FixedVector3.Zero;
-            m_angularVelocity = FixedVector3.Zero;
-            m_resting = false;
-            m_restingHoldTicks = 0UL;
+            MotionEdit.RigidVelocity = FixedVector3.Zero;
+            MotionEdit.RigidAngularVelocity = FixedVector3.Zero;
+            MotionEdit.RigidResting = false;
+            ClocksEdit.RigidRestingHoldTicks = 0UL;
         }
         // A strike belongs to the kind of body that started it: a kit strike steps on the body's clock and a flight is
         // settled from its rigid velocity, so a change between the two kinds, or of the flight a rigid kit flies with,
         // ends the one the body holds. The serial survives, so the next strike counts on from it.
-        if (m_strike.IsActive && ((hadRigidFacet != (rigid is not null)) || (hadRigidFacet && !Nullable.Equals(n1: previousFlight, n2: rigid?.Flight)))) {
-            m_strike = m_strike.Ended();
+        if (Motion.Strike.IsActive && ((hadRigidFacet != (rigid is not null)) || (hadRigidFacet && !Nullable.Equals(n1: previousFlight, n2: rigid?.Flight)))) {
+            MotionEdit.Strike = Motion.Strike.Ended();
         }
 
         // A facet loss (rigid above, carry here) leaves both carry relationship indices in place: only
@@ -705,8 +691,8 @@ public sealed partial class WorldBody {
         if (tetherEdgeBindingChanged) {
             // Each bit belongs to the old ordinal/threshold pair. Keeping it after either binding changes would make
             // the first press under the new facet depend on a different channel's previous sample.
-            m_attachPreviousBit = false;
-            m_detachPreviousBit = false;
+            MotionEdit.AttachPreviousBit = false;
+            MotionEdit.DetachPreviousBit = false;
         }
         if (previousModeStateOrdinal != modeStateOrdinal) {
             // The OLD facet's modeState row (bodyState/identityState declarations are world-global, so its ordinal
@@ -734,16 +720,13 @@ public sealed partial class WorldBody {
 
         // The response recency clocks are bound to the OLD table shape (a new table may have a different Recently count),
         // so they reset on a recompile — but m_planarVelocity SURVIVES, because a live retune must not jerk the crowd.
-        m_motionRecency = ((m_tuning.RecencySlots > 0)
-            ? new ulong[m_tuning.RecencySlots]
-            : []
-        );
+        ResetMotionRecency();
 
         m_bodyMotionPrograms = programs;
-        var previousOrientation = m_orientation;
+        var previousOrientation = PoseSection.Orientation;
 
         SetBodyMotionProgram(program: program);
-        if (m_orientation != previousOrientation) { InvalidateRigidRest(); }
+        if (PoseSection.Orientation != previousOrientation) { InvalidateRigidRest(); }
     }
     /// <summary>Applies a server correction: the sim pose snaps to the target instantly (an end-state identical to
     /// <see cref="Pose(float, float, float, float, float, float)"/>), and the tick's snapshot carries
@@ -758,31 +741,31 @@ public sealed partial class WorldBody {
     /// <param name="seconds">The smoothing window over which the client's render error eases to zero.</param>
     /// <returns>The continuity kind published for the correction.</returns>
     public EntityContinuityKind Reconcile(float x, float z, float yawRadians, float seconds) {
-        var oldPosition = m_position;
-        var oldOrientation = m_orientation;
+        var oldPosition = PoseSection.Position;
+        var oldOrientation = PoseSection.Orientation;
 
         // Snap the sim pose immediately — the same end-state a Warp+Face would land (a planar, levelled correction).
         // The tape and any timed press are untouched: a correction is authority over the pose, not over what the
         // entity is trying to do.
         var fixedYaw = FixedQ4816.FromDouble(value: yawRadians);
 
-        m_position = new FixedVector3(
+        PoseEdit.Position = new FixedVector3(
             X: FixedQ4816.FromDouble(value: x),
             Y: oldPosition.Y,
             Z: FixedQ4816.FromDouble(value: z)
         );
-        m_yaw = fixedYaw;
-        m_drivePitch = FixedQ4816.Zero;
-        m_orientation = FixedQuaternion.FromAxisAngle(
+        PoseEdit.Yaw = fixedYaw;
+        MotionEdit.DrivePitch = FixedQ4816.Zero;
+        PoseEdit.Orientation = FixedQuaternion.FromAxisAngle(
             angle: fixedYaw,
             axis: FixedVector3.UnitY
         );
-        if ((m_position != oldPosition) || (m_orientation != oldOrientation)) { InvalidateRigidRest(); }
+        if ((PoseSection.Position != oldPosition) || (PoseSection.Orientation != oldOrientation)) { InvalidateRigidRest(); }
         CommitTeleport();
 
         // Over the ceiling the correction pops (a respawn/teleporter-scale jump would streak if eased); within it the
         // client eases from its previous rendered pose to authority over the window.
-        var positionError = (oldPosition - m_position);
+        var positionError = (oldPosition - PoseSection.Position);
 
         m_continuity = ((positionError.Length > m_maxSmoothError)
             ? EntityContinuity.Teleport
@@ -803,8 +786,8 @@ public sealed partial class WorldBody {
     /// <param name="planarVelocity">The rotated planar velocity.</param>
     /// <param name="verticalVelocity">The (rotation-invariant) vertical velocity.</param>
     public void SetArrivalVelocity(FixedVector3 planarVelocity, FixedQ4816 verticalVelocity) {
-        m_planarVelocity = planarVelocity;
-        m_verticalVelocity = verticalVelocity;
+        MotionEdit.PlanarVelocity = planarVelocity;
+        MotionEdit.VerticalVelocity = verticalVelocity;
         ClearBallisticTangent();
     }
     /// <summary>Sets the entity's named body motion program as an authoritative pose switch.</summary>
@@ -825,7 +808,7 @@ public sealed partial class WorldBody {
     /// pose that put the body there; nothing on the step path moves it.</summary>
     /// <param name="home">The activation position.</param>
     public void SetHome(FixedVector3 home) {
-        m_home = home;
+        MotionEdit.Home = home;
     }
     /// <summary>Sets (or clears) the world contact field this body's grounded integrator solves its swept position
     /// against — the population hands it the live field on activation and every rebuild. A rigid kit whose field
@@ -849,8 +832,8 @@ public sealed partial class WorldBody {
         )
         ) {
             NotifyPopulationWake();
-            m_resting = false;
-            m_restingHoldTicks = 0UL;
+            MotionEdit.RigidResting = false;
+            ClocksEdit.RigidRestingHoldTicks = 0UL;
         }
 
         m_contactField = field;
@@ -870,17 +853,17 @@ public sealed partial class WorldBody {
     internal void SetContactConfiguration(IContactField? field, WorldBodyUpPolicy upPolicy, FixedQ4816 walkableThreshold, FixedQ4816 contactSkin, bool wake = true) {
         AdoptContactField(field: field, wake: wake);
         SetWalkableThreshold(threshold: walkableThreshold);
-        m_contactSkin = contactSkin;
+        ConfigurationEdit.ContactSkin = contactSkin;
 
-        if (m_upPolicy != upPolicy) {
+        if (Configuration.UpPolicy != upPolicy) {
             // A policy transition invalidates the authority that produced the held axis. Snap to the new ambient
             // authority on the next resolve, and discard fractional turn budgets accumulated under the old one.
-            m_upNeedsReseat = true;
-            m_upTurnAccumulator.Reset();
-            m_contactUpTurnAccumulator.Reset();
+            ClocksEdit.UpNeedsReseat = true;
+            ClocksEdit.UpTurnAccumulator.Reset();
+            ClocksEdit.ContactUpTurnAccumulator.Reset();
         }
 
-        m_upPolicy = upPolicy;
+        ConfigurationEdit.UpPolicy = upPolicy;
     }
 
     /// <summary>Sets (or clears) the world gravity field this body reads its solved acceleration and ambient up axis
@@ -1029,21 +1012,21 @@ public sealed partial class WorldBody {
     /// ownership have settled. A refused step performs no input, action, timer, gravity, or movement work.</summary>
     public bool TryBeginOrdinaryAdvance(ulong stepStartEngineTick) {
         if (
-            (m_pendingContinuum is not null) ||
-            ((m_continuumConsumedThroughEngineTick is { } consumedThrough) && (stepStartEngineTick < consumedThrough))
+            (Program.PendingContinuum is not null) ||
+            ((Clocks.ContinuumConsumedThroughEngineTick is { } consumedThrough) && (stepStartEngineTick < consumedThrough))
         ) {
-            m_ordinaryAdvanceAdmitted = false;
+            ClocksEdit.OrdinaryAdvanceAdmitted = false;
             return false;
         }
 
-        m_continuumConsumedThroughEngineTick = null;
-        m_ordinaryAdvanceAdmitted = true;
+        ClocksEdit.ContinuumConsumedThroughEngineTick = null;
+        ClocksEdit.OrdinaryAdvanceAdmitted = true;
         return true;
     }
 
     /// <summary>Marks this body as deliberately deferred by its authored autonomous cadence. Late population passes
     /// must not mistake a prior tick's admission latch for an advance on this tick.</summary>
-    internal void DeferOrdinaryAdvance() => m_ordinaryAdvanceAdmitted = false;
+    internal void DeferOrdinaryAdvance() => ClocksEdit.OrdinaryAdvanceAdmitted = false;
 
     /// <summary>Gets whether externally staged work must be consumed on this authority tick rather than waiting for
     /// an autonomous motion cadence. A live submitted image, transferred held image, or command-side channel press
@@ -1071,12 +1054,12 @@ public sealed partial class WorldBody {
         }
     }
     /// <summary>Gets the body that applied the latest targeted effect, held for one recipient advance.</summary>
-    internal int AffectingSubject => m_affectingSubject;
+    internal int AffectingSubject => Motion.AffectingSubject;
 
     /// <summary>Gets a value indicating whether the body's origin is inside the medium's equilibrium band as of
     /// the medium hold's last evaluation — the <c>world.contacts</c> read-back's medium witness. Always
     /// <see langword="false"/> for a kit authoring no medium hold.</summary>
-    public bool AtMediumBand => m_atMediumBand;
+    public bool AtMediumBand => Motion.AtMediumBand;
     /// <summary>Gets the body motion program this player currently executes.</summary>
     public string BodyMotionProgram => m_bodyMotionProgram.Name;
     /// <summary>Gets the planar-target parameters the current body motion program runs
@@ -1119,31 +1102,31 @@ public sealed partial class WorldBody {
     /// avatar itself is idled. The <see cref="PlayerIntent"/> default (all channels zero) before the first advance.</summary>
     public PlayerIntent EngagedIntent => InputReadbacks.EngagedIntent;
     /// <summary>Gets the authoritative deterministic orientation.</summary>
-    public FixedQuaternion FixedOrientation => m_orientation;
+    public FixedQuaternion FixedOrientation => PoseSection.Orientation;
     /// <summary>Gets the authoritative deterministic position.</summary>
-    public FixedVector3 FixedPosition => m_position;
+    public FixedVector3 FixedPosition => PoseSection.Position;
     /// <summary>Gets the body's home — the position it was activated at (a seat's spawn point, an inhabitant's
     /// placement plus its own distribution sample). Producers steer relative to this, so a population spread over
     /// several placements keeps to its own ground instead of converging on the world origin. A teleport does not
     /// move it: <see cref="Pose(FixedVector3, FixedQ4816, FixedQ4816, FixedQ4816, bool)"/> puts a body somewhere,
     /// <see cref="SetHome"/> says where it belongs.</summary>
-    public FixedVector3 FixedHome => m_home;
+    public FixedVector3 FixedHome => Motion.Home;
     /// <summary>Gets the body's up axis — the direction its gravity opposes, its planar move plane is perpendicular
     /// to, and its contact walkable test measures a surface normal against.</summary>
-    public FixedVector3 FixedUp => m_up;
+    public FixedVector3 FixedUp => PoseSection.Up;
     /// <summary>Gets the avatar's position at the top of the most recent <see cref="Advance"/> — the start point of
     /// the swept segment a portal-crossing scan tests against a slab. A hard teleport (<c>Pose</c>,
     /// <see cref="Reconcile"/>) resets this to the landing position, so the segment collapses to a point exactly
     /// where a teleport-into-the-volume must still be detected as a point test.</summary>
-    public FixedVector3 FixedPreviousPosition => m_previousPosition;
+    public FixedVector3 FixedPreviousPosition => PoseSection.PreviousPosition;
     /// <summary>Gets the authoritative deterministic heading.</summary>
     public FixedQ4816 FixedYaw => (m_usesLocalAttitude
-        ? m_orientation.Yaw()
-        : m_yaw
+        ? PoseSection.Orientation.Yaw()
+        : PoseSection.Yaw
     );
     /// <summary>Gets a value indicating whether the body is grounded this tick (resting on a walkable contact surface) — the
     /// <c>world.contacts</c> read-back.</summary>
-    public bool Grounded => m_grounded;
+    public bool Grounded => Motion.Grounded;
     // Only a body with a collider runs the contact solve (ResolveProgramContacts), so only it can stand on support.
     private bool CanBeGrounded => (m_collider is not null);
     /// <summary>Gets this body's publishable fact mask this tick — evaluated through the SAME predicate the kit's
@@ -1152,11 +1135,14 @@ public sealed partial class WorldBody {
     /// an unwalkable surface keeps whichever grounded/airborne answer its last contact resolve produced.</summary>
     public BodyFacts Facts {
         get {
-            var facts = BodyFacts.None;
+            // The motion section's facts are derived again only when the section's version moves; the facts that read
+            // the hold rows or the solved gravity are read live, the field sampled once.
+            var derived = m_motionFacts.Read<BodyMotionSection, BodyMotionFacts>(holder: m_motion);
+            var facts = (IsRigid ? derived.Rigid : derived.Locomotion);
             var gravity = default(SolvedGravityRead);
 
             foreach (var fact in BodyFactVocabulary.Publishable) {
-                if (FactHolds(fact: fact, gravity: ref gravity)) {
+                if (!BodyMotionFacts.Decides(fact: fact) && FactHolds(fact: fact, gravity: ref gravity)) {
                     facts |= BodyFactVocabulary.Bit(fact: fact);
                 }
             }
@@ -1164,6 +1150,8 @@ public sealed partial class WorldBody {
             return facts;
         }
     }
+    // The motion section's facts, kept beside the holder they were derived from.
+    private readonly Derived<BodyMotionFacts> m_motionFacts = new();
     /// <summary>Gets the latched resolved obstruction normal — <see cref="FixedVector3.Zero"/> when nothing
     /// obstructs the body, a unit surface normal otherwise. A walkable push (the ground, a ramp) never sets this —
     /// a steep contact or an approached edge does, even if the edge's normal lies in the walkable cone. This is the witness
@@ -1177,19 +1165,19 @@ public sealed partial class WorldBody {
     public FixedVector3 LastObstructionNormal => m_obstructionWitness;
     /// <summary>Gets whether this body entered the current authority step and may participate in its dynamic-contact
     /// solve. A continuum-fenced body is immutable until a non-overlapping ordinary step admits it.</summary>
-    public bool OrdinaryAdvanceAdmitted => m_ordinaryAdvanceAdmitted;
+    public bool OrdinaryAdvanceAdmitted => Clocks.OrdinaryAdvanceAdmitted;
     /// <summary>Gets the avatar's full 6DOF attitude — the canonical orientation a camera rig or a dynamic transform rides.
     /// Pure yaw about world up under the grounded program; an arbitrary body attitude under the free program.</summary>
-    public Quaternion Orientation => m_orientation.ToQuaternion();
+    public Quaternion Orientation => PoseSection.Orientation.ToQuaternion();
     /// <summary>The already-evaluated source-step trajectory awaiting ownership resolution before this body may
     /// advance normally on its destination authority.</summary>
-    public WorldContinuumTrajectory? PendingContinuum => m_pendingContinuum;
+    public WorldContinuumTrajectory? PendingContinuum => Program.PendingContinuum;
     /// <summary>Gets the body's response-shaped planar speed (world units/second) — the coast/momentum witness the
     /// <c>world.contacts</c> read reports.</summary>
-    public float PlanarSpeed => ((float)((double)m_planarVelocity.Length));
+    public float PlanarSpeed => ((float)((double)Motion.PlanarVelocity.Length));
     /// <summary>Gets the avatar's current world-space position (the ground foot point under the grounded program, where Y is
     /// pinned to the plane; a free craft's position is unconstrained in all three axes).</summary>
-    public Vector3 Position => m_position.ToVector3();
+    public Vector3 Position => PoseSection.Position.ToVector3();
     /// <summary>Gets the profile this player is seated on — the live source of its move/turn speeds and look-invert (read
     /// every <see cref="Advance"/>, so an <c>identity.motion</c> edit is real-time) and the color the avatar renders. May be
     /// <see langword="null"/> before a profile is assigned, in which case the tuning's default rates apply.</summary>
@@ -1201,14 +1189,14 @@ public sealed partial class WorldBody {
 
     /// <summary>Gets whether a scripted tape currently owns or awaits motion. Tapes retain full authority cadence even
     /// on an autonomously throttled kit because one batched advance consumes only one segment.</summary>
-    internal bool HasMotionTape => (m_tapeCount > 0);
+    internal bool HasMotionTape => (TapeCount > 0);
     /// <summary>Gets the most recently staged producer image for population-owned cadence reuse.</summary>
     internal PlayerIntent StagedProducerIntent => InputImages.Producer;
 
     /// <summary>Gets a value indicating whether the body's origin sits below the medium's free surface, along
     /// its own resolved gravity-up, as of the medium hold's last evaluation — the <c>world.contacts</c> read-back's
     /// medium witness. Always <see langword="false"/> for a kit authoring no medium hold.</summary>
-    public bool InMedium => m_inMedium;
+    public bool InMedium => Motion.InMedium;
     /// <summary>Gets the avatar's current heading in radians (0 = facing -Z; increases turning left / counter-clockwise).
     /// Under the grounded program this returns the authoritative heading scalar <c>m_yaw</c> directly (the orientation is a
     /// pure yaw rotation built from it, so decomposing it back out would be a redundant round-trip on the hot steering
@@ -1216,13 +1204,4 @@ public sealed partial class WorldBody {
     /// component of <see cref="Orientation"/>. The <c>body.where</c> read-back and <see cref="DescribePose"/> decompose
     /// the canonical orientation directly, bypassing this property.</summary>
     public float Yaw => ((float)((double)FixedYaw));
-
-    // A tape entry: the intent it holds while live, and the host ticks it has left. A mutable struct stored inline
-    // in the ring buffer (no per-segment heap object) — the front segment's RemainingTicks is decremented in place through a
-    // `ref` into its slot.
-    private struct TapeSegment {
-        public PlayerIntent Intent;
-        public ulong RemainingTicks;
-        public Principal Actor;
-    }
 }

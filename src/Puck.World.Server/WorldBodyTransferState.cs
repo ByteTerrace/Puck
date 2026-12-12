@@ -17,8 +17,8 @@ namespace Puck.World.Server;
 /// never a stamped deadline tick — the same distinction that keeps a park's <c>ParkedUntilTick</c> out of this
 /// struct entirely.</summary>
 /// <remarks>
-/// <para>Every mutable instance field this class declares is classified between this transfer record and the
-/// same-frame <see cref="WorldBodyIntegrationResidue"/>/<see cref="WorldBodyTetherResidue"/> records below, so a reviewer
+/// <para>Every section a body keeps (<see cref="WorldBodySections"/>) is classified between this transfer record,
+/// which projects it into the destination's frame, and the same-frame state a transfer deliberately drops, so a reviewer
 /// can check a table rather than re-hunt every partial declaration. Two invariants bound the transfer
 /// classification either way: no park state (governed by
 /// <see cref="Puck.World.Server.WorldPopulation.Entry.ParkedUntilTick"/>, never this struct — re-derived on the
@@ -123,14 +123,11 @@ namespace Puck.World.Server;
 /// value (Teleport) for a genuinely discontinuous restore. <c>m_affectingSubject</c> — reset to <c>-1</c> at the
 /// tail of every <see cref="WorldBody.Advance"/>, one-tick, like the held image.</para>
 /// <para><b>Same-frame continuation.</b> A checkpoint carries a body as its sections (<see cref="WorldBodySections"/>),
-/// which hold everything here and below. <see cref="WorldBodyIntegrationResidue"/> is the refused sweep's half of that:
-/// with this record it carries the same-world integration
-/// state a cross-world transfer deliberately cannot: position/rotation/gravity-axis accumulator remainders,
-/// canonical rigid sleeping-island membership (the population rebuilds its wake graph and spatial index),
-/// previous position, grounded/up/frame/reseat state, dynamics-follower seed latches, engagement latches, and the
-/// complete <see cref="WorldBodyTetherResidue"/>. The latter includes every field <c>WorldBody.Tether.cs</c> declares
-/// except the compiled tether facet, which the checkpoint's own world definition (its owning kit row) reconstructs
-/// before restore. Grip points, tangent bases, tether anchors, and rope integration fractions stay out of
+/// which hold everything here and the same-world integration state a cross-world transfer deliberately cannot carry:
+/// position/rotation/gravity-axis integrators, canonical rigid sleeping-island membership (the population rebuilds
+/// its wake graph and spatial index), previous position, grounded/up/frame/reseat state, dynamics-follower seed
+/// latches, engagement latches, and the whole tether. A refused sweep's restore puts the same sections back from the
+/// body's restore point. Grip points, tangent bases, tether anchors, and rope integration fractions stay out of
 /// <see cref="WorldBodyTransferState"/> because they name the source authority's coordinate frame and geometry.</para>
 /// <para><b>Population-owned state.</b>
 /// <see cref="Puck.World.Server.WorldPopulation.Entry.Designations"/> and

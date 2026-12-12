@@ -40,7 +40,7 @@ public sealed partial class WorldBody {
 
         public int BoundIndex(BoundKey key) => -1;
         public bool Now(int fact) => body.FactHolds(fact: ((Puck.Physics.Motion.ActionFact)fact));
-        public bool Recently(int slot) => (((Lane < 0) ? body.m_motionRecency[slot] : body.LaneRecency(lane: Lane)[slot]) > 0);
+        public bool Recently(int slot) => (((Lane < 0) ? body.m_motionRecency.Read[slot] : body.LaneRecency(lane: Lane)[slot]) > 0);
         public FixedQ4816 Counter(int slot) => body.StateCounter(slot: slot);
         public bool TimerElapsed(int slot) => (body.StateTimer(slot: slot) == 0);
         // A negative ordinal is a channel the kit's input mapping does not carry, which is never held under it.

@@ -59,6 +59,26 @@ public sealed class Derived<TResult> {
         }
         return m_value;
     }
+    /// <summary>Reads the answer derived from one record holder's section, as <see cref="Read{TSection, TDerivation}(Versioned{TSection})"/>
+    /// reads a fixed-size one's.</summary>
+    /// <typeparam name="TSection">The section type.</typeparam>
+    /// <typeparam name="TDerivation">The type whose static member computes the answer.</typeparam>
+    /// <param name="holder">The holder.</param>
+    /// <returns>The answer for the holder's current value.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="holder"/> is <see langword="null"/>.</exception>
+    public TResult Read<TSection, TDerivation>(VersionedRecord<TSection> holder)
+        where TSection : struct, IVersionedSection, IEquatable<TSection>
+        where TDerivation : IDerivation<TSection, TResult> {
+        ArgumentNullException.ThrowIfNull(argument: holder);
+        if (!ReferenceEquals(objA: m_first, objB: holder) || (m_firstVersion != holder.Version) || (m_second is not null)) {
+            m_value = TDerivation.Derive(section: in holder.Read);
+            m_first = holder;
+            m_firstVersion = holder.Version;
+            m_second = null;
+            Computes++;
+        }
+        return m_value;
+    }
     /// <summary>Reads the answer derived from two holders' sections.</summary>
     /// <typeparam name="TFirst">The first section type.</typeparam>
     /// <typeparam name="TSecond">The second section type.</typeparam>

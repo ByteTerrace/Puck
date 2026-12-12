@@ -24,7 +24,7 @@ public sealed partial class WorldBody {
             case BodyMotionOp.ScaleVerticalVelocity:
             case BodyMotionOp.PlanarImpulse:
             case BodyMotionOp.TimedMove:
-                applied = TryApplyKinematicEffect(in instruction, in InputReadbacks.ReadComposed, m_orientation, m_up, m_attitudeUp);
+                applied = TryApplyKinematicEffect(in instruction, in InputReadbacks.ReadComposed, PoseSection.Orientation, PoseSection.Up, Motion.AttitudeUp);
                 break;
             case BodyMotionOp.SetState when ((slot >= 0) && (m_actionStateDefinitions[slot].Kind == ActionStateKind.Counter)):
                 ApplyRawState(
@@ -64,7 +64,7 @@ public sealed partial class WorldBody {
         }
         if (applied) {
             WakeUp();
-            m_affectingSubject = sourceIndex;
+            MotionEdit.AffectingSubject = sourceIndex;
             if (!validatedFiring && (instruction.Operation is BodyMotionOp.SetState or BodyMotionOp.AddState or BodyMotionOp.StartTimer)) {
                 m_stateLane?.Input?.CommitKitEffects(m_stateOrdinal);
             }
@@ -81,7 +81,7 @@ public sealed partial class WorldBody {
         scratch.SensorTarget = BodySensorTarget.None;
         scratch.TurnSpeed = ResolveTurnRate();
         scratch.StepTicks = stepTicks;
-        scratch.ShownOffsetBefore = m_groundLine.Offset;
+        scratch.ShownOffsetBefore = Motion.GroundLine.Offset;
         scratch.GoverningShapingRow = -1;
 
         // A producer's operations write only the scratch, so a run that throws leaves the body and its producer state
@@ -179,24 +179,24 @@ public sealed partial class WorldBody {
         WakeUp();
 
         if (resetPosition) {
-            m_positionAccumulator.Reset();
+            MotionEdit.PositionAccumulator.Reset();
             // A hard reposition cancels any in-flight impulse overlay (a warp never carries a dash across).
             CancelImpulse();
             // Same discontinuity reason as the velocity resets below: without this, a warped body's swept
             // portal-crossing segment would ghost from the pre-warp position through every frame in between. The
             // caller has already written the new m_position by the time CommitTeleport runs, so this collapses the
             // segment to a point exactly at the landing spot — the degenerate case the swept test reduces to.
-            m_previousPosition = m_position;
+            PoseEdit.PreviousPosition = PoseSection.Position;
             // Nothing the body stood on or walked over comes with it.
-            m_groundNormal = FixedVector3.Zero;
-            m_groundLine = default;
+            MotionEdit.GroundNormal = FixedVector3.Zero;
+            MotionEdit.GroundLine = default;
         }
 
         if (resetRotation) {
-            m_rotationAccumulator.Reset();
+            MotionEdit.RotationAccumulator.Reset();
         }
         if (resetPosition || resetRotation) {
-            m_timedMove = default;
+            MotionEdit.TimedMove = default;
         }
 
         if (resetVertical) {
@@ -205,9 +205,9 @@ public sealed partial class WorldBody {
     }
     // Ends the impulse overlay a planarImpulse effect started, where something else takes the body's translation.
     private void CancelImpulse() {
-        m_overlayVelocity = default;
-        m_overlayRemaining = 0;
-        m_overlayAccumulator.Reset();
+        MotionEdit.OverlayVelocity = default;
+        ClocksEdit.OverlayRemainingTicks = 0;
+        MotionEdit.OverlayAccumulator.Reset();
     }
     // An angle in radians normalized into [0, 360) degrees, so an echo is a stable compass reading (a -10° pitch reads
     // as 350°, level as 0°).
@@ -254,12 +254,12 @@ public sealed partial class WorldBody {
 
             scratch.Intent = intent;
             scratch.Orientation = orientation;
-            scratch.Up = m_up;
+            scratch.Up = PoseSection.Up;
 
             if (!TryCommandedMoveDirection(direction: out direction, scratch: ref scratch)) {
                 var (forward, strafe) = PlanarIntent(intent: in intent);
 
-                direction = PlanarCommand(forward: forward, orientation: in orientation, strafe: strafe).RejectFrom(unitAxis: m_up);
+                direction = PlanarCommand(forward: forward, orientation: in orientation, strafe: strafe).RejectFrom(unitAxis: PoseSection.Up);
             }
             if (direction != FixedVector3.Zero) { return direction.WithLength(length: FixedQ4816.One); }
         }
@@ -270,21 +270,21 @@ public sealed partial class WorldBody {
         switch (instruction.Operation) {
             case BodyMotionOp.SetVerticalVelocity:
             case BodyMotionOp.ScaleVerticalVelocity:
-                m_verticalVelocity = ((instruction.Operation == BodyMotionOp.SetVerticalVelocity)
+                MotionEdit.VerticalVelocity = ((instruction.Operation == BodyMotionOp.SetVerticalVelocity)
                     ? (instruction.Value * MotionFactor(m_tuning.Factors.Launch))
-                    : (m_verticalVelocity * instruction.Value));
-                if (m_verticalVelocity > FixedQ4816.Zero) { m_grounded = false; }
-                m_verticalVelocityAccumulator.Reset();
+                    : (Motion.VerticalVelocity * instruction.Value));
+                if (Motion.VerticalVelocity > FixedQ4816.Zero) { MotionEdit.Grounded = false; }
+                MotionEdit.VerticalVelocityAccumulator.Reset();
                 return true;
             case BodyMotionOp.PlanarImpulse:
-                m_overlayVelocity = (ImpulseDirection(in instruction, in intent, orientation) * (instruction.Value * MotionFactor(m_tuning.Factors.Launch)));
-                m_overlayRemaining = instruction.DurationTicks;
-                m_overlayAccumulator.Reset();
+                MotionEdit.OverlayVelocity = (ImpulseDirection(in instruction, in intent, orientation) * (instruction.Value * MotionFactor(m_tuning.Factors.Launch)));
+                ClocksEdit.OverlayRemainingTicks = instruction.DurationTicks;
+                MotionEdit.OverlayAccumulator.Reset();
                 return true;
             case BodyMotionOp.TimedMove:
                 if (!TryPrepareTimedMove(in instruction, orientation, up, attitudeUp, out var move)) { return false; }
-                m_timedMove = move;
-                if (HasTimedYaw) { m_rotationAccumulator.Reset(); }
+                MotionEdit.TimedMove = move;
+                if (HasTimedYaw) { MotionEdit.RotationAccumulator.Reset(); }
                 return true;
             default:
                 throw new ArgumentOutOfRangeException(nameof(instruction));
@@ -328,7 +328,7 @@ public sealed partial class WorldBody {
         // A turn-around's skid aims the body at a standstill, so its shaping brakes it before the pivot.
         StartTurnAround(scratch: ref scratch);
 
-        if (m_grounded && (m_tuning.Facing is { } facing) && (TurnAroundPhaseOf(facing: in facing) == TurnAroundPhase.Skid)) {
+        if (Motion.Grounded && (m_tuning.Facing is { } facing) && (TurnAroundPhaseOf(facing: in facing) == TurnAroundPhase.Skid)) {
             scratch.TargetVelocity = FixedVector3.Zero;
         }
     }
@@ -440,7 +440,7 @@ public sealed partial class WorldBody {
     // The presentation-side Tait-Bryan readback of the orientation FromYawPitchRoll built: the float echo of
     // body.where, never a value that re-enters state.
     private (float Yaw, float Pitch, float Roll) EulerRadians() =>
-        VectorFunctions.EulerOf(attitude: m_orientation.ToQuaternion());
+        VectorFunctions.EulerOf(attitude: PoseSection.Orientation.ToQuaternion());
     private void ExecutePhaseOperation(BodyMotionOp op, ref BodyMotionScratch scratch) {
         switch (op) {
             case BodyMotionOp.SenseNearestInCone:
@@ -642,7 +642,7 @@ public sealed partial class WorldBody {
         // scratch, references included, into the local through the runtime's bulk write barrier on every step.
         var scratch = default(BodyMotionScratch);
 
-        scratch.AttitudeUp = m_up;
+        scratch.AttitudeUp = PoseSection.Up;
         scratch.DesignationOutputs = designationOutputs;
         scratch.EffectOutputs = effectOutputs;
         scratch.EffectTargets = effectTargets;
@@ -651,22 +651,25 @@ public sealed partial class WorldBody {
         scratch.GoverningShapingRow = -1;
         scratch.Intent = intent;
         scratch.MoveSpeed = moveSpeed;
-        scratch.NextPosition = m_position;
-        scratch.Orientation = m_orientation;
-        scratch.PlanarSpeedBefore = m_planarVelocity.Length;
-        scratch.ShownOffsetBefore = m_groundLine.Offset;
+        scratch.NextPosition = PoseSection.Position;
+        scratch.Orientation = PoseSection.Orientation;
+        scratch.PlanarSpeedBefore = Motion.PlanarVelocity.Length;
+        scratch.ShownOffsetBefore = Motion.GroundLine.Offset;
         scratch.StepTicks = stepTicks;
         scratch.TurnSpeed = turnSpeed;
-        scratch.Up = m_up;
+        scratch.Up = PoseSection.Up;
 
         // Refresh the shared shaping-table recency clocks (a Recently window refills while its fact holds, decays
         // otherwise) once, before phase 0, so every phase's gate read — a frame op's turnScale, ShapeVelocity's own
         // row, ApplyMedium's vertical lane — agrees on the same tick's answer.
-        for (var slot = 0; (slot < m_motionRecency.Length); slot++) {
-            m_motionRecency[slot] = (FactHolds(fact: m_tuning.ShapingRecencyFacts[slot])
+        for (var slot = 0; (slot < m_motionRecency.Count); slot++) {
+            var clock = m_motionRecency.Read[slot];
+            var next = (FactHolds(fact: m_tuning.ShapingRecencyFacts[slot])
                 ? m_tuning.ShapingRecencyWindows[slot]
-                : m_motionRecency[slot].SubtractSaturating(right: stepTicks)
+                : clock.SubtractSaturating(right: stepTicks)
             );
+
+            if (next != clock) { m_motionRecency.Write[slot] = next; }
         }
 
         // Gate evaluation is a once-per-body, once-per-tick decision. Besides avoiding up to three repeated
@@ -714,7 +717,7 @@ public sealed partial class WorldBody {
         }
 
         var targetYaw = PlanarOffset(
-            from: m_position,
+            from: PoseSection.Position,
             to: scratch.SensorTarget.Position
         ).Yaw();
         var yawRate = (scratch.Producer!.Scalar(parameter: BodyProducerParameter.InwardGain) * FixedQ4816.WrapAngle(radians: (targetYaw - FixedYaw)));
@@ -740,7 +743,7 @@ public sealed partial class WorldBody {
             governingRow: scratch.GoverningShapingRow,
             moveSpeed: scratch.MoveSpeed
         );
-        var angularStep = m_rotationAccumulator.Integrate(
+        var angularStep = MotionEdit.RotationAccumulator.Integrate(
             ratePerSecond: new FixedVector3(
                 X: ((Role(
                     intent: in scratch.Intent,
@@ -763,30 +766,30 @@ public sealed partial class WorldBody {
             yaw: angularStep.X
         );
 
-        scratch.Orientation = (m_orientation * delta).Normalize();
+        scratch.Orientation = (PoseSection.Orientation * delta).Normalize();
     }
     private void IntegratePlanarAndVerticalVelocity(ref BodyMotionScratch scratch) {
-        scratch.Velocity = ((m_planarVelocity + (scratch.Up * (m_verticalVelocity + scratch.DirectVerticalVelocity))) + m_ballisticTangent);
-        m_directVerticalVelocity = scratch.DirectVerticalVelocity;
+        scratch.Velocity = ((Motion.PlanarVelocity + (scratch.Up * (Motion.VerticalVelocity + scratch.DirectVerticalVelocity))) + Motion.BallisticTangent);
+        MotionEdit.DirectVerticalVelocity = scratch.DirectVerticalVelocity;
         // The support search only re-aims the planar velocity along what lies below: from a body at rest it lands a
         // zero velocity, and finding nothing keeps the zero it already holds, so a resting body skips its sweeps.
-        var resting = ((m_planarVelocity == FixedVector3.Zero) && (scratch.Velocity == FixedVector3.Zero));
+        var resting = ((Motion.PlanarVelocity == FixedVector3.Zero) && (scratch.Velocity == FixedVector3.Zero));
 
-        if (!resting && m_grounded && !HoldOwnsVerticalChannel && !HoldIsMedium && (scratch.DirectVerticalVelocity <= FixedQ4816.Zero) &&
+        if (!resting && Motion.Grounded && !HoldOwnsVerticalChannel && !HoldIsMedium && (scratch.DirectVerticalVelocity <= FixedQ4816.Zero) &&
             (m_contactField is { } field) && (m_collider is not null)) {
             var contactStep = ContactStep(field: field, scratch: ref scratch);
 
-            if (FixedStepUp.TryFollowSupport(step: ref contactStep, start: in m_position, velocity: in m_planarVelocity,
-                up: in scratch.Up, distance: GroundSnap, result: out var support, standing: m_groundNormal)) {
+            if (FixedStepUp.TryFollowSupport(step: ref contactStep, start: in PoseSection.Position, velocity: in Motion.PlanarVelocity,
+                up: in scratch.Up, distance: GroundSnap, result: out var support, standing: Motion.GroundNormal)) {
                 scratch.Velocity = AlongGround(along: support.Velocity, scratch: ref scratch);
             }
         }
-        var step = m_positionAccumulator.Integrate(
+        var step = MotionEdit.PositionAccumulator.Integrate(
             elapsedTicks: scratch.StepTicks,
             ratePerSecond: scratch.Velocity
         );
 
-        scratch.NextPosition = (m_position + step);
+        scratch.NextPosition = (PoseSection.Position + step);
         IntegrateOverlay(scratch: ref scratch);
     }
     // The walk along the ground the support search aimed the planar velocity onto: at the speed the drive asks (the
@@ -807,7 +810,7 @@ public sealed partial class WorldBody {
             _ = TryLineGrade(grade: out grade, level: length, path: out path);
         }
 
-        var share = ((m_planarVelocity.Length / path) * GroundPace(grade: grade));
+        var share = ((Motion.PlanarVelocity.Length / path) * GroundPace(grade: grade));
 
         if ((share <= FixedQ4816.Zero) || (share == FixedQ4816.One)) { return along; }
 
@@ -822,7 +825,7 @@ public sealed partial class WorldBody {
             : (FixedQ4816.One - ((slope.Descend - FixedQ4816.One) * grade)))
         : FixedQ4816.One);
     private void IntegrateScratchVelocity(ref BodyMotionScratch scratch) {
-        scratch.NextPosition = (m_position + m_positionAccumulator.Integrate(
+        scratch.NextPosition = (PoseSection.Position + MotionEdit.PositionAccumulator.Integrate(
             elapsedTicks: scratch.StepTicks,
             ratePerSecond: scratch.Velocity
         ));
@@ -831,12 +834,12 @@ public sealed partial class WorldBody {
     // Keep the timed displacement inside the program's ordinary swept contact boundary. The overlay
     // retains its own integration residue and never becomes persistent locomotion velocity.
     private void IntegrateOverlay(ref BodyMotionScratch scratch) {
-        if (m_overlayRemaining == 0) { return; }
-        var ticks = Math.Min(val1: scratch.StepTicks, val2: m_overlayRemaining);
+        if (Clocks.OverlayRemainingTicks == 0) { return; }
+        var ticks = Math.Min(val1: scratch.StepTicks, val2: Clocks.OverlayRemainingTicks);
 
-        scratch.NextPosition += m_overlayAccumulator.Integrate(elapsedTicks: ticks, ratePerSecond: m_overlayVelocity);
-        m_overlayRemaining -= ticks;
-        if (m_overlayRemaining == 0) { m_overlayVelocity = default; m_overlayAccumulator.Reset(); }
+        scratch.NextPosition += MotionEdit.OverlayAccumulator.Integrate(elapsedTicks: ticks, ratePerSecond: Motion.OverlayVelocity);
+        ClocksEdit.OverlayRemainingTicks -= ticks;
+        if (Clocks.OverlayRemainingTicks == 0) { MotionEdit.OverlayVelocity = default; MotionEdit.OverlayAccumulator.Reset(); }
     }
     // A step outside the kit transaction (StepIsLocal) has no tape, timed press, script controller or owner's press, so it
     // reads no admitted script (scripts: false) and reaches no input runtime. Scripted input was admitted by the tick's
@@ -847,25 +850,29 @@ public sealed partial class WorldBody {
 
         while (
             !resolved &&
-            (m_tapeCount > 0)
+            (TapeCount > 0)
         ) {
-            ref var segment = ref m_tape[m_tapeHead];
-
-            if (!(segment.RemainingTicks > 0)) {
+            if (!(Tape.Remaining(index: 0) > 0)) {
                 DropFrontSegment();
 
                 continue;
             }
 
+            var segment = Tape.Segments[0];
+
             // Charge this whole tick against the front segment; durations were quantized upward to whole host ticks at
             // enqueue, so no fractional tail or floating accumulator exists here.
             // The tape's image reaches the body only as the input pass admitted it for its actor.
-            movement = (scripts ? AcceptedTape(segment: in segment, slot: m_tapeHead) : segment.Intent);
-            segment.RemainingTicks = segment.RemainingTicks.SubtractSaturating(right: stepTicks);
-            segment.Intent = WithoutRelative(intent: segment.Intent);
+            movement = (scripts ? AcceptedTape(segment: in segment) : segment.Intent);
+            TapeEdit.FrontSpentTicks += stepTicks;
+
+            // A relative channel's motion is the front segment's once: its first tick consumes it.
+            var stripped = WithoutRelative(intent: segment.Intent);
+
+            if (stripped != segment.Intent) { TapeEdit.Segments = Tape.Segments.SetItem(index: 0, item: (segment with { Intent = stripped })); }
             resolved = true;
 
-            if (!(segment.RemainingTicks > 0)) {
+            if (!(Tape.Remaining(index: 0) > 0)) {
                 DropFrontSegment();
             }
         }
@@ -954,7 +961,7 @@ public sealed partial class WorldBody {
     // Under the ordinary UnitY up this is exactly the .Y component every world read before the term generalized.
     private FixedQ4816 AlongUp(in FixedVector3 point) => FixedVector3.Dot(
         left: point,
-        right: m_up
+        right: PoseSection.Up
     );
     // One steering intent, dispatched per tick on whether this tick's SenseNearestInCone found a target. The roam
     // shape runs first, and only when the producer's own compiled RoamActive says the kit authored it — its
@@ -990,7 +997,7 @@ public sealed partial class WorldBody {
         // independently authorable, so zeroing one's altitude term never zeroes the other's.
         var up = ((followsVolume || m_usesLocalAttitude)
             ? FixedQ4816.Clamp(
-                value: ((preferredAltitude - AlongUp(point: m_position)) * producer.Scalar(parameter: BodyProducerParameter.ApproachAltitudeGain)),
+                value: ((preferredAltitude - AlongUp(point: PoseSection.Position)) * producer.Scalar(parameter: BodyProducerParameter.ApproachAltitudeGain)),
                 minimum: NegativeOne,
                 maximum: FixedQ4816.One
             )
@@ -1004,7 +1011,7 @@ public sealed partial class WorldBody {
             // steers the drawn attitude toward, since that Turn value never reaches the World-frame translation
             // basis (ResolveYawAttitudeAndPlanarFrame). This is what steers movement.
             var targetYaw = PlanarOffset(
-                from: m_position,
+                from: PoseSection.Position,
                 to: scratch.SensorTarget.Position
             ).Yaw();
 
@@ -1057,16 +1064,16 @@ public sealed partial class WorldBody {
         // Measured from the body's own HOME, never the world origin: a population spread over several placements
         // steers back to the ground it was activated on, instead of every roaming body converging on (0, 0).
         // A body with no home (the zero default) reads exactly as it did when the origin was the only anchor.
-        var planarX = (m_position.X - m_home.X);
-        var planarZ = (m_position.Z - m_home.Z);
+        var planarX = (PoseSection.Position.X - Motion.Home.X);
+        var planarZ = (PoseSection.Position.Z - Motion.Home.Z);
         var yawRate = (producer.Scalar(parameter: BodyProducerParameter.WeaveAmplitude) * FixedQ4816.Sin(angle: state.Phase));
         var radius = FixedQ4816.Sqrt(value: ((planarX * planarX) + (planarZ * planarZ)));
 
         if (radius > producer.Scalar(parameter: BodyProducerParameter.SoftRadius)) {
             // The bearing from the body back to its home.
             var inwardYaw = PlanarOffset(
-                from: m_position,
-                to: m_home
+                from: PoseSection.Position,
+                to: Motion.Home
             ).Yaw();
 
             yawRate += (producer.Scalar(parameter: BodyProducerParameter.InwardGain) * FixedQ4816.WrapAngle(radians: (inwardYaw - FixedYaw)));
@@ -1079,7 +1086,7 @@ public sealed partial class WorldBody {
         );
         var wave = FixedQ4816.Sin(angle: state.ActivityPhase);
         var altitudeCorrection = FixedQ4816.Clamp(
-            value: ((state.PreferredAltitude - AlongUp(point: m_position)) * producer.Scalar(parameter: BodyProducerParameter.AltitudeGain)),
+            value: ((state.PreferredAltitude - AlongUp(point: PoseSection.Position)) * producer.Scalar(parameter: BodyProducerParameter.AltitudeGain)),
             minimum: NegativeOne,
             maximum: FixedQ4816.One
         );
@@ -1148,38 +1155,38 @@ public sealed partial class WorldBody {
     // survives an authoritative reposition. The action track (held/timed lanes) is left alone: a teleport moves the
     // body, not the player's buttons.
     private void ResetVertical() {
-        m_positionAccumulator.ResetY();
-        m_grounded = CanBeGrounded;
+        MotionEdit.PositionAccumulator.ResetY();
+        MotionEdit.Grounded = CanBeGrounded;
         ResetTranslationMomentum();
 
         // A hard teleport also clears observations about the prior support/medium.
-        Array.Clear(array: m_motionRecency);
-        m_inMedium = false;
-        m_atMediumBand = false;
+        if (m_motionRecency.Read.ContainsAnyExcept(value: 0UL)) { m_motionRecency.Write.Clear(); }
+        MotionEdit.InMedium = false;
+        MotionEdit.AtMediumBand = false;
     }
     // Stops integrated locomotion without claiming a teleport, changing support facts, or cancelling timed actions.
     private void ResetTranslationMomentum() {
-        m_verticalVelocity = FixedQ4816.Zero;
-        m_directVerticalVelocity = FixedQ4816.Zero;
-        m_verticalVelocityAccumulator.Reset();
+        MotionEdit.VerticalVelocity = FixedQ4816.Zero;
+        MotionEdit.DirectVerticalVelocity = FixedQ4816.Zero;
+        MotionEdit.VerticalVelocityAccumulator.Reset();
         ClearBallisticTangent();
 
         // A teleport must not carry momentum: drop the ramped planar velocity, its accumulator carries (the
         // isotropic ramp and an anisotropic row's decomposed channels alike), the shaping table's recency clocks, and the
         // dynamics followers' own state and previous-target carries.
-        m_planarVelocity = default;
-        m_planarRampAccumulator.Reset();
-        m_driveLongAccumulator.Reset();
-        m_driveLatAccumulator.Reset();
-        m_driveResidualAccumulator.Reset();
-        m_planarFollower = default;
-        m_planarPreviousTarget = default;
-        m_planarFollowerSeeded = false;
-        m_verticalFollower = default;
-        m_verticalPreviousTarget = default;
-        m_verticalFollowerSeeded = false;
+        MotionEdit.PlanarVelocity = default;
+        MotionEdit.PlanarRampAccumulator.Reset();
+        MotionEdit.DriveLongAccumulator.Reset();
+        MotionEdit.DriveLatAccumulator.Reset();
+        MotionEdit.DriveResidualAccumulator.Reset();
+        MotionEdit.PlanarFollower = default;
+        MotionEdit.PlanarFollowerPreviousTarget = default;
+        MotionEdit.PlanarFollowerSeeded = false;
+        MotionEdit.VerticalFollower = default;
+        MotionEdit.VerticalFollowerPreviousTarget = default;
+        MotionEdit.VerticalFollowerSeeded = false;
 
-        m_mediumThrustRampAccumulator.Reset();
+        MotionEdit.MediumThrustRampAccumulator.Reset();
     }
     // The one seat-time resolve. Shared by Advance (which feeds this into the program) and EffectiveMoveSpeed
     // (which only reads it back) so the two can never compute two different answers to "what speed is this body
@@ -1221,27 +1228,27 @@ public sealed partial class WorldBody {
     private void SetUp(FixedVector3 next) {
         if (
             (next == FixedVector3.Zero) ||
-            (next == m_up)
+            (next == PoseSection.Up)
         ) {
             return;
         }
 
         var transport = FixedQuaternion.FromTo(
-            from: m_up,
+            from: PoseSection.Up,
             to: next
         );
 
-        if (!m_grounded) {
-            var ballistic = ((m_up * m_verticalVelocity) + m_ballisticTangent);
+        if (!Motion.Grounded) {
+            var ballistic = ((PoseSection.Up * Motion.VerticalVelocity) + Motion.BallisticTangent);
 
-            m_verticalVelocity = FixedVector3.Dot(
+            MotionEdit.VerticalVelocity = FixedVector3.Dot(
                 left: ballistic,
                 right: next
             );
-            m_ballisticTangent = ballistic.RejectFrom(unitAxis: next);
+            MotionEdit.BallisticTangent = ballistic.RejectFrom(unitAxis: next);
         }
 
-        m_planarVelocity = transport.Rotate(vector: m_planarVelocity);
+        MotionEdit.PlanarVelocity = transport.Rotate(vector: Motion.PlanarVelocity);
 
         // The follower's own velocity lane is an acceleration direction, not a re-derivable fact — carrying it
         // through the same transport keeps a live overshoot/anticipation curving with the surface instead of
@@ -1249,18 +1256,18 @@ public sealed partial class WorldBody {
         // The position lane is left untouched here: it already tracks m_planarVelocity (rotated above) through that
         // same re-seed, next step.
         if (m_tuning.HasDynamics) {
-            var rotatedVelocity = transport.Rotate(vector: m_planarFollower.Velocity);
+            var rotatedVelocity = transport.Rotate(vector: Motion.PlanarFollower.Velocity);
 
-            m_planarFollower = new SecondOrderState3(
-                X: m_planarFollower.X.WithVelocity(velocity: rotatedVelocity.X),
-                Y: m_planarFollower.Y.WithVelocity(velocity: rotatedVelocity.Y),
-                Z: m_planarFollower.Z.WithVelocity(velocity: rotatedVelocity.Z)
+            MotionEdit.PlanarFollower = new SecondOrderState3(
+                X: Motion.PlanarFollower.X.WithVelocity(velocity: rotatedVelocity.X),
+                Y: Motion.PlanarFollower.Y.WithVelocity(velocity: rotatedVelocity.Y),
+                Z: Motion.PlanarFollower.Z.WithVelocity(velocity: rotatedVelocity.Z)
             );
-            m_planarPreviousTarget = transport.Rotate(vector: m_planarPreviousTarget);
+            MotionEdit.PlanarFollowerPreviousTarget = transport.Rotate(vector: Motion.PlanarFollowerPreviousTarget);
         }
 
-        m_frame = (transport * m_frame).Normalize();
-        m_up = next;
+        ClocksEdit.Frame = (transport * Clocks.Frame).Normalize();
+        PoseEdit.Up = next;
     }
     // Turns the held up axis TOWARD a field-derived target, by at most one step's share of FieldUpTurnRate.
     //
@@ -1279,7 +1286,7 @@ public sealed partial class WorldBody {
     // Only the FIELD-derived axis is steered. A contact normal is a measurement of the surface underfoot, not a
     // reading of a field that can vanish, so a grounded body still adopts it exactly.
     private void SteerUp(FixedVector3 target, ulong stepTicks) => _ = SteerUpToward(
-        accumulator: ref m_upTurnAccumulator,
+        accumulator: ref ClocksEdit.UpTurnAccumulator,
         halfRate: FieldUpTurnHalfRate,
         stepTicks: stepTicks,
         target: target
@@ -1290,7 +1297,7 @@ public sealed partial class WorldBody {
         // The budget is accumulated as the HALF angle the rotor is built from, so the turn it authorizes is twice
         // halfRate and no runtime halving is needed.
         if (halfRate == FixedQ4816.Zero) {
-            var full = FixedQuaternion.FromTo(from: m_up, to: target);
+            var full = FixedQuaternion.FromTo(from: PoseSection.Up, to: target);
             SetUp(next: target);
             return full;
         }
@@ -1304,7 +1311,7 @@ public sealed partial class WorldBody {
         }
 
         var rotation = FixedQuaternion.FromTo(
-            from: m_up,
+            from: PoseSection.Up,
             to: target
         );
         // FromTo's W is cos(half the turn) and never negative, so a LARGER W is a SMALLER turn: the target is within
@@ -1336,7 +1343,7 @@ public sealed partial class WorldBody {
             Z: (axis.Z * halfSin)
         );
 
-        SetUp(next: step.Rotate(vector: m_up).Normalize());
+        SetUp(next: step.Rotate(vector: PoseSection.Up).Normalize());
 
         return step;
     }
@@ -1351,10 +1358,10 @@ public sealed partial class WorldBody {
     // longer presses the body onto a walkable surface (a gravity area turned over or across under its feet) gives the
     // axis back to the field, which steers it round while ApplyHoldGravity carries the body away along the field.
     private bool StandsBySurface() => (
-        (m_upPolicy == WorldBodyUpPolicy.SurfaceFollowing) &&
-        m_grounded &&
+        (Configuration.UpPolicy == WorldBodyUpPolicy.SurfaceFollowing) &&
+        Motion.Grounded &&
         TrySolvedGravity(acceleration: out var acceleration) &&
-        FieldHoldsOn(acceleration: acceleration, normal: m_up)
+        FieldHoldsOn(acceleration: acceleration, normal: PoseSection.Up)
     );
     // Whether a surface of this unit normal is ground under the body's solved field: the field presses the body onto it
     // within the world's walkable slope, measured from the field's own up, the axis a hold's cone is measured from. A
@@ -1370,7 +1377,7 @@ public sealed partial class WorldBody {
 
         return (
             !FieldOrients(magnitude: magnitude) ||
-            (-FixedVector3.Dot(left: acceleration, right: normal) >= (m_walkableThreshold * magnitude))
+            (-FixedVector3.Dot(left: acceleration, right: normal) >= (Configuration.WalkableThreshold * magnitude))
         );
     }
     private FixedVector3 ResolveUp(ulong stepTicks) {
@@ -1378,8 +1385,8 @@ public sealed partial class WorldBody {
         // disagree wherever a surface is not perpendicular to the field — every point of a planetoid under any second
         // attractor — and recomputing from the field each tick would flip the axis back and forth between them,
         // rotating the planar velocity one way and then the other until the body simply stops making progress.
-        if (StandsBySurface() && (m_up != FixedVector3.Zero)) {
-            return m_up;
+        if (StandsBySurface() && (PoseSection.Up != FixedVector3.Zero)) {
+            return PoseSection.Up;
         }
 
         // Airborne, the field decides: it is what the body is falling toward, and it is what the walkable test the
@@ -1391,8 +1398,8 @@ public sealed partial class WorldBody {
                 var down = acceleration.Normalize();
 
                 if (down != FixedVector3.Zero) {
-                    if (m_upNeedsReseat) {
-                        m_upNeedsReseat = false;
+                    if (Clocks.UpNeedsReseat) {
+                        ClocksEdit.UpNeedsReseat = false;
 
                         SetUp(next: -down);
                     } else {
@@ -1404,25 +1411,25 @@ public sealed partial class WorldBody {
                 }
             }
 
-            return m_up;
+            return PoseSection.Up;
         }
 
         if (
             (m_contactField is { } field) &&
             (m_collider is not null) &&
             field.TryUp(
-            position: in m_position,
+            position: in PoseSection.Position,
             up: out var up
         )
         ) {
-            if (m_upNeedsReseat) {
-                m_upNeedsReseat = false;
+            if (Clocks.UpNeedsReseat) {
+                ClocksEdit.UpNeedsReseat = false;
             }
 
             SetUp(next: up);
         }
 
-        return m_up;
+        return PoseSection.Up;
     }
     // --- The anisotropic shaping row (ResolveDriveFrame plus ShapeVelocity's across-decomposition branch). ---
 
@@ -1446,9 +1453,9 @@ public sealed partial class WorldBody {
 
         // Shaping runs after every frame op, so the one-tick-old velocity/attitude is the deterministic witness
         // available here.
-        var previousFacing = m_orientation.Rotate(vector: -FixedVector3.UnitZ);
+        var previousFacing = PoseSection.Orientation.Rotate(vector: -FixedVector3.UnitZ);
         var longitudinal = FixedVector3.Dot(
-            left: m_planarVelocity,
+            left: Motion.PlanarVelocity,
             right: previousFacing
         );
         var speed = FixedQ4816.Abs(value: longitudinal);
@@ -1499,7 +1506,7 @@ public sealed partial class WorldBody {
             ) * m_tuning.Turn.PitchRate)
             : FixedQ4816.Zero
         );
-        var angleStep = m_rotationAccumulator.Integrate(
+        var angleStep = MotionEdit.RotationAccumulator.Integrate(
             ratePerSecond: new FixedVector3(
                 X: yawRate,
                 Y: pitchRate,
@@ -1508,28 +1515,28 @@ public sealed partial class WorldBody {
             elapsedTicks: scratch.StepTicks
         );
 
-        m_yaw += angleStep.X;
-        m_drivePitch = FixedQ4816.Clamp(
-            value: (m_drivePitch + angleStep.Y),
+        PoseEdit.Yaw += angleStep.X;
+        MotionEdit.DrivePitch = FixedQ4816.Clamp(
+            value: (Motion.DrivePitch + angleStep.Y),
             minimum: -MaxDrivePitch,
             maximum: MaxDrivePitch
         );
 
-        var attitude = ((m_drivePitch == FixedQ4816.Zero)
+        var attitude = ((Motion.DrivePitch == FixedQ4816.Zero)
             ? FixedQuaternion.FromAxisAngle(
-                angle: m_yaw,
+                angle: PoseSection.Yaw,
                 axis: FixedVector3.UnitY
             )
             : FixedQuaternion.FromYawPitchRoll(
-                pitch: m_drivePitch,
+                pitch: Motion.DrivePitch,
                 roll: FixedQ4816.Zero,
-                yaw: m_yaw
+                yaw: PoseSection.Yaw
             )
         );
 
         scratch.Orientation = ((scratch.Up == FixedVector3.UnitY)
             ? attitude
-            : (m_frame * attitude)
+            : (Clocks.Frame * attitude)
         );
         scratch.Facing = scratch.Orientation.Rotate(vector: -FixedVector3.UnitZ);
         scratch.Right = scratch.Orientation.Rotate(vector: FixedVector3.UnitX);
@@ -1564,13 +1571,13 @@ public sealed partial class WorldBody {
             // its tangent instead of a fixed world direction. Identical to a hardcoded -Z/+X while up is world +Y, so
             // a flat world integrates exactly as before.
             var worldAttitude = FixedQuaternion.FromAxisAngle(
-                angle: m_yaw,
+                angle: PoseSection.Yaw,
                 axis: FixedVector3.UnitY
             );
 
             scratch.Orientation = ((scratch.Up == FixedVector3.UnitY)
                 ? worldAttitude
-                : (m_frame * worldAttitude)
+                : (Clocks.Frame * worldAttitude)
             );
             // The TRANSLATION basis is the world's own axes carried into the body's up frame, NEVER the heading
             // attitude just built. Under MotionMoveFrame.World the seat has ALREADY rotated the stick into world
@@ -1586,11 +1593,11 @@ public sealed partial class WorldBody {
             // world's axes exactly the hardcoded -Z/+X they were.
             scratch.Facing = ((scratch.Up == FixedVector3.UnitY)
                 ? -FixedVector3.UnitZ
-                : m_frame.Rotate(vector: -FixedVector3.UnitZ)
+                : Clocks.Frame.Rotate(vector: -FixedVector3.UnitZ)
             );
             scratch.Right = ((scratch.Up == FixedVector3.UnitY)
                 ? FixedVector3.UnitX
-                : m_frame.Rotate(vector: FixedVector3.UnitX)
+                : Clocks.Frame.Rotate(vector: FixedVector3.UnitX)
             );
 
             return;
@@ -1598,13 +1605,13 @@ public sealed partial class WorldBody {
 
         IntegrateYawInput(scratch: in scratch, authority: authority);
         var yawRotation = FixedQuaternion.FromAxisAngle(
-            angle: m_yaw,
+            angle: PoseSection.Yaw,
             axis: FixedVector3.UnitY
         );
 
         scratch.Orientation = ((scratch.Up == FixedVector3.UnitY)
             ? yawRotation
-            : (m_frame * yawRotation)
+            : (Clocks.Frame * yawRotation)
         );
         scratch.Facing = scratch.Orientation.Rotate(vector: -FixedVector3.UnitZ);
         scratch.Right = scratch.Orientation.Rotate(vector: FixedVector3.UnitX);
@@ -1613,7 +1620,7 @@ public sealed partial class WorldBody {
     private void IntegrateYawInput(in BodyMotionScratch scratch, FixedQ4816 authority) {
         if (HasTimedYaw) { return; }
 
-        var angleStep = m_rotationAccumulator.Integrate(
+        var angleStep = MotionEdit.RotationAccumulator.Integrate(
             ratePerSecond: new FixedVector3(
                 X: ((Role(
                     intent: in scratch.Intent,
@@ -1625,7 +1632,7 @@ public sealed partial class WorldBody {
             elapsedTicks: scratch.StepTicks
         );
 
-        m_yaw += angleStep.X;
+        PoseEdit.Yaw += angleStep.X;
     }
     private void SenseTarget(BodySensorTarget candidate, ref BodyMotionScratch scratch) {
         var producer = scratch.Producer!;
@@ -1663,8 +1670,8 @@ public sealed partial class WorldBody {
         var governingRow = scratch.GoverningShapingRow;
 
         if (governingRow < 0) {
-            m_planarVelocity = scratch.TargetVelocity;
-            scratch.Velocity = m_planarVelocity;
+            MotionEdit.PlanarVelocity = scratch.TargetVelocity;
+            scratch.Velocity = Motion.PlanarVelocity;
 
             return;
         }
@@ -1719,25 +1726,25 @@ public sealed partial class WorldBody {
         );
 
         if ((along.Instant & instant) != 0) {
-            m_planarRampAccumulator.Reset();
-            m_planarVelocity = scratch.TargetVelocity;
+            MotionEdit.PlanarRampAccumulator.Reset();
+            MotionEdit.PlanarVelocity = scratch.TargetVelocity;
         } else {
             var rate = (hasInput
                 ? along.Engage
                 : along.Release
             );
-            var maxDelta = m_planarRampAccumulator.Integrate(
+            var maxDelta = MotionEdit.PlanarRampAccumulator.Integrate(
                 elapsedTicks: scratch.StepTicks,
                 ratePerSecond: rate
             );
 
-            m_planarVelocity = FixedVector3.MoveToward(
-                current: m_planarVelocity,
+            MotionEdit.PlanarVelocity = FixedVector3.MoveToward(
+                current: Motion.PlanarVelocity,
                 maxDelta: maxDelta,
                 target: scratch.TargetVelocity
             );
         }
-        scratch.Velocity = m_planarVelocity;
+        scratch.Velocity = Motion.PlanarVelocity;
     }
     // The drive decomposition: split the carried velocity into heading-frame longitudinal/lateral/residual
     // components, converge each at its own authored rate, and recompose — the anisotropy a wheeled body's feel needs
@@ -1762,8 +1769,8 @@ public sealed partial class WorldBody {
             left: scratch.TargetVelocity,
             right: facing
         );
-        var hasAuthority = ((m_tuning.Turn.PitchRate > FixedQ4816.Zero) || m_grounded);
-        var velocity = m_planarVelocity;
+        var hasAuthority = ((m_tuning.Turn.PitchRate > FixedQ4816.Zero) || Motion.Grounded);
+        var velocity = Motion.PlanarVelocity;
         var longitudinal = FixedVector3.Dot(
             left: velocity,
             right: facing
@@ -1813,13 +1820,13 @@ public sealed partial class WorldBody {
             }
 
             if ((along.Instant & instant) != 0) {
-                m_driveLongAccumulator.Reset();
+                MotionEdit.DriveLongAccumulator.Reset();
                 longitudinal = target;
             } else {
                 longitudinal = FixedQ4816.MoveToward(
                     current: longitudinal,
                     target: target,
-                    maxDelta: m_driveLongAccumulator.Integrate(
+                    maxDelta: MotionEdit.DriveLongAccumulator.Integrate(
                         elapsedTicks: scratch.StepTicks,
                         ratePerSecond: rate
                     )
@@ -1827,15 +1834,15 @@ public sealed partial class WorldBody {
             }
 
             if (across.Instant) {
-                m_driveLatAccumulator.Reset();
-                m_driveResidualAccumulator.Reset();
+                MotionEdit.DriveLatAccumulator.Reset();
+                MotionEdit.DriveResidualAccumulator.Reset();
                 lateral = FixedQ4816.Zero;
                 residual = default;
             } else {
                 lateral = FixedQ4816.MoveToward(
                     current: lateral,
                     target: FixedQ4816.Zero,
-                    maxDelta: m_driveLatAccumulator.Integrate(
+                    maxDelta: MotionEdit.DriveLatAccumulator.Integrate(
                         elapsedTicks: scratch.StepTicks,
                         ratePerSecond: across.Lateral
                     )
@@ -1843,7 +1850,7 @@ public sealed partial class WorldBody {
                 residual = FixedVector3.MoveToward(
                     current: residual,
                     target: default,
-                    maxDelta: m_driveResidualAccumulator.Integrate(
+                    maxDelta: MotionEdit.DriveResidualAccumulator.Integrate(
                         elapsedTicks: scratch.StepTicks,
                         ratePerSecond: across.Lateral
                     )
@@ -1851,9 +1858,9 @@ public sealed partial class WorldBody {
             }
         }
 
-        m_planarVelocity = (((facing * longitudinal) + (right * lateral)) + residual);
-        scratch.Velocity = m_planarVelocity;
-        scratch.TargetVelocity = m_planarVelocity;
+        MotionEdit.PlanarVelocity = (((facing * longitudinal) + (right * lateral)) + residual);
+        scratch.Velocity = Motion.PlanarVelocity;
+        scratch.TargetVelocity = Motion.PlanarVelocity;
     }
     // What faces the body, first that applies: a faced point (the program's face counters), then a commanded facing
     // (FaceX/FaceY/FaceZ, a world-frame direction, the seat's aim or steer) whenever its planar part is nonzero — the
@@ -1925,7 +1932,7 @@ public sealed partial class WorldBody {
             return;
         }
 
-        var turn = FixedQ4816.WrapAngle(radians: (travelYaw - m_yaw));
+        var turn = FixedQ4816.WrapAngle(radians: (travelYaw - PoseSection.Yaw));
 
         if (phase == TurnAroundPhase.Pivot) {
             var stepsLeft = (((StateTimer(slot: facing.TurnAround!.Value.TimerSlot) + scratch.StepTicks) - 1UL) / scratch.StepTicks);
@@ -1953,7 +1960,7 @@ public sealed partial class WorldBody {
 
         SnapYaw(
             scratch: ref scratch,
-            yaw: FixedQ4816.WrapAngle(radians: (m_yaw + turn))
+            yaw: FixedQ4816.WrapAngle(radians: (PoseSection.Yaw + turn))
         );
     }
     // The kit's travel facing and the commanded world-frame direction's yaw (advance along −Z, strafe along +X), when
@@ -2012,7 +2019,7 @@ public sealed partial class WorldBody {
     private void StartTurnAround(ref BodyMotionScratch scratch) {
         if (
             (m_tuning.Facing?.TurnAround is not { } around) ||
-            !m_grounded ||
+            !Motion.Grounded ||
             (StateTimer(slot: around.TimerSlot) != 0UL) ||
             (scratch.PlanarSpeedBefore < (around.Above * MotionFactor(m_tuning.Factors.Speed))) ||
             HasTimedYaw ||
@@ -2021,7 +2028,7 @@ public sealed partial class WorldBody {
             (Role(intent: in scratch.Intent, role: ChannelRole.FaceX) != FixedQ4816.Zero) ||
             (Role(intent: in scratch.Intent, role: ChannelRole.FaceZ) != FixedQ4816.Zero) ||
             !TryTravelFacing(facing: out _, scratch: in scratch, travelYaw: out var travelYaw) ||
-            (FixedQ4816.Abs(value: FixedQ4816.WrapAngle(radians: (travelYaw - m_yaw))) <= around.Beyond)
+            (FixedQ4816.Abs(value: FixedQ4816.WrapAngle(radians: (travelYaw - PoseSection.Yaw))) <= around.Beyond)
         ) {
             return;
         }
@@ -2050,9 +2057,9 @@ public sealed partial class WorldBody {
         }
 
         direction = new FixedVector3(
-            X: (StateCounter(slot: slots.X) - m_position.X),
+            X: (StateCounter(slot: slots.X) - PoseSection.Position.X),
             Y: FixedQ4816.Zero,
-            Z: (StateCounter(slot: slots.Z) - m_position.Z)
+            Z: (StateCounter(slot: slots.Z) - PoseSection.Position.Z)
         );
 
         return ((direction.X != FixedQ4816.Zero) || (direction.Z != FixedQ4816.Zero));
@@ -2078,7 +2085,7 @@ public sealed partial class WorldBody {
     private CompiledActionStateSlot[]? m_faceSlotsAgainst;
 
     private void SnapYaw(ref BodyMotionScratch scratch, FixedQ4816 yaw) {
-        m_yaw = yaw;
+        PoseEdit.Yaw = yaw;
         SnapFacing(
             scratch: ref scratch,
             yaw: yaw

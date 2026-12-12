@@ -4,17 +4,13 @@ using Puck.Physics;
 namespace Puck.World.Server;
 
 public sealed partial class WorldBody {
-    // -1 (no relationship) on the same "raw index, negative means none" terms m_affectingSubject already carries —
-    // never compared as a boolean fact, always as a population index or its absence.
-    private int m_carryingIndex = -1;
-    private int m_carriedByIndex = -1;
 
     // The one live writer of either side of a carry on this body. Each side is a body fact (Carrying, Carried) the rule
     // host's fact scan reads, and that scan passes over a sleeping body whose facts are not marked changed, so a change
     // marks them. A section or transfer restore writes the fields raw: it restores the image whole, and the population
     // re-derives every body's facts after it.
-    private void SetCarrying(int index) => SetCarryParty(index: index, side: ref m_carryingIndex);
-    private void SetCarriedBy(int index) => SetCarryParty(index: index, side: ref m_carriedByIndex);
+    private void SetCarrying(int index) => SetCarryParty(index: index, side: ref MotionEdit.Carrying);
+    private void SetCarriedBy(int index) => SetCarryParty(index: index, side: ref MotionEdit.CarriedBy);
     private void SetCarryParty(ref int side, int index) {
         if (side != index) {
             side = index;
@@ -24,8 +20,8 @@ public sealed partial class WorldBody {
 
     /// <summary>Gets the population index of the rigid body this body is currently carrying, or
     /// <see langword="null"/> when it is carrying nothing.</summary>
-    public int? Carrying => ((m_carryingIndex >= 0)
-        ? m_carryingIndex
+    public int? Carrying => ((Motion.Carrying >= 0)
+        ? Motion.Carrying
         : null
     );
 
@@ -36,8 +32,8 @@ public sealed partial class WorldBody {
     /// this body is not carried. A carried body's own <see cref="Advance"/> call is a no-op — its pose and rigid
     /// velocity are DERIVED from the carrier every tick by <see cref="FollowCarrier"/> instead, called from
     /// <see cref="WorldPopulation"/> after movement and correction passes complete.</summary>
-    public int? CarriedBy => ((m_carriedByIndex >= 0)
-        ? m_carriedByIndex
+    public int? CarriedBy => ((Motion.CarriedBy >= 0)
+        ? Motion.CarriedBy
         : null
     );
 
@@ -55,12 +51,12 @@ public sealed partial class WorldBody {
         // A sleeping target wakes, so the step its release hands it a velocity for is not slept through.
         target.WakeUp();
         target.SetCarriedBy(index: selfIndex);
-        target.m_rigidVelocity = FixedVector3.Zero;
-        target.m_angularVelocity = FixedVector3.Zero;
-        target.m_resting = false;
-        target.m_restingHoldTicks = 0UL;
+        target.MotionEdit.RigidVelocity = FixedVector3.Zero;
+        target.MotionEdit.RigidAngularVelocity = FixedVector3.Zero;
+        target.MotionEdit.RigidResting = false;
+        target.ClocksEdit.RigidRestingHoldTicks = 0UL;
         // A carried body takes no step, so a strike it held would hang in the air with its clock stopped: the carry ends it.
-        target.m_strike = target.m_strike.Ended();
+        target.MotionEdit.Strike = target.Motion.Strike.Ended();
         return true;
     }
     /// <summary>Gets what this body weighs held by a carrier, at its live <see cref="Scale"/>: a rigid body's
@@ -69,7 +65,7 @@ public sealed partial class WorldBody {
     /// authoring none.</summary>
     public FixedQ4816 CarriedMass => (IsRigid
         ? RigidMass
-        : SaturatingNonnegativeProduct(left: m_inertialMass, right: SaturatingNonnegativeProduct(left: SaturatingNonnegativeProduct(left: m_scale, right: m_scale), right: m_scale)));
+        : SaturatingNonnegativeProduct(left: m_inertialMass, right: SaturatingNonnegativeProduct(left: SaturatingNonnegativeProduct(left: PoseSection.Scale, right: PoseSection.Scale), right: PoseSection.Scale)));
     /// <summary>Returns whether this body could begin carrying <paramref name="target"/>, changing nothing: this body's
     /// kit must author a carry facet, <paramref name="target"/> must have a collider, neither body may already be a party
     /// to another carry relationship, <paramref name="target"/> must sit within the carrier's own live-scaled reach, and
@@ -94,36 +90,36 @@ public sealed partial class WorldBody {
             reason = "cannot carry itself";
             return false;
         }
-        if (m_carryingIndex >= 0) {
-            reason = $"already carrying body:{m_carryingIndex}";
+        if (Motion.Carrying >= 0) {
+            reason = $"already carrying body:{Motion.Carrying}";
             return false;
         }
-        if (m_carriedByIndex >= 0) {
-            reason = $"body:{selfIndex} is already carried by body:{m_carriedByIndex}";
+        if (Motion.CarriedBy >= 0) {
+            reason = $"body:{selfIndex} is already carried by body:{Motion.CarriedBy}";
             return false;
         }
-        if (target.m_carriedByIndex >= 0) {
-            reason = $"already carried by body:{target.m_carriedByIndex}";
+        if (target.Motion.CarriedBy >= 0) {
+            reason = $"already carried by body:{target.Motion.CarriedBy}";
             return false;
         }
-        if (target.m_carryingIndex >= 0) {
-            reason = $"body:{targetIndex} is already carrying body:{target.m_carryingIndex}";
+        if (target.Motion.Carrying >= 0) {
+            reason = $"body:{targetIndex} is already carrying body:{target.Motion.Carrying}";
             return false;
         }
 
         var scaleSquared = SaturatingNonnegativeProduct(
-            left: m_scale,
-            right: m_scale
+            left: PoseSection.Scale,
+            right: PoseSection.Scale
         );
         var scaleCubed = SaturatingNonnegativeProduct(
             left: scaleSquared,
-            right: m_scale
+            right: PoseSection.Scale
         );
         var reach = SaturatingNonnegativeProduct(
             left: carry.MaxReach,
             right: MotionFactor(m_tuning.Factors.Reach)
         );
-        var distance = (target.m_position - m_position).Length;
+        var distance = (target.PoseSection.Position - PoseSection.Position).Length;
 
         if (distance > reach) {
             reason = $"body:{targetIndex} is out of reach ({((double)distance):0.###} > {((double)reach):0.###})";
@@ -162,19 +158,19 @@ public sealed partial class WorldBody {
         }
 
         var volumes = StaticContactVolumes();
-        var probePosition = m_position;
+        var probePosition = PoseSection.Position;
         var probeVelocity = FixedVector3.Zero;
 
         var resolution = field.ResolveSweep(
-            orientation: in m_orientation,
+            orientation: in PoseSection.Orientation,
             position: ref probePosition,
-            previousPosition: in m_position,
+            previousPosition: in PoseSection.Position,
             up: FixedVector3.UnitY,
             velocity: ref probeVelocity,
             volumes: volumes
         );
 
-        return ((probePosition != m_position) || resolution.Unproved);
+        return ((probePosition != PoseSection.Position) || resolution.Unproved);
     }
 
     /// <summary>Ends this body's active carry, handing <paramref name="target"/> back to its own motion with this
@@ -190,43 +186,43 @@ public sealed partial class WorldBody {
     /// <param name="thrower">This body's identity, the thrower of a rigid target the release sends past its flight
     /// speed.</param>
     internal void EndCarry(WorldBody target, WorldStrikeOwner thrower, FixedVector3 launch = default, ulong launchTicks = 0UL) {
-        if (m_carryingIndex < 0) {
+        if (Motion.Carrying < 0) {
             return;
         }
 
         var carried = ApproximateWorldVelocity();
-        var thrown = m_orientation.Rotate(vector: launch);
+        var thrown = PoseSection.Orientation.Rotate(vector: launch);
 
         target.SetCarriedBy(index: -1);
-        target.m_angularVelocity = FixedVector3.Zero;
+        target.MotionEdit.RigidAngularVelocity = FixedVector3.Zero;
         SetCarrying(index: -1);
         // The released body moves on its own from here, with the velocity below, so it runs this step whatever it was.
         target.WakeUp();
         if (target.IsRigid) {
-            target.m_rigidVelocity = (carried + thrown);
+            target.MotionEdit.RigidVelocity = (carried + thrown);
             target.LaunchFlight(thrower: thrower);
             return;
         }
 
-        target.m_rigidVelocity = FixedVector3.Zero;
+        target.MotionEdit.RigidVelocity = FixedVector3.Zero;
         if (launchTicks == 0UL) {
             target.SplitVelocity(resetVerticalRemainder: true, velocity: (carried + thrown));
         } else {
-            var up = target.m_up;
+            var up = target.PoseSection.Up;
             var rise = (up * FixedVector3.Dot(left: thrown, right: up));
 
             target.SplitVelocity(resetVerticalRemainder: true, velocity: (carried + rise));
-            target.m_overlayVelocity = (thrown - rise);
-            target.m_overlayRemaining = launchTicks;
-            target.m_overlayAccumulator.Reset();
+            target.MotionEdit.OverlayVelocity = (thrown - rise);
+            target.ClocksEdit.OverlayRemainingTicks = launchTicks;
+            target.MotionEdit.OverlayAccumulator.Reset();
         }
-        if (target.m_verticalVelocity > FixedQ4816.Zero) { target.m_grounded = false; }
+        if (target.Motion.VerticalVelocity > FixedQ4816.Zero) { target.MotionEdit.Grounded = false; }
     }
     /// <summary>Returns the velocity a carried rigid target would leave with on a release launched by
     /// <paramref name="launch"/>, so a release is judged against the world's rigid speed ceiling before it lands.</summary>
     /// <param name="launch">The launch velocity in this body's frame, in metres a second.</param>
     /// <returns>This body's world velocity plus the launch turned by its facing.</returns>
-    internal FixedVector3 LaunchVelocity(FixedVector3 launch) => (ApproximateWorldVelocity() + m_orientation.Rotate(vector: launch));
+    internal FixedVector3 LaunchVelocity(FixedVector3 launch) => (ApproximateWorldVelocity() + PoseSection.Orientation.Rotate(vector: launch));
     /// <summary>Clears this body's own <see cref="Carrying"/> without touching any other body — the carrier-side
     /// half of an orphaned relationship's cleanup (its target went inactive, lost its rigid facet, or the mirror
     /// otherwise broke), applied by <see cref="WorldPopulation"/>'s per-tick sweep rather than
@@ -259,14 +255,14 @@ public sealed partial class WorldBody {
             return;
         }
 
-        var previousPosition = m_position;
-        var desiredPosition = (carrier.m_position + carrier.m_orientation.Rotate(vector: (carry.Offset * carrier.m_scale)));
+        var previousPosition = PoseSection.Position;
+        var desiredPosition = (carrier.PoseSection.Position + carrier.PoseSection.Orientation.Rotate(vector: (carry.Offset * carrier.PoseSection.Scale)));
         // A refused sweep is a full block for this body alone (WorldBody.SweepRefusal.cs): it stays as it was, and the
         // carrier is handed no correction, so a refusal never reaches it.
         CaptureMotion(scratch: scratch);
 
         m_sweepRefusal = ContactRefusal.None;
-        m_orientation = carrier.m_orientation;
+        PoseEdit.Orientation = carrier.PoseSection.Orientation;
 
         if (
             (m_contactField is { } field) &&
@@ -279,10 +275,10 @@ public sealed partial class WorldBody {
             var resolution = ((field is IEntityContactField entityField)
                 ? entityField.ResolveCarriedSweep(body: this, carrier: carrier,
                     previousPosition: in previousPosition, position: ref sweptPosition, velocity: ref sweptVelocity,
-                    orientation: in m_orientation, volumes: volumes, up: FixedVector3.UnitY)
+                    orientation: in PoseSection.Orientation, volumes: volumes, up: FixedVector3.UnitY)
                 : SweepContact(
                 field: field,
-                orientation: in m_orientation,
+                orientation: in PoseSection.Orientation,
                 position: ref sweptPosition,
                 previousPosition: in previousPosition,
                 up: FixedVector3.UnitY,
@@ -318,9 +314,9 @@ public sealed partial class WorldBody {
             }
         }
 
-        m_position = desiredPosition;
-        m_rigidVelocity = carrier.ApproximateWorldVelocity();
-        m_angularVelocity = FixedVector3.Zero;
+        PoseEdit.Position = desiredPosition;
+        MotionEdit.RigidVelocity = carrier.ApproximateWorldVelocity();
+        MotionEdit.RigidAngularVelocity = FixedVector3.Zero;
     }
 
     internal int EntityIndex => ((m_population is null) ? m_entityIndex : m_populationIndex);
@@ -331,15 +327,15 @@ public sealed partial class WorldBody {
         m_population?.ThrowIfPartitioned();
         if (m_sweepRefusedThisTick) { return; }
         if (ceiling > FixedQ4816.Zero) { correction = correction.ClampLength(maximum: ceiling); }
-        if (IsRigid) { ApplyAdmittedContactResponse(position: (m_position + correction), velocity: ApproximateWorldVelocity()); } else { ApplyDynamicContact(correction: correction); }
+        if (IsRigid) { ApplyAdmittedContactResponse(position: (PoseSection.Position + correction), velocity: ApproximateWorldVelocity()); } else { ApplyDynamicContact(correction: correction); }
     }
     internal void ApplyAdmittedContactResponse(FixedVector3 position, FixedVector3 velocity) {
         m_population?.ThrowIfPartitioned();
-        if ((position == m_position) && (velocity == ApproximateWorldVelocity())) { return; }
+        if ((position == PoseSection.Position) && (velocity == ApproximateWorldVelocity())) { return; }
         WakeUp();
-        m_position = position;
+        PoseEdit.Position = position;
         if (IsRigid) {
-            m_rigidVelocity = velocity;
+            MotionEdit.RigidVelocity = velocity;
             InvalidateRigidRest();
         } else { SplitVelocity(resetVerticalRemainder: true, velocity: velocity); }
     }

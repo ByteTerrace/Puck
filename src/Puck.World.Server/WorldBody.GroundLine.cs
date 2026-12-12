@@ -72,18 +72,12 @@ public sealed partial class WorldBody {
     // are one ground, whatever rounding their normals carry.
     private static readonly FixedQ4816 FoldBend = FixedQ4816.FromRawBits(value: (1L << (FixedQ4816.FractionBitCount - 8)));
 
-    private BodyGroundLine m_groundLine;
-    // The unit normal of the walkable ground the body stood on when its last contact phase ended, or zero when it stood
-    // on none: what the next step's walk is aimed along (FixedStepUp.TryFollowSupport) and what the ground line measures
-    // a riser against.
-    private FixedVector3 m_groundNormal;
-
     /// <summary>Gets the line the body is drawn along over a run of steps (<see cref="BodyGroundLine"/>).</summary>
-    public BodyGroundLine GroundLine => m_groundLine;
+    public BodyGroundLine GroundLine => Motion.GroundLine;
     /// <summary>Gets where a presentation draws the body's foot point: its simulated foot point moved along its up onto
     /// the line it walks (<see cref="BodyGroundLine.Offset"/>). Presentation only; contact, rules and every query read
     /// <see cref="FixedPosition"/>.</summary>
-    public FixedVector3 PresentedFixedPosition => (m_position + (m_up * m_groundLine.Offset));
+    public FixedVector3 PresentedFixedPosition => (PoseSection.Position + (PoseSection.Up * Motion.GroundLine.Offset));
     /// <summary>Gets <see cref="PresentedFixedPosition"/> for rendering.</summary>
     public Vector3 PresentedPosition => PresentedFixedPosition.ToVector3();
 
@@ -94,7 +88,7 @@ public sealed partial class WorldBody {
         var reach = FixedQ4816.Zero;
 
         foreach (var volume in ScaledColliderVolumes()) {
-            reach = FixedQ4816.Max(x: reach, y: -FixedColliderBounds.MinimumProjection(normal: -direction, orientation: in m_orientation,
+            reach = FixedQ4816.Max(x: reach, y: -FixedColliderBounds.MinimumProjection(normal: -direction, orientation: in PoseSection.Orientation,
                 position: FixedVector3.Zero, volume: in volume));
         }
         return reach;
@@ -120,14 +114,14 @@ public sealed partial class WorldBody {
     // The nosing the line runs through: the foothold the step stands level on, else the edge a grounded body's collider
     // rests on.
     private FixedVector3? StoodNosing(FixedVector3? foothold, in ContactResolution resolution) =>
-        (foothold ?? ((m_grounded && (resolution.Support is { Push.IsEdge: true } stood)) ? stood.StandPoint : null));
+        (foothold ?? ((Motion.Grounded && (resolution.Support is { Push.IsEdge: true } stood)) ? stood.StandPoint : null));
 
     private void FollowGroundLine(IContactField field, in BodyMotionScratch scratch, bool wasGrounded, in FixedVector3 startNormal, FixedVector3? nosing,
         FixedQ4816 drop) {
-        var line = m_groundLine;
+        var line = Motion.GroundLine;
         var up = scratch.Up;
         var next = scratch.NextPosition;
-        var moved = (next - m_position);
+        var moved = (next - PoseSection.Position);
         var rise = FixedVector3.Dot(left: moved, right: up);
         var across = (moved - (up * rise));
         var run = across.Length;
@@ -136,18 +130,18 @@ public sealed partial class WorldBody {
         // In the air no line is walked. The drawn body holds its height while the body rises or falls toward it, closes
         // on it along the line as walked only where the line leads toward it, and otherwise moves with it, so the gap
         // never grows. The grade stays until the gap closes, so a landing that leaves one closes it as it walks.
-        if (!wasGrounded || !m_grounded) {
+        if (!wasGrounded || !Motion.Grounded) {
             var toward = ((FixedQ4816.Sign(value: rise) == FixedQ4816.Sign(value: line.Offset)) ? FixedQ4816.Abs(value: rise) : FixedQ4816.Zero);
             var along = ((FixedQ4816.Sign(value: line.Grade) == -FixedQ4816.Sign(value: line.Offset)) ? (FixedQ4816.Abs(value: line.Grade) * run) : FixedQ4816.Zero);
             var closed = FixedQ4816.MoveToward(current: line.Offset, maxDelta: (toward + along), target: FixedQ4816.Zero);
 
-            m_groundLine = ((closed == FixedQ4816.Zero) ? default : Closing(offset: closed, grade: line.Grade));
+            MotionEdit.GroundLine = ((closed == FixedQ4816.Zero) ? default : Closing(offset: closed, grade: line.Grade));
             return;
         }
 
         var normal = ((startNormal == FixedVector3.Zero) ? up : startNormal);
         var riser = (rise + (FixedVector3.Dot(left: normal, right: across) / FixedVector3.Dot(left: normal, right: up)));
-        var heading = ((run > FixedQ4816.Zero) ? (across / run) : m_orientation.Rotate(vector: -FixedVector3.UnitZ).RejectFrom(unitAxis: up));
+        var heading = ((run > FixedQ4816.Zero) ? (across / run) : PoseSection.Orientation.Rotate(vector: -FixedVector3.UnitZ).RejectFrom(unitAxis: up));
         var footprint = FixedQ4816.Max(x: Footprint(direction: in heading), y: tolerance);
         var held = ((nosing is not null) ? FixedQ4816.Max(x: drop, y: FixedQ4816.Zero) : FixedQ4816.Zero);
 
@@ -222,7 +216,7 @@ public sealed partial class WorldBody {
         var rate = (FixedQ4816.Abs(value: line.Grade) * walked);
         var offset = FixedQ4816.MoveToward(current: line.Offset, maxDelta: (line.Anchored ? (rate + rate) : rate), target: target);
 
-        m_groundLine = (((offset == FixedQ4816.Zero) && !line.Anchored) ? default : (line with { Offset = offset }));
+        MotionEdit.GroundLine = (((offset == FixedQ4816.Zero) && !line.Anchored) ? default : (line with { Offset = offset }));
     }
 
     // Moves a pitched line on to the flight's next nosing, which the body has reached (past it and the height a foot stands
@@ -261,14 +255,14 @@ public sealed partial class WorldBody {
     private bool WalkPastFold(ref BodyContactStep step, ref BodyMotionScratch scratch, ref ContactResolution resolution, ref FixedVector3? foothold,
         ref FixedQ4816 drop, in FixedVector3 intended, in ContactUncertainty uncertain, in BodyGroundLine lineBefore) {
         var up = scratch.Up;
-        var first = m_groundNormal;
+        var first = Motion.GroundNormal;
         var second = resolution.GroundNormal;
         var firstUp = FixedVector3.Dot(left: first, right: up);
         var secondUp = FixedVector3.Dot(left: second, right: up);
 
         if ((firstUp <= FixedQ4816.Zero) || (secondUp <= FixedQ4816.Zero)) { return false; }
 
-        var moved = (scratch.NextPosition - m_position);
+        var moved = (scratch.NextPosition - PoseSection.Position);
         var rise = FixedVector3.Dot(left: moved, right: up);
         var across = (moved - (up * rise));
         var run = across.Length;
@@ -281,17 +275,17 @@ public sealed partial class WorldBody {
         var began = (-FixedVector3.Dot(left: first, right: heading) / firstUp);
         var standing = (-FixedVector3.Dot(left: second, right: heading) / secondUp);
         var firstSlope = lineBefore.WalkSlope(ground: began);
-        var secondSlope = m_groundLine.WalkSlope(ground: standing);
+        var secondSlope = Motion.GroundLine.WalkSlope(ground: standing);
         var bend = (firstSlope - secondSlope);
 
         if (FixedQ4816.Abs(value: bend) <= FoldBend) { return false; }
 
         // Where a line is one of the grounds, the step's rise is where the body is drawn on it.
-        var shown = (((firstSlope != began) || (secondSlope != standing)) ? (rise + (m_groundLine.Offset - lineBefore.Offset)) : rise);
+        var shown = (((firstSlope != began) || (secondSlope != standing)) ? (rise + (Motion.GroundLine.Offset - lineBefore.Offset)) : rise);
         var fold = ((shown - (secondSlope * run)) / bend);
         var firstSecant = new FixedVector2(X: FixedQ4816.One, Y: firstSlope).Length;
         var secondSecant = new FixedVector2(X: FixedQ4816.One, Y: secondSlope).Length;
-        var ground = ((intended - m_position).RejectFrom(unitAxis: up).Length * firstSecant);
+        var ground = ((intended - PoseSection.Position).RejectFrom(unitAxis: up).Length * firstSecant);
         var toFold = (fold * firstSecant);
         var firstPace = GroundPace(grade: (firstSlope / firstSecant));
 
@@ -328,8 +322,8 @@ public sealed partial class WorldBody {
     // How far a flight the body walks down falls at its pitch over the planar run of a step ending at next: what a ground
     // snap reaches beyond the kit's own, since over a stair the walk stays level where down a ramp it follows the slope.
     private FixedQ4816 PitchFall(in FixedVector3 next, in FixedVector3 up) =>
-        ((m_groundLine.Pitched && (m_groundLine.Grade < FixedQ4816.Zero))
-            ? (-m_groundLine.Grade * (next - m_position).RejectFrom(unitAxis: up).Length)
+        ((Motion.GroundLine.Pitched && (Motion.GroundLine.Grade < FixedQ4816.Zero))
+            ? (-Motion.GroundLine.Grade * (next - PoseSection.Position).RejectFrom(unitAxis: up).Length)
             : FixedQ4816.Zero);
 
     // The walk's path length and grade along a level support, read off the line the body walks: a flight is walked as a
@@ -337,14 +331,14 @@ public sealed partial class WorldBody {
     private bool TryLineGrade(FixedQ4816 level, out FixedQ4816 path, out FixedQ4816 grade) {
         path = level;
         grade = FixedQ4816.Zero;
-        if (!m_groundLine.Grades) {
+        if (!Motion.GroundLine.Grades) {
             return false;
         }
 
-        var secant = new FixedVector2(X: FixedQ4816.One, Y: m_groundLine.Grade).Length;
+        var secant = new FixedVector2(X: FixedQ4816.One, Y: Motion.GroundLine.Grade).Length;
 
         path = (level * secant);
-        grade = (m_groundLine.Grade / secant);
+        grade = (Motion.GroundLine.Grade / secant);
         return true;
     }
 }

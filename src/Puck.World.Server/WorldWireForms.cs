@@ -21,6 +21,13 @@ using Puck.World.Server;
 [assembly: WireLeaf(typeof(GrantSubject), typeof(WorldGrantWire), nameof(WorldGrantWire.WriteSubject), nameof(WorldGrantWire.ReadSubject), nameof(WorldGrantWire.SubjectSize), WorldGrantWire.SubjectMinimumBytes)]
 [assembly: WireLeaf(typeof(WorldIdentityProjection), typeof(WorldIdentityProjectionWire), nameof(WorldIdentityProjectionWire.Write), nameof(WorldIdentityProjectionWire.Read), nameof(WorldIdentityProjectionWire.Size), WorldIdentityProjectionWire.MinimumBytes)]
 [assembly: WireShape(typeof(FixedTetherConstraintState))]
+// A body section's live integrators, followers and tether: the section is their one store, so it holds them as the
+// step runs them and their wire forms are their remainders and raws.
+[assembly: WireLeaf(typeof(Puck.Maths.FixedRateAccumulator), typeof(WorldBodySectionWire), nameof(WorldBodySectionWire.WriteRate), nameof(WorldBodySectionWire.ReadRate), nameof(WorldBodySectionWire.RateSize), WorldBodySectionWire.RateBytes)]
+[assembly: WireLeaf(typeof(Puck.Maths.FixedVector3RateAccumulator), typeof(WorldBodySectionWire), nameof(WorldBodySectionWire.WriteVectorRate), nameof(WorldBodySectionWire.ReadVectorRate), nameof(WorldBodySectionWire.VectorRateSize), WorldBodySectionWire.VectorRateBytes)]
+[assembly: WireLeaf(typeof(FixedTetherConstraint), typeof(WorldBodySectionWire), nameof(WorldBodySectionWire.WriteTether), nameof(WorldBodySectionWire.ReadTether), nameof(WorldBodySectionWire.TetherSize), WorldBodySectionWire.TetherBytes)]
+[assembly: WireShape(typeof(Puck.Maths.SecondOrderState))]
+[assembly: WireShape(typeof(Puck.Maths.SecondOrderState3))]
 [assembly: WireShape(typeof(Puck.Physics.Fields.FieldLattice.Checkpoint))]
 [assembly: WireShapeMember(typeof(Puck.Physics.Fields.FieldLattice.Checkpoint), nameof(Puck.Physics.Fields.FieldLattice.Checkpoint.Raw), Cap = WorldFieldCapacity.MaxFields, ElementCap = WorldFieldCapacity.MaxCells)]
 [assembly: WireShape(typeof(FixedNetState), Cap = (WorldPlacementNet.MaxNodesPerEdge * WorldPlacementNet.MaxNodesPerEdge))]

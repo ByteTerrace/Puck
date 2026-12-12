@@ -20,16 +20,16 @@ public sealed partial class WorldBody {
     private void ConstrainFlockLocomotion(ref BodyMotionScratch scratch) {
         if (
             (m_flockMovementDomain is not { } domain) ||
-            (scratch.NextPosition == m_position)
+            (scratch.NextPosition == PoseSection.Position)
         ) { return; }
         FlockMotionChecked = true;
         if (domain.AdmitsLocomotion(
-            from: m_position,
+            from: PoseSection.Position,
             to: scratch.NextPosition
         )) { return; }
         FlockMotionRefused = true;
-        scratch.NextPosition = m_position;
-        m_positionAccumulator.Reset();
+        scratch.NextPosition = PoseSection.Position;
+        MotionEdit.PositionAccumulator.Reset();
         ResetTranslationMomentum();
     }
     private void ProduceFlockIntent(ref BodyMotionScratch scratch) {
@@ -41,27 +41,27 @@ public sealed partial class WorldBody {
         if (m_usesLocalTargetVelocity) {
             facing = (m_tuning.MoveFrame.SubmitsWorldAxes()
                 ? -FixedVector3.UnitZ
-                : m_orientation.Rotate(vector: -FixedVector3.UnitZ)
+                : PoseSection.Orientation.Rotate(vector: -FixedVector3.UnitZ)
             );
             right = (m_tuning.MoveFrame.SubmitsWorldAxes()
                 ? FixedVector3.UnitX
-                : m_orientation.Rotate(vector: FixedVector3.UnitX)
+                : PoseSection.Orientation.Rotate(vector: FixedVector3.UnitX)
             );
             up = (m_tuning.MoveFrame.SubmitsWorldAxes()
                 ? FixedVector3.UnitY
-                : m_orientation.Rotate(vector: FixedVector3.UnitY)
+                : PoseSection.Orientation.Rotate(vector: FixedVector3.UnitY)
             );
         } else {
             // The same transported translation basis ResolveYawAttitudeAndPlanarFrame consumes. A producer's
             // preference is in world axes; a World-frame kit on a wall still consumes its transported tangent axes.
             var basis = (m_tuning.MoveFrame.SubmitsWorldAxes()
-                ? m_frame
-                : m_orientation
+                ? Clocks.Frame
+                : PoseSection.Orientation
             );
 
             facing = basis.Rotate(vector: -FixedVector3.UnitZ);
             right = basis.Rotate(vector: FixedVector3.UnitX);
-            up = m_up;
+            up = PoseSection.Up;
         }
         scratch.Intent = m_roleOrdinals.Intent(
             moveAdvance: FixedVector3.Dot(

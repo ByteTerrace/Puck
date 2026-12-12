@@ -68,9 +68,6 @@ public sealed partial class WorldBody {
     // The persistent solver view TwoBodyHandle() maintains — allocated once, mutated in place every call, so steady-state
     // rigid contact allocates nothing.
     private FixedRigidBody? m_rigidHandle;
-    // The world's contact skin (SetContactConfiguration) and the one inset volume StaticContactVolumes rewrites and hands
-    // out, owned by this body so a partition's steps never share it.
-    private FixedQ4816 m_contactSkin;
     private readonly FixedBodyColliderVolume[] m_staticContactVolume = new FixedBodyColliderVolume[1];
     // The step the rigid solve is preparing: its engine ticks (zero when no step is prepared) and the body's state at its
     // start, which a refused sweep restores.
@@ -87,15 +84,15 @@ public sealed partial class WorldBody {
     /// solve advances instead of a locomotion motion program.</summary>
     public bool IsRigid => (m_rigid is not null);
     /// <summary>Gets the rigid body's current world-space linear velocity. Zero for a locomotion kit.</summary>
-    public FixedVector3 RigidVelocity => m_rigidVelocity;
+    public FixedVector3 RigidVelocity => Motion.RigidVelocity;
     /// <summary>Gets the rigid body's current world-space angular velocity. Zero for a locomotion kit.</summary>
-    public FixedVector3 RigidAngularVelocity => m_angularVelocity;
+    public FixedVector3 RigidAngularVelocity => Motion.RigidAngularVelocity;
     /// <summary>Gets whether the rigid solver has latched this body to rest. Always <see langword="false"/> for a
     /// locomotion kit.</summary>
-    public bool Resting => m_resting;
+    public bool Resting => Motion.RigidResting;
     /// <summary>Gets the elapsed engine ticks this body has spent under the rest thresholds so far — zero the
     /// instant it wakes, latched at <see cref="Resting"/>'s own hold window once it closes.</summary>
-    public ulong RigidRestingHoldTicks => m_restingHoldTicks;
+    public ulong RigidRestingHoldTicks => Clocks.RigidRestingHoldTicks;
 
     /// <summary>Gets whether a rigid step is prepared for this tick and not yet finished.</summary>
     internal bool RigidStepPrepared => (m_rigidStepTicks != 0UL);
@@ -151,17 +148,17 @@ public sealed partial class WorldBody {
     // consistent in direction (lighter, easier to spin) even once the exact Scale⁻³/Scale⁻⁵ magnitude no longer
     // fits.
     private FixedWorldRigid ScaleRigid(FixedWorldRigid rigid) {
-        if (m_scale == FixedQ4816.One) {
+        if (PoseSection.Scale == FixedQ4816.One) {
             return rigid;
         }
 
         var scaleSquared = SaturatingNonnegativeProduct(
-            left: m_scale,
-            right: m_scale
+            left: PoseSection.Scale,
+            right: PoseSection.Scale
         );
         var scaleCubed = SaturatingNonnegativeProduct(
             left: scaleSquared,
-            right: m_scale
+            right: PoseSection.Scale
         );
 
         // inverseScale^3 / inverseScale^5 are built by INVERTING SCALE ITSELF ONCE and then multiplying that
@@ -174,7 +171,7 @@ public sealed partial class WorldBody {
         // non-positive Scale; a power overflow saturates upward, preserving the inverse quantity's direction before
         // ScaleRaw applies its solver-safe ceiling.
         var inverseScale = (FusedArithmetic.TryScaledReciprocal(
-            value: m_scale.Value,
+            value: PoseSection.Scale.Value,
             fractionBitsIn: FixedQ4816.FractionBitCount,
             fractionBitsOut: FixedQ4816.FractionBitCount,
             result: out var inverseScaleRaw
@@ -219,9 +216,9 @@ public sealed partial class WorldBody {
             fractionBits: FixedWorldRigid.Scales.InverseInertia,
             factorRaw: inverseScaleFifth
         ),
-            CenterOffset = (rigid.CenterOffset * m_scale),
-            BoundingRadius = (rigid.BoundingRadius * m_scale),
-            RollingResistance = (rigid.RollingResistance * m_scale),
+            CenterOffset = (rigid.CenterOffset * PoseSection.Scale),
+            BoundingRadius = (rigid.BoundingRadius * PoseSection.Scale),
+            RollingResistance = (rigid.RollingResistance * PoseSection.Scale),
         };
     }
 
@@ -259,8 +256,8 @@ public sealed partial class WorldBody {
     /// tumbling body this orbits away from <see cref="WorldBody.FixedPosition"/> (the root); the pose <c>body.where</c>
     /// echoes stays the root, with <c>com=</c> the read-back for this. Equal to the root for a locomotion kit.</summary>
     public FixedVector3 RigidCenterOfMass => ((m_rigid is { } rigid)
-        ? (m_position + m_orientation.Rotate(vector: ScaleRigid(rigid: rigid).CenterOffset))
-        : m_position
+        ? (PoseSection.Position + PoseSection.Orientation.Rotate(vector: ScaleRigid(rigid: rigid).CenterOffset))
+        : PoseSection.Position
     );
 
     /// <summary>Applies an instantaneous world-space impulse to this rigid body's linear velocity
@@ -285,16 +282,16 @@ public sealed partial class WorldBody {
         if (!TryProjectRigidImpulse(
             impulse: impulse,
             projected: out var candidate,
-            velocity: m_rigidVelocity,
+            velocity: Motion.RigidVelocity,
             velocityCeiling: velocityCeiling
         )) {
             return false;
         }
 
-        m_rigidVelocity = candidate;
+        MotionEdit.RigidVelocity = candidate;
         NotifyPopulationWake();
-        m_resting = false;
-        m_restingHoldTicks = 0UL;
+        MotionEdit.RigidResting = false;
+        ClocksEdit.RigidRestingHoldTicks = 0UL;
         LaunchFlight(thrower: thrower);
         return true;
     }
@@ -415,7 +412,7 @@ public sealed partial class WorldBody {
     /// A rigid body's is its rigid velocity.</summary>
     /// <returns>The body's world-space linear velocity.</returns>
     public FixedVector3 ApproximateWorldVelocity() => (IsRigid
-        ? m_rigidVelocity
+        ? Motion.RigidVelocity
         : ComposedVelocity()
     );
 
@@ -431,7 +428,7 @@ public sealed partial class WorldBody {
     internal FixedRigidBody TwoBodyHandle() {
         var handle = (m_rigidHandle ??= new FixedRigidBody());
 
-        handle.Orientation = m_orientation;
+        handle.Orientation = PoseSection.Orientation;
 
         // A body whose sweep was refused this tick is immovable until the tick ends: its partner meets it as static.
         if (m_sweepRefusedThisTick || (RigidStepPrepared && m_rigidLocalTicks == 0)) {
@@ -441,12 +438,12 @@ public sealed partial class WorldBody {
             handle.InverseInertiaXX = 0L;
             handle.InverseInertiaYY = 0L;
             handle.InverseInertiaZZ = 0L;
-        } else if ((m_carriedByIndex < 0) && (m_rigid is { } rigid)) {
+        } else if ((Motion.CarriedBy < 0) && (m_rigid is { } rigid)) {
             var scaledRigid = ScaleRigid(rigid: rigid);
 
             var ratio = RigidStepPrepared ? m_rigidClockRatio : LocalTimeRate;
-            handle.LinearVelocity = m_rigidVelocity * ratio;
-            handle.AngularVelocity = m_angularVelocity * ratio;
+            handle.LinearVelocity = Motion.RigidVelocity * ratio;
+            handle.AngularVelocity = Motion.RigidAngularVelocity * ratio;
             handle.InverseMassRaw = ScaleRaw(scaledRigid.InverseMassRaw, FixedWorldRigid.Scales.InverseMass, ratio.Value, FixedQ4816.FractionBitCount);
             handle.InverseInertiaXX = ScaleRaw(scaledRigid.InverseInertiaXX, FixedWorldRigid.Scales.InverseInertia, ratio.Value, FixedQ4816.FractionBitCount);
             handle.InverseInertiaYY = ScaleRaw(scaledRigid.InverseInertiaYY, FixedWorldRigid.Scales.InverseInertia, ratio.Value, FixedQ4816.FractionBitCount);
@@ -503,7 +500,7 @@ public sealed partial class WorldBody {
             return ScaledColliderVolumes();
         }
 
-        m_staticContactVolume[0] = RigidWitnessVolume().Inset(depth: m_contactSkin);
+        m_staticContactVolume[0] = RigidWitnessVolume().Inset(depth: Configuration.ContactSkin);
 
         return m_staticContactVolume;
     }
@@ -513,8 +510,8 @@ public sealed partial class WorldBody {
     internal FixedRigidContactShape RigidContactShape(int id) => new(
         CenterOffset: RigidCenterOffset,
         Id: id,
-        Orientation: m_orientation,
-        Root: m_position,
+        Orientation: PoseSection.Orientation,
+        Root: PoseSection.Position,
         Volume: RigidWitnessVolume()
     );
 
@@ -522,15 +519,15 @@ public sealed partial class WorldBody {
         (FixedQ4816.FromInteger(value: unchecked((long)stepTicks)) / FixedQ4816.FromInteger(value: EngineTicksPerSecond));
     private void InvalidateRigidRest() {
         NotifyPopulationWake();
-        m_resting = false;
-        m_restingHoldTicks = 0UL;
+        MotionEdit.RigidResting = false;
+        ClocksEdit.RigidRestingHoldTicks = 0UL;
     }
     // The fastest any point of the body moves: the centre's linear speed plus the rotational speed of a point at the
     // bounding radius. The probe's guard bound and the rest latch both read this one quantity, so a long piece turning
     // slowly about its centre neither tunnels nor latches while its ends still move.
     private FixedQ4816 RigidSurfaceSpeed(FixedQ4816 boundingRadius) =>
-        (m_rigidVelocity.Length + SaturatingNonnegativeProduct(
-            left: m_angularVelocity.Length,
+        (Motion.RigidVelocity.Length + SaturatingNonnegativeProduct(
+            left: Motion.RigidAngularVelocity.Length,
             right: boundingRadius
         ));
     // A spatial rate, so the threshold scales with the body like a hold's own travel speed does: a shrunk body
@@ -540,10 +537,10 @@ public sealed partial class WorldBody {
     // Undoes everything the prepared step wrote: a refused sweep is a full block, and the body keeps the pose and
     // velocity it began the tick with (WorldBody.SweepRefusal.cs).
     private void RestoreRigidStart() {
-        m_position = m_rigidStartPosition;
-        m_orientation = m_rigidStartOrientation;
-        m_rigidVelocity = m_rigidStartVelocity;
-        m_angularVelocity = m_rigidStartAngularVelocity;
+        PoseEdit.Position = m_rigidStartPosition;
+        PoseEdit.Orientation = m_rigidStartOrientation;
+        MotionEdit.RigidVelocity = m_rigidStartVelocity;
+        MotionEdit.RigidAngularVelocity = m_rigidStartAngularVelocity;
     }
 
     /// <summary>Prepares this tick's rigid step: records the start the step restores on a refused sweep, damps both
@@ -569,18 +566,18 @@ public sealed partial class WorldBody {
         m_rigidClockRatio = new FixedQ4816((long)(((UInt128)m_rigidLocalTicks << FixedQ4816.FractionBitCount) / stepTicks));
         if (m_rigidLocalTicks != 0) { AdvanceActionState(m_rigidLocalTicks); }
         var seconds = StepSeconds(stepTicks: m_rigidLocalTicks);
-        m_rigidStartPosition = m_position;
-        m_rigidStartOrientation = m_orientation;
-        m_rigidStartVelocity = m_rigidVelocity;
-        m_rigidStartAngularVelocity = m_angularVelocity;
+        m_rigidStartPosition = PoseSection.Position;
+        m_rigidStartOrientation = PoseSection.Orientation;
+        m_rigidStartVelocity = Motion.RigidVelocity;
+        m_rigidStartAngularVelocity = Motion.RigidAngularVelocity;
         m_sweepRefusal = ContactRefusal.None;
         // Damping is authored as a per-second rate, applied as (1 - rate·dt) clamped to [0, 1] — never a flat
         // per-tick multiplier, which would decay far faster on a high-rate world than a low-rate one.
-        m_rigidVelocity *= RateDecay(
+        MotionEdit.RigidVelocity *= RateDecay(
             rate: rigid.LinearDamping,
             seconds: seconds
         );
-        m_angularVelocity *= RateDecay(
+        MotionEdit.RigidAngularVelocity *= RateDecay(
             rate: rigid.AngularDamping,
             seconds: seconds
         );
@@ -594,19 +591,19 @@ public sealed partial class WorldBody {
         // angular momentum would precess about the spin axis.
         switch (FixedGyroscopicStep.Advance(
             advanced: out var gyroscopicVelocity,
-            angularVelocity: m_angularVelocity,
+            angularVelocity: Motion.RigidAngularVelocity,
             inverseInertiaXX: rigid.InverseInertiaXX,
             inverseInertiaYY: rigid.InverseInertiaYY,
             inverseInertiaZZ: rigid.InverseInertiaZZ,
-            orientation: m_orientation,
+            orientation: PoseSection.Orientation,
             stepSeconds: seconds
         )) {
             case GyroscopicStepOutcome.Applied:
-                m_angularVelocity = gyroscopicVelocity;
+                MotionEdit.RigidAngularVelocity = gyroscopicVelocity;
                 WorldBodyWork.Process.Add(amount: 1, kind: WorldBodyWork.GyroscopicSteps);
                 break;
             case GyroscopicStepOutcome.AppliedUnrescaled:
-                m_angularVelocity = gyroscopicVelocity;
+                MotionEdit.RigidAngularVelocity = gyroscopicVelocity;
                 WorldBodyWork.Process.Add(amount: 1, kind: WorldBodyWork.GyroscopicSteps);
                 WorldBodyWork.Process.Add(amount: 1, kind: WorldBodyWork.GyroscopicRescaleSkips);
                 break;
@@ -630,12 +627,12 @@ public sealed partial class WorldBody {
 
         // The step's mean velocity: the exact displacement of a constant acceleration over the step is (v + a·dt/2)·dt.
         var velocity = (RigidStepPrepared
-            ? (m_rigidVelocity + (m_rigidAcceleration * (seconds / FixedQ4816.FromInteger(value: 2L))))
-            : m_rigidVelocity
+            ? (Motion.RigidVelocity + (m_rigidAcceleration * (seconds / FixedQ4816.FromInteger(value: 2L))))
+            : Motion.RigidVelocity
         );
 
         return SaturatingNonnegativeProduct(
-            left: (velocity.Length + SaturatingNonnegativeProduct(left: m_angularVelocity.Length, right: RigidBoundingRadius)),
+            left: (velocity.Length + SaturatingNonnegativeProduct(left: Motion.RigidAngularVelocity.Length, right: RigidBoundingRadius)),
             right: seconds
         );
     }
@@ -659,8 +656,8 @@ public sealed partial class WorldBody {
     internal RigidSurfaceProbe ProbeRigidSurface(FixedQ4816 reach, Span<RigidSurface> surfaces) {
         var seconds = StepSeconds(stepTicks: m_rigidLocalTicks);
         // The step's mean velocity: the exact displacement of a constant acceleration over the step is (v + a·dt/2)·dt.
-        var velocity = (m_rigidVelocity + (m_rigidAcceleration * (seconds / FixedQ4816.FromInteger(value: 2L))));
-        var root = m_position;
+        var velocity = (Motion.RigidVelocity + (m_rigidAcceleration * (seconds / FixedQ4816.FromInteger(value: 2L))));
+        var root = PoseSection.Position;
         var resolved = (root + (velocity * seconds));
         var predicted = resolved;
 
@@ -684,7 +681,7 @@ public sealed partial class WorldBody {
             ? field.CollectContacts(
                 destination: found,
                 margin: (travel + reach),
-                orientation: in m_orientation,
+                orientation: in PoseSection.Orientation,
                 position: in root,
                 volume: in volume
             )
@@ -732,7 +729,7 @@ public sealed partial class WorldBody {
                 }
             }
 
-            DiagnosticSupport = field.SupportWitness(contacts: found[..collected], orientation: in m_orientation, position: in root,
+            DiagnosticSupport = field.SupportWitness(contacts: found[..collected], orientation: in PoseSection.Orientation, position: in root,
                 up: FixedVector3.UnitY, volume: in volume);
 
             return new RigidSurfaceProbe(Count: count, Refused: false, ResolvedRoot: resolved);
@@ -740,7 +737,7 @@ public sealed partial class WorldBody {
 
         var resolution = SweepContact(
             field: field,
-            orientation: in m_orientation,
+            orientation: in PoseSection.Orientation,
             position: ref resolved,
             previousPosition: in root,
             up: FixedVector3.UnitY,
@@ -810,10 +807,10 @@ public sealed partial class WorldBody {
     internal bool CommitRigidStep(FixedRigidBody handle, FixedVector3 probedRoot, RigidContactPolicy policy) {
         var rigid = ScaleRigid(rigid: m_rigid!.Value);
         if (m_rigidClockRatio == FixedQ4816.Zero) { return false; }
-        var startCenter = (m_position + m_orientation.Rotate(vector: rigid.CenterOffset));
-        var orientation = (handle.DeltaRotation * m_orientation).Normalize();
+        var startCenter = (PoseSection.Position + PoseSection.Orientation.Rotate(vector: rigid.CenterOffset));
+        var orientation = (handle.DeltaRotation * PoseSection.Orientation).Normalize();
         var root = ((startCenter + handle.DeltaPosition) - orientation.Rotate(vector: rigid.CenterOffset));
-        var velocity = ToLocalVelocity(handle.LinearVelocity, m_rigidVelocity);
+        var velocity = ToLocalVelocity(handle.LinearVelocity, Motion.RigidVelocity);
         var bound = FixedQ4816.Max(
             x: (rigid.BoundingRadius * policy.SubstepTravelFraction),
             y: policy.SubstepMinimumTravel
@@ -826,7 +823,7 @@ public sealed partial class WorldBody {
         ) {
             guarded = true;
 
-            var start = m_position;
+            var start = PoseSection.Position;
             var resolution = SweepContact(
                 field: field,
                 orientation: in orientation,
@@ -845,10 +842,10 @@ public sealed partial class WorldBody {
             }
         }
 
-        m_position = root;
-        m_orientation = orientation;
-        m_rigidVelocity = velocity;
-        m_angularVelocity = ToLocalVelocity(handle.AngularVelocity, m_angularVelocity);
+        PoseEdit.Position = root;
+        PoseEdit.Orientation = orientation;
+        MotionEdit.RigidVelocity = velocity;
+        MotionEdit.RigidAngularVelocity = ToLocalVelocity(handle.AngularVelocity, Motion.RigidAngularVelocity);
         m_continuity = EntityContinuity.Continuous;
 
         return guarded;
@@ -875,7 +872,7 @@ public sealed partial class WorldBody {
 
         var rigid = ScaleRigid(rigid: authored);
 
-        m_grounded = supported;
+        MotionEdit.Grounded = supported;
         m_lastContactCount = (supported ? 1 : 0);
         m_diagnosticManifoldPoint = loadedPoint;
 
@@ -887,8 +884,8 @@ public sealed partial class WorldBody {
         }
 
         if (!supported) {
-            m_resting = false;
-            m_restingHoldTicks = 0UL;
+            MotionEdit.RigidResting = false;
+            ClocksEdit.RigidRestingHoldTicks = 0UL;
 
             return;
         }
@@ -896,19 +893,19 @@ public sealed partial class WorldBody {
         if (policy.RestHoldTicks > 0 && RigidUnderRestSpeed(boundingRadius: rigid.BoundingRadius, policy: policy)) {
             // Saturate before adding: the elapsed hold is continuation state, and a supported body can
             // remain here indefinitely (including a step larger than the remaining hold window).
-            m_restingHoldTicks = (((policy.RestHoldTicks - Math.Min(
-                val1: policy.RestHoldTicks, val2: m_restingHoldTicks)) <= stepTicks)
+            ClocksEdit.RigidRestingHoldTicks = (((policy.RestHoldTicks - Math.Min(
+                val1: policy.RestHoldTicks, val2: Clocks.RigidRestingHoldTicks)) <= stepTicks)
                 ? policy.RestHoldTicks
-                : (m_restingHoldTicks + stepTicks));
+                : (Clocks.RigidRestingHoldTicks + stepTicks));
 
-            if (m_restingHoldTicks >= policy.RestHoldTicks) {
-                m_resting = true;
-                m_rigidVelocity = FixedVector3.Zero;
-                m_angularVelocity = FixedVector3.Zero;
+            if (Clocks.RigidRestingHoldTicks >= policy.RestHoldTicks) {
+                MotionEdit.RigidResting = true;
+                MotionEdit.RigidVelocity = FixedVector3.Zero;
+                MotionEdit.RigidAngularVelocity = FixedVector3.Zero;
             }
         } else {
-            m_restingHoldTicks = 0UL;
-            m_resting = false;
+            ClocksEdit.RigidRestingHoldTicks = 0UL;
+            MotionEdit.RigidResting = false;
         }
     }
 }

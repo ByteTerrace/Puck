@@ -123,20 +123,20 @@ public sealed partial class WorldBody {
                 // hands the whole step to the population's rigid solve: it is prepared here and solved with every other
                 // rigid body once all of them have advanced (WorldPopulation.Rigid.cs). Its tick-stamped register input
                 // lands here as an ordinary step's does.
-                m_previousPosition = m_position;
+                PoseEdit.PreviousPosition = PoseSection.Position;
                 ApplyDurableInput(tick: tick);
-                if (m_carriedByIndex >= 0) { AdvanceActionState(stepTicks); }
+                if (Motion.CarriedBy >= 0) { AdvanceActionState(stepTicks); }
             }
             return false;
         }
 
         // Captured before ExecuteProgram can move m_position — the swept portal-crossing scan's segment start for this
         // step. A hard teleport between scans overwrites this separately (CommitTeleport).
-        m_previousPosition = m_position;
+        PoseEdit.PreviousPosition = PoseSection.Position;
         if (!m_inputPassSteps) {
             return false;
         }
-        start.PreviousOrientation = m_orientation;
+        start.PreviousOrientation = PoseSection.Orientation;
 
         // A refused sweep is a full block: everything this step writes from here on is undone when its contact phase
         // meets a refusal, and the outputs it emitted are withdrawn (WorldBody.SweepRefusal.cs).
@@ -175,7 +175,7 @@ public sealed partial class WorldBody {
 
     // Whether the body takes an ordinary step: it is not parked, not carried (its pose follows its carrier) and not
     // rigid (the population's solve steps it). The one test the input pass and the step both read.
-    private bool TakesOrdinaryStep => (!PopulationSleeping && (m_carriedByIndex < 0) && (m_rigid is null));
+    private bool TakesOrdinaryStep => (!PopulationSleeping && (Motion.CarriedBy < 0) && (m_rigid is null));
 
     // What the tick's input pass found (AdmitProducerObservation): the tick it ran on, and whether the body could take
     // an ordinary step then. A body resolves an intent only on a tick whose pass found it could, so it never moves on
@@ -312,12 +312,12 @@ public sealed partial class WorldBody {
             // The held-channel image is a one-tick publish, like the submitted intent: the client republishes it every
             // submission, so a missed tick reads no channels rather than a stale hold.
             if (InputImages.Held != default) { InputImagesEdit.Held = default; }
-            m_affectingSubject = -1;
+            MotionEdit.AffectingSubject = -1;
 
             UpdateSleepEligibility(
                 contactFieldVersion: contactFieldVersion,
                 hadIncomingIntent: start.HadIncomingIntent,
-                moved: ((m_position != m_previousPosition) || (m_orientation != start.PreviousOrientation)),
+                moved: ((PoseSection.Position != PoseSection.PreviousPosition) || (PoseSection.Orientation != start.PreviousOrientation)),
                 sleepAfterTicks: sleepAfterTicks,
                 stepTicks: stepTicks,
                 tick: tick
@@ -325,7 +325,7 @@ public sealed partial class WorldBody {
             inputRuntime?.CompleteKitStep(accepted: true);
         }
 
-        if ((m_position != m_previousPosition) || (m_orientation != start.PreviousOrientation)) { NotifyPopulationWake(); }
+        if ((PoseSection.Position != PoseSection.PreviousPosition) || (PoseSection.Orientation != start.PreviousOrientation)) { NotifyPopulationWake(); }
         return start.EngageEdge;
     }
 
@@ -342,8 +342,8 @@ public sealed partial class WorldBody {
     internal bool StepIsLocal {
         get {
             if (
-                !KitIsLocal || (m_tether is not null) || (m_carriedByIndex >= 0) || PopulationSleeping || (m_tapeCount != 0) ||
-                (m_pendingContinuum is not null) || InputImages.Engaged || (DurableInput.Tick != 0) ||
+                !KitIsLocal || (Motion.Tether is not null) || (Motion.CarriedBy >= 0) || PopulationSleeping || (TapeCount != 0) ||
+                (Program.PendingContinuum is not null) || InputImages.Engaged || (DurableInput.Tick != 0) ||
                 RequiresFullRateAutonomy || !RegistersRestThisStep() || HoldsScriptedPress
             ) {
                 return false;

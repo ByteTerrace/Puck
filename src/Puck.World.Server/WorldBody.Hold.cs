@@ -7,46 +7,19 @@ namespace Puck.World.Server;
 
 public sealed partial class WorldBody {
     private FixedBodyHoldList m_holds = FixedBodyHoldList.Empty;
-    private int m_holdIndex = -1;
-
-    private FixedVector3 m_holdAnchor;
-    private FixedVector3 m_holdNormal;
-
-    private FixedRateAccumulator m_holdSpendAccumulator = new(ticksPerSecond: EngineTicksPerSecond);
-    private FixedRateAccumulator m_holdRestoreAccumulator = new(ticksPerSecond: EngineTicksPerSecond);
-
-    // How long the body has stood driving into a face whose row it has not taken yet (FixedBodyHold.DriveDwellTicks).
-    private ulong m_holdDriveDwellTicks;
-
-    // The axis the body is DRAWN standing on, carried across ticks so a pull's lean is reached by turning over the
-    // body's own span rather than by snapping — see SteerAttitudeToward. Zero until the first resolve seats it.
-    private FixedVector3 m_attitudeUp;
-
-    private FixedRateAccumulator m_attitudeTurnAccumulator = new(ticksPerSecond: EngineTicksPerSecond);
-
-    // Whether this body has ever taken a Surface-bond hold — the only source of a REAL lean (m_attitudeUp diverging
-    // from ambient). A body that never does never has one to return from, so SetFreeAttitude seats the drawn axis
-    // to ambient outright instead of turning toward a target that is itself moving: a hold list authoring nothing
-    // but Free and Medium rows is otherwise a moving target the accumulator's bounded rate chases forever without
-    // ever catching, one that never wants a leaned axis to begin with.
-    private bool m_attitudeLeaned;
-
-    // The world's compiled cos(maxSlopeDegrees) — the same threshold contact resolution grounds on, so a hold and
-    // the ground it ends on cannot disagree about which faces are walkable.
-    private FixedQ4816 m_walkableThreshold = FixedQ4816.One;
 
     /// <summary>Gets the name of the hold this body currently holds, or <see langword="null"/> when nothing holds
     /// it.</summary>
     public string? HoldName => (Holding
-        ? m_holds.Names(index: m_holdIndex).Name
+        ? m_holds.Names(index: Motion.HoldIndex).Name
         : null
     );
     /// <summary>Gets the surface normal of the current hold, or <see cref="FixedVector3.Zero"/> when nothing holds
     /// the body or its hold bonds to no surface.</summary>
-    public FixedVector3 HoldNormal => m_holdNormal;
+    public FixedVector3 HoldNormal => Motion.HoldNormal;
     /// <summary>Gets the surface point the current hold is anchored to, or <see cref="FixedVector3.Zero"/> when
     /// nothing holds the body or its hold bonds to no surface.</summary>
-    public FixedVector3 HoldAnchor => m_holdAnchor;
+    public FixedVector3 HoldAnchor => Motion.HoldAnchor;
     /// <summary>Gets the value left in the state slot the current hold spends, or <see langword="null"/> when
     /// nothing holds the body or its hold spends nothing.</summary>
     public FixedQ4816? HoldSpendRemaining {
@@ -55,7 +28,7 @@ public sealed partial class WorldBody {
                 return null;
             }
 
-            var slot = HoldSlots(index: m_holdIndex).Spend;
+            var slot = HoldSlots(index: Motion.HoldIndex).Spend;
 
             return ((slot >= 0)
                 ? StateCounter(slot: slot)
@@ -68,7 +41,7 @@ public sealed partial class WorldBody {
     /// normal must clear to read as ground.</summary>
     /// <param name="threshold">The compiled <c>cos(maxSlopeDegrees)</c>.</param>
     internal void SetWalkableThreshold(FixedQ4816 threshold) {
-        m_walkableThreshold = threshold;
+        ConfigurationEdit.WalkableThreshold = threshold;
     }
 
     // Where a hold's probes search from: the collider's mid-height above the body origin, so a body standing at a
@@ -84,16 +57,16 @@ public sealed partial class WorldBody {
 
             return (((volume.Kind == FixedBodyColliderKind.Capsule)
                 ? ((volume.Center.Y + volume.Endpoint.Y) / FixedQ4816.FromInteger(value: 2L))
-                : volume.Center.Y) * m_scale);
+                : volume.Center.Y) * PoseSection.Scale);
         }
     }
     private FixedQ4816 HoldStandoff => ((m_collider is { Volumes.Length: > 0 } collider)
-        ? (collider.Volumes[0].Radius * m_scale)
+        ? (collider.Volumes[0].Radius * PoseSection.Scale)
         : FixedQ4816.Zero
     );
     // The middle of the collider, which stands along the body's own up: on a round world that is the radius through
     // the body, and world +Y would put the probe inside the ground everywhere but the top.
-    private FixedVector3 HoldProbeOrigin => (m_position + (m_up * HoldProbeHeight));
+    private FixedVector3 HoldProbeOrigin => (PoseSection.Position + (PoseSection.Up * HoldProbeHeight));
     // The axis every hold cone is measured against — the direction the world's own gravity opposes, never the body's
     // own up. A row's cone says what a face is (floor, wall, ceiling), which is a fact about the world; measuring it
     // against a body already leaned onto a ceiling would read that ceiling's own floor as a ceiling.
@@ -143,9 +116,9 @@ public sealed partial class WorldBody {
     }
 
     // Whether the body holds a row: m_holdIndex names one of m_holds.
-    private bool Holding => (((uint)m_holdIndex) < ((uint)m_holds.Length));
+    private bool Holding => (((uint)Motion.HoldIndex) < ((uint)m_holds.Length));
     // The row the body holds, read in place; only while Holding.
-    private ref readonly FixedBodyHold HeldRow => ref m_holds[m_holdIndex];
+    private ref readonly FixedBodyHold HeldRow => ref m_holds[Motion.HoldIndex];
 
     // The register slots one hold row writes, resolved against this body's register file: what it spends and
     // restores, or -1 for none.
@@ -335,16 +308,16 @@ public sealed partial class WorldBody {
         }
 
         ref readonly var hold = ref HeldRow;
-        var slot = HoldSlots(index: m_holdIndex).Spend;
+        var slot = HoldSlots(index: Motion.HoldIndex).Spend;
 
         if (slot < 0) {
             return;
         }
 
-        var travel = (m_position - m_previousPosition);
+        var travel = (PoseSection.Position - PoseSection.PreviousPosition);
 
-        if (m_holdNormal != FixedVector3.Zero) {
-            travel = travel.RejectFrom(unitAxis: m_holdNormal);
+        if (Motion.HoldNormal != FixedVector3.Zero) {
+            travel = travel.RejectFrom(unitAxis: Motion.HoldNormal);
         }
 
         var rate = hold.SpendRestingPerSecond;
@@ -370,7 +343,7 @@ public sealed partial class WorldBody {
             return;
         }
 
-        var drained = m_holdSpendAccumulator.Integrate(
+        var drained = MotionEdit.HoldSpendAccumulator.Integrate(
             elapsedTicks: stepTicks,
             ratePerSecond: rate
         );
@@ -380,7 +353,7 @@ public sealed partial class WorldBody {
         }
 
         ApplyRawState(
-            reason: m_holds.Names(index: m_holdIndex).Name,
+            reason: m_holds.Names(index: Motion.HoldIndex).Name,
             requested: (StateCounter(slot: slot) - drained).Value,
             slot: slot,
             writer: "hold"
@@ -408,12 +381,12 @@ public sealed partial class WorldBody {
                 recencyLane: -1
             ))
         ) {
-            m_holdRestoreAccumulator.Reset();
+            MotionEdit.HoldRestoreAccumulator.Reset();
 
             return;
         }
 
-        var gained = m_holdRestoreAccumulator.Integrate(
+        var gained = MotionEdit.HoldRestoreAccumulator.Integrate(
             elapsedTicks: stepTicks,
             ratePerSecond: hold.RestorePerSecond
         );
@@ -436,7 +409,7 @@ public sealed partial class WorldBody {
     private bool TryTrackHold(in FixedBodyHold hold, in FixedVector3 up, out FixedSurfaceAttachCandidate candidate) => TryFaceBehind(
         candidate: out candidate,
         hold: in hold,
-        normal: in m_holdNormal,
+        normal: in Motion.HoldNormal,
         origin: HoldProbeOrigin,
         up: in up
     );
@@ -528,7 +501,7 @@ public sealed partial class WorldBody {
     // Whether a held surface row has been outlived by the body simply standing: the contact resolve has stood the
     // body on something walkable and the body has stopped pulling itself along the face. A body still driving up a
     // face keeps holding it however close the ground is, which is what lets a hold be taken at a wall's foot.
-    private bool HoldOutlivedByStanding(in FixedBodyHold hold, in PlayerIntent intent) => (m_grounded && (HoldAdvance(intent: in intent, normal: in m_holdNormal, up: HoldGravityUp) <= FixedQ4816.Zero) && (hold.Bond == BodyHoldBond.Surface) && (m_holdNormal != FixedVector3.Zero) && !WalkableUnderHoldUp(normal: m_holdNormal));
+    private bool HoldOutlivedByStanding(in FixedBodyHold hold, in PlayerIntent intent) => (Motion.Grounded && (HoldAdvance(intent: in intent, normal: in Motion.HoldNormal, up: HoldGravityUp) <= FixedQ4816.Zero) && (hold.Bond == BodyHoldBond.Surface) && (Motion.HoldNormal != FixedVector3.Zero) && !WalkableUnderHoldUp(normal: Motion.HoldNormal));
     // The ResolveHold operation. What the body is actively driving into outranks what it happens to be resting on,
     // so the drive pass runs first. Otherwise the ordered list decides, first match wins, with the row already held
     // evaluated by whether its own face is still there rather than by a fresh take — so the list order is a
@@ -558,7 +531,7 @@ public sealed partial class WorldBody {
         }
 
         var up = HoldGravityUp;
-        var previousIndex = m_holdIndex;
+        var previousIndex = Motion.HoldIndex;
         var chosen = -1;
         var normal = FixedVector3.Zero;
         var anchor = FixedVector3.Zero;
@@ -593,15 +566,15 @@ public sealed partial class WorldBody {
                     // row's dwell; until then the ordinary pass stands it where it is.
                     if (
                         (index != previousIndex) &&
-                        m_grounded &&
+                        Motion.Grounded &&
                         (candidateHold.DriveDwellTicks != 0UL)
                     ) {
-                        m_holdDriveDwellTicks = Math.Min(
+                        MotionEdit.HoldDriveDwellTicks = Math.Min(
                             val1: candidateHold.DriveDwellTicks,
-                            val2: (m_holdDriveDwellTicks + scratch.StepTicks)
+                            val2: (Motion.HoldDriveDwellTicks + scratch.StepTicks)
                         );
 
-                        if (m_holdDriveDwellTicks < candidateHold.DriveDwellTicks) {
+                        if (Motion.HoldDriveDwellTicks < candidateHold.DriveDwellTicks) {
                             break;
                         }
                     }
@@ -615,7 +588,7 @@ public sealed partial class WorldBody {
             }
         }
         if (!driving || (chosen >= 0)) {
-            m_holdDriveDwellTicks = 0UL;
+            MotionEdit.HoldDriveDwellTicks = 0UL;
         }
         if (chosen < 0) {
             for (var index = 0; (index < m_holds.Length); index++) {
@@ -679,18 +652,18 @@ public sealed partial class WorldBody {
 
             }
         }
-        if (chosen != m_holdIndex) {
-            m_holdSpendAccumulator.Reset();
-            m_holdRestoreAccumulator.Reset();
+        if (chosen != Motion.HoldIndex) {
+            MotionEdit.HoldSpendAccumulator.Reset();
+            MotionEdit.HoldRestoreAccumulator.Reset();
             CarryPullMomentum(
                 next: chosen,
                 up: in up
             );
         }
 
-        m_holdAnchor = anchor;
-        m_holdIndex = chosen;
-        m_holdNormal = normal;
+        MotionEdit.HoldAnchor = anchor;
+        MotionEdit.HoldIndex = chosen;
+        MotionEdit.HoldNormal = normal;
 
         if (chosen < 0) {
             SetFreeAttitude(scratch: ref scratch);
@@ -733,18 +706,18 @@ public sealed partial class WorldBody {
         Right = (1 << 3),
     }
 
-    private bool ExclusiveTravel => m_timedMove.IsActive && m_timedMove.Motion.Exclusive;
+    private bool ExclusiveTravel => Motion.TimedMove.IsActive && Motion.TimedMove.Motion.Exclusive;
 
     // The commanded planar direction in world space, before any surface bends it: a world-framed pair is the seat's own
     // world axes carried into the body's up frame, a heading-framed pair is the body's forward and right.
     private FixedVector3 PlanarCommand(FixedQ4816 forward, FixedQ4816 strafe, in FixedQuaternion orientation) {
         var world = m_tuning.MoveFrame.SubmitsWorldAxes();
         var facing = (world
-            ? m_frame.Rotate(vector: -FixedVector3.UnitZ)
+            ? Clocks.Frame.Rotate(vector: -FixedVector3.UnitZ)
             : orientation.Rotate(vector: -FixedVector3.UnitZ)
         );
         var right = (world
-            ? m_frame.Rotate(vector: FixedVector3.UnitX)
+            ? Clocks.Frame.Rotate(vector: FixedVector3.UnitX)
             : orientation.Rotate(vector: FixedVector3.UnitX)
         );
 
@@ -772,7 +745,7 @@ public sealed partial class WorldBody {
 
         var command = PlanarCommand(
             forward: forward,
-            orientation: in m_orientation,
+            orientation: in PoseSection.Orientation,
             strafe: strafe
         );
 
@@ -820,7 +793,7 @@ public sealed partial class WorldBody {
         return FixedVector3.Dot(
             left: PlanarCommand(
                 forward: forward,
-                orientation: in m_orientation,
+                orientation: in PoseSection.Orientation,
                 strafe: strafe
             ),
             right: into
@@ -839,7 +812,7 @@ public sealed partial class WorldBody {
         }
 
         // Collider indices belong to the current field. Resolve both ends against that same field image.
-        return TryTakeHoldAlong(in hold, m_holdAnchor + normal * HoldStandoff, -normal, in up, out var previous) &&
+        return TryTakeHoldAlong(in hold, Motion.HoldAnchor + normal * HoldStandoff, -normal, in up, out var previous) &&
             previous.Source == candidate.Source && previous.ColliderIndex == candidate.ColliderIndex;
     }
     // Clip commanded travel where the current hold ends.
@@ -847,7 +820,7 @@ public sealed partial class WorldBody {
         if (
             (hold.EdgeReach <= FixedQ4816.Zero) ||
             (hold.Kind != BodyHoldKind.Pull) ||
-            (HoldTangentForward(normal: in m_holdNormal, up: in gravityUp) == FixedVector3.Zero) ||
+            (HoldTangentForward(normal: in Motion.HoldNormal, up: in gravityUp) == FixedVector3.Zero) ||
             (m_tuning.MoveFrame.SubmitsWorldAxes() && (scratch.FaceInto == FixedVector3.Zero))
         ) {
             return;
@@ -869,24 +842,24 @@ public sealed partial class WorldBody {
     private (FixedQ4816 Along, FixedQ4816 Across) HeldMotionInput(ref BodyMotionScratch scratch) {
         var (forward, strafe) = PlanarIntent(in scratch.Intent);
         var (along, across) = CommandOnFace(forward, strafe, in scratch.FaceInto, in scratch.Right);
-        if (m_overlayRemaining == 0) { return (along, across); }
-        return (along * scratch.MoveSpeed + FixedVector3.Dot(m_overlayVelocity, scratch.Facing),
-            across * scratch.MoveSpeed + FixedVector3.Dot(m_overlayVelocity, scratch.Right));
+        if (Clocks.OverlayRemainingTicks == 0) { return (along, across); }
+        return (along * scratch.MoveSpeed + FixedVector3.Dot(Motion.OverlayVelocity, scratch.Facing),
+            across * scratch.MoveSpeed + FixedVector3.Dot(Motion.OverlayVelocity, scratch.Right));
     }
 
     private FaceEdges HeldFaceEdges(in FixedBodyHold hold, in FixedVector3 gravityUp, in FixedVector3 right, FixedQ4816 along, FixedQ4816 across) {
         var edges = FaceEdges.None;
 
-        if (along > FixedQ4816.Zero && !TryFaceBehind(candidate: out _, hold: in hold, normal: in m_holdNormal,
-            origin: HoldProbeOrigin + m_up * (hold.EdgeReach * MotionFactor(m_tuning.Factors.Reach)), up: in gravityUp)) {
+        if (along > FixedQ4816.Zero && !TryFaceBehind(candidate: out _, hold: in hold, normal: in Motion.HoldNormal,
+            origin: HoldProbeOrigin + PoseSection.Up * (hold.EdgeReach * MotionFactor(m_tuning.Factors.Reach)), up: in gravityUp)) {
             edges |= FaceEdges.Up;
         } else if (
             (along < FixedQ4816.Zero) &&
             !TryFaceBehind(
             candidate: out _,
             hold: in hold,
-            normal: in m_holdNormal,
-            origin: (m_position + (m_up * (HoldStandoff / FixedQ4816.FromInteger(value: 2L)))),
+            normal: in Motion.HoldNormal,
+            origin: (PoseSection.Position + (PoseSection.Up * (HoldStandoff / FixedQ4816.FromInteger(value: 2L)))),
             up: in gravityUp
         )
         ) {
@@ -901,7 +874,7 @@ public sealed partial class WorldBody {
             if (!TryFaceBehind(
                 candidate: out _,
                 hold: in hold,
-                normal: in m_holdNormal,
+                normal: in Motion.HoldNormal,
                 origin: (HoldProbeOrigin + side),
                 up: in gravityUp
             )) {
@@ -948,8 +921,8 @@ public sealed partial class WorldBody {
             }
 
             var gravityUp = HoldGravityUp;
-            var facing = HoldTangentForward(normal: in m_holdNormal, up: in gravityUp);
-            var right = FixedVector3.Cross(left: facing, right: m_holdNormal);
+            var facing = HoldTangentForward(normal: in Motion.HoldNormal, up: in gravityUp);
+            var right = FixedVector3.Cross(left: facing, right: Motion.HoldNormal);
             var along = FixedVector3.Dot(left: direction, right: facing);
             var across = FixedVector3.Dot(left: direction, right: right);
             var edges = HeldFaceEdges(
@@ -976,14 +949,14 @@ public sealed partial class WorldBody {
 
         if (
             !HoldOwnsVerticalChannel ||
-            (m_holdNormal == FixedVector3.Zero)
+            (Motion.HoldNormal == FixedVector3.Zero)
         ) {
             return false;
         }
 
         var up = HoldGravityUp;
         var facing = HoldTangentForward(
-            normal: in m_holdNormal,
+            normal: in Motion.HoldNormal,
             up: in up
         );
 
@@ -993,7 +966,7 @@ public sealed partial class WorldBody {
         if (instruction.UseMoveDirection) {
             var right = FixedVector3.Cross(
                 left: facing,
-                right: m_holdNormal
+                right: Motion.HoldNormal
             );
             var into = FixedVector3.Zero;
 
@@ -1001,7 +974,7 @@ public sealed partial class WorldBody {
                 m_tuning.MoveFrame.SubmitsWorldAxes() &&
                 !TryFaceInto(
                 into: out into,
-                normal: in m_holdNormal,
+                normal: in Motion.HoldNormal,
                 up: in up
             )
             ) {
@@ -1024,7 +997,7 @@ public sealed partial class WorldBody {
             }
         }
 
-        var authored = orientation.Rotate(vector: instruction.Direction).RejectFrom(unitAxis: m_holdNormal);
+        var authored = orientation.Rotate(vector: instruction.Direction).RejectFrom(unitAxis: Motion.HoldNormal);
 
         direction = ((authored != FixedVector3.Zero)
             ? authored.WithLength(length: FixedQ4816.One)
@@ -1058,9 +1031,9 @@ public sealed partial class WorldBody {
             return;
         }
 
-        m_attitudeLeaned = true;
+        MotionEdit.AttitudeLeaned = true;
 
-        var normal = m_holdNormal;
+        var normal = Motion.HoldNormal;
         var leaned = (gravityUp + ((normal - gravityUp) * hold.UpLean)).Normalize();
 
         if (leaned == FixedVector3.Zero) {
@@ -1082,14 +1055,14 @@ public sealed partial class WorldBody {
 
         if (hold.Kind == BodyHoldKind.Gravity) {
             rotation = SteerUpToward(
-                accumulator: ref m_contactUpTurnAccumulator,
+                accumulator: ref ClocksEdit.ContactUpTurnAccumulator,
                 halfRate: ContactUpTurnHalfRate,
                 stepTicks: scratch.StepTicks,
                 target: leaned
             );
         }
 
-        scratch.Up = m_up;
+        scratch.Up = PoseSection.Up;
 
         // The drawn body stands on the leaned axis whether or not the solver does, and every later attitude writer
         // (the facing snap) composes about this rather than flattening it back onto the contact axis. A pull reaches
@@ -1105,7 +1078,7 @@ public sealed partial class WorldBody {
             );
         } else {
             attitude = leaned;
-            m_attitudeUp = leaned;
+            MotionEdit.AttitudeUp = leaned;
         }
 
         scratch.AttitudeUp = attitude;
@@ -1154,34 +1127,34 @@ public sealed partial class WorldBody {
         var span = HoldSpan;
 
         if (
-            (m_attitudeUp == FixedVector3.Zero) ||
-            (m_attitudeUp == target) ||
+            (Motion.AttitudeUp == FixedVector3.Zero) ||
+            (Motion.AttitudeUp == target) ||
             (span <= FixedQ4816.Zero)
         ) {
-            m_attitudeUp = target;
+            MotionEdit.AttitudeUp = target;
 
             return target;
         }
 
         // Accumulated as the HALF angle the rotor is built from, the same way the contact axis budgets its turn.
-        var budget = m_attitudeTurnAccumulator.Integrate(
+        var budget = MotionEdit.AttitudeTurnAccumulator.Integrate(
             elapsedTicks: stepTicks,
             ratePerSecond: (speed / (span * FixedQ4816.FromInteger(value: 2L)))
         );
 
         if (budget <= FixedQ4816.Zero) {
-            return m_attitudeUp;
+            return Motion.AttitudeUp;
         }
 
         var rotation = FixedQuaternion.FromTo(
-            from: m_attitudeUp,
+            from: Motion.AttitudeUp,
             to: target
         );
 
         var (halfSin, halfCos) = FixedQ4816.SinCos(angle: budget);
 
         if (rotation.W >= halfCos) {
-            m_attitudeUp = target;
+            MotionEdit.AttitudeUp = target;
 
             return target;
         }
@@ -1193,7 +1166,7 @@ public sealed partial class WorldBody {
         ).Normalize();
 
         if (axis == FixedVector3.Zero) {
-            m_attitudeUp = target;
+            MotionEdit.AttitudeUp = target;
 
             return target;
         }
@@ -1205,9 +1178,9 @@ public sealed partial class WorldBody {
             Z: (axis.Z * halfSin)
         );
 
-        m_attitudeUp = step.Rotate(vector: m_attitudeUp).Normalize();
+        MotionEdit.AttitudeUp = step.Rotate(vector: Motion.AttitudeUp).Normalize();
 
-        return m_attitudeUp;
+        return Motion.AttitudeUp;
     }
     // With a face to lean back out of (m_attitudeLeaned, set only by a Surface-bond resolve in SetHoldFrame), the
     // drawn axis returns to the contact axis at the same bounded rate it left it, recomposed about wherever it has
@@ -1217,7 +1190,7 @@ public sealed partial class WorldBody {
     // own position, and a bounded turn never quite closes on a moving target, drifting the drawn axis off the
     // ambient the ordinary frame operation already composed.
     private void SetFreeAttitude(ref BodyMotionScratch scratch) {
-        var attitude = (m_attitudeLeaned
+        var attitude = (Motion.AttitudeLeaned
             ? SteerAttitudeToward(
                 speed: scratch.MoveSpeed,
                 stepTicks: scratch.StepTicks,
@@ -1241,14 +1214,14 @@ public sealed partial class WorldBody {
 
         SnapFacing(
             scratch: ref scratch,
-            yaw: m_yaw
+            yaw: PoseSection.Yaw
         );
     }
     // The counterpart to SteerAttitudeToward's bounded turn, for a target an ordinary frame operation already
     // computed correctly: seats the drawn axis to it outright, so the next real lean (a Pull's own steer, or a
     // return through the un-gated path above) turns from the true ambient rather than a stale one.
     private FixedVector3 SeatFreeAttitude(in FixedVector3 target) {
-        m_attitudeUp = target;
+        MotionEdit.AttitudeUp = target;
 
         return target;
     }
@@ -1266,7 +1239,7 @@ public sealed partial class WorldBody {
         }
 
         var rise = FixedVector3.Dot(
-            left: m_planarVelocity,
+            left: Motion.PlanarVelocity,
             right: up
         );
 
@@ -1274,9 +1247,9 @@ public sealed partial class WorldBody {
             return;
         }
 
-        m_planarVelocity -= (up * rise);
-        m_verticalVelocity += rise;
-        m_verticalVelocityAccumulator.Reset();
+        MotionEdit.PlanarVelocity -= (up * rise);
+        MotionEdit.VerticalVelocity += rise;
+        MotionEdit.VerticalVelocityAccumulator.Reset();
     }
     // The body's drawn attitude under a hold. While the lean and the contact axis agree — every unleaned hold, and
     // every hold gravity keeps — this is the heading carried into the body's own up frame, exactly as the ordinary
@@ -1291,12 +1264,12 @@ public sealed partial class WorldBody {
         )
             ? commanded
             : FixedVector3.Zero),
-            BodyHoldForward.Velocity => m_planarVelocity,
-            BodyHoldForward.Surface => -m_holdNormal,
+            BodyHoldForward.Velocity => Motion.PlanarVelocity,
+            BodyHoldForward.Surface => -Motion.HoldNormal,
             _ => FixedVector3.Zero,
         });
 
-        if (leaned != m_up) {
+        if (leaned != PoseSection.Up) {
             var forward = ((source != FixedVector3.Zero)
                 ? source
                 : scratch.Facing
@@ -1332,7 +1305,7 @@ public sealed partial class WorldBody {
             return;
         }
         if (source != FixedVector3.Zero) {
-            var local = m_frame.Inverse().Rotate(vector: source);
+            var local = Clocks.Frame.Inverse().Rotate(vector: source);
             var planar = new FixedVector3(
                 X: local.X,
                 Y: FixedQ4816.Zero,
@@ -1340,18 +1313,18 @@ public sealed partial class WorldBody {
             );
 
             if (planar != FixedVector3.Zero) {
-                m_yaw = planar.Yaw();
+                PoseEdit.Yaw = planar.Yaw();
             }
         }
 
         var attitude = FixedQuaternion.FromAxisAngle(
-            angle: m_yaw,
+            angle: PoseSection.Yaw,
             axis: FixedVector3.UnitY
         );
 
-        scratch.Orientation = ((m_up == FixedVector3.UnitY)
+        scratch.Orientation = ((PoseSection.Up == FixedVector3.UnitY)
             ? attitude
-            : (m_frame * attitude)
+            : (Clocks.Frame * attitude)
         );
     }
     // The attitude carrying world +Y onto an up axis and world -Z onto a forward already perpendicular to it. The
@@ -1392,15 +1365,15 @@ public sealed partial class WorldBody {
         }
 
         // What the guard refuses of the command it refuses of an impulse, so a leap ends at the edge its face ends at.
-        if (scratch.FaceGuard != FaceEdges.None && m_overlayRemaining != 0UL) {
+        if (scratch.FaceGuard != FaceEdges.None && Clocks.OverlayRemainingTicks != 0UL) {
             var (leapAlong, leapAcross) = GuardFace(
-                command: (FixedVector3.Dot(left: m_overlayVelocity, right: scratch.Facing), FixedVector3.Dot(left: m_overlayVelocity, right: scratch.Right)),
+                command: (FixedVector3.Dot(left: Motion.OverlayVelocity, right: scratch.Facing), FixedVector3.Dot(left: Motion.OverlayVelocity, right: scratch.Right)),
                 guard: scratch.FaceGuard
             );
 
-            m_overlayVelocity = ((scratch.Facing * leapAlong) + (scratch.Right * leapAcross));
+            MotionEdit.OverlayVelocity = ((scratch.Facing * leapAlong) + (scratch.Right * leapAcross));
 
-            if (m_overlayVelocity == FixedVector3.Zero) {
+            if (Motion.OverlayVelocity == FixedVector3.Zero) {
                 CancelImpulse();
             }
         }
@@ -1437,9 +1410,9 @@ public sealed partial class WorldBody {
             case BodyHoldKind.Pull:
                 // Gravity is not applied while a pull holds, and the ballistic channel it would have filled is held
                 // clear so nothing accumulates across the hold. The pull itself is positional — see SeatToHold.
-                if (m_verticalVelocity != FixedQ4816.Zero) {
-                    m_verticalVelocity = FixedQ4816.Zero;
-                    m_verticalVelocityAccumulator.Reset();
+                if (Motion.VerticalVelocity != FixedQ4816.Zero) {
+                    MotionEdit.VerticalVelocity = FixedQ4816.Zero;
+                    MotionEdit.VerticalVelocityAccumulator.Reset();
                 }
                 ClearBallisticTangent();
 
@@ -1474,7 +1447,7 @@ public sealed partial class WorldBody {
     // rest fills an airborne body's ballistic tangent. The two sum to the field, so a body falls along the field
     // whatever way its up points, and a field too faint to turn the up (a tide) still moves the body as it pulls.
     private void ApplyHoldGravity(in FixedBodyHold hold, FixedQ4816 scale, ulong stepTicks) {
-        var rising = (m_verticalVelocity > FixedQ4816.Zero);
+        var rising = (Motion.VerticalVelocity > FixedQ4816.Zero);
         var gravity = (rising
             ? hold.Gravity.Rise
             : hold.Gravity.Fall
@@ -1484,11 +1457,11 @@ public sealed partial class WorldBody {
         if (TrySolvedGravity(acceleration: out var field)) {
             var along = FixedVector3.Dot(
                 left: field,
-                right: m_up
+                right: PoseSection.Up
             );
 
             gravity = -along;
-            tangent = (field - (m_up * along));
+            tangent = (field - (PoseSection.Up * along));
 
             if (
                 rising &&
@@ -1499,25 +1472,25 @@ public sealed partial class WorldBody {
             }
         }
 
-        var gravityStep = m_verticalVelocityAccumulator.Integrate(
+        var gravityStep = MotionEdit.VerticalVelocityAccumulator.Integrate(
             elapsedTicks: stepTicks,
             ratePerSecond: -((gravity * scale) * MotionFactor(m_tuning.Factors.Gravity))
         );
         var terminalVelocity = -(hold.Envelope.SinkSpeed * MotionFactor(m_tuning.Factors.Caps));
-        var acceleratedVelocity = (m_verticalVelocity + gravityStep);
+        var acceleratedVelocity = (Motion.VerticalVelocity + gravityStep);
 
         if (acceleratedVelocity < terminalVelocity) {
-            m_verticalVelocity = terminalVelocity;
-            m_verticalVelocityAccumulator.Reset();
+            MotionEdit.VerticalVelocity = terminalVelocity;
+            MotionEdit.VerticalVelocityAccumulator.Reset();
         } else {
-            m_verticalVelocity = acceleratedVelocity;
+            MotionEdit.VerticalVelocity = acceleratedVelocity;
         }
 
-        if ((gravity < FixedQ4816.Zero) && (m_verticalVelocity > FixedQ4816.Zero)) {
-            m_grounded = false;
+        if ((gravity < FixedQ4816.Zero) && (Motion.VerticalVelocity > FixedQ4816.Zero)) {
+            MotionEdit.Grounded = false;
         }
-        if (!m_grounded && (tangent != FixedVector3.Zero) && m_bodyMotionProgram.OwnsVerticalContactState) {
-            m_ballisticTangent += m_ballisticTangentAccumulator.Integrate(
+        if (!Motion.Grounded && (tangent != FixedVector3.Zero) && m_bodyMotionProgram.OwnsVerticalContactState) {
+            MotionEdit.BallisticTangent += MotionEdit.BallisticTangentAccumulator.Integrate(
                 elapsedTicks: stepTicks,
                 ratePerSecond: ((tangent * scale) * MotionFactor(m_tuning.Factors.Gravity))
             );
@@ -1526,44 +1499,44 @@ public sealed partial class WorldBody {
     // Ends the ballistic tangent where something other than the field owns the body's motion: the ground, a hold that
     // owns the vertical channel, a teleport, a move that owns the translation.
     private void ClearBallisticTangent() {
-        m_ballisticTangent = FixedVector3.Zero;
-        m_ballisticTangentAccumulator.Reset();
+        MotionEdit.BallisticTangent = FixedVector3.Zero;
+        MotionEdit.BallisticTangentAccumulator.Reset();
     }
     // A full-lift row owns the vertical channel outright, bleeding whatever it carries back toward rest at the
     // row's own Rise rate (a symmetric bleed, not the asymmetric arc) rather than integrating gravity onto it.
     private void ApplyHoldGravityDecay(in FixedBodyHold hold, ref BodyMotionScratch scratch) {
-        if (m_verticalVelocity == FixedQ4816.Zero) {
+        if (Motion.VerticalVelocity == FixedQ4816.Zero) {
             return;
         }
 
-        scratch.Velocity = scratch.Velocity with { Y = (scratch.Velocity.Y + m_verticalVelocity) };
+        scratch.Velocity = scratch.Velocity with { Y = (scratch.Velocity.Y + Motion.VerticalVelocity) };
 
-        if (m_verticalVelocity > FixedQ4816.Zero) {
-            var bleed = m_verticalVelocityAccumulator.Integrate(
+        if (Motion.VerticalVelocity > FixedQ4816.Zero) {
+            var bleed = MotionEdit.VerticalVelocityAccumulator.Integrate(
                 ratePerSecond: -(hold.Gravity.Rise * MotionFactor(m_tuning.Factors.Gravity)),
                 elapsedTicks: scratch.StepTicks
             );
-            var next = (m_verticalVelocity + bleed);
+            var next = (Motion.VerticalVelocity + bleed);
 
-            m_verticalVelocity = ((next < FixedQ4816.Zero)
+            MotionEdit.VerticalVelocity = ((next < FixedQ4816.Zero)
                 ? FixedQ4816.Zero
                 : next
             );
         } else {
-            var bleed = m_verticalVelocityAccumulator.Integrate(
+            var bleed = MotionEdit.VerticalVelocityAccumulator.Integrate(
                 ratePerSecond: (hold.Gravity.Rise * MotionFactor(m_tuning.Factors.Gravity)),
                 elapsedTicks: scratch.StepTicks
             );
-            var next = (m_verticalVelocity + bleed);
+            var next = (Motion.VerticalVelocity + bleed);
 
-            m_verticalVelocity = ((next > FixedQ4816.Zero)
+            MotionEdit.VerticalVelocity = ((next > FixedQ4816.Zero)
                 ? FixedQ4816.Zero
                 : next
             );
         }
 
-        if (m_verticalVelocity == FixedQ4816.Zero) {
-            m_verticalVelocityAccumulator.Reset();
+        if (Motion.VerticalVelocity == FixedQ4816.Zero) {
+            MotionEdit.VerticalVelocityAccumulator.Reset();
         }
     }
     // A row's own thrust, applied to every non-Medium bond: while MoveUp is non-zero, drives vertical velocity
@@ -1584,8 +1557,8 @@ public sealed partial class WorldBody {
             return;
         }
 
-        m_verticalVelocity = FixedQ4816.Zero;
-        m_verticalVelocityAccumulator.Reset();
+        MotionEdit.VerticalVelocity = FixedQ4816.Zero;
+        MotionEdit.VerticalVelocityAccumulator.Reset();
         scratch.DirectVerticalVelocity = thrust;
     }
 
@@ -1629,7 +1602,7 @@ public sealed partial class WorldBody {
 
         // Positive when the field's plane sits ahead of the body along up — the body is below the free surface.
         var displacement = (FixedVector3.Dot(
-            left: (surface.Point - m_position),
+            left: (surface.Point - PoseSection.Position),
             right: surface.Normal
         ) / alignment);
         var error = (displacement - medium.EquilibriumOffset);
@@ -1704,26 +1677,26 @@ public sealed partial class WorldBody {
             );
 
             if ((along.Instant & instant) != 0) {
-                m_mediumThrustRampAccumulator.Reset();
-                m_verticalVelocity = target;
+                MotionEdit.MediumThrustRampAccumulator.Reset();
+                MotionEdit.VerticalVelocity = target;
             } else {
                 var rate = (hasVerticalInput
                     ? along.Engage
                     : along.Release
                 );
-                var maxDelta = m_mediumThrustRampAccumulator.Integrate(
+                var maxDelta = MotionEdit.MediumThrustRampAccumulator.Integrate(
                     elapsedTicks: scratch.StepTicks,
                     ratePerSecond: rate
                 );
 
-                m_verticalVelocity = FixedQ4816.MoveToward(
-                    current: m_verticalVelocity,
+                MotionEdit.VerticalVelocity = FixedQ4816.MoveToward(
+                    current: Motion.VerticalVelocity,
                     maxDelta: maxDelta,
                     target: target
                 );
             }
         } else {
-            m_verticalVelocity = target;
+            MotionEdit.VerticalVelocity = target;
         }
 
         WriteMediumFacts(
@@ -1748,8 +1721,8 @@ public sealed partial class WorldBody {
     }
     // The two medium facts, on the same one-tick-behind terms every other body fact is published under.
     private void WriteMediumFacts(FixedQ4816 displacement, FixedQ4816 error, in FixedBodyMedium medium) {
-        m_inMedium = (displacement > FixedQ4816.Zero);
-        m_atMediumBand = (m_inMedium && (FixedQ4816.Abs(value: error) <= medium.EquilibriumOffset));
+        MotionEdit.InMedium = (displacement > FixedQ4816.Zero);
+        MotionEdit.AtMediumBand = (Motion.InMedium && (FixedQ4816.Abs(value: error) <= medium.EquilibriumOffset));
     }
 
     /// <summary>Gets a value indicating whether the current hold owns the body's vertical channel outright, so
@@ -1759,7 +1732,7 @@ public sealed partial class WorldBody {
     // Whether the current hold owns the body's heading: a row whose forward is the face it holds (BodyHoldForward.Surface)
     // faces the body into that face for as long as it holds one, so a commanded facing (a look that steers the body) and
     // a facing snap turn the camera and never the body off its face.
-    private bool HoldOwnsHeading => (Holding && (HeldRow.Forward == BodyHoldForward.Surface) && (m_holdNormal != FixedVector3.Zero));
+    private bool HoldOwnsHeading => (Holding && (HeldRow.Forward == BodyHoldForward.Surface) && (Motion.HoldNormal != FixedVector3.Zero));
 
     /// <summary>Gets a value indicating whether the current hold is a medium, whose displacement law sets the body's
     /// vertical motion. Ground following must not run under it: the snap pulls a body that leaves a floor by less than
@@ -1777,20 +1750,20 @@ public sealed partial class WorldBody {
         if (
             !Holding ||
             (HeldRow.Kind != BodyHoldKind.Pull) ||
-            (m_holdNormal == FixedVector3.Zero) ||
+            (Motion.HoldNormal == FixedVector3.Zero) ||
             ExclusiveTravel
         ) {
             return;
         }
 
         var gap = FixedVector3.Dot(
-            left: (HoldProbeOrigin - m_holdAnchor),
-            right: m_holdNormal
+            left: (HoldProbeOrigin - Motion.HoldAnchor),
+            right: Motion.HoldNormal
         );
         var error = (gap - HoldStandoff);
 
         if (error <= FixedQ4816.Zero) {
-            m_position -= (m_holdNormal * error);
+            PoseEdit.Position -= (Motion.HoldNormal * error);
 
             return;
         }
@@ -1800,7 +1773,7 @@ public sealed partial class WorldBody {
             stepTicks: stepTicks
         );
 
-        m_position -= (m_holdNormal * ((error < reach)
+        PoseEdit.Position -= (Motion.HoldNormal * ((error < reach)
             ? error
             : reach));
     }
@@ -1810,19 +1783,19 @@ public sealed partial class WorldBody {
         if (
             !Holding ||
             (HeldRow.Bond != BodyHoldBond.Surface) ||
-            (m_holdNormal == FixedVector3.Zero)
+            (Motion.HoldNormal == FixedVector3.Zero)
         ) {
             return false;
         }
 
-        return (FixedVector3.Dot(left: m_holdNormal, right: gravity.Up(body: this)) < m_walkableThreshold);
+        return (FixedVector3.Dot(left: Motion.HoldNormal, right: gravity.Up(body: this)) < Configuration.WalkableThreshold);
     }
     // Whether a face is ground by the world's walkable threshold, measured from HoldGravityUp as every hold cone is, so
     // a ceiling a turned-over field stands the body on is a floor here too.
     private bool WalkableUnderHoldUp(FixedVector3 normal) => (FixedVector3.Dot(
         left: normal,
         right: HoldGravityUp
-    ) >= m_walkableThreshold);
+    ) >= Configuration.WalkableThreshold);
     // Whether the body is holding itself up with no surface at all — the published Unsupported fact.
     private bool HoldsFree() => (Holding && (HeldRow.Bond == BodyHoldBond.Free) && (HeldRow.Lift > FixedQ4816.Zero));
     // The commanded WORLD move direction, unit length, or false when nothing is commanded. Reads the world-frame
@@ -1856,7 +1829,7 @@ public sealed partial class WorldBody {
 
             commanded = PlanarCommand(
                 forward: forward,
-                orientation: in m_orientation,
+                orientation: in PoseSection.Orientation,
                 strafe: strafe
             );
         }

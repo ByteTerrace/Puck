@@ -5,9 +5,9 @@ using Puck.World.Protocol;
 namespace Puck.World.Server;
 
 /// <summary>
-/// The digests of the sections a slot's body keeps behind no holder (its pose, motion, clocks, motion recency, tape,
-/// program and contacts, and the entry's admission, designations, producer, steering, cadence, navigation and route)
-/// together with a scoped fold's tail, cached over equal content. The step writes those sections' state directly, so
+/// The digests of the sections a slot keeps behind no holder (its body's contacts, and the entry's admission,
+/// designations, producer, steering, cadence, navigation and route) together with a scoped fold's tail, cached over
+/// equal content. The step writes those sections' state directly, so
 /// nothing says one is unchanged; instead each fold hands the memo the slot's image, and each section's holder
 /// (<see cref="Versioned{T}"/>, <see cref="VersionedArray{T}"/>, <see cref="VersionedRecord{T}"/>) or content check
 /// answers the digest it took from equal content, encoding only a section whose content moved.
@@ -20,12 +20,6 @@ namespace Puck.World.Server;
 internal sealed class WorldContinuationMemo {
     /// <summary>The sections the memo digests, one bit per <see cref="WorldContinuationSectionKind"/>.</summary>
     internal const uint Sections =
-        (1U << ((int)WorldContinuationSectionKind.Pose)) |
-        (1U << ((int)WorldContinuationSectionKind.Motion)) |
-        (1U << ((int)WorldContinuationSectionKind.Clocks)) |
-        (1U << ((int)WorldContinuationSectionKind.MotionRecency)) |
-        (1U << ((int)WorldContinuationSectionKind.Tape)) |
-        (1U << ((int)WorldContinuationSectionKind.Program)) |
         (1U << ((int)WorldContinuationSectionKind.Contacts)) |
         (1U << ((int)WorldContinuationSectionKind.Admission)) |
         (1U << ((int)WorldContinuationSectionKind.Designations)) |
@@ -37,11 +31,6 @@ internal sealed class WorldContinuationMemo {
 
     // A section with no padding between its fields compares by raw bytes; one whose bools, nullables or narrow fields
     // leave padding compares by its own equality, since a fold's view does not promise what its padding holds.
-    private readonly Versioned<BodyPoseSection> m_pose;
-    private readonly VersionedRecord<BodyMotionSection> m_motion;
-    private readonly VersionedRecord<BodyClocksSection> m_clocks;
-    private readonly VersionedArray<ulong> m_motionRecency;
-    private readonly VersionedRecord<BodyProgramSection> m_program;
     private readonly VersionedArray<WorldRigidContactSlotImage> m_contacts;
     private readonly VersionedArray<WorldTargetDesignation> m_designations;
     private readonly VersionedRecord<EntryProducerSection> m_producer;
@@ -49,10 +38,6 @@ internal sealed class WorldContinuationMemo {
     private readonly Versioned<EntryCadenceSection> m_cadence;
     private readonly VersionedRecord<EntryNavigationSection> m_navigation;
     private readonly VersionedArray<int> m_route;
-
-    private WorldTapeSegmentImage[] m_tape = [];
-    private int m_tapeCount = -1;
-    private ulong m_tapeDigest;
 
     private EntryAdmissionSection m_admission;
     private WorldAdmissionGrant[] m_admissionTemplates = [];
@@ -72,11 +57,6 @@ internal sealed class WorldContinuationMemo {
     internal WorldContinuationMemo() {
         var binding = new SlotBinding();
 
-        m_pose = new(binding: binding);
-        m_motion = new(binding: binding);
-        m_clocks = new(binding: binding);
-        m_motionRecency = new(binding: binding);
-        m_program = new(binding: binding);
         m_contacts = new(binding: binding);
         m_designations = new(binding: binding);
         m_producer = new(binding: binding);
@@ -101,11 +81,6 @@ internal sealed class WorldContinuationMemo {
     /// <param name="checkedNotes">The notes to verify cached digests against when checked mode is on.</param>
     /// <returns><see cref="Sections"/>: the sections whose digests were written.</returns>
     internal uint Digest(ref WorldPopulationEntryCheckpoint image, WireWriter writer, Span<ulong> digests, Span<SectionDigestWork> work, SlotNotes? checkedNotes = null) {
-        m_pose.Write = image.Body.Pose;
-        m_motion.Write = image.Body.Motion;
-        m_clocks.Write = image.Body.Clocks;
-        WriteIfChanged(elements: image.Body.MotionRecency.Clocks.Span, holder: m_motionRecency);
-        m_program.Write = image.Body.Program;
         WriteIfChanged(elements: image.Body.Contacts.Slots.Span, holder: m_contacts);
         WriteIfChanged(elements: image.Designations.Targets.Span, holder: m_designations);
         m_producer.Write = image.Producer;
@@ -113,33 +88,6 @@ internal sealed class WorldContinuationMemo {
         m_cadence.Write = image.Cadence;
         m_navigation.Write = image.Navigation;
         WriteIfChanged(elements: image.Route.Path.Span, holder: m_route);
-        digests[((int)WorldContinuationSectionKind.Pose)] = m_pose.Digest<ContinuationSectionCodec<BodyPoseSection>, WireWriter>(
-            work: ref work[((int)WorldContinuationSectionKind.Pose)],
-            writer: writer
-        );
-        digests[((int)WorldContinuationSectionKind.Motion)] = m_motion.Digest<ContinuationSectionCodec<BodyMotionSection>, WireWriter>(
-            work: ref work[((int)WorldContinuationSectionKind.Motion)],
-            writer: writer
-        );
-        digests[((int)WorldContinuationSectionKind.Clocks)] = m_clocks.Digest<ContinuationSectionCodec<BodyClocksSection>, WireWriter>(
-            work: ref work[((int)WorldContinuationSectionKind.Clocks)],
-            writer: writer
-        );
-        digests[((int)WorldContinuationSectionKind.MotionRecency)] = m_motionRecency.Digest<ContinuationTableCodec<BodyMotionRecencySection, ulong>, WireWriter>(
-            work: ref work[((int)WorldContinuationSectionKind.MotionRecency)],
-            writer: writer
-        );
-        digests[((int)WorldContinuationSectionKind.Tape)] = DigestTape(
-            checkedNotes: checkedNotes,
-            slot: image.Index,
-            tape: in image.Body.Tape,
-            work: ref work[((int)WorldContinuationSectionKind.Tape)],
-            writer: writer
-        );
-        digests[((int)WorldContinuationSectionKind.Program)] = m_program.Digest<ContinuationSectionCodec<BodyProgramSection>, WireWriter>(
-            work: ref work[((int)WorldContinuationSectionKind.Program)],
-            writer: writer
-        );
         digests[((int)WorldContinuationSectionKind.Contacts)] = m_contacts.Digest<ContinuationTableCodec<BodyContactsSection, WorldRigidContactSlotImage>, WireWriter>(
             work: ref work[((int)WorldContinuationSectionKind.Contacts)],
             writer: writer
@@ -202,32 +150,6 @@ internal sealed class WorldContinuationMemo {
             if (digest != fresh) {
                 checkedNotes.ReportStale(fault: $"slot {slot} tail: the cached digest {digest:X16} differs from its fresh encoding's {fresh:X16}");
                 m_tailDigest = digest = fresh;
-            }
-        }
-        return digest;
-    }
-
-    private ulong DigestTape(in BodyTapeSection tape, WireWriter writer, ref SectionDigestWork work, SlotNotes? checkedNotes, int slot) {
-        var segments = tape.Segments.Span;
-        ulong digest;
-
-        if ((m_tapeCount == segments.Length) && segments.SequenceEqual(other: m_tape.AsSpan(length: m_tapeCount, start: 0))) {
-            digest = m_tapeDigest;
-        } else {
-            digest = ContinuationSectionCodec<BodyTapeSection>.Digest(bytes: out var bytes, section: in tape, writer: writer);
-            work.Encodes++;
-            work.EncodedBytes += bytes;
-            ArrayCapacity.EnsureScratch(ref m_tape, segments.Length);
-            segments.CopyTo(destination: m_tape);
-            m_tapeCount = segments.Length;
-            m_tapeDigest = digest;
-        }
-        if (checkedNotes is { Checked: true }) {
-            var fresh = ContinuationSectionCodec<BodyTapeSection>.Digest(bytes: out _, section: in tape, writer: writer);
-
-            if (digest != fresh) {
-                checkedNotes.ReportStale(fault: $"slot {slot} section {nameof(BodyTapeSection)}: the cached digest {digest:X16} differs from its fresh encoding's {fresh:X16}");
-                m_tapeDigest = digest = fresh;
             }
         }
         return digest;

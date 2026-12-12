@@ -114,10 +114,8 @@ public sealed partial class WorldBody {
     // wall: a sixteenth, about four degrees off vertical.
     private static readonly FixedQ4816 SlopeFacing = FixedQ4816.FromRawBits(value: (1L << (FixedQ4816.FractionBitCount - 4)));
 
-    private BodyKinematicsWitness m_kinematics;
-
     /// <summary>Gets what this body's contact phase decided over its life (<see cref="BodyKinematicsWitness"/>).</summary>
-    public BodyKinematicsWitness Kinematics => m_kinematics;
+    public BodyKinematicsWitness Kinematics => Motion.Kinematics;
 
     // Whether a step's intent drives the body: either planar move role past the authored idle threshold. The obstruction
     // latch releases on its negation, and the stuck witness counts only driven steps.
@@ -133,30 +131,30 @@ public sealed partial class WorldBody {
         ConstrainFlockLocomotion(scratch: ref scratch);
 
         if (scratch.StepTicks > 0UL) {
-            var moved = (scratch.NextPosition - m_position);
-            var up = ((scratch.Up == FixedVector3.Zero) ? m_up : scratch.Up);
+            var moved = (scratch.NextPosition - PoseSection.Position);
+            var up = ((scratch.Up == FixedVector3.Zero) ? PoseSection.Up : scratch.Up);
             var rise = FixedVector3.Dot(left: moved, right: up);
             var perSecond = (FixedQ4816.FromInteger(value: (long)FixedTickConversion.TicksPerSecond) / FixedQ4816.FromInteger(value: (long)scratch.StepTicks));
 
-            m_kinematics = m_kinematics with {
+            MotionEdit.Kinematics = Motion.Kinematics with {
                 PlanarSpeed = ((moved - (up * rise)).Length * perSecond),
                 RiseSpeed = (rise * perSecond),
-                ShownRiseSpeed = ((rise + (m_groundLine.Offset - scratch.ShownOffsetBefore)) * perSecond),
+                ShownRiseSpeed = ((rise + (Motion.GroundLine.Offset - scratch.ShownOffsetBefore)) * perSecond),
             };
         }
 
-        m_position = scratch.NextPosition;
-        m_orientation = scratch.Orientation;
+        PoseEdit.Position = scratch.NextPosition;
+        PoseEdit.Orientation = scratch.Orientation;
     }
     // Folds one resolved contact step into the witness and the process's physics.bodies counts. Runs once per contact
     // phase that resolved (a refused sweep restores the witness with the rest of the step), after the grounded verdict.
     // `blocked` is the step's own sweep before any step-up replaced it: the face a refused step met.
     private void WitnessKinematics(in ContactResolution resolution, in ContactResolution blocked, FixedStepUpOutcome stepOutcome, FixedQ4816 stepRise, bool snapped, bool attemptedStep, in BodyMotionScratch scratch) {
-        var witness = m_kinematics;
+        var witness = Motion.Kinematics;
         var ticks = scratch.StepTicks;
         var wasAirborne = (witness.AirborneTicks > 0UL);
         var driven = DrivenBy(intent: in scratch.Intent);
-        var stuck = (driven && (scratch.NextPosition - m_position).IsWithin(radius: StuckDisplacement));
+        var stuck = (driven && (scratch.NextPosition - PoseSection.Position).IsWithin(radius: StuckDisplacement));
         var obstruction = resolution.ObstructionNormal;
         var facing = FixedVector3.Dot(left: obstruction, right: scratch.Up);
         var stepped = (attemptedStep && (stepOutcome == FixedStepUpOutcome.Taken));
@@ -165,16 +163,16 @@ public sealed partial class WorldBody {
         var slope = (driven && !stepped && (obstruction != FixedVector3.Zero) && (facing > SlopeFacing));
         var refused = (attemptedStep && stepOutcome.IsRefusal());
         // A body a pull holds on a face (a climb) is supported by its hold, not airborne.
-        var airborne = ((m_grounded || HoldOwnsVerticalChannel) ? 0UL : (witness.AirborneTicks + ticks));
+        var airborne = ((Motion.Grounded || HoldOwnsVerticalChannel) ? 0UL : (witness.AirborneTicks + ticks));
         var stuckRun = (stuck ? (witness.StuckTicks + ticks) : 0UL);
 
-        m_kinematics = witness with {
+        MotionEdit.Kinematics = witness with {
             StepUps = (witness.StepUps + (stepped ? 1L : 0L)),
             StepRefusals = (witness.StepRefusals + (refused ? 1L : 0L)),
             StepRise = (stepped ? FixedQ4816.Max(x: witness.StepRise, y: stepRise) : witness.StepRise),
             Snaps = (witness.Snaps + (snapped ? 1L : 0L)),
             Leaves = (witness.Leaves + ((!wasAirborne && (airborne > 0UL)) ? 1L : 0L)),
-            Landings = (witness.Landings + ((wasAirborne && m_grounded) ? 1L : 0L)),
+            Landings = (witness.Landings + ((wasAirborne && Motion.Grounded) ? 1L : 0L)),
             AirborneTicks = airborne,
             AirborneLongest = Math.Max(val1: witness.AirborneLongest, val2: airborne),
             StuckTicks = stuckRun,
@@ -185,7 +183,7 @@ public sealed partial class WorldBody {
             RefusalOutcome = (refused ? ((long)stepOutcome) : witness.RefusalOutcome),
             RefusalHeight = (refused ? blocked.RequiredStepHeight : witness.RefusalHeight),
             RefusalNormal = (refused ? blocked.ObstructionNormal : witness.RefusalNormal),
-            RefusalPosition = (refused ? m_position : witness.RefusalPosition),
+            RefusalPosition = (refused ? PoseSection.Position : witness.RefusalPosition),
         };
 
         var work = WorldBodyWork.Process;
@@ -196,8 +194,8 @@ public sealed partial class WorldBody {
         }
         if (refused) { work.Add(amount: 1L, kind: WorldBodyWork.StepRefusals); }
         if (snapped) { work.Add(amount: 1L, kind: WorldBodyWork.Snaps); }
-        if (m_kinematics.Leaves != witness.Leaves) { work.Add(amount: 1L, kind: WorldBodyWork.Leaves); }
-        if (m_kinematics.Landings != witness.Landings) { work.Add(amount: 1L, kind: WorldBodyWork.Landings); }
+        if (Motion.Kinematics.Leaves != witness.Leaves) { work.Add(amount: 1L, kind: WorldBodyWork.Leaves); }
+        if (Motion.Kinematics.Landings != witness.Landings) { work.Add(amount: 1L, kind: WorldBodyWork.Landings); }
         if (airborne > 0UL) { work.Raise(kind: WorldBodyWork.AirbornePeak, value: WorldBodyWork.Milliseconds(engineTicks: airborne)); }
         if (stuck) {
             work.Add(amount: 1L, kind: WorldBodyWork.StuckSteps);

@@ -26,57 +26,57 @@ public sealed partial class WorldBody {
     // is what pulls it back to the clamped value, so the clamp never discards the follower's own physics, only what
     // reaches the body.
     private FixedVector3 StepPlanarFollower(in SecondOrderStep step, FixedVector3 target, FixedQ4816 ceiling) {
-        if (m_planarFollower.Position != m_planarVelocity) {
-            m_planarFollower = m_planarFollower.WithPosition(position: m_planarVelocity);
+        if (Motion.PlanarFollower.Position != Motion.PlanarVelocity) {
+            MotionEdit.PlanarFollower = Motion.PlanarFollower.WithPosition(position: Motion.PlanarVelocity);
         }
 
         // The FIRST step after a reset seeds m_planarPreviousTarget rather than differencing it against the zeroed
         // default — otherwise a teleport under a held stick manufactures a target-velocity impulse the reset never
         // intended (r ≠ 0 would react to it as if the target had actually swept from the origin in one tick).
-        var targetVelocity = (m_planarFollowerSeeded
-            ? ((target - m_planarPreviousTarget) * StepRateHz(step: in step))
+        var targetVelocity = (Motion.PlanarFollowerSeeded
+            ? ((target - Motion.PlanarFollowerPreviousTarget) * StepRateHz(step: in step))
             : FixedVector3.Zero
         );
 
-        m_planarFollowerSeeded = true;
-        m_planarFollower = step.Step(
-            state: m_planarFollower,
+        MotionEdit.PlanarFollowerSeeded = true;
+        MotionEdit.PlanarFollower = step.Step(
+            state: Motion.PlanarFollower,
             target: target,
             targetVelocity: targetVelocity
         );
-        m_planarPreviousTarget = target;
+        MotionEdit.PlanarFollowerPreviousTarget = target;
 
-        m_planarVelocity = m_planarFollower.Position.ClampLength(maximum: ceiling);
+        MotionEdit.PlanarVelocity = Motion.PlanarFollower.Position.ClampLength(maximum: ceiling);
 
-        return m_planarVelocity;
+        return Motion.PlanarVelocity;
     }
     // The medium's vertical lane counterpart to StepPlanarFollower, under the SAME compiled propagator — clamped to
     // the medium's own terminal speeds rather than a target-magnitude ceiling (the vertical target is already signed
     // and asymmetric, unlike the planar target's isotropic disc).
     private FixedQ4816 StepVerticalFollower(in SecondOrderStep step, FixedQ4816 target, FixedQ4816 minimum, FixedQ4816 maximum) {
-        if (m_verticalFollower.Position != m_verticalVelocity) {
-            m_verticalFollower = m_verticalFollower.WithPosition(position: m_verticalVelocity);
+        if (Motion.VerticalFollower.Position != Motion.VerticalVelocity) {
+            MotionEdit.VerticalFollower = Motion.VerticalFollower.WithPosition(position: Motion.VerticalVelocity);
         }
 
-        var targetVelocity = (m_verticalFollowerSeeded
-            ? ((target - m_verticalPreviousTarget) * StepRateHz(step: in step))
+        var targetVelocity = (Motion.VerticalFollowerSeeded
+            ? ((target - Motion.VerticalFollowerPreviousTarget) * StepRateHz(step: in step))
             : FixedQ4816.Zero
         );
 
-        m_verticalFollowerSeeded = true;
-        m_verticalFollower = step.Step(
-            state: m_verticalFollower,
+        MotionEdit.VerticalFollowerSeeded = true;
+        MotionEdit.VerticalFollower = step.Step(
+            state: Motion.VerticalFollower,
             target: target,
             targetVelocity: targetVelocity
         );
-        m_verticalPreviousTarget = target;
+        MotionEdit.VerticalFollowerPreviousTarget = target;
 
-        m_verticalVelocity = FixedQ4816.Clamp(
-            value: m_verticalFollower.Position,
+        MotionEdit.VerticalVelocity = FixedQ4816.Clamp(
+            value: Motion.VerticalFollower.Position,
             minimum: minimum,
             maximum: maximum
         );
 
-        return m_verticalVelocity;
+        return Motion.VerticalVelocity;
     }
 }

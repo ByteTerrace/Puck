@@ -13,17 +13,13 @@ namespace Puck.World.Server;
 public sealed partial class WorldBody {
     private WorldPopulation? m_population;
     private int m_populationIndex;
-    // The body's island state: 0 while Awake, otherwise Parked(root) as one plus the root slot it parked with. Only
-    // the population's island membership writes it (WorldPopulation.ParkIslandMember and WakeIsland), which indexes the
-    // same fact by root, so the two can never describe different islands.
-    private int m_rigidSleepRootPlusOne;
 
     /// <summary>Gets the name of the kit row the body runs, or <see langword="null"/> for a body bound to no population.</summary>
     public string? KitName => m_population?.KitName(index: m_populationIndex);
     /// <summary>Gets the name of the look row the body wears, or <see langword="null"/> for a body bound to no population.</summary>
     public string? LookName => m_population?.LookName(index: m_populationIndex);
-    internal bool PopulationSleeping => (m_rigidSleepRootPlusOne != 0);
-    internal int RigidSleepRootPlusOne => m_rigidSleepRootPlusOne;
+    internal bool PopulationSleeping => (Clocks.RigidSleepRootPlusOne != 0);
+    internal int RigidSleepRootPlusOne => Clocks.RigidSleepRootPlusOne;
     internal ulong LastContactFieldVersion => m_lastContactFieldVersion;
 
     internal void BindPopulation(int index, WorldPopulation? population) {
@@ -32,12 +28,12 @@ public sealed partial class WorldBody {
         m_action.Binding.Bind(notes: population?.SlotNotes, slot: index);
     }
     internal void ParkRigidIsland(int rootPlusOne, ulong contactFieldVersion) {
-        m_rigidSleepRootPlusOne = rootPlusOne;
+        ClocksEdit.RigidSleepRootPlusOne = rootPlusOne;
         m_lastContactFieldVersion = contactFieldVersion;
-        m_previousPosition = m_position;
+        PoseEdit.PreviousPosition = PoseSection.Position;
     }
     internal void WakeRigidIsland() {
-        m_rigidSleepRootPlusOne = 0;
+        ClocksEdit.RigidSleepRootPlusOne = 0;
         InvalidateRigidRest();
         // A body woken during this tick's contacts joins the rigid step it was not prepared for: the population
         // prepares it there (WorldPopulation.SolveRigidContacts). Its contacts keep their warm start.
@@ -56,30 +52,27 @@ public sealed partial class WorldBody {
     // before it lands, so whatever rests on the body or holds it wakes and the contacts are forgotten. A body outside a
     // population owns no contacts: the door forgets them before the slot lets the body go.
     private void Disturb() => m_population?.DisturbBody(index: m_populationIndex);
-
-    // 0 while awake; otherwise the simulation tick this body fell asleep at (see AsleepSinceTick's own read-back
-    // contract). sleepAfterTicks is validated non-negative and this only ever gets a value at least that large, so
-    // 0 as the sentinel never collides with a genuine sleep tick.
-    private ulong m_asleepSinceTick;
-    // Consecutive engine ticks (stepTicks accumulated) this body has produced no motion and received no intent —
-    // reset to 0 the instant either happens. Meaningless once m_asleepSinceTick is set.
-    private ulong m_sleepIdleTicks;
-    internal FixedVector3? IdleSleepGravity { get; private set; }
+    internal FixedVector3? IdleSleepGravity {
+        get => Clocks.IdleSleepGravity;
+        private set {
+            if (Clocks.IdleSleepGravity != value) { ClocksEdit.IdleSleepGravity = value; }
+        }
+    }
     internal FixedVector3? SolvedGravity => TrySolvedGravity(out var acceleration) ? acceleration : null;
     // The population's ContactFieldVersion as of this body's last Advance (ordinary or deferred) — compared on the
     // next tick to decide whether the surface it sleeps against could now answer differently.
     private ulong m_lastContactFieldVersion;
 
     /// <summary>Gets a value indicating whether this body is asleep.</summary>
-    public bool Asleep => (m_asleepSinceTick != 0UL);
+    public bool Asleep => (Clocks.AsleepSinceTick != 0UL);
     /// <summary>Gets the simulation tick this body fell asleep at, or 0 while awake — the <c>body.where</c> read-back.</summary>
-    public ulong AsleepSinceTick => m_asleepSinceTick;
+    public ulong AsleepSinceTick => Clocks.AsleepSinceTick;
 
     /// <summary>Wakes this body through <see cref="WakeUp"/> when it is asleep or parked in a rigid island, and does
     /// nothing to an awake one: the door a command or a late correction takes when it hands a resting body new input
     /// or a new pose, so the body runs again instead of sleeping through it.</summary>
     internal void WakeIfResting() {
-        if ((m_asleepSinceTick != 0UL) || (m_rigidSleepRootPlusOne != 0)) {
+        if ((Clocks.AsleepSinceTick != 0UL) || (Clocks.RigidSleepRootPlusOne != 0)) {
             WakeUp();
         }
     }
@@ -91,24 +84,19 @@ public sealed partial class WorldBody {
     /// body take it through <see cref="WakeIfResting"/>. A no-op while already awake.</summary>
     internal void WakeUp() {
         NotifyPopulationWake();
-        m_asleepSinceTick = 0UL;
+        ClocksEdit.AsleepSinceTick = 0UL;
         IdleSleepGravity = null;
-        m_sleepIdleTicks = 0UL;
-        m_producerRests = false;
+        ClocksEdit.SleepIdleTicks = 0UL;
+        ClocksEdit.ProducerRests = false;
     }
-    // Whether the body's producer was found at rest at its last run and nothing has woken the body since: the one
-    // condition under which a body whose source names a producer counts toward its idle floor. Continuation state,
-    // since a batched body's motion steps between two producer runs read the verdict of the run before them. Written
-    // by NoteProducerRest and withdrawn by WakeUp, the door every change to what a producer reads passes.
-    private bool m_producerRests;
 
     /// <summary>Gets whether the body's producer was found at rest at its last run and nothing has woken the body
     /// since.</summary>
-    internal bool ProducerRests => m_producerRests;
+    internal bool ProducerRests => Clocks.ProducerRests;
     /// <summary>Records what the population found of the body's producer at the run that just finished
     /// (<see cref="WorldPopulation"/>'s <c>ProducerRests</c>).</summary>
     /// <param name="rests">Whether the producer is at rest.</param>
-    internal void NoteProducerRest(bool rests) => m_producerRests = rests;
+    internal void NoteProducerRest(bool rests) => ClocksEdit.ProducerRests = rests;
     /// <summary>Gets how far past its broadphase radius, in metres, a contact-field change can still decide this idle
     /// body's next step: the farthest of its holds' reach, its ground snap and its step height, at its scale or at one,
     /// whichever is farther. The population grows a sleeper's bounds by this before testing a change against it, so a
@@ -134,8 +122,8 @@ public sealed partial class WorldBody {
     /// <param name="contactFieldVersion">The population's current <see cref="WorldPopulation.ContactFieldVersion"/>.</param>
     /// <returns><see langword="true"/> when the body sleeps through the tick.</returns>
     internal bool SleepsThrough(ulong contactFieldVersion) => (
-        (m_asleepSinceTick != 0UL) && (contactFieldVersion == m_lastContactFieldVersion) &&
-        (m_tapeCount == 0) && !InputImages.HasSubmitted && !InputImages.HasProducer
+        (Clocks.AsleepSinceTick != 0UL) && (contactFieldVersion == m_lastContactFieldVersion) &&
+        (TapeCount == 0) && !InputImages.HasSubmitted && !InputImages.HasProducer
     );
     /// <summary>Returns <see langword="true"/> when this body is asleep and nothing this tick wakes it, so the
     /// caller may skip <see cref="Advance"/> outright. Wakes (and returns <see langword="false"/>) on a
@@ -146,7 +134,7 @@ public sealed partial class WorldBody {
     /// settlement covered: one restored or handed over behind the field.</summary>
     /// <param name="contactFieldVersion">The population's current <see cref="WorldPopulation.ContactFieldVersion"/>.</param>
     internal bool TryDeferSleepingAdvance(ulong contactFieldVersion) {
-        if (m_asleepSinceTick == 0UL) {
+        if (Clocks.AsleepSinceTick == 0UL) {
             return false;
         }
 
@@ -154,7 +142,7 @@ public sealed partial class WorldBody {
             (contactFieldVersion != m_lastContactFieldVersion) ||
             InputImages.HasSubmitted ||
             InputImages.HasProducer ||
-            (m_tapeCount > 0)
+            (TapeCount > 0)
         ) {
             WakeUp();
             m_lastContactFieldVersion = contactFieldVersion;
@@ -177,20 +165,20 @@ public sealed partial class WorldBody {
 
         if (
             (sleepAfterTicks == 0UL) ||
-            (InputImages.Source.IsProducer && !m_producerRests) ||
-            m_timedMove.IsActive ||
+            (InputImages.Source.IsProducer && !Clocks.ProducerRests) ||
+            Motion.TimedMove.IsActive ||
             hadIncomingIntent ||
             moved
         ) {
-            m_sleepIdleTicks = 0UL;
+            ClocksEdit.SleepIdleTicks = 0UL;
 
             return;
         }
 
-        m_sleepIdleTicks += stepTicks;
+        ClocksEdit.SleepIdleTicks += stepTicks;
 
-        if (m_sleepIdleTicks >= sleepAfterTicks) {
-            m_asleepSinceTick = tick;
+        if (Clocks.SleepIdleTicks >= sleepAfterTicks) {
+            ClocksEdit.AsleepSinceTick = tick;
             IdleSleepGravity = SolvedGravity;
             NotifyPopulationFactChanged();
         }

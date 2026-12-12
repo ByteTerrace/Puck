@@ -67,22 +67,21 @@ public readonly record struct WorldTimedBodyMove(FixedTimedMove Motion, FixedQ48
 }
 
 public sealed partial class WorldBody {
-    private WorldTimedBodyMove m_timedMove;
 
     internal bool CanStartTimedMove => (m_rigid is null) && m_bodyMotionProgram.SupportsTimedMove;
 
-    private bool HasTimedYaw => m_timedMove.IsActive && (m_timedMove.Motion.Yaw != FixedQ4816.Zero);
+    private bool HasTimedYaw => Motion.TimedMove.IsActive && (Motion.TimedMove.Motion.Yaw != FixedQ4816.Zero);
 
     private static bool TimedYawUsesTransport(FixedVector3 up, FixedVector3 attitudeUp) =>
         (up != FixedVector3.UnitY) && ((attitudeUp == up) || (attitudeUp == FixedVector3.Zero));
 
     private FixedQuaternion TimedYawFrame(FixedVector3 up, FixedVector3 attitudeUp) =>
         (TimedYawUsesTransport(up, attitudeUp)
-            ? m_frame
+            ? Clocks.Frame
             : FixedQuaternion.FromTo(from: FixedVector3.UnitY, to: (attitudeUp == FixedVector3.Zero ? up : attitudeUp)));
 
     internal bool CanPrepareTimedMove(in CompiledBodyInstruction instruction) =>
-        TryPrepareTimedMove(in instruction, m_orientation, m_up, m_attitudeUp, out _);
+        TryPrepareTimedMove(in instruction, PoseSection.Orientation, PoseSection.Up, Motion.AttitudeUp, out _);
 
     private bool TryPrepareTimedMove(in CompiledBodyInstruction instruction, FixedQuaternion orientation, FixedVector3 up,
         FixedVector3 attitudeUp, out WorldTimedBodyMove move) {
@@ -111,9 +110,9 @@ public sealed partial class WorldBody {
 
     // This is still a proposal. Advance restores the whole move clock and pose when the contact phase refuses it.
     private bool ProposeTimedMove(ref BodyMotionScratch scratch) {
-        if (!m_timedMove.IsActive) { return true; }
+        if (!Motion.TimedMove.IsActive) { return true; }
 
-        var sample = m_timedMove.SampleStep(scratch.StepTicks);
+        var sample = Motion.TimedMove.SampleStep(scratch.StepTicks);
 
         // An exclusive move owns the translation: the step starts from where the body stands, whatever its program
         // integrated, and the body carries no velocity out of the move but what it gains after it ends. It is off its
@@ -121,22 +120,22 @@ public sealed partial class WorldBody {
         // contact resolve after this proposal writes the step's velocity back into the channels
         // (ResolveProgramContacts), so the step's velocity is the move's too: zero, or the exit velocity on its last
         // tick, never what the program integrated from the velocity the body held as the move began.
-        if (m_timedMove.Motion.Exclusive) {
-            scratch.NextPosition = m_position;
+        if (Motion.TimedMove.Motion.Exclusive) {
+            scratch.NextPosition = PoseSection.Position;
             scratch.Velocity = FixedVector3.Zero;
-            m_planarVelocity = FixedVector3.Zero;
-            m_verticalVelocity = FixedQ4816.Zero;
-            m_verticalVelocityAccumulator.Reset();
+            MotionEdit.PlanarVelocity = FixedVector3.Zero;
+            MotionEdit.VerticalVelocity = FixedQ4816.Zero;
+            MotionEdit.VerticalVelocityAccumulator.Reset();
             ClearBallisticTangent();
-            m_grounded = false;
+            MotionEdit.Grounded = false;
         }
         var step = sample.Displacement;
-        if (m_timedMove.Motion.Exclusive && !FixedVector3.TryAdd(step, m_timedMove.Owed, out step)) {
+        if (Motion.TimedMove.Motion.Exclusive && !FixedVector3.TryAdd(step, Motion.TimedMove.Owed, out step)) {
             NoteSweepRefusal(refusal: ContactRefusal.UnrepresentableSweep);
             return false;
         }
         if (!FixedVector3.TryAdd(scratch.NextPosition, step, out var nextPosition)
-            || !FixedVector3.TrySubtract(nextPosition, m_position, out _)) {
+            || !FixedVector3.TrySubtract(nextPosition, PoseSection.Position, out _)) {
             NoteSweepRefusal(refusal: ContactRefusal.UnrepresentableSweep);
             return false;
         }
@@ -144,20 +143,20 @@ public sealed partial class WorldBody {
 
         if (HasTimedYaw) {
             var relative = FixedQ4816.WrapAngle(radians: sample.RelativeYaw);
-            m_yaw = FixedQ4816.WrapAngle(radians: (m_timedMove.StartYaw + relative));
-            var rotation = FixedQuaternion.FromAxisAngle(angle: m_yaw, axis: FixedVector3.UnitY);
+            PoseEdit.Yaw = FixedQ4816.WrapAngle(radians: (Motion.TimedMove.StartYaw + relative));
+            var rotation = FixedQuaternion.FromAxisAngle(angle: PoseSection.Yaw, axis: FixedVector3.UnitY);
             scratch.Orientation = TimedYawFrame(scratch.Up, scratch.AttitudeUp) * rotation;
         }
-        if (sample.Elapsed == m_timedMove.Motion.DurationTicks) {
+        if (sample.Elapsed == Motion.TimedMove.Motion.DurationTicks) {
             // An exclusive move ends at rest unless it hands the body on at a speed.
-            if (m_timedMove.Motion.Exclusive) {
-                m_planarVelocity = m_timedMove.ExitVelocity;
-                scratch.Velocity = m_timedMove.ExitVelocity;
+            if (Motion.TimedMove.Motion.Exclusive) {
+                MotionEdit.PlanarVelocity = Motion.TimedMove.ExitVelocity;
+                scratch.Velocity = Motion.TimedMove.ExitVelocity;
             }
 
-            m_timedMove = default;
+            MotionEdit.TimedMove = default;
         } else {
-            m_timedMove = m_timedMove with { ElapsedTicks = sample.Elapsed };
+            MotionEdit.TimedMove = Motion.TimedMove with { ElapsedTicks = sample.Elapsed };
         }
         return true;
     }
@@ -167,8 +166,8 @@ public sealed partial class WorldBody {
     // path ends, which its contact query proved can be stood on. Runs after the contact resolve, with the position the
     // proposal aimed at; a finished move owes nothing.
     private void SettleTimedMove(in FixedVector3 proposed, in FixedVector3 resolved) {
-        if (!m_timedMove.IsActive || !m_timedMove.Motion.Exclusive) { return; }
+        if (!Motion.TimedMove.IsActive || !Motion.TimedMove.Motion.Exclusive) { return; }
 
-        m_timedMove = m_timedMove with { Owed = (proposed - resolved) };
+        MotionEdit.TimedMove = Motion.TimedMove with { Owed = (proposed - resolved) };
     }
 }

@@ -652,25 +652,15 @@ public sealed partial class WorldBody {
 
         return FactHolds(fact: fact, gravity: ref gravity);
     }
-    // The one fact predicate. The solved-gravity answer two facts read (HoldingUnwalkable through the hold's up axis,
-    // Weightless through the pull) is read once per caller's memo, so a whole fact mask samples the field once.
-    private bool FactHolds(ActionFact fact, ref SolvedGravityRead gravity) {
-        return fact switch {
-            ActionFact.Grounded => m_grounded,
-            ActionFact.Airborne => !m_grounded,
-            ActionFact.Rising => ((IsRigid ? m_rigidVelocity.Y : m_verticalVelocity) > FixedQ4816.Zero),
-            ActionFact.Falling => ((IsRigid ? m_rigidVelocity.Y : m_verticalVelocity) < FixedQ4816.Zero),
-            ActionFact.InMedium => m_inMedium,
-            ActionFact.AtMediumBand => m_atMediumBand,
-            ActionFact.HoldingUnwalkable => HoldsUnwalkableSurface(gravity: ref gravity),
-            ActionFact.Unsupported => HoldsFree(),
-            ActionFact.Resting => m_resting,
-            ActionFact.Weightless => (gravity.Read(body: this).Has && !FieldOrients(magnitude: gravity.Magnitude)),
-            ActionFact.Carrying => (m_carryingIndex >= 0),
-            ActionFact.Carried => (m_carriedByIndex >= 0),
-            _ => (m_affectingSubject >= 0),
-        };
-    }
+    // The one fact predicate. Most facts are a static function of the motion section (BodyMotionFacts.Holds); the rest
+    // read the kit's hold rows and the solved gravity, whose answer two of them read (HoldingUnwalkable through the
+    // hold's up axis, Weightless through the pull) once per caller's memo, so a whole fact mask samples the field once.
+    private bool FactHolds(ActionFact fact, ref SolvedGravityRead gravity) => fact switch {
+        ActionFact.HoldingUnwalkable => HoldsUnwalkableSurface(gravity: ref gravity),
+        ActionFact.Unsupported => HoldsFree(),
+        ActionFact.Weightless => (gravity.Read(body: this).Has && !FieldOrients(magnitude: gravity.Magnitude)),
+        _ => BodyMotionFacts.Holds(fact: fact, motion: in Motion, rigid: IsRigid),
+    };
     private int FindActionState(string name) {
         for (var slot = 0; (slot < m_actionStateDefinitions.Length); slot++) {
             if (string.Equals(

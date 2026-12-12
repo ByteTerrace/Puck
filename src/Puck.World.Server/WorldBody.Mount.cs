@@ -38,17 +38,17 @@ public sealed partial class WorldBody {
     /// <param name="chair">The chair.</param>
     internal void FollowChair(in WorldTabletopFrame.Chair chair) {
         WakeUp();
-        m_previousPosition = m_position;
-        m_position = (chair.HoldsHeight ? chair.Position : (chair.Position with { Y = m_position.Y }));
-        m_yaw = chair.YawRadians;
-        m_orientation = FixedQuaternion.FromYawPitchRoll(
+        PoseEdit.PreviousPosition = PoseSection.Position;
+        PoseEdit.Position = (chair.HoldsHeight ? chair.Position : (chair.Position with { Y = PoseSection.Position.Y }));
+        PoseEdit.Yaw = chair.YawRadians;
+        PoseEdit.Orientation = FixedQuaternion.FromYawPitchRoll(
             pitch: FixedQ4816.Zero,
             roll: FixedQ4816.Zero,
-            yaw: m_yaw
+            yaw: PoseSection.Yaw
         );
-        m_planarVelocity = FixedVector3.Zero;
-        m_verticalVelocity = FixedQ4816.Zero;
-        m_ballisticTangent = FixedVector3.Zero;
+        MotionEdit.PlanarVelocity = FixedVector3.Zero;
+        MotionEdit.VerticalVelocity = FixedQ4816.Zero;
+        MotionEdit.BallisticTangent = FixedVector3.Zero;
     }
     /// <summary>Takes the seat of the body this body rides: its position at <paramref name="facet"/>'s seat in
     /// <paramref name="mount"/>'s frame, and <paramref name="mount"/>'s attitude, up axis and velocity. The move is
@@ -57,16 +57,16 @@ public sealed partial class WorldBody {
     /// <param name="facet">The ridden body's mount facet.</param>
     internal void FollowMount(WorldBody mount, in FixedWorldMount facet) {
         WakeUp();
-        m_previousPosition = m_position;
-        m_position = (mount.m_position + mount.m_orientation.Rotate(vector: (facet.Seat * mount.m_scale)));
-        m_orientation = mount.m_orientation;
-        m_yaw = mount.FixedYaw;
-        m_frame = mount.m_frame;
-        m_up = mount.m_up;
-        m_planarVelocity = mount.m_planarVelocity;
-        m_verticalVelocity = mount.m_verticalVelocity;
-        m_ballisticTangent = mount.m_ballisticTangent;
-        m_grounded = false;
+        PoseEdit.PreviousPosition = PoseSection.Position;
+        PoseEdit.Position = (mount.PoseSection.Position + mount.PoseSection.Orientation.Rotate(vector: (facet.Seat * mount.PoseSection.Scale)));
+        PoseEdit.Orientation = mount.PoseSection.Orientation;
+        PoseEdit.Yaw = mount.FixedYaw;
+        ClocksEdit.Frame = mount.Clocks.Frame;
+        PoseEdit.Up = mount.PoseSection.Up;
+        MotionEdit.PlanarVelocity = mount.Motion.PlanarVelocity;
+        MotionEdit.VerticalVelocity = mount.Motion.VerticalVelocity;
+        MotionEdit.BallisticTangent = mount.Motion.BallisticTangent;
+        MotionEdit.Grounded = false;
     }
     /// <summary>Sets the body down beside the body it rode: at <paramref name="facet"/>'s exit in
     /// <paramref name="mount"/>'s frame, facing as <paramref name="mount"/> faces, at rest. It is a teleport, as any
@@ -77,7 +77,7 @@ public sealed partial class WorldBody {
         m_mountIndex = -1;
         Pose(
             pitchRadians: FixedQ4816.Zero,
-            position: (mount.m_position + mount.m_orientation.Rotate(vector: (facet.Exit * mount.m_scale))),
+            position: (mount.PoseSection.Position + mount.PoseSection.Orientation.Rotate(vector: (facet.Exit * mount.PoseSection.Scale))),
             rollRadians: FixedQ4816.Zero,
             yawRadians: mount.FixedYaw
         );
