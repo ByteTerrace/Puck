@@ -257,35 +257,39 @@ void sdfViewsAppendClusterCells(uint lane, uint lightLimit, float floorNits,
     uint3 secondHigh = sdfLightGridCellOf(grid, farHigh);
     bool split = farHeld && (any(low != secondLow) || any(high != secondHigh));
 
-    // The first range is the global prefix, already unique. Each later range is one
-    // contiguous X row whose canonical entries are selected by sdfLightGridEntryFirstInRow.
-    [loop] for (uint run = 0u; run < (split ? 3u : 2u); run++) {
-        bool global = run == 0u;
-        uint3 queryLow = global ? 0u : (run == 1u ? low : secondLow);
-        uint3 queryHigh = global ? 0u : (run == 1u ? high : secondHigh);
-        bool testNear = nearHeld && run != 2u;
-        bool testFar = farHeld && (!split || run != 1u);
+    uint globals = grid.globalCount;
+    bool oneRow = !split && all(low.yz == high.yz);
+    [loop] for (uint run = 0u; run <= uint(split); run++) {
+        uint3 queryLow = run == 0u ? low : secondLow;
+        uint3 queryHigh = run == 0u ? high : secondHigh;
+        bool testNear = nearHeld && run == 0u;
 
         [loop] for (uint z = queryLow.z; z <= queryHigh.z; z++) {
             [loop] for (uint y = queryLow.y; y <= queryHigh.y; y++) {
-                uint start = 8u;
-                uint end = start + grid.globalCount;
-                if (!global) {
-                    uint row = ((z * grid.dims.y) + y) * grid.dims.x;
-                    sdfLightGridCellRangeSpan(grid, row + queryLow.x, row + queryHigh.x, start, end);
-                }
+                uint row = ((z * grid.dims.y) + y) * grid.dims.x;
+                uint start;
+                uint end;
+                sdfLightGridCellRangeSpan(grid, row + queryLow.x, row + queryHigh.x, start, end);
+                uint count = end - min(start, end);
+                // Fill idle lanes beside the globals with the first row. Keep the original
+                // chunk boundaries if overflow could make wave order affect membership.
+                uint upper = oneRow ? globals + count : lightLimit;
+                uint prefix = upper <= SDF_MAX_CLUSTER_LIGHTS ? globals :
+                    ((globals + SDF_LIGHT_TILE_LANES - 1u) & ~(SDF_LIGHT_TILE_LANES - 1u));
 #if defined(SDF_VIEWS_FILTER_PASS)
                 // One step per directory entry read, even if it serves both boxes.
-                if (lane == 0u && sdfViewsTileActive) { sdfWorkSteps += end - start; }
+                if (lane == 0u && sdfViewsTileActive) { sdfWorkSteps += globals + count; }
 #endif
-                [loop] for (uint chunk = start; chunk < end; chunk += SDF_LIGHT_TILE_LANES) {
-                    uint entry = chunk + lane;
+                [loop] for (uint chunk = 0u; chunk < prefix + count; chunk += SDF_LIGHT_TILE_LANES) {
+                    uint offset = chunk + lane;
+                    bool global = offset < globals;
+                    bool testFar = farHeld && (global || !split || run != 0u);
                     uint index = lightLimit;
-                    if (entry < end) {
-                        uint packed = sdfLightGrid[entry];
-                        if (global) {
-                            index = packed;
-                        } else if (!sdfLightGridEntryFirstInRow(grid, entry, packed, queryLow, queryHigh.x, y, z, index)) {
+                    if (global) {
+                        index = sdfLightGrid[8u + offset];
+                    } else if (offset - prefix < count) {
+                        uint entry = start + (offset - prefix);
+                        if (!sdfLightGridEntryFirstInRow(grid, entry, sdfLightGrid[entry], queryLow, queryHigh.x, y, z, index)) {
                             index = lightLimit;
                         }
                     }
@@ -316,6 +320,7 @@ void sdfViewsAppendClusterCells(uint lane, uint lightLimit, float floorNits,
                         SDF_CLUSTER_LIGHTS_BUFFER[SDF_MAX_CLUSTER_LIGHTS + farSlot] = encoded;
                     }
                 }
+                globals = 0u;
             }
         }
     }

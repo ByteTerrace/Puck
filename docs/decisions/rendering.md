@@ -1667,6 +1667,9 @@ Each cluster contains a light at most once. The grid separates globals
 from local entries and `sdfLightGridEntryFirstInRow` admits just the first
 cell shared by a query and a local light. When both boxes cover the same
 cells, the tile visits the entries once and tests reach against each box.
+The first row fills spare lanes alongside the global lights when the
+directory or light count proves the lists fit. Otherwise the row starts
+in a fresh group of lanes to preserve the order at the list limit.
 `sdfClusterLightsSort` checks both lists together and publishes a separate
 order verdict for each. One search from each entry of the shorter list
 then marks both positions of a match. The pool stores lights in three
