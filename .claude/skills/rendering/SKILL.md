@@ -97,6 +97,7 @@ Comparing two kernel trees or two builds:
 - A preset that runs dynamic resolution holds the frame by its grid, which hides a pass's gain. Take a pass or frame verdict with `world.render-scale auto off` (the benchmark's `--setting`), and read `world.render-scale` for the grid a frame time was bought at.
 - Arm compared benchmark runs at one tick (`--at 4800`): a warm store arms a route seconds after boot, and a checkout World's first forty seconds cost several times the CPU.
 - `world.residency`'s shadows line splits the shadows' GPU time by step (`gpu-steps`).
+- A frame whose views interpret a program is several times slower than a specialized one. `world.counters sdf.residency.shade` counts the frames and programs that fell to the interpreter; `interpreted.held` is the part whose program had a unit before, which should read zero in play, and the `moved.*` kinds name the variant flag behind each successor or dropped unit. A unit stays in service while it serves the frame (`SdfShadeKernels.Serves`, enforced only in `SdfWorldResidency.Keeps`); its exact replacement builds behind it ([the decision](../../../docs/decisions/rendering.md#authored-shading)).
 
 For PIX or RenderDoc, select the capture tool before device creation and use `gpu.capture <path>`. Use a presented frame sequence for temporal defects and a settled capture for still comparisons. Name pass, view and resource in the lead's run request. [Verification](../verification/SKILL.md#readings-and-measurement)
 

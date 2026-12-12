@@ -179,7 +179,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
         m_instanceCapacity = instanceCapacity;
         m_kernels = kernels;
         m_pipelines = new SdfWorldPipelineSource(catalog: pipelines);
-        m_shadeParked = new ContentAddressedLruCache<string, SdfShadePipelines>(capacity: ParkedShadeCapacity, onEvicted: m_shadeRetired.Add);
+        // Each unit weighs one, so the budget, which follows the wanted identities (ParkShadeUnit), counts units.
+        m_shadeParked = new ContentAddressedLruCache<string, SdfShadePipelines>(capacity: int.MaxValue, getWeight: static _ => 1L, onEvicted: m_shadeRetired.Add);
         m_skyDetails = pipelines.SkyDetails;
         m_programWordCapacity = programWordCapacity;
         m_screenSources = screenSources;
