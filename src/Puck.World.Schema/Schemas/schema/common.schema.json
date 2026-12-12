@@ -123,17 +123,12 @@
       "title": "WorldFarShadows"
     },
     "SdfViewsRate": {
-      "description": "How often a temporal view that shades in bins shades the parts of its image whose inputs hold still. The view decides each 8 by 8 tile of its render extent together. A tile shades on every frame while anything its shading reads has changed since its pixels\u0027 history was gathered: a draw it shows moved, its light changed past LightChange, it shows a picture that changes by itself, glass looks through it, or its history is still gathering. Any other tile holds: it shades whole on one frame in Interval, and between those frames its pixels show the history they gathered, which is the picture shading every frame converges to. While the view moves, a tile holds only where every pixel\u0027s history, reprojected, still shows the pixel\u0027s surface and stays within Detail and Lobe; at their defaults a moving view shades every tile.",
+      "description": "How often a temporal view that shades in bins shades the parts of its image whose inputs hold still. The view decides each 8 by 8 tile of its render extent together. A tile shades on every frame while anything its shading reads has changed since its pixels\u0027 history was gathered: a draw it shows moved, its light changed past LightChange, it shows a picture that changes by itself, glass looks through it, or its history is still gathering. Any other tile holds: it shades whole on one frame in Interval, and between those frames its pixels show the history they gathered, which is the picture shading every frame converges to. While the view moves, a tile holds only where every pixel\u0027s history, reprojected, still shows the pixel\u0027s surface and stays within Detail and Lobe; at their defaults a moving view shades every tile. A document authors the two bounds a moving view holds within; the interval and the light change are the view\u0027s tolerance\u0027s (HoldFrames, LightChange), set on the frame\u0027s settings.",
       "type": [
         "object",
         "null"
       ],
       "properties": {
-        "lightChange": {
-          "description": "The relative change of a pixel\u0027s light between two samples of one jitter phase past which its history restarts, so its tile shades on every frame until the history is whole again; from 0 to 1. A view whose interval is 1 restarts at the reciprocal of the jitter period instead.",
-          "type": "number",
-          "default": 0
-        },
         "detail": {
           "description": "While the view moves, the most contrast a pixel\u0027s neighbourhood may show and the pixel still be carried: the range of the brightness of the samples about it over their sum, from 0 to 1. A carried pixel shows its reprojected history without a sample of its own, so what it can lose is the detail about it. Zero, the default, carries no pixel: a moving view shades every tile.",
           "type": "number",
@@ -389,30 +384,15 @@
           "type": "number",
           "default": 0.5
         },
+        "value": {
+          "description": "The levels of 255 a pixel\u0027s light may move before its shading is gathered again: a pixel whose light changes by more between two samples of one jitter phase restarts its history, and its tile shades on every frame until the history is whole.",
+          "type": "number",
+          "default": 1
+        },
         "lag": {
           "description": "The frames a pixel whose inputs stand may show shading gathered on an earlier frame.",
           "type": "number",
           "default": 1
-        },
-        "detailRows": {
-          "description": "Gets the share of a display\u0027s rows a draw\u0027s detail is chosen for: one at BoundPixels, half at a pixel, so a level\u0027s error and a tier\u0027s cell are weighed against a display that many rows tall. Positive infinity at zero, where every draw takes its mesh\u0027s own triangles.",
-          "type": "number"
-        },
-        "bakeRows": {
-          "description": "Gets the share of a display\u0027s rows a bake\u0027s demand is measured for: DetailRows, at most one, since no view resolves a cell under BoundPixels and none is baked for one.",
-          "type": "number"
-        },
-        "grid": {
-          "description": "Gets the fraction of the display\u0027s width and height a view shades at most: one sample to every two Edges along each axis, never more than one a pixel.",
-          "type": "number"
-        },
-        "lightCell": {
-          "description": "Gets the edge, in render pixels, of the square cell one evaluation of a smooth light term serves: the largest of 1, 2 and 4 within twice Light.",
-          "type": "integer"
-        },
-        "holdFrames": {
-          "description": "Gets the frames from one shading of a held tile to the next: HoldInterval once Lag reaches it, otherwise one, which shades every tile on every frame.",
-          "type": "integer"
         }
       },
       "additionalProperties": false,

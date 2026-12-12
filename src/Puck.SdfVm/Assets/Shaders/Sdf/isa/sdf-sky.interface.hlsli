@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-sky' (sha256/060aed577d96fb3fed6fae6a8888b118e27569c5304198cd8dc87f81c19571f4). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-sky' (sha256/ea781c1a54acb42c6eebc005dcd2f234c0212d93e8b075966a97f54452b94d57). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_SKY
 #define PUCK_SHADER_INTERFACE_SDF_SKY
 
@@ -326,11 +326,16 @@ struct SdfSkyPass {
     [[vk::offset(4748)]] uint viewportCount;
     [[vk::offset(4752)]] uint4 viewsRate;
     [[vk::offset(4768)]] float4 viewsRateBounds;
-    [[vk::offset(4784)]] uint workCounterRow;
-    [[vk::offset(4788)]] uint workCounterRowDetail;
+    [[vk::offset(4784)]] float viewsRateToe;
+    [[vk::offset(4788)]] uint _pad4788;
     [[vk::offset(4792)]] uint _pad4792;
     [[vk::offset(4796)]] uint _pad4796;
-    [[vk::offset(4800)]] float4 worldLanes;
+    [[vk::offset(4800)]] float4 viewsRateTone;
+    [[vk::offset(4816)]] uint workCounterRow;
+    [[vk::offset(4820)]] uint workCounterRowDetail;
+    [[vk::offset(4824)]] uint _pad4824;
+    [[vk::offset(4828)]] uint _pad4828;
+    [[vk::offset(4832)]] float4 worldLanes;
 };
 [[vk::binding(0, 3)]] ConstantBuffer<SdfSkyPass> passGroupIsa56E2BAC4 : register(b0, space3);
 #define passGroup passGroupIsa56E2BAC4

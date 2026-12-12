@@ -51,7 +51,9 @@
 #include "../frame/sdf-output-tiles.hlsli"
 #include "../frame/sdf-work.hlsli"
 #include "../shade/sdf-transport.hlsli"
+#include "Shared/display-transform.hlsli"
 #include "Shared/reconstruction.hlsli"
+#include "Shared/transfer.hlsli"
 #include "Shared/shared-exponent.hlsli"
 #include "Shared/half-code.hlsli"
 #include "Shared/wave-fold.hlsli"
@@ -154,19 +156,41 @@ float sdfResolveBrightnessWeight(float storedLuma) {
 
     return (1.0 / (1.0 + exposed));
 }
+// The level of 255 the display shows a stored luma at: exposed as the brightness weight exposes it, through the curve
+// the display pass applies (passGroup.viewsRateTone, the display transform's own puckToneCurve) and its sRGB encode.
+float sdfResolveDisplayLevel(float storedLuma) {
+    float exposed = (max(storedLuma, 0.0) * (max(passGroup.exposure, 0.0) / sdfStoredLightScale(passGroup.debugMode, passGroup.lightScale)));
+    float toned = puckToneCurve(float3(exposed, exposed, exposed), passGroup.viewsRateTone, passGroup.viewsRateToe).x;
+
+    return (255.0 * puckLinearToSrgbExtended(saturate(toned)));
+}
+// Whether a pixel's light moved past what its history stands within. A view that holds tiles weighs the move on the
+// display, in levels (passGroup.viewsRateBounds.x, SdfTolerance.Value), so a change restarts a window only where the
+// display would show it; any other view, whose first bound is zero, restarts at the share of the light in the last.
 bool sdfResolveLightChanged(float light, float stored) {
-    return abs(light - stored) > (passGroup.viewsRateBounds.x * max(max(light, stored), 1.0e-4));
+    float levels = passGroup.viewsRateBounds.x;
+
+    return ((levels > 0.0)
+        ? (abs(sdfResolveDisplayLevel(light) - sdfResolveDisplayLevel(stored)) > levels)
+        : (abs(light - stored) > (passGroup.viewsRateBounds.w * max(max(light, stored), 1.0e-4))));
+}
+// Whether a coverage moved past what its history stands within: the share of full coverage a level is where the view
+// weighs changes in levels, since coverage scales a pixel's light by at most the whole of it, and otherwise the share in
+// the last bound.
+bool sdfResolveCoverageChanged(float coverage, float stored) {
+    float levels = passGroup.viewsRateBounds.x;
+
+    return (abs(coverage - stored) > ((levels > 0.0) ? (levels / 255.0) : passGroup.viewsRateBounds.w));
 }
 // Whether a phase's gather (its coverage code and its color over its coverage) changed from the window's stored phase past
-// passGroup.viewsRateBounds.x, in coverage or in the light of its premultiplied term.
+// the view's bounds, in coverage or in the light of its premultiplied term.
 bool sdfResolvePhaseChanged(uint code, uint packed, uint storedCode, uint storedColor) {
     float coverage = sdfHistoryPhaseCoverage(code);
     float storedCoverage = sdfHistoryPhaseCoverage(storedCode);
     float light = sdfToYCoCg(coverage * puckUnpackSharedExponent(packed)).x;
     float storedLight = sdfToYCoCg(storedCoverage * puckUnpackSharedExponent(storedColor)).x;
 
-    return ((abs(coverage - storedCoverage) > passGroup.viewsRateBounds.x) ||
-        sdfResolveLightChanged(light, storedLight));
+    return (sdfResolveCoverageChanged(coverage, storedCoverage) || sdfResolveLightChanged(light, storedLight));
 }
 // What the resolve reads of one render sample, at a render-grid position clamped to the grid, formed once a sample for
 // every footprint that reads it: its lit color, its reactivity, and its surface (the identity, zero for a sample with no
@@ -1107,11 +1131,11 @@ SdfResolveTemporalResult sdfResolveTemporal(uint3 id, uint2 extent, uint2 render
 
                 historyWeight = (clamp(historyWeightGathered, 0.0, SDF_HISTORY_WEIGHT_CAP) * (1.0 - reactive));
                 history = float4(sdfFromYCoCg(clipped), coverage);
-                // Whether this frame's samples leave the history where it stood, within the change of light a window
-                // restarts past (passGroup.viewsRateBounds.x), and it is gathered whole.
+                // Whether this frame's samples leave the history where it stood, within the share of its light a window
+                // restarts past where no display value applies (passGroup.viewsRateBounds.w), and it is gathered whole.
                 agreed = ((historyWeightGathered >= (SDF_HISTORY_WEIGHT_CAP * (1.0 - (0.5 / float(SdfHistoryWeightMask))))) &&
-                    all(abs(clipped - carriedColor) <= (passGroup.viewsRateBounds.x * max(carriedColor.x, 1.0e-4))) &&
-                    (abs(coverage - previous.a) <= passGroup.viewsRateBounds.x));
+                    all(abs(clipped - carriedColor) <= (passGroup.viewsRateBounds.w * max(carriedColor.x, 1.0e-4))) &&
+                    (abs(coverage - previous.a) <= passGroup.viewsRateBounds.w));
             }
         }
         result.carried = (staleCenter && result.accepted && !result.trail);
@@ -1297,7 +1321,7 @@ float4 sdfResolveGlassWindow(uint base, uint pixel, uint phase, bool keeps, bool
         float light = sdfToYCoCg(puckUnpackSharedExponent(packed)).x;
         float storedLight = sdfToYCoCg(puckUnpackSharedExponent(glassWindowRW[colorAt])).x;
 
-        if ((abs(resolved.a - storedAlpha) > passGroup.viewsRateBounds.x) ||
+        if (sdfResolveCoverageChanged(resolved.a, storedAlpha) ||
             sdfResolveLightChanged(light, storedLight)) {
             stored = 0u;
         }

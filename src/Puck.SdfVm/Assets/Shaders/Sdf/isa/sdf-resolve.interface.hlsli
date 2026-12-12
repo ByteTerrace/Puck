@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-resolve' (sha256/b0d8e4bd7e4e07a189aa5f5e229bdc752501fc4d133a190a1067ee942fcf636e). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-resolve' (sha256/20d29e3945b6b89967802c642616d16fd23097894510eca3d25c556242e60431). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_RESOLVE
 #define PUCK_SHADER_INTERFACE_SDF_RESOLVE
 
@@ -317,11 +317,16 @@ struct SdfResolvePass {
     [[vk::offset(3820)]] uint viewportCount;
     [[vk::offset(3824)]] uint4 viewsRate;
     [[vk::offset(3840)]] float4 viewsRateBounds;
-    [[vk::offset(3856)]] uint workCounterRow;
-    [[vk::offset(3860)]] uint workCounterRowDetail;
+    [[vk::offset(3856)]] float viewsRateToe;
+    [[vk::offset(3860)]] uint _pad3860;
     [[vk::offset(3864)]] uint _pad3864;
     [[vk::offset(3868)]] uint _pad3868;
-    [[vk::offset(3872)]] float4 worldLanes;
+    [[vk::offset(3872)]] float4 viewsRateTone;
+    [[vk::offset(3888)]] uint workCounterRow;
+    [[vk::offset(3892)]] uint workCounterRowDetail;
+    [[vk::offset(3896)]] uint _pad3896;
+    [[vk::offset(3900)]] uint _pad3900;
+    [[vk::offset(3904)]] float4 worldLanes;
 };
 [[vk::binding(0, 3)]] ConstantBuffer<SdfResolvePass> passGroupIsa56E2BAC4 : register(b0, space3);
 #define passGroup passGroupIsa56E2BAC4

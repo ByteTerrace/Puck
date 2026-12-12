@@ -323,11 +323,17 @@ public static partial class SdfFrameBlock {
         WriteUInt32(block: block, offset: ViewsRate, value: ((uint)rate.Interval));
         block.Slice(length: (3 * sizeof(uint)), start: (ViewsRate + sizeof(uint))).Clear();
         // A phase contributes one period's reciprocal to the window, which is the change a view that holds no tile
-        // restarts at. Only a view that holds tiles sets its own bounds; any other carries no pixel.
+        // restarts at. Only a view that holds tiles sets its own bounds; any other carries no pixel. A view that holds
+        // weighs a change of light in the display's levels, through the curve the display pass applies.
         var holds = (rate.Interval > 1);
+        var tone = frame.Tone;
 
         WriteVector4(block: block, offset: Offset(member: SdfWorldPackage.ViewsRateBounds),
-            value: new Vector4((holds ? rate.LightChange : (1f / SdfWorldPackage.TemporalPeriod)), (holds ? rate.Detail : 0f), (holds ? rate.Lobe : 0f), 0f));
+            value: new Vector4((holds ? frame.Settings.Tolerance.Value : 0f), (holds ? rate.Detail : 0f), (holds ? rate.Lobe : 0f),
+                (holds ? rate.LightChange : (1f / SdfWorldPackage.TemporalPeriod))));
+        WriteVector4(block: block, offset: Offset(member: SdfWorldPackage.ViewsRateTone),
+            value: new Vector4(tone.Peak, tone.Contrast, tone.LinearStart, tone.LinearLength));
+        WriteSingle(block: block, offset: Offset(member: SdfWorldPackage.ViewsRateToe), value: tone.Toe);
 
         WriteUInt32(block: block, offset: ImageExtent, value: width);
         WriteUInt32(block: block, offset: (ImageExtent + sizeof(uint)), value: height);

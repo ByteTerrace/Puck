@@ -43,13 +43,13 @@ let nestedCadence = [
 // what a ray does not reach answers with the irradiance volume. High marches 40 steps and medium 24; low resolves no
 // history to reflect and traces none.
 //
-// The bounds a view holds the tiles whose inputs stand still within (`viewsRate`); the frames from one shading of a
-// held tile to the next are the tolerance's lag. `lightChange` is the relative change of a pixel's light past which its
-// history restarts and its tile shades on every frame again. While the view moves a tile holds only where every pixel
+// The bounds a moving view holds its tiles within (`viewsRate`). The frames from one shading of a held tile to the
+// next are the tolerance's lag, and the change of a pixel's light past which its history restarts and its tile shades
+// on every frame again is the tolerance's value. While the view moves a tile holds only where every pixel
 // of it may be carried, showing its reprojected history without a sample of its own: `detail` is the most contrast the
-// samples about a pixel may show (their range in brightness over their sum) and the pixel still be carried, and `lobe` the most of
-// its material's narrowest specular lobe the eye may cross over the interval (the eye's travel as an angle at the
-// surface, over the lobe's roughness). Zero for either carries nothing, so a moving view shades every tile. High holds
+// samples about a pixel may show (their range in brightness over their sum) and the pixel still be carried, and `lobe`
+// the most of its material's narrowest specular lobe the eye may cross over the interval (the eye's travel as an angle
+// at the surface, over the lobe's roughness). Zero for either carries nothing, so a moving view shades every tile. High holds
 // a tile for 4 frames, still or within these bounds; medium and low author a lag of one frame and shade every tile on
 // every frame.
 //
@@ -68,7 +68,6 @@ let standardParking = {
 }
 
 let standardViewsRate = {
-  lightChange: 0.125
   detail: 0.125
   lobe: 0.25
 }
@@ -76,14 +75,16 @@ let standardViewsRate = {
 // How far the standard's look may stand from its reference, in the display's own units (`world.tolerance`): a surface
 // and a shading edge within half a pixel of their place, which is what a display resolves; a smooth light term (ambient
 // occlusion, a penumbra's blocker search, a glossy reflection) shared across a pixel either way, so one evaluation
-// serves a 2 by 2 cell; and a standing pixel's shading waiting up to four frames, so a tile whose inputs stand shades
-// one frame in four. A table runs these as they are or scales them all together (`toleranceScale`): at a scale of two a
-// surface may sit a pixel out, the views shade half the display's width and height, and a light term serves a 4 by 4
-// cell. `puck look --reference` measures what a tolerance costs the picture, in pixels of place and levels of value.
+// serves a 2 by 2 cell; a pixel's light moving one level of 255 before it is shaded again, the step a display can show;
+// and a standing pixel's shading waiting up to four frames, so a tile whose inputs stand shades one frame in four. A
+// table runs these as they are or scales them all together (`toleranceScale`): at a scale of two a surface may sit a
+// pixel out, the views shade half the display's width and height, and a light term serves a 4 by 4 cell. `puck look
+// --reference` measures what a tolerance costs the picture, in pixels of place and levels of value.
 let standardTolerance = {
   form: 0.5
   edges: 0.5
   light: 1
+  value: 1
   lag: 4
 }
 

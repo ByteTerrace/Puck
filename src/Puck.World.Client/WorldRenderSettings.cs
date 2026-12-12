@@ -43,14 +43,14 @@ public sealed partial class WorldRenderSettings {
     private SdfViewsRate? m_viewsRate;
     /// <summary>The bounds the views decide their tiles' holds within, selected by the active quality table.</summary>
     public SdfViewsRate? ViewsRate { get => m_viewsRate; set { m_viewsRate = value; m_revision++; } }
-    /// <summary>Returns how the session's frames of a world hold their tiles: <see cref="ViewsRate"/> at the interval the
-    /// tolerance's lag admits (<see cref="SdfTolerance.HoldFrames"/>), or <see langword="null"/>, every tile on every
-    /// frame, while the views render their reference.</summary>
+    /// <summary>Returns how the session's frames of a world hold their tiles: <see cref="ViewsRate"/> at the interval and
+    /// the light change the tolerance admits (<see cref="SdfViewsRate.Under"/>), or <see langword="null"/>, every tile on
+    /// every frame, while the views render their reference.</summary>
     /// <param name="render">The world's render settings.</param>
     /// <returns>The rate, or <see langword="null"/>.</returns>
     public SdfViewsRate? HeldRate(WorldRenderDefaults render) => (m_reference
         ? null
-        : ((m_viewsRate ?? SdfViewsRate.Full) with { Interval = ToleranceOf(render: render).HoldFrames }));
+        : (m_viewsRate ?? SdfViewsRate.Full).Under(tolerance: ToleranceOf(render: render)));
     private SdfScreenReflections? m_reflections;
     /// <summary>The screen-space reflections the session's temporal views trace (<see cref="Puck.SdfVm.SdfFrameSettings.Reflections"/>),
     /// or <see langword="null"/> for none. Boots at <c>render.reflections</c>; a quality preset's row (the device table) and

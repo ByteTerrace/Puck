@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-glass' (sha256/09b6ddbf027cdea71cac523eca67916dbf17352ec2d939ff1c3aefe18df36886). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-glass' (sha256/7a81806045d409f086882084d401e25760a87831a5cd4aae6a6a88dd1e717f0d). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_GLASS
 #define PUCK_SHADER_INTERFACE_SDF_GLASS
 
@@ -312,11 +312,16 @@ struct SdfGlassPass {
     [[vk::offset(3804)]] uint viewportCount;
     [[vk::offset(3808)]] uint4 viewsRate;
     [[vk::offset(3824)]] float4 viewsRateBounds;
-    [[vk::offset(3840)]] uint workCounterRow;
-    [[vk::offset(3844)]] uint workCounterRowDetail;
+    [[vk::offset(3840)]] float viewsRateToe;
+    [[vk::offset(3844)]] uint _pad3844;
     [[vk::offset(3848)]] uint _pad3848;
     [[vk::offset(3852)]] uint _pad3852;
-    [[vk::offset(3856)]] float4 worldLanes;
+    [[vk::offset(3856)]] float4 viewsRateTone;
+    [[vk::offset(3872)]] uint workCounterRow;
+    [[vk::offset(3876)]] uint workCounterRowDetail;
+    [[vk::offset(3880)]] uint _pad3880;
+    [[vk::offset(3884)]] uint _pad3884;
+    [[vk::offset(3888)]] float4 worldLanes;
 };
 [[vk::binding(0, 3)]] ConstantBuffer<SdfGlassPass> passGroupIsa56E2BAC4 : register(b0, space3);
 #define passGroup passGroupIsa56E2BAC4

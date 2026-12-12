@@ -1202,8 +1202,8 @@ standard's `high` tier sets these values in `worlds/standard/quality.puck`.
 
 | Field | Default | High | Meaning |
 |---|---:|---:|---|
-| `interval` | 1 | 4 | Frames from one shading of a held tile to the next. At 1 every tile shades on every frame; 4 is the one other value. |
-| `lightChange` | 0 | 0.125 | Relative change of a pixel's light, or absolute change of its coverage, between two samples of one jitter phase, past which its window restarts. |
+| `interval` | 1 | 4 | Frames from one shading of a held tile to the next. At 1 every tile shades on every frame; 4 is the one other value. No document authors it: it is the frames the view's tolerance lets a standing pixel's shading wait (`SdfTolerance.HoldFrames`, from `lag`). |
+| `lightChange` | 0 | 0.0086 | The relative change of a pixel's light that stands where a decision has no display value to weigh it by (a carried pixel's agreement with its history): the least share the tolerance's levels are (`SdfTolerance.LightChange`, from `value`). No document authors it. A held view's window restarts where two samples of one jitter phase differ by more than `value` levels on the display, one at the standard's, or its coverage by that share of 255. |
 | `detail` | 0 | 0.125 | While the view moves: the most contrast the samples about a pixel may show (the range of their brightness over its sum, 0 to 1) and the pixel still be carried. At 0 a moving view carries nothing. |
 | `lobe` | 0 | 0.25 | While the view moves: the most of a material's narrowest specular lobe the eye may cross over the interval, as the angle of the eye's travel at the surface over the lobe's roughness. At 0 a moving view carries nothing. |
 

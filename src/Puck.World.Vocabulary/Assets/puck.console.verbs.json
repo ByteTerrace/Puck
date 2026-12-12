@@ -387,7 +387,7 @@
     { "name": "world.texts", "bindable": false, "audience": "anyone", "valueKind": "digital", "wireArgs": true },
     { "name": "world.theme", "bindable": true, "audience": "anyone", "valueKind": "digital", "wireArgs": true, "forms": ["[contrast high|normal|toggle]"] },
     { "name": "world.timeline", "bindable": true, "audience": "anyone", "valueKind": "digital", "wireArgs": true, "forms": ["hold|run \u003Cclock\u003E", "at \u003Cclock\u003E \u003Cengine-tick\u003E", "rate \u003Cclock\u003E \u003Crate\u003E"] },
-    { "name": "world.tolerance", "bindable": true, "audience": "anyone", "valueKind": "digital", "wireArgs": true, "forms": ["[\u003Cform|edges|light|lag\u003E \u003Cvalue\u003E]", "scale \u003Cshare\u003E", "reference [on|off]", "world"] },
+    { "name": "world.tolerance", "bindable": true, "audience": "anyone", "valueKind": "digital", "wireArgs": true, "forms": ["[\u003Cform|edges|light|value|lag\u003E \u003Camount\u003E]", "scale \u003Cshare\u003E", "reference [on|off]", "world"] },
     { "name": "world.topologies", "bindable": false, "audience": "anyone", "valueKind": "digital", "wireArgs": true },
     { "name": "world.topology", "bindable": false, "audience": "operator", "valueKind": "digital", "wireArgs": true, "forms": ["\u003Ctopology\u003E [\u003Ccell\u003E]"] },
     { "name": "world.transfer", "bindable": false, "audience": "host", "valueKind": "digital", "wireArgs": true, "forms": ["\u003Csource-instance\u003E \u003Cbody:index|seat|party\u003E \u003Ctarget-instance\u003E", "ephemeral \u003Csite\u003E \u003Cpath\u003E", "persisted \u003Cname\u003E \u003Cpath\u003E"] },

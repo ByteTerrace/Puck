@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-mesh' (sha256/b73f889cd73b146f2c9bc28f661957f2cec2349812dd074532f4024c960aaf0a). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-mesh' (sha256/9c3909795db8a00ac0c48e36f502c5e58a997b1b22a7502da0104c7342526323). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_MESH
 #define PUCK_SHADER_INTERFACE_SDF_MESH
 
@@ -166,11 +166,16 @@ struct SdfMeshPass {
     [[vk::offset(3804)]] uint viewportCount;
     [[vk::offset(3808)]] uint4 viewsRate;
     [[vk::offset(3824)]] float4 viewsRateBounds;
-    [[vk::offset(3840)]] uint workCounterRow;
-    [[vk::offset(3844)]] uint workCounterRowDetail;
+    [[vk::offset(3840)]] float viewsRateToe;
+    [[vk::offset(3844)]] uint _pad3844;
     [[vk::offset(3848)]] uint _pad3848;
     [[vk::offset(3852)]] uint _pad3852;
-    [[vk::offset(3856)]] float4 worldLanes;
+    [[vk::offset(3856)]] float4 viewsRateTone;
+    [[vk::offset(3872)]] uint workCounterRow;
+    [[vk::offset(3876)]] uint workCounterRowDetail;
+    [[vk::offset(3880)]] uint _pad3880;
+    [[vk::offset(3884)]] uint _pad3884;
+    [[vk::offset(3888)]] float4 worldLanes;
 };
 [[vk::binding(0, 3)]] ConstantBuffer<SdfMeshPass> passGroup : register(b0, space3);
 [[vk::binding(1, 3)]] StructuredBuffer<uint> sdfMeshRegion : register(t1, space3);

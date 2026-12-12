@@ -7,11 +7,11 @@ using Puck.World.Protocol;
 namespace Puck.World;
 
 public sealed partial class WorldRenderLeverCommandModule {
-    private static readonly CommandForms WorldToleranceForms = CommandForms.Of(verb: "world.tolerance", "[<form|edges|light|lag> <value>]", "scale <share>", "reference [on|off]", "world");
+    private static readonly CommandForms WorldToleranceForms = CommandForms.Of(verb: "world.tolerance", "[<form|edges|light|value|lag> <amount>]", "scale <share>", "reference [on|off]", "world");
     private CommandDefinition ToleranceCommand() => CommandDefinition.WithWireArgs(
         audience: CommandAudience.Anyone,
         bindability: CommandBindability.Bindable, name: "world.tolerance",
-        description: "How far the views may stand from their reference, live: " + WorldToleranceForms.Spelling + ". form and edges are the display pixels a surface and a shading edge may sit from their place, light the display pixels a smooth light term is shared across, lag the frames a standing pixel's shading may wait. scale runs every member that many times as coarse, the share a device takes of a look's tolerances. reference renders every view with no tolerance at all, the picture a capture is measured against. world hands the members back to the world's own render.tolerance. No argument echoes the members, the scale, and what each decides.",
+        description: "How far the views may stand from their reference, live: " + WorldToleranceForms.Spelling + ". form and edges are the display pixels a surface and a shading edge may sit from their place, light the display pixels a smooth light term is shared across, value the levels of 255 a pixel's light may move before it is shaded again, lag the frames a standing pixel's shading may wait. scale runs every member that many times as coarse, the share a device takes of a look's tolerances. reference renders every view with no tolerance at all, the picture a capture is measured against. world hands the members back to the world's own render.tolerance. No argument echoes the members, the scale, and what each decides.",
         forms: WorldToleranceForms,
         handler: (context, args) => {
             var render = server.ReadView(context).Render;
@@ -36,6 +36,7 @@ public sealed partial class WorldRenderLeverCommandModule {
                     var changed = (args.Is(index: 0, value: "form") ? (held with { Form = value })
                         : args.Is(index: 0, value: "edges") ? (held with { Edges = value })
                         : args.Is(index: 0, value: "light") ? (held with { Light = value })
+                        : args.Is(index: 0, value: "value") ? (held with { Value = value })
                         : args.Is(index: 0, value: "lag") ? (held with { Lag = value })
                         : ((SdfTolerance?)null));
 
@@ -62,6 +63,6 @@ public sealed partial class WorldRenderLeverCommandModule {
             : "every-triangle");
 
         return new CommandResult(Output: string.Create(provider: CultureInfo.InvariantCulture, handler:
-            $"[world.tolerance: form={authored.Form}px edges={authored.Edges}px light={authored.Light}px lag={authored.Lag}f source={source} scale={settings.ToleranceScale} reference={(settings.Reference ? "on" : "off")} | runs form={runs.Form}px edges={runs.Edges}px light={runs.Light}px lag={runs.Lag}f | bake-rows={(100f * runs.BakeRows):0.#}% detail-rows={detail} grid={(100f * runs.Grid):0.#}% light-cell={runs.LightCell}px hold={runs.HoldFrames}f]"));
+            $"[world.tolerance: form={authored.Form}px edges={authored.Edges}px light={authored.Light}px value={authored.Value}lv lag={authored.Lag}f source={source} scale={settings.ToleranceScale} reference={(settings.Reference ? "on" : "off")} | runs form={runs.Form}px edges={runs.Edges}px light={runs.Light}px value={runs.Value}lv lag={runs.Lag}f | bake-rows={(100f * runs.BakeRows):0.#}% detail-rows={detail} grid={(100f * runs.Grid):0.#}% light-cell={runs.LightCell}px light-change={(100f * runs.LightChange):0.##}% hold={runs.HoldFrames}f]"));
     }
 }

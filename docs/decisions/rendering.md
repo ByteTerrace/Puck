@@ -725,7 +725,7 @@ says nothing a player can see until the display's size and the view's distance
 are known, so no count is a quality, and no quality table names a count a
 tolerance decides.
 
-`SdfTolerance` holds the four tolerances a world authors in
+`SdfTolerance` holds the five tolerances a world authors in
 `render.tolerance`. Each is the only place its decisions take a number from.
 
 | Member | Unit | What it admits | What reads it |
@@ -733,15 +733,23 @@ tolerance decides.
 | `form` | display pixels | how far a drawn surface may sit from the surface its field describes | the tier a group is baked at (`SdfTolerance.BakeRows`, through `SdfMeshDemand.Observe`), and the level a draw takes and the band that keeps its floor (`SdfTolerance.DetailRows`, through `SdfMeshDetail.Of`) |
 | `edges` | display pixels | how far a shading edge may sit from its place | the grid a view shades and reconstructs from (`SdfTolerance.Grid`, through `WorldRenderSettings.RenderScale`) |
 | `light` | display pixels | how far a smooth light term may be shared | the cell an ambient-occlusion evaluation, a penumbra's blocker search and a reflection ray serve (`SdfTolerance.LightCell`) |
-| `lag` | frames | how long a standing pixel's shading may wait | the interval a held tile shades at (`SdfTolerance.HoldFrames`, through `WorldRenderSettings.HeldRate`) |
+| `value` | levels of 255 | how far a pixel's light may move before it is shaded again | the change at which a pixel's history restarts and its tile stops holding (`SdfTolerance.LightChange`, through `SdfViewsRate.Under`) |
+| `lag` | frames | how long a standing pixel's shading may wait | the interval a held tile shades at (`SdfTolerance.HoldFrames`, through `SdfViewsRate.Under`) |
 
-Half a pixel is the bound of a display: a point lies at most that far from the
-centre of the pixel that holds it, so a place error under it cannot be shown.
-`SdfTolerance.Bound` is that bound in every place with no frame of lag, and it
-is what a world that authors no tolerance runs. A bake never demands a cell
+Half a pixel is the bound of a display in place: a point lies at most that far
+from the centre of the pixel that holds it, so a place error under it cannot
+be shown. One level is its bound in value, the step between two colours it can
+emit. `SdfTolerance.Bound` is those bounds with no frame of lag, and it is what
+a world that authors no tolerance runs. A level is a share of a pixel's light
+that depends on how bright the pixel is and on the curve the display pass puts
+it through, so the resolve weighs a change of light on the display itself: it
+exposes both samples, applies the world's tone curve and the sRGB encode, and
+restarts the window where they differ by more than `value` levels
+(`sdfResolveLightChanged`). One share for every pixel would either let a bright
+pixel move several levels or restart a dark one for a change no display shows. A bake never demands a cell
 under the bound, whatever `form` says, because no view resolves one. The
 standard's look authors its own values in `worlds/standard/quality.puck`: the
-bound for form and edges, a pixel for light, and four frames of lag.
+bound for form, edges and value, a pixel for light, and four frames of lag.
 
 The members scale together. A quality table carries `toleranceScale`, the
 share of the look's tolerances a device runs, and may replace a member where a

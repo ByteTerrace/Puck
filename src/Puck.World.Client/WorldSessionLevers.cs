@@ -64,14 +64,14 @@ public static partial class WorldSessionLevers {
     public const string IndirectBudget = "indirect-budget";
     /// <summary>The session's tolerances (<c>world.tolerance</c>, a <see cref="SdfTolerance"/>): the pixels a surface may
     /// sit from its field's in lane A (negative hands every member back to each world's own), the pixels a shading edge
-    /// may sit from its place in lane B, the pixels a smooth light term is shared across in lane C and the frames a
-    /// standing pixel's shading may wait in lane D.</summary>
+    /// may sit from its place in lane B, the pixels a smooth light term is shared across in lane C, and in lane D the
+    /// levels a pixel's light may move with the frames a standing pixel's shading may wait packed above them.</summary>
     public const string Tolerance = "tolerance";
     /// <summary>The share of the tolerances the presenting device runs in lane A, and in lane B whether its views render
     /// their reference (nonzero), whatever the tolerances hold.</summary>
     public const string ToleranceScale = "tolerance-scale";
-    /// <summary>The bounds a tile's hold is decided within (<c>world.views-rate</c>, a <see cref="SdfViewsRate"/>): the
-    /// light change in lane A, the detail in lane B and the lobe in lane C.</summary>
+    /// <summary>The bounds a moving view holds its tiles within (<c>world.views-rate</c>, a <see cref="SdfViewsRate"/>):
+    /// the detail in lane A and the lobe in lane B.</summary>
     public const string ViewsRate = "views-rate";
     /// <summary>The screen-space reflections (<c>world.reflections</c>): whether a view traces them in lane A, zero for
     /// none, and a ray's step budget in lane B.</summary>
@@ -151,14 +151,19 @@ public static partial class WorldSessionLevers {
     /// <param name="rate">The bounds.</param>
     /// <returns>The lever carrying every bound.</returns>
     public static WorldSessionLever ViewsRatePolicy(SdfViewsRate rate) => new(
-        Section: WorldSection.Render, Name: ViewsRate, A: rate.LightChange, B: rate.Detail, C: rate.Lobe);
+        Section: WorldSection.Render, Name: ViewsRate, A: rate.Detail, B: rate.Lobe);
     /// <summary>Creates the one lever that sets the session's tolerances together, or hands them back to each world's
     /// own for none.</summary>
     /// <param name="tolerance">The tolerances, or <see langword="null"/> to run each world's <c>render.tolerance</c>.</param>
     /// <returns>The lever carrying every member.</returns>
     public static WorldSessionLever TolerancePolicy(SdfTolerance? tolerance) => ((tolerance is { } row)
-        ? new(Section: WorldSection.Render, Name: Tolerance, A: row.Form, B: row.Edges, C: row.Light, D: row.Lag)
+        ? new(Section: WorldSection.Render, Name: Tolerance, A: row.Form, B: row.Edges, C: row.Light,
+            D: (row.Value + (ToleranceLagStep * Math.Round(a: (row.Lag * ToleranceLagSteps)))))
         : new(Section: WorldSection.Render, Name: Tolerance, A: -1d));
+    // Lane D of the tolerance lever holds two members: the value in levels, under ToleranceLagStep, and above it the lag
+    // in steps of one in ToleranceLagSteps of a frame.
+    private const double ToleranceLagStep = 1024d;
+    private const double ToleranceLagSteps = 256d;
     /// <summary>Creates the one lever that sets the share of the tolerances a device runs and whether its views render
     /// their reference.</summary>
     /// <param name="scale">The share.</param>
@@ -406,7 +411,9 @@ public static partial class WorldSessionLevers {
                 return;
             }
             // The values arrive off the wire, so they are judged here as the document validator judges an authored row.
-            var tolerance = new SdfTolerance(Form: (float)lever.A, Edges: (float)lever.B, Light: (float)lever.C, Lag: (float)lever.D);
+            var lagSteps = Math.Floor(d: (lever.D / ToleranceLagStep));
+            var tolerance = new SdfTolerance(Form: (float)lever.A, Edges: (float)lever.B, Light: (float)lever.C,
+                Value: (float)(lever.D - (lagSteps * ToleranceLagStep)), Lag: (float)(lagSteps / ToleranceLagSteps));
 
             if (tolerance.Refusal(path: Tolerance) is { } refusal) {
                 WorldClientDiagnostics.Report(channel: "world.tolerance", text: $"{refusal} — lever dropped");
@@ -423,7 +430,7 @@ public static partial class WorldSessionLevers {
             settings.Reference = (lever.B != 0d);
         });
         sink.Register(name: ViewsRate, setter: lever => {
-            var rate = new SdfViewsRate(LightChange: (float)lever.A, Detail: (float)lever.B, Lobe: (float)lever.C);
+            var rate = new SdfViewsRate(Detail: (float)lever.A, Lobe: (float)lever.B);
             if (rate.Refusal(path: ViewsRate) is { } refusal) {
                 WorldClientDiagnostics.Report(channel: "world.quality", text: $"{refusal} — lever dropped");
                 return;
