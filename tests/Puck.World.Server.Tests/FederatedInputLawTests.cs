@@ -155,7 +155,9 @@ public sealed class FederatedInputLawTests {
         Assert.True(condition: producer.Observe(0, FixedQ4816.One.Value, stamp, offset, 1));
         var press = producer.Publish(stamp);
 
-        fixture.Server.PublishFederatedIntent(leaseId: 51, submission: new(arrival, Body, press.Image, actor, press));
+        var tickSpace = fixture.Server.InputTickSpace;
+
+        fixture.Server.PublishFederatedIntent(leaseId: 51, submission: new(arrival, Body, press.Image, actor, press, TickSpace: tickSpace));
         for (var step = 0UL; (step < Lead); step++) {
             fixture.Step();
             Assert.Equal(0U, owner.Sequence);
@@ -178,7 +180,7 @@ public sealed class FederatedInputLawTests {
         Assert.True(condition: producer.Observe(0, 0, beyond, default, 1));
         var release = producer.Publish(beyond);
 
-        fixture.Server.PublishFederatedIntent(leaseId: 51, submission: new(arrived, Body, release.Image, actor, release));
+        fixture.Server.PublishFederatedIntent(leaseId: 51, submission: new(arrived, Body, release.Image, actor, release, TickSpace: tickSpace));
         for (var step = 0UL; (step < window); step++) {
             fixture.Step();
             Assert.False(condition: owner.TryEvent(channel: tap, kind: WorldInputEventKind.Release, occurrence: 0, record: out _));
@@ -188,6 +190,64 @@ public sealed class FederatedInputLawTests {
         Assert.Equal((arrived + window), released.Admission.Tick);
         Assert.Equal(1L, owner.RetimedEvents);
         Assert.Equal(epoch, owner.Epoch);
+    }
+
+    // A batch names the tick numbering its stamp counts in. One stamped against another authority's deliveries (a
+    // traveller's batch sent before its seat saw the crossing) belongs to another owner's stream, whose sequences would
+    // refuse every fresh batch behind it: it is dropped where it arrives, and the fresh batch after it is taken with the
+    // owner's epoch kept. A capture loss queued behind a batch held for its stamp supersedes it and cancels at once.
+    [Fact]
+    public void ABatchOfAnotherTickSpaceIsDroppedAndACaptureLossCancelsPastAHeldStamp() {
+        var basis = Fixtures.PeerPopulationDocument(networkPlayers: 1);
+        var definition = basis with { ChannelsRaw = [.. basis.Channels, new("tap", ChannelShape.Binary, Composition: true)] };
+        using var fixture = Fixtures.FreshServer(definition);
+        const int Body = WorldBodiesLimits.LocalSeatCount;
+
+        fixture.Server.Population.ApplyPeerAdmitted(Admitted(body: Body), []);
+        var actor = fixture.Server.Population.PeerPrincipal(index: Body);
+
+        fixture.Server.Grant(new(actor, WorldCapability.Drive, GrantSubject.Body(index: Body), false, Budget: 8, Reach: new(["tap"])), Principal.Console);
+        fixture.Step();
+        var catalog = fixture.Server.Population.InputCatalog;
+
+        Assert.True(condition: catalog.TryGetLogicalId(id: out var tap, name: "tap"));
+        WorldInputSource[] sources = [new(0, tap, WorldInputContributionKind.Level, "test:tap")];
+        var owner = fixture.Server.Input.Admit(bodyIndex: Body, principal: actor, sources: sources);
+        var tickSpace = fixture.Server.InputTickSpace;
+        var epoch = owner.Epoch;
+        // The source authority's stream numbers its sequences under the same revision and epoch, far ahead.
+        var source = new WorldInputProducer(catalog, owner.Mapping, sources, 16, owner.Revision, owner.Epoch);
+        var fresh = new WorldInputProducer(catalog, owner.Mapping, sources, 16, owner.Revision, owner.Epoch);
+        var tick = fixture.Server.NextInputTick;
+
+        for (var press = 0; (press < 10); press++) {
+            Assert.True(condition: source.Observe(0, (((press % 2) == 0) ? FixedQ4816.One.Value : 0), tick, default, ((ulong)((press / 2) + 1))));
+        }
+        var foreign = source.Publish(tick);
+
+        Assert.True(condition: fresh.Observe(0, FixedQ4816.One.Value, tick, default, 1));
+        var taken = fresh.Publish(tick);
+
+        fixture.Server.PublishFederatedIntent(leaseId: 61, submission: new(tick, Body, foreign.Image, actor, foreign, TickSpace: (tickSpace + 1UL)));
+        fixture.Server.PublishFederatedIntent(leaseId: 61, submission: new(tick, Body, taken.Image, actor, taken, TickSpace: tickSpace));
+        fixture.Step();
+        Assert.Equal(epoch, owner.Epoch);
+        Assert.Equal(1U, owner.Sequence);
+        Assert.True(condition: owner.TryHeld(channel: tap, hold: out _));
+
+        // A release held three ticks for its stamp, then a capture loss behind it: the loss cancels on its arrival tick
+        // and the held release is never taken.
+        var ahead = (fixture.Server.NextInputTick + 3UL);
+
+        Assert.True(condition: fresh.Observe(0, 0, ahead, default, 1));
+        var held = fresh.Publish(ahead);
+        var lost = (held with { CaptureLost = true, Contributions = default, Events = default, Image = default });
+
+        fixture.Server.PublishFederatedIntent(leaseId: 61, submission: new(fixture.Server.NextInputTick, Body, held.Image, actor, held, TickSpace: tickSpace));
+        fixture.Server.PublishFederatedIntent(leaseId: 61, submission: new(fixture.Server.NextInputTick, Body, default, actor, lost, TickSpace: tickSpace));
+        fixture.Step();
+        Assert.NotEqual(epoch, owner.Epoch);
+        Assert.False(condition: owner.TryEvent(channel: tap, kind: WorldInputEventKind.Release, occurrence: 0, record: out _));
     }
 
     private static WorldPeerEventEntry Admitted(int body) => new(

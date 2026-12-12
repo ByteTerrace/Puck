@@ -1505,13 +1505,18 @@ The seat stamps each batch, and every event in it, for the authority tick its
 own prediction shows it at: the seat clock plus its lead, with each event's
 offset inside that tick (`WorldSeatSentInput.Stamp`, the one writer of a
 stamp). Stamps never go back while the seat sends to one delivery span of one
-authority, across owner incarnations and changes of rate, so a lead that
-shrinks holds the stamp while the clock catches up, and events stamped for a
-held tick keep their order inside it. The sent history guards its own span
+authority at one rate, across owner incarnations, so a lead that shrinks holds
+the stamp while the clock catches up, and events stamped for a held tick keep
+their order inside it. The sent history guards its own span
 (`WorldSeatSentInput.Follow`, called by every send and every prediction), so a
 restore or a cut forgets the old span's stamps and lead before either reads
-them; a change of rate forgets the lead, which counts seat clock ticks of the
-old rate, and a stopped authority is stamped with no lead. The authority queues each packet with the tick it arrived for
+them, and a batch stamped on a span the mirror left while it was sent is not
+recorded in the new one. A change of rate starts the history afresh: its lead
+counts seat clock ticks of the old rate, and its last stamp may lie past the
+new rate's narrower window. A stopped authority is stamped with no lead. A
+seat matches an answer to its batch by the tick the batch was sent against,
+since an answer always names a later tick than the authority had delivered
+then, whether the batch was taken on its stamp or before it. The authority queues each packet with the tick it arrived for
 (`WorldTick.PublishFederatedIntent`), holds one stamped ahead, with every
 packet behind it, until its stamped tick, and admits it there with its offsets
 intact (`world.tick.federated-held`). One that arrives after its tick is taken
@@ -1525,14 +1530,24 @@ packet waits for its stamp more than a second from the tick it arrived for
 stamp): one stamped further ahead is admitted when that hold runs out, its
 claims moved (`world.tick.federated-ahead`), so no sender grows the queue or
 claims a time further ahead, and nothing a stamp says restarts an owner's
-input. A capture loss carries no time and cancels on the tick it arrives for.
+input. A capture loss carries no time: it supersedes every packet still
+queued and cancels on the tick it arrives for.
+
 A stamp counts the ticks of the authority whose deliveries the seat read as it
-stamped. An authority that forwards a departed traveller's input relays the
-stream of the authority the traveller stands at, so the onward door carries the
-stamp unchanged; one written before the seat saw the crossing counts the
-source's ticks, and the destination's door bounds it like any other. The tape
-records each tick's queue, held packets with their stamps and arrival ticks,
-so a replay decides the same.
+stamped, and every batch names that tick numbering
+(`IntentSubmission.TickSpace`): the authority's identity and delivery timeline
+(`WorldServer.InputTickSpace`), which each input publication carries and the
+seat takes from the one its input reconciled with. An authority that forwards
+a departed traveller's input relays the stream of the authority the traveller
+stands at, so the onward door carries the batch unchanged. A batch naming
+another tick numbering than the authority's own, one a traveller's seat stamped
+before it saw the crossing or one stamped before a restore, belongs to another
+owner's input stream: the two owners can share a revision and an epoch, and its
+sequences would refuse every fresh batch behind it. It is dropped where it
+arrives (`WorldTick.PublishFederatedIntent`, counted as
+`world.tick.federated-stale`), neither held nor admitted, so the queue, the
+tape and a replay never read a tick space. The tape records each tick's queue,
+held packets with their stamps and arrival ticks, so a replay decides the same.
 
 Each answer names the tick it took a batch in and how long that batch waited
 there (`WorldInputAnswer.Wait`): the tick the batch arrived for, less the seat

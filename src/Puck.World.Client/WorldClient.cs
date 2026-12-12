@@ -1925,13 +1925,19 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
                 var clientTick = SeatClockTicks(rateHz: rateHz);
                 var stepTicks = ((rateHz > 0) ? FixedTickConversion.PerRate(ratePerSecond: ((uint)rateHz)) : 0UL);
 
-                sent.Bind(endpoint: endpoint, incarnation: input.OwnerIncarnation, rateHz: rateHz);
+                // The batch names the tick numbering of the publication its input reconciled with, so its authority drops
+                // it if that is another authority's, or its own before a restore. The delivery span the history is bound
+                // to is read once: one the mirror moves to while the batch is stamped (its reader runs on another
+                // thread) restarts the history, and the batch, stamped on the span before, is not recorded in it.
+                var span = sent.Bind(endpoint: endpoint, incarnation: input.OwnerIncarnation, rateHz: rateHz);
+                var deliveredTick = endpoint.Mirror.Tick;
+
                 if (TrySeatInputOwner(owner: out var owner, route: out _, slot: slot) && endpoint.Mirror.TryInputAnswer(answer: out var answer, owner: owner)) {
                     sent.Observe(answer: in answer);
                 }
-                submission = sent.Stamp(clientTick: clientTick, deliveredTick: endpoint.Mirror.Tick, stepTicks: stepTicks, submission: in submission);
+                submission = (sent.Stamp(clientTick: clientTick, deliveredTick: deliveredTick, stepTicks: stepTicks, submission: in submission) with { TickSpace = input.TickSpace });
                 endpoint.Submissions.SubmitIntent(submission: in submission);
-                sent.Record(clientTick: clientTick, deliveredTick: endpoint.Mirror.Tick, endpoint: endpoint, incarnation: input.OwnerIncarnation, rateHz: rateHz, submission: in submission);
+                sent.Record(clientTick: clientTick, deliveredTick: deliveredTick, span: span, submission: in submission);
             } else {
                 endpoint.Submissions.SubmitIntent(submission: in submission);
             }

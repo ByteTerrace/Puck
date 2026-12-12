@@ -49,9 +49,13 @@ public readonly record struct WorldInputSeatState(string Family, string State);
 /// view onto.</param>
 /// <param name="Tabletop">The placement id of the tabletop the owner sits at, or <see langword="null"/>: the board a
 /// client eases the owner's view down onto.</param>
+/// <param name="TickSpace">The identity of the tick numbering the authority delivers in (its identity and delivery
+/// timeline; <c>WorldServer.InputTickSpace</c>), nonzero. A remote seat names the one its input reconciled with on every
+/// batch it stamps (<see cref="IntentSubmission.TickSpace"/>), so its authority knows a batch stamped against another
+/// authority's ticks, or its own before a restore, for input of another owner's stream.</param>
 public readonly record struct WorldInputPublication(Principal Owner, int Body, int Generation, uint Revision, ulong Epoch,
     ushort Mapping, PlayerIntent Baseline, ReadOnlyMemory<WorldInputSourceState> Sources, WorldInputSwitch Boundary,
-    ReadOnlyMemory<WorldInputSeatState> SeatStates, string Engagement, bool DrivesDevice, int Screen, string? Tabletop) : IWorldOwnedRecord;
+    ReadOnlyMemory<WorldInputSeatState> SeatStates, string Engagement, bool DrivesDevice, int Screen, string? Tabletop, ulong TickSpace) : IWorldOwnedRecord;
 /// <summary>The last input the authority answered for one owner, taken or refused: what tells a client that an input it
 /// sent has had its answer, where an acknowledgement that a submission arrived does not. Disclosed only to its owner.</summary>
 /// <param name="Owner">The input owner.</param>

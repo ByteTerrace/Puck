@@ -91,7 +91,9 @@ public static class WorldTickWork {
     /// <summary>Gets the kind counting the events in those batches whose claimed capture time this authority moved to
     /// the tick that admitted them.</summary>
     public static WorkKind FederatedRetimed { get; } = new(name: "world.tick.federated-retimed", unit: "count", workClass: WorkClass.Pacing);
-    /// <summary>Gets the kind counting the batches dropped for naming an input epoch this authority had left.</summary>
+    /// <summary>Gets the kind counting the batches dropped for belonging to another input stream than the owner's current
+    /// one: naming an input epoch this authority had left, or stamped against another tick numbering than this authority
+    /// delivers in (<see cref="WorldServer.InputTickSpace"/>), as it arrives.</summary>
     public static WorkKind FederatedStale { get; } = new(name: "world.tick.federated-stale", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gets the kind counting the input streams this authority restarted after refusing a batch of the
     /// current epoch.</summary>
