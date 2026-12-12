@@ -84,9 +84,15 @@ public static partial class PuckParser {
 
         SkipWhiteSpace(context: context);
         ExpressionNode? undo = null;
+        PredicateNode? untilCondition = null;
 
         if (TryMatchKeyword(context: context, keyword: "undo")) {
             undo = ParseUndoModifier(context: context);
+            SkipWhiteSpace(context: context);
+        }
+        if (TryMatchKeyword(context: context, keyword: "until")) {
+            SkipWhiteSpace(context: context);
+            untilCondition = ParseGate(context: context, diagnostics: diagnostics);
             SkipWhiteSpace(context: context);
         }
         if (!TryConsume(c: '{', context: context)) {
@@ -120,7 +126,8 @@ public static partial class PuckParser {
             NameExpression: nameExpression,
             Offset: startOffset,
             Steps: steps,
-            Undo: undo
+            Undo: undo,
+            UntilCondition: untilCondition
         );
     }
     private static ExpressionNode ParseUndoModifier(ParseContext context) {

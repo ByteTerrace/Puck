@@ -172,11 +172,18 @@ public static partial class WorldConstructs {
         ),
         new(
             DocumentMember: "ruleGroups[]",
-            Grammar: "workflow name [undo({ rows [row] depth: n })] { step name [skip] { … } … }",
+            Grammar: "workflow name [undo({ rows [row] depth: n })] [until Gate] { step name [skip] { … } … }",
             Keyword: "workflow",
             Members: [
                 RowName(summary: "The group's name, prefixed onto every step it claims."),
                 new(DocumentKeys: ["undo"], Kind: WorldMemberKind.Value, Name: "undo", Position: WorldMemberPosition.Modifier, Summary: "The rows and bounded number of completed turns retained for rewindGroup."),
+                new(
+                    DocumentKeys: ["trigger"],
+                    Kind: WorldMemberKind.Gate,
+                    Name: "until",
+                    Position: WorldMemberPosition.Header,
+                    Summary: "Disarms the workflow while the gate holds, sending its cursor back to the first step; it lowers as that gate's negation."
+                ),
                 new(
                     DocumentKeys: ["steps"],
                     Kind: WorldMemberKind.Statements,
