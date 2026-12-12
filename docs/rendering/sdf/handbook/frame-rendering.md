@@ -2315,32 +2315,39 @@ owed, so no caller takes them as copied (`GpuRegion.Flush`).
 `world.counters gpu.blocks` counts blocks made on the placing thread and on the
 provisioning thread, deferred placements and releases by cause.
 
-A mapped destination (`IGpuMappedBuffer`) is created through
-`IGpuBufferFactory.TryCreateMapped`. On Direct3D 12 that is
-`DirectXGpuMappedBuffer`, available at reserved resources tier 2 or above: one
-reserved buffer of the region's `GpuRegion.MostBytes` whose 1 MiB chunks map to
-runs of tiles in the heap arena's tile-only heaps (`DirectXHeapArena.PlaceTiles`),
-each run admitted and counted like any heap range. It maps and unmaps chunks
-through the queue door and returns a chunk's tiles only after its own fence
-passes the unmapping. A `GpuRegion` created mapped grows by mapping chunks and
-shrinks by unmapping them, with no carry and no replacement. The mesh region
-fits its chunks to its placements (`SdfMeshRegionStore.Cover`), so a forgotten
-mesh's chunk leaves the pool wherever it lay, and the probe scene grows in
-place.
+A mapped region (`IGpuBufferFactory.TryCreateMapped`) keeps one buffer as it
+grows and shrinks. The mesh region fits its 1 MiB chunks to its placements
+(`SdfMeshRegionStore.Cover`), so a forgotten mesh can give up a chunk anywhere
+in the buffer. The probe scene grows in place too.
 
-On Vulkan a device with a sparse-capable queue enables both sparse buffer
-features (`VulkanLogicalDeviceFactory.FeatureIndicesOf`). Its mapped destination
-(`VulkanGpuMappedBuffer`) is a sparse buffer whose 1 MiB chunks bind runs of the
-arena's page blocks (`VulkanMemoryArena.PlacePages`) through
-`VulkanLogicalDevice.QueueSparse`, which the queue's door issues, queued between
-two signals of the device timeline, before anything it hands over. A chunk's
-pages and the buffer itself are released only through the arena's sparse
-retirement (`VulkanMemoryArena.RetireSparse`), behind the device timeline's
-value for the bind that let them go. The streaming plan's
+`GpuMappedBuffer` places all missing chunks and publishes their native bindings
+before it grants any write lease. A pack worker can do this while the frame
+thread submits. Only the submitter takes those changes from `GpuBufferMappings`.
+At the next admission or queue access, `GpuSubmissionBatch` first submits the
+commands already held, then issues the bindings in publication order. An old
+reader keeps its backing and the first new reader follows its bind. A release
+revokes writes immediately. Once the readers are done it unbinds only chunks
+that have stayed vacant. The device timeline covers the last bind before pages
+return to the arena or the reservation is destroyed. An unknown outcome holds
+the resources until device teardown.
+
+On Direct3D 12 at reserved resources tier 2 or above, `DirectXGpuMappedBuffer`
+takes runs from tile heaps (`DirectXHeapArena.PlaceTiles`). The pack groups
+them by heap for `UpdateTileMappings` on the direct queue. On Vulkan a device
+with both sparse buffer features and a binding queue takes page runs through
+`VulkanMemoryArena.PlacePages`. The submitter alone uses the queues.
+`VulkanQueueTimeline.BindSparse` chains the binds after a graphics checkpoint
+and joins them back to graphics even when the queues differ. The streaming plan's
 [sparse backing design](../../../plans/streaming-and-memory.md#sparse-backing-design-for-review)
 holds what is still to qualify on hardware.
 
 ## The shadow cascades
+
+Shadow layers and extinction buffers are optional. `GpuMemoryProvisioning.TryDeferred`
+lets the upload continue when a block is still being made or the account or
+device refuses the memory. The entry uses its standing layers where possible
+and a filler where none exist. `world.residency` counts each miss in
+`memory-waits`. The next upload retries even if the camera has stayed still.
 
 `SdfMeshShadowCascades` is one indexed set of entries, each a light camera for a
 shadow role: the key light's (the slotted directional light that emits the most,

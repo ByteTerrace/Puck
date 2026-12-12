@@ -130,6 +130,9 @@ public abstract partial class SdfWorldPassesTestBase {
             set => m_feed!.Filling = value;
         }
         public Puck.SignedDistance.SdfLights Lights => m_sourceFrame.Lights;
+        public Func<GpuObjectName, ulong, GpuBufferPages?>? DestinationPages {
+            set => m_gpu.DestinationPages = value;
+        }
         public GpuMemoryProfile MemoryProfile {
             set => m_gpu.MemoryProfile = value;
         }

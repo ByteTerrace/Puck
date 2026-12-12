@@ -10,6 +10,26 @@ namespace Puck.Abstractions.Tests;
 /// thread makes it; retirement frees every block once, takes nothing back and places nothing.
 /// </summary>
 public sealed class GpuMemoryPoolLawTests {
+    [Fact]
+    public void OptionalCreationsCanRetryEveryMemoryRefusalButCannotHideDeviceLoss() {
+        var product = new object();
+        GpuMemoryRefusedException[] refusals = [
+            GpuMemoryRefusedException.Provisioning(4096, "layer"),
+            new(4096, "pool", "layer", byDevice: false),
+            new(4096, "pool", "layer", byDevice: true),
+        ];
+        foreach (var refusal in refusals) {
+            Assert.Null(GpuMemoryProvisioning.TryDeferred<GpuMemoryRefusedException, object>(refusal, static error => {
+                Assert.True(GpuMemoryProvisioning.Deferring);
+                throw error;
+            }));
+            Assert.False(GpuMemoryProvisioning.Deferring);
+            Assert.Same(product, GpuMemoryProvisioning.TryDeferred(product, static made => made));
+        }
+        Assert.Throws<DeviceLostException>(() => GpuMemoryProvisioning.TryDeferred<int, object>(0, static _ => throw new DeviceLostException("lost")));
+        Assert.False(GpuMemoryProvisioning.Deferring);
+    }
+
     private const ulong Block = 1024UL;
 
     [Fact]

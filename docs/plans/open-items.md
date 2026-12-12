@@ -4433,10 +4433,6 @@ duplicate is fixed when found; this packet holds one only between waves. A
 - The addon wire decodes a placement by hand (`WorldAddonMutationDecoder`), a
   second reader of the shapes `WorldModelShape` describes: one reader driven by
   the model table, keeping the decoder's strictness.
-- `DirectXGpuMappedBuffer` and `VulkanGpuMappedBuffer` each keep a chunk table,
-  all-or-none placement and a revoke loop (arithmetic already shared,
-  `GpuMappedChunks`): one generic chunk table in `Puck.Abstractions`, done in
-  the window that first boots the Vulkan path.
 - Two tables name the member an `sdf.world` pass binds a fragment version at
   (`SdfWorldPassRecorder.ReadMemberOf`/`WrittenMemberOf`,
   `SdfHistoryPorts`): one table beside the fragment declarations in

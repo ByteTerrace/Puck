@@ -216,6 +216,7 @@ public sealed partial class RenderGraphRuntimeLawTests : IDisposable {
                 deviceContext: gpu,
                 graphs: graphs,
                 hostsOnDirectX: false,
+                jobs: recorders.Jobs,
                 packages: recorders.Registry,
                 refusal: out var refusal,
                 root: root,
@@ -237,6 +238,8 @@ public sealed partial class RenderGraphRuntimeLawTests : IDisposable {
 
     /// <summary>The fake recorders and what they recorded, per instance.</summary>
     private sealed class Recorders : IRenderGraphPackageFactory {
+        public Puck.Hosting.Jobs.JobPool? Jobs { get; init; }
+
         public Recorders(params string[] serves) {
             foreach (var package in serves) {
                 Registry.Register(

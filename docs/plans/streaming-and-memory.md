@@ -1821,15 +1821,9 @@ lifetime, which the hardware windows below qualify.
 
 **Vulkan's sparse destination draws on the RTX 4070 and is otherwise unqualified.**
 `VulkanGpuMappedBuffer` owns the sparse resource behind `IGpuMappedBuffer`.
-Its invariant: a chunk is writable only once its bind is queued ahead of
-every later submission, and no page returns to its block, and the buffer is
-not destroyed, before the device timeline passes the value of the bind (or of
-a checkpoint queued at disposal) that let it go. The one enforcing place is
-the arena's sparse retirement (`VulkanMemoryArena.RetireSparse`,
-`VulkanMemoryArena.ReleaseSparse`); where it stops is a bind or checkpoint
-whose call threw, after which the timeline certifies nothing and what the
-call covered is held until the device is torn down. The buffer reserves its
-address range out of the device's one sparse allowance
+The [mapped backing](../rendering/sdf/handbook/frame-rendering.md#the-mesh-regions-mapped-backing)
+orders page changes and holds uncertified retirements until teardown.
+The buffer reserves its address range out of the device's one sparse allowance
 (`VulkanLogicalDevice.TryReserveSparseAddress`), is refused where a storage
 view a kernel can size cannot span it (`VulkanLogicalDevice.MaxStorageBufferBytes`)
 or where the device's sparse page does not divide a chunk, and in each case the

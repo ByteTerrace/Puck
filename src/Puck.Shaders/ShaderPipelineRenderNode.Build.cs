@@ -829,7 +829,7 @@ public sealed partial class ShaderPipelineRenderNode {
                 m_slotCommands = new IGpuCommandPool?[request.InFlight];
 
                 for (var index = 0; (index < request.InFlight); index++) {
-                    m_slotFences[index] = request.Gpu.QueueSubmitter.CreateSubmissionFence();
+                    m_slotFences[index] = request.Gpu.QueueSubmitter.CreateSubmissionFence(new(request.Instance, "frame", index: index));
                     m_slotCommands[index] = CommandsOf(
                         gpu: request.Gpu,
                         owner: request.Instance,

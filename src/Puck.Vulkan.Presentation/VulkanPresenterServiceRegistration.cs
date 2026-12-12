@@ -180,10 +180,7 @@ public static class VulkanPresenterServiceRegistration {
         ));
         services.TryAddSingleton<IVulkanFrameSynchronizationFactory>(implementationFactory: static sp => new VulkanFrameSynchronizationFactory(frameSynchronizationApi: sp.GetRequiredService<IVulkanFrameSynchronizationApi>()));
         services.TryAddSingleton<IVulkanFramePresenter>(implementationFactory: static sp =>
-            new VulkanFramePresenter(
-            framePresentationApi: sp.GetRequiredService<IVulkanFramePresentationApi>(),
-            frameSynchronizationApi: sp.GetRequiredService<IVulkanFrameSynchronizationApi>()
-        ));
+            new VulkanFramePresenter(framePresentationApi: sp.GetRequiredService<IVulkanFramePresentationApi>()));
         services.TryAddSingleton<IVulkanShaderModuleFactory>(implementationFactory: static sp => new VulkanShaderModuleFactory(shaderModuleApi: sp.GetRequiredService<IVulkanShaderModuleApi>()));
 
         // The renderer's command-buffer recorder, the content-addressed asset source, and the shader loader.

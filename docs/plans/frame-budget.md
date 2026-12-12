@@ -348,6 +348,16 @@ most for the least risk, each with its check:
    inputs. The next look still enters the next capture. Check the handoffs,
    queue gaps, frame work and a look arriving during recording on both
    backends, locally and remotely.
+
+   A fence must never let a reader reuse a slot while the submitter is
+   still handing it to the device. Only the thread that opened a
+   `GpuSubmissionBatch` may split it. `GpuBatchedSubmissionFence` must
+   distinguish a hand-off in progress from an idle slot, including for
+   a submission made outside a batch. A wait can ask the submitter to
+   send deferred work. It needs proof of a queued signal before entering
+   the driver. A failed hand-off names the owner of each abandoned
+   submission. Check the two-upload ring under pressure and collect the
+   owner's name and queue breadcrumbs if a queued signal stops advancing.
 8. **Keep a closed dispatch list.** The cadence decision still owns whether
    to render. For a pass that renders, renew leases, descriptors, the pass
    block, barriers, timing and readbacks every time. Keep only its compute

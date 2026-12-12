@@ -19,10 +19,11 @@ internal sealed unsafe class DirectXQueueTimeline : GpuQueueTimeline {
         m_fence = (nint)fence;
     }
 
+    // Issuing pending unmaps can signal this timeline. Let them take their values before this one.
+    protected override void BeforeCheckpoint() => _ = m_context.CommandQueueHandle;
     protected override void Signal(ulong value) => DirectXCommandCalls.Signal(
         calls: DirectXDeviceCommandCalls.Of(deviceContext: m_context),
-        // The queue door splits an open batch before the checkpoint is signaled.
-        queue: (ID3D12CommandQueue*)m_context.CommandQueueHandle,
+        queue: (ID3D12CommandQueue*)m_context.SubmissionQueueHandle,
         fence: (ID3D12Fence*)m_fence, value: value);
     protected override ulong ReadCompleted() => DirectXSharedFence.ReadCompletedValue(fence: (ID3D12Fence*)m_fence);
     protected override void DisposeNative() => _ = ((IUnknown*)m_fence)->Release();

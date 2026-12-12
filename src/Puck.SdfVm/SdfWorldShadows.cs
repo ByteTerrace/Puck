@@ -178,8 +178,7 @@ internal sealed class SdfWorldShadows : IDisposable {
     private ulong m_sparesUsedAt;
     // The bytes every layer and extinction buffer holds, which the reservation holds.
     private long m_bytes;
-    // The layers and extinction buffers asked for that waited for their memory to be made off the frame thread
-    // (TryCreatePair, TryCreateBuffer): a lent pair's redraw or an entry's own layers wait an upload for each.
+    // Counts each optional layer, extinction buffer or listener window missed under memory pressure.
     private long m_memoryWaits;
     // Where a caster last stood, by StampedIndexTable.IndexOfSigned of its key. Rigid rows share their slot's
     // nonnegative key; a standalone row takes its complement.
@@ -714,13 +713,10 @@ internal sealed class SdfWorldShadows : IDisposable {
             m_spares.RemoveAt(index: 0);
         }
     }
-    // Makes a pair of layers, or answers null while the memory it needs is being made: the decision runs on the frame
-    // thread, which never makes a device memory block, so a layer or buffer the held blocks have no room for is refused as
-    // deferred while the provisioning thread makes its block (GpuMemoryProvisioning.TryDeferred), what the pair made so far
-    // is freed (CreatePair's scope), and the caller asks again at a later upload. Each wait is counted (m_memoryWaits).
+    // A deferred block and a hard refusal both leave this upload without the new layers. CreatePair's
+    // scope frees any partial pair. Count the miss and let the next upload try again.
     private Pair? TryCreatePair(int texels, string part) =>
         Counted(made: GpuMemoryProvisioning.TryDeferred(state: (Owner: this, Texels: texels, Part: part), create: static state => state.Owner.CreatePair(texels: state.Texels, part: state.Part)));
-    // Makes a device-local buffer as TryCreatePair makes a pair: null, counted, while its block is being made.
     private IGpuBuffer? TryCreateBuffer(GpuObjectName name, ulong sizeBytes) =>
         Counted(made: GpuMemoryProvisioning.TryDeferred(state: (Buffers: m_gpu.BufferFactory, Name: name, Bytes: sizeBytes), create: static state => state.Buffers.CreateDeviceLocal(name: state.Name, sizeBytes: state.Bytes, usage: GpuBufferUsage.Storage)));
     private T? Counted<T>(T? made) where T : class {
@@ -968,7 +964,7 @@ internal sealed class SdfWorldShadows : IDisposable {
     }
     /// <summary>Describes the world's shadows for <c>world.residency</c>: the uploads, the measured GPU time of their shadow
     /// work, what moved and what of it the entries judged, the bytes held, the spare pairs and the layers that waited for
-    /// their memory to be made off the frame thread (<c>memory-waits</c>), the anchors and the views each serves, and each
+    /// memory during provisioning or after refusal (<c>memory-waits</c>), the anchors and the views each serves, and each
     /// entry's camera, texels, holds, redraw, owed rectangles, measured triangles and whether it waits for memory.</summary>
     /// <returns>The description.</returns>
     public string Describe() => string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
@@ -1491,7 +1487,7 @@ internal sealed class SdfWorldShadows : IDisposable {
             var tolerance = TurnRadiansOf(frame: frame, camera: in fresh, texels: texels, reach: reach, slope: fit.Entry(index: Index).Slope);
             var reallocated = Allocate(frame: frame, texels: texels);
 
-            // Layers whose memory is still being made: an entry with none yet holds nothing this upload, so views read the
+            // When memory is unavailable, an entry with none yet holds nothing this upload, so views read the
             // filler and nothing draws; one whose texels changed keeps its standing layers, camera, owed rectangles and
             // any redraw under way, all at its old texels, until the new layers are made.
             if (m_front is null) {
@@ -1738,7 +1734,7 @@ internal sealed class SdfWorldShadows : IDisposable {
             return ((texel * ((PenumbraShare * penumbra) + MoveTexels)) / span);
         }
         // Allocates the layers an entry needs at its texels; returns whether anything was allocated anew, which no
-        // standing layer survives. What waits for its memory to be made off the frame thread (TryCreatePair,
+        // standing layer survives. What lacks memory (TryCreatePair,
         // TryCreateBuffer) sets m_waits and is asked for again at the next upload: new layers replace the standing ones
         // only once made, so an entry whose layers wait keeps the ones it has (or has none), and an extinction buffer
         // that waits leaves none, since a buffer of another side or plane cannot be read for the layers.
@@ -1992,8 +1988,13 @@ internal sealed class SdfWorldShadows : IDisposable {
             var tables = m_owner.m_tables;
             var bytes = (ulong)(Edge * Edge * sizeof(float));
 
-            shelter.Words ??= gpu.BufferFactory.CreateDeviceLocal(name: m_owner.Name(part: "shelter", detail: "words", index: slot), sizeBytes: bytes, usage: GpuBufferUsage.Storage);
-            shelter.Readback ??= gpu.BufferFactory.CreateReadback(name: m_owner.Name(part: "shelter", detail: "readback", index: slot), sizeBytes: bytes);
+            // A slot keeps what it has. Publish open shelter until both ends of the copy are available.
+            shelter.Words ??= m_owner.TryCreateBuffer(name: m_owner.Name(part: "shelter", detail: "words", index: slot), sizeBytes: bytes);
+            if (shelter.Words is null) { m_waits = true; return false; }
+            shelter.Readback ??= m_owner.Counted(GpuMemoryProvisioning.TryDeferred(
+                state: (Buffers: gpu.BufferFactory, Name: m_owner.Name(part: "shelter", detail: "readback", index: slot), Bytes: bytes),
+                create: static state => state.Buffers.CreateReadback(name: state.Name, sizeBytes: state.Bytes)));
+            if (shelter.Readback is null) { m_waits = true; return false; }
 
             var set = m_windowSets[slot];
             var layout = SdfWorldInterfaces.ShadowWindowLayout;

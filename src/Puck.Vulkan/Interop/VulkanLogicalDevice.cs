@@ -73,19 +73,10 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
     // The address space this generation's sparse buffers reserve between them, which the device bounds for all of them
     // together (sparseAddressSpaceSize), never for each.
     private long m_sparseReservedBytes;
-    // The sparse operations queued from any thread (QueueSparse), in order, and the list an issue swaps them into; both
-    // under m_sparseGate, the second read only by the issue on the submission thread.
-    private readonly Lock m_sparseGate = new();
-    private List<VulkanSparseOperation> m_sparseQueued = [];
-    private List<VulkanSparseOperation> m_sparseIssuing = [];
-    // Whether the device is being torn down, after which an operation is settled with no value as it is queued.
-    private bool m_sparseClosed;
 
-    // One queued sparse operation: a buffer's bindings, or a checkpoint alone with none, and what hears its value.
-    private readonly record struct VulkanSparseOperation(nint Buffer, VkSparseMemoryBind[]? Bindings, Action<ulong?>? Settled);
-    // Whether the submission thread is issuing them now: a door read inside the issue (its checkpoint, its graphics
-    // wait) issues nothing. Read and written on the submission thread alone.
-    private bool m_sparseIssuingNow;
+    /// <summary>Gets the bindings workers may publish to this device, or null without sparse support.
+    /// Only the submission batch issues them on the native queues.</summary>
+    public GpuBufferMappings<VkSparseMemoryBind>? SparseBindings { get; }
 
     /// <summary>Reserves address space for one sparse buffer out of what the device gives all of them together
     /// (<see cref="GpuDeviceCapabilities.SparseAddressSpaceBytes"/>). Thread-safe.</summary>
@@ -107,120 +98,14 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
     /// <param name="bytes">The bytes reserved.</param>
     internal void ReleaseSparseAddress(ulong bytes) => _ = Interlocked.Add(location1: ref m_sparseReservedBytes, value: -((long)bytes));
 
-    /// <summary>
-    /// Queues a sparse operation on a buffer from any thread: a binding of its ranges, or, with no ranges, a checkpoint
-    /// of the device timeline. Nothing reaches the queue here; the queue's door issues every queued operation, in the
-    /// order queued, before it hands anything else to the queue (<see cref="IssueSparse"/>), so every submission the
-    /// device makes after this returns follows the operation on the queue.
-    /// <para>Invariant: every command buffer submitted after an operation was queued is submitted behind it, and a
-    /// thread that only maps or unmaps chunks (a residency's pack, beside the frame thread) puts nothing on the queue.
-    /// Enforced at the door every submission reads (<see cref="GraphicsQueue"/>, <see cref="PresentQueue"/>,
-    /// <see cref="WaitIdle"/> and the batch's hand-over, <see cref="VulkanSubmissionBatch"/>), which issues before
-    /// returning the queue; a submitter reads the door in the call that submits, after recording what it submits. Where
-    /// it stops: a caller holding a queue handle from an earlier read and submitting work recorded since would pass it;
-    /// and the door issues on whichever thread reads it, which besides the frame thread includes a pack or a recording
-    /// whose retirement poll checkpoints the timeline, a read that shares the queue with the frame thread only through
-    /// the frame's fork structure. Nothing checks either.</para>
-    /// </summary>
-    /// <param name="buffer">The sparse buffer, created on this device; ignored for a checkpoint alone.</param>
-    /// <param name="bindings">Aligned, nonoverlapping ranges, null memory unbinding a range; <see langword="null"/> for a
-    /// checkpoint alone. The device keeps the array until the operation is issued.</param>
-    /// <param name="settled">What receives the timeline value once the operation is on the queue: a value signaled after
-    /// the operation and after every submission made before it. It receives <see langword="null"/> when the operation's
-    /// outcome is unknown (the issue threw, or the device was torn down first), which no timeline value certifies. Called
-    /// on the thread whose door read issues the operation, or at once on a device being torn down; <see langword="null"/>
-    /// for none.</param>
-    /// <exception cref="InvalidOperationException">The device did not enable sparse buffers.</exception>
-    /// <exception cref="ArgumentException"><paramref name="bindings"/> is empty, or names ranges of a zero
-    /// <paramref name="buffer"/>.</exception>
-    public void QueueSparse(nint buffer, VkSparseMemoryBind[]? bindings, Action<ulong?>? settled) {
-        if (!SparseBuffersEnabled) { throw new InvalidOperationException(message: "This device did not enable sparse buffers."); }
-        if (bindings is { Length: 0 }) { throw new ArgumentException(message: "A sparse binding batch must contain a range.", paramName: nameof(bindings)); }
-        if ((bindings is not null) && (buffer == 0)) { throw new ArgumentException(message: "A sparse binding names its buffer.", paramName: nameof(buffer)); }
-
-        lock (m_sparseGate) {
-            if (!m_sparseClosed) {
-                m_sparseQueued.Add(item: new VulkanSparseOperation(Bindings: bindings, Buffer: buffer, Settled: settled));
-                return;
-            }
-        }
-        settled?.Invoke(obj: null);
-    }
-    // Issues every queued sparse operation before the door it is called from returns the queue: one graphics checkpoint, the bindings in queued order, each waiting the value before it, then one graphics
-    // wait on the last (on a binary semaphore it signals, VulkanQueueTimeline.BindSparse), so whatever the queue takes next follows them all. Every
-    // operation then hears the last value. Then releases what the arena's sparse retirement holds behind values the
-    // timeline has passed. A door read inside the issue issues nothing, nor one inside a checkpoint's signal, whose
-    // value is taken already (the checkpoint's own door read, GpuQueueTimeline.BeforeCheckpoint, issued before it took
-    // it); and a timeline that no longer certifies retirement (an earlier issue threw) settles every operation with no
-    // value and puts nothing on the queue.
-    private void IssueSparse() {
-        if (m_sparseIssuingNow || !SparseBuffersEnabled || m_disposed) { return; }
-
-        var timeline = (Volatile.Read(location: ref m_timeline) ?? CreateTimeline());
-
-        if (timeline.IsSignaling) { return; }
-
-        List<VulkanSparseOperation> issuing;
-
-        lock (m_sparseGate) {
-            (m_sparseQueued, m_sparseIssuing) = (m_sparseIssuing, m_sparseQueued);
-            issuing = m_sparseIssuing;
-        }
-        m_sparseIssuingNow = true;
-        try {
-            if (issuing.Count > 0) { Settle(issued: issuing, value: (timeline.Certifies ? Issue(issuing: issuing, timeline: timeline) : null)); }
-            if (timeline.Certifies && Commands.Arena.HoldsSparseRetirements) {
-                try {
-                    Commands.Arena.ReleaseSparse(completed: timeline.Completed);
-                } catch (DeviceLostException) {
-                    // A lost device's queue runs nothing more; the loss's teardown releases what the retirement holds.
-                }
-            }
-        } finally {
-            issuing.Clear();
-            m_sparseIssuingNow = false;
-        }
-    }
-    // Puts the operations on the queue and returns the value every one of them hears; settles them all with none and
-    // rethrows when the queue refused one, since then no value certifies any.
-    private static ulong Issue(List<VulkanSparseOperation> issuing, VulkanQueueTimeline timeline) {
-        var batches = new List<(nint Buffer, VkSparseMemoryBind[] Bindings)>(capacity: issuing.Count);
-
-        foreach (var operation in issuing) {
-            if (operation.Bindings is { } bindings) { batches.Add(item: (operation.Buffer, bindings)); }
-        }
-        try {
-            return ((batches.Count > 0) ? timeline.BindSparse(batches: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: batches)) : timeline.Checkpoint());
-        } catch {
-            Settle(issued: issuing, value: null);
-            throw;
-        }
-    }
-    private static void Settle(List<VulkanSparseOperation> issued, ulong? value) {
-        foreach (var operation in issued) { operation.Settled?.Invoke(obj: value); }
-    }
-    // Settles every operation still queued with no value, as the device is torn down: none reached the queue, and the
-    // arena's teardown releases what each was to retire.
-    private void AbandonSparse() {
-        List<VulkanSparseOperation> abandoned;
-
-        lock (m_sparseGate) {
-            m_sparseClosed = true;
-            abandoned = m_sparseQueued;
-            m_sparseQueued = [];
-        }
-        Settle(issued: abandoned, value: null);
-    }
-
     /// <summary>Gets the graphics queue of the device, first handing the open batch's deferred submissions to it
-    /// (<see cref="GpuSubmissionBatch.Split"/>) and issuing every queued sparse operation (<see cref="QueueSparse"/>),
+    /// (<see cref="GpuSubmissionBatch.Split"/>) and issuing every queued sparse operation (<see cref="SparseBindings"/>),
     /// so a submit, signal, present or wait a caller puts on the returned queue follows every submission and sparse
     /// operation made before it. This read is the queue's one door, read on the submission thread; a queue family alone
     /// is read from <see cref="GraphicsQueueFamilyIndex"/>, which hands nothing over.</summary>
     public VkQueue GraphicsQueue {
         get {
             Batch.Split(cause: GpuQueueCause.QueueDoor);
-            IssueSparse();
 
             return m_graphicsQueue;
         }
@@ -285,7 +170,6 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
     public VkQueue PresentQueue {
         get {
             Batch.Split(cause: GpuQueueCause.QueueDoor);
-            IssueSparse();
 
             return m_presentQueue;
         }
@@ -329,7 +213,10 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
         m_graphicsQueue = graphicsQueue;
         m_presentQueue = presentQueue;
         SparseQueue = sparseQueue;
-        Batch = new VulkanSubmissionBatch(device: device, queue: graphicsQueue, issue: IssueSparse);
+        if (SparseBuffersEnabled) {
+            SparseBindings = new(() => Timeline, batches => ((VulkanQueueTimeline)Timeline).BindSparse(batches));
+        }
+        Batch = new VulkanSubmissionBatch(device: device, queue: graphicsQueue, mappings: SparseBindings);
         m_logicalDeviceApi = logicalDeviceApi;
         m_synchronization = (synchronization ?? new VulkanNativeFrameSynchronizationApi());
         device.Checkpoints.Watch(queue: graphicsQueue.Handle);
@@ -378,7 +265,7 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
         }
 
         m_creations.Close();
-        AbandonSparse();
+        SparseBindings?.Close();
         PipelineCache?.Dispose();
         Interlocked.Exchange(location1: ref m_timeline, value: null)?.Dispose();
         lock (m_breadcrumbsGate) {
@@ -426,7 +313,6 @@ public sealed class VulkanLogicalDevice : IGpuHeldDevice, IDisposable {
         // Work deferred to an open batch, and every queued sparse operation, reach the queue before the wait drains it;
         // the batch stays open.
         Batch.Split(cause: GpuQueueCause.Drain);
-        IssueSparse();
 
         using var attribution = GpuQueueWork.Attribute(category: GpuQueueCategory.Drain);
 
