@@ -14,8 +14,12 @@ internal static class BenchmarkSummary {
     // The counters a chapter's work per iteration is read from: each line's label and the counter names whose change is
     // summed for it.
     private static readonly (string Label, string[] Counters)[] Work = [
+        ("dispatches recorded", ["counters.render.record.dispatches"]),
+        ("draw commands recorded", ["counters.render.record.draws"]),
+        ("instance records written", ["counters.sdf.instances.records.packed"]),
+        ("moving roots visited", ["counters.sdf.creations.riding.visited"]),
         ("captures", ["counters.sdf.captures.run"]),
-        ("records restaged", ["counters.sdf.instances.records.posed"]),
+        ("pose records written", ["counters.sdf.instances.records.posed"]),
         ("field queries marched", ["counters.world.field-queries.surface.marched", "counters.world.field-queries.clearance.marched"]),
         ("queue executes", ["counters.gpu.queue.executes"]),
     ];
@@ -132,10 +136,14 @@ internal static class BenchmarkSummary {
 
         var readings = (chapter["readings"] as JsonObject ?? []);
         var frames = Change(readings: readings, name: "counters.render.record.frames");
-        var work = new List<string> { string.Create(provider: CultureInfo.InvariantCulture, handler: $"allocated {Number(node: chapter["frames"]?["allocatedBytesPerIteration"]):0} B an iteration") };
+        var work = new List<string> { string.Create(provider: CultureInfo.InvariantCulture, handler: $"process {Number(node: chapter["frames"]?["allocatedBytesPerIteration"]):0} B an iteration") };
+
+        if (chapter["frameThread"] is JsonObject thread && thread["allocatedBytesPerIteration"] is { } bytes) {
+            work.Add(item: string.Create(provider: CultureInfo.InvariantCulture, handler: $"frame thread {Number(node: bytes):0.##} B an iteration ({thread["allocatedBytes"]} B in {thread["allocatingIterations"]} of {thread["iterations"]} iterations)"));
+        }
 
         if (chapter["submitted"] is JsonObject submitted) {
-            work.Add(item: string.Create(provider: CultureInfo.InvariantCulture, handler: $"dispatches {Number(node: submitted["dispatchesMean"]):0} a frame (max {submitted["dispatchesMax"]}), draws {Number(node: submitted["drawsMean"]):0} (max {submitted["drawsMax"]}) over {submitted["samples"]} samples"));
+            work.Add(item: string.Create(provider: CultureInfo.InvariantCulture, handler: $"latest completed work, dispatches {Number(node: submitted["dispatchesMean"]):0} a frame (max {submitted["dispatchesMax"]}), draws {Number(node: submitted["drawsMean"]):0} (max {submitted["drawsMax"]}) over {submitted["samples"]} samples"));
         }
 
         foreach (var (label, counters) in Work) {

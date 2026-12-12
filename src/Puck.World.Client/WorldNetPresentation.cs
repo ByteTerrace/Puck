@@ -16,7 +16,6 @@ namespace Puck.World.Client;
 /// (which moves the program, since the instances name it) when either moves.</remarks>
 public sealed class WorldNetPresentation {
     private readonly Dictionary<string, Sheet> m_sheets = new(comparer: StringComparer.Ordinal);
-    private readonly HashSet<string> m_seen = new(comparer: StringComparer.Ordinal);
     private readonly List<string> m_gone = [];
     private Vector3[] m_offsets = [];
     // The parting plays' clock (presentation seconds the frames advanced) and the bands the latest step published.
@@ -129,18 +128,20 @@ public sealed class WorldNetPresentation {
         ArgumentNullException.ThrowIfNull(argument: read);
 
         if (m_sheets.Count == 0) { return; }
-        m_seen.Clear();
-        foreach (var placement in definition.Placements) {
-            if ((placement.Net is null) || !m_sheets.TryGetValue(key: placement.Id, value: out var sheet)) { continue; }
+        var placements = WorldPlacementIndex.ById(placements: definition.Placements);
+
+        m_gone.Clear();
+        foreach (var (id, sheet) in m_sheets) {
+            if (!placements.TryGetValue(key: id, value: out var placement) || (placement.Net is null)) {
+                m_gone.Add(item: id);
+                continue;
+            }
             var nodes = (sheet.Displacement.Columns * sheet.Displacement.Rows);
 
             if (m_offsets.Length < nodes) { m_offsets = new Vector3[nodes]; }
             read(placementId: placement.Id, destination: m_offsets.AsSpan(start: 0, length: nodes));
             _ = sheet.Displacement.Publish(offsets: m_offsets.AsSpan(start: 0, length: nodes));
-            m_seen.Add(item: placement.Id);
         }
-        m_gone.Clear();
-        foreach (var id in m_sheets.Keys) { if (!m_seen.Contains(item: id)) { m_gone.Add(item: id); } }
         foreach (var id in m_gone) { m_sheets.Remove(key: id); }
     }
 

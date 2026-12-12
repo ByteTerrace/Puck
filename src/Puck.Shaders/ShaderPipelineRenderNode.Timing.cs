@@ -68,16 +68,29 @@ public sealed partial class ShaderPipelineRenderNode {
     /// <summary>Returns the timed submissions of the same window as <see cref="TimingsAt"/>, oldest first: each one's
     /// frame, its span on the recording queue's clock, the time its passes took and when the host handed it to the queue,
     /// so a frame whose GPU work was long can be told from one that began late. Empty while <see cref="TimingsAt"/> is.
-    /// Allocates; a readout calls it, never a frame.</summary>
+    /// The caller can reuse the same buffer for every node in a graph.</summary>
     /// <param name="frame">The render graph's latest frame.</param>
-    /// <returns>The submissions.</returns>
-    public GpuFrameTiming[] FrameTimingsAt(long frame) {
+    /// <param name="destination">Storage for <see cref="TimingWindow"/> submissions.</param>
+    /// <returns>The submissions written to the buffer.</returns>
+    public ReadOnlySpan<GpuFrameTiming> FrameTimingsAt(long frame, Span<GpuFrameTiming> destination) {
         if (!HasCompletedTiming) { return []; }
 
         var last = (frame - m_inFlight);
         var first = Math.Max(val1: (last - TimingWindow + 1), val2: m_timingSince);
 
-        return [.. m_timingFrameRecords.Where(predicate: record => ((record.Submission != 0) && (record.Frame >= first) && (record.Frame <= last))).OrderBy(keySelector: static record => record.Frame)];
+        var count = 0;
+
+        foreach (ref readonly var record in m_timingFrameRecords.AsSpan()) {
+            if ((record.Submission != 0) && (record.Frame >= first) && (record.Frame <= last)) { destination[count++] = record; }
+        }
+        var records = destination[..count];
+
+        records.Sort(comparison: static (left, right) => {
+            var order = left.Frame.CompareTo(right.Frame);
+
+            return (order == 0) ? left.Submission.CompareTo(right.Submission) : order;
+        });
+        return records;
     }
     /// <summary>Returns each pass's time in the submission that rendered in a render graph frame, in the order of
     /// <see cref="TimingsAt"/>; a pass the frame did not render, or whose sample left the window, reads zero. Allocates; a

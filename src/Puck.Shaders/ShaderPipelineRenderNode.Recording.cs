@@ -192,9 +192,15 @@ public sealed partial class ShaderPipelineRenderNode {
     // domain (its package factory unless the recorder names a narrower one) and each host buffer region bound to the
     // instance, which another instance may hold too. Read on the frame thread after BeginFrame prepared the frame.
     internal void AddRecordingDomains(List<object> domains) {
+        object? previous = null;
+
         foreach (var pass in m_passes) {
             if (pass.Package is { } package) {
-                domains.Add(item: (package.RecordingDomain ?? (object?)pass.PackageFactory ?? package));
+                var domain = (package.RecordingDomain ?? (object?)pass.PackageFactory ?? package);
+
+                if (ReferenceEquals(objA: previous, objB: domain)) { continue; }
+                domains.Add(item: domain);
+                previous = domain;
             }
         }
         foreach (var region in m_externalRegions.Values) {

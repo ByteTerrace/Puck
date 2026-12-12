@@ -53,14 +53,16 @@ public sealed record WorldPlacementTurn(
     }
     /// <summary>Returns the turn's yaw a presentation shows, in radians in <c>[0, 2π)</c>: the same formula over the values
     /// <paramref name="read"/> answers for each member, carried in double so a long-running clock keeps its fraction.</summary>
+    /// <typeparam name="T">The source of presented values.</typeparam>
+    /// <param name="source">The source passed to each read.</param>
     /// <param name="read">Reads one member's presented value, or returns the fallback it is handed when the member reads
     /// none.</param>
     /// <returns>The yaw, in radians.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="read"/> is <see langword="null"/>.</exception>
-    public double PresentedYawRadians(Func<BindableScalar, double, double> read) {
+    public double PresentedYawRadians<T>(T source, Func<T, BindableScalar, double, double> read) {
         ArgumentNullException.ThrowIfNull(argument: read);
 
-        var turns = (((Phase is { } phase) ? read(arg1: phase, arg2: 0d) : 0d) + (((Rate is { } rate) ? read(arg1: rate, arg2: 1d) : 1d) * read(arg1: Clock, arg2: 0d)));
+        var turns = (((Phase is { } phase) ? read(source, phase, 0d) : 0d) + (((Rate is { } rate) ? read(source, rate, 1d) : 1d) * read(source, Clock, 0d)));
 
         return (double.IsFinite(d: turns) ? ((turns - Math.Floor(d: turns)) * Math.Tau) : 0d);
     }

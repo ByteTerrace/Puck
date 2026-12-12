@@ -398,16 +398,15 @@ public sealed partial class WorldRigidAssets {
 
         ReconcileStatic(definition: definition, overlays: m_staticOverlays, placements: placements, riding: m_staticRiding, scope: m_staticScope);
         if ((m_staticCopies.Count != copies) || !StaticTemplatesStand) { return false; }
-        for (var index = 0; (index < placements.Count); index++) {
+        var responders = WorldPlacementIndex.Of(placements: placements).Responders;
+
+        foreach (var index in responders) {
             var placement = placements[index];
 
-            if (placement.Respond is not { Count: > 0 }) { continue; }
             if (m_presentedHoldings.TryGetValue(key: placement.Id, value: out var held) && (held == placement.Holding)) { continue; }
             if (!ContainsPlacement(placement: placement)) { return false; }
         }
-        for (var index = 0; (index < placements.Count); index++) {
-            if (placements[index].Respond is { Count: > 0 }) { m_presentedHoldings[placements[index].Id] = placements[index].Holding; }
-        }
+        foreach (var index in responders) { m_presentedHoldings[placements[index].Id] = placements[index].Holding; }
         PlaceStaticCopies();
         return true;
     }
@@ -422,10 +421,9 @@ public sealed partial class WorldRigidAssets {
         ArgumentNullException.ThrowIfNull(argument: placements);
         var compose = false;
 
-        for (var index = 0; (index < placements.Count); index++) {
+        foreach (var index in WorldPlacementIndex.Of(placements: placements).Responders) {
             var placement = placements[index];
 
-            if (placement.Respond is not { Count: > 0 }) { continue; }
             if (m_presentedHoldings.TryGetValue(key: placement.Id, value: out var held) && (held == placement.Holding)) { continue; }
             m_presentedHoldings[placement.Id] = placement.Holding;
             compose |= !ContainsPlacement(placement: placement);
@@ -570,6 +568,11 @@ public sealed partial class WorldRigidAssets {
         m_staticVolumes.Clear();
         m_staticVolumeOwners.Clear();
         m_ridingCopies.Clear();
+        m_carrierRows.Clear();
+        m_hasPlacementCarriers = false;
+        m_continuousCopies.Clear();
+        m_ridersByBody.Clear();
+        m_ridersPlaced = false;
         Array.Clear(array: m_carriedAudiences);
         StaticVisibleCopies = 0;
         for (var index = 0; (index < m_staticCopies.Count); index++) {
@@ -588,7 +591,15 @@ public sealed partial class WorldRigidAssets {
                 var held = ((occurrence.Placement.Attach is null) ? new DynamicTransform(occurrence.Position, occurrence.Orientation) : previous.Transform);
 
                 _ = previous.Update(-1, occurrence.Target, occurrence.MotionKey, held, scale, true, null, null, 0, [], usesRootMaterialFrame: asset.Creation.LocalMaterials, templateRange: asset.Range, audience: occurrence.Audience);
-                m_ridingCopies.Add(item: index);
+                // The carrier comes from an index, a placement occupant or a cell. Shifts and turns can
+                // interpolate between deliveries even when no body or state target changed.
+                if (occurrence.Placement is { Attach: { } attach, Turn: null, Shift: null }) {
+                    if (attach.State is { } row) { m_carrierRows.TryAdd(key: row, value: null); }
+                    m_hasPlacementCarriers |= (attach.Placement is not null);
+                    m_ridingCopies.Add(item: index);
+                } else {
+                    m_continuousCopies.Add(item: index);
+                }
                 if (asset.Range.InstanceCount > 0) { StaticVisibleCopies++; }
                 continue;
             }
@@ -612,16 +623,64 @@ public sealed partial class WorldRigidAssets {
         CopiesChanged();
     }
 
-    // The static copies whose root moves (MovesRoot), by their index in m_staticCopies, as the latest placement found them.
     private readonly List<int> m_ridingCopies = [];
-    // The riding copies' reads of the state their shifts bind; every pack reads every riding copy, so nothing watches it.
+    private readonly List<int> m_continuousCopies = [];
+    private readonly Puck.Abstractions.Gpu.GpuRowIndex<int> m_ridersByBody = new();
+    private readonly Dictionary<string, ulong?> m_carrierRows = new(comparer: StringComparer.Ordinal);
+    private bool m_hasPlacementCarriers;
+    private bool m_ridersPlaced;
+    private long m_riderAppearance;
     private readonly WorldStateLease m_ridingReads = new();
 
-    // Roots every riding, shifting or turning copy at its row's presented root (WorldTurnedPose.Root), naming each copy
-    // whose row moved. Such a copy is dynamic: its pose reaches its draws through its root row, as a body copy's does.
-    private void PackRiding(IWorldStampSource source) {
-        if (m_ridingCopies.Count > 0) { m_ridingReads.Bind(bodyIndex: -1, mirror: source.StateMirror); } else if (m_ridingReads.Count > 0) { m_ridingReads.Release(); }
-        foreach (var index in m_ridingCopies) {
+    // The index names ordinals in m_ridingCopies, independent of the number of body copies before the placements.
+    // Resolve placement inhabitants again on any appearance change, including an earlier occupant arriving or the
+    // last one leaving. An absent journal or a whole pack always takes the full path.
+    private void PackRiding(IWorldStampSource source, bool whole) {
+        var visited = m_continuousCopies.Count;
+
+        if (visited > 0) {
+            m_ridingReads.Bind(bodyIndex: -1, mirror: source.StateMirror);
+            foreach (var index in m_continuousCopies) { PackCopy(index: index); }
+        } else if (m_ridingReads.Count > 0) {
+            m_ridingReads.Release();
+        }
+        if (m_ridingCopies.Count > 0) {
+            var appearance = (m_hasPlacementCarriers ? source.AppearanceChangesSerial : 0L);
+            var rebind = (whole || !m_ridersPlaced || (m_hasPlacementCarriers && ((source.AppearanceChanges is null) || (appearance != m_riderAppearance))));
+
+            // Ask once per named row, however many keys ride bodies it names. An absent proof (including
+            // a live clock) forces a fresh resolution, even when the previous answer was also absent.
+            foreach (var (row, previous) in m_carrierRows) {
+                var version = source.CarrierVersion(row: row);
+
+                rebind |= ((version is null) || (version != previous));
+                m_carrierRows[row] = version;
+            }
+            if (rebind) {
+                m_ridersPlaced = false;
+                m_ridersByBody.Clear();
+                for (var rider = 0; (rider < m_ridingCopies.Count); rider++) {
+                    var index = m_ridingCopies[rider];
+                    var attach = m_staticCopies[index].Placement.Attach!;
+
+                    if (attach.TryCarrier(carriers: source, index: out var body)) { m_ridersByBody.Set(key: body, row: rider); }
+                    PackCopy(index: index);
+                }
+                visited += m_ridingCopies.Count;
+                m_riderAppearance = appearance;
+                m_ridersPlaced = true;
+            } else {
+                foreach (var body in m_changedBodies) {
+                    for (var rider = m_ridersByBody.First(key: body); (rider >= 0); rider = m_ridersByBody.Next(row: rider)) {
+                        PackCopy(index: m_ridingCopies[rider]);
+                        visited++;
+                    }
+                }
+            }
+        }
+        WorldCreationWork.ProcessWork.Add(WorldCreationWork.RidingVisited, visited);
+
+        void PackCopy(int index) {
             var occurrence = m_staticCopies[index];
             var copyIndex = (m_bodies.Count + index);
             var previous = m_copies[copyIndex];

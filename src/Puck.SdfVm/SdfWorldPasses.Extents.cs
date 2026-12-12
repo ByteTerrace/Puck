@@ -43,15 +43,14 @@ public sealed partial class SdfWorldPasses {
     }
 
     private sealed partial class Entry {
-        private SdfViewSnapshot Snapshot => (TrySnapshot(snapshot: out var snapshot) ? snapshot : SdfViewSnapshot.None);
-        // The view's snapshot in its residency's frame, false while the instance resolves no view or its residency has
-        // no frame holding one.
-        private bool TrySnapshot(out SdfViewSnapshot snapshot) {
-            var view = View;
-            var views = view?.Residency.Frame?.Views;
-
-            snapshot = ((views is { Count: > 0 }) ? views[Math.Min(val1: view!.Value.View, val2: (views.Count - 1))] : SdfViewSnapshot.None);
-            return (views is { Count: > 0 });
+        private ref readonly SdfViewSnapshot Snapshot => ref SnapshotOf(out _);
+        private ref readonly SdfViewSnapshot SnapshotOf(out bool unresolved) {
+            if (View is { } view && view.Residency.Frame is { Views.Count: > 0 } frame) {
+                unresolved = false;
+                return ref view.SnapshotIn(frame: frame);
+            }
+            unresolved = true;
+            return ref SdfViewSnapshot.None;
         }
         // The ceiling the graph's storage is allocated at, which the revision covers with the fragment's choice; the grid
         // moves inside it (CurrentScale). It follows the ceiling the view asks for (SdfViewSnapshot.RenderCeiling) up at
@@ -63,7 +62,7 @@ public sealed partial class SdfWorldPasses {
         // SdfWorldPackage.Fragment) takes the asked ceiling at once, since it rebuilds anyway.
         private double Ceiling {
             get {
-                var unresolved = !TrySnapshot(snapshot: out var snapshot);
+                ref readonly var snapshot = ref SnapshotOf(unresolved: out var unresolved);
                 var asked = snapshot.RenderCeiling;
                 var temporal = snapshot.Quality.Temporal;
                 var reconstructs = snapshot.Reconstructs;
@@ -118,14 +117,14 @@ public sealed partial class SdfWorldPasses {
         // working image (SdfScreenFace).
         public bool Converts {
             get {
-                var snapshot = Snapshot;
+                ref readonly var snapshot = ref Snapshot;
 
                 return !(snapshot.Unexposed || snapshot.Quality.GeometryOnly);
             }
         }
         public BloomQuality OpticalBloom {
             get {
-                var snapshot = Snapshot;
+                ref readonly var snapshot = ref Snapshot;
                 var mode = (View?.Residency.Tables?.PassValues.DebugMode ?? 0);
 
                 return ((!Converts || (snapshot.ScreenFidelity >= 1f) ||

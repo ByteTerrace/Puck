@@ -16,6 +16,16 @@ namespace Puck.SdfVm;
 public readonly record struct SdfFrameContent(SdfProgram Program, bool ProgramChanged, IReadOnlyList<SdfViewSnapshot> Views, float Time) {
     private readonly SdfMovedTransforms? m_movedTransforms;
 
+    /// <summary>Gets the contiguous views the passes borrow until the next capture. Producers supply a list or array.
+    /// A non-contiguous input is materialized once when supplied.</summary>
+    public IReadOnlyList<SdfViewSnapshot> Views {
+        get => field;
+        init => field = Contiguous(views: value);
+    } = Contiguous(views: Views);
+
+    private static IReadOnlyList<SdfViewSnapshot> Contiguous(IReadOnlyList<SdfViewSnapshot> views) =>
+        (views is List<SdfViewSnapshot> or SdfViewSnapshot[]) ? views : views.ToArray();
+
     /// <summary>Per-frame transforms for the scene's moving entities, indexed by dynamic-transform slot. Must supply
     /// at least the program's <see cref="SdfProgram.RequiredDynamicTransformCapacity"/> entries (the render frame
     /// throws otherwise — a dynamic slot silently rendering at identity is a bug, not a default); empty is therefore
