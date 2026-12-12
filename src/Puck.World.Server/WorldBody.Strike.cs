@@ -319,16 +319,15 @@ public sealed partial class WorldBody {
     /// through its contact field, which stops them at a wall or slides them along it. It is a probe, as
     /// <see cref="IsPenetratingStaticGeometry"/> is: it names no body, so the field answers from its static geometry
     /// alone, never another body's, and moves nothing; a body the flight meets therefore does not cut its path short.
-    /// A sweep that proves nothing either way (a refusal) holds the flight where it began. The strike stage is the one
-    /// caller.</summary>
+    /// A sweep that proves nothing either way (a refusal), or an end the fixed-point carrier cannot hold, holds the
+    /// flight where it began, as the sweep holds a step it cannot represent. The strike stage is the one caller.</summary>
     /// <param name="start">The body's root as the tick began, in world units.</param>
     /// <param name="orientation">The body's orientation as the tick began, held along the path.</param>
     /// <param name="travel">The displacement its velocity carries it over the tick, in world units.</param>
     /// <param name="velocity">The velocity it entered the tick with, in world units a second.</param>
     /// <returns>The root where the path ends.</returns>
     internal FixedVector3 FlightPathEnd(FixedVector3 start, FixedQuaternion orientation, FixedVector3 travel, FixedVector3 velocity) {
-        var end = (start + travel);
-
+        if (!FixedVector3.TryAdd(left: start, right: travel, sum: out var end)) { return start; }
         if ((m_contactField is not { } field) || (m_collider is null)) { return end; }
 
         var resolution = field.ResolveSweep(
