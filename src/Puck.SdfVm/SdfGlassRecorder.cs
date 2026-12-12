@@ -56,7 +56,7 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
     private SdfShadeDispatch? m_shadePlan;
     private readonly SdfShadeSlots m_shade;
 
-    internal SdfGlassRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldTables tables, SdfWorldView view) : base(owner: owner, instance: context.Instance, view: view) {
+    internal SdfGlassRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldTables tables, SdfWorldView view) : base(owner: owner, context: context, view: view) {
         m_context = context;
         m_shade = new SdfShadeSlots(slots: context.InFlightFrames, generation: context.Generation);
         m_owner = owner;
@@ -96,13 +96,6 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
     // (frame/sdf-glass-bounds.hlsli) and any other leaves zero.
     public IReadOnlyList<string> WorkDetails(in FrameContext context) => ShadeDetails;
     private static readonly string[] ShadeDetails = ["tiles-listed", "tiles-shown", "spatial-pixels", "far-reused", "far-light-walks", "reflection-rays", "glass-bounds"];
-    public ulong? Signature(in FrameContext context, RenderGraphExternalReads? reads) =>
-        m_owner.SignatureOf(instance: m_context.Instance, part: SdfWorldPackage.Parts.GlassShade, temporal: m_temporal, context: in context, reads: reads);
-    // A frame with no glass in view skips the clear, the raster and the tiles pass, leaving the sums and the tiles as an
-    // earlier frame's glass left them, so this pass must not read them: it skips with them. Its outputs are buffers, the
-    // glass image no reader binds on such a frame (SdfWorldPasses.GlassSeen) and the reactivity and the tiles, which
-    // forward their predecessors' words.
-    public bool Skips(in FrameContext context) => !m_owner.GlassSeen(instance: m_context.Instance, view: m_view, context: in context);
     public RenderGraphPackageOutcome Record(in RenderGraphPackageRecording recording) {
         var residency = m_view.Residency;
         var tables = residency.Staged(context: recording.Context);

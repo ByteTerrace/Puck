@@ -73,7 +73,7 @@ internal sealed class SdfGlassTilesRecorder : SdfViewRecorder, IRenderGraphPacka
     private (IGpuBuffer Sums, IGpuBuffer Tiles)? m_pending;
     private bool m_disposed;
 
-    internal SdfGlassTilesRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldTables tables, SdfWorldView view) : base(owner: owner, instance: context.Instance, view: view) {
+    internal SdfGlassTilesRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldTables tables, SdfWorldView view) : base(owner: owner, context: context, view: view) {
         m_context = context;
         m_owner = owner;
         m_clears = (context.Part == SdfWorldPackage.Parts.GlassClear);
@@ -94,10 +94,7 @@ internal sealed class SdfGlassTilesRecorder : SdfViewRecorder, IRenderGraphPacka
         m_disposed = true;
         LeaveView();
     }
-    public bool Skips(in FrameContext context) => !m_owner.GlassSeen(instance: m_context.Instance, view: m_view, context: in context);
     public IReadOnlyList<string> WorkDetails(in FrameContext context) => (m_clears ? Array.Empty<string>() : ListDetails);
-    public ulong? Signature(in FrameContext context, RenderGraphExternalReads? reads) =>
-        m_owner.SignatureOf(instance: m_context.Instance, part: m_context.Part!, temporal: m_temporal, context: in context, reads: reads);
     public RenderGraphPackageOutcome Record(in RenderGraphPackageRecording recording) {
         var residency = m_view.Residency;
         var tables = residency.Staged(context: recording.Context);
@@ -117,7 +114,7 @@ internal sealed class SdfGlassTilesRecorder : SdfViewRecorder, IRenderGraphPacka
         }
         return RenderGraphPackageOutcome.Drew;
     }
-    public void Submitted() {
+    private protected override void Commit() {
         if (m_pending is { } cleared) {
             m_kept = cleared;
             m_pending = null;
@@ -158,7 +155,7 @@ internal sealed class SdfGlassTilesRecorder : SdfViewRecorder, IRenderGraphPacka
     // the groups dispatched.
     private void RecordTiles(in RenderGraphPackageRecording recording, nint set, SdfWorldTables tables) {
         var frame = m_view.Residency.Frame!;
-        var index = m_view.IndexIn(frame: frame);
+        var index = m_view.View;
         var plan = m_owner.CommitShadePlan(instance: m_context.Instance, frame: frame, width: recording.RenderWidth, height: recording.RenderHeight,
             tableLights: tables.Lights.Count, selectedLights: tables.SelectedLightCountOf(frame: frame, view: index, glass: true), glass: true);
         var tiles = recording.Outputs[TilesOutput].Buffer!;

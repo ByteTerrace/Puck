@@ -71,7 +71,7 @@ public sealed partial class SdfWorldTablesWorkLawTests {
         ulong Signature() {
             rig.Engine.Pack(frame: frame);
             rig.Engine.UpdateTablesSignature();
-            return rig.Engine.ViewSignature(frame: frame, view: 0);
+            return rig.Engine.PassSignature(part: SdfWorldPackage.Parts.Field, motion: 0L, frame: frame, view: 0);
         }
     }
     [Fact]
@@ -80,21 +80,21 @@ public sealed partial class SdfWorldTablesWorkLawTests {
         var views = new[] { rig.Frame.Views[0], rig.Frame.Views[0] };
         // An authored obscurance profile, without which no view's ambient occlusion switch changes what it shades.
         var frame = rig.Frame with { Views = views, Settings = rig.Frame.Settings with { AmbientObscurance = new SdfAmbientOcclusion(Radius: 1f, Strength: 1f) } };
-        var first = rig.Engine.ViewSignature(frame: frame, view: 0);
+        var first = rig.Engine.PassSignature(part: SdfWorldPackage.Parts.Views, motion: 0L, frame: frame, view: 0);
 
-        Assert.Equal(actual: rig.Engine.ViewSignature(frame: frame, view: 1), expected: first);
+        Assert.Equal(actual: rig.Engine.PassSignature(part: SdfWorldPackage.Parts.Views, motion: 0L, frame: frame, view: 1), expected: first);
         // A producer rewrites what a frame borrows only in a capture, after which the tables read their frame afresh; a
         // copy stands for one here.
         views[1] = views[1] with { Quality = new SdfViewQuality { DisableAmbientOcclusion = true } };
         frame = frame with { };
-        var second = rig.Engine.ViewSignature(frame: frame, view: 1);
+        var second = rig.Engine.PassSignature(part: SdfWorldPackage.Parts.Views, motion: 0L, frame: frame, view: 1);
 
         Assert.NotEqual(actual: second, expected: first);
-        Assert.Equal(actual: rig.Engine.ViewSignature(frame: frame, view: 0), expected: first);
+        Assert.Equal(actual: rig.Engine.PassSignature(part: SdfWorldPackage.Parts.Views, motion: 0L, frame: frame, view: 0), expected: first);
         views[0] = views[0] with { Quality = new SdfViewQuality { DisableSoftShadows = true } };
         frame = frame with { };
-        Assert.NotEqual(actual: rig.Engine.ViewSignature(frame: frame, view: 0), expected: first);
-        Assert.Equal(actual: rig.Engine.ViewSignature(frame: frame, view: 1), expected: second);
+        Assert.NotEqual(actual: rig.Engine.PassSignature(part: SdfWorldPackage.Parts.Views, motion: 0L, frame: frame, view: 0), expected: first);
+        Assert.Equal(actual: rig.Engine.PassSignature(part: SdfWorldPackage.Parts.Views, motion: 0L, frame: frame, view: 1), expected: second);
     }
     [Fact]
     public void TheDescriptorPoolsTheTablesStateAreThePoolsTheyCreate() {

@@ -1300,8 +1300,10 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
         live.IndexedCarrier = carrier;
         // A solid's sampled scale is interpolated each frame beside the bodies, in no journal. A row riding the body of a
         // placement or of a cell has no fixed index a body's change could wake it by (its carrier moves with an admission
-        // or a cell write), and a turning row's root moves with the presented clock, so every pack visits them.
-        live.IndexedEveryPack = (live.ReadsBodies || (live.Row is { Attach: { BodyIndex: null } }) || (live.Row is { Turn: not null }) || ((live.Creation.EngineDocument.SizeBy is not null) && (live.Row is { Solid: not null })));
+        // or a cell write). Document bindings on the attachment read outside the look lease, and turns follow the clock.
+        live.IndexedEveryPack = (live.ReadsBodies || ((live.Row?.Attach is { } riding) &&
+            ((riding.BodyIndex is null) || WorldStateDocumentValues.HasReference(graph: riding))) ||
+            (live.Row is { Turn: not null }) || ((live.Creation.EngineDocument.SizeBy is not null) && (live.Row is { Solid: not null })));
         if (live.IndexedEveryPack) { _ = m_everyPack.Add(item: index); }
         // A named form with lane pieces is read every pack for the pieces its lanes take off (StepDetaches).
         live.IndexedDetaches = ((live.BodyIndex is not null) && live.FormNamed && live.Motion.Pieces.Detaches);

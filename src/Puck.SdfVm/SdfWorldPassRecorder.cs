@@ -236,8 +236,6 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
 
     private readonly SdfWorldPickReadback? m_pick;
     private readonly SdfWorldPickReadback? m_diagnosticPick;
-    // The field pass's band of tiles a frame, sized by its evaluations read back.
-    private readonly SdfFieldBands? m_fieldBands;
     // The views filter pass's light-pool cursor, read back to fit the pool it allocates from.
     private readonly RenderGraphSlotReadback<(uint Width, uint Height)>? m_lightDemand;
 
@@ -264,7 +262,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     }
     private Decided m_decided;
 
-    public SdfWorldPassRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldTables tables, SdfWorldView view) : base(owner: owner, instance: context.Instance, view: view) {
+    public SdfWorldPassRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldTables tables, SdfWorldView view) : base(owner: owner, context: context, view: view) {
         m_context = context;
         m_shade = new SdfShadeSlots(slots: context.InFlightFrames, generation: context.Generation);
         m_owner = owner;
@@ -301,12 +299,12 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                 m_diagnosticPick = new SdfWorldPickReadback(picker: owner.DiagnosticPickerOf(instance: context.Instance), context: context);
             }
             if (string.Equals(a: m_part, b: SdfWorldPackage.Parts.Field, comparisonType: StringComparison.Ordinal)) {
-                m_fieldBands = new SdfFieldBands(context: context, view: view.Residency.FieldView);
+                FieldBands = new SdfFieldBands(context: context, view: view.Residency.FieldView);
             }
             if (string.Equals(a: m_part, b: SdfWorldPackage.Parts.ViewsFilter, comparisonType: StringComparison.Ordinal)) {
                 m_lightDemand = owner.LightPoolOf(instance: context.Instance).DemandReadback(context: context);
             }
-            m_slotObservers = [.. new IRenderGraphSlotObserver?[] { m_shade, m_pick, m_diagnosticPick, m_fieldBands, m_lightDemand }.OfType<IRenderGraphSlotObserver>()];
+            m_slotObservers = [.. new IRenderGraphSlotObserver?[] { m_shade, m_pick, m_diagnosticPick, FieldBands, m_lightDemand }.OfType<IRenderGraphSlotObserver>()];
 
             return;
         }
@@ -493,7 +491,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         m_disposed = true;
         m_pick?.Dispose();
         m_diagnosticPick?.Dispose();
-        m_fieldBands?.Dispose();
+        FieldBands?.Dispose();
         m_lightDemand?.Dispose();
         foreach (var framebuffer in m_framebuffers) {
             framebuffer.Dispose();
@@ -517,7 +515,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     // still records until every instance of its target holds the clear such a frame records (TargetsHoldClear): before the
     // first bake lands, and after a frame that drew, whose hits a skipped frame would leave for the surface pass to read. No
     // part walks the field: the bake samples it as the residency's background GPU work (SdfMeshBakeGpuWork).
-    public bool Skips(in FrameContext context) {
+    private protected override bool ShouldSkip(in FrameContext context) {
         switch (m_part) {
             case SdfWorldPackage.Parts.Mesh: {
                     var staged = m_view.Residency.Staged(context: in context);
@@ -525,12 +523,6 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
 
                     if (skips) { m_owner.SkippedClearMeshTarget(instance: m_context.Instance, tables: staged); }
                     return skips;
-                }
-            // The glass raster skips a frame in which no glass draw meets the view's frustum (SdfWorldPasses.GlassSeen),
-            // with the clear and the tiles pass; the shading pass, which reads their sums and target, then draws nothing.
-            case SdfWorldPackage.Parts.Glass:
-            case SdfWorldPackage.Parts.GlassProbes: {
-                    return !m_owner.GlassSeen(instance: m_context.Instance, view: m_view, context: in context);
                 }
             // The surface pass reads the pyramid only for a pixel the mesh covers, which a frame with no draws has none of.
             case SdfWorldPackage.Parts.Pyramid: {
@@ -540,18 +532,13 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                 return false;
         }
     }
-    public ulong? Signature(in FrameContext context, RenderGraphExternalReads? reads) {
-        var signature = m_owner.SignatureOf(instance: m_context.Instance, part: m_part, temporal: m_temporal, context: in context, reads: reads);
-
-        return ((m_fieldBands is null) ? signature : m_fieldBands.Signature(signature: signature));
-    }
     public ulong? InputSignature(string input, long generation) => unchecked((ulong)generation);
     public void Stood() { }
 
     private SdfMeshRowStamp m_previousMeshRows;
     private bool m_notedMeshRows;
 
-    public void Submitted() {
+    private protected override void Commit() {
         m_notedMeshRows = false;
         if (m_recordedTarget is { } recorded) {
             m_targetsWritten[recorded.Index] = true;
@@ -563,7 +550,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         }
         if (m_part == SdfWorldPackage.Parts.Surface) { m_drawThinningInitialized = true; }
         if ((m_part == SdfWorldPackage.Parts.Views) && !m_resolved) { m_owner.MarkSampleRendered(instance: m_context.Instance); }
-        m_fieldBands?.Recorded();
+        FieldBands?.Recorded();
     }
     // Decides the pass's frame: everything the instance's later passes, its commit or its residency read (the rows and hits
     // it notes, the view's history, the shading plan it commits, the screens' leases) changes here, in pass order, and the
@@ -586,7 +573,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
 
         m_owner.RecordHits(instance: m_context.Instance, part: m_part, tables: tables);
         var frame = residency.Frame!;
-        var view = m_view.IndexIn(frame: frame);
+        var view = m_view.View;
         var width = recording.Width;
         var height = recording.Height;
 
@@ -698,11 +685,11 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         readback = default;
         return ((m_pick is not null)
             ? (m_pick.Take(readback: out readback, slot: slot) || m_diagnosticPick!.Take(readback: out readback, slot: slot))
-            : (((m_fieldBands is not null) && m_fieldBands.TakeReadback(readback: out readback, slot: slot))
+            : (((FieldBands is not null) && FieldBands.TakeReadback(readback: out readback, slot: slot))
                 || ((m_lightDemand is not null) && m_lightDemand.Take(readback: out readback, slot: slot))));
     }
 
-    public ulong ReadbackBytes => ((m_pick?.ReadbackBytes ?? 0UL) + (m_diagnosticPick?.ReadbackBytes ?? 0UL) + (m_fieldBands?.ReadbackBytes ?? 0UL)
+    public ulong ReadbackBytes => ((m_pick?.ReadbackBytes ?? 0UL) + (m_diagnosticPick?.ReadbackBytes ?? 0UL) + (FieldBands?.ReadbackBytes ?? 0UL)
         + (m_lightDemand?.ReadbackBytes ?? 0UL));
 
     public void Submitted(int slot) {
@@ -747,7 +734,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
 
                     m_shadePlan = (m_binned
                         ? m_owner.ShadePlanOf(instance: m_context.Instance, frame: residency.Frame!, width: recording.Width, height: recording.Height, tableLights: tables.Lights.Count, selectedLights: selectedLights)
-                        : SdfShadeDispatch.For(previous: m_shadePlan, frame: residency.Frame!, view: m_view.IndexIn(frame: residency.Frame!), width: recording.Width, height: recording.Height,
+                        : SdfShadeDispatch.For(previous: m_shadePlan, frame: residency.Frame!, view: m_view.View, width: recording.Width, height: recording.Height,
                             tableLights: tables.Lights.Count, selectedLights: selectedLights, glass: false, tier: residency.ShadeTierOf(binned: false)));
                     m_decided.Selection = m_shade.RecordSelection(plan: m_shadePlan, residency: residency, slot: recording.Slot, tables: tables);
                     break;
@@ -762,7 +749,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
             case SdfWorldPackage.Parts.Field: {
                     var colours = recording.Outputs[OutputIndexOf(member: SdfWorldPackage.FieldColorsWritten)];
 
-                    m_fieldBands!.Decide(slot: recording.Slot,
+                    FieldBands!.Decide(slot: recording.Slot,
                         tiles: checked((int)(recording.Width.CeilingDivide(divisor: SdfWorldPackage.FieldTileEdge) * recording.Height.CeilingDivide(divisor: SdfWorldPackage.FieldTileEdge))),
                         colours: colours.Version, colourBytes: colours.Buffer!.SizeBytes);
                     break;
@@ -958,11 +945,11 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                         recorder.ClearComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: records.BufferHandle, sizeBytes: sizeof(uint), offsetBytes: ((plane * SdfWorldPackage.ViewsProbeRecordWords) * sizeof(uint)));
                         recorder.ClearComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: records.BufferHandle, sizeBytes: sizeof(uint), offsetBytes: (misses * sizeof(uint)));
                     }
-                    if (m_fieldBands is not null) {
+                    if (FieldBands is not null) {
                         // The band's evaluation count starts from zero, and the whole of the colours with it on the band
                         // that first writes them, so a tile not yet swept shows nothing (SdfFieldBands).
                         var colours = recording.Outputs[OutputIndexOf(member: SdfWorldPackage.FieldColorsWritten)].Buffer!;
-                        var band = m_fieldBands.Band;
+                        var band = FieldBands.Band;
                         var counterBytes = (ulong)(SdfWorldPackage.FieldCounterWords * sizeof(uint));
 
                         if (band.Tiles == 0) { return; }

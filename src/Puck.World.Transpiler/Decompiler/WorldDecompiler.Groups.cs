@@ -9,8 +9,8 @@ namespace Puck.World.Transpiler.Decompiler;
 
 // A rule group and the rules it claims print as ONE construct — `stabilize name { rule … }` or
 // `workflow name { step … }` — so the `rules` array prints only what no group claims. Every claim the sugar cannot
-// spell back (a member whose name does not carry its group's prefix, a staged trigger, a fixpoint trigger that is
-// not a negation) sends both sections through the generic value path instead, which carries them unchanged.
+// spell back (a member whose name does not carry its group's prefix, a trigger that is not a negation, a staged pass
+// ceiling) sends both sections through the generic value path instead, which carries them unchanged.
 public static partial class WorldDecompiler {
     // A header name is one line of source, quoted or bare, so a name carrying a line break has no spelling at all
     // and sends its whole section down the generic value path.
@@ -61,13 +61,12 @@ public static partial class WorldDecompiler {
 
             var shape = group["shape"]?.ToString();
 
-            if (shape == "Staged") {
-                // A workflow authors no trigger and no pass ceiling; either one means this document was not written
-                // as one.
-                if ((group["trigger"] is not null) || (group["passes"] is not null)) {
-                    return false;
-                }
-            } else if (shape == "Fixpoint") {
+            if ((shape == "Staged") && (group["passes"] is not null)) {
+                // A workflow authors no pass ceiling; one means this document was not written as one.
+                return false;
+            }
+            if ((shape == "Staged") || (shape == "Fixpoint")) {
+                // Either group spells its trigger as `until`, the negation of the gate written.
                 if (
                     (group["trigger"] is { } trigger) &&
                     ((trigger is not JsonObject negation) ||
@@ -189,14 +188,12 @@ public static partial class WorldDecompiler {
             _ = opening.Append(value: " undo(").Append(value: FormatUndo(indentLevel: indentLevel, node: undo)).Append(value: ')');
         }
 
-        if (!staged) {
-            if (group["passes"]?.ToString() is { Length: > 0 } passes) {
-                _ = opening.Append(value: $" maxPasses({passes})");
-            }
-            if ((group["trigger"] is JsonObject trigger) && (trigger["predicate"] is JsonObject predicate)) {
-                _ = opening.Append(value: " until ")
-                    .Append(value: FormatPredicate(node: predicate));
-            }
+        if (!staged && (group["passes"]?.ToString() is { Length: > 0 } passes)) {
+            _ = opening.Append(value: $" maxPasses({passes})");
+        }
+        if ((group["trigger"] is JsonObject trigger) && (trigger["predicate"] is JsonObject predicate)) {
+            _ = opening.Append(value: " until ")
+                .Append(value: FormatPredicate(node: predicate));
         }
 
         sb.AppendLine(

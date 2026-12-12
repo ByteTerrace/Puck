@@ -1,4 +1,5 @@
 using Puck.Abstractions.Gpu;
+using Puck.Shaders;
 using Puck.SignedDistance;
 using Xunit;
 
@@ -52,11 +53,11 @@ public sealed partial class SdfWorldTablesWorkLawTests {
         slots.SetHandoffs(handoffs: [new(Incoming: 1, Outgoing: 0, Slot: 0, Weight: 0.25f)]);
         rig.Engine.Pack(frame: rig.Frame);
         rig.Engine.UpdateTablesSignature();
-        var first = rig.Engine.ViewSignature(frame: rig.Frame, view: 0);
+        var first = rig.Engine.PassSignature(frame: rig.Frame, view: 0, part: SdfWorldPackage.Parts.Views, motion: 0L);
 
         slots.SetHandoffs(handoffs: [new(Incoming: 1, Outgoing: 0, Slot: 0, Weight: 0.75f)]);
         rig.Engine.Pack(frame: rig.Frame);
         rig.Engine.UpdateTablesSignature();
-        Assert.NotEqual(expected: first, actual: rig.Engine.ViewSignature(frame: rig.Frame, view: 0));
+        Assert.NotEqual(expected: first, actual: rig.Engine.PassSignature(frame: rig.Frame, view: 0, part: SdfWorldPackage.Parts.Views, motion: 0L));
     }
 }

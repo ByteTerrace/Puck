@@ -32,7 +32,5 @@ function tap(channel, seconds = 0.1) = consoleLine($"body.press {channel} 1 {sec
 function panTo(point, pace = "walk", within = 0.6) = goTo(point, pace, within, true)
 // A turn of the mouse wheel by `notches` through the seat's own bindings, one line a notch so a wheel that takes one notch a
 // sample counts the same: forward (positive) brings an orbit camera nearer, backward (negative) takes it farther.
-function wheel(notches) = let direction = ((notches < 0) ? -1 : 1) in map(
-  range(0, absolute(notches)),
-  notch => consoleLine($"player.signal mouse.wheel 0 {direction}")
-)
+function wheel(notches) = let direction = ((notches < 0) ? -1 : 1) in
+map(range(0, absolute(notches)), notch => consoleLine($"player.signal mouse.wheel 0 {direction}"))

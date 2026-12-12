@@ -77,7 +77,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         Description = "Override the swapchain presentation algorithm: vsync, mailbox, immediate, or adaptive. Absent uses the world document's host.presentMode.",
     };
     var uncappedOption = new Option<bool>(name: "--benchmark-uncapped") {
-        Description = "Measure windowed throughput with immediate presentation and no display pacing.",
+        Description = "Use immediate presentation and remove display pacing only while recording a measured benchmark (settled required).",
     };
     var worldOption = new Option<string?>(name: "--world") {
         DefaultValueFactory = static _ => null,
@@ -718,7 +718,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
             Console.Error.WriteLine(value: "--benchmark-uncapped requires a window with immediate presentation.");
             return 1;
         }
-        hostSettings = hostSettings with { PresentMode = PresentMode.Immediate, UnboundedPresentation = true };
+        hostSettings = hostSettings with { PresentMode = PresentMode.Immediate, BenchmarkUncapped = true };
     }
     var unpaced = parseResult.GetValue(option: unpacedOption);
 

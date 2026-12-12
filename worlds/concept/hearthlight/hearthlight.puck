@@ -135,14 +135,7 @@ routes [
       }
       {
         name: "the whole island at its farthest"
-        steps: concat(
-          [panTo(viewAt(0, 0)), stand(1)],
-          wheel(-15),
-          endHour(),
-          endHour(),
-          endHour(),
-          endHour()
-        )
+        steps: concat([panTo(viewAt(0, 0)), stand(1)], wheel(-15), endHour(), endHour(), endHour(), endHour())
       }
     ]
   }

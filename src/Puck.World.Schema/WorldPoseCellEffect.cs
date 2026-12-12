@@ -18,7 +18,12 @@ namespace Puck.World;
 /// topology.</param>
 /// <param name="yaw">The yaw, in radians relative to the pose's frame, a teleport turns the body to, or
 /// <see langword="null"/> to keep the body's own yaw.</param>
-public sealed class WorldPoseCellEffect(WorldBodyRef body, string topology, CompiledProgram expression, FixedVector3 offset, bool glide = false, FixedQ4816 roll = default, FixedQ4816 pitch = default, string? frame = null, IReadOnlyList<string?>? memberTopologies = null, FixedQ4816? yaw = null) : WorldFactEffect(describe: $"poseCell {topology}", reach: WorldDisclosureReach.Bodies) {
+/// <param name="keepVelocity">Whether a teleport carries the body's velocity through the jump rather than setting it
+/// down at rest.</param>
+public sealed class WorldPoseCellEffect(WorldBodyRef body, string topology, CompiledProgram expression, FixedVector3 offset, bool glide = false, FixedQ4816 roll = default, FixedQ4816 pitch = default, string? frame = null, IReadOnlyList<string?>? memberTopologies = null, FixedQ4816? yaw = null, bool keepVelocity = false) : WorldFactEffect(describe: $"poseCell {topology}", reach: WorldDisclosureReach.Bodies) {
+    /// <summary>Gets whether a teleport carries the body's velocity through the jump; by default it arrives at
+    /// rest.</summary>
+    public bool KeepVelocity { get; } = keepVelocity;
     /// <summary>The position of the cell ordinal among the sources.</summary>
     public const int CellSource = 0;
     /// <summary>The frame spelling that names the placement whose id is the swept key (<see cref="FrameEach"/>).</summary>

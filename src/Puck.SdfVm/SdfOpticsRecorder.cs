@@ -12,7 +12,6 @@ namespace Puck.SdfVm;
 // recorder is one counted dispatch.
 internal sealed class SdfOpticsRecorder : SdfViewRecorder, IRenderGraphPackageRecorder {
     private readonly RenderGraphPackageRecorderContext m_context;
-    private readonly SdfWorldPasses m_owner;
     private readonly RenderGraphPackageSets m_sets;
     private readonly RenderGraphPackageWorkCounters m_work;
     private readonly SdfKernel m_kernel;
@@ -21,9 +20,8 @@ internal sealed class SdfOpticsRecorder : SdfViewRecorder, IRenderGraphPackageRe
 
     private bool m_disposed;
 
-    public SdfOpticsRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldTables tables, SdfWorldView view) : base(owner: owner, instance: context.Instance, view: view) {
+    public SdfOpticsRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldTables tables, SdfWorldView view) : base(owner: owner, context: context, view: view) {
         m_context = context;
-        m_owner = owner;
         m_kernel = ((context.Part == SdfWorldPackage.Display) ? SdfKernel.Display : (context.Part!.StartsWith(comparisonType: StringComparison.Ordinal, value: "bloom-down-") ? SdfKernel.BloomDown : SdfKernel.BloomUp));
         m_level = ((m_kernel == SdfKernel.Display) ? 0 : int.Parse(context.Part.AsSpan(start: (context.Part.LastIndexOf(value: '-') + 1)), CultureInfo.InvariantCulture));
         m_sets = new RenderGraphPackageSets(context, groups, tables.Pipeline(kernel: m_kernel).GroupLayoutHandles);

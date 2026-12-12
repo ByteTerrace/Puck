@@ -1819,7 +1819,7 @@ says how one is reproduced and profiled.
   cost while baking, and a player's cost where a channel ships no cache. What
   is left to cut is [the churn list](engine-job-system.md#defects-beside-the-build)'s cold-bake entry.
 - [high] Every view renders every frame while a bake's draws are pending
-  (`SdfWorldResidency.IsUnchanged` answers false on
+  (`SdfWorldPasses.IsUnchanged` answers false on
   `SdfMeshPathBake.DrawsPending`). Let a still view stand while the bake runs,
   uploading without rendering (`SdfWorldTables.BindsBackgroundWork`), and
   measure the frame while baking.
@@ -2680,22 +2680,6 @@ step 7 is this packet.
   nothing at a third of a 1 m grid around a flat-crown tree, can read the
   floor 6 m below, and reports exits through other solids: check its
   projection and bracketing against the Superellipsoid's lower-bound field.
-- [medium] The Superellipsoid's field (`SdfFieldEvaluator`, `mapCore`) is a
-  loose lower bound far away, and no cull certificate
-  (`SdfFieldEvaluator.TryLocalCertificate`) covers it: take a maximum with the
-  bounding sphere's distance, once, in `SdfFieldFormulas`.
-- [high] A ground snap brackets a field collider's push by halving the reach
-  (`FixedSupportDistance.FieldProbes`): nine whole solves a snap, half of
-  Ambertide's motion step. The planned replacement, a directed certified
-  descent (`CertifiedFieldSweep` carried as an `ICertifiedSweepQuery` the
-  World supplies), spends a bounds walk a step, and a walk near relieved
-  ground is the costliest read there (about three samples' work, and failing
-  by looseness near the surface): count its walks against the bracket's
-  solves before building it. A cheaper shape: one solve at the full reach
-  measures the push, its depth along the normal proposes the descent, one
-  solve there confirms it and the halving runs only inside the last
-  sixteenth. Either moves where a snap lands, so the hashes are recorded
-  again.
 - [low] Relieved instances are never culled from `WorldSolidField`:
   `NoiseDisplace` has no reach certificate (`TryCertifyInstance`).
 - [low] The Moth creeps 0.04 m in x over 3,000 ticks at the rim, cause
@@ -2773,32 +2757,28 @@ left worse, then the buried terrain masses' colliders.
   under a relief, so its partition holds no exact piece and every query near
   the flats runs the certified solve), not its rock, which narrows to nothing
   as often as the ground is solved. Counted over the army and fords chapters of
-  `ambertide-match` (ticks 1400 to 2300, headless): an advance runs 4.4 solves,
-  73 samples of about 46 region-tape instructions each, and 8 bounds walks of
-  about 133 interval instructions each (13.5 before interior witnesses refused
-  the walks that could only fail). A sampled profile put two thirds of the
-  step in bounds walks and three in ten in samples, and half of all of it in
-  the ground snap's support bracket (`FixedSupportDistance.TryBracket`: nine
-  whole solves a snap, on a quarter of advances); strikes, mounts, navigation
+  `ambertide-match` (ticks 1400 to 2300, headless): an advance runs 2.2 field
+  queries, 34 samples of about 34 region-tape instructions each, and 4.4 bounds
+  walks of about 87 interval instructions each, once interior witnesses
+  refuse the walks that could only fail, a ground snap reads its descent
+  along a ray (`FixedSupportDistance`: 2.3 field queries a snap, against nine
+  solves when it halved the reach), and the Superellipsoid reads the greater
+  of its gauge and its box's distance (`SdfFieldFormulas.Superellipsoid`), so
+  far shapes leave the region tapes. Strikes, mounts, navigation
   and flow fields read as nothing and the rules as a sixteenth. A still body
   costs nothing (300 ticks of a standing army: no advance, no sample). What
   is left, heaviest first:
-  - the support bracket's nine solves (the ground snap item under
-    [certified field contact](#certified-field-contact));
   - the resting body's two clearance walks a solve that fail by the bounds'
     looseness, not by solid in the box (the box bottom sits at the surface,
     so no interior point lies in it): about 3.6 of the 8 walks an advance;
-  - the Superellipsoid's loose field (its item under certified field
-    contact), which keeps every apron, shoal, pool and channel cut within
-    metres in every region tape, so a contact evaluator divided to half-metre
-    regions read only a ninth fewer instructions a sample;
-  - a relief's mask regions, every one of every mask read at every sample and
-    box walk (`MaskProduct`, `MaskProductBounds`): the work grows with the
-    masks a creation holds, not with what stands near the query. A region
-    whose reach (`WorldColliderSet.CopyReach`'s proof) the query misses reads
-    at or past its band's end, where the weight is the band's outside
-    whatever the distance, so it can be skipped; the point walk then answers
-    to the bit and the box walk tighter.
+  - the kernels' relief masks still read every region of every mask
+    (`sdfMaskProduct`): the fixed-point readers pass a region whose
+    certificate puts the query past its band's end
+    (`ReliefRegionFixed.Far`), the kernels and the wide reader do not;
+  - the superellipsoid offers the kernels' part cull no bounding sphere
+    (`SdfProgram.TryGetLocalBound`): its field now reads at least the
+    distance to its radii's box, so the box's half-diagonal bounds it once
+    the float box distance's rounding is proved against it.
 
 ### Rigid bodies and physics
 
@@ -2825,22 +2805,15 @@ lifecycle lows as one pass.
   parallel rigid solve, never a second solver. Check: a two-body hinge and a
   chain of eight hold their anchor error under a bound, the replay hash holds
   across two runs, and a chain at rest parks as one island.
-- [medium] A `poseCell` teleport keeps a walking body's planar velocity
-  (`WorldBody.Pose` zeroes a rigid body's velocities and the vertical one,
-  `CommitTeleport` cancels an impulse, but `m_planarVelocity` stays), where
-  the reference says only a glide keeps velocity. Ambertide's rematch on one
-  seed replays its first three chapters to the rule firing once its reset
-  turns every body as it boots, then parts in the fight and the flood (4,298
-  firings against 4,450), the likeliest cause (unconfirmed) a kite stood
-  mid-flight from the last match sliding off its cell. Stop a teleported body
-  in `Pose` or in the rule's teleport, checking the callers that restore
-  velocity after it (a transfer's `ApplyTransferState`, a checkpoint's
-  restore); it moves hashes wherever a moving body is posed.
-- [medium] A move phase forks by its cost (`WorldPopulation.KitForkWork`, the
-  last tick's field samples and bounds walks), but a partition holds 32 step
-  bodies along the curve (`KitPartitionSlots`), so Ambertide's seventy bodies
-  fork three ways at most however their cost falls. Cut partitions by cost
-  too, apart from the hash segments' slot count.
+- [medium] A move fork cuts its jobs by each partition's measured move
+  (`KitPartitionRun.PlanByCost`, `PartitionRuns.CutByWeight` at
+  `PartitionRuns.PayingTicks`), but a partition is still a fixed run of 32
+  step bodies along the curve (`KitPartitionSlots`, also the body hash
+  segment and the slot-notes partition), so Ambertide's seventy bodies fork
+  three ways at most however their cost falls. Cutting the partitions
+  themselves by cost needs the hash segments and slot notes kept apart from
+  them first. The plan and steer phases still fork by a body count
+  (`KitForkBodies`); weigh them by their measured cost as the move is.
 - [low] A non-rigid sleeper wakes on every `ContactFieldVersion` move
   (`WorldBody.TryDeferSleepingAdvance`); no live world enables non-rigid sleep.
 - Lifecycle lows, read from source: a rigid kit with a motion cadence is

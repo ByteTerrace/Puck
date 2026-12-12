@@ -16,7 +16,7 @@ public interface IWorldStampSource : IWorldCarriers {
     /// <summary>Gets the state mirror a look's lanes and a body's live scale read.</summary>
     WorldStateMirror StateMirror { get; }
 
-    /// <summary>Returns the version covering the bodies named by every key in a carrier row.</summary>
+    /// <summary>Returns the version covering every key of a row an attachment reads, including its bound values.</summary>
     /// <param name="row">The row an attachment reads.</param>
     /// <returns>Null when a target may change without a version change, including sources with no journal.</returns>
     ulong? CarrierVersion(string row) => null;

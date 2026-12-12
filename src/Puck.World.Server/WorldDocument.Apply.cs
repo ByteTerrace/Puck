@@ -1755,14 +1755,11 @@ public sealed partial class WorldDocument {
             case WorldCommand.SnapPose snap:
                 switch (snap.Mode) {
                     case SnapPoseMode.Pose:
-                        body.Pose(
-                            x: snap.Position.X,
-                            y: snap.Position.Y,
-                            z: snap.Position.Z,
-                            yawRadians: snap.YawRadians,
-                            pitchRadians: snap.PitchRadians,
-                            rollRadians: snap.RollRadians
-                        );
+                        _ = Host.Population.PoseArrival(index: command.EntityIndex,
+                            pitchRadians: FixedQ4816.FromDouble(value: snap.PitchRadians),
+                            position: FixedVector3.FromVector3(value: snap.Position),
+                            rollRadians: FixedQ4816.FromDouble(value: snap.RollRadians),
+                            yawRadians: FixedQ4816.FromDouble(value: snap.YawRadians));
                         break;
                     case SnapPoseMode.AuthoredSize:
                         Host.Population.RestoreAuthoredScale(definition: Host.Definition, index: command.EntityIndex);
@@ -1790,14 +1787,11 @@ public sealed partial class WorldDocument {
                     break;
                 }
 
-                body.Pose(
-                    x: resolvedSpawn.Position.X,
-                    y: resolvedSpawn.Position.Y,
-                    z: resolvedSpawn.Position.Z,
-                    yawRadians: float.DegreesToRadians(degrees: resolvedSpawn.YawDegrees),
-                    pitchRadians: 0f,
-                    rollRadians: 0f
-                );
+                _ = Host.Population.PoseArrival(index: command.EntityIndex,
+                    pitchRadians: FixedQ4816.Zero,
+                    position: FixedVector3.FromVector3(value: resolvedSpawn.Position),
+                    rollRadians: FixedQ4816.Zero,
+                    yawRadians: FixedQ4816.FromDouble(value: float.DegreesToRadians(degrees: resolvedSpawn.YawDegrees)));
 
                 break;
             case WorldCommand.RigidImpulse impulse:

@@ -100,7 +100,11 @@ internal sealed class SdfSkyEnvironmentRecorder : IRenderGraphPackageRecorder, I
     };
     // The residency is the state every recording of it shares (IRenderGraphPackageRecorder.RecordingDomain).
     public object? RecordingDomain => m_built.Residency;
-    public void PrepareRecord(in FrameContext context) => m_views.PrepareResidency(residency: m_built.Residency, context: in context);
+    private int m_view;
+    public void PrepareRecord(in FrameContext context) {
+        m_views.PrepareResidency(residency: m_built.Residency, context: in context);
+        m_view = (m_built.Residency.Frame?.ViewIndex(view: m_built.View) ?? 0);
+    }
     public bool Skips(in FrameContext context) {
         return (!m_built.Residency.Prepare(context: context) ||
             !ReferenceEquals(objA: m_built.Tables, objB: m_built.Residency.Tables) || ((m_part != Part.Screens) && !m_built.Tables.SkyEnvironmentDemand));
@@ -108,8 +112,8 @@ internal sealed class SdfSkyEnvironmentRecorder : IRenderGraphPackageRecorder, I
     public ulong? Signature(in FrameContext context, RenderGraphExternalReads? reads) {
         var tables = m_built.Residency.Staged(context: context);
 
-        return ((m_part == Part.Screens) ? tables.ScreenEmissionSignature(m_built.Residency, m_built.View, reads, context.Latch)
-            : tables.SkyEnvironmentSignature(latch: context.Latch, residency: m_built.Residency, view: m_built.View, reads: reads, publication: (m_part == Part.Publish)));
+        return ((m_part == Part.Screens) ? tables.ScreenEmissionSignature(m_built.Residency, m_view, reads, context.Latch)
+            : tables.SkyEnvironmentSignature(latch: context.Latch, residency: m_built.Residency, view: m_view, reads: reads, publication: (m_part == Part.Publish)));
     }
     // The publication reads the candidate map only when it publishes, which its own signature names, so a candidate
     // rendered and skipped leaves it, and every view reading its buffers, standing.
@@ -119,9 +123,9 @@ internal sealed class SdfSkyEnvironmentRecorder : IRenderGraphPackageRecorder, I
 
         m_recordedTicket = 0;
         if (m_part == Part.Screens) {
-            _ = tables.ScreenEmissionSignature(m_built.Residency, m_built.View, recording.Reads, recording.Latch);
+            _ = tables.ScreenEmissionSignature(m_built.Residency, m_view, recording.Reads, recording.Latch);
         } else {
-            _ = tables.SkyEnvironmentSignature(latch: recording.Latch, residency: m_built.Residency, view: m_built.View, reads: recording.Reads, publication: (m_part == Part.Publish));
+            _ = tables.SkyEnvironmentSignature(latch: recording.Latch, residency: m_built.Residency, view: m_view, reads: recording.Reads, publication: (m_part == Part.Publish));
             // A part with no work owed this frame, or whose panorama sources are not yet known, writes nothing: its
             // borrowed buffer holds its last write.
             if (((tables.SkyEnvironmentWork & PartWork) == 0) || !tables.SkyEnvironmentCanRecord) {
@@ -136,7 +140,7 @@ internal sealed class SdfSkyEnvironmentRecorder : IRenderGraphPackageRecorder, I
             Part.Publish => SdfWorldTables.SkyEnvironmentRole.Publish,
             _ => SdfWorldTables.SkyEnvironmentRole.Screens,
         });
-        m_screens.Take(residency: m_built.Residency, view: m_built.View, tables: tables, recording: in recording,
+        m_screens.Take(residency: m_built.Residency, view: m_view, tables: tables, recording: in recording,
             shown: m_part switch { Part.Screens => tables.ScreenEmissionScreens, Part.Candidate => tables.SkyEnvironmentScreens, _ => UInt128.Zero });
         var emissionMask = m_screens.Write(slot: recording.Slot, tables: tables, binding: m_sets.BindingOf(member: SdfWorldPackage.ScreenSources), set: set);
         SdfWorldInterfaces.EnvironmentParameters.WriteExtent(block: recording.PassBlock, width: SdfSkyEnvironment.Size, height: SdfSkyEnvironment.Size);

@@ -411,7 +411,8 @@ public static partial class SdfFieldShapes {
     // Superellipsoid: NOT a member of the 2D-primitive family above (it lifts nothing — a solid 3D formula
     // directly). Data0 = (radiusX, radiusY, radiusZ, exponent e in [2, 8]); Data1 = (smooth [ISA-wide], 1/radiusX,
     // 1/radiusY, 1/radiusZ [host-baked, KEEP IN SYNC with sdfSuperellipsoid]). e = 2 is the ellipsoid
-    // (the scaled L2 gauge (|p/r| - 1) * min(r), exactly 1-Lipschitz like every admitted exponent), and this id is the
+    // (the scaled L2 gauge (|p/r| - 1) * min(r), or the distance to the box of its radii where that is greater, exactly
+    // 1-Lipschitz like every admitted exponent), and this id is the
     // ISA's ONE ellipsoid: every builder, creation, and debug path emits it at e == 2, which both evaluators take on a
     // pow-free fast path.
     [SdfFieldEntry(17)]
