@@ -28,7 +28,7 @@ public sealed class WorldInfinityViews {
     // Each visible view's quantized share of its consumer's axes, the allocation the next fit's hysteresis holds to.
     private readonly Dictionary<string, (double Width, double Height)> m_shares = new(comparer: StringComparer.Ordinal);
     // Each view's reads, kept as one list while the plan stands: a view whose list is replaced is a changed view.
-    private readonly Dictionary<string, IReadOnlyList<string>> m_reads = new(comparer: StringComparer.Ordinal);
+    private readonly Dictionary<string, string[]> m_reads = new(comparer: StringComparer.Ordinal);
     private readonly Dictionary<string, List<SdfSkyViewBinding>> m_bindings = new(comparer: StringComparer.Ordinal);
     private readonly Dictionary<string, string> m_producers = new(comparer: StringComparer.Ordinal);
     private readonly HashSet<string> m_unavailable = new(comparer: StringComparer.Ordinal);
@@ -101,7 +101,8 @@ public sealed class WorldInfinityViews {
         ArgumentNullException.ThrowIfNull(sample);
         var column = GpuWork.SubmissionKinds.IndexOf(GpuWork.SkyEvaluations);
 
-        foreach (var view in m_plan.Views) {
+        for (var index = 0; index < m_plan.Views.Count; index++) {
+            var view = m_plan.Views[index];
             if (!string.Equals(a: view.Parent, b: parent, comparisonType: StringComparison.Ordinal)) { continue; }
             for (var row = 0; (row < sample.Details.Length); row++) {
                 var detail = sample.Details[row];
@@ -131,11 +132,13 @@ public sealed class WorldInfinityViews {
             m_bindings.Add(key: key, value: bindings);
         }
         bindings.Clear();
-        foreach (var view in m_plan.Views) {
+        for (var index = 0; index < m_plan.Views.Count; index++) {
+            var view = m_plan.Views[index];
             if (!string.Equals(a: view.Parent, b: parent, comparisonType: StringComparison.Ordinal)) { continue; }
             Add(spec: view.Spec, frame: FrameOf(name: view.Name), producer: (m_unavailable.Contains(item: view.Name) ? null : ProducerOf(name: view.Name)));
         }
-        foreach (var fallback in m_plan.Fallbacks) {
+        for (var index = 0; index < m_plan.Fallbacks.Count; index++) {
+            var fallback = m_plan.Fallbacks[index];
             if (!string.Equals(a: fallback.Parent, b: parent, comparisonType: StringComparison.Ordinal)) { continue; }
             Add(spec: fallback.Spec, frame: InfinityViewFit.Fit(spec: fallback.Spec, tier: tier, viewer: viewer,
                 viewerWidth: viewerWidth, viewerHeight: viewerHeight), producer: null);
@@ -165,13 +168,15 @@ public sealed class WorldInfinityViews {
         ArgumentNullException.ThrowIfNull(argument: views);
 
         m_unavailable.Clear();
-        foreach (var view in m_plan.Views) {
+        for (var index = 0; index < m_plan.Views.Count; index++) {
+            var view = m_plan.Views[index];
             if (((view.Parent is not null) && m_unavailable.Contains(item: view.Parent)) || (available?.Invoke(view.Name) == false)) {
                 _ = m_unavailable.Add(item: view.Name);
             }
         }
 
-        foreach (var view in m_plan.Views) {
+        for (var index = 0; index < m_plan.Views.Count; index++) {
+            var view = m_plan.Views[index];
             CameraSnapshot consumer;
             uint consumerWidth, consumerHeight;
             var shownByParent = true;
@@ -244,17 +249,19 @@ public sealed class WorldInfinityViews {
 
     private IReadOnlyList<string> Reads(string name, IReadOnlyList<string>? screens) {
         m_readScratch.Clear();
-        foreach (var child in m_plan.Views) {
+        for (var index = 0; index < m_plan.Views.Count; index++) {
+            var child = m_plan.Views[index];
             if (string.Equals(a: child.Parent, b: name, comparisonType: StringComparison.Ordinal) && !m_unavailable.Contains(item: child.Name)) {
                 m_readScratch.Add(item: ProducerOf(name: child.Name));
             }
         }
         if (screens is not null) {
-            foreach (var screen in screens) {
-                if (!m_readScratch.Contains(screen, StringComparer.Ordinal)) { m_readScratch.Add(item: screen); }
+            for (var index = 0; index < screens.Count; index++) {
+                var screen = screens[index];
+                if (!m_readScratch.Contains(screen)) { m_readScratch.Add(item: screen); }
             }
         }
-        if (!m_readScratch.SequenceEqual(m_reads[name], StringComparer.Ordinal)) { m_reads[name] = m_readScratch.ToArray(); }
+        if (!System.Runtime.InteropServices.CollectionsMarshal.AsSpan(m_readScratch).SequenceEqual(m_reads[name])) { m_reads[name] = m_readScratch.ToArray(); }
         return m_reads[name];
     }
 }
