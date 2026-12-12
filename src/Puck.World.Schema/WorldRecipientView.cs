@@ -216,9 +216,9 @@ public sealed partial class WorldRecipientView(Func<WorldDefinition> definition,
         (Arena.Rows[row].HostOwned || Arena.Rows[row].Visibility is not null || Arena.DeclaresCellVisibility(row) || ZoneRestricted(row) ||
         images.Presented(Source).Contains(Arena.Rows[row].Name.Value)));
     // Whether nothing on the row's path can withhold a member from the recipient, whatever its ceiling carries of the row:
-    // a delivery cursor holds such a row whole. The cursor asks it only of a row whose content reaches the recipient
-    // (Includes), so a row that stops crossing (a zone removed from a row nobody presents) is no loss. At a replica it
-    // answers as ReadsWhole does.
+    // a delivery cursor holds such a row whole, as the keys it was delivered (none for a row Includes leaves out), so a
+    // row that stops crossing (a zone removed from a row nobody presents) is no loss. At a replica it answers as
+    // ReadsWhole does.
     internal bool HoldsWhole(int row) => Observes && Observer.ReadsWhole(row);
     // Whether a zone containing the row declares a policy of its own or per cell, so that membership can withhold the
     // row's members.

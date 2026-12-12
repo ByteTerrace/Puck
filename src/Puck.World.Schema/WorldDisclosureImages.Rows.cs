@@ -326,7 +326,10 @@ public sealed partial class WorldDisclosureImages {
     }
     // The keys a row holds, in order, as one list every stream that reads the row whole shares: the same list while
     // the row's structure version stands, and after it moves for as long as the keys read the same. Inside an open
-    // scope the keys are read as the store stands and nothing is kept.
+    // scope the keys are read as the store stands and nothing is kept. A row whose content does not reach the view's
+    // ceiling (WorldRecipientView.Includes: below a replica, a row nobody presents that cannot withhold) holds none: its
+    // stream was delivered none of them, so a later restriction of the row loses it nothing and cannot cut
+    // (WorldDeliveryCursor.Loses).
     internal WorldRowMembers Members(WorldRecipientView view, int row) {
         Prepare(view);
         if (!view.Includes(row)) { return WorldRowMembers.Empty; }

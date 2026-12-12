@@ -852,7 +852,7 @@ public static class WorldStateDisclosure {
         }
         // Whether the row admits the recipient as a reader: its own policy does, and the recipient may read the slot cell
         // of every row whose line the row's value reads (StateCatalog.AdvanceChain), since a nested row's cells are
-        // settled from those lines. A row that does not admits the reader withholds every cell it holds or may hold.
+        // settled from those lines. A row that does not admit the reader withholds every cell it holds or may hold.
         public bool AdmitsRow(int rowOrdinal) {
             if (m_unrestricted) { return true; }
             if ((((uint)rowOrdinal) >= ((uint)m_arena.Rows.Count)) || !Allows(policy: m_arena.Rows[rowOrdinal].Visibility)) { return false; }

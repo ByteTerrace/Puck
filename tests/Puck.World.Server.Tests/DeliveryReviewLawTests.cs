@@ -492,8 +492,8 @@ public sealed class DeliveryReviewLawTests {
         Assert.Equal(before, WorldProjection.SerializeCompact(feed.Held!));
     }
 
-    /// <summary>A presentation stream holds only what its recipient was delivered. Restricting a public row its
-    /// presentation never carried is hidden throughout, so the next visible delivery after it is a plain delta in the
+    /// <summary>A presentation stream holds only what its recipient was delivered: no keys of a row its presentation never
+    /// carried. Restricting such a row is hidden throughout, so the next visible delivery after it is a plain delta in the
     /// same generation, whether or not the row held cells, as in a world where the install never happened.</summary>
     [Fact]
     public void RestrictingARowAPresentationNeverCarriedCutsNothing() {
@@ -556,6 +556,28 @@ public sealed class DeliveryReviewLawTests {
         Assert.True(reader.ReadsWhole("publicPhase"));
         Assert.True(reader.ReadsSceneInputsWhole);
         Assert.NotNull(ViewOf(Principal.Seat(0), WorldDisclosureTier.Presentation).Project()!.Timeline);
+    }
+
+    /// <summary>A feed composing from the authority's document, with no cursor, numbers and seals what it delivers as a
+    /// cursor's feed does: a revision that moved over unchanged content sends nothing, and an anchor step carries the seal
+    /// of what its recipient holds once it applies.</summary>
+    [Fact]
+    public void AFeedWithoutACursorSendsNoProvenanceAloneAndSealsItsSteps() {
+        using var fixture = Fixtures.FreshServer(KeyedOn([Clock("phase")], "phase"));
+        var feed = new WorldProjectionFeed(Principal.Seat(1));
+        var hold = new WorldProjectionHold();
+        var whole = feed.Compose(fixture.Server.Definition, "boot", 1, fixture.Server.Arena, fixture.Server.DeliveryTime);
+        Assert.Equal(WorldProjectionDeliveryKind.Document, whole.Kind);
+        Assert.True(hold.TryHold(whole.Payload, out _, out var reason), reason);
+        Assert.Equal(WorldProjectionDeliveryKind.None, feed.Compose(fixture.Server.Definition, "boot", 2, fixture.Server.Arena, fixture.Server.DeliveryTime).Kind);
+        fixture.Server.EnqueueMutation(new WorldMutation.UpsertStateCell(Principal.Console, "phase", WorldStateRow.SlotKey.Value, 16384, WorldDocumentWriteKind.Set));
+        fixture.Step();
+        var time = fixture.Server.DeliveryTime;
+        var step = feed.Step(fixture.Server.Definition, time.Tick, time.EngineTick, fixture.Server.Arena);
+        Assert.Equal(WorldProjectionDeliveryKind.Delta, step.Kind);
+        Assert.True(hold.TryApply(step.Payload, out _, out _, out _, out var refusal), refusal);
+        Assert.Equal(WorldProjectionParts.None, hold.Audit());
+        Assert.Equal(WorldProjection.SerializeCompact(feed.Held!), WorldProjection.SerializeCompact(hold.Projection!));
     }
 
     /// <summary>A row that crosses a projection by its own policy crosses with the rows its advance nests on, so its
