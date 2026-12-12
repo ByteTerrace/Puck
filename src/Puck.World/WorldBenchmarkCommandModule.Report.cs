@@ -548,8 +548,8 @@ public sealed partial class WorldBenchmarkCommandModule {
     }
 
     // Each pass detail row's mean count a frame across the chapter's samples, by submission kind, leaving out a kind that
-    // never counted and a row with none: how much work the passes did beside the time `gpu` gives them (the share of a
-    // view's tiles shaded at a quarter rate, the shadow jobs filtered, the glass tiles listed).
+    // never counted and a row with none: how much work the passes did beside the time `gpu` gives them (the tiles a
+    // view holds and the cause each other one shades for, the shadow jobs filtered, the glass tiles listed).
     private static JsonArray DescribeWork(Chapter chapter) {
         var rows = new JsonArray();
         var kinds = Puck.Abstractions.Gpu.GpuWork.SubmissionKinds;

@@ -59,8 +59,9 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         return m_viewDetails;
     }
 
-    // The surface pass's rate survey (SdfSurfaceRateDetail, sdf-views-rate.hlsli): the tiles it surveyed as steps and the hit
-    // pixels that read the history as texels; then its occlusion jobs and its shadow jobs (SdfSurfaceAmbientDetail and
+    // The surface pass's rate survey (SdfSurfaceRateDetail, sdf-views-rate.hlsli): the tiles it surveyed as steps, the
+    // pixels that read the history as texels, and the settled pixels whose receiver did not stand and whose generation is
+    // not their draw's as sky evaluations and sky hashes; then its occlusion jobs and its shadow jobs (SdfSurfaceAmbientDetail and
     // SdfSurfaceShadowDetail, sdf-surface-stage.hlsli): those a cell's representative took as steps and those a pixel no
     // cell matched took as texels, and for the shadows the jobs that searched and filtered a penumbra as sky evaluations.
     // Each shadow class reports its jobs as steps and lanes as texels. Filter lanes include wave padding.

@@ -1266,7 +1266,10 @@ Read the benchmark's `work` rows or use `world.counters gpu pass` with
 the pass name.
 
 - In `sdf.world$surface`, `rate-survey` counts surveyed tiles in steps
-  and pixels that read history in texels.
+  and pixels that read history in texels. Its other two counts split
+  `rate-new` by pixel: `gpu.sky.evaluations` holds the settled pixels whose
+  stored receiver did not stand, and `gpu.sky.hashes` those whose stored
+  generation is not their draw's.
 - In `sdf.world$views-bins`, `no-program` and `program` count the tiles each
   bin shades this frame, with their pixels in texels. Every surveyed tile then
   counts once: in `rate-held`, in `rate-turn`, in `rate-neighbour`, or in the

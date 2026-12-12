@@ -37,7 +37,7 @@ The views chain is the largest GPU cost on every machine (probes, glass and view
 
 The [rate decision](../decisions/rendering.md#a-tile-whose-inputs-stand-shades-one-frame-in-four)
 and [work rows](../rendering/sdf/handbook/frame-rendering.md#temporal-reconstruction)
-are built and unmeasured: no World has run them. Judge the
+are built and unverified: no reading has shown a tile hold. Judge the
 [campaign goal](wave.md#this-session-the-performance-campaign) in matched
 settled and moving windows, with the same scale and topology.
 
@@ -50,13 +50,17 @@ settled and moving windows, with the same scale and topology.
    two bins' reads zero after `world.views-rate 1`. A cause row that stays
    high on a still view names the input to look at: `rate-gathering` is light
    that keeps changing past `lightChange`, `rate-timed` a program that reads
-   the clock, `rate-changing` a screen.
+   the clock, `rate-changing` a screen. `rate-new` on a still view is a
+   defect, and the surface pass's `rate-survey` row says which compare
+   failed.
 2. *Check the cost.* `views` and `views-filter` each fall by the held share,
    and `views-bins` reads what it read before the survey. The night arcade's
    east end is the forcing figure: the three passes summed 9.0 ms on the RTX
    4070 at 2560×1440 with nothing held, and are to read under half of that
    with *p* past 0.85. `surface` against `world.views-rate 1`, same World and
-   window, is to stay within 0.1 ms.
+   window, is to stay within 0.1 ms. Read `resolve` at both intervals too: a
+   still pixel accepts its own history, so the still-footprint proof and its
+   nine draw reads run only where the jitter changes a pixel's receiver.
 3. *Check the picture.* Compare presented bursts on Direct3D 12 and Vulkan at
    the same places against `world.views-rate 1`: the settled frames are to be
    equal. Then the changes a held tile meets late: a lamp switched in a still
@@ -77,15 +81,13 @@ settled and moving windows, with the same scale and topology.
    tile on both backends. Include ties at creases, portal cuts, glass, pool
    exhaustion and the night arcade. Read the
    [work rows](../rendering/sdf/handbook/frame-rendering.md#temporal-reconstruction)
-   and check the live units' registers, spills and group memory. The compact
-   layout (16 lanes a tile, four tiles a group) has no kernel since the
-   quarter filter went: its code stands behind `SDF_VIEWS_QUARTER` in the
-   filter's and the light lists' headers, which nothing defines, and names a
-   sample placement and a group width that no longer exist
-   (`sdfShadeQuarterSample`, `SDF_SHADE_QUARTER_TILES`). Give it a kernel
-   under its own name if the sub-tile light lists want it, and compare
-   16 lanes with 64 over the same sixteen points, including partial groups on
-   both wave sizes; delete the branches otherwise.
+   and check the live units' registers, spills and group memory. A group
+   holds one tile at 64 lanes. A layout of 16 lanes a tile and four tiles a
+   group is not built: weigh it only if the sub-tile light lists want it,
+   comparing 16 lanes with 64 over the same sixteen points, including
+   partial groups on both wave sizes. The slot it would index
+   (`SDF_LIGHT_TILES_PER_GROUP`, `sdfViewsTileSlot`) is one everywhere and
+   folds away with the light lists' next change.
 6. *Attribute the surface pass at the stations.* Separate ambient taps,
    shadow classification, blocker search, filtering and record writes on
    one settled view. Match `ambient-jobs`, `shadow-jobs`, `opaque-filter`
@@ -134,6 +136,14 @@ What a held tile still reads late, each to be closed at its cause:
   since a clock in the retained view would stop a still view from standing.
   Carry the lanes whenever an admitted program reads one, which stands a view
   exactly while they hold.
+- **A view that decides no rate classifies every tile from all its pixels.**
+  The bins pass reads 64 records and shade bindings a tile at `interval` 1,
+  and one where the survey found a single material: 0.36 ms against 0.19 at
+  the night arcade on the RTX 4070 at 2560×1440. The surface pass knows each
+  tile's first material and whether a pixel differs without reading any
+  history, so a binned view that holds nothing can still write that word.
+  *Check:* `views-bins` at `interval` 1 reads what it reads at 4, and
+  `surface` does not grow.
 
 Sharing a glossy surface's diffuse across a cell is ruled out with the cell:
 under whole-tile turns a lobe forces nothing at rest, and the wet waystation's
