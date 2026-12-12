@@ -9,7 +9,8 @@ namespace Puck.SignedDistance.Queries;
 /// <remarks>Only identical boxes share an answer. Sweep proposals, query budgets, refusals and reached fractions
 /// therefore stay unchanged. Storage is bounded and allocated once, at the first answer kept; replacement follows query
 /// order, never time.
-/// Concurrent callers are serialized, while deterministic work counts describe an ordered query stream.</remarks>
+/// Concurrent callers share the entries under one gate and walk the field outside it; deterministic work counts
+/// describe an ordered query stream.</remarks>
 public sealed class SdfBoundsCache(SdfFieldEvaluator field) : IFieldBounds {
     /// <summary>Gets the kind counting boxes requested from immutable fields.</summary>
     public static WorkKind Queries { get; } = new(name: "sdf.bounds.queries", unit: "count", workClass: WorkClass.Deterministic);
@@ -52,24 +53,29 @@ public sealed class SdfBoundsCache(SdfFieldEvaluator field) : IFieldBounds {
 
     /// <inheritdoc/>
     public bool TryDistanceBounds(FixedPosition lower, FixedPosition upper, out FixedInterval distance) {
-        lock (m_gate) {
-            BoundsQueries++;
-            ProcessWork.Count(kind: Queries);
+        ProcessWork.Count(kind: Queries);
 
-            if (!lower.TryDelta(delta: out var low, origin: FixedPosition.Zero) ||
-                !upper.TryDelta(delta: out var high, origin: FixedPosition.Zero)) {
+        if (!lower.TryDelta(delta: out var low, origin: FixedPosition.Zero) ||
+            !upper.TryDelta(delta: out var high, origin: FixedPosition.Zero)) {
+            lock (m_gate) {
+                BoundsQueries++;
                 FieldEvaluations++;
-                ProcessWork.Count(kind: Evaluations);
-                return m_field.TryDistanceBounds(distance: out distance, lower: lower, upper: upper);
             }
 
-            var box = new FixedAabb(Maximum: high, Minimum: low);
-            var hash = ProbeHash.Create();
+            ProcessWork.Count(kind: Evaluations);
+            return m_field.TryDistanceBounds(distance: out distance, lower: lower, upper: upper);
+        }
 
-            low.AppendHash(hash: ref hash);
-            high.AppendHash(hash: ref hash);
-            var set = ((int)(hash.Value & (Sets - 1)));
-            var first = (set * Ways);
+        var box = new FixedAabb(Maximum: high, Minimum: low);
+        var hash = ProbeHash.Create();
+
+        low.AppendHash(hash: ref hash);
+        high.AppendHash(hash: ref hash);
+        var set = ((int)(hash.Value & (Sets - 1)));
+        var first = (set * Ways);
+
+        lock (m_gate) {
+            BoundsQueries++;
 
             for (var way = 0; ((m_entries is { } entries) && (way < Ways)); way++) {
                 ref readonly var entry = ref entries[(first + way)];
@@ -81,13 +87,19 @@ public sealed class SdfBoundsCache(SdfFieldEvaluator field) : IFieldBounds {
             }
 
             FieldEvaluations++;
-            ProcessWork.Count(kind: Evaluations);
-            var answered = m_field.TryDistanceBounds(distance: out distance, instructionsWalked: out var walked, lower: lower, rotationsExpanded: out var rotations, upper: upper);
+        }
 
+        // The walk runs outside the gate: the field answers concurrent walks, and an answer is a function of the box
+        // alone, so two callers that miss one box together keep the same answer twice.
+        ProcessWork.Count(kind: Evaluations);
+        var answered = m_field.TryDistanceBounds(distance: out distance, instructionsWalked: out var walked, lower: lower, rotationsExpanded: out var rotations, upper: upper);
+
+        ProcessWork.Add(amount: walked, kind: Instructions);
+        ProcessWork.Add(amount: rotations, kind: Rotations);
+
+        lock (m_gate) {
             InstructionsWalked += walked;
-            ProcessWork.Add(amount: walked, kind: Instructions);
             RotationsExpanded += rotations;
-            ProcessWork.Add(amount: rotations, kind: Rotations);
 
             if (answered) {
                 var kept = (m_entries ??= new Entry[(Sets * Ways)]);
@@ -96,9 +108,9 @@ public sealed class SdfBoundsCache(SdfFieldEvaluator field) : IFieldBounds {
                 kept[(first + next[set])] = new Entry(Box: box, Distance: distance, Valid: true);
                 next[set] = ((byte)((next[set] + 1) % Ways));
             }
-
-            return answered;
         }
+
+        return answered;
     }
 
     private readonly record struct Entry(FixedAabb Box, FixedInterval Distance, bool Valid);

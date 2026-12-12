@@ -203,6 +203,8 @@ public sealed partial class WorldColliderSet {
         ) {
             Bases = bases,
             Bounds = new SdfBoundsCache(field: evaluator),
+            // The program is compiled once and read as compiled, so a point it reads inside stays inside.
+            Interior = new FieldInteriorWitnesses(),
             Partition = partition,
         };
     }
