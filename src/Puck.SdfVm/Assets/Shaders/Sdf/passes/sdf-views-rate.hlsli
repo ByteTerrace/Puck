@@ -10,7 +10,7 @@
 // narrow specular lobe that could glint as the camera turns and every pixel reprojecting into the preceding resolve's
 // output onto the receiver it showed there, which marked its footprint smooth along both axes (the resolve's rate bits,
 // sdf-resolve.comp.hlsl); and whether the anchor's draw has not moved (SdfViewsRateUnmoved), which the resolve reads
-// in place of each sample's draw. The filter's lanes then read the tile's survey and its eight neighbours' with their
+// in place of each sample's draw. The filter's first lane reads the nine surveys and
 // anchors (sdfViewsRateVerdictOf): a tile qualifies when its own survey holds both and every neighbour shows one surface
 // with its identity and material, an anchor normal within SdfViewsRateAnchorFacing of its own and an anchor point on its
 // tangent plane. The neighbours hold every pixel within the edge search's reach (SDF_EDGE_REACH), and over the block no
@@ -221,6 +221,7 @@ uint sdfViewsRateVerdictOf(SdfPixel own) {
     float3 anchorNormal = sdfVisibilityUnpackNormal(sdfVisibilityRecordBuffer[record + SdfVisibilityNormalWord]);
     bool qualifies = ((sdfViewsRateTiles[sdfViewsRateTileWord(own.viewIndex, sdfShadeTileOf(tileOrigin))] & (SdfViewsRateSurface | SdfViewsRateStill))
         == (SdfViewsRateSurface | SdfViewsRateStill));
+    if (!qualifies) { return SdfViewsRateOwnFailed; }
     bool neighbours = true;
 
     [unroll]
@@ -240,7 +241,7 @@ uint sdfViewsRateVerdictOf(SdfPixel own) {
                     sdfViewsRateSameSurface(keys, surfacePoint, normal, anchorKeys, anchorPoint, anchorNormal, own.rayOrigin, own.pixelFootprint)));
         }
     }
-    return !qualifies ? SdfViewsRateOwnFailed : (neighbours ? SdfViewsRateQuarter : SdfViewsRateNeighbours);
+    return neighbours ? SdfViewsRateQuarter : SdfViewsRateNeighbours;
 }
 #endif
 #endif

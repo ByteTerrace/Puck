@@ -25,6 +25,7 @@ groupshared uint sdfViewsTilePrograms;
 // (sdfShadeInkPhase). The edges are read nowhere else (sdf-views-stage.hlsli, sdf-light-stage.hlsli), so a tile with
 // none searches no edge and stores none.
 groupshared uint sdfViewsTileEdges;
+groupshared uint sdfViewsTileVerdict;
 
 void sdfViewsFilterStage(SdfPixel p) {
     // The levers, the view's mode and the tile's rate are uniform across the group, so every lane reaches every barrier
@@ -50,11 +51,12 @@ void sdfViewsFilterStage(SdfPixel p) {
     if (first) {
         sdfViewsTilePrograms = 0u;
         sdfViewsTileEdges = 0u;
+        sdfViewsTileVerdict = sdfViewsRateVerdictOf(p);
     }
     // Orders the initializations before any lane's bin or edge demand.
     GroupMemoryBarrierWithGroupSync();
 
-    uint verdict = sdfViewsRateVerdictOf(p);
+    uint verdict = sdfViewsTileVerdict;
     bool quarter = (verdict == SdfViewsRateQuarter);
     // Whether the pass filters this lane's pixel: every pixel of a full-rate tile, and of a quarter tile the one of each
     // 2x2 cell its quarter bin shades.
