@@ -898,8 +898,8 @@ public sealed partial class SdfMeshPathBake {
     // The tier a group demands at a pixel under the bias, held to its rungs: the bias reaches its floor and no further
     // (SdfMeshTier.Demanded), a tier whose mesh a coarser rung equals asks that rung (CanonicalTier), and an owed far
     // product's far tier is demanded beside it (WithFarTier). The one rule every plan and decision asks.
-    private int DemandedTierOf(SdfMeshBakeGroup group, float pixel) => WithFarTier(group: group,
-        demanded: CanonicalTier(group: group, tier: SdfMeshTier.Demanded(coarsest: group.CoarsestTier, finest: FinestTierNow(group: group), floor: group.FloorTier, halfRungs: Volatile.Read(location: ref m_bias), pixel: pixel)));
+    private int DemandedTierOf(SdfMeshBakeGroup group, float pixel, BakeGeneration? generation = null) => WithFarTier(group: group,
+        demanded: CanonicalTier(generation: generation, group: group, tier: SdfMeshTier.Demanded(coarsest: group.CoarsestTier, finest: FinestTierNow(group: group), floor: group.FloorTier, halfRungs: Volatile.Read(location: ref m_bias), pixel: pixel)));
     // The tier half a rung finer than the bias asks, held to the group's rungs: what the bias would demand one step back.
     private int FinerTierOf(int bias, Group group, float pixel) =>
         CanonicalTier(group: group, tier: SdfMeshTier.Demanded(coarsest: group.CoarsestTier, finest: FinestTierNow(group: group), floor: group.FloorTier, halfRungs: (bias - 1), pixel: pixel));

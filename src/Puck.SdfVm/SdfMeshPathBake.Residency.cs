@@ -454,8 +454,6 @@ public sealed partial class SdfMeshPathBake {
     // the library already runs, or begins that bake itself (Begin) and names it in the library for later groups to wait
     // on. The one door a group starts its geometry by. Under the gate.
     private Started Start(Group group) {
-        group.Identity = Identity.Value;
-
         var share = Library.Share(bake: this, geometry: group.Sealed, group: group, identity: group.Identity, landed: out var landed, waiter: out var waiter);
 
         if (waiter is null) {

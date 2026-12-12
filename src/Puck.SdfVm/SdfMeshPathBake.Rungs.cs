@@ -19,12 +19,6 @@ namespace Puck.SdfVm;
 // product, identified by the geometry at its floor (SdfMeshBakeGroup.SealedAt), which names everything a mesh is a
 // function of but the tier: a miss reads them again at the next final lattice.
 public sealed partial class SdfMeshPathBake {
-    // The rungs learned (TierRungs), by shape, with the geometry at its floor they were read from: written under the gate,
-    // read from any thread, since a plan made on a build's thread asks a demanded tier; and how many of them merge a tier,
-    // which a demand reads first.
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<UInt128, (SdfMeshGeometry Key, uint Rungs)> m_tierRungs = new();
-    private int m_mergedLadders;
-
     // Whether a group's rungs can be read from its final lattice: geometry whose tier moves nothing but the lattice. A glyph
     // thickens to its tier's cell and an operand snaps to it, both before any lattice; live geometry is another shape at
     // each step, and a fitted group's box is its glyphs'.
@@ -51,8 +45,8 @@ public sealed partial class SdfMeshPathBake {
         return rungs;
     }
     // The rungs a group's geometry is known by, or null where no final lattice of it has been read. Any thread.
-    private uint? KnownRungs(Group group) =>
-        ((m_tierRungs.TryGetValue(key: group.Shape, value: out var known) && (group.LadderKey == known.Key)) ? known.Rungs : null);
+    private static uint? KnownRungs(Group group) =>
+        ((group.Generation.Rungs.TryGetValue(key: group.Shape, value: out var known) && (group.LadderKey == known.Key)) ? known.Rungs : null);
     // Whether two final lattices of one group refine alike: the same lattice, regions and factors, and the same splits the
     // sampled lattice's plan reads (FactorOf, ThinSplit), which are all a tier moves of what the bake makes.
     private static bool SameRefinement(FinalLattice here, FinalLattice other) {
@@ -81,17 +75,10 @@ public sealed partial class SdfMeshPathBake {
     private void LearnRungs(Group group, uint rungs) {
         if (group.LadderKey is not { } key) { return; }
 
-        var merged = Merges(group: group, rungs: rungs);
-
-        if (m_tierRungs.TryGetValue(key: group.Shape, value: out var known)) {
-            if ((known.Key == key) && (known.Rungs == rungs)) { return; }
-            if (Merges(group: group, rungs: known.Rungs)) { _ = Interlocked.Decrement(location: ref m_mergedLadders); }
-        }
-        m_tierRungs[group.Shape] = (key, rungs);
-        if (merged) {
-            _ = Interlocked.Increment(location: ref m_mergedLadders);
-            Library.Cache.Count(kind: SdfMeshCache.LaddersMerged);
-        }
+        var known = group.Generation.Rungs;
+        if (known.TryGetValue(group.Shape, out var entry) && entry == (key, rungs)) { return; }
+        known[group.Shape] = (key, rungs);
+        if (Merges(group: group, rungs: rungs)) { Library.Cache.Count(kind: SdfMeshCache.LaddersMerged); }
     }
     // Whether a group's rungs merge any of its tiers at or under its floor.
     private static bool Merges(SdfMeshBakeGroup group, uint rungs) =>
@@ -101,9 +88,9 @@ public sealed partial class SdfMeshPathBake {
     // it, when its ladder key is not yet made: a static group that reads no slot's pose is then named by its shape alone,
     // which with the tier is everything its geometry hashes (SdfMeshGeometryBuilder), and any other group asks as
     // planned until it is sealed. Read from any thread.
-    private int CanonicalTier(SdfMeshBakeGroup group, int tier) {
-        if ((Volatile.Read(location: ref m_mergedLadders) == 0) || (tier >= group.FloorTier) || group.Geometry.ReadsOperands ||
-            !m_tierRungs.TryGetValue(key: group.Shape, value: out var entry) || (FinestTierNow(group: group) != group.FinestTier)) { return tier; }
+    private int CanonicalTier(SdfMeshBakeGroup group, int tier, BakeGeneration? generation = null) {
+        if (tier >= group.FloorTier || group.Geometry.ReadsOperands ||
+            !(generation ?? m_plan ?? m_generation).Rungs.TryGetValue(group.Shape, out var entry) || FinestTierNow(group) != group.FinestTier) { return tier; }
 
         var named = ((group.LadderKey is { } key) ? (key == entry.Key) : (!group.Dynamic && (group.Geometry.Poses.Count == 0)));
 
@@ -120,7 +107,7 @@ public sealed partial class SdfMeshPathBake {
         if (group.Dynamic) { return false; }
 
         var (finest, coarsest) = EqualRungs(rungs: rungs, tier: group.Tier);
-        var identity = Identity.Value;
+        var identity = group.Identity;
 
         for (var tier = coarsest; (tier >= Math.Max(val1: finest, val2: group.FinestTier)); tier--) {
             if ((tier == group.Tier) || (group.SealedAt(tier: tier) is not { } rung) || !Library.Holds(geometry: rung, identity: identity)) { continue; }

@@ -94,6 +94,7 @@ public sealed partial class SdfMeshPathBake {
     /// (<see cref="PlannedPixel"/>), as the frames after measure it (<see cref="Retier(SdfFrame)"/>), under the bias
     /// the mesh region's budget holds (<see cref="SdfMeshTier.Biased"/>). The plan holds the tier to the rungs that
     /// change the group's mesh.</summary>
+    /// <param name="generation">The generation whose tier proofs the plan reads.</param>
     /// <param name="transforms">The dynamic transforms the plan is made at.</param>
     /// <param name="copies">Whether the copy index is the planned program's and this thread may read it: the frame's
     /// thread under the gate, once the frame's copies are indexed. A plan made on a build's thread passes
@@ -102,15 +103,15 @@ public sealed partial class SdfMeshPathBake {
     /// <param name="arrives">Whether a planned group arrives with nothing of its own to draw (<see cref="HeldTiers.PlansFloor"/>),
     /// which plans its floor first; <see langword="null"/> plans every group at its demanded tier.</param>
     /// <returns>The function a plan asks each group's tier of.</returns>
-    private Func<SdfMeshBakeGroup, int> Tiers(IReadOnlyList<DynamicTransform> transforms, bool copies = true, Func<SdfMeshBakeGroup, bool>? arrives = null) {
+    private Func<SdfMeshBakeGroup, int> Tiers(BakeGeneration generation, IReadOnlyList<DynamicTransform> transforms, bool copies = true, Func<SdfMeshBakeGroup, bool>? arrives = null) {
         if (PlannedTier is { } planned) { return planned; }
 
         // A plan made before any view has been observed knows no demand: it asks each group's floor, never the rung past
         // it a missing demand point would read as, which the first observed frame would bake again finer, unless a far
         // product is owed, which asks the far tier and nothing finer (WithFarTier).
         Func<SdfMeshBakeGroup, int> demanded = (copies
-            ? (group => ((Demand.Count == 0) ? Undemanded(group: group) : DemandedTierOf(group: group, pixel: PlannedPixel(group: group, transforms: transforms))))
-            : (group => ((Demand.Count == 0) ? Undemanded(group: group) : DemandedTierOf(group: group, pixel: Demand.PixelAt(group: group, transforms: transforms)))));
+            ? (group => ((Demand.Count == 0) ? Undemanded(group: group) : DemandedTierOf(generation: generation, group: group, pixel: PlannedPixel(group: group, transforms: transforms))))
+            : (group => ((Demand.Count == 0) ? Undemanded(group: group) : DemandedTierOf(generation: generation, group: group, pixel: Demand.PixelAt(group: group, transforms: transforms)))));
         if (arrives is null) { return demanded; }
         // A group arriving with nothing of its own to draw plans its floor: its floor tier, or the tier its demand asks
         // where that is coarser still, which is then all it owes. It owes its demanded tier otherwise, which Retier
@@ -964,7 +965,7 @@ public sealed partial class SdfMeshPathBake {
             group.Retired = true;
             return TierStart.None;
         }
-        group.Identity = Identity.Value;
+        group.Generation = m_plan!;
         var baked = floor;
         // A mesh the library holds for these materials, or under ids an offset carries onto them, is taken here. One it
         // holds under other material ids is renumbered, which copies arrays as large as the mesh, so outside an eviction
@@ -1006,6 +1007,11 @@ public sealed partial class SdfMeshPathBake {
         }
         // The mesh of the geometry, or for a dynamic group the latest of its form, baked at another pose, as an
         // arriving group takes one (Place).
+        if (resident && fill && Library.Disk is { } disk && baked is not null) {
+            // The previous write may have failed after the mesh landed in memory. Retry the write on a worker.
+            WriteFill(group, disk, baked, numbering?.Order ?? group.MaterialOrder);
+            return TierStart.Baking;
+        }
         if (resident) {
             CompleteDraw(group, SdfProductOutcome.Ready, baked, tables: eviction ? m_observedTables : null, numbering: numbering);
             group.Stored = true;

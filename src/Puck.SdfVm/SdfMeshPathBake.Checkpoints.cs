@@ -68,8 +68,8 @@ public sealed partial class SdfMeshPathBake {
         group.Checkpoints = new CheckpointKeys(
             Geometry: CheckpointInput(group),
             Field: group.FieldCount,
-            Identity: Identity,
-            Samples: new SampleKeys(Store: store, Sampling: Identity.Sampling, Geometry: SampleFieldInput(group).Hash, PoseFirst: group.PoseFirst, PoseRowCount: group.PoseRows.Length)
+            Identity: group.Generation.Identity,
+            Samples: new SampleKeys(Store: store, Sampling: group.Generation.Identity.Sampling, Geometry: SampleFieldInput(group).Hash, PoseFirst: group.PoseFirst, PoseRowCount: group.PoseRows.Length)
         );
     }
 
@@ -106,7 +106,7 @@ public sealed partial class SdfMeshPathBake {
     private CheckpointKeys? CurrentCheckpoints(Group group) =>
         ((group.Checkpoints is { } keys) && CodeCurrent(keys.Identity) && group.Stands(field: keys.Field) ? keys : null);
 
-    private bool StageCodeCurrent(Group group) => (group.Checkpoints is not { } keys) || CodeCurrent(keys.Identity);
+    private bool StageCodeCurrent(Group group) => group.Generation == m_generation && (group.Checkpoints is not { } keys || CodeCurrent(keys.Identity));
 
     private bool CodeCurrent(SdfMeshBakeIdentity identity) => ((identity.CodeRevision == CodeRevision.Current) && (identity.Value == Identity.Value));
 

@@ -570,9 +570,19 @@ public sealed partial class SdfMeshPathBake {
     /// under which a new program's groups load from the library's store and its meshes are written there; the residency
     /// sets it from its kernel set. A group keeps the identity its program started under. A program that misses groups
     /// the store does not hold logs why, by the identity's parts (<see cref="SdfMeshStore.ExplainMisses"/>).</summary>
-    public SdfMeshBakeIdentity Identity { get; set; } = new(value: UInt128.Zero);
-    private SdfMeshBakeIdentity? m_planIdentity;
-    internal bool KernelIdentityPending => m_planIdentity is { } plan && plan.Value != Identity.Value;
+    public SdfMeshBakeIdentity Identity {
+        get => m_generation.Identity;
+        set {
+            var current = m_generation.Identity;
+            if (current.Value != value.Value || current.CodeRevision != value.CodeRevision || current.HasParts != value.HasParts) {
+                m_generation = new BakeGeneration(value);
+            }
+        }
+    }
+
+    private volatile BakeGeneration m_generation = new(new SdfMeshBakeIdentity(value: UInt128.Zero));
+    private BakeGeneration? m_plan;
+    internal bool KernelIdentityPending => m_plan is { } plan && plan != m_generation;
 
 
     private readonly Lock m_gate = new();
@@ -2043,9 +2053,14 @@ public sealed partial class SdfMeshPathBake {
         }
     }
 
-    // The groups PlanAhead planned, for the program and far distance it planned them at: every group of the program, or,
-    // where `From` names the program the bake held, the groups the change set from it reaches (Reached).
-    private (SdfProgram Program, SdfProgram? From, float FarDistance, DynamicTransform[] Transforms, List<Group> Groups)? m_prepared;
+    // Publish the identity and all decisions derived under it together. A worker finishing across a reload can only
+    // write into its old generation. Even a reload back to the same value cannot publish an intervening plan.
+    private sealed class BakeGeneration(SdfMeshBakeIdentity identity) {
+        public SdfMeshBakeIdentity Identity { get; } = identity;
+        public readonly System.Collections.Concurrent.ConcurrentDictionary<UInt128, (SdfMeshGeometry Key, uint Rungs)> Rungs = new();
+        public readonly Dictionary<SdfMeshGeometry, Ladder> Ladders = [];
+        public (SdfProgram Program, SdfProgram? From, float FarDistance, DynamicTransform[] Transforms, List<Group> Groups)? Prepared;
+    }
 
     /// <summary>Plans a program's groups (<see cref="SdfMeshBakeGroup.Plan{T}"/>) as soon as a build finishes it, on the
     /// build's thread, at the dynamic transforms it was emitted under, and takes from the library the meshes it holds of
@@ -2071,25 +2086,26 @@ public sealed partial class SdfMeshPathBake {
         // What the groups the bake holds stand at, as values the frame's thread left them: a group whose shape none of
         // them draws arrives and plans its floor first, as the restart that adopts this plan decides from the same groups.
         // A change set from the held program reads only the groups it reaches, and the instances their plan visits.
+        var generation = m_generation;
         HeldTiers held;
         SdfProgram? from = null;
         List<int>? instances = null;
         var world = false;
 
         using (EnterGate(site: BakeGate.Read)) {
-            if (ChangesFrom(delta: delta, program: program) is { } changes) {
+            if (generation == m_plan && ChangesFrom(delta: delta, program: program) is { } changes) {
                 from = m_program;
                 var reached = Reached(changes: changes, from: from!, slots: out var slots, to: program);
 
                 instances = ChangedInstances(changes: changes, slots: slots, to: program);
                 world = changes.World;
-                held = new HeldTiers(groups: reached.Select(selector: index => m_groups[index]));
+                held = new HeldTiers(generation, groups: reached.Select(selector: index => m_groups[index]));
             } else {
-                held = new HeldTiers(groups: m_groups);
+                held = new HeldTiers(generation, groups: m_groups);
             }
         }
 
-        var tier = KeepingHeldTiers(demanded: Tiers(arrives: held.PlansFloor, copies: false, transforms: transforms), held: held);
+        var tier = KeepingHeldTiers(demanded: Tiers(generation, arrives: held.PlansFloor, copies: false, transforms: transforms), held: held);
         var groups = ((instances is null)
             ? SdfMeshBakeGroup.Plan(
                 create: static (selector, dynamic) => new Group(dynamic: dynamic, selector: selector),
@@ -2109,7 +2125,7 @@ public sealed partial class SdfMeshPathBake {
                 world: world
             ));
 
-        var identity = Identity.Value;
+        var identity = generation.Identity.Value;
         var snapshot = new DynamicTransform[transforms.Count];
 
         for (var index = 0; (index < snapshot.Length); index++) {
@@ -2127,7 +2143,8 @@ public sealed partial class SdfMeshPathBake {
         }
 
         using (EnterGate(site: BakeGate.Read)) {
-            m_prepared = (program, from, farDistance, snapshot, groups);
+            if (generation != m_generation) { return; }
+            generation.Prepared = (program, from, farDistance, snapshot, groups);
             m_planMilliseconds = Stopwatch.GetElapsedTime(startingTimestamp: planned).TotalMilliseconds;
         }
     }
@@ -2228,8 +2245,10 @@ public sealed partial class SdfMeshPathBake {
     // material of another segment's seat, which nothing refuses, keeps the glass and shadow flags its plan read.
     private void Restart(SdfFrame frame, SdfProgramChanges? changes) {
         var restarted = Stopwatch.GetTimestamp();
-        var identity = Identity;
-        m_planIdentity = identity;
+        var generation = m_generation;
+        var identity = generation.Identity;
+        if (m_plan != generation) { m_landedRungs.Clear(); }
+        m_plan = generation;
         var program = frame.Program;
         var from = m_program;
         var sampled = frame.Sampled.Baked;
@@ -2244,7 +2263,7 @@ public sealed partial class SdfMeshPathBake {
         }
 
         var previous = new Predecessors(groups: ((reached is null) ? [.. m_groups] : reached.ConvertAll(converter: index => m_groups[index])));
-        var (plan, preparedTransforms) = (((m_prepared is { } prepared) && ReferenceEquals(objA: prepared.Program, objB: program) && ReferenceEquals(objA: prepared.From, objB: ((reached is null) ? null : from)) && (prepared.FarDistance == frame.PlanDistance))
+        var (plan, preparedTransforms) = (((generation.Prepared is { } prepared) && ReferenceEquals(objA: prepared.Program, objB: program) && ReferenceEquals(objA: prepared.From, objB: ((reached is null) ? null : from)) && (prepared.FarDistance == frame.PlanDistance))
             ? (prepared.Groups, prepared.Transforms)
             : (null, null));
         var planWhole = ((plan is null) && (reached is null));
@@ -2260,18 +2279,17 @@ public sealed partial class SdfMeshPathBake {
         // A slice samples one program and set: a new one takes every lattice again.
         m_slice?.Reset();
         // Read before the rungs being filled stand down below: such a rung stands at its group's own tier.
-        var held = new HeldTiers(groups: previous.All);
+        var held = new HeldTiers(generation, groups: previous.All);
 
         // A successor waits on a group of the previous program; this program's plan is made at the frame's set already.
         foreach (var old in previous.All) {
             DropSuccessor(group: old);
-            // A rung being filled that this program keeps is the tier its plan asks: it lands as any replacement does.
-            old.Fill = false;
+            old.LeaveLadder();
         }
 
         // A new program takes the plan a build already made off the frame's thread (PlanAhead), with each group this restart
         // cannot keep that read the transforms or a moved field planned again at the frame's; otherwise its own plan.
-        var tiers = KeepingHeldTiers(demanded: Tiers(arrives: held.PlansFloor, transforms: frame.DynamicTransforms), held: held);
+        var tiers = KeepingHeldTiers(demanded: Tiers(generation, arrives: held.PlansFloor, transforms: frame.DynamicTransforms), held: held);
 
         if (plan is not null) {
             // A group that read a transform is planned again unless the previous program keeps it or PlanAhead already
@@ -2284,7 +2302,7 @@ public sealed partial class SdfMeshPathBake {
                 program: program,
                 sampled: sampled,
                 stale: group => ((group.Dynamic || group.Geometry.ReadsSlots)
-                    ? (!((previous.Of(group: group, planned: null) is { } old) && Keeps(group: group, identity: identity.Value, old: old)) &&
+                    ? (!((previous.Of(group: group, planned: null) is { } old) && Keeps(group: group, old: old)) &&
                        (Retiered(group: group, tiers: tiers) || !PosesHeld(current: frame.DynamicTransforms, group: group, planned: preparedTransforms)))
                     : Retiered(group: group, tiers: tiers)),
                 tier: tiers,
@@ -2311,7 +2329,7 @@ public sealed partial class SdfMeshPathBake {
                 world: changes!.World
             );
         }
-        m_prepared = null;
+        generation.Prepared = null;
 
         // The place each planned group takes, and the places a group the list moved now stands at.
         int[] places;
@@ -2622,7 +2640,7 @@ public sealed partial class SdfMeshPathBake {
         group.TakeDemandBox();
         // Before StoredRung asks whether the group may bake: a later program's plan of a moved sampled reader is live.
         if (old is not null) { group.InheritLive(from: old); }
-        if ((old is not null) && Keeps(group: group, identity: identity, old: old)) {
+        if ((old is not null) && Keeps(group: group, old: old)) {
             old.AdoptPlanned(planned: group);
             // A group kept mid-bake carries on under the new program: its checkpoints are keyed again under it, so the
             // stages and lattices still to come are kept where a later bake of this program looks. Its sealed geometry,
@@ -2644,6 +2662,7 @@ public sealed partial class SdfMeshPathBake {
             Replace(group: old, index: index);
             return true;
         }
+        group.Generation = m_plan!;
         Replace(group: group, index: index);
         // A group outside the bake's selection finishes unbaked, so it neither bakes nor leads a selected group of
         // its geometry to its unsampled result.
@@ -2652,9 +2671,6 @@ public sealed partial class SdfMeshPathBake {
             group.Done = true;
             return true;
         }
-        // Every way below of finishing a group without a bake takes what the library holds under this identity, and
-        // a group begun bakes under it, so a later program keeps the group only while the identity stands.
-        group.Identity = identity;
         // A dynamic group whose shapes only took other material ids, because a palette registered before them came
         // or went (a body leaving or entering the world), keeps its mesh renumbered by place, as a mesh taken from
         // the library is.
@@ -2803,8 +2819,8 @@ public sealed partial class SdfMeshPathBake {
     // are the same shapes in another relative pose, so the skinned mesh drawing (or baking) carries on and rides each
     // member's slot. A group the previous program planned under another bake identity holds a product of other code or
     // kernels, so it is never kept.
-    private static bool Keeps(Group group, Group old, UInt128 identity) {
-        if ((old.Mesh is { Lost: true }) || (old.Identity != identity) || !old.SameBinding(other: group) || !old.MaterialOrder.AsSpan().SequenceEqual(other: group.MaterialOrder)) { return false; }
+    private bool Keeps(Group group, Group old) {
+        if ((old.Mesh is { Lost: true }) || (old.Generation != m_plan) || !old.SameBinding(other: group) || !old.MaterialOrder.AsSpan().SequenceEqual(other: group.MaterialOrder)) { return false; }
 
         return ((old.Sealed == group.Sealed) || SameForm(group: group, old: old, unfinished: true));
     }
@@ -2875,8 +2891,7 @@ public sealed partial class SdfMeshPathBake {
             group.High = (center + new Vector3(value: half));
             group.Next = Lattice(gradients: false, group: group, longest: CoarseSamples, minimum: CoarseSamples);
         }
-        group.Identity = Identity.Value;
-        if (Identity.HasParts && Library.Disk is { } disk) { KeyCheckpoints(group, disk); }
+        if (group.Generation.Identity.HasParts && Library.Disk is { } disk) { KeyCheckpoints(group, disk); }
         if (!Library.MayHold(geometry: group.Sealed, identity: group.Identity) && !MayHoldCheckpoint(group)) {
             // A dynamic group whose form the store holds a mesh of, baked at another pose, loads that mesh, as one the
             // library holds is taken (Place): its skin carries each member through its own slot.
@@ -3058,7 +3073,7 @@ public sealed partial class SdfMeshPathBake {
 
         using (EnterGate(site: BakeGate.Refine)) {
             group.InFlight = false;
-            if (GroupList.Holds(group: group)) {
+            if (GroupList.Holds(group: group) && group.Generation == m_generation) {
                 if ((rungs != 0u) && TakesEqualRung(final: final, group: group, rungs: rungs)) { return; }
                 StartFinal(group, final);
                 return;
@@ -4210,7 +4225,10 @@ public sealed partial class SdfMeshPathBake {
     }
     private void CompleteDraw(Group group, SdfProductOutcome outcome, SdfMesh? mesh = null, string? reason = null, SdfWorldTables? tables = null, SdfMeshNumbering? numbering = null) {
         var retry = outcome == SdfProductOutcome.Failed && LandsAhead && !group.Fill && !group.Retired && !group.FailureRetried;
-        if (group.Fill) { mesh?.Release(); }
+        if (group.Fill) {
+            group.FillOutcome = outcome;
+            mesh?.Release();
+        }
         else {
             var change = outcome == SdfProductOutcome.Ready ? DrawChange.Offer :
                 retry || group.Replaces is { DrawsOwn: true, Shown: not null } ? DrawChange.Keep : DrawChange.Clear;
@@ -4770,7 +4788,7 @@ public sealed partial class SdfMeshPathBake {
         public SdfProductOutcome CpuOutcome => !Done ? SdfProductOutcome.Pending
             : Failed ? SdfProductOutcome.Failed
             : ShapeRefused ? SdfProductOutcome.ShapeRefused
-            : OwnProduct is null ? SdfProductOutcome.Empty : SdfProductOutcome.Ready;
+            : FillOutcome ?? (OwnProduct is null ? SdfProductOutcome.Empty : SdfProductOutcome.Ready);
 
         private SdfMesh? m_shown;
         private SdfMeshNumbering m_meshNumbering = new(Order: [], Closed: true);
@@ -4880,7 +4898,8 @@ public sealed partial class SdfMeshPathBake {
         public void FoundNoSurface(string how) =>
             Outcome = (Clamped ? $"no surface{how} (bound clamped to the far distance)" : $"no surface{how}");
         // The identity of the bake the group started under, and the coarse lattice it bakes from when its load fails.
-        public UInt128 Identity { get; set; }
+        public BakeGeneration Generation { get; set; } = null!;
+        public UInt128 Identity => Generation.Identity.Value;
         // The keys the group's checkpoints and sample sets are kept under (KeyCheckpoints), replaced whole and read by
         // workers off the gate; null for a group that keeps none.
         private CheckpointKeys? m_checkpoints;
@@ -4961,6 +4980,7 @@ public sealed partial class SdfMeshPathBake {
                 Volatile.Write(location: ref m_retired, value: value);
                 Settle();
                 if (value) {
+                    LeaveLadder();
                     CancelDrawExchange();
                     EndRefinement();
                     Memory.Classify(category: MemoryCategory.Retirement);
@@ -5184,7 +5204,14 @@ public sealed partial class SdfMeshPathBake {
         public bool Evicted { get; set; }
         // Whether the group is a rung a ladder bake fills (SdfMeshPathBake.FillLadders): its product is its store entry
         // alone, so it never takes the draws, and the group it stands in for takes its place back when it is done.
-        public bool Fill { get; set; }
+        public Ladder? Filling { get; set; }
+        public bool Fill => Filling is not null;
+        // A fill releases the mesh in CompleteDraw, so a missing draw says nothing about its result.
+        public SdfProductOutcome? FillOutcome { get; set; }
+        public void LeaveLadder() {
+            if (Filling is { } ladder && ladder.Filling == this) { ladder.Filling = null; }
+            Filling = null;
+        }
         // Whether the group loads the mesh the store holds of its form, baked at another pose, in place of its own
         // geometry's (SdfMeshLibrary.FormGeometry).
         public bool LoadsForm { get; set; }
@@ -5270,7 +5297,7 @@ public sealed partial class SdfMeshPathBake {
         // in this group's ids (FloorIn). A group planned at or past its floor tier keeps none, since its product is its
         // floor. Takes a claim of its own.
         public void KeepFloorOf(Group old) {
-            if (AtFloor) { return; }
+            if (AtFloor || old.Generation != Generation) { return; }
 
             var atFloor = old.AtFloor;
             var (floor, geometry, shape, tier, numbering) = (atFloor ? (old.Mesh, old.Sealed, old.Shape, old.Tier, old.m_meshNumbering) : (old.m_floor, old.FloorGeometry, old.m_floorShape, old.KeptFloorTier, old.FloorNumbering));
