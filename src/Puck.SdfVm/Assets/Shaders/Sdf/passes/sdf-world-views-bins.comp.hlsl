@@ -11,26 +11,26 @@ groupshared uint sdfViewsTilePrograms;
 groupshared uint sdfViewsTileEdges;
 groupshared uint sdfViewsTileVerdict;
 
-// Only the samples the indirect job will shade contribute program bits. Misses belong to plain.
+// A surveyed surface has one material, so its anchor gives the same owner and ink demand
+// as every sample, including a quarter phase that omits the anchor. Mixed tiles shade in full.
 void sdfViewsClassify(uint2 group, uint index, uint viewIndex) {
     uint2 origin = group * SDF_VISIBILITY_GROUP_EDGE;
     uint2 lane = uint2(index % SDF_VISIBILITY_GROUP_EDGE, index / SDF_VISIBILITY_GROUP_EDGE);
     SdfPixel p = sdfPixelAt(worldView(), origin + lane, viewIndex);
     bool first = index == 0u;
-    uint survey = 0u;
     if (first) {
         sdfViewsTilePrograms = 0u;
         sdfViewsTileEdges = 0u;
-        sdfViewsTileVerdict = sdfViewsRateVerdictOf(p, survey);
+        sdfViewsTileVerdict = SdfViewsRateQuarter;
     }
     GroupMemoryBarrierWithGroupSync();
 
-    uint verdict = sdfViewsTileVerdict;
-    bool quarter = verdict == SdfViewsRateQuarter;
-    bool sample = !quarter || all(p.pixel == sdfShadeQuarterSample(origin, ((lane.y / 2u) * 4u) + (lane.x / 2u)));
+    uint survey;
+    uint vote = sdfViewsRateVerdictOf(p, index, survey);
+    PUCK_WAVE_FOLD_MIN(sdfViewsTileVerdict, vote, index < 8u);
     uint owners = 0u;
     bool readsEdges = false;
-    if (p.active && sample) {
+    if (p.active && (first || (survey & SdfViewsRateSurface) == 0u)) {
         SdfVisibility visible = sdfLoadVisibility(worldVisibilityRecord(p.pixel, viewIndex));
         int material = sdfVisibilityHit(visible) ? visible.material : -1;
         SdfShadeBinding binding = sdfShadeBinding(material);
@@ -38,7 +38,7 @@ void sdfViewsClassify(uint2 group, uint index, uint viewIndex) {
             uint identity = sdfShadeRead(binding.range.xy, SDF_SHADE_IDENTITY_VECTOR).x;
             owners = 1u << (identity % 30u);
             if (sdfShadeOwnsMaterial(material, SDF_SHADE_READY_VIEWS_BINNED)) { owners |= SDF_SHADE_TILE_INTERPRETED; }
-            readsEdges = !quarter && sdfViewsSearchesEdges(p.viewMode) &&
+            readsEdges = sdfViewsSearchesEdges(p.viewMode) &&
                 (((sdfShadeReadsOf(binding) & SDF_SHADE_READ_EDGES) != 0u) || sdfShadeHas(binding, 3u));
         } else {
             owners = SDF_SHADE_TILE_PLAIN;
@@ -49,11 +49,13 @@ void sdfViewsClassify(uint2 group, uint index, uint viewIndex) {
     GroupMemoryBarrierWithGroupSync();
 
     if (first) {
+        uint verdict = sdfViewsTileVerdict;
+        bool quarter = verdict == SdfViewsRateQuarter;
         uint tileBin = ((((sdfViewsTilePrograms & SDF_SHADE_TILE_PROGRAMS) == 0u) ? SdfShadeBinPlain : SdfShadeBinShaded) | (quarter ? SDF_SHADE_BIN_QUARTER : 0u));
         uint tile = sdfShadeTileOf(p.pixel);
 
         sdfShadeTilesRW[sdfShadeTileProgramsWord(p.viewIndex, tile)] = sdfViewsTilePrograms;
-        sdfShadeTilesRW[sdfShadeTileBinWord(p.viewIndex, tile)] = sdfShadeTileDecision(tileBin, survey, verdict, sdfViewsTileEdges);
+        sdfShadeTilesRW[sdfShadeTileBinWord(p.viewIndex, tile)] = sdfShadeTileDecision(tileBin, survey, verdict, quarter ? 0u : sdfViewsTileEdges);
         InterlockedAdd(sdfShadeTilesRW[(sdfShadeBinsBase(p.viewIndex) + SdfShadeCountWord) + tileBin], 1u);
         // A shaded bin's tile counts once for each owner its program mask marks (SdfWorldPackage.ShadeOwners), which the
         // bins pass lists it under; at most one pass a bit of the mask.

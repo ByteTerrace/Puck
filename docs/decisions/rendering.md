@@ -1066,9 +1066,11 @@ A temporal view can reuse three samples of each 2×2 cell. The lanes freed
 by reuse shade other tiles. See the [controls and counter rows](../rendering/sdf/handbook/frame-rendering.md#temporal-reconstruction).
 
 - **One decision for both passes.** The surface group surveys four 8×8
-  tiles as it writes their records. In the bins pass one lane per tile reads
-  the survey and its neighbours. The group then classifies program ownership
-  and ink demand over the samples to shade. A temporal view keeps its bins
+  tiles as it writes their records. In the bins pass eight lanes test one
+  neighbour each. Any disagreement rules out the quarter rate. Where the
+  survey proves every pixel hits the same material, the anchor alone gives
+  program ownership and ink demand. Otherwise the group checks every active
+  pixel. A temporal view keeps its bins
   when the last program leaves. An unrecorded quarter job or an undecided
   frame always means full rate.
 - **One decision word.** The filter and views use the same tile lists and

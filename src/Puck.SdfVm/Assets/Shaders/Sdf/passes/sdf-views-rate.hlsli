@@ -203,45 +203,44 @@ SdfViewsEdgeEntry sdfViewsRateAnchor(SdfPixel own, uint2 pixel, float2 invDims) 
     return entry;
 }
 
-uint sdfViewsRateVerdictOf(SdfPixel own, out uint survey) {
+// The first eight lanes each test one neighbour. Every earlier verdict is tile-wide.
+// A failed neighbour sorts below quarter, so the minimum gives the tile's one verdict.
+uint sdfViewsRateVerdictOf(SdfPixel own, uint lane, out uint survey) {
     survey = 0u;
     if (!sdfViewsRateDecides(own.viewMode)) { return SdfViewsRateDisabled; }
-    survey = sdfViewsRateTiles[sdfViewsRateTileWord(own.viewIndex, sdfShadeTileOf(own.pixel))];
-    if (!sdfShadeQuarterRecorded()) { return SdfViewsRatePlan; }
     uint2 dims = worldViewDims(own.view);
     uint2 index = (own.pixel / SDF_VISIBILITY_GROUP_EDGE);
+    uint2 tileOrigin = index * SDF_VISIBILITY_GROUP_EDGE;
+    // The survey writes only tiles with an active anchor.
+    if (all(tileOrigin < dims)) {
+        survey = sdfViewsRateTiles[sdfViewsRateTileWord(own.viewIndex, sdfShadeTileOf(tileOrigin))];
+    }
+    if (!sdfShadeQuarterRecorded()) { return SdfViewsRatePlan; }
     if (or(any(index < 1u), any(((index + 1u) * SDF_VISIBILITY_GROUP_EDGE) >= dims))) { return SdfViewsRateBorder; }
     if (and(!sdfViewsReuseHistory(), (((passGroup.historyFrames + index.x) + (3u * index.y)) % SDF_TEMPORAL_PERIOD) == 0u)) {
         return SdfViewsRateTurn;
     }
-
-    uint2 tileOrigin = (own.pixel - (own.pixel % SDF_VISIBILITY_GROUP_EDGE));
     if ((survey & SdfViewsRateStill) == 0u) { return SdfViewsRateOwnFailed + (survey >> 3u); }
+    if (lane >= 8u) { return SdfViewsRateQuarter; }
 
+    uint neighbour = lane + uint(lane >= 4u);
+    uint2 pixel = tileOrigin + uint2(neighbour % 3u, neighbour / 3u) * SDF_VISIBILITY_GROUP_EDGE - SDF_VISIBILITY_GROUP_EDGE;
     float2 invDims = (1.0 / float2(dims));
     SdfViewsEdgeEntry anchor = sdfViewsRateAnchor(own, tileOrigin, invDims);
-    float3 anchorPoint = own.rayOrigin + anchor.ray * anchor.t;
-    bool neighbours = true;
-
-    [unroll] for (uint neighbour = 0u; neighbour < 9u; neighbour++) {
-        if (neighbour != 4u) {
-            uint2 pixel = tileOrigin + uint2(neighbour % 3u, neighbour / 3u) * SDF_VISIBILITY_GROUP_EDGE - SDF_VISIBILITY_GROUP_EDGE;
-            SdfViewsEdgeEntry other = sdfViewsRateAnchor(own, pixel, invDims);
-            uint word = sdfViewsRateTiles[sdfViewsRateTileWord(own.viewIndex, sdfShadeTileOf(pixel))];
-            bool same;
-            if (sdfViewsReuseHistory()) {
-                // A cut suppresses seeds for that pixel alone. It cannot certify the rest of a tile.
-                same = and(((anchor.keys.y | other.keys.y) & SdfViewsEdgeCut) == 0u,
-                    sdfViewsEdgePair(own.pixelFootprint, anchor, other) == 0u);
-            } else {
-                same = sdfViewsRateSameSurface(other.keys, own.rayOrigin + other.ray * other.t, other.face.xyz,
-                    anchor.keys, anchorPoint, anchor.face.xyz, own.rayOrigin, own.pixelFootprint);
-            }
-            neighbours = and(and(neighbours, (word & SdfViewsRateSurface) != 0u),
-                and(dot(other.face.xyz, anchor.face.xyz) >= SdfViewsRateAnchorFacing, same));
-        }
+    SdfViewsEdgeEntry other = sdfViewsRateAnchor(own, pixel, invDims);
+    uint word = sdfViewsRateTiles[sdfViewsRateTileWord(own.viewIndex, sdfShadeTileOf(pixel))];
+    bool same;
+    if (sdfViewsReuseHistory()) {
+        // A cut suppresses seeds for that pixel alone. It cannot certify the rest of a tile.
+        same = and(((anchor.keys.y | other.keys.y) & SdfViewsEdgeCut) == 0u,
+            sdfViewsEdgePair(own.pixelFootprint, anchor, other) == 0u);
+    } else {
+        same = sdfViewsRateSameSurface(other.keys, own.rayOrigin + other.ray * other.t, other.face.xyz,
+            anchor.keys, own.rayOrigin + anchor.ray * anchor.t, anchor.face.xyz, own.rayOrigin, own.pixelFootprint);
     }
-    return neighbours ? SdfViewsRateQuarter : SdfViewsRateNeighbours;
+    bool agrees = and((word & SdfViewsRateSurface) != 0u,
+        and(dot(other.face.xyz, anchor.face.xyz) >= SdfViewsRateAnchorFacing, same));
+    return agrees ? SdfViewsRateQuarter : SdfViewsRateNeighbours;
 }
 #endif
 #endif
