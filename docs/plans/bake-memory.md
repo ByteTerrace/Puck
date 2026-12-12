@@ -4,6 +4,44 @@ A cold bake ran machines out of memory, refused work it had admitted, and threw 
 
 The answer is one authoring pool of size-classed slots carved from the machine's free memory, a job admitted once for everything it needs through to completion, nothing admitted ever refused, and every admission reading one answer; [the residency decision](../decisions/residency.md#one-selector-passive-by-default-explicit-by-choice) describes it, from "Nothing admitted is refused" on. This plan holds the readings that judge it on each machine and the work it left open.
 
+## What starts a bake and what can stop one
+
+Read these decisions in order. The [system map](system-map.md#the-bakes-cpu-stages)
+names the workers and storage behind them.
+
+| Question | Decision and precedence |
+|---|---|
+| Which tier can a view resolve? | `SdfMeshDemand` takes the smallest pixel across views and copies in group units. The watch revisits moved boxes, changed points and crossed bands. `SdfMeshTier.Demanded` biases only through the floor. Far demand can ask for more. An offline `PlannedTier` overrides views. |
+| What draws first? | `KeepingHeldTiers` preserves a standing shape across program edits. New arrivals take the floor or a coarser demand, then `StartFirsts` raises them. A stored floor with no answer leaves the miss to ordinary detail. Empty coarse meshes step toward the floor. Eviction takes the kept floor. |
+| When does detail change? | `Retier` reads the attention list every eight frames. A hold precedes replacement. The grant prices finer candidates nearest first, gives back spare bytes under pressure and moves bias last. With room, the spare timer depends on when the resident tier became spare. A replacement draws its predecessor until exchange. |
+| Is the work already done? | `CanonicalTier` merges equal refinements after search. `StoredRung` and `DemandRung` can substitute other stored tiers. A kept floor, library hit, leader, share, disk entry or checkpoint precedes sampling. `CountBaked` reports an arrival, first detail, finer or coarser replacement, eviction, retry or explicit ladder fill on a miss. Live inputs count separately. Ladder policy fills missing distinct tiers after landing. |
+| Can a lattice start? | Owed and ordinary takes share `TakeUnderGate`. Gate contention defers a take, as do an old program, mismatched atlas or samples, bounds work and batch limits. Visibility, debt and existing admissions order the offered groups. Readback reserves a shared window. Backlog, any waiting refinement, a heavier world's recent miss and the first slot miss can each stop all starters. Sampling, refinement and contour each ask the authoring pool for room. A copy refused by play parks after storage. |
+| When does it run? | Workers prefer answers and urgent finishing stages. GPU turns share the queue by view weight. The owed take precedes optional work. Both allowances shrink with frame cost. A job larger than its allowance holds the turn while credit accrues. An ordinary frame defers a contested resumed take, dress, observation and exchange, and assumes lighting still owes work. Exact frames retain their ordering. |
+
+### Invariants to build
+
+- Let D(p) be the clamped, biased tier at pixel p. Keep the previous **view**
+  choice clamped to [D(p/√2), D(p)], starting at D(p). The watch covers both
+  edges. Apply far demand and proven equivalence to that choice. Delete the
+  spare timer and give back unpressed detail only for an already available
+  answer. A landing never selects the next view tier.
+- One bake generation owns the prepared plan and equivalence table. A reload
+  replaces both together. Only a stored result, valid empty or proof of
+  equality advances a ladder. Bound retries and expose a persistent gap.
+- One group owner keeps its admission from the first slab through storage.
+  The pool reserves the shared answer window and a path to finish. Resize
+  that owner's promise as the sampled plan and crossings become known.
+  A waiter holds its working set. Other jobs may use remaining room. Remove
+  the global vetoes and fourfold slot rounding. Backlog controls work ahead.
+- Give owed work a quarter period even over budget. After a queue drain,
+  a held unit priced at C with debt B can bank its price in at most
+  4(C + B) seconds of credited time. Pump gaps, worker service and device
+  completion are separate. Check the oldest wait alongside the credit.
+
+Check the warm routes by repeated identity and geometry in `bake-begun`,
+then settlement at close. Separate cold dispatch from waits and worker
+stages before attributing elapsed time. The readings below judge the pool.
+
 ## Open work
 
 The owner scheduled the next round as open work. It serves the accounting bar below, which the pool does not yet meet: the native allocator holds gigabytes that no owner names at the bake's peak ([the wave's bake-memory row](wave.md#items) holds the latest reading), so the slots cannot bound what the bake holds. It is a diagnosis rather than a fourth design round:
