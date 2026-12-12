@@ -1442,14 +1442,10 @@ public sealed partial class SdfMeshPathBake {
     // The groups that owed the frame as of the latest Prioritize.
     private int m_owedGroups;
 
-    // Whether a group owes the frame work it can bake: not done, baking for itself, and either drawing nothing of its own
-    // yet (nothing at all, or the stand-in it took from the group it replaced, which shows the form before an edit:
-    // Group.DrawsOwn), an arrival's first detail (Group.FirstDetail), or a finer tier in view replacing a mesh at least
-    // SdfMeshTier.OwedRungs coarser, whose facets a view shows (a floor a camera jump brought near). A follower's mesh is
-    // its leader's work, which takes the follower's view (Prioritize); a group waiting on another residency's bake of its
-    // geometry holds no lattice.
-    private static bool OwesFrame(Group group) => (!group.Done && !group.Retired && (group.Leader is null) && (group.Joined is null) &&
-        (!group.DrawsOwn || group.FirstDetail || (group.InView && (group.Replaces is { } drawn) && ((drawn.Tier - group.Tier) >= SdfMeshTier.OwedRungs))));
+    // A visible refinement owes the frame the selected tier, even one rung from the mesh on screen. A follower
+    // lends its priority to its leader. A joined group offers no lattice here.
+    private static bool OwesFrame(Group group) => !group.Done && !group.Retired && group.Leader is null && group.Joined is null &&
+        (!group.DrawsOwn || group.FirstDetail || (group.InView && !group.Fill && group.Replaces is { } drawn && group.Tier < drawn.Tier));
 
     // A partly sampled lattice keeps its ticket until the whole answer is available, under any program sharing the field
     // the bake meshes (SdfProgram.SharesField): a presentation edit's program samples the same field.
