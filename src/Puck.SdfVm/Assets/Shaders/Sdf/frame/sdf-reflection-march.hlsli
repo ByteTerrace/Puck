@@ -34,9 +34,9 @@
 #include "Shared/luma.hlsli"
 
 // The least share of the light arriving from every side that a surface's reflection of the screen returns (its glossiness
-// times the luminance of its specular lobe's directional albedo) for it to trace: below it the screen's answer moves the
-// pixel by less than one step of an eight-bit display however bright what it reflects.
-static const float SdfReflectLeast = (1.0 / 256.0);
+// times the luminance of its specular lobe's directional albedo) for it to trace is the pass group's `reflectionLeast`, the
+// view's tolerance in levels of 256 (SdfTolerance.ReflectionLeast): below it the screen's answer moves the pixel by less
+// than the tolerance however bright what it reflects. A ray that traces marches to SDF_REFLECT_READS.
 // How far behind its visible face an occluder is taken to reach, in metres and as a share of its forward depth: a ray
 // that passes farther behind it passes behind the occluder.
 static const float SdfReflectThickness = 0.15;
@@ -511,7 +511,7 @@ SdfReflectAnswer sdfReflectAlong(float4 rows[6], ViewportData view, uint viewInd
     bool open;
     bool exhausted;
     float walked;
-    float hitShare = sdfReflectMarch(rows, view, viewIndex, start, delta, ray, passGroup.reflectionSteps, open, exhausted, walked);
+    float hitShare = sdfReflectMarch(rows, view, viewIndex, start, delta, ray, SDF_REFLECT_READS, open, exhausted, walked);
 
     if (hitShare < 0.0) {
         // A ray that passed in front of everything it crossed and ended over open sky, away from the eye, sees the sky by

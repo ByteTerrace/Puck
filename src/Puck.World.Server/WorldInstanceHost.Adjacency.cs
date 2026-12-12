@@ -141,16 +141,9 @@ public sealed partial class WorldInstanceHost {
         if (frame.IsYawOnly) {
             var inward = FixedQ4816.FromRawBits(value: 1L);
 
-            body.Pose(
-                position: (boundaryPoint - (frame.Normal * inward)),
-                yawRadians: body.FixedYaw,
-                pitchRadians: FixedQ4816.Zero,
-                rollRadians: FixedQ4816.Zero
-            );
-            body.SetArrivalVelocity(
-                planarVelocity: FixedVector3.Zero,
-                verticalVelocity: FixedQ4816.Zero
-            );
+            // Set down just inside the closed edge, at rest, as every arrival is.
+            _ = instance.Server.Population.PoseArrival(index: seat, pitchRadians: FixedQ4816.Zero, position: (boundaryPoint - (frame.Normal * inward)),
+                rollRadians: FixedQ4816.Zero, yawRadians: body.FixedYaw);
         }
 
         body.ClearPendingContinuum();

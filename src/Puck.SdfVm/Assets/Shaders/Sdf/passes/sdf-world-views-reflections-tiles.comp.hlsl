@@ -1,46 +1,75 @@
-// The reflection pass's tile survey (SdfKernel.ViewsReflectionsTiles), its first dispatch, one group a render tile: it marks
-// the tile listed when any of its pixels may reflect the screen (sdfReflectMayReflect, the first half of the one question
-// the tracing and answering kernels ask a pixel, sdfReflectSurfaceAt), and the view's header when any tile is listed
-// (sdfReflectTileWord, passes/sdf-views-reflections.hlsli). A tile it does not list holds no pixel either kernel
-// would trace or answer, so it writes what they would there: every cell's record traced nothing and every pixel's answer
-// is none. The prefilter then runs only for a view with a listed tile or glass that reads its levels, and the tracing and
-// answering kernels only over listed tiles.
+// The reflection pass's tile survey (SdfKernel.ViewsReflectionsTiles), its first dispatch, one group a render tile: it
+// lists the tile for the tracing kernel, the answering kernel or neither (sdfReflectTileWord,
+// passes/sdf-views-reflections.hlsli), and marks the view's header when it lists any.
+// - A tile is answered when it shades this frame (sdfViewsRateTileShades) and any of its pixels may reflect the screen
+//   (sdfReflectMayReflect, the first half of the one question the tracing and answering kernels ask a pixel,
+//   sdfReflectSurfaceAt): views reads an answer only for a pixel it shades.
+// - A tile is traced when any of its pixels may reflect and it or a tile beside it shades: a pixel is answered from the
+//   cells about it, which reach into the tiles beside its own.
+// - A tile that shades, or lies beside one that does, and is not traced holds no pixel either kernel would trace or
+//   answer, so the survey writes what they would there: every cell's record traced nothing and, where the tile shades,
+//   every pixel's answer is none.
+// - A tile no pass shades in or beside is read by nothing this frame, so the survey asks its pixels nothing and writes
+//   nothing but its word.
+// The prefilter then runs only for a view with a listed tile or glass that reads its levels, and the tracing and
+// answering kernels only over the tiles listed for them.
 #include "sdf-views-reflections-stage.hlsli"
 
-// Whether any pixel of the group's tile may reflect.
-groupshared uint sdfReflectTileAny;
+// SdfReflectTileNear where the group's tile or a tile beside it shades this frame, SdfReflectTileShades where the tile
+// itself does, and SdfReflectTileAny where any of its pixels may reflect.
+groupshared uint sdfReflectTileSurvey;
+static const uint SdfReflectTileNear = 1u;
+static const uint SdfReflectTileShades = 2u;
+static const uint SdfReflectTileAny = 4u;
 
 [numthreads(SDF_VISIBILITY_GROUP_EDGE, SDF_VISIBILITY_GROUP_EDGE, 1)]
 void CSMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     uint viewIndex = worldViewOf(id.z);
     uint2 dims = passGroup.imageExtent;
     bool inside = all(id.xy < dims);
+    int viewMode = sdfViewMode(worldView());
+    bool surveys = sdfViewsRateSurveys(viewMode);
+    bool decides = sdfViewsRateDecides(viewMode);
 
-    // The view and the extent are uniform over the group, so every lane reaches both barriers.
+    // The view and the extent are uniform over the group, so every lane reaches each barrier.
     if (lane == 0u) {
-        sdfReflectTileAny = 0u;
+        sdfReflectTileSurvey = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
-    if (inside && sdfReflectMayReflect(worldVisibilityRecord(id.xy, viewIndex))) {
-        InterlockedOr(sdfReflectTileAny, 1u);
+    // A lane a tile of the three by three about the group's own asks whether it shades.
+    if (lane < 9u) {
+        int2 offset = (int2((int)(lane % 3u), (int)(lane / 3u)) - 1);
+
+        if (sdfViewsRateTileShades(surveys, decides, viewIndex, (int2(group.xy) + offset))) {
+            InterlockedOr(sdfReflectTileSurvey, (SdfReflectTileNear | (all(offset == 0) ? SdfReflectTileShades : 0u)));
+        }
     }
     GroupMemoryBarrierWithGroupSync();
 
-    bool listed = (sdfReflectTileAny != 0u);
+    bool near = ((sdfReflectTileSurvey & SdfReflectTileNear) != 0u);
+
+    if (near && inside && sdfReflectMayReflect(worldVisibilityRecord(id.xy, viewIndex))) {
+        InterlockedOr(sdfReflectTileSurvey, SdfReflectTileAny);
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    bool traced = ((sdfReflectTileSurvey & SdfReflectTileAny) != 0u);
+    bool shades = ((sdfReflectTileSurvey & SdfReflectTileShades) != 0u);
+    bool answered = (traced && shades);
     uint tile = sdfShadeTileOf(group.xy * SDF_VISIBILITY_GROUP_EDGE);
 
     if (lane == 0u) {
-        sdfReflectionTilesRW[sdfReflectTileWord(viewIndex, tile)] = (listed ? 1u : 0u);
+        sdfReflectionTilesRW[sdfReflectTileWord(viewIndex, tile)] = ((traced ? SdfReflectTileTraced : 0u) | (answered ? SdfReflectTileAnswered : 0u));
         // A header another group has set already needs no atomic of this one, so most listed tiles skip it.
-        if (listed && (sdfReflectionTilesRW[sdfReflectTilesHeaderWord(viewIndex)] == 0u)) {
+        if (traced && (sdfReflectionTilesRW[sdfReflectTilesHeaderWord(viewIndex)] == 0u)) {
             InterlockedOr(sdfReflectionTilesRW[sdfReflectTilesHeaderWord(viewIndex)], 1u);
         }
     }
-    if (!listed) {
+    if (near && !traced) {
         uint cellEdge = max(passGroup.screenReflections, 1u);
         uint cellsAcross = (SDF_VISIBILITY_GROUP_EDGE / cellEdge);
 
-        if (inside) {
+        if (inside && shades) {
             sdfReflectionPixelsRW[sdfViewsReflectionCell(id.xy, viewIndex, 1u)] = uint2(0u, 0u);
         }
         if (lane < (cellsAcross * cellsAcross)) {

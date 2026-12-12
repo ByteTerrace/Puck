@@ -792,6 +792,7 @@ template tideState(player = 1) {
   slot tideStandAt = 0 bounds(0..1000000000)
   slot tideBoardsCleared = -1 bounds(-1..1000000000)
   slot tideGoalsCleared = -1 bounds(-1..1000000000)
+  slot tideShotsCleared = -1 bounds(-1..1000000000)
   slot tideClock = 0 bounds(0..1000000)
   // Who plays each court, keyed by court: 0 the seat, or a plan's level (`tideLevels`). A new match takes `tideAskPilot`.
   table tidePilot capacity(3) bounds(0..3) = [0, 0, 2]
@@ -1332,6 +1333,12 @@ template tideRules(player = 1) {
     tideStandAt = $tick + 3
     tideClock = 0
     tideReadAt = $tick + 3
+    // Every cadence a match keeps restarts with it, the second court's sight half a beat after the first's, so no beat
+    // the last match left falls on this one's ticks.
+    tideYieldAt = $tick + 3
+    tideSightAt[1] = $tick + 3
+    tideSightAt[2] = $tick + 9
+    tideNextSlot = 0
     if tideSeedGiven == 0 {
       generate(row: tideSeed)
     }
@@ -1433,9 +1440,33 @@ template tideRules(player = 1) {
     transform boardCombine(row: tideUnitAt, operation: Clear)
     transform boardCombine(row: tideAirAt, operation: Clear)
     transform boardCombine(row: tideBuilt, operation: Clear)
+    // Every board the rules derive starts again from its boot value, so how soon each is made again (the steps' cost a
+    // few cells a tick, each court's sight at its first look, the reach at the first flood) never hangs on how the last
+    // match ended: every cell walkable, nothing seen, threatened or reached.
+    transform boardCombine(row: tideCost, operation: Fill, value: 1)
+    transform boardCombine(row: tideOrderReach, operation: Clear)
+    transform boardCombine(row: tideAmberWas, operation: Clear)
+    tideReachDirty = 1
+    for f in tideCourts {
+      transform boardCombine(row: $"tideReach{f}", operation: Clear)
+      transform boardCombine(row: $"tideSight{f}", operation: Clear)
+      transform boardCombine(row: $"tideSeen{f}", operation: Clear)
+      transform boardCombine(row: $"tideThreat{f}", operation: Clear)
+    }
     // Only field cells are written, each to a richness of one or more.
     for c in tideFieldCells {
       tideAmber[c] = tideAmberCapOfCells[c]
+    }
+  }
+  // The shots go back where they stand at boot, out of flight and aimed at nothing, and the next one leaves on the
+  // first shot body, so a match's fights fly the same shots however many matches came before.
+  rule "tide-reset-shots" {
+    when tidePhase == 1 and tideShotsCleared != tideBegan
+    tideShotsCleared = tideBegan
+    tideShot.next = tideEntities + 1
+    for s in range(0, tideShots) {
+      designate(key: bodyIndex(placement, $"tide-shot-{s}"), kind: Clear, register: "shot")
+      pose(key: bodyIndex(placement, $"tide-shot-{s}"), position: [(s - 5) * 2, shoreReserve + 3, -20])
     }
   }
   rule "tide-reset-goals" {
@@ -1475,6 +1506,7 @@ template tideRules(player = 1) {
     }
     tideAnchor[$each] = 0
     tideAnchorAt[$each] = 0
+    tideCalm[$each] = 0
     tideBrace[$each] = 0
     tideDest[$each] = -1
     tidePicked[$each] = 0
@@ -1506,7 +1538,13 @@ template tideRules(player = 1) {
     setBodyState(key: $each, state: "tideUnitWrecked", expression: 0)
     setBodyState(key: $each, state: "tideStructureDown", expression: 0)
     designate(key: $each, kind: Clear, register: "order")
-    poseCell(key: `each`, topology: tideGrid, expression: e, offset: [0, shoreReserve + 0.6, 0])
+    // Turned as its placement stands it at boot, so no heading the last match left survives into this one: a match
+    // from a seed plays the same however many came before it.
+    if tideIsUnit(tideIs[$each]) {
+      poseCell(key: `each`, topology: tideGrid, expression: e, offset: [0, shoreReserve + 0.6, 0], yawDegrees: 0)
+    } else {
+      poseCell(key: `each`, topology: tideGrid, expression: e, offset: [0, shoreReserve + 0.6, 0], yawDegrees: 180)
+    }
   }
   // A court's opening steps go back into its plan, to be put in a fresh order as the opening stands: every step must be
   // in the plan when `tide-setup` arranges it, or the rank would name no arrangement of what is left.
@@ -3157,16 +3195,17 @@ function tideScoutPick(court, i) = reduce(
 )
 
 // Each court's sight, and the plan a court follows when the world plays it. Both are staged groups (`workflow`): each
-// tick runs one step, so a court looks round every few ticks and thinks a few times a second, never all at once.
+// tick runs one step, so a court looks round every few ticks and thinks a few times a second, never all at once. Each
+// runs only while a match is in play, so a new match starts every cycle at its first step.
 template tideCourtPlans() {
   for f in tideCourts {
     let g = 3 - f
 
     // What the court sees: every cell within sight of one of its entities, the fog the screen can draw; what it
     // remembers of each foe entity, refreshed from that; and how far each cell is from an armed foe it sees.
-    workflow $"tide-sight-{f}" {
+    workflow $"tide-sight-{f}" until tidePhase != 3 {
       step wake {
-        when tidePhase == 3 and $tick >= tideSightAt[f]
+        when $tick >= tideSightAt[f]
         tideSightAt[f] = $tick + 12
       }
       step reach {
@@ -3217,9 +3256,9 @@ template tideCourtPlans() {
     // opens the way and it has the soldiers, at the foe's gleaners, then its depot, then its keep, breaking off when the
     // push has lost too much or the tide turns; and at high water raids with its kites. No step's gate but the wake's
     // can close, and no step's firing can be refused, so a cycle never stalls.
-    workflow $"tide-mind-{f}" {
+    workflow $"tide-mind-{f}" until tidePhase != 3 {
       step wake {
-        when tidePhase == 3 and tidePilot[f] > 0 and $tick >= $"tideMind{f}".at
+        when tidePilot[f] > 0 and $tick >= $"tideMind{f}".at
         $"tideMind{f}".at = $tick + tideByLevel(tidePilot[f], l => l.think)
         $"tideMind{f}".soldiers = tideSoldierSum(f, e => 1)
         $"tideMind{f}".power = tideSoldierSum(f, e => tideHealth[e])

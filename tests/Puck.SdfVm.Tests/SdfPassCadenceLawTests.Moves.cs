@@ -1,5 +1,4 @@
 using System.Numerics;
-using Puck.Shaders;
 using Puck.SignedDistance;
 using Puck.Testing;
 using Xunit;
@@ -99,7 +98,7 @@ public sealed partial class SdfPassCadenceLawTests : SdfWorldPassesTestBase {
             rig.SourceFrame = rig.SourceFrame with { Clock = new Puck.Hosting.PresentedTick(Whole: ((ulong)(frame * 30)), Fraction: 0d) };
             rig.Produce();
             packed += ((tables.VolumeContentRevision != words) ? 1 : 0);
-            Assert.Equal(expected: new[] { SdfWorldPackage.Parts.Sky, SdfWorldPackage.Parts.Composite, SdfWorldPackage.Display }, actual: Executed(work: CadenceWork(rig: rig)));
+            Assert.Equal(expected: SkyToDisplay, actual: Executed(work: CadenceWork(rig: rig)));
             counts.Add(item: rig.HistoryFrames());
             completed ??= counts[0];
             Assert.True(condition: (counts[^1] == completed), userMessage: $"the history advanced while the medium advected: counts by frame [{string.Join(separator: ", ", values: counts)}]");

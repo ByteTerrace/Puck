@@ -1,6 +1,7 @@
 using Puck.Abstractions;
 using Puck.Hosting;
 using Puck.Shaders;
+using Puck.SignedDistance;
 
 namespace Puck.SdfVm;
 
@@ -10,7 +11,7 @@ public sealed partial class SdfWorldPasses {
     private static readonly Puck.Abstractions.CodeDerivedTable<RenderGraphPackageFragment, RenderGraphPackageFragment> GlassFragments = new();
     // Each fragment with its views pass shading in bins (SdfWorldPackage.WithBins), made once for the same reason.
     private static readonly Puck.Abstractions.CodeDerivedTable<RenderGraphPackageFragment, RenderGraphPackageFragment> BinnedFragments = new();
-    // Each binned temporal fragment whose views filter decides a shading rate (SdfWorldPackage.WithRate), made once for
+    // Each binned temporal fragment whose surface pass surveys its tiles (SdfWorldPackage.WithRate), made once for
     // the same reason.
     private static readonly Puck.Abstractions.CodeDerivedTable<RenderGraphPackageFragment, RenderGraphPackageFragment> RatedFragments = new();
     // Each fragment with the field pass (SdfWorldPackage.WithField), made once for the same reason.
@@ -43,15 +44,14 @@ public sealed partial class SdfWorldPasses {
     }
 
     private sealed partial class Entry {
-        private SdfViewSnapshot Snapshot => (TrySnapshot(snapshot: out var snapshot) ? snapshot : SdfViewSnapshot.None);
-        // The view's snapshot in its residency's frame, false while the instance resolves no view or its residency has
-        // no frame holding one.
-        private bool TrySnapshot(out SdfViewSnapshot snapshot) {
-            var view = View;
-            var views = view?.Residency.Frame?.Views;
-
-            snapshot = ((views is { Count: > 0 }) ? views[Math.Min(val1: view!.Value.View, val2: (views.Count - 1))] : SdfViewSnapshot.None);
-            return (views is { Count: > 0 });
+        private ref readonly SdfViewSnapshot Snapshot => ref SnapshotOf(out _);
+        private ref readonly SdfViewSnapshot SnapshotOf(out bool unresolved) {
+            if (View is { } view && view.Residency.Frame is { Views.Count: > 0 } frame) {
+                unresolved = false;
+                return ref view.SnapshotIn(frame: frame);
+            }
+            unresolved = true;
+            return ref SdfViewSnapshot.None;
         }
         // The ceiling the graph's storage is allocated at, which the revision covers with the fragment's choice; the grid
         // moves inside it (CurrentScale). It follows the ceiling the view asks for (SdfViewSnapshot.RenderCeiling) up at
@@ -63,7 +63,7 @@ public sealed partial class SdfWorldPasses {
         // SdfWorldPackage.Fragment) takes the asked ceiling at once, since it rebuilds anyway.
         private double Ceiling {
             get {
-                var unresolved = !TrySnapshot(snapshot: out var snapshot);
+                ref readonly var snapshot = ref SnapshotOf(unresolved: out var unresolved);
                 var asked = snapshot.RenderCeiling;
                 var temporal = snapshot.Quality.Temporal;
                 var reconstructs = snapshot.Reconstructs;
@@ -118,14 +118,14 @@ public sealed partial class SdfWorldPasses {
         // working image (SdfScreenFace).
         public bool Converts {
             get {
-                var snapshot = Snapshot;
+                ref readonly var snapshot = ref Snapshot;
 
                 return !(snapshot.Unexposed || snapshot.Quality.GeometryOnly);
             }
         }
         public BloomQuality OpticalBloom {
             get {
-                var snapshot = Snapshot;
+                ref readonly var snapshot = ref Snapshot;
                 var mode = (View?.Residency.Tables?.PassValues.DebugMode ?? 0);
 
                 return ((!Converts || (snapshot.ScreenFidelity >= 1f) ||
@@ -137,29 +137,30 @@ public sealed partial class SdfWorldPasses {
         // instance that resolves no view keeps the allocation it had.
         public double CurrentScale => Math.Min(val1: Snapshot.RenderGrid, val2: Ceiling);
         public double RenderedScale { get; set; }
-        public float CurrentSharpness => ((RequestsTemporal || Snapshot.Reconstructs) ? Snapshot.UpscaleSharpness : 0f);
-        public float RenderedSharpness { get; set; }
         // Whether the resolved view asks for temporal reconstruction, which chooses its fragment as the ceiling does.
         public bool RequestsTemporal => Snapshot.Quality.Temporal;
         // Whether the view's program holds a glass shape, so the view runs the glass passes and allocates their
         // storages (SdfWorldPackage.WithGlass); a view of any other program pays nothing for them.
         private bool RequestsGlass => (View?.Residency.Frame?.Program.HasGlass ?? false);
-        // Whether the view's residency shades authored programs in bins (SdfWorldResidency.ShadesInBins), so the view
-        // runs the binned views passes and allocates their storages (SdfWorldPackage.WithBins); a view of a frame with no
-        // program pays nothing for them.
-        private bool RequestsBins => (View?.Residency.ShadesInBins ?? false);
+        // A temporal view needs the same bins for a plain tile as for a programmed one.
+        private bool RequestsBins => View?.Residency is { ShadesInBins: true } residency &&
+            (RequestsTemporal || residency.ShadeTier != SdfShadeTier.Neutral);
         // Whether the view shows a field view (the proximity debug view or a slicing plane), so it runs the field pass and
         // allocates its colours (SdfWorldPackage.WithField); a view showing neither pays nothing for them.
         private bool RequestsField => (View?.Residency.ShowsField ?? false);
 
-        // Whether the view's filter pass decides a shading rate (SdfWorldPackage.WithRate): a temporal view that shades in
-        // bins and whose quality asks for a coarser rate. A view that shades unbinned shades every pixel.
-        private bool RequestsViewsRate => RequestsTemporal && RequestsBins && View?.Residency.Frame?.Settings.ViewsRate is { MaxRate: > 1 };
+        // Whether the view's surface pass surveys its tiles (SdfWorldPackage.WithRate): a temporal view that shades in
+        // bins. Whether a tile may hold is the quality's interval, which the pass block carries (SdfViewsRate.Interval);
+        // at 1 the survey reads no history and writes only each tile's materials and motion, which spare the bins pass
+        // and the resolve their own reads of them. A view that shades unbinned shades every pixel.
+        private bool RequestsViewsRate => RequestsTemporal && RequestsBins;
         // The cell edge the view traces its reflections at, or zero for none: only a temporal view keeps the preceding
         // frame's picture the reflection pass reads.
-        private uint ReflectionCell => ((RequestsTemporal && (View?.Residency.Frame?.Settings.Reflections is { } reflections)) ? (uint)reflections.Cell : 0u);
+        private uint ReflectionCell => ((RequestsTemporal && (View?.Residency.Frame?.Settings is { Reflections: true } settings))
+            ? (uint)SdfScreenReflections.CellOf(tolerance: settings.Tolerance)
+            : 0u);
 
-        // The view's base fragment with each stage it requests added in order: the bins, the rate the bins' filter decides,
+        // The view's base fragment with each stage it requests added in order: the bins, the rate the bins decide,
         // the glass after both, and the field last.
         public RenderGraphPackageFragment Fragment {
             get {

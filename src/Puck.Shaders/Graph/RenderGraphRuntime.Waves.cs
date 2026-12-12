@@ -66,9 +66,14 @@ public sealed partial class RenderGraphRuntime {
                         BeginRender(rendering: ref rendering, context: in context, frame: in frame, index: renders[position]);
                     }
                 }
-                RecordWave();
+                RecordWave(producer: wave == 0 ? null : rendering.Submitter?.LatestSubmission);
                 PlanJoints();
+                var cut = EmissionCut();
+                EmitWave(first: 0, end: cut, producer: null);
                 while (committed < m_waveJobs.Count) {
+                    if (committed == cut) {
+                        EmitWave(first: cut, end: m_waveJobs.Count, producer: rendering.Submitter?.LatestSubmission);
+                    }
                     EmitJointAt(job: committed);
 
                     var job = m_waveJobs[committed++];
@@ -363,7 +368,7 @@ public sealed partial class RenderGraphRuntime {
     // schedule order; the groups run side by side as the partitions of one fork, the heaviest (by their latest
     // recordings) first, so the longest group starts at once, and groups too light to pay for a partition of their own
     // share one (WaveRecording.Group).
-    private void RecordWave() {
+    private void RecordWave(IGpuSubmissionFence? producer) {
         var jobs = m_waveJobs.Count;
 
         if (jobs == 0) {
@@ -371,36 +376,54 @@ public sealed partial class RenderGraphRuntime {
         }
 
         var recording = m_waveRecording;
+        var limit = ((m_jobs is { Serial: false } pool) ? pool.Workers.Count : 1);
 
-        m_waveGroups.Reset(count: jobs);
-        m_waveDomains.Clear();
-        for (var job = 0; (job < jobs); job++) {
-            m_jobDomains.Clear();
-            m_waveJobs[job].Node.AddRecordingDomains(domains: m_jobDomains);
-            foreach (var domain in m_jobDomains) {
-                if (m_waveDomains.TryGetValue(key: domain, value: out var holder)) {
-                    m_waveGroups.Union(first: holder, second: job);
-                } else {
-                    m_waveDomains.Add(key: domain, value: job);
+        // There is no grouping to do when every job must run on the same thread.
+        if ((jobs > 1) && (limit > 1)) {
+            m_waveGroups.Reset(count: jobs);
+            m_waveDomains.Clear();
+            for (var job = 0; (job < jobs); job++) {
+                m_jobDomains.Clear();
+                m_waveJobs[job].Node.AddRecordingDomains(domains: m_jobDomains);
+                foreach (var domain in m_jobDomains) {
+                    if (m_waveDomains.TryGetValue(key: domain, value: out var holder)) {
+                        m_waveGroups.Union(first: holder, second: job);
+                    } else {
+                        m_waveDomains.Add(key: domain, value: job);
+                    }
                 }
             }
+            m_jobDomains.Clear();
+            m_waveDomains.Clear();
         }
-        m_jobDomains.Clear();
-        m_waveDomains.Clear();
-
-        var partitions = recording.Group(groups: m_waveGroups, jobs: m_waveJobs, limit: ((m_jobs is { Serial: false } pool) ? pool.Workers.Count : 1));
+        var partitions = recording.Group(groups: m_waveGroups, jobs: m_waveJobs, limit: limit);
 
         recording.ForkingThread = Environment.CurrentManagedThreadId;
         RenderRecordWork.Process.Wave(partitions: partitions);
         try {
-            ForkFrame(body: recording, partitions: partitions);
+            ForkFrame(body: recording, partitions: partitions, producer: producer);
         } finally {
             recording.Release();
         }
-        EmitWave();
     }
     // Runs a fork of the frame class across the job pool, or its partitions in order on this thread with no pool.
-    private void ForkFrame(IJobPartitions body, int partitions) {
+    // Cross a wave boundary or a cut only after the producer has committed. Its
+    // deferred submission can then leave the host while the next partitions run.
+    private void ForkFrame(IJobPartitions body, int partitions, IGpuSubmissionFence? producer) {
+        if (producer is { ReachedQueue: false }) {
+            RenderRecordWork.Process.HandedOff();
+            if (partitions > 1 && m_jobs is { Serial: false } jobs) {
+                var fork = default(JobPool.ForkOperation);
+                jobs.Open(body: body, partitions: partitions, jobClass: JobClass.Frame, fork: ref fork);
+                try {
+                    producer.HandOff();
+                } finally {
+                    jobs.Join(ref fork);
+                }
+                return;
+            }
+            producer.HandOff();
+        }
         if (m_jobs is { } pool) {
             pool.Fork(body: body, jobClass: JobClass.Frame, partitions: partitions);
             return;
@@ -409,12 +432,26 @@ public sealed partial class RenderGraphRuntime {
             body.Run(partition: partition);
         }
     }
-    // Emits the lanes the wave's recordings left (ShaderPipelineRenderNode.EmitLane) as one fork: every recording has
-    // decided all its passes, so a lane reads nothing another lane or a recording writes, and lanes of nodes that share a
-    // recording domain run side by side too. The heaviest lanes (by their last emissions) go first.
-    private void EmitWave() => ForkEmission(lanes: m_waveEmission.Collect(jobs: m_waveJobs));
-    // Forks the lanes the wave's emission collected, in partitions that each pay for their fork.
-    private void ForkEmission(int lanes) {
+    // A list cut out of a run is outside every joint. Leave the last such node and
+    // its readers to the second fork, so the device can run the producer in parallel.
+    // A single view keeps one fork. All decisions precede both forks, and only a
+    // committed prefix (including every tail of a joint) can supply the fence.
+    private int EmissionCut() {
+        var cut = m_waveJobs.Count;
+        var producer = false;
+        for (var job = 0; job < m_waveJobs.Count; job++) {
+            var node = m_waveJobs[job].Node;
+            if (node.EmitLanes == 0 || !node.EmitsApart) { continue; }
+            if (producer) { cut = job; }
+            producer = true;
+        }
+        return cut;
+    }
+
+    private void EmitWave(int first, int end, IGpuSubmissionFence? producer) =>
+        ForkEmission(lanes: m_waveEmission.Collect(jobs: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(m_waveJobs)[first..end]), producer: producer);
+
+    private void ForkEmission(int lanes, IGpuSubmissionFence? producer = null) {
         var emission = m_waveEmission;
 
         if (lanes == 0) {
@@ -423,7 +460,8 @@ public sealed partial class RenderGraphRuntime {
         emission.ForkingThread = Environment.CurrentManagedThreadId;
         RenderRecordWork.Process.Lanes(lanes: lanes);
         try {
-            ForkFrame(body: emission, partitions: emission.Cut(limit: ((m_jobs is { Serial: false } pool) ? pool.Workers.Count : 1)));
+            var partitions = emission.Cut(limit: ((m_jobs is { Serial: false } pool) ? pool.Workers.Count : 1));
+            ForkFrame(body: emission, partitions: partitions, producer: producer);
         } finally {
             emission.Release();
         }
@@ -538,8 +576,7 @@ public sealed partial class RenderGraphRuntime {
             var count = jobs.Count;
 
             m_jobs = jobs;
-            ArrayCapacity.EnsureScratch(array: ref m_order, required: count);
-            ArrayCapacity.EnsureScratch(array: ref m_starts, required: (count + 1));
+            if ((count == 1) || (limit <= 1)) { return Serial(count: count); }
             ArrayCapacity.EnsureScratch(array: ref m_roots, required: count);
             ArrayCapacity.EnsureScratch(array: ref m_weights, required: count);
             ArrayCapacity.EnsureScratch(array: ref m_groups, required: count);
@@ -560,6 +597,7 @@ public sealed partial class RenderGraphRuntime {
                 }
                 m_weights[m_cursor[root]] -= Math.Max(val1: jobs[job].Node.LastWalkTicks, val2: 1L);
             }
+            if (partitions == 1) { return Serial(count: count); }
             Array.Sort(keys: m_weights, items: m_groups, index: 0, length: partitions);
             // The groups, heaviest first, in contiguous runs of at least a paying weight each: a light wave records on
             // the forking thread alone rather than waking workers for partitions shorter than their wake.
@@ -570,6 +608,9 @@ public sealed partial class RenderGraphRuntime {
 
             var runs = PartitionRuns.CutByWeight(ends: m_ends, limit: Math.Max(val1: limit, val2: 1), target: PartitionRuns.PayingTicks, weights: weights);
 
+            if (runs == 1) { return Serial(count: count); }
+            ArrayCapacity.EnsureScratch(array: ref m_order, required: count);
+            ArrayCapacity.EnsureScratch(array: ref m_starts, required: (runs + 1));
             // Each group's partition, then each partition's run in m_order (a counting sort by partition), then the jobs
             // in schedule order into their runs.
             for (int run = 0, group = 0; (run < runs); run++) {
@@ -588,6 +629,14 @@ public sealed partial class RenderGraphRuntime {
                 m_order[m_groups[m_cursor[m_roots[job]]]++] = job;
             }
             return partitions;
+        }
+        private int Serial(int count) {
+            ArrayCapacity.EnsureScratch(array: ref m_order, required: count);
+            ArrayCapacity.EnsureScratch(array: ref m_starts, required: 2);
+            m_starts[0] = 0;
+            m_starts[1] = count;
+            for (var at = 0; (at < count); at++) { m_order[at] = at; }
+            return 1;
         }
         public void Run(int partition) {
             var offThread = (Environment.CurrentManagedThreadId != ForkingThread);
@@ -619,7 +668,7 @@ public sealed partial class RenderGraphRuntime {
         public int ForkingThread;
 
         // Gathers the jobs' lanes and orders them heaviest first; returns the partition count.
-        public int Collect(List<WaveJob> jobs) {
+        public int Collect(ReadOnlySpan<WaveJob> jobs) {
             var count = 0;
 
             foreach (var job in jobs) {

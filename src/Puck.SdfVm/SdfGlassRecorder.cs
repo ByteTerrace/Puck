@@ -49,14 +49,14 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
     // The preceding history colour and surface the mirror ray reads its hit from, whose allocations alternate.
     private readonly SdfHistoryPorts m_history;
     private static readonly int ScreenReflectionsOffset = (int)SdfWorldInterfaces.GlassParameters.BlockOffsetOf(member: SdfWorldPackage.ScreenReflections);
-    private static readonly int ReflectionStepsOffset = (int)SdfWorldInterfaces.GlassParameters.BlockOffsetOf(member: SdfWorldPackage.ReflectionSteps);
+    private static readonly int ReflectionLeastOffset = (int)SdfWorldInterfaces.GlassParameters.BlockOffsetOf(member: SdfWorldPackage.ReflectionLeast);
     private static readonly int ViewsRateOffset = (int)SdfWorldInterfaces.GlassParameters.BlockOffsetOf(member: SdfWorldPackage.ViewsRate);
 
     private bool m_disposed;
     private SdfShadeDispatch? m_shadePlan;
     private readonly SdfShadeSlots m_shade;
 
-    internal SdfGlassRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldTables tables, SdfWorldView view) : base(owner: owner, instance: context.Instance, view: view) {
+    internal SdfGlassRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldTables tables, SdfWorldView view) : base(owner: owner, context: context, view: view) {
         m_context = context;
         m_shade = new SdfShadeSlots(slots: context.InFlightFrames, generation: context.Generation);
         m_owner = owner;
@@ -92,17 +92,10 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
     // The pass's detail rows (passes/sdf-glass-stage.hlsli, CSMain), each counted as steps: the tiles the list dispatched a
     // group for and those of them that show glass, spatially served near pixels, far interfaces reusing the near layer's
     // probe/light state, curved/custom far interfaces that walk lights of their own, and the screen-space mirror rays the
-    // nearest faces traced; then the glass bounds check's first out-of-range access, which a build with the check on writes
-    // (frame/sdf-glass-bounds.hlsli) and any other leaves zero.
+    // nearest faces traced, the glass bounds check's first out-of-range access (frame/sdf-glass-bounds.hlsli)
+    // and the layers shaded including starting media, with the pixels needing glass as texels.
     public IReadOnlyList<string> WorkDetails(in FrameContext context) => ShadeDetails;
-    private static readonly string[] ShadeDetails = ["tiles-listed", "tiles-shown", "spatial-pixels", "far-reused", "far-light-walks", "reflection-rays", "glass-bounds"];
-    public ulong? Signature(in FrameContext context, RenderGraphExternalReads? reads) =>
-        m_owner.SignatureOf(instance: m_context.Instance, part: SdfWorldPackage.Parts.GlassShade, temporal: m_temporal, context: in context, reads: reads);
-    // A frame with no glass in view skips the clear, the raster and the tiles pass, leaving the sums and the tiles as an
-    // earlier frame's glass left them, so this pass must not read them: it skips with them. Its outputs are buffers, the
-    // glass image no reader binds on such a frame (SdfWorldPasses.GlassSeen) and the reactivity and the tiles, which
-    // forward their predecessors' words.
-    public bool Skips(in FrameContext context) => !m_owner.GlassSeen(instance: m_context.Instance, view: m_view, context: in context);
+    private static readonly string[] ShadeDetails = ["tiles-listed", "tiles-shown", "spatial-pixels", "far-reused", "far-light-walks", "reflection-rays", "glass-bounds", "layers"];
     public RenderGraphPackageOutcome Record(in RenderGraphPackageRecording recording) {
         var residency = m_view.Residency;
         var tables = residency.Staged(context: recording.Context);
@@ -110,12 +103,12 @@ internal sealed class SdfGlassRecorder : SdfViewRecorder, IRenderGraphPackageRec
 
         m_owner.RecordHits(instance: m_context.Instance, part: SdfWorldPackage.Parts.GlassShade, tables: tables);
         var index = m_owner.WriteFrameInto(recording: in recording, instance: m_context.Instance, view: in m_view, tables: tables, copies: FrameCopies, temporalEnabled: m_temporal);
-        // A pane traces the views' mirror ray only where the fragment hands it the pyramid, at the views' step budget, and
-        // reads its hit from the history planes, which follow the output extent.
+        // A pane traces the views' mirror ray only where the fragment hands it the pyramid, from the views' least share,
+        // and reads its hit from the history planes, which follow the output extent.
         var reflects = (m_reflectionsOutput >= 0);
 
         ShaderParameterWriter.WriteUInt32(recording.PassBlock, ScreenReflectionsOffset, m_reflectionCell);
-        ShaderParameterWriter.WriteUInt32(recording.PassBlock, ReflectionStepsOffset, (reflects ? (uint)(frame.Settings.Reflections?.Steps ?? 0) : 0u));
+        ShaderParameterWriter.WriteSingle(recording.PassBlock, ReflectionLeastOffset, SdfFrameBlock.ReflectionLeastOf(settings: frame.Settings, traces: reflects));
         ShaderParameterWriter.WriteUInt32(recording.PassBlock, ViewsRateOffset + (2 * sizeof(uint)), (reflects ? recording.FrameWidth : 0u));
         ShaderParameterWriter.WriteUInt32(recording.PassBlock, ViewsRateOffset + (3 * sizeof(uint)), (reflects ? recording.FrameHeight : 0u));
 

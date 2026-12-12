@@ -454,8 +454,6 @@ public sealed partial class SdfMeshPathBake {
     // the library already runs, or begins that bake itself (Begin) and names it in the library for later groups to wait
     // on. The one door a group starts its geometry by. Under the gate.
     private Started Start(Group group) {
-        group.Identity = Identity.Value;
-
         var share = Library.Share(bake: this, geometry: group.Sealed, group: group, identity: group.Identity, landed: out var landed, waiter: out var waiter);
 
         if (waiter is null) {
@@ -513,6 +511,11 @@ public sealed partial class SdfMeshPathBake {
     /// <returns><see langword="true"/> when work finished since <paramref name="since"/>; <see langword="false"/> on
     /// timeout.</returns>
     public static bool WaitForProgress(long since, TimeSpan timeout) => BakeWorkers.WaitForProgress(since: since, timeout: timeout);
+
+    /// <summary>Waits for reports already queued by completed bakes. An offline command calls this before
+    /// closing its output. A frame never waits for the report writer.</summary>
+    public static void FlushReports() => SdfMeshBakeReport.Flush();
+
     // Whether the bake's residency is letting it go (EndReports, Retire): its groups end from then on because they were
     // let go, so the bake reports no done line (SettleCompletion). Under the gate.
     private bool m_retiring;
@@ -545,17 +548,12 @@ public sealed partial class SdfMeshPathBake {
         Refinement.Drop(bake: this);
     }
 
-    // The weight of the residency's views on the display (SdfGpuWorkBudget.WeightOf of its frame's display share), which
-    // orders this bake's work against every other residency's on what they share: the pool's workers (TakeWork), the
-    // refinement door (Refinement.Enqueue) and the account's room, within it and past it (HeavierWantsRoom, WantsRoom). A world shown through a window,
-    // a sky or a portal weighs its share of the display, so its bake fills the capacity the world the player stands in
-    // leaves and never stands on that world's critical path. One until a frame is prepared. Set on the frame thread,
-    // read anywhere; it orders work and never changes a mesh.
+    // Display share orders the workers and the continuation queue. The account decides room in bytes.
     private double m_weight = 1.0;
 
     /// <summary>Gets or sets the weight of the residency's views on the display, between
     /// <see cref="SdfGpuWorkBudget.LeastWeight"/> and one, by which the bake's work is ordered against other residencies'
-    /// on the workers, the refinement door and the memory account's room; set each prepared frame.</summary>
+    /// on the workers and the continuation queue, set each prepared frame.</summary>
     internal double Weight {
         get => Volatile.Read(location: ref m_weight);
         set => Volatile.Write(location: ref m_weight, value: SdfGpuWorkBudget.WeightOf(share: value));
@@ -1169,9 +1167,8 @@ public sealed partial class SdfMeshPathBake {
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" tiers-dropped=[empty:{m_tiersDropped[(int)TierDecline.Empty]},failed:{m_tiersDropped[(int)TierDecline.Failed]},shape-refused:{m_tiersDropped[(int)TierDecline.ShapeRefused]},placement-refused:{m_tiersDropped[(int)TierDecline.PlacementRefused]},no-plan:{m_tiersDropped[(int)TierDecline.NoPlan]},evicted:{m_tiersDropped[(int)TierDecline.Evicted]}]");
             // The residency's budget from its presentation's selector (Retier): the bytes the frame's draws name
             // against it, the meshes the region refuses, the groups drawing a finer tier than their demand asks, the
-            // finer tiers the budget holds back, the coarser tiers landed, the spare tiers given back with room once the
-            // demand had moved away from them (SdfMeshTier.SpareKeptFrames), and the half rungs every demand
-            // is coarsened by, the selector's one bias, with its steps up and down.
+            // finer tiers the budget holds back, coarser tiers landed, unobserved detail returned to kept floors,
+            // and the selector's bias in half rungs, with its steps up and down.
             // The demand watch (SdfMeshPathBake.Demand.cs): the groups the tier decisions read, those waiting on each of
             // the demand points' clocks, the boxes a whole reset sweep reads, the groups such a sweep still owes, and the
             // groups the watch measured since the bake began, by route.

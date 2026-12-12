@@ -1224,27 +1224,19 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
     public void Reconcile(WorldViewDefaults views) {
         ArgumentNullException.ThrowIfNull(argument: views);
 
-        if (
-            m_disposed ||
-            (m_runtime is not { } runtime) ||
-            (
-                !EnvironmentChanged() &&
-                (m_lastComparisonRevision == (Comparison?.Revision ?? 0UL)) &&
-                ReferenceEquals(
-                    objA: m_lastViews,
-                    objB: views
-                ) &&
-                ReferenceEquals(
-                    objA: m_lastSources,
-                    objB: Screens?.Sources
-                ) &&
-                ReferenceEquals(
-                    objA: m_lastRendered,
-                    objB: Screens?.Views
-                )
-            )
-        ) {
-            return;
+        if (m_disposed || (m_runtime is not { } runtime)) { return; }
+        if (!EnvironmentChanged() && (m_lastComparisonRevision == (Comparison?.Revision ?? 0UL)) &&
+            ReferenceEquals(m_lastViews, views) && ReferenceEquals(m_lastSources, Screens?.Sources)) {
+            var rendered = Screens?.Views;
+
+            if (ReferenceEquals(m_lastRendered, rendered)) { return; }
+            if (m_lastRendered is { } previous && rendered is not null && m_comparisonLiveRoot is { } scene &&
+                rendered.OnlySkySightChanged(previous)) {
+                // A hidden layer is still read at its last image. Only its demand edge changes.
+                RebuildScreenFootprints(runtime.Instances, rendered, scene);
+                m_lastRendered = rendered;
+                return;
+            }
         }
 
         ReconcileChanged(
@@ -1363,21 +1355,7 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
         m_lastComparisonRevision = (Comparison?.Revision ?? 0UL);
         m_refusal = null;
         m_synthesized = synthesized;
-        m_screenFootprints = ScreenFootprints(
-            rendered: rendered,
-            set: set
-        );
-        m_screenFootprints.AddRange(collection: DisplayFootprints(scene: scene));
-        if (synthesized is { Overlays: true }) {
-            var beneath = ((Comparison is { Active: true }) ? WorldComparisonGraph.Root : scene);
-
-            foreach (var view in rendered.Views) {
-                if (view.Demand.HasFlag(flag: WorldViewDemand.Overlay) && (view.Name != beneath)) {
-                    m_screenFootprints.Add(item: new RenderGraphFootprint(Consumer: WorldRootGraph.OverlayInstance,
-                        Height: view.Height, Producer: view.Name, Width: view.Width));
-                }
-            }
-        }
+        RebuildScreenFootprints(set, rendered, scene);
         m_named.Clear();
         m_portals.Clear();
         m_portalsVersion++;
@@ -1572,6 +1550,24 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
             $"refused: {reason}"
         );
     }
+    private void RebuildScreenFootprints(RenderGraphInstanceSet set, WorldViewInstances rendered, string scene) {
+        m_screenFootprints = ScreenFootprints(
+            rendered: rendered,
+            set: set
+        );
+        m_screenFootprints.AddRange(collection: DisplayFootprints(scene: scene));
+        if (m_synthesized is { Overlays: true }) {
+            var beneath = ((Comparison is { Active: true }) ? WorldComparisonGraph.Root : scene);
+
+            foreach (var view in rendered.Views) {
+                if (view.Demand.HasFlag(flag: WorldViewDemand.Overlay) && (view.Name != beneath)) {
+                    m_screenFootprints.Add(item: new RenderGraphFootprint(Consumer: WorldRootGraph.OverlayInstance,
+                        Height: view.Height, Producer: view.Name, Width: view.Width));
+                }
+            }
+        }
+    }
+
     // The reads composed over the scene show at the whole display's extent: an active comparison's of the scene and its
     // holds, and the overlay's of whatever it draws over.
     private List<RenderGraphFootprint> DisplayFootprints(string scene) {

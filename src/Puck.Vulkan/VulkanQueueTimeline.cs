@@ -14,12 +14,6 @@ internal sealed class VulkanQueueTimeline(VulkanLogicalDevice device) : GpuQueue
     private volatile bool m_bindingFailed;
     private nint m_joined;
 
-    // Whether every binding this timeline issued has a known outcome, so its values certify retirement.
-    internal bool Certifies => !m_bindingFailed;
-    // Whether a value is taken and its signal not yet on the queue, when the queue's door issues no sparse operation,
-    // since those signal values of their own (VulkanLogicalDevice.IssueSparse).
-    internal bool IsSignaling => Signaling;
-
     // The queue's door: hands over the open batch and issues the queued sparse operations, whose values come before the
     // checkpoint's.
     protected override void BeforeCheckpoint() => _ = device.GraphicsQueue;
@@ -35,7 +29,7 @@ internal sealed class VulkanQueueTimeline(VulkanLogicalDevice device) : GpuQueue
 
     // Binds each batch in order on the binding queue: a graphics checkpoint N after every earlier submission, each batch
     // waiting the value before it and signaling the next, and one graphics wait on the last, which it returns. Only the
-    // device's sparse issue (VulkanLogicalDevice.IssueSparse) calls it, inside the door read that issues.
+    // submission thread calls it, between the last use of the old pages and admission of a new reader.
     //
     // The graphics join waits a binary semaphore the last bind signals, never the bind's timeline value: the validation
     // layer's synchronization validation does not model vkQueueBindSparse (SyncValidator declares no QueueBindSparse
@@ -75,7 +69,6 @@ internal sealed class VulkanQueueTimeline(VulkanLogicalDevice device) : GpuQueue
     // The binary semaphore the graphics join waits on, created with the first issue that binds.
     private nint Joined() {
         if (m_joined == 0) {
-            // Made by whichever thread's queue door issues first.
             using var hold = device.Hold();
 
             Synchronization.CreateSemaphore(

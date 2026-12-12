@@ -162,6 +162,7 @@ internal sealed class SdfWorldShadows : IDisposable {
     private long m_castersChanged;
     private ulong m_uploads;
     // Each view's anchor, -1 for none, and the cascade set it reads; the cascade set of a view with no anchor is empty.
+    private int m_viewCount;
     private int[] m_viewAnchors = [];
     // Assign's scratch: each view's anchor before the upload's assignment.
     private int[] m_previousAnchors = [];
@@ -177,8 +178,7 @@ internal sealed class SdfWorldShadows : IDisposable {
     private ulong m_sparesUsedAt;
     // The bytes every layer and extinction buffer holds, which the reservation holds.
     private long m_bytes;
-    // The layers and extinction buffers asked for that waited for their memory to be made off the frame thread
-    // (TryCreatePair, TryCreateBuffer): a lent pair's redraw or an entry's own layers wait an upload for each.
+    // Counts each optional layer, extinction buffer or listener window missed under memory pressure.
     private long m_memoryWaits;
     // Where a caster last stood, by StampedIndexTable.IndexOfSigned of its key. Rigid rows share their slot's
     // nonnegative key; a standalone row takes its complement.
@@ -230,7 +230,7 @@ internal sealed class SdfWorldShadows : IDisposable {
     /// changes), and for every release of the layers. A layer only other views read leaves it standing.</summary>
     /// <param name="view">The view's index in <see cref="SdfFrame.Views"/>.</param>
     /// <returns>The revision, or <see cref="ContentRevision"/> for a view no decision has seen.</returns>
-    public long ContentRevisionOf(int view) => (((view >= 0) && (view < m_viewRevisions.Length)) ? m_viewRevisions[view] : m_contentRevision);
+    public long ContentRevisionOf(int view) => (((view >= 0) && (view < m_viewCount)) ? m_viewRevisions[view] : m_contentRevision);
     /// <summary>Gets the device bytes every layer and glass extinction buffer of the world's shadows holds.</summary>
     public long Bytes => m_bytes;
     /// <summary>Gets whether every entry views read stands: each has drawn its layers and owes no redraw, share, rectangle
@@ -256,7 +256,7 @@ internal sealed class SdfWorldShadows : IDisposable {
         ArgumentNullException.ThrowIfNull(argument: frame);
         Decide(frame: frame);
 
-        return (((view >= 0) && (view < m_viewReaders.Length)) ? m_viewReaders[view] : default);
+        return (((view >= 0) && (view < m_viewCount)) ? m_viewReaders[view] : default);
     }
     /// <summary>Returns the revision of the images and buffers a view's pass binds: one more whenever a layer an entry's
     /// readers bind is replaced (an allocation, a redraw whose lent layers take the entry's place) or a buffer is, and
@@ -264,6 +264,7 @@ internal sealed class SdfWorldShadows : IDisposable {
     /// <param name="view">The view's index in <see cref="SdfFrame.Views"/>.</param>
     /// <returns>The revision.</returns>
     public long BindingRevisionOf(int view) {
+        // The low byte identifies the view's anchor. Reassigning a neighbour leaves this binding intact.
         // Every pass that binds a layer asks this first, so the time of the latest question is the latest reader's.
         m_usedAt = m_tables.Grant.Selector.Time.GetTimestamp();
         return ((m_bindingRevision << 8) | (long)(AnchorOf(view: view) + 1));
@@ -298,7 +299,7 @@ internal sealed class SdfWorldShadows : IDisposable {
         ReleaseSpares();
         Array.Fill(array: m_viewAnchors, value: -1);
         Array.Clear(array: m_viewReaders);
-        for (var view = 0; (view < m_viewRevisions.Length); view++) {
+        for (var view = 0; (view < m_viewCount); view++) {
             m_viewReads[view] = ReadKeyOf(view: view);
             m_viewRevisions[view]++;
         }
@@ -325,7 +326,7 @@ internal sealed class SdfWorldShadows : IDisposable {
     /// <param name="entry">The entry, from zero below <see cref="SdfMeshShadowCascades.MaxEntries"/>.</param>
     /// <returns>The buffer, or <see langword="null"/>.</returns>
     public IGpuBuffer? BlocksOf(int view, int entry) => EntryOf(view: view, entry: entry)?.ReadBlocks;
-    private int AnchorOf(int view) => (((view >= 0) && (view < m_viewAnchors.Length)) ? m_viewAnchors[view] : -1);
+    private int AnchorOf(int view) => (((view >= 0) && (view < m_viewCount)) ? m_viewAnchors[view] : -1);
     private Entry? EntryOf(int view, int entry) => ((entry == SdfMeshShadowCascades.DistantEntry)
         ? m_distant
         : ((AnchorOf(view: view) is var anchor and >= 0) ? m_anchors[anchor].EntryAt(index: entry) : null));
@@ -451,19 +452,24 @@ internal sealed class SdfWorldShadows : IDisposable {
             m_castersChanged++;
             MovedEverywhere();
         }
-        if (m_viewAnchors.Length != views) {
-            Array.Resize(array: ref m_viewAnchors, newSize: views);
-            Array.Resize(array: ref m_viewReaders, newSize: views);
-            Array.Resize(array: ref m_viewReads, newSize: views);
-            Array.Resize(array: ref m_viewRevisions, newSize: views);
+        // Keep storage across arrivals and withdrawals. Returning ordinals have no previous anchor, and must
+        // never compare equal to a reader of a previous occupant just because a fresh array starts at zero.
+        if (views > m_viewCount) {
+            ArrayCapacity.EnsureLength(array: ref m_viewAnchors, required: views);
+            ArrayCapacity.EnsureLength(array: ref m_viewReaders, required: views);
+            ArrayCapacity.EnsureLength(array: ref m_viewReads, required: views);
+            ArrayCapacity.EnsureLength(array: ref m_viewRevisions, required: views);
+            m_viewAnchors.AsSpan(m_viewCount, views - m_viewCount).Fill(-1);
+            for (var view = m_viewCount; (view < views); view++) { m_viewRevisions[view]++; }
         }
+        m_viewCount = views;
         Assign(frame: frame);
         KeepSpares();
 
-        var first = Array.FindIndex(array: m_viewAnchors, match: static anchor => (anchor >= 0));
+        var first = Array.FindIndex(array: m_viewAnchors, startIndex: 0, count: views, match: static anchor => (anchor >= 0));
         var distantFit = ((first >= 0) ? SdfMeshShadowCascades.Fit(frame: frame, view: first) : default);
 
-        m_distant.Want(fit: in distantFit, frame: frame, eye: ((first >= 0) ? frame.Views[first].Camera.Position : Vector3.Zero), rank: ((first >= 0) ? m_viewAnchors[first] : 0));
+        m_distant.Want(fit: in distantFit, frame: frame, eye: ((first >= 0) ? frame.ViewAt(first).Camera.Position : Vector3.Zero), rank: ((first >= 0) ? m_viewAnchors[first] : 0));
         foreach (var anchor in m_anchors) {
             if (anchor.View < 0) {
                 foreach (var entry in anchor.Entries) { entry.Idle(); }
@@ -471,7 +477,7 @@ internal sealed class SdfWorldShadows : IDisposable {
             }
             anchor.Fit = SdfMeshShadowCascades.Fit(frame: frame, view: anchor.View);
             foreach (var entry in anchor.Entries) {
-                entry.Want(fit: in anchor.Fit, frame: frame, eye: frame.Views[anchor.View].Camera.Position, rank: anchor.Index);
+                entry.Want(fit: in anchor.Fit, frame: frame, eye: frame.ViewAt(anchor.View).Camera.Position, rank: anchor.Index);
             }
         }
         Schedule();
@@ -600,12 +606,11 @@ internal sealed class SdfWorldShadows : IDisposable {
                 for (var at = 0; (at < m_anchors.Count); at++) {
                     if (m_anchors[at].View < 0) { continue; }
 
-                    var distance = Vector3.DistanceSquared(value1: frame.Views[m_anchors[at].View].Camera.Position, value2: eye);
+                    var distance = Vector3.DistanceSquared(value1: frame.ViewAt(m_anchors[at].View).Camera.Position, value2: eye);
 
                     if (distance < nearest) { (chosen, nearest) = (at, distance); }
                 }
                 m_viewAnchors[view] = chosen;
-                if (previous[view] != chosen) { m_bindingRevision++; }
                 continue;
             }
             if (m_anchors[chosen].View < 0) {
@@ -614,7 +619,6 @@ internal sealed class SdfWorldShadows : IDisposable {
             }
             m_anchors[chosen].LastUpload = m_uploads;
             m_viewAnchors[view] = chosen;
-            if (previous[view] != chosen) { m_bindingRevision++; }
         }
         // An anchor no view has read for AnchorKeptUploads gives its layers back: the one place an unread anchor's memory
         // is decided, pressure or not.
@@ -709,13 +713,10 @@ internal sealed class SdfWorldShadows : IDisposable {
             m_spares.RemoveAt(index: 0);
         }
     }
-    // Makes a pair of layers, or answers null while the memory it needs is being made: the decision runs on the frame
-    // thread, which never makes a device memory block, so a layer or buffer the held blocks have no room for is refused as
-    // deferred while the provisioning thread makes its block (GpuMemoryProvisioning.TryDeferred), what the pair made so far
-    // is freed (CreatePair's scope), and the caller asks again at a later upload. Each wait is counted (m_memoryWaits).
+    // A deferred block and a hard refusal both leave this upload without the new layers. CreatePair's
+    // scope frees any partial pair. Count the miss and let the next upload try again.
     private Pair? TryCreatePair(int texels, string part) =>
         Counted(made: GpuMemoryProvisioning.TryDeferred(state: (Owner: this, Texels: texels, Part: part), create: static state => state.Owner.CreatePair(texels: state.Texels, part: state.Part)));
-    // Makes a device-local buffer as TryCreatePair makes a pair: null, counted, while its block is being made.
     private IGpuBuffer? TryCreateBuffer(GpuObjectName name, ulong sizeBytes) =>
         Counted(made: GpuMemoryProvisioning.TryDeferred(state: (Buffers: m_gpu.BufferFactory, Name: name, Bytes: sizeBytes), create: static state => state.Buffers.CreateDeviceLocal(name: state.Name, sizeBytes: state.Bytes, usage: GpuBufferUsage.Storage)));
     private T? Counted<T>(T? made) where T : class {
@@ -963,11 +964,11 @@ internal sealed class SdfWorldShadows : IDisposable {
     }
     /// <summary>Describes the world's shadows for <c>world.residency</c>: the uploads, the measured GPU time of their shadow
     /// work, what moved and what of it the entries judged, the bytes held, the spare pairs and the layers that waited for
-    /// their memory to be made off the frame thread (<c>memory-waits</c>), the anchors and the views each serves, and each
+    /// memory during provisioning or after refusal (<c>memory-waits</c>), the anchors and the views each serves, and each
     /// entry's camera, texels, holds, redraw, owed rectangles, measured triangles and whether it waits for memory.</summary>
     /// <returns>The description.</returns>
     public string Describe() => string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
-        handler: $"uploads={m_uploads} gpu={m_gpuAll.Mean:0.000}ms/{m_gpuAll.Count}timed/most{Most(summary: m_gpuAll):0.000}ms gpu-steps=[{DescribeSteps()}]ms recent={m_gpuRecent.Aggregate.Mean:0.000}ms/most{Most(summary: m_gpuRecent.Aggregate):0.000}ms moved={m_movedChanges}changes/{m_movedJudged}judged/{m_movedUnbounded}unbounded static={m_casterChanges}changes/{m_casterUnbounded}unbounded casters={((m_casterAudience == 0) ? "own" : "neutral")}/{m_castersChanged}changes finest={m_finestTexel * 1000f:0.#}mm bytes={m_bytes} spares={m_spares.Count}/{LentPairs()}lent memory-waits={m_memoryWaits} unseen-releases={m_unseenReleases} shelter-copies={m_shelterCopies} anchors={m_anchors.Count(predicate: static anchor => (anchor.View >= 0))}/{m_anchors.Count} views={string.Join(separator: ',', values: m_viewAnchors)} {m_distant.Describe()} {string.Join(separator: ' ', values: m_anchors.SelectMany(selector: static anchor => anchor.Entries).Select(selector: static entry => entry.Describe()))}");
+        handler: $"uploads={m_uploads} gpu={m_gpuAll.Mean:0.000}ms/{m_gpuAll.Count}timed/most{Most(summary: m_gpuAll):0.000}ms gpu-steps=[{DescribeSteps()}]ms recent={m_gpuRecent.Aggregate.Mean:0.000}ms/most{Most(summary: m_gpuRecent.Aggregate):0.000}ms moved={m_movedChanges}changes/{m_movedJudged}judged/{m_movedUnbounded}unbounded static={m_casterChanges}changes/{m_casterUnbounded}unbounded casters={((m_casterAudience == 0) ? "own" : "neutral")}/{m_castersChanged}changes finest={m_finestTexel * 1000f:0.#}mm bytes={m_bytes} spares={m_spares.Count}/{LentPairs()}lent memory-waits={m_memoryWaits} unseen-releases={m_unseenReleases} shelter-copies={m_shelterCopies} anchors={m_anchors.Count(predicate: static anchor => (anchor.View >= 0))}/{m_anchors.Count} views={string.Join(separator: ',', values: m_viewAnchors.AsSpan(0, m_viewCount).ToArray())} {m_distant.Describe()} {string.Join(separator: ' ', values: m_anchors.SelectMany(selector: static anchor => anchor.Entries).Select(selector: static entry => entry.Describe()))}");
 
     private static double Most(SampleSummary summary) => ((summary.Count > 0L) ? summary.Maximum : 0d);
 
@@ -1486,7 +1487,7 @@ internal sealed class SdfWorldShadows : IDisposable {
             var tolerance = TurnRadiansOf(frame: frame, camera: in fresh, texels: texels, reach: reach, slope: fit.Entry(index: Index).Slope);
             var reallocated = Allocate(frame: frame, texels: texels);
 
-            // Layers whose memory is still being made: an entry with none yet holds nothing this upload, so views read the
+            // When memory is unavailable, an entry with none yet holds nothing this upload, so views read the
             // filler and nothing draws; one whose texels changed keeps its standing layers, camera, owed rectangles and
             // any redraw under way, all at its old texels, until the new layers are made.
             if (m_front is null) {
@@ -1733,7 +1734,7 @@ internal sealed class SdfWorldShadows : IDisposable {
             return ((texel * ((PenumbraShare * penumbra) + MoveTexels)) / span);
         }
         // Allocates the layers an entry needs at its texels; returns whether anything was allocated anew, which no
-        // standing layer survives. What waits for its memory to be made off the frame thread (TryCreatePair,
+        // standing layer survives. What lacks memory (TryCreatePair,
         // TryCreateBuffer) sets m_waits and is asked for again at the next upload: new layers replace the standing ones
         // only once made, so an entry whose layers wait keeps the ones it has (or has none), and an extinction buffer
         // that waits leaves none, since a buffer of another side or plane cannot be read for the layers.
@@ -1987,8 +1988,13 @@ internal sealed class SdfWorldShadows : IDisposable {
             var tables = m_owner.m_tables;
             var bytes = (ulong)(Edge * Edge * sizeof(float));
 
-            shelter.Words ??= gpu.BufferFactory.CreateDeviceLocal(name: m_owner.Name(part: "shelter", detail: "words", index: slot), sizeBytes: bytes, usage: GpuBufferUsage.Storage);
-            shelter.Readback ??= gpu.BufferFactory.CreateReadback(name: m_owner.Name(part: "shelter", detail: "readback", index: slot), sizeBytes: bytes);
+            // A slot keeps what it has. Publish open shelter until both ends of the copy are available.
+            shelter.Words ??= m_owner.TryCreateBuffer(name: m_owner.Name(part: "shelter", detail: "words", index: slot), sizeBytes: bytes);
+            if (shelter.Words is null) { m_waits = true; return false; }
+            shelter.Readback ??= m_owner.Counted(GpuMemoryProvisioning.TryDeferred(
+                state: (Buffers: gpu.BufferFactory, Name: m_owner.Name(part: "shelter", detail: "readback", index: slot), Bytes: bytes),
+                create: static state => state.Buffers.CreateReadback(name: state.Name, sizeBytes: state.Bytes)));
+            if (shelter.Readback is null) { m_waits = true; return false; }
 
             var set = m_windowSets[slot];
             var layout = SdfWorldInterfaces.ShadowWindowLayout;

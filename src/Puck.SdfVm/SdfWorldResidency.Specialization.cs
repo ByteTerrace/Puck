@@ -9,7 +9,8 @@ namespace Puck.SdfVm;
 /// <summary>The execution state of one admitted shading program on a residency.</summary>
 /// <param name="Identity">The program identity.</param>
 /// <param name="Name">The author name.</param>
-/// <param name="State">Specialized, compiling, queued, interpreted or failed. Pending programs keep their interpreter.</param>
+/// <param name="State">Specialized; standing (shaded by a unit that serves the frame while the program's exact unit
+/// builds behind it); compiling, queued, interpreted or failed. Pending programs keep their interpreter.</param>
 /// <param name="Error">The latest build failure, if any.</param>
 /// <param name="Kernels">The specialized kernels the program's published unit holds, with the driver's statistics for
 /// each; empty until a unit is published.</param>
@@ -33,17 +34,18 @@ public enum SdfShadeTier {
 public sealed partial class SdfWorldResidency {
     // One unit's specialization: a program's, or the boot unit's, which holds every program the residency wanted when it
     // first planned (SdfShadePipelines.BuildAsync), so a cold boot compiles and translates one kernel a specialized
-    // kernel rather than one a program. The boot unit only stands in: a kernel holding every program as an arm keeps every
-    // arm's values live across the one light walk they share, so it is allocated far more registers than any arm alone
-    // and every pixel it shades runs at that occupancy. Once it is published, each of its programs builds a unit of its
-    // own behind every other build (m_shadeSuccessors), and when all of them hold what their uses need they replace it in
-    // one publication, so no program is ever shaded by two units. A program added or edited later gets a unit of its own
-    // beside the boot unit, so an edit compiles that program alone. A unit compiles only the kernels its programs' uses record them with (Need: the
-    // views kernel of the residency's binning, and the glass kernel where glass runs one), since each kernel is a whole
-    // views or glass stage for the compiler and the driver; a use that needs another kernel later builds the unit again
-    // with it (Request, the build pending or last started), the kernels the published unit holds joining their pipelines
-    // in the cache, and the published unit stands until the larger one replaces it. Readiness is per kernel
+    // kernel rather than one a program. A unit compiles only the kernels its programs' uses record them with (Need: the
+    // views kernel of the residency's binning, the glass kernel where glass runs one, the particle kernel for an emitter's
+    // program), since each kernel is a whole views or glass stage for the compiler and the driver. Readiness is per kernel
     // (SdfShadeKernels.ReadyOf), so a kernel the unit lacks interprets its programs' pixels meanwhile.
+    //
+    // A unit is built once. It stays in service for as long as it serves the frame (Keeps, the one door of that rule), and
+    // stands in for its programs while it is not exactly the unit the frame asks for: a boot unit, whose arms share one
+    // light walk, so the compiler keeps every arm's values live across it and it runs at a lower occupancy than any arm
+    // alone; a unit that compiled fewer omissions than the frame proves now; or one that lacks a kernel its uses need now.
+    // Each of a stand-in's programs builds its exact unit behind it (m_shadeSuccessors, PlanBehind), and once every one is
+    // whole they replace it in one publication (ReplaceStandIns), so no program is ever shaded by two units and no pixel
+    // interprets while a unit that serves it stands.
     private sealed class ShadeBuild(SdfShadeKernels request, bool boot = false) {
         internal SdfShadeKernels Request = request;
         internal readonly BackgroundBuild<SdfShadePipelines> Build = new();
@@ -54,26 +56,28 @@ public sealed partial class SdfWorldResidency {
         internal uint Need = request.Ready;
         // The last ShadeUnitsNow walk that listed the unit.
         internal long Walk;
+        // Whether the build waits behind a unit in service (m_shadeSuccessors), so it starts after every other build.
+        internal bool Behind;
+        // Whether the build behind a unit is the unit's reserve, parked once built, rather than its successor.
+        internal bool Reserves;
 
         // Whether the published unit holds every kernel the program's uses need.
         internal bool Whole => ((Ready is { } ready) && ((ready.Ready & Need) == Need));
-        // Whether the unit holds more than one program, which only a boot unit does: it stands in for its programs' own
-        // units until they replace it.
-        internal bool StandsIn => (Request.Programs.Count > 1);
-        // Whether the unit is a stand-in's successor (m_shadeSuccessors), which builds behind every other unit.
-        internal bool Succeeds;
     }
 
-    // Retired specialized units kept warm across edits and reverts, keyed by SdfShadeKernels.Identity. Ownership is
-    // strictly partitioned across m_shadeBuilds, m_shadeParked and m_shadeRetired: taking a parked unit back into
-    // m_shadeBuilds skips eviction, evicting or clearing moves units into m_shadeRetired to wait for zero submission
-    // pins, and ReleaseShadePipelines clears and disposes every set on device loss and teardown.
+    // Retired specialized units kept warm across edits, reverts and changes of what a frame proves, keyed by
+    // SdfShadeKernels.Identity. Ownership is strictly partitioned across m_shadeBuilds, m_shadeSuccessors, m_shadeParked
+    // and m_shadeRetired: taking a parked unit back skips eviction, evicting or clearing moves units into m_shadeRetired to
+    // wait for zero submission pins, and ReleaseShadePipelines clears and disposes every set on device loss and teardown.
+    // The parked budget is this headroom plus two units a wanted identity (ParkShadeUnit): its reserve, and the unit a
+    // change of proof set aside, so neither evicts the other's.
     private const int ParkedShadeCapacity = 32;
 
-    // Each wanted program's unit, by program identity; the boot unit's programs share one entry.
+    // Each wanted program's unit in service, by program identity; the boot unit's programs share one entry.
     private readonly Dictionary<string, ShadeBuild> m_shadeBuilds = new(StringComparer.Ordinal);
-    // The units of their own a boot unit's programs build once it is published, by program identity: none is published
-    // until every program of the boot unit holds one that is whole, when they replace it together (ReplaceStandIns).
+    // The build behind each wanted program's unit in service, by program identity (PlanBehind): its successor, the exact
+    // unit that replaces a stand-in once every program of the stand-in holds one that is whole (ReplaceStandIns), or its
+    // reserve, which parks once built.
     private readonly Dictionary<string, ShadeBuild> m_shadeSuccessors = new(StringComparer.Ordinal);
     private readonly List<ShadeBuild> m_shadeUnitsNow = [];
     private long m_shadeUnitWalk;
@@ -83,14 +87,19 @@ public sealed partial class SdfWorldResidency {
     private readonly ContentAddressedLruCache<string, SdfShadePipelines> m_shadeParked;
     private readonly List<SdfShadePipelines> m_shadeRetired = [];
     private string? m_shadeInterpreter;
+    // How many identities the residency wants units for, which sizes the parked budget.
+    private int m_shadeWanted;
     private (SdfProgram Scene, bool Enabled, IReadOnlyList<SdfShadeProgram> Declared, SdfKernelSet Kernels,
         SdfWorldTables.ShadeBindings Bindings, SdfShadeVariant View, bool Bins)? m_shadeKey;
     // The particle programs the active set was last derived with (SdfFrame.ParticleProgramsStand).
     private SdfShadeProgram[] m_shadeParticles = [];
     private SdfShadeProgram[] m_shadeActive = [];
     private HashSet<string> m_shadeActiveIdentities = new(StringComparer.Ordinal);
-    // Whether every active program's published unit holds the unsplit views kernel, and the binned one.
-    private (bool Views, bool Binned) m_shadeComplete;
+    // The programs that had a published unit under the running kernels, which a frame that interprets them counts apart.
+    private readonly HashSet<string> m_shadeHeld = new(StringComparer.Ordinal);
+    // How many active programs' published units lack the unsplit views kernel and the binned one, and how many of each had a
+    // published unit before (m_shadeHeld).
+    private (int Views, int Binned, int ViewsHeld, int BinnedHeld) m_shadeLacking;
     private SdfShadeStatus[] m_shadeStatus = [];
     private string? m_shadePendingSummary;
     private SdfShadePipelines[] m_shadeSelection = [];
@@ -108,8 +117,8 @@ public sealed partial class SdfWorldResidency {
     public bool InterpretShade { get => m_interpretShade; set => m_interpretShade = value; }
     /// <summary>Enables the views filter and tile bins.</summary>
     public bool BinShade { get => m_binShade; set => m_binShade = value; }
-    /// <summary>Gets whether the views shade in bins now: <see cref="BinShade"/> is on and an authored program is
-    /// active, so the views filter pass and its light pool run.</summary>
+    /// <summary>Gets whether the views shade in bins now: <see cref="BinShade"/> is on and either a program or a
+    /// coarse rate needs the bin lists.</summary>
     public bool ShadesInBins => m_shadesInBins;
     /// <summary>Gets a thread-safe snapshot of individual build states.</summary>
     public IReadOnlyList<SdfShadeStatus> ShadeStatus => Volatile.Read(ref m_shadeStatus);
@@ -130,8 +139,7 @@ public sealed partial class SdfWorldResidency {
             PlainUnit = !levers.Interpret && m_shadeBuilds.TryGetValue(SdfWorldTables.ShadeBindings.Plain, out var plain) ? plain.Ready : null;
             m_shadeSelection = levers.Interpret ? [] : [.. ShadeUnits()
                 .Where(e => e.Ready is { } ready && ready.Request.Programs.Any(p => m_shadeActiveIdentities.Contains(p.Identity))).Select(e => e.Ready!)];
-            bool Holds(SdfShadeProgram program, SdfKernel kernel) => m_shadeBuilds.TryGetValue(program.Identity, out var entry) && (entry.Ready?.Holds(kernel) ?? false);
-            m_shadeComplete = (m_shadeActive.All(p => Holds(p, SdfKernel.Views)), m_shadeActive.All(p => Holds(p, SdfKernel.ViewsShade)));
+            m_shadeLacking = Lacking();
             m_shadesWhole = m_shadeActive.Length == 0 || levers.Interpret || m_shadeActive.All(p => m_shadeBuilds.TryGetValue(p.Identity, out var entry) && entry.Whole);
             PublishShadeStatus();
             // Re-render shading once on publication. Histories and geometry remain in place; the tier diagnostic and
@@ -139,8 +147,15 @@ public sealed partial class SdfWorldResidency {
             m_tables!.InvalidateShadeSelection();
         }
         m_shadeLevers = levers;
-        m_shadesInBins = levers.Bins && m_shadeActive.Length != 0;
+        m_shadesInBins = levers.Bins && (m_shadeActive.Length != 0 || frame.Settings.ViewsRate is { Interval: > 1 });
         m_shadeTier = ShadeTierOf(binned: m_shadesInBins);
+        if ((m_shadeTier == SdfShadeTier.Interpreted) && !levers.Interpret) {
+            var work = SdfResidencyWork.ProcessWork;
+
+            work.Count(kind: SdfResidencyWork.ShadeInterpretedFrames);
+            work.Add(amount: (m_shadesInBins ? m_shadeLacking.Binned : m_shadeLacking.Views), kind: SdfResidencyWork.ShadeInterpretedPrograms);
+            work.Add(amount: (m_shadesInBins ? m_shadeLacking.BinnedHeld : m_shadeLacking.ViewsHeld), kind: SdfResidencyWork.ShadeInterpretedHeld);
+        }
         m_tables!.PublishShadeSelection(frame, m_shadeSelection);
     }
     // Starts the shade builds of a frame that waits on a pipeline its views record with (PrepareTables), so the compiles,
@@ -176,30 +191,41 @@ public sealed partial class SdfWorldResidency {
                 m_shadeParked.Clear();
                 m_shadeInterpreter = interpreter;
                 m_shadeBooted = false;
+                m_shadeHeld.Clear();
             }
             var wanted = SdfShadeHlsl.Canonical(m_shadeActive.Concat(frame.ShadeDeclared));
             var identities = wanted.Select(p => p.Identity).ToHashSet(StringComparer.Ordinal);
             if (levers.Bins && m_shadeActive.Length != 0 && VariantOf([]) != SdfShadeVariant.Full) { identities.Add(SdfWorldTables.ShadeBindings.Plain); }
+            m_shadeWanted = identities.Count;
 
-            // Reconcile before taking a single completion. This covers published units and in-flight growth.
-            // A successor can lose an omission even if the intersection across its stand-in's arms never changes.
+            // Reconcile before taking a single completion, so no publication holds a unit that does not serve this frame:
+            // every unit passes the one door (Keeps), and a program no longer wanted leaves the unit that holds it.
             foreach (var entry in ShadeUnits().ToArray()) {
                 var owned = OwnedBy(entry);
+                var keeps = Keeps(entry);
 
-                if (Matches(entry.Request) && owned.Any(identities.Contains)) { continue; }
-                RetireShadeBuild(entry, park: (entry.Request.Interpreter == interpreter));
-                foreach (var identity in owned) { m_shadeBuilds.Remove(identity); }
+                foreach (var identity in owned) {
+                    if (!keeps || !identities.Contains(identity)) { m_shadeBuilds.Remove(identity); }
+                }
+                if (keeps && owned.Any(identities.Contains)) { continue; }
+                var same = SameInterpreter(entry.Request);
+
+                if (!keeps && same && (entry.Ready is not null)) {
+                    SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.ShadeDropped);
+                    SdfResidencyWork.CountShadeMoved(moved: (entry.Request.Variant & ~VariantOf(entry.Request.Programs)));
+                }
+                RetireShadeBuild(entry, park: same);
             }
             if (identities.Contains(SdfWorldTables.ShadeBindings.Plain) && !m_shadeBuilds.ContainsKey(SdfWorldTables.ShadeBindings.Plain)) {
                 var plain = RequestOf([], ready: SdfShadeHlsl.ReadyViewsBinned);
-                m_shadeBuilds.Add(SdfWorldTables.ShadeBindings.Plain, TakeParked(plain) ?? new ShadeBuild(plain));
+                m_shadeBuilds.Add(SdfWorldTables.ShadeBindings.Plain, TakeHeld(identity: SdfWorldTables.ShadeBindings.Plain, request: plain) ?? new ShadeBuild(plain));
             }
             var needs = ShadeNeeds(bins: levers.Bins);
             var fresh = new List<SdfShadeProgram>();
             foreach (var program in wanted) {
                 if (m_shadeBuilds.ContainsKey(program.Identity)) { continue; }
-                if (TakeParked(RequestOf([program], ready: needs(program.Identity))) is { } parked) {
-                    m_shadeBuilds.Add(program.Identity, parked);
+                if (TakeHeld(identity: program.Identity, request: RequestOf([program], ready: needs(program.Identity))) is { } held) {
+                    m_shadeBuilds.Add(program.Identity, held);
                 } else {
                     fresh.Add(program);
                 }
@@ -224,8 +250,6 @@ public sealed partial class SdfWorldResidency {
                 EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: failed program={entry.Request.Name} error={entry.Error}]");
                 continue;
             }
-            // A unit built again with more kernels replaces the one it grew from, which retires once no recording pins it.
-            if (entry.Ready is { } grown) { m_shadeRetired.Add(grown); }
             entry.Ready = ready;
             entry.Boot = false;
             EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: specialized program={ready.Request.Name} identity={ready.Request.Identity[..12]} kernels={KernelsOf(ready: ready.Ready)}]");
@@ -244,20 +268,17 @@ public sealed partial class SdfWorldResidency {
                 entry.Request = ready.Request;
             }
         }
-        changed |= FollowStandIns(reconcile: changed, bins: levers.Bins);
-        // What each unit's programs' uses need follows the binning and which programs glass runs; a unit that lacks a kernel
-        // its uses need now is built again with it, the kernels it holds joining their pipelines in the cache.
+        // What each unit's programs' uses need follows the binning and which programs glass runs. A queued unit is asked for
+        // what they need; a published unit that lacks a kernel stands in while a unit holding it builds behind it.
         var needsChanged = changed || levers.Bins != m_shadeLevers.Bins;
         if (needsChanged) {
             var needs = ShadeNeeds(bins: levers.Bins);
-            foreach (var entry in ShadeUnits().Concat(m_shadeSuccessors.Values)) {
+            foreach (var entry in ShadeUnits()) {
                 entry.Need = NeedOf(programs: entry.Request.Programs, needs: needs);
-                if (!entry.Started) {
-                    if (entry.Request.Ready != entry.Need) { entry.Request = RequestOf(entry.Request.Programs, ready: entry.Need); }
-                    continue;
-                }
+                if (!entry.Started && (entry.Request.Ready != entry.Need)) { entry.Request = RequestOf(entry.Request.Programs, ready: entry.Need); }
             }
         }
+        changed |= FollowStandIns(reconcile: needsChanged, bins: levers.Bins);
 
         // Only launches consume slots. A delayed program stays on the interpreter and can gain priority on a later frame.
         if (needsChanged || (m_shadeQueuedWork && m_pipelines.Catalog.HasSpecializationRoom)) {
@@ -266,14 +287,13 @@ public sealed partial class SdfWorldResidency {
         return changed;
     }
     private bool StartQueuedShadeBuilds(IGpuDeviceContext device, SdfFrame frame) {
-        var queued = ShadeUnits().Concat(m_shadeSuccessors.Values).Where(static e => !e.Started ||
-            (!e.Build.IsPending && e.Error is null && (e.Request.Ready & e.Need) != e.Need)).ToArray();
+        var queued = ShadeUnits().Concat(m_shadeSuccessors.Values).Where(static e => !e.Started).ToArray();
         m_shadeQueuedWork = queued.Length != 0;
         if (!m_shadeQueuedWork || !m_pipelines.Catalog.HasSpecializationRoom) { return false; }
 
         var visible = m_tables!.VisibleShadePrograms(frame);
-        // A successor comes last: its program is already shaded by the unit it replaces.
-        int Priority(ShadeBuild entry) => entry.Succeeds ? 3 : entry.Request.Programs.Count == 0 ? 1 : entry.Request.Programs.Any(p => visible.Contains(p.Identity)) ? 0 : entry.Request.Programs.Any(p => m_shadeActiveIdentities.Contains(p.Identity)) ? 1 : 2;
+        // A build behind a unit comes last, a reserve after a successor: its program is already shaded by the unit in service.
+        int Priority(ShadeBuild entry) => entry.Behind ? (entry.Reserves ? 4 : 3) : entry.Request.Programs.Count == 0 ? 1 : entry.Request.Programs.Any(p => visible.Contains(p.Identity)) ? 0 : entry.Request.Programs.Any(p => m_shadeActiveIdentities.Contains(p.Identity)) ? 1 : 2;
         var activeWaits = queued.Any(e => Priority(e) < 2) || ShadeUnits().Any(e => e.Build.IsPending && Priority(e) < 2);
         var started = false;
         m_shadeQueuedWork = false;
@@ -285,67 +305,175 @@ public sealed partial class SdfWorldResidency {
         return started;
     }
 
-    // Follows the boot unit's successors (m_shadeSuccessors): retires a successor whose program no stand-in holds any longer,
-    // plans a unit of its own for each program of a published stand-in, takes the successors' finished builds, and once
-    // every program a stand-in holds has a whole successor, puts them in its place together and parks it. Returns whether
-    // the builds or the publication changed.
+    // The validity rule's one door, which every unit in service passes whenever what the frame proves changes (StartShade):
+    // a unit published or building stays while it serves the frame under the running kernels (SdfShadeKernels.Serves), and
+    // one queued or failed only while it is exactly the request the frame makes, since replacing it loses nothing.
+    private bool Keeps(ShadeBuild entry) {
+        var request = entry.Request;
+
+        if (!SameInterpreter(request)) { return false; }
+        var proved = VariantOf(request.Programs);
+
+        return (((entry.Ready is not null) || entry.Build.IsPending)
+            ? request.Serves(proved: proved)
+            : (request.Variant == SdfShadeKernels.VariantOf(ready: request.Ready, proved: proved)));
+    }
+    private bool SameInterpreter(SdfShadeKernels request) => string.Equals(a: request.Interpreter, b: m_shadeInterpreter, comparisonType: StringComparison.Ordinal);
+
+    // Follows the builds behind the units in service (m_shadeSuccessors): takes their finished builds, parking each reserve;
+    // plans again, when what the frame asks for changed, the build each program wants behind its unit; and puts each
+    // stand-in's successors in its place once all are whole. Returns whether the builds or the publication changed.
     private bool FollowStandIns(bool reconcile, bool bins) {
-        var changed = false;
-        List<string>? stale = null;
+        var landed = false;
+        List<string>? reserved = null;
 
-        foreach (var (identity, successor) in m_shadeSuccessors) {
-            if (m_shadeBuilds.TryGetValue(identity, out var owner) && owner.StandsIn && (!reconcile || Matches(successor.Request))) { continue; }
-            RetireShadeBuild(successor, park: string.Equals(a: successor.Request.Interpreter, b: m_shadeInterpreter, comparisonType: StringComparison.Ordinal));
-            (stale ??= []).Add(identity);
-        }
-        if (stale is not null) {
-            foreach (var identity in stale) { m_shadeSuccessors.Remove(identity); }
-            changed = true;
-        }
-
-        Func<string, uint>? needs = null;
-
-        foreach (var unit in ShadeUnitsNow()) {
-            if (!unit.StandsIn || (unit.Ready is null)) { continue; }
-            foreach (var program in unit.Request.Programs) {
-                if (!m_shadeBuilds.TryGetValue(program.Identity, out var owner) || !ReferenceEquals(owner, unit) || m_shadeSuccessors.ContainsKey(program.Identity)) { continue; }
-                needs ??= ShadeNeeds(bins: bins);
-                var request = RequestOf([program], ready: needs(program.Identity));
-                var successor = TakeParked(request) ?? new ShadeBuild(request);
-
-                successor.Succeeds = true;
-                m_shadeSuccessors.Add(program.Identity, successor);
-                changed = true;
-            }
-        }
-        foreach (var successor in m_shadeSuccessors.Values) {
-            if (!successor.Build.TryTake(result: out var ready, error: out var error)) { continue; }
-            changed = true;
+        foreach (var (identity, behind) in m_shadeSuccessors) {
+            if (!behind.Build.TryTake(result: out var ready, error: out var error)) { continue; }
+            landed = true;
             if (error is DeviceLostException) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error); }
             if (ready is null) {
-                successor.Error = error?.Message ?? "The build produced no pipelines.";
-                EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: failed program={successor.Request.Name} error={successor.Error}]");
+                behind.Error = error?.Message ?? "The build produced no pipelines.";
+                EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: failed program={behind.Request.Name} error={behind.Error}]");
                 continue;
             }
-            if (successor.Ready is { } grown) { m_shadeRetired.Add(grown); }
-            successor.Ready = ready;
-            EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: specialized program={ready.Request.Name} identity={ready.Request.Identity[..12]} kernels={KernelsOf(ready: ready.Ready)} successor=true]");
+            behind.Ready = ready;
+            EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: specialized program={ready.Request.Name} identity={ready.Request.Identity[..12]} kernels={KernelsOf(ready: ready.Ready)} {(behind.Reserves ? "reserve" : "successor")}=true]");
+            if (behind.Reserves) { (reserved ??= []).Add(identity); }
         }
-        foreach (var unit in ShadeUnitsNow()) {
-            if (!unit.StandsIn) { continue; }
-            var owned = OwnedBy(unit);
-
-            if ((owned.Length == 0) || !owned.All(identity => m_shadeSuccessors.TryGetValue(identity, out var successor) && successor.Whole)) { continue; }
-            foreach (var identity in owned) {
-                m_shadeBuilds[identity] = m_shadeSuccessors[identity];
-                m_shadeSuccessors.Remove(identity);
+        if (reserved is not null) {
+            foreach (var identity in reserved) {
+                _ = m_shadeSuccessors.Remove(identity, out var reserve);
+                ParkShadeUnit(reserve!.Ready!);
             }
-            RetireShadeBuild(unit, park: true);
-            EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: replaced boot unit programs={owned.Length}]");
+        }
+        if (!reconcile && !landed) { return false; }
+        var changed = landed;
+
+        if (reconcile) { changed |= PlanBehind(bins: bins); }
+        // A stand-in replaced leaves an exact unit in service, which may want a reserve.
+        if (ReplaceStandIns()) {
+            _ = PlanBehind(bins: bins);
             changed = true;
         }
         return changed;
     }
+    // Plans the build each wanted program wants behind its unit (TargetBehind), keeping a build behind that covers it and
+    // retiring one that does not, or whose program no unit holds any longer. Returns whether any build behind changed.
+    private bool PlanBehind(bool bins) {
+        var changed = false;
+        var needs = ShadeNeeds(bins: bins);
+        List<string>? orphaned = null;
+
+        foreach (var identity in m_shadeSuccessors.Keys) {
+            if (!m_shadeBuilds.ContainsKey(identity)) { (orphaned ??= []).Add(identity); }
+        }
+        if (orphaned is not null) {
+            foreach (var identity in orphaned) { RetireBehind(identity: identity); }
+            changed = true;
+        }
+        foreach (var unit in ShadeUnits().ToArray()) {
+            foreach (var identity in OwnedBy(unit)) {
+                var target = TargetBehind(identity: identity, unit: unit, needs: needs, reserves: out var reserves);
+
+                if (m_shadeSuccessors.TryGetValue(identity, out var behind)) {
+                    if ((target is not null) && behind.Request.Covers(request: target)) {
+                        behind.Reserves = reserves;
+                        behind.Need = target.Ready;
+                        continue;
+                    }
+                    RetireBehind(identity: identity);
+                    changed = true;
+                }
+                if (target is null) { continue; }
+                var planned = TakeParked(target) ?? new ShadeBuild(target);
+
+                planned.Behind = true;
+                planned.Reserves = reserves;
+                m_shadeSuccessors.Add(identity, planned);
+                changed = true;
+                if (reserves) {
+                    SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.ShadeReserves);
+                    continue;
+                }
+                SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.ShadeSuccessors);
+                // Which proofs moved, for a unit of one program whose binned kernel compiled a variant.
+                if ((unit.Request.Programs.Count <= 1) && ((unit.Request.Ready & target.Ready & SdfShadeHlsl.ReadyViewsBinned) != 0u)) {
+                    SdfResidencyWork.CountShadeMoved(moved: (unit.Request.Variant ^ target.Variant));
+                }
+            }
+        }
+        return changed;
+    }
+    // The build a wanted identity wants behind its unit in service: none until the unit is published; its exact unit
+    // (ExactOf) while the unit stands in (it holds several programs, or its published unit does not cover the exact one,
+    // by variant or by kernels); once it is exact, for an active program or plain pixels, its reserve where it omits a
+    // proof play can lose (SdfShadeKernels.PlayProofs) and no parked unit holds that reserve; none otherwise.
+    private SdfShadeKernels? TargetBehind(string identity, ShadeBuild unit, Func<string, uint> needs, out bool reserves) {
+        reserves = false;
+        if (unit.Ready is not { } ready) { return null; }
+        var exact = ExactOf(identity: identity, held: unit.Request.Programs, needs: needs);
+
+        if ((unit.Request.Programs.Count > 1) || !ready.Request.Covers(request: exact)) { return exact; }
+        if (((exact.Variant & SdfShadeKernels.PlayProofs) == 0) ||
+            !(string.Equals(a: identity, b: SdfWorldTables.ShadeBindings.Plain, comparisonType: StringComparison.Ordinal) || m_shadeActiveIdentities.Contains(identity))) {
+            return null;
+        }
+        var reserve = exact.Without(omissions: SdfShadeKernels.PlayProofs);
+
+        if (ParkedHolds(request: reserve)) { return null; }
+        reserves = true;
+        return reserve;
+    }
+    // The request the frame makes for one wanted identity of a unit: plain pixels' or one program's.
+    private SdfShadeKernels ExactOf(string identity, IReadOnlyList<SdfShadeProgram> held, Func<string, uint> needs) {
+        if (string.Equals(a: identity, b: SdfWorldTables.ShadeBindings.Plain, comparisonType: StringComparison.Ordinal)) {
+            return RequestOf([], ready: SdfShadeHlsl.ReadyViewsBinned);
+        }
+        foreach (var program in held) {
+            if (string.Equals(a: program.Identity, b: identity, comparisonType: StringComparison.Ordinal)) { return RequestOf([program], ready: needs(identity)); }
+        }
+        throw new InvalidOperationException(message: $"A shade unit owns program '{identity}' without holding it.");
+    }
+    // Puts each stand-in's successors in its place, together, once every program it holds has one that is whole, and parks
+    // it. Returns whether any stand-in was replaced.
+    private bool ReplaceStandIns() {
+        var replaced = false;
+
+        // The walk's list is a copy, so a replacement may change m_shadeBuilds under it.
+        foreach (var unit in ShadeUnitsNow()) {
+            var owned = OwnedBy(unit);
+
+            if ((owned.Length == 0) || !owned.All(identity => m_shadeSuccessors.TryGetValue(identity, out var successor) && !successor.Reserves && successor.Whole)) { continue; }
+            foreach (var identity in owned) {
+                _ = m_shadeSuccessors.Remove(identity, out var successor);
+                successor!.Behind = false;
+                m_shadeBuilds[identity] = successor;
+            }
+            RetireShadeBuild(unit, park: true);
+            EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: replaced stand-in program={unit.Request.Name} programs={owned.Length}]");
+            replaced = true;
+        }
+        return replaced;
+    }
+    private void RetireBehind(string identity) {
+        if (!m_shadeSuccessors.Remove(identity, out var behind)) { return; }
+        RetireShadeBuild(behind, park: SameInterpreter(behind.Request));
+    }
+    // A unit for a request an identity without a unit in service wants: the build behind its retired unit when that build
+    // covers the request (a reserve or a successor, compiling or built, promoted to serve), or a parked unit that holds it.
+    private ShadeBuild? TakeHeld(string identity, SdfShadeKernels request) {
+        if (m_shadeSuccessors.Remove(identity, out var behind)) {
+            if ((behind.Error is null) && behind.Request.Covers(request: request)) {
+                behind.Behind = false;
+                behind.Reserves = false;
+                behind.Need = request.Ready;
+                return behind;
+            }
+            RetireShadeBuild(behind, park: SameInterpreter(behind.Request));
+        }
+        return TakeParked(request);
+    }
+
     // The kernels each program's uses record it with, as readiness bits: the views kernel of the binning the residency
     // shades with, the glass kernel for a program glass runs (palette glass materials and host glass draws' own), and the
     // particle kernel for a program an emitter's particles shade with.
@@ -376,7 +504,28 @@ public sealed partial class SdfWorldResidency {
     /// <returns>The tier.</returns>
     internal SdfShadeTier ShadeTierOf(bool binned) =>
         (m_shadeActive.Length == 0) ? SdfShadeTier.Neutral
-            : ((binned ? m_shadeComplete.Binned : m_shadeComplete.Views) && !m_shadeLevers.Interpret) ? SdfShadeTier.Straight : SdfShadeTier.Interpreted;
+            : ((((binned ? m_shadeLacking.Binned : m_shadeLacking.Views) == 0)) && !m_shadeLevers.Interpret) ? SdfShadeTier.Straight : SdfShadeTier.Interpreted;
+    // How many active programs' published units lack each views kernel, and how many of those had a published unit before
+    // under the running kernels; records the programs that hold one now.
+    private (int Views, int Binned, int ViewsHeld, int BinnedHeld) Lacking() {
+        var lacking = (Views: 0, Binned: 0, ViewsHeld: 0, BinnedHeld: 0);
+
+        foreach (var program in m_shadeActive) {
+            var ready = (m_shadeBuilds.TryGetValue(program.Identity, out var entry) ? entry.Ready : null);
+            var held = m_shadeHeld.Contains(program.Identity);
+
+            if (!(ready?.Holds(kernel: SdfKernel.Views) ?? false)) {
+                lacking.Views++;
+                lacking.ViewsHeld += (held ? 1 : 0);
+            }
+            if (!(ready?.Holds(kernel: SdfKernel.ViewsShade) ?? false)) {
+                lacking.Binned++;
+                lacking.BinnedHeld += (held ? 1 : 0);
+            }
+            if (ready is not null) { _ = m_shadeHeld.Add(program.Identity); }
+        }
+        return lacking;
+    }
     private SdfShadeVariant VariantOf(IReadOnlyList<SdfShadeProgram> programs) {
         var key = m_shadeKey!.Value;
 
@@ -386,8 +535,6 @@ public sealed partial class SdfWorldResidency {
     }
     private SdfShadeKernels RequestOf(IReadOnlyList<SdfShadeProgram> programs, uint ready) =>
         new(programs, m_kernels, ready: ready, variant: VariantOf(programs));
-    private bool Matches(SdfShadeKernels request) =>
-        request.Interpreter == m_shadeInterpreter && request.Variant == VariantOf(request.Programs);
 
     // Whether a program authors a phase a pixel runs (its surface, light, compose or ink), which only the views and glass
     // kernels execute.
@@ -418,20 +565,23 @@ public sealed partial class SdfWorldResidency {
     }
     // The identities of the wanted programs a unit holds.
     private string[] OwnedBy(ShadeBuild entry) => [.. m_shadeBuilds.Where(pair => ReferenceEquals(pair.Value, entry)).Select(pair => pair.Key)];
+    // Whether a parked unit holds every kernel a request specializes, under its identity.
+    private bool ParkedHolds(SdfShadeKernels request) =>
+        m_shadeParked.TryPeek(hash: request.Identity, value: out var parked) && ((parked.Ready & request.Ready) == request.Ready);
     // A parked unit for a request, taken back when it holds every kernel the request specializes.
     private ShadeBuild? TakeParked(SdfShadeKernels request) {
-        if (!m_shadeParked.TryPeek(hash: request.Identity, value: out var parked) || ((parked.Ready & request.Ready) != request.Ready)) { return null; }
-        _ = m_shadeParked.TryTake(hash: request.Identity, value: out parked);
+        if (!ParkedHolds(request: request) || !m_shadeParked.TryTake(hash: request.Identity, value: out var parked)) { return null; }
         EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: specialized program={request.Name} identity={request.Identity[..12]} kernels={KernelsOf(ready: parked.Ready)} parked=true]");
         return new ShadeBuild(parked.Request) { Ready = parked, Started = true, Need = request.Ready };
     }
 
+    // Every build starts here, once: a unit is never built again, and a unit holding more or other kernels builds behind it.
     private bool StartShadeBuild(IGpuDeviceContext device, ShadeBuild entry) {
         var catalog = m_pipelines.Catalog;
         if (!catalog.TryReserveSpecialization()) { return false; }
         try {
             var target = LoadedTarget();
-            var request = entry.Started ? RequestOf(entry.Request.Programs, ready: entry.Request.Ready | entry.Need) : entry.Request;
+            var request = entry.Request;
             var boot = entry.Boot;
             EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: compiling program={request.Name} target={target} boot={boot} automatic-fallback=interpreted]");
             entry.Build.Start(async token => {
@@ -439,7 +589,6 @@ public sealed partial class SdfWorldResidency {
                     return await SdfShadePipelines.BuildAsync(request, catalog.ShadeCompiler, target, catalog.Pipelines, device, boot, token).ConfigureAwait(false);
                 } finally { catalog.ReleaseSpecialization(); }
             });
-            entry.Request = request;
             entry.Started = true;
             return true;
         } catch {
@@ -460,18 +609,22 @@ public sealed partial class SdfWorldResidency {
             return;
         }
         m_shadeParked.Set(hash: unit.Request.Identity, value: unit);
+        m_shadeParked.TrimTo(weight: (ParkedShadeCapacity + (2L * m_shadeWanted)));
     }
 
     private void PublishShadeStatus() {
         Volatile.Write(ref m_shadeStatus, [.. m_shadeBuilds.Select(pair => (Identity: pair.Key, Entry: pair.Value)).Select(p =>
             new SdfShadeStatus(p.Identity == SdfWorldTables.ShadeBindings.Plain ? p.Entry.Request.Identity : p.Identity, p.Entry.Request.Programs.FirstOrDefault(program => program.Identity == p.Identity)?.Name ?? p.Entry.Request.Name,
-                m_interpretShade ? "interpreted" : p.Entry.Build.IsPending ? "compiling" : p.Entry.Ready is not null ? "specialized" : p.Entry.Error is not null ? "failed" : "queued", p.Entry.Error,
+                m_interpretShade ? "interpreted" : p.Entry.Build.IsPending ? "compiling"
+                    : p.Entry.Ready is not null ? ((m_shadeSuccessors.TryGetValue(p.Identity, out var behind) && !behind.Reserves) ? "standing" : "specialized")
+                    : p.Entry.Error is not null ? "failed" : "queued", p.Entry.Error,
                 p.Entry.Ready?.Statistics() ?? []))]);
 
         var compiling = 0;
         var queued = 0;
 
-        // A successor counts while it builds: until it replaces its stand-in, the frame is not shaded by its final kernels.
+        // A build behind a unit counts while it builds: a successor until it replaces its stand-in, since the frame is not
+        // yet shaded by its exact kernels, and a reserve, which compiles beside the frame all the same.
         foreach (var entry in ShadeUnits().Concat(m_shadeSuccessors.Values)) {
             if (entry.Build.IsPending) { compiling++; } else if ((entry.Ready is null) && (entry.Error is null)) { queued++; }
         }
@@ -509,11 +662,13 @@ public sealed partial class SdfWorldResidency {
         m_shadeRetired.Clear();
         m_shadeKey = null;
         m_shadeInterpreter = null;
+        m_shadeWanted = 0;
         PlainUnit = null;
         m_shadeParticles = [];
         m_shadeActive = [];
         m_shadeActiveIdentities.Clear();
-        m_shadeComplete = default;
+        m_shadeHeld.Clear();
+        m_shadeLacking = default;
         Volatile.Write(ref m_shadePendingSummary, null);
         m_shadeSelection = [];
         m_shadeTier = SdfShadeTier.Neutral;

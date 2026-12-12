@@ -474,13 +474,14 @@ Printed back as `views`; otherwise the generic value path. Every field of the no
 ### `workflow`
 
 ```puck
-workflow name [undo({ rows [row] depth: n })] { step name [skip] { … } … }
+workflow name [undo({ rows [row] depth: n })] [until Gate] { step name [skip] { … } … }
 ```
 
 | Member | Written | Kind | Admitted on | Lowers to | Default | Means |
 |---|---|---|---|---|---|---|
 | `name` (required) | header | name | — | `name` | — | The group's name, prefixed onto every step it claims. |
 | `undo(…)` | modifier | value | — | `undo` | — | The rows and bounded number of completed turns retained for rewindGroup. |
+| `until` | header | gate | — | `trigger` | — | Disarms the workflow while the gate holds, sending its cursor back to the first step; it lowers as that gate's negation. |
 | `steps` (required) | body | statements | — | `steps` | — | The steps the cursor advances through, one per committed firing. |
 
 Printed back as `workflow` when the node carries `name`, `shape`, `steps`, and every rule it claims is in the document's own `rules` array and no other group claims it; otherwise the explicit `ruleGroups` array beside an unclaimed `rules` array. Every field of the node the description does not name prints as an ordinary property.

@@ -150,11 +150,6 @@
           "type": "boolean",
           "default": false
         },
-        "renderScale": {
-          "description": "The scalar boot render-scale ceiling in [0.125, 1].",
-          "type": "number",
-          "default": 1
-        },
         "upscaleSharpness": {
           "description": "The boot reconstruction sharpness: the spatial resolve\u0027s blend (0 bilinear .. 1 Catmull-Rom) and the strength of the sharpen a temporally resolved view gets at its rect\u0027s own extent.",
           "type": "number",
@@ -1274,7 +1269,7 @@
         },
         "viewsRate": {
           "$ref": "#/$defs/SdfViewsRate",
-          "description": "The largest spacing of the views pass\u0027s shading samples (SdfViewsRate). Absent shades every pixel.",
+          "description": "How often the views pass shades the tiles whose inputs hold still (SdfViewsRate). Absent shades every tile on every frame.",
           "default": null
         },
         "farProduct": {
@@ -1300,9 +1295,9 @@
           "title": "WorldFarProduct"
         },
         "reflections": {
-          "$ref": "#/$defs/SdfScreenReflections",
-          "description": "The screen-space reflections the world boots tracing in its temporal views (SdfScreenReflections): the square of pixels one mirror ray serves and the steps it may march; a quality preset\u0027s row replaces it. Absent, every view reflects the irradiance volume alone.",
-          "default": null
+          "description": "Whether the world boots tracing screen-space reflections in its temporal views (SdfScreenReflections); a quality preset\u0027s row replaces it. Off, every view reflects the irradiance volume alone.",
+          "type": "boolean",
+          "default": false
         },
         "ambientObscurance": {
           "description": "The screen-space ambient occlusion profile. Omitted or zero in radius or strength gives unit visibility.",
@@ -1354,7 +1349,7 @@
         },
         "surface": {
           "$ref": "#/$defs/SdfSurfaceQuality",
-          "description": "The surface and glass shading sample rates and tap budgets the world boots with (SdfSurfaceQuality); a quality preset\u0027s row replaces it. Absent runs Default.",
+          "description": "The surface shading\u0027s authored look the world boots with (SdfSurfaceQuality); a quality preset\u0027s row replaces it. Absent runs Default.",
           "default": null
         },
         "awaitedWorkShare": {
@@ -1368,6 +1363,11 @@
         "parking": {
           "$ref": "#/$defs/SdfResidencyParking",
           "description": "The residency-parking timings the world boots with (SdfResidencyParking); a quality preset\u0027s row replaces it. Absent runs None.",
+          "default": null
+        },
+        "tolerance": {
+          "$ref": "#/$defs/SdfTolerance",
+          "description": "How far the world\u0027s views may stand from their reference (SdfTolerance): the pixels a surface and a shading edge may sit from their place, the pixels a smooth light term may be shared across and the frames a standing pixel\u0027s shading may wait. The look\u0027s own statement of what it can lose, which a quality table scales (ToleranceScale) or replaces. Absent runs Bound, what the display itself resolves.",
           "default": null
         }
       },
@@ -10899,16 +10899,21 @@
       "title": "WorldFarShadows"
     },
     "SdfViewsRate": {
-      "description": "The largest spacing a view\u0027s shading samples may take, in render pixels. A temporal view that shades in bins decides each 8 by 8 tile together: a tile whose image holds still shades one sample a 2 by 2 cell, the jitter\u0027s phase rotating it through the cell.",
+      "description": "How often a temporal view that shades in bins shades the parts of its image whose inputs hold still. The view decides each 8 by 8 tile of its render extent together. A tile shades on every frame while anything its shading reads has changed since its pixels\u0027 history was gathered: a draw it shows moved, its light changed past LightChange, it shows a picture that changes by itself, glass looks through it, or its history is still gathering. Any other tile holds: it shades whole on one frame in Interval, and between those frames its pixels show the history they gathered, which is the picture shading every frame converges to. While the view moves, a tile holds only where every pixel\u0027s history, reprojected, still shows the pixel\u0027s surface and stays within Detail and Lobe; at their defaults a moving view shades every tile. A document authors the two bounds a moving view holds within; the interval and the light change are the view\u0027s tolerance\u0027s (HoldFrames, LightChange), set on the frame\u0027s settings.",
       "type": [
         "object",
         "null"
       ],
       "properties": {
-        "maxRate": {
-          "description": "Shading samples are at most this many pixels apart along each axis: 1, every pixel, or 2.",
-          "type": "integer",
-          "default": 1
+        "detail": {
+          "description": "While the view moves, the most contrast a pixel\u0027s neighbourhood may show and the pixel still be carried: the range of the brightness of the samples about it over their sum, from 0 to 1. A carried pixel shows its reprojected history without a sample of its own, so what it can lose is the detail about it. Zero, the default, carries no pixel: a moving view shades every tile.",
+          "type": "number",
+          "default": 0
+        },
+        "lobe": {
+          "description": "While the view moves, the most of a material\u0027s narrowest specular lobe the eye may cross over the interval and a pixel of it still be carried: the eye\u0027s travel across the pixel\u0027s ray, as an angle at the pixel\u0027s surface in radians, over the lobe\u0027s roughness; zero or more. Zero, the default, carries a pixel only while the eye stands where it stood, as it does when the view only turns.",
+          "type": "number",
+          "default": 0
         }
       },
       "additionalProperties": false,
@@ -11029,68 +11034,17 @@
       "additionalProperties": false,
       "title": "WorldRenderIndirectBudget"
     },
-    "SdfScreenReflections": {
-      "description": "A device\u0027s screen-space reflections: how finely a temporal view traces its glossy surfaces\u0027 mirror rays through its own picture and how far each may march. A view without them reflects the irradiance volume alone.",
-      "type": [
-        "object",
-        "null"
-      ],
-      "properties": {
-        "cell": {
-          "description": "The edge, in render pixels, of the square one mirror ray serves: 1 traces every glossy pixel, 2 one pixel of each 2 by 2 block a frame, the block\u0027s pixels taking turns and each pixel blending the rays of the blocks about it that stand on its surface.",
-          "type": "integer",
-          "default": 2
-        },
-        "steps": {
-          "description": "The most reads of the reflection\u0027s depth pyramid one ray\u0027s march takes, from 1 through MaxSteps: a ray past its budget answers with the irradiance volume.",
-          "type": "integer",
-          "default": 32
-        }
-      },
-      "additionalProperties": false,
-      "title": "SdfScreenReflections"
-    },
     "SdfSurfaceQuality": {
-      "description": "The surface and glass shading sample rates and tap budgets: the square of render pixels one ambient-occlusion or shadow-penumbra evaluation serves, the taps each evaluation reads, the tightest filter radius a contact shadow hardens to, and the background samples a frosted glass interface blends across its blur circle.",
+      "description": "The surface shading\u0027s authored look: the tightest filter radius a contact shadow hardens to. How many taps an ambient-occlusion or shadow-penumbra evaluation reads, and how many background samples a frosted glass interface blends, are no settings: each is what the view\u0027s tolerance asks of its term (Taps), from the term\u0027s least count through the count that holds one display level. The square of render pixels one evaluation serves is the tolerance\u0027s too (LightCell).",
       "type": [
         "object",
         "null"
       ],
       "properties": {
-        "aoRate": {
-          "description": "The edge, in render pixels, of the square cell one ambient-occlusion evaluation serves (1, 2 or 4).",
-          "type": "integer",
-          "default": 2
-        },
-        "aoSamples": {
-          "description": "The depth-pyramid rays each ambient-occlusion evaluation marches, from MinAoSamples through MaxAoSamples.",
-          "type": "integer",
-          "default": 6
-        },
-        "shadowSearchRate": {
-          "description": "The edge, in render pixels, of the square cell one shadow blocker search serves (1, 2 or 4).",
-          "type": "integer",
-          "default": 2
-        },
-        "shadowSearchTaps": {
-          "description": "The shadow-map samples each blocker search reads, from MinShadowTaps through MaxShadowTaps.",
-          "type": "integer",
-          "default": 8
-        },
-        "shadowFilterTaps": {
-          "description": "The most percentage-closer filter taps a wide penumbra pixel reads, from MinShadowTaps through MaxShadowTaps; narrower penumbrae take fewer.",
-          "type": "integer",
-          "default": 12
-        },
         "shadowContactTexels": {
           "description": "The tightest filter radius, in shadow texels, a contact shadow edge hardens to, within [MinContactTexels, MaxContactTexels].",
           "type": "number",
           "default": 1
-        },
-        "glassFrostTaps": {
-          "description": "The most background samples a frosted glass interface blends across its blur circle, from 1 through MaxGlassFrostTaps.",
-          "type": "integer",
-          "default": 6
         }
       },
       "additionalProperties": false,
@@ -11148,6 +11102,42 @@
       "additionalProperties": false,
       "title": "SdfParticleQuality"
     },
+    "SdfTolerance": {
+      "description": "How far a view\u0027s picture may stand from its reference, the image the view converges to when no decision trades accuracy for work. Every member is in the display\u0027s own units, so one authored value means the same on every device, at every window size and through every nested view: a tolerance is what the display may show wrong, never a count of samples, taps or texels. Each decision that draws a coarser mesh, shades fewer samples or shows an earlier frame\u0027s shading is admitted against its member, and the readings the members derive are the only place those decisions take a number from. The members scale together (Scaled), so a device that cannot afford a look\u0027s tolerances runs them all a share coarser and keeps the look\u0027s balance. Zero in every member is the reference itself. Presentation only.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "form": {
+          "description": "The display pixels a drawn surface may sit from the surface its field describes: a mesh is baked at the coarsest cell under this at its nearest viewer, never finer than BoundPixels, and drawn at the coarsest level whose measured error projects to at most twice it.",
+          "type": "number",
+          "default": 0.5
+        },
+        "edges": {
+          "description": "The display pixels a shading edge (a silhouette, a line, a band of a cel look, a contact shadow) may sit from its place: a view shades one sample to every two of these along each axis and reconstructs the rest over time.",
+          "type": "number",
+          "default": 0.5
+        },
+        "light": {
+          "description": "The display pixels across which a smooth light term may be shared: an ambient-occlusion evaluation, a penumbra\u0027s blocker search and a glossy reflection\u0027s ray each serve a square cell twice this on a side.",
+          "type": "number",
+          "default": 0.5
+        },
+        "value": {
+          "description": "The levels of 255 a pixel\u0027s light may read from the reference\u0027s. A sampled light term reads the taps that keep its estimate within it (Taps), a reflection that could not move its pixel by as much traces no ray (ReflectionLeast), and a pixel whose light changes by more between two samples of one jitter phase, weighed through the display\u0027s exposure, tone curve and encode, restarts its history, its tile shading on every frame until the history is whole.",
+          "type": "number",
+          "default": 1
+        },
+        "lag": {
+          "description": "The frames a pixel whose inputs stand may show shading gathered on an earlier frame.",
+          "type": "number",
+          "default": 1
+        }
+      },
+      "additionalProperties": false,
+      "title": "SdfTolerance"
+    },
     "WorldQualityPreset": {
       "type": [
         "object",
@@ -11161,10 +11151,6 @@
         "ambientOcclusion": {
           "description": "Whether the preset enables ambient occlusion.",
           "type": "boolean"
-        },
-        "renderScale": {
-          "description": "The scalar render-scale ceiling the preset selects.",
-          "type": "number"
         },
         "temporal": {
           "description": "Whether the preset reconstructs the world\u0027s views over time (world.temporal).",
@@ -11252,7 +11238,7 @@
         },
         "viewsRate": {
           "$ref": "#/$defs/SdfViewsRate",
-          "description": "The largest spacing of the views pass\u0027s shading samples (SdfViewsRate). Absent shades every pixel.",
+          "description": "How often the views pass shades the tiles whose inputs hold still (SdfViewsRate). Absent shades every tile on every frame.",
           "default": null
         },
         "nested": {
@@ -11274,13 +11260,13 @@
           "default": null
         },
         "reflections": {
-          "$ref": "#/$defs/SdfScreenReflections",
-          "description": "The screen-space reflections the device traces in its temporal views (SdfScreenReflections): the square of pixels one mirror ray serves and the steps it may march. Absent, every view reflects the irradiance volume alone, where reflections do not pay on the device.",
-          "default": null
+          "description": "Whether the device traces screen-space reflections in its temporal views (SdfScreenReflections); which pixels trace and the square one mirror ray serves are the tolerance\u0027s. Off, every view reflects the irradiance volume alone, where reflections do not pay on the device.",
+          "type": "boolean",
+          "default": false
         },
         "surface": {
           "$ref": "#/$defs/SdfSurfaceQuality",
-          "description": "The surface and glass shading sample rates and tap budgets (SdfSurfaceQuality): reduced-rate ambient occlusion and shadow blocker search cells, penumbra filter taps, contact-hardening floor and glass frost taps. Absent runs Default.",
+          "description": "The surface shading\u0027s authored look (SdfSurfaceQuality): the contact-hardening floor. Absent runs Default.",
           "default": null
         },
         "parking": {
@@ -11292,12 +11278,21 @@
           "$ref": "#/$defs/SdfParticleQuality",
           "description": "The particles a view draws on this device (SdfParticleQuality): how many its emitters generate together and the output pixels a texel of their light spans. Absent runs Default.",
           "default": null
+        },
+        "tolerance": {
+          "$ref": "#/$defs/SdfTolerance",
+          "description": "The tolerances the preset runs in place of the world\u0027s render.tolerance (SdfTolerance), for a table whose balance of form, edges, light and lag differs from the look\u0027s own. Absent runs the world\u0027s.",
+          "default": null
+        },
+        "toleranceScale": {
+          "description": "The share of the tolerances the preset runs (Scaled): one runs them as authored, two runs every member twice as coarse, so a device that cannot afford a look keeps the look\u0027s balance at a coarser whole.",
+          "type": "number",
+          "default": 1
         }
       },
       "required": [
         "shadows",
-        "ambientOcclusion",
-        "renderScale"
+        "ambientOcclusion"
       ],
       "additionalProperties": false,
       "title": "WorldQualityPreset"
@@ -24410,6 +24405,11 @@
             "null"
           ],
           "default": null
+        },
+        "keepVelocity": {
+          "description": "Whether a teleport carries the body\u0027s velocity, in world axes, through the jump; by default a body set down by a teleport arrives at rest, as every arrival does. A glide keeps its velocity anyway.",
+          "type": "boolean",
+          "default": false
         }
       },
       "required": [
@@ -24422,16 +24422,17 @@
       "title": "WorldEffectPoseCell"
     },
     "WorldEffectPose": {
-      "description": "Teleports a world-addressed body to a spawn point or a literal position.",
+      "description": "Teleports a world-addressed body to a spawn point or a literal position. The body arrives at rest unless KeepVelocity carries its velocity, in world axes, through the jump.",
       "properties": {
         "$type": {
           "const": "pose"
         },
         "key": {
           "$ref": "#/$defs/StateChannelRefNonNullable",
-          "description": "A row name or literal key as plain text, or an object identifying a reserved channel, lexical pool field, or static pool field."
+          "description": "The addressed body."
         },
         "spawnPoint": {
+          "description": "The spawn point the body arrives at, or null for a literal pose.",
           "type": [
             "string",
             "null"
@@ -24440,19 +24441,28 @@
         },
         "position": {
           "$ref": "#/$defs/DocumentVector3",
+          "description": "The literal position, in metres, or null for a spawn point.",
           "default": null
         },
         "yawDegrees": {
+          "description": "The literal pose\u0027s yaw, in degrees.",
           "type": "number",
           "default": 0
         },
         "pitchDegrees": {
+          "description": "The literal pose\u0027s pitch, in degrees.",
           "type": "number",
           "default": 0
         },
         "rollDegrees": {
+          "description": "The literal pose\u0027s roll, in degrees.",
           "type": "number",
           "default": 0
+        },
+        "keepVelocity": {
+          "description": "Whether the body keeps its velocity through the jump.",
+          "type": "boolean",
+          "default": false
         }
       },
       "required": [

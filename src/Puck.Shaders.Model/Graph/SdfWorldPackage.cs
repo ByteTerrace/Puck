@@ -466,6 +466,9 @@ public static partial class SdfWorldPackage {
     /// kernel interface adds (<c>SdfKernelInterfaces</c>), bound only by the passes that read them.</summary>
     public static IReadOnlyList<ShaderInterfaceMember> Values { get; } = [
         Value(name: ViewsRate, type: ShaderValueType.Uint4),
+        Value(name: ViewsRateBounds, type: ShaderValueType.Float4),
+        Value(name: ViewsRateTone, type: ShaderValueType.Float4),
+        Value(name: ViewsRateToe, type: ShaderValueType.Float),
         Value(name: IndirectSources, type: ShaderValueType.Uint),
         Value(name: IndirectSourceGains, type: ShaderValueType.Float4),
         Value(name: IndirectApply, type: ShaderValueType.Float4),
@@ -565,7 +568,7 @@ public static partial class SdfWorldPackage {
         Value(name: ScreenStandby, type: ShaderValueType.Float4),
         Value(name: GeometryOnly, type: ShaderValueType.Uint),
         Value(name: ScreenReflections, type: ShaderValueType.Uint),
-        Value(name: ReflectionSteps, type: ShaderValueType.Uint),
+        Value(name: ReflectionLeast, type: ShaderValueType.Float),
         Value(name: ScreenFidelity, type: ShaderValueType.Float),
         ShaderInterfaceMember.Value(group: ShaderInterfaceGroup.Pass, length: ScreenSourceCount, name: ScreenWindows, type: ShaderValueType.Float4),
         Value(name: StampFade, type: ShaderValueType.Float3),

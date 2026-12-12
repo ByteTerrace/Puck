@@ -379,15 +379,10 @@ shows the shape of the cost, not its size.
 `resolve` adds about 3 ms and `composite` about 1 ms at every shot. Switching
 whole gallery modules off live (`gallery.module <name> off`) moves the world
 node by at most about 2 ms, so the cost is the pipeline's fixed per-pixel work,
-not content. The code sites, from the kernels: four passes re-read the
-full-resolution visibility buffer (surface writes it, views-filter loads a 16 by
-16 tile per 8 by 8 group, views re-reads it per pixel, resolve loads a 12 by 12
-tile); views walks the lights per pixel after a flat per-tile cull; resolve's
-8-phase window and tile load are rebuilt
-([temporal reconstruction](../rendering/sdf/handbook/frame-rendering.md#temporal-reconstruction))
-and unread since. The [frame budget](frame-budget.md) holds the design and its
-steps. A fused views and filter pass is
-[rejected](../decisions/rendering.md#a-still-tile-shades-at-a-quarter-rate).
+not content. The [frame budget](frame-budget.md) tracks the cost of reading
+visibility, compacting render tiles, walking the lights and resolving the
+picture at output resolution. A fused views and filter pass is
+[rejected](../decisions/rendering.md#a-tile-whose-inputs-stand-shades-one-frame-in-four).
 
 **The Steam Machine's gallery frame.** Its preset runs dynamic resolution
 beneath a 0.87 ceiling, so the `gallery-quick` route's median is the period in
@@ -397,9 +392,10 @@ period. [The frame budget](frame-budget.md#open-steps)'s steps 9 to 16 hold
 every lead with its check; the next session can act from them. In order of
 size:
 
-- Shading at full rate while the camera moves: views and its filter are 5 to
-  7 ms in every world measured, and the quarter rate opens only for a still
-  tile (step 14 has the still case).
+- The held share: while the view moves, whatever its `detail` and `lobe`
+  carry ([a held tile in motion](frame-budget.md#a-held-tile-in-motion),
+  unread on any device), and at rest whatever the cause rows leave. Compare
+  it with the night arcade at rest (step 14).
 - The level-3 mirror's view (step 13): a second render of the atrium, not an
   over-render; two cuts at it measured nothing.
 - The shadows (step 15): 0.3 to 1.2 ms a frame, spread over each drawing's
@@ -414,39 +410,16 @@ Choices open with the owner. Put each to the owner before building it; the
 first is ruled and the rest are undecided:
 
 1. **Shading while the camera moves, and the view atlas (the lead's ruling;
-   the owner left the choice to the lead).** Both go ahead, in the order
-   below, because neither alone reaches
-   [the campaign's goal](wave.md#this-session-the-performance-campaign): at
-   its ceiling the rate removes three quarters of the views pass and little
-   of its filter, and the atlas removes recording, not pixels.
-   - *The premise was wrong.* The kernels do not shut the quarter rate when
-     the camera moves: the resolve marks a moving pixel smooth once its
-     history has accumulated weight (`result.smooth` in
-     `sdf-resolve.comp.hlsl`), the survey reprojects every pixel through the
-     preceding view (`sdfViewsRateReprojectsSmooth`), and "unmoved" is the
-     draw's, never the camera's (`sdfMeshDrawUnmoved`). What is narrow is the
-     mark's test: it demands a nearly flat picture, because a cell's three
-     unshaded pixels are copies of its one sample and the resolve counts all
-     four as samples.
-   - *First, the reading.* The benchmark's `work` rows give the share of a
-     view's tiles in the quarter bins while each route moves, on every
-     machine; a kernel reload that opens every surveyed tile gives the most
-     any rate design can save. Nothing is built on a share nobody has read.
-   - *Then the exact parts,* which pay whatever the reading says: the tile's
-     verdict computed once and not on each of 64 lanes, counters naming the
-     gate that closed a tile, and the three look constants (the light change
-     a tile tolerates, the detail it may hold while its history is resampled,
-     the narrowest lobe it reuses) as authored fields of `viewsRate` with
-     neutral defaults.
-   - *Then the look-changing steps,* each judged by presented bursts on both
-     backends: a copy carries no weight in the resolve, so an unshaded pixel
-     keeps its own history; the mark means the fresh samples agreed with the
-     history within the authored bound; the neighbour gate compares what the
-     edge search compares; the shaded pixel's rotation meets every jitter
-     phase; the per-tile full-rate turn goes.
-   - *Then the filter per shaded sample:* one tiles pass decides the verdict
-     and bins both the filter and views, so the filter's window, lists and
-     barriers fall with the rate too.
+   the owner left the choice to the lead).** Both go ahead because the rate
+   saves work per pixel and the atlas saves work per view.
+   - *Shading while moving* [compiles and has not
+     run](frame-budget.md#a-held-tile-in-motion): a moving view holds the
+     tiles its authored bounds let it carry. Its checks follow the still
+     view's [route and presented-picture
+     checks](frame-budget.md#the-views-pass-holds-the-tiles-whose-inputs-stand),
+     since it stands on the same hold rule. The [rate
+     decision](../decisions/rendering.md#a-tile-whose-inputs-stand-shades-one-frame-in-four)
+     applies to plain and programmed tiles alike.
    - *The view atlas* ([frame budget](frame-budget.md#the-frames-architecture-what-is-left),
      item 6) is built beside these on the frame thread's track, for the hub
      of portals: each pass kind dispatches once over every view of a
@@ -1851,7 +1824,7 @@ says how one is reproduced and profiled.
   cost while baking, and a player's cost where a channel ships no cache. What
   is left to cut is [the churn list](engine-job-system.md#defects-beside-the-build)'s cold-bake entry.
 - [high] Every view renders every frame while a bake's draws are pending
-  (`SdfWorldResidency.IsUnchanged` answers false on
+  (`SdfWorldPasses.IsUnchanged` answers false on
   `SdfMeshPathBake.DrawsPending`). Let a still view stand while the bake runs,
   uploading without rendering (`SdfWorldTables.BindsBackgroundWork`), and
   measure the frame while baking.
@@ -2712,14 +2685,6 @@ step 7 is this packet.
   nothing at a third of a 1 m grid around a flat-crown tree, can read the
   floor 6 m below, and reports exits through other solids: check its
   projection and bracketing against the Superellipsoid's lower-bound field.
-- [medium] The Superellipsoid's field (`SdfFieldEvaluator`, `mapCore`) is a
-  loose lower bound far away, and no cull certificate
-  (`SdfFieldEvaluator.TryLocalCertificate`) covers it: take a maximum with the
-  bounding sphere's distance, once, in `SdfFieldFormulas`.
-- A ground snap brackets a field collider's push by halving the reach
-  (`FixedSupportDistance.FieldProbes`): a directed certified descent,
-  `CertifiedFieldSweep` carried as an `ICertifiedSweepQuery` the World
-  supplies.
 - [low] Relieved instances are never culled from `WorldSolidField`:
   `NoiseDisplace` has no reach certificate (`TryCertifyInstance`).
 - [low] The Moth creeps 0.04 m in x over 3,000 ticks at the rim, cause
@@ -2785,22 +2750,40 @@ left worse, then the buried terrain masses' colliders.
   The next steps are to count the quotients each shape's box rule takes
   (a constant divisor could be a product by its reciprocal, widened by the
   raw the point walk's rounding can reach), and to ask fewer bounds walks
-  a step.
+  a step. A walk whose box holds a point the field has read inside is now
+  skipped (`FieldInteriorWitnesses`); the moon has not been counted since.
 - [low] A headless World grants one peer slot, so contact under many bodies
   cannot be measured through `puck_world_start`: let it admit a crowd.
 - Bake-side causes are [rendering](rendering.md)'s: a long thin member baking
   at the union's capped lattice, sharp-edge rounding of a tenth of a cell, the
   Moth's interpenetrating meshes.
-- [medium] **A walker beside relieved rock.** A body apart from every piece of
-  a field collider is proved clear without a solve (`FixedFieldPartition`), and
-  Ambertide blocks the cells beside its rock, so its motion is 5 to 10 ms a
-  tick for seven to twenty walkers (0.7 ms an advance on its relieved ground,
-  85 field samples each). A body that does stand in contact reach of a
-  relieved piece still pays the whole solve: one gleaner passing 0.3 m from
-  four columns of a 288-column creation spends 383 field samples and 4.6
-  unproved queries an advance, each sample walking about 120 instructions of
-  its region's tape. It is this packet's cost for relieved ground, met from
-  the side.
+- [high] **A walker on relieved ground solves its whole field every query.**
+  Ambertide's motion step is its walkers' ground (`shore-ground`, soft blends
+  under a relief, so its partition holds no exact piece and every query near
+  the flats runs the certified solve), not its rock, which narrows to nothing
+  as often as the ground is solved. Counted over the army and fords chapters of
+  `ambertide-match` (ticks 1400 to 2300, headless): an advance runs 2.2 field
+  queries, 34 samples of about 34 region-tape instructions each, and 4.4 bounds
+  walks of about 87 interval instructions each, once interior witnesses
+  refuse the walks that could only fail, a ground snap reads its descent
+  along a ray (`FixedSupportDistance`: 2.3 field queries a snap, against nine
+  solves when it halved the reach), and the Superellipsoid reads the greater
+  of its gauge and its box's distance (`SdfFieldFormulas.Superellipsoid`), so
+  far shapes leave the region tapes. Strikes, mounts, navigation
+  and flow fields read as nothing and the rules as a sixteenth. A still body
+  costs nothing (300 ticks of a standing army: no advance, no sample). What
+  is left, heaviest first:
+  - the resting body's two clearance walks a solve that fail by the bounds'
+    looseness, not by solid in the box (the box bottom sits at the surface,
+    so no interior point lies in it): about 3.6 of the 8 walks an advance;
+  - the kernels' relief masks still read every region of every mask
+    (`sdfMaskProduct`): the fixed-point readers pass a region whose
+    certificate puts the query past its band's end
+    (`ReliefRegionFixed.Far`), the kernels and the wide reader do not;
+  - the superellipsoid offers the kernels' part cull no bounding sphere
+    (`SdfProgram.TryGetLocalBound`): its field now reads at least the
+    distance to its radii's box, so the box's half-diagonal bounds it once
+    the float box distance's rounding is proved against it.
 
 ### Rigid bodies and physics
 
@@ -2827,6 +2810,15 @@ lifecycle lows as one pass.
   parallel rigid solve, never a second solver. Check: a two-body hinge and a
   chain of eight hold their anchor error under a bound, the replay hash holds
   across two runs, and a chain at rest parks as one island.
+- [medium] A move fork cuts its jobs by each partition's measured move
+  (`KitPartitionRun.PlanByCost`, `PartitionRuns.CutByWeight` at
+  `PartitionRuns.PayingTicks`), but a partition is still a fixed run of 32
+  step bodies along the curve (`KitPartitionSlots`, also the body hash
+  segment and the slot-notes partition), so Ambertide's seventy bodies fork
+  three ways at most however their cost falls. Cutting the partitions
+  themselves by cost needs the hash segments and slot notes kept apart from
+  them first. The plan and steer phases still fork by a body count
+  (`KitForkBodies`); weigh them by their measured cost as the move is.
 - [low] A non-rigid sleeper wakes on every `ContactFieldVersion` move
   (`WorldBody.TryDeferSleepingAdvance`); no live world enables non-rigid sleep.
 - Lifecycle lows, read from source: a rigid kit with a motion cadence is
@@ -3025,7 +3017,7 @@ lead's presented striped-neck check is listed under
   (`wonderland-room`, `view.override camera look 8.8 1.6 33.5 1.4 0.9 28`),
   gone with `world.shadows off`: the same cause as the session cut lab's
   streaks, a receiver's plane and clearance carried through the ceiling over
-  it, which `sdfMeshShadowBuildReceiver` withholds from a receiver under a
+  it, which `sdfMeshShadowApplyPlane` withholds from a receiver under a
   separate surface. Confirm both views settled on D3D12 and Vulkan.
 
 ### Water
@@ -4441,10 +4433,6 @@ duplicate is fixed when found; this packet holds one only between waves. A
 - The addon wire decodes a placement by hand (`WorldAddonMutationDecoder`), a
   second reader of the shapes `WorldModelShape` describes: one reader driven by
   the model table, keeping the decoder's strictness.
-- `DirectXGpuMappedBuffer` and `VulkanGpuMappedBuffer` each keep a chunk table,
-  all-or-none placement and a revoke loop (arithmetic already shared,
-  `GpuMappedChunks`): one generic chunk table in `Puck.Abstractions`, done in
-  the window that first boots the Vulkan path.
 - Two tables name the member an `sdf.world` pass binds a fragment version at
   (`SdfWorldPassRecorder.ReadMemberOf`/`WrittenMemberOf`,
   `SdfHistoryPorts`): one table beside the fragment declarations in

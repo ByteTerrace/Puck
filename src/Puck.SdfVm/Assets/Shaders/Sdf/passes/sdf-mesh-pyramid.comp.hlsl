@@ -112,7 +112,8 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 lane : SV_GroupThreadID, uint3
 
     sdfMeshPyramidRW.GetDimensions(words, stride);
 
-    uint levels = sdfMeshPyramidLevelsWithin(dims, words);
+    SdfMeshPyramidLayout layout = sdfMeshPyramidLayout(dims, words);
+    uint levels = layout.levels;
     // The occlusion's pattern step (sdfMeshPattern), which turns each level's choice of child.
     uint step = (passGroup.historyFrames & 7u);
     bool inside = all(id.xy < sdfMeshPyramidExtent(dims, 1u));
@@ -127,7 +128,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 lane : SV_GroupThreadID, uint3
 
         [loop]
         for (uint level = 1u; (level <= levels); level++) {
-            uint word = sdfMeshPyramidWord(dims, level, block);
+            uint word = sdfMeshPyramidWord(layout, level, block);
 
             sdfMeshPyramidRW[word] = t;
             sdfMeshPyramidRW[word + 1u] = at;

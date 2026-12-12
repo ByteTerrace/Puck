@@ -1,5 +1,7 @@
 using System.Numerics;
 
+using Puck.Abstractions.Memory;
+using Puck.Hosting.Jobs;
 using Puck.Testing;
 using Xunit;
 
@@ -9,7 +11,8 @@ public sealed partial class SdfMeshPathBakeLawTests {
     [Fact]
     public void StoredStagesResumeWithoutChangingTheLandedMesh() {
         using var scratch = new TemporaryDirectory(prefix: "puck-bake-checkpoints-");
-        var store = new SdfMeshStore(directory: scratch.PathOf(name: "meshes"));
+        var account = new MemoryAccount(availablePhysicalBytes: static () => 8L << 30, installedPhysicalBytes: 16L << 30, reclaim: static () => { });
+        var store = new SdfMeshStore(directory: scratch.PathOf(name: "meshes")) { Account = account };
         var kernels = SdfKernelSet.Kernels.Select(kernel => new ReadOnlyMemory<byte>([((byte)kernel)])).ToArray();
         var identity = SdfMeshStore.IdentityOf(new SdfKernelSet(kernels));
         Shape[] shapes = [
@@ -33,6 +36,8 @@ public sealed partial class SdfMeshPathBakeLawTests {
             Assert.True(bake.TryLandedMesh(selector: -1, out _), bake.Describe());
             // A stage's checkpoints and samples are written beside the bake, on the store's writer.
             Assert.True(SdfMeshStore.WaitForWrites(TimeSpan.FromSeconds(30)));
+            var host = account.ReadAdmission(PhysicalMemory.Host);
+            Assert.Equal((0L, 0L), (host.AuthoringHeld, host.AuthoringPromised));
             return (dispatches, bake.Describe());
         }
 

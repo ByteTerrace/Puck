@@ -16,14 +16,46 @@ public sealed partial class WorldRenderSettings {
     private bool m_ambientOcclusion;
     private bool m_rayQueries;
     private WorldDistantShadows? m_distantShadows;
+    private SdfTolerance? m_tolerance;
+    private float m_toleranceScale = 1f;
+    private bool m_reference;
+    /// <summary>The tolerances the session's views run in place of the world's <c>render.tolerance</c>: a quality
+    /// table's row, or a member <c>world.tolerance</c> set live. Absent runs the world's.</summary>
+    public SdfTolerance? Tolerance { get => m_tolerance; set { m_tolerance = value; m_revision++; } }
+    /// <summary>The share of the tolerances the presenting device runs (a quality table's <c>toleranceScale</c>,
+    /// <c>world.tolerance scale</c>): one runs them as authored, two runs every member twice as coarse.</summary>
+    public float ToleranceScale { get => m_toleranceScale; set { m_toleranceScale = value; m_revision++; } }
+    /// <summary>Whether the session's views render their reference (<c>world.tolerance reference</c>): every tolerance at
+    /// zero, whatever <see cref="Tolerance"/> and <see cref="ToleranceScale"/> hold, so a capture taken while it is on is
+    /// what a capture taken while it is off is measured against. A session lever: no document or table sets it.</summary>
+    public bool Reference { get => m_reference; set { m_reference = value; m_revision++; } }
+    /// <summary>Returns the tolerances the session's frames of a world are drawn under: the session's own
+    /// (<see cref="Tolerance"/>) or else the world's <c>render.tolerance</c>, at <see cref="ToleranceScale"/>, or
+    /// <see cref="SdfTolerance.Reference"/> while <see cref="Reference"/> is on.</summary>
+    /// <param name="render">The world's render settings.</param>
+    /// <returns>The tolerances.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="render"/> is <see langword="null"/>.</exception>
+    public SdfTolerance ToleranceOf(WorldRenderDefaults render) {
+        ArgumentNullException.ThrowIfNull(argument: render);
+
+        return (m_reference ? SdfTolerance.Reference : (m_tolerance ?? render.Tolerance ?? SdfTolerance.Bound).Scaled(scale: m_toleranceScale));
+    }
     private SdfViewsRate? m_viewsRate;
-    /// <summary>The view shading rate selected by the active quality table.</summary>
+    /// <summary>The bounds the views decide their tiles' holds within, selected by the active quality table.</summary>
     public SdfViewsRate? ViewsRate { get => m_viewsRate; set { m_viewsRate = value; m_revision++; } }
-    private SdfScreenReflections? m_reflections;
-    /// <summary>The screen-space reflections the session's temporal views trace (<see cref="Puck.SdfVm.SdfFrameSettings.Reflections"/>),
-    /// or <see langword="null"/> for none. Boots at <c>render.reflections</c>; a quality preset's row (the device table) and
-    /// the <c>world.reflections</c> verb move it live.</summary>
-    public SdfScreenReflections? Reflections { get => m_reflections; set { m_reflections = value; m_revision++; } }
+    /// <summary>Returns how the session's frames of a world hold their tiles: <see cref="ViewsRate"/> at the interval and
+    /// the light change the tolerance admits (<see cref="SdfViewsRate.Under"/>), or <see langword="null"/>, every tile on
+    /// every frame, while the views render their reference.</summary>
+    /// <param name="render">The world's render settings.</param>
+    /// <returns>The rate, or <see langword="null"/>.</returns>
+    public SdfViewsRate? HeldRate(WorldRenderDefaults render) => (m_reference
+        ? null
+        : (m_viewsRate ?? SdfViewsRate.Full).Under(tolerance: ToleranceOf(render: render)));
+    private bool m_reflections;
+    /// <summary>Whether the session's temporal views trace screen-space reflections
+    /// (<see cref="Puck.SdfVm.SdfFrameSettings.Reflections"/>). Boots at <c>render.reflections</c>; a quality preset's row
+    /// (the device table) and the <c>world.reflections</c> verb move it live.</summary>
+    public bool Reflections { get => m_reflections; set { m_reflections = value; m_revision++; } }
     private SdfSurfaceQuality? m_surfaceQuality;
     /// <summary>The surface and glass shading sample rates and tap budgets (<see cref="Puck.SdfVm.SdfFrameSettings.SurfaceQuality"/>),
     /// or <see langword="null"/> for <see cref="SdfSurfaceQuality.Default"/>. Boots at <c>render.surface</c>; a quality
@@ -48,7 +80,6 @@ public sealed partial class WorldRenderSettings {
     private bool m_dynamicResolution;
     private SdfIndirectTier m_indirectTier;
     private float? m_exposurePin;
-    private float m_renderScale;
     private int m_revision;
     private ShadowTier m_shadows;
     private Client.WorldShadowSettings m_shadowSlots;
@@ -73,7 +104,6 @@ public sealed partial class WorldRenderSettings {
         Shadows = defaults.Shadows;
         ShadowSlots = Client.WorldShadowSettings.From(render: defaults);
         AmbientOcclusion = defaults.AmbientOcclusion;
-        RenderScale = defaults.RenderScale;
         UpscaleSharpness = defaults.UpscaleSharpness;
         Temporal = defaults.Temporal;
         SkyQuality = defaults.SkyQuality;
@@ -207,16 +237,18 @@ public sealed partial class WorldRenderSettings {
     public bool DynamicResolution { get => m_dynamicResolution; set { m_dynamicResolution = value; m_revision++; } }
     /// <summary>Gets the render-scale ceiling each of the world's own views is allocated at: <see cref="RenderScale"/>,
     /// except that a scale quantized to native is lowered to the three-quarter tier while
-    /// <see cref="DynamicResolution"/> is on, since a view at a native ceiling reconstructs nothing and has no grid to move.</summary>
-    public float RenderCeiling => ((m_dynamicResolution && (RenderGraphExtent.Quantize(fraction: m_renderScale) >= 1d))
+    /// <see cref="DynamicResolution"/> is on, since a view at a native ceiling reconstructs nothing and has no grid to move.
+    /// One while the views render their reference (<see cref="Reference"/>).</summary>
+    public float RenderCeiling => (m_reference ? 1f : ((m_dynamicResolution && (RenderGraphExtent.Quantize(fraction: RenderScale) >= 1d))
         ? WorldRenderScaleTiers.Scale(tier: WorldRenderScaleTier.ThreeQuarter)
-        : m_renderScale);
-    /// <summary>The engine-wide internal render-scale fraction, applied to every player view's
-    /// <see cref="Puck.SdfVm.SdfViewSnapshot.RenderScale"/> each frame. Named tiers initialize it, while
-    /// <c>world.render-scale</c> also accepts a live numeric fraction/percentage for performance sweeps. Native 1.0 is
-    /// the bit-exact fast path; lower values use the compositor reconstruction selected by
+        : RenderScale));
+    /// <summary>Gets the engine-wide internal render-scale fraction, applied to every player view's
+    /// <see cref="Puck.SdfVm.SdfViewSnapshot.RenderScale"/> each frame: the grid the tolerance's edges admit
+    /// (<see cref="SdfTolerance.Grid"/> of <see cref="ToleranceOf"/> for the world the session last read), so it has no
+    /// setting of its own; <c>world.render-scale</c> with a fraction sets the edges it follows from. Native 1.0 is the
+    /// bit-exact fast path; lower values use the compositor reconstruction selected by
     /// <see cref="UpscaleSharpness"/>.</summary>
-    public float RenderScale { get => m_renderScale; set { m_renderScale = value; m_revision++; } }
+    public float RenderScale => ToleranceOf(render: (m_resolutionDefinition?.Render ?? WorldRenderDefaults.Absent)).Grid;
     /// <summary>A monotonic counter advanced by every lever write — the cheap watch the editor HUD keys its
     /// live-session-act tag and drift refresh on (no per-frame drift recompute).</summary>
     public int Revision => unchecked((m_revision + SkyLayers.Revision));

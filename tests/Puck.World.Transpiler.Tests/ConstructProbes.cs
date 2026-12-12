@@ -421,7 +421,7 @@ internal static class ConstructProbes {
                     }
                 }
 
-                workflow wf undo({ rows ["flag"] depth: 2 }) {
+                workflow wf undo({ rows ["flag"] depth: 2 }) until flag > 0 {
                     step first {
                         flag = 1
                     }

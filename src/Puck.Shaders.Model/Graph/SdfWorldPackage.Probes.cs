@@ -3,8 +3,24 @@ using Puck.Hosting;
 namespace Puck.Shaders;
 
 public static partial class SdfWorldPackage {
-    /// <summary>The shading sample spacing, classification tile edge and history output dimensions in pixels.</summary>
+    /// <summary>The frames between two shadings of a held tile (<c>SdfViewsRate.Interval</c>); one in a pass that binds
+    /// the rate tiles (<see cref="Parts.RateTiles"/>, or the decisions the bins pass copies from them) and zero in any
+    /// other; and the output extent of the history a pass reads, in pixels, zero in a pass that reads none.</summary>
     public const string ViewsRate = "viewsRate";
+    /// <summary>The bounds a pixel's history stands within. First the levels of 255 its light may move on the display
+    /// before it restarts (<c>SdfTolerance.Value</c>), which the resolve reads through the display's curve
+    /// (<see cref="ViewsRateTone"/>); zero in a view that holds no tile, which restarts by the share in the last
+    /// component instead. Then, for a view that moved, the most detail a carried pixel may show
+    /// (<c>SdfViewsRate.Detail</c>) and the most of a material's lobe the eye may cross (<c>SdfViewsRate.Lobe</c>), both
+    /// zero in a view that holds no tile. Last the relative change of light that stands where no display value applies
+    /// (<c>SdfViewsRate.LightChange</c>): a carried pixel's agreement with its history, and every restart of a view that
+    /// holds no tile.</summary>
+    public const string ViewsRateBounds = "viewsRateBounds";
+    /// <summary>The display's curve as the resolve reads it to weigh a change of light in levels: the tone curve's peak,
+    /// contrast, linear start and linear length (<c>float4</c>, <c>SdfToneCurve</c>); a zero peak applies no curve.</summary>
+    public const string ViewsRateTone = "viewsRateTone";
+    /// <summary>The toe power of <see cref="ViewsRateTone"/> (<c>float</c>).</summary>
+    public const string ViewsRateToe = "viewsRateToe";
     /// <summary>The probe lookup's records as views reads them: <see cref="ViewsProbeWords"/> words a cell of
     /// <see cref="ViewsProbeRate"/> by <see cref="ViewsProbeRate"/> render-extent pixels. Each cell holds a record of
     /// <see cref="ViewsProbeRecordWords"/> words, addressed by cell like the visibility record by pixel, then its share

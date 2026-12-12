@@ -25,7 +25,7 @@ public readonly struct RenderGraphFrameSamples {
     public bool TrySample(string producer, out nint view) {
         view = 0;
         return (m_reads?.IndexOf(producer) is >= 0 and var index) &&
-            m_reads.TrySample(index, in m_latch, m_leases, out view);
+            m_reads.TrySample(index, in m_latch, m_leases, out view, out _);
     }
 }
 
@@ -262,6 +262,11 @@ public interface IRenderGraphPackageEmitter : IRenderGraphPackageRecorder {
     /// block, which the instance uploaded when the decision returned, no external reads and no leases to take.</summary>
     /// <param name="recording">The frame's command buffer, begun, with the pass's planned barriers recorded.</param>
     void Emit(in RenderGraphPackageRecording recording);
+    /// <summary>Gets whether an emission that drew records into a command list of its own, which a lane begins, records
+    /// and ends beside the instance's other lanes, rather than in a run the instance's passes share. An instance with
+    /// such an emission joins no other instance's run, and the runtime may hand the instances before it to the queue
+    /// while it records. The default keeps the emission in its ordinary run.</summary>
+    bool EmitsApart => false;
     RenderGraphPackageOutcome IRenderGraphPackageRecorder.Record(in RenderGraphPackageRecording recording) {
         var outcome = Decide(recording: in recording);
 
@@ -658,7 +663,9 @@ public sealed class RenderGraphPackageRecorders(GpuRegionCopyPass? regionCopy = 
     public bool TryFindUnserved(ShaderPipelinePlan plan, [NotNullWhen(returnValue: true)] out ShaderPipelinePlannedPass? pass) {
         ArgumentNullException.ThrowIfNull(argument: plan);
 
-        foreach (var planned in plan.Passes) {
+        for (var index = 0; index < plan.Passes.Count; index++) {
+            var planned = plan.Passes[index];
+
             if (
                 (planned.Package is { } step) &&
                 !Serves(package: step.Package)

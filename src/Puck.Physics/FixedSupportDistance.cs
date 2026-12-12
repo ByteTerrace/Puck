@@ -15,15 +15,21 @@ namespace Puck.Physics;
 /// Newton step from below on a convex function: it never passes the first touching descent, it reaches a flat face's in
 /// one step, and it closes on a rounded edge's or a sphere's in a few. A collider the padded query does not reach, or
 /// whose separation does not fall along the descent, is never met within the reach.</para>
-/// <para><b>Field colliders.</b> A field's solid is not convex and its solve measures no separation along a direction,
-/// so a field collider's first push is bracketed by halving the reach against that collider's push alone, to within the
-/// reach over <c>2^</c><see cref="FieldProbes"/>.</para>
+/// <para><b>Field colliders.</b> A field's solid is not convex, so its nearest surface need not lie along the descent
+/// (a wall beside a body is nearer than the ground under it). The descent is read along the descent instead: a ray from
+/// the volume's lowest core point down the reach crosses the surface at <c>t</c>, where the field measures the normal
+/// <c>n</c>, and the plane through that crossing stands a sphere of the core's radius plus the skin, <c>ρ</c>, off it at
+/// the descent <c>t − ρ / (n · up)</c>, exact for a plane. Then the solve with its skin padded by the remaining reach
+/// measures the whole volume's separation there (a rise beside the axis included) and closes it by the convex rule's
+/// Newton steps, at most <see cref="FieldRefines"/>, each stopping once the step is inside the solve's own bracket. A ray
+/// that meets nothing proposes the full reach, where the same steps find the support or none.</para>
 /// <para>Either way the answer only proposes where the body lands: the caller's landing sweep proves the support and
 /// decides whether the body stands on it.</para>
 /// </remarks>
 public static class FixedSupportDistance {
-    /// <summary>The halvings a field collider's bracket spends.</summary>
-    public const int FieldProbes = 8;
+    /// <summary>The most padded solves a field collider's descent spends after its ray: a plane takes one, which confirms
+    /// the ray's descent, and a curved or stepped surface closes within this.</summary>
+    public const int FieldRefines = 3;
     /// <summary>The most Newton steps one convex collider spends: a flat face takes one and a confirming query, and a
     /// curved feature converges well within this.</summary>
     public const int ConvexSteps = 16;
@@ -33,7 +39,13 @@ public static class FixedSupportDistance {
     // The rounding a padded query carries: the reach is padded by this, so a collider exactly the reach away is still
     // measured.
     private static readonly FixedQ4816 PaddingSlack = FixedQ4816.FromRawBits(value: 4L);
-    private static readonly FixedQ4816 Two = FixedQ4816.FromInteger(value: 2L);
+    // The least rate, n · up, at which a field surface's separation is read as falling along the descent: a face
+    // steeper than about 75° is a wall beside the body, not ground under it.
+    private static readonly FixedQ4816 MinimumRate = FixedQ4816.FromRawBits(value: (FixedQ4816.One.Value / 4L));
+    // The ray runs past the reach by the standoff over MinimumRate, where the steepest ground it reads still stands it.
+    private static readonly FixedQ4816 FieldRayReach = FixedQ4816.FromInteger(value: 4L);
+    // A field step this short has converged: the solve's own contact bracket, 32 raws.
+    private static readonly FixedQ4816 Bracket = FixedQ4816.FromRawBits(value: 32L);
 
     /// <summary>Finds the least descent along <paramref name="up"/>, within <paramref name="reach"/>, at which a body
     /// volume first comes within <paramref name="skin"/> of a collider.</summary>
@@ -69,7 +81,7 @@ public static class FixedSupportDistance {
                         reach: reach, skin: skin, up: in up, volume: in volume);
                 }
             default: {
-                    return TryBracket(collider: in collider, descent: out descent, orientation: in orientation, position: position,
+                    return TryFieldDescent(collider: in collider, descent: out descent, orientation: in orientation, position: position,
                         reach: reach, skin: skin, up: in up, volume: in volume);
                 }
         }
@@ -134,33 +146,80 @@ public static class FixedSupportDistance {
         }
         return true;
     }
-    // A field collider's first push, bracketed against that collider alone: see the type's remarks.
-    private static bool TryBracket(in FixedStaticCollider collider, FixedVector3 position, in FixedQuaternion orientation,
+    // A field collider's first push, read along the descent and closed by the convex rule: see the type's remarks.
+    private static bool TryFieldDescent(in FixedStaticCollider collider, FixedVector3 position, in FixedQuaternion orientation,
         in FixedBodyColliderVolume volume, FixedQ4816 skin, in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent) {
-        descent = reach;
-        if (!Pushes(collider: in collider, descent: reach, orientation: in orientation, position: position, skin: skin, up: in up, volume: in volume)) {
-            return false;
+        descent = FixedQ4816.Zero;
+
+        // The ray leaves the core's lower end, a core sphere of the volume's radius, or a box's or an ellipsoid's lowest
+        // point, which stands the skin alone off the plane it meets.
+        FixedVector3 origin;
+        FixedQ4816 standoff;
+
+        if (volume.Kind is FixedBodyColliderKind.Sphere or FixedBodyColliderKind.Capsule) {
+            var (start, end) = FixedDynamicBodyContacts.Segment(orientation: orientation, position: position, volume: in volume);
+
+            origin = ((FixedVector3.Dot(left: start, right: up) <= FixedVector3.Dot(left: end, right: up)) ? start : end);
+            standoff = (volume.Radius + skin);
+        } else {
+            origin = (position + FixedRigidWitness.Anchor(centerOffset: FixedVector3.Zero, orientation: orientation, volume: volume, worldDirection: -up));
+            standoff = skin;
         }
-        var clear = FixedQ4816.Zero;
 
-        for (var probe = 0; (probe < FieldProbes); probe++) {
-            var middle = ((clear + descent) / Two);
+        // A plane at most as steep as MinimumRate meets the ray up to its standoff over that rate past the descent.
+        var proposed = reach;
 
-            if (Pushes(collider: in collider, descent: middle, orientation: in orientation, position: position, skin: skin, up: in up, volume: in volume)) {
-                descent = middle;
-            } else {
-                clear = middle;
-            }
+        switch (FixedFieldColliderContact.Cast(collider: in collider, distance: out var crossing, maxDistance: (reach + (standoff * FieldRayReach)),
+            normal: out var normal, origin: origin, unitDirection: -up)) {
+            case FixedFieldCastOutcome.Inside: {
+                    proposed = FixedQ4816.Zero;
+                    break;
+                }
+            case FixedFieldCastOutcome.Hit: {
+                    var rate = FixedVector3.Dot(left: normal, right: up);
+
+                    proposed = (crossing - ((rate >= MinimumRate) ? (standoff / rate) : standoff));
+                    break;
+                }
         }
-        return true;
 
-        static bool Pushes(in FixedStaticCollider collider, FixedVector3 position, in FixedQuaternion orientation,
-            in FixedBodyColliderVolume volume, FixedQ4816 skin, in FixedVector3 up, FixedQ4816 descent) {
-            var pushes = collider.TryGetPush(orientation: in orientation, position: (position - (up * descent)), push: out _,
-                skin: skin, uncertain: out _, volume: in volume);
+        proposed = FixedQ4816.Clamp(maximum: reach, minimum: FixedQ4816.Zero, value: proposed);
+
+        for (var step = 0; (step < FieldRefines); step++) {
+            var padded = ((skin + (reach - proposed)) + PaddingSlack);
+            var pushes = collider.TryGetPush(orientation: in orientation, position: (position - (up * proposed)), push: out var push,
+                skin: padded, uncertain: out _, volume: in volume);
 
             FixedStaticContactWork.Process.CountQuery(pushed: pushes);
-            return pushes;
+            if (!pushes) {
+                return false;
+            }
+
+            // The separation over the skin, and how fast the descent closes it; a surface whose separation does not fall
+            // along the descent (a wall beside the body) leaves the ray's descent standing.
+            var gap = ((padded - push.Penetration) - skin);
+            var closing = FixedVector3.Dot(left: push.Normal, right: up);
+
+            if (closing < MinimumRate) {
+                break;
+            }
+
+            var advance = (gap / closing);
+            var next = (proposed + advance);
+
+            if (next > reach) {
+                return false;
+            }
+
+            next = FixedQ4816.Max(x: next, y: FixedQ4816.Zero);
+            advance = (next - proposed);
+            proposed = next;
+            if (FixedQ4816.Abs(value: advance) <= Bracket) {
+                break;
+            }
         }
+
+        descent = proposed;
+        return true;
     }
 }

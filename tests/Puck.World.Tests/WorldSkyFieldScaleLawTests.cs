@@ -15,7 +15,7 @@ public sealed class WorldSkyFieldScaleLawTests {
     [Theory]
     public void InvalidBootPresetAndLiveFractionsRefuse(float fraction) {
         foreach (var render in new WorldRenderDefaults[] {
-            new(SkyFieldScale: fraction), new(LowRaw: new(ShadowTier.Off, false, 1f, SkyFieldScale: fraction)),
+            new(SkyFieldScale: fraction), new(LowRaw: new(ShadowTier.Off, false, SkyFieldScale: fraction)),
         }) {
             Assert.False(condition: WorldDefinitionValidator.TryValidate(Fixtures.BuildDocument() with { RenderRaw = render },
                 neighbours: null, reason: out var reason));
@@ -42,7 +42,7 @@ public sealed class WorldSkyFieldScaleLawTests {
             documentId: "field"
             render {
               skyFieldScale: 0.5
-              low { shadows: Off ambientOcclusion: false renderScale: 1 skyFieldScale: 0.5 }
+              low { shadows: Off ambientOcclusion: false skyFieldScale: 0.5 }
             }
             """, path: source);
         var compilation = WorldCompileSession.Shared.CompileFile(path: source, cancellationToken: TestContext.Current.CancellationToken);

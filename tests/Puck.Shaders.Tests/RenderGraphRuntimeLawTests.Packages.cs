@@ -56,7 +56,7 @@ public sealed partial class RenderGraphRuntimeLawTests {
         Assert.Equal(expected: (0d, 2d), actual: node.LatestTimingSpan);
         // The same timestamps give the whole frame's record and each pass's longest sample with the frame it rendered in.
         var latest = runtime.Latest!.Frame;
-        var record = Assert.Single(collection: node.FrameTimingsAt(frame: latest));
+        var record = Assert.Single(collection: node.FrameTimingsAt(frame: latest, destination: stackalloc GpuFrameTiming[ShaderPipelineRenderNode.TimingWindow]).ToArray());
 
         Assert.Equal(expected: (0d, 2d, (2d * SdfWorldPackage.NativeFragment.Passes.Count)), actual: (record.StartMilliseconds, record.EndMilliseconds, record.PassMilliseconds));
         Assert.True(condition: (record.SubmittedAt != 0L));
@@ -538,6 +538,9 @@ public sealed partial class RenderGraphRuntimeLawTests {
         // When set, each instance's recorders emit apart (IRenderGraphPackageEmitter), each emission one dispatch whose X is
         // its instance's tag and whose Y is its part's place in the fragment, counting from one.
         public Dictionary<string, uint>? EmitTags { get; set; }
+        // Whether each instance's second part emits into a list of its own (IRenderGraphPackageEmitter.EmitsApart).
+        public bool EmitsApart;
+        public uint Offset;
 
         public Dictionary<string, List<long>> AskedUnreadBy { get; } = [];
 
@@ -609,8 +612,10 @@ public sealed partial class RenderGraphRuntimeLawTests {
                 lock (owner.Parts) { owner.Parts.Add(item: part); }
                 return RenderGraphPackageOutcome.Drew;
             }
-            public void Emit(in RenderGraphPackageRecording recording) =>
-                recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: tag, groupCountY: m_stage, groupCountZ: 1u);
+            public bool EmitsApart => ((m_stage == 2) && owner.EmitsApart);
+            public void Emit(in RenderGraphPackageRecording recording) {
+                recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: tag, groupCountY: m_stage + owner.Offset, groupCountZ: 1u);
+            }
         }
     }
 }

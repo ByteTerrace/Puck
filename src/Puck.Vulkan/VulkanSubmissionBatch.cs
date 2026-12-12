@@ -19,14 +19,10 @@ namespace Puck.Vulkan;
 /// </summary>
 /// <param name="device">The command table of the device that owns the queue.</param>
 /// <param name="queue">The device's graphics queue.</param>
-/// <param name="issue">What puts the device's queued sparse operations on the queue
-/// (<see cref="VulkanLogicalDevice.QueueSparse"/>), which a hand-over calls before its entries, since it reads the queue
-/// without passing the device's door.</param>
-internal sealed class VulkanSubmissionBatch(VulkanDeviceCommands device, VkQueue queue, Action issue) : GpuSubmissionBatch<VulkanBatchedSubmission> {
-    private Ranges m_deferred = new();
-    // The ranges a hand-off is submitting, swapped out with the base batch's entries so a submission deferred while it
-    // submits lands in the other lists.
-    private Ranges m_handing = new();
+/// <param name="mappings">The bindings ordered between submissions on this device, if supported.</param>
+internal sealed class VulkanSubmissionBatch(VulkanDeviceCommands device, VkQueue queue, GpuBufferMappings? mappings) : GpuSubmissionBatch<VulkanBatchedSubmission> {
+    protected override GpuBufferMappings? Mappings => mappings;
+    private readonly Ranges m_deferred = new();
 
     /// <summary>Defers a submission when the batch is open and the submission is not empty, as
     /// <see cref="GpuSubmissionBatch{TEntry}.TryDefer"/> does (a fenced submission deferred ahead of it whose category
@@ -50,7 +46,7 @@ internal sealed class VulkanSubmissionBatch(VulkanDeviceCommands device, VkQueue
             );
         }
         // Admit's hand-over, when it makes one, submits and clears the lists this copies into, so it comes first.
-        if (commandBuffers.IsEmpty || !Admit(fence: fence)) { return false; }
+        if (!Admit(fence: fence, empty: commandBuffers.IsEmpty)) { return false; }
 
         var entry = new VulkanBatchedSubmission(
             CommandBufferCount: commandBuffers.Length,
@@ -72,7 +68,8 @@ internal sealed class VulkanSubmissionBatch(VulkanDeviceCommands device, VkQueue
             throw;
         }
         try {
-            return TryDefer(entries: [entry], fence: fence, lists: commandBuffers.Length);
+            DeferAdmitted(entries: [entry], fence: fence, lists: commandBuffers.Length);
+            return true;
         } catch {
             // The base batch abandoned the fence; its lists took nothing.
             m_deferred.Truncate(commandBuffers: entry.CommandBufferStart, waits: entry.WaitStart);
@@ -82,18 +79,13 @@ internal sealed class VulkanSubmissionBatch(VulkanDeviceCommands device, VkQueue
     }
 
     /// <inheritdoc/>
-    /// <remarks>Issues the device's queued sparse operations first. Arms the owner only once <c>vkQueueSubmit</c>
+    /// <remarks>Arms the owner only once <c>vkQueueSubmit</c>
     /// returned success: a failed submit leaves its fence untouched, so the batch abandons it rather than leaving a wait
     /// on a fence nothing signals.</remarks>
     protected override void Submit(ReadOnlySpan<VulkanBatchedSubmission> entries, GpuBatchedSubmissionFence? owner) {
-        // The entries may write chunks a sparse operation queued before them binds; the base batch has already swapped
-        // its lists out, so a door read inside the issue hands nothing over.
-        issue();
-
         var fence = ((VulkanGpuSubmissionFence?)owner);
         var ranges = m_deferred;
 
-        (m_deferred, m_handing) = (m_handing, ranges);
         try {
             ranges.Stages.Clear();
             for (var wait = 0; (wait < ranges.Waits.Count); wait++) { ranges.Stages.Add(item: VulkanPipelineStageFlags.AllCommands); }

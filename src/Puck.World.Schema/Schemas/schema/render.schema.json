@@ -15,11 +15,6 @@
       "type": "boolean",
       "default": false
     },
-    "renderScale": {
-      "description": "The scalar boot render-scale ceiling in [0.125, 1].",
-      "type": "number",
-      "default": 1
-    },
     "upscaleSharpness": {
       "description": "The boot reconstruction sharpness: the spatial resolve\u0027s blend (0 bilinear .. 1 Catmull-Rom) and the strength of the sharpen a temporally resolved view gets at its rect\u0027s own extent.",
       "type": "number",
@@ -1139,7 +1134,7 @@
     },
     "viewsRate": {
       "$ref": "./common.schema.json#/$defs/SdfViewsRate",
-      "description": "The largest spacing of the views pass\u0027s shading samples (SdfViewsRate). Absent shades every pixel.",
+      "description": "How often the views pass shades the tiles whose inputs hold still (SdfViewsRate). Absent shades every tile on every frame.",
       "default": null
     },
     "farProduct": {
@@ -1165,9 +1160,9 @@
       "title": "WorldFarProduct"
     },
     "reflections": {
-      "$ref": "./common.schema.json#/$defs/SdfScreenReflections",
-      "description": "The screen-space reflections the world boots tracing in its temporal views (SdfScreenReflections): the square of pixels one mirror ray serves and the steps it may march; a quality preset\u0027s row replaces it. Absent, every view reflects the irradiance volume alone.",
-      "default": null
+      "description": "Whether the world boots tracing screen-space reflections in its temporal views (SdfScreenReflections); a quality preset\u0027s row replaces it. Off, every view reflects the irradiance volume alone.",
+      "type": "boolean",
+      "default": false
     },
     "ambientObscurance": {
       "description": "The screen-space ambient occlusion profile. Omitted or zero in radius or strength gives unit visibility.",
@@ -1219,7 +1214,7 @@
     },
     "surface": {
       "$ref": "./common.schema.json#/$defs/SdfSurfaceQuality",
-      "description": "The surface and glass shading sample rates and tap budgets the world boots with (SdfSurfaceQuality); a quality preset\u0027s row replaces it. Absent runs Default.",
+      "description": "The surface shading\u0027s authored look the world boots with (SdfSurfaceQuality); a quality preset\u0027s row replaces it. Absent runs Default.",
       "default": null
     },
     "awaitedWorkShare": {
@@ -1233,6 +1228,11 @@
     "parking": {
       "$ref": "./common.schema.json#/$defs/SdfResidencyParking",
       "description": "The residency-parking timings the world boots with (SdfResidencyParking); a quality preset\u0027s row replaces it. Absent runs None.",
+      "default": null
+    },
+    "tolerance": {
+      "$ref": "./common.schema.json#/$defs/SdfTolerance",
+      "description": "How far the world\u0027s views may stand from their reference (SdfTolerance): the pixels a surface and a shading edge may sit from their place, the pixels a smooth light term may be shared across and the frames a standing pixel\u0027s shading may wait. The look\u0027s own statement of what it can lose, which a quality table scales (ToleranceScale) or replaces. Absent runs Bound, what the display itself resolves.",
       "default": null
     }
   },

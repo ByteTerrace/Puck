@@ -414,10 +414,11 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
         var shaderStates = (renderProbe?.Residency?.ShadeStatus ?? []);
         var interpreted = shaderStates.Count(predicate: static p => (p.State == "interpreted"));
         var specialized = shaderStates.Count(predicate: static p => (p.State == "specialized"));
+        var standing = shaderStates.Count(predicate: static p => (p.State == "standing"));
         var pending = shaderStates.Count(predicate: static p => (p.State == "compiling"));
         var plain = shaderStates.Count(predicate: static p => (p.State == "plain"));
 
-        render += $", shading programs {shades.Count}, interpreted {interpreted}, specialized {specialized}, pending {pending}, plain {plain}, quarantined 0";
+        render += $", shading programs {shades.Count}, interpreted {interpreted}, specialized {specialized}, standing {standing}, pending {pending}, plain {plain}, quarantined 0";
         if (worstShade is not null) {
             render += $", worst static cost {worstShade.PixelWork(lights: Puck.SignedDistance.SdfShadeProgram.MaxLightWalk)} ({worstShade.Name})";
             var worstDemand = shadeMaterials.MinBy(keySelector: static material => material.Program.Demand.Cosine(baseWrap: material.Wrap));

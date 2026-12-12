@@ -2517,6 +2517,37 @@ puck look worlds/debug/labs/highland.puck --attach <process id> --cameras highla
   twelve named ones, each with its share of the pixels and its mean saturation (pixels under 0.15 saturation count
   toward no hue); whether its bakes settled; and the capture's own answer. A scene with one band holding most of its
   pixels has no value structure, and a palette is read from the hue line as numbers.
+- **`--here`** looks through the view the World already shows, in place of the fixed cameras, and writes `here.png`.
+- **`--reference`** measures each view against its reference, the same view rendered with no tolerance, and says
+  whether it stands within the tolerance the World runs
+  ([the decision](../decisions/rendering.md#quality-is-a-tolerance-against-the-reference-image)). It reads the
+  tolerance from `world.tolerance`, holds the simulation (`world.rate pause`), takes the still, reads four
+  frames as the display shows them, turns the reference on (`world.tolerance reference on`), takes it twice, turns it
+  off again and takes the still a second time; the first capture after each change is thrown away. A reading whose two
+  stills disagree on more than 3 % of the picture is taken again, up to four times, and one that still disagrees
+  after the fourth says `NO VERDICT`. The view keeps its own exposure: a pinned exposure adapts nothing locally and so
+  shows another picture, and a meter that travels during a reading shows as the two stills disagreeing. It prints a `settled` line for
+  the still and a `presented` line for the worst of the four frames, which is what a player sees, and writes
+  `<camera>.reference.png`, `<camera>.presented.png` and an error map for each (`<camera>.error.png`,
+  `<camera>.presented.error.png`), whose red is an edge pixel outside the tolerance, green a smooth one, each brighter
+  the farther outside, and blue a pixel left out.
+  - `within` or `OUTSIDE`, and `outside`: the share of the pixels judged that lie outside the tolerance, against the
+    1 % a view may have. A pixel is inside when each channel is within the tolerance's levels of what the reference
+    shows over the square its content may have come from: `form` and `edges` together at an edge, and the larger of
+    that and `light` elsewhere. The shares of the edge and of the smooth pixels outside follow, and `excess`, the
+    levels by which ninety-nine in a hundred of the pixels outside pass it.
+  - `edges`: the share of pixels read as edges, where the reference's luma ranges sixteen levels or more over the
+    three by three pixels about the pixel. `place` is how far those edges sit from the reference's, in display pixels,
+    at the fiftieth, ninety-fifth and ninety-ninth percentiles.
+  - `smooth value`: how far every other pixel reads from the reference, in levels of 255, at the same percentiles.
+  - `unstable`: the share either pair of stills disagrees on by more than a level, which shows something that moves by
+    itself or has not converged; those pixels are judged by nothing. A view with a large share (a portal onto a view
+    that renders at its own rate) has no verdict.
+  - A light that moves by itself reads as error: hold a world's day clock first (`world.timeline hold <clock>`), and
+    read only once the World reports settled (`world.benchmark settled`).
+- **`--against <script>` and `--restore <script>`** measure against any configuration in place of the reference: the
+  first script turns it on and the second turns it off. `--against "world.tolerance lag 1" --restore
+  "world.tolerance lag 4"` reads what holding tiles costs the picture by itself.
 
 Exit codes: 0 written, 1 the World or the document could not be read or no still was taken, 2 a usage error.
 
@@ -3467,13 +3498,16 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   process account admitted against, and its `topology` object names the authority endpoint the seat's body stood in
   and whether that is `in-process` or `remote`. The profile is one of the report's conditions, so a comparison sets
   runs under different profiles apart.
-- **Pace.** A run is display-paced with the ordinary lighting budget; nothing in it pauses, settles or waits, and the run
-  turns lockstep presentation off at its start and records that it did. For a throughput reading, `--uncapped`
-  boots the windowed World with `--unbounded-presentation`, which is immediate presentation and unbounded pacing
-  (an operator's World takes it from `puck_world_start`'s `unbounded` and switches it with `world.unbounded`). The host waits for neither a timer
-  nor a refresh and uses no display grid. The lighting and render scale budgets stand, and the graph counts
-  content rates by elapsed presentation time. Device and swapchain backpressure still apply. The run records
-  `pacing` and `presentMode` in its conditions. Selecting immediate presentation alone keeps ordinary display pacing.
+- **Pace.** The host normally follows the display. The run turns lockstep presentation off and
+  records that it did. `--uncapped` boots the windowed World with `--unbounded-presentation`
+  (immediate presentation that begins paced) and removes the timer and refresh waits only while
+  the measured route records (`settled required`). Boot and warm-up stay paced, and the end of
+  the recording restores the mode that stood before it. An operator's World takes the same
+  flag from `puck_world_start`'s `unbounded` and switches the mode itself with `world.unbounded`,
+  which refuses while a run plays. An iteration without a present always waits. Unbounded, the
+  graph counts content rates by elapsed presentation time. The lighting and render scale
+  budgets stand. Device and swapchain backpressure still apply. The report gives `pacing` and
+  `presentMode`.
   `--timeout-seconds` (default 600) is the run's wall-time limit: a run that passes it, that `world.benchmark stop` ends,
   or whose World shuts down, drops its armed lines, lets go the controls its lines left held and writes a partial report
   that names the reason, lists every requested loop and marks each chapter ended, unfinished or unreached. The verb itself
@@ -3497,8 +3531,15 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   sampled position, its phase split and its collections), each GPU pass's mean and maximum (`gpu`: the rolling window mean
   `world.gpu-timing` prints, sampled every 30 ticks), and the queue breakdown. The `queue/` rows use the same
   consecutive frame pairs. The `end-to-end` interval between frame ends sums `passes`, `upload`, `background`,
-  `unmarked` (time inside a node's submission outside its timed passes) and `idle-upper-bound` (gaps between
-  measured submissions, which can also include presentation and waits). Each chapter lists its `frameThread` parts with the bytes each part allocated on the thread
+  `unmarked` (time within the nodes' first and last marks outside their timed passes) and `idle-upper-bound`
+  (gaps between measured submissions, which can also include presentation and waits). A joint interleaves several
+  nodes' stages, so their overlapping spans count once. Each chapter counts dispatch and draw commands at graph
+  submission, including each indirect command once. The summary divides these counts and instance records written
+  by recorded frames.
+  `render.record.handoffs` counts committed batches sent ahead of the next recording or emission join.
+  The separate samples of completed work can include generated draws and a held view's last submission.
+  `frames.allocatedBytesPerIteration` covers the process. `frameThread` reports the thread's own
+  `allocatedBytes`, `allocatedBytesPerIteration`, `allocatingIterations` and the bytes each part allocated on the thread
   that ran it (`partsBytes`, totals over the chapter, which `summary.md` lists per iteration), and the change across the
   chapter of each
   `world.residency` degradation count, the `render.record`, `gpu.queue`, `gpu`, `sdf`, `world.field-queries`,
@@ -3528,7 +3569,9 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   route began. `<output>/<run id>/<leg>-<backend>/<route>/world/run.json` is the World's own report (`puck.benchmark.run.v2`) and `frames.csv`
   holds every iteration with its loop, chapter and tick. Beside each chapter's `gpu` pass times, its `work` rows give every
   pass detail's mean count a frame over the same samples (`world.counters gpu pass`'s rows: the views' bins by rate, the
-  surface pass's jobs, the glass tiles), so a pass's time is read beside the work it did. An iteration is the host loop's interval, never the time a frame stood on the display, and
+  surface pass's jobs, the glass tiles), so a pass's time is read beside the work it did. The benchmark's own report holds
+  each as a metric of its chapter, `<chapter>.work.<node>:<pass>.<detail>.<count>` (`…work.main:sdf.world$views-bins.rate-held.steps`),
+  which a comparison reads where both runs counted it. An iteration is the host loop's interval, never the time a frame stood on the display, and
   percentiles are linearly interpolated between order statistics (`OrderStatistics.Quantile`), so the 99th percentile of
   fewer than 100 iterations lies between its two longest.
 - **Comparing.** `--against <report>` and `compare` compare each run of the candidate with the baseline's run of the same
@@ -3624,7 +3667,7 @@ puck measure run --holder lead --window-seconds 600 --repeats 5 --wait 600 --set
 puck measure withdraw <request-id> --reason 'its change landed; the question no longer decides anything'
 puck measure experiment request --name 'render knobs' \
   --commit HEAD \
-  --factor 'views-rate=world.views-rate 1|world.views-rate 2' \
+  --factor 'hold=world.tolerance lag 1|world.tolerance lag 4' \
   --factor 'shadows=world.shadows low|world.shadows high' \
   --factor 'gi=world.gi off|world.gi on' \
   --fraction 1 \

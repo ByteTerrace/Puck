@@ -1,4 +1,5 @@
 using Puck.Abstractions.Presentation;
+using Puck.SignedDistance;
 
 namespace Puck.World;
 
@@ -13,11 +14,11 @@ public static partial class WorldDefinitionValidator {
     // Every quality table, a tier's preset or a device's own, is judged by this one rule set.
     private static void ValidatePreset(WorldQualityPreset preset, string path, List<string> errors) {
         ValidateShadowPolicy(preset.ShadowLights, preset.ShadowFadeSlots, preset.ShadowFadeTicks, preset.ShadowOverflow, path, errors);
-        RequireRange(preset.RenderScale, 0.125f, 1f, $"{path}.renderScale", errors);
         ValidateSkyFieldScale(preset.SkyFieldScale, $"{path}.skyFieldScale", errors);
         if (preset.DistantShadows?.Refusal(path: $"{path}.distantShadows") is { } distant) { errors.Add(item: distant); }
+        if (preset.Tolerance?.Refusal(path: $"{path}.tolerance") is { } tolerance) { errors.Add(item: tolerance); }
+        if (SdfTolerance.ScaleRefusal(scale: preset.ToleranceScale, path: $"{path}.toleranceScale") is { } toleranceScale) { errors.Add(item: toleranceScale); }
         if (preset.ViewsRate?.Refusal(path: $"{path}.viewsRate") is { } rate) { errors.Add(item: rate); }
-        if (preset.Reflections?.Refusal(path: $"{path}.reflections") is { } reflections) { errors.Add(item: reflections); }
         if (preset.Surface?.Refusal(path: $"{path}.surface") is { } surface) { errors.Add(item: surface); }
         if (preset.Parking?.Refusal(path: $"{path}.parking") is { } parking) { errors.Add(item: parking); }
         if (preset.Particles?.Refusal(path: $"{path}.particles") is { } particles) { errors.Add(item: particles); }

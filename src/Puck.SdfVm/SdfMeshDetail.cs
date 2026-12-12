@@ -49,8 +49,13 @@ public readonly struct SdfMeshDetail {
     /// <summary>Returns the choice of a view's mesh pass.</summary>
     /// <param name="camera">The view's camera.</param>
     /// <param name="displayHeight">The pixels down the view's display extent, after upscaling.</param>
+    /// <param name="rows">The share of those pixels the view's detail is chosen for
+    /// (<see cref="Puck.SignedDistance.SdfTolerance.DetailRows"/>): one weighs a level's error and a floor's cell against
+    /// the display itself, a half against one half as tall, and positive infinity draws every mesh's own triangles.</param>
     /// <returns>The choice.</returns>
-    public static SdfMeshDetail Of(in CameraSnapshot camera, uint displayHeight) {
+    public static SdfMeshDetail Of(in CameraSnapshot camera, uint displayHeight, float rows = 1f) {
+        if (!float.IsFinite(f: rows)) { return Finest; }
+
         // A displacement of the surface by e at forward depth z moves its image by at most e / z tangent units times the
         // norm of the projection's derivative, sqrt(1 + a^2 + b^2) for an image point at tangents (a, b), whose largest
         // value is at the frustum's corner.
@@ -58,7 +63,7 @@ public readonly struct SdfMeshDetail {
         var down = (MathF.Abs(x: camera.FrustumOffset.Y) + camera.TanHalfFieldOfView);
         var stretch = MathF.Sqrt(x: ((1f + (across * across)) + (down * down)));
 
-        return new SdfMeshDetail(camera: camera, forced: 0, kind: 1, pixels: (((0.5f * Math.Max(val1: displayHeight, val2: 1u)) / camera.TanHalfFieldOfView) * stretch), stretch: stretch, texel: 0f);
+        return new SdfMeshDetail(camera: camera, forced: 0, kind: 1, pixels: ((((0.5f * rows) * Math.Max(val1: displayHeight, val2: 1u)) / camera.TanHalfFieldOfView) * stretch), stretch: stretch, texel: 0f);
     }
     /// <summary>Returns the choice of one of a view's shadow cascades.</summary>
     /// <param name="cascade">The cascade's light camera.</param>

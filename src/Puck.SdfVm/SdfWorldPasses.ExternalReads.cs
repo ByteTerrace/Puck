@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Puck.Abstractions.Collections;
 using Puck.Abstractions.Presentation;
 using Puck.Hosting;
@@ -21,58 +22,73 @@ namespace Puck.SdfVm;
 // Which passes sample which images follows the kernels and their recorders: the views pass shades the screen surfaces its
 // primary hits land on (sampleScreenSource, shade/sdf-environment.hlsli), so it folds each screen whose face its mesh
 // scope's cull keeps (SdfWorldTables.ScreenFaceShows): a face that cull leaves out has no pixel the mesh pass drew, and a
-// change of cull moves the scope's revision, which the pass signs with. The sky and the composite sample the screens a
-// sky layer names (SdfSky.ScreenAt) and the view's infinity images (SdfSkyRecorder.BindInfinityViews). A pass named
+// change of cull moves the scope's revision, which the pass signs with. The sky and composite sample a layer's screens and infinity images.
+// The tile survey reads the fitted infinity rectangles (sdfSkyFittedViewMisses) from those same bindings. A pass named
 // nowhere in ReadsOf folds every screen, so a pass that starts sampling one cannot stand on a stale image.
 public sealed partial class SdfWorldPasses {
     private long m_readRevision;
 
     private enum ExternalReads : byte {
         None,
+        Infinity,
         Sky,
         Screens,
     }
+
+    // The same classification controls which world passes take leases and populate the screen array.
+    internal static bool SamplesScreens(string part) => (ReadsOf(part: part) is ExternalReads.Screens or ExternalReads.Sky);
 
     private static ExternalReads ReadsOf(string part) => part switch {
         SdfWorldPackage.Parts.Mesh or SdfWorldPackage.Parts.Pyramid or SdfWorldPackage.Parts.GlassClear or
             SdfWorldPackage.Parts.Glass or SdfWorldPackage.Parts.GlassTiles or SdfWorldPackage.Parts.GlassProbes or SdfWorldPackage.Parts.Surface or SdfWorldPackage.Parts.ViewsProbes or
             SdfWorldPackage.Parts.ViewsReflections or SdfWorldPackage.Parts.Field or
             SdfWorldPackage.Parts.ViewsFilter or SdfWorldPackage.Parts.ViewsBins or SdfWorldPackage.Parts.GlassShade or
-            SdfWorldPackage.Resolve or SdfWorldPackage.Display or SdfWorldPackage.Parts.CompositeSurvey => ExternalReads.None,
+            SdfWorldPackage.Resolve or SdfWorldPackage.Display => ExternalReads.None,
+        SdfWorldPackage.Parts.CompositeSurvey => ExternalReads.Infinity,
         SdfWorldPackage.Parts.Sky or SdfWorldPackage.Parts.Composite => ExternalReads.Sky,
         _ when part.StartsWith(value: "bloom-", comparisonType: StringComparison.Ordinal) => ExternalReads.None,
         _ => ExternalReads.Screens,
     };
 
-    // The identity of the other instances' images a part samples this frame, or null when one carries no publication.
-    private ulong? ReadSignatureOf(Entry entry, SdfWorldView view, SdfFrame frame, SdfWorldTables tables, RenderGraphExternalReads? reads, in DeliveryLatch latch, string part) {
+    // The same walk signs a recorded binding and tests it before scheduling. The signature owns the
+    // ordered mapping by value. Only RenderGraphExternalReads' immutable producer index is reused.
+    private static ulong? ReadSignatureOf(Entry entry, SdfWorldView view, SdfFrame frame, SdfWorldTables tables, RenderGraphReadStands? stands, string part) {
         var sampled = ReadsOf(part: part);
 
         if (sampled == ExternalReads.None) { return 0UL; }
-        var images = (entry.Reads ??= new ReadImages());
-
-        if (images.Frame != m_frame) {
-            images.Frame = m_frame;
-            images.List = reads;
-            Observe(images: images, latch: in latch, reads: reads);
-        }
-        var screens = MarkSampled(entry: entry, frame: frame, sky: (sampled == ExternalReads.Sky), tables: tables, view: view, views: (part == SdfWorldPackage.Parts.Views));
+        if (entry.Reads is not { } images) { return null; }
+        var screens = (sampled == ExternalReads.Infinity) ? 0 : MarkSampled(entry: entry, frame: frame, sky: (sampled == ExternalReads.Sky), tables: tables, views: (part == SdfWorldPackage.Parts.Views));
         var hash = ProbeHash.Create();
 
-        foreach (var screen in BitWords.Members(mask: screens)) {
-            if (!Fold(hash: ref hash, images: images, read: view.Residency.ScreenRead(reads: reads, screen: tables.ScreenOfSlot(slot: screen), view: view.View))) { return null; }
+        foreach (var slot in BitWords.Members(mask: screens)) {
+            var screen = tables.ScreenOfSlot(slot: slot);
+            hash.Add(value: (uint)slot);
+            hash.Add(value: unchecked((uint)screen));
+            if (!Fold(ref hash, images, view.Residency.ScreenProducerOf(screen: screen, view: view.View), stands)) { return null; }
         }
-        if (sampled == ExternalReads.Sky) {
-            foreach (var binding in (view.SnapshotIn(frame: frame).SkyViews ?? [])) {
-                if (!Fold(hash: ref hash, images: images, read: (((binding.Producer is { } producer) && (reads is not null)) ? reads.IndexOf(producer: producer) : -1))) { return null; }
+        if (sampled is ExternalReads.Sky or ExternalReads.Infinity) {
+            var bindings = view.SnapshotIn(frame: frame).SkyViews;
+            var count = (bindings?.Count ?? 0);
+            hash.Add(value: (uint)count);
+            for (var index = 0; (index < count); index++) {
+                var binding = bindings![index];
+                var parameters = binding.Parameters;
+                hash.Add(value: binding.Layer);
+                hash.Add(values: MemoryMarshal.AsBytes(span: MemoryMarshal.CreateReadOnlySpan(length: 1, reference: in parameters)));
+                if (!Fold(ref hash, images, binding.Producer, stands)) { return null; }
             }
         }
         return hash.Value;
 
-        static bool Fold(ref ProbeHash hash, ReadImages images, int read) {
+        static bool Fold(ref ProbeHash hash, ReadImages images, string? producer, RenderGraphReadStands? stands) {
+            hash.Add(value: producer);
+            if (producer is null) { return true; }
+            var read = (images.List?.IndexOf(producer: producer) ?? -1);
             if ((read >= 0) && images.Unknown[read]) { return false; }
+            if ((stands is { } proof) && ((read < 0) || !proof.TryStanding(producer: producer, publication: out var publication) ||
+                (publication != images.Publications[read]))) { return false; }
             hash.Add(value: unchecked((ulong)read));
-            hash.Add(value: unchecked((ulong)((read >= 0) ? images.Revisions[read] : 0L)));
+            hash.Add(value: ((read >= 0) ? images.Revisions[read] : 0L));
             return true;
         }
     }
@@ -80,7 +96,7 @@ public sealed partial class SdfWorldPasses {
     // SdfWorldResidency.DeclareScreens), only those a sky layer names for the sky and the composite, and only those whose
     // face the mesh scope's cull keeps for the views pass, whose scope holds the cull its mesh pass draws this frame
     // (MotionOf, asked first).
-    private static UInt128 MarkSampled(Entry entry, SdfWorldView view, SdfFrame frame, SdfWorldTables tables, bool sky, bool views) {
+    private static UInt128 MarkSampled(Entry entry, SdfFrame frame, SdfWorldTables tables, bool sky, bool views) {
         var screens = (sky ? tables.SlotsOfSky(sky: frame.Sky) : tables.ResidentScreens);
 
         if ((views ? entry.DrawnOf(scope: DrawScope.Mesh, tables: tables).Motion : null) is { } faces) {
@@ -89,30 +105,6 @@ public sealed partial class SdfWorldPasses {
             }
         }
         return screens;
-    }
-    // Whether every image of another instance the view's passes sample stands this frame with the publication its latest
-    // render sampled (RenderGraphReadStands), so the whole view may stand while a screen shows a source: the screens the
-    // views pass and the sky sample (MarkSampled, ReadsOf) and the view's infinity images. A screen with no source
-    // samples the filler and stands; one whose source the view has never observed does not.
-    private bool ReadsStand(Entry entry, SdfWorldView view, SdfWorldTables tables, in RenderGraphReadStands stands) {
-        var frame = view.Residency.Frame!;
-        var images = entry.Reads;
-        var sampled = (MarkSampled(entry: entry, frame: frame, sky: false, tables: tables, view: view, views: true) |
-            MarkSampled(entry: entry, frame: frame, sky: true, tables: tables, view: view, views: false));
-
-        foreach (var screen in BitWords.Members(mask: sampled)) {
-            if ((view.Residency.ScreenProducerOf(screen: tables.ScreenOfSlot(slot: screen), view: view.View) is { } producer) && !Stands(producer: producer, stands: in stands)) { return false; }
-        }
-        foreach (var binding in (view.SnapshotIn(frame: frame).SkyViews ?? [])) {
-            if ((binding.Producer is { } producer) && !Stands(producer: producer, stands: in stands)) { return false; }
-        }
-        return true;
-
-        bool Stands(string producer, in RenderGraphReadStands stands) {
-            var read = ((images?.List is { } list) ? list.IndexOf(producer: producer) : -1);
-
-            return ((read >= 0) && !images!.Unknown[read] && stands.TryStanding(producer: producer, publication: out var publication) && (publication == images.Publications[read]));
-        }
     }
     // Reads the image each read of the instance binds this frame, as its recorders bind it, without taking its lease: a
     // pass that stands samples nothing.

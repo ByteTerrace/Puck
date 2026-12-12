@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Puck.Abstractions;
 using Puck.Abstractions.Jobs;
 
@@ -159,35 +158,6 @@ public sealed partial class SdfMeshPathBake {
                     lock (WorkGate) { RunningItems--; }
                     Progressed();
                 }
-            }
-        }
-
-        // The heaviest bake whose take last found no room for a group, and when: a lighter bake takes no admission past the
-        // room while it stands (WantsRoom), so the room past the account's goes to the world the player sees first. A want
-        // older than RoomWantTicks has lapsed: its bake has stopped asking (it was parked, retired or found room).
-        private static readonly Lock RoomWantGate = new();
-        private static double RoomWantWeight;
-        private static long RoomWantAt;
-        private static readonly long RoomWantTicks = (Stopwatch.Frequency / 2);
-
-        // Whether a heavier bake than this one wanted room within RoomWantTicks: this bake then admits no group at all, within
-        // the room or past it, so the room a heavier world waits for is never spent by a lighter one first.
-        public static bool HeavierWantsRoom(double weight) {
-            var now = Stopwatch.GetTimestamp();
-
-            lock (RoomWantGate) { return (((now - RoomWantAt) <= RoomWantTicks) && (weight < RoomWantWeight)); }
-        }
-        // Records that this bake's take found no room for a group, and answers whether it may take an admission past the
-        // room: no heavier bake has wanted room within RoomWantTicks.
-        public static bool WantsRoom(double weight) {
-            var now = Stopwatch.GetTimestamp();
-
-            lock (RoomWantGate) {
-                if (((now - RoomWantAt) > RoomWantTicks) || (weight >= RoomWantWeight)) {
-                    (RoomWantWeight, RoomWantAt) = (weight, now);
-                    return true;
-                }
-                return false;
             }
         }
 

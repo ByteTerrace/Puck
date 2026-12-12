@@ -1,4 +1,4 @@
-// Generated from shader interface 'sdf-sky' (sha256/aa2ef8daf9a01f7ba3cc5da113be97b8036393f92a410c1d73f4cd0deef85805). Regenerate it from the interface; never edit it.
+// Generated from shader interface 'sdf-sky' (sha256/996cc5457c0684f9116b6bb2e31b23d2d60fa109f0e82e37b325871d9691a093). Regenerate it from the interface; never edit it.
 #ifndef PUCK_SHADER_INTERFACE_SDF_SKY
 #define PUCK_SHADER_INTERFACE_SDF_SKY
 
@@ -272,7 +272,7 @@ struct SdfSkyPass {
     [[vk::offset(1568)]] float4 previousFlowLanes;
     [[vk::offset(1584)]] float4 previousView[6];
     [[vk::offset(1680)]] uint4 rangedLightMask;
-    [[vk::offset(1696)]] uint reflectionSteps;
+    [[vk::offset(1696)]] float reflectionLeast;
     [[vk::offset(1700)]] uint resolvedSurface;
     [[vk::offset(1704)]] uint screenCount;
     [[vk::offset(1708)]] float screenFidelity;
@@ -325,14 +325,20 @@ struct SdfSkyPass {
     [[vk::offset(4736)]] float3 viewUp;
     [[vk::offset(4748)]] uint viewportCount;
     [[vk::offset(4752)]] uint4 viewsRate;
-    [[vk::offset(4768)]] uint workCounterRow;
-    [[vk::offset(4772)]] uint workCounterRowDetail;
-    [[vk::offset(4776)]] uint _pad4776;
-    [[vk::offset(4780)]] uint _pad4780;
-    [[vk::offset(4784)]] float4 worldLanes;
+    [[vk::offset(4768)]] float4 viewsRateBounds;
+    [[vk::offset(4784)]] float viewsRateToe;
+    [[vk::offset(4788)]] uint _pad4788;
+    [[vk::offset(4792)]] uint _pad4792;
+    [[vk::offset(4796)]] uint _pad4796;
+    [[vk::offset(4800)]] float4 viewsRateTone;
+    [[vk::offset(4816)]] uint workCounterRow;
+    [[vk::offset(4820)]] uint workCounterRowDetail;
+    [[vk::offset(4824)]] uint _pad4824;
+    [[vk::offset(4828)]] uint _pad4828;
+    [[vk::offset(4832)]] float4 worldLanes;
 };
-[[vk::binding(0, 3)]] ConstantBuffer<SdfSkyPass> passGroupIsa9B62CF84 : register(b0, space3);
-#define passGroup passGroupIsa9B62CF84
+[[vk::binding(0, 3)]] ConstantBuffer<SdfSkyPass> passGroupIsa3C3989DB : register(b0, space3);
+#define passGroup passGroupIsa3C3989DB
 [[vk::binding(1, 3)]] Texture2D<float4> skyViewImages[8] : register(t1, space3);
 [[vk::binding(9, 3)]] Texture2D<float4> lit : register(t9, space3);
 [[vk::binding(10, 3)]] Texture2D<float4> glassOverlay : register(t10, space3);

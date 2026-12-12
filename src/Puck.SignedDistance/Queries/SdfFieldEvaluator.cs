@@ -504,6 +504,28 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
 
         return (PathTableOffGrid(instructionIndex: index, source: source) ? TableSide : 0u);
     }
+    // Where a mask region reads at or past its band's end, as a ball's outside about a centre in the mask's frame: its
+    // primitive's local certificate (v >= g·|u − C| − R − slack, TryLocalCertificate) reads at least the end wherever
+    // |u − C| >= (end + R + slack) / g, and u = rotation⁻¹(q − origin), which the walk computes to within 2⁻¹⁴ of |u|
+    // and a few raws, so q at least FarRaws from the centre's image (origin + rotation·C) reads past the end once the
+    // walk's own share, 2⁻⁸ of the squared distance, is set aside (ReliefRegionFixed.Far). A region without a
+    // certificate is never passed by (FarRaws long.MaxValue).
+    private static (FixedVector3 Centre, long Raws) ReliefRegionReach(float end, FixedVector3 origin, in CompiledInstruction primitive, FixedQuaternion rotation) {
+        if ((TryLocalCertificate(instruction: in primitive) is not { } certificate) || !(certificate.PointGain > 0.0)) {
+            return (origin, long.MaxValue);
+        }
+
+        var centre = new FixedVector3(X: FixedQ4816.FromDouble(value: certificate.CenterX), Y: FixedQ4816.FromDouble(value: certificate.CenterY),
+            Z: FixedQ4816.FromDouble(value: certificate.CenterZ));
+        var lever = Math.Sqrt(d: (((certificate.CenterX * certificate.CenterX) + (certificate.CenterY * certificate.CenterY)) + (certificate.CenterZ * certificate.CenterZ)));
+        // The ball's radius, past the rounding of the centre's image and the walk's turn of the centre's lever.
+        var units = (((((double)end + certificate.Radius) + certificate.PointSlack) / certificate.PointGain) + (lever / 4096.0) + (256.0 / 65536.0));
+        var raws = Math.Ceiling(a: (units * 65536.0));
+
+        return (!double.IsFinite(d: raws) || (raws >= (1L << 60)))
+            ? (origin, long.MaxValue)
+            : ((origin + rotation.Rotate(vector: centre)), Math.Max(val1: 0L, val2: (long)raws));
+    }
     // A relief's masks in fixed point, each region's primitive compiled as a shape instruction's lanes are compiled, so
     // EvaluateShape and ShapeBounds read it as they read any shape, and its turn's interval constants built once.
     private static ReliefMaskFixed[] CompileReliefMasks(IReadOnlyList<SdfReliefMask> masks, SdfFieldReading reading) {
@@ -545,13 +567,18 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
                     primitive = (primitive with { Sides = DataSides(data0: region.Data0, data1: region.Data1, lanes: in primitive) });
                 }
 
+                var origin = FixedVector3.FromVector3(value: region.Origin);
+                var (farCentre, farRaws) = (inexact ? (origin, long.MaxValue) : ReliefRegionReach(end: mask.Band.End, origin: origin, primitive: in primitive, rotation: rotation));
+
                 regions[at] = new ReliefRegionFixed(
                     Bounds: (inexact ? RotationBounds.Of(x: Widened(value: rotation.X), y: Widened(value: rotation.Y), z: Widened(value: rotation.Z), w: Widened(value: rotation.W)) : RotationBounds.Of(quaternion: rotation)),
                     Identity: ((rotation.X == FixedQ4816.Zero) && (rotation.Y == FixedQ4816.Zero) && (rotation.Z == FixedQ4816.Zero) && (FixedQ4816.Abs(value: rotation.W) == FixedQ4816.One)),
                     Inexact: inexact,
-                    Origin: FixedVector3.FromVector3(value: region.Origin),
+                    Origin: origin,
                     Primitive: primitive,
-                    Rotation: rotation
+                    Rotation: rotation,
+                    FarCentre: farCentre,
+                    FarRaws: farRaws
                 );
             }
 
@@ -1383,13 +1410,41 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
     // Inexact marks a pose off the raw grid under the render reading, whose origin a bound reads within a raw. Fields,
     // not properties: every mask walk reads the primitive and the turn's constants in place (an in argument), where a
     // property would copy them, the primitive through the write-barrier helper since it holds references.
-    private sealed class ReliefRegionFixed(FixedVector3 Origin, FixedQuaternion Rotation, bool Identity, bool Inexact, RotationBounds Bounds, CompiledInstruction Primitive) {
+    private sealed class ReliefRegionFixed(FixedVector3 Origin, FixedQuaternion Rotation, bool Identity, bool Inexact, RotationBounds Bounds, CompiledInstruction Primitive,
+        FixedVector3 FarCentre, long FarRaws) {
         public readonly FixedVector3 Origin = Origin;
         public readonly FixedQuaternion Rotation = Rotation;
         public readonly bool Identity = Identity;
         public readonly bool Inexact = Inexact;
         public readonly RotationBounds Bounds = Bounds;
         public readonly CompiledInstruction Primitive = Primitive;
+        // The ball outside which the region reads at or past its band's end (ReliefRegionReach).
+        public readonly FixedVector3 FarCentre = FarCentre;
+        public readonly long FarRaws = FarRaws;
+
+        // Whether a point lies outside the ball: there the region's own reading is at least the band's end, where the
+        // band's weight is its outside whatever the reading, so the mask's least distance and its weight are the same
+        // with the region read or passed by. The squared distance is taken in Int128 on offsets clamped to 2⁶⁰ raws (any
+        // clamped offset is past every ball), and the walk's share of 2⁻⁸ of it set aside.
+        public bool Far(FixedVector3 q) => Far(x: Gap(value: ((Int128)q.X.Value - FarCentre.X.Value)), y: Gap(value: ((Int128)q.Y.Value - FarCentre.Y.Value)),
+            z: Gap(value: ((Int128)q.Z.Value - FarCentre.Z.Value)));
+        // Whether a whole box lies outside the ball: its least offset from the centre on each axis.
+        public bool Far(IntervalVector3 box) => Far(x: Gap(lower: box.X.Lower.Value, upper: box.X.Upper.Value, centre: FarCentre.X.Value),
+            y: Gap(lower: box.Y.Lower.Value, upper: box.Y.Upper.Value, centre: FarCentre.Y.Value), z: Gap(lower: box.Z.Lower.Value, upper: box.Z.Upper.Value, centre: FarCentre.Z.Value));
+
+        private bool Far(long x, long y, long z) {
+            if (FarRaws == long.MaxValue) {
+                return false;
+            }
+
+            var squared = ((((Int128)x * x) + ((Int128)y * y)) + ((Int128)z * z));
+            var reach = ((Int128)FarRaws * FarRaws);
+
+            return ((squared - (squared >> 8)) >= reach);
+        }
+        private static long Gap(Int128 value) => ((long)Int128.Clamp(value: value, min: -(1L << 60), max: (1L << 60)));
+        private static long Gap(long lower, long upper, long centre) =>
+            ((centre < lower) ? Gap(value: ((Int128)lower - centre)) : ((centre > upper) ? Gap(value: ((Int128)centre - upper)) : 0L));
     }
     // The compiled, fixed-point form of one SdfSweepCurve.
     private sealed record SweepCurveFixed(FixedVector3 A, FixedVector3 B, FixedVector3 C, FixedQ4816 RadiusStart, FixedQ4816 RadiusEnd, FixedQ4816 Bulge);

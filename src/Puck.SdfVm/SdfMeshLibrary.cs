@@ -244,6 +244,7 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
     /// group carries.</param>
     /// <param name="materials">The group's material ids, by their place in the geometry.</param>
     /// <param name="identity">The identity of the bake that meshed it (<see cref="SdfMeshStore.IdentityOf"/>).</param>
+    /// <param name="workspace">The bake's owner for temporary encoding planes.</param>
     /// <param name="form">The form of the dynamic group the mesh was baked for (<see cref="SdfMeshGeometryBuilder.Form"/>),
     /// which <see cref="TryTakeForm(UInt128, int[], out SdfMesh?, UInt128)"/> then answers with it, or <see langword="null"/> for a group in world space.</param>
     /// <exception cref="ArgumentNullException"><paramref name="mesh"/> or <paramref name="materials"/> is
@@ -255,12 +256,12 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
     /// can let a written mesh's normals and coarser levels go and restore them from the entry
     /// (<see cref="SdfMesh.DescribeRestores"/>); the entry is written from the baked mesh and not read back. A mesh whose
     /// write the store refuses keeps them.</remarks>
-    public SdfMesh Store(SdfMeshGeometry geometry, SdfMesh mesh, int[] materials, UInt128 identity = default, UInt128? form = null) {
+    public SdfMesh Store(SdfMeshGeometry geometry, SdfMesh mesh, int[] materials, UInt128 identity = default, UInt128? form = null, IAllocationObserver? workspace = null) {
         ArgumentNullException.ThrowIfNull(argument: mesh);
         ArgumentNullException.ThrowIfNull(argument: materials);
 
         var written = ((Allocator is not null) && (Disk is { } disk) && !HoldsAny(geometry: geometry, identity: identity) &&
-            disk.Write(geometry: geometry, identity: identity, materials: materials, mesh: mesh));
+            disk.Write(geometry: geometry, identity: identity, materials: materials, workspace: workspace, mesh: mesh));
 
         // A published mesh restores its parts from its identity's set, which this process pins (a lease the store could not
         // open leaves a restore that misses to bake the group again).
@@ -268,7 +269,7 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
             _ = Disk!.Hold(identity: identity);
             // A dynamic group's geometry holds its other slots' poses, which no later run stands in again: its mesh is
             // stored under its form too, the latest replacing the one before.
-            if ((form is { } shapes) && (FormGeometry(form: shapes) != geometry)) { _ = Disk.Write(geometry: FormGeometry(form: shapes), identity: identity, materials: materials, mesh: mesh); }
+            if ((form is { } shapes) && (FormGeometry(form: shapes) != geometry)) { _ = Disk.Write(geometry: FormGeometry(form: shapes), identity: identity, materials: materials, workspace: workspace, mesh: mesh); }
         }
 
         var owned = (written
@@ -277,7 +278,7 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
 
         try {
             if (Hold(form: form, geometry: geometry, identity: identity, materials: materials, mesh: owned) && !written) {
-                _ = Disk?.Write(geometry: geometry, identity: identity, materials: materials, mesh: owned);
+                _ = Disk?.Write(geometry: geometry, identity: identity, materials: materials, workspace: workspace, mesh: owned);
             }
             return owned;
         } catch { owned.Release(); throw; }

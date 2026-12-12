@@ -71,7 +71,7 @@ public static partial class SdfFrameBlock {
     private static readonly int GeometryOnly = Offset(member: SdfWorldPackage.GeometryOnly);
     private static readonly int ScreenFidelity = Offset(member: SdfWorldPackage.ScreenFidelity);
     private static readonly int ScreenReflections = Offset(member: SdfWorldPackage.ScreenReflections);
-    private static readonly int ReflectionSteps = Offset(member: SdfWorldPackage.ReflectionSteps);
+    private static readonly int ReflectionLeast = Offset(member: SdfWorldPackage.ReflectionLeast);
     private static readonly int ScreenWindows = Offset(member: SdfWorldPackage.ScreenWindows);
     private static readonly int DisableSoftShadows = Offset(member: SdfWorldPackage.DisableSoftShadows);
     private static readonly int FarDistance = Offset(member: SdfWorldPackage.FarDistance);
@@ -182,7 +182,7 @@ public static partial class SdfFrameBlock {
         Write(block: block, frame: frame, height: height, selection: selection, tables: tables, view: view, width: width);
         WriteMeshIrradiance(block: block, volume: residency.MeshIrradianceParameters);
         WriteMeshShadows(block: block, cascades: in cascades);
-        WriteTemporal(block: block, jitter: temporal.Jitter, historyFrames: temporal.Frames, temporal: temporalEnabled, moved: temporal.Moving, trail: temporal.TrailOf(trail: frame.Views[view].Trail));
+        WriteTemporal(block: block, jitter: temporal.Jitter, historyFrames: temporal.Frames, temporal: temporalEnabled, moved: temporal.Moving, trail: temporal.TrailOf(trail: frame.ViewAt(view).Trail));
         WritePreviousView(block: block, view: temporal.PreviousView, valid: temporal.HasPreviousView);
         WriteDrawThinningFrame(block: block, frame: drawThinningFrame);
         foreach (var copy in copies) {
@@ -245,21 +245,29 @@ public static partial class SdfFrameBlock {
         rows[22] = camera.FrustumOffset.Y;
     }
     /// <summary>Writes the cell edge of the reflection records the pass reads or writes
-    /// (<see cref="SdfWorldPackage.ScreenReflections"/>) and a mirror ray's step budget
-    /// (<see cref="SdfWorldPackage.ReflectionSteps"/>), which <see cref="Write"/> leaves alone: the edge follows the pass's
+    /// (<see cref="SdfWorldPackage.ScreenReflections"/>) and the least share a reflection returns for its ray to be traced
+    /// (<see cref="SdfWorldPackage.ReflectionLeast"/>), which <see cref="Write"/> leaves alone: the edge follows the pass's
     /// fragment, never what the view renders from, so a view's signature never reads it, and the reflection pass's own
-    /// signature folds the budget (<see cref="SdfWorldTables.PassSignature(SdfFrame, int, string, long, long)"/>).</summary>
+    /// signature folds the share (<see cref="SdfWorldTables.PassSignature(SdfFrame, int, string, long, long)"/>).</summary>
     /// <param name="block">The pass block, at least <see cref="SizeBytes"/> bytes.</param>
     /// <param name="cell">The records' cell edge in render pixels, as the fragment allocated them
     /// (<see cref="SdfWorldPackage.ReflectionCellOf"/>), or zero for a pass whose fragment hands it none.</param>
-    /// <param name="steps">The most reads of the reflection pyramid a ray's march takes.</param>
-    public static void WriteScreenReflections(Span<byte> block, uint cell, uint steps) {
+    /// <param name="least">The least share (<see cref="ReflectionLeastOf"/>).</param>
+    public static void WriteScreenReflections(Span<byte> block, uint cell, float least) {
         WriteUInt32(block: block, offset: ScreenReflections, value: cell);
-        WriteUInt32(block: block, offset: ReflectionSteps, value: steps);
+        WriteSingle(block: block, offset: ReflectionLeast, value: least);
     }
+    /// <summary>Returns the least share of arriving light a surface's reflection of the screen returns for its mirror ray
+    /// to be traced under a frame's settings: the tolerance's (<see cref="SdfTolerance.ReflectionLeast"/>) where the
+    /// device traces reflections, and otherwise two, a share no surface returns.</summary>
+    /// <param name="settings">The frame's settings.</param>
+    /// <param name="traces">Whether the pass has what a trace reads; <see langword="false"/> traces nothing.</param>
+    /// <returns>The least share.</returns>
+    public static float ReflectionLeastOf(in SdfFrameSettings settings, bool traces = true) =>
+        ((traces && settings.Reflections) ? settings.Tolerance.ReflectionLeast : 2f);
     /// <summary>Writes the pass's row of the work counters into its pass block (<see cref="ShaderWorkCounters.Row"/>),
     /// which <see cref="Write"/> leaves alone: the row names the pass, never what the view renders from, so a view's
-    /// signature (<see cref="SdfWorldTables.ViewSignature"/>) never reads it.</summary>
+    /// signature never reads it.</summary>
     /// <param name="block">The pass block, at least <see cref="SizeBytes"/> bytes.</param>
     /// <param name="row">The pass's row.</param>
     public static void WriteWorkCounterRow(Span<byte> block, uint row) =>
@@ -314,14 +322,26 @@ public static partial class SdfFrameBlock {
         WriteTemporal(block: block, jitter: Vector2.Zero, historyFrames: 0, temporal: false);
         WritePreviousView(block: block, valid: false, view: default);
 
-        var snapshot = frame.Views[view];
+        ref readonly var snapshot = ref frame.ViewAt(view);
         var camera = snapshot.Camera;
         var far = snapshot.FarDistanceOf(sceneDistance: frame.FarDistance);
         var quality = snapshot.Quality;
         var rate = (frame.Settings.ViewsRate ?? SdfViewsRate.Full);
 
-        WriteUInt32(block: block, offset: ViewsRate, value: ((uint)rate.MaxRate));
+        WriteUInt32(block: block, offset: ViewsRate, value: ((uint)rate.Interval));
         block.Slice(length: (3 * sizeof(uint)), start: (ViewsRate + sizeof(uint))).Clear();
+        // A phase contributes one period's reciprocal to the window, which is the change a view that holds no tile
+        // restarts at. Only a view that holds tiles sets its own bounds; any other carries no pixel. A view that holds
+        // weighs a change of light in the display's levels, through the curve the display pass applies.
+        var holds = (rate.Interval > 1);
+        var tone = frame.Tone;
+
+        WriteVector4(block: block, offset: Offset(member: SdfWorldPackage.ViewsRateBounds),
+            value: new Vector4((holds ? frame.Settings.Tolerance.Value : 0f), (holds ? rate.Detail : 0f), (holds ? rate.Lobe : 0f),
+                (holds ? rate.LightChange : (1f / SdfWorldPackage.TemporalPeriod))));
+        WriteVector4(block: block, offset: Offset(member: SdfWorldPackage.ViewsRateTone),
+            value: new Vector4(tone.Peak, tone.Contrast, tone.LinearStart, tone.LinearLength));
+        WriteSingle(block: block, offset: Offset(member: SdfWorldPackage.ViewsRateToe), value: tone.Toe);
 
         WriteUInt32(block: block, offset: ImageExtent, value: width);
         WriteUInt32(block: block, offset: (ImageExtent + sizeof(uint)), value: height);
@@ -456,10 +476,17 @@ public static partial class SdfFrameBlock {
         WriteFlag(block: block, offset: DisableAmbientOcclusion, value: (quality.DisableAmbientOcclusion || !obscurance.IsEnabled));
         WriteVector3(block: block, offset: AmbientObscurance, value: new Vector3(x: obscurance.Radius, y: obscurance.Strength, z: obscurance.DistanceShare));
         var surface = (frame.Settings.SurfaceQuality ?? SdfSurfaceQuality.Default);
+        // The cell one occlusion evaluation and one blocker search serve is what the tolerance shares a smooth light
+        // term across, and the taps each reads are what it asks of the term. Packing, read by the surface and glass
+        // kernels: x the cell and the occlusion's rays above it, y the cell and the blocker search's taps above it, z
+        // the filter's taps and the frost's above them.
+        var tolerance = frame.Settings.Tolerance;
+        var cell = ((uint)tolerance.LightCell);
+        var shadowTaps = ((uint)SdfSurfaceQuality.ShadowTaps(tolerance: tolerance));
 
-        WriteUInt32(block: block, offset: SurfaceQuality, value: ((uint)surface.AoRate) | (((uint)surface.AoSamples) << 8));
-        WriteUInt32(block: block, offset: (SurfaceQuality + sizeof(uint)), value: ((uint)surface.ShadowSearchRate) | (((uint)surface.ShadowSearchTaps) << 8));
-        WriteUInt32(block: block, offset: (SurfaceQuality + (2 * sizeof(uint))), value: ((uint)surface.ShadowFilterTaps) | (((uint)surface.GlassFrostTaps) << 8));
+        WriteUInt32(block: block, offset: SurfaceQuality, value: cell | (((uint)SdfSurfaceQuality.AoSamples(tolerance: tolerance)) << 8));
+        WriteUInt32(block: block, offset: (SurfaceQuality + sizeof(uint)), value: cell | (shadowTaps << 8));
+        WriteUInt32(block: block, offset: (SurfaceQuality + (2 * sizeof(uint))), value: shadowTaps | (((uint)SdfSurfaceQuality.GlassFrostTaps(tolerance: tolerance)) << 8));
         WriteSingle(block: block, offset: (SurfaceQuality + (3 * sizeof(uint))), value: surface.ShadowContactTexels);
         WriteVector4(block: block, offset: ScreenStandby, value: frame.Settings.ScreenStandby);
         WriteFlag(block: block, offset: GeometryOnly, value: quality.GeometryOnly);

@@ -41,6 +41,7 @@ public sealed partial class WorldRenderSettings {
             DistantShadows = WorldRenderFarDistance.ResolveDistantShadows(authored: ((levers is { } distant) ? distant.DistantShadows : render.DistantShadows)),
             FarShadows = WorldRenderFarDistance.ResolveFarShadows(authored: ((levers is { } far) ? far.FarShadows : render.FarShadows)),
             ShadowTexels = ResolveShadowTexels(row: levers?.ShadowTexels),
+            Tolerance = (levers?.ToleranceOf(render: render) ?? (render.Tolerance ?? SdfTolerance.Bound)),
             Reflections = ((levers is { } reflecting) ? reflecting.Reflections : render.Reflections),
             SurfaceQuality = ((levers is { } surfacing) ? surfacing.SurfaceQuality : render.Surface),
             Parking = ((levers is { } parking) ? parking.Parking : render.Parking),

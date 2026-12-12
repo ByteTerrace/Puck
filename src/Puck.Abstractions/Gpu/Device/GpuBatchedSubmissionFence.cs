@@ -4,7 +4,7 @@ namespace Puck.Abstractions.Gpu;
 
 /// <summary>
 /// The state every backend's <see cref="IGpuSubmissionFence"/> shares: a fence is drained, deferred in an open
-/// <see cref="GpuSubmissionBatch"/>, answering from the fence its batch's hand-over armed (aliased), armed on the queue itself,
+/// <see cref="GpuSubmissionBatch"/>, being submitted, answering from the fence its batch's hand-over armed (aliased), armed on the queue itself,
 /// abandoned, or faulted. A backend supplies only its native signal: whether it has reached the armed value, a blocking
 /// wait for it, and the reset after that wait. An aliased fence is signaled once its owner's native fence is, or once the
 /// owner has drained (its generation moves on every successful drain). A fence whose batch's hand-off failed before
@@ -20,12 +20,17 @@ namespace Puck.Abstractions.Gpu;
 /// never left asleep on a submission that will not signal.</para>
 /// </summary>
 public abstract class GpuBatchedSubmissionFence : IGpuSubmissionFence {
+    // Pending spans admission through native acceptance. Even while the batch is inside Submit, an empty list
+    // of deferred entries is never proof of completion. Publish the state last, after the native value or alias.
+    private enum State { Idle, Pending, Armed, Aliased, Abandoned, Faulted }
+    private volatile State m_state;
+    private readonly GpuObjectName m_name;
+    private int m_submitter;
+    private GpuQueueCategory m_category;
     private GpuSubmissionBatch? m_deferred;
     private GpuBatchedSubmissionFence? m_alias;
     private long m_aliasGeneration;
     private long m_generation;
-    private bool m_abandoned;
-    private bool m_armed;
     private bool m_disposed;
     // Whether the shared watcher was handed the armed submission; it is withdrawn before the native fence is reset or
     // released.
@@ -35,31 +40,57 @@ public abstract class GpuBatchedSubmissionFence : IGpuSubmissionFence {
     // armed (or set once it never will be); kept for reuse, empty when nothing is owed.
     private List<EventWaitHandle>? m_owedSignals;
 
+    /// <summary>Initializes a submission fence for a slot.</summary>
+    /// <param name="name">The slot's owner and role.</param>
+    protected GpuBatchedSubmissionFence(GpuObjectName name = default) => m_name = name;
+
+    internal string Describe() => $"{(m_name.IsEmpty ? GetType().Name : m_name.ToString())} submission {m_generation + 1} ({m_category}, thread {m_submitter})";
+
     /// <inheritdoc/>
     /// <remarks>A submission still deferred in an open batch is not signaled.</remarks>
     /// <exception cref="GpuSubmissionAbandonedException">The submission never reached the queue.</exception>
     public bool IsSignaled {
         get {
-            m_failure?.Throw();
-            if (m_abandoned) { throw new GpuSubmissionAbandonedException(); }
-            if (m_deferred is not null) { return false; }
-            if (m_alias is { } alias) { return ((alias.m_generation != m_aliasGeneration) || alias.IsSignaled); }
-
-            return (!m_armed || NativeSignaled());
+            switch (m_state) {
+                case State.Pending: return false;
+                case State.Abandoned: throw new GpuSubmissionAbandonedException(Describe(), null);
+                case State.Aliased: return m_alias!.m_generation != m_aliasGeneration || m_alias.IsSignaled;
+                case State.Armed: return NativeSignaled();
+                case State.Faulted: m_failure!.Throw(); break;
+            }
+            return true;
         }
     }
 
     /// <inheritdoc/>
-    public bool ReachedQueue => (!m_abandoned && (m_deferred is null));
+    public bool ReachedQueue => m_state is not (State.Pending or State.Abandoned);
 
     /// <summary>Refuses a fence with a submission outstanding, an abandoned one included: the caller must have drained it
     /// (<see cref="Wait"/>).</summary>
     /// <exception cref="InvalidOperationException">A submission is outstanding.</exception>
     public void RequireDrained() {
         ObjectDisposedException.ThrowIf(m_disposed, this);
-        if (m_armed || m_abandoned || (m_deferred is not null) || (m_alias is not null)) {
-            throw new InvalidOperationException(message: "A submission is already outstanding on this fence; Wait before re-arming it.");
+        if (m_state != State.Idle) {
+            throw new InvalidOperationException(message: $"Cannot re-arm {Describe()} while it is {m_state}.");
         }
+    }
+    internal void BeginSubmission() {
+        RequireDrained();
+        m_category = GpuQueueWork.Current;
+        m_submitter = Environment.CurrentManagedThreadId;
+        m_state = State.Pending;
+    }
+    internal void Defer(GpuSubmissionBatch batch) => m_deferred = batch;
+
+    // Only the submitting thread may turn a deferral into a signal. A nested wait inside Submit cannot
+    // finish the hand-off it interrupted. Neither that wait nor a worker may touch the native object.
+    private void SendPending() {
+        if (m_state != State.Pending) { return; }
+        if (m_submitter == Environment.CurrentManagedThreadId && m_deferred is { HandingOver: false } batch) {
+            batch.Split(cause: GpuQueueCause.FenceWait);
+            if (m_state != State.Pending) { return; }
+        }
+        throw new InvalidOperationException($"Cannot wait for {Describe()} before its signal reaches the queue.");
     }
     /// <inheritdoc/>
     /// <remarks>A submission still deferred in an open batch splits it first (<see cref="GpuSubmissionBatch.Split"/>),
@@ -68,34 +99,36 @@ public abstract class GpuBatchedSubmissionFence : IGpuSubmissionFence {
     /// <exception cref="GpuSubmissionAbandonedException">The submission never reached the queue, so nothing proves it
     /// ran; the fence is drained.</exception>
     public void Wait() {
-        m_failure?.Throw();
         try {
-            m_deferred?.Split(cause: GpuQueueCause.FenceWait);
+            SendPending();
         } catch (Exception failure) {
             // Not a filter: a filter runs before the split's finally has marked this fence abandoned.
-            if (m_abandoned) { ReportAbandoned(failure: failure); }
+            if (m_state == State.Abandoned && m_submitter == Environment.CurrentManagedThreadId) { ReportAbandoned(failure: failure); }
 
             throw;
         }
-        if (m_abandoned) { ReportAbandoned(failure: null); }
-        if (m_alias is { } alias) {
+        m_failure?.Throw();
+        if (m_state == State.Abandoned) { ReportAbandoned(failure: null); }
+        if (m_state == State.Aliased) {
+            var alias = m_alias!;
             // The owner moves its generation only once its submission retired, so an unmoved one is still the batch's.
             if (alias.m_generation == m_aliasGeneration) {
                 alias.m_failure?.Throw();
-                if (alias.m_armed) { alias.WaitNativeCounted(); }
+                alias.WaitNativeCounted();
             }
             m_alias = null;
             m_generation++;
+            m_state = State.Idle;
 
             return;
         }
-        if (!m_armed) { return; }
+        if (m_state == State.Idle) { return; }
 
         WaitNativeCounted();
         Unwatch();
         DrainNative();
-        m_armed = false;
         m_generation++;
+        m_state = State.Idle;
     }
     /// <inheritdoc/>
     /// <remarks>Splits the batch (<see cref="GpuSubmissionBatch.Split"/>) under <see cref="GpuQueueCause.FenceWait"/>, as
@@ -104,21 +137,19 @@ public abstract class GpuBatchedSubmissionFence : IGpuSubmissionFence {
     /// abandoned, which its next <see cref="IsSignaled"/> or <see cref="Wait"/> reports.</remarks>
     public void HandOff() {
         m_failure?.Throw();
-        m_deferred?.Split(cause: GpuQueueCause.FenceWait);
+        SendPending();
     }
     /// <inheritdoc/>
     /// <remarks>A fence deferred in an open batch keeps the signal until the batch's hand-off arms it or answers it from
     /// the hand-off's owner.</remarks>
     public void SignalOnCompletion(EventWaitHandle signal) {
         ArgumentNullException.ThrowIfNull(signal);
-        if ((m_failure is not null) || m_abandoned || m_disposed) {
+        if (m_state is State.Faulted or State.Abandoned or State.Idle || m_disposed) {
             _ = signal.Set();
-        } else if (m_deferred is not null) {
+        } else if (m_state == State.Pending) {
             (m_owedSignals ??= []).Add(item: signal);
         } else if (m_alias is { } alias) {
             if (alias.m_generation != m_aliasGeneration) { _ = signal.Set(); } else { alias.SignalOnCompletion(signal: signal); }
-        } else if (!m_armed) {
-            _ = signal.Set();
         } else {
             SignalArmed(signal: signal);
         }
@@ -134,10 +165,10 @@ public abstract class GpuBatchedSubmissionFence : IGpuSubmissionFence {
             // Teardown may release a lost device's fence, but that is not successful completion. Keep the failure
             // at this generation so aliases can still report it without touching the released native object.
             m_failure ??= ExceptionDispatchInfo.Capture(failure);
+            m_state = State.Faulted;
         }
         m_deferred = null;
         m_alias = null;
-        m_armed = false;
         m_disposed = true;
         PayOwedSignals();
         Unwatch();
@@ -150,7 +181,10 @@ public abstract class GpuBatchedSubmissionFence : IGpuSubmissionFence {
     /// failure leaves the fence as it was.</summary>
     /// <exception cref="InvalidOperationException">A submission is outstanding.</exception>
     protected void RequireArmable() {
-        if (m_deferred is null) { RequireDrained(); }
+        if (m_state == State.Idle) { BeginSubmission(); }
+        if (m_state != State.Pending || m_submitter != Environment.CurrentManagedThreadId || m_deferred is { HandingOver: false }) {
+            throw new InvalidOperationException($"Cannot arm {Describe()} outside its hand-off.");
+        }
     }
     /// <summary>Marks the fence armed: its signal is on the queue behind its submission. The fence must be drained, or
     /// deferred in the batch now handing it over.</summary>
@@ -158,7 +192,7 @@ public abstract class GpuBatchedSubmissionFence : IGpuSubmissionFence {
     protected void MarkArmed() {
         RequireArmable();
         m_deferred = null;
-        m_armed = true;
+        m_state = State.Armed;
         PayOwedSignals();
     }
     /// <summary>Queues the signal of a submission whose entries are already on the queue, and arms the fence only once
@@ -186,9 +220,11 @@ public abstract class GpuBatchedSubmissionFence : IGpuSubmissionFence {
                 drainQueue();
                 m_deferred = null;
                 m_generation++;
+                m_state = State.Idle;
             } catch (Exception drainFailure) {
                 m_deferred = null;
                 m_failure = ExceptionDispatchInfo.Capture(source: drainFailure);
+                m_state = State.Faulted;
             }
             PayOwedSignals();
 
@@ -240,28 +276,31 @@ public abstract class GpuBatchedSubmissionFence : IGpuSubmissionFence {
     // Drains an abandoned fence, so it can be armed again, and reports the abandonment to the caller that waited.
     [System.Diagnostics.CodeAnalysis.DoesNotReturn]
     private void ReportAbandoned(Exception? failure) {
-        m_abandoned = false;
+        var owner = Describe();
         m_generation++;
+        m_state = State.Idle;
 
-        throw new GpuSubmissionAbandonedException(innerException: failure);
+        throw new GpuSubmissionAbandonedException(owner, failure);
     }
     // Every blocking wait goes through here, so the calling thread's blocked time (GpuFenceBlocking) covers them all.
     private void WaitNativeCounted() {
+        if (m_state != State.Armed) {
+            throw new InvalidOperationException($"No queued signal proves {Describe()} ({m_state}).");
+        }
         var start = System.Diagnostics.Stopwatch.GetTimestamp();
+        var previous = GpuFenceBlocking.Current;
 
         try {
+            GpuFenceBlocking.Current = this;
             WaitNative();
         } finally {
+            GpuFenceBlocking.Current = previous;
             GpuFenceBlocking.Add(ticks: (System.Diagnostics.Stopwatch.GetTimestamp() - start));
         }
     }
-    internal bool IsDeferred => (m_deferred is not null);
+    internal bool IsPending => m_state == State.Pending;
     // The owner's generation, which moves each time its submission retires (a wait, or a drain behind a refused signal).
     internal long Generation => m_generation;
-    internal void Defer(GpuSubmissionBatch batch) {
-        RequireDrained();
-        m_deferred = batch;
-    }
     // Answers this fence from the owner of its batch's hand-over. The generation is the owner's before the hand-over: a
     // hand-over whose signal was refused and whose queue was drained behind it moves the owner's generation, which every
     // alias then reads as its submission retired, never as whatever the owner carries next.
@@ -269,6 +308,7 @@ public abstract class GpuBatchedSubmissionFence : IGpuSubmissionFence {
         m_deferred = null;
         m_alias = owner;
         m_aliasGeneration = generation;
+        m_state = State.Aliased;
         PayOwedSignals();
     }
     // Hands every signal owed while the submission was deferred to the state it has now left deferral for: armed, aliased,
@@ -276,7 +316,18 @@ public abstract class GpuBatchedSubmissionFence : IGpuSubmissionFence {
     // whoever wakes reads the fence and finds which.
     private void PayOwedSignals() {
         if (m_owedSignals is not { Count: > 0 } owed) { return; }
-        foreach (var signal in owed) { SignalOnCompletion(signal: signal); }
+        foreach (var signal in owed) {
+            try {
+                SignalOnCompletion(signal: signal);
+            } catch (ObjectDisposedException) {
+                // Its waiter closed the event. Every other fence still needs the outcome of this hand-off.
+            } catch (Exception failure) {
+                // A wake is a hint. On a failed registration wake the reader to check the fence itself,
+                // just as the shared watcher does when a native wait fails.
+                try { _ = signal.Set(); } catch (ObjectDisposedException) { }
+                EngineDiagnostics.For(source: "Puck.Abstractions")?.WriteLine(value: $"[gpu: failed to register completion for {Describe()}: {failure.Message}]");
+            }
+        }
         owed.Clear();
     }
     /// <summary>Marks a submission that never reached the queue as abandoned: a batch's hand-off, or the backend's own
@@ -287,7 +338,7 @@ public abstract class GpuBatchedSubmissionFence : IGpuSubmissionFence {
     protected internal void MarkAbandoned() {
         RequireArmable();
         m_deferred = null;
-        m_abandoned = true;
+        m_state = State.Abandoned;
         PayOwedSignals();
     }
 }

@@ -67,7 +67,8 @@ public interface ISdfSceneEmitter {
     IReadOnlyList<int>? MeshInstanceChanges => null;
     /// <summary>Gets a counter that moves whenever <see cref="MeshInstances"/> changes in a way
     /// <see cref="MeshInstanceChanges"/> does not name: another membership or order, or a row rewritten outside a
-    /// pack.</summary>
+    /// pack. An emitter reporting changes must also advance this revision when its <see cref="MeshAssetSlots"/>
+    /// change, since those slots decide which groups the copies draw.</summary>
     long MeshInstancesRevision => 0L;
 
     /// <summary>Emits this source's content into <paramref name="builder"/> — the shared program under construction.

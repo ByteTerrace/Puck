@@ -13,6 +13,16 @@ namespace Puck.Cli.Look;
 /// contact sheet of them all and the same sheet in five grey values, which shows a scene's value masses with its colour
 /// and detail taken away. For each still it prints its tile on the sheets, its mean luma, the share of its pixels in each
 /// value band and its three strongest hues with their saturation, so a palette is read as numbers as well as by eye.
+/// With <c>--reference</c> it also measures each still against the same view rendered with no tolerance
+/// (<c>world.tolerance reference</c>, or the script <c>--against</c> names with <c>--restore</c> to undo it): it holds
+/// the simulation, takes the still twice and the reference twice, and prints whether the still stands within the
+/// tolerance the World runs (<c>world.tolerance</c>), the share of its pixels outside it, how far its edges sit from the
+/// reference's in pixels and how far its smooth regions read from it in levels (<see cref="LookError"/>), writing the
+/// reference and an error map beside the still. <c>--here</c> looks through the view the World already shows.
+/// Each view is read twice, as a settled still and as a frame the display shows, and the second is what a player sees
+/// at rest. The view keeps its own exposure throughout, since a pinned exposure adapts nothing locally and so shows
+/// another picture; a meter that travels during a reading leaves the two stills disagreeing, and the reading is taken
+/// again. A light that moves by itself (a day clock) is held by the operator (<c>world.timeline hold</c>).
 /// The World keeps the last camera's view. Exit codes: 0 written, 1 the World or the document could not be read or no
 /// still was taken, 2 a usage error.
 /// </summary>
@@ -29,19 +39,31 @@ public static class LookCommand {
         var outOption = CliOptions.Output(description: "The directory the stills and sheets are written to (default: look in the working directory).");
         var settleOption = CliOptions.Count(defaultValue: 90, description: "The seconds each camera may wait for its bakes.", maximum: 600, minimum: 1, name: "--settle");
         var tileOption = CliOptions.Count(defaultValue: 640, description: "The width of one still on the sheets, in pixels.", maximum: 1920, minimum: 64, name: "--tile");
-        var command = new Command(name: "look", description: "Capture a running World through every fixed camera, settled, as stills, a contact sheet and a value sheet.") {
+        var hereOption = new Option<bool>(name: "--here") { Description = "Look through the view the World already shows instead of its fixed cameras." };
+        var referenceOption = new Option<bool>(name: "--reference") { Description = "Measure each still against its reference: the same view with no tolerance, in pixels of edge place and levels of value." };
+        var againstOption = new Option<string?>(name: "--against") { Description = $"The console script that turns the reference on (default: {ReferenceOn}); with --restore, any two configurations are measured against each other." };
+        var restoreOption = new Option<string?>(name: "--restore") { Description = $"The console script that turns the reference off again (default: {ReferenceOff})." };
+        var command = new Command(name: "look", description: "Capture a running World through every fixed camera, settled, as stills, a contact sheet and a value sheet, and with --reference measure each still against its reference and the World's tolerance.") {
             worldArgument,
             attachOption,
             camerasOption,
             outOption,
             settleOption,
             tileOption,
+            hereOption,
+            referenceOption,
+            againstOption,
+            restoreOption,
         };
 
         command.SetAction(action: parseResult => Run(
             attach: parseResult.GetValue(option: attachOption)!,
             cameras: parseResult.GetValue(option: camerasOption),
+            here: parseResult.GetValue(option: hereOption),
             outPath: (parseResult.GetValue(option: outOption) ?? "look"),
+            reference: ((parseResult.GetValue(option: referenceOption) || (parseResult.GetValue(option: againstOption) is not null))
+                ? ((parseResult.GetValue(option: againstOption) ?? ReferenceOn), (parseResult.GetValue(option: restoreOption) ?? ReferenceOff))
+                : null),
             settle: parseResult.GetValue(option: settleOption),
             tile: parseResult.GetValue(option: tileOption),
             worldPath: parseResult.GetValue(argument: worldArgument)!
@@ -50,20 +72,28 @@ public static class LookCommand {
         return command;
     }
 
-    private static int Run(string worldPath, string attach, string? cameras, string outPath, int settle, int tile) {
+    private const string ReferenceOn = "world.tolerance reference on";
+    private const string ReferenceOff = "world.tolerance reference off";
+    // The view the World already shows, as a camera name no document can author.
+    private const string Here = "(here)";
+
+    private static int Run(string worldPath, string attach, string? cameras, bool here, string outPath, (string On, string Off)? reference, int settle, int tile) {
         if (!CliWorldDocuments.TryLoad(definition: out var definition, fullPath: out var fullPath, path: worldPath, reason: out var reason)) {
             Console.Error.WriteLine(value: $"look: '{fullPath}': {reason}");
             return 1;
         }
-        var names = ((cameras is null)
-            ? definition.Cameras.Select(selector: static camera => camera.Name).ToArray()
-            : cameras.Split(separator: ',', options: (StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
+        var names = (here
+            ? [Here]
+            : ((cameras is null)
+                ? definition.Cameras.Select(selector: static camera => camera.Name).ToArray()
+                : cameras.Split(separator: ',', options: (StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))));
 
         if (names.Length == 0) {
-            Console.Error.WriteLine(value: "look: the world authors no camera; name some with --cameras.");
+            Console.Error.WriteLine(value: "look: the world authors no camera; name some with --cameras, or pass --here.");
             return 2;
         }
-        using var budget = new SuiteBudget(total: TimeSpan.FromSeconds(value: ((names.Length * (settle + 150)) + 60)));
+        // A measured still takes eight captures and two settles.
+        using var budget = new SuiteBudget(total: TimeSpan.FromSeconds(value: ((names.Length * (((reference is null) ? 1 : 3) * (settle + 150))) + 60)));
 
         if (!SweepWorld.TryAttach(budget: budget, error: out var error, session: out var world, world: attach)) {
             Console.Error.WriteLine(value: $"look: {error}");
@@ -73,19 +103,32 @@ public static class LookCommand {
         var stills = new List<(string Name, PngImage Image)>();
 
         using (world) {
+            var tolerance = ((reference is null) ? LookTolerance.Bound : ToleranceOf(world: world!));
+
+            if (reference is not null) { Console.WriteLine(value: $"look: judged against {tolerance}, a still within it when at most {(100.0 * LookError.Bar).ToString(format: "0.##", provider: CultureInfo.InvariantCulture)}% of its pixels lie outside"); }
             foreach (var name in names) {
-                var framed = world!.Run(script: $"view.override layout {name}\nworld.wait residency {settle.ToString(provider: CultureInfo.InvariantCulture)}", timeoutSeconds: (settle + 30));
+                var wait = $"world.wait residency {settle.ToString(provider: CultureInfo.InvariantCulture)}";
+                var file = ((name == Here) ? "here" : name);
+                var framed = world!.Run(script: ((name == Here) ? wait : $"view.override layout {name}\n{wait}"), timeoutSeconds: (settle + 30));
+
+                // A still and its reference show one state: the simulation stands from the first capture to the last.
+                if (reference is not null) { _ = world.Run(script: "world.rate pause"); }
                 var png = world.Capture(output: out var capture, tick: null);
 
                 if (png is null) {
                     Console.Error.WriteLine(value: $"look: {name}: no still ({Brief(text: capture)}).");
+                    if (reference is not null) { _ = world.Run(script: "world.rate resume"); }
                     continue;
                 }
                 var image = PngDecoder.Decode(pngBytes: png);
 
-                File.WriteAllBytes(bytes: png, path: Path.Combine(path1: directory, path2: (name + ".png")));
+                File.WriteAllBytes(bytes: png, path: Path.Combine(path1: directory, path2: (file + ".png")));
                 stills.Add(item: (name, image));
                 Console.WriteLine(value: $"look: {name} tile={Tile(index: (stills.Count - 1), count: names.Length)} {Describe(image: image)} {(framed.Ok ? "bakes settled" : "bakes not settled")}; {Brief(text: capture)}");
+                if (reference is { } scripts) {
+                    Console.WriteLine(value: $"look: {name} {Measure(world: world, directory: directory, file: file, scripts: scripts, still: image, tolerance: tolerance, wait: wait, waitSeconds: (settle + 30))}");
+                    _ = world.Run(script: "world.rate resume");
+                }
             }
         }
         if (stills.Count == 0) {
@@ -95,6 +138,95 @@ public static class LookCommand {
         WriteSheets(directory: directory, slots: names.Length, stills: stills, tile: tile);
         Console.WriteLine(value: $"look: wrote {stills.Count} still(s), sheet.png and values.png to {directory}");
         return 0;
+    }
+
+    // The share of a still's pixels that may differ between its two takes before the reading is taken again: past it the
+    // scene was still settling (lighting converging, a bake landing), and what moved would read as error.
+    private const double SettledShare = 0.03;
+    // The readings a still gets before its last one is printed whatever it shows.
+    private const int Attempts = 4;
+    // The milliseconds a view presents on after a still before a frame of it is read as presented: long enough for its
+    // histories to fall back from a still's convergence to what they hold in play.
+    private const int PresentedLeadMilliseconds = 2000;
+    // The frames read as presented for one verdict: one for each frame of a held tile's interval.
+    private const int PresentedFrames = 4;
+
+    // The tolerance the World runs, from its own echo: what a still of it is judged against. An echo this cannot read
+    // (an older World's) judges against the display's own bound.
+    private static LookTolerance ToleranceOf(SweepWorld world) {
+        var echo = world.Run(script: "world.tolerance").Output;
+        var runs = System.Text.RegularExpressions.Regex.Match(input: echo, pattern: @"runs form=(?<form>[0-9.eE+-]+)px edges=(?<edges>[0-9.eE+-]+)px light=(?<light>[0-9.eE+-]+)px value=(?<value>[0-9.eE+-]+)lv");
+
+        if (!runs.Success) { return LookTolerance.Bound; }
+        float Member(string name) => float.Parse(provider: CultureInfo.InvariantCulture, s: runs.Groups[name].Value);
+
+        return new LookTolerance(Edge: (Member(name: "form") + Member(name: "edges")), Smooth: Member(name: "light"), Value: Member(name: "value"));
+    }
+
+    // Measures a still against its reference. The still's second take comes after the reference, so the two stills
+    // bracket it: a pixel that drifted anywhere in between disagrees across them and is left out, and a reading whose
+    // stills disagree on more than SettledShare of the picture is taken again from the later still. The capture after
+    // each change of configuration is taken and thrown away, so the ones kept are of views that converged under it.
+    // The frame the display shows is read against the same reference, where the stills agree.
+    private static string Measure(SweepWorld world, string directory, string file, (string On, string Off) scripts, PngImage still, LookTolerance tolerance, string wait, int waitSeconds) {
+        var shown = new List<(byte[] Png, PngImage Image)>();
+
+        // A still holds presentation until its views converge, and a player sees no such frame: the picture judged is a
+        // frame as the display shows it, taken once the views have run on from the still for a while. A view's frames
+        // differ (a held tile's turn, a light term's rotating taps), so several are read and the worst is the verdict.
+        Thread.Sleep(millisecondsTimeout: PresentedLeadMilliseconds);
+        for (var frame = 0; (frame < PresentedFrames); frame++) {
+            if (world.Capture(output: out _, presented: true, tick: null) is { } presented) { shown.Add(item: (presented, PngDecoder.Decode(pngBytes: presented))); }
+        }
+        for (var attempt = 1; ; attempt++) {
+            var turned = world.Run(script: $"{scripts.On}\n{wait}", timeoutSeconds: waitSeconds);
+            byte[]? reference = null, referenceAgain = null;
+            var refusal = "";
+
+            if (turned.Ok) {
+                _ = world.Capture(output: out _, tick: null);
+                reference = world.Capture(output: out refusal, tick: null);
+                referenceAgain = ((reference is null) ? null : world.Capture(output: out refusal, tick: null));
+            } else {
+                refusal = string.Join(separator: "; ", values: turned.Refusals);
+            }
+            var restored = world.Run(script: $"{scripts.Off}\n{wait}", timeoutSeconds: waitSeconds);
+
+            _ = world.Capture(output: out _, tick: null);
+            if ((reference is null) || (referenceAgain is null)) { return $"error: no reference ({Brief(text: refusal)})."; }
+            var again = world.Capture(output: out var second, tick: null);
+
+            if (again is null) { return $"error: no second still ({Brief(text: second)})."; }
+            var after = PngDecoder.Decode(pngBytes: again);
+            var (truth, truthAgain) = (PngDecoder.Decode(pngBytes: reference), PngDecoder.Decode(pngBytes: referenceAgain));
+            var error = LookError.Measure(map: out var map, reference: truth, referenceAgain: truthAgain, still: still, stillAgain: after, tolerance: tolerance);
+
+            if ((attempt < Attempts) && (error.Unstable > (SettledShare * error.Pixels))) {
+                still = after;
+                continue;
+            }
+            File.WriteAllBytes(bytes: reference, path: Path.Combine(path1: directory, path2: (file + ".reference.png")));
+            PngEncoder.Write(height: still.Height, path: Path.Combine(path1: directory, path2: (file + ".error.png")), rgba: map, width: still.Width);
+            // A picture whose two stills still disagree after the last reading shows something that moves by itself over
+            // more of it than the bar allows outside, so what is left to judge is no verdict on the view.
+            var unsettled = (error.Unstable > (SettledShare * error.Pixels));
+            var notes = $"{((attempt > 1) ? $" (reading {attempt}: the scene was still settling)" : "")}{(unsettled ? " (NO VERDICT: the picture never stood still)" : "")}{(restored.Ok ? "" : " (the restoring script was refused)")}";
+
+            if (shown.Count == 0) { return $"settled {error.Describe()}{notes}\nlook:   presented: no frame was read"; }
+            var worst = -1;
+            LookError? worstError = null;
+            byte[]? worstMap = null;
+
+            for (var frame = 0; (frame < shown.Count); frame++) {
+                var read = LookError.Measure(judged: shown[frame].Image, map: out var shownMap, reference: truth, referenceAgain: truthAgain, still: still, stillAgain: after, tolerance: tolerance);
+
+                if ((worstError is null) || (read.Outside > worstError.Outside)) { (worst, worstError, worstMap) = (frame, read, shownMap); }
+            }
+            File.WriteAllBytes(bytes: shown[worst].Png, path: Path.Combine(path1: directory, path2: (file + ".presented.png")));
+            PngEncoder.Write(height: still.Height, path: Path.Combine(path1: directory, path2: (file + ".presented.error.png")), rgba: worstMap!, width: still.Width);
+
+            return $"settled {error.Describe()}{notes}\nlook:   presented {worstError!.Describe()} (the worst of {shown.Count} frames)";
+        }
     }
 
     // The sheets' columns for a count of stills: two for up to four, three beyond, so a tile stays legible.

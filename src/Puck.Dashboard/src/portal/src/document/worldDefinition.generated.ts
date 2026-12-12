@@ -4118,20 +4118,6 @@ export type SdfResidencyParking = {
 };
 
 /**
- * A device's screen-space reflections: how finely a temporal view traces its glossy surfaces' mirror rays through its own picture and how far each may march. A view without them reflects the irradiance volume alone.
- */
-export type SdfScreenReflections = {
-  /**
-   * The edge, in render pixels, of the square one mirror ray serves: 1 traces every glossy pixel, 2 one pixel of each 2 by 2 block a frame, the block's pixels taking turns and each pixel blending the rays of the blocks about it that stand on its surface.
-   */
-  cell?: number;
-  /**
-   * The most reads of the reflection's depth pyramid one ray's march takes, from 1 through MaxSteps: a ray past its budget answers with the irradiance volume.
-   */
-  steps?: number;
-};
-
-/**
  * The source-level expression graph serialized in a material. Admission always compiles it afresh.
  */
 export type SdfShadeDefinition = {
@@ -4343,37 +4329,13 @@ export type SdfSpatialOutput = {
 };
 
 /**
- * The surface and glass shading sample rates and tap budgets: the square of render pixels one ambient-occlusion or shadow-penumbra evaluation serves, the taps each evaluation reads, the tightest filter radius a contact shadow hardens to, and the background samples a frosted glass interface blends across its blur circle.
+ * The surface shading's authored look: the tightest filter radius a contact shadow hardens to. How many taps an ambient-occlusion or shadow-penumbra evaluation reads, and how many background samples a frosted glass interface blends, are no settings: each is what the view's tolerance asks of its term (Taps), from the term's least count through the count that holds one display level. The square of render pixels one evaluation serves is the tolerance's too (LightCell).
  */
 export type SdfSurfaceQuality = {
-  /**
-   * The edge, in render pixels, of the square cell one ambient-occlusion evaluation serves (1, 2 or 4).
-   */
-  aoRate?: number;
-  /**
-   * The depth-pyramid rays each ambient-occlusion evaluation marches, from MinAoSamples through MaxAoSamples.
-   */
-  aoSamples?: number;
-  /**
-   * The edge, in render pixels, of the square cell one shadow blocker search serves (1, 2 or 4).
-   */
-  shadowSearchRate?: number;
-  /**
-   * The shadow-map samples each blocker search reads, from MinShadowTaps through MaxShadowTaps.
-   */
-  shadowSearchTaps?: number;
-  /**
-   * The most percentage-closer filter taps a wide penumbra pixel reads, from MinShadowTaps through MaxShadowTaps; narrower penumbrae take fewer.
-   */
-  shadowFilterTaps?: number;
   /**
    * The tightest filter radius, in shadow texels, a contact shadow edge hardens to, within [MinContactTexels, MaxContactTexels].
    */
   shadowContactTexels?: number;
-  /**
-   * The most background samples a frosted glass interface blends across its blur circle, from 1 through MaxGlassFrostTaps.
-   */
-  glassFrostTaps?: number;
 };
 
 export type SdfSweepParameters = {
@@ -4416,13 +4378,43 @@ export type SdfSweepParameters = {
 };
 
 /**
- * The largest spacing a view's shading samples may take, in render pixels. A temporal view that shades in bins decides each 8 by 8 tile together: a tile whose image holds still shades one sample a 2 by 2 cell, the jitter's phase rotating it through the cell.
+ * How far a view's picture may stand from its reference, the image the view converges to when no decision trades accuracy for work. Every member is in the display's own units, so one authored value means the same on every device, at every window size and through every nested view: a tolerance is what the display may show wrong, never a count of samples, taps or texels. Each decision that draws a coarser mesh, shades fewer samples or shows an earlier frame's shading is admitted against its member, and the readings the members derive are the only place those decisions take a number from. The members scale together (Scaled), so a device that cannot afford a look's tolerances runs them all a share coarser and keeps the look's balance. Zero in every member is the reference itself. Presentation only.
+ */
+export type SdfTolerance = {
+  /**
+   * The display pixels a drawn surface may sit from the surface its field describes: a mesh is baked at the coarsest cell under this at its nearest viewer, never finer than BoundPixels, and drawn at the coarsest level whose measured error projects to at most twice it.
+   */
+  form?: number;
+  /**
+   * The display pixels a shading edge (a silhouette, a line, a band of a cel look, a contact shadow) may sit from its place: a view shades one sample to every two of these along each axis and reconstructs the rest over time.
+   */
+  edges?: number;
+  /**
+   * The display pixels across which a smooth light term may be shared: an ambient-occlusion evaluation, a penumbra's blocker search and a glossy reflection's ray each serve a square cell twice this on a side.
+   */
+  light?: number;
+  /**
+   * The levels of 255 a pixel's light may read from the reference's. A sampled light term reads the taps that keep its estimate within it (Taps), a reflection that could not move its pixel by as much traces no ray (ReflectionLeast), and a pixel whose light changes by more between two samples of one jitter phase, weighed through the display's exposure, tone curve and encode, restarts its history, its tile shading on every frame until the history is whole.
+   */
+  value?: number;
+  /**
+   * The frames a pixel whose inputs stand may show shading gathered on an earlier frame.
+   */
+  lag?: number;
+};
+
+/**
+ * How often a temporal view that shades in bins shades the parts of its image whose inputs hold still. The view decides each 8 by 8 tile of its render extent together. A tile shades on every frame while anything its shading reads has changed since its pixels' history was gathered: a draw it shows moved, its light changed past LightChange, it shows a picture that changes by itself, glass looks through it, or its history is still gathering. Any other tile holds: it shades whole on one frame in Interval, and between those frames its pixels show the history they gathered, which is the picture shading every frame converges to. While the view moves, a tile holds only where every pixel's history, reprojected, still shows the pixel's surface and stays within Detail and Lobe; at their defaults a moving view shades every tile. A document authors the two bounds a moving view holds within; the interval and the light change are the view's tolerance's (HoldFrames, LightChange), set on the frame's settings.
  */
 export type SdfViewsRate = {
   /**
-   * Shading samples are at most this many pixels apart along each axis: 1, every pixel, or 2.
+   * While the view moves, the most contrast a pixel's neighbourhood may show and the pixel still be carried: the range of the brightness of the samples about it over their sum, from 0 to 1. A carried pixel shows its reprojected history without a sample of its own, so what it can lose is the detail about it. Zero, the default, carries no pixel: a moving view shades every tile.
    */
-  maxRate?: number;
+  detail?: number;
+  /**
+   * While the view moves, the most of a material's narrowest specular lobe the eye may cross over the interval and a pixel of it still be carried: the eye's travel across the pixel's ray, as an angle at the pixel's surface in radians, over the lobe's roughness; zero or more. Zero, the default, carries a pixel only while the eye stands where it stood, as it does when the view only turns.
+   */
+  lobe?: number;
 };
 
 /**
@@ -9135,19 +9127,38 @@ export type WorldEffectPlanarImpulse = {
 };
 
 /**
- * Teleports a world-addressed body to a spawn point or a literal position.
+ * Teleports a world-addressed body to a spawn point or a literal position. The body arrives at rest unless KeepVelocity carries its velocity, in world axes, through the jump.
  */
 export type WorldEffectPose = {
   $type?: "pose";
   /**
-   * A row name or literal key as plain text, or an object identifying a reserved channel, lexical pool field, or static pool field.
+   * The addressed body.
    */
   key: StateChannelRefNonNullable;
+  /**
+   * The spawn point the body arrives at, or null for a literal pose.
+   */
   spawnPoint?: string | null;
+  /**
+   * The literal position, in metres, or null for a spawn point.
+   */
   position?: DocumentVector3;
+  /**
+   * The literal pose's yaw, in degrees.
+   */
   yawDegrees?: number;
+  /**
+   * The literal pose's pitch, in degrees.
+   */
   pitchDegrees?: number;
+  /**
+   * The literal pose's roll, in degrees.
+   */
   rollDegrees?: number;
+  /**
+   * Whether the body keeps its velocity through the jump.
+   */
+  keepVelocity?: boolean;
 };
 
 /**
@@ -9191,6 +9202,10 @@ export type WorldEffectPoseCell = {
    * The yaw a teleport turns the body to, in degrees relative to the pose's frame (the named placement's composed yaw, or the anchored topology's yaw when Frame is null), or null to keep the body's own yaw. A glide keeps the body's attitude and ignores it.
    */
   yawDegrees?: number | null;
+  /**
+   * Whether a teleport carries the body's velocity, in world axes, through the jump; by default a body set down by a teleport arrives at rest, as every arrival does. A glide keeps its velocity anyway.
+   */
+  keepVelocity?: boolean;
 };
 
 /**
@@ -14366,10 +14381,6 @@ export type WorldQualityPreset = {
    */
   ambientOcclusion: boolean;
   /**
-   * The scalar render-scale ceiling the preset selects.
-   */
-  renderScale: number;
-  /**
    * Whether the preset reconstructs the world's views over time (world.temporal).
    */
   temporal?: boolean;
@@ -14426,7 +14437,7 @@ export type WorldQualityPreset = {
    */
   farShadows?: WorldFarShadows | null;
   /**
-   * The largest spacing of the views pass's shading samples (SdfViewsRate). Absent shades every pixel.
+   * How often the views pass shades the tiles whose inputs hold still (SdfViewsRate). Absent shades every tile on every frame.
    */
   viewsRate?: SdfViewsRate | null;
   /**
@@ -14442,11 +14453,11 @@ export type WorldQualityPreset = {
    */
   shadowTexels?: number | null;
   /**
-   * The screen-space reflections the device traces in its temporal views (SdfScreenReflections): the square of pixels one mirror ray serves and the steps it may march. Absent, every view reflects the irradiance volume alone, where reflections do not pay on the device.
+   * Whether the device traces screen-space reflections in its temporal views (SdfScreenReflections); which pixels trace and the square one mirror ray serves are the tolerance's. Off, every view reflects the irradiance volume alone, where reflections do not pay on the device.
    */
-  reflections?: SdfScreenReflections | null;
+  reflections?: boolean;
   /**
-   * The surface and glass shading sample rates and tap budgets (SdfSurfaceQuality): reduced-rate ambient occlusion and shadow blocker search cells, penumbra filter taps, contact-hardening floor and glass frost taps. Absent runs Default.
+   * The surface shading's authored look (SdfSurfaceQuality): the contact-hardening floor. Absent runs Default.
    */
   surface?: SdfSurfaceQuality | null;
   /**
@@ -14457,6 +14468,14 @@ export type WorldQualityPreset = {
    * The particles a view draws on this device (SdfParticleQuality): how many its emitters generate together and the output pixels a texel of their light spans. Absent runs Default.
    */
   particles?: SdfParticleQuality | null;
+  /**
+   * The tolerances the preset runs in place of the world's render.tolerance (SdfTolerance), for a table whose balance of form, edges, light and lag differs from the look's own. Absent runs the world's.
+   */
+  tolerance?: SdfTolerance | null;
+  /**
+   * The share of the tolerances the preset runs (Scaled): one runs them as authored, two runs every member twice as coarse, so a device that cannot afford a look keeps the look's balance at a coarser whole.
+   */
+  toleranceScale?: number;
 };
 
 export type WorldReaction = WorldReactionDiffuse | WorldReactionDecay | WorldReactionTransform | WorldReactionEmit | WorldReactionExpose | WorldReactionFlow | null;
@@ -14675,10 +14694,6 @@ export type WorldRenderDefaults = {
    */
   ambientOcclusion?: boolean;
   /**
-   * The scalar boot render-scale ceiling in [0.125, 1].
-   */
-  renderScale?: number;
-  /**
    * The boot reconstruction sharpness: the spatial resolve's blend (0 bilinear .. 1 Catmull-Rom) and the strength of the sharpen a temporally resolved view gets at its rect's own extent.
    */
   upscaleSharpness?: number;
@@ -14803,7 +14818,7 @@ export type WorldRenderDefaults = {
    */
   farShadows?: WorldFarShadows | null;
   /**
-   * The largest spacing of the views pass's shading samples (SdfViewsRate). Absent shades every pixel.
+   * How often the views pass shades the tiles whose inputs hold still (SdfViewsRate). Absent shades every tile on every frame.
    */
   viewsRate?: SdfViewsRate | null;
   /**
@@ -14811,9 +14826,9 @@ export type WorldRenderDefaults = {
    */
   farProduct?: WorldFarProduct | null;
   /**
-   * The screen-space reflections the world boots tracing in its temporal views (SdfScreenReflections): the square of pixels one mirror ray serves and the steps it may march; a quality preset's row replaces it. Absent, every view reflects the irradiance volume alone.
+   * Whether the world boots tracing screen-space reflections in its temporal views (SdfScreenReflections); a quality preset's row replaces it. Off, every view reflects the irradiance volume alone.
    */
-  reflections?: SdfScreenReflections | null;
+  reflections?: boolean;
   /**
    * The screen-space ambient occlusion profile. Omitted or zero in radius or strength gives unit visibility.
    */
@@ -14823,7 +14838,7 @@ export type WorldRenderDefaults = {
    */
   screenStandby?: WorldScreenStandby | null;
   /**
-   * The surface and glass shading sample rates and tap budgets the world boots with (SdfSurfaceQuality); a quality preset's row replaces it. Absent runs Default.
+   * The surface shading's authored look the world boots with (SdfSurfaceQuality); a quality preset's row replaces it. Absent runs Default.
    */
   surface?: SdfSurfaceQuality | null;
   /**
@@ -14834,6 +14849,10 @@ export type WorldRenderDefaults = {
    * The residency-parking timings the world boots with (SdfResidencyParking); a quality preset's row replaces it. Absent runs None.
    */
   parking?: SdfResidencyParking | null;
+  /**
+   * How far the world's views may stand from their reference (SdfTolerance): the pixels a surface and a shading edge may sit from their place, the pixels a smooth light term may be shared across and the frames a standing pixel's shading may wait. The look's own statement of what it can lose, which a quality table scales (ToleranceScale) or replaces. Absent runs Bound, what the display itself resolves.
+   */
+  tolerance?: SdfTolerance | null;
 };
 
 export type WorldRenderEnvironment = {

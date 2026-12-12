@@ -276,7 +276,7 @@ keep working, reading the selector's grant where they read one residency's
 limit. The error an over-budget view shows is then the same number of pixels
 in every world it sees, which is the fair split and needs no tuning.
 
-Admission before allocation and the progress slot that keeps authoring
+Admission before allocation and the finishing reserve that keeps authoring
 moving are settled in
 [the residency decision](../decisions/residency.md#one-account-counts-physical-bytes-by-pool).
 Still open of this decision: the workspace class as one reservation sized by
@@ -309,8 +309,8 @@ same thread. Produce calls `PackagesBeginFrame` before
 residency it holds whether or not anything shows it (capturing render poses,
 mirroring simulation state, running CPU foot/camera field queries and packing
 GPU tables). `RenderGraphRuntime.CollectUnchanged` then asks every package whether
-each view still stands, and `SdfWorldResidency.IsUnchanged` answers by
-preparing again and hashing `SdfWorldTables.ViewSignature`. Meanwhile, only a
+each view still stands. `SdfWorldPasses.IsUnchanged` prepares the residency
+and compares the submitted passes' inputs through `PassesStand`. Only a
 scheduled render stages a residency (`SdfWorldPasses.PrepareRender` ->
 `SdfWorldResidency.Stage` -> `SdfWorldTables.SubmitUpload`), and background
 work binds only after an upload of the current binding revision
@@ -516,11 +516,10 @@ camera sample and occlusion history keyed by slot (step 8) are unbuilt.
 
 **The invariant, and what enforces it.** A picture bound to a reader was
 produced for that reader's current disclosure, from inputs none of which has
-changed since. Today the packed hash and the rule that a standing view must
-still be bound to the same resolved view enforce the second half
-(`SdfWorldResidency.IsUnchanged`, `SdfWorldPasses.Refresh`); nothing enforces
-the first, which is step 9's defect. To build: the one place a picture is
-bound to a reader checks both. The guarantee stops at pixels already
+changed since. The submitted pass signatures and the resolved binding
+cover the inputs (`SdfWorldPasses.IsUnchanged`). Step 9 still needs to
+check both disclosure and inputs where the picture binds to the reader.
+The guarantee stops at pixels already
 delivered.
 
 **Why.** Capture cost today grows with the number of residencies held, not
@@ -1822,15 +1821,9 @@ lifetime, which the hardware windows below qualify.
 
 **Vulkan's sparse destination draws on the RTX 4070 and is otherwise unqualified.**
 `VulkanGpuMappedBuffer` owns the sparse resource behind `IGpuMappedBuffer`.
-Its invariant: a chunk is writable only once its bind is queued ahead of
-every later submission, and no page returns to its block, and the buffer is
-not destroyed, before the device timeline passes the value of the bind (or of
-a checkpoint queued at disposal) that let it go. The one enforcing place is
-the arena's sparse retirement (`VulkanMemoryArena.RetireSparse`,
-`VulkanMemoryArena.ReleaseSparse`); where it stops is a bind or checkpoint
-whose call threw, after which the timeline certifies nothing and what the
-call covered is held until the device is torn down. The buffer reserves its
-address range out of the device's one sparse allowance
+The [mapped backing](../rendering/sdf/handbook/frame-rendering.md#the-mesh-regions-mapped-backing)
+orders page changes and holds uncertified retirements until teardown.
+The buffer reserves its address range out of the device's one sparse allowance
 (`VulkanLogicalDevice.TryReserveSparseAddress`), is refused where a storage
 view a kernel can size cannot span it (`VulkanLogicalDevice.MaxStorageBufferBytes`)
 or where the device's sparse page does not divide a chunk, and in each case the

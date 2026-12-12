@@ -13,7 +13,7 @@ public sealed class WorldIndirectQualityLawTests {
         var invalid = ((SdfIndirectTier)ordinal);
         WorldRenderDefaults[] rows = [
             new(Indirect: new(Tier: invalid)),
-            new(LowRaw: new(ShadowTier.Off, false, 1f, Indirect: invalid)),
+            new(LowRaw: new(ShadowTier.Off, false, Indirect: invalid)),
         ];
 
         foreach (var row in rows) {

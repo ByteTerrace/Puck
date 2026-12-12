@@ -9,6 +9,8 @@ using Xunit;
 namespace Puck.SdfVm.Tests;
 
 public sealed partial class SdfPassCadenceLawTests : SdfWorldPassesTestBase {
+    private static readonly string[] SkyToDisplay = [SdfWorldPackage.Parts.Sky, SdfWorldPackage.Parts.CompositeSurvey, SdfWorldPackage.Parts.Composite, SdfWorldPackage.Display];
+
     [InlineData(false)]
     [InlineData(true)]
     [Theory]
@@ -22,7 +24,7 @@ public sealed partial class SdfPassCadenceLawTests : SdfWorldPassesTestBase {
         rig.Lights.ShadowSlots.SetOwner(owner: "replacement", slot: 0);
         rig.Produce();
         Assert.Equal(expected: ((string[])[SdfWorldPackage.Parts.Surface, SdfWorldPackage.Parts.ViewsProbes, SdfWorldPackage.Parts.Views,
-            .. (temporal ? new[] { SdfWorldPackage.Resolve } : []), SdfWorldPackage.Parts.Sky, SdfWorldPackage.Parts.Composite, SdfWorldPackage.Display]),
+            .. (temporal ? new[] { SdfWorldPackage.Resolve } : []), .. SkyToDisplay]),
             actual: Executed(work: CadenceWork(rig: rig)));
         rig.StandConverged();
     }
@@ -57,7 +59,7 @@ public sealed partial class SdfPassCadenceLawTests : SdfWorldPassesTestBase {
 
         rig.StandConverged();
         var frame = rig.SourceFrame;
-        string[] executed = [SdfWorldPackage.Parts.Sky, SdfWorldPackage.Parts.Composite, SdfWorldPackage.Display];
+        var executed = SkyToDisplay;
 
         switch (change) {
             case "sky-field-scale":
@@ -139,7 +141,7 @@ public sealed partial class SdfPassCadenceLawTests : SdfWorldPassesTestBase {
             rig.SourceFrame.Sky.First<SdfSkyClouds>().DriftOffset = new Vector2(x: (frame + 0.1f), y: 0f);
             rig.SourceFrame = rig.SourceFrame with { };
             rig.Produce();
-            Assert.Equal(expected: new[] { SdfWorldPackage.Parts.Sky, SdfWorldPackage.Parts.Composite, SdfWorldPackage.Display }, actual: Executed(work: CadenceWork(rig: rig)));
+            Assert.Equal(expected: SkyToDisplay, actual: Executed(work: CadenceWork(rig: rig)));
             // A sky-only block carries the history's completed sample count, a converged period of samples, and no
             // sky-only frame advances it. The rig's readiness loop renders as many frames as its asynchronous builds
             // take, so the last block before the drift may be a resolve's (the count before its sample completed) or a
@@ -208,11 +210,11 @@ public sealed partial class SdfPassCadenceLawTests : SdfWorldPassesTestBase {
         rig.SourceFrame.Sky.First<SdfSkyClouds>().DriftOffset = new Vector2(x: 0.1f, y: 0f);
         rig.SourceFrame = rig.SourceFrame with { };
         rig.Produce();
-        Assert.Equal(expected: new[] { SdfWorldPackage.Parts.Sky, SdfWorldPackage.Parts.Composite, SdfWorldPackage.Display }, actual: Executed(work: CadenceWork(rig: rig)));
+        Assert.Equal(expected: SkyToDisplay, actual: Executed(work: CadenceWork(rig: rig)));
         rig.SourceFrame = rig.SourceFrame with { EnableCadenceGate = false };
         rig.Produce();
-        Assert.Equal(expected: new[] { SdfWorldPackage.Parts.Surface, SdfWorldPackage.Parts.ViewsProbes, SdfWorldPackage.Parts.Views,
-            SdfWorldPackage.Parts.Sky, SdfWorldPackage.Parts.Composite, SdfWorldPackage.Display }, actual: Executed(work: CadenceWork(rig: rig)));
+        Assert.Equal(expected: (string[])[ SdfWorldPackage.Parts.Surface, SdfWorldPackage.Parts.ViewsProbes, SdfWorldPackage.Parts.Views,
+            .. SkyToDisplay], actual: Executed(work: CadenceWork(rig: rig)));
     }
     // A sky layer samples only a screen the world declares (SdfWorldResidency.DeclaredScreens), so a panorama naming a
     // screen no world declares reads no image, and the still view stands.
@@ -279,7 +281,7 @@ public sealed partial class SdfPassCadenceLawTests : SdfWorldPassesTestBase {
         var held = (change is "gradient" or "sub-code-gradient");
         var lit = (held || (change is not "camera-panel"));
         string[] expected = [.. (held ? new[] { SdfWorldPackage.Parts.Surface } : []), .. (lit ? new[] { SdfWorldPackage.Parts.ViewsProbes, SdfWorldPackage.Parts.Views } : []),
-            .. ((lit && reduced) ? new[] { SdfWorldPackage.Resolve } : []), SdfWorldPackage.Parts.Sky, SdfWorldPackage.Parts.Composite, SdfWorldPackage.Display];
+            .. ((lit && reduced) ? new[] { SdfWorldPackage.Resolve } : []), .. SkyToDisplay];
 
         Assert.Equal(expected: string.Join(' ', expected), actual: string.Join(' ', Executed(work: CadenceWork(rig: rig))));
         rig.SettleLighting();

@@ -517,7 +517,7 @@ internal sealed class FakeGpuDevice :
     void IGpuBindings.WriteStorageImage(nint descriptorSetHandle, uint binding, uint arrayElement, nint imageViewHandle) => Hit(key: "IGpuBindings.WriteStorageImage");
     // Builds create their slots' fences on pool threads side by side, so each call returns its own fence, never the
     // shared LastCreatedFence another thread may have replaced in between.
-    IGpuSubmissionFence IGpuQueueSubmitter.CreateSubmissionFence() {
+    IGpuSubmissionFence IGpuQueueSubmitter.CreateSubmissionFence(GpuObjectName name) {
         Hit(key: "IGpuQueueSubmitter.CreateSubmissionFence");
         var fence = new Fence(
             creation: Track(kind: "fence"),

@@ -5,12 +5,10 @@ namespace Puck.SdfVm;
 
 /// <summary>What changes per document, program or setting in an <see cref="SdfFrame"/>, rather than per frame: the
 /// world's far plane and shadow reach, its tone and shade style, its shading programs, the engine levers and the indirect
-/// light's tier, gains and budget. An immutable record a frame holds by reference beside its
-/// <see cref="SdfFrameContent"/>: a producer that keeps one set across frames carries it into every frame without
-/// allocating, and every reader of a frame reads it in place rather than copying its members. The default
+/// light's tier, gains and budget. An immutable value written alongside the fitted views. The default
 /// (<c>new()</c>) is what an unauthored world renders.</summary>
-public sealed record SdfFrameSettings {
-    /// <summary>Initializes a new instance of the <see cref="SdfFrameSettings"/> class with every setting at its
+public readonly record struct SdfFrameSettings {
+    /// <summary>Initializes a new instance of the <see cref="SdfFrameSettings"/> struct with every setting at its
     /// unauthored default.</summary>
     public SdfFrameSettings() { }
 
@@ -54,12 +52,18 @@ public sealed record SdfFrameSettings {
     public SdfAmbientOcclusion AmbientObscurance { get; init; }
     /// <summary>The display-linear RGB colour and key-light share of an unbound screen face. Default is black.</summary>
     public System.Numerics.Vector4 ScreenStandby { get; init; }
+    /// <summary>How far the frame's views may stand from their reference (<c>render.tolerance</c> under the presenting
+    /// device's scale): the detail its draws are baked and drawn at reads <see cref="SdfTolerance.BakeRows"/> and
+    /// <see cref="SdfTolerance.DetailRows"/>. The default is <see cref="SdfTolerance.Bound"/>. The cadence signature folds
+    /// it, so a change re-renders.</summary>
+    public SdfTolerance Tolerance { get; init; } = SdfTolerance.Bound;
     /// <summary>The device table’s maximum shading footprint and classification tile. Absent shades every pixel.</summary>
     public SdfViewsRate? ViewsRate { get; init; }
-    /// <summary>The device table's screen-space reflections (<c>render.reflections</c> or the device table's row), which a
-    /// temporal view's fragment traces (<c>SdfWorldPackage.WithReflections</c>) at the setting's cell and within its step
-    /// budget. Absent, every view reflects the irradiance volume alone.</summary>
-    public SdfScreenReflections? Reflections { get; init; }
+    /// <summary>Whether a temporal view traces screen-space reflections (<c>render.reflections</c> or the device table's
+    /// row): its fragment holds the reflection pass (<c>SdfWorldPackage.WithReflections</c>), at the cell and from the
+    /// share the tolerance gives it (<see cref="SdfScreenReflections"/>). Off, every view reflects the irradiance volume
+    /// alone.</summary>
+    public bool Reflections { get; init; }
     /// <summary>The surface and glass shading sample rates and tap budgets (<c>render.surface</c> or the device table's row).
     /// Absent runs <see cref="SdfSurfaceQuality.Default"/>.</summary>
     public SdfSurfaceQuality? SurfaceQuality { get; init; }

@@ -62,13 +62,22 @@ public static partial class WorldSessionLevers {
     /// (zero for unbounded), the lighting age in seconds in lane C (zero for none), and in lane D whether a device row
     /// authors it (zero runs each world's own budget).</summary>
     public const string IndirectBudget = "indirect-budget";
-    /// <summary>The maximum shading footprint in A and the classification tile edge in B.</summary>
+    /// <summary>The session's tolerances (<c>world.tolerance</c>, a <see cref="SdfTolerance"/>): the pixels a surface may
+    /// sit from its field's in lane A (negative hands every member back to each world's own), the pixels a shading edge
+    /// may sit from its place in lane B, the pixels a smooth light term is shared across in lane C, and in lane D the
+    /// levels a pixel's light may move with the frames a standing pixel's shading may wait packed above them.</summary>
+    public const string Tolerance = "tolerance";
+    /// <summary>The share of the tolerances the presenting device runs in lane A, and in lane B whether its views render
+    /// their reference (nonzero), whatever the tolerances hold.</summary>
+    public const string ToleranceScale = "tolerance-scale";
+    /// <summary>The bounds a moving view holds its tiles within (<c>world.views-rate</c>, a <see cref="SdfViewsRate"/>):
+    /// the detail in lane A and the lobe in lane B.</summary>
     public const string ViewsRate = "views-rate";
-    /// <summary>The screen-space reflections (<c>world.reflections</c>): the cell edge one mirror ray serves in lane A, zero
-    /// for none, and its step budget in lane B.</summary>
+    /// <summary>The screen-space reflections (<c>world.reflections</c>): whether a view traces them in lane A, zero for
+    /// none, and a ray's step budget in lane B.</summary>
     public const string Reflections = "reflections";
-    /// <summary>The surface and glass shading sample rates and tap budgets: packed AO rate/samples in lane A (zero restores
-    /// unauthored default), packed shadow search rate/taps in lane B, packed shadow filter/glass frost taps in lane C, and
+    /// <summary>The surface and glass shading tap budgets: the ambient-occlusion rays in lane A (zero restores the
+    /// unauthored default), the shadow search taps in lane B, packed shadow filter and glass frost taps in lane C, and
     /// contact-hardening texels in lane D.</summary>
     public const string SurfaceQuality = "surface-quality";
     /// <summary>The residency-parking timings: pressed seconds in lane A (negative restores unauthored default), idle
@@ -138,23 +147,41 @@ public static partial class WorldSessionLevers {
     /// <returns>The texels a side in one accepted settings write.</returns>
     public static WorldSessionLever ShadowTexelsPolicy(WorldQualityPreset preset) => new(
         Section: WorldSection.Render, Name: ShadowTexels, A: (preset.ShadowTexels ?? 0));
-    /// <summary>Creates the one lever that installs screen-space reflections, or removes them for none.</summary>
-    /// <param name="reflections">The reflections, or <see langword="null"/> for none.</param>
-    /// <returns>The cell edge and step budget in one accepted settings write.</returns>
-    public static WorldSessionLever ReflectionsPolicy(SdfScreenReflections? reflections) => new(
-        Section: WorldSection.Render, Name: Reflections, A: (reflections?.Cell ?? 0), B: (reflections?.Steps ?? 0));
-    /// <summary>Creates the one lever that installs surface and glass shading rates and tap budgets, or clears the override
-    /// when a preset authors none.</summary>
+    /// <summary>Creates the one lever that sets the bounds a view decides its tiles' holds within.</summary>
+    /// <param name="rate">The bounds.</param>
+    /// <returns>The lever carrying every bound.</returns>
+    public static WorldSessionLever ViewsRatePolicy(SdfViewsRate rate) => new(
+        Section: WorldSection.Render, Name: ViewsRate, A: rate.Detail, B: rate.Lobe);
+    /// <summary>Creates the one lever that sets the session's tolerances together, or hands them back to each world's
+    /// own for none.</summary>
+    /// <param name="tolerance">The tolerances, or <see langword="null"/> to run each world's <c>render.tolerance</c>.</param>
+    /// <returns>The lever carrying every member.</returns>
+    public static WorldSessionLever TolerancePolicy(SdfTolerance? tolerance) => ((tolerance is { } row)
+        ? new(Section: WorldSection.Render, Name: Tolerance, A: row.Form, B: row.Edges, C: row.Light,
+            D: (row.Value + (ToleranceLagStep * Math.Round(a: (row.Lag * ToleranceLagSteps)))))
+        : new(Section: WorldSection.Render, Name: Tolerance, A: -1d));
+    // Lane D of the tolerance lever holds two members: the value in levels, under ToleranceLagStep, and above it the lag
+    // in steps of one in ToleranceLagSteps of a frame.
+    private const double ToleranceLagStep = 1024d;
+    private const double ToleranceLagSteps = 256d;
+    /// <summary>Creates the one lever that sets the share of the tolerances a device runs and whether its views render
+    /// their reference.</summary>
+    /// <param name="scale">The share.</param>
+    /// <param name="reference">Whether the views render their reference.</param>
+    /// <returns>The lever carrying both.</returns>
+    public static WorldSessionLever ToleranceScalePolicy(float scale, bool reference) => new(
+        Section: WorldSection.Render, Name: ToleranceScale, A: scale, B: (reference ? 1d : 0d));
+    /// <summary>Creates the one lever that turns screen-space reflections on or off.</summary>
+    /// <param name="reflections">Whether the temporal views trace them.</param>
+    /// <returns>The switch as one accepted settings write.</returns>
+    public static WorldSessionLever ReflectionsPolicy(bool reflections) => new(
+        Section: WorldSection.Render, Name: Reflections, A: (reflections ? 1 : 0));
+    /// <summary>Creates the one lever that installs the surface shading's authored look, or clears the override when a
+    /// preset authors none.</summary>
     /// <param name="surface">The surface quality row, or <see langword="null"/> for none.</param>
-    /// <returns>The rates and tap budgets in one accepted settings write.</returns>
+    /// <returns>The row in one accepted settings write.</returns>
     public static WorldSessionLever SurfaceQualityPolicy(SdfSurfaceQuality? surface) => (surface is { } row)
-        ? new(
-            Section: WorldSection.Render,
-            Name: SurfaceQuality,
-            A: (row.AoRate | (row.AoSamples << 8)),
-            B: (row.ShadowSearchRate | (row.ShadowSearchTaps << 8)),
-            C: (row.ShadowFilterTaps | (row.GlassFrostTaps << 8)),
-            D: row.ShadowContactTexels)
+        ? new(Section: WorldSection.Render, Name: SurfaceQuality, A: 1d, D: row.ShadowContactTexels)
         : new(Section: WorldSection.Render, Name: SurfaceQuality, A: 0d);
     /// <summary>Creates the one lever that installs residency-parking timings, or clears the override when a preset
     /// authors none.</summary>
@@ -372,44 +399,45 @@ public static partial class WorldSessionLevers {
             settings.IndirectBudget = budget;
         });
         sink.Register(name: NestedTable, setter: lever => settings.NestedTable = lever.View);
+        sink.Register(name: Tolerance, setter: lever => {
+            if (lever.A < 0d) {
+                settings.Tolerance = null;
+                return;
+            }
+            // The values arrive off the wire, so they are judged here as the document validator judges an authored row.
+            var lagSteps = Math.Floor(d: (lever.D / ToleranceLagStep));
+            var tolerance = new SdfTolerance(Form: (float)lever.A, Edges: (float)lever.B, Light: (float)lever.C,
+                Value: (float)(lever.D - (lagSteps * ToleranceLagStep)), Lag: (float)(lagSteps / ToleranceLagSteps));
+
+            if (tolerance.Refusal(path: Tolerance) is { } refusal) {
+                WorldClientDiagnostics.Report(channel: "world.tolerance", text: $"{refusal} — lever dropped");
+                return;
+            }
+            settings.Tolerance = tolerance;
+        });
+        sink.Register(name: ToleranceScale, setter: lever => {
+            if (SdfTolerance.ScaleRefusal(scale: (float)lever.A, path: ToleranceScale) is { } refusal) {
+                WorldClientDiagnostics.Report(channel: "world.tolerance", text: $"{refusal} — lever dropped");
+                return;
+            }
+            settings.ToleranceScale = (float)lever.A;
+            settings.Reference = (lever.B != 0d);
+        });
         sink.Register(name: ViewsRate, setter: lever => {
-            var rate = new SdfViewsRate(MaxRate: (int)lever.A);
+            var rate = new SdfViewsRate(Detail: (float)lever.A, Lobe: (float)lever.B);
             if (rate.Refusal(path: ViewsRate) is { } refusal) {
                 WorldClientDiagnostics.Report(channel: "world.quality", text: $"{refusal} — lever dropped");
                 return;
             }
             settings.ViewsRate = rate;
         });
-        sink.Register(name: Reflections, setter: lever => {
-            if (lever.A <= 0d) {
-                settings.Reflections = null;
-                return;
-            }
-            // The values arrive off the wire, so they are judged here as the document validator judges an authored row.
-            var reflections = new SdfScreenReflections(Cell: (int)lever.A, Steps: (int)lever.B);
-
-            if (reflections.Refusal(path: Reflections) is { } refusal) {
-                WorldClientDiagnostics.Report(channel: "world.quality", text: $"{refusal} — lever dropped");
-                return;
-            }
-            settings.Reflections = reflections;
-        });
+        sink.Register(name: Reflections, setter: lever => settings.Reflections = (lever.A > 0d));
         sink.Register(name: SurfaceQuality, setter: lever => {
             if (lever.A <= 0d) {
                 settings.SurfaceQuality = null;
                 return;
             }
-            var packedAo = (int)lever.A;
-            var packedSearch = (int)lever.B;
-            var packedFilter = (int)lever.C;
-            var surface = new SdfSurfaceQuality(
-                AoRate: (packedAo & 0xFF),
-                AoSamples: (packedAo >> 8),
-                ShadowSearchRate: (packedSearch & 0xFF),
-                ShadowSearchTaps: (packedSearch >> 8),
-                ShadowFilterTaps: (packedFilter & 0xFF),
-                ShadowContactTexels: (float)lever.D,
-                GlassFrostTaps: (packedFilter >> 8));
+            var surface = new SdfSurfaceQuality(ShadowContactTexels: (float)lever.D);
 
             if (surface.Refusal(path: SurfaceQuality) is { } refusal) {
                 WorldClientDiagnostics.Report(channel: "world.quality", text: $"{refusal} — lever dropped");

@@ -304,8 +304,15 @@ Puck.World extends the rule compiler the way any host does (see
   rows make a point from live state). Its predicate arms `held`, `now`,
   `recently`, and `timerElapsed` belong to body programs; a rule that uses one
   is refused with `RuleRefusal.PredicateKindInadmissible`. `pose` and
-  `poseCell` teleport: the client snaps the body and its contact state is
-  dropped. A `poseCell` teleport stands the body at `rollDegrees`,
+  `poseCell` teleport: the client snaps the body, its contact state is
+  dropped, and it arrives at rest unless the effect authors
+  `keepVelocity: true`, which carries its velocity through the jump in world
+  axes. Every arrival (a rule's pose, a console pose, a spawn-point pose, a
+  reconnect, a transfer's set-down and a board's refusal) goes through one door
+  (`WorldPopulation.PoseArrival`), which also restarts the body's motion and
+  steering cadences and drops what its producer and navigation held where it
+  was, so a body set down somewhere behaves as one admitted there; a portal's
+  mapped arrival then sets the velocity it carried. A `poseCell` teleport stands the body at `rollDegrees`,
   `pitchDegrees` (a creation authored on its edge, a playing card, lies flat at
   90 or -90) and optional `yawDegrees` (relative to the pose's `frame` or the
   anchored topology's yaw; omitted keeps the body's own yaw); a body keeps a

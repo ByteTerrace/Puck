@@ -98,16 +98,8 @@ public sealed partial class WorldTick : IWorldPersistedSection<WorldBoardEnforce
             var centre = topology.CellCentre(cell: ((int)fromCell));
             var current = body.FixedPosition;
 
-            body.Pose(
-                position: new FixedVector3(
-                    X: centre.X,
-                    Y: current.Y,
-                    Z: centre.Z
-                ),
-                yawRadians: body.FixedYaw,
-                pitchRadians: FixedQ4816.Zero,
-                rollRadians: FixedQ4816.Zero
-            );
+            _ = Host.Population.PoseArrival(index: index, pitchRadians: FixedQ4816.Zero, position: new FixedVector3(X: centre.X, Y: current.Y, Z: centre.Z),
+                rollRadians: FixedQ4816.Zero, yawRadians: body.FixedYaw);
 
             return;
         }

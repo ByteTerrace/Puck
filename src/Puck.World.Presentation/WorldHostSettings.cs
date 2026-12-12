@@ -69,7 +69,8 @@ public sealed record WorldHostSettings(
     /// registration on.</summary>
     public bool Offscreen => (Presentation == WorldHostPresentation.Offscreen);
     /// <summary>Gets whether this window boots able to present unbounded (<c>--unbounded-presentation</c>): immediate
-    /// presentation, beginning with no present timer and no refresh wait, which <c>world.unbounded</c> turns off and on.</summary>
+    /// presentation that begins paced; <c>world.unbounded</c>, and a measured benchmark play for its span, remove the present
+    /// timer and the refresh wait.</summary>
     public bool UnboundedCapable { get; init; }
     /// <summary>The launcher present target: the boot Hz, or <see langword="null"/> for automatic display pacing (the
     /// <c>0</c>-means-automatic convention <see cref="Puck.Launcher.PresentPacingControl"/> uses).</summary>

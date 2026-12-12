@@ -37,6 +37,7 @@ public sealed partial class SdfPassPlanLawTests {
         var output = plan.Pipeline.Storages.Single(predicate: static storage => storage.Versions.Contains(value: SdfWorldPackage.Color));
         var lit = Storage(plan: plan.Pipeline, version: SdfWorldPackage.Parts.Lit);
         var transport = Storage(plan: plan.Pipeline, version: SdfWorldPackage.Parts.Transport);
+        var tiles = Storage(plan: plan.Pipeline, version: SdfWorldPackage.Parts.ResolvedTiles);
         var current = Storage(plan: plan.Pipeline, version: SdfWorldPackage.CurrentColor);
 
         Assert.Equal(expected: ShaderPipelineDimensions.Relative(), actual: output.Declaration.Dimensions);
@@ -47,8 +48,8 @@ public sealed partial class SdfPassPlanLawTests {
         Assert.Contains(collection: resolve.Parameters.Interface.Members, filter: static member => (member.Name == SdfWorldPackage.UpscaleSharpness));
         Assert.DoesNotContain(collection: SdfWorldPackage.Values, filter: static member => (member.Name == SdfWorldPackage.UpscaleSharpness));
         // Reconstruction reads the render-grid color through the visibility records, and writes the
-        // lit image and the surface transport at the output extent; the composite alone writes the output.
-        Assert.Equal(expected: new[] { lit.Index, transport.Index }.Order(), actual: resolve.Accesses.Where(predicate: static access => access.Use.Access.HasFlag(flag: GpuAccess.ShaderWrite)).Select(selector: static access => access.Storage).Distinct().Order());
+        // lit image, surface transport and tile decisions at the output extent. The composite writes the output.
+        Assert.Equal(expected: new[] { lit.Index, transport.Index, tiles.Index }.Order(), actual: resolve.Accesses.Where(predicate: static access => access.Use.Access.HasFlag(flag: GpuAccess.ShaderWrite)).Select(selector: static access => access.Storage).Distinct().Order());
         Assert.Contains(collection: resolve.Accesses, filter: access => ((access.Storage == current.Index) && !access.Use.Writes));
         Assert.Contains(collection: resolve.Accesses, filter: access => ((access.Storage == visibility.Index) && !access.Use.Writes));
         Assert.Equal(expected: ShaderPipelineDimensions.Relative(), actual: resolve.Extent);
@@ -78,7 +79,7 @@ public sealed partial class SdfPassPlanLawTests {
     // instead of the ceiling what the resolve and the composite write: the color a frame slot, and once each the lit
     // image and the surface transport, eight bytes an output pixel; and at the ceiling the samples' air views writes for
     // the resolve, eight bytes a render pixel. The sky's three runs stay at the ceiling. At 1920x1080 and half scale that
-    // is 74,649,600 bytes more.
+    // also includes one word per output tile for the composite.
     [Fact]
     public void AReducedViewAddsOnlyItsOutputExtentPassesOverTheNativeGraphAtItsCeiling() {
         var render = new ShaderPipelineStorageCounts(Height: 540, Width: 960) { InstanceMaskWords = 1, Instances = 5, Viewports = 1 };
@@ -87,9 +88,9 @@ public sealed partial class SdfPassPlanLawTests {
         const ulong RenderColor = ((960UL * 540) * 8);
         const ulong Transport = ((1920UL * 1080) * 8);
         const ulong SampleAir = ((960UL * 540) * 8);
-        const ulong Expected = (((((InFlight * (Output - RenderColor)) + (Output - RenderColor)) + Transport) + RenderColor) + SampleAir);
+        const ulong TileWords = ((1920UL / ShaderPipelineStorageCounts.TileEdge) * (1080UL / ShaderPipelineStorageCounts.TileEdge));
+        const ulong Expected = (((InFlight + 1) * (Output - RenderColor)) + Transport + RenderColor + SampleAir + (TileWords * sizeof(uint)));
 
-        Assert.Equal(actual: Expected, expected: 74_649_600UL);
         Assert.Equal(
             actual: (Bytes(plan: ResolvedPlan, counts: reduced) - Bytes(plan: Plan, counts: render)),
             expected: Expected

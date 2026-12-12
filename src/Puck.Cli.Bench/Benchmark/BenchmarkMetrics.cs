@@ -32,7 +32,9 @@ internal static class BenchmarkMetrics {
     public static string Slug(string name) => BenchmarkCommand.ChapterSlug(name: name);
 
     /// <summary>Reads every number a chapter's report holds as a named metric: the frame statistics, the hitch count, each
-    /// GPU pass's mean and longest and the change of each streaming and counter reading across the chapter.</summary>
+    /// GPU pass's mean and longest, each pass detail's mean count a frame (<c>work.&lt;node&gt;:&lt;pass&gt;.&lt;detail&gt;.&lt;count&gt;</c>,
+    /// the rows <c>world.counters gpu pass</c> prints) and the change of each streaming and counter reading across the
+    /// chapter.</summary>
     /// <param name="chapter">The chapter's report.</param>
     /// <returns>The metrics by name, in ordinal name order. A chapter with no frame statistics holds none of the frame names.</returns>
     public static SortedDictionary<string, BenchmarkMetric> Of(JsonObject chapter) {
@@ -47,6 +49,10 @@ internal static class BenchmarkMetrics {
                 foreach (var name in Distribution) { Add(metrics, $"frames.{group}.{name}", (frames[group] as JsonObject)?[name], "ms", BenchmarkReadingKind.Load); }
             }
         }
+        if (chapter["frameThread"] is JsonObject thread) {
+            Add(metrics, "frameThread.allocatedBytesPerIteration", thread["allocatedBytesPerIteration"], "bytes", BenchmarkReadingKind.Cadence);
+            Add(metrics, "frameThread.allocatingIterations", thread["allocatingIterations"], "count", BenchmarkReadingKind.Cadence);
+        }
         Add(metrics, "hitches.count", (chapter["hitches"] as JsonObject)?["count"], "count", BenchmarkReadingKind.Load);
         if (chapter["gpu"] is JsonArray passes) {
             foreach (var pass in passes.OfType<JsonObject>()) {
@@ -54,6 +60,15 @@ internal static class BenchmarkMetrics {
 
                 Add(metrics, $"gpu.{name}.mean", pass["meanMs"], "ms", BenchmarkReadingKind.Load);
                 Add(metrics, $"gpu.{name}.max", pass["maxMs"], "ms", BenchmarkReadingKind.Load);
+            }
+        }
+        if (chapter["work"] is JsonArray work) {
+            foreach (var row in work.OfType<JsonObject>()) {
+                var name = $"work.{PassName(pass: row["node"]?.GetValue<string>())}:{PassName(pass: row["pass"]?.GetValue<string>())}.{PassName(pass: row["detail"]?.GetValue<string>())}";
+
+                foreach (var (column, value) in row) {
+                    if (column is not ("node" or "pass" or "detail" or "samples")) { Add(metrics, $"{name}.{column}", value, "count", BenchmarkReadingKind.Cadence); }
+                }
             }
         }
         if (chapter["readings"] is JsonObject readings) {
@@ -88,10 +103,11 @@ internal static class BenchmarkMetrics {
     public static string PassName(string? pass) => (pass ?? string.Empty).Replace(oldChar: '/', newChar: ':');
 
     /// <summary>Whether a metric must be in both reports of a comparison: the frame statistics, the hitch count and the GPU
-    /// passes. A reading of the streaming and counter set is compared where both have it and noted where one does not.</summary>
+    /// passes. A reading of the streaming and counter set, and a pass detail's count, which a chapter holds only where
+    /// the pass counted any, is compared where both have it and noted where one does not.</summary>
     /// <param name="name">The metric's name.</param>
     /// <returns><see langword="true"/> for a metric a comparison refuses to go on without.</returns>
-    public static bool IsRequired(string name) => !name.StartsWith(value: "reading.", comparisonType: StringComparison.Ordinal);
+    public static bool IsRequired(string name) => !(name.StartsWith(value: "reading.", comparisonType: StringComparison.Ordinal) || name.StartsWith(value: "work.", comparisonType: StringComparison.Ordinal));
 
     private static void Add(SortedDictionary<string, BenchmarkMetric> metrics, string name, JsonNode? value, string unit, BenchmarkReadingKind kind) {
         if (value is JsonValue number && number.TryGetValue<double>(value: out var parsed) && double.IsFinite(d: parsed)) {

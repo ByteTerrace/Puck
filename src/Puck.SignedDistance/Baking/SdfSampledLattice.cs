@@ -832,6 +832,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     private readonly OwnedBuffer<Vector4> m_surfaceEdges;
 
     private bool m_crossingsPrepared;
+    private int m_gradientBlockCount = -1;
 
     // Per crossing edge, in m_crossingKeys' order: whether a closed sample ends it; whether its root was searched, where
     // the search placed it (a share of the edge), whether both ends of its final bracket were measured and whether a
@@ -3338,6 +3339,25 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         return (m_origin + (new Vector3(x: (x + ((axis == 0) ? along : 0f)), y: (y + ((axis == 1) ? along : 0f)), z: (z + ((axis == 2) ? along : 0f))) * ContourCell));
     }
 
+    /// <summary>Lists the crossing edges and gradient samples once, before allocating their answers and rows.
+    /// Call after the last fine answer. The next <see cref="SurfaceRows"/> consumes this same ordering.</summary>
+    /// <param name="helpersIdle">Whether helpers are free to prepare signs.</param>
+    /// <returns>The row count and additional live bytes needed to issue and answer the rows.</returns>
+    public (int Rows, long Bytes) PlanSurfaceRows(Func<bool>? helpersIdle = null) {
+        if (m_gradientBlockCount < 0) {
+            PrepareCrossings(helpersIdle);
+            ListGradientSamples();
+            m_gradientBlockCount = NumberGradientBlocks();
+        }
+
+        var rows = checked(m_gradientKeys.Length + m_crossingKeys.Length);
+        var gradients = checked(m_gradientBlockCount * SdfLatticeBand.BlockSamples);
+        var bytes = 12L * (Math.Max(0, gradients - m_gradientBlocks.Capacity) + (long)Math.Max(0, m_fineValues.Length - m_fineGradients.Capacity))
+            + 8L * Math.Max(0, m_fineValues.Length.CeilingDivide(64) - m_gradientAnswered.Capacity)
+            + 16L * (Math.Max(0, rows - m_points.Capacity) + (long)Math.Max(0, rows - m_surfaceEdges.Capacity));
+        return (rows, bytes);
+    }
+
     /// <summary>Returns the rows the contour reads the field at, once the refinement is answered, each answered by one
     /// search of the rule both readers share (<see cref="SdfEdgeRoot"/>): first the samples whose gradients it reads (a
     /// row searched for no root, its edge row zero): the corners of every crossed cell that contours whole, the coarse
@@ -3357,11 +3377,11 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// <exception cref="InvalidOperationException">A second round of fine samples is still to choose
     /// (<see cref="RefineNear"/>).</exception>
     public (ReadOnlyMemory<Vector4> Points, ReadOnlyMemory<Vector4> Edges) SurfaceRows(Func<bool>? helpersIdle = null) {
-        PrepareCrossings(helpersIdle: helpersIdle);
-
-        var listed = ListGradientSamples();
-        var rows = (listed + m_crossingKeys.Length);
-
+        var (rows, _) = PlanSurfaceRows(helpersIdle);
+        var listed = m_gradientKeys.Length;
+        m_gradientBlocks.Resize(m_gradientBlockCount * SdfLatticeBand.BlockSamples, clear: true, preserve: false);
+        m_fineGradients.Resize(m_fineValues.Length, clear: false, preserve: false);
+        m_gradientAnswered.Resize(m_fineValues.Length.CeilingDivide(64));
         m_points.Resize(length: rows, clear: false, preserve: false);
         m_surfaceEdges.Resize(length: rows, clear: false, preserve: false);
 
@@ -3472,9 +3492,8 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             }
         }
     }
-    // Lists the samples the contour reads a gradient at in m_gradientKeys (SurfaceRows names them), and sizes the fine
-    // samples' gradient slots their answers land in; returns how many it listed.
-    private int ListGradientSamples() {
+    // List the samples the contour needs, in first-use order. A measured corner already has its fine slot.
+    private void ListGradientSamples() {
         var cellsY = (m_samplesY - 1);
         var factor = m_factors;
         // Only real samples get gradient requests. Mark their storage slots, not the virtual grid addresses: a coarse
@@ -3488,7 +3507,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         // The keys are listed where they stay, in the lattice's own buffer.
         m_gradientKeys.Resize(length: 0, clear: false, preserve: false);
 
-        void Add(int fx, int fy, int fz) {
+        void Add(int fx, int fy, int fz, int slot = -1) {
             var coarse = TryCoarse(cell: FineCell(x: fx, y: fy, z: fz), x: out var sx, y: out var sy, z: out var sz);
             int index;
 
@@ -3496,7 +3515,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                 index = CellIndex(x: sx, y: sy, z: sz);
                 if (index < 0) { throw new InvalidOperationException(message: "A gradient sample lies outside the lattice's band."); }
             } else {
-                var slot = FineSlot(fx, fy, fz);
+                if (slot < 0) { slot = FineSlot(fx, fy, fz); }
                 if (slot < 0) { return; }
                 index = coarsePlaces + slot;
             }
@@ -3540,8 +3559,9 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                         var cy = (fy + ((offset >> 1) & 1));
                         var cz = (fz + ((offset >> 2) & 1));
 
-                        if (FineSlot(x: cx, y: cy, z: cz) >= 0) {
-                            Add(fx: cx, fy: cy, fz: cz);
+                        var slot = FineSlot(cx, cy, cz);
+                        if (slot >= 0) {
+                            Add(cx, cy, cz, slot);
                         } else {
                             // A corner off its measured cell's stride grid interpolates its stride cell's corners' gradients.
                             var count = StrideCorners(x: cx, y: cy, z: cz, corners: strideCorners);
@@ -3554,14 +3574,6 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                 }
             }
         }
-
-        // A fine answer lands at its sample's slot and a crossing's in its edge's row (CrossingEdges sized those), and a
-        // coarse one in its block's gradients: size them once rather than growing them answer by answer.
-        HoldGradients();
-        m_fineGradients.Resize(m_fineValues.Length, clear: false, preserve: false);
-        m_gradientAnswered.Resize(m_fineValues.Length.CeilingDivide(divisor: 64));
-
-        return m_gradientKeys.Length;
     }
 
     // Closes the sheets thinner than the fine cell in the cells Refine saw one cross, which the fine samples alone leave
@@ -4032,8 +4044,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     // nearer face beyond the edge and tilt the vertex's tangent planes into a chamfer.
     // Fills the crossing keys and crossed fine cells.
     private void CrossingEdges() {
-        // Every edge as each cell meets it, repeats included, then the distinct ones in key order, each a row of
-        // m_crossingData. Both are listed where they stay, in the lattice's own buffers.
+        // Only the boundaries between coarse cells need a later sort to remove shared fine edges.
         m_crossingKeys.Resize(length: 0, clear: false, preserve: false);
         m_crossedFineCells.Resize(length: 0, clear: false, preserve: false);
         m_crossedCoarseCells.Resize(length: 0, clear: false, preserve: false);
@@ -4051,31 +4062,23 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             return (FineInside(key: key) ? 1 : 0) | (FineInside(key: (key + dy)) ? 4 : 0) |
                 (FineInside(key: (key + dz)) ? 16 : 0) | (FineInside(key: ((key + dy) + dz)) ? 64 : 0);
         }
-        // Adds a cell's sign-changing edges in the original cell/axis/corner order.
-        void AddCell(int x, int y, int z, SdfLatticeAxes stride, int mask) {
-            if ((mask == 0) || (mask == 0xFF)) {
-                return;
-            }
-
-            for (var axis = 0; (axis < 3); axis++) {
-                for (var u = 0; (u < 2); u++) {
-                    for (var v = 0; (v < 2); v++) {
-                        // The edge along `axis` at offsets (u, v) on the two axes after it, as corner bits a (start) and b.
-                        var a = (((u << ((axis + 1) % 3)) | (v << ((axis + 2) % 3))));
-                        var b = a | (1 << axis);
-
-                        if ((((mask >> a) ^ (mask >> b)) & 1) == 0) {
-                            continue;
-                        }
-
-                        var start = FineKey(x + ((a & 1) * stride.X), y + (((a >> 1) & 1) * stride.Y), z + (((a >> 2) & 1) * stride.Z));
-                        var key = CrossingKey(axis: axis, length: stride[axis], start: start);
-
-                        m_crossingKeys.Add(item: key);
-                    }
+        // A sign-changing edge changes sign for every fine cell touching it. Inside one coarse cell, emit it
+        // from the cell on its high side along both transverse axes. On an outer face the last cell also
+        // emits its high corners. Keep both sides at a coarse boundary where refinement can change.
+        void AddCell(int x, int y, int z, SdfLatticeAxes stride, int mask, int starts) {
+            if (mask is 0 or 255) { return; }
+            var origin = FineKey(x, y, z);
+            var dy = (long)m_fineRowLength * stride.Y;
+            var dz = (long)m_fineRowLength * m_fineColumnLength * stride.Z;
+            for (var axis = 0; axis < 3; axis++) {
+                var low = axis == 0 ? 0x55 : axis == 1 ? 0x33 : 0x0f;
+                var changes = (mask ^ (mask >> (1 << axis))) & low & starts;
+                for (; changes != 0; changes &= changes - 1) {
+                    var corner = BitOperations.TrailingZeroCount((uint)changes);
+                    var start = origin + ((corner & 1) != 0 ? stride.X : 0) + ((corner & 2) != 0 ? dy : 0) + ((corner & 4) != 0 ? dz : 0);
+                    m_crossingKeys.Add(CrossingKey(start, axis, stride[axis]));
                 }
             }
-
         }
 
         var crossedCells = CellPlane(plane: CrossedPlane);
@@ -4098,7 +4101,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                     var mask = Face(stride: factor, x: (x * factor.X), y: (y * factor.Y), z: (z * factor.Z)) |
                         (Face(stride: factor, x: ((x + 1) * factor.X), y: (y * factor.Y), z: (z * factor.Z)) << 1);
 
-                    AddCell(mask: mask, stride: factor, x: (x * factor.X), y: (y * factor.Y), z: (z * factor.Z));
+                    AddCell(starts: 0xff, mask: mask, stride: factor, x: (x * factor.X), y: (y * factor.Y), z: (z * factor.Z));
                     if ((mask != 0) && (mask != 0xFF)) { m_crossedCoarseCells.Add(item: (x + (cellsX * row))); }
 
                     continue;
@@ -4130,7 +4133,10 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                                         var mask = left | (right << 1);
 
                                         left = right;
-                                        AddCell(mask: mask, stride: SdfLatticeAxes.One, x: fx, y: fy, z: fz);
+                                        var starts = (fx + 1 == (x + 1) * factor.X ? 0xff : 0x55)
+                                            & (fy + 1 == (y + 1) * factor.Y ? 0xff : 0x33)
+                                            & (fz + 1 == (z + 1) * factor.Z ? 0xff : 0x0f);
+                                        AddCell(fx, fy, fz, SdfLatticeAxes.One, mask, starts);
 
                                         if ((mask != 0) && (mask != 0xFF)) { m_crossedFineCells.Add(item: new SdfCrossedCell(Corner: FineKey(fx, fy, fz), Mask: ((byte)mask))); }
                                     }
@@ -4542,18 +4548,18 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         return ref m_gradientBlocks[((slot * SdfLatticeBand.BlockSamples) + SdfLatticeBand.Local(x: x, y: y, z: z))];
     }
     // Marks a block whose gradients a row asks for (WantedGradients), on the thread that lists the gradient rows; and once
-    // they are listed, gives each marked block a slot, its values zero, in one allocation (HoldGradients).
+    // they are listed, gives each marked block a slot. SurfaceRows allocates the blocks after admission.
     private const int WantedGradients = -2;
     private void WantGradients(int block) {
         if (m_gradientSlots[block] == -1) { m_gradientSlots[block] = WantedGradients; }
     }
-    private void HoldGradients() {
+    private int NumberGradientBlocks() {
         var slots = 0;
 
         for (var block = 0; (block < m_gradientSlots.Length); block++) {
             if (m_gradientSlots[block] == WantedGradients) { m_gradientSlots[block] = slots++; }
         }
-        m_gradientBlocks.Resize(clear: true, length: (slots * SdfLatticeBand.BlockSamples), preserve: false);
+        return slots;
     }
     // Whether a fine place lies at a coarse sample, every coordinate a multiple of the factor, and which: FineCell's cell
     // (its division by the reciprocal) and the place's near or far face along each axis.

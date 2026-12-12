@@ -15,25 +15,14 @@ public sealed partial class SdfWorldPasses {
         SdfWorldPackage.Parts.ViewsBins => (entry.ShadePlan is { } views) && !views.Covers(tier: residency.ShadeTier),
         _ => false,
     };
-    internal ulong? SignatureOf(string instance, string part, bool temporal, in FrameContext context, RenderGraphExternalReads? reads) {
+    internal ulong? SignatureOf(string instance, string part, bool temporal, in FrameContext context, RenderGraphExternalReads? reads, SdfFieldBands? bands) {
         var entry = Refresh(instance: instance);
 
-        // The recorder's preparation began the residency's frame (PrepareRecord).
         if (entry.View is not { } view) { return null; }
         var tables = view.Residency.Staged(context: in context);
-        var frame = view.Residency.Frame!;
-        // Asked ahead of every early answer below, so a forced pass keeps its scope held.
-        var motion = MotionOf(entry: entry, part: part, tables: tables, view: view);
-
-        if (!frame.EnableCadenceGate || entry.Picker.Pending || (entry.Convergence is { IsActive: true }) || WritesStalePlan(entry: entry, part: part, residency: view.Residency) ||
-            (ReadSignatureOf(entry: entry, frame: frame, latch: context.Latch, part: part, reads: reads, tables: tables, view: view) is not { } images)) {
-            SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.Forced);
-            return null;
-        }
-        // Every pass of the view asks once its frame is staged, and the views pass's inputs stand from the first ask to the
-        // last, so the first ask of the frame classifies them for all.
         if (entry.CadenceFrame != m_frame) {
             entry.CadenceFrame = m_frame;
+            entry.Recording.Clear();
             UpdateSurfaceInputs(entry: entry, instance: instance, tables: tables, view: view, displayHertz: context.DisplayHertz);
             // The upload has run, so the scope's poses are the ones this frame's tables hold: the history continues
             // only while they are the poses its latest render read, which a draw moving outside the view leaves so.
@@ -44,9 +33,43 @@ public sealed partial class SdfWorldPasses {
                 SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.Resampled);
             }
         }
+        if (ReadsOf(part: part) != ExternalReads.None) {
+            var images = (entry.Reads ??= new ReadImages());
+            if (images.Frame != m_frame) {
+                images.Frame = m_frame;
+                images.List = reads;
+                Observe(images: images, latch: context.Latch, reads: reads);
+            }
+        }
+
+        var signature = PassInputs(entry, view, tables, part, stands: null);
+        if (bands is not null) { signature = bands.Signature(signature: signature); }
+        entry.Recording.Add((part, signature));
+        if (signature is null) { SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.Forced); }
+        return signature;
+    }
+
+    // Re-evaluate exactly the passes that furnished the submitted image, including conditional passes.
+    // Preparation has packed the tables here. Staging or acquiring a lease would itself schedule work.
+    private bool PassesStand(Entry entry, SdfWorldView view, SdfWorldTables tables, in RenderGraphReadStands reads) {
+        if ((entry.Submitted.Count == 0) || !ReferenceEquals(entry.RenderedScope, PosesOf(entry: entry, tables: tables))) { return false; }
+        foreach (var (part, signature) in entry.Submitted) {
+            if ((signature is null) || (signature != PassInputs(entry, view, tables, part, stands: reads))) { return false; }
+        }
+        return true;
+    }
+
+    private ulong? PassInputs(Entry entry, SdfWorldView view, SdfWorldTables tables, string part, RenderGraphReadStands? stands) {
+        var frame = view.Residency.Frame!;
+        var motion = MotionOf(entry: entry, part: part, tables: tables, view: view);
+
+        if (!frame.EnableCadenceGate || entry.Picker.Pending || (entry.Convergence is { IsActive: true }) ||
+            WritesStalePlan(entry: entry, part: part, residency: view.Residency) ||
+            (ReadSignatureOf(entry, view, frame, tables, stands, part) is not { } images)) { return null; }
+
         var hash = ProbeHash.Create();
 
-        hash.Add(value: tables.PassSignature(frame: frame, scopeLighting: LightingOf(entry: entry, part: part, tables: tables), motion: motion, part: part, view: view.IndexIn(frame: frame)));
+        hash.Add(value: tables.PassSignature(frame: frame, scopeLighting: LightingOf(entry: entry, part: part, tables: tables), motion: motion, part: part, view: view.View));
         hash.Add(value: entry.Bindings);
         hash.Add(value: entry.SampleRevision);
         hash.Add(value: images);
@@ -55,7 +78,8 @@ public sealed partial class SdfWorldPasses {
 
     // Classifies what changed of the inputs the view's pixels are rendered from since the last frame that asked, for its
     // temporal history: a moved change (draws the view shows, or the shadow layers it reads) settles over
-    // SdfTemporalHistory.MovedRenders and recurs under its window; any other over a period. The view's shadow revision is
+    // SdfTemporalHistory.MovedRenders and recurs under its window. Trails and reused phases can take longer.
+    // The view's shadow revision is
     // read after the views signature, whose inputs decide the frame's shadow upload (SdfWorldTables.InputsOf).
     private void UpdateSurfaceInputs(Entry entry, string instance, SdfWorldView view, SdfWorldTables tables, int displayHertz) {
         var frame = view.Residency.Frame!;
@@ -64,11 +88,11 @@ public sealed partial class SdfWorldPasses {
             motion: MotionOf(entry: entry, part: SdfWorldPackage.Parts.Views, tables: tables, view: view),
             scopeLighting: LightingOf(entry: entry, part: SdfWorldPackage.Parts.Views, tables: tables),
             part: SdfWorldPackage.Parts.Views,
-            view: view.IndexIn(frame: frame),
+            view: view.View,
             motionless: out var motionless,
             lightless: out var lightless
         );
-        var shadows = tables.ShadowContentRevisionOf(view: view.IndexIn(frame: frame));
+        var shadows = tables.ShadowContentRevisionOf(view: view.View);
         var rescaled = (entry.RenderedScale != entry.CurrentScale);
 
         if ((entry.SurfaceSignature != signature) || (entry.SurfaceShadows != shadows) || rescaled) {
@@ -85,8 +109,17 @@ public sealed partial class SdfWorldPasses {
             entry.SurfaceMotionless = motionless;
             entry.SurfaceLightless = lightless;
             entry.SurfaceShadows = shadows;
-            entry.Temporal.Changed(moved: moved, frame: m_frame, displayHertz: displayHertz,
-                lingers: frame.Views[view.IndexIn(frame: frame)].Trail.Renders(displayHertz: displayHertz));
+            var lingers = frame.Views[view.View].Trail.Renders(displayHertz: displayHertz);
+            // A held tile meets a change of its light only on its turn (sdfViewsRateTurn): its turns take the interval's
+            // periods to meet every jitter phase, and a pixel on a block's rim stores a phase only while the blocks' shift
+            // puts it inside one, which takes as many shifts again. The view renders that long after its last change
+            // before cadence lets it stand, so a standing picture holds no phase older than the change. A new epoch has
+            // no window to hold and fills on every frame.
+            if (view.Residency.ShadesInBins && (entry.Temporal.Frames >= SdfWorldPackage.TemporalPeriod) &&
+                (entry.Temporal.Epoch.ViewsRate is { Interval: > 1 } held) && (held == frame.Settings.ViewsRate)) {
+                lingers = Math.Max(val1: lingers, val2: (SdfWorldPackage.TemporalPeriod * (uint)held.Interval * (uint)held.Interval));
+            }
+            entry.Temporal.Changed(moved: moved, frame: m_frame, displayHertz: displayHertz, lingers: lingers);
         }
     }
 
@@ -99,7 +132,7 @@ public sealed partial class SdfWorldPasses {
     internal int WriteFrameInto(in RenderGraphPackageRecording recording, string instance, in SdfWorldView view, SdfWorldTables tables,
         ReadOnlySpan<SdfFrameBlock.Copy> copies, bool temporalEnabled, SdfTemporalHistory? temporal = null) {
         var frame = view.Residency.Frame!;
-        var index = view.IndexIn(frame: frame);
+        var index = view.View;
         var sample = (temporal ?? SkyTemporalOf(instance: instance));
 
         SdfFrameBlock.WriteInto(passBlock: recording.PassBlock, copies: copies, tables: tables.PassValues, frame: frame, view: index,
@@ -118,6 +151,11 @@ public sealed partial class SdfWorldPasses {
         // What the view read of the shadow layers as of SurfaceSignature (SdfWorldTables.ShadowContentRevisionOf).
         public long SurfaceShadows { get; set; }
         public long CadenceFrame { get; set; } = -1;
+        // Submission exchanges the lists once. Abandoned recordings can never supply the next standing proof.
+        public List<(string Part, ulong? Signature)> Recording = [];
+        public List<(string Part, ulong? Signature)> Submitted = [];
+        public SdfMotionScope? RenderedScope;
+        public long SubmittedFrame = -1;
         public long SampleRevision { get; set; }
         // The plan a binned view's passes share (ShadePlanOf).
         public SdfShadeDispatch? ShadePlan { get; set; }

@@ -88,6 +88,7 @@ static const uint SdfGlassTilesShownDetail = 1u;
 static const uint SdfGlassSpatialPixelsDetail = 2u;
 static const uint SdfGlassFarReusedDetail = 3u;
 static const uint SdfGlassFarLightWalksDetail = 4u;
+static const uint SdfGlassLayersDetail = 7u;
 static const uint SdfGlassSingleShadeBit = 0x10000u;
 // The factor over a layer entry's decoded distance that a light bound takes as the face's farthest place along the ray:
 // a code holds its distance to a few millionths (frame/sdf-glass.hlsli), and the face's plane along the pixel's ray lies
@@ -986,7 +987,7 @@ SdfLightList sdfGlassTileLights(uint2 pixel, uint slot, uint2 extent, uint lane,
                     uint lightIndex = 0u;
 
                     if ((entryWord < end)
-                        && sdfLightGridEntryFirstInRow(grid, entryWord, sdfLightGrid[entryWord], queryLow, y, z, lightIndex)
+                        && sdfLightGridEntryFirstInRow(grid, entryWord, sdfLightGrid[entryWord], queryLow, queryHigh.x, y, z, lightIndex)
                         && (lightIndex < lightLimit)) {
                         SdfLight light = sdfLights[lightIndex];
 
@@ -1007,7 +1008,7 @@ SdfLightList sdfGlassTileLights(uint2 pixel, uint slot, uint2 extent, uint lane,
 
     uint buffered = min(clusterCount, SDF_MAX_CLUSTER_LIGHTS);
 
-    sdfClusterLightsSort(lane, 0u, buffered);
+    sdfClusterLightsSort(lane, buffered, 0u);
 
     SdfLightList outList;
 
@@ -1053,7 +1054,8 @@ void CSMain(uint3 group : SV_GroupID, uint place : SV_GroupIndex) {
     if (place == 0u) { sdfGlassTileNeeded = 0u; }
     GroupMemoryBarrierWithGroupSync();
     // Bit 0: some pixel needs the glass image; bit 1: this dispatch shades some pixel.
-    if (slotted && covered && sdfGlassPixelNeeds(pixel, slot, gathers)) {
+    bool needsPixel = slotted && covered && sdfGlassPixelNeeds(pixel, slot, gathers);
+    if (needsPixel) {
         InterlockedOr(sdfGlassTileNeeded, 1u);
     }
     if (ownsPixel) {
@@ -1085,9 +1087,12 @@ void CSMain(uint3 group : SV_GroupID, uint place : SV_GroupIndex) {
         SdfMeshProbes probes = sdfMeshProbesNone();
         if (gathers) {
             probes = sdfViewsProbesAt(sdfPixelAt(worldView(), pixel, 0u));
-            puckCountDetail(SdfGlassSpatialPixelsDetail, probes.slotStride != 0u ? 1u : 0u, 0u, 0u, 0u, 0u);
         }
         sdfGlassPixel(pixel, slot, probes, tileLights, farReused, farLightWalks);
+        if (needsPixel) {
+            puckCountDetail(SdfGlassSpatialPixelsDetail, probes.slotStride != 0u ? 1u : 0u, 0u, 0u, 0u, 0u);
+            puckCountDetail(SdfGlassLayersDetail, sdfWorkSteps, 1u, 0u, 0u, 0u);
+        }
     }
     if (WaveActiveAnyTrue(farReused != 0u)) {
         puckCountDetail(SdfGlassFarReusedDetail, farReused, 0u, 0u, 0u, 0u);

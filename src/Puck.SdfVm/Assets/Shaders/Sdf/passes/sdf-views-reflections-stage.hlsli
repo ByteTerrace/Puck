@@ -1,10 +1,12 @@
 // The reflection pass's tracing and answering kernels' common stage (SdfWorldPackage.Parts.ViewsReflections), run before
 // views in a temporal view (SdfWorldPackage.WithReflections) in four dispatches: the tile survey
 // (sdf-world-views-reflections-tiles.comp.hlsl) lists the render tiles any pixel of which may reflect (sdfReflectMayReflect)
-// and writes an unlisted tile's records and answers empty; the tracing kernel (sdf-world-views-reflections.comp.hlsl)
+// among those a pass shades this frame and those beside them (sdfViewsRateTileShades), and writes empty the records and
+// answers a shaded pixel reads of any other; the tracing kernel (sdf-world-views-reflections.comp.hlsl)
 // prefilters the preceding frame's history colour into the reflection colour where anything reads it, then traces one
-// mirror ray a cell of passGroup.screenReflections render pixels a side in a listed tile; and the answering kernel
-// (sdf-world-views-reflections-answer.comp.hlsl) answers each glossy pixel of a listed tile from the cells about it, which
+// mirror ray a cell of passGroup.screenReflections render pixels a side in a tile listed for tracing; and the answering
+// kernel (sdf-world-views-reflections-answer.comp.hlsl) answers each glossy pixel of a tile listed for answering from
+// the cells about it, which
 // views blends over the irradiance volume's reflection (sdfViewsScreenReflection). The survey and the answer are kernels
 // of their own because a pipeline holds the registers of its heaviest path, and the march's would hold them to fewer
 // waves than their own registers allow; the prefilter keeps the march's, which measured faster on RADV than its own
@@ -54,7 +56,8 @@ bool sdfReflectMayReflect(uint record) {
 }
 
 // Whether the pixel `p` reflects the screen, and how (`surface`): a pixel that may (sdfReflectMayReflect) whose
-// glossiest point returns at least SdfReflectLeast of what it reflects, along a mirror ray that leaves its surface.
+// glossiest point returns at least the pass group's `reflectionLeast` of what it reflects, along a mirror ray that leaves
+// its surface.
 bool sdfReflectSurfaceAt(SdfPixel p, out SdfReflectSurface surface) {
     uint record = worldVisibilityRecord(p.pixel, p.viewIndex);
     SdfMaterialData material;
@@ -72,7 +75,7 @@ bool sdfReflectSurfaceAt(SdfPixel p, out SdfReflectSurface surface) {
     float3 f0 = lerp(material.specular.xxx, material.albedo, material.metal);
     float returned = (surface.glossy * dot(saturate(sdfMaterialEnvironmentBrdf(f0, material.roughness, saturate(dot(surface.normal, -p.rayDirection)))), PuckRec709Luminance));
 
-    return ((returned >= SdfReflectLeast) && (dot(surface.direction, surface.normal) > 0.0));
+    return ((returned >= passGroup.reflectionLeast) && (dot(surface.direction, surface.normal) > 0.0));
 }
 
 #endif

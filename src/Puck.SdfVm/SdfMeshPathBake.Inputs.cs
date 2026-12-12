@@ -112,7 +112,7 @@ public sealed partial class SdfMeshPathBake {
             program: m_program!,
             sampled: sampled,
             stale: group => !group.Geometry.OperandsMatch(transforms: transforms),
-            tier: Tiers(transforms: transforms),
+            tier: Tiers(m_plan!, transforms: transforms),
             transforms: transforms
         );
 

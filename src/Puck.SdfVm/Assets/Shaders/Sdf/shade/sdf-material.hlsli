@@ -123,6 +123,18 @@ float sdfMaterialShadowDemand(int material) {
     }
     return demand;
 }
+// The inputs the program a material wears reads (SdfShadeReads), zero for a material that wears none: its own binding's
+// reads, which stand beside the demand above, or the world default's, from its surface header. The surface pass's rate
+// survey reads it to know whose shading follows an input that moves by itself.
+uint sdfMaterialShadeReads(int material) {
+    uint materialBase;
+
+    if ((passGroup.shadePrograms == 0u) || !sdfMaterialBase(material, materialBase)) return 0u;
+    uint binding = sdfShadeBindingRow(material, materialBase);
+    if (asuint(sdfWords[binding]).y != 0u) return asuint(sdfWords[binding + 1u]).y;
+    uint4 fallback = passGroup.shadeDefault;
+    return (((fallback.y != 0u) && sdfProgramRange(fallback.x, fallback.y, 1u)) ? asuint(sdfWords[fallback.x]).w : 0u);
+}
 #endif
 
 // A glass's shadow extinction per world unit in each channel (row 25, SdfAppearance.Pack): its grey density (w) plus the

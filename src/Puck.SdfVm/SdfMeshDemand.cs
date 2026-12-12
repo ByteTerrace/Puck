@@ -121,6 +121,9 @@ public sealed class SdfMeshDemand {
     /// <summary>The latest immutable display snapshot. The bake can defer applying it to its working points while a
     /// measure runs. Readers of the snapshot use the current capture immediately.</summary>
     public SdfDisplayDemand Display { get; private set; } = SdfDisplayDemand.Empty;
+    /// <summary>Gets the share of each view's display rows the points demand for, as the latest observation gave it
+    /// (<see cref="Observe"/>); one before any.</summary>
+    public float Rows { get; private set; } = 1f;
     /// <summary>Gets the points' revision, which advances each time they change: an observation applied or a point
     /// placed. A residency observes only a display demand snapshot that differs from the one it holds
     /// (<see cref="SdfDisplayDemand"/>), so the revision stands while no reader camera moves, comes or leaves and no
@@ -190,8 +193,12 @@ public sealed class SdfMeshDemand {
     /// measure, the points stand as they were and the observation takes effect once that measure completes, the latest
     /// observation replacing any held before it; this never waits for the measure.</summary>
     /// <param name="demand">The latest mapped display demand.</param>
-    public void Observe(SdfDisplayDemand demand) {
+    /// <param name="rows">The share of each view's display rows its points demand for
+    /// (<see cref="Puck.SignedDistance.SdfTolerance.BakeRows"/>): one measures a tier's cell against the display itself, a
+    /// half against one half as tall, so every reading of a point's pixel is in the pixels the tolerance admits.</param>
+    public void Observe(SdfDisplayDemand demand, float rows = 1f) {
         Display = demand;
+        Rows = rows;
         Stage(demand: demand);
         if (MayChange?.Invoke() ?? true) {
             ApplyStaged();
@@ -216,7 +223,7 @@ public sealed class SdfMeshDemand {
         for (var index = 0; index < total; index++) {
             var view = observers[index];
             var camera = view.Camera;
-            var focal = view.Priority;
+            var focal = (view.Priority * Rows);
             var held = camera with { Near = camera.Near * SdfMeshCull.NearKeeps };
 
             var point = new Viewpoint(Camera: held, Eye: camera.Position, Focal: focal, Framed: true, Within: true);

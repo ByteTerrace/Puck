@@ -59,7 +59,7 @@ public sealed class ShadowQualityLawTests {
     [Fact]
     public void SwitchingPresetsInstallsAllFourShadowFieldsInExactlyOneSettingsChange() {
         var fading = new WorldQualityPreset(Shadows: ShadowTier.High, AmbientOcclusion: false,
-            RenderScale: 1f, ShadowLights: 4, ShadowFadeSlots: 2,
+            ShadowLights: 4, ShadowFadeSlots: 2,
             ShadowFadeTicks: 30, ShadowOverflow: WorldShadowOverflow.Queue);
         var instant = fading with { ShadowLights = 2, ShadowFadeSlots = 0, ShadowFadeTicks = 0, ShadowOverflow = WorldShadowOverflow.Instant };
         var definition = Fixtures.BuildDocument() with { RenderRaw = new WorldRenderDefaults() };

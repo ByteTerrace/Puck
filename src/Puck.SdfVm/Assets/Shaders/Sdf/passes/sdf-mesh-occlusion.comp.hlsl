@@ -4,13 +4,13 @@
 //
 // - early: one invocation a candidate. A candidate the visible set holds, or one with no host box, is drawn by the first
 //   phase's counted indirect draw.
-// - depth: one invocation a texel of the level. Level one takes each 2x2 block of the first phase's target, the farthest
-//   forward depth of its covered pixels, or positive infinity where any is uncovered (the sky shows there, so nothing
-//   behind it is hidden); each level above takes the farthest of its 2x2 children. A level's extent is the one below it
-//   halved, rounded up, to 1x1. A pass that tests portal sight also builds the nearest chain the same way.
+// - depth: one 8x8 group reduces a 16x16 block to four levels in its own lanes. A block's farthest is infinity
+//   where any pixel is uncovered. A pass testing portal sight also builds the nearest chain. On a marked frame,
+//   level zero surveys the final target after both raster phases.
 // - late: one invocation a candidate. Its box is projected as the mesh vertex stage projects a vertex, and the smallest
 //   2x2 texels of a level that cover every pixel center the box can reach, a pixel past it each way, are read: the box is
-//   hidden when its nearest corner lies beyond the farthest of them. A box reaching the near plane is never hidden. The
+//   hidden when its nearest corner lies beyond the farthest of them. For a view, refine an open cell against the
+//   box's footprint and the faces that point toward the eye. A box reaching the near plane is never hidden. The
 //   visible set takes the verdict, and a visible candidate the first phase did not draw is drawn by the second phase.
 // - count, then compact: one invocation a candidate, after the early step (its phases) or the late step (the second
 //   phase), flag one below the shift naming the late one. Each group counts the commands a phase emitted in its slots;
@@ -20,9 +20,8 @@
 //   identity, as Direct3D 12's does, pays for every command it reads, empty or not).
 //
 // Draws are counted on the GPU, into the pass's drawn counts past the work counter rows (GpuKernelCounters.DrawnWords).
-// On a marked frame (flag 8 of the header's fourth word) each draw a phase emits a command for ORs its level plus one
-// into its two bits of the counts' mark words from SDF_MESH_MARK_BASE, sixteen draws a word, which the host reads back
-// (SdfMeshOcclusion, SdfMeshSelectionMarks).
+// On a marked frame (header bit 8) a view counts each staged draw's submitted triangles and the opaque target's
+// winning pixels. A cascade records its chosen level (SdfMeshOcclusion, SdfWorldTables.ObserveSelectionMarks).
 // The controls' header holds the draw count and pyramid levels, and the compaction row the slots a phase holds and where
 // the compact lists and group counts start; each phase writes one GpuDrawIndirectCommand a candidate at the candidate's
 // slot, empty where it draws nothing, with the identity first and the vertex offset and first instance zero.
@@ -64,22 +63,101 @@ uint sdfOcclusionPixel(uint2 pixel) {
     }
     return ((texel.y >= 1.0) ? asuint(max(texel.w, 0.0)) : SdfOcclusionUncovered);
 }
-uint sdfOcclusionTexel(uint2 dims, uint level, uint2 texel) {
-    return ((level == 0u) ? sdfOcclusionPixel(texel) : sdfMeshOcclusionDepthRW[sdfOcclusionWord(dims, level, texel)]);
-}
-// Whether the pyramid carries its nearest chain beside the farthest (flag 128 of the header's fourth word, set where the
-// pass tests portal sight): the same levels, each texel the nearest covered depth of its block, after every farthest level.
-bool sdfOcclusionNearChain() {
-    return ((sdfMeshOcclusionCandidates[0].w & 128u) != 0u);
-}
-// A level's texel in the nearest chain, which starts past the farthest chain's last level.
-uint sdfOcclusionNearWord(uint2 dims, uint level, uint2 texel) {
-    return (sdfOcclusionWord(dims, (sdfMeshOcclusionCandidates[0].y + 1u), uint2(0u, 0u)) + sdfOcclusionWord(dims, level, texel));
-}
-uint sdfOcclusionNearTexel(uint2 dims, uint level, uint2 texel) {
-    return ((level == 0u) ? sdfOcclusionPixel(texel) : sdfMeshOcclusionDepthRW[sdfOcclusionNearWord(dims, level, texel)]);
+// The near chain follows the far one, sized once by SdfMeshOcclusion.Stage.
+bool sdfOcclusionNearChain() { return (sdfMeshOcclusionCandidates[0].w & 128u) != 0u; }
+uint sdfOcclusionNearBase() { return sdfMeshOcclusionCandidates[SDF_COMMAND_ROW].y; }
+
+#if SDF_MESH_SELECTION_GROUP_SIZE != 64
+#error Each depth group reduces an 8 by 8 tile.
+#endif
+groupshared uint2 sdfOcclusionRange[SDF_MESH_SELECTION_GROUP_SIZE];
+
+uint2 sdfOcclusionJoin(uint2 a, uint2 b) {
+    return uint2(max(a.x, b.x), min(a.y, b.y));
 }
 
+// A group's 64 lanes start with one 2x2 reduction each. At each larger scale only a block's top left lane writes
+// its own address, and only it reads the other three lanes of that block. Missing children beyond a partial edge
+// contribute the identity, while an uncovered pixel inside the image vetoes occlusion all the way up.
+void sdfOcclusionDepth(uint2 dims, uint level, uint2 group, uint lane) {
+    uint4 header = sdfMeshOcclusionCandidates[0];
+    bool nearChain = sdfOcclusionNearChain();
+    uint2 local = uint2(lane & 7u, lane >> 3u);
+    uint2 texel = (group << 3u) + local;
+    uint2 extent = sdfOcclusionExtent(dims, level);
+    uint2 range = uint2(0u, SdfOcclusionUncovered);
+    uint base = sdfOcclusionWord(dims, level, 0u);
+    uint2 below = sdfOcclusionExtent(dims, level - 1u);
+    uint childBase = level == 1u ? 0u : (base - below.x * below.y);
+
+    if (all(texel < extent)) {
+        [unroll] for (uint child = 0u; child < 4u; child++) {
+            uint2 at = min((texel << 1u) + uint2(child & 1u, child >> 1u), below - 1u);
+            uint2 depths;
+            if (level == 1u) {
+                depths = sdfOcclusionPixel(at).xx;
+            } else {
+                uint read = childBase + at.y * below.x + at.x;
+                depths.x = sdfMeshOcclusionDepthRW[read];
+                depths.y = SdfOcclusionUncovered;
+                if (nearChain) { depths.y = sdfMeshOcclusionDepthRW[sdfOcclusionNearBase() + read]; }
+            }
+            range = sdfOcclusionJoin(range, depths);
+        }
+    }
+    [unroll] for (uint step = 0u; step < 4u; step++) {
+        if (step != 0u) {
+            GroupMemoryBarrierWithGroupSync();
+        }
+        if (all((local & ((1u << step) - 1u)) == 0u)) {
+            if (step != 0u) {
+                uint span = (1u << (step - 1u));
+                range = sdfOcclusionJoin(range, sdfOcclusionRange[lane + span]);
+                range = sdfOcclusionJoin(range, sdfOcclusionRange[lane + 8u * span]);
+                range = sdfOcclusionJoin(range, sdfOcclusionRange[lane + 9u * span]);
+            }
+            sdfOcclusionRange[lane] = range;
+            if ((level + step <= header.y) && all(texel < extent)) {
+                uint word = base + texel.y * extent.x + texel.x;
+                sdfMeshOcclusionDepthRW[word] = range.x;
+                if (nearChain) { sdfMeshOcclusionDepthRW[sdfOcclusionNearBase() + word] = range.y; }
+            }
+        }
+        base += extent.x * extent.y;
+        extent = (extent + 1u) >> 1u;
+        texel >>= 1u;
+    }
+}
+
+// Three words per staged view draw. Only the marked frame's compaction and final target write these counts.
+uint sdfOcclusionMarkWord(uint draw) { return SDF_MESH_MARK_BASE + 3u * draw; }
+
+// The area of the unclipped triangle in grid pixels, by the homogeneous determinant. A vertex at or behind
+// the near plane leaves the subpixel count conservative. The projection's lens translation cancels.
+bool sdfOcclusionSubpixel(SdfMeshHit hit, ViewportData view, uint2 dims) {
+    uint first = 3u * hit.triangleIndex;
+    float3 a = sdfMeshWorldPosition(hit.record, first) - view.position.xyz;
+    float3 b = sdfMeshWorldPosition(hit.record, first + 1u) - view.position.xyz;
+    float3 c = sdfMeshWorldPosition(hit.record, first + 2u) - view.position.xyz;
+    float3 z = float3(dot(a, view.forward.xyz), dot(b, view.forward.xyz), dot(c, view.forward.xyz));
+    if (any(z <= worldSurfaceNearDistance(view))) { return false; }
+    float area = abs(dot(a, cross(b - a, c - a))) * float(dims.x) * float(dims.y);
+    return area < (8.0 * view.up.w * view.right.w * view.right.w * z.x * z.y * z.z);
+}
+
+void sdfOcclusionCoverage(uint id, uint2 dims) {
+    if (id >= dims.x * dims.y) { return; }
+    float4 texel = meshVisibility.Load(int3(id % dims.x, id / dims.x, 0));
+    ViewportData view = worldView();
+    if (texel.y < 1.0 || texel.x >= worldFarDistance(view)) { return; }
+    uint draw = uint(texel.y) - 1u;
+    SdfMeshHit hit;
+    if (draw < sdfMeshOcclusionCandidates[0].x && sdfMeshResolveHit(draw, uint(texel.z), hit)) {
+        uint word = sdfOcclusionMarkWord(draw);
+        InterlockedAdd(sdfMeshOcclusionCountsRW[word + 1u], 1u);
+        if (sdfOcclusionSubpixel(hit, view, dims)) { InterlockedAdd(sdfMeshOcclusionCountsRW[word + 2u], 1u); }
+    }
+}
 
 // Adds a phase's commands, and their vertices, to the pass's drawn counts: skips uniformly when counting is disabled,
 // otherwise reduces across the compute thread group in groupshared memory and adds once per group.
@@ -140,9 +218,13 @@ uint sdfOcclusionStateIndex(uint draw) { return (2u * draw); }
 uint sdfOcclusionClusterIndex(uint draw) { return ((2u * draw) + 1u); }
 uint sdfOcclusionClusterLevel(uint4 clusterState, uint cluster) { return ((clusterState.y >> (2u * cluster)) & 3u); }
 
-// Adds a command's triangles to its level's drawn-triangle word, on a view's marked frame (SDF_MESH_LEVEL_TRIANGLE_BASE).
-void sdfOcclusionCountLevel(uint level, uint triangles) {
-    InterlockedAdd(sdfMeshOcclusionCountsRW[(SDF_MESH_LEVEL_TRIANGLE_BASE + min(level, (SDF_MESH_LEVEL_TRIANGLE_WORDS - 1u)))], triangles);
+// The same placed commands feed the benchmark details and a marked frame's selection readback.
+void sdfOcclusionCountLevel(uint level, uint triangles, bool marking) {
+    level = min(level, SDF_MESH_LEVEL_TRIANGLE_WORDS - 1u);
+    if (marking) { InterlockedAdd(sdfMeshOcclusionCountsRW[SDF_MESH_LEVEL_TRIANGLE_BASE + level], triangles); }
+    if ((sdfMeshOcclusionCandidates[0].w & 1u) == 0u) {
+        puckCountDetail(level, 1u, triangles, 0u, 0u, 0u);
+    }
 }
 
 // Counts (scatter false) or compacts (scatter true) one phase's commands for the group holding a candidate; every thread
@@ -283,7 +365,10 @@ void sdfOcclusionCompactPhase(uint candidate, uint local, uint phase, bool scatt
     }
     if (emitted && placed) {
         vertices = slotVertices;
-        if (views && marking) { sdfOcclusionCountLevel((slotIdentity >> SDF_MESH_LEVEL_SHIFT), (vertices / 3u)); }
+        if (views) {
+            uint segment = slotIdentity >> SDF_MESH_LEVEL_SHIFT;
+            sdfOcclusionCountLevel(segment == SdfMeshRelativeGlass ? 0u : segment, vertices / 3u, marking);
+        }
     }
     if (clustered) {
         uint record = sdfMeshRecord(candidate);
@@ -310,9 +395,12 @@ void sdfOcclusionCompactPhase(uint candidate, uint local, uint phase, bool scatt
             sdfMeshOcclusionDrawsRW[(word + 4u)] = 0u;
             sdfMeshOcclusionDrawsRW[(word + 5u)] = 0u;
             vertices += 3u * triangles;
-            if (marking) { sdfOcclusionCountLevel(level, triangles); }
+            sdfOcclusionCountLevel(level, triangles, marking);
             at++;
         }
+    }
+    if (views && marking && vertices != 0u) {
+        InterlockedAdd(sdfMeshOcclusionCountsRW[sdfOcclusionMarkWord(candidate)], vertices / 3u);
     }
     // The vertices the phase's kept commands rasterize, summed a wave at a time into its vertex word, which a pass reads
     // back as the work it drew (SdfKernelInterfaces.MeshVertexCountBase).
@@ -345,7 +433,7 @@ void sdfOcclusionCompact(uint candidate, uint local, bool scatter, bool late) {
     }
 }
 
-// Marks a draw a phase selected for submission: its level plus one in its SDF_MESH_MARK_BITS bits of the counts' mark
+// Marks a cascade draw a phase selected for submission: its level plus one in its SDF_MESH_MARK_BITS bits of the counts' mark
 // words. Every phase of a draw draws the level the early step chose, so two phases' marks OR to that level's.
 void sdfOcclusionMark(uint draw, uint level) {
     const uint perWord = (32u / SDF_MESH_MARK_BITS);
@@ -361,13 +449,78 @@ void sdfOcclusionMark(uint draw, uint level) {
     }
 }
 
-// The texel span a draw's box test reads at its level (two by two), and the span a portal slab's reads, finer since a
+// The texel span a draw's box test starts at (two by two), and the span a portal slab's reads, finer since a
 // portal's view costs a whole chain of passes and the sight step runs one thread a screen.
 static const uint SdfOcclusionDrawSpan = 1u;
 static const uint SdfOcclusionSightSpan = 16u;
 
-// Whether a box may show past the first phase's depth, read at the coarsest level where the box spans at most `span`
-// texels each way.
+// The same biased comparison at every scale. Uncovered is positive infinity.
+bool sdfOcclusionOpen(uint depth, float nearest) {
+    return depth == SdfOcclusionUncovered || asfloat(depth) * 1.0001 + 1.0e-3 >= nearest;
+}
+
+// In camera coordinates a ray at forward depth d is d * (u, v, 1). For each pair of box axes the cross
+// product gives a face normal, also for a sheared box. Orient the normal toward the box and bound the box
+// by dot(n, point) >= distance. A zero normal (a flat box) gives no restriction. Use the full support radius
+// even on the axes that the cross product should annihilate.
+float4 sdfOcclusionFace(float3 n, float3 c, float3 x, float3 y, float3 z, float margin) {
+    float middle = dot(n, c);
+    float distance = abs(middle) - sdfSelectionRadius(n, x, y, z) - dot(abs(n), margin.xxx);
+    return float4(middle < 0.0 ? -n : n, distance);
+}
+
+// The largest dot product on the cell is at one of its corners. Even there a ray stopped at the
+// cell's farthest depth must reach every supporting plane between the eye and the box. An uncovered
+// cell still rules out rays pointing away from the box. Use the same depth bias as the corner test.
+bool sdfOcclusionReaches(float4 face, float2 uv, float2 radius, float depth) {
+    float reach = dot(face.xyz, float3(uv, 1.0)) + dot(abs(face.xy), radius);
+    return !(face.w > 0.0 && max(reach, 0.0) * depth < face.w);
+}
+
+// A gap outside the box can admit a whole mesh. Cover the intersection by at most 4x4 children.
+// For larger cells also exclude the empty wedges between a sloping box and its nearest corner.
+bool sdfOcclusionCellOpen(uint2 dims, uint level, uint2 cell, uint2 first, uint2 last, float nearest,
+                          float3 center, float3 halfX, float3 halfY, float3 halfZ, ViewportData view) {
+    uint shift = min(level, 2u);
+    uint2 low = max(first >> (level - shift), cell << shift);
+    uint2 high = min(last >> (level - shift), ((cell + 1u) << shift) - 1u);
+    bool faces = level >= 4u;
+    if (!faces && all(high - low == (1u << shift) - 1u)) { return true; }
+    uint child = level - shift;
+    uint pitch = sdfOcclusionExtent(dims, child).x;
+    uint base = sdfOcclusionWord(dims, child, 0u);
+    float3x3 camera = float3x3(view.right.xyz, view.up.xyz, view.forward.xyz);
+    float3 c = mul(camera, center - view.position.xyz);
+    float3 a = mul(camera, halfX);
+    float3 b = mul(camera, halfY);
+    float3 h = mul(camera, halfZ);
+    // Allow for rounding at world scale in both the vertex stage and the box transform.
+    float margin = 1.0e-5 * (length(center) + length(view.position.xyz) + length(a) + length(b) + length(h) + 1.0);
+    float4 fa = sdfOcclusionFace(cross(b, h), c, a, b, h, margin);
+    float4 fb = sdfOcclusionFace(cross(h, a), c, a, b, h, margin);
+    float4 fh = sdfOcclusionFace(cross(a, b), c, a, b, h, margin);
+    float2 lens = float2(view.up.w, -1.0) * view.right.w;
+    float2 step = 2.0 * lens / float2(dims);
+    float side = float(1u << child);
+    float2 radius = abs(step) * (0.5 * side + 1.0);
+    [loop] for (uint y = low.y; y <= high.y; y++) {
+        [loop] for (uint x = low.x; x <= high.x; x++) {
+            uint depth;
+            if (child == 0u) { depth = sdfOcclusionPixel(uint2(x, y)); }
+            else { depth = sdfMeshOcclusionDepthRW[base + y * pitch + x]; }
+            if (!sdfOcclusionOpen(depth, nearest)) { continue; }
+            if (!faces) { return true; }
+            float2 uv = (float2(x, y) + 0.5) * side * step - lens + view.lens.yz;
+            float farthest = min(asfloat(depth) * 1.0001 + 1.0e-3, asfloat(0x7F7FFFFFu));
+            if (sdfOcclusionReaches(fa, uv, radius, farthest) && sdfOcclusionReaches(fb, uv, radius, farthest) &&
+                sdfOcclusionReaches(fh, uv, radius, farthest)) { return true; }
+        }
+    }
+    return false;
+}
+
+// Whether a box may show past the first phase's depth. Start at the finest level whose texel indices
+// differ by at most span on both axes.
 bool sdfOcclusionMaySee(float3 center, float3 halfX, float3 halfY, float3 halfZ, uint levels, uint span) {
     ViewportData view = worldView();
     uint2 dims = worldViewDims(view);
@@ -415,21 +568,23 @@ bool sdfOcclusionMaySee(float3 center, float3 halfX, float3 halfY, float3 halfZ,
         level++;
     }
 
-    // Every texel of the level the box covers: the draw test's span of one reads its two by two, and a finer span reads
-    // a finer level, so a box behind an occluder with gaps beside it is not judged by the coarse texels the gaps reach.
     uint2 a = (x0y0 >> level);
     uint2 b = (x1y1 >> level);
-    uint farthest = 0u;
+    uint base = sdfOcclusionWord(dims, level, 0u);
+    uint pitch = sdfOcclusionExtent(dims, level).x;
 
     [loop]
     for (uint y = a.y; (y <= b.y); y++) {
         [loop]
         for (uint x = a.x; (x <= b.x); x++) {
-            farthest = max(farthest, sdfOcclusionTexel(dims, level, uint2(x, y)));
+            if (sdfOcclusionOpen(sdfMeshOcclusionDepthRW[base + y * pitch + x], nearest)) {
+                if (cascade || span != SdfOcclusionDrawSpan ||
+                    sdfOcclusionCellOpen(dims, level, uint2(x, y), x0y0, x1y1, nearest, center, halfX, halfY, halfZ, view)) { return true; }
+            }
         }
     }
 
-    return (farthest == SdfOcclusionUncovered) || ((((asfloat(farthest) * 1.0001) + 1.0e-3)) >= nearest);
+    return false;
 }
 
 // The pyramid's farthest and nearest depths over every pixel a perspective view's box, grown by a cube of half side `grow`
@@ -485,12 +640,15 @@ bool sdfOcclusionRegion(float3 center, float3 halfX, float3 halfY, float3 halfZ,
 
     farthest = 0u;
     nearest = SdfOcclusionUncovered;
+    uint base = sdfOcclusionWord(dims, level, 0u);
+    uint pitch = sdfOcclusionExtent(dims, level).x;
     [loop]
     for (uint y = a.y; (y <= b.y); y++) {
         [loop]
         for (uint x = a.x; (x <= b.x); x++) {
-            farthest = max(farthest, sdfOcclusionTexel(dims, level, uint2(x, y)));
-            nearest = min(nearest, sdfOcclusionNearTexel(dims, level, uint2(x, y)));
+            uint word = base + y * pitch + x;
+            farthest = max(farthest, sdfMeshOcclusionDepthRW[word]);
+            nearest = min(nearest, sdfMeshOcclusionDepthRW[sdfOcclusionNearBase() + word]);
         }
     }
     return true;
@@ -607,7 +765,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
         return;
     }
 
-    // One workgroup tests the consumer's portal slabs with exactly the draw test and the same pyramid.
+    // Portal slabs use the same pyramid with a wider span and keep their own sight test.
     // Four rows per screen follow the selection controls. Sight counts follow the draw phase counts.
     if (step == SDF_OCCLUSION_SIGHT_STEP) {
         uint rows;
@@ -632,34 +790,10 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
 
 
     if (step == SDF_OCCLUSION_DEPTH_STEP) {
-        ViewportData view = worldView();
-        uint2 dims = worldViewDims(view);
         uint level = (pushedIndex.index & SdfMeshDrawMask);
-        uint2 extent = sdfOcclusionExtent(dims, level);
-        uint2 below = ((level == 1u) ? dims : sdfOcclusionExtent(dims, (level - 1u)));
-        uint2 texel = uint2((id.x % extent.x), (id.x / extent.x));
-
-        if (id.x < (extent.x * extent.y)) {
-            uint2 child = (texel << 1u);
-            uint2 other = min((child + 1u), (below - 1u));
-            uint farthest = max(
-                max(sdfOcclusionTexel(dims, (level - 1u), child), sdfOcclusionTexel(dims, (level - 1u), uint2(other.x, child.y))),
-                max(sdfOcclusionTexel(dims, (level - 1u), uint2(child.x, other.y)), sdfOcclusionTexel(dims, (level - 1u), other))
-            );
-
-            sdfMeshOcclusionDepthRW[sdfOcclusionWord(dims, level, texel)] = farthest;
-            if (sdfOcclusionNearChain()) {
-                uint nearest = min(
-                    min(sdfOcclusionNearTexel(dims, (level - 1u), child), sdfOcclusionNearTexel(dims, (level - 1u), uint2(other.x, child.y))),
-                    min(sdfOcclusionNearTexel(dims, (level - 1u), uint2(child.x, other.y)), sdfOcclusionNearTexel(dims, (level - 1u), other))
-                );
-
-                sdfMeshOcclusionDepthRW[sdfOcclusionNearWord(dims, level, texel)] = nearest;
-            }
-        }
-
-        // The pyramid counts nothing: the pass's texels stay the fragments its two phases write, which the box cull
-        // alone writes too, so the levels compare.
+        uint2 dims = worldViewDims(worldView());
+        if (level == 0u) { sdfOcclusionCoverage(id.x, dims); }
+        else { sdfOcclusionDepth(dims, level, group.xy, lane); }
         return;
     }
 
@@ -822,18 +956,15 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
             }
             if (clustered) {
                 uint emitting = (clusterState.z & 0xFFFFu);
-                uint finest = 3u;
                 [loop]
                 while (emitting != 0u) {
                     uint cluster = firstbitlow(emitting);
                     uint own = sdfOcclusionClusterLevel(clusterState, cluster);
                     emitting &= (emitting - 1u);
                     clusterVertices += 3u * sdfMeshWord(sdfMeshClusterRun(clusterTable, clusters, own, cluster) + 1u);
-                    finest = min(finest, own);
                     draws++;
                 }
                 vertices += clusterVertices;
-                if (marking && (clusterVertices != 0u)) { sdfOcclusionMark(draw, finest); }
             }
             sdfMeshOcclusionVisibleRW[sdfOcclusionClusterIndex(draw)] = clusterState;
         }
@@ -857,6 +988,16 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
         uint lookFlags = sdfMeshLookFlags(record);
         bool encloses = ((flags & SDF_MESH_WINDING_FLAG) != 0u) && ((lookFlags & SDF_MESH_ENTRY_ENCLOSES_FLAG) != 0u);
         entryIdentity = draw | (level << SDF_MESH_LEVEL_SHIFT);
+        // A portal cut or a box wholly beyond the near plane makes hidden glass crossings inert. Selection has
+        // already placed the box, so no fragment has to reconstruct it or test the plane again.
+        if (!splitExit && glass && emit) {
+            ViewportData view = worldView();
+            float3 forward = view.forward.xyz;
+            float nearest = dot(boxCenter - view.position.xyz, forward) - sdfSelectionRadius(forward, boxX, boxY, boxZ);
+            if (any(sdfMeshClipPlane(record) != 0.0) || (!unboxed && nearest > worldSurfaceNearDistance(view) * 1.01 + 1.0e-3)) {
+                entryIdentity = draw | (SdfMeshRelativeGlass << SDF_MESH_LEVEL_SHIFT);
+            }
+        }
         if (splitExit && opaqueEmit && depthLayer && encloses && !unboxed &&
             (lookFlags & SDF_MESH_SKIN_FLAG) == 0u &&
             sdfMeshDisplacementEntry(record) == SDF_FRAME_SAMPLED_NONE &&
@@ -895,7 +1036,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
         emit = opaqueEmit && depthLayer;
         draws += emit ? 1u : 0u;
         vertices += emit ? count : 0u;
-        if (marking && emit) { sdfOcclusionMark(draw, level); }
+        if (splitExit && marking && emit) { sdfOcclusionMark(draw, level); }
         }
     }
 
@@ -906,7 +1047,7 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint lane : SV_GroupIndex, uint3 gro
     }
     sdfOcclusionCount(draws, vertices);
     uint entrySum = WaveActiveSum(entryRejected);
-    if (WaveIsFirstLane()) {
+    if (splitExit && WaveIsFirstLane()) {
         puckCountDetail(1u, entrySum, 0u, 0u, 0u, 0u);
     }
     if (splitExit && step == SDF_OCCLUSION_EARLY_STEP) {

@@ -138,8 +138,15 @@ The mesh pass then skips what the view's own depth hides
 (`SdfMeshOcclusion`). It draws in two phases: first, through a counted indirect
 draw, the draws its previous frame found visible and every draw with no box;
 then the occlusion kernel (`sdf-mesh-occlusion.comp.hlsl`) builds a pyramid of
-the farthest forward depth the first phase wrote (the target's fourth channel),
-tests each box the box cull kept against it, keeps the verdict as the next
+the farthest forward depth the first phase wrote (the target's fourth channel).
+One group reduces a 16×16 block through four levels. An uncovered pixel
+keeps its block open. The kernel tests each surviving box against at most
+four blocks. Where a block could show the box, the camera test checks up
+to 4×4 smaller blocks that overlap its footprint. For blocks at least 16
+pixels across it also checks whether any ray in each smaller block could
+reach the box's near faces before the depth limit. This keeps a gap
+beside a wall or a sloping face from admitting a whole draw.
+The kernel keeps the verdict as the next
 frame's visible set and writes the second phase's draws, the visible ones the
 first phase missed, which draw over the first's target and depth. Together the
 phases draw everything a pixel shows in the frame it shows it. Each phase keeps
@@ -424,37 +431,22 @@ image waits until the hold ends (`IRenderGraphPackageFactory.WaitingOf` and
 `WithheldOf`), and the same line
 counts the drives and where their wall time went.
 
-An arrival's bake work (a boot's, a world reached through a portal, a form
-edit's) is frame work the frame owes, not optional background work: a lattice
-of a group that draws nothing yet, or of the first detail an arrival bakes over
-the floor it landed first (`SdfMeshPathBake.OwedGroups`), is taken first on each budgeted step
-(`ISdfGpuWorkClient.TryTakeOwed`) under its own allowance
-(`SdfGpuWorkBudget.OwedAllowance`), which presentation governs. Each frame's
-reading raises it by a twentieth of the period while frames present on time,
-and halves it at once when a frame misses a refresh with owed work queued in
-the last three frames, or when a frame is judged missed behind background work.
-After a fall it holds for eight readings. Its floor is what the frames' own
-GPU time leaves of the period short of a tenth, at most `SdfGpuWork.GpuShare`
-of the period and at least one millisecond (`SdfGpuWorkBudget.OwedFloorOf`),
-and it never rises past the period short of a tenth less the frames' own GPU
-time at the adapter's highest clock (`SdfGpuWorkBudget.OwedCeilingOf`). While
-the frames' own work, uploads included, is over the period
-(`over-period:yes`), floor and ceiling both stand at that millisecond: a walk
-owes work for as long as it reaches somewhere new, so a floor that ignored the
-frame would take its share from every frame of the walk. Optional work keeps the
-same millisecond a period however full the frame is
-(`SdfGpuWorkBudget.LeastFrameSeconds`), which is what lets a view that stands
-over its period finish its lighting's history fill. An owed job must fit the owed allowance even with nothing queued; one past
-it (a lattice that never splits) holds the budget, and runs whole once the queue
-has drained and the owed credit, which accrues at the owed allowance's rate of
-wall time and which every owed job debits, has banked its price. So such a unit
-costs frames at most at the owed allowance's pace, and its first detail lands
-later by its price over that rate. The frames' GPU time is scaled by the
-clock share `WorldGpuTiming.ClockShare` reads, because a GPU the light load
-lets down-clock stretches every timestamp. Owed jobs join the same queue, so
-the ordinary jobs behind them still fit the frame allowance less everything
-queued, and they never draw on the credit, so landing and lighting keep their
-share beside them. The `work-budget` line prints the frames' `interval`, the
+Each budgeted step takes a missing draw, an arrival's first detail or a
+visible refinement under `SdfGpuWorkBudget.OwedAllowance` first. A missed
+refresh behind recent owed work halves the allowance and holds it for
+eight readings. Otherwise it grows by a twentieth of a period towards
+the time left after headroom and the frame's own work at the adapter's
+highest clock. The floor stays at a quarter period even when the frame
+itself misses. Optional work keeps its one millisecond floor.
+
+When a unit cannot fit, its hold drains the queue and banks its price.
+Even smaller jobs on the same turn wait. After the drain a continuous
+hold with price C seconds and debt B seconds needs at most 4(C + B)
+seconds of accrual plus the next pump. Debt is capped at
+`SdfGpuWorkBudget.MostDebtSeconds`. For a finite sequence sum those
+bounds. A turn must keep asking within `ActiveSeconds`. Device completion,
+worker service, memory waits and gaps between pumps add to elapsed time.
+The `work-budget` line prints the frames' `interval`, the
 `owed-allowance`, its `owed-ceiling`, the `clock-share`, the `owed-falls`, the
 `missed-refreshes` the readings saw, the owed jobs' count and GPU time and the
 `owed-credit`, and
@@ -1044,7 +1036,12 @@ lies wholly beyond the near plane, which no ray can start inside: its faces'
 near-plane terms cancel along every ray, so measuring from the opaque hit gives
 the same sum, its winding and material terms sum to zero and are left out, and
 a face behind the opaque hit writes nothing, so glass hidden behind a wall
-costs the raster no writes and the shading pass no tiles.
+costs the raster no writes and the shading pass no tiles. Selection classifies
+the placed box once per draw. Glass uses level zero, so its flat first-triangle
+word can carry this choice to every fragment. In the glass detail row `crossings`,
+texels count fragments and steps count crossings that reach accumulation.
+In glass-shade, divide steps by texels in `layers` for layers
+shaded per covered pixel, including starting media.
 
 If the ray begins inside a closed solid, its back faces outnumber its front
 faces. The winding and material key include faces hidden by the opaque hit,
@@ -1199,39 +1196,121 @@ never reconstructs (its quality restriction,
 view. Beyond that a nested view gives up only what the world's `render.nested`
 table says at its presented share of the display.
 
-A device or quality table can set `viewsRate { maxRate: 2 }`, the largest
-spacing between shading samples along either axis (1 or 2); full rate is the
-default, and the standard's `high` tier sets 2. At spacing 2, a temporal view
-that shades in bins decides each 8×8 tile before its views filter's phases
-(`passes/sdf-views-rate.hlsli`). The surface pass surveys every tile it writes
-into one word (`SdfWorldPackage.ViewsRateTiles`): whether the tile shows one
-surface with its first pixel (identity, material, facing and tangent plane),
-and whether that pixel's draw has not moved, its material is no screen and can
-show no narrow specular lobe (by its glossiest point, the least roughness its
-row and shade program can write, `SdfShadeGloss`), and every pixel reprojects
-onto the receiver the
-preceding resolve marked smooth along both axes. The filter's lanes qualify a
-tile, reading the nine tiles' surveys and anchors together, whose own survey holds both and whose eight neighbours each
-show one surface continuing it, which keeps every edge out of the edge search's
-reach. A qualified tile goes to its bin's quarter twin
-(`SdfWorldPackage.ShadeBinQuarter`), whose groups shade one sample a 2×2 cell
-for four tiles at once, so the lanes a cell's other pixels would have idled
-shade other tiles; its filter group searches no edges and filters only those
-samples. The sample rotates with the jitter, and every tile shades at full
-rate once a jitter period. The filter rates tiles only while the view's plan
-records the quarter bins, reading their widths from the plan the bins pass
-writes, so every quarter tile has a quarter job. A view that shades unbinned
-shades every pixel. For
-the tile counts at each rate, read `world.counters gpu pass
-sdf.world$views-bins`: `no-program` and `program` at full rate,
-`no-program-quarter` and `program-quarter` at the coarser one; the filter's
-`rate-tiles` row counts the tiles that decided as steps and those whose own
-survey qualified as texels. The
-probe lookup's detail rows count what its slots gave up: `lights-rounded` is
-the traced lights a slot's list of eight had no room for and rounded to seen
-or unseen, and `groups-without-extras` the groups of cells whose extra gathers
-the pool had no room for (its `texels` the gathers they asked for), whose
-pixels then read their cells' representatives.
+A device or quality table's `viewsRate` lets a temporal view that shades in
+bins hold the 8×8 render tiles whose shading inputs did not change. The
+standard's `high` tier sets these values in `worlds/standard/quality.puck`.
+
+| Field | Default | High | Meaning |
+|---|---:|---:|---|
+| `interval` | 1 | 4 | Frames from one shading of a held tile to the next. At 1 every tile shades on every frame; 4 is the one other value. No document authors it: it is the frames the view's tolerance lets a standing pixel's shading wait (`SdfTolerance.HoldFrames`, from `lag`). |
+| `lightChange` | 0 | 0.0086 | The relative change of a pixel's light that stands where a decision has no display value to weigh it by (a carried pixel's agreement with its history): the least share the tolerance's levels are (`SdfTolerance.LightChange`, from `value`). No document authors it. A held view's window restarts where two samples of one jitter phase differ by more than `value` levels on the display, one at the standard's, or its coverage by that share of 255. |
+| `detail` | 0 | 0.125 | While the view moves: the most contrast the samples about a pixel may show (the range of their brightness over its sum, 0 to 1) and the pixel still be carried. At 0 a moving view carries nothing. |
+| `lobe` | 0 | 0.25 | While the view moves: the most of a material's narrowest specular lobe the eye may cross over the interval, as the angle of the eye's travel at the surface over the lobe's roughness. At 0 a moving view carries nothing. |
+
+At `interval` 4 the surface pass surveys each tile as it writes the tile's
+records and decides whether it holds (`sdfViewsRateSurvey`,
+`sdfViewsRateHolds`): the frame before granted it a licence, because neither
+it nor a tile beside it named a cause, it names none now, and it is not its
+turn. No pass lights or shades a held tile: its pixels take no occlusion or
+shadow job, the probe lookup writes them no mix, the reflection pass neither
+traces nor answers in it unless a tile beside it shades, it is in no bin, so
+the filter and views do not visit it, and the resolve shows its pixels'
+history. The one exception is its margin: the pixels within the filter
+window's reach of a tile that shades take their occlusion and shadow jobs, so
+that tile's filter reads what it reads when every tile shades. On its turn,
+one frame in four, a tile shades whole through the same bins and kernels as
+any tile, so each phase of its window holds the sample that shading every
+frame gathers, and the converged picture is the one `interval` 1 shows. A view
+without bins shades every tile. The interval is the frames the view's
+tolerance lets a standing pixel's shading wait (`world.tolerance lag 1` and
+`world.tolerance lag 4` switch it), and `world.views-rate <detail> <lobe>`
+sets the two bounds a moving view holds within.
+
+While the view moves, a held pixel is carried: the resolve shows its
+reprojected history where its own receiver test accepts it, keeps the
+history's weight and mark, and leaves the pixel's air to the sky pass, which
+derives it from the pixel's distance. The survey lets a tile hold only where
+every pixel's history is settled, shows the same receiver, and lies within
+`detail` and `lobe`; any other pixel names `rate-view` or `rate-new`. A pixel
+settles under a moving view once its history is at full weight and the
+samples about it agree with it within `lightChange`, and its receiver word
+then holds the detail the resolve measured about it. In `sdf.world$resolve`,
+`rate-carried` counts the carried pixels in steps and, in texels, the held
+pixels whose history did not stand, which show the samples about them for
+that frame.
+
+A cause is an input of some pixel's shading that changed since its history was
+written. The survey reads most of them from the settle mark the preceding
+resolve left in the pixel's history (the top two bits of its receiver word):
+
+| Row | The tile shades on every frame while |
+|---|---|
+| `rate-gathering` | a pixel's window is not whole: for a jitter period after its surface arrived, or after its light changed past `lightChange` |
+| `rate-new` | a pixel's history shows a draw that has since moved, left or changed its look, or, under a view that moved, another receiver or none |
+| `rate-glass` | glass shows within 24 render pixels: its shading reads the lit image about it |
+| `rate-changing` | a pixel shows a screen or a rippling opening |
+| `rate-timed` | a pixel's shading program reads the clock or a world lane, and that input moved since the preceding frame |
+| `rate-moved` | a pixel's draw moved since the preceding frame |
+| `rate-view` | the view moved since the preceding frame, and a pixel's history is not settled or lies past `detail` or `lobe` |
+
+A tile beside one that named a cause in the preceding frame has no licence and
+shades too (`rate-neighbour`), as does one within glass's reach, so every
+pixel of a tile with a cause gathers its whole 3×3 of samples from its second
+frame on. In its first, the held tiles beside it lit no margin for it: its
+filter takes their pixels as missing and its pixels keep no phase of their
+windows (`SdfShadeTileStarved`). A change the survey
+has no input for is a change of light: a shadow that moves, a lamp, a screen's
+glow on the room, and the picture beyond an opening that does not ripple (a
+portal or a mirror keeps a window like any surface). One that starts inside
+held tiles is met on each tile's turn: the pixels that find it restart their
+windows, their tiles and the tiles beside them shade from the next frame, and
+from there the change is followed while it crosses no more than a tile a
+frame. A change smaller than `lightChange` restarts nothing and reaches a held
+tile's window over four jitter periods where a tile shading every frame takes
+one.
+
+The tiles lie in blocks of eight by eight, whole groups of the surface pass
+and the probe lookup, and a frame shades one of the four classes of block
+(`sdfViewsRateTurn`). A pixel any of whose 3×3 samples lies in a held tile
+stores no phase that frame (`sdfResolveHeld`), so a phase is always gathered
+from samples shaded together. The class steps back once each jitter period,
+which brings every class to every phase in four periods, and the blocks shift
+by half a block every four periods, so within sixteen every pixel has
+stood inside a block through every phase. Cadence keeps a view rendering for
+those sixteen periods after its last change before it lets the view stand.
+
+The four classes replace a phase on different frames, so light that flickers
+by less than `lightChange` reaches neighbouring blocks from different moments,
+and a wall lit by it can show the blocks faintly, by a few hundredths of its
+brightness at the standard's bound. `lightChange` is the bound on that: lower
+it and those tiles restart and shade on every frame (`rate-gathering`); at
+zero a tile holds only while its samples repeat exactly.
+
+Read the benchmark's `work` rows or use `world.counters gpu pass` with
+the pass name.
+
+- In `sdf.world$surface`, `rate-survey` counts surveyed tiles in steps
+  and pixels that read history in texels. Its other two counts split
+  `rate-new` by pixel: `gpu.sky.evaluations` holds the settled pixels whose
+  stored receiver did not stand, and `gpu.sky.hashes` those whose stored
+  generation is not their draw's.
+- In `sdf.world$views-bins`, `no-program` and `program` count the tiles each
+  bin shades this frame, with their pixels in texels. Every surveyed tile then
+  counts once: in `rate-held`, in `rate-turn`, in `rate-neighbour`, or in the
+  row of the highest cause it carries, in the table's order. Those rows sum to
+  the view's tiles, and all but `rate-held` to the two bins' rows.
+
+The filter pass's own steps count light directory entries read, including
+globals and repeated entries rejected by the first-cell test. A range
+shared between depth clusters counts once. `cluster-lights` counts pool
+words written in steps and lit clusters in texels. Check `lights-dropped`
+and `tiles-unpooled` before comparing lists.
+
+In the probe lookup, `lights-rounded` counts traced lights beyond a
+slot's capacity (`SdfViewsProbeListedLights`). An absent light takes the
+slot's whole measured weight. `groups-without-extras` counts groups whose
+extra gathers did not fit in the pool and its texels count the requested
+gathers. Those pixels use their cells' representatives.
 
 Each view's history is its own fragment's: two versions at the output extent,
 two allocations each, the one the next frame reads through
@@ -1270,10 +1349,10 @@ demands nothing of its writer, and device loss starts from none.
   restarts its window at this frame's phase. Each frame writes only the current
   phase's word, rather than copying the whole window into a second copy. A
   complete stationary window shows its own mean and reads no reprojected
-  history. It sums its eight phases once a period, on a frame its 8 by 8 group
-  of pixels shares, and on the other frames keeps the mean the frame before
-  stored at the pixel and moves it by an eighth of the replaced phase's new term
-  less its old one, so a still pixel reads one word of its window a frame.
+  history. A group takes a turn each period to sum all eight phases for
+  pixels with a fresh sample. Other fresh samples update the stored mean by
+  an eighth of the difference between the new and old phase terms. A copied
+  centre leaves the phase and mean untouched under reuse.
 
 The views pass also writes a one-channel **reactivity** buffer at the render
 extent, which only the resolve reads: one where a display screen's picture covers the
@@ -1352,13 +1431,12 @@ its source recovers.
 
 The resolve reads the render grid once for each group of 8×8 output pixels, into
 group memory: every sample's colour over the rectangle any of its footprints reads
-(the spatial path's 4×4 and the smooth marks' 5×5 included), and each sample's
+(the spatial path's 4×4 included), and each sample's
 surface (identity, ray distance, tangent plane and reactivity) only over the core
-its 3×3 footprints read (`sdfResolveTileCore`). The rate survey and the glass
-tiles are read once for each render tile the group touches. A pixel then reads its
+its 3×3 footprints read (`sdfResolveTileCore`). The bins pass's decision and the
+glass tiles are read once for each render tile the group touches. A pixel then reads its
 taps twice from group memory, their surfaces before it reaches its history and
-their colours after, and reads the contrast for its smooth marks last, once its
-picture is written, so no step holds what another needs: the kernel's register
+their colours after, so no step holds what another needs: the kernel's register
 count, which bounds how many groups a compute unit holds, is its largest step's,
 not their sum. A moving pixel's history is read as Catmull-Rom through nine
 bilinear taps (`puckCatmullRomBilinear`).
@@ -1374,8 +1452,9 @@ survive the current neighborhood's misses, so a sub-pixel detail (a device's
 power light, a label's stroke, a thin trim) that only some phases hit keeps the
 share a supersampled image gives it. Repeating the same phase inputs gives the
 same bits on every frame, without the newest-phase bias of an exponential mean
-capped at eight samples. Lighting changes replace every sample within one
-period. A rejected receiver, reactivity or motion past 0.05 output pixels
+capped at eight samples. A tile that shades on every frame replaces every phase
+within one period, and a held tile within four.
+A rejected receiver, reactivity or motion past 0.05 output pixels
 restarts this window; the clipped resolve supplies the image while it fills, and
 a detail the jitter hits only in some phases pulses during those eight frames.
 `SdfWorldPackage.TemporalPeriod` owns the phase count and history capacity.
@@ -1385,9 +1464,10 @@ resolve then reads no history, so the first frame after a cut, a follow or a
 portal crossing, a view or extent change, a parked view shown again, a debug view turned on or off, or
 reconstruction turned on is the spatial path's frame exactly, at the sequence's
 first sample, the pixel center. Under `world.cadence on`, a still temporal view
-renders one jitter period after its inputs last change and then stands, its
-output converged (`SdfTemporalHistory.Stands`); after its history restarts it
-renders one more (`SdfWorldPackage.ConvergedRenders`), since the epoch's first
+usually renders one jitter period after its inputs last change and then
+stands (`SdfTemporalHistory.Stands`). A mature view carrying unshaded
+history allows four periods after a change. After a history restart it
+needs a period and one render (`SdfWorldPackage.ConvergedRenders`), since the epoch's first
 render reads no preceding frame and so reflects nothing on screen. A render-grid dip or recovery
 restarts this settling period, including a grid change that takes effect only
 when a replacement graph installs. A view the display stopped showing is parked:
@@ -2074,11 +2154,21 @@ level, the split a plan buys, the transition ring) is open work in
 
 ### Floors, eviction and one placement per world
 
-Every eighth stage of a raster pass marks the draws it selects with the level
-each draws, read back with the portal sight verdicts
-(`SdfWorldTables.ObserveSelectionMarks`), and `world.residency`'s selection
-line prints the triangles each pass draws by level and by tier and the placed
-mesh bytes no pass selected.
+`world.residency` arms selection marks for 128 uploads. Read it again after
+at least eight stages and completion of the marked slot. Each pass marks
+every eighth stage. The selection line aggregates the latest marks by
+pass across views (`SdfWorldTables.ObserveSelectionMarks`). It gives
+submitted triangles by level and bake tier, staged draws per tier and
+the placed bytes no pass selected. A view counts each emitted cluster at
+its own level. The mesh counter details also give commands before instancing
+as steps and triangles as texels per level.
+
+On a marked stage the opaque pass reads the final target. Its `pixels`
+count excludes misses and hits beyond the far distance. `subpixel-hits`
+counts those pixels won by triangles projecting to less than one render
+pixel of area with every vertex beyond the near plane. `unseen-draws`
+and `unseen-triangles` count submitted rows that won no pixels and all
+their triangles. Take timings outside this survey window.
 
 A group's floor is its coarsest rung. A group arriving in view with nothing to
 draw plans its floor first, starts its demanded tier once the floor lands,
@@ -2147,17 +2237,11 @@ floats a vertex would take `3T`, so the mesh's region words are about `9.5T`
 rather than `11T`, a seventh less, and every landing's upload bytes with them.
 The indices and materials hold the rest.
 
-Detail is also given back by time and by a backlog. A group keeps a tier
-finer than its demand asks for `SdfMeshTier.SpareKeptFrames` while the budget
-has room and is then planned at the tier its demand asks, so what a viewer
-walked away from stops standing in the region. The keep counts only up to the
-tier decision that last found the rung its demand selects moved
-(`SdfMeshTier.Of`), so a still view keeps every tier it draws until the
-budget presses and a settled scene owes no giveback; `world.residency`'s
-`spares-given` counts each giveback. Under pressure the spare tiers hold the
-bias only while giving them all back could bring the draws under the budget
-(`SdfMeshPathBake`'s tier decision), so a backlog that could not no longer
-keeps the pool over a lowered limit for as long as its bakes take.
+The [view band](../../../decisions/residency.md#one-selector-passive-by-default-explicit-by-choice)
+keeps demand stable across a landing. With room, a visible mesh can stay
+finer than requested. An unseen group can return to its kept floor without
+baking. Under pressure the largest savings go first. `spares-given`
+counts the exchanges.
 
 What gives way in the mesh region is decided in one order, in one place
 (`SdfMeshRegionArena.Plan`): the floors named ahead are placed first, so a draw
@@ -2186,19 +2270,12 @@ holds a quarter of the medium tier's slots, in its volume, its device tables and
 its hit cache. A residency parked for `SdfResidencyParking.ForgetLightingSeconds`
 gives its measured volume back too (its probe cache, volume words and trace
 scene, all host memory), and a wake after that lights the world from nothing.
-A bake group's admission promises what its sampled lattice and its refinement's
-plan hold, and only while the room left still holds its lattice's share of its
-refinement and a readback window; the plan counts the fine samples the
-refinement will measure (`SdfSampledLattice.Plan`), the group narrows to what it
-holds, and its refinement waits in one queue for every bake in the process,
-holding its lattice and no worker, and takes the lattice and that count only as
-the queue's door starts it (`SdfMeshPathBake.Refinement`), narrowing to the fine
-samples it measured once it has them; a lattice whose region cells take a second
-round holds the plan's count until that round names its own. Admissions stop
-while a refinement waits for room, and no bake worker waits on the account
-(`MemoryAccount.NeverWaitOnThisThread`): a store read it has no room for is
-read again later. A bake's readback is promised as its lattices are taken,
-not whole.
+The [authoring pool](../../../decisions/residency.md#one-selector-passive-by-default-explicit-by-choice)
+reserves a whole readback window before admitting a group. One owner
+keeps the group's slot through storage. The refinement queue schedules
+the next stage when that slot can cover it. A waiting group keeps its
+inputs and gives up the worker. Check the [bake inventory](../../../plans/bake-memory.md#what-starts-a-bake-and-what-can-stop-one)
+to distinguish a wait for bytes from a worker backlog.
 
 ### The mesh region's mapped backing
 
@@ -2239,32 +2316,39 @@ owed, so no caller takes them as copied (`GpuRegion.Flush`).
 `world.counters gpu.blocks` counts blocks made on the placing thread and on the
 provisioning thread, deferred placements and releases by cause.
 
-A mapped destination (`IGpuMappedBuffer`) is created through
-`IGpuBufferFactory.TryCreateMapped`. On Direct3D 12 that is
-`DirectXGpuMappedBuffer`, available at reserved resources tier 2 or above: one
-reserved buffer of the region's `GpuRegion.MostBytes` whose 1 MiB chunks map to
-runs of tiles in the heap arena's tile-only heaps (`DirectXHeapArena.PlaceTiles`),
-each run admitted and counted like any heap range. It maps and unmaps chunks
-through the queue door and returns a chunk's tiles only after its own fence
-passes the unmapping. A `GpuRegion` created mapped grows by mapping chunks and
-shrinks by unmapping them, with no carry and no replacement. The mesh region
-fits its chunks to its placements (`SdfMeshRegionStore.Cover`), so a forgotten
-mesh's chunk leaves the pool wherever it lay, and the probe scene grows in
-place.
+A mapped region (`IGpuBufferFactory.TryCreateMapped`) keeps one buffer as it
+grows and shrinks. The mesh region fits its 1 MiB chunks to its placements
+(`SdfMeshRegionStore.Cover`), so a forgotten mesh can give up a chunk anywhere
+in the buffer. The probe scene grows in place too.
 
-On Vulkan a device with a sparse-capable queue enables both sparse buffer
-features (`VulkanLogicalDeviceFactory.FeatureIndicesOf`). Its mapped destination
-(`VulkanGpuMappedBuffer`) is a sparse buffer whose 1 MiB chunks bind runs of the
-arena's page blocks (`VulkanMemoryArena.PlacePages`) through
-`VulkanLogicalDevice.QueueSparse`, which the queue's door issues, queued between
-two signals of the device timeline, before anything it hands over. A chunk's
-pages and the buffer itself are released only through the arena's sparse
-retirement (`VulkanMemoryArena.RetireSparse`), behind the device timeline's
-value for the bind that let them go. The streaming plan's
+`GpuMappedBuffer` places all missing chunks and publishes their native bindings
+before it grants any write lease. A pack worker can do this while the frame
+thread submits. Only the submitter takes those changes from `GpuBufferMappings`.
+At the next admission or queue access, `GpuSubmissionBatch` first submits the
+commands already held, then issues the bindings in publication order. An old
+reader keeps its backing and the first new reader follows its bind. A release
+revokes writes immediately. Once the readers are done it unbinds only chunks
+that have stayed vacant. The device timeline covers the last bind before pages
+return to the arena or the reservation is destroyed. An unknown outcome holds
+the resources until device teardown.
+
+On Direct3D 12 at reserved resources tier 2 or above, `DirectXGpuMappedBuffer`
+takes runs from tile heaps (`DirectXHeapArena.PlaceTiles`). The pack groups
+them by heap for `UpdateTileMappings` on the direct queue. On Vulkan a device
+with both sparse buffer features and a binding queue takes page runs through
+`VulkanMemoryArena.PlacePages`. The submitter alone uses the queues.
+`VulkanQueueTimeline.BindSparse` chains the binds after a graphics checkpoint
+and joins them back to graphics even when the queues differ. The streaming plan's
 [sparse backing design](../../../plans/streaming-and-memory.md#sparse-backing-design-for-review)
 holds what is still to qualify on hardware.
 
 ## The shadow cascades
+
+Shadow layers and extinction buffers are optional. `GpuMemoryProvisioning.TryDeferred`
+lets the upload continue when a block is still being made or the account or
+device refuses the memory. The entry uses its standing layers where possible
+and a filler where none exist. `world.residency` counts each miss in
+`memory-waits`. The next upload retries even if the camera has stayed still.
 
 `SdfMeshShadowCascades` is one indexed set of entries, each a light camera for a
 shadow role: the key light's (the slotted directional light that emits the most,

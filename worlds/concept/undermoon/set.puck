@@ -79,7 +79,6 @@ render {
     radius: 0.1
     cutoff: 0
   }
-  renderScale: 1
   shadowLights: 1
   shadows: High
   atmosphere {

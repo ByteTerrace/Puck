@@ -33,7 +33,8 @@ MeshRasterVertex VSMain(uint vertexId : SV_VertexID SDF_MESH_DRAW_INPUT) {
     );
     output.clip = sdfMeshClipDistance(record, world);
     output.world = world;
-    output.levelTriangle = sdfMeshRasterLevelTriangle(record, identity);
+    // Glass always starts at triangle zero, so its flat level word carries the accumulation mode.
+    output.levelTriangle = ((identity >> SDF_MESH_LEVEL_SHIFT) == SdfMeshRelativeGlass) ? 1u : sdfMeshRasterLevelTriangle(record, identity);
     output.draw = draw;
 
     return output;

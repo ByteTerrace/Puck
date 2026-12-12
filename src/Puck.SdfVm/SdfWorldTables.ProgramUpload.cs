@@ -124,16 +124,15 @@ public sealed partial class SdfWorldTables {
 
     // The hash of what the surface pass reads of each material's row, in table order: its wrap, which decides which pixels
     // past a light's terminator query the cascades (sdfMaterialShadowDemand in passes/sdf-surface-stage.hlsli), and its
-    // glossiest point (row 23, SdfAppearance.Gloss), which decides whether the rate survey keeps a tile at full rate
-    // (sdfViewsRateSurveyBegin in passes/sdf-views-rate.hlsli).
+    // program's reads, which decide whether the rate survey marks a tile as following the clock (sdfMaterialShadeReads).
     private static ulong SurfaceMaterialSignatureOf(SdfProgram program) {
         var hash = ProbeHash.Create();
 
         foreach (var material in program.Appearance.Materials) {
             hash.AddBits(value: material.Wrap);
             hash.AddBits(value: (material.Shade?.Demand.Cosine(baseWrap: material.Wrap) ?? -material.Wrap));
+            hash.Add(value: (uint)(material.Shade?.Reads ?? SdfShadeReads.None));
         }
-        hash.Add(value: program.Appearance.Gloss.Signature);
 
         return hash.Value;
     }

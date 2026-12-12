@@ -1,6 +1,7 @@
 using System.Numerics;
 using Puck.Abstractions.Cameras;
 using Puck.Abstractions.Presentation;
+using Puck.Testing;
 using Xunit;
 
 namespace Puck.SdfVm.Tests;
@@ -11,6 +12,40 @@ public sealed partial class SdfMeshPathBakeLawTests {
         Camera: new CameraSnapshot(AspectRatio: (16f / 9f), Forward: -Vector3.UnitZ, Position: eye, Right: Vector3.UnitX, TanHalfFieldOfView: 0.5f, Up: Vector3.UnitY),
         Region: new NormalizedRect(Height: 1f, Width: 1f, X: 0f, Y: 0f)
     ) { Elsewhere = elsewhere };
+
+    [Fact]
+    public void ASettledViewLoopReusesItsTiersUntilTheBakeIdentityChanges() {
+        Shape[] shapes = [Shapes[2]];
+        var (program, materials) = Program(shapes);
+        using var run = new MeshBakeTestRun(new SdfMeshPathBake { Residency = "view-loop", Identity = new(1) });
+        var bake = run.Bake;
+
+        void Stand(float distance) {
+            var frame = new SdfFrame(Program: program, ProgramChanged: true, Time: 0f, Views: [ViewAt(new Vector3(8f, 0.5f, distance))]) { FarDistance = 200f };
+            bake.Demand.Observe(SdfDisplayDemand.Capture(frame, height: 1080));
+            var frames = 0;
+            TestLiveness.Until(reason: bake.DescribeUnsettled, step: () => {
+                Drive(bake, run.Dresser, frame, materials, shapes);
+                return ++frames >= SdfMeshTier.SettleFrames && bake.DetailSettled;
+            });
+            Assert.Empty(bake.DescribeUnsettled());
+        }
+
+        long Loop() {
+            Stand(120f);
+            Stand(2f);
+            Stand(120f);
+            return bake.Library.Cache.Read(SdfMeshCache.GroupsBaked);
+        }
+
+        var cold = Loop();
+        Assert.True(cold >= 2, bake.Describe());
+        Assert.Equal(cold, Loop());
+        bake.Identity = new(2);
+        var changed = Loop();
+        Assert.True(changed > cold, bake.Describe());
+        Assert.Equal(changed, Loop());
+    }
 
     // The class's shapes plan two groups: the plate-and-block union about the origin first, as a union, then the lone block
     // 8 m along X. A frame with no demand point takes the plan's order; a camera standing at the lone block takes its

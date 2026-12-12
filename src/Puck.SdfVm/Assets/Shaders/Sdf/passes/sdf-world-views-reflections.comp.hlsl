@@ -144,12 +144,12 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 lane : SV_GroupThreadID, uint3
     if (viewIndex >= passGroup.viewportCount) {
         return;
     }
-    // Every lane reaches the group's count below; only a lane over a cell of a listed tile traces. Every cell of a tile
-    // the extent cuts short traces its representative clamped into the extent, as the answering kernel weighs it
-    // (sdfViewsReflectionWeigh); the tile survey wrote every cell of an unlisted tile.
+    // Every lane reaches the group's count below; only a lane over a cell of a tile listed for tracing traces. Every
+    // cell of a tile the extent cuts short traces its representative clamped into the extent, as the answering kernel
+    // weighs it (sdfViewsReflectionWeigh); the tile survey wrote every cell an answered pixel reads of any other tile.
     uint tile = sdfShadeTileOf(id.xy * cellEdge);
 
-    if (all(id.xy < sdfViewsReflectionCells(cellEdge)) && (sdfReflectionTilesRW[sdfReflectTileWord(viewIndex, tile)] != 0u)) {
+    if (all(id.xy < sdfViewsReflectionCells(cellEdge)) && ((sdfReflectionTilesRW[sdfReflectTileWord(viewIndex, tile)] & SdfReflectTileTraced) != 0u)) {
         // The cell's representative this frame, or its last pixel along an axis the extent cuts short.
         uint2 pixel = min(((id.xy * cellEdge) + sdfViewsReflectionPhase(passGroup.historyFrames, cellEdge)), (dims - 1u));
         uint outcome;

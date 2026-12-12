@@ -94,13 +94,15 @@ void sdfLightGridUnpackEntry(uint entry, out uint lightIndex, out uint3 itemLow)
 // Whether `entryWord` in row `(y, z)` is the unique canonical visit of its light inside `queryLow .. queryHigh`
 // (BoxCells3.IsFirstVisit): `y` and `z` match `max(queryLow.yz, itemLow.yz)`, and `entryWord` lies in cell
 // `(max(queryLow.x, itemLow.x), y, z)`'s slice of the contiguous X-row.
-bool sdfLightGridEntryFirstInRow(SdfLightGridInfo grid, uint entryWord, uint packedEntry, uint3 queryLow, uint y, uint z, out uint lightIndex) {
+bool sdfLightGridEntryFirstInRow(SdfLightGridInfo grid, uint entryWord, uint packedEntry, uint3 queryLow, uint lastX, uint y, uint z, out uint lightIndex) {
     uint3 itemLow;
 
     sdfLightGridUnpackEntry(packedEntry, lightIndex, itemLow);
     if ((y != max(queryLow.y, itemLow.y)) || (z != max(queryLow.z, itemLow.z))) {
         return false;
     }
+    // On a one-cell row the caller's range already proves X membership.
+    if (queryLow.x == lastX) { return true; }
 
     uint firstCell = ((((z * grid.dims.y) + y) * grid.dims.x) + max(queryLow.x, itemLow.x));
     uint cellStart;

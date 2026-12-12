@@ -453,16 +453,17 @@ public sealed class SdfMeshStore {
     /// <param name="geometry">The group's geometry.</param>
     /// <param name="mesh">The mesh, or null for an empty bake.</param>
     /// <param name="materials">The group's material ids, in the order the geometry numbers them.</param>
+    /// <param name="workspace">The bake's owner for temporary encoding planes.</param>
     /// <returns><see langword="true"/> when the entry was written.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="materials"/> is
     /// <see langword="null"/>.</exception>
-    public bool Write(UInt128 identity, SdfMeshGeometry geometry, SdfMesh? mesh, int[] materials) {
+    public bool Write(UInt128 identity, SdfMeshGeometry geometry, SdfMesh? mesh, int[] materials, IAllocationObserver? workspace = null) {
         ArgumentNullException.ThrowIfNull(argument: materials);
         if ((mesh is null) && (materials.Length != 0)) { throw new ArgumentException(message: "An empty bake carries no materials.", paramName: nameof(materials)); }
 
         var key = KeyOf(geometry: geometry, identity: identity);
         var path = PathOf(identity: identity, key: key);
-        var written = WriteEntry(path, new MeshPayload(key, mesh, materials, m_allocator), static (output, entry) => SdfMeshStoreCodec.Encode(output, entry.Key, entry.Mesh, entry.Materials, entry.Allocator), queued: false);
+        var written = WriteEntry(path, new MeshPayload(key, mesh, materials, m_allocator, workspace), static (output, entry) => SdfMeshStoreCodec.Encode(output, entry.Key, entry.Mesh, entry.Materials, entry.Allocator, entry.Workspace), queued: false);
 
         KeepIfWritten(written, identity, Extension, key);
 
@@ -548,22 +549,6 @@ public sealed class SdfMeshStore {
 
     private long m_pendingWriteBytes;
     private long m_droppedWrites;
-    private MemoryAccount.Owner? m_writeOwner;
-
-    // The owner a queued sample set's copy is charged to while it waits.
-    private MemoryAccount.Owner WriteOwner {
-        get {
-            if (Volatile.Read(location: ref m_writeOwner) is { } owner) { return owner; }
-            var created = Account.CreateOwner(allowance: MemoryAllowance.Authoring, memoryClass: MemoryClass.Workspace, name: "mesh-store-writes");
-
-            if (Interlocked.CompareExchange(comparand: null, location1: ref m_writeOwner, value: created) is { } raced) {
-                created.Dispose();
-                return raced;
-            }
-            return created;
-        }
-    }
-
     // Runs a write on the store's writer, holding `bytes` while it waits; when the writer already holds
     // MostPendingWriteBytes, the write runs on the caller (Inline) or not at all (Drop), and false says it did not run.
     // A failing write leaves the store as it was: the store is a cache.
@@ -693,39 +678,53 @@ public sealed class SdfMeshStore {
         }
     }
 
-    // Keeps a stage's mesh on the store's writer, encoded there straight into the entry's file. A managed mesh is
-    // immutable once built and lives while the queued write holds it; a native one may let its parts go once its claims
-    // end, so it is encoded here into a buffer the queued write copies to the file. A writer already holding
-    // MostPendingWriteBytes writes on the caller, as the bake did before it had one.
+    // The worker copies the planes while it owns them. Compression and file I/O can then overlap the next stage.
     internal void WriteCheckpoint(UInt128 identity, SdfMeshGeometry geometry, SdfMesh? mesh) {
-        var key = KeyOf(identity, geometry);
-        var path = PathOf(identity, key, CheckpointExtension);
+        var (capacity, peak) = SdfMeshStoreCodec.PayloadSize(mesh, exact: true);
+        KeepPayload(identity, KeyOf(identity, geometry), CheckpointExtension, capacity, peak, Behind.Inline, mesh,
+            static (buffer, mesh, allocator, owner) => SdfMeshStoreCodec.EncodeExact(buffer, mesh, allocator, owner));
+    }
 
-        if (mesh is { OwnsNativeStorage: true }) {
-            var encoded = new RentedMemoryStream(allocator: m_allocator, owner: WriteOwner);
-            try {
-                if (!Quietly(action: () => SdfMeshStoreCodec.EncodeExact(encoded, key, mesh, m_allocator))) {
-                    encoded.Dispose();
-                    return;
-                }
-                _ = WriteLater(bytes: encoded.Length, behind: Behind.Inline, write: () => {
-                    using (encoded) {
-                        KeepIfWritten(WriteEntry(path, encoded, static (output, buffer) => output.Write(buffer.Written), queued: true), identity, CheckpointExtension, key);
-                    }
-                });
-            } catch (Exception exception) when (exception is OutOfMemoryException or HostMemoryRefusedException) {
-                encoded.Dispose();
+    // Optional cache work buys its own bytes before copying. It must never wait on the worker that could free them.
+    private SdfMeshStoreWorkspace CacheWorkspace => new(Account, TimeSpan.Zero);
+
+    private void KeepPayload<T>(UInt128 identity, UInt128 key, string extension, int capacity, long peak,
+        Behind behind, T state, Action<RentedMemoryStream, T, IAllocator?, IAllocationObserver> capture) where T : allows ref struct {
+        var workspace = CacheWorkspace;
+        var owner = workspace.CreateOwner("mesh-store-writes", MemoryAllowance.Authoring);
+        RentedMemoryStream? payload = null;
+        var transferred = false;
+        try {
+            if (!workspace.TryReserve(owner, peak)) {
                 _ = Interlocked.Increment(ref m_droppedWrites);
-            } catch { encoded.Dispose(); throw; }
-            return;
+                return;
+            }
+            payload = new RentedMemoryStream(capacity, owner, m_allocator);
+            capture(payload, state, m_allocator, owner);
+            owner.Narrow(owner.Bytes);
+            transferred = WriteLater(owner.Bytes, behind, () => {
+                using (owner)
+                using (payload) {
+                    var path = PathOf(identity, key, extension);
+                    KeepIfWritten(WriteEntry(path, new SamplePayload(key, payload.Written),
+                        static (output, entry) => SdfMeshStoreCodec.EncodePayload(output, entry.Key, entry.Samples), queued: true),
+                        identity, extension, key);
+                }
+            });
+        } catch (Exception exception) when (Refused(exception) || exception is HostMemoryRefusedException) {
+            _ = Interlocked.Increment(ref m_droppedWrites);
+        } finally {
+            if (!transferred) {
+                payload?.Dispose();
+                owner.Dispose();
+            }
         }
-        _ = WriteLater(bytes: (mesh?.StorageBytes ?? 0L), behind: Behind.Inline, write: () => KeepIfWritten(WriteEntry(path, (key, mesh, allocator: m_allocator), static (output, entry) => SdfMeshStoreCodec.EncodeExact(output, entry.key, entry.mesh, entry.allocator), queued: true), identity, CheckpointExtension, key));
     }
 
     internal bool TryReadSamples(UInt128 identity, UInt128 key, int length, OwnedBuffer<byte> samples) {
         key = SampleKeyOf(identity, key);
         var path = PathOf(identity, key, SampleExtension);
-        var workspace = Workspace;
+        var workspace = CacheWorkspace;
         using var owner = workspace.CreateOwner(allowance: MemoryAllowance.Authoring, name: "mesh-bake-samples");
         using var entry = new OwnedBuffer<byte>(m_allocator, owner);
         try {
@@ -734,7 +733,7 @@ public sealed class SdfMeshStore {
                 DeleteSamples(identity, key, path);
                 return false;
             }
-            if (!workspace.TryReserve(owner, checked((long)entry.Length + length))) { return false; }
+            // QueueSampleLoad already granted the entire output in the shared readback window.
             samples.Resize(length, clear: false, preserve: false);
             if (!SdfMeshStoreDecoder.TryInflate(compressed, samples.GetSpan())) {
                 DeleteSamples(identity, key, path);
@@ -761,28 +760,8 @@ public sealed class SdfMeshStore {
             return;
         }
 
-        var copy = new OwnedBuffer<byte>(allocator: m_allocator, observer: WriteOwner);
-
-        try {
-            copy.CopyFrom(samples);
-        } catch (Exception exception) when (exception is OutOfMemoryException or HostMemoryRefusedException) {
-            // A copy the host memory account has no room for is not kept, as one the writer has no room for is not: the
-            // store is a cache, and a later bake samples the lattice again.
-            copy.Dispose();
-            _ = Interlocked.Increment(location: ref m_droppedWrites);
-            return;
-        }
-        if (!WriteLater(bytes: copy.Length, behind: Behind.Drop, write: () => {
-            using (copy) { WriteSamples(identity, key, copy.GetSpan()); }
-        })) {
-            copy.Dispose();
-        }
-    }
-
-    // Writes a sample set on the store's writer (KeepSamples); a root of the sampling stage's code (SdfMeshBakeClosure).
-    internal void WriteSamples(UInt128 identity, UInt128 key, ReadOnlySpan<byte> samples) {
-        key = SampleKeyOf(identity, key);
-        KeepIfWritten(WriteEntry(PathOf(identity, key, SampleExtension), new SamplePayload(key, samples), static (output, entry) => SdfMeshStoreCodec.EncodePayload(output, entry.Key, entry.Samples), queued: true), identity, SampleExtension, key);
+        KeepPayload<ReadOnlySpan<byte>>(identity, SampleKeyOf(identity, key), SampleExtension, samples.Length, samples.Length,
+            Behind.Drop, samples, static (buffer, source, _, _) => buffer.Write(source));
     }
 
     /// <summary>Returns whether the store may hold a sample set under a sampling identity: false only when it knows the
@@ -1075,7 +1054,8 @@ public sealed class SdfMeshStore {
         public ReadOnlySpan<byte> Samples { get; } = samples;
     }
     // A mesh entry's inputs.
-    private readonly ref struct MeshPayload(UInt128 key, SdfMesh? mesh, int[] materials, IAllocator? allocator) {
+    private readonly ref struct MeshPayload(UInt128 key, SdfMesh? mesh, int[] materials, IAllocator? allocator, IAllocationObserver? workspace) {
+        public IAllocationObserver? Workspace { get; } = workspace;
         public IAllocator? Allocator { get; } = allocator;
         public UInt128 Key { get; } = key;
         public SdfMesh? Mesh { get; } = mesh;

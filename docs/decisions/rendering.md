@@ -522,9 +522,43 @@ The empty unit covers unprogrammed rows. A plan that temporarily sends other
 rows to plain uses the unrestricted kernel. Paint affects albedo even if no
 program reads coverage. Only an authored surface phase replaces the layers.
 The view adds final mode and the packed light table's single-word selection
-when applicable. The variant enters the unit identity and generated source.
-The residency reconciles requests before taking completions or replacing a
-stand-in, and parked units and boot hints must match the variant.
+when applicable. The variant enters the generated source of the binned views
+kernel alone, so it enters the identity of a unit that holds that kernel and
+the pipeline names of no other kernel (`SdfShadeKernels.VariantOf`,
+`SdfShadeKernels.IdentityOf`): a change of variant compiles one kernel a
+program and joins the rest to the pipelines already built.
+
+**A unit serves for as long as it is correct for the frame.** Every variant
+flag is an omission: the kernel compiled without it decides the same thing at
+run time from what the frame binds (the view mode, the light table's count
+against `SdfViewLights.UntiledLights`, the material rows), as the interpreter
+does, and the filter pass decides tiling from the same count whatever unit
+shades. So a unit serves while every omission it compiled is still proved
+(`SdfShadeKernels.Serves`), and the residency's one door
+(`SdfWorldResidency.Keeps`) holds every unit in service to that rule whenever
+what the frame proves changes, before any completion is taken. A unit that
+serves but is not exactly the frame's request (it compiled fewer omissions, or
+lacks a kernel its uses now need) stands in: its program's exact unit builds
+behind it and replaces it once whole, the same mechanism that retires the boot
+unit. A unit is built once; a larger or other unit always builds behind it.
+
+A frame can also lose a proof, and then the unit that omitted it cannot
+serve. For the proof play moves, the light table's size
+(`SdfShadeKernels.PlayProofs`), each exact unit that omits it keeps a reserve
+without it, built after every other build and parked, so lamps crossing the
+threshold shade with a unit already compiled. A threshold with hysteresis
+was rejected: it is a look the engine would pick for authors. Final mode is
+not reserved, since only an operator's debug view loses it, and the binding
+omissions move with a document's content, whose edit compiles anyway. The
+parked budget grows with the wanted programs, two units each, so a reserve
+and the unit a flip set aside never evict one another. Parked units and boot
+hints match the variant.
+
+The interpreter therefore runs only for a program that has no unit that
+serves the frame. `world.counters sdf.residency.shade` reads it: frames and
+programs interpreted, the part whose program had a unit before, successors,
+reserves and dropped units, and one `moved` kind per variant flag;
+`world.shaders.tier` counts the programs standing.
 
 `world prepare` knows the declared programs before a host binds materials.
 It exports the general kernels and both final binned walks for each program
@@ -549,7 +583,8 @@ values live across it and the unit runs at a lower occupancy than any arm alone
 (on RADV the waystation's seven programs took 256 registers together and 168
 each). Each of its programs then builds its own unit behind every other build,
 and they replace the boot unit together once all are whole, so no program is
-shaded by two units at once.
+shaded by two units at once; a unit whose variant or kernels moved stands in
+the same way.
 Drawing pending programs as plain materials was rejected because it removed
 their authored appearance while compiling. Both execution tiers still derive
 from the same typed op functions with precise results and sanitized outputs;
@@ -677,6 +712,119 @@ follow their parent. The `presenting` block gives rows emitted by a template
 one owner even when they use world coordinates. Face indices and body-look
 indices keep their authority assignments as the presentation changes.
 
+## Quality is a tolerance against the reference image
+
+A view has a reference: the picture it converges to when no decision trades
+accuracy for work. Every mesh draws its own triangles, the view shades every
+pixel of its extent on every frame, and each smooth light term is evaluated
+for its own pixel with the most samples its kernel takes. Quality is how far
+the picture a player sees may stand from that reference, in the display's own
+units: the pixels a surface or a shading edge sits from its place, and the
+levels of 255 a pixel reads from its value. A count of samples, taps or texels
+says nothing a player can see until the display's size and the view's distance
+are known, so no count is a quality, and no quality table names a count a
+tolerance decides.
+
+`SdfTolerance` holds the five tolerances a world authors in
+`render.tolerance`. Each is the only place its decisions take a number from.
+
+| Member | Unit | What it admits | What reads it |
+|---|---|---|---|
+| `form` | display pixels | how far a drawn surface may sit from the surface its field describes | the tier a group is baked at (`SdfTolerance.BakeRows`, through `SdfMeshDemand.Observe`), and the level a draw takes and the band that keeps its floor (`SdfTolerance.DetailRows`, through `SdfMeshDetail.Of`) |
+| `edges` | display pixels | how far a shading edge may sit from its place | the grid a view shades and reconstructs from (`SdfTolerance.Grid`, through `WorldRenderSettings.RenderScale`) |
+| `light` | display pixels | how far a smooth light term may be shared | the cell an ambient-occlusion evaluation, a penumbra's blocker search and a reflection ray serve (`SdfTolerance.LightCell`) |
+| `value` | levels of 255 | how far a pixel's light may read from the reference's | the taps a sampled light term reads (`SdfTolerance.Taps`, through `SdfSurfaceQuality`), the least reflection that traces a ray (`SdfTolerance.ReflectionLeast`), and the change at which a pixel's history restarts and its tile stops holding (`SdfTolerance.LightChange`, through `SdfViewsRate.Under`) |
+| `lag` | frames | how long a standing pixel's shading may wait | the interval a held tile shades at (`SdfTolerance.HoldFrames`, through `SdfViewsRate.Under`) |
+
+Half a pixel is the bound of a display in place: a point lies at most that far
+from the centre of the pixel that holds it, so a place error under it cannot
+be shown. One level is its bound in value, the step between two colours it can
+emit. `SdfTolerance.Bound` is those bounds with no frame of lag, and it is what
+a world that authors no tolerance runs. A level is a share of a pixel's light
+that depends on how bright the pixel is and on the curve the display pass puts
+it through, so the resolve weighs a change of light on the display itself: it
+exposes both samples, applies the world's tone curve and the sRGB encode, and
+restarts the window where they differ by more than `value` levels
+(`sdfResolveLightChanged`). One share for every pixel would either let a bright
+pixel move several levels or restart a dark one for a change no display shows. A bake never demands a cell
+under the bound, whatever `form` says, because no view resolves one. The
+standard's look authors its own values in `worlds/standard/quality.puck`: the
+bound for form, edges and value, a pixel for light, and four frames of lag.
+
+A sampled light term reads the taps its value asks for. An ambient-occlusion
+evaluation's rays, a penumbra's blocker search and filter, and a frosted
+interface's blur each estimate a mean, and the mean of `n` taps strays from
+what it estimates in proportion to one over the root of `n`. Each term has the
+count that holds one level, which the reference reads (32 rays, 32 shadow
+taps, 16 frost taps), and a view reads that count over the square of its
+`value` (`SdfTolerance.Taps`): a quarter of them at two levels. A reflection
+is decided by a bound that needs no estimate. A surface that returns a share
+`s` of the light arriving from every side cannot move its pixel by more than
+`s` of the display's range, so a reflection whose share is under `value` levels
+of 256 traces no ray and stays inside the tolerance. A ray that does trace
+marches the whole budget (`SdfScreenReflections.Reads`), because one that gives
+up early answers with the irradiance volume, and no member bounds that error.
+We considered scaling the budget with `value` as the taps scale. A march is no
+estimate of a mean, so the law that fits the taps says nothing about how many
+rays a shorter budget loses.
+
+The members scale together. A quality table carries `toleranceScale`, the
+share of the look's tolerances a device runs, and may replace a member where a
+device's balance differs. A device that cannot afford a look therefore keeps
+the look's balance at a coarser whole, and one authored look serves every
+device and window size, because each member is measured on the display that
+shows it. A nested view is measured on the pixels it is seen at
+([presentation demand](#presentation-demand-follows-the-paths-to-a-display)),
+so a tolerance needs no separate statement for a portal or a screen.
+
+The reference is a lever. `world.tolerance reference` renders every view with
+no tolerance, and `puck look --reference` measures a view against it
+(`LookError`). The simulation stands, the still and the reference are each
+taken twice, and a pixel either pair disagrees on is left out, since it shows
+something that moves by itself.
+
+A view meets its tolerance when at most one in a hundred of the pixels judged
+lies outside it (`LookError.Bar`), the share of its frames a frame bar's
+one-percent low sets aside. A pixel is inside when each of its channels is
+within `value` levels of the range the reference's channel spans over the
+square its content may have come from, read between pixels as the display's
+own filter would. The square reaches `form` and `edges` together along each
+axis at an edge, and the larger of that and `light` everywhere else. A pixel is
+an edge where the reference's luma ranges sixteen levels or more over the
+three by three pixels about it. The picture judged is a frame as the display
+shows it, the worst of four: a settled still holds presentation until its views
+converge, and a player sees no such frame. The settled still is read too, since
+the gap between the two is what the view's frames add of their own. We
+considered a percentile of each error taken apart. A light term shared across
+a cell moves a gradient by a pixel, which is `light` at work and reads as
+several levels of value, so two separate percentiles fail a view for doing
+what it was asked to.
+
+Beside the verdict the measure prints where the error lies: at an edge a
+difference of `e` levels across a contrast of `c` is the edge sitting `e / c`
+of a pixel from its place, and everywhere else the difference is levels of
+value. `--against` and `--restore` measure any two configurations the same
+way, which is how one decision's share of an error is read. A reading leaves
+the view's exposure alone: a pinned exposure adapts nothing locally, which is
+another picture than a player's, and a meter that travels during a reading
+shows as the two stills disagreeing.
+
+A frame-bar verdict names the tolerance it was taken at beside its device and
+size ([the bars](../../AGENTS.md#the-bars)).
+
+We considered one scale with no members. A look that lives on its lines would
+then lose them at the rate it loses a penumbra's interior, which the eye
+forgives far sooner. We considered a setting for each pass. A pass serves more
+than one kind of signal (a shadow has a contact edge and a penumbra), so a
+pass's setting spends work on what cannot be seen to sharpen what can. We
+considered a budget as the only control, the frame time a device must hold. A
+budget decides how much to give up and the tolerances decide what; the
+dynamic resolution that moves a view's grid under its ceiling is that control
+for one member today.
+
+The members a tolerance does not yet decide, and the measure's limits, are
+open work in [the tolerance plan](../plans/tolerance.md).
+
 ## Placing a rigid space
 
 A uniform scale multiplies every distance to a surface by the same factor.
@@ -686,6 +834,16 @@ creation and draws each occurrence through its composed frame. A camera
 bookmark can use the same placement as its subject. The simulation resolves
 the frame in fixed point through `WorldPlacementFrameCompilation`. A spatial
 volume with `CarriesBodies` carries travellers standing inside it.
+
+An attachment contributes only while its carrier is active. The creation
+packer and both paths through `WorldRigidAssets.PackRiding` ask
+`WorldAttachedPose.IsRiding`. A missing carrier empties the rigid copy's draw
+range. The copy stays subscribed so it can reappear. The body journal covers
+pose and activity, the appearance journal covers a placement's occupant,
+and the state row versions cover the carrier cell and every document
+binding on the attachment. On the authority `WorldPlacementAttachment`
+caches the fixed conversion of a literal offset. For a bound offset it
+converts the current value when contact or gravity resolves the pose.
 
 `WorldSolidField` groups static solids under the nearest moving frame. Its
 distance grid and exact query program stay in local coordinates.
@@ -827,8 +985,15 @@ sign with its scope.
   A screen's light is eased to exactly zero at its range, sized from its peak
   luminance as a point light's is, so a view past the range shows none of it.
   Emission moves a scope's lighting revision, not its revision, since no pose
-  changed. The whole view signs with its scopes' revisions in place of the
-  residency's.
+  changed.
+- **A standing view.** `SdfWorldPasses` keeps the pass signatures of each
+  instance's last submission. `PassesStand` asks the same `PassInputs` as
+  recording for every part, including conditional passes and the optical
+  tail. A missing signature requires recording. `Entry.Fit` selects the
+  captured camera once for constants, shadow layers and screen routing.
+  The image signature includes each sampled slot's producer or absence
+  and a value copy of the fitted sky parameters. The graph must still
+  vouch for every sampled publication.
 - **Where the guarantee stops.** A kernel that starts reading a transform slot
   for something that list does not name leaves a pass standing on a stale image,
   and nothing but that list catches it. An opening (a portal's window) shows
@@ -1025,46 +1190,77 @@ tier's period by a lead on the same floor (`PresentationPhases`), which only
 moves one update earlier and never onto a step's frame, so the spread costs no
 rate and needs no clock of its own ([visibility](../plans/visibility.md)).
 
-## A still tile shades at a quarter rate
+## A tile whose inputs stand shades one frame in four
 
-The views pass costs what it shades for each pixel (the light walk, the
-materials and the reflection's share), not a fixed stage, so a tile that holds
-still shades one sample a 2×2 cell ([how the rate is decided](../rendering/sdf/handbook/frame-rendering.md#temporal-reconstruction)).
+**The problem.** A still view shades every pixel on every frame although
+nothing its shading reads has changed. Thinning the samples in space, one of
+each 2×2 cell shaded and copied to the other three, cannot converge on the
+picture full shading shows: a pixel's window keeps one gather of its 3×3
+samples for each jitter phase, a copied sample changes every phase it enters,
+and keeping the true phases would take a store of every render sample at every
+phase. A thinned tile also needs its pixels to agree (one draw, one material,
+one plane, a lobe no narrower than a bound), which at rest leaves most of a
+furnished room at full rate.
 
-- **The compaction happens before dispatch.** A qualified tile goes to its
-  bin's quarter twin, whose 64 lanes shade four tiles. A rate that picks a
-  cell's shading lane by lane index leaves a wave holding its idle lanes: an
-  earlier one did, so at quarter rate 16 of 64 lanes shaded and the pass cost
-  the same. Compacting in the tile lists keeps a group dense at any
-  wave size (wave32 or wave64 on RADV, 32 on NVIDIA) and needs no wave
-  intrinsic.
-- **The smooth mark is measured so the rate does not move it.** At quarter rate
-  a 2×2 cell holds one sample, so a forward difference reads zero inside a cell
-  and two pixels' change across one: a tile that measured smooth at full rate
-  measured twice as rough once quarter-rated, fell back, and measured smooth
-  again, and the oscillation coupled across tiles into a crawl. The resolve
-  therefore measures half the central difference (samples two pixels apart),
-  which reads the same gradient at either rate, and keeps a mark until the
-  contrast passes half as much again (`SdfResolveSmoothHold`).
-- **The decision is split by what each pass can see.** What a tile's own pixels
-  say is known when the surface pass writes their records, whose group holds
-  four whole tiles, so it writes one survey word a tile. What the ring and the
-  edge search would say needs neighbouring tiles that another group writes, but
-  the edge search's reach (`SDF_EDGE_REACH`) lies inside the eight neighbours,
-  so the filter qualifies a tile from its neighbours' surveys and
-  anchors instead of running the search. The neighbour test is stricter than
-  the ring: a tile beside one holding an edge stays at full rate. The one seed
-  it does not exclude outright is a draw folded back over itself whose far
-  layer lies within a footprint of the near layer's tangent plane while
-  clearing it by more than the 1.25 footprints an occlusion seed needs.
-- **Invariants.** An undecided frame is full rate everywhere: the filter reads a
-  survey only when `sdfViewsRateOpens` holds, which shares the surface pass's
-  write condition (`sdfViewsRateDecides`). A quarter tile's sampled pixel is
-  the one views shades, named for both by one function
-  (`sdfShadeQuarterSample`). A quarter tile's record holds `SdfViewsEdgesNone`,
-  which is what the search would have written there.
-- **Rejected: one fused views and filter kernel.** It measured slower: one heavy
-  kernel lost occupancy across the program-specialized jobs.
+**The ruling.** A temporal view holds whole tiles in time. See the
+[controls and counter rows](../rendering/sdf/handbook/frame-rendering.md#temporal-reconstruction).
+
+- **A held tile shades whole on its turn,** through the same bins and kernels
+  as any tile. There is no second sample pattern, kernel or filter, and the
+  phases its windows store are the ones shading every frame stores, so the
+  converged picture is equal by construction.
+- **A cause is an input that changed, never a capability.** The surface pass
+  surveys each tile from the settle mark the preceding resolve left for each
+  pixel and from the draws. A glossy material, a program or an edge between
+  two draws holds like anything else while nothing it reads changes. Every
+  surveyed tile counts in exactly one row of the bins pass, so a wrong
+  decision shows in a counter.
+- **A phase is gathered only from samples shaded together.** A pixel whose 3×3
+  reaches a held tile stores no phase that frame. The tiles take their turns
+  in blocks of eight by eight, whole groups of every pass that reads the
+  decision, and the blocks shift so that every pixel stands inside one
+  through every phase.
+- **A tile beside a cause shades from the next frame.** A tile holds on a
+  licence the frame before granted: neither it nor a tile beside it named a
+  cause, and no glass showed within reach (its shading reads the lit image up
+  to 24 render pixels from where a glass pixel looks). The tiles about a tile
+  therefore know a frame ahead whether it shades, which is what lets a held
+  tile do part of a shaded neighbour's work.
+- **A held tile lights the margin its neighbours read.** The views filter
+  averages occlusion and shadows over a window from two pixels before a
+  shaded pixel to one past it, so a held tile's pixels within that reach of
+  a tile expected to shade take their lighting jobs, in whole cells so each
+  cell elects the representative it elects when every tile shades. The
+  filter is then exact, and a held tile costs its margin and nothing else.
+- **One decision, made before any lighting.** The surface pass decides as it
+  surveys, ahead of its own occlusion and shadow jobs, and writes the
+  decision in the tile's word. The probe lookup, the reflection pass and the
+  bins pass read it there; the filter, views and the resolve read the copy
+  the bins pass leaves in each tile's decision word. No pass decides again.
+- **Compact before dispatch.** A held tile is left out of the lists, so no
+  group runs for it: leaving three quarters of a wave idle measured as much
+  as shading every lane. The filter and views stay two kernels, since a fused
+  kernel measured slower: its program-specialized jobs lost occupancy.
+- **A moving view carries the history, never an old sample.** A held tile's
+  lit samples, air and reactivity are those of whatever stood at that place
+  on the screen when it last shaded, so under a moved view the resolve reads
+  none of them: a pixel whose sample is held shows its reprojected history,
+  which the resolve's own receiver test proves for that pixel against this
+  frame's visibility, and the sky pass derives its air from its distance.
+  What may be carried is authored (`detail`, `lobe`) and neutral at zero,
+  where a moving view shades every pixel. A disocclusion or a moved draw has
+  no history that passes the test, so its tile shades the frame it appears.
+  [The checks](../plans/frame-budget.md#a-held-tile-in-motion) are open.
+- **No new history.** The survey's two frames share one word a tile, a half
+  each by the parity of the frame, and a settled pixel's detail takes the
+  bits of its receiver word that held a weight a settled pixel does not
+  need.
+- **A view that cannot hold pays nothing for the hold.** Without bins or
+  without a history the fragment binds no rate tiles and the surface pass
+  writes no survey. At `interval` 1 a binned temporal view reads no history
+  and decides nothing; its survey writes only whether a tile shows one
+  material and whether a draw in it moved, which the bins pass and the
+  resolve would otherwise each read again from every pixel.
 
 ## A world's shadows are drawn once, and cost what moved
 
@@ -1433,33 +1629,35 @@ transitions, with the device's entry region read back beside its records
 
 ## Surface visibility terms and stacked glass scale with where they change
 
-Evaluating screen-space ambient occlusion and soft-shadow blocker searches at
-every render pixel spends most of `sdf.world$surface` on flat lit or umbra spans
-that `sdfViewsFilter` then smooths over a 4×4 tangent-plane window, while four
-scalar depth loads per percentage-closer filter tap and unconditional reads of
-the shadow optical-extinction buffer tax every penumbra pixel whenever stained
-glass is resident. The surface pass instead runs as a 16×16 shared-tile compute
-workgroup (`SdfWorldPackage.SurfaceTileEdge`, `passes/sdf-surface-stage.hlsli`).
-All 256 lanes decode their rasterized mesh hit once and elect one representative
-per reduced-rate cell via `InterlockedMin` into a compact 64-cell shared grid
-holding exact world positions and unquantized geometric face normals. Ambient
-occlusion evaluates on a compacted queue of those cell representatives (`aoRate`
-1, 2 or 4, `aoSamples` 6 by default) with precomputed linear ray increments and
-upsamples bilaterally by world-space tangent-plane distance and normal turn,
-falling back to a direct pixel sample only when no surrounding cell sits on the
-pixel's plane. Shadow classification runs per pixel against the reduced
-shadow-block bounds (`sdfMeshShadowClass`), narrowing optical extinction to none
-whenever `SdfShadowBlockGlass` is clear in the block's apron and skipping the
-entire shadow search and filter when no pixel in the 16×16 tile lands in
-`SdfShadowClassFilter`. In penumbra tiles, only cells touched by a penumbra
-pixel enter the compacted blocker search (`shadowSearchRate` 1, 2 or 4,
-`shadowSearchTaps` 8 by default), which rotates temporally with `sdfMeshPattern`
-and takes the nearest blocker distance so penumbra width hardens down to
-`shadowContactTexels` at contact without blotches on grazing faces; penumbra
-pixels whose cell representatives searched lit take one center `GatherRed` quad
-to confirm lit or catch sub-cell contact casters, and genuine penumbra pixels
-fetch each 2×2 filter tap with one `GatherRed` instruction, scaling tap count
-from four at tight contact up to `shadowFilterTaps` (`12` by default).
+The surface group reconstructs each hit once. For ambient occlusion and
+each shadow role, `sdfSurfaceElect` picks one served pixel per cell, rotating
+the starting position in temporal views. A pixel takes its own job if the
+representative misses its tangent plane or turns too far from its normal.
+The group compacts those jobs by kind. Views applies the plane-aware 4×4
+window to the answers at the selected pixels.
+
+The occlusion taps read the mesh visibility target or one of its four
+reductions. The pyramid writer and reader use `sdfMeshPyramidLayout` to
+keep the first word and tile pitch of each level while checking which
+levels fit. Each tap still reconstructs the chosen pixel from its stored
+coordinates and ray distance.
+
+A shadow job selects one cascade, measures how much of the receiver's own
+plane to trust, and tests the shadow block. Lit and umbral jobs finish
+there. The same lane filters an unresolved receiver with the projection
+and plane adjustment that classified it. Compaction ends at the election.
+A second queue either holds a receiver per pixel per role in group memory
+or makes the reader reconstruct the receiver.
+
+A bound at the contact floor fixes the width. A bound of one texel or less
+always selects the full spline. In both cases blocker distance cannot
+affect the filter. Other jobs use the harmonic mean gap of the blockers
+on the rotated spiral. Each tap contributes at most one unit of bilinear
+weight. The sum of weight divided by gap can only grow. If that partial
+sum already limits the width to the spline even with twice the total
+possible weight, the remaining taps cannot affect the answer.
+See [shadow sampling](../rendering/sdf/reference/shading-ao-shadows.md)
+for the tap budgets, coverage, and glass transmission.
 
 Stacked glass (`SDF_GLASS_LAYERS`, `passes/sdf-glass-stage.hlsli`) previously
 priced its indirect jobs against all scene shade programs, dispatched the
@@ -1485,17 +1683,18 @@ probe slots along their own normal and reflection direction and walk only
 specular lobes when unprogrammed and visible through nearer panes. Frost blur
 skips extra taps below one pixel of spread, where hardware bilinear sampling on
 `lit` already covers the footprint, and scales with blur radius up to
-`glassFrostTaps` (`6` by default).
+the taps the view's tolerance asks of a frosted interface
+(`SdfSurfaceQuality.GlassFrostTaps`).
 
-Rates and tap budgets live in `SdfSurfaceQuality` (`render.surface` and each
-quality preset's `surface` row in `worlds/standard/quality.puck`, packed into
-`passGroup.surfaceQuality`), never as shader constants, with neutral engine
-defaults (`SdfSurfaceQuality.Default`). Where the guarantee stops: a sub-pixel
-caster missed by surrounding reduced-rate search cells and not overlapping the
-receiver's center 2×2 quad waits for a neighboring pixel's filter window, and a
-curved inner glass interface behind a pane re-projects indirect light from the
-nearest interface's resolved probe slot rather than gathering a separate cell of
-the irradiance volume.
+The cell a light term serves and the taps it reads are the view's tolerance's
+([quality is a tolerance](#quality-is-a-tolerance-against-the-reference-image)),
+packed into `passGroup.surfaceQuality` beside the one look `SdfSurfaceQuality`
+authors, the contact-hardening floor (`render.surface` and a quality preset's
+`surface` row), never as shader constants. A caster smaller than the spacing
+of the samples can escape every tap at the elected receivers. The window
+can recover it only where a neighbouring job sampled it. A curved inner
+glass interface behind a pane re-projects indirect light from the nearest
+interface's resolved probe slot.
 
 ## A pixel walks the lights that reach it and that its probes see
 
@@ -1543,7 +1742,7 @@ strength of any kind, which neither the light grid a tile's lists come from
 selection, each side's set bits, so every light it leaves out is one a ranged
 light's reach or the view's cutoff makes add nothing anywhere the view shows. On that rule a tile leaves out every traced
 light the probes about none of its shaded pixels see (`sdfViewsTileLights`,
-`sdfViewsCellLightsSeen`, `sdfViewsPixelLightsSeen`). A directional and an
+`sdfViewsCellSlotRef`, `sdfViewsPixelExtraSlotRef`). A directional and an
 untraced light (one that rides an anchor, or a screen a surface transform
 carries) are never left out this way: a directional's visibility is its
 cascades' wherever they hold the point, and the other has no bits.
@@ -1564,9 +1763,8 @@ options weighed were a second set of probe bits for screens (eight light words a
 probe and a slot format twice as wide, for an index space the table already
 has room for) and folding a still screen's light into the volume as an emitting
 patch (its glow at probe spacing, no response on the receiver, and a relight's
-latency every time a screen starts or stops changing). Where it stops: the table
-holds 128 records, so a world whose lights and resident screens together pass
-that gives the slots past it no light (`sdf.screens.face-lights-dropped`), and a
+latency every time a screen starts or stops changing). The view masks cover
+only the prefix named by `SdfViewLights`. The grid indexes the whole table. A
 slot a new screen claims reads the bits the probes measured for its previous
 holder until they are relit.
 
@@ -1600,7 +1798,7 @@ light's visibility alike), and its cutoff is the greater of the two
 indirect light, and the fade is continuous in both terms, so no tile edge
 shows. A tile bounds every lit pixel's floor from below with the least
 luminance of the received cubes of the cells its pixels blend, or of a pixel's
-extra (`sdfViewsCellLeastReceived`, `sdfViewsPixelLeastReceived`): a pixel's
+extra (`sdfViewsSlotBounds`). A pixel's
 cube read weighs the faces by its normal's squared components, which sum to one,
 and its slots by shares that sum to one, so it reads no less than that least.
 A cell no probe answers, or a pixel that reads no slot, bounds it at zero, and
@@ -1615,16 +1813,36 @@ writes them into the tile's words of the shade bins. The binned views kernels
 read them there, so they hold no barrier and no tile state and shade any pixel
 from its records alone.
 
-**What enforces it, and where that stops.** A pixel's seen lights are a
-superset of the lights whose share is above zero at it: every light where no
-probe answers the pixel (its lights then go unoccluded), the `any` bits of
-every cell about its tile, whose representatives its pixels blend, and the
-`any` bits of the extra a pixel reads (`sdfMeshLightAgreement`, the one loop
-every slot's agreement comes from). A light the tile left out is therefore unseen at every
-pixel of it, and the door gives it no response, so the mask changes no pixel:
-a paused still of the painting room with the cull on and off differs by at most
-one level in a tenth of a percent of pixels, inside the difference between two
-captures of one mode. The guarantee rests on the probes' bits as every other
+Each cluster contains a light at most once. The grid separates globals
+from local entries and `sdfLightGridEntryFirstInRow` admits just the first
+cell shared by a query and a local light. When both boxes cover the same
+cells, the tile visits the entries once and tests reach against each box.
+`sdfClusterLightsSort` checks both lists together and publishes a separate
+order verdict for each. One search from each entry of the shorter list
+then marks both positions of a match. The pool stores lights in three
+ascending runs, near only, shared and far only. Each cluster can read its
+own contiguous slice.
+
+The filter stores up to eight UNORM16 visibility shares per surrounding
+cell. A compact lane walks one cell's sorted slot once. At full rate four
+lanes take one pair each. A listed share is already packed. An absent
+light takes the cell's measured weight, rounded once. The untiled view's
+selection can restart the cursor between directional and ranged lights.
+
+**What enforces it, and where that stops.** A tile can exclude only lights
+with zero share in every measured slot. An unanswered receiver disables
+this cull. The probe writer marks the least luminous face of the packed
+cube, a positive measured weight and the presence of a listed zero share
+in the slot's state word. The filter needs one face per slot for its floor.
+A measured slot without a zero makes the intersection empty but still
+contributes its own floor. Otherwise the filter takes one measured slot's
+zero-share IDs as candidates. Each other measured slot
+checks those IDs in ascending order with the same cursor as the light walk
+(`sdfViewsListFind`). An absent ID, including one past the slot's capacity,
+keeps the light. The tile folds the votes separately from the candidate
+mask, so no wave changes what another wave has to check.
+
+The guarantee rests on the probes' bits as every other
 reader does, so the bits answer geometry alone. A probe's bit for a traced
 light says whether a ray from the probe reaches the light's position, at any
 distance and whatever the light's power, range or colour, and the volume traces
@@ -1640,8 +1858,8 @@ a two-sided test would let the lantern hide it from every probe. A static fixtur
 way to opt out of the volume's occlusion
 ([open item](../plans/open-items.md#lighting-and-gi)).
 
-**What it costs and saves.** A tile that keeps no traced light reads no probe
-record, so the open valley pays nothing for the rule. In the hall the walk's
+**What it costs and saves.** A tile with no candidate skips the intersection.
+In the hall the walk's
 visits fall to the lights that are seen: at the lift lobby on Direct3D 12 at
 1280 by 900, 5.4 million visits a frame over 1.15 million pixels where reach
 alone keeps 18.3 million. A visit costs the same whichever kernel makes it, so

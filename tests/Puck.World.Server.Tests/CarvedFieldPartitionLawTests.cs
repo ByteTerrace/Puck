@@ -108,15 +108,18 @@ public sealed class CarvedFieldPartitionLawTests {
         Assert.True(condition: (push.Normal.Y > FixedQ4816.FromDouble(value: 0.99d)), userMessage: $"normal {push.Normal}");
     }
 
-    // F3: under a 0.12 m contact margin a triaxial ellipsoid carve of radii [4, 1, 3.5] dilates by its gauge, to x = 4.48
-    // at its equator, not 4.12; a small ball over x = 4.3, whose reach misses the undilated carve, has the ground cut from
-    // under it.
+    // F3: a triaxial ellipsoid carve of radii [4, 1, 3.5] reads at least its distance to its radii's box, so a 0.12 m
+    // contact margin dilates it only to about x = 4.12 at its equator, as the spheroid's below: the ball over x = 4.3
+    // stands on the ground, and the partition agrees with the field there and inside the carve's reach.
     [Fact]
-    public void AGaugeScaledCarveUnderAMarginReachesItsDilatedSurface() {
+    public void AGaugeScaledCarveUnderAMarginReachesOnlyItsBox() {
         var collider = Collider(margin: 0.12f, Ground, Shape(blend: SdfBlendOp.Subtraction, id: 1, position: Vector3.Zero,
             scale: new Vector3(x: 4f, y: 1f, z: 3.5f), type: SdfSolidPrimitive.Ellipsoid));
+        var (pushes, push) = Agree(centre: V(x: 4.3d, y: 0.2d, z: 0d), collider: collider, radius: 0.05d);
 
-        Assert.False(condition: Agree(centre: V(x: 4.3d, y: 0.2d, z: 0d), collider: collider, radius: 0.05d).Pushes);
+        Assert.True(condition: pushes);
+        Assert.True(condition: (push.Normal.Y > FixedQ4816.FromDouble(value: 0.99d)), userMessage: $"normal {push.Normal}");
+        _ = Agree(centre: V(x: 4.05d, y: 0.2d, z: 0d), collider: collider, radius: 0.05d);
     }
 
     // F3: a spheroid carve of radii [4, 1, 4] is its revolved ellipse's true distance, so the same margin dilates it only

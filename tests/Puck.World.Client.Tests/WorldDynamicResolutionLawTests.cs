@@ -36,7 +36,10 @@ public sealed class WorldDynamicResolutionLawTests {
     [InlineData(0.9376f)]
     [Theory]
     public void EveryCeilingThatQuantizesToNativeReconstructsWhileDynamicResolutionIsOn(float scale) {
-        var settings = new WorldRenderSettings(defaults: new WorldRenderDefaults()) { RenderScale = scale };
+        // The ceiling is the grid the tolerance's edges admit.
+        var settings = new WorldRenderSettings(defaults: new WorldRenderDefaults()) {
+            Tolerance = (Puck.SignedDistance.SdfTolerance.Bound with { Edges = (Puck.SignedDistance.SdfTolerance.BoundPixels / scale) }),
+        };
 
         Assert.Equal(expected: 1d, actual: (SdfViewSnapshot.None with { RenderScale = settings.RenderCeiling }).RenderCeiling);
         settings.DynamicResolution = true;

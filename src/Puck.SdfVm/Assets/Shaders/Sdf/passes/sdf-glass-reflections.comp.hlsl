@@ -67,7 +67,7 @@ uint4 sdfGlassReflectionTrace(uint2 pixel, uint slot, uint2 extent, inout uint r
     float glossy = sdfReflectGlossy(material.roughness);
     float3 direction = reflect(rayDirection, face);
 
-    if (((glossy * fresnel) < SdfReflectLeast) || (dot(direction, face) <= 0.0) || (dot(direction, view.forward.xyz) < 0.0)) {
+    if (((glossy * fresnel) < passGroup.reflectionLeast) || (dot(direction, face) <= 0.0) || (dot(direction, view.forward.xyz) < 0.0)) {
         return none;
     }
 

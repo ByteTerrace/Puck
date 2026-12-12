@@ -2409,15 +2409,30 @@ live head.
 ## Graphics options
 
 All render levers are live verbs with no-arg echoes of the current value:
-`world.quality`, `world.shadows`, `world.ao`, `world.render-scale`,
+`world.quality`, `world.tolerance`, `world.shadows`, `world.ao`, `world.render-scale`,
 `world.temporal`, `world.indirect`, `world.upscale-sharpness`, `world.sky-quality`, `world.sky-field-scale`,
 `world.target`, `world.view-refresh`,
 `world.debug-view`, `world.sky-layer`, `world.fps`. `world.quality low|medium|high` applies the
 world's own `render.low`, `render.medium` or `render.high` preset, each a
 shadow tier, a shadow-slot policy, an ambient-occlusion switch, a
-temporal-reconstruction switch, a dynamic-resolution switch, render-scale
-ceiling and floor tiers and a sky tier. Its four shadow-policy fields apply together as one
-settings change. `world.sky-quality low|medium|high` sets the sky's tier: a sky
+temporal-reconstruction switch, a dynamic-resolution switch, a share of the
+world's tolerances, a render-scale floor tier and a sky tier. Its four shadow-policy fields apply together as one
+settings change.
+
+`world.tolerance` is how far the views may stand from their reference
+([the decision](../../docs/decisions/rendering.md#quality-is-a-tolerance-against-the-reference-image)):
+`world.tolerance form|edges|light|value|lag <amount>` sets one member of the world's
+`render.tolerance` for the session, `world.tolerance scale <share>` the share of
+them the device runs, and `world.tolerance world` hands the members back to the
+document's. Its echo prints what each member decides at that scale: the share
+of the display's rows a bake and a draw's detail are chosen for, the grid the
+views shade, the cell a smooth light term serves, the frames a held tile
+waits, the rays and taps a sampled light term reads and the least reflection
+that traces a ray. `world.reflections on|off` says whether the temporal views
+trace reflections at all; which pixels trace is the tolerance's. The world-wide render-scale ceiling is that grid, so `world.render-scale
+<fraction>` with no view sets the edges it follows from. `world.tolerance
+reference [on|off]` renders every view with no tolerance, which is what
+`puck look --reference` measures a still against. `world.sky-quality low|medium|high` sets the sky's tier: a sky
 layer whose `tier` lies above it writes no entry and counts no work, and below
 `high` each kind draws its reduced form (clouds take one thickness tap and three
 octaves at `low`, shaded flat; stars stop twinkling at `low`). The render
@@ -2890,8 +2905,9 @@ not. The procedure is in
 the `puck-world` skill's
 [captures reference](../../.claude/skills/puck-world/references/running.md#tick-exact-debug-capture).
 
-`--unbounded-presentation` boots a window with immediate presentation and no present timer or refresh wait
-(`PresentPacingControl.UnboundedCapable`). `world.unbounded off|on` then turns that switch
+`--unbounded-presentation` boots a window with immediate presentation that begins paced
+(`PresentPacingControl.UnboundedCapable`). `world.unbounded on|off` then removes or restores the present timer and the
+refresh wait
 (`PresentPacingControl.SetUnbounded`) while the World runs. It refuses on a window booted without the flag, naming how
 to boot one, and while a benchmark play holds the mode. A pass or tree timing at a pose is read with the switch on,
 since a paced queue idles between frames and the passes cost more for the frames after an idle gap.

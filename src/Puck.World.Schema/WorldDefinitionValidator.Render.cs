@@ -42,11 +42,10 @@ public static partial class WorldDefinitionValidator {
         ValidateRenderLanes(definition: definition, errors: errors);
         ValidateRenderParticles(definition: definition, errors: errors);
         ValidateSkyFieldScale(definition.Render.SkyFieldScale, "render.skyFieldScale", errors);
-        RequireRange(definition.Render.RenderScale, 0.125f, 1f, "render.renderScale", errors);
         if (definition.Render.DistantShadows?.Refusal(path: "render.distantShadows") is { } distant) { errors.Add(item: distant); }
         if (definition.Render.FarProduct?.Refusal(path: "render.farProduct") is { } farProduct) { errors.Add(item: farProduct); }
+        if (definition.Render.Tolerance?.Refusal(path: "render.tolerance") is { } tolerance) { errors.Add(item: tolerance); }
         if (definition.Render.ViewsRate?.Refusal(path: "render.viewsRate") is { } rate) { errors.Add(item: rate); }
-        if (definition.Render.Reflections?.Refusal(path: "render.reflections") is { } reflections) { errors.Add(item: reflections); }
         if (definition.Render.Surface?.Refusal(path: "render.surface") is { } surface) { errors.Add(item: surface); }
         if (definition.Render.Parking?.Refusal(path: "render.parking") is { } parking) { errors.Add(item: parking); }
         if (definition.Render.FarShadows?.Refusal(path: "render.farShadows") is { } far) { errors.Add(item: far); }

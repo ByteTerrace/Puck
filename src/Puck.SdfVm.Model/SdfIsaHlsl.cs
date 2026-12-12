@@ -433,13 +433,12 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_VISIBILITY_GROUP_EDGE", value: SdfVisibility.GroupEdgePixels);
         declarations.Count(name: "SDF_SURFACE_TILE_EDGE", value: SdfWorldPackage.SurfaceTileEdge);
         declarations.Count(name: "SDF_SHADE_BINS", value: SdfWorldPackage.ShadeBins);
-        declarations.Count(name: "SDF_SHADE_BIN_QUARTER", value: SdfWorldPackage.ShadeBinQuarter);
-        declarations.Count(name: "SDF_SHADE_QUARTER_TILES", value: SdfWorldPackage.ShadeQuarterTiles);
+        declarations.Count(name: "SDF_SHADE_READS_CLOCK", value: (long)SdfShadeReads.Clock);
+        declarations.Count(name: "SDF_SHADE_READS_WORLD0", value: (long)SdfShadeReads.World0);
         declarations.Count(name: "SDF_SHADE_TILE_PLANES", value: SdfWorldPackage.ShadeTilePlanes);
         declarations.Count(name: "SDF_SHADE_TILE_HEADER_WORDS", value: SdfWorldPackage.ShadeTileHeaderWords);
         declarations.Count(name: "SDF_SHADE_LIGHT_POOL_CURSOR_WORD", value: SdfWorldPackage.ShadeLightPoolCursorWord);
         declarations.Count(name: "SDF_SHADE_OWNERS", value: SdfWorldPackage.ShadeOwners);
-        declarations.Count(name: "SDF_SHADE_OWNER_BINS", value: SdfWorldPackage.ShadeOwnerBins);
         declarations.Count(name: "SDF_SHADE_OWNER_COUNT_WORD", value: SdfWorldPackage.ShadeOwnerCountWord);
         declarations.Count(name: "SDF_SHADE_OWNER_OFFSET_WORD", value: SdfWorldPackage.ShadeOwnerOffsetWord);
         declarations.Count(name: "SDF_SHADE_OWNER_CURSOR_WORD", value: SdfWorldPackage.ShadeOwnerCursorWord);
@@ -727,6 +726,8 @@ public static class SdfIsaHlsl {
         declarations.Count(name: "SDF_GLASS_WINDOW_SLOT_WORDS", value: SdfWorldPackage.GlassWindowSlotWords);
         declarations.Count(name: "SDF_TEMPORAL_PERIOD", value: SdfWorldPackage.TemporalPeriod);
         declarations.Tuning(name: "SDF_HISTORY_WEIGHT_CAP", value: SdfWorldPackage.TemporalPeriod);
+        declarations.Section(title: "The most reads of the reflection pyramid one mirror ray's march takes (SdfScreenReflections.Reads).");
+        declarations.Count(name: "SDF_REFLECT_READS", value: SdfScreenReflections.Reads);
         declarations.Section(title: "The reflection pass's ray outcomes (SdfWorldPackage.ReflectionOutcomes): the count, and each outcome's named detail row.");
         declarations.Count(name: "SDF_REFLECT_OUTCOME_COUNT", value: SdfWorldPackage.ReflectionOutcomes.Count);
 

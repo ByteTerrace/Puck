@@ -75,9 +75,16 @@ public sealed class SdfFrameBlockLawTests {
         // The views filter and bins passes alone read the widths, and their recorder writes them from the frame's plan
         // just before each dispatches (SdfFrameBlock.WriteShadeBins).
         SdfWorldPackage.ShadeBinWidths,
-        // The reflection pass's cell and step budget are its recorder's, which follows the pass's records
-        // (SdfFrameBlock.WriteScreenReflections).
-        SdfWorldPackage.ScreenReflections, SdfWorldPackage.ReflectionSteps,
+        // The reflection pass's cell and the least share that traces a ray are its recorder's, which follows the pass's
+        // records (SdfFrameBlock.WriteScreenReflections).
+        SdfWorldPackage.ScreenReflections, SdfWorldPackage.ReflectionLeast,
+        // The frame a thinned draw's turn is counted from is the recorder's, written beside the temporal values
+        // (SdfFrameBlock.WriteDrawThinningFrame).
+        SdfWorldPackage.DrawThinningFrame,
+        // The fixture's view shares no light with another view, so its mask of shared lights and their shares are empty.
+        SdfWorldPackage.ViewBlendLights, SdfWorldPackage.ViewLightShares,
+        // The fixture's frame carries no tone curve, so the curve a held tile weighs its light through is all zero.
+        SdfWorldPackage.ViewsRateTone, SdfWorldPackage.ViewsRateToe,
         // The screens' image windows follow the images the pass samples, which its recorder binds
         // (SdfFrameBlock.WriteScreenWindows).
         SdfWorldPackage.ScreenWindows,
@@ -93,9 +100,10 @@ public sealed class SdfFrameBlockLawTests {
         // The fixture's view is geometry only, a sky layer's geometry, which applies none of its own exposure: its consumer's
         // sky composes it in nits and exposes it with its own layers.
         SdfWorldPackage.ExposeShare];
-    // The values whose trailing components no reader takes, which the writer leaves zero: the debug options' tolerance,
-    // bodies and band fill three of its four, and the views rate's coarsest rate one of its four.
+    // The values whose trailing components the frame writer leaves zero here: the debug options' tolerance, bodies and
+    // band fill three of its four; and the views rate's interval one of its four, the rest being a recorder's to write.
     private static readonly Dictionary<string, int> UsedComponents = new(StringComparer.Ordinal) { [SdfWorldPackage.DebugOptions] = 3, [SdfWorldPackage.ViewsRate] = 1 };
+    private static readonly SdfTolerance Held = new(Lag: SdfTolerance.HoldInterval, Value: 2f);
     // A camera basis none of whose components is zero.
     private static readonly Quaternion Basis = Quaternion.CreateFromYawPitchRoll(pitch: 0.4f, roll: 0.5f, yaw: 0.3f);
     // A grid none of whose components is zero.
@@ -184,6 +192,9 @@ public sealed class SdfFrameBlockLawTests {
             Settings = new SdfFrameSettings {
                 AmbientObscurance = new SdfAmbientOcclusion(Radius: 0.75f, Strength: 2.5f, DistanceShare: 0.125f),
                 ScreenStandby = new Vector4(x: 0.1f, y: 0.2f, z: 0.3f, w: 0.4f),
+                // A tolerance that holds tiles, so every one of the hold's bounds is written.
+                Tolerance = Held,
+                ViewsRate = new SdfViewsRate(Detail: 0.5f, Lobe: 0.25f).Under(tolerance: Held),
             },
             FarDistance = 30f,
             IndirectTier = SdfIndirectTier.High,

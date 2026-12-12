@@ -138,29 +138,20 @@ public sealed partial class ShaderPipelineRenderNode {
         Services: request.Gpu,
         Width: extent.Width
     ) { Generation = request.Generation };
-    // Creates a built package pass's recorder once the graph's pool exists. The recorder owns the built objects from
-    // here, so a factory that throws releases them itself; the ones it never received are released here.
     // Each output's owned image instances a package can draw into, one per instance and empty for an external or buffer
     // output. Storage the install carries binds the replaced graph's instances, which move into this graph only once
     // nothing else can fail, as a document pass's framebuffers do.
-    private static IReadOnlyList<IGpuImage>[] PackageOutputImages(RuntimePass pass, IReadOnlyDictionary<string, RuntimeResource> map, IReadOnlyDictionary<int, CarriedStorage> carried) =>
-        [.. pass.Outputs.Select(selector: output => {
-            var resource = map[output.Name];
+    private static IReadOnlyList<IGpuImage>[] PackageOutputImages(RuntimePass pass, IReadOnlyDictionary<string, RuntimeResource> map, IReadOnlyDictionary<int, CarriedStorage> carried) {
+        var images = new IReadOnlyList<IGpuImage>[pass.Outputs.Length];
 
-            if (
-                resource.Spec.IsExternal ||
-                (resource.Spec.Kind == ShaderPipelineResourceKind.Buffer)
-            ) {
-                return ((IReadOnlyList<IGpuImage>)[]);
-            }
-
-            return ((carried.TryGetValue(
-                key: resource.Storage.Index,
-                value: out var carry
-            )
-                ? carry.Old.Images
-                : resource.Images) ?? []);
-        })];
+        for (var index = 0; index < images.Length; index++) {
+            var resource = map[pass.Outputs[index].Name];
+            images[index] = resource.Spec.IsExternal || resource.Spec.Kind == ShaderPipelineResourceKind.Buffer
+                ? [] : (carried.TryGetValue(resource.Storage.Index, out var carry) ? carry.Old.Images : resource.Images) ?? [];
+        }
+        return images;
+    }
+    // The recorder owns the built objects once its factory receives them, even if the factory throws.
     private void InstallPackage(ShaderPipelinePlannedPass planned, RuntimePass runtime, PassObjects objects, nint descriptorPool, IReadOnlyList<IReadOnlyList<IGpuImage>> outputImages, IGpuComputePipeline? copyPipeline) {
         if (planned.Package is null) {
             return;
@@ -181,7 +172,10 @@ public sealed partial class ShaderPipelineRenderNode {
             ports: runtime.Outputs
         );
         runtime.PackageAliasRefusal = m_pipeline!.Plan.Derived.AliasRefusal(planned: planned);
-        runtime.PackageKeptHistory = [.. runtime.Outputs.Select(selector: output => KeepsHistory(plan: m_pipeline!.Plan, planned: planned, name: output.Name))];
+        runtime.PackageKeptHistory = new bool[runtime.Outputs.Length];
+        for (var index = 0; index < runtime.Outputs.Length; index++) {
+            runtime.PackageKeptHistory[index] = KeepsHistory(plan: m_pipeline!.Plan, planned: planned, name: runtime.Outputs[index].Name);
+        }
         runtime.PackageArguments = ((planned.Package.Dispatch is { Kind: ShaderPipelineDispatchKind.Indirect, Arguments: { } arguments })
             ? arguments
             : null);
@@ -202,15 +196,9 @@ public sealed partial class ShaderPipelineRenderNode {
             context: objects.PackageContext!,
             groups: new RenderGraphPackageGroups(
                 DescriptorPool: descriptorPool,
-                FrameBlocks: [.. Enumerable.Range(
-                    count: ((int)m_inFlight),
-                    start: 0
-                ).Select(selector: slot => m_frameRegion!.Buffer(slot: slot))],
+                FrameBlocks: m_frameRegion!.RingBuffers,
                 OutputImages: outputImages,
-                PassBlocks: [.. Enumerable.Range(
-                    count: ((int)m_inFlight),
-                    start: 0
-                ).Select(selector: slot => runtime.PassRegion!.Buffer(slot: slot))],
+                PassBlocks: runtime.PassRegion!.RingBuffers,
                 Regions: (runtime.Regions ?? [])
             )
         );

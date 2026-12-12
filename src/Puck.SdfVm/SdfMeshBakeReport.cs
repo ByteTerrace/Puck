@@ -691,14 +691,24 @@ internal static class SdfMeshBakeReport {
     public static void Grow(string residency, string residencyId, int groups, int baking, int added, string cause) {
         if (Output is { } output) { Say(output: output, line: () => $"[sdf.mesh-bake] grow residency={residency} residency-id={residencyId} groups={groups} baking={baking} added={added} cause={cause}"); }
     }
+    // One wall clock, partitioned by what a take could find. Stage totals can overlap across workers.
+    internal readonly record struct Wall(long Flying, long Ready, long First, long Working, long Other) {
+        internal double Seconds => (Flying + Ready + First + Working + Other) / (double)Stopwatch.Frequency;
+        public override string ToString() {
+            var hz = (double)Stopwatch.Frequency;
+            return string.Create(CultureInfo.InvariantCulture,
+                $"wall=[flying:{Flying / hz:0.000}s,ready:{Ready / hz:0.000}s,first:{First / hz:0.000}s,working:{Working / hz:0.000}s,other:{Other / hz:0.000}s]");
+        }
+    }
+
     /// <summary>Writes the done line of a bake whose last group finished.</summary>
     /// <param name="residency">The residency's name.</param>
     /// <param name="residencyId">The bake's own identifier.</param>
     /// <param name="groups">Each group's mesh and outcome.</param>
     /// <param name="accounts">The bake's counters.</param>
-    /// <param name="seconds">The bake's wall time.</param>
+    /// <param name="wall">The bake's wall time.</param>
     /// <param name="dispatches">What the dispatches that answered the bake report, or <see langword="null"/>.</param>
-    public static void Done(string residency, string residencyId, IReadOnlyList<Finished> groups, Accounts accounts, double seconds, Func<string>? dispatches) {
+    public static void Done(string residency, string residencyId, IReadOnlyList<Finished> groups, Accounts accounts, Wall wall, Func<string>? dispatches) {
         if (Output is not { } output) { return; }
 
         var meshes = groups.Count(predicate: static group => (group.Mesh is not null));
@@ -716,10 +726,11 @@ internal static class SdfMeshBakeReport {
         var empty = string.Join(separator: "; ", values: groups.Where(predicate: static group => (group.Mesh is null)).Select(selector: static group => $"{group.Selector}: {group.Outcome}"));
         // The build, machine and foreign load over the bake's own seconds, whose quiet stamp heads the seconds: a bake has
         // nothing that settles, so a window no quiet reservation covered, or load past its limit, is what makes them no verdict.
+        var seconds = wall.Seconds;
         var from = (Stopwatch.GetTimestamp() - ((long)(seconds * Stopwatch.Frequency)));
         var job = $"[sdf.mesh-bake] job residency-id={residencyId} kind=surface columns=triangles,crossings-estimate-ms,contour-estimate-ms {accounts.SurfaceFields()}";
         var head = $"[sdf.mesh-bake] done residency={residency} residency-id={residencyId} groups={groups.Count} meshes={meshes} dispatches={accounts.Dispatches} samples-dispatched={accounts.Samples} windows={accounts.Windows}/{accounts.WindowSamples}/masks-reused:{accounts.MasksReused} dispatch-gpu={(accounts.GpuMicroseconds / 1e6):0.000}s loads-declined={accounts.LoadsDeclined} discarded={accounts.Discarded} returned={accounts.Returned} taps-dispatched={accounts.Taps} refined={accounts.RefinedCells} edges={accounts.CutEdges} softened={accounts.Softened} merged={accounts.Merged} loaded={accounts.Loaded} skinned={skinned} triangles={triangles} vertices={vertices} levelled={levelled}{levels} timing=[";
-        var rest = (($"] seconds={seconds:0.000}" + accounts.Describe(dispatches: dispatches)) + ((empty.Length > 0) ? $" empty=[{empty}]" : string.Empty) + " provenance=[");
+        var rest = (($"] seconds={seconds:0.000} {wall}" + accounts.Describe(dispatches: dispatches)) + ((empty.Length > 0) ? $" empty=[{empty}]" : string.Empty) + " provenance=[");
 
         // The caller holds its bake's gate and may be the frame thread, and the stamp reads the lease directory and the
         // process's ancestry from the file system: everything the lines say of the bake is read above, and the stamp is
@@ -877,8 +888,7 @@ internal static class SdfMeshBakeReport {
 
         Say(output: output, line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] slow residency={residency} group={selector} {(dynamic ? "dynamic" : $"instances={instances}")} stage={stage.ToString().ToLowerInvariant()} seconds={(ticks / ((double)Stopwatch.Frequency)):0.00} {text}"));
     }
-    // The bake's own pool, which its admissions wait on: the authoring pool's budget and its free and carved slots by
-    // class (play's room in a player's build), the progress slot's takes and the bytes charged past slots.
+    // Read the pool's budget, slot counts, progress grants and overruns together.
     private static string AuthoringRoom(MemoryAccount account) {
         var host = account.ReadAdmission(pool: Puck.Abstractions.Memory.PhysicalMemory.Host);
 
@@ -953,6 +963,7 @@ internal static class SdfMeshBakeReport {
     /// geometry (<see cref="SdfMeshCache.GroupsBaked"/>), naming why the bake asked for that tier, so a boot over a warm
     /// store can say which tiers it lacked.</summary>
     /// <param name="residency">The residency's name.</param>
+    /// <param name="identity">The bake generation's store identity.</param>
     /// <param name="group">The group as planned: its selector, shape, geometry, tier and ladder.</param>
     /// <param name="why">Why the tier was asked: <c>arrival</c>, <c>first-detail</c>, <c>finer</c> or <c>coarser</c> than
     /// the tier the group drew (<paramref name="drawn"/>), <c>fill</c> or <c>evict</c>.</param>
@@ -961,12 +972,21 @@ internal static class SdfMeshBakeReport {
     /// <param name="name">The host's name for the group's first instance (<see cref="ISdfPickMap.Name"/>: its placement
     /// or body and its creation), or <see langword="null"/> for a group the host names nothing of.</param>
     /// <exception cref="ArgumentNullException"><paramref name="group"/> is <see langword="null"/>.</exception>
-    public static void BakeBegun(string residency, SdfMeshBakeGroup group, string why, int drawn, bool loadMissed, string? name) {
+    public static void BakeBegun(string residency, UInt128 identity, SdfMeshBakeGroup group, string why, int drawn, bool loadMissed, string? name) {
         ArgumentNullException.ThrowIfNull(argument: group);
         if (Output is { } output) {
-            Say(output: output, line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] bake-begun residency={residency} group={group.Selector} {(group.IsWorld ? "world" : group.Dynamic ? "dynamic" : "static")} {(string.IsNullOrEmpty(value: name) ? "unnamed" : name)} {group.Keys} why={why} tier={group.Tier} drawn={drawn} tiers={group.FinestTier}-{group.CoarsestTier} floor={group.FloorTier}{(loadMissed ? " load-missed" : string.Empty)}"));
+            Say(output: output, line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] bake-begun residency={residency} group={group.Selector} {(group.IsWorld ? "world" : group.Dynamic ? "dynamic" : "static")} {(string.IsNullOrEmpty(value: name) ? "unnamed" : name)} {group.Keys} identity={identity:x32} why={why} tier={group.Tier} drawn={drawn} tiers={group.FinestTier}-{group.CoarsestTier} floor={group.FloorTier}{(loadMissed ? " load-missed" : string.Empty)}"));
         }
     }
+
+    // Only CountBaked starts an attempt. Cache hits and unchanged draws have no corresponding end.
+    internal static void BakeEnded(string residency, UInt128 identity, SdfMeshBakeGroup group, SdfProductOutcome outcome) {
+        if (Output is { } output) {
+            Say(output, string.Create(CultureInfo.InvariantCulture,
+                $"[sdf.mesh-bake] bake-ended residency={residency} group={group.Selector} {group.Keys} identity={identity:x32} tier={group.Tier} outcome={outcome}"));
+        }
+    }
+
     /// <summary>Writes the line for a group that began baking a tier whose mesh a stored rung of its geometry equals, found
     /// once its box settled, and loads that rung instead (<see cref="SdfMeshCache.RungsEqual"/>).</summary>
     /// <param name="residency">The residency's name.</param>

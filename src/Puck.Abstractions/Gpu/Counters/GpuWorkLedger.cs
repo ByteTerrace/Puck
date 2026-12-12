@@ -432,12 +432,26 @@ public sealed partial class GpuWorkLedger : IGpuWorkSource, IWorkCounterSource {
             }
         }
     }
+    /// <summary>Gets command counts on the submitting thread for the submission just sealed. Each indirect command
+    /// counts once, regardless of the number of draws its arguments later generate.</summary>
+    public (long Dispatches, long Draws) LastRecorded { get; private set; }
+
     internal long Seal(GpuWorkCountingFence? fence) {
         var record = OpenRecord();
 
         record.Fence = fence;
         record.State = RecordState.Sealed;
         record.Submission = ++m_lastSealed;
+        // All emission lanes have joined. Count the outside row and the passes here, before a completion can add
+        // generated work to the rows. Detail rows belong to kernel readback alone.
+        long dispatches = 0, draws = 0;
+        var counts = record.Counts;
+
+        for (var offset = 0; (offset <= (record.Labels.Length * Columns)); offset += Columns) {
+            dispatches += (counts[offset + GpuWork.DispatchesColumn] + counts[offset + GpuWork.IndirectDispatchesColumn]);
+            draws += (counts[offset + GpuWork.DrawsColumn] + counts[offset + GpuWork.IndirectDrawsColumn]);
+        }
+        LastRecorded = (dispatches, draws);
         SealTransfers(record);
         m_currentPass = -1;
         m_open = null;

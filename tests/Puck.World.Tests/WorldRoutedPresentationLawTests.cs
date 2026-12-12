@@ -205,25 +205,25 @@ public sealed partial class WorldRoutedPresentationLawTests {
 
     [Fact]
     public void AnInstanceCannotStandOnAViewRenderedByAnotherInstance() {
-        // A world with no screen, since a program declaring one renders every frame and never stands.
         using var north = Endpoint(definition: (AwayDocument() with { PlacementRowsRaw = [], ScreensRaw = [] }), identity: Away, position: AwayPose);
         var scene = new WorldRoutedScene(domains: new WorldValueDomainGuard(), endpoint: north, hostFrame: static () => null);
         // No geometry or indirect lighting needs to settle before testing which instance owns the rendered view.
         var frame = (Capture(source: scene.FrameSource) with { EnableCadenceGate = true, IndirectTier = SdfIndirectTier.Off, Program = new SdfProgramBuilder().Build() });
         var gpu = new FakeGpuDevice();
         var context = SdfTestFrames.Context(device: gpu, height: 36U, width: 64U);
+        var pipelines = SdfTestPipelines.Cache();
         using var residency = new SdfWorldResidency(
             frameSource: new FixedFrameSource(frame: frame),
             height: 36U,
             kernels: SdfTestPipelines.Kernels(),
             name: Away,
-            pipelines: SdfTestPipelines.Cache(),
+            pipelines: pipelines,
             width: 64U
         );
 
-        residency.ProduceFirstFrame(context: in context);
-        residency.MarkRendered(view: 0);
-        Assert.True(condition: residency.IsUnchanged(context: in context, view: 0));
+        using var renderer = new SdfTestView(residency: residency, pipelines: pipelines, device: gpu, extent: 64U, hostsOnDirectX: false);
+        residency.Until(step: () => renderer.Produce(context: in context), reason: () => renderer.NotReadyReason);
+        Assert.True(condition: renderer.Passes.HasRenderedResolvedView(instance: SdfTestView.Instance));
         var passes = new SdfWorldPasses(resolve: _ => new SdfWorldView(Residency: residency, View: 0));
 
         Assert.False(condition: passes.IsUnchanged(context: in context, instance: "world", reads: RenderGraphReadStands.None, unreadFrames: 0));

@@ -1326,7 +1326,7 @@ public sealed partial class WorldPopulation {
     /// program from the destination's own declared program table, then carries across the positional-continuity facts
     /// <c>Puck.World.WorldFrameIsometry.MapArrival</c> computed: pose and captured velocity rotated into
     /// the destination's frame. It never imports the source kit, appearance, grants, dash overlay, timers, or tape.
-    /// <see cref="WorldBody.Pose(FixedVector3, FixedQ4816, FixedQ4816, FixedQ4816)"/>
+    /// <see cref="WorldBody.Pose(FixedVector3, FixedQ4816, FixedQ4816, FixedQ4816, bool)"/>
     /// runs first (the hard-teleport commit), <see cref="WorldBody.SetArrivalVelocity"/> after — the same
     /// "after Pose, never before" ordering <see cref="WorldBody.ApplyTransferState"/> already follows, so the
     /// discontinuity has already reset <see cref="WorldBody.FixedPreviousPosition"/> before velocity is written. A
@@ -1363,12 +1363,7 @@ public sealed partial class WorldPopulation {
 
         m_actionStateLane.Input?.ResetBody(body: slot);
         body.ResetArrivalInput();
-        body.Pose(
-            position: position,
-            yawRadians: yawRadians,
-            pitchRadians: FixedQ4816.Zero,
-            rollRadians: FixedQ4816.Zero
-        );
+        _ = PoseArrival(index: slot, position: position, rollRadians: FixedQ4816.Zero, pitchRadians: FixedQ4816.Zero, yawRadians: yawRadians);
         // AFTER Pose's own CommitTeleport — see this method's own remarks.
         body.SetArrivalVelocity(
             planarVelocity: planarVelocity,
@@ -1414,7 +1409,7 @@ public sealed partial class WorldPopulation {
     /// <summary>Sets an already-active seat, freshly embodied by the destination's own join, down at an explicit pose:
     /// the posed half of a transfer that carries a seat to a spawn point (<see cref="WorldTransferArrival.Posed"/>).
     /// The body keeps the destination's own kit, motion program and initial action registers, stands still, and is
-    /// hard-teleported (<see cref="WorldBody.Pose(FixedVector3, FixedQ4816, FixedQ4816, FixedQ4816)"/>) level at the
+    /// hard-teleported (<see cref="WorldBody.Pose(FixedVector3, FixedQ4816, FixedQ4816, FixedQ4816, bool)"/>) level at the
     /// pose. A no-op returning <see langword="false"/> for an inactive slot.</summary>
     /// <param name="slot">The seat index (0-based) the destination's join just activated.</param>
     /// <param name="position">The arrival position, fixed point.</param>
@@ -1432,13 +1427,38 @@ public sealed partial class WorldPopulation {
 
         m_actionStateLane.Input?.ResetBody(body: slot);
         body.ResetArrivalInput();
-        body.Pose(
-            position: position,
-            yawRadians: yawRadians,
-            pitchRadians: FixedQ4816.Zero,
-            rollRadians: FixedQ4816.Zero
-        );
+        return PoseArrival(index: slot, position: position, rollRadians: FixedQ4816.Zero, pitchRadians: FixedQ4816.Zero, yawRadians: yawRadians);
+    }
+    /// <summary>Sets an active body down at a pose as an arrival: the one door a pose a rule, a command, a reconnect or
+    /// a transfer writes takes. The body is teleported (<see cref="WorldBody.Pose(FixedVector3, FixedQ4816, FixedQ4816, FixedQ4816, bool)"/>) at rest unless
+    /// <paramref name="keepVelocity"/> keeps its velocity, and whatever its autonomy carried from where it was is
+    /// forgotten: its motion and steering cadences restart as at admission, owing no time batched before the jump, its
+    /// staged steering and navigation are dropped, and its producer forgets the target, curve progress and flock samples
+    /// it took there. So a body set down at a place behaves there as one admitted there, whatever it did before.</summary>
+    /// <param name="index">The body's population index.</param>
+    /// <param name="position">The arrival position.</param>
+    /// <param name="yawRadians">The arrival yaw, in radians.</param>
+    /// <param name="pitchRadians">The arrival pitch, in radians.</param>
+    /// <param name="rollRadians">The arrival roll, in radians.</param>
+    /// <param name="keepVelocity">Whether the body keeps its velocity through the jump.</param>
+    /// <returns><see langword="true"/> when the slot was active and its body was posed.</returns>
+    public bool PoseArrival(int index, FixedVector3 position, FixedQ4816 yawRadians, FixedQ4816 pitchRadians, FixedQ4816 rollRadians, bool keepVelocity = false) {
+        if ((((uint)index) >= ((uint)m_entries.Length)) || (m_entries[index] is not { Active: true, Body: { } body } entry)) {
+            return false;
+        }
 
+        body.Pose(keepVelocity: keepVelocity, pitchRadians: pitchRadians, position: position, rollRadians: rollRadians, yawRadians: yawRadians);
+        entry.AutonomyState.Clear();
+        entry.NavigationState.Clear();
+        entry.ProducerState.AcquiredTarget = -1;
+        entry.ProducerState.CurveArcRaw = 0L;
+        entry.ProducerState.CurveArcRemainder = 0L;
+        entry.ProducerState.StandDown = BodyProducerStandDown.None;
+        entry.ProducerState.FlockSeeded = false;
+        entry.ProducerState.FlockDesired = FixedVector3.Zero;
+        entry.ProducerState.FlockRemainingTicks = 0UL;
+        entry.ProducerState.FlockSampleOrdinal = 0UL;
+        entry.ProducerState.FlockTarget = null;
         return true;
     }
     /// <summary>Applies entity-directed effect outputs after every body has advanced, then exposes player-keyed durable

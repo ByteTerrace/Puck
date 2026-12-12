@@ -87,7 +87,10 @@ uint2 sdfViewsReflectionPixelPack(SdfViewsScreenRead read) {
 #include "../frame/sdf-view-tiles.hlsli"
 // The reflection pass's tile survey (SdfWorldPackage.ReflectionTilesWritten), laid out as the graph counts it: a header
 // word a view, nonzero where the survey listed any of the view's render tiles, then each view's word a render tile in the
-// order the shade bins count tiles in (sdfShadeTileOf), nonzero where the survey listed it.
+// order the shade bins count tiles in (sdfShadeTileOf): SdfReflectTileTraced where the tracing kernel traces the tile's
+// cells, and SdfReflectTileAnswered where the answering kernel answers its pixels, which only a traced tile's are.
+static const uint SdfReflectTileTraced = 1u;
+static const uint SdfReflectTileAnswered = 2u;
 uint sdfReflectTilesHeaderWord(uint viewIndex) {
     return viewIndex;
 }

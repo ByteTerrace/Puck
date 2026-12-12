@@ -69,7 +69,7 @@ internal sealed class RenderGraphStandIns {
 
             try {
                 pool = gpu.CommandPoolFactory.Create(name: StandInName);
-                fence = gpu.QueueSubmitter.CreateSubmissionFence();
+                fence = gpu.QueueSubmitter.CreateSubmissionFence(StandInName);
 
                 var command = pool.CommandBufferHandle;
                 var recorder = gpu.Recorder;

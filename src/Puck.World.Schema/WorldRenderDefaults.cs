@@ -69,11 +69,12 @@ public static class WorldApplicationDefaults {
     public const string WindowTitle = "Puck: World";
 }
 /// <summary>One graphics-quality preset — the bundle of render levers the <c>world.quality</c> verb writes for a named
-/// tier (the individual <c>world.shadows</c>/<c>.ao</c>/<c>.render-scale</c> verbs still override afterward).
-/// Shadows, ambient occlusion and render scale are required; optional members use their constructor defaults.</summary>
+/// tier (the individual <c>world.shadows</c>/<c>.ao</c>/<c>.tolerance</c> verbs still override afterward).
+/// Shadows and ambient occlusion are required; optional members use their constructor defaults. A preset names no
+/// count a tolerance decides: the grid its views shade, the cell a smooth light term is shared across and the
+/// interval a held tile waits follow from <see cref="Tolerance"/> at <see cref="ToleranceScale"/>.</summary>
 /// <param name="Shadows">The soft-shadow tier the preset selects.</param>
 /// <param name="AmbientOcclusion">Whether the preset enables ambient occlusion.</param>
-/// <param name="RenderScale">The scalar render-scale ceiling the preset selects.</param>
 /// <param name="Temporal">Whether the preset reconstructs the world's views over time (<c>world.temporal</c>).</param>
 /// <param name="DynamicResolution">Whether the preset moves each view's render extent with the load
 /// (<c>world.render-scale auto</c>).</param>
@@ -92,13 +93,12 @@ public static class WorldApplicationDefaults {
 /// light turn a held map tolerates): far shadows by rasterization, which need no ray hardware. Absent draws none.</param>
 /// <param name="FarShadows">How often the device refreshes the far shadow cascade and the light turn a held cascade
 /// tolerates (<see cref="WorldFarShadows"/>). Absent refreshes it every frame.</param>
-/// <param name="ViewsRate">The largest spacing of the views pass's shading samples (<see cref="SdfViewsRate"/>). Absent shades every pixel.</param>
-/// <param name="Reflections">The screen-space reflections the device traces in its temporal views
-/// (<see cref="SdfScreenReflections"/>): the square of pixels one mirror ray serves and the steps it may march. Absent,
-/// every view reflects the irradiance volume alone, where reflections do not pay on the device.</param>
-/// <param name="Surface">The surface and glass shading sample rates and tap budgets (<see cref="SdfSurfaceQuality"/>):
-/// reduced-rate ambient occlusion and shadow blocker search cells, penumbra filter taps, contact-hardening floor and glass
-/// frost taps. Absent runs <see cref="SdfSurfaceQuality.Default"/>.</param>
+/// <param name="ViewsRate">How often the views pass shades the tiles whose inputs hold still (<see cref="SdfViewsRate"/>). Absent shades every tile on every frame.</param>
+/// <param name="Reflections">Whether the device traces screen-space reflections in its temporal views
+/// (<see cref="SdfScreenReflections"/>); which pixels trace and the square one mirror ray serves are the tolerance's.
+/// Off, every view reflects the irradiance volume alone, where reflections do not pay on the device.</param>
+/// <param name="Surface">The surface shading's authored look (<see cref="SdfSurfaceQuality"/>): the contact-hardening
+/// floor. Absent runs <see cref="SdfSurfaceQuality.Default"/>.</param>
 /// <param name="Nested">The nested-view table the preset runs (<see cref="WorldNestedViewQuality"/>), in place of the
 /// world's <c>render.nested</c>, so each device chooses what its windows, portals and filmed screens give up at each size.
 /// Absent runs the world's table.</param>
@@ -113,11 +113,16 @@ public static class WorldApplicationDefaults {
 /// <param name="Particles">The particles a view draws on this device (<see cref="SdfParticleQuality"/>): how many its
 /// emitters generate together and the output pixels a texel of their light spans. Absent runs
 /// <see cref="SdfParticleQuality.Default"/>.</param>
+/// <param name="Tolerance">The tolerances the preset runs in place of the world's <c>render.tolerance</c>
+/// (<see cref="SdfTolerance"/>), for a table whose balance of form, edges, light and lag differs from the look's own.
+/// Absent runs the world's.</param>
+/// <param name="ToleranceScale">The share of the tolerances the preset runs (<see cref="SdfTolerance.Scaled"/>): one
+/// runs them as authored, two runs every member twice as coarse, so a device that cannot afford a look keeps the
+/// look's balance at a coarser whole.</param>
 [method: JsonConstructor]
 public readonly record struct WorldQualityPreset(
     ShadowTier Shadows,
     bool AmbientOcclusion,
-    float RenderScale,
     bool Temporal = false,
     bool DynamicResolution = false,
     int ShadowLights = 0,
@@ -136,10 +141,12 @@ public readonly record struct WorldQualityPreset(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<WorldNestedViewQuality>? Nested = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldRenderIndirectBudget? IndirectBudget = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ShadowTexels = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfScreenReflections? Reflections = null,
+    bool Reflections = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfSurfaceQuality? Surface = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfResidencyParking? Parking = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfParticleQuality? Particles = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfParticleQuality? Particles = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfTolerance? Tolerance = null,
+    float ToleranceScale = 1f
 ) {
     /// <summary>The fewest texels a side <see cref="ShadowTexels"/> takes.</summary>
     public const int MinShadowTexels = 256;
@@ -284,7 +291,6 @@ public sealed record WorldRenderParticleLanding(int Texels = 512) {
 /// <param name="Shadows">The boot soft-shadow tier.</param>
 /// <param name="Shade">The default shading program inherited by materials without their own.</param>
 /// <param name="AmbientOcclusion">Whether ambient occlusion boots on.</param>
-/// <param name="RenderScale">The scalar boot render-scale ceiling in [0.125, 1].</param>
 /// <param name="UpscaleSharpness">The boot reconstruction sharpness: the spatial resolve's blend (0 bilinear .. 1
 /// Catmull-Rom) and the strength of the sharpen a temporally resolved view gets at its rect's own extent.</param>
 /// <param name="Temporal">Whether the world's own views boot reconstructing over time (<c>world.temporal</c>): each
@@ -349,12 +355,12 @@ public sealed record WorldRenderParticleLanding(int Texels = 512) {
 /// (<see cref="WorldDistantShadows"/>); a quality preset's row replaces it. Absent draws none.</param>
 /// <param name="FarShadows">How often the world boots refreshing the far shadow cascade (<see cref="WorldFarShadows"/>);
 /// a quality preset's row replaces it. Absent refreshes it every frame.</param>
-/// <param name="ViewsRate">The largest spacing of the views pass's shading samples (<see cref="SdfViewsRate"/>). Absent shades every pixel.</param>
-/// <param name="Reflections">The screen-space reflections the world boots tracing in its temporal views
-/// (<see cref="SdfScreenReflections"/>): the square of pixels one mirror ray serves and the steps it may march; a quality
-/// preset's row replaces it. Absent, every view reflects the irradiance volume alone.</param>
-/// <param name="Surface">The surface and glass shading sample rates and tap budgets the world boots with
-/// (<see cref="SdfSurfaceQuality"/>); a quality preset's row replaces it. Absent runs <see cref="SdfSurfaceQuality.Default"/>.</param>
+/// <param name="ViewsRate">How often the views pass shades the tiles whose inputs hold still (<see cref="SdfViewsRate"/>). Absent shades every tile on every frame.</param>
+/// <param name="Reflections">Whether the world boots tracing screen-space reflections in its temporal views
+/// (<see cref="SdfScreenReflections"/>); a quality preset's row replaces it. Off, every view reflects the irradiance
+/// volume alone.</param>
+/// <param name="Surface">The surface shading's authored look the world boots with (<see cref="SdfSurfaceQuality"/>); a
+/// quality preset's row replaces it. Absent runs <see cref="SdfSurfaceQuality.Default"/>.</param>
 /// <param name="ScreenStandby">The appearance of screen surfaces while they have no picture. Absent is black.</param>
 /// <param name="AmbientObscurance">The screen-space ambient occlusion profile. Omitted or zero in radius or strength
 /// gives unit visibility.</param>
@@ -369,10 +375,14 @@ public sealed record WorldRenderParticleLanding(int Texels = 512) {
 /// Read off the live definition every frame.</param>
 /// <param name="Parking">The residency-parking timings the world boots with (<see cref="SdfResidencyParking"/>); a
 /// quality preset's row replaces it. Absent runs <see cref="SdfResidencyParking.None"/>.</param>
+/// <param name="Tolerance">How far the world's views may stand from their reference (<see cref="SdfTolerance"/>): the
+/// pixels a surface and a shading edge may sit from their place, the pixels a smooth light term may be shared across and
+/// the frames a standing pixel's shading may wait. The look's own statement of what it can lose, which a quality
+/// table scales (<see cref="WorldQualityPreset.ToleranceScale"/>) or replaces. Absent runs
+/// <see cref="SdfTolerance.Bound"/>, what the display itself resolves.</param>
 public sealed record WorldRenderDefaults(
     ShadowTier Shadows = ShadowTier.Off,
     bool AmbientOcclusion = false,
-    [property: DocumentUnit("%")] float RenderScale = 1f,
     float UpscaleSharpness = 0f,
     bool Temporal = false,
     bool DynamicResolution = false,
@@ -406,12 +416,13 @@ public sealed record WorldRenderDefaults(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldFarShadows? FarShadows = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfViewsRate? ViewsRate = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldFarProduct? FarProduct = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfScreenReflections? Reflections = null,
+    bool Reflections = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfAmbientOcclusion? AmbientObscurance = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] WorldScreenStandby? ScreenStandby = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfSurfaceQuality? Surface = null,
     [property: DocumentUnit("%")] [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] float? AwaitedWorkShare = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfResidencyParking? Parking = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfResidencyParking? Parking = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SdfTolerance? Tolerance = null
 ) {
     /// <summary>The largest <see cref="AwaitedWorkShare"/> the validator admits: all of the frame's idle time, past which
     /// an edit's bake would hold a frame beyond its period.</summary>

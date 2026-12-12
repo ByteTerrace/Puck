@@ -1,5 +1,6 @@
 using System.Numerics;
 using Puck.Abstractions;
+using Puck.Abstractions.Collections;
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
@@ -115,9 +116,6 @@ public sealed partial class SdfWorldResidency : IDisposable {
     private int m_meshDrawCount;
     private int m_glassDrawCount;
 
-    // Each view's signature at its latest render, or null before one: the cadence compares this frame's against it.
-    private ulong?[] m_renderedSignatures = [];
-
     // Concrete Dictionary<,> (not the read-only interface) so the per-frame foreach binds the struct enumerator instead
     // of boxing IEnumerator on the render thread every frame; the ctor copies the caller's map to match.
     private static readonly Dictionary<int, Func<SdfScreenSurfaceTransform?>> EmptyScreenSurfaceTransforms = new();
@@ -178,7 +176,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
         m_instanceCapacity = instanceCapacity;
         m_kernels = kernels;
         m_pipelines = new SdfWorldPipelineSource(catalog: pipelines);
-        m_shadeParked = new ContentAddressedLruCache<string, SdfShadePipelines>(capacity: ParkedShadeCapacity, onEvicted: m_shadeRetired.Add);
+        // Each unit weighs one, so the budget, which follows the wanted identities (ParkShadeUnit), counts units.
+        m_shadeParked = new ContentAddressedLruCache<string, SdfShadePipelines>(capacity: int.MaxValue, getWeight: static _ => 1L, onEvicted: m_shadeRetired.Add);
         m_skyDetails = pipelines.SkyDetails;
         m_programWordCapacity = programWordCapacity;
         m_screenSources = screenSources;
@@ -593,7 +592,6 @@ public sealed partial class SdfWorldResidency : IDisposable {
         if (deviceLost) {
             LoseShade();
             Array.Clear(array: m_boundScreenSources);
-            Array.Clear(array: m_renderedSignatures);
             m_frameSource.NotifyDeviceLost();
         } else {
             MeshIrradiance.Dispose();
@@ -864,7 +862,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
     // Invariant: while the pack runs on the lane, the frame thread changes nothing the pack reads or writes of this
     // residency. The pack keeps to the residency (the RunPack invariant above), so the frame thread can go on with other
     // residencies' captures; every member of this residency that steps its frame or reads what the pack writes joins
-    // the lane first: BeginFrame, Upkeep, Prepare (and through it Stage, BeginStage and IsUnchanged), RunPack, EndPack,
+    // the lane first: BeginFrame, Upkeep, Prepare (and through it Stage, BeginStage and SdfWorldPasses.IsUnchanged), RunPack, EndPack,
     // Park and the release of the device objects. Frame and Tables stand while the pack runs: BeginPack set both, and
     // the pack replaces neither. Nothing checks a new member that reads pack state without joining; review holds that.
     private JobLane? m_packLane;
@@ -1142,32 +1140,6 @@ public sealed partial class SdfWorldResidency : IDisposable {
         return true;
     }
 
-    /// <summary>Returns whether a view's latest render stands for this frame as far as the residency's own inputs go: the
-    /// cadence gate is on and the view's signature is the one it last rendered at. The images of other instances the
-    /// view samples (a screen's source, a sky layer's infinity image) change behind their handles where no signature sees
-    /// them; <see cref="SdfWorldPasses.IsUnchanged"/> holds those to their publications. A residency that filmed nothing
-    /// this frame keeps its latest frame, which every view rendered already.</summary>
-    /// <param name="context">The host's frame context.</param>
-    /// <param name="view">The view's index in the frame's views.</param>
-    /// <returns><see langword="true"/> when the view need not render.</returns>
-    public bool IsUnchanged(in FrameContext context, int view) {
-        if (
-            !Prepare(context: in context) ||
-            MeshPathBake.DrawsPending || (SourceWaiting is not null) ||
-            (m_frame is not { } frame) ||
-            (view >= frame.Views.Count) ||
-            (view >= m_renderedSignatures.Length) ||
-            (m_renderedSignatures[view] is not { } rendered) ||
-            !frame.EnableCadenceGate
-        ) {
-            return false;
-        }
-
-        return (rendered == m_tables!.ViewSignature(
-            frame: frame,
-            view: view
-        ));
-    }
     /// <summary>Stages the frame: prepares it (<see cref="Prepare"/>), then submits its upload and pumps the tables'
     /// background GPU work against it (<see cref="SdfGpuWork.Pump"/>), or drives it while the graph withholds the frame
     /// (<see cref="FrameWithheld"/>, <see cref="SdfGpuWork.Drive"/>), once a frame, whoever asks first. The render graph's
@@ -1327,30 +1299,6 @@ public sealed partial class SdfWorldResidency : IDisposable {
             work.Fail(exception: error);
         }
     }
-    /// <summary>Records that a view rendered the frame the residency holds, whose signature it stands for until one it
-    /// renders from changes.</summary>
-    /// <param name="view">The view's index in the frame's views.</param>
-    public void MarkRendered(int view) {
-        if (
-            (m_tables is not { } tables) ||
-            (m_frame is not { } frame) ||
-            (view >= frame.Views.Count)
-        ) {
-            return;
-        }
-
-        if (view >= m_renderedSignatures.Length) {
-            Array.Resize(
-                array: ref m_renderedSignatures,
-                newSize: (view + 1)
-            );
-        }
-
-        m_renderedSignatures[view] = tables.ViewSignature(
-            frame: frame,
-            view: view
-        );
-    }
     /// <summary>Returns the image a screen samples this frame from the images a view's render graph hands its pass, taking
     /// the image's lease into the frame's lease list the first time a pass of the frame samples it.</summary>
     /// <param name="view">The view's index in the residency's frame, whose own read the screen samples
@@ -1360,85 +1308,21 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// <see langword="null"/>.</param>
     /// <param name="latch">The frame's delivery latch.</param>
     /// <param name="leases">The frame's lease list, which retires the lease after the frame's submission.</param>
+    /// <param name="publication">The publication of the acquired view, or default for an unknown image.</param>
     /// <returns>The image view, or zero when the screen shows nothing this frame.</returns>
-    public nint ScreenImage(int view, int screen, RenderGraphExternalReads? reads, in DeliveryLatch latch, LeaseRetireList leases) {
+    public nint ScreenImage(int view, int screen, RenderGraphExternalReads? reads, in DeliveryLatch latch, LeaseRetireList leases, out ReferenceRevision publication) {
         ArgumentNullException.ThrowIfNull(argument: leases);
+        publication = default;
 
         var handle = (((ScreenRead(reads: reads, screen: screen, view: view) is var index and >= 0) &&
             (reads is not null) &&
-            reads.TrySample(imageViewHandle: out var sampled, index: index, latch: in latch, leases: leases))
+            reads.TrySample(imageViewHandle: out var sampled, publication: out publication, index: index, latch: in latch, leases: leases))
             ? sampled
             : 0);
 
         if (((uint)screen) < ((uint)m_boundScreenSources.Length)) { m_boundScreenSources[screen] = handle; }
 
         return handle;
-    }
-    /// <summary>Writes into a pass set's screen array the image (<see cref="ScreenImage"/>) of each screen a filter marks,
-    /// and the filler at every other screen: a host's image on every call, since its handle is unique only among live
-    /// objects, and the filler only where the set does not already hold it.</summary>
-    /// <param name="view">The view's index in the residency's frame.</param>
-    /// <param name="shown">The slots whose screens' images the pass samples, a bit a slot (<see cref="SdfWorldTables.ResidentScreens"/>).</param>
-    /// <param name="tables">The tables whose slots <paramref name="shown"/> names.</param>
-    /// <param name="recording">The recording whose reads and lease list the images come from.</param>
-    /// <param name="bindings">The writer of the set's descriptors.</param>
-    /// <param name="binding">The screen array's binding in <paramref name="set"/>.</param>
-    /// <param name="set">The pass set.</param>
-    /// <param name="filler">The image view a screen that shows nothing samples.</param>
-    /// <param name="bound">The image view the set holds at each screen, which this updates, or empty for a set whose
-    /// holdings are not tracked, which is written at every screen.</param>
-    /// <returns>The screens bound an image, one bit per screen index.</returns>
-    internal UInt128 BindScreenImages(int view, UInt128 shown, SdfWorldTables tables, in RenderGraphPackageRecording recording, IGpuBindings bindings,
-        uint binding, nint set, nint filler, Span<nint> bound) {
-        Span<nint> images = stackalloc nint[SdfWorldTables.MaxScreenSurfaces];
-
-        var imaged = TakeScreenImages(images: images, recording: in recording, shown: shown, tables: tables, view: view);
-
-        WriteScreenImages(images: images, binding: binding, bindings: bindings, bound: bound, filler: filler, set: set);
-        return imaged;
-    }
-    /// <summary>Takes the image (<see cref="ScreenImage"/>) of each screen a filter marks, holding its lease in the
-    /// recording's lease list, and zero at every other screen: the half of <see cref="BindScreenImages"/> that changes the
-    /// recording's leases and the residency, which a pass's decision takes in pass order.</summary>
-    /// <param name="view">The view's index in the residency's frame.</param>
-    /// <param name="shown">The slots whose screens' images the pass samples, a bit a slot.</param>
-    /// <param name="tables">The tables whose slots <paramref name="shown"/> names (<see cref="SdfWorldTables.ScreenOfSlot"/>).</param>
-    /// <param name="recording">The recording whose reads and lease list the images come from.</param>
-    /// <param name="images">The image view each slot samples, or zero; <see cref="SdfWorldTables.MaxScreenSurfaces"/>
-    /// long.</param>
-    /// <returns>The slots bound an image, a bit a slot.</returns>
-    internal UInt128 TakeScreenImages(int view, UInt128 shown, SdfWorldTables tables, in RenderGraphPackageRecording recording, Span<nint> images) {
-        var imaged = UInt128.Zero;
-
-        images.Clear();
-        foreach (var slot in BitWords.Members(mask: shown)) {
-            images[slot] = ScreenImage(latch: recording.Latch, leases: recording.Leases, reads: recording.Reads, screen: tables.ScreenOfSlot(slot: slot), view: view);
-            if (images[slot] != 0) { imaged |= BitWords.Bit(index: slot); }
-        }
-        return imaged;
-    }
-    /// <summary>Writes into a pass set's screen array the images <see cref="TakeScreenImages"/> took, and the filler at
-    /// every screen it took none for: a host's image on every call, since its handle is unique only among live objects, and
-    /// the filler only where the set does not already hold it. It changes nothing but the set and
-    /// <paramref name="bound"/>, so a pass's emission writes it beside other passes'.</summary>
-    /// <param name="images">The image view each screen index samples, or zero.</param>
-    /// <param name="bindings">The writer of the set's descriptors.</param>
-    /// <param name="binding">The screen array's binding in <paramref name="set"/>.</param>
-    /// <param name="set">The pass set.</param>
-    /// <param name="filler">The image view a screen that shows nothing samples.</param>
-    /// <param name="bound">The image view the set holds at each screen, which this updates, or empty for a set whose
-    /// holdings are not tracked, which is written at every screen.</param>
-    internal static void WriteScreenImages(ReadOnlySpan<nint> images, IGpuBindings bindings, uint binding, nint set, nint filler, Span<nint> bound) {
-        for (var screen = 0; (screen < SdfWorldTables.MaxScreenSurfaces); screen++) {
-            var image = images[screen];
-
-            if (image == 0) {
-                if (!bound.IsEmpty && (bound[screen] == filler)) { continue; }
-                image = filler;
-            }
-            bindings.WriteSampledImage(arrayElement: ((uint)screen), binding: binding, descriptorSetHandle: set, imageViewHandle: image);
-            if (!bound.IsEmpty) { bound[screen] = image; }
-        }
     }
     /// <summary>Returns the instance a screen shows in one view (<see cref="ISdfScreenSources.ReadOf"/>), whose image
     /// the screen samples.</summary>
@@ -1732,8 +1616,10 @@ public sealed partial class SdfWorldResidency : IDisposable {
         var demand = frame.CaptureDemandIfNeeded(height: m_height, previous: m_lastDisplayDemand);
         m_lastDisplayDemand = demand;
         marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
-        if (!ReferenceEquals(demand, DisplayDemand)) {
-            MeshDemand.Observe(demand: demand);
+        var rows = frame.Settings.Tolerance.BakeRows;
+
+        if (!ReferenceEquals(demand, DisplayDemand) || (rows != MeshDemand.Rows)) {
+            MeshDemand.Observe(demand: demand, rows: rows);
         }
         marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         // The capture never waits for the bake: a dress that would stands on the groups it read last (SdfMeshDresser.Dress).
@@ -1826,7 +1712,6 @@ public sealed partial class SdfWorldResidency : IDisposable {
         PackRefused = false;
         m_programPending = false;
         ForgetContent();
-        Array.Clear(array: m_renderedSignatures);
         _ = Volatile.Read(location: ref m_tablesBuilt).TrySetResult();
 
         return true;

@@ -1,9 +1,11 @@
 // The standard's graphics presets: `world.quality low|medium|high` applies one, each writing its shadow tier and slot
 // policy, its distant shadow map, its ambient-occlusion switch, its temporal-reconstruction switch, its
-// dynamic-resolution switch (off in every preset), its scalar render ceiling, its render-scale floor and its sky tier
-// (`world.sky-quality`) into the live render levers. The independently counted sky field stays Full at every tier;
-// Half remains an authored option. The irradiance volume is Medium at Low and Medium and High at High: its probes
-// occlude the traced lights, the reflected sky and, in a view with no cascade, the sun, so no tier goes without it.
+// dynamic-resolution switch (off in every preset), its share of the look's tolerances, its render-scale floor and its
+// sky tier (`world.sky-quality`) into the live render levers. No table names the grid its views shade, the cell a light
+// term serves, the taps a light term reads, the reflections it traces or the frames a held tile waits: each follows from
+// the tolerances at the table's scale. The
+// independently counted sky field stays Full at every tier; Half remains an authored option. The irradiance volume is
+// Medium at Low and Medium and High at High: its probes occlude the traced lights, the reflected sky and, in a view with no cascade, the sun, so no tier goes without it.
 // Every tier lets the volume's background rays take the ray hardware where the device has it (`world.rays`): the
 // software walk answers the same hits, so the row changes cost, not looks, and a device without ray queries ignores it.
 //
@@ -36,15 +38,21 @@ let nestedCadence = [
 // its own instead. A whole redraw is spread over at least the frames of one far period and the distant map's
 // `frames`, and over more where its measured work asks. High draws moved casters 30 times a second; medium 15.
 //
-// The screen-space reflections a tier's temporal views trace (`reflections`, `world.reflections`): one mirror ray from
-// each 2 by 2 block of glossy pixels a frame, the block's pixels taking turns, through a depth pyramid of the view's
-// own picture, over at most `steps` reads of it; what a ray does not reach answers with the irradiance volume. High
-// marches 40 steps and medium 24; low resolves no history to reflect and traces none.
+// Whether a tier's temporal views trace screen-space reflections (`reflections`, `world.reflections`): one mirror ray
+// from each cell the tolerance shares a light term across (a 2 by 2 block of glossy pixels a frame at every table here,
+// the block's pixels taking turns), through a depth pyramid of the view's own picture. A pixel traces where its
+// reflection could move it by the tolerance's value, and what a ray does not reach answers with the irradiance volume.
+// High and medium trace; low resolves no history to reflect and traces none.
 //
-// The views pass's coarsest shading rate (`viewsRate`): at `maxRate: 2` a temporal view shades an
-// 8 by 8 tile whose picture holds still (one surface, unmoved, smooth in the last resolve, no glint, no ink line near)
-// one sample a 2 by 2 cell, rotating the sample through the cell with the jitter, and every tile at full rate once a
-// jitter period. High shades so; medium and low shade every pixel.
+// The bounds a moving view holds its tiles within (`viewsRate`). The frames from one shading of a held tile to the
+// next are the tolerance's lag, and the change of a pixel's light past which its history restarts and its tile shades
+// on every frame again is the tolerance's value. While the view moves a tile holds only where every pixel
+// of it may be carried, showing its reprojected history without a sample of its own: `detail` is the most contrast the
+// samples about a pixel may show (their range in brightness over their sum) and the pixel still be carried, and `lobe`
+// the most of its material's narrowest specular lobe the eye may cross over the interval (the eye's travel as an angle
+// at the surface, over the lobe's roughness). Zero for either carries nothing, so a moving view shades every tile. High holds
+// a tile for 4 frames, still or within these bounds; medium and low author a lag of one frame and shade every tile on
+// every frame.
 //
 // The particles a view draws (`particles`): `budget` is the most its emitters generate together, shared out by need, so
 // a tier below it keeps each emitter's density in a smaller cell; `lightTexel` is the output pixels a texel of their light
@@ -60,21 +68,41 @@ let standardParking = {
   wakeHoldSeconds: 1.5
 }
 
+let standardViewsRate = {
+  detail: 0.125
+  lobe: 0.25
+}
+
+// How far the standard's look may stand from its reference, in the display's own units (`world.tolerance`): a surface
+// and a shading edge within half a pixel of their place, which is what a display resolves; a smooth light term (ambient
+// occlusion, a penumbra's blocker search, a glossy reflection) shared across a pixel either way, so one evaluation
+// serves a 2 by 2 cell; a pixel's light within one level of 255 of the reference's, the step a display can show, so a
+// sampled light term reads the taps that hold one level (32 occlusion rays, 32 shadow taps, 16 frost taps), a
+// reflection that could not move its pixel a level traces no ray, and a held pixel is shaded again once its light has
+// moved that far; and a standing pixel's shading waiting up to four frames, so a tile whose inputs stand shades one
+// frame in four. A table runs these as they are or scales them all together (`toleranceScale`): at a scale of two a
+// surface may sit a pixel out, the views shade half the display's width and height, a light term serves a 4 by 4 cell
+// and reads a quarter of its taps. A table may also replace a member: the tiers and devices below the high look widen
+// `value`, which is what a light term's taps cost them. `puck look --reference` measures a view against its tolerance.
+let standardTolerance = {
+  form: 0.5
+  edges: 0.5
+  light: 1
+  value: 1
+  lag: 4
+}
+
 let qualityTiers = {
   low {
     parking: standardParking
+    viewsRate: standardViewsRate
+    // A smooth light term serves a 4 by 4 cell at this scale, and no tile holds.
+    // Its light terms read 5 occlusion rays, 5 shadow taps and 2 frost taps: two and a half levels at this scale.
+    tolerance: standardTolerance with { light: 1.5, value: 1.8, lag: 1 }
+    toleranceScale: 1.4088398
     particles {
       budget: 32768
       lightTexel: 2
-    }
-    surface {
-      aoRate: 4
-      aoSamples: 4
-      shadowSearchRate: 4
-      shadowSearchTaps: 6
-      shadowFilterTaps: 6
-      shadowContactTexels: 1
-      glassFrostTaps: 2
     }
     indirectBudget {
       relightPerFrame: 1024
@@ -94,28 +122,20 @@ let qualityTiers = {
     temporal: false
     dynamicResolution: false
     renderScaleFloor: Quarter
-    renderScale: 0.70980394
     rayQueries: true
   }
   medium {
     parking: standardParking
+    viewsRate: standardViewsRate
+    // A smooth light term serves a 4 by 4 cell at this scale, and no tile holds.
+    // Its light terms read 7 occlusion rays, 7 shadow taps and 4 frost taps: a little over two levels at this scale.
+    tolerance: standardTolerance with { light: 1.75, value: 1.85, lag: 1 }
+    toleranceScale: 1.1538461
     particles {
       budget: 131072
       lightTexel: 2
     }
-    surface {
-      aoRate: 4
-      aoSamples: 6
-      shadowSearchRate: 4
-      shadowSearchTaps: 8
-      shadowFilterTaps: 8
-      shadowContactTexels: 1
-      glassFrostTaps: 4
-    }
-    reflections {
-      cell: 2
-      steps: 24
-    }
+    reflections: true
     distantShadows {
       reach: 1200
       texels: 1024
@@ -141,31 +161,16 @@ let qualityTiers = {
     temporal: true
     dynamicResolution: false
     renderScaleFloor: Quarter
-    renderScale: 0.8666667
     rayQueries: true
   }
   high {
     parking: standardParking
+    viewsRate: standardViewsRate
     particles {
       budget: 262144
       lightTexel: 2
     }
-    viewsRate {
-      maxRate: 2
-    }
-    surface {
-      aoRate: 2
-      aoSamples: 6
-      shadowSearchRate: 2
-      shadowSearchTaps: 8
-      shadowFilterTaps: 12
-      shadowContactTexels: 1
-      glassFrostTaps: 6
-    }
-    reflections {
-      cell: 2
-      steps: 40
-    }
+    reflections: true
     distantShadows {
       reach: 1200
       texels: 2048
@@ -192,17 +197,18 @@ let qualityTiers = {
     temporal: true
     dynamicResolution: false
     renderScaleFloor: Quarter
-    renderScale: 1
     rayQueries: true
   }
 }
 
 render {
+  tolerance: standardTolerance
   // While an author waits on a cold boot, an edit or a reload, its bakes may take up to half of what the frame leaves
   // idle of its period, ahead of each frame until they land, so the world and the changed form show sooner without a
   // frame running past its period; streaming in play keeps the ordinary shares.
   awaitedWorkShare: 0.5
   parking: standardParking
+  viewsRate: standardViewsRate
   skyQuality: high
   shadowCoverage {
     near: 16
@@ -262,7 +268,7 @@ render {
   // The RTX 2060's table is the `high` look along the 2060's own path, at 1920 by 1080. Its views shade three quarters
   // of the display's width and height and reconstruct the rest over time (the jittered temporal resolve the high
   // preset already runs), so the views, surface and probe-gather passes shade a little over half the pixels, and the
-  // views pass shades the high tier's still tiles at its coarser rate on top of that.
+  // views pass holds the high tier's still tiles between their turns on top of that.
   //
   // Its irradiance volume is the medium tier's, whose finest level is 2 m cells over a 64 m window, two thirds of the
   // high tier's probes, and the hit cache and the published and feedback tables are sized by it. It relights and
@@ -279,9 +285,9 @@ render {
   // fill, and the near cascade's texel, about 3 cm, still lies under the 4 by 4 filter's penumbra at the 2060's
   // three-quarter render scale.
   //
-  // Its screen-space reflections trace one ray a 2 by 2 block as the high tier's do, over at most 24 reads of their
-  // depth pyramid, so a ray that runs long answers with the irradiance volume sooner. Its bloom scatters from the low
-  // pyramid and its sky field shades at half the grid, each a soft term whose full grid the 2060 cannot afford.
+  // Its bloom scatters from the low pyramid and its sky field shades at half the grid, each a soft term whose full grid
+  // the 2060 cannot afford. Its light terms keep a little over two levels of value (7 occlusion rays, 7 shadow taps and
+  // 4 frost taps), which its table says as a `value` of its own; its share alone would read 18 of each.
   //
   // Every nested view takes the 2060's render scale as its ceiling, and its own nested table gives up more than the
   // world's: a view up to half the display's height draws half-size cascades, one up to a third quarter-size
@@ -331,8 +337,6 @@ render {
         build: "rtx2060; 0.1.0-alpha+47d2e0bf6739fa43eecec69bffb9bc9abd190e07; 2026-12-05; 9x60 ticks; host=check"
       }
       table: qualityTiers.high with {
-        surface: qualityTiers.medium.surface
-        reflections: qualityTiers.medium.reflections
         distantShadows: qualityTiers.medium.distantShadows with { frames: 4 }
         farShadows: qualityTiers.medium.farShadows
         shadowTexels: 1024
@@ -340,7 +344,8 @@ render {
         bloom: qualityTiers.medium.bloom
         indirect: qualityTiers.medium.indirect
         skyFieldScale: 0.5
-        renderScale: 0.75
+        tolerance: standardTolerance with { light: 1.5, value: 1.6 }
+        toleranceScale: 1.3333334
         nested [
           for row in nestedCadence {
             {
@@ -374,11 +379,11 @@ render {
     // Its table is the `high` look along its own path. At the full preset a night scene of a dozen point lights ran its
     // views, surface and filter passes about a tenth over the 60 Hz budget, so its views shade the medium tier's share
     // of the display's width and height (about 0.87, three quarters of the pixels) and reconstruct the rest over time,
-    // as the 2060's do at three quarters; and its screen-space reflections are the medium tier's, whose rays answer
-    // with the irradiance volume sooner. That share is its ceiling: its views' grid follows the GPU's frame time
+    // as the 2060's do at three quarters. That share is its ceiling: its views' grid follows the GPU's frame time
     // beneath it, so a place whose frame would pass the period shades fewer pixels instead, down to the high tier's
-    // floor (`Quarter`: a quarter of the pixels, half the display's width and height). Everything else is the high
-    // tier's.
+    // floor (`Quarter`: a quarter of the pixels, half the display's width and height). Its light terms keep just under
+    // two levels of value (9 occlusion rays, 9 shadow taps and 4 frost taps), a `value` of its own; its share alone
+    // would read 24 of each. Everything else is the high tier's.
     {
       name: "steam-machine"
       match: "Steam Machine"
@@ -387,8 +392,8 @@ render {
       hostMemoryMiB: 8192
       frameBar { width: 1920, height: 1080, hertz: 60 }
       table: qualityTiers.high with {
-        reflections: qualityTiers.medium.reflections
-        renderScale: qualityTiers.medium.renderScale
+        tolerance: standardTolerance with { value: 1.65 }
+        toleranceScale: qualityTiers.medium.toleranceScale
         dynamicResolution: true
       }
     }

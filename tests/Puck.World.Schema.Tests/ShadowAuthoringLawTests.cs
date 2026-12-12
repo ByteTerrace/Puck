@@ -24,7 +24,7 @@ public sealed class ShadowAuthoringLawTests {
 
     private static WorldQualityPreset Policy(int slots = 1, int fades = 1, uint ticks = 8,
         WorldShadowOverflow overflow = WorldShadowOverflow.Instant) => new(
-            Shadows: ShadowTier.High, AmbientOcclusion: false, RenderScale: 1f,
+            Shadows: ShadowTier.High, AmbientOcclusion: false,
             ShadowLights: slots, ShadowFadeSlots: fades, ShadowFadeTicks: ticks, ShadowOverflow: overflow);
     private static WorldDefinition Document(string row, WorldQualityPreset policy) {
         var render = row switch {

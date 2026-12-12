@@ -14,7 +14,10 @@ namespace Puck.SdfVm;
 // reads the surface pass's survey of the render tiles.
 // The sky and the composite follow it, so it leaves the render to the composite to complete.
 internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageRecorder {
-    private static readonly string[] ResolveDetails = ["glass overlay tiles written", "pure sky tiles", "opaque stationary tiles", "general reconstruction tiles"];
+    // The output tiles by the path that wrote them, then the output pixels whose sample no pass shaded this frame
+    // (sdf-resolve.comp.hlsl): those that show their history as steps, and those whose history did not stand for them,
+    // which show the samples about them, as texels.
+    private static readonly string[] ResolveDetails = ["glass overlay tiles written", "pure sky tiles", "opaque stationary tiles", "general reconstruction tiles", "rate-carried"];
     // Resolve-only values may shift common members. Compile the name-based copies once; native pass blocks retain
     // their established layout, and the one frame writer remains authoritative for common values.
     private static readonly SdfFrameBlock.Copy[] FrameCopies = SdfFrameBlock.CopiesInto(layout: SdfWorldInterfaces.ResolveParameters);
@@ -62,7 +65,7 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
 
     private bool m_disposed;
 
-    internal SdfResolveRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldTables tables, SdfWorldView view) : base(owner: owner, instance: context.Instance, view: view) {
+    internal SdfResolveRecorder(RenderGraphPackageRecorderContext context, RenderGraphPackageGroups groups, SdfWorldPasses owner, SdfWorldTables tables, SdfWorldView view) : base(owner: owner, context: context, view: view) {
         m_context = context;
         m_owner = owner;
         m_portTables = new SdfWorldTables?[context.InFlightFrames];
@@ -73,7 +76,7 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
         m_glassImageInput = Array.IndexOf(array: inputs, value: SdfWorldPackage.Parts.GlassImage);
         m_glassTilesInput = Array.FindIndex(array: inputs, match: SdfGlassTilesRecorder.IsTilesVersion);
         m_glassWindowInput = Array.IndexOf(array: inputs, value: SdfWorldPackage.Parts.GlassWindow);
-        m_rateTilesInput = Array.IndexOf(array: inputs, value: SdfWorldPackage.Parts.RateTiles);
+        m_rateTilesInput = Array.IndexOf(array: inputs, value: SdfWorldPackage.Parts.ShadeBinned);
         m_portRateTiles = new IGpuBuffer?[context.InFlightFrames];
         var outputs = LocalNames(pass: context.Pass, part: SdfWorldPackage.Resolve, ports: context.Outputs);
 
@@ -102,10 +105,12 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
         BinaryPrimitives.WriteSingleLittleEndian(destination: recording.PassBlock[((int)SdfWorldInterfaces.ResolveParameters.BlockOffsetOf(member: SdfWorldPackage.UpscaleSharpness))..], value: frame.Views[index].UpscaleSharpness);
         BinaryPrimitives.WriteUInt32LittleEndian(destination: recording.PassBlock[((int)SdfWorldInterfaces.ResolveParameters.BlockOffsetOf(member: SdfWorldPackage.ResolveGlassOutput))..], value: ((m_temporal && (m_litOutput >= 0)) ? 1u : 0u));
         if (m_rateTilesInput >= 0) {
-            // The extent the surface pass's block carries where its fragment binds the rate tiles (SdfWorldPassRecorder), so
-            // sdfViewsRateDecides reads the same in both passes and the resolve reads the survey only on a frame that wrote it.
+            // What the surface pass's block carries where its fragment binds the rate tiles (SdfWorldPassRecorder): that
+            // it binds them, and the output extent, so sdfViewsRateSurveys reads the same in both passes and the resolve
+            // reads the tiles' decisions only on a frame that wrote them.
             var rate = ((int)SdfWorldInterfaces.ResolveParameters.BlockOffsetOf(member: SdfWorldPackage.ViewsRate));
 
+            BinaryPrimitives.WriteUInt32LittleEndian(destination: recording.PassBlock[(rate + sizeof(uint))..], value: 1u);
             BinaryPrimitives.WriteUInt32LittleEndian(destination: recording.PassBlock[(rate + (2 * sizeof(uint)))..], value: recording.FrameWidth);
             BinaryPrimitives.WriteUInt32LittleEndian(destination: recording.PassBlock[(rate + (3 * sizeof(uint)))..], value: recording.FrameHeight);
         }
@@ -119,9 +124,8 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
         recording.Recorder.Dispatch(commandBufferHandle: recording.CommandBuffer, groupCountX: recording.Width.CeilingDivide(divisor: 8u), groupCountY: recording.Height.CeilingDivide(divisor: 8u), groupCountZ: 1);
         return RenderGraphPackageOutcome.Drew;
     }
-    public ulong? Signature(in Puck.Hosting.FrameContext context, Puck.Hosting.RenderGraphExternalReads? reads) => m_owner.SignatureOf(instance: m_context.Instance, part: SdfWorldPackage.Resolve, temporal: m_temporal, context: in context, reads: reads);
     public IReadOnlyList<string> WorkDetails(in Puck.Hosting.FrameContext context) => ResolveDetails;
-    public void Submitted() => m_owner.MarkSampleRendered(instance: m_context.Instance);
+    private protected override void Commit() => m_owner.MarkSampleRendered(instance: m_context.Instance);
 
     // Ordinary ports follow the slot. History follows its writer, so refresh cached bindings whenever the resolved
     // history handles change, even on a slot whose tables stay the same. The color input's handle is part of the key too,

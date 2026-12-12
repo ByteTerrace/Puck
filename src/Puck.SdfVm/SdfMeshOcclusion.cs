@@ -18,15 +18,15 @@ namespace Puck.SdfVm;
 /// changing owners clears selection history, and a capture ignores prior levels.
 /// Each phase preserves staged draw order. A coplanar tie across phases can depend on the prior visible set.
 /// No host draw walk is involved. While a reading of the selection stands (<see cref="SdfWorldTables.MarksSelections"/>),
-/// one stage in <see cref="SdfWorldTables.SelectionMarkFrames"/> marks the draws its phases select, with the level each
-/// draws, and reads the marks back with the portal sight verdicts once the node proves the slot complete
+/// one stage in <see cref="SdfWorldTables.SelectionMarkFrames"/> counts each draw's triangles and opaque coverage
+/// or marks a cascade's chosen levels. The marks return with the portal sight verdicts once the node proves the slot complete
 /// (<see cref="SdfWorldTables.ObserveSelectionMarks"/>). KEEP IN SYNC with
 /// sdf-mesh-selection.hlsli and the occlusion kernel.
 /// </summary>
 internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
     // The kernel's steps, pushed from SdfKernelInterfaces.MeshLevelShift up.
     // Controls only; bounds and level metadata live in the shared mesh region. Paired with sdf-mesh-selection.hlsli:
-    // one header row, three detail rows, ten cull rows, one unused row, then the compaction row.
+    // one header row, three detail rows, ten cull rows, the command row, then the compaction row.
     private const int HeaderWords = (SdfKernelInterfaces.MeshSightRow * 4);
     // Every pass reserves early/late entry; cascades also reserve exit, extinction and compact culled entry.
     private readonly uint m_argumentPhases;
@@ -43,8 +43,8 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
     // The bytes of the counts a measured stage reads back: through the vertex and folded-command words under the marks,
     // which the sight verdicts must end before (the constant's conversion fails to compile otherwise).
     private const ulong MeasuredBytes = ((SightWords + ((uint)(SdfKernelInterfaces.MeshFoldedCountBase - SightWords)) + SdfKernelInterfaces.MeshShadowPhases) * sizeof(uint));
-    // The draws one mark word holds.
-    private const uint DrawsPerMarkWord = (32u / SdfKernelInterfaces.MeshMarkBits);
+    // Each depth group reduces a square of level-one texels through its one root.
+    private static readonly int DepthGroupBits = System.Numerics.BitOperations.Log2(SdfKernelInterfaces.MeshSelectionGroupSize) / 2;
     // The most shares one staged draw list splits into (Stage): eight bits of the controls' fourth word.
     public const int MaxSlices = 256;
 
@@ -83,6 +83,8 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
     // staged draws' row epoch (SdfWorldTables.MeshRowEpoch) the marks name rows of.
     private int m_stagesSinceMark;
     private bool m_marking;
+    // The opaque target must have its last raster before the selection can read back its marks.
+    internal bool SurveysCoverage { get; private set; }
     private bool m_lateFollows;
     private long m_rowEpoch;
     private uint[] m_readWords = [];
@@ -96,6 +98,7 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
         internal bool Sight;
         internal long NearestDepthBytes;
         internal bool Marks;
+        internal bool Surveyed;
         internal ulong Bytes;
         internal uint Draws;
         internal bool Measured;
@@ -224,7 +227,7 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
             // A view's compaction counts the triangles it drew by level (a cluster's at its own); a cascade's marks alone say.
             var levelTriangles = (m_cascade ? ReadOnlySpan<uint>.Empty : read.Slice(start: SdfKernelInterfaces.MeshLevelTriangleBase, length: SdfKernelInterfaces.MeshLevelTriangleWords));
 
-            slot.Tables?.ObserveSelectionMarks(draws: slot.Draws, epoch: slot.RowEpoch, levelTriangles: levelTriangles, marks: read[SdfKernelInterfaces.MeshMarkBase..], source: this);
+            slot.Tables?.ObserveSelectionMarks(draws: slot.Draws, epoch: slot.RowEpoch, levelTriangles: levelTriangles, marks: read[SdfKernelInterfaces.MeshMarkBase..], source: this, surveyed: slot.Surveyed);
         }
 
         // The commands the stage's rasters drew and those their instanced commands folded, wherever its counts came back:
@@ -249,8 +252,11 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
             measured(arg1: slot.Tag, arg2: vertices);
         }
     }
-    // The bytes of the counts a frame marking a list of draws reads back: through the last draw's mark word.
-    private static ulong MarkedBytes(uint draws) => ((((ulong)SightWords) + MarkRoom + draws.CeilingDivide(divisor: DrawsPerMarkWord)) * sizeof(uint));
+    // Cascades pack levels. A view counts the actual triangles of each draw across both phases, then the pixels it
+    // won and those won by triangles smaller than one pixel (sdfOcclusionCoverage).
+    private ulong MarkedBytes(uint draws) => (((ulong)SightWords + MarkRoom + (m_cascade
+        ? draws.CeilingDivide(divisor: (32u / SdfKernelInterfaces.MeshMarkBits))
+        : (3UL * draws))) * sizeof(uint));
 
     // Each pass uploads constant-sized controls. The residency already uploaded each changed draw once.
     // A cascade that draws one layer of a split refresh (skipsDepth, skipsExit) emits and counts commands for that layer
@@ -290,6 +296,7 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
 
         if (markDue) { m_stagesSinceMark = 0; }
         m_marking = (markDue && tables.MarksSelections);
+        SurveysCoverage = (m_marking && !glass && !splitExit);
         m_rowEpoch = tables.MeshRowEpoch;
         var sightSlot = m_readbackSlots[slot];
         Span<System.Numerics.Vector4> rows = stackalloc System.Numerics.Vector4[SdfKernelInterfaces.MeshSightRow + (4 * SdfPortalSight.Capacity)];
@@ -307,10 +314,12 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
             ((m_sightLimit > 0) ? 128u : 0u) | (((uint)(slices - 1)) << 8) | (((uint)slice) << 16) | (((uint)audience) << SdfMeshAudience.ControlShift);
         detail.WriteGpu(rows: rows[1..4], held: held);
         cull.WriteGpu(rows: rows[4..]);
-        EnsureBuffers(commands: m_commands, depth: occlude, draws: count);
+        var chainWords = (occlude ? checked((uint)DepthWords(height: m_height, levels: m_levels, width: m_width)) : 0u);
+        EnsureBuffers(commands: m_commands, chainWords: chainWords, draws: count);
         var compact = (SdfKernelInterfaces.MeshCompactRow * 4);
 
         words[(SdfKernelInterfaces.MeshCommandRow * 4)] = m_storage.Commands;
+        words[(SdfKernelInterfaces.MeshCommandRow * 4) + 1] = chainWords;
         words[compact] = m_storage.Capacity;
         words[compact + 1] = CompactFirstWord;
         words[compact + 2] = GroupFirstWord;
@@ -362,7 +371,8 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
             sourceAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite | GpuAccess.IndirectCommandRead,
             sourceStageMask: GpuStage.ComputeShader | GpuStage.VertexShader | GpuStage.DrawIndirect
         );
-        recorder.ClearStorageBuffer(commandBufferHandle: commandBuffer, bufferHandle: m_storage.Counts.Buffer!.BufferHandle, sizeBytes: m_storage.Counts.Buffer!.SizeBytes);
+        // The verdicts and phase counts start at zero every frame. Only a marked stage touches the per-draw tail.
+        recorder.ClearStorageBuffer(commandBufferHandle: commandBuffer, bufferHandle: m_storage.Counts.Buffer!.BufferHandle, sizeBytes: (m_marking ? MarkedBytes(draws: m_count) : MeasuredBytes));
         Ready(buffer: m_storage.Counts.Buffer!, commandBuffer: commandBuffer, recorder: recorder, source: GpuAccess.TransferWrite, sourceStage: GpuStage.Transfer);
 
         if (!m_storage.VisibleCleared) {
@@ -386,7 +396,7 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
         Bind(commandBuffer: commandBuffer, pipeline: pipeline, recorder: recorder, set: set);
         Dispatch(commandBuffer: commandBuffer, invocations: m_count, level: 0u, pipeline: pipeline, recorder: recorder, step: SdfKernelInterfaces.MeshOcclusionEarlyStep);
         Compact(commandBuffer: commandBuffer, late: false, pipeline: pipeline, recorder: recorder);
-        if (!m_lateFollows) { RecordReadback(commandBuffer: commandBuffer, recorder: recorder, sight: false); }
+        if (!m_lateFollows && !SurveysCoverage) { RecordReadback(commandBuffer: commandBuffer, recorder: recorder, sight: false); }
         ToIndirect(commandBuffer: commandBuffer, recorder: recorder);
     }
     internal void RecordOpticalClear(IGpuRecorder recorder, nint commandBuffer, IGpuComputePipeline pipeline, nint set, uint side) {
@@ -408,6 +418,7 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
         Ready(buffer: m_storage.Counts.Buffer!, commandBuffer: commandBuffer, recorder: recorder, source: GpuAccess.TransferRead, sourceStage: GpuStage.Transfer);
         slot.Sight = sight;
         slot.Marks = m_marking;
+        slot.Surveyed = SurveysCoverage;
         slot.Measured = m_measures;
         slot.Tag = m_tag;
         slot.Bytes = bytes;
@@ -449,10 +460,8 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
             pipelineLayoutHandle: pipeline.LayoutHandle
         );
     }
-    // Records the test between the phases: the mesh target made readable, the pyramid built level by level from it, every
-    // candidate tested and the second phase's draws written, then the target handed back to the second phase's render
-    // pass in its attachment layout. The caller records it only for a frame with candidates.
-    public void RecordLate(IGpuRecorder recorder, nint commandBuffer, IGpuComputePipeline pipeline, nint set, nint target) {
+    // Each step reading the mesh target returns it to the attachment layout the render graph expects.
+    private void FromRaster(IGpuRecorder recorder, nint commandBuffer, IGpuComputePipeline pipeline, nint set, nint target) {
         recorder.TransitionImageLayout(
             commandBufferHandle: commandBuffer,
             destinationAccessMask: GpuAccess.ShaderRead,
@@ -464,13 +473,18 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
             sourceStageMask: m_cascade ? GpuStage.FragmentTests : GpuStage.ColorAttachmentOutput
         );
         Bind(commandBuffer: commandBuffer, pipeline: pipeline, recorder: recorder, set: set);
+    }
 
+    // The test between the two opaque phases. Each group writes a disjoint subtree, so only the root levels
+    // that feed another dispatch need a device barrier. The last barrier publishes the whole chain to selection.
+    public void RecordLate(IGpuRecorder recorder, nint commandBuffer, IGpuComputePipeline pipeline, nint set, nint target) {
+        FromRaster(recorder, commandBuffer, pipeline, set, target);
         Ready(buffer: m_storage.Depth.Buffer!, commandBuffer: commandBuffer, recorder: recorder, source: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, sourceStage: GpuStage.ComputeShader);
-        for (var level = 1u; (level <= m_levels); level++) {
-            var width = Extent(level: level, size: m_width);
-            var height = Extent(level: level, size: m_height);
-
-            Dispatch(commandBuffer: commandBuffer, invocations: (width * height), level: level, pipeline: pipeline, recorder: recorder, step: SdfKernelInterfaces.MeshOcclusionDepthStep);
+        for (var level = 1u; level <= m_levels; level += (uint)(DepthGroupBits + 1)) {
+            var root = level + (uint)DepthGroupBits;
+            recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: pipeline.LayoutHandle,
+                index: ((SdfKernelInterfaces.MeshOcclusionDepthStep << SdfKernelInterfaces.MeshLevelShift) | level),
+                groupCountX: Extent(level: root, size: m_width), groupCountY: Extent(level: root, size: m_height));
             Ready(buffer: m_storage.Depth.Buffer!, commandBuffer: commandBuffer, recorder: recorder, source: GpuAccess.ShaderWrite, sourceStage: GpuStage.ComputeShader);
         }
 
@@ -485,8 +499,19 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
             Ready(buffer: m_storage.Counts.Buffer!, commandBuffer: commandBuffer, recorder: recorder, source: GpuAccess.ShaderWrite, sourceStage: GpuStage.ComputeShader);
             Dispatch(commandBuffer: commandBuffer, invocations: m_sightLimit, level: 0u, pipeline: pipeline, recorder: recorder, step: SdfKernelInterfaces.MeshOcclusionSightStep);
         }
-        RecordReadback(commandBuffer: commandBuffer, recorder: recorder, sight: (m_sightLimit > 0));
+        if (!SurveysCoverage) { RecordReadback(commandBuffer: commandBuffer, recorder: recorder, sight: (m_sightLimit > 0)); }
         ToIndirect(commandBuffer: commandBuffer, recorder: recorder);
+        ToRaster(recorder, commandBuffer, target);
+    }
+    // Level zero of the depth step surveys the completed visibility target, including the second phase's wins.
+    public void RecordCoverage(IGpuRecorder recorder, nint commandBuffer, IGpuComputePipeline pipeline, nint set, nint target) {
+        FromRaster(recorder, commandBuffer, pipeline, set, target);
+        Ready(buffer: m_storage.Counts.Buffer!, commandBuffer: commandBuffer, recorder: recorder, source: GpuAccess.IndirectCommandRead, sourceStage: GpuStage.DrawIndirect);
+        Dispatch(commandBuffer: commandBuffer, invocations: (m_width * m_height), level: 0u, pipeline: pipeline, recorder: recorder, step: SdfKernelInterfaces.MeshOcclusionDepthStep);
+        RecordReadback(commandBuffer: commandBuffer, recorder: recorder, sight: (m_sightLimit > 0));
+        ToRaster(recorder, commandBuffer, target);
+    }
+    private void ToRaster(IGpuRecorder recorder, nint commandBuffer, nint target) {
         recorder.TransitionImageLayout(
             commandBufferHandle: commandBuffer,
             destinationAccessMask: m_cascade ? GpuAccess.DepthAttachmentRead | GpuAccess.DepthAttachmentWrite : GpuAccess.ColorAttachmentRead | GpuAccess.ColorAttachmentWrite,
@@ -533,7 +558,7 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
     }
     // Grows the buffers to the frame's draws, the commands a phase can emit and the render extent. History is copied; the
     // new tail starts empty, so its first opaque occlusion frame tests every new candidate in the second phase.
-    private void EnsureBuffers(uint draws, uint commands, bool depth) {
+    private void EnsureBuffers(uint draws, uint commands, uint chainWords) {
         var capacity = Math.Max(val1: draws, val2: 1u);
         var candidateBytes = ((ulong)((HeaderWords + (16 * SdfPortalSight.Capacity)) * sizeof(uint)));
 
@@ -550,8 +575,8 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
         m_storage.Draws.Fit((((ulong)GroupFirstWord) + (m_argumentPhases * GroupsOf(capacity: grown))) * sizeof(uint));
         m_storage.Counts.Fit(MarkedBytes(draws: grown));
 
-        if (!depth) { return; }
-        var chainBytes = DepthWords(height: m_height, levels: m_levels, width: m_width) * sizeof(uint);
+        if (chainWords == 0) { return; }
+        var chainBytes = (ulong)chainWords * sizeof(uint);
         var nearBytes = (m_sightLimit > 0) ? chainBytes : 0UL;
         m_readbackSlots[m_slot].NearestDepthBytes = (long)nearBytes;
 

@@ -43,22 +43,23 @@ public sealed unsafe class VulkanSubmissionBatchLawTests {
         // thread, whose call log is null.
         queue.BeginBatch();
         queue.Submit(commandBufferHandles: [42]);
-        var other = new Thread(start: () => logical.QueueSparse(77, [new VkSparseMemoryBind { Memory = 88, MemoryOffset = 131072, ResourceOffset = 65536, Size = 65536 }], settled: value => mapped = value));
+        var other = new Thread(start: () => logical.SparseBindings!.Enqueue(77, [new VkSparseMemoryBind { Memory = 88, MemoryOffset = 131072, ResourceOffset = 65536, Size = 65536 }], settled: value => mapped = value));
 
         other.Start();
         other.Join();
-        queue.Submit(commandBufferHandles: [43]);
         Assert.Empty(collection: SparseCalls);
         Assert.Null(mapped);
 
-        // The hand-over the door makes issues it first, so every deferred submission reaches the queue behind the bind.
-        _ = logical.GraphicsQueue;
+        // The first reader keeps the old mapping. Only the next one can see the worker's new pages.
+        queue.Submit(commandBufferHandles: [43]);
         Assert.Equal(actual: mapped, expected: 2UL);
+        _ = logical.GraphicsQueue;
         Assert.Equal(3UL, queue.Timeline.Checkpoint());
         Assert.Equal(actual: SparseCalls, expected: [
+            "submit 31 commands=1 wait=0 signal=0",
             "submit 31 commands=0 wait=0 signal=1",
             $"bind {bindingQueue} wait=1 signal=2+join buffer=77 range=65536+65536 memory=88+131072",
-            "submit 31 commands=0 wait=join signal=0", "submit 31 commands=1 wait=0 signal=0", "submit 31 commands=1 wait=0 signal=0",
+            "submit 31 commands=0 wait=join signal=0", "submit 31 commands=1 wait=0 signal=0",
             "submit 31 commands=0 wait=0 signal=3",
         ]);
         SparseCalls.Clear();
@@ -68,9 +69,9 @@ public sealed unsafe class VulkanSubmissionBatchLawTests {
         ulong? rebound = null;
         ulong? checkpointed = null;
 
-        logical.QueueSparse(77, [new VkSparseMemoryBind { ResourceOffset = 65536, Size = 65536 }], settled: value => unmapped = value);
-        logical.QueueSparse(0, null, settled: value => checkpointed = value);
-        logical.QueueSparse(77, [new VkSparseMemoryBind { Memory = 89, ResourceOffset = 65536, Size = 65536 }], settled: value => rebound = value);
+        logical.SparseBindings!.Enqueue(77, [new VkSparseMemoryBind { ResourceOffset = 65536, Size = 65536 }], settled: value => unmapped = value);
+        logical.SparseBindings!.Enqueue(0, null, settled: value => checkpointed = value);
+        logical.SparseBindings!.Enqueue(77, [new VkSparseMemoryBind { Memory = 89, ResourceOffset = 65536, Size = 65536 }], settled: value => rebound = value);
         _ = logical.GraphicsQueue;
         Assert.Equal(actual: SparseCalls, expected: [
             "submit 31 commands=0 wait=0 signal=4",
@@ -86,13 +87,13 @@ public sealed unsafe class VulkanSubmissionBatchLawTests {
         ulong? failed = 0;
 
         FailSparse = true;
-        logical.QueueSparse(77, [new VkSparseMemoryBind { Size = 65536 }], settled: value => failed = value);
+        logical.SparseBindings!.Enqueue(77, [new VkSparseMemoryBind { Size = 65536 }], settled: value => failed = value);
         _ = Assert.IsType<VulkanException>(@object: Assert.Throws<Puck.Abstractions.Gpu.DeviceLostException>(testCode: () => logical.GraphicsQueue).InnerException);
         Assert.Null(failed);
         _ = Assert.Throws<Puck.Abstractions.Gpu.DeviceLostException>(testCode: () => queue.Timeline.Checkpoint());
         _ = Assert.Throws<Puck.Abstractions.Gpu.DeviceLostException>(testCode: () => queue.Timeline.Completed);
-        logical.QueueSparse(77, [new VkSparseMemoryBind { Size = 65536 }], settled: value => heard = (value is null));
-        _ = logical.GraphicsQueue;
+        logical.SparseBindings!.Enqueue(77, [new VkSparseMemoryBind { Size = 65536 }], settled: value => heard = (value is null));
+        _ = Assert.Throws<Puck.Abstractions.Gpu.DeviceLostException>(testCode: () => logical.GraphicsQueue);
         Assert.True(condition: heard);
         FailSparse = false;
         SparseCalls = null;

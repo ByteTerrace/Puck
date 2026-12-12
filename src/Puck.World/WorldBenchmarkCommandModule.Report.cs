@@ -414,10 +414,13 @@ public sealed partial class WorldBenchmarkCommandModule {
         HostFrameWorkTimes bytes = default;
         // The step's parts are read against the control phase and the simulate phase together: a control phase opens
         // the boundary window whose collects (TickObservation, TickPresentation) and console lines (Console) are parts.
-        long produce = 0, blocked = 0, simulate = 0, renders = 0;
+        long produce = 0, blocked = 0, simulate = 0, renders = 0, allocated = 0;
+        var allocating = 0;
         var samples = recording.Samples;
         for (var index = first; index < end; index++) {
             ref readonly var sample = ref samples[index];
+            allocated += sample.ThreadAllocated;
+            if (sample.ThreadAllocated > 0) { allocating++; }
             produce += sample.Produce;
             blocked += sample.ProduceBlocked;
             simulate += (sample.Commands + sample.Simulate);
@@ -447,6 +450,9 @@ public sealed partial class WorldBenchmarkCommandModule {
         }
         return new JsonObject {
             ["iterations"] = end - first,
+            ["allocatedBytes"] = allocated,
+            ["allocatedBytesPerIteration"] = ((end > first) ? (allocated / (double)(end - first)) : null),
+            ["allocatingIterations"] = allocating,
             ["scheduledRenders"] = renders,
             ["produceFenceMs"] = recording.Milliseconds(blocked),
             ["producePartsMs"] = HostFrameRecording.DescribeParts(parts, HostFrameWorkPart.Pump, HostFrameWorkPart.TickIngress, recording.Milliseconds(produce - blocked)),
@@ -542,8 +548,8 @@ public sealed partial class WorldBenchmarkCommandModule {
     }
 
     // Each pass detail row's mean count a frame across the chapter's samples, by submission kind, leaving out a kind that
-    // never counted and a row with none: how much work the passes did beside the time `gpu` gives them (the share of a
-    // view's tiles shaded at a quarter rate, the shadow jobs filtered, the glass tiles listed).
+    // never counted and a row with none: how much work the passes did beside the time `gpu` gives them (the tiles a
+    // view holds and the cause each other one shades for, the shadow jobs filtered, the glass tiles listed).
     private static JsonArray DescribeWork(Chapter chapter) {
         var rows = new JsonArray();
         var kinds = Puck.Abstractions.Gpu.GpuWork.SubmissionKinds;

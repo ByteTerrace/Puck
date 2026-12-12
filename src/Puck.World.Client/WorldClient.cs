@@ -2016,6 +2016,8 @@ public sealed class WorldClient : IClientSink, ISdfAnchorSource, IWorldStampSour
         placementId: placementId
     );
     /// <inheritdoc/>
+    public ulong? CarrierVersion(string row) => m_stateView.TargetVersion(name: row);
+    /// <inheritdoc/>
     /// <remarks>Reads the cell as the latest delivery holds it, at the client's tick.</remarks>
     public bool TryCellBody(string row, string? key, out int index) =>
         m_stateView.TryReadBody(engineTick: m_engineTick, index: out index, key: key, rowName: row, tick: m_tick);

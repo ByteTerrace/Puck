@@ -7,21 +7,10 @@ using Puck.SignedDistance;
 
 namespace Puck.SdfVm;
 
-// The cadence: whether a view's latest render stands for the frame the tables hold now. A view stands only when its
-// signature equals the one it last rendered at and the cadence gate is on (SdfWorldResidency.IsUnchanged).
-//
-// The whole-view signature folds every packed table and the frame block. PassSignature partitions the same inputs:
-// geometry owns the field and camera; shadow owns directions and the fitted cascades; lighting owns the screens' tables,
-// colors, surface fog and analytic environment; visual owns sky and media. A generated offset table separates pass-block
-// members without spelling HLSL offsets. Temporal sampling is the instance's, and graph versions check last writes.
-// A pass signs with the revision of its motion scope (SdfMotionScope), which moves only for the draws and slots the pass
-// can show, so a body moving where a pass draws nothing leaves that pass standing. The whole view signs with the
-// revisions of every scope the tables hold for it in place of the residency's (m_dynamicTransformRevision,
-// m_meshRevision), and with what it reads of the shared shadow layers (SdfWorldShadows.ContentRevisionOf), which moves
-// when the distant map draws a changed static caster again: every pass of the view signs with one of those scopes or with
-// the layers it reads, so no change a pass can show leaves the whole view standing. A view the tables hold no scope for
-// yet signs with the residency's revisions.
-// Whole-view coverage:
+// SdfWorldPasses compares each submitted pass through its recording signature. The frame block's
+// generated offsets separate geometry, shadow, lighting and composite inputs. The motion scope supplies
+// the draws and poses this pass can see. The graph covers input generations and allocated extents.
+// Packed inputs:
 //   - m_programRevision  : changed program words and every kernel reload. The geometry signature uses the separate
 //                          m_programGeometryRevision, which excludes only palette values with identical bindings.
 //   - the world values    : the bound screen count and the mesh draws' count.
@@ -35,9 +24,6 @@ namespace Puck.SdfVm;
 //                          flow layer, so the shading passes render again as the flow moves while the geometry stands.
 //   - m_volumeRegion     : the bounded media, whose advection and pulse are baked from the presented tick, so a view
 //                          showing one renders again exactly when the presented tick moves it.
-//   - m_dynamicTransformRevision : bumped when packed transform contents or the active row count changes, so the table
-//                          is never re-hashed. The whole view's alone; a pass signs with its scope's revision.
-//   - m_meshRevision     : the mesh draws the mesh and cascade passes rasterize. The whole view's alone, as above.
 //   - m_frameSampledRevision : the heights the height fields' draws are displaced by, a geometry value.
 //   - m_screenSurfaceRegion, m_screenMappingRegion : the screen-surface sampling table and the mapping and bound flag
 //                          each screen is drawn from.
@@ -48,9 +34,7 @@ namespace Puck.SdfVm;
 //   - m_meshIrradianceRevision : each publication of the irradiance volume, whose slots the probe service wrote into
 //                          the table the World set binds; a lighting value too, so only the shading passes gather it
 //                          again. A write the device makes between publications moves nothing a still view stands on.
-// Not covered by any packed span: a screen's image, which its source updates in place behind the same handle. A pass
-// that samples one folds the image's publication into its signature (SdfWorldPasses.ReadSignatureOf); the whole view
-// stands only while each image it samples stands with the publication its latest render sampled (SdfWorldPasses.ReadsStand).
+// SdfWorldPasses.ReadSignatureOf covers the sampled images, their routing and their publications.
 // The pass block's temporal values (jitter, previous view) and the previous transform tables belong to each instance's
 // history, not the tables: SdfWorldPasses.IsUnchanged holds them through SdfTemporalHistory.Stands, by the poses of the
 // instance's own scope (SdfMotionScope.Poses).
@@ -59,9 +43,6 @@ public sealed partial class SdfWorldTables {
     private static readonly int AtmosphereOffset = Marshal.OffsetOf<SdfSkyBlock>(fieldName: nameof(SdfSkyBlock.AirLightCount)).ToInt32();
     private readonly byte[] m_signatureBlock = new byte[SdfFrameBlock.SizeBytes];
 
-    private ulong m_tablesSignature;
-    // The tables' signature without the residency's poses and draw records, which a view's scopes stand for instead.
-    private ulong m_tablesStillSignature;
     private ulong m_geometrySignature;
     // What the shading passes read of the tables besides the lights table and its grid, which m_lightsRevision holds apart,
     // so a pass's identity can be compared with its lights left out (PassSignature's `lightless`).
@@ -83,7 +64,7 @@ public sealed partial class SdfWorldTables {
         SdfWorldPackage.ViewBlendLights, SdfWorldPackage.ViewLightShares,
         SdfWorldPackage.LightCount, SdfWorldPackage.FrameLightCount, SdfWorldPackage.OccluderCount, SdfWorldPackage.OccluderMask, SdfWorldPackage.DirectionalLightMask, SdfWorldPackage.RangedLightMask, SdfWorldPackage.Exposure, SdfWorldPackage.ExposeShare, SdfWorldPackage.AirLight, SdfWorldPackage.MeterLuminance, SdfWorldPackage.MeterLight, SdfWorldPackage.LocalAdaptation, SdfWorldPackage.LocalReflectance, SdfWorldPackage.LocalAdaptationRange, SdfWorldPackage.SkyPeakLuminance, SdfWorldPackage.FlowClock, SdfWorldPackage.WorldLanes, SdfWorldPackage.IndirectSources,
         SdfWorldPackage.IndirectSourceGains, SdfWorldPackage.IndirectApply, SdfWorldPackage.IndirectContact,
-        SdfWorldPackage.ViewsRate, SdfWorldPackage.GridFlags, SdfWorldPackage.GridLineWidth, SdfWorldPackage.GridPlaneY,
+        SdfWorldPackage.ViewsRate, SdfWorldPackage.ViewsRateBounds, SdfWorldPackage.ViewsRateTone, SdfWorldPackage.ViewsRateToe, SdfWorldPackage.GridFlags, SdfWorldPackage.GridLineWidth, SdfWorldPackage.GridPlaneY,
         SdfWorldPackage.GridWorldPitch, SdfWorldPackage.GridWorldOrigin, SdfWorldPackage.GridWorldFrame,
         SdfWorldPackage.GridObjectOrigin, SdfWorldPackage.GridObjectPitch, SdfWorldPackage.GridObjectFrame,
         SdfWorldPackage.GridObjectPatchRadius,
@@ -147,7 +128,6 @@ public sealed partial class SdfWorldTables {
 
         public long Shadows = -1;
 
-        public ulong Whole;
         public ulong Composite;
         public ulong Lighting;
         public ulong Shadow;
@@ -208,7 +188,7 @@ public sealed partial class SdfWorldTables {
         if (!ReferenceEquals(objA: inputs.MaskFrame, objB: frame) || (inputs.MaskEpoch != m_viewInputsEpoch)
             || (BitConverter.SingleToUInt32Bits(value: inputs.MaskExposure) != BitConverter.SingleToUInt32Bits(value: exposure))) {
             SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.LightSelections);
-            var snapshot = frame.Views[index];
+            ref readonly var snapshot = ref frame.ViewAt(index);
             var camera = snapshot.Camera;
             var far = snapshot.FarDistanceOf(sceneDistance: frame.FarDistance);
             inputs.Lights = SdfLightSelection.SelectView(camera: in camera, count: out var count, exposure: exposure, far: far, lights: m_shadedLights, occluders: frame.Occluders, selected: ref inputs.SelectedLights);
@@ -310,7 +290,6 @@ public sealed partial class SdfWorldTables {
         SdfFrameBlock.Write(block: block, frame: frame, height: 0u, selection: selection, tables: (values with { MeshDraws = Math.Min(val1: values.MeshDraws, val2: 1u), MeshEntries = Math.Min(val1: values.MeshEntries, val2: 1u) }), view: clamped, width: 0u);
         SdfFrameBlock.WriteMeshShadows(block: block, cascades: in cascades);
         NoteBlockMoves(block: block, inputs: inputs);
-        inputs.Whole = ProbeHash.Compute(values: block);
 
         var owners = ProbeHash.Create();
 
@@ -389,7 +368,10 @@ public sealed partial class SdfWorldTables {
         lighting.Add(value: m_lightingSignature);
         // Submit records the environment before signatures are read; a sub-code candidate keeps this revision. The screens'
         // emission lights the scopes its changed screens reach instead (NoteEmission), whose lighting revision is folded.
-        lighting.Add(value: unchecked((ulong)m_skyEnvironment.Publication.Renders));
+        lighting.Add(value: SkyEnvironmentTerm);
+        if (m_screenEmission.Publication.Submitted is null) {
+            lighting.Add(value: m_screenEmission.Publication.Renders);
+        }
         lighting.Add(value: unchecked((ulong)scopeLighting));
         lighting.Add(value: m_shadowSignature);
         lighting.Add(value: inputs.Lighting);
@@ -407,6 +389,10 @@ public sealed partial class SdfWorldTables {
 
         geometry.Add(value: m_geometrySignature);
         geometry.Add(value: inputs.Geometry);
+        geometry.Add(value: (ulong)frame.MeshCull);
+        geometry.Add(value: (ulong)frame.MeshDetail);
+        geometry.AddBits(value: frame.Settings.Tolerance.DetailRows);
+        geometry.AddBits(value: frame.ViewAt(view).FarDistance);
         var unmoved = geometry;
 
         geometry.Add(value: unchecked((ulong)motion));
@@ -462,10 +448,10 @@ public sealed partial class SdfWorldTables {
             case SdfWorldPackage.Resolve:
                 hash.Add(value: lighting);
                 if (part == SdfWorldPackage.Resolve) {
-                    hash.AddBits(value: frame.Views[view].UpscaleSharpness);
+                    hash.AddBits(value: frame.ViewAt(view).UpscaleSharpness);
                 }
                 if (part == SdfWorldPackage.Parts.ViewsReflections) {
-                    hash.Add(value: ((uint)(frame.Settings.Reflections?.Steps ?? 0)));
+                    hash.AddBits(value: SdfFrameBlock.ReflectionLeastOf(settings: frame.Settings));
                 }
                 break;
             case SdfWorldPackage.Parts.Sky:
@@ -473,6 +459,12 @@ public sealed partial class SdfWorldTables {
             case SdfWorldPackage.Parts.Composite:
                 hash.Add(value: lighting);
                 hash.Add(value: m_visualSignature);
+                hash.AddBits(value: frame.ViewAt(view).Quality.SkyFieldFraction);
+                if (part == SdfWorldPackage.Parts.Composite) {
+                    AddParticleClock(ref hash, frame);
+                    hash.Add(value: (uint)frame.ViewAt(view).Quality.ParticleLightTexelPixels);
+                    hash.AddBits(value: frame.Exposure.Center);
+                }
                 if (part != SdfWorldPackage.Parts.Sky) {
                     hash.Add(value: inputs.Composite);
                     hash.Add(value: m_fieldViewRevision);
@@ -489,7 +481,7 @@ public sealed partial class SdfWorldTables {
         // The optical tail's own values: the lens's scatter for the pyramid, and for the display pass the sharpen, the
         // fidelity and the world's tone curve as well. Its scene light is an input the graph checks itself.
         if ((part == SdfWorldPackage.Display) || part.StartsWith(comparisonType: StringComparison.Ordinal, value: "bloom-")) {
-            var snapshot = frame.Views[view];
+            ref readonly var snapshot = ref frame.ViewAt(view);
             var bloom = (snapshot.Bloom ?? default);
 
             hash.AddBits(value: bloom.Scatter);
@@ -529,47 +521,10 @@ public sealed partial class SdfWorldTables {
     // map's refresh threshold, publish nothing and move nothing.
     private ulong SkyEnvironmentTerm => unchecked((ulong)(m_skyEnvironment.Publication.Renders + (SkyEnvironmentPublishes ? 1 : 0)));
 
-    /// <summary>Returns the 64-bit signature of what one view renders from in the frame the tables hold: the
-    /// tables' signature (<see cref="UpdateTablesSignature"/>) folded with the view's pass block
-    /// (<see cref="SdfFrameBlock"/>), written with no render extent and with the world's cascade set as the view reads it
-    /// (<see cref="CascadesOf"/>), what it reads of the shared shadow layers (<see cref="SdfWorldShadows.ContentRevisionOf"/>), and
-    /// its separate sky field fraction. A collision would need a
-    /// 64-bit hash clash across two genuinely different input sets — negligible, and still only presentation, never
-    /// simulation.</summary>
-    /// <param name="frame">The frame the tables packed.</param>
-    /// <param name="view">The view's index in <see cref="SdfFrame.Views"/>.</param>
-    /// <returns>The signature.</returns>
-    public ulong ViewSignature(SdfFrame frame, int view) {
-        SdfCadenceWork.ProcessWork.Count(kind: SdfCadenceWork.Signatures);
-        var hash = ProbeHash.Create();
-        var inputs = InputsOf(frame: frame, view: view);
-        var scopes = 0;
-
-        foreach (var scope in m_motionScopes) {
-            if (scope.View != view) { continue; }
-            hash.Add(value: unchecked((ulong)scope.Revision));
-            hash.Add(value: unchecked((ulong)scope.Lighting));
-            scopes++;
-        }
-        hash.Add(value: ((uint)scopes));
-        hash.Add(value: ((scopes > 0) ? m_tablesStillSignature : m_tablesSignature));
-        hash.Add(value: SkyEnvironmentTerm);
-        hash.Add(value: unchecked((ulong)m_screenEmission.Publication.Renders));
-        hash.Add(value: inputs.Whole);
-        hash.Add(value: unchecked((ulong)inputs.Shadows));
-        hash.AddBits(value: frame.Views[view].Quality.SkyFieldFraction);
-        hash.AddBits(value: frame.Views[view].FarDistance);
-        var bloom = frame.Views[view].Bloom;
-
-        hash.AddBits(value: (bloom?.Scatter ?? 0f));
-        hash.AddBits(value: (bloom?.Radius ?? 0f));
-        hash.AddBits(value: (bloom?.Cutoff ?? 0f));
-        hash.Add(value: ((uint)frame.Views[view].BloomQuality));
-        hash.Add(value: ((ulong)frame.MeshCull));
-        hash.Add(value: ((ulong)frame.MeshDetail));
-        hash.Add(value: inputs.Owners);
-
-        return hash.Value;
+    private void AddParticleClock(ref ProbeHash hash, SdfFrame frame) {
+        if (m_particleEmitters.Count == 0) { return; }
+        hash.Add(value: frame.Clock.Whole);
+        hash.Add(value: BitConverter.DoubleToUInt64Bits(value: frame.Clock.Fraction));
     }
 
     private static void AddShadowOwners(ref ProbeHash hash, SdfShadowSlots slots) {
@@ -647,8 +602,6 @@ public sealed partial class SdfWorldTables {
         var handoffs = XxHash3.HashToUInt64(source: MemoryMarshal.AsBytes(span: m_shadowHandoffs.AsSpan(length: m_shadowHandoffCount, start: 0)));
         var screenSurfaces = unchecked((ulong)m_screenSurfaceRegion.ContentRevision);
         var screenMappings = unchecked((ulong)m_screenMappingRegion.ContentRevision);
-        var hash = ProbeHash.Create();
-
         Span<ulong> values = [
             m_programRevision,
             m_decalRevision,
@@ -670,14 +623,6 @@ public sealed partial class SdfWorldTables {
         ];
 
         NoteMoves(values: values);
-        hash.Add(values: MemoryMarshal.AsBytes(span: values));
-        m_tablesSignature = hash.Value;
-        // As a pass signs, the draw count stands as none or some, and the poses and records as the view's scopes.
-        values[2] = 0UL;
-        values[3] = 0UL;
-        values[4] = Math.Min(val1: m_meshDrawCount, val2: 1u);
-        m_tablesStillSignature = ProbeHash.Compute(values: MemoryMarshal.AsBytes(span: values));
-
         var geometry = ProbeHash.Create();
         Span<ulong> geometryValues = [m_programGeometryRevision, m_frameSampledRevision];
 
@@ -697,8 +642,6 @@ public sealed partial class SdfWorldTables {
         lighting.Add(value: handoffs);
         // The views and glass shading gather the irradiance volume, which a publication rewrites behind one binding.
         lighting.Add(value: unchecked((ulong)m_meshIrradianceRevision));
-        // They read the sky environment's map and coefficients behind one binding too (SkyEnvironmentTerm).
-        lighting.Add(value: SkyEnvironmentTerm);
         Span<float> hitSky = [sky.Ambient, sky.Reflection];
 
         lighting.Add(values: MemoryMarshal.AsBytes(span: hitSky));
@@ -751,7 +694,7 @@ public sealed partial class SdfWorldTables {
 
     /// <summary>Returns the signature of what the packed frame's capture wrote that no view's camera decides: the program,
     /// the transforms, the draw records and their count, the sampled values, the media, the lights, the sky and its layers,
-    /// the shadows' hand-offs and the screens' surfaces in the tables, and the frame's flow clock, world lanes, exposure,
+    /// the shadows' hand-offs and the screens' surfaces in the tables, and the frame's flow and particle clocks, world lanes, exposure,
     /// tone and occluders. Two captures with one signature composed the same content; what the residency's upkeep moves
     /// beside a capture (meshes landing, the irradiance volume's publications, the screens' sources and decals) is left
     /// out, and so are the views. Read after <see cref="Pack"/> on the thread that packed.</summary>
@@ -779,6 +722,7 @@ public sealed partial class SdfWorldTables {
 
         hash.Add(values: MemoryMarshal.AsBytes(span: values));
         hash.AddBits(value: SdfFrameBlock.FlowClockOf(frame: frame));
+        AddParticleClock(ref hash, frame);
         hash.AddBits(value: SdfFrameBlock.WorldLanesOf(frame: frame));
         hash.Add(value: unchecked((uint)frame.Exposure.GetHashCode()));
         hash.Add(value: unchecked((uint)frame.Tone.GetHashCode()));

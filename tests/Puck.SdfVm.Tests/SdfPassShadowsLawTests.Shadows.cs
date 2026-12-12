@@ -1,6 +1,7 @@
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
 using Puck.Hosting;
+using Puck.Shaders;
 using Puck.SignedDistance;
 using Puck.Testing;
 using Xunit;
@@ -8,6 +9,38 @@ using Xunit;
 namespace Puck.SdfVm.Tests;
 
 public sealed partial class SdfPassShadowsLawTests : SdfWorldPassesTestBase {
+    [Theory]
+    [InlineData("blocks")]
+    [InlineData("optical")]
+    public void ARefusedShadowAllocationLeavesTheUploadUsableAndRetriesWhenMemoryReturns(string detail) {
+        using var rig = new TemporalRig(views: 1, cadence: true, temporal: true, lights: new SdfLights(), glass: detail == "optical");
+        var refused = 0;
+        rig.DestinationPages = (name, bytes) => {
+            if (name.Detail != detail || name.Part?.StartsWith("shadow-", StringComparison.Ordinal) != true) { return null; }
+            Assert.True(GpuMemoryProvisioning.Deferring);
+            refused++;
+            throw new GpuMemoryRefusedException((long)bytes, "pool", name.Part, byDevice: false);
+        };
+        rig.SourceFrame = rig.SourceFrame with {
+            Lights = SdfEnvironmentFixture.ShadowedDirectional(),
+            ShadowCoverage = new SdfShadowCoverage(Near: 16f, Far: 120f, Casters: 200f),
+            IndirectSources = SdfIndirectSources.None,
+        };
+        rig.Produce();
+        var tables = rig.Selected.Tables!;
+        Assert.True(refused > 0, tables.DescribeShadows());
+        Assert.False(tables.ShadowsStand);
+        Assert.Contains($"memory-waits={refused} ", tables.DescribeShadows(), StringComparison.Ordinal);
+        var before = refused;
+        for (var frame = 0; frame < SdfWorldPackage.ConvergedRenders; frame++) { rig.Produce(); }
+        Assert.True(refused > before);
+        rig.DestinationPages = null;
+        rig.StandConverged();
+        Assert.True(tables.ShadowsStand);
+        Assert.DoesNotContain("/memory-waits", tables.DescribeShadows(), StringComparison.Ordinal);
+        if (detail == "optical") { Assert.Contains("/optical", tables.DescribeShadows(), StringComparison.Ordinal); }
+    }
+
     // Each shadow resolution halves the cascades' texels a side, and a restriction keeps the coarser of two.
     [Fact]
     public void AShadowResolutionHalvesTheTexelsAndARestrictionKeepsTheCoarser() {

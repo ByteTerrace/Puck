@@ -86,7 +86,6 @@ public static class SdfResidencyWork {
     public static readonly WorkKind UnseenEvictionJobs = new(name: "sdf.residency.tiers.unseen-eviction-jobs", unit: "groups", workClass: WorkClass.Pacing);
     /// <summary>Replacement jobs outside display demand that an explicit cache fill asked for.</summary>
     public static readonly WorkKind UnseenFillJobs = new(name: "sdf.residency.tiers.unseen-fill-jobs", unit: "groups", workClass: WorkClass.Pacing);
-    /// <summary>Counts staged mesh demand points from cameras occupying zero pixels in the last composed display.</summary>
     /// <summary>Counts the rows a staging judged because the slot they ride moved.</summary>
     public static readonly WorkKind MotionRows = new(name: "sdf.residency.motion.rows", unit: "rows", workClass: WorkClass.Pacing);
     /// <summary>Counts the moved rigid slots a staging left unplaced: every motion scope was met, and the pose change
@@ -136,8 +135,40 @@ public static class SdfResidencyWork {
     /// own.</summary>
     public static readonly WorkKind MeshFolded = new(name: "sdf.residency.mesh.folded", unit: "commands", workClass: WorkClass.Pacing);
 
+    /// <summary>Counts the prepared frames whose views ran an active shading program on the interpreter, its published unit
+    /// lacking the views kernel of the frame's binning, with the automatic tier selected (<c>world.shaders.tier</c>).</summary>
+    public static readonly WorkKind ShadeInterpretedFrames = new(name: "sdf.residency.shade.interpreted.frames", unit: "frames", workClass: WorkClass.Pacing);
+    /// <summary>Counts those frames' interpreted programs, one a program a frame.</summary>
+    public static readonly WorkKind ShadeInterpretedPrograms = new(name: "sdf.residency.shade.interpreted.programs", unit: "programs", workClass: WorkClass.Pacing);
+    /// <summary>Counts the part of <see cref="ShadeInterpretedPrograms"/> whose program had a published unit before under the
+    /// running kernels: zero while every change of what a frame proves finds a unit that serves it.</summary>
+    public static readonly WorkKind ShadeInterpretedHeld = new(name: "sdf.residency.shade.interpreted.held", unit: "programs", workClass: WorkClass.Pacing);
+    /// <summary>Counts the successors planned: a program's exact unit, building behind a unit that stands in for it (a boot
+    /// unit, or a unit whose variant or kernels the frame no longer asks for exactly).</summary>
+    public static readonly WorkKind ShadeSuccessors = new(name: "sdf.residency.shade.successors", unit: "builds", workClass: WorkClass.Pacing);
+    /// <summary>Counts the reserves planned: a unit without the play proofs its program's exact unit omits
+    /// (<see cref="SdfShadeKernels.PlayProofs"/>), parked once built.</summary>
+    public static readonly WorkKind ShadeReserves = new(name: "sdf.residency.shade.reserves", unit: "builds", workClass: WorkClass.Pacing);
+    /// <summary>Counts the published units dropped because the frame no longer proves an omission they compiled
+    /// (<see cref="SdfShadeKernels.Serves"/>).</summary>
+    public static readonly WorkKind ShadeDropped = new(name: "sdf.residency.shade.dropped", unit: "units", workClass: WorkClass.Pacing);
+    /// <summary>Gets one kind a flag of <see cref="SdfShadeVariant"/>, indexed by the flag's bit
+    /// (<c>sdf.residency.shade.moved.untiled</c> for <see cref="SdfShadeVariant.Untiled"/>): each counts the published units
+    /// whose variant that flag moved, as a successor planned behind a unit that still serves or as a unit dropped.</summary>
+    public static IReadOnlyList<WorkKind> ShadeMoved { get; } = [.. Enum.GetValues<SdfShadeVariant>().Where(predicate: static flag => (flag != SdfShadeVariant.Full))
+        .Select(selector: static flag => new WorkKind(name: $"sdf.residency.shade.moved.{System.Text.Json.JsonNamingPolicy.KebabCaseLower.ConvertName(name: flag.ToString())}", unit: "units", workClass: WorkClass.Pacing))];
+
+    /// <summary>Counts each flag of <paramref name="moved"/> on its <see cref="ShadeMoved"/> kind.</summary>
+    /// <param name="moved">The flags that moved.</param>
+    public static void CountShadeMoved(SdfShadeVariant moved) {
+        for (var bits = (uint)moved; (bits != 0u); bits &= (bits - 1u)) {
+            ProcessWork.Count(kind: ShadeMoved[System.Numerics.BitOperations.TrailingZeroCount(value: bits)]);
+        }
+    }
+
     /// <summary>Gets the process's residency counts.</summary>
     public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.residency", kinds: [Prepared, DemandGroups, DemandBoxes, DemandViews, DemandDue, DemandDueTravel, DemandDueScale, DemandWatched, DemandFramed, DemandSlots, DemandStood, DemandMoved, DemandCopied, DemandChanges, DemandReached, DemandChanged, DemandRebiased, DemandResets, DemandJoinWaits, DemandFramesStood, DressesHeldOver, DemandObservationsHeld, TierGroups, TierDecisions, TierStarts, MotionRows, MotionRowsSpared, MotionReaders, MarkMeshes,
         TierJobsWithoutDemand, UnseenEvictionJobs, UnseenFillJobs, TierStartsWithoutDemand, SightPasses, SightQueries, SightHidden, SightEmpty, SightEmptyDepthBytes, SightEmptyReadbackBytes,
-        SkyDecisions, SkyCandidates, SkySkipped, SkyPublished, SkyHeld, MeshCommands, MeshFolded]);
+        SkyDecisions, SkyCandidates, SkySkipped, SkyPublished, SkyHeld, MeshCommands, MeshFolded,
+        ShadeInterpretedFrames, ShadeInterpretedPrograms, ShadeInterpretedHeld, ShadeSuccessors, ShadeReserves, ShadeDropped, .. ShadeMoved]);
 }

@@ -278,15 +278,17 @@ is open, as a game's window does (pad input does not reset the display's idle
 timer).
 
 The rate follows the display. Automatic pacing (`host.targetHertz: 0`)
-presents on every refresh of whatever signal the display runs, and a signal
-the host cannot read is still paced by its vertical blank. An explicit target
-paces off the swap chain when a whole number of refreshes, at most four,
+presents on every refresh of the active signal. With unknown timing the
+host asks the swap chain to wait one refresh and falls back to a 60 Hz
+timer if the swap chain cannot pace. An explicit target
 reaches it within one percent (30 Hz on a 60 Hz display presents every second
 refresh); the timer then runs at the signal's own rate over that number. Direct3D 12 sets that number as its sync interval; Vulkan's FIFO has
 none, so Vulkan paces off the swap chain only at one refresh a present. The
 timer paces an explicit target no whole number of refreshes reaches, a tearing
-or mailbox present mode, a device without present wait, and an iteration that
-presented nothing. Genlock biases only the timer's deadline.
+or mailbox present mode and a device without present wait. An iteration
+that presents nothing waits at least one fallback period after the work,
+even during a throughput run. This keeps a minimized window servicing
+input and background work. Genlock biases only the timer's deadline.
 
 A display with a verified variable-refresh range (`VariableRefreshSupport.Supported`
 with an advertised range) needs both. While variable refresh is engaged (a
