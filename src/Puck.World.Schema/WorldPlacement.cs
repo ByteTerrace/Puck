@@ -156,10 +156,11 @@ public sealed partial record WorldPrototype(
     public string Hash => (HashRaw ?? CanonicalHash);
 
     /// <summary>Returns whether <paramref name="other"/> differs from this row only in what shading reads: its
-    /// palette's colours and materials, with the palette keeping its length and every slot its glass, and every paint
-    /// reading a placement's instance (<see cref="WorldPlacementInstances.ReadsInstance(Puck.World.Authoring.PalettePaintDocument)"/>)
-    /// as it was, so nothing a simulation, a collider, a contact field, a bake's geometry or a check of the placements
-    /// wearing the row reads differs.</summary>
+    /// palette's colours and materials, with the palette keeping its length and every slot its glass, its text paints
+    /// their number, and every paint reading a placement's instance
+    /// (<see cref="WorldPlacementInstances.ReadsInstance(Puck.World.Authoring.PalettePaintDocument)"/>) as it was, so
+    /// nothing a simulation, a collider, a contact field, a bake's geometry or a check of the placements wearing the row
+    /// (the surface text slots it takes at every instance) reads differs.</summary>
     /// <remarks>Every member but the palette is compared by the bytes of its normalized form, motion included, with the
     /// mesh and identifier, so a row a field edit rebuilt from JSON compares equal to the one it replaced. A document the
     /// normalizer refuses differs. A paint reading an instance binds where a placement shows the row at its instance,
@@ -191,8 +192,15 @@ public sealed partial record WorldPrototype(
             }
         }
 
-        return (InstanceDigest(row: this) == InstanceDigest(row: other));
+        // The surface text slots a world draws are counted over every prototype with the instances showing each, in the
+        // placements partition, so a change in how many text paints a row carries is never the prototype's alone.
+        return ((TextPaints(row: this) == TextPaints(row: other)) && (InstanceDigest(row: this) == InstanceDigest(row: other)));
     }
+
+    // How many text paints a row's palette and attachment entries carry, each of which takes a surface text slot.
+    private static int TextPaints(WorldPrototype row) =>
+        (row.Document.Palette ?? []).Sum(selector: static entry => (entry?.Paints ?? []).Count(predicate: static paint => (paint?.Text is not null))) +
+        (row.Document.PaletteAttach ?? []).Sum(selector: static entry => (entry?.Paints ?? []).Concat(second: (entry?.Define?.Paints ?? [])).Count(predicate: static paint => (paint?.Text is not null)));
 
     // The digest of the paints of a row's palette that read a placement's instance, slot by slot, once per row; zero for
     // a row with none, so two rows reading no instance compare equal without serializing anything.
@@ -259,13 +267,15 @@ public sealed record WorldPlacementMirror(DocumentVector3 Normal, float Offset);
 /// of the row's static transform; the row's position/yaw become its spawn pose. Absent (null) = decoration, the
 /// unchanged furniture behaviour.</summary>
 /// <param name="Kit">The <see cref="WorldKit.Name"/> the bodies move under, authored literally or through a Text state
-/// cell (<c>state.&lt;row&gt;.&lt;key&gt;</c>), which is read as each body is admitted, so a pool shared by several
-/// games stands each body under the kit its game names. Null resolves the creation's own
+/// cell (<c>state.&lt;row&gt;.&lt;key&gt;</c>) every reader reads whole, which is read as each body is admitted (and
+/// as a structural install binds a standing body again), so a pool shared by several games stands each body under the
+/// kit its game names. Null resolves the creation's own
 /// <see cref="Puck.World.Authoring.CreationBehaviorDocument.Locomotion"/> token AS a kit name — a creation declaring "swim"
 /// inhabits the world's kit row named "swim". Neither resolving is a loud rejection naming every kit the world
-/// declares; a cell naming no kit when a body is admitted admits no body.</param>
+/// declares; a write that leaves the cell naming no kit is refused where a written binding is judged, and a body is
+/// admitted only while the cell names a declared kit.</param>
 /// <param name="Look">The <see cref="WorldLook.Name"/> the bodies wear, authored literally or through a Text state cell
-/// read as each body is admitted, as <paramref name="Kit"/> is; or null to wear an implicit creation look on this
+/// read as <paramref name="Kit"/>'s is, under the same rules; or null to wear an implicit creation look on this
 /// placement's own <c>PrototypeId</c>.</param>
 /// <param name="Source">The live, idle, or named producer source the bodies wake on.</param>
 /// <param name="Count">How many bodies: an authored literal, or a live cell reference naming an Int

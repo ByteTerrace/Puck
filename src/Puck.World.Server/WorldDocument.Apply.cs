@@ -1213,8 +1213,11 @@ public sealed partial class WorldDocument {
         Host.ContinueValueDisclosure(after: m_definition, before: previous);
         m_pendingStateDelivery = true;
 
+        // The consumers read the definition the arena sync bound to the live arena (m_definition), never the parameter,
+        // whose document values hold the values it was resolved with: an inhabit's kit or look a cell names is read
+        // live as a body is admitted.
         ReconcileStateConsumers(
-            definition: definition,
+            definition: m_definition,
             driveGate: driveGate,
             fields: true,
             inhabit: true
