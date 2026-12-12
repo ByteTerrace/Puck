@@ -26,6 +26,7 @@
 // `chess.move 0 11 27`, `klondike.deal 0`, `sudoku.move 0 1 7`, `crazy-eights.play 0 1 38`, `hearts.play 0 1 27`,
 // `go.move 0 1 180`.
 import "../standard/game-station-set"
+import "../standard/contexts/tabletop"
 import "../standard/inter"
 import "../standard/games/chess/station"
 import "../standard/games/cards/klondike-station"
@@ -136,6 +137,7 @@ template gameStationRoom(
   ]
 
   interText()
+  bindingOverlays [tabletopControls()]
 
   placements {
     placement "floor" {

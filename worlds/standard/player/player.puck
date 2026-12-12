@@ -3,7 +3,7 @@
 // module and expanding `player` with that avatar's contract once:
 //
 //   import "../standard/player/player"
-//   import "avatars/moth/contract"
+//   import "avatars/moth/moth"
 //   player(avatar: mothAvatar)
 //
 // Three contracts meet here, and the module reads nothing of an avatar but them:
@@ -16,7 +16,8 @@
 //            body itself). What it looks like is its own creation, its look row the avatar module's; what it grants
 //            (thrusters a jetpack, gloves a climb) is its action list. Every suit carries a worn screen slot.
 //   avatar   a body form, the suits it owns, the one it is born wearing, the body register that holds the worn suit,
-//            and the companion's place beside it. `playerAvatar` builds one.
+//            the companion's place beside it, and an optional template that builds its creations from the menu's
+//            companion kinds. `playerAvatar` builds one.
 //
 // What the module authors from them: the body registers every listed action uses, declared once; one kit per form; the
 // kit and look selection by the worn-suit register, so a rule, a replay or the console that writes the register moves
@@ -92,13 +93,14 @@ function playerForm(
 
 // One avatar, as the contract above describes it. `worn` is the value of the suit a body is born wearing (0, its own
 // body, when it owns none); `companion` the companion's offset from the body when it arrives, metres in its frame.
-function playerAvatar(name, body, suits = [], worn = null, companion = null) = {
+function playerAvatar(name, body, suits = [], worn = null, companion = null, creations = null) = {
   name: name
   body: body
   suits: suits
   worn: ((worn == null) ? ((length(suits) > 0) ? suits[0].value : 0) : worn)
   forms: concat([body], suits)
   companion: ((companion == null) ? [-1.2, (body.height * 0.9), 1] : companion)
+  creations: creations
 }
 
 // The form an avatar's body is born in.
@@ -230,6 +232,10 @@ template player(
   if companions != null {
     menuPlay(kinds: companions)
     companionRoster(kinds: companions, granted: granted)
+  }
+  if avatar.creations != null {
+    let creations = avatar.creations
+    creations(companions)
   }
 
   let worn = wornForm(avatar)

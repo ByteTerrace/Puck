@@ -522,12 +522,7 @@ Release run. What remains:
   `StatePace` minting names (`Append`, `Qualify`) with no site in the reversal table; and
   `PrinterTriviaTests.AShippedSourceRoundTripsByteIdentical` fails for `standard/game-station.puck`,
   `standard/games/chess/station.puck`, `standard/games/cards/poker-station.puck` and `crazy-eights-station.puck`.
-- **Game test worlds:** `worlds/debug/dominoes-tests.puck` "four computers play a match to the target score" diverges
-  on reproduction at tick 32 (`RuleLatch`, a determinism defect), and its "draw when stuck" and "playing last tile"
-  verdicts fail (`dominoHandPoints` reads 3 for 20); `snake-station-tests` "two quick turns inside one tick" reads
-  `snakeHeading1[0]` 2 for 0; the hidden-ranks disclosure fixture's swapped variant buffers two edits of
-  `hiddenRanksRank1Of0` in one tick and runs INVALID (fence its steps or write one row);
-  `WorldSkyInspectorLawTests.InspectorSkyIsTheLightingEchoAndIncludesAirAndHeldTimelineWithoutSteadyAllocation`
+- `WorldSkyInspectorLawTests.InspectorSkyIsTheLightingEchoAndIncludesAirAndHeldTimelineWithoutSteadyAllocation`
   allocates 512 bytes or more in every window, alone too.
 
 ### Verification debts
@@ -2712,10 +2707,6 @@ lifecycle lows as one pass.
 - [low] Checkpoint validation (`WorldPopulation.ValidateCheckpoint`) does not bound a strike's owner
   (`WorldStrikeOwner`) by the capacity and the slot's recorded generation, so a corrupted checkpoint can name a future
   occupant.
-- [low] The Moth's body glass names the standard's companions (`worlds/gallery/avatars/moth/body.puck`,
-  `wornScreenGlass(..., companionKinds, ...)`), so a world seating her through `player()` with other companions, or
-  none, is refused on menu rows. The glass reads the player's kinds, or `player()` refuses a worn-screen avatar without
-  a menu.
 
 - [low · unconfirmed] A field lattice's travel resistance may go stale when
   lattices reinstall without the population rebuilding.
