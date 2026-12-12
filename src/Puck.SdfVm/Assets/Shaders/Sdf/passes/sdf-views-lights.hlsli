@@ -62,7 +62,11 @@ static const uint SdfViewsTiledLights = SDF_VIEWS_UNTILED_LIGHTS;
 
 // Whether the view's pixels walk their tiles' light lists (sdfViewsTileLights): only a table past SdfViewsTiledLights.
 bool sdfViewsTilesLights() {
+#if defined(SDF_SHADE_UNTILED)
+    return false;
+#else
     return (worldLightCount() > SdfViewsTiledLights);
+#endif
 }
 
 #if defined(SDF_VIEWS_BINNED)

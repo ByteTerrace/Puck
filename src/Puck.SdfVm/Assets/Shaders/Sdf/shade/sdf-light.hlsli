@@ -518,8 +518,8 @@ uint4 sdfClusterNarrowOccluders(uint lane, uint4 viewOccluders,
 // Which lights a walk visits (sdfLightNext): the directional lights, or every other kind. A shading walk visits its list
 // twice, its directional lights and then the rest, so the state only one side reads (a directional's cascade lanes and
 // transmission, a ranged light's analytic occluders) is not live while the other side's light is evaluated: in one walk
-// over every kind, both were live at once where the views and glass kernels' registers peak. The sums a walk adds into
-// do not depend on the order it visits its lights in.
+// over every kind, both were live at once where the views and glass kernels' registers peak. Keep both the side
+// order and the order within each list. The accumulators are floating point.
 static const uint SdfLightSidesDirectional = 0u;
 static const uint SdfLightSidesRanged = 1u;
 // One side's walk of a list: for the view's selection (`direct`), the set bits `bits` of word `word` of the side's mask,
@@ -549,6 +549,44 @@ SdfLightWalk sdfLightWalkStart(SdfLightList list, uint sides) {
     walk.bits = (and((list.direct != 0u), (sdfLightMaskWords() > 0u)) ? sdfLightMaskWord(sides, 0u) : 0u);
     return walk;
 }
+uint sdfLightTakeBit(inout uint bits) {
+    uint index = firstbitlow(bits);
+
+    bits &= (bits - 1u);
+    return index;
+}
+#if defined(SDF_VIEWS_BINNED)
+// The view chooses its shared lights in side order, then by increasing bit within each side.
+uint sdfLightSelectedRank(uint index, uint sides) {
+    uint bit = (1u << (index & 31u));
+    uint preceding = (bit - 1u);
+    uint directional = passGroup.directionalLightMask.x;
+    uint before = ((sides == SdfLightSidesDirectional) ? (preceding & directional) : (preceding | directional));
+    uint mask = passGroup.viewLightShares;
+
+    return (((mask & bit) != 0u) ? (1u + countbits(mask & before)) : 0u);
+}
+#endif
+SdfLightSource sdfLightSourceOf(uint index, SdfLight record, uint rank) {
+    SdfLightSource light;
+    bool face = (record.Kind == SDF_LIGHT_FACE);
+
+    light.kind = record.Kind;
+    // A face's colour is its mean luminance (sdfFaceLight); its facing is the record's unit axis.
+    light.color = (face ? sdfFaceLight(record) : record.Color);
+    light.weight = record.Weight;
+    light.position = sdfLightPlace(record);
+    light.param = record.Param;
+    light.facing = (face ? record.SpotAxis : float3(0.0, 0.0, 0.0));
+    light.index = (int)index;
+#if defined(SDF_VIEWS_BINNED)
+    light.shareRank = rank;
+#endif
+    light.record = record;
+    sdfWorkLights++;
+    sdfWorkFaceLights += (face ? 1u : 0u);
+    return light;
+}
 // The walk's next light of `sides` in `light`, or false once every light in the list is visited. A light of the view's
 // selection is of its mask's side, so it takes no kind test; a list entry is tested. Each pass of the loop clears a bit
 // of the selection, steps to its next mask word, or takes a list entry, so the loop ends after at most the selection's
@@ -563,11 +601,11 @@ bool sdfLightNext(inout SdfLightWalk walk, out SdfLightSource light, uint sides)
     [loop]
     for (;;) {
         uint index = 0u;
+        uint rank = 0u;
         bool selected = (walk.bits != 0u);
 
         if (selected) {
-            index = ((walk.word * 32u) + firstbitlow(walk.bits));
-            walk.bits &= (walk.bits - 1u);
+            index = ((walk.word * 32u) + sdfLightTakeBit(walk.bits));
         } else if ((walk.word + 1u) < maskWords) {
             walk.word++;
             walk.bits = sdfLightMaskWord(sides, walk.word);
@@ -580,7 +618,7 @@ bool sdfLightNext(inout SdfLightWalk walk, out SdfLightSource light, uint sides)
                 bool ranked = ((entry & SdfLightRanked) != 0u);
 
                 index = (ranked ? (entry & 0xFFFFu) : entry);
-                light.shareRank = (ranked ? ((entry >> 16u) & 15u) : 0u);
+                rank = (ranked ? ((entry >> 16u) & 15u) : 0u);
             }
 #elif defined(SDF_CLUSTER_LIGHTS_BUFFER)
             if (walk.direct == 0u) { index = SDF_CLUSTER_LIGHTS_BUFFER[walk.cursor]; }
@@ -594,37 +632,17 @@ bool sdfLightNext(inout SdfLightWalk walk, out SdfLightSource light, uint sides)
         }
 
         SdfLight record = sdfLights[index];
-        bool face = (record.Kind == SDF_LIGHT_FACE);
-        bool directional = (record.Kind == SDF_LIGHT_DIRECTIONAL);
 
-        if (!selected && ((sides == SdfLightSidesDirectional) != directional)) {
+        if (!selected && ((sides == SdfLightSidesDirectional) != (record.Kind == SDF_LIGHT_DIRECTIONAL))) {
             continue;
         }
-        light.kind = record.Kind;
-        // A face's colour is its mean luminance (sdfFaceLight); its facing is the record's unit axis.
-        light.color = (face ? sdfFaceLight(record) : record.Color);
-        light.weight = record.Weight;
-        light.position = sdfLightPlace(record);
-        light.param = record.Param;
-        light.facing = (face ? record.SpotAxis : float3(0.0, 0.0, 0.0));
-        light.index = (int)index;
 #if defined(SDF_VIEWS_BINNED)
         if (walk.direct != 0u) {
-            uint bit = (1u << (index & 31u));
-            uint preceding = (bit - 1u);
-            uint directionalMask = passGroup.directionalLightMask.x;
-            uint before = ((sides == SdfLightSidesDirectional) ? (preceding & directionalMask) : (preceding | directionalMask));
-            uint mask = passGroup.viewLightShares;
-
             // Only an unpooled tile of a large view lacks ranks in its selection.
-            light.shareRank = ((tableCount > SDF_VIEWS_UNTILED_LIGHTS) ? ~0u :
-                (((mask & bit) != 0u) ? (1u + countbits(mask & before)) : 0u));
+            rank = ((tableCount > SDF_VIEWS_UNTILED_LIGHTS) ? ~0u : sdfLightSelectedRank(index, sides));
         }
 #endif
-        light.record = record;
-        sdfWorkLights++;
-        sdfWorkFaceLights += (face ? 1u : 0u);
-
+        light = sdfLightSourceOf(index, record, rank);
         return true;
     }
 }

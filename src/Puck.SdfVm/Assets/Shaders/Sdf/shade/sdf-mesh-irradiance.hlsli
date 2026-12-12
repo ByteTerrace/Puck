@@ -374,17 +374,19 @@ struct SdfMeshProbes {
     // only by the surfaces they measured.
     bool measured;
     bool remainderMeasured;
+#if defined(SDF_VIEWS_BINNED)
+    // Binned views retain only the masked mix and its two bases. Cube and light readers derive
+    // the four corners at the read. Glass has a sparse record table and keeps explicit slots.
+    uint mix;
+    uint baseRecord;
+    uint tileShares;
+#else
     // The views probe slots the probe lookup resolved, for a views pixel (sdfViewsProbesAt), whose struct holds no cage
     // and no corner weight: up to four slots, each one more than the buffer index of its first word (zero for none), the
     // words between a slot's successive words, and each slot's share of the pixel's blend, which sum to one.
     uint4 slots;
     uint slotStride;
     float4 slotWeights;
-#if defined(SDF_VIEWS_BINNED)
-    // Only these three words reach the light walk. The cube readers above it consume the expanded slots.
-    uint mix;
-    uint baseRecord;
-    uint tileShares;
 #endif
 };
 
@@ -541,13 +543,14 @@ SdfMeshProbes sdfMeshProbesNone() {
     probes.share = 0.0;
     probes.measured = false;
     probes.remainderMeasured = false;
-    probes.slots = uint4(0u, 0u, 0u, 0u);
-    probes.slotStride = 0u;
-    probes.slotWeights = float4(0.0, 0.0, 0.0, 0.0);
 #if defined(SDF_VIEWS_BINNED)
     probes.mix = 0u;
     probes.baseRecord = 0u;
     probes.tileShares = 0u;
+#else
+    probes.slots = uint4(0u, 0u, 0u, 0u);
+    probes.slotStride = 0u;
+    probes.slotWeights = float4(0.0, 0.0, 0.0, 0.0);
 #endif
     [unroll] for (uint corner = 0u; (corner < 16u); corner++) {
         probes.weight[corner] = 0.0;

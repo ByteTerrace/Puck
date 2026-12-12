@@ -437,14 +437,8 @@ float4 sdfViewsMixWeights(uint mix) {
     return float4(float(mix & 0x7Fu), float((mix >> 7u) & 0x7Fu), float((mix >> 14u) & 0x7Fu), float((mix >> 21u) & 0x7Fu));
 }
 
-// The probes a views pixel shades with, as its mix names them: the slots of the representatives about it, each with its
-// share of the blend, or its cell's extra alone; none for a pixel that does not read the volume (sdfViewsProbesWanted)
-// and none where no slot it names answers. A slot whose gather no probe answered leaves the blend, so a pixel beside an
-// unmeasured cell reads the measured ones about it. The struct carries only the slots and their shares (and a share of
-// one where any answers); it holds no cage and no corner weight, and every reader below reads the slots' words. Where
-// any answers, each of the four slots names a slot that can be read, a slot of no share repeating one of the pixel's
-// own, so a reader reads all four with no branch between its loads (a branch on each slot's share runs the slots one
-// after another wherever the wave's lanes differ).
+// Ignore corners whose gather found no answer. A binned pixel retains the four masked integer
+// weights. The sparse table of a glass view requires an explicit address for each surviving corner.
 SdfMeshProbes sdfViewsProbesAt(SdfPixel p) {
     SdfMeshProbes probes = sdfMeshProbesNone();
 
@@ -475,13 +469,14 @@ SdfMeshProbes sdfViewsProbesAt(SdfPixel p) {
         }
         if ((state & 0xFFFFu) != 0u) {
             probes.share = 1.0;
-            probes.slots = (slot.first + 1u).xxxx;
-            probes.slotStride = slot.stride;
-            probes.slotWeights.x = 1.0;
 #if defined(SDF_VIEWS_BINNED)
             // A zero weight word identifies a single slot. Keep its actual stride even when the pool was full.
             probes.baseRecord = slot.first;
             probes.mix = ((slot.stride == 1u) ? SdfViewsProbeMixExtra : 0u);
+#else
+            probes.slots = (slot.first + 1u).xxxx;
+            probes.slotStride = slot.stride;
+            probes.slotWeights.x = 1.0;
 #endif
         }
         return probes;
@@ -489,7 +484,9 @@ SdfMeshProbes sdfViewsProbesAt(SdfPixel p) {
 
     float2 fraction;
     int2 base = sdfViewsProbeMixBase(p.pixel, fraction);
+#if !defined(SDF_VIEWS_BINNED)
     uint4 slots;
+#endif
     int2 last = (int2(sdfViewsProbeCells()) - 1);
 
     // The lookup gives a share only to a cell inside the view that holds a representative. Each corner's state is read,
@@ -503,19 +500,14 @@ SdfMeshProbes sdfViewsProbesAt(SdfPixel p) {
         if (!held || ((SDF_CHECKED(sdfViewsProbeRecordBuffer, sdfViewsProbeWord(record, SdfViewsProbeStateWord), SdfGlassSiteProbeRecordRead) & 0xFFFFu) == 0u)) {
             mix &= ~(0x7Fu << (7u * corner));
         }
+#if !defined(SDF_VIEWS_BINNED)
         slots[corner] = (record + 1u);
+#endif
     }
 
-    float4 weights = sdfViewsMixWeights(mix);
-    float total = dot(weights, float4(1.0, 1.0, 1.0, 1.0));
-
-    if (total > 0.0) {
-        uint answering = ((weights.x > 0.0) ? 0u : ((weights.y > 0.0) ? 1u : ((weights.z > 0.0) ? 2u : 3u)));
-        uint answeringSlot = puckComponent(slots, answering);
-
+    // Seven-bit weights are nonnegative, so a positive sum is exactly a nonempty weight field.
+    if ((mix & 0x0FFFFFFFu) != 0u) {
         probes.share = 1.0;
-        probes.slots = uint4(((weights.x > 0.0) ? slots.x : answeringSlot), ((weights.y > 0.0) ? slots.y : answeringSlot),
-            ((weights.z > 0.0) ? slots.z : answeringSlot), ((weights.w > 0.0) ? slots.w : answeringSlot));
 #if defined(SDF_VIEWS_BINNED)
         // The four nonnegative seven-bit integers survive masking exactly. The high nibble names
         // the top left corner in the 4x4 tile ring. Its other corners are always +1, +4 and +5.
@@ -526,9 +518,17 @@ SdfMeshProbes sdfViewsProbesAt(SdfPixel p) {
         // A base on the top or left edge may wrap. Only positive corners address memory, and
         // sdfProbeServing gives those exclusively to representatives inside the view.
         probes.baseRecord = sdfViewsProbeRecord(uint2(base), p.viewIndex);
-#endif
+#else
+        float4 weights = sdfViewsMixWeights(mix);
+        float total = dot(weights, float4(1.0, 1.0, 1.0, 1.0));
+        uint answering = ((weights.x > 0.0) ? 0u : ((weights.y > 0.0) ? 1u : ((weights.z > 0.0) ? 2u : 3u)));
+        uint answeringSlot = puckComponent(slots, answering);
+
+        probes.slots = uint4(((weights.x > 0.0) ? slots.x : answeringSlot), ((weights.y > 0.0) ? slots.y : answeringSlot),
+            ((weights.z > 0.0) ? slots.z : answeringSlot), ((weights.w > 0.0) ? slots.w : answeringSlot));
         probes.slotStride = sdfViewsProbePlane();
         probes.slotWeights = (weights / total);
+#endif
     }
 #endif
     return probes;
@@ -591,19 +591,31 @@ uint sdfViewsShareRank(uint4 ids, uint lightIndex) {
 }
 #endif
 #if defined(SDF_VIEWS_BINNED)
+float4 sdfViewsBlendWeights(uint mix) {
+    float4 weights = sdfViewsMixWeights(((mix & 0x0FFFFFFFu) == 0u) ? 1u : mix);
+
+    return (weights / dot(weights, float4(1.0, 1.0, 1.0, 1.0)));
+}
+uint sdfViewsBlendStride(uint mix) {
+    return ((mix == SdfViewsProbeMixExtra) ? 1u : sdfViewsProbePlane());
+}
+uint sdfViewsBlendRecord(uint baseRecord, uint slot) {
+    return (baseRecord + (slot & 1u) + ((slot >> 1u) * sdfViewsProbeCells().x));
+}
 float sdfViewsLightVisibility(SdfMeshProbes probes, uint lightIndex, uint rank) {
     uint mix = probes.mix;
     bool single = ((mix & 0x0FFFFFFFu) == 0u);
-    float4 weights = sdfViewsMixWeights(single ? 1u : mix);
-    weights /= dot(weights, float4(1.0, 1.0, 1.0, 1.0));
+    float4 weights = sdfViewsBlendWeights(mix);
     float share = 0.0;
 #if !defined(SDF_VIEWS_OMIT_LIGHT_TILES)
-    if (!single && (rank == ~0u)) {
+#if !defined(SDF_SHADE_UNTILED)
+    [branch] if (!single && (rank == ~0u)) {
         uint first = probes.tileShares;
         uint4 ids = uint4(sdfShadeTiles[first], sdfShadeTiles[first + 1u], sdfShadeTiles[first + 2u], sdfShadeTiles[first + 3u]);
 
         rank = sdfViewsShareRank(ids, lightIndex);
     }
+#endif
     if (!single && (rank != 0u)) {
         uint pair = ((rank - 1u) >> 1u);
         uint shift = (16u * ((rank - 1u) & 1u));
@@ -621,13 +633,13 @@ float sdfViewsLightVisibility(SdfMeshProbes probes, uint lightIndex, uint rank) 
 #endif
     // One lookup body on both targets. A zero corner used to repeat a live slot with weight zero.
     sdfWorkSlotFallbacks++;
-    uint stride = ((single && (mix != 0u)) ? 1u : sdfViewsProbePlane());
+    uint stride = sdfViewsBlendStride(mix);
 
     [loop] for (uint slot = 0u; (slot < (single ? 1u : 4u)); slot++) {
         float weight = puckComponent(weights, slot);
 
         if (weight > 0.0) {
-            uint record = (probes.baseRecord + (slot & 1u) + ((slot >> 1u) * sdfViewsProbeCells().x));
+            uint record = sdfViewsBlendRecord(probes.baseRecord, slot);
 
             share += (weight * sdfViewsSlotLightVisibility(record, stride, lightIndex, slot));
         }
@@ -646,6 +658,7 @@ float sdfViewsLightVisibility(SdfMeshProbes probes, uint lightIndex) {
     return share;
 }
 #endif
+#if !defined(SDF_VIEWS_BINNED)
 bool sdfViewsSlotRefIsMeasured(uint slotRef) {
     return ((slotRef != SdfViewsSlotNone) && (slotRef < SdfViewsSlotUnmeasured));
 }
@@ -751,41 +764,70 @@ float sdfViewsPixelLeastReceived(SdfPixel p) {
 
     return (sdfMeshAnswers(probes) ? sdfViewsSlotLeastReceived((probes.slots.x - 1u), probes.slotStride) : 0.0);
 }
+#endif
+
+// Cube readers issue all four loads together. Repeat the first answering slot on a zero-weight
+// corner so an edge or a pool slot can never cause a speculative read outside the view.
+void sdfViewsCubeSlots(SdfMeshProbes probes, out uint4 records, out uint stride, out float4 weights) {
+#if defined(SDF_VIEWS_BINNED)
+    uint mix = probes.mix;
+    uint fields = (mix & 0x0FFFFFFFu);
+    uint answering = firstbitlow((fields != 0u) ? fields : 1u) / 7u;
+
+    weights = sdfViewsBlendWeights(mix);
+    stride = sdfViewsBlendStride(mix);
+    [unroll] for (uint slot = 0u; slot < 4u; slot++) {
+        records[slot] = sdfViewsBlendRecord(probes.baseRecord, ((weights[slot] > 0.0) ? slot : answering));
+    }
+#else
+    records = (probes.slots - 1u);
+    stride = probes.slotStride;
+    weights = probes.slotWeights;
+#endif
+}
 
 // One of a pixel's slots' two six-face colour cubes, whose first word is `word`, about a direction: each axis's face
 // toward the direction (sdfMeshCubeFace), weighted by the direction's squared component, as sdfMeshCubeRead weighs a
 // probe's, the slots blended by their shares.
 float3 sdfViewsCubeAt(SdfMeshProbes probes, uint word, float3 direction) {
+    uint4 records;
+    uint stride;
+    float4 weights;
+    sdfViewsCubeSlots(probes, records, stride, weights);
     float3 squared = (direction * direction);
     uint3 faces = uint3(sdfMeshCubeFace(direction, 0u), sdfMeshCubeFace(direction, 1u), sdfMeshCubeFace(direction, 2u));
     float3 value = 0.0;
 
     [unroll] for (uint slot = 0u; (slot < 4u); slot++) {
-        uint first = ((probes.slots[slot] - 1u) + (word * probes.slotStride));
+        uint first = (records[slot] + (word * stride));
         float3 cube = 0.0;
 
         [unroll] for (uint axis = 0u; (axis < 3u); axis++) {
-            cube += (squared[axis] * puckUnpackSharedExponent(SDF_CHECKED(sdfViewsProbeRecordBuffer, (first + (faces[axis] * probes.slotStride)), SdfGlassSiteProbeSlotRead)));
+            cube += (squared[axis] * puckUnpackSharedExponent(SDF_CHECKED(sdfViewsProbeRecordBuffer, (first + (faces[axis] * stride)), SdfGlassSiteProbeSlotRead)));
         }
-        value += (probes.slotWeights[slot] * cube);
+        value += (weights[slot] * cube);
     }
     return value;
 }
 // A pixel's slots' sky share about a direction, from each one's two words of UNORM10 faces.
 float sdfViewsSkyShareAt(SdfMeshProbes probes, float3 direction) {
+    uint4 records;
+    uint stride;
+    float4 weights;
+    sdfViewsCubeSlots(probes, records, stride, weights);
     float3 squared = (direction * direction);
     uint3 faces = uint3(sdfMeshCubeFace(direction, 0u), sdfMeshCubeFace(direction, 1u), sdfMeshCubeFace(direction, 2u));
     float sky = 0.0;
 
     [unroll] for (uint slot = 0u; (slot < 4u); slot++) {
-        uint first = ((probes.slots[slot] - 1u) + (SdfViewsProbeSkyWord * probes.slotStride));
-        uint2 words = uint2(SDF_CHECKED(sdfViewsProbeRecordBuffer, first, SdfGlassSiteProbeSlotRead), SDF_CHECKED(sdfViewsProbeRecordBuffer, (first + probes.slotStride), SdfGlassSiteProbeSlotRead));
+        uint first = (records[slot] + (SdfViewsProbeSkyWord * stride));
+        uint2 words = uint2(SDF_CHECKED(sdfViewsProbeRecordBuffer, first, SdfGlassSiteProbeSlotRead), SDF_CHECKED(sdfViewsProbeRecordBuffer, (first + stride), SdfGlassSiteProbeSlotRead));
         float share = 0.0;
 
         [unroll] for (uint axis = 0u; (axis < 3u); axis++) {
             share += (squared[axis] * (float((((faces[axis] < 3u) ? words.x : words.y) >> (10u * (faces[axis] % 3u))) & 0x3FFu) / 1023.0));
         }
-        sky += (probes.slotWeights[slot] * share);
+        sky += (weights[slot] * share);
     }
     return sky;
 }

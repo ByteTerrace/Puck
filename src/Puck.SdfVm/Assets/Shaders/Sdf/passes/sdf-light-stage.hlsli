@@ -216,7 +216,9 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             sdfViewsSurfaceShadows(p, s);
 #if defined(SDF_VIEWS_BINNED)
             lights = sdfViewsTileLights(p, true, true, surfacePoint, s.t);
+#if !defined(SDF_SHADE_UNTILED)
             uint lightRun = sdfViewsTileRun(p, lights);
+#endif
 #else
             uint lightRun = lights.offset;
 #endif
@@ -369,6 +371,16 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
             // list, so the walk and the lights it reads are the wave's, never a lane's.
             SDF_SHADE_LIGHT_SIDES
             for (uint sides = SdfLightSidesDirectional; sides <= SdfLightSidesRanged; sides++) {
+#if defined(SDF_SHADE_UNTILED)
+                // Every lane walks the same word. Tile masks still narrow analytic occluders above.
+                uint bits = sdfLightMaskWord(sides, 0u);
+                [loop]
+                while (bits != 0u) {
+                    uint index = sdfLightTakeBit(bits);
+
+                    light = sdfLightSourceOf(index, sdfLights[index], sdfLightSelectedRank(index, sides));
+                    if (!sdfLightOnSide(light, sides)) continue;
+#else
                 SdfLightVisits visits = sdfLightVisitsStart(lights, lightRun);
 
                 [loop]
@@ -378,6 +390,7 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
                     [loop]
                     while (sdfLightNext(walk, light, sides)) {
                         if (!sdfLightOnSide(light, sides) || !sdfLightVisitTakes(visits, walk, light)) continue;
+#endif
                         SdfLightResponse response = sdfShadeLightPhase(shadeBinding, shadeStamp, shadeCarry, light, shadeSurface);
 
                         lit += response.diffuse;
@@ -385,8 +398,10 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
                         specular += response.specular;
                         attenuation *= response.attenuation;
                         linework = max(linework, response.linework);
+#if !defined(SDF_SHADE_UNTILED)
                     }
                     if (sdfLightVisitsDone(visits)) break;
+#endif
                 }
             }
 #endif
