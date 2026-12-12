@@ -522,8 +522,11 @@ presentation float:
   share is its form factor, Quilez's sphere occlusion with Lagarde and de
   Rousiers' horizon clip; a capsule's is the sphere's at the axis point nearest
   the surface; a box's sums Lambert's polygon formula over the faces the surface
-  sees (Quilez's box occlusion, unclipped by the horizon). It multiplies the
-  screen-space estimate in those terms only, never a light's visibility.
+  sees (Quilez's box occlusion, unclipped by the horizon), each face taken
+  across its plane over a band of the receiver's pixel footprint, so a receiver
+  lying in a face's plane (a floor under a box that rests on it) reads half that
+  face wherever its hit lands. It multiplies the screen-space estimate in those
+  terms only, never a light's visibility.
 - It casts a **soft shadow toward each ranged light**: a point or spot light, a
   tube (toward the segment's nearest point), a screen and an emitter face
   (toward the face's centre, as a disc of its area). The shadow is the light's

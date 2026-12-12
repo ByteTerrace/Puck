@@ -234,7 +234,7 @@ float3 sdfLightStage(SdfPixel p, SdfSurfaceSample s, SdfMeshHit meshHit, float3 
 #if defined(SDF_VIEWS_OMIT_LIGHTS)
             float analyticOcclusion = 1.0;
 #else
-            float analyticOcclusion = sdfOccludersAmbient(lights.occluders, surfacePoint, normal, s.frameSlot);
+            float analyticOcclusion = sdfOccludersAmbient(lights.occluders, surfacePoint, normal, s.frameSlot, (p.pixelFootprint * s.t));
 #endif
             float ambientLight = (ambientOcclusion * analyticOcclusion);
 
