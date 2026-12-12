@@ -111,6 +111,7 @@ public sealed class StateCatalog {
     private readonly int[][] m_containingZones;
     private readonly int[][] m_dependentRows;
     private readonly int[][] m_nestedClocks;
+    private readonly int[][] m_advanceChains;
     private readonly int[][] m_derivedRows;
     private readonly EffectiveBehavior[] m_defaultBehaviors;
     private readonly Dictionary<CellName, EffectiveBehavior>?[] m_cellBehaviors;
@@ -184,10 +185,13 @@ public sealed class StateCatalog {
             key: row.EffectiveDomain is StateDomain.KeysOf keysOf ? keysOf.Row : row.Name) ?? []).ToArray();
         m_dependentRows = rows.Select(row => frozenDependents.GetValueOrDefault(key: row.Name) ?? []).ToArray();
         var nestedByParent = new Dictionary<int, List<int>>();
+        var parents = new int[rows.Length];
         for (var ordinal = 0; ordinal < rows.Length; ordinal++) {
+            parents[ordinal] = -1;
             if ((m_defaultBehaviors[ordinal].Advance?.By is not { } parent) ||
                 !TryResolve(lane: StateLane.Document, name: parent, handle: out var parentHandle) ||
                 (parentHandle.Ordinal == ordinal)) { continue; }
+            parents[ordinal] = parentHandle.Ordinal;
             if (!nestedByParent.TryGetValue(key: parentHandle.Ordinal, value: out var children)) {
                 children = [];
                 nestedByParent.Add(key: parentHandle.Ordinal, value: children);
@@ -195,8 +199,10 @@ public sealed class StateCatalog {
             children.Add(item: ordinal);
         }
         m_nestedClocks = new int[rows.Length][];
+        m_advanceChains = new int[rows.Length][];
         for (var ordinal = 0; ordinal < rows.Length; ordinal++) {
             m_nestedClocks[ordinal] = (nestedByParent.TryGetValue(key: ordinal, value: out var children) ? children.ToArray() : []);
+            m_advanceChains[ordinal] = AdvanceChainOf(ordinal: ordinal, parents: parents);
         }
         var derivedBySource = new Dictionary<int, List<int>>();
         for (var ordinal = 0; ordinal < rows.Length; ordinal++) {
@@ -306,6 +312,44 @@ public sealed class StateCatalog {
     /// <param name="rowOrdinal">The parent row's catalog ordinal.</param>
     /// <returns>The nested rows in declaration order, or an empty list.</returns>
     public ReadOnlySpan<int> NestedClocks(int rowOrdinal) => RowsOf(table: m_nestedClocks, rowOrdinal: rowOrdinal);
+    /// <summary>Gets the ordinals of every row whose line a read of the supplied row follows: its slot's advance parent
+    /// (<see cref="StateAdvance.By"/>), that parent's parent, and so on, nearest first, as far as a read follows
+    /// (<see cref="StateAdvance.MaxNestingDepth"/>) and never past a row the chain already holds. A nested row's value, and
+    /// the base and epoch it settles to whenever an ancestor's line moves, are functions of these rows' lines, so a
+    /// reader of the row reads each of them: it is the one dependency closure a disclosure question, a presentation's
+    /// read set and a delivery's invalidation follow. Declarations alone decide; the inverse of
+    /// <see cref="NestedClocks"/>.</summary>
+    /// <param name="rowOrdinal">The row's catalog ordinal.</param>
+    /// <returns>The ancestor rows, nearest first, or an empty list for a row whose advance is not nested.</returns>
+    public ReadOnlySpan<int> AdvanceChain(int rowOrdinal) => RowsOf(table: m_advanceChains, rowOrdinal: rowOrdinal);
+    /// <summary>Adds to a set of document row names the name of every row whose line a read of a named row follows
+    /// (<see cref="AdvanceChain"/>), so the set is closed under it. A name the catalog does not hold as a document row
+    /// adds nothing.</summary>
+    /// <param name="rows">The row names, extended in place.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="rows"/> is <see langword="null"/>.</exception>
+    public void AddAdvanceChains(ISet<string> rows) {
+        ArgumentNullException.ThrowIfNull(argument: rows);
+
+        List<string>? parents = null;
+
+        foreach (var name in rows) {
+            if (!TryResolve(lane: StateLane.Document, name: name, handle: out var handle)) { continue; }
+            foreach (var parent in AdvanceChain(rowOrdinal: handle.Ordinal)) { (parents ??= []).Add(item: m_rows[parent].Name.Value); }
+        }
+        // Each chain holds every ancestor of its row, so one pass closes the set.
+        foreach (var parent in (parents ?? [])) { _ = rows.Add(item: parent); }
+    }
+    // A row's ancestors through its parents' table, nearest first: bounded by the depth a read follows and stopped at a
+    // row already met, which only a cycle the validator refuses can reach.
+    private static int[] AdvanceChainOf(int ordinal, int[] parents) {
+        if (parents[ordinal] < 0) { return []; }
+        var chain = new List<int>();
+
+        for (var link = parents[ordinal]; (link >= 0) && (link != ordinal) && (chain.Count < StateAdvance.MaxNestingDepth) && !chain.Contains(item: link); link = parents[link]) {
+            chain.Add(item: link);
+        }
+        return [.. chain];
+    }
     /// <summary>Gets the ordinals of every row the arena recomputes when the supplied row changes: each board derived
     /// from it as its token or code row (<see cref="StateRowShape.Inverse"/>). A write to the row can change a cell of
     /// each, so they belong to the write's footprint wherever a reader asks what a write can move. Declarations alone

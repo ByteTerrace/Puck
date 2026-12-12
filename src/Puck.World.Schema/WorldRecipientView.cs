@@ -180,12 +180,17 @@ public sealed partial class WorldRecipientView(Func<WorldDefinition> definition,
         }
         return true;
     }
-    // Whether no audience on the row's path follows another row's members, which a transient cannot track as they move.
+    // Whether no audience on the row's path, or on the path of a row whose line its value reads, follows another row's
+    // members, which a transient cannot track as they move.
     private bool ReadsUnderStableAudience(int row) {
         var arena = Arena;
-        if (arena.Rows[row].Visibility?.ReadersFrom is not null) { return false; }
-        foreach (var zone in arena.Catalog.ContainingZones(row)) {
-            if (arena.Rows[zone].Visibility?.ReadersFrom is not null) { return false; }
+        var chain = arena.Catalog.AdvanceChain(row);
+        for (var link = -1; link < chain.Length; link++) {
+            var source = ((link < 0) ? row : chain[link]);
+            if (arena.Rows[source].Visibility?.ReadersFrom is not null) { return false; }
+            foreach (var zone in arena.Catalog.ContainingZones(source)) {
+                if (arena.Rows[zone].Visibility?.ReadersFrom is not null) { return false; }
+            }
         }
         return true;
     }
@@ -211,8 +216,9 @@ public sealed partial class WorldRecipientView(Func<WorldDefinition> definition,
         (Arena.Rows[row].HostOwned || Arena.Rows[row].Visibility is not null || Arena.DeclaresCellVisibility(row) || ZoneRestricted(row) ||
         images.Presented(Source).Contains(Arena.Rows[row].Name.Value)));
     // Whether nothing on the row's path can withhold a member from the recipient, whatever its ceiling carries of the row:
-    // a delivery cursor holds such a row whole, so a row that stops crossing (a zone removed from a row nobody presents)
-    // is no loss. At a replica it answers as ReadsWhole does.
+    // a delivery cursor holds such a row whole, as the keys it was delivered (none for a row Includes leaves out), so a
+    // row that stops crossing (a zone removed from a row nobody presents) is no loss. At a replica it answers as
+    // ReadsWhole does.
     internal bool HoldsWhole(int row) => Observes && Observer.ReadsWhole(row);
     // Whether a zone containing the row declares a policy of its own or per cell, so that membership can withhold the
     // row's members.

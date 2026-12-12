@@ -491,4 +491,104 @@ public sealed class DeliveryReviewLawTests {
         Assert.Equal(1L, cursor.Sequence);
         Assert.Equal(before, WorldProjection.SerializeCompact(feed.Held!));
     }
+
+    /// <summary>A presentation stream holds only what its recipient was delivered: no keys of a row its presentation never
+    /// carried. Restricting such a row is hidden throughout, so the next visible delivery after it is a plain delta in the
+    /// same generation, whether or not the row held cells, as in a world where the install never happened.</summary>
+    [Fact]
+    public void RestrictingARowAPresentationNeverCarriedCutsNothing() {
+        var stash = new WorldStateRow(Name: CellName.Parse("stash"), Kind: CellKind.Int, Domain: StateDomain.Keys.Instance,
+            Cells: [new StateCell(CellName.Parse("k"), CellValue.Int(1))]);
+        using var fixture = Fixtures.FreshServer(Fixtures.BuildDocument() with {
+            Admission = [Admission(WorldDisclosureTier.Presentation)],
+            StateRaw = new WorldStateSection(World: [Row(secret: false), stash]),
+        });
+        var view = View(fixture, new WorldDisclosureImages(), WorldDisclosureTier.Presentation);
+        var feed = new WorldProjectionFeed(Principal.Seat(1));
+        var cursor = new WorldDeliveryCursor();
+        Assert.Equal(WorldProjectionDeliveryKind.Document, feed.Compose(view, cursor).Kind);
+        // The recipient (seat2) is not among the restricted row's readers.
+        fixture.Server.EnqueueMutation(new WorldMutation.UpsertStateRow(Principal.Console, stash with { Visibility = new StateVisibility(Readers: ["seat1"]) }));
+        fixture.Step();
+        Assert.Equal(WorldProjectionDeliveryKind.None, feed.Compose(view, cursor).Kind);
+        fixture.Server.EnqueueMutation(new WorldMutation.UpsertStateCell(Principal.Console, "hand", "pub", 9, WorldDocumentWriteKind.Set));
+        fixture.Step();
+        Assert.Equal(WorldProjectionDeliveryKind.Delta, feed.Compose(view, cursor).Kind);
+        Assert.False(cursor.CutOwed);
+        Assert.Equal(0L, cursor.Generation);
+        Assert.Equal(2L, cursor.Sequence);
+    }
+
+    private static WorldStateRow Clock(string name, string? by = null, StateVisibility? visibility = null) => new(
+        Name: CellName.Parse(name), Kind: CellKind.Fixed, Visibility: visibility,
+        Advance: new StateAdvance(PerSecondNumerator: 1L, PerSecondDenominator: 1L, By: by),
+        Cells: [new StateCell(WorldStateRow.SlotKey, CellValue.Fixed(0))]);
+    private static WorldDefinition KeyedOn(WorldStateRow[] rows, string row) => Fixtures.BuildDocument() with {
+        Admission = [Admission(WorldDisclosureTier.Replica)],
+        StateRaw = new WorldStateSection(World: rows),
+        TimelineRaw = new WorldTimelineSection(Clocks: [new WorldClock(Name: "day", State: row)]),
+        RenderRaw = new WorldRenderDefaults(Atmosphere: new WorldRenderAtmosphere(Fog: new WorldRenderFog(
+            Density: new BindableScalar(keys: new WorldKeyTrack<BindableScalar>(clock: "day", keys: [
+                new WorldKey<BindableScalar>(At: 0, Value: 0, Ease: WorldEase.Linear), new WorldKey<BindableScalar>(At: 0.5, Value: 0.1f, Ease: WorldEase.Linear)]))))),
+    };
+
+    /// <summary>A nested row's value, and the base it settles to whenever its parent's line moves, are readings of its
+    /// parent: a recipient its parent withholds from reads the nested row as withheld everywhere, in its replica cells,
+    /// its scene's sharing and a clock keyed on it, while a reader of the whole chain reads all of it.</summary>
+    [Fact]
+    public void ARowNestedOnAWithheldParentIsWithheldWithIt() {
+        // seat1 reads the parent; the recipient, seat2, does not.
+        var document = KeyedOn([Clock("secretRate", visibility: new StateVisibility(Readers: ["seat1"])), Clock("publicPhase", by: "secretRate")], "publicPhase");
+        using var fixture = Fixtures.FreshServer(document);
+        Assert.Contains("secretRate", WorldSceneInputs.Rows(fixture.Server.Definition));
+        WorldRecipientView ViewOf(Principal principal, WorldDisclosureTier tier) => new(() => fixture.Server.Definition, () => fixture.Server.Arena,
+            principal, tier, () => true, new WorldDisclosureImages(), fixture.Server.AuthorityIdentity, () => fixture.Server.DeliveryTime);
+
+        var withheld = ViewOf(Principal.Seat(1), WorldDisclosureTier.Replica);
+        Assert.False(withheld.ReadsWhole("publicPhase"));
+        Assert.False(withheld.Discloses("publicPhase", null));
+        Assert.True(Assert.IsType<WorldWithheldRow>(withheld.Withheld("publicPhase")).WholeRow);
+        Assert.Empty(withheld.Definition.State.Single(row => row.Name.Value == "publicPhase").Cells ?? []);
+        Assert.False(withheld.ReadsSceneInputsWhole);
+        Assert.Throws<WorldDisclosureException>(() => ViewOf(Principal.Seat(1), WorldDisclosureTier.Presentation).Project());
+
+        var reader = ViewOf(Principal.Seat(0), WorldDisclosureTier.Replica);
+        Assert.True(reader.ReadsWhole("publicPhase"));
+        Assert.True(reader.ReadsSceneInputsWhole);
+        Assert.NotNull(ViewOf(Principal.Seat(0), WorldDisclosureTier.Presentation).Project()!.Timeline);
+    }
+
+    /// <summary>A feed composing from the authority's document, with no cursor, numbers and seals what it delivers as a
+    /// cursor's feed does: a revision that moved over unchanged content sends nothing, and an anchor step carries the seal
+    /// of what its recipient holds once it applies.</summary>
+    [Fact]
+    public void AFeedWithoutACursorSendsNoProvenanceAloneAndSealsItsSteps() {
+        using var fixture = Fixtures.FreshServer(KeyedOn([Clock("phase")], "phase"));
+        var feed = new WorldProjectionFeed(Principal.Seat(1));
+        var hold = new WorldProjectionHold();
+        var whole = feed.Compose(fixture.Server.Definition, "boot", 1, fixture.Server.Arena, fixture.Server.DeliveryTime);
+        Assert.Equal(WorldProjectionDeliveryKind.Document, whole.Kind);
+        Assert.True(hold.TryHold(whole.Payload, out _, out var reason), reason);
+        Assert.Equal(WorldProjectionDeliveryKind.None, feed.Compose(fixture.Server.Definition, "boot", 2, fixture.Server.Arena, fixture.Server.DeliveryTime).Kind);
+        fixture.Server.EnqueueMutation(new WorldMutation.UpsertStateCell(Principal.Console, "phase", WorldStateRow.SlotKey.Value, 16384, WorldDocumentWriteKind.Set));
+        fixture.Step();
+        var time = fixture.Server.DeliveryTime;
+        var step = feed.Step(fixture.Server.Definition, time.Tick, time.EngineTick, fixture.Server.Arena);
+        Assert.Equal(WorldProjectionDeliveryKind.Delta, step.Kind);
+        Assert.True(hold.TryApply(step.Payload, out _, out _, out _, out var refusal), refusal);
+        Assert.Equal(WorldProjectionParts.None, hold.Audit());
+        Assert.Equal(WorldProjection.SerializeCompact(feed.Held!), WorldProjection.SerializeCompact(hold.Projection!));
+    }
+
+    /// <summary>A row that crosses a projection by its own policy crosses with the rows its advance nests on, so its
+    /// reader evaluates it as the authority does, even when the only other reader of its parent is a state clock.</summary>
+    [Fact]
+    public void ARestrictedNestedRowCrossesWithItsParent() {
+        var document = KeyedOn([Clock("dayBase"), Clock("secretTimer", by: "dayBase", visibility: new StateVisibility(Readers: ["seat2"]))], "dayBase");
+        using var fixture = Fixtures.FreshServer(document);
+        var view = View(fixture, new WorldDisclosureImages(), WorldDisclosureTier.Presentation);
+        var observed = view.Project()!.Observations!.Select(row => row.Name).ToArray();
+        Assert.Contains("secretTimer", observed);
+        Assert.Contains("dayBase", observed);
+    }
 }
