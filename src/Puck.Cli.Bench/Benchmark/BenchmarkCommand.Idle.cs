@@ -178,7 +178,7 @@ public static partial class BenchmarkCommand {
                 }
             }
             reading["setup"] = setup;
-            if (windowed && (WaitForSettled(budget: budget, live: session, print: print.Write, settle: TimeSpan.FromSeconds(seconds: DefaultSettleSeconds)) is { } unsettled)) {
+            if (windowed && (session.WaitForSettled(settle: TimeSpan.FromSeconds(seconds: DefaultSettleSeconds), progress: line => print.Write($"{Verb}: {line}\n")) is { } unsettled)) {
                 print.WriteLine($"{IdleVerb}: {unsettled}; taking a partial reading");
             }
 
@@ -282,7 +282,7 @@ public static partial class BenchmarkCommand {
     // iteration, and the trace read last. The first window's mark answers what it recorded, the world reference every
     // edit is judged against.
     private static JsonObject TakeWindow(SweepWorld live, string name, ref JsonObject? reference, Func<SweepWorld, JsonObject, IdleTrace?> hold) {
-        var window = new JsonObject { ["name"] = name, ["settledAtStart"] = ParseSettledStamp(answer: live.Run("world.benchmark settled", 30)) };
+        var window = new JsonObject { ["name"] = name, ["settledAtStart"] = live.Settledness() };
 
         // A tick window an earlier reader left open would refuse the one this window opens.
         _ = live.Run("host.frames ticks end", 30);
@@ -322,7 +322,7 @@ public static partial class BenchmarkCommand {
         if (trace is not null) {
             window["allocations"] = trace.Read();
         }
-        window["settledAtEnd"] = ParseSettledStamp(answer: live.Run("world.benchmark settled", 30));
+        window["settledAtEnd"] = live.Settledness();
 
         return window;
     }

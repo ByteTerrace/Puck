@@ -2504,8 +2504,9 @@ puck look worlds/debug/labs/highland.puck --attach <process id> --cameras highla
 ```
 
 - **What it does at each camera.** It frames the camera (`view.override layout <name>`), waits for the bakes to stand
-  at their demanded detail (`world.wait residency`, up to `--settle` seconds, 1 to 600, 90 by default) and takes a settled
-  capture. The World keeps the last camera's view.
+  at their demanded detail (`world.wait residency`) and then for the World's own work to settle (`world.benchmark
+  settled work`: bakes landed, shaders specialized, lighting converged), both within `--settle` seconds (1 to 600, 90 by
+  default), and takes a settled capture. The World keeps the last camera's view.
 - **The cameras.** Every fixed camera the document authors, in order, or those `--cameras` names. A world that
   imports the standard also holds its character cameras, so a place usually names its own.
 - **What it writes** into `--output` (`look` by default): `<camera>.png` for each still; `sheet.png`, the stills
@@ -2515,7 +2516,9 @@ puck look worlds/debug/labs/highland.puck --attach <process id> --cameras highla
 - **What it prints** for each still: its tile on the sheets; its mean luma (Rec. 709 weights over the display-encoded
   channels); the share of its pixels in each of five equal value bands, dark to light; its three strongest hues among
   twelve named ones, each with its share of the pixels and its mean saturation (pixels under 0.15 saturation count
-  toward no hue); whether its bakes settled; and the capture's own answer. A scene with one band holding most of its
+  toward no hue); whether its bakes settled; the World's settled stamp (`settled`, or `partial(...)` naming what still
+  moved when the wait ended, such as a relight behind its age bound, which no wait clears); and the capture's own
+  answer. A scene with one band holding most of its
   pixels has no value structure, and a palette is read from the hue line as numbers.
 - **`--here`** looks through the view the World already shows, in place of the fixed cameras, and writes `here.png`.
 - **`--reference`** measures each view against its reference, the same view rendered with no tolerance, and says
@@ -2523,7 +2526,11 @@ puck look worlds/debug/labs/highland.puck --attach <process id> --cameras highla
   ([the decision](../decisions/rendering.md#quality-is-a-tolerance-against-the-reference-image)). It reads the
   tolerance from `world.tolerance`, holds the simulation (`world.rate pause`), takes the still, reads four
   frames as the display shows them, turns the reference on (`world.tolerance reference on`), takes it twice, turns it
-  off again and takes the still a second time; the first capture after each change is thrown away. A reading whose two
+  off again and takes the still a second time. Each change waits as a camera does, since turning the reference on or
+  off moves what the tolerance decides (the rows a bake keeps, the light cell, the taps), so the World bakes and
+  relights after it, and the first capture after each change is
+  thrown away. A `taken under` line names the settled stamp of the still, the reference, the second still and the
+  presented frames, so a reading taken while the lighting still converged says so. A reading whose two
   stills disagree on more than 3 % of the picture is taken again, up to four times, and one that still disagrees
   after the fourth says `NO VERDICT`. The view keeps its own exposure: a pinned exposure adapts nothing locally and so
   shows another picture, and a meter that travels during a reading shows as the two stills disagreeing. It prints a `settled` line for

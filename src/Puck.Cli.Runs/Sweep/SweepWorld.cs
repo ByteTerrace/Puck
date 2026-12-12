@@ -1,5 +1,6 @@
 using System.Globalization;
 
+using Puck.Abstractions.Counting;
 using Puck.Hosting;
 using Puck.Networking;
 
@@ -194,6 +195,63 @@ public sealed class SweepWorld : IDisposable {
             return null;
         }
     }
+    /// <summary>The line that answers the World's one settled-state stamp, everything a reading waits on included.</summary>
+    public const string SettledQuery = "world.benchmark settled";
+    /// <summary>The line that answers the stamp for the World's own work alone, leaving out the GPU clock and the
+    /// device's own state: what a paused World settles before a measured run arms.</summary>
+    public const string SettledWorkQuery = "world.benchmark settled work";
+
+    /// <summary>Reads the World's settled-state stamp once.</summary>
+    /// <param name="query">The line that answers it: <see cref="SettledQuery"/> or <see cref="SettledWorkQuery"/>.</param>
+    /// <returns><c>settled</c>, <c>partial(&lt;what is still moving&gt;)</c>, or <see cref="MeasurementState.Unknown"/>
+    /// when the World gave no stamp.</returns>
+    public string Settledness(string query = SettledQuery) => StampOf(answer: Run(script: query, timeoutSeconds: 30));
+
+    /// <summary>Holds until the World's settled-state stamp reads settled, asking once a second.</summary>
+    /// <param name="settle">The longest the hold may take.</param>
+    /// <param name="progress">Told what still moves every fifteen seconds of the hold, and when it ends settled;
+    /// <see langword="null"/> to tell nothing.</param>
+    /// <param name="query">The line that answers the stamp: <see cref="SettledQuery"/> or
+    /// <see cref="SettledWorkQuery"/>.</param>
+    /// <returns><see langword="null"/> once the stamp reads settled; otherwise why not, naming the last stamp read and
+    /// the refusal or budget that ended the hold.</returns>
+    public string? WaitForSettled(TimeSpan settle, Action<string>? progress = null, string query = SettledQuery) {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var told = TimeSpan.Zero;
+        var read = MeasurementState.Unknown;
+        string? failure = null;
+
+        while (!m_budget.Expired && (clock.Elapsed < settle)) {
+            var answer = Run(script: query, timeoutSeconds: Math.Min(val1: 30, val2: (int)Math.Ceiling(a: (settle - clock.Elapsed).TotalSeconds)));
+
+            (read, failure) = (answer.Ok ? (StampOf(answer: answer), null) : (read, answer.Output));
+            if ((read == MeasurementState.Settled) && (clock.Elapsed < settle) && !m_budget.Expired) {
+                progress?.Invoke(obj: string.Create(provider: CultureInfo.InvariantCulture, handler: $"World reported settled ({query}) after {clock.Elapsed.TotalSeconds:0} s"));
+                return null;
+            }
+            if ((clock.Elapsed - told) >= SettleProgressInterval) {
+                told = clock.Elapsed;
+                progress?.Invoke(obj: $"settling: {read}");
+            }
+            _ = m_budget.Token.WaitHandle.WaitOne(timeout: SettlePollInterval);
+        }
+
+        return string.Create(provider: CultureInfo.InvariantCulture, handler: $"the World did not settle after {clock.Elapsed.TotalSeconds:0} s ({read}){(((failure ?? m_budget.Reason) is { } reason) ? $"; {reason}" : "")}");
+    }
+
+    private static readonly TimeSpan SettlePollInterval = TimeSpan.FromSeconds(seconds: 1);
+    private static readonly TimeSpan SettleProgressInterval = TimeSpan.FromSeconds(seconds: 15);
+
+    // Reads the stamp from its answer, "[world.benchmark: <stamp>]".
+    private static string StampOf(SweepAnswer answer) {
+        const string Prefix = "[world.benchmark: ";
+        var text = answer.Output.Trim();
+
+        return ((answer.Ok && text.StartsWith(value: Prefix, comparisonType: StringComparison.Ordinal) && text.EndsWith(value: ']'))
+            ? text[Prefix.Length..^1]
+            : MeasurementState.Unknown);
+    }
+
     /// <summary>Stops a World the sweep booted, sending <c>quit</c> and killing it when it does not exit in time, and
     /// releases its GPU lease; closes only the attachment of a World it attached to. It runs whatever the budget
     /// says, so a timeout or an interrupt still ends the World in order.</summary>
