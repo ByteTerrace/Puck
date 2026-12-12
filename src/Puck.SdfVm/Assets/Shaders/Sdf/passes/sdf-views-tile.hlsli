@@ -4,7 +4,7 @@
 // is dead before the next begins:
 //
 // - the edge search (sdfViewsSearchEdges): the tile of the group's pixels with the search's reach of apron on every side,
-//   four words an entry, then the line masks the seeding writes and the word saying whether any pair seeded;
+//   four words an entry, then the line masks, a flag for any seed and one row result per interior column;
 // - the filter (sdfViewsFilter): the window its 4x4 taps read, the group's pixels with two before and one after,
 //   as positions with occlusion, normals, and K and tint words;
 // - the light lists (sdfViewsTileLights): the near and far cluster lists, which an unsplit kernel's light walk reads to
@@ -35,7 +35,8 @@ static bool sdfViewsTileActive = true;
 #define SDF_VIEWS_EDGE_MASKS ((2u * SDF_VIEWS_EDGE_TILE_EDGE) * SDF_VIEWS_EDGE_WORDS)
 #define SDF_VIEWS_EDGE_MASK_BASE (SDF_VIEWS_EDGE_ENTRY_WORDS * SDF_VIEWS_EDGE_TILE_ENTRIES)
 #define SDF_VIEWS_EDGE_SEEDED_WORD (SDF_VIEWS_EDGE_MASK_BASE + SDF_VIEWS_EDGE_MASKS)
-#define SDF_VIEWS_EDGE_PHASE_WORDS (SDF_VIEWS_EDGE_SEEDED_WORD + 1u)
+#define SDF_VIEWS_EDGE_ROWS_BASE (SDF_VIEWS_EDGE_SEEDED_WORD + 1u)
+#define SDF_VIEWS_EDGE_PHASE_WORDS (SDF_VIEWS_EDGE_ROWS_BASE + (SDF_VIEWS_EDGE_TILE_EDGE * SDF_VISIBILITY_GROUP_EDGE))
 // The seeding gives each lane a run of one column's entries, the tile's columns across the group's lanes.
 #define SDF_VIEWS_EDGE_SEED_ROWS (SDF_VIEWS_EDGE_TILE_ENTRIES / SDF_VIEWS_TILE_LANES)
 #if ((SDF_VIEWS_TILE_LANES % SDF_VIEWS_EDGE_TILE_EDGE) != 0) || ((SDF_VIEWS_EDGE_TILE_ENTRIES % SDF_VIEWS_TILE_LANES) != 0)

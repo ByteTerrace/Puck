@@ -255,112 +255,90 @@ void sdfViewsEdgeMark(uint strip, uint pair, uint classes) {
     InterlockedOr(sdfViewsTile[base + SdfEdgeAny], bit);
 }
 
-// One line of the tile from position `at`, ahead or behind: for each class (occlusion, crease, object, material) the
-// steps to the nearest pair that stops its search, SDF_EDGE_REACH where none is nearer, and whether that pair is
-// a seed of the class this side of it draws. A search never crosses an occlusion or an object boundary, so a pixel
-// measures to edges on its own surface alone, and each side of a boundary draws its own half of the line.
-void sdfViewsEdgeLine(uint strip, uint at, bool ahead, out uint4 steps, out bool4 seeded, out uint4 pairs) {
+// Each class stops at the first boundary it cannot cross. Only a seed on this side
+// draws. Pack the nearer seed's step above its pair index, preferring ahead on ties.
+#if SDF_VIEWS_EDGE_TILE_EDGE > 16 || SDF_EDGE_REACH > 15
+#error A line result holds the step and pair in one byte and a tile entry in one byte.
+#endif
+uint4 sdfViewsEdgeLine(uint strip, uint at, out uint4 ahead, out uint4 behind) {
     uint depthFirst = sdfViewsEdgeMask(strip, SdfEdgeDepthFirst);
     uint depthSecond = sdfViewsEdgeMask(strip, SdfEdgeDepthSecond);
     uint crease = sdfViewsEdgeMask(strip, SdfEdgeCrease);
     uint object = sdfViewsEdgeMask(strip, SdfEdgeObject);
     uint material = sdfViewsEdgeMask(strip, SdfEdgeMaterial);
-    uint surface = ((depthFirst | depthSecond) | object);
-    uint4 stops = uint4((depthFirst | depthSecond), (surface | crease), surface, (surface | material));
-    // Ahead the pixel is on the pair's first side, behind on its second.
-    uint4 seeds = uint4((ahead ? depthFirst : depthSecond), crease, object, material);
+    uint depth = depthFirst | depthSecond;
+    uint surface = depth | object;
+    uint4 stops = uint4(depth, surface | crease, surface, surface | material);
+    uint4 front = uint4(depthFirst, crease, object, material);
+    uint4 back = uint4(depthSecond, crease, object, material);
+    uint4 nearest;
 
-    [unroll]
-    for (uint c = 0u; (c < 4u); c++) {
-        uint mask = (ahead ? (stops[c] >> at) : (stops[c] & ((1u << at) - 1u)));
-        uint step = ((mask == 0u) ? SDF_EDGE_REACH : min((ahead ? (uint)firstbitlow(mask) : ((at - 1u) - (uint)firstbithigh(mask))), SDF_EDGE_REACH));
-        uint pair = ((ahead ? (at + step) : ((at - 1u) - step)) & 31u);
+    [unroll] for (uint c = 0u; c < 4u; c++) {
+        uint left = stops[c] & ((1u << at) - 1u);
+        uint right = stops[c] >> at;
+        ahead[c] = min((uint)firstbitlow(right), SDF_EDGE_REACH);
+        behind[c] = left == 0u ? SDF_EDGE_REACH : min(at - 1u - (uint)firstbithigh(left), SDF_EDGE_REACH);
+        uint a = at + ahead[c];
+        uint b = (at - 1u - behind[c]) & 15u;
+        uint forward = ((front[c] >> a) & 1u) != 0u ? ahead[c] : SDF_EDGE_REACH;
+        uint backward = ((back[c] >> b) & 1u) != 0u ? behind[c] : SDF_EDGE_REACH;
+        nearest[c] = min(forward, backward) == SDF_EDGE_REACH ? ((SDF_EDGE_REACH << 4u) | at)
+            : (forward <= backward ? ((forward << 4u) | a) : ((backward << 4u) | b));
+    }
+    return nearest;
+}
 
-        steps[c] = step;
-        pairs[c] = pair;
-        seeded[c] = ((step < SDF_EDGE_REACH) && (((seeds[c] >> pair) & 1u) != 0u));
+// A column's pixels reach the same horizontal pairs on a given row. They differ
+// only in whether they reach that row and how far it lies from the pixel.
+void sdfViewsEdgeRows(uint first) {
+    uint column = first % SDF_VISIBILITY_GROUP_EDGE;
+    [unroll] for (uint base = 0u; base < SDF_VIEWS_EDGE_TILE_EDGE; base += SDF_VISIBILITY_GROUP_EDGE) {
+        uint row = base + first / SDF_VISIBILITY_GROUP_EDGE;
+        if (row > 0u && row + 1u < SDF_VIEWS_EDGE_TILE_EDGE) {
+            uint word = 0xFFFFFFFFu;
+            if (sdfViewsEdgeMask(row, SdfEdgeAny) != 0u) {
+                uint4 ahead, behind;
+                uint4 seeds = sdfViewsEdgeLine(row, column + SDF_EDGE_REACH, ahead, behind);
+                word = seeds.x | (seeds.y << 8u) | (seeds.z << 16u) | (seeds.w << 24u);
+            }
+            sdfViewsTile[SDF_VIEWS_EDGE_ROWS_BASE + row * SDF_VISIBILITY_GROUP_EDGE + column] = word;
+        }
     }
 }
-// The pixel's edges from the tile's seeds, as their record word: each class's nearest seed the pixel reaches down its
-// own column and then along a row, at the pair's midpoint, in render pixels; a tile with no seed searches nothing.
-// Every bound is the reach and none is the tile's, so a pixel reads the same edges whichever tile holds it.
+
+// A midpoint's squared distance is step*(step+1) + offset² + 1/4. Drop the
+// common quarter while comparing. The low nine bits break ties by column before
+// row, then by ascending row, and retain the first entry for clearance and turn.
 uint sdfViewsEdgesWord(SdfPixel p) {
-    if (sdfViewsTile[SDF_VIEWS_EDGE_SEEDED_WORD] == 0u) {
-        return SdfViewsEdgesNone;
-    }
+    uint2 lane = p.pixel % SDF_VISIBILITY_GROUP_EDGE;
+    uint2 at = lane + SDF_EDGE_REACH;
+    uint4 up, down;
+    uint4 vertical = sdfViewsEdgeLine(SDF_VIEWS_EDGE_TILE_EDGE + at.x, at.y, up, down);
+    uint4 step = vertical >> 4u;
+    uint4 best = ((step * (step + 1u)) << 9u) | ((vertical & 15u) * SDF_VIEWS_EDGE_TILE_EDGE + at.x);
 
-    uint2 lane = (p.pixel % SDF_VISIBILITY_GROUP_EDGE);
-    uint2 at = (lane + SDF_EDGE_REACH);
-    uint entry = ((at.y * SDF_VIEWS_EDGE_TILE_EDGE) + at.x);
-    float reach = float(SDF_EDGE_REACH * SDF_EDGE_REACH);
-    float4 nearest = float4(1.0e6, 1.0e6, 1.0e6, 1.0e6);
-    // The occlusion's and the crease's two entries.
-    uint2 occluded = uint2(entry, entry);
-    uint2 creased = uint2(entry, entry);
-    uint4 up;
-    uint4 down;
-    uint4 steps;
-    uint4 pairs;
-    bool4 seeded;
-    uint c;
-
-    sdfViewsEdgeLine((SDF_VIEWS_EDGE_TILE_EDGE + at.x), at.y, true, up, seeded, pairs);
-    [unroll]
-    for (c = 0u; (c < 4u); c++) {
-        float d = ((float(up[c]) + 0.5) * (float(up[c]) + 0.5));
-
-        if (seeded[c] && (d < nearest[c])) {
-            nearest[c] = d;
-            if (c == 0u) { occluded = uint2(((pairs[c] * SDF_VIEWS_EDGE_TILE_EDGE) + at.x), (((pairs[c] + 1u) * SDF_VIEWS_EDGE_TILE_EDGE) + at.x)); }
-            if (c == 1u) { creased = uint2(((pairs[c] * SDF_VIEWS_EDGE_TILE_EDGE) + at.x), (((pairs[c] + 1u) * SDF_VIEWS_EDGE_TILE_EDGE) + at.x)); }
-        }
-    }
-    sdfViewsEdgeLine((SDF_VIEWS_EDGE_TILE_EDGE + at.x), at.y, false, down, seeded, pairs);
-    [unroll]
-    for (c = 0u; (c < 4u); c++) {
-        float d = ((float(down[c]) + 0.5) * (float(down[c]) + 0.5));
-
-        if (seeded[c] && (d < nearest[c])) {
-            nearest[c] = d;
-            if (c == 0u) { occluded = uint2(((pairs[c] * SDF_VIEWS_EDGE_TILE_EDGE) + at.x), (((pairs[c] + 1u) * SDF_VIEWS_EDGE_TILE_EDGE) + at.x)); }
-            if (c == 1u) { creased = uint2(((pairs[c] * SDF_VIEWS_EDGE_TILE_EDGE) + at.x), (((pairs[c] + 1u) * SDF_VIEWS_EDGE_TILE_EDGE) + at.x)); }
-        }
-    }
-
-    [loop]
-    for (int offset = (1 - (int)SDF_EDGE_REACH); (offset < (int)SDF_EDGE_REACH); offset++) {
+    [unroll] for (int offset = 1 - (int)SDF_EDGE_REACH; offset < (int)SDF_EDGE_REACH; offset++) {
         uint row = (uint)((int)at.y + offset);
-        // The rows a class reaches: up to its stop in the column, the stop's near side included.
-        uint rows = (uint)abs(offset);
-        bool4 reached = ((offset >= 0) ? (uint4(rows, rows, rows, rows) <= up) : (uint4(rows, rows, rows, rows) <= down));
-
-        if ((sdfViewsEdgeMask(row, SdfEdgeAny) == 0u) || !any(reached)) {
-            continue;
-        }
-
-        [unroll]
-        for (uint side = 0u; (side < 2u); side++) {
-            sdfViewsEdgeLine(row, at.x, (side == 0u), steps, seeded, pairs);
-            [unroll]
-            for (c = 0u; (c < 4u); c++) {
-                float d = (((float(steps[c]) + 0.5) * (float(steps[c]) + 0.5)) + float(offset * offset));
-
-                if (reached[c] && seeded[c] && (d < nearest[c])) {
-                    nearest[c] = d;
-                    if (c == 0u) { occluded = uint2(((row * SDF_VIEWS_EDGE_TILE_EDGE) + pairs[c]), (((row * SDF_VIEWS_EDGE_TILE_EDGE) + pairs[c]) + 1u)); }
-                    if (c == 1u) { creased = uint2(((row * SDF_VIEWS_EDGE_TILE_EDGE) + pairs[c]), (((row * SDF_VIEWS_EDGE_TILE_EDGE) + pairs[c]) + 1u)); }
-                }
-            }
-        }
+        uint word = sdfViewsTile[SDF_VIEWS_EDGE_ROWS_BASE + row * SDF_VISIBILITY_GROUP_EDGE + lane.x];
+        uint4 seeds = (word >> uint4(0u, 8u, 16u, 24u)) & 255u;
+        uint4 span = seeds >> 4u;
+        uint4 distance = span * (span + 1u) + uint(offset * offset);
+        uint4 candidate = (distance << 9u) | 256u | (row * SDF_VIEWS_EDGE_TILE_EDGE + (seeds & 15u));
+        uint4 limit = offset >= 0 ? up : down;
+        best = min(best, select(uint(abs(offset)) <= limit, candidate, 0xFFFFFFFFu));
     }
 
-    int2 origin = (int2(p.pixel - lane) - (int)SDF_EDGE_REACH);
-    float2 invDims = (1.0 / float2(worldViewDims(p.view)));
+    uint2 first = best.xy & 255u;
+    uint2 second = first + select((best.xy & 256u) != 0u, 1u, SDF_VIEWS_EDGE_TILE_EDGE);
+    float4 nearest = float4(best >> 9u) + 0.25;
+    float reach = float(SDF_EDGE_REACH * SDF_EDGE_REACH);
+    int2 origin = int2(p.pixel - lane) - (int)SDF_EDGE_REACH;
+    float2 invDims = 1.0 / float2(worldViewDims(p.view));
 
     return sdfViewsEdgesPack(sqrt(nearest),
-        ((nearest.y <= reach) ? dot(sdfViewsEdgeFace(creased.x).xyz, sdfViewsEdgeFace(creased.y).xyz) : 1.0),
-        ((nearest.x <= reach) ? sdfViewsEdgeClearance(p.pixelFootprint, sdfViewsEdgeEntryAt(p.view, origin, invDims, occluded.x),
-            sdfViewsEdgeEntryAt(p.view, origin, invDims, occluded.y)) : 0.0));
+        nearest.y <= reach ? dot(sdfViewsEdgeFace(first.y).xyz, sdfViewsEdgeFace(second.y).xyz) : 1.0,
+        nearest.x <= reach ? sdfViewsEdgeClearance(p.pixelFootprint, sdfViewsEdgeEntryAt(p.view, origin, invDims, first.x),
+            sdfViewsEdgeEntryAt(p.view, origin, invDims, second.x)) : 0.0);
 }
 
 // A hit's positive curvature in the half-precision representation shared by the edge search and rate gate.
@@ -450,7 +428,10 @@ uint sdfViewsSearchEdges(SdfPixel p, bool hit) {
 
     GroupMemoryBarrierWithGroupSync();
 
-    uint word = (hit ? sdfViewsEdgesWord(p) : SdfViewsEdgesNone);
+    bool seeded = sdfViewsTile[SDF_VIEWS_EDGE_SEEDED_WORD] != 0u;
+    if (seeded) { sdfViewsEdgeRows(first); }
+    GroupMemoryBarrierWithGroupSync();
+    uint word = (seeded && hit) ? sdfViewsEdgesWord(p) : SdfViewsEdgesNone;
 
     GroupMemoryBarrierWithGroupSync();
     return word;
