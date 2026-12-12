@@ -198,6 +198,16 @@ public sealed partial class WorldBody {
             InputImagesEdit.PressOffsets = default;
         }
     }
+    // Consumes the one-tick publications a step reads (the submission and the producer's image, and with held the
+    // held image), writing the images section only when one of them is staged: a body with nothing staged is not
+    // written, so its slot is not noted.
+    private void ConsumeOneTickImages(bool held) {
+        ref readonly var images = ref InputImages;
+
+        if (images.HasSubmitted || images.HasProducer || (images.Submitted != default) || (images.Producer != default) || (held && (images.Held != default))) {
+            InputImagesEdit = (images with { HasProducer = false, HasSubmitted = false, Held = (held ? default : images.Held), Producer = default, Submitted = default });
+        }
+    }
     /// <summary>Reads when the press action bound to a channel last fired: the authority tick and the fraction of it at
     /// its press's admitted instant.</summary>
     /// <param name="channel">The channel the action is bound to, by name.</param>

@@ -285,11 +285,7 @@ public sealed partial class WorldBody {
             // A refused motion step still consumes its one-tick publications. They are sampled again by their producers
             // next tick; restoring the motion must not turn a missed impulse into a retained request.
             ClearPresses();
-            InputImagesEdit.Submitted = default;
-            InputImagesEdit.HasSubmitted = false;
-            InputImagesEdit.Held = default;
-            InputImagesEdit.Producer = default;
-            InputImagesEdit.HasProducer = false;
+            ConsumeOneTickImages(held: true);
             outputs.Effects.RemoveRange(index: start.EffectOutputCount, count: (outputs.Effects.Count - start.EffectOutputCount));
             outputs.Designations.RemoveRange(index: start.DesignationOutputCount, count: (outputs.Designations.Count - start.DesignationOutputCount));
             outputs.Generators.RemoveRange(index: start.GeneratorInvocationCount, count: (outputs.Generators.Count - start.GeneratorInvocationCount));
@@ -319,7 +315,7 @@ public sealed partial class WorldBody {
             // The held-channel image is a one-tick publish, like the submitted intent: the client republishes it every
             // submission, so a missed tick reads no channels rather than a stale hold.
             if (InputImages.Held != default) { InputImagesEdit.Held = default; }
-            MotionEdit.AffectingSubject = -1;
+            if (Motion.AffectingSubject != -1) { MotionEdit.AffectingSubject = -1; }
 
             UpdateSleepEligibility(
                 contactFieldVersion: contactFieldVersion,

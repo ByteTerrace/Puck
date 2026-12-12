@@ -174,7 +174,7 @@ public sealed partial class WorldBody {
             hadIncomingIntent ||
             moved
         ) {
-            ClocksEdit.SleepIdleTicks = 0UL;
+            if (Clocks.SleepIdleTicks != 0UL) { ClocksEdit.SleepIdleTicks = 0UL; }
 
             return;
         }

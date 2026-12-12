@@ -770,7 +770,7 @@ public sealed partial class WorldBody {
     }
     private void IntegratePlanarAndVerticalVelocity(ref BodyMotionScratch scratch) {
         scratch.Velocity = ((Motion.PlanarVelocity + (scratch.Up * (Motion.VerticalVelocity + scratch.DirectVerticalVelocity))) + Motion.BallisticTangent);
-        MotionEdit.DirectVerticalVelocity = scratch.DirectVerticalVelocity;
+        if (Motion.DirectVerticalVelocity != scratch.DirectVerticalVelocity) { MotionEdit.DirectVerticalVelocity = scratch.DirectVerticalVelocity; }
         // The support search only re-aims the planar velocity along what lies below: from a body at rest it lands a
         // zero velocity, and finding nothing keeps the zero it already holds, so a resting body skips its sweeps.
         var resting = ((Motion.PlanarVelocity == FixedVector3.Zero) && (scratch.Velocity == FixedVector3.Zero));
@@ -895,10 +895,7 @@ public sealed partial class WorldBody {
         // producers must republish on the next authoritative step, matching the snapshot discipline of every other
         // input source.
         ClearPresses();
-        InputImagesEdit.Submitted = default;
-        InputImagesEdit.HasSubmitted = false;
-        InputImagesEdit.Producer = default;
-        InputImagesEdit.HasProducer = false;
+        ConsumeOneTickImages(held: false);
 
         // Overlay the action track, per ordinal: a timed press the body holds for another actor (body.press) overlays
         // UNCONDITIONALLY — the poke stays a poke regardless of intent source — replacing whatever the movement tier
@@ -1286,14 +1283,19 @@ public sealed partial class WorldBody {
     // Only the FIELD-derived axis is steered. A contact normal is a measurement of the surface underfoot, not a
     // reading of a field that can vanish, so a grounded body still adopts it exactly.
     private void SteerUp(FixedVector3 target, ulong stepTicks) => _ = SteerUpToward(
-        accumulator: ref ClocksEdit.UpTurnAccumulator,
+        contact: false,
         halfRate: FieldUpTurnHalfRate,
         stepTicks: stepTicks,
         target: target
     );
     // Turns the held up axis toward a target by at most one step's share of halfRate, and answers the rotation it
-    // actually applied so a caller can carry anything else living in that frame by the SAME arc.
-    private FixedQuaternion SteerUpToward(FixedVector3 target, ulong stepTicks, FixedQ4816 halfRate, ref FixedRateAccumulator accumulator) {
+    // actually applied so a caller can carry anything else living in that frame by the SAME arc. The turn's budget
+    // integrates through the field's or the contact's up-turn accumulator (contact) only while there is a turn to
+    // make: an up already at its target turns nothing and writes nothing.
+    private FixedQuaternion SteerUpToward(FixedVector3 target, ulong stepTicks, FixedQ4816 halfRate, bool contact) {
+        if (PoseSection.Up == target) {
+            return FixedQuaternion.Identity;
+        }
         // The budget is accumulated as the HALF angle the rotor is built from, so the turn it authorizes is twice
         // halfRate and no runtime halving is needed.
         if (halfRate == FixedQ4816.Zero) {
@@ -1301,9 +1303,9 @@ public sealed partial class WorldBody {
             SetUp(next: target);
             return full;
         }
-        var budget = accumulator.Integrate(
-            elapsedTicks: stepTicks,
-            ratePerSecond: halfRate
+        var budget = (contact
+            ? ClocksEdit.ContactUpTurnAccumulator.Integrate(elapsedTicks: stepTicks, ratePerSecond: halfRate)
+            : ClocksEdit.UpTurnAccumulator.Integrate(elapsedTicks: stepTicks, ratePerSecond: halfRate)
         );
 
         if (budget <= FixedQ4816.Zero) {

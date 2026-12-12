@@ -219,7 +219,7 @@ public sealed partial class WorldBody {
                     SetUp(next: contactResolution.GroundNormal);
                 } else {
                     transport = SteerUpToward(
-                        accumulator: ref ClocksEdit.ContactUpTurnAccumulator,
+                        contact: true,
                         halfRate: ContactUpTurnHalfRate,
                         stepTicks: scratch.StepTicks,
                         target: contactResolution.GroundNormal

@@ -894,28 +894,30 @@ public sealed partial class WorldBody {
         }
 
         if (!supported) {
-            MotionEdit.RigidResting = false;
-            ClocksEdit.RigidRestingHoldTicks = 0UL;
+            if (Motion.RigidResting) { MotionEdit.RigidResting = false; }
+            if (Clocks.RigidRestingHoldTicks != 0UL) { ClocksEdit.RigidRestingHoldTicks = 0UL; }
 
             return;
         }
 
         if (policy.RestHoldTicks > 0 && RigidUnderRestSpeed(boundingRadius: rigid.BoundingRadius, policy: policy)) {
             // Saturate before adding: the elapsed hold is continuation state, and a supported body can
-            // remain here indefinitely (including a step larger than the remaining hold window).
-            ClocksEdit.RigidRestingHoldTicks = (((policy.RestHoldTicks - Math.Min(
+            // remain here indefinitely (including a step larger than the remaining hold window). A saturated hold is
+            // written no more, so a body at rest notes nothing.
+            var held = (((policy.RestHoldTicks - Math.Min(
                 val1: policy.RestHoldTicks, val2: Clocks.RigidRestingHoldTicks)) <= stepTicks)
                 ? policy.RestHoldTicks
                 : (Clocks.RigidRestingHoldTicks + stepTicks));
 
-            if (Clocks.RigidRestingHoldTicks >= policy.RestHoldTicks) {
+            if (Clocks.RigidRestingHoldTicks != held) { ClocksEdit.RigidRestingHoldTicks = held; }
+            if ((held >= policy.RestHoldTicks) && (!Motion.RigidResting || (Motion.RigidVelocity != FixedVector3.Zero) || (Motion.RigidAngularVelocity != FixedVector3.Zero))) {
                 MotionEdit.RigidResting = true;
                 MotionEdit.RigidVelocity = FixedVector3.Zero;
                 MotionEdit.RigidAngularVelocity = FixedVector3.Zero;
             }
         } else {
-            ClocksEdit.RigidRestingHoldTicks = 0UL;
-            MotionEdit.RigidResting = false;
+            if (Clocks.RigidRestingHoldTicks != 0UL) { ClocksEdit.RigidRestingHoldTicks = 0UL; }
+            if (Motion.RigidResting) { MotionEdit.RigidResting = false; }
         }
     }
 }
