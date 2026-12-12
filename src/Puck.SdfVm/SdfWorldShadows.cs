@@ -162,6 +162,7 @@ internal sealed class SdfWorldShadows : IDisposable {
     private long m_castersChanged;
     private ulong m_uploads;
     // Each view's anchor, -1 for none, and the cascade set it reads; the cascade set of a view with no anchor is empty.
+    private int m_viewCount;
     private int[] m_viewAnchors = [];
     // Assign's scratch: each view's anchor before the upload's assignment.
     private int[] m_previousAnchors = [];
@@ -230,7 +231,7 @@ internal sealed class SdfWorldShadows : IDisposable {
     /// changes), and for every release of the layers. A layer only other views read leaves it standing.</summary>
     /// <param name="view">The view's index in <see cref="SdfFrame.Views"/>.</param>
     /// <returns>The revision, or <see cref="ContentRevision"/> for a view no decision has seen.</returns>
-    public long ContentRevisionOf(int view) => (((view >= 0) && (view < m_viewRevisions.Length)) ? m_viewRevisions[view] : m_contentRevision);
+    public long ContentRevisionOf(int view) => (((view >= 0) && (view < m_viewCount)) ? m_viewRevisions[view] : m_contentRevision);
     /// <summary>Gets the device bytes every layer and glass extinction buffer of the world's shadows holds.</summary>
     public long Bytes => m_bytes;
     /// <summary>Gets whether every entry views read stands: each has drawn its layers and owes no redraw, share, rectangle
@@ -256,7 +257,7 @@ internal sealed class SdfWorldShadows : IDisposable {
         ArgumentNullException.ThrowIfNull(argument: frame);
         Decide(frame: frame);
 
-        return (((view >= 0) && (view < m_viewReaders.Length)) ? m_viewReaders[view] : default);
+        return (((view >= 0) && (view < m_viewCount)) ? m_viewReaders[view] : default);
     }
     /// <summary>Returns the revision of the images and buffers a view's pass binds: one more whenever a layer an entry's
     /// readers bind is replaced (an allocation, a redraw whose lent layers take the entry's place) or a buffer is, and
@@ -264,6 +265,7 @@ internal sealed class SdfWorldShadows : IDisposable {
     /// <param name="view">The view's index in <see cref="SdfFrame.Views"/>.</param>
     /// <returns>The revision.</returns>
     public long BindingRevisionOf(int view) {
+        // The low byte identifies the view's anchor. Reassigning a neighbour leaves this binding intact.
         // Every pass that binds a layer asks this first, so the time of the latest question is the latest reader's.
         m_usedAt = m_tables.Grant.Selector.Time.GetTimestamp();
         return ((m_bindingRevision << 8) | (long)(AnchorOf(view: view) + 1));
@@ -298,7 +300,7 @@ internal sealed class SdfWorldShadows : IDisposable {
         ReleaseSpares();
         Array.Fill(array: m_viewAnchors, value: -1);
         Array.Clear(array: m_viewReaders);
-        for (var view = 0; (view < m_viewRevisions.Length); view++) {
+        for (var view = 0; (view < m_viewCount); view++) {
             m_viewReads[view] = ReadKeyOf(view: view);
             m_viewRevisions[view]++;
         }
@@ -325,7 +327,7 @@ internal sealed class SdfWorldShadows : IDisposable {
     /// <param name="entry">The entry, from zero below <see cref="SdfMeshShadowCascades.MaxEntries"/>.</param>
     /// <returns>The buffer, or <see langword="null"/>.</returns>
     public IGpuBuffer? BlocksOf(int view, int entry) => EntryOf(view: view, entry: entry)?.ReadBlocks;
-    private int AnchorOf(int view) => (((view >= 0) && (view < m_viewAnchors.Length)) ? m_viewAnchors[view] : -1);
+    private int AnchorOf(int view) => (((view >= 0) && (view < m_viewCount)) ? m_viewAnchors[view] : -1);
     private Entry? EntryOf(int view, int entry) => ((entry == SdfMeshShadowCascades.DistantEntry)
         ? m_distant
         : ((AnchorOf(view: view) is var anchor and >= 0) ? m_anchors[anchor].EntryAt(index: entry) : null));
@@ -451,19 +453,24 @@ internal sealed class SdfWorldShadows : IDisposable {
             m_castersChanged++;
             MovedEverywhere();
         }
-        if (m_viewAnchors.Length != views) {
-            Array.Resize(array: ref m_viewAnchors, newSize: views);
-            Array.Resize(array: ref m_viewReaders, newSize: views);
-            Array.Resize(array: ref m_viewReads, newSize: views);
-            Array.Resize(array: ref m_viewRevisions, newSize: views);
+        // Keep storage across arrivals and withdrawals. Returning ordinals have no previous anchor, and must
+        // never compare equal to a reader of a previous occupant just because a fresh array starts at zero.
+        if (views > m_viewCount) {
+            ArrayCapacity.EnsureLength(array: ref m_viewAnchors, required: views);
+            ArrayCapacity.EnsureLength(array: ref m_viewReaders, required: views);
+            ArrayCapacity.EnsureLength(array: ref m_viewReads, required: views);
+            ArrayCapacity.EnsureLength(array: ref m_viewRevisions, required: views);
+            m_viewAnchors.AsSpan(m_viewCount, views - m_viewCount).Fill(-1);
+            for (var view = m_viewCount; (view < views); view++) { m_viewRevisions[view]++; }
         }
+        m_viewCount = views;
         Assign(frame: frame);
         KeepSpares();
 
-        var first = Array.FindIndex(array: m_viewAnchors, match: static anchor => (anchor >= 0));
+        var first = Array.FindIndex(array: m_viewAnchors, startIndex: 0, count: views, match: static anchor => (anchor >= 0));
         var distantFit = ((first >= 0) ? SdfMeshShadowCascades.Fit(frame: frame, view: first) : default);
 
-        m_distant.Want(fit: in distantFit, frame: frame, eye: ((first >= 0) ? frame.Views[first].Camera.Position : Vector3.Zero), rank: ((first >= 0) ? m_viewAnchors[first] : 0));
+        m_distant.Want(fit: in distantFit, frame: frame, eye: ((first >= 0) ? frame.ViewAt(first).Camera.Position : Vector3.Zero), rank: ((first >= 0) ? m_viewAnchors[first] : 0));
         foreach (var anchor in m_anchors) {
             if (anchor.View < 0) {
                 foreach (var entry in anchor.Entries) { entry.Idle(); }
@@ -471,7 +478,7 @@ internal sealed class SdfWorldShadows : IDisposable {
             }
             anchor.Fit = SdfMeshShadowCascades.Fit(frame: frame, view: anchor.View);
             foreach (var entry in anchor.Entries) {
-                entry.Want(fit: in anchor.Fit, frame: frame, eye: frame.Views[anchor.View].Camera.Position, rank: anchor.Index);
+                entry.Want(fit: in anchor.Fit, frame: frame, eye: frame.ViewAt(anchor.View).Camera.Position, rank: anchor.Index);
             }
         }
         Schedule();
@@ -600,12 +607,11 @@ internal sealed class SdfWorldShadows : IDisposable {
                 for (var at = 0; (at < m_anchors.Count); at++) {
                     if (m_anchors[at].View < 0) { continue; }
 
-                    var distance = Vector3.DistanceSquared(value1: frame.Views[m_anchors[at].View].Camera.Position, value2: eye);
+                    var distance = Vector3.DistanceSquared(value1: frame.ViewAt(m_anchors[at].View).Camera.Position, value2: eye);
 
                     if (distance < nearest) { (chosen, nearest) = (at, distance); }
                 }
                 m_viewAnchors[view] = chosen;
-                if (previous[view] != chosen) { m_bindingRevision++; }
                 continue;
             }
             if (m_anchors[chosen].View < 0) {
@@ -614,7 +620,6 @@ internal sealed class SdfWorldShadows : IDisposable {
             }
             m_anchors[chosen].LastUpload = m_uploads;
             m_viewAnchors[view] = chosen;
-            if (previous[view] != chosen) { m_bindingRevision++; }
         }
         // An anchor no view has read for AnchorKeptUploads gives its layers back: the one place an unread anchor's memory
         // is decided, pressure or not.
@@ -967,7 +972,7 @@ internal sealed class SdfWorldShadows : IDisposable {
     /// entry's camera, texels, holds, redraw, owed rectangles, measured triangles and whether it waits for memory.</summary>
     /// <returns>The description.</returns>
     public string Describe() => string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
-        handler: $"uploads={m_uploads} gpu={m_gpuAll.Mean:0.000}ms/{m_gpuAll.Count}timed/most{Most(summary: m_gpuAll):0.000}ms gpu-steps=[{DescribeSteps()}]ms recent={m_gpuRecent.Aggregate.Mean:0.000}ms/most{Most(summary: m_gpuRecent.Aggregate):0.000}ms moved={m_movedChanges}changes/{m_movedJudged}judged/{m_movedUnbounded}unbounded static={m_casterChanges}changes/{m_casterUnbounded}unbounded casters={((m_casterAudience == 0) ? "own" : "neutral")}/{m_castersChanged}changes finest={m_finestTexel * 1000f:0.#}mm bytes={m_bytes} spares={m_spares.Count}/{LentPairs()}lent memory-waits={m_memoryWaits} unseen-releases={m_unseenReleases} shelter-copies={m_shelterCopies} anchors={m_anchors.Count(predicate: static anchor => (anchor.View >= 0))}/{m_anchors.Count} views={string.Join(separator: ',', values: m_viewAnchors)} {m_distant.Describe()} {string.Join(separator: ' ', values: m_anchors.SelectMany(selector: static anchor => anchor.Entries).Select(selector: static entry => entry.Describe()))}");
+        handler: $"uploads={m_uploads} gpu={m_gpuAll.Mean:0.000}ms/{m_gpuAll.Count}timed/most{Most(summary: m_gpuAll):0.000}ms gpu-steps=[{DescribeSteps()}]ms recent={m_gpuRecent.Aggregate.Mean:0.000}ms/most{Most(summary: m_gpuRecent.Aggregate):0.000}ms moved={m_movedChanges}changes/{m_movedJudged}judged/{m_movedUnbounded}unbounded static={m_casterChanges}changes/{m_casterUnbounded}unbounded casters={((m_casterAudience == 0) ? "own" : "neutral")}/{m_castersChanged}changes finest={m_finestTexel * 1000f:0.#}mm bytes={m_bytes} spares={m_spares.Count}/{LentPairs()}lent memory-waits={m_memoryWaits} unseen-releases={m_unseenReleases} shelter-copies={m_shelterCopies} anchors={m_anchors.Count(predicate: static anchor => (anchor.View >= 0))}/{m_anchors.Count} views={string.Join(separator: ',', values: m_viewAnchors.AsSpan(0, m_viewCount).ToArray())} {m_distant.Describe()} {string.Join(separator: ' ', values: m_anchors.SelectMany(selector: static anchor => anchor.Entries).Select(selector: static entry => entry.Describe()))}");
 
     private static double Most(SampleSummary summary) => ((summary.Count > 0L) ? summary.Maximum : 0d);
 

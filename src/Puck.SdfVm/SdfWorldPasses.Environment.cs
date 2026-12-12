@@ -3,10 +3,17 @@ using Puck.Shaders;
 namespace Puck.SdfVm;
 
 public sealed partial class SdfWorldPasses {
-    private readonly Dictionary<SdfWorldResidency, (string Name, int View)> m_environmentNames = new(comparer: ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<SdfWorldResidency, (string Name, RenderGraphRuntimeInput[] Inputs)> m_environmentNames = new(comparer: ReferenceEqualityComparer.Instance);
     private readonly Dictionary<RenderGraphPackageFragment, RenderGraphPackageFragment> m_environmentFragments = new(comparer: ReferenceEqualityComparer.Instance);
 
-    internal void RegisterEnvironment(string name, SdfWorldResidency residency, int view) => m_environmentNames[residency] = (name, view);
+    internal void RegisterEnvironment(string name, SdfWorldResidency residency) {
+        if (EnvironmentName(residency: residency) == name) { return; }
+        m_environmentNames[residency] = (name, [
+            new(Output: SdfSkyEnvironmentGraph.Coefficients, Producer: name, Version: SdfSkyEnvironmentGraph.Input),
+            new(Output: SdfSkyEnvironmentGraph.Map, Producer: name, Version: SdfSkyEnvironmentGraph.MapInput),
+            new(Output: SdfSkyEnvironmentGraph.Screens, Producer: name, Version: SdfSkyEnvironmentGraph.ScreensInput),
+        ]);
+    }
     internal void UnregisterEnvironment(SdfWorldResidency residency) => m_environmentNames.Remove(key: residency);
 
     /// <summary>Returns the residency's shared environment producer name, or null before it is registered.</summary>

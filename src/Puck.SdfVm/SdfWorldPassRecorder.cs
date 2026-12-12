@@ -66,13 +66,6 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         SdfWorldPackage.SampleAirWritten,
         SdfWorldPackage.MeshPyramid,
         SdfWorldPackage.MeshPyramidWritten,
-        SdfWorldPackage.MeshShadowNearOptical,
-        SdfWorldPackage.MeshShadowFarOptical,
-        SdfWorldPackage.MeshShadowSecondOptical,
-        SdfWorldPackage.MeshShadowNearBlocks,
-        SdfWorldPackage.MeshShadowFarBlocks,
-        SdfWorldPackage.MeshShadowSecondBlocks,
-        SdfWorldPackage.MeshShadowDistantBlocks,
         SdfWorldPackage.ViewsFilterRecords,
         SdfWorldPackage.ViewsFilterRecordsWritten,
         SdfWorldPackage.ViewsProbeRecords,
@@ -1178,10 +1171,34 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         var view = m_view.View;
         var shadowRevision = (shadows?.BindingRevisionOf(view: view) ?? -1L);
 
-        if (ReferenceEquals(objA: m_portTables[slot], objB: tables) && (m_portShadows[slot] == shadowRevision)) {
-            return;
-        }
+        var first = !ReferenceEquals(objA: m_portTables[slot], objB: tables);
 
+        if (!first && (m_portShadows[slot] == shadowRevision)) { return; }
+        m_portTables[slot] = null;
+        if (first) { BindStorage(recording: in recording, set: set, tables: tables); }
+
+        // An anchor change affects only these descriptors. Write the filler too when a previously present
+        // layer goes away. A slot is current only after every write has succeeded.
+        var bindings = tables.Bindings;
+
+        foreach (var (entry, member) in OpticalBindings) {
+            var buffer = (shadows?.OpticalOf(view: view, entry: entry) ?? tables.DummyBuffer);
+            tables.WriteInterfaceBuffer(buffer: buffer, layout: PassLayout, member: member, set: set);
+        }
+        foreach (var (entry, member) in BlocksBindings) {
+            var buffer = (shadows?.BlocksOf(view: view, entry: entry) ?? tables.DummyBuffer);
+            tables.WriteInterfaceBuffer(buffer: buffer, layout: PassLayout, member: member, set: set);
+        }
+        foreach (var (entry, exit, binding) in CascadeBindings) {
+            bindings.WriteSampledImage(arrayElement: 0, binding: binding, descriptorSetHandle: set,
+                imageViewHandle: (shadows?.ViewOf(view: view, entry: entry, exit: exit, filler: tables.SampledFiller.ImageViewHandle) ?? tables.SampledFiller.ImageViewHandle));
+        }
+        m_portTables[slot] = tables;
+        m_portShadows[slot] = shadowRevision;
+    }
+
+    private void BindStorage(in RenderGraphPackageRecording recording, nint set, SdfWorldTables tables) {
+        var slot = recording.Slot;
         var bindings = tables.Bindings;
         var layout = PassLayout;
         var output = tables.StorageFiller.ImageViewHandle;
@@ -1215,21 +1232,8 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                 output = bound.ReadImage(latch: recording.Latch).ImageViewHandle;
             }
         }
-        foreach (var (entry, member) in OpticalBindings) {
-            if (shadows?.OpticalOf(view: view, entry: entry) is { } optical) {
-                tables.WriteInterfaceBuffer(buffer: optical, layout: layout, member: member, set: set);
-            }
-        }
-        foreach (var (entry, member) in BlocksBindings) {
-            if (shadows?.BlocksOf(view: view, entry: entry) is { } blocks) {
-                tables.WriteInterfaceBuffer(buffer: blocks, layout: layout, member: member, set: set);
-            }
-        }
-
         m_boundCounters[slot] = null;
         m_history.Forget(slot: slot);
-        m_portTables[slot] = tables;
-        m_portShadows[slot] = shadowRevision;
 
         bindings.WriteStorageImage(
             arrayElement: 0,
@@ -1246,10 +1250,6 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         // The reflection pass's history colour is a history port (SdfHistoryPorts), bound after this; every other part
         // samples nothing there.
         bindings.WriteSampledImage(arrayElement: 0, binding: ReflectionHistoryBinding, descriptorSetHandle: set, imageViewHandle: tables.SampledFiller.ImageViewHandle);
-        foreach (var (entry, exit, binding) in CascadeBindings) {
-            bindings.WriteSampledImage(arrayElement: 0, binding: binding, descriptorSetHandle: set,
-                imageViewHandle: (shadows?.ViewOf(view: view, entry: entry, exit: exit, filler: tables.SampledFiller.ImageViewHandle) ?? tables.SampledFiller.ImageViewHandle));
-        }
         Array.Clear(array: m_screens[slot]);
     }
     // Writes each declared screen's image, which the decision took (DecideCompute), into the slot's pass set.

@@ -504,19 +504,8 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     /// <summary>Returns the view an instance resolves this frame, which its passes follow in place when possible.</summary>
     public SdfWorldView? ViewOf(string instance) => Refresh(instance: instance).View;
     /// <inheritdoc/>
-    public IReadOnlyList<RenderGraphRuntimeInput> InputsOf(string instance) {
-        if (ViewOf(instance: instance) is not { } view) { return []; }
-        var residency = view.Residency;
-
-        return [
-            .. ((EnvironmentName(residency: residency) is { } environment)
-                ? new RenderGraphRuntimeInput[] {
-                    new(Output: SdfSkyEnvironmentGraph.Coefficients, Producer: environment, Version: SdfSkyEnvironmentGraph.Input),
-                    new(Output: SdfSkyEnvironmentGraph.Map, Producer: environment, Version: SdfSkyEnvironmentGraph.MapInput),
-                    new(Output: SdfSkyEnvironmentGraph.Screens, Producer: environment, Version: SdfSkyEnvironmentGraph.ScreensInput),
-                } : []),
-        ];
-    }
+    public IReadOnlyList<RenderGraphRuntimeInput> InputsOf(string instance) =>
+        ((ViewOf(instance: instance) is { } view) && m_environmentNames.TryGetValue(key: view.Residency, value: out var source)) ? source.Inputs : [];
     /// <inheritdoc/>
     /// <remarks>Clears the instance's picks, restarts its temporal history, forgets its view's metered exposure and marks
     /// its view unrendered, so it cannot stand for a frame until its passes render again. The entry's own generation
