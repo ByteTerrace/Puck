@@ -1508,17 +1508,19 @@ coordinates and ray distance.
 
 A shadow job selects one cascade, measures how much of the receiver's own
 plane to trust, and tests the shadow block. Lit and umbral jobs finish
-there. The others enter separate opaque and optical runs. Each entry names
-a pixel, role, cascade and optical mode. Keeping the plane share and maximum
-width at full precision costs two words per possible job and saves a
-second block read and depth gather. The filter reconstructs the receiver
-from the winning projection with `sdfMeshShadowReceiver` and applies the
-same plane share as the classifier.
+there. The same lane filters an unresolved receiver with the projection
+and plane adjustment that classified it. Compaction ends at the election.
+A second queue either holds a receiver per pixel per role in group memory
+or makes the reader reconstruct the receiver.
 
 A bound at the contact floor fixes the width. A bound of one texel or less
 always selects the full spline. In both cases blocker distance cannot
 affect the filter. Other jobs use the harmonic mean gap of the blockers
-on the rotated spiral. See [shadow sampling](../rendering/sdf/reference/shading-ao-shadows.md)
+on the rotated spiral. Each tap contributes at most one unit of bilinear
+weight. The sum of weight divided by gap can only grow. If that partial
+sum already limits the width to the spline even with twice the total
+possible weight, the remaining taps cannot affect the answer.
+See [shadow sampling](../rendering/sdf/reference/shading-ao-shadows.md)
 for the tap budgets, coverage, and glass transmission.
 
 Stacked glass (`SDF_GLASS_LAYERS`, `passes/sdf-glass-stage.hlsli`) previously

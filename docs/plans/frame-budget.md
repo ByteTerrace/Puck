@@ -89,8 +89,10 @@ settled and moving windows, with the same scale and topology.
 6. *Attribute the surface pass at the stations.* Separate ambient taps,
    shadow classification, blocker search, filtering and record writes on
    one settled view. Match `ambient-jobs`, `shadow-jobs`, `opaque-filter`
-   and `optical-filter`. Divide the pass's steps by the search tap count
-   to see how many filters still need blocker distances. Compare the
+   and `optical-filter`. Read the blocker taps per filtered job and
+   the weighted texels per job in each filter row. Check the spawn below
+   2.2 ms on the RTX 4070 and compare the same chapters against the
+   single-queue baseline on Turing and RADV. Compare the
    visibility, coverage and transmitted colour before the window. Include
    contact shadows, cascade crossings, moving light, odd image sizes and
    a pyramid with missing levels. Check the time of the pyramid writer
