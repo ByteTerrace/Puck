@@ -809,8 +809,10 @@ internal sealed class RuleDueList {
             for (var word = 0; (word < Math.Max(val1: words, val2: bound.Length)); word++) {
                 var moved = (((word < words) ? now[word] : 0UL) ^ ((word < bound.Length) ? bound[word] : 0UL));
 
+                // The visit under way judges or closes each of them, so the rule's own place on the list is left to
+                // its end (Settle).
                 while (moved != 0UL) {
-                    SetBinding(binding: ((word << 6) + System.Numerics.BitOperations.TrailingZeroCount(value: moved)), index: index);
+                    AddBinding(binding: ((word << 6) + System.Numerics.BitOperations.TrailingZeroCount(value: moved)), index: index);
                     moved &= (moved - 1UL);
                 }
             }
@@ -1036,6 +1038,12 @@ internal sealed class RuleDueList {
         }
     }
     private void SetBinding(int index, int binding) {
+        AddBinding(binding: binding, index: index);
+        SetDue(index: index);
+    }
+    // Marks one binding of a keyed sweep whose visit is under way or already due: the rule's own place on the list is
+    // the caller's.
+    private void AddBinding(int index, int binding) {
         var bindings = m_bindings[index];
         var words = ((binding >> 6) + 1);
 
@@ -1046,7 +1054,6 @@ internal sealed class RuleDueList {
             m_bindings[index] = bindings = grown;
         }
         BitWords.Add(index: binding, words: bindings);
-        SetDue(index: index);
     }
     private bool AnyBinding(int index) {
         if (m_bindings[index] is not { } bindings) {
