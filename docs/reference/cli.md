@@ -3520,7 +3520,9 @@ puck benchmark compare <baseline report.json or directory> <candidate report.jso
   host's first iterations, from its first through the start of the first chapter, kept for the host's life in its boot
   recording (`HostFrameTimeline.Boot`, its first 16384 iterations); `truncated` says the host ran longer than that before the
   route began. `<output>/<run id>/<leg>-<backend>/<route>/world/run.json` is the World's own report (`puck.benchmark.run.v2`) and `frames.csv`
-  holds every iteration with its loop, chapter and tick. An iteration is the host loop's interval, never the time a frame stood on the display, and
+  holds every iteration with its loop, chapter and tick. Beside each chapter's `gpu` pass times, its `work` rows give every
+  pass detail's mean count a frame over the same samples (`world.counters gpu pass`'s rows: the views' bins by rate, the
+  surface pass's jobs, the glass tiles), so a pass's time is read beside the work it did. An iteration is the host loop's interval, never the time a frame stood on the display, and
   percentiles are linearly interpolated between order statistics (`OrderStatistics.Quantile`), so the 99th percentile of
   fewer than 100 iterations lies between its two longest.
 - **Comparing.** `--against <report>` and `compare` compare each run of the candidate with the baseline's run of the same

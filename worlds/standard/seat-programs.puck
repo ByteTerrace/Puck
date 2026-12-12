@@ -2,6 +2,23 @@
 // library: it hands its importers templates and emits no document. The walker, the standard pad's controls on foot,
 // is benchmark.puck's.
 
+// The overhead seat's hands (overhead.puck): the left stick glides the view's focus toward a route's next point in the
+// frame of a camera that is never turned, as a strategy player pans over one heading, and Left Shift is held through the
+// `run` pace. The focus has no body to brake, so the stick is eased to stop at a final point at `brake` metres a second
+// squared, and no corner is sharp. The game's own buttons (a pick, an order, a turn's end) are pressed by a route's `tap`
+// steps on their channels; the cell a pointer would aim at is the cell under the focus.
+template panSeatProgram(name = "panner", brake = 30) {
+  seatPrograms [
+    {
+      name: name
+      operations [
+        { $type: "move", source: "gamepad.leftStick", brake: brake, cornerSpeed: 16, cornerDegrees: 179, least: 0.2 }
+        { $type: "hold", source: "keyboard.shiftLeft", paces ["run"] }
+      ]
+    }
+  ]
+}
+
 // The walk-and-fly seat program: a player's hands on the standard controls, on foot and in the air, whatever carries
 // the body up (a jetpack, a ship it boards). On foot the left stick walks and the context button boards and leaves. In
 // the air a route's `fly` step holds the left stick toward its point with the right stick turning the camera onto the

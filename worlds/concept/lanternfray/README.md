@@ -105,6 +105,23 @@ throw), its controls (`worlds/standard/contexts/fighting.puck`), and `worlds/sta
 and `props.puck` (the weapon a fighter holds and throws, and the prop a blow knocks flying). The one shared view is the
 standard's `groupCamera` over the four fighters' bodies.
 
+## The benchmark route
+
+The route `lanternfray-brawl` plays the Moth through a brawl, for the frame bar
+(`puck benchmark --world worlds/concept/lanternfray --route lanternfray-brawl`, or `world.benchmark run lanternfray-brawl`
+in a running World). It uses the standard walker ([benchmark.puck](../../standard/benchmark.puck)) on seat 1 and presses
+each blow, grab and throw on its channel, so the fighting kit's rules do all the work. It poses nobody and begins where the
+match's first tick stands each fighter. With `--seats 4` every seat walks the same points, which gathers the four fighters
+at them. The shared camera frames all four whatever the route does.
+
+| Chapter | The view | What moves |
+|---|---|---|
+| three gems on the plaza | The court at rest, then the Moth taking the plaza's three gems | The shutter and its lamp; the third gem changes the Moth into her powered form |
+| the powered form's blows | The Moth and the southeast fighter | A knocked globe, jabs and the nova, hits and their hitstop |
+| the pole, grabbed and thrown | The plaza's south end | The pole grabbed, carried and thrown at the southeast fighter |
+| two laps of the plaza | The plaza's edge, the Moth at a run | The view follows the fighters' spread as the Moth moves |
+| the court at rest, every lamp lit | The whole court, still for fourteen seconds | The shutter's glide and every lamp |
+
 ## What is open
 
 - The shutter's path is not drawn from its own motion. The play plan's predicted sweep of a whole moving part, and its
