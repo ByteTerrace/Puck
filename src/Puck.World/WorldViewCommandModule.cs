@@ -39,13 +39,21 @@ namespace Puck.World;
 internal sealed partial class WorldViewCommandModule(IServerLink link, WorldViewComposer composer, WorldClient client, WorldCompositionState composition, WorldCreationInstances stamps, WorldCursorFeed? cursorFeed = null, WorldRenderProbe? renderProbe = null, WorldViewGraphHost? graphs = null, WorldSeatMotionTrace? motionTrace = null, WorldDiagnostics? diagnostics = null, WorldSeatViewports? viewports = null, WorldPresentationProbe? presentationProbe = null) : ICommandModule {
     private static readonly CommandForms WorldViewPanesForms = CommandForms.Of(verb: "world.view.panes", "[<x> <y>]");
     private static readonly CommandForms FrameForms = CommandForms.Of(verb: "view.frame", "<placement> on|off");
-    private CommandResult SetFrame(WireArgs args) {
+    // The local presentation's document holds what its whole reader reads, so whether a placement exists and how many
+    // the presentation holds answer only the host Console; any other principal is answered the same whatever the
+    // document holds, since a seat must learn nothing of a placement its disclosure withholds.
+    private CommandResult SetFrame(CommandContext context, WireArgs args) {
         if (args.Count != 2 || !(args.Is(1, "on") || args.Is(1, "off"))) { return FrameForms.Refuse(args: in args); }
         var id = args[0].ToString();
-        if (WorldDefinitionRows.FindPlacement(client.Definition.Placements, id) is null) {
+        var console = (context.Principal == Principal.Console);
+
+        if (console && (WorldDefinitionRows.FindPlacement(client.Definition.Placements, id) is null)) {
             return CommandResult.Error(output: $"[view.frame: unknown placement '{id}']");
         }
         client.PresentationFrames.Set(id, args.Is(1, "on"));
+        if (!console) {
+            return new CommandResult(Output: $"[view.frame: {id} {args[1].ToString()}]");
+        }
         var shown = client.PresentationDefinition;
         return new CommandResult(Output: $"[view.frame: {id} {args[1].ToString()} placements={shown.Placements.Count}/{client.Definition.Placements.Count} screens={shown.Screens.Count}/{client.Definition.Screens.Count}]");
     }
@@ -353,7 +361,7 @@ internal sealed partial class WorldViewCommandModule(IServerLink link, WorldView
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Bindable,
             name: "view.frame", description: $"Show or hide a placement subtree in the local presentation. {FrameForms.Spelling}.",
-            forms: FrameForms, handler: (context, args) => SetFrame(args), routing: CommandRouting.Immediate
+            forms: FrameForms, handler: (context, args) => SetFrame(context: context, args: args), routing: CommandRouting.Immediate
         );
         yield return CommandDefinition.WithWireArgs(
             audience: CommandAudience.Anyone, bindability: CommandBindability.Bindable,

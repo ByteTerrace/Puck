@@ -836,6 +836,12 @@ public sealed partial class WorldPopulation {
             ) {
                 throw new InvalidOperationException(message: $"population checkpoint entry {captured.Index} names an invalid carrier index {captured.Body.Motion.CarriedBy}.");
             }
+            // A flight's thrower is a slot and the generation of the occupant that threw, which the slot image holds as
+            // its newest: a later generation names an occupant the checkpoint never admitted.
+            if ((captured.Body.Motion.Strike.Owner is { Index: >= 0 } owner) &&
+                ((owner.Index >= Capacity) || (owner.Generation > checkpoint.Generations[owner.Index]))) {
+                throw new InvalidOperationException(message: $"population checkpoint entry {captured.Index} carries a strike owned by slot {owner.Index} at generation {owner.Generation}, which the slot image never admitted.");
+            }
             static bool OutsideSecond(long remainder) => ((remainder <= -((long)FixedTickConversion.TicksPerSecond)) || (remainder >= ((long)FixedTickConversion.TicksPerSecond)));
 
             if (OutsideSecond(remainder: captured.Producer.PhaseRemainder) || OutsideSecond(remainder: captured.Producer.ActivityPhaseRemainder)) {
