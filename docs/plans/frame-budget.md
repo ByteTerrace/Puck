@@ -238,7 +238,18 @@ most for the least risk, each with its check:
 3. **Cadence by motion for secondary views.** A view's rate comes from what
    moves in it, its camera's measured motion across its image and the fastest
    content its world reports, under the perceptible step
-   (`SdfUpdateRateTiers.PerceptibleStepPixels`). *Check:* `world.rates` reads the
+   (`SdfUpdateRateTiers.PerceptibleStepPixels`). The existing cadence gate
+   now follows the screen lights that reach each shading scope and the
+   selected occluder records. A moving occluder can keep the same mask.
+   `WorldViewGraphHost.ViewRefresh` still has only the authored display
+   share when it asks for a tier. `RenderGraphRuntime.PrepareReaders`
+   places the footprints before `SdfWorldPasses.ReadsPrepared` finishes
+   the current table pack. The preceding `SdfMotionScope` revisions say
+   what changed, with no bound on the next displacement. Holding from those
+   revisions alone can miss an arrival or a camera cut. A slower tier needs
+   a bound on current motion from capture and a wake on any uncovered change.
+   Keep the authored rate while that bound is unknown.
+   *Check:* `world.rates` reads the
    garden window at the slowest tier with the viewer standing and at the
    parallax's tier walking past it; a presented burst shows no step over the
    perceptible bound.
@@ -259,9 +270,23 @@ most for the least risk, each with its check:
 6. **The view atlas.** The views of one residency due in a frame are packed
    into rects of one atlas at their earned extents, and each pass kind
    dispatches once over it, a tile naming its view, so recording costs a
-   residency, not a view. *Check:* `render.record.jobs` over
-   `render.record.frames` does not move when a second painting of one world
-   comes into sight.
+   residency within a wave. A mirror feeding the main view cannot share
+   its dispatch with that reader. `RenderGraphRuntime.PlanWaves` separates
+   history publications and `PlanJoints` excludes read edges even inside
+   one wave. A dispatch has no barrier between all its groups.
+   The level-three mirror and its reader alone give no
+   independent pair. Count independent siblings at the stations and portals
+   before attributing their record cost to dispatch count.
+
+   For siblings, `EmitJointAt` interleaves commands but each member still
+   has its own pass set, target, indirect arguments and history.
+   `SdfFrameBlock.Write` sets one viewport at base zero. Raising the
+   dispatch depth alone aliases the targets. Index the block, argument
+   ranges and target rectangles by tile, keep each reader's history and
+   external leases separate and publish the outputs back through the graph.
+   *Check:* compare pictures on both backends, including a cut of one
+   member, and compare `render.record.dispatches` and `render.record.jobs`
+   per recorded frame when a second independent painting comes into sight.
 7. **The pipeline with its latch.** Capture frame N+1 on the frame thread while
    frame N's recordings run on the pool, double-buffering what a capture
    writes and a recording reads by the frame's parity (`SdfFrame.Writer`; the
@@ -303,14 +328,11 @@ most for the least risk, each with its check:
      after a list bound it makes that list invalid; Direct3D 12's version 1.0
      root signatures (`DirectXRootSignatures`) leave their descriptors volatile
      and do not.
-   - *Sets that change every frame do not.* A view's screen array is written
-     again at every screen on every recording, because a host's image handle is
-     unique only among live images (`SdfWorldResidency.WriteScreenImages`), and
-     a conversion writes its three descriptors every frame. A write is skipped
-     when the set holds the same image of the same publication
-     (`RenderGraphResolvedRead.Publication`), and the arrays that still turn
-     every frame are declared update-after-bind on Vulkan where the device
-     offers it.
+   - *Keep unchanged bindings.* `SdfScreenBindings` checks the acquired
+     image and publication per slot and fills withdrawn entries. A conversion
+     still writes its three descriptors every frame. Carry the same proof to
+     the conversion and use update-after-bind for arrays that still change on
+     Vulkan where the device offers it.
    - *A list holds what stands together.* A frame's lists are cut by last
      frame's emission times (`ShaderPipelineRenderNode.CutRun`) and a joint
      interleaves several instances' passes in one list
@@ -326,26 +348,46 @@ most for the least risk, each with its check:
    and re-recorded lists are counted beside `render.record.lists`; `world.counters
    gpu` reads the same work for a frame that ran a kept list and one that
    recorded; and a presented burst while walking shows motion in every frame.
-9. **The walking frame's remainder on the frame thread.** With the capture's
-   walks following their change records, a warm gallery walk on the Steam
-   Machine produces a frame in five to eight milliseconds and a cold one in
-   fifteen to eighteen. What is left, by the sampled profile and the long-step
-   lines: recording, about half of whose time on the frame thread is the fork's
-   hand-off and join around a few milliseconds of work (item 8 removes the
-   work); the transform pack, which forks about six poses a frame
-   (`WorldCreationInstances.PackTransforms`, with 128 registrations woken by the
-   every-pack cause, `sdf.creations.woken.every-pack`) and waits on its helpers
-   longer than the poses take; the pack's exchange with the bake, which still
-   waits for the bake's gate on the frame after it has deferred three
-   (`SdfMeshPathBake.EnterGateOrDefer`: the exchange wants a hand-off the
-   workers publish and the frame drains without the gate); and the dispatches a
-   frame, still about nine hundred in the toybox where the main view records
-   under a hundred (name the nodes with `world.counters gpu summary`). A fork
-   share that followed the pool's measured wake was tried for the pose fork and
-   slowed the walking chapters, so the fork's own cost is still to be measured
-   without the sampler. *Check:* a cold `gallery-quick` loop's frame thread
-   produces every chapter in under eight milliseconds, with no
-   `[sdf.pack] long begin` naming `exchange`.
+9. **The walking frame's remainder on the frame thread.** Read the same
+   warm loop of `gallery-quick` by chapter, with the same arming tick.
+   The sampled paths and the checks for a repeat reading are these.
+
+   - In Capture the transform pack led all four chapters. Check
+     `sdf.creations.riding.visited` against moving carriers and
+     `sdf.creations.packs.overlapped` against independent pose forks.
+     In glass and stations compare the clearance marches and skips during
+     open travel, then compare the eye and near plane near walls.
+     An emitter that advances cues or poses between deliveries still
+     needs its pack. `WorldCreationInstances.Rests` alone cannot certify
+     its external body, state and seat inputs.
+   - In Record the portals and stations spent most in the graph waves,
+     including the joins around decisions and emission. Compare recorded
+     commands with the jobs, workers and passes standing. A change to
+     descriptor writes alone need not reduce the command count.
+   - In Pack separate waiting for the leading pack from light-grid work
+     and from recording uploads. `StageMinimum` uses the scheduled upload
+     fork where several residencies qualify. In Pump separate upkeep on the
+     preceding upload from service after the next handoff. Removing either
+     can starve a standing view or serve the wrong table generation.
+     A bake exchange can still wait in `SdfMeshPathBake.EnterGateOrDefer`
+     after three deferrals. Measure that wait before moving the exchange
+     to a publication drained by the frame.
+   - Read `frameThread.allocatingIterations` and `puck host allocations`.
+     A changed `SdfDisplayDemand` still publishes a detached array.
+     `SdfMeshIrradiance.DrainStands` compares an outstanding reader to
+     that publication by identity. Reusing the buffer before every reader
+     retires would let stale work pass. Graph installation also creates
+     new binding and output arrays while native windows change extent
+     (item 4). Separate those stacks from report construction.
+   - The queue's gaps bound idle time from above. A host stamp taken
+     before `GpuSubmissionBatch` flushes and a GPU stamp from another
+     clock cannot prove the queue empty. Include the compositor and map
+     native submissions and completions to one clock on each backend
+     before reporting exact idle time.
+
+   *Check:* a few milliseconds of frame-thread work and zero allocated
+   bytes per settled iteration in each chapter, including motion. Compare
+   the uncapped rate and the queue breakdown in the same window.
 
 For all of them, a view's image comes from one camera and one frame of its
 residency whatever storage it shares; the lease a view holds from its

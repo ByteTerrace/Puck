@@ -1,5 +1,5 @@
-using System.Buffers;
 using System.Globalization;
+using Puck.Abstractions.Memory;
 
 namespace Puck.Hosting;
 
@@ -18,7 +18,7 @@ internal ref struct ProcFile {
         m_buffer = buffer;
     }
     public void Dispose() {
-        if (m_rented is { } rented) { ArrayPool<byte>.Shared.Return(array: rented); }
+        if (m_rented is { } rented) { RentedArrays.Return(array: rented); }
         m_stream.Dispose();
     }
     public bool Read(out ReadOnlySpan<byte> row, byte delimiter = (byte)'\n') {
@@ -37,10 +37,10 @@ internal ref struct ProcFile {
                 return !row.IsEmpty;
             }
             if (remaining.Length == m_buffer.Length) {
-                var grown = ArrayPool<byte>.Shared.Rent(minimumLength: (m_buffer.IsEmpty ? 65536 : checked(m_buffer.Length * 2)));
+                var grown = RentedArrays.Rent<byte>(minimumLength: (m_buffer.IsEmpty ? RentedArrays.MaxPooledBytes : checked(m_buffer.Length * 2)));
 
                 remaining.CopyTo(destination: grown);
-                if (m_rented is { } rented) { ArrayPool<byte>.Shared.Return(array: rented); }
+                if (m_rented is { } rented) { RentedArrays.Return(array: rented); }
                 m_buffer = m_rented = grown;
             } else if (m_start != 0) {
                 remaining.CopyTo(destination: m_buffer);

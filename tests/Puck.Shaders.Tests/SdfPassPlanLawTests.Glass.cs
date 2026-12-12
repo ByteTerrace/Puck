@@ -90,13 +90,16 @@ public sealed partial class SdfPassPlanLawTests {
                 var resolve = glassed.Passes.Single(predicate: static pass => (pass.Name == SdfWorldPackage.Resolve));
 
                 Assert.Contains(collection: resolve.Inputs, filter: static input => (input.Name == SdfWorldPackage.Parts.Reactivity));
-                Assert.Contains(collection: resolve.Outputs, filter: static output => (output.Name == SdfWorldPackage.Parts.Lit));
-                Assert.Contains(collection: composite.Inputs, filter: static input => (input.Name == SdfWorldPackage.Parts.Lit));
-                Assert.DoesNotContain(collection: composite.Inputs, filter: static input => (input.Name == SdfWorldPackage.Parts.HistoryColor));
+                // The temporal history stays opaque. Glass reaches only the composite through the separate overlay.
+                foreach (var version in new[] { SdfWorldPackage.Parts.HistoryColor, SdfWorldPackage.Parts.GlassOverlay }) {
+                    Assert.Contains(collection: resolve.Outputs, filter: output => (output.Name == version));
+                    Assert.Contains(collection: composite.Inputs, filter: input => (input.Name == version));
+                }
+                Assert.DoesNotContain(collection: composite.Inputs, filter: static input => (input.Name == SdfWorldPackage.Parts.Lit));
             }
 
             // The sums and the tiles forward their clear as preserving versions; the sums and the image are a slot each a
-            // tile of the pool, and the tiles are laid out by the render grid's tiles. No glass storage is an image.
+            // tile of the pool. Only the temporal overlay needs another image.
             var sums = glassed.Resources.Single(predicate: static resource => (resource.Name == SdfWorldPackage.Parts.GlassSums));
             var cleared = glassed.Resources.Single(predicate: static resource => (resource.Name == SdfWorldPackage.Parts.GlassSumsCleared));
             var image = glassed.Resources.Single(predicate: static resource => (resource.Name == SdfWorldPackage.Parts.GlassImage));
@@ -121,10 +124,10 @@ public sealed partial class SdfPassPlanLawTests {
             Assert.Equal(expected: SdfWorldPackage.Parts.GlassTilesMarked, actual: glassed.Resources.Single(predicate: static resource => (resource.Name == SdfWorldPackage.Parts.GlassTilesListed)).From);
             Assert.True(condition: glassed.Resources.Single(predicate: static resource => (resource.Name == SdfWorldPackage.Parts.GlassTilesCleared)).Retained);
             if (temporal) {
-                var litResource = Assert.Single(collection: glassed.Resources, predicate: static resource => (resource.Name == SdfWorldPackage.Parts.Lit));
+                var overlay = Assert.Single(collection: glassed.Resources, predicate: static resource => (resource.Name == SdfWorldPackage.Parts.GlassOverlay));
 
-                Assert.NotEqual(expected: ShaderPipelineResourceKind.Buffer, actual: litResource.Kind);
-                Assert.True(condition: litResource.Retained);
+                Assert.NotEqual(expected: ShaderPipelineResourceKind.Buffer, actual: overlay.Kind);
+                Assert.True(condition: overlay.Retained);
             }
             Assert.Equal(expected: (fragment.Resources.Count(predicate: static resource => (resource.Kind != ShaderPipelineResourceKind.Buffer)) + (temporal ? 1 : 0)),
                 actual: glassed.Resources.Count(predicate: static resource => (resource.Kind != ShaderPipelineResourceKind.Buffer)));
