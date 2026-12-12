@@ -83,7 +83,7 @@ public sealed partial class SdfWorldTables {
         SdfWorldPackage.ViewBlendLights, SdfWorldPackage.ViewLightShares,
         SdfWorldPackage.LightCount, SdfWorldPackage.FrameLightCount, SdfWorldPackage.OccluderCount, SdfWorldPackage.OccluderMask, SdfWorldPackage.DirectionalLightMask, SdfWorldPackage.RangedLightMask, SdfWorldPackage.Exposure, SdfWorldPackage.ExposeShare, SdfWorldPackage.AirLight, SdfWorldPackage.MeterLuminance, SdfWorldPackage.MeterLight, SdfWorldPackage.LocalAdaptation, SdfWorldPackage.LocalReflectance, SdfWorldPackage.LocalAdaptationRange, SdfWorldPackage.SkyPeakLuminance, SdfWorldPackage.FlowClock, SdfWorldPackage.WorldLanes, SdfWorldPackage.IndirectSources,
         SdfWorldPackage.IndirectSourceGains, SdfWorldPackage.IndirectApply, SdfWorldPackage.IndirectContact,
-        SdfWorldPackage.ViewsRate, SdfWorldPackage.GridFlags, SdfWorldPackage.GridLineWidth, SdfWorldPackage.GridPlaneY,
+        SdfWorldPackage.ViewsRate, SdfWorldPackage.ViewsRateBounds, SdfWorldPackage.GridFlags, SdfWorldPackage.GridLineWidth, SdfWorldPackage.GridPlaneY,
         SdfWorldPackage.GridWorldPitch, SdfWorldPackage.GridWorldOrigin, SdfWorldPackage.GridWorldFrame,
         SdfWorldPackage.GridObjectOrigin, SdfWorldPackage.GridObjectPitch, SdfWorldPackage.GridObjectFrame,
         SdfWorldPackage.GridObjectPatchRadius,

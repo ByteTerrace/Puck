@@ -64,7 +64,8 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     // SdfSurfaceShadowDetail, sdf-surface-stage.hlsli): those a cell's representative took as steps and those a pixel no
     // cell matched took as texels, and for the shadows the jobs that searched and filtered a penumbra as sky evaluations.
     // Each shadow class reports its jobs as steps and lanes as texels. Filter lanes include wave padding.
-    private static readonly string[] SurfaceDetails = ["rate-survey", "ambient-jobs", "shadow-jobs", "lit", "umbra", "opaque-filter", "optical-filter"];
+    private static readonly string[] SurfaceDetails = ["rate-survey", "ambient-jobs", "shadow-jobs", "lit", "umbra", "opaque-filter", "optical-filter",
+        "rate-miss", "rate-surface", "rate-moved", "rate-screen", "rate-lobe", "rate-history", "rate-still"];
     private static readonly string[] ProbeDetails = ["lights-rounded", "groups-without-extras"];
     private static readonly string[] GlassProbeDetails = [
         .. ProbeDetails, "near-gathers-reused", "near-gathers", "history-store-incomplete", "history-store-empty",
@@ -72,8 +73,11 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         "history-window", "history-empty", "history-projection", "glass-bounds",
     ];
     // In the order sdf-views-lights.hlsli names them (SdfViewsFilterDroppedDetail and the three after it); `rate-tiles`
-    // counts the tiles that decided their rate as steps and those whose own survey qualified as texels.
-    private static readonly string[] FilterDetails = ["lights-dropped", "cluster-lights", "tiles-unpooled", "rate-tiles"];
+    // counts the tiles that decided their rate as steps and those whose own survey qualified as texels. The remaining
+    // rows partition surveyed tiles by verdict, with the tiles that carry a shading program as texels.
+    private static readonly string[] FilterDetails = ["lights-dropped", "cluster-lights", "tiles-unpooled", "rate-tiles",
+        "rate-plan", "rate-border", "rate-turn", "rate-own-miss", "rate-own-surface", "rate-own-moved",
+        "rate-own-screen", "rate-own-lobe", "rate-own-history", "rate-neighbours", "rate-quarter"];
     // In bin order (SdfWorldPackage.ShadeBins): full rate, then the quarter twins (SdfWorldPackage.ShadeBinQuarter).
     private static readonly string[] BinDetails = ["no-program", "program", "no-program-quarter", "program-quarter"];
     // The world interface's scratch buffer members, each bound to the dummy unless a port binds it.
@@ -152,8 +156,8 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     private readonly string[] m_outputs;
     // Whether the part reads the preceding resolve's history surface (SdfWorldPackage.WithRate's surface pass, the
     // reflection pass), whose planes follow the output extent, or the rate tiles a surface pass surveyed from it (the
-    // views filter); its pass block then carries the output extent in viewsRate.zw, which sdfViewsRateDecides reads in both
-    // the surface pass and the filter, so the two agree.
+    // bins pass); its pass block then carries the output extent in viewsRate.zw, which sdfViewsRateDecides reads in both
+    // the surface and bins passes, so the two agree.
     private readonly bool m_readsRateHistory;
     // The cell edge of the reflection records the part reads or writes (SdfWorldPackage.WithReflections's views and
     // reflection passes), read from the records the graph allocated, which its pass block then carries
@@ -172,8 +176,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     private readonly SdfWorldPasses m_owner;
     private readonly string m_part;
     private readonly bool m_resolved;
-    // Whether the views pass's graph shades in bins (SdfWorldPasses.ShadesInBins); it records unsplit on a frame whose
-    // plan does not bin.
+    // The graph sets the dispatch shape for the life of the recording.
     private readonly bool m_binned;
 
     // Which screen indices the residency binds.
@@ -547,11 +550,6 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
             case SdfWorldPackage.Parts.Pyramid: {
                     return (m_view.Residency.Staged(context: in context).MeshDrawCount == 0);
                 }
-            // The filter and bins passes skip a frame whose views do not shade in bins (SdfWorldResidency.ShadesInBins).
-            case SdfWorldPackage.Parts.ViewsFilter:
-            case SdfWorldPackage.Parts.ViewsBins: {
-                    return !m_view.Residency.ShadesInBins;
-                }
             default:
                 return false;
         }
@@ -776,12 +774,10 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     break;
                 }
             case SdfWorldPackage.Parts.ViewsFilter: {
-                    // The filter runs no program: one job of views' groups, whose pushed ordinal its entry remaps as views'
-                    // does.
-                    m_shadePlan = SdfShadeDispatch.ForEngine(previous: m_shadePlan, width: recording.Width, height: recording.Height);
+                    m_shadePlan = m_owner.ShadePlanOf(instance: m_context.Instance, frame: residency.Frame!, width: recording.Width, height: recording.Height,
+                        tableLights: tables.Lights.Count, selectedLights: tables.SelectedLightCountOf(frame: residency.Frame!, view: m_view.View));
                     m_lightDemand!.Prepare(slot: recording.Slot, sourceOffsetBytes: SdfShadeLightPool.CursorOffsetBytes,
                         state: (recording.Width, recording.Height), version: recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ShadeTilesWritten)].Version);
-                    WriteCommittedBins(recording: in recording, residency: residency, tables: tables);
                     break;
                 }
             case SdfWorldPackage.Parts.Field: {
@@ -799,11 +795,7 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         }
         _ = tables.WorldSet(slot: tables.CurrentSlot);
     }
-    // Commits the view's plan for this frame (SdfWorldPasses.CommitShadePlan) and writes its bins' widths into the pass
-    // block. The filter pass and the bins pass both write them from the one plan, so a quarter bin has a job whenever the
-    // filter rates a tile into it: the filter rates a tile only while the plan records the quarter bins
-    // (sdfViewsRateOpens), and the bins pass writes those bins' jobs at the same widths. A filter that records re-records
-    // the bins pass, which reads what the filter wrote, so the two never record with different plans.
+    // The bins pass writes both consumers' indirect arguments at the widths of this committed plan.
     private void WriteCommittedBins(in RenderGraphPackageRecording recording, SdfWorldResidency residency, SdfWorldTables tables) {
         var plan = m_owner.CommitShadePlan(instance: m_context.Instance, frame: residency.Frame!, width: recording.Width, height: recording.Height, tableLights: tables.Lights.Count,
             selectedLights: tables.SelectedLightCountOf(frame: residency.Frame!, view: m_view.View));
@@ -884,16 +876,13 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     return;
                 }
             case SdfWorldPackage.Parts.ViewsFilter: {
-                    // The bins' counts and the light pool's cursor, which groups add to, start from zero: the view's header is
-                    // cleared and nothing past it (SdfWorldPackage.ShadeTiles holds why every other word is written before
-                    // it is read). The residency counts one viewport a view (SdfWorldResidency.CountsFor).
-                    var bins = recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ShadeTilesWritten)].Buffer!;
-                    var pipeline = tables.Pipeline(kernel: SdfKernel.ViewsFilter);
-                    var cleared = Math.Min(val1: bins.SizeBytes, val2: (SdfWorldPackage.ShadeTileHeaderWords * (ulong)sizeof(uint)));
-
-                    recorder.ClearComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: bins.BufferHandle, sizeBytes: cleared);
-                    BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
-                    m_shadePlan!.Record(pipeline: pipeline, recording: in recording);
+                    // Each bin once, without the per-owner dispatches that follow in views.
+                    for (var bin = 0; bin < m_shadePlan!.Bins.Count; bin++) {
+                        if (m_shadePlan.Bins[bin].Jobs == 0) { continue; }
+                        var pipeline = tables.Pipeline(kernel: ((bin & SdfWorldPackage.ShadeBinQuarter) == 0 ? SdfKernel.ViewsFilter : SdfKernel.ViewsFilterQuarter));
+                        BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
+                        m_shadePlan.RecordBin(bin: bin, pipeline: pipeline, recording: in recording);
+                    }
                     return;
                 }
             case SdfWorldPackage.Parts.ViewsReflections: {
@@ -939,13 +928,17 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
                     return;
                 }
             case SdfWorldPackage.Parts.ViewsBins: {
-                    // Step zero (one group) turns the counts into offsets and writes every job's arguments at the plan's
-                    // widths (the pass block the decision wrote); step one (an invocation a tile) scatters the tiles once
-                    // every offset is written.
+                    // Classify once, prefix the counts, then scatter and publish the indirect jobs.
                     var bins = recording.Outputs[OutputIndexOf(member: SdfWorldPackage.ShadeTilesWritten)].Buffer!;
                     var pipeline = tables.Pipeline(kernel: SdfKernel.ViewsBins);
-                    var tiles = (recording.Width.CeilingDivide(divisor: SdfVisibility.GroupEdgePixels) * recording.Height.CeilingDivide(divisor: SdfVisibility.GroupEdgePixels));
+                    var across = recording.Width.CeilingDivide(divisor: SdfVisibility.GroupEdgePixels);
+                    var down = recording.Height.CeilingDivide(divisor: SdfVisibility.GroupEdgePixels);
+                    var tiles = (across * down);
+                    recorder.ClearComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: bins.BufferHandle,
+                        sizeBytes: SdfWorldPackage.ShadeTileHeaderWords * (ulong)sizeof(uint));
                     BindCompute(pipeline: pipeline, recording: in recording, tables: tables, sets: m_sets!);
+                    recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: pipeline.LayoutHandle, index: 2u, groupCountX: across, groupCountY: down);
+                    recorder.OrderComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: bins.BufferHandle);
                     recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: pipeline.LayoutHandle, index: 0u, groupCountX: 1u);
                     recorder.OrderComputeBuffer(commandBufferHandle: commandBuffer, bufferHandle: bins.BufferHandle);
                     recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: pipeline.LayoutHandle, index: 1u,

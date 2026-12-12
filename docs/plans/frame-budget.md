@@ -29,36 +29,32 @@ The views chain is the largest GPU cost on every machine (probes, glass and view
 11. **A tier's bake holds the queue while walking.** Walking the gallery bakes tiers of its lattice bays and fans again and again (`bake-begun why=finer` and `why=coarser`), each a job of one lattice of the heaviest field whose GPU time is the one sample's walk whatever its samples: these jobs are the route's remaining frames past two periods, in a warm loop as in a cold one. Step 3 is the structural answer. Beside it, a tier is no longer asked when a coarser rung of its geometry meshes alike ([the ruling](../decisions/residency.md#one-selector-passive-by-default-explicit-by-choice), "A tier that changes nothing is not a rung"): the Steam Machine's Ambertide logs showed a shore piece's tier-3 and tier-2 bakes running the same lattice, refinement and contour (same dims, factor, measured cells and points), each a store key of its own. Still to read on a two-loop route: what the warm loop's `bake-begun` lines are once `sdf.mesh-cache.ladders-merged` and `rungs-equal` count the merged tiers, and which of them are a first visit's (an arrival a flood adds again, a body at a pose no loop drew). Two readings stay open with it. Whether a starved bake leaves the mesh pass drawing more than the demand asks is unverified: `world.residency` prints `spare-bytes=<spare>B/<named>B` (what the groups drawn finer than their demand would give back, against what the draws name) beside `tier<N>=` triangles, so a route's chapters show whether the pass's growth follows the spare bytes or the owed tiers. And what holds the RTX 2060's and the Steam Machine's groups is now named by stage: `world.residency`'s `waits=[search,admission,dispatch,flying,working]` counts the groups still baking at each with the oldest's age, beside the refinement queue's depth; a group standing at `admission` behind `refinements=[waiting:N,...]` waits on the refinement door, since no group is admitted while a refinement waits for room (`SdfMeshPathBake.TakeUnderGate`); whether the merged tiers took the 0.34 to 2.06 GB refinements that held that door is the reading to take. *Check:* a warm `gallery-quick` loop on the Steam Machine starts no bake job past the frame allowance, and a warm Ambertide loop begins no `why=finer` bake of a group whose tier an earlier loop baked.
 12. **A checkout World's first forty seconds cost three to four times as much CPU.** With the mesh store warm the World settles in seconds, so `puck benchmark` arms its route on a process a few seconds old, and every part of the frame thread and the step thread alike (record, capture, pump, the tick's rules) reads three to four times its later cost for about forty seconds, then recovers. The same route armed with `--at 4800` reads as a long-settled run does. The cause is unverified: the uniform slowdown across unrelated parts points at the runtime compiling tier by tier in a source build, which a player install's precompiled image may not show. Two things follow. Read the cause (a sampled trace of the first minute, and the same route on a player install), and fix it if a player's first minute pays it. Until then a first loop is compared only between runs armed at the same tick: pass `--at`, or have the benchmark hold its route until the host's work has stood level. *Check:* a `gallery-quick` first loop armed four seconds after boot reads within a tenth of one armed at tick 4800.
 13. **The Steam Machine holds its period by its grid; every pass gain now buys pixels.** Its preset runs dynamic resolution beneath the 0.87 ceiling, and the gallery route's median is the period in every chapter with a few frames in a hundred past it. The grid falls to 62.5% at the board-game stations and to about 60% facing the level-3 mirror, whose one nested view takes 5.7 ms at the fixed grid (its mesh pass 1.7 ms, which no grid shrinks) and now follows the frame's share. The mirror is not over-rendered: it holds exactly the 780 by 810 display pixels its glass covers, about three tenths of the main view's pixels for about half its GPU time, and the difference is geometry (its mesh pass 1.4 to 1.8 ms looking down the atrium, where the main view facing the wall draws 0.6). Forcing every mesh to level 4 takes 1.1 ms off that view and level 8 takes 1.3, which bounds what a deeper level chain could give at a visible cost; choosing levels for the pixels a view kept below its ceiling moved nothing, since a level's error steps by more than the grid's share. What is left for a view of that size is the planned atlas (a pass kind dispatching once over every view) and a level chain with closer steps. A verdict at the fixed grid is taken with `world.render-scale auto off`, and a benchmark chapter records `world.render-scale` at both ends. *Check:* the route's chapters end at the ceiling.
-14. **A fast day holds a still view at full shading rate.** With the gallery's day at three hours rather than 24 minutes (the debug world's length, and the gallery's before its seven-hour day), the night arcade's views pass read 3.47 ms against 5.45 ms at the fixed grid, its filter 0.3 ms less, and the route's frames past the period fell from 68 to 31 in a hundred, while the walking chapters' passes did not move. The arcade chapter mostly stands, so the reading is the quarter rate opening; why a turning sun keeps it shut is unverified (the tile's stillness rests on the resolve's rate bits, `sdf-views-rate.hlsli`). Read which bit a slowly changing light clears, and bound it by the perceptible change in the light rather than by any change. *Check:* standing at the night arcade with the day set to 24 minutes, views reads within a tenth of its three-hour figure.
+14. **A fast day holds a still view at full shading rate.** With the gallery's day at three hours rather than 24 minutes (the debug world's length, and the gallery's before its seven-hour day), the night arcade's views pass read 3.47 ms against 5.45 ms at the fixed grid, its filter 0.3 ms less, and the route's frames past the period fell from 68 to 31 in a hundred, while the walking chapters' passes did not move. The arcade chapter mostly stands, so the reading is the quarter rate opening; why a turning sun keeps it shut is unverified (the tile's stillness rests on the resolve's rate bits, `sdf-views-rate.hlsli`). Compare `rate-history` and `rate-neighbours` under both day lengths at the same `lightChange`. *Check:* standing at the night arcade with the day set to 24 minutes, views reads within a tenth of its three-hour figure.
 15. **A shadow layer is redrawn whole when its light turns.** Under a 24-minute day the sun turns 0.25 degrees a second and each sun-lit layer's tolerance is about 0.28 degrees, so every layer redraws whole about once a second, 4.5 to 8.9 million triangles each; the companion's point light holds a tolerance of one texel over a 40 m reach and redraws three to four times as often. The tolerance assumes a caster as tall as the layer's reach: measure the tallest caster the light box holds. A layer already draws each mesh's coarsest level that fits a texel, and the level chain stops at millions of triangles because each level carries a normal bound a depth layer has no use for: add position-bounded levels only the layers select. That was built on a branch and is not landed: a whole redraw fell from 6.6 to 8.8 million triangles to 1.5 to 3.7 million and the route's shadow uploads by 0.18 to 0.27 ms a frame, but the cold gallery bake rose from 369 to 498 s, and under a low sun the entrance canopy leaked light onto the forecourt, which the tip does not; find the leak (a plate thinner than a level's error closes to a card) and derive the levels without a third more bake before it returns. Under a 24-minute day, scrolling a layer on a cell crossing and restoring static depth under a moving body measured neutral, since turns, not steps, were the cost; under the seven-hour day cell crossings lead (36 a loop for the near layer against 2 turns), and measured again there it saved 0.04 to 0.13 ms a frame, within the run-to-run spread, so it is not landed either. Neither branch moved the cost because triangles are not it: the route draws about a quarter of a million shadow triangles a frame. `world.residency`'s shadows line reads the time by step (`gpu-steps`), and walking the board-game stations an upload that draws shadows spends 1.39 ms: 0.24 selecting casters, 0.41 in the depth layer's raster, 0.34 in the exit layer's, 0.34 reducing block bounds and 0.05 on the optical layer, over about two drawings an upload. The cost is each drawing's fixed work (a selection over every draw, two raster passes with their clears, a block reduction), so the lever is fewer drawings: a rectangle for a moving body that is not redrawn every upload on the far and companion layers, and one selection serving a frame's rectangles. The turn tolerance also hides a defect: the light boxes span about 100 m along the light where the near and second layers assume a caster no taller than 16 and 40 m (the turn law in `SdfWorldShadows`' entries), so a tall caster's shadow may lag several texels before a turn redraws it. *Check:* `upload/world/shadows` under half its present mean on the route at the fixed grid, with matched captures of a hard shadow edge.
-16. **The other worlds cost what the gallery costs, and the highland hitches besides.** At the fixed grid on the Steam Machine the waystation's route holds its period once warm with little to spare (the main view 11 to 14.5 ms: views 3.4 to 4.5, surface 1.5 to 2.0, the wet ground's reflections 1.3 to 1.8), and the highland's misses a quarter of its frames (the main view 11.6 to 15.9 ms: views 2.9 to 4.7, surface 2.3 to 2.8, the terrain's mesh pass 1.5 to 2.8, shadows about 1). The highland's first walk also holds the frame thread for hundreds of milliseconds: its log names mesh pack steps of 200 to 470 ms, one re-recording 43,762 draw records, and 399 tier bakes begun over the route; which of those lines fall inside the route and which at boot is not yet read. Hearthlight and Ambertide have no route, so they are unmeasured. *Check:* the highland's first loop has no interval past two periods, and both routes end at the ceiling under the preset.
+16. **The other worlds cost what the gallery costs, and the highland hitches besides.** At the fixed grid on the Steam Machine the waystation's route holds its period once warm with little to spare (the main view 11 to 14.5 ms: views 3.4 to 4.5, surface 1.5 to 2.0, the wet ground's reflections 1.3 to 1.8), and the highland's misses a quarter of its frames (the main view 11.6 to 15.9 ms: views 2.9 to 4.7, surface 2.3 to 2.8, the terrain's mesh pass 1.5 to 2.8, shadows about 1). The highland's first walk also holds the frame thread for hundreds of milliseconds: its log names mesh pack steps of 200 to 470 ms, one re-recording 43,762 draw records, and 399 tier bakes begun over the route; which of those lines fall inside the route and which at boot is not yet read. *Check:* the highland's first loop has no interval past two periods, and both routes end at the ceiling under the preset.
 
 ## The views pass shades still tiles at quarter rate
 
-The figure is the gallery's GPU frame on the Steam Machine (Vulkan on RADV,
-AMD NAVI33, 1920×1080, highest quality, in-process authority) under the
-16.7 ms bar, aiming at 13 ms. A tile that holds still shades one sample a 2×2
-cell ([how the rate is decided](../rendering/sdf/handbook/frame-rendering.md#temporal-reconstruction),
-[why](../decisions/rendering.md#a-still-tile-shades-at-a-quarter-rate)). The
-rest toward 13 ms is step 4 above (the resolve from 2.2 to about 0.7 ms) and
-the filter's and the survey's own cost (below).
+The [rate decision](../decisions/rendering.md#a-still-tile-shades-at-a-quarter-rate)
+and [work rows](../rendering/sdf/handbook/frame-rendering.md#temporal-reconstruction)
+are in place. Judge the [campaign goal](wave.md#this-session-the-performance-campaign)
+in matched settled and moving windows, with the same scale and topology.
 
-**Steps and their checks.**
-
-1. *Read the decision and the quarter bins.* Check: `world.counters gpu
-   pass sdf.world$views-bins` reads nonzero `no-program-quarter` or
-   `program-quarter` tiles at the gallery spawn with `high`, and none after
-   `world.views-rate 1`; with the camera held, the quarter rows read the same
-   count frame after frame once the scene is settled; captures of a still view
-   from both sides at the spawn and in the painting room show no blockiness,
-   crawl or lost glint, and a presented burst shows no more crawl at `high`
-   than at `views-rate 1`.
-2. *The reading.* `world.gpu-timing` before and after at the gallery spawn and
-   over the gallery route, on the Steam Machine and the RTX 4070 (D3D12).
-   Check: with a fraction *q* of tiles quarter-rated (from step 1's rows),
-   views falls by at least half of *q* times its before figure (three quarters
-   of a quarter tile's lanes are saved, less the decision's misses), and the
-   filter rises by under 0.5 ms.
+1. *Check the decision.* Read `world.counters gpu pass sdf.world$views-bins`
+   and the benchmark's `work` rows. The two quarter rows should open on
+   eligible tiles at high and disappear with `world.views-rate 1`. Check
+   that the surface causes and the filter causes each sum to surveyed tiles.
+   In Lanternfray the rows should continue when the last program leaves.
+   In Hearthlight use the filter causes' texels to find what still excludes
+   programmed tiles. A program's gloss bound covers everything it can write.
+2. *Check the picture and the cost.* Compare presented bursts on Direct3D 12
+   and Vulkan at the gallery spawn, painting room, night arcade and stations,
+   Ambertide's army and Undermoon's works. Look for soft detail, crawling or
+   missing ink, lagging light and a glint left after the camera stops.
+   Include isolated light changes under cadence. Read views, bins, filter,
+   resolve and the whole frame on each machine. With a fraction *q* of tiles
+   at quarter rate, look for views to save at least half of *q* times its
+   full-rate cost.
 3. *A glossy surface's diffuse at the quarter rate.* A tile is still only where its material's lobe is no narrower than
    roughness 0.2, so a wet scene quarter-rates nothing: at the waystation (RTX 4070, Direct3D 12, 1920×1080) the
    filter's `rate-tiles` row wrote 10 tiles of about 27,700, every pixel shading at full rate under the wetted programs.
@@ -72,68 +68,32 @@ the filter's and the survey's own cost (below).
    to a full-rate evaluation elsewhere. Material response, compose, local adaptation and ink stay per pixel, and the
    resolve keeps receiving the full-rate composed sample. *Check:* the waystation's views falls by at least 0.8 ms, and
    a capture series of its wet cobbles from both sides, with a moving shadow and camera, shows no lost glint or crawl.
-4. *Sixteen lanes a tile.* A quarter tile's filter group still runs 64 lanes,
-   so the filter did not fall when the survey landed. Pack a quarter tile's
-   filter four tiles a group as views does, behind a scatter before the filter,
-   so its taps cost a quarter on every wave size. Blocked on the light lists,
-   which one tile's 64 lanes build together (`sdfViewsTileLights`); they need a
-   sub-tile form first (below). *Check:* `views-filter` falls by about three
-   quarters of the quarter tiles' share of the taps and the lists.
+4. *Check the compact filter.* Classification now runs in bins. Read the
+   sum of bins and filter as well as their individual times. Look for savings
+   approaching three quarters of the quarter tiles' share of taps and lists.
+   Compare full-rate light lists and shares before and after, then the
+   16-lane lists against 64 lanes over the same sixteen points. Include
+   partially filled groups on both wave sizes. Check `lights-dropped` and
+   `tiles-unpooled` before judging equality.
 
 ## The survey still waits where it starts
 
-The surface pass's survey costs 0.27 to 0.33 ms of `surface` on the RTX 4070
-and 0.43 to 0.55 ms on RADV, registers unchanged and no spill, against its
-0.1 ms bar (read before the draw's still bits replaced the anchor's walk of its
-draw). Bandwidth does not explain it: two words a pixel at 1920×1080 is about
-16 MiB, a few hundredths of a millisecond on either device. Latency does (an
-inference from the kernel, to be read with a capture): `sdfViewsRateSurveyBegin`
-*uses* everything it loads before it returns, so the waits it issues are paid
-where they are issued, before the occlusion, not under it:
+The surface pass's survey has a 0.1 ms target. Its anchor reads the draw's
+still word and the material envelope. Other lanes skip history for screens
+and draws without the placement bit. A hit that projects off screen also
+reads nothing. The remaining history loads still feed a comparison before
+occlusion starts. Check in a capture whether these waits limit the pass.
 
-- the anchor's lane reads its draw's still word (`sdfMeshDrawUnmoved`) and then
-  its material (the material's base, then its words), dependent rounds to
-  memory, while every lane of its wave waits at the branch and the other waves
-  wait at the occlusion's first barrier;
-- every hit lane then reads its two history words and compares them at once,
-  one more round.
-
-The surface group is register-heavy, so few groups share a multiprocessor and
-nothing else runs under those rounds: the frame pays those rounds for each
-turn of groups a multiprocessor runs. At 8,160 groups over NAVI33's 32
-multiprocessors, one or two groups resident on each, that is of the order of
-the half millisecond read (an estimate, not a measurement).
-
-**The change: nothing is waited on at the start.** The anchor already reads one
-still word a draw (`SdfMeshStill`) rather than walking the draw's pose and slot.
-What is left:
-
-1. *Every lane knows whether its tile can be still.* A lane's own draw, its
-   own material's screen test and its own still bit decide whether it reads
-   the history at all: where the tile turns out one surface, every lane shows
-   the anchor's draw and material, so a lane whose own draw moved or shows a
-   screen is in a tile whose anchor is not still, and the bits it would have
-   cleared are not set. Moving bodies and screens stop reading history.
-2. *The glossy test moves to the filter.* The narrow-lobe test reads the
-   material, which the survey needs for nothing else; the filter's verdict,
-   which already reads the anchor's record and its material word to compare
-   neighbours (`sdfViewsRateVerdictOf`), loads the material beside the
-   neighbours' words and rules the tile out there. `SdfViewsRateStill` then
-   means: the anchor's draw unmoved, no screen, every pixel reprojecting
-   smooth. The filter's qualification is unchanged.
-3. *The history words are compared at the tail.* `sdfViewsRateSurveyBegin`
-   issues the two history loads and returns the words; `sdfViewsRateSurveyEnd`
-   compares them, so their round runs under the occlusion and the shadows.
-   The price is the two words (and nothing else: the point, keys and normal are
-   live to the tail already) held across those phases; RADV's register count
-   decides whether it is paid (*check* below). If it raises the surface
-   kernel's registers past an occupancy step, the comparison stays at the start
-   and only the first two changes are kept.
-
-Nothing else of the survey is paid for nothing: the group words are 40 bytes a
-tile, the wave join is two tiles a wave64, and the detail row costs a branch
-when counting is off. The surveyed word changes only by the glossy test's
-move, which the filter makes instead.
+1. *Check the remaining moving draws.* A bend, thinning or pose overlay can
+   move a placed draw. Compare the cost of checking that in every lane with
+   the history reads saved. The anchor already checks the whole draw.
+2. *Try the glossy test in bins.* The classifier reads the anchor's record
+   and its neighbours. Loading the material envelope there may hide its
+   latency. Preserve the lobe cause and its precedence over history failure.
+3. *Compare history at the tail.* Issue the two loads in
+   `sdfViewsRateSurveyBegin` and compare in `sdfViewsRateSurveyEnd` after
+   occlusion and shadows. Keep this only if carrying the words over those
+   phases preserves occupancy.
 
 *Checks.*
 
@@ -141,8 +101,8 @@ move, which the filter makes instead.
   sdf.world$surface`) reads the tiles surveyed as steps and the hit pixels that
   read the history as texels; at the gallery spawn with `high` the steps read
   every tile of the render extent, at least the filter's `rate-tiles` steps,
-  and both rows read zero after `world.views-rate 1`. After the change the
-  texels fall by the hit pixels of moving draws and screens.
+  and both rows read zero after `world.views-rate 1`. Count saved reads
+  against the same camera and movement.
 - RADV kernel statistics for `sdf-world-surface` (`puck kernel-statistics
   --kernel sdf-world-surface`): no spill, and for the third step registers no
   higher than without it. The survey's tail runs one barrier where the
@@ -150,54 +110,7 @@ move, which the filter makes instead.
   neither phase ran one.
 - `world.gpu-timing` `surface` with the rate on against `world.views-rate 1`,
   same World and window: under 0.1 ms apart.
-- The views bins' quarter rows at the gallery spawn read the same count before
-  and after the change, since the glossy test moved rather than changed.
-
-**The light lists' sub-tile form** (the fourth quarter-rate step's prerequisite;
-designed, not built). `sdfViewsTileLights` builds one tile's lists with a 64-lane group:
-group words for the depth span, the two boxes, the least received light, the
-probe-occlusion intersection and the two lists' counts, the two 256-entry
-cluster lists (`SDF_CLUSTER_LIGHTS_BUFFER`), the rank sort
-(`sdfClusterLightsSort`) and the occluder narrowing
-(`sdfClusterNarrowOccluders`), every loop striding 64 lanes. The sub-tile form
-keeps that one implementation and makes its span a compile-time pair:
-`SDF_LIGHT_TILE_LANES` lanes a tile (64, or 16 for a quarter tile's sixteen
-sampled pixels) and `SDF_LIGHT_TILES_PER_GROUP` tiles a group (1 or 4). Every
-group word becomes an array a tile slot (`lane / SDF_LIGHT_TILE_LANES`), every
-strided loop strides `SDF_LIGHT_TILE_LANES` from the lane's index within its
-tile, and the barriers stay group-wide, so four tiles run the builder in
-lockstep and every lane reaches every barrier. The fixed 64-lane spans that
-remain move onto the stride: the probe ring's 36 cells (three turns of 16
-lanes), the tile shares' 64 words (four a lane). Two pieces do not carry over
-by changing a stride:
-
-- *The list append.* `PUCK_DEFINE_GROUP_APPEND` takes one atomic a wave on the
-  counter its first lane names, which is right only while every lane of a wave
-  appends to the same list. At 16 lanes a tile, a wave of 32 or 64 lanes holds
-  two or four tiles, so its lanes name different counters. The append visits
-  the distinct counters its kept lanes name with a loop every lane stays in,
-  exiting on a wave-uniform value (the form `puckCountDetail` uses), one atomic
-  each and the rank among the lanes of that counter. Where every lane names
-  one counter (64 lanes a tile, or a wave no wider than a tile) it takes one
-  turn.
-- *The sort.* The rank sort holds each lane's entries and ranks in registers,
-  four and four at 64 lanes. At 16 lanes that is sixteen and sixteen, 32
-  registers held through the sort in a kernel whose registers bound its
-  occupancy. The 16-lane form sorts in group memory instead: a bitonic network
-  over the list padded to a power of two, each stage a compare-exchange a pair
-  and a group barrier, run to the stage count of the group's longest list
-  (read once from the four tiles' counts), so the four tiles stay in lockstep
-  and nothing is held across a stage. The skip for a list already in order
-  stays.
-
-The glass stage, which shares the sort and the narrowing, keeps one tile a
-group. Group memory: four tiles' lists are 8 KiB beside the window, read from
-the kernel's `shared` statistic before the filter's quarter kernel is
-specialized. *Checks:* the full-rate filter's
-light-list words (`sdfShadeTileLightsWord`, the shares) are equal bit for bit
-before and after at the spawn (the 64-lane case compiles to the same
-builder); a quarter tile's lists from the 16-lane form equal those the 64-lane
-form builds from the same sixteen points.
+- The quarter rows and the cause counts stay identical on the same input.
 
 ## The frame's architecture, what is left
 

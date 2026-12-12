@@ -55,7 +55,8 @@ public sealed partial class SdfWorldPasses {
 
     // Classifies what changed of the inputs the view's pixels are rendered from since the last frame that asked, for its
     // temporal history: a moved change (draws the view shows, or the shadow layers it reads) settles over
-    // SdfTemporalHistory.MovedRenders and recurs under its window; any other over a period. The view's shadow revision is
+    // SdfTemporalHistory.MovedRenders and recurs under its window. Trails and reused phases can take longer.
+    // The view's shadow revision is
     // read after the views signature, whose inputs decide the frame's shadow upload (SdfWorldTables.InputsOf).
     private void UpdateSurfaceInputs(Entry entry, string instance, SdfWorldView view, SdfWorldTables tables, int displayHertz) {
         var frame = view.Residency.Frame!;
@@ -85,8 +86,17 @@ public sealed partial class SdfWorldPasses {
             entry.SurfaceMotionless = motionless;
             entry.SurfaceLightless = lightless;
             entry.SurfaceShadows = shadows;
-            entry.Temporal.Changed(moved: moved, frame: m_frame, displayHertz: displayHertz,
-                lingers: frame.Views[view.IndexIn(frame: frame)].Trail.Renders(displayHertz: displayHertz));
+            var lingers = frame.Views[view.IndexIn(frame: frame)].Trail.Renders(displayHertz: displayHertz);
+            // A still receiver may carry the old light in every phase. Give each offset a fresh
+            // sample at each jitter phase (sdfShadeQuarterSample) before cadence holds the view.
+            // A new epoch has no old window and fills at full rate.
+            if (view.Residency.ShadesInBins && (entry.Temporal.Frames >= SdfWorldPackage.TemporalPeriod) &&
+                (entry.Temporal.Epoch.ViewsRate is { MaxRate: > 1, ReuseHistory: true } reuse) && (reuse == frame.Settings.ViewsRate)) {
+                var offsets = (uint)(reuse.MaxRate * reuse.MaxRate);
+
+                lingers = Math.Max(val1: lingers, val2: (SdfWorldPackage.TemporalPeriod * offsets));
+            }
+            entry.Temporal.Changed(moved: moved, frame: m_frame, displayHertz: displayHertz, lingers: lingers);
         }
     }
 

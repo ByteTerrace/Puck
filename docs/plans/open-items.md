@@ -379,14 +379,9 @@ shows the shape of the cost, not its size.
 `resolve` adds about 3 ms and `composite` about 1 ms at every shot. Switching
 whole gallery modules off live (`gallery.module <name> off`) moves the world
 node by at most about 2 ms, so the cost is the pipeline's fixed per-pixel work,
-not content. The code sites, from the kernels: four passes re-read the
-full-resolution visibility buffer (surface writes it, views-filter loads a 16 by
-16 tile per 8 by 8 group, views re-reads it per pixel, resolve loads a 12 by 12
-tile); views walks the lights per pixel after a flat per-tile cull; resolve's
-8-phase window and tile load are rebuilt
-([temporal reconstruction](../rendering/sdf/handbook/frame-rendering.md#temporal-reconstruction))
-and unread since. The [frame budget](frame-budget.md) holds the design and its
-steps. A fused views and filter pass is
+not content. The [frame budget](frame-budget.md) tracks the cost of reading
+visibility, compacting render tiles, walking the lights and resolving the
+picture at output resolution. A fused views and filter pass is
 [rejected](../decisions/rendering.md#a-still-tile-shades-at-a-quarter-rate).
 
 **The Steam Machine's gallery frame.** Its preset runs dynamic resolution
@@ -397,9 +392,8 @@ period. [The frame budget](frame-budget.md#open-steps)'s steps 9 to 16 hold
 every lead with its check; the next session can act from them. In order of
 size:
 
-- Shading at full rate while the camera moves: views and its filter are 5 to
-  7 ms in every world measured, and the quarter rate opens only for a still
-  tile (step 14 has the still case).
+- The quarter share while moving, especially where programmed tiles cover
+  the view. Compare it with the night arcade at rest (step 14).
 - The level-3 mirror's view (step 13): a second render of the atrium, not an
   over-render; two cuts at it measured nothing.
 - The shadows (step 15): 0.3 to 1.2 ms a frame, spread over each drawing's
@@ -414,39 +408,13 @@ Choices open with the owner. Put each to the owner before building it; the
 first is ruled and the rest are undecided:
 
 1. **Shading while the camera moves, and the view atlas (the lead's ruling;
-   the owner left the choice to the lead).** Both go ahead, in the order
-   below, because neither alone reaches
-   [the campaign's goal](wave.md#this-session-the-performance-campaign): at
-   its ceiling the rate removes three quarters of the views pass and little
-   of its filter, and the atlas removes recording, not pixels.
-   - *The premise was wrong.* The kernels do not shut the quarter rate when
-     the camera moves: the resolve marks a moving pixel smooth once its
-     history has accumulated weight (`result.smooth` in
-     `sdf-resolve.comp.hlsl`), the survey reprojects every pixel through the
-     preceding view (`sdfViewsRateReprojectsSmooth`), and "unmoved" is the
-     draw's, never the camera's (`sdfMeshDrawUnmoved`). What is narrow is the
-     mark's test: it demands a nearly flat picture, because a cell's three
-     unshaded pixels are copies of its one sample and the resolve counts all
-     four as samples.
-   - *First, the reading.* The benchmark's `work` rows give the share of a
-     view's tiles in the quarter bins while each route moves, on every
-     machine; a kernel reload that opens every surveyed tile gives the most
-     any rate design can save. Nothing is built on a share nobody has read.
-   - *Then the exact parts,* which pay whatever the reading says: the tile's
-     verdict computed once and not on each of 64 lanes, counters naming the
-     gate that closed a tile, and the three look constants (the light change
-     a tile tolerates, the detail it may hold while its history is resampled,
-     the narrowest lobe it reuses) as authored fields of `viewsRate` with
-     neutral defaults.
-   - *Then the look-changing steps,* each judged by presented bursts on both
-     backends: a copy carries no weight in the resolve, so an unshaded pixel
-     keeps its own history; the mark means the fresh samples agreed with the
-     history within the authored bound; the neighbour gate compares what the
-     edge search compares; the shaded pixel's rotation meets every jitter
-     phase; the per-tile full-rate turn goes.
-   - *Then the filter per shaded sample:* one tiles pass decides the verdict
-     and bins both the filter and views, so the filter's window, lists and
-     barriers fall with the rate too.
+   the owner left the choice to the lead).** Both go ahead because the rate
+   saves work per pixel and the atlas saves work per view.
+   - *Shading while moving* needs the [route and presented-picture
+     checks](frame-budget.md#the-views-pass-shades-still-tiles-at-quarter-rate).
+     Read the cause rows where programmed tiles stay at full rate and check
+     the filter and bins together. The [rate decision](../decisions/rendering.md#a-still-tile-shades-at-a-quarter-rate)
+     applies to plain and programmed tiles alike.
    - *The view atlas* ([frame budget](frame-budget.md#the-frames-architecture-what-is-left),
      item 6) is built beside these on the frame thread's track, for the hub
      of portals: each pass kind dispatches once over every view of a

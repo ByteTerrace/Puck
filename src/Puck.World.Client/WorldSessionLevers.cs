@@ -62,7 +62,7 @@ public static partial class WorldSessionLevers {
     /// (zero for unbounded), the lighting age in seconds in lane C (zero for none), and in lane D whether a device row
     /// authors it (zero runs each world's own budget).</summary>
     public const string IndirectBudget = "indirect-budget";
-    /// <summary>The maximum shading footprint in A and the classification tile edge in B.</summary>
+    /// <summary>The spacing and history flag in A, and light change, detail and lobe in B through D.</summary>
     public const string ViewsRate = "views-rate";
     /// <summary>The screen-space reflections (<c>world.reflections</c>): the cell edge one mirror ray serves in lane A, zero
     /// for none, and its step budget in lane B.</summary>
@@ -138,6 +138,12 @@ public static partial class WorldSessionLevers {
     /// <returns>The texels a side in one accepted settings write.</returns>
     public static WorldSessionLever ShadowTexelsPolicy(WorldQualityPreset preset) => new(
         Section: WorldSection.Render, Name: ShadowTexels, A: (preset.ShadowTexels ?? 0));
+    /// <summary>Sets the spacing and reuse bounds in a single presentation write.</summary>
+    /// <param name="rate">The view's shading policy.</param>
+    /// <returns>The lever carrying the complete policy.</returns>
+    public static WorldSessionLever ViewsRatePolicy(SdfViewsRate rate) => new(
+        Section: WorldSection.Render, Name: ViewsRate, A: (rate.MaxRate | (rate.ReuseHistory ? 4 : 0)),
+        B: rate.LightChange, C: rate.Detail, D: rate.Lobe);
     /// <summary>Creates the one lever that installs screen-space reflections, or removes them for none.</summary>
     /// <param name="reflections">The reflections, or <see langword="null"/> for none.</param>
     /// <returns>The cell edge and step budget in one accepted settings write.</returns>
@@ -373,7 +379,8 @@ public static partial class WorldSessionLevers {
         });
         sink.Register(name: NestedTable, setter: lever => settings.NestedTable = lever.View);
         sink.Register(name: ViewsRate, setter: lever => {
-            var rate = new SdfViewsRate(MaxRate: (int)lever.A);
+            var rate = new SdfViewsRate(MaxRate: ((int)lever.A & ~4), LightChange: (float)lever.B,
+                Detail: (float)lever.C, Lobe: (float)lever.D, ReuseHistory: (((int)lever.A & 4) != 0));
             if (rate.Refusal(path: ViewsRate) is { } refusal) {
                 WorldClientDiagnostics.Report(channel: "world.quality", text: $"{refusal} — lever dropped");
                 return;

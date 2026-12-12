@@ -246,7 +246,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     private static SdfKernel[] OnDemandKernelsOf(RenderGraphPackageRecorderContext context) => context.Part switch {
         SdfWorldPackage.Resolve => [SdfKernel.Resolve],
         SdfWorldPackage.Parts.ViewsReflections => [SdfKernel.ViewsReflectionsTiles, SdfKernel.ViewsReflections, SdfKernel.ViewsReflectionsAnswer],
-        SdfWorldPackage.Parts.ViewsFilter => [SdfKernel.ViewsFilter],
+        SdfWorldPackage.Parts.ViewsFilter => [SdfKernel.ViewsFilter, SdfKernel.ViewsFilterQuarter],
         SdfWorldPackage.Parts.ViewsBins => [SdfKernel.ViewsBins],
         SdfWorldPackage.Parts.Field => [SdfKernel.FieldView],
         SdfWorldPackage.Parts.Views when ShadesInBins(context: context) => [SdfKernel.ViewsShade, SdfKernel.ViewsShadePlain],
@@ -1037,16 +1037,15 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     }
     // The plan a pass writes its jobs' indirect arguments for, made from the frame, the view's light mask and the passes'
     // common extent, priced for the residency's shading selection, and committed as the instance's plan for its kind: a
-    // binned view's bins pass commits the views plan, which bins only while the view's residency shades in bins
-    // (SdfWorldResidency.ShadesInBins) and is unsplit otherwise; the glass tiles pass commits the glass plan, unsplit and
-    // priced for every interface a glass pixel shades.
+    // bins pass always commits a binned plan, including while the graph changes. Glass commits an unsplit
+    // plan priced for every interface a pixel shades.
     internal SdfShadeDispatch CommitShadePlan(string instance, SdfFrame frame, uint width, uint height, int tableLights, int selectedLights, bool glass = false) {
         var entry = Refresh(instance: instance);
         var residency = entry.View?.Residency;
         var view = frame.ViewIndex(view: (entry.View?.View ?? 0));
         var glassPrograms = (glass ? residency?.Tables?.GlassShadePrograms(frame: frame, view: view) : null);
         var plan = SdfShadeDispatch.For(previous: (glass ? entry.GlassPlan : entry.ShadePlan), frame: frame, view: view, glass: glass, height: height, tableLights: tableLights,
-            selectedLights: selectedLights, width: width, tier: (residency?.ShadeTier ?? SdfShadeTier.Neutral), binned: (!glass && (residency?.ShadesInBins ?? false)),
+            selectedLights: selectedLights, width: width, tier: (residency?.ShadeTier ?? SdfShadeTier.Neutral), binned: !glass,
             glassPrograms: glassPrograms);
 
         if (glass) { entry.GlassPlan = plan; } else { entry.ShadePlan = plan; }

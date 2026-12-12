@@ -63,7 +63,7 @@ public sealed class SdfTemporalHistory {
     private Inputs m_standing;
     // The renders since the inputs the instance's view is rendered from last changed (Changed), and the renders it takes
     // from that change to stand: a period, or after a change of the draws its view shows alone, MovedRenders, whichever
-    // an earlier change still owes more of.
+    // an earlier change still owes more of, with a floor for trails and reused samples.
     private uint m_settled;
     private uint m_settling = SdfWorldPackage.TemporalPeriod;
     // Whether the renders m_settling counts are a moved change's (MovedRenders) and no other change still owes more.
@@ -78,8 +78,8 @@ public sealed class SdfTemporalHistory {
     /// <summary>The renders a temporally resolved view takes to stand after its inputs changed only by draws its view shows
     /// moving (<see cref="Changed"/>): the render that reprojects their pixels' history, which carries each pixel's
     /// gathered weight across the move, and one more, since the screen-space reflections read the preceding render's
-    /// resolved light. Every other change takes a <see cref="SdfWorldPackage.TemporalPeriod"/>, which replaces every
-    /// phase of each still pixel's window.</summary>
+    /// resolved light. Other changes take a <see cref="SdfWorldPackage.TemporalPeriod"/>. Trails and reused
+    /// samples can extend either interval.</summary>
     public const uint MovedRenders = 2;
     /// <summary>The seconds within which a second moved change makes the motion recurring, and for which a temporally
     /// resolved view then renders every frame after the latest such change: longer than a body's held-rate step
@@ -223,8 +223,8 @@ public sealed class SdfTemporalHistory {
     /// how recently the last one came by (<see cref="RecurringSeconds"/>).</param>
     /// <param name="displayHertz">The presented frames a second the host paces the display at, or zero when it is unknown
     /// or unbounded, which counts <see cref="RecurringSeconds"/> in frames (<see cref="RecurringFramesAt"/>).</param>
-    /// <param name="lingers">The renders a trail the change can leave takes to fade (<see cref="SdfViewTrail.Renders"/>):
-    /// the view renders at least as many before it stands, so a trail never stands part-faded.</param>
+    /// <param name="lingers">The minimum renders needed to finish a trail (<see cref="SdfViewTrail.Renders"/>)
+    /// or replace every reused phase that can still show the old light.</param>
     public void Changed(bool moved = false, long frame = 0L, int displayHertz = 0, uint lingers = 0U) {
         var owed = ((m_settled < m_settling) ? (m_settling - m_settled) : 0U);
         var needs = Math.Max(val1: (moved ? MovedRenders : SdfWorldPackage.TemporalPeriod), val2: lingers);

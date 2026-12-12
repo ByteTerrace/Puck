@@ -10,7 +10,7 @@ public sealed partial class SdfWorldPasses {
     private static readonly Puck.Abstractions.CodeDerivedTable<RenderGraphPackageFragment, RenderGraphPackageFragment> GlassFragments = new();
     // Each fragment with its views pass shading in bins (SdfWorldPackage.WithBins), made once for the same reason.
     private static readonly Puck.Abstractions.CodeDerivedTable<RenderGraphPackageFragment, RenderGraphPackageFragment> BinnedFragments = new();
-    // Each binned temporal fragment whose views filter decides a shading rate (SdfWorldPackage.WithRate), made once for
+    // Each binned temporal fragment whose bins pass decides a shading rate (SdfWorldPackage.WithRate), made once for
     // the same reason.
     private static readonly Puck.Abstractions.CodeDerivedTable<RenderGraphPackageFragment, RenderGraphPackageFragment> RatedFragments = new();
     // Each fragment with the field pass (SdfWorldPackage.WithField), made once for the same reason.
@@ -144,22 +144,21 @@ public sealed partial class SdfWorldPasses {
         // Whether the view's program holds a glass shape, so the view runs the glass passes and allocates their
         // storages (SdfWorldPackage.WithGlass); a view of any other program pays nothing for them.
         private bool RequestsGlass => (View?.Residency.Frame?.Program.HasGlass ?? false);
-        // Whether the view's residency shades authored programs in bins (SdfWorldResidency.ShadesInBins), so the view
-        // runs the binned views passes and allocates their storages (SdfWorldPackage.WithBins); a view of a frame with no
-        // program pays nothing for them.
-        private bool RequestsBins => (View?.Residency.ShadesInBins ?? false);
+        // A temporal view needs the same bins for a plain tile as for a programmed one.
+        private bool RequestsBins => View?.Residency is { ShadesInBins: true } residency &&
+            (RequestsTemporal || residency.ShadeTier != SdfShadeTier.Neutral);
         // Whether the view shows a field view (the proximity debug view or a slicing plane), so it runs the field pass and
         // allocates its colours (SdfWorldPackage.WithField); a view showing neither pays nothing for them.
         private bool RequestsField => (View?.Residency.ShowsField ?? false);
 
-        // Whether the view's filter pass decides a shading rate (SdfWorldPackage.WithRate): a temporal view that shades in
+        // Whether the view's bins pass decides a shading rate (SdfWorldPackage.WithRate): a temporal view that shades in
         // bins and whose quality asks for a coarser rate. A view that shades unbinned shades every pixel.
         private bool RequestsViewsRate => RequestsTemporal && RequestsBins && View?.Residency.Frame?.Settings.ViewsRate is { MaxRate: > 1 };
         // The cell edge the view traces its reflections at, or zero for none: only a temporal view keeps the preceding
         // frame's picture the reflection pass reads.
         private uint ReflectionCell => ((RequestsTemporal && (View?.Residency.Frame?.Settings.Reflections is { } reflections)) ? (uint)reflections.Cell : 0u);
 
-        // The view's base fragment with each stage it requests added in order: the bins, the rate the bins' filter decides,
+        // The view's base fragment with each stage it requests added in order: the bins, the rate the bins decide,
         // the glass after both, and the field last.
         public RenderGraphPackageFragment Fragment {
             get {

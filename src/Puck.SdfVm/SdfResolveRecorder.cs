@@ -73,7 +73,7 @@ internal sealed class SdfResolveRecorder : SdfViewRecorder, IRenderGraphPackageR
         m_glassImageInput = Array.IndexOf(array: inputs, value: SdfWorldPackage.Parts.GlassImage);
         m_glassTilesInput = Array.FindIndex(array: inputs, match: SdfGlassTilesRecorder.IsTilesVersion);
         m_glassWindowInput = Array.IndexOf(array: inputs, value: SdfWorldPackage.Parts.GlassWindow);
-        m_rateTilesInput = Array.IndexOf(array: inputs, value: SdfWorldPackage.Parts.RateTiles);
+        m_rateTilesInput = Array.IndexOf(array: inputs, value: SdfWorldPackage.Parts.ShadeBinned);
         m_portRateTiles = new IGpuBuffer?[context.InFlightFrames];
         var outputs = LocalNames(pass: context.Pass, part: SdfWorldPackage.Resolve, ports: context.Outputs);
 
