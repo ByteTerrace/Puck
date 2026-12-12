@@ -526,29 +526,31 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
     private readonly record struct GraphFrame(long Frame, double Start, double End, double Busy, double Covered, long SubmittedAt, string Nodes);
 
     // The timed nodes and the frames of their latest completed window, oldest first, joined across nodes.
-    private static (List<(string Name, ShaderPipelineRenderNode Node)> Nodes, List<GraphFrame> Frames) ReadGraphFrames(RenderGraphRuntime runtime, long latest) {
+    private static (List<(string Name, ShaderPipelineRenderNode Node)> Nodes, List<GraphFrame> Frames) ReadGraphFrames(RenderGraphRuntime runtime, long latest, bool details = false) {
         var nodes = new List<(string Name, ShaderPipelineRenderNode Node)>();
-        var byFrame = new SortedDictionary<long, (double Start, double End, double Busy, double Covered, long SubmittedAt, StringBuilder Nodes)>();
+        var byFrame = new Dictionary<long, (double Start, double End, double Busy, double Covered, long SubmittedAt, StringBuilder? Nodes)>(capacity: ShaderPipelineRenderNode.TimingWindow);
+        Span<GpuFrameTiming> buffer = stackalloc GpuFrameTiming[ShaderPipelineRenderNode.TimingWindow];
 
         for (var index = 0; (index < runtime.Instances.Instances.Count); index++) {
             if (runtime.Producer(instance: index) is not null) { continue; }
             var node = runtime.Node(instance: index);
 
             if (node.TimingRefusal is not null) { continue; }
-            nodes.Add(item: (runtime.Instances.Instances[index].Name, node));
-            foreach (var record in node.FrameTimingsAt(frame: latest)) {
+            if (details) { nodes.Add(item: (runtime.Instances.Instances[index].Name, node)); }
+            foreach (ref readonly var record in node.FrameTimingsAt(frame: latest, destination: buffer)) {
                 var sample = (byFrame.TryGetValue(key: record.Frame, value: out var held)
                     ? (Start: Math.Min(val1: held.Start, val2: record.StartMilliseconds), End: Math.Max(val1: held.End, val2: record.EndMilliseconds), Busy: (held.Busy + record.PassMilliseconds), Covered: (held.Covered + (record.EndMilliseconds - record.StartMilliseconds)), SubmittedAt: Math.Min(val1: held.SubmittedAt, val2: record.SubmittedAt), Nodes: held.Nodes)
-                    : (Start: record.StartMilliseconds, End: record.EndMilliseconds, Busy: record.PassMilliseconds, Covered: (record.EndMilliseconds - record.StartMilliseconds), SubmittedAt: record.SubmittedAt, Nodes: new StringBuilder()));
+                    : (Start: record.StartMilliseconds, End: record.EndMilliseconds, Busy: record.PassMilliseconds, Covered: (record.EndMilliseconds - record.StartMilliseconds), SubmittedAt: record.SubmittedAt, Nodes: (details ? new StringBuilder() : null)));
 
-                _ = sample.Nodes.Append(provider: CultureInfo.InvariantCulture, handler: $"{((sample.Nodes.Length > 0) ? " " : "")}{runtime.Instances.Instances[index].Name}={record.PassMilliseconds:0.00}");
+                _ = sample.Nodes?.Append(provider: CultureInfo.InvariantCulture, handler: $"{((sample.Nodes.Length > 0) ? " " : "")}{runtime.Instances.Instances[index].Name}={record.PassMilliseconds:0.00}");
                 byFrame[record.Frame] = sample;
             }
         }
 
         var frames = new List<GraphFrame>(capacity: byFrame.Count);
 
-        foreach (var (frame, sample) in byFrame) { frames.Add(item: new GraphFrame(frame, sample.Start, sample.End, sample.Busy, sample.Covered, sample.SubmittedAt, sample.Nodes.ToString())); }
+        foreach (var (frame, sample) in byFrame) { frames.Add(item: new GraphFrame(frame, sample.Start, sample.End, sample.Busy, sample.Covered, sample.SubmittedAt, sample.Nodes?.ToString() ?? string.Empty)); }
+        frames.Sort(comparison: static (left, right) => left.Frame.CompareTo(right.Frame));
         return (nodes, frames);
     }
 
@@ -675,7 +677,7 @@ public sealed class WorldGpuTiming(WorldRenderProbe? probe = null, WorldDevicePr
     private void DescribeFrames(long? focus, RenderGraphRuntime runtime, StringBuilder text) {
         if (runtime.Latest is not { } latest) { return; }
 
-        var (nodes, frames) = ReadGraphFrames(latest: latest.Frame, runtime: runtime);
+        var (nodes, frames) = ReadGraphFrames(latest: latest.Frame, runtime: runtime, details: true);
 
         if (frames.Count == 0) { return; }
 

@@ -55,6 +55,20 @@ public sealed class ProcessCpuSnapshot {
     /// <summary>Takes a snapshot of every process this process may read, except this process itself.</summary>
     /// <returns>The snapshot; a process the system will not let this one read is left out.</returns>
     public static ProcessCpuSnapshot Take() {
+        if (OperatingSystem.IsLinux()) {
+            var snapshot = new Dictionary<(int Id, long Started), (string Name, double CpuSeconds)>();
+
+            foreach (var directory in Directory.EnumerateDirectories(path: "/proc")) {
+                if (!int.TryParse(s: Path.GetFileName(path: directory.AsSpan()), style: NumberStyles.None, provider: CultureInfo.InvariantCulture, result: out var id) || (id == Environment.ProcessId)) { continue; }
+                try {
+                    var stat = ProcessInspection.LinuxStat(processId: id, includeName: true);
+
+                    snapshot[(id, stat.Started)] = (stat.Name!, stat.CpuSeconds);
+                } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or FormatException or OverflowException) { }
+            }
+            return new ProcessCpuSnapshot(processes: snapshot, timestamp: Stopwatch.GetTimestamp());
+        }
+
         var processes = Process.GetProcesses();
         var table = new Dictionary<(int Id, long Started), (string Name, double CpuSeconds)>(capacity: processes.Length);
         var self = Environment.ProcessId;
