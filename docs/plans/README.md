@@ -114,6 +114,9 @@ Decisions: [rendering](../decisions/rendering.md),
   visibility observations; [the temporal stability study](rendering/temporal-study.md)
   compares how three open WebGPU projects keep a probe-lit, jittered image
   stable.
+- [The tolerance and its measure](tolerance.md): the counts a quality table
+  still authors that a view's tolerance should decide, what the measure against
+  the reference has judged, and what it does not yet read.
 - [The GPU frame's budget](frame-budget.md): the per-pixel pipeline on the
   RTX 4070: the views chain, the tiles a still view holds, holding in motion,
   light walks, probe caches and what is left of the frame's architecture.

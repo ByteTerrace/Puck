@@ -1,12 +1,11 @@
 namespace Puck.SignedDistance;
 
-/// <summary>The surface and glass shading sample rates and tap budgets: the square of render pixels one ambient-occlusion or
-/// shadow-penumbra evaluation serves, the taps each evaluation reads, the tightest filter radius a contact shadow hardens to,
-/// and the background samples a frosted glass interface blends across its blur circle.</summary>
-/// <param name="AoRate">The edge, in render pixels, of the square cell one ambient-occlusion evaluation serves (1, 2 or 4).</param>
+/// <summary>The surface and glass shading tap budgets: the taps an ambient-occlusion or shadow-penumbra evaluation reads,
+/// the tightest filter radius a contact shadow hardens to, and the background samples a frosted glass interface blends
+/// across its blur circle. The square of render pixels one evaluation serves is no budget of its own: it is what the
+/// view's tolerance shares a smooth light term across (<see cref="SdfTolerance.LightCell"/>).</summary>
 /// <param name="AoSamples">The depth-pyramid rays each ambient-occlusion evaluation marches, from <see cref="MinAoSamples"/>
 /// through <see cref="MaxAoSamples"/>.</param>
-/// <param name="ShadowSearchRate">The edge, in render pixels, of the square cell one shadow blocker search serves (1, 2 or 4).</param>
 /// <param name="ShadowSearchTaps">The shadow-map samples each blocker search reads, from <see cref="MinShadowTaps"/> through
 /// <see cref="MaxShadowTaps"/>.</param>
 /// <param name="ShadowFilterTaps">The most percentage-closer filter taps a wide penumbra pixel reads, from
@@ -16,9 +15,7 @@ namespace Puck.SignedDistance;
 /// <param name="GlassFrostTaps">The most background samples a frosted glass interface blends across its blur circle, from 1
 /// through <see cref="MaxGlassFrostTaps"/>.</param>
 public sealed record SdfSurfaceQuality(
-    int AoRate = 2,
     int AoSamples = 6,
-    int ShadowSearchRate = 2,
     int ShadowSearchTaps = 8,
     int ShadowFilterTaps = 12,
     float ShadowContactTexels = 1f,
@@ -43,13 +40,11 @@ public sealed record SdfSurfaceQuality(
     public static SdfSurfaceQuality Default { get; } = new();
 
     /// <summary>Returns the row a reference render takes in place of this one (<see cref="SdfTolerance.Reference"/>):
-    /// every evaluation serves its own pixel and reads the most taps a kernel takes, and the contact floor, which is a
-    /// look and not a budget, stays as authored.</summary>
+    /// every evaluation reads the most taps a kernel takes, and the contact floor, which is a look and not a budget,
+    /// stays as authored.</summary>
     /// <returns>The reference row.</returns>
     public SdfSurfaceQuality AtReference() => (this with {
-        AoRate = 1,
         AoSamples = MaxAoSamples,
-        ShadowSearchRate = 1,
         ShadowSearchTaps = MaxShadowTaps,
         ShadowFilterTaps = MaxShadowTaps,
         GlassFrostTaps = MaxGlassFrostTaps,
@@ -59,14 +54,8 @@ public sealed record SdfSurfaceQuality(
     /// <param name="path">The document path the refusal names.</param>
     /// <returns>The refusal, or <see langword="null"/>.</returns>
     public string? Refusal(string path) {
-        if (AoRate is not (1 or 2 or 4)) {
-            return $"{path}.aoRate must be 1, 2 or 4.";
-        }
         if ((AoSamples < MinAoSamples) || (AoSamples > MaxAoSamples)) {
             return $"{path}.aoSamples must be from {MinAoSamples} through {MaxAoSamples}.";
-        }
-        if (ShadowSearchRate is not (1 or 2 or 4)) {
-            return $"{path}.shadowSearchRate must be 1, 2 or 4.";
         }
         if ((ShadowSearchTaps < MinShadowTaps) || (ShadowSearchTaps > MaxShadowTaps)) {
             return $"{path}.shadowSearchTaps must be from {MinShadowTaps} through {MaxShadowTaps}.";

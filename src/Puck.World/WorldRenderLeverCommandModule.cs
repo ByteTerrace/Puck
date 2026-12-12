@@ -36,8 +36,8 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
         $"[{string.Join(separator: '|', values: Enum.GetValues<ShadowTier>().Select(selector: ShadowTierName))}]");
     private static readonly CommandForms WorldAoForms = CommandForms.Of(verb: "world.ao", "[on|off]");
     private static readonly CommandForms WorldRaysForms = CommandForms.Of(verb: "world.rays", "[on|off]");
-    private static readonly CommandForms WorldReflectionsForms = CommandForms.Of(verb: "world.reflections", "[off|half|full] [<steps>]");
-    private static readonly CommandForms WorldViewsRateForms = CommandForms.Of(verb: "world.views-rate", "[1|4]", "<1|4> <detail> <lobe>");
+    private static readonly CommandForms WorldReflectionsForms = CommandForms.Of(verb: "world.reflections", "[off|on] [<steps>]");
+    private static readonly CommandForms WorldViewsRateForms = CommandForms.Of(verb: "world.views-rate", "[<detail> <lobe>]");
     private static readonly CommandForms WorldCadenceForms = CommandForms.Of(verb: "world.cadence", "[on|off|status]");
     private static readonly CommandForms WorldCullForms = CommandForms.Of(verb: "world.cull", "[occlusion|camera|frustum|off|status]");
     private static readonly CommandForms WorldDetailForms = CommandForms.Of(verb: "world.detail", "[auto|<level>|status]");
@@ -63,11 +63,11 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             ? "on"
             : "off")} dynamic-resolution={(settings.DynamicResolution
             ? "on"
-            : "off")} render-scale={RenderScaleName(scale: settings.RenderScale)} upscale={UpscaleSharpnessName(sharpness: settings.UpscaleSharpness)} sky={SkyQualityName(tier: settings.SkyQuality)} sky-field-scale={settings.SkyFieldScale.ToString(format: "0.###", provider: CultureInfo.InvariantCulture)} indirect={settings.IndirectTier.ToString().ToLowerInvariant()} distant-shadows={DistantShadowsName(map: settings.DistantShadows)} far-shadows={FarShadowsName(rate: settings.FarShadows)} shadow-texels={WorldRenderSettings.ResolveShadowTexels(row: settings.ShadowTexels)} indirect-budget={IndirectBudgetName(budget: settings.IndirectBudget)} views-rate={(settings.ViewsRate ?? SdfViewsRate.Full).Interval} reflections={ReflectionsName(reflections: settings.Reflections)} particles={(settings.ParticleQuality ?? SdfParticleQuality.Default).Budget}/{(settings.ParticleQuality ?? SdfParticleQuality.Default).LightTexel}px]";
+            : "off")} render-scale={RenderScaleName(scale: settings.RenderScale)} upscale={UpscaleSharpnessName(sharpness: settings.UpscaleSharpness)} sky={SkyQualityName(tier: settings.SkyQuality)} sky-field-scale={settings.SkyFieldScale.ToString(format: "0.###", provider: CultureInfo.InvariantCulture)} indirect={settings.IndirectTier.ToString().ToLowerInvariant()} distant-shadows={DistantShadowsName(map: settings.DistantShadows)} far-shadows={FarShadowsName(rate: settings.FarShadows)} shadow-texels={WorldRenderSettings.ResolveShadowTexels(row: settings.ShadowTexels)} indirect-budget={IndirectBudgetName(budget: settings.IndirectBudget)} tolerance-scale={settings.ToleranceScale.ToString(format: "0.###", provider: CultureInfo.InvariantCulture)} reflections={ReflectionsName(reflections: settings.Reflections)} particles={(settings.ParticleQuality ?? SdfParticleQuality.Default).Budget}/{(settings.ParticleQuality ?? SdfParticleQuality.Default).LightTexel}px]";
     }
-    // The screen-space reflections' spelling in an echo: off, or the cell's name and the step budget.
+    // The screen-space reflections' spelling in an echo: off, or on and the step budget.
     private static string ReflectionsName(SdfScreenReflections? reflections) => ((reflections is { } value)
-        ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"{((value.Cell == 1) ? "full" : "half")}/{value.Steps}steps")
+        ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"on/{value.Steps}steps")
         : "off");
     // The distant shadow map's spelling in an echo: off, or its reach, texels, light tolerance and the frames a redraw spans.
     private static string DistantShadowsName(WorldDistantShadows? map) => ((map is { } value)
@@ -388,7 +388,6 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
         var rate = preset.ViewsRate ?? SdfViewsRate.Full;
         link.SubmitSessionLever(lever: WorldSessionLevers.ViewsRatePolicy(rate: rate), principal: principal);
         link.SubmitSessionLever(lever: WorldSessionLevers.TolerancePolicy(tolerance: preset.Tolerance), principal: principal);
-        link.SubmitSessionLever(lever: WorldSessionLevers.ToleranceScalePolicy(scale: preset.ToleranceScale, reference: false), principal: principal);
         SubmitLever(link, principal, WorldSessionLevers.SkyFieldScale, preset.SkyFieldScale);
         SubmitLever(link, principal, WorldSessionLevers.BloomQuality, ((double)preset.Bloom));
         SubmitLever(link, principal, WorldSessionLevers.RayQueries, (preset.RayQueries ? 1.0 : 0.0));
@@ -398,13 +397,11 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             section: WorldSection.Views);
         // The echo formats inside the last lever's completion — every setting has applied (or the last was
         // refused) by the time formatEcho runs, since loopback drains each inline before its Submit* returns.
-        return SubmitLever(
-            link: link,
+        return link.SubmitSynchronous(
+            onAccepted: () => new CommandResult(Output: DescribeQuality()),
+            payload: new WorldSubmissionPayload.Lever(Value: WorldSessionLevers.ToleranceScalePolicy(scale: preset.ToleranceScale, reference: false)),
             principal: principal,
-            name: WorldSessionLevers.RenderScale,
-            a: preset.RenderScale,
-            b: ((double)WorldRenderScaleOperation.Ceiling),
-            formatEcho: () => new CommandResult(Output: DescribeQuality())
+            verb: "world.quality"
         );
     }
 
@@ -525,7 +522,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             bindability: CommandBindability.Bindable,
             name: "world.reflections",
             forms: WorldReflectionsForms,
-            description: $"Sets the screen-space reflections the temporal views trace, live: {WorldReflectionsForms.Spelling} — no argument echoes the setting. Full traces a mirror ray from every glossy pixel, half one from each 2 by 2 block a frame, its pixels taking turns, and off leaves every glossy surface the irradiance volume's reflection; a change of cell rebuilds each view's graph once. The steps bound the reads of the reflection pyramid one ray's march takes (1 to {SdfScreenReflections.MaxSteps}), kept from the current setting when omitted. The device table's row (render.devices, world.quality) sets it too. world.counters gpu pass sdf.world$views-reflections counts the rays (texels) and the reads (steps), split into a detail row by what each ray answered, then the pixels answered from them (texels) with the history reads re-aimed along each pixel's own mirror ray (steps), in the last row ({string.Join(separator: ", ", values: Puck.Shaders.SdfWorldPackage.ReflectionOutcomes)}).",
+            description: $"Sets the screen-space reflections the temporal views trace, live: {WorldReflectionsForms.Spelling} — no argument echoes the setting. On traces a mirror ray for each cell the light tolerance shares a smooth term across (world.tolerance light: every glossy pixel under one pixel, one pixel of each 2 by 2 block a frame from one pixel up, the block's pixels taking turns), and off leaves every glossy surface the irradiance volume's reflection; a change of cell rebuilds each view's graph once. The steps bound the reads of the reflection pyramid one ray's march takes (1 to {SdfScreenReflections.MaxSteps}), kept from the current setting when omitted. The device table's row (render.devices, world.quality) sets it too. world.counters gpu pass sdf.world$views-reflections counts the rays (texels) and the reads (steps), split into a detail row by what each ray answered, then the pixels answered from them (texels) with the history reads re-aimed along each pixel's own mirror ray (steps), in the last row ({string.Join(separator: ", ", values: Puck.Shaders.SdfWorldPackage.ReflectionOutcomes)}).",
             handler: (context, args) => {
                 CommandResult Echo() => new(Output: $"[world.reflections: {ReflectionsName(reflections: settings.Reflections)}]");
                 if (args.Count == 0) { return Echo(); }
@@ -533,8 +530,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
 
                 var cell = args[0] switch {
                     "off" => 0,
-                    "full" => 1,
-                    "half" => 2,
+                    "on" => 1,
                     _ => -1,
                 };
                 var steps = (settings.Reflections?.Steps ?? new SdfScreenReflections().Steps);
@@ -551,30 +547,25 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             bindability: CommandBindability.Bindable,
             name: "world.views-rate",
             forms: WorldViewsRateForms,
-            description: $"Sets the frames between two shadings of a held tile of the binned temporal views, live, and with two more arguments the bounds a moving view holds within: {WorldViewsRateForms.Spelling} — no argument echoes them. At 4 the surface pass holds each 8 by 8 tile whose shading inputs did not change and the view shades it whole one frame in four; at 1 every tile shades on every frame. While the view moves a tile holds only within the bounds: <detail>, from 0 to 1, is the most contrast a pixel's neighbourhood may show and the pixel still be carried, and <lobe>, zero or more, the most of a material's narrowest specular lobe the eye may cross over the interval; at 0 0 a moving view shades every tile. A change restarts each view's colour history. The quality preset (world.quality, render.devices) sets all of it too. world.counters gpu pass sdf.world$views-bins reads each tile in the row of what it did: rate-held, rate-turn, or the cause it shaded for.",
+            description: $"Sets the bounds a moving view of the binned temporal views holds its tiles within, live: {WorldViewsRateForms.Spelling} — no argument echoes them with the interval a held tile shades at. The interval is the tolerance's (world.tolerance lag): from four frames of lag the surface pass holds each 8 by 8 tile whose shading inputs did not change and the view shades it whole one frame in four, and under that every tile shades on every frame. While the view moves a tile holds only within the bounds: <detail>, from 0 to 1, is the most contrast a pixel's neighbourhood may show and the pixel still be carried, and <lobe>, zero or more, the most of a material's narrowest specular lobe the eye may cross over the interval; at 0 0 a moving view shades every tile. A change restarts each view's colour history. The quality preset (world.quality, render.devices) sets the bounds too. world.counters gpu pass sdf.world$views-bins reads each tile in the row of what it did: rate-held, rate-turn, or the cause it shaded for.",
             handler: (context, args) => {
+                var render = server.ReadView(context).Render;
+
                 CommandResult Echo() {
                     var rate = (settings.ViewsRate ?? SdfViewsRate.Full);
 
-                    return new(Output: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[world.views-rate: {rate.Interval} detail={rate.Detail} lobe={rate.Lobe}]"));
+                    return new(Output: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[world.views-rate: {(settings.HeldRate(render: render)?.Interval ?? 1)} detail={rate.Detail} lobe={rate.Lobe}]"));
                 }
                 if (args.Count == 0) { return Echo(); }
-
-                var policy = (settings.ViewsRate ?? SdfViewsRate.Full);
-
-                if ((args.Count is not (1 or 3)) || !int.TryParse(args[0], NumberStyles.None, CultureInfo.InvariantCulture, out var interval)) {
+                if ((args.Count != 2) ||
+                    !float.TryParse(args[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var detail) ||
+                    !float.TryParse(args[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var lobe)) {
                     return WorldViewsRateForms.Refuse(args: in args, got: args[0].ToString());
                 }
-                policy = policy with { Interval = interval };
-                if (args.Count == 3) {
-                    if (!float.TryParse(args[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var detail) ||
-                        !float.TryParse(args[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var lobe)) {
-                        return WorldViewsRateForms.Refuse(args: in args, got: $"{args[1]} {args[2]}");
-                    }
-                    policy = policy with { Detail = detail, Lobe = lobe };
-                }
+                var policy = ((settings.ViewsRate ?? SdfViewsRate.Full) with { Detail = detail, Lobe = lobe });
+
                 if (policy.Refusal(path: WorldSessionLevers.ViewsRate) is not null) {
-                    return WorldViewsRateForms.Refuse(args: in args, got: ((args.Count == 3) ? $"{args[0]} {args[1]} {args[2]}" : args[0].ToString()));
+                    return WorldViewsRateForms.Refuse(args: in args, got: $"{args[0]} {args[1]}");
                 }
                 return link.SubmitSynchronous(
                     onAccepted: Echo,
@@ -1096,7 +1087,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             bindability: CommandBindability.Bindable,
             name: "world.quality",
             forms: WorldQualityForms,
-            description: $"Applies one of the world's authored graphics PRESETs (render.low, render.medium, render.high), each bundling the shadow, ambient-occlusion, temporal-reconstruction, dynamic-resolution, render-scale, sky-quality, sky-field-scale and indirect-tier levers, live: {WorldQualityForms.Spelling} — no argument echoes the current settings; next steps low to medium to high and back to low from the preset the shadow tier matches (off is low, high is high, any tier between is medium), so one key cycles them. A preset the world does not author is refused by name. A preset just writes the individual settings (world.shadows/.ao/.temporal/.render-scale still override afterward).",
+            description: $"Applies one of the world's authored graphics PRESETs (render.low, render.medium, render.high), each bundling the shadow, ambient-occlusion, temporal-reconstruction, dynamic-resolution, tolerance, sky-quality, sky-field-scale and indirect-tier levers, live: {WorldQualityForms.Spelling} — no argument echoes the current settings; next steps low to medium to high and back to low from the preset the shadow tier matches (off is low, high is high, any tier between is medium), so one key cycles them. A preset the world does not author is refused by name. A preset just writes the individual settings (world.shadows/.ao/.temporal/.tolerance still override afterward).",
             handler: (context, args) => {
                 if (args.Count == 0) {
                     return new CommandResult(Output: DescribeQuality());

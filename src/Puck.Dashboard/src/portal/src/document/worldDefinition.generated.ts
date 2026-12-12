@@ -4118,13 +4118,9 @@ export type SdfResidencyParking = {
 };
 
 /**
- * A device's screen-space reflections: how finely a temporal view traces its glossy surfaces' mirror rays through its own picture and how far each may march. A view without them reflects the irradiance volume alone.
+ * A device's screen-space reflections: that a temporal view traces its glossy surfaces' mirror rays through its own picture, and how far each may march. A view without them reflects the irradiance volume alone. The square of render pixels one ray serves is what the view's tolerance shares a smooth light term across (CellOf).
  */
 export type SdfScreenReflections = {
-  /**
-   * The edge, in render pixels, of the square one mirror ray serves: 1 traces every glossy pixel, 2 one pixel of each 2 by 2 block a frame, the block's pixels taking turns and each pixel blending the rays of the blocks about it that stand on its surface.
-   */
-  cell?: number;
   /**
    * The most reads of the reflection's depth pyramid one ray's march takes, from 1 through MaxSteps: a ray past its budget answers with the irradiance volume.
    */
@@ -4343,21 +4339,13 @@ export type SdfSpatialOutput = {
 };
 
 /**
- * The surface and glass shading sample rates and tap budgets: the square of render pixels one ambient-occlusion or shadow-penumbra evaluation serves, the taps each evaluation reads, the tightest filter radius a contact shadow hardens to, and the background samples a frosted glass interface blends across its blur circle.
+ * The surface and glass shading tap budgets: the taps an ambient-occlusion or shadow-penumbra evaluation reads, the tightest filter radius a contact shadow hardens to, and the background samples a frosted glass interface blends across its blur circle. The square of render pixels one evaluation serves is no budget of its own: it is what the view's tolerance shares a smooth light term across (LightCell).
  */
 export type SdfSurfaceQuality = {
-  /**
-   * The edge, in render pixels, of the square cell one ambient-occlusion evaluation serves (1, 2 or 4).
-   */
-  aoRate?: number;
   /**
    * The depth-pyramid rays each ambient-occlusion evaluation marches, from MinAoSamples through MaxAoSamples.
    */
   aoSamples?: number;
-  /**
-   * The edge, in render pixels, of the square cell one shadow blocker search serves (1, 2 or 4).
-   */
-  shadowSearchRate?: number;
   /**
    * The shadow-map samples each blocker search reads, from MinShadowTaps through MaxShadowTaps.
    */
@@ -4461,10 +4449,6 @@ export type SdfTolerance = {
  * How often a temporal view that shades in bins shades the parts of its image whose inputs hold still. The view decides each 8 by 8 tile of its render extent together. A tile shades on every frame while anything its shading reads has changed since its pixels' history was gathered: a draw it shows moved, its light changed past LightChange, it shows a picture that changes by itself, glass looks through it, or its history is still gathering. Any other tile holds: it shades whole on one frame in Interval, and between those frames its pixels show the history they gathered, which is the picture shading every frame converges to. While the view moves, a tile holds only where every pixel's history, reprojected, still shows the pixel's surface and stays within Detail and Lobe; at their defaults a moving view shades every tile.
  */
 export type SdfViewsRate = {
-  /**
-   * The frames from one shading of a held tile to the next: 1, which shades every tile on every frame, or 4.
-   */
-  interval?: number;
   /**
    * The relative change of a pixel's light between two samples of one jitter phase past which its history restarts, so its tile shades on every frame until the history is whole again; from 0 to 1. A view whose interval is 1 restarts at the reciprocal of the jitter period instead.
    */
@@ -14443,10 +14427,6 @@ export type WorldQualityPreset = {
    */
   ambientOcclusion: boolean;
   /**
-   * The scalar render-scale ceiling the preset selects.
-   */
-  renderScale: number;
-  /**
    * Whether the preset reconstructs the world's views over time (world.temporal).
    */
   temporal?: boolean;
@@ -14759,10 +14739,6 @@ export type WorldRenderDefaults = {
    * Whether ambient occlusion boots on.
    */
   ambientOcclusion?: boolean;
-  /**
-   * The scalar boot render-scale ceiling in [0.125, 1].
-   */
-  renderScale?: number;
   /**
    * The boot reconstruction sharpness: the spatial resolve's blend (0 bilinear .. 1 Catmull-Rom) and the strength of the sharpen a temporally resolved view gets at its rect's own extent.
    */

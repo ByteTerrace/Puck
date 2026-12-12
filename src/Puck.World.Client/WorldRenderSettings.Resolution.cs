@@ -1,5 +1,6 @@
 using Puck.Hosting;
 using Puck.Abstractions.Presentation;
+using Puck.SignedDistance;
 using Puck.World.Client;
 
 namespace Puck.World;
@@ -159,7 +160,11 @@ public sealed partial class WorldRenderSettings {
 
             if (operation == WorldRenderScaleOperation.Ceiling) {
                 if (view == "*") {
-                    RenderScale = scale;
+                    // The world-wide ceiling is the grid the tolerance's edges admit, so a fraction sets the edges that
+                    // give it at the device's scale.
+                    var held = (m_tolerance ?? m_resolutionDefinition?.Render.Tolerance ?? SdfTolerance.Bound);
+
+                    Tolerance = (held with { Edges = (SdfTolerance.BoundPixels / (Math.Max(val1: scale, val2: 0.0078125f) * Math.Max(val1: m_toleranceScale, val2: 0.0078125f))) });
                     if (Quality(view: view) is { } defaults) {
                         m_renderQuality[view] = defaults with { RenderScale = null };
                     }

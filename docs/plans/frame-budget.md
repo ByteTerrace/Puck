@@ -53,7 +53,7 @@ beside the tiles it held.
    to the view's tiles, and `no-program` and `program` to the rows from
    `rate-turn` on. With a share *p* of the tiles free of causes, `rate-held`
    reads three quarters of *p* and `rate-turn` a quarter. Every row but the
-   two bins' reads zero after `world.views-rate 1`. A cause row that stays
+   two bins' reads zero after `world.tolerance lag 1`. A cause row that stays
    high on a still view names the input to look at: `rate-gathering` is light
    that keeps changing past `lightChange`, `rate-timed` a program that reads
    the clock, `rate-changing` a screen. `rate-new` on a still view is a
@@ -68,13 +68,14 @@ beside the tiles it held.
    outside the margins (`ambient-jobs` and `shadow-jobs` fall with it),
    `views-reflections` by the tiles neither shaded nor beside a shaded one,
    and `views-probes` by the held pixels' mixes and extras. `surface` at
-   `interval` 4 is to read below `world.views-rate 1` in the same World and
+   `interval` 4 is to read below `world.tolerance lag 1` in the same World and
    window wherever *p* is past a quarter. Read `resolve` at both intervals too: a
    still pixel accepts its own history, so the still-footprint proof and its
    nine draw reads run only where the jitter changes a pixel's receiver.
 3. *Check the picture.* Compare presented bursts on Direct3D 12 and Vulkan at
-   the same places against `world.views-rate 1`: the settled frames are to be
-   equal. Then the changes a held tile meets late: a lamp switched in a still
+   the same places against `world.tolerance lag 1`, and measure the held still
+   against the full-rate one (`puck look --here --against "world.tolerance lag 1"
+   --restore "world.tolerance lag 4"`): the settled frames are to be equal. Then the changes a held tile meets late: a lamp switched in a still
    room (one frame in which a quarter of the held tiles lead the rest), a
    body's shadow walking onto still ground, a frosted pane and a pane that
    refracts far, and a silhouette against the sky in held tiles.
@@ -83,7 +84,7 @@ beside the tiles it held.
    two barriers ahead of the lighting jobs and holds its lanes' answers in
    one word a tile and one a group.
 5. *Check the filter where every tile shades.* Take it under
-   `world.views-rate 1` and first match the two bin counts. At the gallery
+   `world.tolerance lag 1` and first match the two bin counts. At the gallery
    spawn on the RTX 4070 at 2560×1440, look for `views-filter` plus
    `views-bins` below 1.6 ms. Compare the sum including `surface` and `views`
    too. Include `views-probes` when judging the dimmest-face lookup. Use the
@@ -207,7 +208,7 @@ that accepts any pixel's history.
    disocclusion or a moved draw), and the resolve's `rate-carried`, whose
    steps are the pixels carried and whose texels are held pixels whose history
    did not stand, which show the samples about them for that frame and should
-   stay near zero. `world.views-rate 4 0 0` is the control: every tile of a
+   stay near zero. `world.views-rate 0 0` is the control: every tile of a
    moving view in `rate-view`, and the passes at their `interval` 1 cost.
 2. *The cost.* The six lighting passes (`surface`, `views-probes`,
    `views-bins`, `views-filter`, `views-reflections`, `views`) summed 9.1 to
@@ -223,7 +224,7 @@ that accepts any pixel's history.
    frame from the frame after its turn finds it), a silhouette against the
    sky, and the block borders: a pixel on a border between a shaded and a
    held tile gathers from its shaded taps alone that frame.
-4. *Set the bounds by eye.* `world.views-rate 4 <detail> <lobe>` sets them
+4. *Set the bounds by eye.* `world.views-rate <detail> <lobe>` sets them
    live. Raise each until the first chapter shows a loss, and put the values
    the tour settles on in the standard's `high`.
 

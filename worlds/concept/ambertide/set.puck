@@ -61,7 +61,6 @@ render {
     high: 0.92
     center: 0.3
   }
-  renderScale: 1
   shadowLights: 1
   shadows: High
   atmosphere {

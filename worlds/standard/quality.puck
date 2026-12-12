@@ -1,9 +1,10 @@
 // The standard's graphics presets: `world.quality low|medium|high` applies one, each writing its shadow tier and slot
 // policy, its distant shadow map, its ambient-occlusion switch, its temporal-reconstruction switch, its
-// dynamic-resolution switch (off in every preset), its scalar render ceiling, its render-scale floor and its sky tier
-// (`world.sky-quality`) into the live render levers. The independently counted sky field stays Full at every tier;
-// Half remains an authored option. The irradiance volume is Medium at Low and Medium and High at High: its probes
-// occlude the traced lights, the reflected sky and, in a view with no cascade, the sun, so no tier goes without it.
+// dynamic-resolution switch (off in every preset), its share of the look's tolerances, its render-scale floor and its
+// sky tier (`world.sky-quality`) into the live render levers. No table names the grid its views shade, the cell a light
+// term serves or the frames a held tile waits: each follows from the tolerances at the table's scale. The
+// independently counted sky field stays Full at every tier; Half remains an authored option. The irradiance volume is
+// Medium at Low and Medium and High at High: its probes occlude the traced lights, the reflected sky and, in a view with no cascade, the sun, so no tier goes without it.
 // Every tier lets the volume's background rays take the ray hardware where the device has it (`world.rays`): the
 // software walk answers the same hits, so the row changes cost, not looks, and a device without ray queries ignores it.
 //
@@ -37,18 +38,20 @@ let nestedCadence = [
 // `frames`, and over more where its measured work asks. High draws moved casters 30 times a second; medium 15.
 //
 // The screen-space reflections a tier's temporal views trace (`reflections`, `world.reflections`): one mirror ray from
-// each 2 by 2 block of glossy pixels a frame, the block's pixels taking turns, through a depth pyramid of the view's
-// own picture, over at most `steps` reads of it; what a ray does not reach answers with the irradiance volume. High
-// marches 40 steps and medium 24; low resolves no history to reflect and traces none.
+// each cell the tolerance shares a light term across (a 2 by 2 block of glossy pixels a frame at every table here, the
+// block's pixels taking turns), through a depth pyramid of the view's own picture, over at most `steps` reads of it;
+// what a ray does not reach answers with the irradiance volume. High marches 40 steps and medium 24; low resolves no
+// history to reflect and traces none.
 //
-// How often a view shades the tiles whose inputs hold still (`viewsRate`): `interval` is the frames from one shading
-// of a held tile to the next, and `lightChange` the relative change of a pixel's light past which its history restarts
-// and its tile shades on every frame again. While the view moves a tile holds only where every pixel of it may be
-// carried, showing its reprojected history without a sample of its own: `detail` is the most contrast the samples about
-// a pixel may show (their range in brightness over their sum) and the pixel still be carried, and `lobe` the most of
+// The bounds a view holds the tiles whose inputs stand still within (`viewsRate`); the frames from one shading of a
+// held tile to the next are the tolerance's lag. `lightChange` is the relative change of a pixel's light past which its
+// history restarts and its tile shades on every frame again. While the view moves a tile holds only where every pixel
+// of it may be carried, showing its reprojected history without a sample of its own: `detail` is the most contrast the
+// samples about a pixel may show (their range in brightness over their sum) and the pixel still be carried, and `lobe` the most of
 // its material's narrowest specular lobe the eye may cross over the interval (the eye's travel as an angle at the
 // surface, over the lobe's roughness). Zero for either carries nothing, so a moving view shades every tile. High holds
-// a tile for 4 frames, still or within these bounds; medium and low shade every tile on every frame.
+// a tile for 4 frames, still or within these bounds; medium and low author a lag of one frame and shade every tile on
+// every frame.
 //
 // The particles a view draws (`particles`): `budget` is the most its emitters generate together, shared out by need, so
 // a tier below it keeps each emitter's density in a smaller cell; `lightTexel` is the output pixels a texel of their light
@@ -65,24 +68,38 @@ let standardParking = {
 }
 
 let standardViewsRate = {
-  interval: 1
   lightChange: 0.125
   detail: 0.125
   lobe: 0.25
+}
+
+// How far the standard's look may stand from its reference, in the display's own units (`world.tolerance`): a surface
+// and a shading edge within half a pixel of their place, which is what a display resolves; a smooth light term (ambient
+// occlusion, a penumbra's blocker search, a glossy reflection) shared across a pixel either way, so one evaluation
+// serves a 2 by 2 cell; and a standing pixel's shading waiting up to four frames, so a tile whose inputs stand shades
+// one frame in four. A table runs these as they are or scales them all together (`toleranceScale`): at a scale of two a
+// surface may sit a pixel out, the views shade half the display's width and height, and a light term serves a 4 by 4
+// cell. `puck look --reference` measures what a tolerance costs the picture, in pixels of place and levels of value.
+let standardTolerance = {
+  form: 0.5
+  edges: 0.5
+  light: 1
+  lag: 4
 }
 
 let qualityTiers = {
   low {
     parking: standardParking
     viewsRate: standardViewsRate
+    // A smooth light term serves a 4 by 4 cell at this scale, and no tile holds.
+    tolerance: standardTolerance with { light: 1.5, lag: 1 }
+    toleranceScale: 1.4088398
     particles {
       budget: 32768
       lightTexel: 2
     }
     surface {
-      aoRate: 4
       aoSamples: 4
-      shadowSearchRate: 4
       shadowSearchTaps: 6
       shadowFilterTaps: 6
       shadowContactTexels: 1
@@ -106,27 +123,26 @@ let qualityTiers = {
     temporal: false
     dynamicResolution: false
     renderScaleFloor: Quarter
-    renderScale: 0.70980394
     rayQueries: true
   }
   medium {
     parking: standardParking
     viewsRate: standardViewsRate
+    // A smooth light term serves a 4 by 4 cell at this scale, and no tile holds.
+    tolerance: standardTolerance with { light: 1.75, lag: 1 }
+    toleranceScale: 1.1538461
     particles {
       budget: 131072
       lightTexel: 2
     }
     surface {
-      aoRate: 4
       aoSamples: 6
-      shadowSearchRate: 4
       shadowSearchTaps: 8
       shadowFilterTaps: 8
       shadowContactTexels: 1
       glassFrostTaps: 4
     }
     reflections {
-      cell: 2
       steps: 24
     }
     distantShadows {
@@ -154,27 +170,23 @@ let qualityTiers = {
     temporal: true
     dynamicResolution: false
     renderScaleFloor: Quarter
-    renderScale: 0.8666667
     rayQueries: true
   }
   high {
     parking: standardParking
-    viewsRate: standardViewsRate with { interval: 4 }
+    viewsRate: standardViewsRate
     particles {
       budget: 262144
       lightTexel: 2
     }
     surface {
-      aoRate: 2
       aoSamples: 6
-      shadowSearchRate: 2
       shadowSearchTaps: 8
       shadowFilterTaps: 12
       shadowContactTexels: 1
       glassFrostTaps: 6
     }
     reflections {
-      cell: 2
       steps: 40
     }
     distantShadows {
@@ -203,12 +215,12 @@ let qualityTiers = {
     temporal: true
     dynamicResolution: false
     renderScaleFloor: Quarter
-    renderScale: 1
     rayQueries: true
   }
 }
 
 render {
+  tolerance: standardTolerance
   // While an author waits on a cold boot, an edit or a reload, its bakes may take up to half of what the frame leaves
   // idle of its period, ahead of each frame until they land, so the world and the changed form show sooner without a
   // frame running past its period; streaming in play keeps the ordinary shares.
@@ -352,7 +364,8 @@ render {
         bloom: qualityTiers.medium.bloom
         indirect: qualityTiers.medium.indirect
         skyFieldScale: 0.5
-        renderScale: 0.75
+        tolerance: standardTolerance with { light: 1.5 }
+        toleranceScale: 1.3333334
         nested [
           for row in nestedCadence {
             {
@@ -400,7 +413,7 @@ render {
       frameBar { width: 1920, height: 1080, hertz: 60 }
       table: qualityTiers.high with {
         reflections: qualityTiers.medium.reflections
-        renderScale: qualityTiers.medium.renderScale
+        toleranceScale: qualityTiers.medium.toleranceScale
         dynamicResolution: true
       }
     }

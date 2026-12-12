@@ -712,6 +712,73 @@ follow their parent. The `presenting` block gives rows emitted by a template
 one owner even when they use world coordinates. Face indices and body-look
 indices keep their authority assignments as the presentation changes.
 
+## Quality is a tolerance against the reference image
+
+A view has a reference: the picture it converges to when no decision trades
+accuracy for work. Every mesh draws its own triangles, the view shades every
+pixel of its extent on every frame, and each smooth light term is evaluated
+for its own pixel with the most samples its kernel takes. Quality is how far
+the picture a player sees may stand from that reference, in the display's own
+units: the pixels a surface or a shading edge sits from its place, and the
+levels of 255 a pixel reads from its value. A count of samples, taps or texels
+says nothing a player can see until the display's size and the view's distance
+are known, so no count is a quality, and no quality table names a count a
+tolerance decides.
+
+`SdfTolerance` holds the four tolerances a world authors in
+`render.tolerance`. Each is the only place its decisions take a number from.
+
+| Member | Unit | What it admits | What reads it |
+|---|---|---|---|
+| `form` | display pixels | how far a drawn surface may sit from the surface its field describes | the tier a group is baked at (`SdfTolerance.BakeRows`, through `SdfMeshDemand.Observe`), and the level a draw takes and the band that keeps its floor (`SdfTolerance.DetailRows`, through `SdfMeshDetail.Of`) |
+| `edges` | display pixels | how far a shading edge may sit from its place | the grid a view shades and reconstructs from (`SdfTolerance.Grid`, through `WorldRenderSettings.RenderScale`) |
+| `light` | display pixels | how far a smooth light term may be shared | the cell an ambient-occlusion evaluation, a penumbra's blocker search and a reflection ray serve (`SdfTolerance.LightCell`) |
+| `lag` | frames | how long a standing pixel's shading may wait | the interval a held tile shades at (`SdfTolerance.HoldFrames`, through `WorldRenderSettings.HeldRate`) |
+
+Half a pixel is the bound of a display: a point lies at most that far from the
+centre of the pixel that holds it, so a place error under it cannot be shown.
+`SdfTolerance.Bound` is that bound in every place with no frame of lag, and it
+is what a world that authors no tolerance runs. A bake never demands a cell
+under the bound, whatever `form` says, because no view resolves one. The
+standard's look authors its own values in `worlds/standard/quality.puck`: the
+bound for form and edges, a pixel for light, and four frames of lag.
+
+The members scale together. A quality table carries `toleranceScale`, the
+share of the look's tolerances a device runs, and may replace a member where a
+device's balance differs. A device that cannot afford a look therefore keeps
+the look's balance at a coarser whole, and one authored look serves every
+device and window size, because each member is measured on the display that
+shows it. A nested view is measured on the pixels it is seen at
+([presentation demand](#presentation-demand-follows-the-paths-to-a-display)),
+so a tolerance needs no separate statement for a portal or a screen.
+
+The reference is a lever. `world.tolerance reference` renders every view with
+no tolerance, and `puck look --reference` measures a still against it
+(`LookError`). The simulation stands, the still and the reference are each
+taken twice, and a pixel either pair disagrees on is left out, since it shows
+something that moves by itself. Where the reference's luma ranges sixteen
+levels or more over the three by three pixels about a pixel, the pixel is an
+edge, and a difference of `e` levels across a contrast of `c` is an edge
+sitting `e / c` of a pixel from its place. Everywhere else the difference is
+levels of value. `--against` and `--restore` measure any two configurations
+the same way, which is how one decision's share of an error is read.
+
+A frame-bar verdict names the tolerance it was taken at beside its device and
+size ([the bars](../../AGENTS.md#the-bars)).
+
+We considered one scale with no members. A look that lives on its lines would
+then lose them at the rate it loses a penumbra's interior, which the eye
+forgives far sooner. We considered a setting for each pass. A pass serves more
+than one kind of signal (a shadow has a contact edge and a penumbra), so a
+pass's setting spends work on what cannot be seen to sharpen what can. We
+considered a budget as the only control, the frame time a device must hold. A
+budget decides how much to give up and the tolerances decide what; the
+dynamic resolution that moves a view's grid under its ceiling is that control
+for one member today.
+
+The members a tolerance does not yet decide, and the measure's limits, are
+open work in [the tolerance plan](../plans/tolerance.md).
+
 ## Placing a rigid space
 
 A uniform scale multiplies every distance to a surface by the same factor.

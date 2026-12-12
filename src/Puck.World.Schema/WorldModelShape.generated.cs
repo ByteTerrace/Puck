@@ -398,7 +398,6 @@ public static partial class WorldModelShape {
         T(typeof(global::Puck.SignedDistance.SdfScreenReflections), true, JsonTypeInfoKind.Object, null,
             [],
             [
-                M("cell", typeof(global::System.Int32), typeof(global::Puck.SignedDistance.SdfScreenReflections), "Cell", Read | Write, static value => ((global::Puck.SignedDistance.SdfScreenReflections)value).Cell),
                 M("steps", typeof(global::System.Int32), typeof(global::Puck.SignedDistance.SdfScreenReflections), "Steps", Read | Write, static value => ((global::Puck.SignedDistance.SdfScreenReflections)value).Steps),
             ],
             []),
@@ -479,9 +478,7 @@ public static partial class WorldModelShape {
         T(typeof(global::Puck.SignedDistance.SdfSurfaceQuality), true, JsonTypeInfoKind.Object, null,
             [],
             [
-                M("aoRate", typeof(global::System.Int32), typeof(global::Puck.SignedDistance.SdfSurfaceQuality), "AoRate", Read | Write, static value => ((global::Puck.SignedDistance.SdfSurfaceQuality)value).AoRate),
                 M("aoSamples", typeof(global::System.Int32), typeof(global::Puck.SignedDistance.SdfSurfaceQuality), "AoSamples", Read | Write, static value => ((global::Puck.SignedDistance.SdfSurfaceQuality)value).AoSamples),
-                M("shadowSearchRate", typeof(global::System.Int32), typeof(global::Puck.SignedDistance.SdfSurfaceQuality), "ShadowSearchRate", Read | Write, static value => ((global::Puck.SignedDistance.SdfSurfaceQuality)value).ShadowSearchRate),
                 M("shadowSearchTaps", typeof(global::System.Int32), typeof(global::Puck.SignedDistance.SdfSurfaceQuality), "ShadowSearchTaps", Read | Write, static value => ((global::Puck.SignedDistance.SdfSurfaceQuality)value).ShadowSearchTaps),
                 M("shadowFilterTaps", typeof(global::System.Int32), typeof(global::Puck.SignedDistance.SdfSurfaceQuality), "ShadowFilterTaps", Read | Write, static value => ((global::Puck.SignedDistance.SdfSurfaceQuality)value).ShadowFilterTaps),
                 M("shadowContactTexels", typeof(global::System.Single), typeof(global::Puck.SignedDistance.SdfSurfaceQuality), "ShadowContactTexels", Read | Write, static value => ((global::Puck.SignedDistance.SdfSurfaceQuality)value).ShadowContactTexels),
@@ -519,10 +516,10 @@ public static partial class WorldModelShape {
         T(typeof(global::Puck.SignedDistance.SdfViewsRate), true, JsonTypeInfoKind.Object, null,
             [],
             [
-                M("interval", typeof(global::System.Int32), typeof(global::Puck.SignedDistance.SdfViewsRate), "Interval", Read | Write, static value => ((global::Puck.SignedDistance.SdfViewsRate)value).Interval),
                 M("lightChange", typeof(global::System.Single), typeof(global::Puck.SignedDistance.SdfViewsRate), "LightChange", Read | Write, static value => ((global::Puck.SignedDistance.SdfViewsRate)value).LightChange),
                 M("detail", typeof(global::System.Single), typeof(global::Puck.SignedDistance.SdfViewsRate), "Detail", Read | Write, static value => ((global::Puck.SignedDistance.SdfViewsRate)value).Detail),
                 M("lobe", typeof(global::System.Single), typeof(global::Puck.SignedDistance.SdfViewsRate), "Lobe", Read | Write, static value => ((global::Puck.SignedDistance.SdfViewsRate)value).Lobe),
+                M("interval", typeof(global::System.Int32), typeof(global::Puck.SignedDistance.SdfViewsRate), "Interval", None),
             ],
             []),
         T(typeof(global::Puck.State.ActionEffect), true, JsonTypeInfoKind.Object, null,
@@ -6495,7 +6492,6 @@ public static partial class WorldModelShape {
             [
                 M("shadows", typeof(global::Puck.World.ShadowTier), typeof(global::Puck.World.WorldQualityPreset), "Shadows", Read | Write | Required, static value => ((global::Puck.World.WorldQualityPreset)value).Shadows),
                 M("ambientOcclusion", typeof(global::System.Boolean), typeof(global::Puck.World.WorldQualityPreset), "AmbientOcclusion", Read | Write | Required, static value => ((global::Puck.World.WorldQualityPreset)value).AmbientOcclusion),
-                M("renderScale", typeof(global::System.Single), typeof(global::Puck.World.WorldQualityPreset), "RenderScale", Read | Write | Required, static value => ((global::Puck.World.WorldQualityPreset)value).RenderScale),
                 M("temporal", typeof(global::System.Boolean), typeof(global::Puck.World.WorldQualityPreset), "Temporal", Read | Write, static value => ((global::Puck.World.WorldQualityPreset)value).Temporal),
                 M("dynamicResolution", typeof(global::System.Boolean), typeof(global::Puck.World.WorldQualityPreset), "DynamicResolution", Read | Write, static value => ((global::Puck.World.WorldQualityPreset)value).DynamicResolution),
                 M("shadowLights", typeof(global::System.Int32), typeof(global::Puck.World.WorldQualityPreset), "ShadowLights", Read | Write, static value => ((global::Puck.World.WorldQualityPreset)value).ShadowLights),
@@ -6630,7 +6626,6 @@ public static partial class WorldModelShape {
             [
                 M("shadows", typeof(global::Puck.World.ShadowTier), typeof(global::Puck.World.WorldRenderDefaults), "Shadows", Read | Write, static value => ((global::Puck.World.WorldRenderDefaults)value).Shadows),
                 M("ambientOcclusion", typeof(global::System.Boolean), typeof(global::Puck.World.WorldRenderDefaults), "AmbientOcclusion", Read | Write, static value => ((global::Puck.World.WorldRenderDefaults)value).AmbientOcclusion),
-                M("renderScale", typeof(global::System.Single), typeof(global::Puck.World.WorldRenderDefaults), "RenderScale", Read | Write, static value => ((global::Puck.World.WorldRenderDefaults)value).RenderScale, unit: "%"),
                 M("upscaleSharpness", typeof(global::System.Single), typeof(global::Puck.World.WorldRenderDefaults), "UpscaleSharpness", Read | Write, static value => ((global::Puck.World.WorldRenderDefaults)value).UpscaleSharpness),
                 M("temporal", typeof(global::System.Boolean), typeof(global::Puck.World.WorldRenderDefaults), "Temporal", Read | Write, static value => ((global::Puck.World.WorldRenderDefaults)value).Temporal),
                 M("dynamicResolution", typeof(global::System.Boolean), typeof(global::Puck.World.WorldRenderDefaults), "DynamicResolution", Read | Write, static value => ((global::Puck.World.WorldRenderDefaults)value).DynamicResolution),

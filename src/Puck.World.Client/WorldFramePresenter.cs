@@ -2538,8 +2538,7 @@ public sealed partial class WorldFramePresenter : ISdfFrameSource, ISdfFrameDres
                 UpdateRates = RatesOf(rates: m_settings.UpdateRates, settles: SettlesCapture),
                 RateCounts = m_settings.RateCounts,
                 RateIntervals = m_settings.RateIntervals,
-                // A reference render shades every tile on every frame.
-                ViewsRate = (m_settings.Reference ? null : m_settings.ViewsRate),
+                ViewsRate = m_settings.HeldRate(render: m_client.Definition.Render),
                 DiagnosticSource = m_diagnosticSource,
                 Delivery = m_stamper.Dress(),
             }

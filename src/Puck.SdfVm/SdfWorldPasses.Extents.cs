@@ -1,6 +1,7 @@
 using Puck.Abstractions;
 using Puck.Hosting;
 using Puck.Shaders;
+using Puck.SignedDistance;
 
 namespace Puck.SdfVm;
 
@@ -155,7 +156,9 @@ public sealed partial class SdfWorldPasses {
         private bool RequestsViewsRate => RequestsTemporal && RequestsBins;
         // The cell edge the view traces its reflections at, or zero for none: only a temporal view keeps the preceding
         // frame's picture the reflection pass reads.
-        private uint ReflectionCell => ((RequestsTemporal && (View?.Residency.Frame?.Settings.Reflections is { } reflections)) ? (uint)reflections.Cell : 0u);
+        private uint ReflectionCell => ((RequestsTemporal && (View?.Residency.Frame?.Settings is { Reflections: not null } settings))
+            ? (uint)SdfScreenReflections.CellOf(tolerance: settings.Tolerance)
+            : 0u);
 
         // The view's base fragment with each stage it requests added in order: the bins, the rate the bins decide,
         // the glass after both, and the field last.

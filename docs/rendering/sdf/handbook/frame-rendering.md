@@ -1221,9 +1221,10 @@ that tile's filter reads what it reads when every tile shades. On its turn,
 one frame in four, a tile shades whole through the same bins and kernels as
 any tile, so each phase of its window holds the sample that shading every
 frame gathers, and the converged picture is the one `interval` 1 shows. A view
-without bins shades every tile. `world.views-rate 1` and `world.views-rate 4`
-switch the interval and keep the bounds, and `world.views-rate 4 <detail>
-<lobe>` sets the two a moving view holds within.
+without bins shades every tile. The interval is the frames the view's
+tolerance lets a standing pixel's shading wait (`world.tolerance lag 1` and
+`world.tolerance lag 4` switch it), and `world.views-rate <detail> <lobe>`
+sets the two bounds a moving view holds within.
 
 While the view moves, a held pixel is carried: the resolve shows its
 reprojected history where its own receiver test accepts it, keeps the

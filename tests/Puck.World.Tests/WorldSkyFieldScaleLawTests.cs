@@ -42,7 +42,7 @@ public sealed class WorldSkyFieldScaleLawTests {
             documentId: "field"
             render {
               skyFieldScale: 0.5
-              low { shadows: Off ambientOcclusion: false renderScale: 1 skyFieldScale: 0.5 }
+              low { shadows: Off ambientOcclusion: false skyFieldScale: 0.5 }
             }
             """, path: source);
         var compilation = WorldCompileSession.Shared.CompileFile(path: source, cancellationToken: TestContext.Current.CancellationToken);

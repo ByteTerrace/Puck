@@ -34,7 +34,6 @@ public sealed class WorldViewQualityLawTests {
     [Theory]
     public void ACeilingOutsideTheScalarRangeIsRefusedByName(float scale) {
         Assert.Contains("views.quality[world].renderScale", Validate(definition: Rows(new WorldViewQuality(Name: "world", RenderScale: scale))));
-        Assert.Contains("render.renderScale", Validate(definition: new WorldDefinition(RenderRaw: new WorldRenderDefaults(RenderScale: scale))));
     }
     [Fact]
     public void ATierWithoutAPresetIsRefusedByName() {

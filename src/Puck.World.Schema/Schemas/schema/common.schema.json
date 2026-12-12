@@ -129,11 +129,6 @@
         "null"
       ],
       "properties": {
-        "interval": {
-          "description": "The frames from one shading of a held tile to the next: 1, which shades every tile on every frame, or 4.",
-          "type": "integer",
-          "default": 1
-        },
         "lightChange": {
           "description": "The relative change of a pixel\u0027s light between two samples of one jitter phase past which its history restarts, so its tile shades on every frame until the history is whole again; from 0 to 1. A view whose interval is 1 restarts at the reciprocal of the jitter period instead.",
           "type": "number",
@@ -269,17 +264,12 @@
       "title": "WorldRenderIndirectBudget"
     },
     "SdfScreenReflections": {
-      "description": "A device\u0027s screen-space reflections: how finely a temporal view traces its glossy surfaces\u0027 mirror rays through its own picture and how far each may march. A view without them reflects the irradiance volume alone.",
+      "description": "A device\u0027s screen-space reflections: that a temporal view traces its glossy surfaces\u0027 mirror rays through its own picture, and how far each may march. A view without them reflects the irradiance volume alone. The square of render pixels one ray serves is what the view\u0027s tolerance shares a smooth light term across (CellOf).",
       "type": [
         "object",
         "null"
       ],
       "properties": {
-        "cell": {
-          "description": "The edge, in render pixels, of the square one mirror ray serves: 1 traces every glossy pixel, 2 one pixel of each 2 by 2 block a frame, the block\u0027s pixels taking turns and each pixel blending the rays of the blocks about it that stand on its surface.",
-          "type": "integer",
-          "default": 2
-        },
         "steps": {
           "description": "The most reads of the reflection\u0027s depth pyramid one ray\u0027s march takes, from 1 through MaxSteps: a ray past its budget answers with the irradiance volume.",
           "type": "integer",
@@ -290,26 +280,16 @@
       "title": "SdfScreenReflections"
     },
     "SdfSurfaceQuality": {
-      "description": "The surface and glass shading sample rates and tap budgets: the square of render pixels one ambient-occlusion or shadow-penumbra evaluation serves, the taps each evaluation reads, the tightest filter radius a contact shadow hardens to, and the background samples a frosted glass interface blends across its blur circle.",
+      "description": "The surface and glass shading tap budgets: the taps an ambient-occlusion or shadow-penumbra evaluation reads, the tightest filter radius a contact shadow hardens to, and the background samples a frosted glass interface blends across its blur circle. The square of render pixels one evaluation serves is no budget of its own: it is what the view\u0027s tolerance shares a smooth light term across (LightCell).",
       "type": [
         "object",
         "null"
       ],
       "properties": {
-        "aoRate": {
-          "description": "The edge, in render pixels, of the square cell one ambient-occlusion evaluation serves (1, 2 or 4).",
-          "type": "integer",
-          "default": 2
-        },
         "aoSamples": {
           "description": "The depth-pyramid rays each ambient-occlusion evaluation marches, from MinAoSamples through MaxAoSamples.",
           "type": "integer",
           "default": 6
-        },
-        "shadowSearchRate": {
-          "description": "The edge, in render pixels, of the square cell one shadow blocker search serves (1, 2 or 4).",
-          "type": "integer",
-          "default": 2
         },
         "shadowSearchTaps": {
           "description": "The shadow-map samples each blocker search reads, from MinShadowTaps through MaxShadowTaps.",
@@ -452,10 +432,6 @@
           "description": "Whether the preset enables ambient occlusion.",
           "type": "boolean"
         },
-        "renderScale": {
-          "description": "The scalar render-scale ceiling the preset selects.",
-          "type": "number"
-        },
         "temporal": {
           "description": "Whether the preset reconstructs the world\u0027s views over time (world.temporal).",
           "type": "boolean",
@@ -596,8 +572,7 @@
       },
       "required": [
         "shadows",
-        "ambientOcclusion",
-        "renderScale"
+        "ambientOcclusion"
       ],
       "additionalProperties": false,
       "title": "WorldQualityPreset"

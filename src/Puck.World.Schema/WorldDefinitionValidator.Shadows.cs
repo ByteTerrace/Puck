@@ -14,7 +14,6 @@ public static partial class WorldDefinitionValidator {
     // Every quality table, a tier's preset or a device's own, is judged by this one rule set.
     private static void ValidatePreset(WorldQualityPreset preset, string path, List<string> errors) {
         ValidateShadowPolicy(preset.ShadowLights, preset.ShadowFadeSlots, preset.ShadowFadeTicks, preset.ShadowOverflow, path, errors);
-        RequireRange(preset.RenderScale, 0.125f, 1f, $"{path}.renderScale", errors);
         ValidateSkyFieldScale(preset.SkyFieldScale, $"{path}.skyFieldScale", errors);
         if (preset.DistantShadows?.Refusal(path: $"{path}.distantShadows") is { } distant) { errors.Add(item: distant); }
         if (preset.Tolerance?.Refusal(path: $"{path}.tolerance") is { } tolerance) { errors.Add(item: tolerance); }

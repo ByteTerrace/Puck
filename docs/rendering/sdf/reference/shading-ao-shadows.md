@@ -30,7 +30,9 @@ by default) over the disk that 0.75 metres or
 a quarter of the hit's distance, whichever is smaller, projects to, each
 rebuilding the surface point its pixel's ray reached and occluding by its
 elevation above the hit's tangent plane. The occlusion is one of the surface
-pass's jobs: at `aoRate` (2×2 or 4×4 cells) each cell of the 16×16 surface tile
+pass's jobs: at the cell the view's tolerance shares a smooth light term
+across (`SdfTolerance.LightCell`: 2×2 or 4×4 pixels, or each pixel alone) each
+cell of the 16×16 surface tile
 elects a representative hit, turning through the cell's pixels from frame to
 frame; the representatives' jobs, and the job of any pixel its own cell's
 representative does not lie on the surface of, are compacted onto the group's
@@ -60,8 +62,7 @@ mesh draws through their cascades
 ([the shadow cascades](../handbook/frame-rendering.md#the-shadow-cascades)).
 The surface pass answers each with a percentage-closer soft shadow from the
 first cascade holding the point (`SdfSurfaceQuality`), a job of each cell of
-`shadowSearchRate` pixels a side that the shadow serves, as the occlusion's
-jobs are: the cell's representative classifies its receiver against the shadow
+that same edge that the shadow serves, as the occlusion's jobs are: the cell's representative classifies its receiver against the shadow
 blocks. Where the block leaves a choice of filter widths it searches the blockers
 (`shadowSearchTaps`, rotating temporally with `sdfMeshPattern`) for the
 penumbra's width, down to `shadowContactTexels` at contact, and filters it with

@@ -41,8 +41,16 @@ public sealed partial class WorldRenderSettings {
         return (m_reference ? SdfTolerance.Reference : (m_tolerance ?? render.Tolerance ?? SdfTolerance.Bound).Scaled(scale: m_toleranceScale));
     }
     private SdfViewsRate? m_viewsRate;
-    /// <summary>The view shading rate selected by the active quality table.</summary>
+    /// <summary>The bounds the views decide their tiles' holds within, selected by the active quality table.</summary>
     public SdfViewsRate? ViewsRate { get => m_viewsRate; set { m_viewsRate = value; m_revision++; } }
+    /// <summary>Returns how the session's frames of a world hold their tiles: <see cref="ViewsRate"/> at the interval the
+    /// tolerance's lag admits (<see cref="SdfTolerance.HoldFrames"/>), or <see langword="null"/>, every tile on every
+    /// frame, while the views render their reference.</summary>
+    /// <param name="render">The world's render settings.</param>
+    /// <returns>The rate, or <see langword="null"/>.</returns>
+    public SdfViewsRate? HeldRate(WorldRenderDefaults render) => (m_reference
+        ? null
+        : ((m_viewsRate ?? SdfViewsRate.Full) with { Interval = ToleranceOf(render: render).HoldFrames }));
     private SdfScreenReflections? m_reflections;
     /// <summary>The screen-space reflections the session's temporal views trace (<see cref="Puck.SdfVm.SdfFrameSettings.Reflections"/>),
     /// or <see langword="null"/> for none. Boots at <c>render.reflections</c>; a quality preset's row (the device table) and
@@ -72,7 +80,6 @@ public sealed partial class WorldRenderSettings {
     private bool m_dynamicResolution;
     private SdfIndirectTier m_indirectTier;
     private float? m_exposurePin;
-    private float m_renderScale;
     private int m_revision;
     private ShadowTier m_shadows;
     private Client.WorldShadowSettings m_shadowSlots;
@@ -97,7 +104,6 @@ public sealed partial class WorldRenderSettings {
         Shadows = defaults.Shadows;
         ShadowSlots = Client.WorldShadowSettings.From(render: defaults);
         AmbientOcclusion = defaults.AmbientOcclusion;
-        RenderScale = defaults.RenderScale;
         UpscaleSharpness = defaults.UpscaleSharpness;
         Temporal = defaults.Temporal;
         SkyQuality = defaults.SkyQuality;
@@ -233,15 +239,16 @@ public sealed partial class WorldRenderSettings {
     /// except that a scale quantized to native is lowered to the three-quarter tier while
     /// <see cref="DynamicResolution"/> is on, since a view at a native ceiling reconstructs nothing and has no grid to move.
     /// One while the views render their reference (<see cref="Reference"/>).</summary>
-    public float RenderCeiling => (m_reference ? 1f : ((m_dynamicResolution && (RenderGraphExtent.Quantize(fraction: m_renderScale) >= 1d))
+    public float RenderCeiling => (m_reference ? 1f : ((m_dynamicResolution && (RenderGraphExtent.Quantize(fraction: RenderScale) >= 1d))
         ? WorldRenderScaleTiers.Scale(tier: WorldRenderScaleTier.ThreeQuarter)
-        : m_renderScale));
-    /// <summary>The engine-wide internal render-scale fraction, applied to every player view's
-    /// <see cref="Puck.SdfVm.SdfViewSnapshot.RenderScale"/> each frame. Named tiers initialize it, while
-    /// <c>world.render-scale</c> also accepts a live numeric fraction/percentage for performance sweeps. Native 1.0 is
-    /// the bit-exact fast path; lower values use the compositor reconstruction selected by
+        : RenderScale));
+    /// <summary>Gets the engine-wide internal render-scale fraction, applied to every player view's
+    /// <see cref="Puck.SdfVm.SdfViewSnapshot.RenderScale"/> each frame: the grid the tolerance's edges admit
+    /// (<see cref="SdfTolerance.Grid"/> of <see cref="ToleranceOf"/> for the world the session last read), so it has no
+    /// setting of its own; <c>world.render-scale</c> with a fraction sets the edges it follows from. Native 1.0 is the
+    /// bit-exact fast path; lower values use the compositor reconstruction selected by
     /// <see cref="UpscaleSharpness"/>.</summary>
-    public float RenderScale { get => m_renderScale; set { m_renderScale = value; m_revision++; } }
+    public float RenderScale => ToleranceOf(render: (m_resolutionDefinition?.Render ?? WorldRenderDefaults.Absent)).Grid;
     /// <summary>A monotonic counter advanced by every lever write — the cheap watch the editor HUD keys its
     /// live-session-act tag and drift refresh on (no per-frame drift recompute).</summary>
     public int Revision => unchecked((m_revision + SkyLayers.Revision));

@@ -69,11 +69,12 @@ public static class WorldApplicationDefaults {
     public const string WindowTitle = "Puck: World";
 }
 /// <summary>One graphics-quality preset — the bundle of render levers the <c>world.quality</c> verb writes for a named
-/// tier (the individual <c>world.shadows</c>/<c>.ao</c>/<c>.render-scale</c> verbs still override afterward).
-/// Shadows, ambient occlusion and render scale are required; optional members use their constructor defaults.</summary>
+/// tier (the individual <c>world.shadows</c>/<c>.ao</c>/<c>.tolerance</c> verbs still override afterward).
+/// Shadows and ambient occlusion are required; optional members use their constructor defaults. A preset names no
+/// count a tolerance decides: the grid its views shade, the cell a smooth light term is shared across and the
+/// interval a held tile waits follow from <see cref="Tolerance"/> at <see cref="ToleranceScale"/>.</summary>
 /// <param name="Shadows">The soft-shadow tier the preset selects.</param>
 /// <param name="AmbientOcclusion">Whether the preset enables ambient occlusion.</param>
-/// <param name="RenderScale">The scalar render-scale ceiling the preset selects.</param>
 /// <param name="Temporal">Whether the preset reconstructs the world's views over time (<c>world.temporal</c>).</param>
 /// <param name="DynamicResolution">Whether the preset moves each view's render extent with the load
 /// (<c>world.render-scale auto</c>).</param>
@@ -123,7 +124,6 @@ public static class WorldApplicationDefaults {
 public readonly record struct WorldQualityPreset(
     ShadowTier Shadows,
     bool AmbientOcclusion,
-    float RenderScale,
     bool Temporal = false,
     bool DynamicResolution = false,
     int ShadowLights = 0,
@@ -292,7 +292,6 @@ public sealed record WorldRenderParticleLanding(int Texels = 512) {
 /// <param name="Shadows">The boot soft-shadow tier.</param>
 /// <param name="Shade">The default shading program inherited by materials without their own.</param>
 /// <param name="AmbientOcclusion">Whether ambient occlusion boots on.</param>
-/// <param name="RenderScale">The scalar boot render-scale ceiling in [0.125, 1].</param>
 /// <param name="UpscaleSharpness">The boot reconstruction sharpness: the spatial resolve's blend (0 bilinear .. 1
 /// Catmull-Rom) and the strength of the sharpen a temporally resolved view gets at its rect's own extent.</param>
 /// <param name="Temporal">Whether the world's own views boot reconstructing over time (<c>world.temporal</c>): each
@@ -385,7 +384,6 @@ public sealed record WorldRenderParticleLanding(int Texels = 512) {
 public sealed record WorldRenderDefaults(
     ShadowTier Shadows = ShadowTier.Off,
     bool AmbientOcclusion = false,
-    [property: DocumentUnit("%")] float RenderScale = 1f,
     float UpscaleSharpness = 0f,
     bool Temporal = false,
     bool DynamicResolution = false,

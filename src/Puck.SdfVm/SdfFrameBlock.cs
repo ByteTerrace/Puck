@@ -462,9 +462,12 @@ public static partial class SdfFrameBlock {
         WriteFlag(block: block, offset: DisableAmbientOcclusion, value: (quality.DisableAmbientOcclusion || !obscurance.IsEnabled));
         WriteVector3(block: block, offset: AmbientObscurance, value: new Vector3(x: obscurance.Radius, y: obscurance.Strength, z: obscurance.DistanceShare));
         var surface = (frame.Settings.SurfaceQuality ?? SdfSurfaceQuality.Default);
+        // The cell one occlusion evaluation and one blocker search serve is what the tolerance shares a smooth light
+        // term across; the taps are the row's.
+        var cell = ((uint)frame.Settings.Tolerance.LightCell);
 
-        WriteUInt32(block: block, offset: SurfaceQuality, value: ((uint)surface.AoRate) | (((uint)surface.AoSamples) << 8));
-        WriteUInt32(block: block, offset: (SurfaceQuality + sizeof(uint)), value: ((uint)surface.ShadowSearchRate) | (((uint)surface.ShadowSearchTaps) << 8));
+        WriteUInt32(block: block, offset: SurfaceQuality, value: cell | (((uint)surface.AoSamples) << 8));
+        WriteUInt32(block: block, offset: (SurfaceQuality + sizeof(uint)), value: cell | (((uint)surface.ShadowSearchTaps) << 8));
         WriteUInt32(block: block, offset: (SurfaceQuality + (2 * sizeof(uint))), value: ((uint)surface.ShadowFilterTaps) | (((uint)surface.GlassFrostTaps) << 8));
         WriteSingle(block: block, offset: (SurfaceQuality + (3 * sizeof(uint))), value: surface.ShadowContactTexels);
         WriteVector4(block: block, offset: ScreenStandby, value: frame.Settings.ScreenStandby);

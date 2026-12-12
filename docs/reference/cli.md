@@ -2517,6 +2517,23 @@ puck look worlds/debug/labs/highland.puck --attach <process id> --cameras highla
   twelve named ones, each with its share of the pixels and its mean saturation (pixels under 0.15 saturation count
   toward no hue); whether its bakes settled; and the capture's own answer. A scene with one band holding most of its
   pixels has no value structure, and a palette is read from the hue line as numbers.
+- **`--here`** looks through the view the World already shows, in place of the fixed cameras, and writes `here.png`.
+- **`--reference`** measures each still against its reference, the same view rendered with no tolerance
+  ([the decision](../decisions/rendering.md#quality-is-a-tolerance-against-the-reference-image)). It holds the
+  simulation (`world.rate pause`), takes the still twice, turns the reference on (`world.tolerance reference on`),
+  takes it twice, and turns it off again; the first capture after each change is thrown away. It prints one `error`
+  line for the still and writes `<camera>.reference.png` and `<camera>.error.png`, a map whose red is an edge's place
+  error up to a pixel, green a smooth pixel's value error up to eight levels, and blue a pixel left out.
+  - `edges`: the share of pixels read as edges, where the reference's luma ranges sixteen levels or more over the
+    three by three pixels about the pixel. `place` is how far those edges sit from the reference's, in display pixels,
+    at the fiftieth, ninety-fifth and ninety-ninth percentiles, and `over` the share past half a pixel.
+  - `smooth value`: how far every other pixel reads from the reference, in levels of 255, at the same percentiles,
+    and `over` the share past one level.
+  - `unstable`: the share either pair of stills disagrees on by more than a level, which shows something that moves by
+    itself or has not converged; those pixels are in neither reading.
+- **`--against <script>` and `--restore <script>`** measure against any configuration in place of the reference: the
+  first script turns it on and the second turns it off. `--against "world.tolerance lag 1" --restore
+  "world.tolerance lag 4"` reads what holding tiles costs the picture by itself.
 
 Exit codes: 0 written, 1 the World or the document could not be read or no still was taken, 2 a usage error.
 
@@ -3635,7 +3652,7 @@ puck measure run --holder lead --window-seconds 600 --repeats 5 --wait 600 --set
 puck measure withdraw <request-id> --reason 'its change landed; the question no longer decides anything'
 puck measure experiment request --name 'render knobs' \
   --commit HEAD \
-  --factor 'views-rate=world.views-rate 1|world.views-rate 4' \
+  --factor 'hold=world.tolerance lag 1|world.tolerance lag 4' \
   --factor 'shadows=world.shadows low|world.shadows high' \
   --factor 'gi=world.gi off|world.gi on' \
   --fraction 1 \
