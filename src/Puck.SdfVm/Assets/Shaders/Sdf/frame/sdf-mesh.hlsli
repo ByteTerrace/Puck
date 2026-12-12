@@ -21,6 +21,10 @@
 
 // The bits below the level of detail (SDF_MESH_LEVEL_SHIFT) in the index a mesh draw call pushes: the draw.
 static const uint SdfMeshDrawMask = ((1u << SDF_MESH_LEVEL_SHIFT) - 1u);
+// The top bit of an indirect command's identity word marks an instanced command (sdfOcclusionCompactPhase): its low bits
+// are then the word in the draws buffer where its instances' own identities stand, one a word in instance order
+// (sdfMeshRasterIdentity). A draw's identity leaves the bit clear, its level segment standing well below it.
+static const uint SdfMeshInstancedFlag = 0x80000000u;
 
 // The first word of a draw's record.
 uint sdfMeshRecord(uint draw) {

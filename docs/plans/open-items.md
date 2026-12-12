@@ -144,21 +144,26 @@ merged, and every pair branch is caught up to it.
   change is landed first, then the owner walks the worlds with the lead; the
   calls held on [the owner's page](owner.md) (a rule decided over its
   audience's view, the Steam Machine's next effort) wait until after it.
-  The session that ended stopped starting lanes (the owner's word) and let the
-  running ones finish.
-- **One lane ran on at hand-off, on the lead machine only.** `due-list-door`
-  (worktree `.claude/worktrees/agent-a8a75fd5ee3624511`, branch
-  `worktree-agent-a8a75fd5ee3624511`, not pushed) owns
-  [the due list's skip](#the-rules-engine). If its last commit carries
-  `Brief: due-list-door done`, land it as any other (`puck landing handback`,
-  the duplicate scan, then merge); if it stopped short, save its tree as a WIP
-  commit and finish its plan item, which carries the brief, on that branch. It
-  is a determinism change: start a review by another family when it lands.
-- **Owed review:** the nested-row chain's one declaration path
-  (`StateCatalog.ReadPolicies`, read by the observer, the arena fence,
-  placement audiences, batch composition and mask invalidation) landed without
-  its review by another family, which a disclosure change gets; scope it to the
-  four consumers and the fence's shared judgement.
+  The session that ended stopped starting lanes (the owner's word), and every
+  lane it ran has landed; no lane runs.
+- **Owed reviews by another family**, one each, beside the next work:
+  - the due list's declaration (`SweepSet`, routed by `RuleDueList.Follow`;
+    determinism): whether any sweep kind's set leaves out an input its
+    `Collect` reads;
+  - the nested-row chain's one declaration path (`StateCatalog.ReadPolicies`,
+    read by the observer, the arena fence, placement audiences, batch
+    composition and mask invalidation; disclosure), scoped to the four
+    consumers and the fence's shared judgement.
+- **Owed timing:** the three frame ports from the owner's
+  `optimize_shader_frame_rate` branch (an unlit tile's light clustering
+  skipped, wave folds in place of group atomics, adjacent identical draws as
+  one instanced command) are proved by counts (`mesh.folded` against
+  `mesh.commands`) and by clean boots on both backends, not yet by time: queue
+  them with `puck measure request --figures gpu-passes` over a gallery
+  benchmark route and drain it in a quiet window. The rest of that branch waits
+  on a piece-by-piece port judged against the bar at native resolution; its
+  profile change, mesh-detail and probe-cap constants, alpha snap and `precise`
+  removal are refused unless they return as authored settings.
 - **Filed for after them:** the audience fence's eleven review findings
   ([disclosure](disclosure.md)), four of which wait on the due list's
   redesign; the fence's timing ([verification debts](#verification-debts)); a
@@ -168,10 +173,8 @@ merged, and every pair branch is caught up to it.
   chord ([rigid bodies](#rigid-bodies-and-physics)).
 - **Remote branches left for the owner.** `lane/glass-extents` is held on
   purpose (its commit says why); `optimize_shader_frame_rate` and
-  `lane/sfr-engine-quality` are the owner's measurement branches;
-  `p2060/resolve-crawl-isa` and `worktree-agent-a134def572bc215ca` were
-  superseded by rewritten commits that landed, but deleting a branch with
-  unmerged commits is the owner's.
+  `lane/sfr-engine-quality` are the owner's measurement branches. Deleting a
+  branch with unmerged commits is the owner's.
 - **Readings.** Each machine's baseline is [the wave's](wave.md#each-machines-first-moves);
   one machine's readings otherwise go in commits (AGENTS.md rule 9). Each
   device's bar is its profile in `worlds/standard/quality.puck`
@@ -509,6 +512,12 @@ To run a release:
 Every other test project the lead's batch runs passes its non-GPU laws in a
 Release run. What remains:
 
+- **Two SdfVm laws fail alone on the head, and a third now and then.**
+  `SdfWorldResidencyShaderReloadLawTests.AReloadOfKernelsRetunedByATuningConstantApplies` and
+  `SdfWorldResidencyBuildRefusalLawTests.AFaultedRebuildAfterADeviceLossIsRefusedByNameAndTheNextDeviceLossRebuilds`
+  fail every run; `SdfPassHistoryLawTests.AFailedBackgroundSubmissionIsContainedAndTheViewRendersAgain` fails in a
+  whole-project run and passes alone. Read each failure's message against the reload, refusal and containment code
+  and fix the code or the law; a law whose verdict depends on load is bounded by frames or a virtual clock.
 - **The sky reading's publication invariant is unreviewed.** Probe lighting
   reads the sky from a device readback of the environment map
   (`SdfWorldTables.SkyReading`, `ReadSkyEnvironment`, `SkyEnvironmentPass.Forget`,

@@ -123,6 +123,14 @@ void sdfOcclusionEmit(uint phase, uint candidate, uint identity, uint vertices, 
 
 groupshared uint sdfCompactFlags[SDF_MESH_SELECTION_GROUP_SIZE];
 groupshared uint sdfCompactBase;
+// A lane's emits before its draw joins a run (sdfOcclusionCompactPhase), its run key (the vertices it draws, zero for a
+// draw no run takes, and its first index), and for a run's first lane the run's instances and the word its identities
+// stand from.
+groupshared uint sdfCompactRaw[SDF_MESH_SELECTION_GROUP_SIZE];
+groupshared uint sdfCompactKeyVertices[SDF_MESH_SELECTION_GROUP_SIZE];
+groupshared uint sdfCompactKeyFirst[SDF_MESH_SELECTION_GROUP_SIZE];
+groupshared uint sdfCompactRunCount[SDF_MESH_SELECTION_GROUP_SIZE];
+groupshared uint sdfCompactRunBase[SDF_MESH_SELECTION_GROUP_SIZE];
 
 // A draw's retained selection state (its first row) and its clusters' (its second): SdfKernelInterfaces'
 // MeshOcclusionVisibleWritten. The clusters' row holds their visible mask in the low 16 bits of x and their kept mask in the
@@ -141,6 +149,13 @@ void sdfOcclusionCountLevel(uint level, uint triangles) {
 // of the group calls it, since it synchronizes the group. A candidate holds its slot's command, or for a draw a view draws
 // in clusters, one command for each cluster the step emitted (its state's z), in cluster order at the cluster's level; so
 // a phase's list holds its commands in staged draw order, each draw's clusters in theirs.
+//
+// A run of plain draws of one mesh level, adjacent in staged order once draws emitting nothing are passed over, draws as
+// one instanced command at its first draw's place (SdfMeshInstancedFlag), and an instanced command rasterizes its
+// instances in order, so the phase still draws in staged order. The run's identities stand in the group's own staging
+// words, a word an instance: every lane read its slot before the group's first barrier and they are written after its
+// commands are, nothing but the phase's draws reads them, and every step emits each draw's slot again before its
+// compaction reads it (sdfOcclusionEmit), so no reader meets a staging word an identity replaced.
 void sdfOcclusionCompactPhase(uint candidate, uint local, uint phase, bool scatter) {
     uint4 row = sdfMeshOcclusionCandidates[SDF_COMPACT_ROW];
     uint commands = sdfMeshOcclusionCandidates[SDF_COMMAND_ROW].x;
@@ -149,13 +164,56 @@ void sdfOcclusionCompactPhase(uint candidate, uint local, uint phase, bool scatt
     bool marking = (sdfMeshOcclusionCandidates[0].w & 8u) != 0u;
     uint group = (candidate / SDF_MESH_SELECTION_GROUP_SIZE);
     uint slot = (((phase * row.x) + candidate) * SdfOcclusionCommandWords);
+    uint groupSlots = (((phase * row.x) + (group * SDF_MESH_SELECTION_GROUP_SIZE)) * SdfOcclusionCommandWords);
     uint4 clusterState = (views && (candidate < count)) ? sdfMeshOcclusionVisibleRW[sdfOcclusionClusterIndex(candidate)] : uint4(0u, 0u, 0u, 0u);
     bool clustered = clusterState.w != 0u;
-    bool emitted = !clustered && (candidate < count) && (sdfMeshOcclusionDrawsRW[(slot + 1u)] != 0u) && (sdfMeshOcclusionDrawsRW[(slot + 2u)] != 0u);
-    uint emits = clustered ? countbits(clusterState.z & 0xFFFFu) : (emitted ? 1u : 0u);
+    uint slotIdentity = 0u;
+    uint slotVertices = 0u;
+    uint slotInstances = 0u;
+    uint slotFirst = 0u;
+
+    if (!clustered && (candidate < count)) {
+        slotIdentity = sdfMeshOcclusionDrawsRW[slot];
+        slotVertices = sdfMeshOcclusionDrawsRW[(slot + 1u)];
+        slotInstances = sdfMeshOcclusionDrawsRW[(slot + 2u)];
+        slotFirst = sdfMeshOcclusionDrawsRW[(slot + 3u)];
+    }
+
+    bool emitted = (!clustered && (candidate < count) && (slotVertices != 0u) && (slotInstances != 0u));
+    bool runs = (emitted && (slotInstances == 1u) && ((slotIdentity & SdfMeshInstancedFlag) == 0u) &&
+        ((groupSlots + SDF_MESH_SELECTION_GROUP_SIZE) < SdfMeshInstancedFlag));
+    uint raw = (clustered ? countbits(clusterState.z & 0xFFFFu) : (emitted ? 1u : 0u));
+
+    sdfCompactRaw[local] = raw;
+    sdfCompactKeyVertices[local] = (runs ? slotVertices : 0u);
+    sdfCompactKeyFirst[local] = slotFirst;
+    sdfCompactRunCount[local] = 0u;
+    sdfCompactRunBase[local] = 0xFFFFFFFFu;
+    if (local == 0u) { sdfCompactBase = 0u; }
+    GroupMemoryBarrierWithGroupSync();
+
+    // The lane's run starts at the earliest lane back from it whose draws all share its key, a lane emitting nothing
+    // between them breaking nothing; the lane is that run's `runIndex`th instance.
+    uint runFirst = local;
+    uint runIndex = 0u;
+
+    if (runs) {
+        [loop]
+        for (uint back = local; (back > 0u); back--) {
+            uint earlier = (back - 1u);
+
+            if (sdfCompactRaw[earlier] == 0u) { continue; }
+            if ((sdfCompactKeyVertices[earlier] != slotVertices) || (sdfCompactKeyFirst[earlier] != slotFirst)) { break; }
+            runFirst = earlier;
+            runIndex++;
+        }
+        InterlockedAdd(sdfCompactRunCount[runFirst], 1u);
+    }
+
+    bool leads = (emitted && (!runs || (runFirst == local)));
+    uint emits = (clustered ? raw : (leads ? 1u : 0u));
 
     sdfCompactFlags[local] = emits;
-    if (local == 0u) { sdfCompactBase = 0u; }
     GroupMemoryBarrierWithGroupSync();
 
     uint rank = 0u;
@@ -184,15 +242,48 @@ void sdfOcclusionCompactPhase(uint candidate, uint local, uint phase, bool scatt
     uint place = (sdfCompactBase + rank);
     uint vertices = 0u;
 
-    if (emitted && (place < commands)) {
+    if (leads && (place < commands)) {
         uint word = (row.y + (((phase * commands) + place) * SdfOcclusionCommandWords));
+        uint instances = (runs ? sdfCompactRunCount[local] : slotInstances);
 
-        [unroll]
-        for (uint part = 0u; (part < SdfOcclusionCommandWords); part++) {
-            sdfMeshOcclusionDrawsRW[(word + part)] = sdfMeshOcclusionDrawsRW[(slot + part)];
+        if (instances > 1u) {
+            // The run's identities stand after the group's earlier runs' (those of one draw stand none).
+            uint taken = 0u;
+
+            [loop]
+            for (uint prior = 0u; (prior < local); prior++) {
+                uint run = sdfCompactRunCount[prior];
+
+                taken += ((run > 1u) ? run : 0u);
+            }
+            sdfCompactRunBase[local] = (groupSlots + taken);
         }
-        vertices = sdfMeshOcclusionDrawsRW[(slot + 1u)];
-        if (views && marking) { sdfOcclusionCountLevel((sdfMeshOcclusionDrawsRW[slot] >> SDF_MESH_LEVEL_SHIFT), (vertices / 3u)); }
+        sdfMeshOcclusionDrawsRW[word] = ((instances > 1u) ? (SdfMeshInstancedFlag | sdfCompactRunBase[local]) : slotIdentity);
+        sdfMeshOcclusionDrawsRW[(word + 1u)] = slotVertices;
+        sdfMeshOcclusionDrawsRW[(word + 2u)] = instances;
+        sdfMeshOcclusionDrawsRW[(word + 3u)] = slotFirst;
+        sdfMeshOcclusionDrawsRW[(word + 4u)] = 0u;
+        sdfMeshOcclusionDrawsRW[(word + 5u)] = 0u;
+    }
+
+    // The commands the phase's instanced commands folded, summed a wave at a time into its folded word
+    // (SdfKernelInterfaces.MeshFoldedCountBase).
+    uint folded = WaveActiveSum((leads && runs && (place < commands)) ? (sdfCompactRunCount[local] - 1u) : 0u);
+
+    if (WaveIsFirstLane() && (folded != 0u)) {
+        InterlockedAdd(sdfMeshOcclusionCountsRW[(SDF_MESH_FOLDED_COUNT_BASE + phase)], folded);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    // Each draw of a run that took a command writes its identity at its instance; every emitted draw whose command was
+    // placed counts what it draws.
+    bool placed = (leads ? (place < commands) : (runs && (sdfCompactRunBase[runFirst] != 0xFFFFFFFFu)));
+
+    if (runs && (sdfCompactRunBase[runFirst] != 0xFFFFFFFFu)) {
+        sdfMeshOcclusionDrawsRW[(sdfCompactRunBase[runFirst] + runIndex)] = slotIdentity;
+    }
+    if (emitted && placed) {
+        vertices = slotVertices;
+        if (views && marking) { sdfOcclusionCountLevel((slotIdentity >> SDF_MESH_LEVEL_SHIFT), (vertices / 3u)); }
     }
     if (clustered) {
         uint record = sdfMeshRecord(candidate);

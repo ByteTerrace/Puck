@@ -28,6 +28,7 @@
 #include "sdf-views-probes.hlsli"
 #include "sdf-probe-history.hlsli"
 #include "Shared/ordered-float.hlsli"
+#include "Shared/wave-fold.hlsli"
 #if defined(SDF_GLASS_PROBES_PASS)
 #include "../frame/sdf-glass-front.hlsli"
 
@@ -295,17 +296,18 @@ void sdfProbeJobBox(SdfProbeJob job, ViewportData view, uint viewIndex, out floa
     low = (receiver - reach);
     high = (receiver + reach);
 }
-// The box holding every job's box (sdfProbeJobBox), as ordered bits (Shared/ordered-float.hlsli) each lane widens with
-// atomics, and the lights that box admits (sdfProbeGroupLights in sdf-views-probes.hlsli).
+// The box holding every job's box (sdfProbeJobBox), as ordered bits (Shared/ordered-float.hlsli) the lanes widen a wave at
+// a time (Shared/wave-fold.hlsli), and the lights that box admits (sdfProbeGroupLights in sdf-views-probes.hlsli).
 groupshared uint sdfProbeGroupLow[3];
 groupshared uint sdfProbeGroupHigh[3];
-void sdfProbeGroupWiden(float3 low, float3 high) {
-    InterlockedMin(sdfProbeGroupLow[0], puckOrderedFromFloat(low.x));
-    InterlockedMin(sdfProbeGroupLow[1], puckOrderedFromFloat(low.y));
-    InterlockedMin(sdfProbeGroupLow[2], puckOrderedFromFloat(low.z));
-    InterlockedMax(sdfProbeGroupHigh[0], puckOrderedFromFloat(high.x));
-    InterlockedMax(sdfProbeGroupHigh[1], puckOrderedFromFloat(high.y));
-    InterlockedMax(sdfProbeGroupHigh[2], puckOrderedFromFloat(high.z));
+// Every lane of the group calls it on each of the same visits, a lane with no job's box passing `holds` false.
+void sdfProbeGroupWiden(float3 low, float3 high, bool holds) {
+    PUCK_WAVE_FOLD_MIN(sdfProbeGroupLow[0], puckOrderedFromFloat(low.x), holds);
+    PUCK_WAVE_FOLD_MIN(sdfProbeGroupLow[1], puckOrderedFromFloat(low.y), holds);
+    PUCK_WAVE_FOLD_MIN(sdfProbeGroupLow[2], puckOrderedFromFloat(low.z), holds);
+    PUCK_WAVE_FOLD_MAX(sdfProbeGroupHigh[0], puckOrderedFromFloat(high.x), holds);
+    PUCK_WAVE_FOLD_MAX(sdfProbeGroupHigh[1], puckOrderedFromFloat(high.y), holds);
+    PUCK_WAVE_FOLD_MAX(sdfProbeGroupHigh[2], puckOrderedFromFloat(high.z), holds);
 }
 // Marks the lights that can reach the group's box, a lane a light, striding by the group's lanes: a light not ranged
 // reaches every box. The reach test (sdfLightReachesBox) only narrows as its box shrinks to a job's, so a light it refuses
@@ -670,13 +672,17 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint3 gr
     }
 
     // Every job's box widens the group's, before any job's slot judges its lights against the lights the group's box
-    // admits (sdfProbeGroupCull).
-    [loop] for (uint boxed = groupLane; boxed < jobs; boxed += SdfProbeGroupCells) {
-        float3 low;
-        float3 high;
+    // admits (sdfProbeGroupCull). The visits are uniform across the group, as the jobs' below are, so every lane reaches
+    // each widening's wave fold.
+    [loop] for (uint widen = 0u; and((widen < SdfProbeCellJobs), ((widen * SdfProbeGroupCells) < jobs)); widen++) {
+        uint boxed = ((widen * SdfProbeGroupCells) + groupLane);
+        float3 low = float3(0.0, 0.0, 0.0);
+        float3 high = float3(0.0, 0.0, 0.0);
 
-        sdfProbeJobBox(sdfProbeJobOf(sdfProbeJobs[boxed], firstCell, viewIndex), view, viewIndex, low, high);
-        sdfProbeGroupWiden(low, high);
+        if (boxed < jobs) {
+            sdfProbeJobBox(sdfProbeJobOf(sdfProbeJobs[boxed], firstCell, viewIndex), view, viewIndex, low, high);
+        }
+        sdfProbeGroupWiden(low, high, (boxed < jobs));
     }
     GroupMemoryBarrierWithGroupSync();
     // The lights the group's box admits, marked before any job's slot judges its own.

@@ -28,6 +28,7 @@
 #define PASSES_SDF_VIEWS_LIGHTS_HLSLI
 #include "Shared/ordered-float.hlsli"
 #include "Shared/prefix-sum.hlsli"
+#include "Shared/wave-fold.hlsli"
 #include "../frame/sdf-lights.hlsli"
 #include "../shade/sdf-light.hlsli"
 #include "sdf-views-probes.hlsli"
@@ -441,14 +442,12 @@ uint4 sdfViewsNarrowSelectionOccluders(uint lane, uint4 viewOccluders, bool lit,
         sdfClusterOccluders[lane] = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
-    if (lit) {
-        [unroll]
-        for (uint axis = 0u; (axis < 3u); axis++) {
-            uint ordered = puckOrderedFromFloat(surfacePoint[axis]);
+    [unroll]
+    for (uint axis = 0u; (axis < 3u); axis++) {
+        uint ordered = puckOrderedFromFloat(surfacePoint[axis]);
 
-            InterlockedMin(sdfViewsLightBoxes[axis], ordered);
-            InterlockedMax(sdfViewsLightBoxes[3u + axis], ordered);
-        }
+        PUCK_WAVE_FOLD_MIN(sdfViewsLightBoxes[axis], ordered, lit);
+        PUCK_WAVE_FOLD_MAX(sdfViewsLightBoxes[3u + axis], ordered, lit);
     }
     GroupMemoryBarrierWithGroupSync();
     // Read from group memory after its barrier, so uniform across the group.
@@ -478,6 +477,47 @@ uint4 sdfViewsNarrowSelectionOccluders(uint lane, uint4 viewOccluders, bool lit,
     GroupMemoryBarrierWithGroupSync();
 
     return uint4(sdfClusterOccluders[0], sdfClusterOccluders[1], sdfClusterOccluders[2], sdfClusterOccluders[3]);
+}
+// What sdfViewsTileLights stores and returns for a tile no lane of which is lit, word for word as its walk does for two
+// empty clusters: no light, no occluder and no shared light, both lists at the pool's base (an empty tile takes no room,
+// so it is always pooled), and the split as the walk computed it. `farPixel` and `split` are the walk's own.
+SdfLightList sdfViewsUnlitTileLights(SdfPixel p, uint lane, SdfLightList viewList, bool farPixel, float split) {
+#if defined(SDF_VIEWS_FILTER_PASS)
+    sdfViewsStoreShares(p, lane, uint4(0u, 0u, 0u, 0u), 0u);
+
+    uint bufferWords;
+    uint bufferStride;
+
+    sdfShadeTilesRW.GetDimensions(bufferWords, bufferStride);
+
+    uint poolWord = sdfShadeLightPoolBase(p.viewIndex, sdfShadeLightPoolCapacity(bufferWords));
+
+    if (lane == 0u) {
+        uint word = sdfShadeTileLightsWord(p.viewIndex, sdfShadeTileOf(p.pixel));
+
+        sdfShadeTilesRW[word] = poolWord;
+        sdfShadeTilesRW[word + 1u] = 0u;
+        sdfShadeTilesRW[word + 2u] = poolWord;
+        sdfShadeTilesRW[word + 3u] = 0u;
+        sdfShadeTilesRW[word + 4u] = asuint(split);
+        sdfShadeTilesRW[word + 5u] = 0u;
+        sdfShadeTilesRW[word + 6u] = 0u;
+        sdfShadeTilesRW[word + 7u] = 0u;
+        sdfShadeTilesRW[word + 8u] = 0u;
+    }
+
+    SdfLightList outList = viewList;
+
+    outList.offset = poolWord;
+#else
+    SdfLightList outList;
+
+    outList.offset = (farPixel ? SDF_MAX_CLUSTER_LIGHTS : 0u);
+#endif
+    outList.count = 0u;
+    outList.direct = 0u;
+    outList.occluders = uint4(0u, 0u, 0u, 0u);
+    return outList;
 }
 // Decides the tile's near and far depth-clustered light lists and narrowed occluder mask. Every lane of the 8x8 group
 // calls it, lanes past the render extent included, since it holds the group's barriers. A view whose lights are not tiled
@@ -541,24 +581,33 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
 
     float clampedT = max(t, 0.0);
 
-    if (lit) {
-        InterlockedMin(sdfViewsLightDepths[0], asuint(clampedT));
-        InterlockedMax(sdfViewsLightDepths[1], asuint(clampedT));
-    }
+    // Every lane reaches the folds below, which take one atomic a wave (Shared/wave-fold.hlsli).
+    PUCK_WAVE_FOLD_MIN(sdfViewsLightDepths[0], asuint(clampedT), lit);
+    PUCK_WAVE_FOLD_MAX(sdfViewsLightDepths[1], asuint(clampedT), lit);
     GroupMemoryBarrierWithGroupSync();
 
     float split = (0.5 * (asfloat(sdfViewsLightDepths[0]) + asfloat(sdfViewsLightDepths[1])));
 
-    if (lit) {
-        uint box = ((clampedT > split) ? 6u : 0u);
+    // A tile no lane of which is lit (all sky, or past the extent) leaves the nearest depth as initialized, since a lit
+    // lane's depth is a non-negative float's bits and never all ones; every lane reads it alike after the barrier. Such
+    // a tile holds neither cluster, so it keeps no light, no occluder and no share, and it writes and returns what the
+    // walk below would for it without reading the probe ring or the light grid.
+    if (sdfViewsLightDepths[0] == 0xFFFFFFFFu) {
+        return sdfViewsUnlitTileLights(p, lane, viewList, (clampedT > split), split);
+    }
 
-        [unroll]
-        for (uint axis = 0u; (axis < 3u); axis++) {
-            uint ordered = puckOrderedFromFloat(surfacePoint[axis]);
+    // A lit lane joins the near box (words 0..5) or the far one (6..11) by its depth against the split.
+    bool nearLit = (lit && !(clampedT > split));
+    bool farLit = (lit && (clampedT > split));
 
-            InterlockedMin(sdfViewsLightBoxes[box + axis], ordered);
-            InterlockedMax(sdfViewsLightBoxes[(box + 3u) + axis], ordered);
-        }
+    [unroll]
+    for (uint axis = 0u; (axis < 3u); axis++) {
+        uint ordered = puckOrderedFromFloat(surfacePoint[axis]);
+
+        PUCK_WAVE_FOLD_MIN(sdfViewsLightBoxes[axis], ordered, nearLit);
+        PUCK_WAVE_FOLD_MAX(sdfViewsLightBoxes[3u + axis], ordered, nearLit);
+        PUCK_WAVE_FOLD_MIN(sdfViewsLightBoxes[6u + axis], ordered, farLit);
+        PUCK_WAVE_FOLD_MAX(sdfViewsLightBoxes[9u + axis], ordered, farLit);
     }
 
     uint cellSlotRef = SdfViewsSlotNone;
@@ -571,20 +620,18 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
 
     if (lane < (ringEdge * ringEdge)) {
         cellSlotRef = sdfViewsCellSlotRef(ringCell, p.viewIndex);
-        if (cellSlotRef == SdfViewsSlotUnoccluded) {
-            InterlockedOr(sdfViewsHasUnoccluded, 1u);
-        } else if (sdfViewsSlotRefIsMeasured(cellSlotRef)) {
-            InterlockedMin(sdfViewsRefSlot, cellSlotRef);
-        }
     }
     if (lit) {
         extraSlotRef = sdfViewsPixelExtraSlotRef(p);
-        if (extraSlotRef == SdfViewsSlotUnoccluded) {
-            InterlockedOr(sdfViewsHasUnoccluded, 1u);
-        } else if (sdfViewsSlotRefIsMeasured(extraSlotRef)) {
-            InterlockedMin(sdfViewsRefSlot, extraSlotRef);
-        }
     }
+
+    // A ring cell's slot and the lane's own extra slot each mark the tile unoccluded or offer their measured slot.
+    bool unoccluded = ((cellSlotRef == SdfViewsSlotUnoccluded) || (extraSlotRef == SdfViewsSlotUnoccluded));
+    uint measured = min((sdfViewsSlotRefIsMeasured(cellSlotRef) ? cellSlotRef : 0xFFFFFFFFu),
+        (sdfViewsSlotRefIsMeasured(extraSlotRef) ? extraSlotRef : 0xFFFFFFFFu));
+
+    PUCK_WAVE_FOLD_OR(sdfViewsHasUnoccluded, 1u, unoccluded);
+    PUCK_WAVE_FOLD_MIN(sdfViewsRefSlot, measured, (measured != 0xFFFFFFFFu));
     if (passGroup.indirectApply.w > 0.0) {
         float least = 3.0e38;
 
@@ -594,9 +641,7 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
         if (lit) {
             least = min(least, sdfViewsPixelLeastReceived(p));
         }
-        if (least < 3.0e38) {
-            InterlockedMin(sdfViewsLightReceived, asuint(least));
-        }
+        PUCK_WAVE_FOLD_MIN(sdfViewsLightReceived, asuint(least), (least < 3.0e38));
     }
 #else
     if (lane == 0u) {

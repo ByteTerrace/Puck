@@ -115,17 +115,14 @@ public sealed class CreationCanonicalFormLawTests(CreationCanonicalFormLawTests.
         var canonical = new CanonicalDocument<CreationDocument>[prototypes.Count];
 
         for (var i = 0; (i < prototypes.Count); i++) {
-            canonical[i] = CreationCanonicalizer.Canonicalize(
-                document: prototypes[i].Document,
-                source: prototypes[i].Id
-            );
+            canonical[i] = Canonical(document: prototypes[i].Document, prototype: prototypes[i]);
 
             if (canonical[i].Hash != ContentPin.Compute(content: canonical[i].Bytes).Hex) {
                 failures.Add(item: $"{world}/{prototypes[i].Id}: the reported pin {canonical[i].Hash} is not the content pin of the bytes returned");
             }
 
             Compare(
-                again: CreationCanonicalizer.Canonicalize(document: canonical[i].Document).Bytes,
+                again: Canonical(document: canonical[i].Document, prototype: prototypes[i]).Bytes,
                 failures: failures,
                 first: canonical[i].Bytes,
                 route: $"{world}/{prototypes[i].Id}: canonicalizing the canonical document"
@@ -152,13 +149,18 @@ public sealed class CreationCanonicalFormLawTests(CreationCanonicalFormLawTests.
 
         for (var i = 0; (i < prototypes.Count); i++) {
             Compare(
-                again: CreationCanonicalizer.Canonicalize(document: read.Creations[i].Document).Bytes,
+                again: Canonical(document: read.Creations[i].Document, prototype: prototypes[i]).Bytes,
                 failures: failures,
                 first: canonical[i].Bytes,
                 route: $"{world}/{prototypes[i].Id}: canonicalizing the canonical document read back from its world"
             );
         }
     }
+    // A row's document canonicalized as its world pins it (WorldPrototype.CanonicalHash): an attachment's alone on what it
+    // can be judged on alone, since its shapes may name its base's.
+    private static CanonicalDocument<CreationDocument> Canonical(CreationDocument document, WorldPrototype prototype) => ((prototype.AttachesTo is null)
+        ? CreationCanonicalizer.Canonicalize(document: document, source: prototype.Id)
+        : CreationCanonicalizer.CanonicalizeAttachment(document: document, source: prototype.Id));
     private static void Compare(byte[] first, byte[] again, string route, List<string> failures) {
         if (!first.AsSpan().SequenceEqual(other: again)) {
             failures.Add(item: $"{route} moved the canonical bytes: {Parting(again: again, first: first)}");

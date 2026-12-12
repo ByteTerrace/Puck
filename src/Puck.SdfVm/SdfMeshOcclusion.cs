@@ -40,9 +40,9 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
     private const int SightWords = (SdfKernelInterfaces.MeshSightCountBase + SdfPortalSight.Capacity);
     private const uint MarkRoom = (uint)(SdfKernelInterfaces.MeshMarkBase - SightWords);
     private const ulong CountsBytes = (SightWords * sizeof(uint));
-    // The bytes of the counts a measured stage reads back: through the vertex words under the marks, which the sight
-    // verdicts must end before (the constant's conversion fails to compile otherwise).
-    private const ulong MeasuredBytes = ((SightWords + ((uint)(SdfKernelInterfaces.MeshVertexCountBase - SightWords)) + SdfKernelInterfaces.MeshShadowPhases) * sizeof(uint));
+    // The bytes of the counts a measured stage reads back: through the vertex and folded-command words under the marks,
+    // which the sight verdicts must end before (the constant's conversion fails to compile otherwise).
+    private const ulong MeasuredBytes = ((SightWords + ((uint)(SdfKernelInterfaces.MeshFoldedCountBase - SightWords)) + SdfKernelInterfaces.MeshShadowPhases) * sizeof(uint));
     // The draws one mark word holds.
     private const uint DrawsPerMarkWord = (32u / SdfKernelInterfaces.MeshMarkBits);
     // The most shares one staged draw list splits into (Stage): eight bits of the controls' fourth word.
@@ -225,6 +225,22 @@ internal sealed class SdfMeshOcclusion : IRenderGraphSlotObserver, IDisposable {
             var levelTriangles = (m_cascade ? ReadOnlySpan<uint>.Empty : read.Slice(start: SdfKernelInterfaces.MeshLevelTriangleBase, length: SdfKernelInterfaces.MeshLevelTriangleWords));
 
             slot.Tables?.ObserveSelectionMarks(draws: slot.Draws, epoch: slot.RowEpoch, levelTriangles: levelTriangles, marks: read[SdfKernelInterfaces.MeshMarkBase..], source: this);
+        }
+
+        // The commands the stage's rasters drew and those their instanced commands folded, wherever its counts came back:
+        // a view's two entry phases on a marked frame, and every phase of a measured cascade.
+        var drawnPhases = ((slot.Marks && !m_cascade) ? 2 : (slot.Measured ? SdfKernelInterfaces.MeshShadowPhases : 0));
+
+        if (drawnPhases > 0) {
+            var commands = 0L;
+            var folded = 0L;
+
+            for (var phase = 0; (phase < drawnPhases); phase++) {
+                commands += read[phase];
+                folded += read[(SdfKernelInterfaces.MeshFoldedCountBase + phase)];
+            }
+            SdfResidencyWork.ProcessWork.Add(amount: commands, kind: SdfResidencyWork.MeshCommands);
+            SdfResidencyWork.ProcessWork.Add(amount: folded, kind: SdfResidencyWork.MeshFolded);
         }
         if (slot.Measured && (Measured is { } measured)) {
             var vertices = 0UL;

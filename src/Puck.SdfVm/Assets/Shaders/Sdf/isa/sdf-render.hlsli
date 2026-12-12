@@ -387,9 +387,10 @@
 #define SDF_SIGHT_ROW                          16u
 #define SDF_SHADOW_CULLED_ENTRY_PHASE          5u
 #define SDF_SIGHT_COUNT_BASE                   7u
-#define SDF_MESH_MARK_BASE                     158u
+#define SDF_MESH_MARK_BASE                     165u
 #define SDF_MESH_MARK_BITS                     4u
 #define SDF_MESH_VERTEX_COUNT_BASE             151u
+#define SDF_MESH_FOLDED_COUNT_BASE             158u
 #define SDF_MESH_SHADOW_FILTER_TEXELS          14.0
 #define SDF_SHADOW_BLOCK_EDGE                  32u
 #define SDF_SHADOW_BLOCK_APRON                 15u

@@ -111,7 +111,11 @@ public sealed class SdfKernelInterfaces {
     /// <summary>The first of the raster selection's vertex words, one a command phase just under the selection marks: the
     /// compaction adds each command it keeps for the phase's draw list to its phase's word, so the counts carry the
     /// vertices each phase rasterizes and a pass reads back the work it drew (a shadow entry's drawings).</summary>
-    public const int MeshVertexCountBase = (MeshMarkBase - MeshShadowPhases);
+    public const int MeshVertexCountBase = (MeshFoldedCountBase - MeshShadowPhases);
+    /// <summary>The first of the raster selection's folded-command words, one a command phase between the vertex words and
+    /// the selection marks: the compaction adds, for each instanced command it keeps for the phase, the commands its
+    /// instances would have taken besides it, so a view reads back the draws it folded beside the commands it drew.</summary>
+    public const int MeshFoldedCountBase = (MeshMarkBase - MeshShadowPhases);
     /// <summary>The first of a view's drawn-triangle words, one a level a selection mark names, past every portal sight
     /// verdict: on a marked frame a view's compaction adds each command it keeps to its level's word, a cluster's at the
     /// cluster's own level, so the triangles a view drew are read by level exactly.</summary>
@@ -161,7 +165,7 @@ public sealed class SdfKernelInterfaces {
     /// <summary>The first selection mark word in the raster selection's counts, past every portal sight verdict (one a
     /// screen), the drawn-triangle words and the vertex words: on a marked frame each draw a phase emits a command for ORs
     /// its level plus one into <see cref="MeshMarkBits"/> bits, the lowest draw in the lowest bits.</summary>
-    public const int MeshMarkBase = ((MeshLevelTriangleBase + MeshLevelTriangleWords) + MeshShadowPhases);
+    public const int MeshMarkBase = ((MeshLevelTriangleBase + MeshLevelTriangleWords) + (2 * MeshShadowPhases));
     /// <summary>The bits one draw's selection mark takes: its level plus one, a level past the field's largest value marked
     /// as that value. Four bits name every level of a mesh's chain (<c>SdfMeshCollapse.CellShares</c>) apart.</summary>
     public const int MeshMarkBits = 4;

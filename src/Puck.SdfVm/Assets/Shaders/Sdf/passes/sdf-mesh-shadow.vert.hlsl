@@ -23,7 +23,8 @@ struct ShadowVertex {
 #endif
 
 ShadowVertex VSMain(uint vertexId : SV_VertexID SDF_MESH_DRAW_INPUT) {
-    uint record = sdfMeshRecord(sdfMeshRasterDraw(drawId));
+    uint identity = SDF_MESH_DRAW_IDENTITY();
+    uint record = sdfMeshRecord(sdfMeshRasterDraw(identity));
     ViewportData view = worldView();
     float3 world = sdfMeshWorldPositionOf(record, vertexId);
     float3 relative = (world - view.position.xyz);
@@ -38,8 +39,8 @@ ShadowVertex VSMain(uint vertexId : SV_VertexID SDF_MESH_DRAW_INPUT) {
     output.clip = sdfMeshClipDistance(record, world);
     #if defined(SDF_SHADOW_GLASS)
     output.world = world;
-    output.draw = sdfMeshRasterDraw(drawId);
-    output.levelTriangle = sdfMeshRasterLevelTriangle(record, drawId);
+    output.draw = sdfMeshRasterDraw(identity);
+    output.levelTriangle = sdfMeshRasterLevelTriangle(record, identity);
     #endif
     return output;
 }

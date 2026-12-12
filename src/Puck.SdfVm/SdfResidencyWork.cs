@@ -128,9 +128,16 @@ public static class SdfResidencyWork {
     /// <summary>Counts the packs whose sky drifted with the same kinds of lit layers inside its drift frames, so the
     /// standing candidate stood for it and no candidate was taken.</summary>
     public static readonly WorkKind SkyHeld = new(name: "sdf.residency.sky.held", unit: "packs", workClass: WorkClass.Pacing);
+    /// <summary>Counts the indirect commands views' mesh rasters drew on the frames whose selection marks they read back,
+    /// both entry phases together (<see cref="SdfMeshOcclusion"/>).</summary>
+    public static readonly WorkKind MeshCommands = new(name: "sdf.residency.mesh.commands", unit: "commands", workClass: WorkClass.Pacing);
+    /// <summary>Counts the commands those rasters' instanced commands folded: the draws of a run of one mesh level, adjacent
+    /// in staged order, that drew as instances of the run's first draw's command rather than as commands of their
+    /// own.</summary>
+    public static readonly WorkKind MeshFolded = new(name: "sdf.residency.mesh.folded", unit: "commands", workClass: WorkClass.Pacing);
 
     /// <summary>Gets the process's residency counts.</summary>
     public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.residency", kinds: [Prepared, DemandGroups, DemandBoxes, DemandViews, DemandDue, DemandDueTravel, DemandDueScale, DemandWatched, DemandFramed, DemandSlots, DemandStood, DemandMoved, DemandCopied, DemandChanges, DemandReached, DemandChanged, DemandRebiased, DemandResets, DemandJoinWaits, DemandFramesStood, DressesHeldOver, DemandObservationsHeld, TierGroups, TierDecisions, TierStarts, MotionRows, MotionRowsSpared, MotionReaders, MarkMeshes,
         TierJobsWithoutDemand, UnseenEvictionJobs, UnseenFillJobs, TierStartsWithoutDemand, SightPasses, SightQueries, SightHidden, SightEmpty, SightEmptyDepthBytes, SightEmptyReadbackBytes,
-        SkyDecisions, SkyCandidates, SkySkipped, SkyPublished, SkyHeld]);
+        SkyDecisions, SkyCandidates, SkySkipped, SkyPublished, SkyHeld, MeshCommands, MeshFolded]);
 }
