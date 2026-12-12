@@ -1240,6 +1240,10 @@ public sealed partial class WorldColliderSet : IContactField {
             m_movingHoldableSet.Refresh(colliders: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: m_movingHoldable),
                 groups: System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: m_movingHoldableRows));
             m_movingHoldableSetHolds = m_attachedContent;
+            // The holdable set's content may differ even where no collider's geometry did (one row withdrawn and
+            // another of the same pose resolved, with another grip), so every publish of it moves the holdable stamp:
+            // a hold cached against the set before is never given against the set after.
+            m_holdableRevision++;
         }
     }
 

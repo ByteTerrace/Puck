@@ -42,6 +42,10 @@ public sealed class FixedStaticContactWork : WorkLedger<ShardedWorkCounterSet> {
     public static WorkKind Pushes { get; } = new(name: "physics.contact.pushes", unit: "count", workClass: WorkClass.Deterministic);
     /// <summary>Gets the kind counting the queries against a field collider, a push or a surface projection each.</summary>
     public static WorkKind FieldQueries { get; } = new(name: "physics.contact.field-queries", unit: "count", workClass: WorkClass.Deterministic);
+    /// <summary>Gets the kind counting the clearance proofs the field queries ask for, each a box the field must read
+    /// above zero over: the deterministic count of what <see cref="FieldBounds"/> and <see cref="FieldInterior"/> split
+    /// by how each was answered.</summary>
+    public static WorkKind FieldClearances { get; } = new(name: "physics.contact.field-clearances", unit: "count", workClass: WorkClass.Deterministic);
     /// <summary>Gets the kind counting the envelope evaluations the field queries spend proving a body clear: those a
     /// known interior point did not refuse first (<see cref="FieldInterior"/>), so a pacing count.</summary>
     public static WorkKind FieldBounds { get; } = new(name: "physics.contact.field-bounds", unit: "count", workClass: WorkClass.Pacing);
@@ -81,7 +85,7 @@ public sealed class FixedStaticContactWork : WorkLedger<ShardedWorkCounterSet> {
 
     /// <summary>Initializes a new instance of the <see cref="FixedStaticContactWork"/> class, every kind at zero.</summary>
     public FixedStaticContactWork() : base(counters: new(
-        kinds: [Resolves, SupportDistances, SupportFieldQueries, SupportFieldSamples, SupportFieldBounds, Queries, ConvexQueries, Supports, Pushes, FieldQueries, FieldBounds, FieldInterior, FieldSamples, FieldReads, FieldUnproved, FieldNarrowed, Leaps, Casts, CastQueries, StrikeCapped],
+        kinds: [Resolves, SupportDistances, SupportFieldQueries, SupportFieldSamples, SupportFieldBounds, Queries, ConvexQueries, Supports, Pushes, FieldQueries, FieldClearances, FieldBounds, FieldInterior, FieldSamples, FieldReads, FieldUnproved, FieldNarrowed, Leaps, Casts, CastQueries, StrikeCapped],
         name: SourceName
     )) { }
 
@@ -131,6 +135,8 @@ public sealed class FixedStaticContactWork : WorkLedger<ShardedWorkCounterSet> {
         var shard = Counters.ThreadShard;
 
         shard.Count(kind: FieldQueries);
+        // Every clearance proof the sampler asked for is either walked or refused by a witness, exactly one of the two.
+        shard.Add(amount: (bounds + refused), kind: FieldClearances);
         shard.Add(amount: bounds, kind: FieldBounds);
         shard.Add(amount: refused, kind: FieldInterior);
         shard.Add(amount: samples, kind: FieldSamples);

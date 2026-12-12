@@ -58,9 +58,17 @@ public readonly record struct FixedFieldReach(FixedAabb Box, FixedColliderFrame 
     /// them. Conservative: a box this answers false for holds no point where the operand reads at or below zero.</summary>
     /// <param name="region">The world box, not empty.</param>
     /// <returns><see langword="false"/> when the box is proved apart from the reach.</returns>
+    /// <remarks>A region wider than <c>2⁴⁰</c> units on an axis (the whole world's among them) is tested by its
+    /// world-axis box alone: the oriented test sums its extent's projections, which past that could leave the carrier.</remarks>
     public bool Meets(in FixedAabb region) =>
         (Box.Intersects(other: in region) &&
-        (!Frame.IsOriented || !Frame.Separates(bodyExtent: region.Extent, offset: (region.Center - Box.Center), skin: FixedQ4816.Zero)));
+        (!Frame.IsOriented || Vast(extent: region.Extent) ||
+        !Frame.Separates(bodyExtent: region.Extent, offset: (region.Center - Box.Center), skin: FixedQ4816.Zero)));
+
+    private static readonly FixedQ4816 VastExtent = FixedQ4816.FromInteger(value: (1L << 40));
+
+    private static bool Vast(FixedVector3 extent) =>
+        ((extent.X > VastExtent) || (extent.Y > VastExtent) || (extent.Z > VastExtent));
 }
 /// <summary>One operand of a composed field that can add solid to it: its reach, and the analytic collider that is
 /// exactly its surface, when it has one.</summary>

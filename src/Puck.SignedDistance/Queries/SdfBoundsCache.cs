@@ -9,19 +9,22 @@ namespace Puck.SignedDistance.Queries;
 /// <remarks>Only identical boxes share an answer. Sweep proposals, query budgets, refusals and reached fractions
 /// therefore stay unchanged. Storage is bounded and allocated once, at the first answer kept; replacement follows query
 /// order, never time.
-/// Concurrent callers share the entries under one gate and walk the field outside it; deterministic work counts
-/// describe an ordered query stream.</remarks>
+/// Concurrent callers share the entries under one gate and walk the field outside it, so two that miss one cold box
+/// together both walk it, to the same answer; its work counts are pacing counts.</remarks>
 public sealed class SdfBoundsCache(SdfFieldEvaluator field) : IFieldBounds {
+    // Every kind but the scratch ones counts work actually done, which follows what reached the cache (a caller may
+    // refuse a box before asking, as a field collider's interior witnesses do) and which of two threads missing one cold
+    // box together walks it, so each is a pacing count; the logical requests are their callers' to count.
     /// <summary>Gets the kind counting boxes requested from immutable fields.</summary>
-    public static WorkKind Queries { get; } = new(name: "sdf.bounds.queries", unit: "count", workClass: WorkClass.Deterministic);
+    public static WorkKind Queries { get; } = new(name: "sdf.bounds.queries", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gets the kind counting cache misses that evaluate the field.</summary>
-    public static WorkKind Evaluations { get; } = new(name: "sdf.bounds.evaluations", unit: "count", workClass: WorkClass.Deterministic);
+    public static WorkKind Evaluations { get; } = new(name: "sdf.bounds.evaluations", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gets the kind counting instructions visited after instance culling.</summary>
-    public static WorkKind Instructions { get; } = new(name: "sdf.bounds.instructions", unit: "count", workClass: WorkClass.Deterministic);
+    public static WorkKind Instructions { get; } = new(name: "sdf.bounds.instructions", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gets the kind counting full interval rotation expansions on a cache miss.</summary>
-    public static WorkKind Rotations { get; } = new(name: "sdf.bounds.rotation-expansions", unit: "count", workClass: WorkClass.Deterministic);
+    public static WorkKind Rotations { get; } = new(name: "sdf.bounds.rotation-expansions", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gets cheap instance-bound ranks computed by actual culling box walks; frame discovery computes none.</summary>
-    public static WorkKind PrepassBounds { get; } = new(name: "sdf.bounds.prepass-bounds", unit: "count", workClass: WorkClass.Deterministic);
+    public static WorkKind PrepassBounds { get; } = new(name: "sdf.bounds.prepass-bounds", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gets box reach-scratch arrays created, including frame-discovery and zero-length requests.</summary>
     public static WorkKind ScratchArraysCreated { get; } = new(name: "sdf.bounds.reach-scratch-arrays-created", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gets cumulative box reach-scratch element payload created; excludes headers and is not live or physical memory.</summary>
