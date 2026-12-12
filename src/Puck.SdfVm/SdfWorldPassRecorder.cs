@@ -64,7 +64,8 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     // SdfSurfaceShadowDetail, sdf-surface-stage.hlsli): those a cell's representative took as steps and those a pixel no
     // cell matched took as texels, and for the shadows the jobs that searched and filtered a penumbra as sky evaluations.
     // Each shadow class reports its jobs as steps and lanes as texels. Filter lanes include wave padding.
-    private static readonly string[] SurfaceDetails = ["rate-survey", "ambient-jobs", "shadow-jobs", "lit", "umbra", "opaque-filter", "optical-filter"];
+    private static readonly string[] SurfaceDetails = ["rate-survey", "ambient-jobs", "shadow-jobs", "lit", "umbra", "opaque-filter", "optical-filter",
+        "rate-miss", "rate-surface", "rate-moved", "rate-screen", "rate-lobe", "rate-history", "rate-still"];
     private static readonly string[] ProbeDetails = ["lights-rounded", "groups-without-extras"];
     private static readonly string[] GlassProbeDetails = [
         .. ProbeDetails, "near-gathers-reused", "near-gathers", "history-store-incomplete", "history-store-empty",
@@ -72,8 +73,10 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
         "history-window", "history-empty", "history-projection", "glass-bounds",
     ];
     // In the order sdf-views-lights.hlsli names them (SdfViewsFilterDroppedDetail and the three after it); `rate-tiles`
-    // counts the tiles that decided their rate as steps and those whose own survey qualified as texels.
-    private static readonly string[] FilterDetails = ["lights-dropped", "cluster-lights", "tiles-unpooled", "rate-tiles"];
+    // counts the tiles that decided their rate as steps and those whose own survey qualified as texels. The remaining
+    // rows partition surveyed tiles by verdict, with the tiles that carry a shading program as texels.
+    private static readonly string[] FilterDetails = ["lights-dropped", "cluster-lights", "tiles-unpooled", "rate-tiles",
+        "rate-plan", "rate-border", "rate-turn", "rate-own", "rate-neighbours", "rate-quarter"];
     // In bin order (SdfWorldPackage.ShadeBins): full rate, then the quarter twins (SdfWorldPackage.ShadeBinQuarter).
     private static readonly string[] BinDetails = ["no-program", "program", "no-program-quarter", "program-quarter"];
     // The world interface's scratch buffer members, each bound to the dummy unless a port binds it.

@@ -172,7 +172,16 @@ void sdfViewsRateSurveyEnd(bool decides, bool fenced, uint2 pixel, uint2 local, 
     GroupMemoryBarrierWithGroupSync();
 
     if (anchor) {
-        sdfViewsRateTilesRW[sdfViewsRateTileWord(viewIndex, sdfShadeTileOf(pixel))] = sdfViewsRateSurveyWord[tile];
+        uint word = sdfViewsRateSurveyWord[tile];
+        sdfViewsRateTilesRW[sdfViewsRateTileWord(viewIndex, sdfShadeTileOf(pixel))] = word;
+        // SurfaceDetails after the shadow classes. Attribute each tile to the first test it failed.
+        if (passGroup.workCounterRow != PuckWorkDisabledRow) {
+            uint detail = !hit ? 7u : ((word & SdfViewsRateSurface) == 0u) ? 8u
+                : ((word & SdfViewsRateUnmoved) == 0u) ? 9u : (keys.y >= SDF_SCREEN_MATERIAL) ? 10u
+                : ((sdfViewsRateAnchorWord[tile] & SdfViewsRateStill) == 0u) ? 11u
+                : ((word & SdfViewsRateStill) == 0u) ? 12u : 13u;
+            puckCountDetail(detail, 1u, 0u, 0u, 0u, 0u);
+        }
     }
 
     uint surveyed = (anchor ? 1u : 0u);
@@ -185,30 +194,22 @@ void sdfViewsRateSurveyEnd(bool decides, bool fenced, uint2 pixel, uint2 local, 
 #endif
 
 #if defined(SDF_VIEWS_FILTER_PASS)
-// Whether the tile of `own` decides its rate this frame: the view decides, the frame's plan records the quarter bins
-// that shade a rated tile (sdfShadeQuarterRecorded), the tile has a neighbour on every side inside the extent, and this
-// is not the tile's turn at full rate. It reads only the pass block and the tile's position, so it is uniform across
-// the group, and a tile that does not decide reads nothing for the decision.
-bool sdfViewsRateOpens(SdfPixel own) {
+// The verdict is also the detail row after rate-tiles (SdfWorldPassRecorder.FilterDetails).
+static const uint SdfViewsRateDisabled = 0u;
+static const uint SdfViewsRatePlan = 4u;
+static const uint SdfViewsRateBorder = 5u;
+static const uint SdfViewsRateTurn = 6u;
+static const uint SdfViewsRateOwnFailed = 7u;
+static const uint SdfViewsRateNeighbours = 8u;
+static const uint SdfViewsRateQuarter = 9u;
+
+uint sdfViewsRateVerdictOf(SdfPixel own) {
+    if (!sdfViewsRateDecides(own.viewMode)) { return SdfViewsRateDisabled; }
+    if (!sdfShadeQuarterRecorded()) { return SdfViewsRatePlan; }
     uint2 dims = worldViewDims(own.view);
     uint2 index = (own.pixel / SDF_VISIBILITY_GROUP_EDGE);
-
-    return and(and(sdfViewsRateDecides(own.viewMode), sdfShadeQuarterRecorded()),
-        and(and(all(index >= 1u), all(((index + 1u) * SDF_VISIBILITY_GROUP_EDGE) < dims)),
-            ((((passGroup.historyFrames + index.x) + (3u * index.y)) % SDF_TEMPORAL_PERIOD) != 0u)));
-}
-
-// The tile's verdict: SdfViewsRateOwn where its own survey qualifies it, and SdfViewsRateQuarter where, besides, every
-// neighbour shows its anchor's surface; none for a tile that does not open (sdfViewsRateOpens). Every lane of the tile
-// decides it alike from the same words, the nine tiles' reads issued together, so the decision waits on memory once and
-// needs no group memory or barrier.
-static const uint SdfViewsRateOwn = 1u;
-static const uint SdfViewsRateQuarter = 2u;
-
-uint sdfViewsRateVerdictOf(SdfPixel own, bool opens) {
-    if (!opens) {
-        return 0u;
-    }
+    if (or(any(index < 1u), any(((index + 1u) * SDF_VISIBILITY_GROUP_EDGE) >= dims))) { return SdfViewsRateBorder; }
+    if ((((passGroup.historyFrames + index.x) + (3u * index.y)) % SDF_TEMPORAL_PERIOD) == 0u) { return SdfViewsRateTurn; }
 
     uint2 tileOrigin = (own.pixel - (own.pixel % SDF_VISIBILITY_GROUP_EDGE));
     uint record = worldVisibilityRecord(tileOrigin, own.viewIndex);
@@ -239,7 +240,7 @@ uint sdfViewsRateVerdictOf(SdfPixel own, bool opens) {
                     sdfViewsRateSameSurface(keys, surfacePoint, normal, anchorKeys, anchorPoint, anchorNormal, own.rayOrigin, own.pixelFootprint)));
         }
     }
-    return ((qualifies ? SdfViewsRateOwn : 0u) | ((qualifies && neighbours) ? SdfViewsRateQuarter : 0u));
+    return !qualifies ? SdfViewsRateOwnFailed : (neighbours ? SdfViewsRateQuarter : SdfViewsRateNeighbours);
 }
 #endif
 #endif

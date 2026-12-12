@@ -32,7 +32,6 @@ void sdfViewsFilterStage(SdfPixel p) {
     bool ambientFilter = sdfViewsFiltersAmbient(p.viewMode);
     bool shadowFilter = sdfViewsFiltersShadows(p.viewMode);
     bool edgeSearch = sdfViewsSearchesEdges(p.viewMode);
-    bool rate = sdfViewsRateOpens(p);
     bool windowed = or(ambientFilter, shadowFilter);
     uint2 lane = (p.pixel % SDF_VISIBILITY_GROUP_EDGE);
     bool first = all(lane == 0u);
@@ -55,8 +54,8 @@ void sdfViewsFilterStage(SdfPixel p) {
     // Orders the initializations before any lane's bin or edge demand.
     GroupMemoryBarrierWithGroupSync();
 
-    uint verdict = sdfViewsRateVerdictOf(p, rate);
-    bool quarter = ((verdict & SdfViewsRateQuarter) != 0u);
+    uint verdict = sdfViewsRateVerdictOf(p);
+    bool quarter = (verdict == SdfViewsRateQuarter);
     // Whether the pass filters this lane's pixel: every pixel of a full-rate tile, and of a quarter tile the one of each
     // 2x2 cell its quarter bin shades.
     bool filters = (!quarter || all(p.pixel == sdfShadeQuarterSample((p.pixel - lane), (((lane.y / 2u) * 4u) + (lane.x / 2u)))));
@@ -161,12 +160,9 @@ void sdfViewsFilterStage(SdfPixel p) {
         }
     }
 
-    // The tiles that decided, as steps, and those whose own survey qualified, as texels; the bins pass counts those that
-    // qualified with their neighbours too.
-    uint opened = ((first && rate) ? 1u : 0u);
-
-    if (WaveActiveAnyTrue(opened != 0u)) {
-        puckCountDetail(SdfViewsFilterRateDetail, opened, (((opened != 0u) && ((verdict & SdfViewsRateOwn) != 0u)) ? 1u : 0u), 0u, 0u, 0u);
+    if (first && (verdict != SdfViewsRateDisabled)) {
+        puckCountDetail(SdfViewsFilterRateDetail, (verdict >= SdfViewsRateOwnFailed), (verdict >= SdfViewsRateNeighbours), 0u, 0u, 0u);
+        puckCountDetail(verdict, 1u, ((sdfViewsTilePrograms & SDF_SHADE_TILE_PROGRAMS) != 0u), 0u, 0u, 0u);
     }
 }
 
