@@ -410,26 +410,49 @@ size:
 - The highland's first walk (step 16): pack steps of hundreds of milliseconds
   as its terrain streams.
 
-Choices open with the owner. Put each to the owner before building it; none
-is decided, the first excepted:
+Choices open with the owner. Put each to the owner before building it; the
+first is ruled and the rest are undecided:
 
-1. **The next effort: shading while the camera moves, or the view atlas.**
-   The owner left the choice to the lead, which makes it from the
-   performance campaign's baselines
-   ([the wave](wave.md#this-session-the-performance-campaign)).
-   - *Shading while the camera moves.* Views and its filter cost 5 to 7 ms
-     in the gallery, the waystation and the highland, and the quarter rate
-     opens only for a tile that holds still, so every walking frame shades
-     at full rate. Opening it under motion means reusing the preceding
-     frame's shading through the reprojection the resolve already has. It
-     is the largest cost left in every world measured; its risk is the
-     look in motion. Recommended.
+1. **Shading while the camera moves, and the view atlas (the lead's ruling;
+   the owner left the choice to the lead).** Both go ahead, in the order
+   below, because neither alone reaches
+   [the campaign's goal](wave.md#this-session-the-performance-campaign): at
+   its ceiling the rate removes three quarters of the views pass and little
+   of its filter, and the atlas removes recording, not pixels.
+   - *The premise was wrong.* The kernels do not shut the quarter rate when
+     the camera moves: the resolve marks a moving pixel smooth once its
+     history has accumulated weight (`result.smooth` in
+     `sdf-resolve.comp.hlsl`), the survey reprojects every pixel through the
+     preceding view (`sdfViewsRateReprojectsSmooth`), and "unmoved" is the
+     draw's, never the camera's (`sdfMeshDrawUnmoved`). What is narrow is the
+     mark's test: it demands a nearly flat picture, because a cell's three
+     unshaded pixels are copies of its one sample and the resolve counts all
+     four as samples.
+   - *First, the reading.* The benchmark's `work` rows give the share of a
+     view's tiles in the quarter bins while each route moves, on every
+     machine; a kernel reload that opens every surveyed tile gives the most
+     any rate design can save. Nothing is built on a share nobody has read.
+   - *Then the exact parts,* which pay whatever the reading says: the tile's
+     verdict computed once and not on each of 64 lanes, counters naming the
+     gate that closed a tile, and the three look constants (the light change
+     a tile tolerates, the detail it may hold while its history is resampled,
+     the narrowest lobe it reuses) as authored fields of `viewsRate` with
+     neutral defaults.
+   - *Then the look-changing steps,* each judged by presented bursts on both
+     backends: a copy carries no weight in the resolve, so an unshaded pixel
+     keeps its own history; the mark means the fresh samples agreed with the
+     history within the authored bound; the neighbour gate compares what the
+     edge search compares; the shaded pixel's rotation meets every jitter
+     phase; the per-tile full-rate turn goes.
+   - *Then the filter per shaded sample:* one tiles pass decides the verdict
+     and bins both the filter and views, so the filter's window, lists and
+     barriers fall with the rate too.
    - *The view atlas* ([frame budget](frame-budget.md#the-frames-architecture-what-is-left),
-     item 6). Each pass kind dispatches once over every view of a
-     residency. It takes the per-view recording and dispatch cost off a
-     hub of portals (the frame thread records 3 to 5 ms a frame at the
-     level-3 portals) and leaves a large view's own pixels and geometry
-     as they are, so it does not shrink the mirror.
+     item 6) is built beside these on the frame thread's track, for the hub
+     of portals: each pass kind dispatches once over every view of a
+     residency, which takes the per-view recording and dispatch cost off the
+     frame thread (3 to 5 ms a frame at the level-3 portals) and leaves a
+     large view's own pixels and geometry as they are.
 2. **A redraw rate for the companion light's shadow layer.** The far layer
    redraws moving casters at an authored rate and the companion's redraws
    every frame; a rate for it is a new authored field through the schema,

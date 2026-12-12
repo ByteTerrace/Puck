@@ -54,9 +54,16 @@ win comes from lowering quality, and a look changes only where it still meets
    taken at it, a batch of changes is read together, and a per-pass question
    is a lever toggled in one World rather than a build pair. No machine waits
    on another's reading, and no single cost holds every lane.
-5. Which of shading reused under motion and the view atlas comes first
-   ([the gallery's per-pixel cost](open-items.md#the-gallerys-per-pixel-cost-and-its-leads))
-   is the lead's call (owner), made from the baselines.
+5. Shading reused under motion and the view atlas both go ahead, in the
+   order [the lead's ruling](open-items.md#the-gallerys-per-pixel-cost-and-its-leads)
+   gives: the share of tiles shading at the quarter rate in motion is read
+   first, from the benchmark's `work` rows.
+6. A lane's checkpoint is read as soon as it builds: the lead merges the
+   lanes' checkpoints into one candidate, compares its pictures with the
+   base on both backends (`puck sweep --tour` against a base report), lands
+   it on `pair-integration`, and the partners time the new tip against the
+   old one in one paired request. The lanes own different passes, so one
+   pair attributes each gain.
 
 **Helpers on the lead machine (owner).** The lead delegates as it sees fit
 under AGENTS.md's lane cap: Claude, Codex and Antigravity lanes write code, and
