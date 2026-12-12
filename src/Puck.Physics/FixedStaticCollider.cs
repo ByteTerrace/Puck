@@ -65,6 +65,8 @@ public readonly record struct FixedStaticCollider(FixedStaticColliderKind Kind, 
                 Bounds = (IFieldBounds?)scaled ?? field.Bounds,
                 Bases = field.Bases.Select(item => item.Placed(origin, rotation, scale)).ToArray(),
                 Partition = field.Partition?.Placed(origin, rotation, scale),
+                // A placement leaves the field's own frame as it was unless it scales it, so its witnesses still hold.
+                Interior = (scaled is null) ? field.Interior : null,
             };
         }
         var localRotation = Kind == FixedStaticColliderKind.AxisAlignedBox ? FixedQuaternion.Identity : Rotation;

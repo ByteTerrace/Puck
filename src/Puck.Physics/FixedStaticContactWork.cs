@@ -35,8 +35,14 @@ public sealed class FixedStaticContactWork : WorkLedger<ShardedWorkCounterSet> {
     public static WorkKind Pushes { get; } = new(name: "physics.contact.pushes", unit: "count", workClass: WorkClass.Deterministic);
     /// <summary>Gets the kind counting the queries against a field collider, a push or a surface projection each.</summary>
     public static WorkKind FieldQueries { get; } = new(name: "physics.contact.field-queries", unit: "count", workClass: WorkClass.Deterministic);
-    /// <summary>Gets the kind counting the envelope evaluations the field queries spend proving a body clear.</summary>
-    public static WorkKind FieldBounds { get; } = new(name: "physics.contact.field-bounds", unit: "count", workClass: WorkClass.Deterministic);
+    /// <summary>Gets the kind counting the envelope evaluations the field queries spend proving a body clear: those a
+    /// known interior point did not refuse first (<see cref="FieldInterior"/>), so a pacing count.</summary>
+    public static WorkKind FieldBounds { get; } = new(name: "physics.contact.field-bounds", unit: "count", workClass: WorkClass.Pacing);
+    /// <summary>Gets the kind counting the clearance proofs a field query refused without an envelope evaluation, its box
+    /// holding a point the field had read inside its solid (<see cref="Puck.Maths.FieldInteriorWitnesses"/>): each is
+    /// an evaluation that could only have failed. Which proofs a witness catches follows the order queries ran in, so
+    /// this kind, and <see cref="FieldBounds"/> beside it, is a pacing count.</summary>
+    public static WorkKind FieldInterior { get; } = new(name: "physics.contact.field-interior", unit: "count", workClass: WorkClass.Pacing);
     /// <summary>Gets the kind counting the field evaluations the field queries spend.</summary>
     public static WorkKind FieldSamples { get; } = new(name: "physics.contact.field-samples", unit: "count", workClass: WorkClass.Deterministic);
     /// <summary>Gets the kind counting the field queries that read the field at least once: those the envelope did not
@@ -68,7 +74,7 @@ public sealed class FixedStaticContactWork : WorkLedger<ShardedWorkCounterSet> {
 
     /// <summary>Initializes a new instance of the <see cref="FixedStaticContactWork"/> class, every kind at zero.</summary>
     public FixedStaticContactWork() : base(counters: new(
-        kinds: [Resolves, SupportDistances, Queries, ConvexQueries, Supports, Pushes, FieldQueries, FieldBounds, FieldSamples, FieldReads, FieldUnproved, FieldNarrowed, Leaps, Casts, CastQueries, StrikeCapped],
+        kinds: [Resolves, SupportDistances, Queries, ConvexQueries, Supports, Pushes, FieldQueries, FieldBounds, FieldInterior, FieldSamples, FieldReads, FieldUnproved, FieldNarrowed, Leaps, Casts, CastQueries, StrikeCapped],
         name: SourceName
     )) { }
 
@@ -97,13 +103,15 @@ public sealed class FixedStaticContactWork : WorkLedger<ShardedWorkCounterSet> {
     }
     /// <summary>Counts one query against a field collider and the evaluations it spent.</summary>
     /// <param name="bounds">The envelope evaluations.</param>
+    /// <param name="refused">The clearance proofs a known interior point refused without an envelope evaluation.</param>
     /// <param name="samples">The field evaluations.</param>
     /// <param name="unproved">Whether the query ended unproved.</param>
-    public void CountField(int bounds, int samples, bool unproved) {
+    public void CountField(int bounds, int refused, int samples, bool unproved) {
         var shard = Counters.ThreadShard;
 
         shard.Count(kind: FieldQueries);
         shard.Add(amount: bounds, kind: FieldBounds);
+        shard.Add(amount: refused, kind: FieldInterior);
         shard.Add(amount: samples, kind: FieldSamples);
 
         if (samples > 0) {
