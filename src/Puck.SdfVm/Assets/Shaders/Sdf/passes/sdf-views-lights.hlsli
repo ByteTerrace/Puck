@@ -22,7 +22,7 @@
 // mask.
 //
 // A binned view's filter pass also resolves up to SDF_SHADE_TILE_SHARED_LIGHTS traced lights' shares once for the tile
-// (sdfViewsStoreTileShares): four words of packed 16-bit (lightIndex + 1) identifiers followed by four UNORM16-pair words
+// (sdfViewsChooseShares): four words of packed 16-bit (lightIndex + 1) identifiers followed by four UNORM16-pair words
 // for each of the four by four cells the tile's pixels blend (sdfViewsLightVisibility).
 #ifndef PASSES_SDF_VIEWS_LIGHTS_HLSLI
 #define PASSES_SDF_VIEWS_LIGHTS_HLSLI
@@ -67,16 +67,9 @@ bool sdfViewsTilesLights() {
 }
 
 #if defined(SDF_VIEWS_BINNED)
-// Points a binned views pixel's probes at its tile's traced-light shares, which its filter pass stored for its tile's
-// lists (sdfViewsStoreTileShares) or, in a view whose lights are not tiled, its view's selection
-// (sdfViewsStoreSelectionShares), so its walk reads a resolved traced light's share of its slots from the tile's words
-// (sdfViewsLightVisibility); a pixel that reads an extra, or none, keeps its slots' own words.
+// The light walk keeps the address of the tile, not four cell addresses.
 void sdfViewsProbesTile(inout SdfMeshProbes probes, SdfPixel p) {
-#if !defined(SDF_VIEWS_OMIT_LIGHTS) && !defined(SDF_VIEWS_OMIT_LIGHT_TILES)
-    if (sdfMeshAnswers(probes) && (probes.slotCells.x != 0u)) {
-        probes.tileShares = (sdfShadeTileSharesWord(p.viewIndex, sdfShadeTileOf(p.pixel)) + SdfShadeTileShareHeaderWords);
-    }
-#endif
+    probes.tileShares = sdfShadeTileSharesWord(p.viewIndex, sdfShadeTileOf(p.pixel));
 }
 // A binned kernel's depth-cluster light list and narrowed occluder mask, as the filter pass stored them for the pixel's
 // tile and ray distance `t`; the view's whole table for a tile whose lists found no room in the pool
@@ -268,7 +261,7 @@ void sdfViewsStoreShares(SdfPixel p, uint lane, uint4 packedIds, uint count);
 // Stores the shared lights' shares of a tile of a view whose lights are not tiled (sdfViewsTilesLights), which walks its
 // view's selection: up to SDF_SHADE_TILE_SHARED_LIGHTS of the selection's shared lights (sdfViewsLightShared), the
 // masks' directional lights and then their ranged lights, each side in ascending order, as a tiled view's tile stores its
-// lists' (sdfViewsStoreTileShares). The choice reads only the pass block and the lights table, so every lane makes it
+// lists' (sdfViewsChooseShares). The choice reads only the pass block and the lights table, so every lane makes it
 // alike.
 void sdfViewsStoreSelectionShares(SdfPixel p, uint lane) {
     uint4 packedIds = uint4(0u, 0u, 0u, 0u);
@@ -294,11 +287,11 @@ void sdfViewsStoreSelectionShares(SdfPixel p, uint lane) {
     }
     sdfViewsStoreShares(p, lane, packedIds, count);
 }
-// Stores the tile's traced-light shares into the shade bins (SDF_SHADE_TILE_SHARE_WORDS words at sdfShadeTileSharesWord):
-// up to SDF_SHADE_TILE_SHARED_LIGHTS distinct traced lights from the tile's sorted near and far cluster lists as four
-// words of packed 16-bit (lightIndex + 1) identifiers, then for each cell of the four by four the tile's pixels blend
-// that cell's representative's share of each resolved light (sdfViewsSlotLightVisibility), two UNORM16 a word.
-void sdfViewsStoreTileShares(SdfPixel p, uint lane, uint nearCount, uint farCount) {
+// Merge the two sorted lists once per tile, preserving the first eight eligible lights in index
+// order. The pool writer and the share writer consume the same result after the pool barrier.
+groupshared uint4 sdfViewsShareIds;
+groupshared uint sdfViewsShareCount;
+void sdfViewsChooseShares(uint nearCount, uint farCount) {
     uint4 packedIds = uint4(0u, 0u, 0u, 0u);
     uint count = 0u;
     uint iNear = 0u;
@@ -324,15 +317,22 @@ void sdfViewsStoreTileShares(SdfPixel p, uint lane, uint nearCount, uint farCoun
 
         uint lightIndex = (chosen >> 1u);
 
-        // An entry's low bit marks a traced ranged light; a shadowing directional is shared as well.
-        if ((lightIndex >= SdfViewsProbeMaxLightIndex) || (((chosen & 1u) == 0u) && !sdfViewsLightShared(sdfLights[lightIndex]))) {
+        // Both list producers mark the lights that can read a share.
+        if ((lightIndex >= SdfViewsProbeMaxLightIndex) || ((chosen & 1u) == 0u)) {
             continue;
         }
         sdfViewsShareAdd(packedIds, count, lightIndex);
     }
-    sdfViewsStoreShares(p, lane, packedIds, count);
+    sdfViewsShareIds = packedIds;
+    sdfViewsShareCount = count;
 }
-// Writes a tile's shared identifiers and, a word a lane, each of its cells' shares of them (sdfViewsStoreTileShares).
+uint sdfViewsPoolEntry(uint encoded) {
+    uint index = (encoded >> 1u);
+    uint rank = sdfViewsShareRank(sdfViewsShareIds, index);
+
+    return ((rank != 0u) ? (SdfLightRanked | (rank << 16u) | index) : index);
+}
+// Writes a tile's shared identifiers and, a word a lane, each of its cells' shares of them (sdfViewsChooseShares).
 void sdfViewsStoreShares(SdfPixel p, uint lane, uint4 packedIds, uint count) {
     uint first = sdfShadeTileSharesWord(p.viewIndex, sdfShadeTileOf(p.pixel));
 
@@ -723,7 +723,7 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
                         keepNear = (nearHeld && sdfLightReachesBox(light, position, nearLow, nearHigh, floorNits));
                         keepFar = (farHeld && sdfLightReachesBox(light, position, farLow, farHigh, floorNits));
                     }
-                    encoded = ((lightIndex << 1u) | (traces ? 1u : 0u));
+                    encoded = ((lightIndex << 1u) | ((traces || ((light.Kind == SDF_LIGHT_DIRECTIONAL) && (light.Shadows != 0u))) ? 1u : 0u));
                 }
             }
 
@@ -764,8 +764,6 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
     );
 
 #if defined(SDF_VIEWS_FILTER_PASS)
-    sdfViewsStoreTileShares(p, lane, nearBuffered, farBuffered);
-
     // A light both lists keep (every directional light, and a ranged light reaching both boxes) is stored once. The tile's
     // run holds the near list's other lights, then the lights both keep, then the far list's other lights, each in
     // ascending order: the near list is the run's first nearBuffered words and the far list its last farBuffered.
@@ -800,8 +798,11 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
             InterlockedAdd(sdfShadeTilesRW[sdfShadeBinsBase(p.viewIndex) + SdfShadeLightPoolCursorWord], totalBuffered, poolOffset);
         }
         sdfViewsPoolOffset = poolOffset;
+        sdfViewsChooseShares(nearBuffered, farBuffered);
     }
     GroupMemoryBarrierWithGroupSync();
+
+    sdfViewsStoreShares(p, lane, sdfViewsShareIds, sdfViewsShareCount);
 
     uint bufferWords;
     uint bufferStride;
@@ -823,14 +824,14 @@ SdfLightList sdfViewsTileLights(SdfPixel p, bool shades, bool lit, float3 surfac
             bool both = (((sdfViewsSharedMasks[i >> 5u] >> (i & 31u)) & 1u) != 0u);
             uint before = sdfViewsSharedBefore(0u, i);
 
-            sdfShadeTilesRW[nearPoolWord + (both ? (nearOnlyCount + before) : (i - before))] = (SDF_CLUSTER_LIGHTS_BUFFER[i] >> 1u);
+            sdfShadeTilesRW[nearPoolWord + (both ? (nearOnlyCount + before) : (i - before))] = sdfViewsPoolEntry(SDF_CLUSTER_LIGHTS_BUFFER[i]);
         }
         [loop]
         for (uint j = lane; (j < farBuffered); j += (SDF_VISIBILITY_GROUP_EDGE * SDF_VISIBILITY_GROUP_EDGE)) {
             if (((sdfViewsSharedMasks[SdfViewsListMaskWords + (j >> 5u)] >> (j & 31u)) & 1u) == 0u) {
                 uint before = sdfViewsSharedBefore(SdfViewsListMaskWords, j);
 
-                sdfShadeTilesRW[nearPoolWord + (nearBuffered + (j - before))] = (SDF_CLUSTER_LIGHTS_BUFFER[SDF_MAX_CLUSTER_LIGHTS + j] >> 1u);
+                sdfShadeTilesRW[nearPoolWord + (nearBuffered + (j - before))] = sdfViewsPoolEntry(SDF_CLUSTER_LIGHTS_BUFFER[SDF_MAX_CLUSTER_LIGHTS + j]);
             }
         }
     }
