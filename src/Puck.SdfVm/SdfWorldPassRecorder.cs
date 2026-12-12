@@ -46,7 +46,8 @@ internal sealed class SdfWorldPassRecorder : SdfViewRecorder, IRenderGraphPackag
     // pixels that read the history as texels; then its occlusion jobs and its shadow jobs (SdfSurfaceAmbientDetail and
     // SdfSurfaceShadowDetail, sdf-surface-stage.hlsli): those a cell's representative took as steps and those a pixel no
     // cell matched took as texels, and for the shadows the jobs that searched and filtered a penumbra as sky evaluations.
-    private static readonly string[] SurfaceDetails = ["rate-survey", "ambient-jobs", "shadow-jobs"];
+    // Each shadow class reports its jobs as steps and lanes as texels. Filter lanes include wave padding.
+    private static readonly string[] SurfaceDetails = ["rate-survey", "ambient-jobs", "shadow-jobs", "lit", "umbra", "opaque-filter", "optical-filter"];
     private static readonly string[] ProbeDetails = ["lights-rounded", "groups-without-extras"];
     private static readonly string[] GlassProbeDetails = [
         .. ProbeDetails, "near-gathers-reused", "near-gathers", "history-store-incomplete", "history-store-empty",
