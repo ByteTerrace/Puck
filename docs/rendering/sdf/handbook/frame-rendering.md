@@ -1243,11 +1243,17 @@ the pass name.
   `no-program-quarter` and `program-quarter` the rest. Texels count the
   whole tile at either rate.
 
-The probe lookup's detail rows count what its slots gave up. `lights-rounded` is
-the traced lights a slot's list of eight had no room for and rounded to seen
-or unseen, and `groups-without-extras` the groups of cells whose extra gathers
-the pool had no room for (its `texels` the gathers they asked for), whose
-pixels then read their cells' representatives.
+The filter pass's own steps count light directory entries read, including
+globals and repeated entries rejected by the first-cell test. A range
+shared between depth clusters counts once. `cluster-lights` counts pool
+words written in steps and lit clusters in texels. Check `lights-dropped`
+and `tiles-unpooled` before comparing lists.
+
+In the probe lookup, `lights-rounded` counts traced lights beyond a
+slot's capacity (`SdfViewsProbeListedLights`). An absent light takes the
+slot's whole measured weight. `groups-without-extras` counts groups whose
+extra gathers did not fit in the pool and its texels count the requested
+gathers. Those pixels use their cells' representatives.
 
 Each view's history is its own fragment's: two versions at the output extent,
 two allocations each, the one the next frame reads through
