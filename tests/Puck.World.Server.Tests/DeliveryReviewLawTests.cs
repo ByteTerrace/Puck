@@ -619,7 +619,7 @@ public sealed class DeliveryReviewLawTests {
     }
 
     [Fact]
-    public void ACellBatchUsesTheLiveReaderListOfAnAncestorClock() {
+    public void UndoAndRedoACellBatchUsingAnAncestorClocksLiveReaderList() {
         var actor = Principal.Seat(0);
         var readers = new WorldStateRow(Name: CellName.Parse("readers"), Kind: CellKind.Text, Domain: StateDomain.Keys.Instance,
             Cells: [new StateCell(CellName.Parse("reader"), CellValue.Text(actor.Describe()))]);
@@ -644,6 +644,14 @@ public sealed class DeliveryReviewLawTests {
         var state = fixture.Server.ExportDefinition().State;
         Assert.True(state.Single(row => row.Name.Value == "marker").Cells![0].Value.AsInt == 9, $"{outcome.Code} {outcome.Detail}");
         Assert.Equal(16384L, state.Single(row => row.Name.Value == "child").Cells![0].Value.AsFixed);
+        var edits = new List<string>();
+        fixture.Server.EchoTap = echo => edits.Add(echo.Message);
+        fixture.Server.EnqueueUndo(count: 1, principal: actor);
+        Assert.True(fixture.Server.DrainAdministrative(), string.Join(Environment.NewLine, edits));
+        Assert.Equal(0L, fixture.Server.ExportDefinition().State.Single(row => row.Name.Value == "marker").Cells![0].Value.AsInt);
+        fixture.Server.EnqueueUndo(count: 1, principal: actor, redo: true);
+        Assert.True(fixture.Server.DrainAdministrative(), string.Join(Environment.NewLine, edits));
+        Assert.Equal(9L, fixture.Server.ExportDefinition().State.Single(row => row.Name.Value == "marker").Cells![0].Value.AsInt);
     }
 
     [Fact]
@@ -665,7 +673,6 @@ public sealed class DeliveryReviewLawTests {
         var feed = new WorldProjectionFeed(Principal.Seat(1));
         var cursor = new WorldDeliveryCursor();
         Assert.Equal("on", feed.Compose(view, cursor).Projection!.Placements!.Single().ShownPrototypeId);
-        Assert.True(view.ReadsWhole("child"));
         definition = definition.WithWorldState([parent with { Visibility = new StateVisibility(Readers: ["seat1"]) }, child]);
         arena = ArenaOf(definition);
         Assert.Equal("off", feed.Compose(view, cursor).Projection!.Placements!.Single().ShownPrototypeId);

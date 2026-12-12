@@ -85,8 +85,8 @@ public sealed record WorldPlacementResponse(WorldPlacementResponseCondition When
     }
     /// <summary>Returns a responsive row as one reader may read it: its <see cref="WorldPlacement.Holding"/> without
     /// the bit of any entry that reads a cell withheld from the reader.
-    /// <para>What remains is what the reader could compute itself: an entry over cells it reads, or over the lattice,
-    /// which is not hidden state, holds for it exactly when it holds. So the row shows the reader the first entry that
+    /// <para>An entry over cells or a field the reader may read holds for it exactly when it holds. The row shows
+    /// the reader the first entry that
     /// holds over what it may read, and its authored prototype when none does.</para></summary>
     /// <param name="placement">The live placement carrying a <see cref="WorldPlacement.Respond"/> facet.</param>
     /// <param name="withheld">Determines whether a cell is withheld from the reader: the row's name, and the cell's

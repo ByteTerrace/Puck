@@ -451,21 +451,8 @@ public static class WorldProjection {
         // boundary before anything is composed, or nothing is.
         var reads = ReadsOf(definition: definition);
         var keyed = reads.Keyed;
-        var bound = reads.Bound;
-
         if (!unrestricted) {
-            RefuseHiddenClocks(
-                arena: arena,
-                definition: definition,
-                keyed: keyed,
-                recipient: recipient
-            );
-            RefuseHiddenBindings(
-                arena: arena,
-                bound: bound,
-                definition: definition,
-                recipient: recipient
-            );
+            RefuseHidden(definition, arena, recipient, reads);
         }
 
         // Placements cross as the recipient's disclosure deals them: a dealt placement reads the cells it was dealt
@@ -629,10 +616,12 @@ public static class WorldProjection {
     // stands. Both lists are the definition's, memoized, so the check walks nothing.
     internal static void RefuseHidden(WorldDefinition definition, StateArena arena, Principal? recipient, bool unrestricted) {
         if (unrestricted) { return; }
-        var reads = ReadsOf(definition: definition);
-
-        RefuseHiddenClocks(arena: arena, definition: definition, keyed: reads.Keyed, recipient: recipient);
-        RefuseHiddenBindings(arena: arena, bound: reads.Bound, definition: definition, recipient: recipient);
+        RefuseHidden(definition, arena, recipient, ReadsOf(definition));
+    }
+    private static void RefuseHidden(WorldDefinition definition, StateArena arena, Principal? recipient, AuthoredReads reads) {
+        var observer = new WorldStateDisclosure.Observer(arena, recipient);
+        RefuseHiddenClocks(definition, arena.Catalog, reads.Keyed, ref observer);
+        RefuseHiddenBindings(definition, arena.Catalog, reads.Bound, ref observer);
     }
     internal static WorldTimelineSection? ComposeTimeline(WorldDefinition definition, WorldClockAnchorLedger? anchors, StateArena arena, in ArenaTime time) =>
         CarriedClocks(
@@ -673,27 +662,17 @@ public static class WorldProjection {
     }
     // A state clock reads its row's slot, so a keyed value on it is a reading of that cell: a recipient that may not
     // read the cell is sent no value derived from it.
-    private static void RefuseHiddenClocks(WorldDefinition definition, StateArena arena, Dictionary<string, string> keyed, Principal? recipient) {
+    private static void RefuseHiddenClocks(WorldDefinition definition, StateCatalog catalog, Dictionary<string, string> keyed, ref WorldStateDisclosure.Observer observer) {
         foreach (var clock in (definition.Timeline.Clocks ?? [])) {
             if (
                 (clock?.State is not { } rowName) ||
                 !keyed.TryGetValue(key: clock.Name, value: out var path) ||
-                (definition.State.FirstOrDefault(predicate: row => string.Equals(
-                    a: row.Name.Value,
-                    b: rowName,
-                    comparisonType: StringComparison.Ordinal
-                )) is not { } row)
+                !catalog.TryResolve(StateLane.Document, rowName, out var row)
             ) {
                 continue;
             }
 
-            if (!WorldStateDisclosure.CanRead(
-                arena: arena,
-                definition: definition,
-                key: WorldStateRow.SlotKey,
-                recipient: recipient,
-                row: row
-            )) {
+            if (!observer.CanRead(row.Ordinal, StateRow.SlotKey)) {
                 throw new WorldDisclosureException(message: $"{path} keys on clock '{clock.Name}', which reads state row '{rowName}' this recipient may not read; a hidden source sends no derived value.");
             }
         }
@@ -701,42 +680,22 @@ public static class WorldProjection {
     // A bindable bound to a state cell is a reading of that cell, under the rule a state clock's keys are: a recipient
     // that may not read the cell, or, for a value read per body, every cell of its row, is sent no value derived from
     // it.
-    private static void RefuseHiddenBindings(WorldDefinition definition, StateArena arena, IReadOnlyList<WorldBoundValue> bound, Principal? recipient) {
+    private static void RefuseHiddenBindings(WorldDefinition definition, StateCatalog catalog, IReadOnlyList<WorldBoundValue> bound, ref WorldStateDisclosure.Observer observer) {
         foreach (var (path, binding, _, _) in bound) {
-            if (definition.State.FirstOrDefault(predicate: row => string.Equals(
-                a: row.Name.Value,
-                b: binding.Row,
-                comparisonType: StringComparison.Ordinal
-            )) is not { } row) {
-                continue;
+            if (!catalog.TryResolve(StateLane.Document, binding.Row, out var row)) { continue; }
+            bool reads;
+            if (binding.Key == StateBinding.BodyKey) {
+                reads = observer.CanRead(row.Ordinal, StateRow.SlotKey);
+                foreach (var cell in definition.State[row.Ordinal].Cells ?? []) {
+                    if (!reads) { break; }
+                    reads = observer.CanRead(row.Ordinal, cell.Key);
+                }
+            } else {
+                // The validator refuses a key that spells no cell.
+                reads = !CellName.TryParse(binding.Key ?? StateRow.SlotKey.Value, out var key, out _) ||
+                    observer.CanRead(row.Ordinal, key);
             }
-
-            bool Reads(CellName key) => WorldStateDisclosure.CanRead(
-                arena: arena,
-                definition: definition,
-                key: key,
-                recipient: recipient,
-                row: row
-            );
-            var perBody = string.Equals(
-                a: binding.Key,
-                b: StateBinding.BodyKey,
-                comparisonType: StringComparison.Ordinal
-            );
-
-            // A key no cell name spells reads nothing, which the validator refuses; a per-body read reads every cell.
-            var reads = (perBody
-                ? (Reads(key: WorldStateRow.SlotKey) && (row.Cells ?? []).All(predicate: held => Reads(key: held.Key)))
-                : (!CellName.TryParse(
-                    candidate: (binding.Key ?? WorldStateRow.SlotKey.Value),
-                    name: out var cell,
-                    reason: out _
-                ) || Reads(key: cell)));
-
-            if (reads) {
-                continue;
-            }
-
+            if (reads) { continue; }
             throw new WorldDisclosureException(message: $"{path} binds state row '{binding.Row}' this recipient may not read; a hidden source sends no derived value.");
         }
     }

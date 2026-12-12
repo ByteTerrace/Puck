@@ -1241,7 +1241,8 @@ and D7's rebuild preservation, none of which exists yet.
   (`IStateReader.Arena`), so the members that name no row (the journal's entries, the key table, the layout, the move
   and revision counters) are withheld from facts by convention: hand a fact a reader that carries only the row
   members. A transform's and a search's firing refusal (`ArenaTransforms.TryEncloseAudience`, `ArenaSearch`) tell a
-  destination's readers that a withheld cell exists; settle whether they owe a declaration-only judgement too.
+  destination's readers that a withheld cell exists. Their source check also needs to account for nested clock
+  inputs. Update the arena check, the compiler's early judgement and its cost bound together.
 - [high] **A remote seat gets the neutral theme and interface.** `WorldProjectionDocument` carries neither the
   `theme` nor the `interface` section, so `WorldProjection.TryToDefinition` rebuilds a definition without them and a
   remote seat draws the engine's defaults (`WorldThemeResolve` reads `WorldDefinition.Theme`) where a local seat draws

@@ -112,11 +112,8 @@ public sealed class WorldPresentationManifest {
     /// reads it, so a read the presentation binds into a scene is a row the scene's sharing is judged on.</summary>
     public IReadOnlySet<string> SceneRows { get; }
     /// <summary>Gets the name of every state row a presentation projection's recipient reads through a binding other than
-    /// a state clock's: every row a read outside a section the projection does not carry binds
-    /// (<see cref="WorldPresentationLayer.Local"/>), and every row whose line one of those rows' values reads
-    /// (<see cref="StateCatalog.AdvanceChain"/>), so the recipient can evaluate what it is sent. A projection sends these
-    /// as observations (<c>WorldProjection.PresentedRows</c>); a clock's source row travels as the clock's anchors alone,
-    /// so a write to it that leaves the clock steady sends its recipient nothing.</summary>
+    /// a state clock's. Bindings in <see cref="WorldPresentationLayer.Local"/> stay local. The projection selects
+    /// observations from these bindings and brings the ancestors each recipient needs to evaluate them.</summary>
     public IReadOnlySet<string> ObservedRows { get; }
 
     /// <summary>Returns whether the document authors a presentation scalar at a path bound to a state binding: the

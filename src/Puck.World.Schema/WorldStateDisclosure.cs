@@ -128,18 +128,7 @@ public static class WorldStateDisclosure {
             recipient: recipient
         );
 
-        return (!observer.TryRow(
-            ordinal: out var ordinal,
-            row: row
-        ) || observer.CanRead(
-            key: (arena.Keys.TryResolve(
-                key: out var interned,
-                name: key
-            )
-                ? interned
-                : default),
-            rowOrdinal: ordinal
-        ));
+        return !observer.TryRow(row, out var ordinal) || observer.CanRead(ordinal, key);
     }
 
     // A live audience admits only while every recipient reads it whole: a decision read from cells some recipient
@@ -212,11 +201,8 @@ public static class WorldStateDisclosure {
         }
         return rows;
     }
-    // What one reader of a row answers about it: whether the row's own policy admits the reader, and whether it may
-    // read each held cell. A live observer answers from the store's policies; the image table's recorded mask answers
-    // what an observer answered when the mask was taken. VisitRow asks either the same questions.
+    // A live observer and a recorded mask answer the same cell-read question for VisitRow.
     internal interface IRowReader {
-        bool ReadsRow(StateRow row, int rowOrdinal);
         // index counts the row's held cells in StateArena.TryNextCell order, the cell at key among them.
         bool ReadsCell(StateRow row, int rowOrdinal, CellKey key, int index);
     }
@@ -813,7 +799,6 @@ public static class WorldStateDisclosure {
 
         private string? m_name;
 
-        bool IRowReader.ReadsRow(StateRow row, int rowOrdinal) => AdmitsRow(rowOrdinal: rowOrdinal);
         bool IRowReader.ReadsCell(StateRow row, int rowOrdinal, CellKey key, int index) => CanRead(key: key, rowOrdinal: rowOrdinal);
 
         // name, when given, is the recipient's canonical token already formatted (a view's, formatted once).
@@ -854,6 +839,8 @@ public static class WorldStateDisclosure {
                 CanRead(rowOrdinal: rowOrdinal, key: interned));
         }
         public bool CanRead(int rowOrdinal, CellKey key) => m_unrestricted || ReadsPath(rowOrdinal, key, cell: true);
+        public bool CanRead(int rowOrdinal, CellName key) =>
+            CanRead(rowOrdinal, m_arena.Keys.TryResolve(key, out var interned) ? interned : default);
         private bool ReadsPath(int rowOrdinal, CellKey key, bool cell) {
             if ((uint)rowOrdinal >= (uint)m_arena.Rows.Count) { return false; }
             var clock = false;

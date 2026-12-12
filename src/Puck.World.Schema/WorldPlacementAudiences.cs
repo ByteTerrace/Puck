@@ -86,14 +86,21 @@ public static class WorldPlacementAudiences {
 
         if (WorldPlacementDeal.IsPlaceholderId(id: placement.Id, template: out _)) { return true; }
         if ((DealtAncestor(placement: placement, placementsById: placementsById) is { } template) && (WithholdingRow(definition: definition, template: template) is not null)) { return true; }
-        if (placement.Deal is null && placement.Respond is not { Count: > 0 }) { return false; }
+        if (placement.Respond is not { Count: > 0 }) { return false; }
         var index = IndexOf(definition);
-        return Reads(placement, (row, _) => index.Contains(row));
+        return ReadsResponses(placement, (row, _) => index.Contains(row));
     }
     // The rows a placement reads, including a response's scalar or field inputs, tested in order.
     internal static bool Reads(WorldPlacement placement, Func<string, string?, bool> test) =>
         (placement.Deal is { } deal && (test(deal.Row, null) || (deal.Variants is { } variants && test(variants.Row, null)))) ||
-        (placement.Respond?.Any(response => WorldPlacementResponse.Reads(response?.When, test)) == true);
+        ReadsResponses(placement, test);
+
+    private static bool ReadsResponses(WorldPlacement placement, Func<string, string?, bool> test) {
+        foreach (var response in placement.Respond ?? []) {
+            if (WorldPlacementResponse.Reads(response?.When, test)) { return true; }
+        }
+        return false;
+    }
 
     // Whether the row a name declares can withhold from some principal.
     private static bool Withholds(WorldDefinition definition, string name) => IndexOf(definition).Contains(name);

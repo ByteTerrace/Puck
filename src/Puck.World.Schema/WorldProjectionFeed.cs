@@ -325,7 +325,7 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
             observedAt[row] = -1;
             if (!observed.Contains(row)) { continue; }
             digests[row] = images.RowDigest(audience, row);
-            // The composition's observations are in row order, each a row ObservesRow admits whose image observes.
+            // The selected observations are in row order.
             if ((observations is not null) && (next < observations.Count) &&
                 string.Equals(observations[next].Name, arena.Rows[row].Name.Value, StringComparison.Ordinal)) {
                 observedAt[row] = next++;
@@ -878,6 +878,7 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
         m_referencedDependencies = [];
         m_rowDigests = [];
         m_observedAt = [];
+        m_observationRows = [];
         m_movesRead = -1L;
         m_undelivered.Clear();
         m_cursorWhole = true;
