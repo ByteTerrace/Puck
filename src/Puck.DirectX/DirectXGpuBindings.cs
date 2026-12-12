@@ -47,6 +47,12 @@ public sealed unsafe class DirectXGpuBindings(DirectXDeviceContext deviceContext
             return (m_heaps ?? throw new InvalidOperationException(message: "The Direct3D 12 device was brought up without its shader-visible descriptor heaps."));
         }
     }
+    // Root signatures use volatile descriptor tables. Their GPU addresses belong to this set
+    // for its lifetime. A later set can have the same handle, even in the same heap.
+    /// <inheritdoc/>
+    public Puck.Abstractions.Collections.ReferenceRevision CommandPublication(nint descriptorSetHandle) =>
+        new(GCHandle.FromIntPtr(descriptorSetHandle).Target, 0);
+
     /// <inheritdoc/>
     /// <remarks>The current device's heaps' <see cref="GpuDescriptorHeapBudget.ReleaseRevision"/>, or zero while no device
     /// is up.</remarks>

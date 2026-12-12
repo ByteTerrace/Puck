@@ -200,82 +200,48 @@ most for the least risk, each with its check:
    *Check:* compare pictures on both backends, including a cut of one
    member, and compare `render.record.dispatches` and `render.record.jobs`
    per recorded frame when a second independent painting comes into sight.
-7. **The pipeline with its latch.** Capture frame N+1 on the frame thread while
-   frame N's recordings run on the pool, double-buffering what a capture
-   writes and a recording reads by the frame's parity (`SdfFrame.Writer`; the
-   graph host's placements, footprints and roots; the package's resolved
-   views; the composition's transform table, which `SdfFrame.Writer.CopyFrom`
-   borrows by reference today), and late-latch the camera from the latest look
-   input just before `RenderGraphRuntime.RenderWaves` submits. A recording reads
-   only its own parity's buffers. Look latency stays one frame; world state
-   becomes two. *Check:* `host.frames` produce falls to the larger of capture
-   plus pack and prepare plus record, rather than their sum.
-8. **A recording that costs what changed in its commands.** Start here
-   for the level-three portals. In the warm chapter the frame thread spent
-   more time in `RenderWaves` than in capture. The recording jobs and their
-   joins are work a pipeline would still pay. The profile covers the whole
-   wave, so the saving from keeping commands remains to be measured.
+7. **Overlap at the delivery latch.** A recording sees one delivery, including
+   the fitted camera. `RenderGraphRuntimeNode.ProduceFrame` latches before
+   preparation. The next capture cannot start while a job can read the
+   current one. `SdfFrame.Writer.CopyFrom` borrows the transform table,
+   and the camera has already selected culls, shadows and screen readers
+   before emission. Changing its block at submit would mix two views.
 
-   **First slice.** Read the warm chapter's recorded passes, jobs and
-   dispatches before starting. After the slot fence retires, have the
-   views pass's decision produce the dispatch and binds once. Keep the list
-   across changes to buffer contents. A different pipeline, descriptor
-   write, pushed word or argument range makes that slot record again.
-   Acquire the current frame's leases and write its block on both paths.
-   Count lists eligible for reuse and reads that forced a fresh recording
-   before extending this to joints.
+   Pipeline the work inside that boundary. Let the device start a committed
+   producer while the host records its readers. Only the ordered commit in
+   `RenderWaves` can hand a prefix to the queue. Check reservations there,
+   keep joint members together and join every fork before releasing its
+   inputs. The next look still enters the next capture. Check the handoffs,
+   queue gaps, frame work and a look arriving during recording on both
+   backends, locally and remotely.
+8. **Keep a closed dispatch list.** The cadence decision still owns whether
+   to render. For a pass that renders, renew leases, descriptors, the pass
+   block, barriers, timing and readbacks every time. Keep only its compute
+   commands. The slot fence guards reuse. The command stream itself must
+   compare equal, including pipeline and argument objects, descriptor
+   publications, offsets and pushed values. A recycled handle proves
+   nothing. On Vulkan every native descriptor update invalidates the
+   publication. Direct3D 12 binds volatile tables in a fixed heap.
 
-   Most frames a pass records the commands it recorded the last time its
-   ring slot came round,
-   and only the buffers they read have changed. Both backends can run a closed
-   list again: Vulkan begins every list with no one-time flag and resets it
-   only at its next begin (`VulkanNativeCommandBufferRecordingApi.BeginCommandBuffer`),
-   Direct3D 12 resets a list and its allocator only at its begin
-   (`DirectXGpuRecorder.BeginCommandBuffer`), and a slot's lists are free once
-   its fence was waited (`ShaderPipelineRenderNode.WaitSlot`). Keeping the lists
-   is not built, because what a recording costs is its walk, not its commands:
-   deciding each pass (`ShaderPipelineRenderNode.DecidePackage`,
-   `IRenderGraphPackageEmitter.Decide`) writes the pass block, takes the leases
-   and commits the plans in the same call that chooses the commands, so a frame
-   that kept its lists would still run all of it. Four things are owed, in this
-   order, before a kept list pays:
-   - *A recorder states its commands apart from its contents.* The package
-     contract gains the identity of everything a pass's commands are made from
-     (its pipelines, its sets and what they hold, its dispatch sizes or argument
-     buffer, its pushed constants) beside `Signature`, which is the identity of
-     its output, and a call that writes only what the commands read (the pass
-     block, the tables) for a frame whose identity stands. `SdfWorldPassRecorder`
-     is the recorder that decides whether it pays; a conversion
-     (`SourceConversionPackage`) records one dispatch whose identity is its slot.
-   - *The identity is the commands.* The node records through a tape under its
-     counting recorder (`GpuWorkCounting`), so the ledger counts a frame that
-     runs a kept list exactly as one that records, and keeps a list while the
-     tape it was recorded from equals the frame's. A set's contents are part of
-     the tape: a bind carries the generation of its set's last real write, which
-     one door on `IGpuBindings` moves. Vulkan requires it, since a set written
-     after a list bound it makes that list invalid; Direct3D 12's version 1.0
-     root signatures (`DirectXRootSignatures`) leave their descriptors volatile
-     and do not.
-   - *Keep unchanged bindings.* `SdfScreenBindings` checks the acquired
-     image and publication per slot and fills withdrawn entries. A conversion
-     still writes its three descriptors every frame. Carry the same proof to
-     the conversion and use update-after-bind for arrays that still change on
-     Vulkan where the device offers it.
-   - *A list holds what stands together.* A frame's lists are cut by last
-     frame's emission times (`ShaderPipelineRenderNode.CutRun`) and a joint
-     interleaves several instances' passes in one list
-     (`ShaderPipelineRenderNode.EmitStages`), so a list's commands change with
-     the timings and with which instances render. The cut is made by pass and
-     kept while its imbalance stays under a bound, and a joint's stage is a
-     list. The mesh pass's set follows the frame slot and the tables' ring
-     together (`SdfWorldPassRecorder.MeshSetOf`), three slots against two, so a
-     slot keeps a list for each.
+   The dispatch list is the only route to resubmission. Count commands
+   through the same ledger on a hit or a miss. Keep a separate list for
+   each turn of the tables within a frame slot, discard a failed recording
+   and record normally where a proof is unavailable. Compare eligible,
+   kept and rewritten lists, dispatch counts and pictures across slot
+   turns, a replaced feed, an edited program and device recovery.
 
-   *Check:* over the gallery's route `render.record.record-microseconds` over
-   `render.record.frames` falls by the share its trace gives the walk; the kept
-   and re-recorded lists are counted beside `render.record.lists`; `world.counters
-   gpu` reads the same work for a frame that ran a kept list and one that
-   recorded; and a presented burst while walking shows motion in every frame.
+   Reconfiguration runs between frames. `OutputRecords.Reconfigure` can
+   use the displaced records as scratch because a reservation cannot
+   survive a frame. It must finish reading each generation before writing
+   over it. `TryBindAll` must leave installed bindings intact on refusal.
+   It shares only equal rows and copies a shared row before changing
+   whether a reader can rely on a publication.
+
+   A change to a sky layer's visibility alone changes the screen footprints
+   and their traversal, never the graph's reads. The graph host can keep
+   the installed graph only when its other inputs stand and the published
+   views compare equal after masking that bit. An extent, source, reader
+   or refresh change still goes through graph composition.
 9. **The walking frame's remainder on the frame thread.** Read the same
    warm loop of `gallery-quick` by chapter, with the same arming tick.
    The sampled paths and the checks for a repeat reading are these.

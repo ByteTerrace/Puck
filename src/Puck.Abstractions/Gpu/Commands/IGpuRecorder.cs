@@ -7,6 +7,10 @@ namespace Puck.Abstractions.Gpu;
 /// backend's native synchronization.
 /// </summary>
 public interface IGpuRecorder {
+    /// <summary>Gets whether a closed command buffer can be submitted again after its last fence
+    /// completes, without a reset or another begin.</summary>
+    bool SupportsResubmission => false;
+
     /// <summary>Begins recording into a command buffer, discarding what it recorded before.</summary>
     /// <param name="commandBufferHandle">The command buffer, from an <see cref="IGpuCommandPool"/>.</param>
     void BeginCommandBuffer(nint commandBufferHandle);
@@ -46,6 +50,11 @@ public interface IGpuRecorder {
     /// <see cref="GpuBindPoint.Compute"/> for an <see cref="IGpuComputePipeline"/>.</param>
     /// <param name="pipelineHandle">The pipeline's <c>Handle</c>.</param>
     void BindPipeline(nint commandBufferHandle, GpuBindPoint bindPoint, nint pipelineHandle);
+    /// <summary>Binds a compute pipeline by object so a closed list can distinguish reused handles.</summary>
+    /// <param name="commandBufferHandle">The command buffer being recorded.</param>
+    /// <param name="pipeline">The live pipeline.</param>
+    void BindComputePipeline(nint commandBufferHandle, IGpuComputePipeline pipeline) =>
+        BindPipeline(commandBufferHandle, GpuBindPoint.Compute, pipeline.Handle);
     /// <summary>Binds a descriptor set at a group of a bind point. On Vulkan the group is the set number
     /// (<c>firstSet</c>); on Direct3D 12 a group's set sets the group's view table and then its sampler table, at the
     /// root parameter indices <c>DirectXRootLayout.Plan</c> gave the pipeline, and a set of any other pipeline sets its

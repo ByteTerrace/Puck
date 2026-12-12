@@ -135,7 +135,7 @@ public sealed partial class RenderGraphRuntime {
         var candidate = ((RenderGraphRuntimeGraph?[])m_graphs.Clone());
 
         foreach (var (index, _, graph) in changes) { candidate[index] = graph; }
-        if (!TryBindAll(graphs: candidate, inputs: out var inputs, packages: m_packages, producers: m_producers, refusal: out var refusal, set: m_set)) {
+        if (!TryBindAll(previous: m_inputs, graphs: candidate, inputs: out var inputs, packages: m_packages, producers: m_producers, refusal: out var refusal, set: m_set)) {
             // A package resolves its instances' views as the frame begins, and a view that moved to another
             // residency (a portal window following its destination's scene) binds that residency's producers
             // before the host reconciles a set whose reads name them. The installed graphs stand for this frame,
