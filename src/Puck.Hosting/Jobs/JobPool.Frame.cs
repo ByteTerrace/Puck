@@ -35,6 +35,12 @@ public sealed partial class JobPool {
     /// tick fork waits at most this long for any worker, and no unit starts within this long of the pacer's deadline. A
     /// design parameter, to be calibrated against the bake's measured actions (<see cref="JobOwner.UnitsOverBound"/>).</summary>
     public const double UnitBoundMilliseconds = 2.0;
+    /// <summary>How far past <see cref="UnitBoundMilliseconds"/>, in milliseconds, a unit may run before it counts as over
+    /// its bound (<see cref="JobOwner.UnitsOverBound"/>): a job working through a list returns at the first item boundary
+    /// past the bound (<see cref="JobUnit.Spent"/>, <see cref="JobUnit.Budget"/>), so a unit that stops there runs over
+    /// by up to one stride of items, which is its work split as designed; one past the grace held its worker for work it
+    /// did not split.</summary>
+    public const double UnitGraceMilliseconds = 0.5;
     /// <summary>The iterations in a row that must run at least <see cref="CapRiseMarginMilliseconds"/> under their budget
     /// before the cap rises by one; to be calibrated.</summary>
     public const int CapRiseIterations = 60;
@@ -56,6 +62,8 @@ public sealed partial class JobPool {
     /// <summary>Gets the work one background unit holds (<see cref="UnitBoundMilliseconds"/>).</summary>
     public static TimeSpan UnitBound { get; } = TimeSpan.FromMilliseconds(value: UnitBoundMilliseconds);
     internal static readonly long UnitBoundTicks = ((long)((Stopwatch.Frequency * UnitBoundMilliseconds) / 1000.0));
+    // The length past which a unit counts as over its bound: the bound and its grace.
+    internal static readonly long UnitOverTicks = ((long)((Stopwatch.Frequency * (UnitBoundMilliseconds + UnitGraceMilliseconds)) / 1000.0));
     private static readonly TimeSpan CapRiseMargin = TimeSpan.FromMilliseconds(value: CapRiseMarginMilliseconds);
 
     // Where the frame loop stands (JobFramePhase), the cap the frame's work runs under now, and the timestamp past which

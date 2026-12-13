@@ -50,7 +50,9 @@ public sealed class JobOwner : IDisposable {
     public bool Deferring => (Volatile.Read(location: ref Deferred) is not null);
     /// <summary>Gets the units the owner's jobs have run.</summary>
     public long Units => Interlocked.Read(location: ref m_units);
-    /// <summary>Gets the units that held their worker past <see cref="JobPool.UnitBound"/>: work a job should split.</summary>
+    /// <summary>Gets the units that held their worker past <see cref="JobPool.UnitBound"/> by more than
+    /// <see cref="JobPool.UnitGraceMilliseconds"/>, the stride a unit that stops at its first resume point past the bound
+    /// may overrun it by: work a job should split.</summary>
     public long UnitsOverBound => Interlocked.Read(location: ref m_unitsOverBound);
     /// <summary>Gets the longest unit any of the owner's jobs has run.</summary>
     public TimeSpan LongestUnit => Stopwatch.GetElapsedTime(startingTimestamp: 0L, endingTimestamp: Interlocked.Read(location: ref m_longestUnit));
@@ -114,7 +116,7 @@ public sealed class JobOwner : IDisposable {
     }
     internal void NoteUnit(long ticks) {
         _ = Interlocked.Increment(location: ref m_units);
-        if (ticks > JobPool.UnitBoundTicks) { _ = Interlocked.Increment(location: ref m_unitsOverBound); }
+        if (ticks > JobPool.UnitOverTicks) { _ = Interlocked.Increment(location: ref m_unitsOverBound); }
 
         var longest = Interlocked.Read(location: ref m_longestUnit);
 
