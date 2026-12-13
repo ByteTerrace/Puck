@@ -298,7 +298,7 @@ public sealed class WorldFlockScaleLawTests(ITestOutputHelper output) {
                 Fixtures.StepTicks,
                 start
             ));
-            contacts += Measure(action: population.ResolveDynamicContacts);
+            contacts += Measure(action: () => population.ResolveDynamicContacts());
             tethers += Measure(action: population.ResolveTethers);
             complete += Measure(action: () => population.CompleteStep(tick: tick));
         }

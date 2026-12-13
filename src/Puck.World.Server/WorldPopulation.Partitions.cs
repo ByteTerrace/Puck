@@ -481,11 +481,12 @@ public sealed partial class WorldPopulation {
         (entry.PrefetchedGoal != goal)
     );
     // Applies what a partition's bodies reported while it ran, in the order they reported it.
-    private void ApplyStepLog(KitPartition partition) {
-        foreach (var (index, woke) in partition.Log.Entries) {
+    private void ApplyStepLog(KitPartition partition) => ApplyStepLog(log: partition.Log);
+    private void ApplyStepLog(WorldBodyStepLog log) {
+        foreach (var (index, woke) in log.Entries) {
             if (woke) { BodyWoke(index: index); } else { NoteBodyFactChanged(index: index); }
         }
-        partition.Log.Clear();
+        log.Clear();
     }
 
     // Runs the planned partitions through the steer phase, the input pass and the move phase: in each, the local

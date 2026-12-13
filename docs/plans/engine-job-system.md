@@ -22,7 +22,7 @@ Before tuning smaller costs, collect on the RTX 4070:
    - *Check:* armed `gpu.faults` device loss recovers across iterations with console responsive; minimized/occluded window keeps control gap within wait budget + pacer period; teardown past deadline prints no device-after-dispose errors.
 5. **J1 pool and channels.** Write a short concurrency design for cross-family review first, turning on the scheduler analyzer and `puck scan`'s `LockAnalyzer` per migrated project. Extend `JobPool` (`Puck.Hosting.Jobs`, `max(2, ProcessorCount - 3)` workers) with strict class order (`Frame` > `Tick` > `Bake` > `Lighting`), resumable bounded background units (~2 ms), run-after dependency edges, pump-owned pollable fork operations, hysteresis background cap while the frame thread works, per-owner bounded `System.Threading.Channels` completion channels, and clean shutdown settlement. Migrate `SdfMeshPathBake` (deleting its dedicated pool and fixing its GPU readback slot handoffs first), `SdfMeshIrradiance`, `SdfKernelTreeLoad`, `SdfCompositionFrameSource`, `BackgroundBuild`, `GpuImageLeases`, `WorldFramePresenter`, `WorldServer.Reflow`, `ShaderCompiler` (deleting `ShaderCompileTurns`), `NavigationRuntime`, and runtime `Parallel.For` sites. *Check:* cold bake thread count matches `workers + 3` plus dedicated I/O/audio/machine threads; `quit` mid-bake exits cleanly on both backends; first visible group bakes before unseen ones.
 6. **T3 crossing scan partitions.** Partition seat crossing scan (32 seats/partition) with occupancy deltas; rank against serial tick cuts using the tick breakdown. *Check:* 40-seat fixture straddling boundary matches crossing log across worker counts.
-7. **T2 rigid advance partitions.** Audit `WorldColliderSet`, `FixedStaticContactSolver` and `FixedFieldContactSolver` shared scratch first, then partition rigid body advance (32 bodies/partition) with partition-owned scratch. *Check:* 200-rigid-body + kit-producer fixture matches hashes across `--workers` counts with 0 B median tick allocation.
+7. **T2 rigid advance partitions.** The rigid step's probes (with each body's surface manifold) and its commits (with each body's finish) run in fixed partitions of 32 entity indices with partition-owned scratch (`WorldPopulation.RigidPartitions.cs`). Serial still: `PrepareRigidStep` (its action state writes the arena's register lanes), the body pairs' manifolds (they write the shared partner index), the `FixedRigidWorld` solve (one Gauss-Seidel sweep in which manifolds sharing a body read each other's writes; splitting it by contact island is the follow-up if the tick breakdown shows it dominating) and the contact store. *Check:* 200-rigid-body + kit-producer fixture matches hashes across `--workers` counts with 0 B median tick allocation.
 8. **T4 silo and multi-world rows as jobs.** Fork per-row `WorldInstanceHost.StepInstances` as `Tick` jobs after serial transfer drain (reading neighbours as of the previous collect via outbox), move remaining synchronous gate paths into the row mailbox, and stagger cadence checkpoints off-step (`WorldSiloHost.TryCaptureRow`). *Check:* multi-row silo fixture matches serial per-tick hashes across worker counts and master step tracks longest row.
 9. **Serial tick and produce cuts.** Fix top tick bottlenecks (`BodySupportMemo.Query` / `SdfBoundsCache` misses for moving boxes; `WorldRuleHost.DeriveFacts` full scan, which [body-state-door](body-state-door.md) D9 closes) and produce bottlenecks (4-sample gradient in `SdfFieldEvaluator.TryFieldGradient`, redundant draw-record uploads in visibility, compiled motion over interpreted motion).
 10. **B1 GI CPU work as jobs.** Move irradiance scene build, placement and selection onto `Lighting` jobs under J1, deleting remaining `Parallel.For` sites; verify windowed wall-removal and draw-move stills against full retrace.
@@ -141,9 +141,17 @@ The rules every partitioned phase (T2 to T4) is checked against:
    reads a linked row adds. Every write a partition would make goes into a
    partition-owned log replayed at the join.
 3. **Partition-owned scratch**, retained between ticks, never indexed by the
-   thread ([per-job scratch](#per-job-and-per-partition-scratch)). Which of
-   `WorldColliderSet`'s working lists a rigid body's step writes is T2's first
-   task.
+   thread ([per-job scratch](#per-job-and-per-partition-scratch)). A rigid
+   body's step writes none of `WorldColliderSet`'s working state: its pass,
+   side and ride masks and their excluded sets are set only by `HoldPasses` and
+   `ExcludeRideSupport` on the serial path, and a rigid body opens neither.
+   `FixedStaticContactSolver` is three values and `FixedFieldContactSolver`
+   holds configuration and its sharded sweep ledger; the contact path's only
+   scratch is thread-static candidate lists (`FixedStaticContactField`,
+   `FixedFieldPartition`, the ride search's) and the scatter composition memo
+   (`WorldScatterContact.Query`), none of whose contents outlives a call. Those
+   still break this rule's letter: moving them onto a partition's
+   `ScratchContext` means passing one through `IContactField`.
 4. **A stable commit order that is today's execution order**: the join merges
    partition logs by (loop, entity index), simulated bodies before local seats,
    as `WorldPopulation.AdvanceSimulated` and `AdvanceSeats` run today.
@@ -335,10 +343,8 @@ then the bake stages whose arrays no owner claims.
 
 ## Open questions
 
-1. Whether rigid contact generation (`WorldBody.ProbeRigidSurface`) can partition ahead of `FixedRigidWorld` given shared attached collider state (T2).
-2. Whether `FixedStaticContactSolver` / `FixedFieldContactSolver` hold working scratch beyond candidate lists (T2).
-3. Calibrated unit bound (~2 ms), cap hysteresis window (60 frames), margin (1 ms), and which bake actions exceed the unit bound (J1).
-4. Whether sliced GI convergence matches full-retrace stills within capture noise on GPU trace (C0.3/B1).
+1. Calibrated unit bound (~2 ms), cap hysteresis window (60 frames), margin (1 ms), and which bake actions exceed the unit bound (J1).
+2. Whether sliced GI convergence matches full-retrace stills within capture noise on GPU trace (C0.3/B1).
 
 ---
 

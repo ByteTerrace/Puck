@@ -1471,6 +1471,15 @@ awake rigid body together through `Puck.Physics.FixedRigidWorld`
   its normal impulse, solved beside friction. A torsional row about the contact
   normal uses that same authored lever as its patch radius and the same load
   bound, so a curved body spun on one point also settles.
+- **Partitions.** The probes (with each body's surface manifold) and the
+  commits (with each body's finish) run in fixed partitions of 32 consecutive
+  entity indices (`WorldPopulation.RigidPartitionSlots`), forked as `Tick` jobs
+  across the step's `JobPool`; each partition owns its surfaces, candidates,
+  manifolds and step log, and the join opens their contacts and replays their
+  logs in roster order (`WorldPopulation.RigidPartitions.cs`). The body pairs'
+  manifolds, the `FixedRigidWorld` solve and the contact store stay serial: the
+  solve is one Gauss-Seidel sweep over every manifold, in which manifolds sharing
+  a body each read what the other wrote.
 
 `WorldBody.ScaleRigid` derives a scale-consistent copy of the compiled facet
 from the body's own live `Scale` (`WorldBody.Scale.cs`) on every read:

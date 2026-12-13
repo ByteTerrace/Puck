@@ -794,7 +794,9 @@ public sealed partial class WorldPopulation {
     /// contact, solved with every rigid body's surface contacts by one <see cref="FixedRigidWorld"/> step
     /// (WorldPopulation.Rigid.cs). The complete resting islands then park.
     /// </summary>
-    public void ResolveDynamicContacts() {
+    /// <param name="jobs">The pool the rigid step's partitions fork across, or <see langword="null"/> to run them on the
+    /// calling thread; the result is the same either way.</param>
+    public void ResolveDynamicContacts(Puck.Hosting.Jobs.JobPool? jobs = null) {
         var contacts = m_dynamicContactSpheres;
         var count = 0;
         var included = m_dynamicContactIncluded;
@@ -950,7 +952,7 @@ public sealed partial class WorldPopulation {
 
         DynamicContactPairVisits = grid.PairVisits;
         DynamicContactPotentialPairs = ((count * (count - 1)) / 2);
-        SolveRigidContacts();
+        SolveRigidContacts(jobs: jobs);
         ParkRigidIslands();
     }
 
