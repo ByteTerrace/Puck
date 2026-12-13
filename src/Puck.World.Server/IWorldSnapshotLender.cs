@@ -1,12 +1,19 @@
+using Puck.Abstractions.Memory;
+using Puck.Hosting.Jobs;
 using Puck.World.Protocol;
 
 namespace Puck.World.Server;
 
 // The storage one built snapshot lends its subscribers: its entries, the action-state register file their State slices
-// point into, its lattice runs and its document-cell writes.
-internal sealed class WorldSnapshotStorage {
+// point into, its lattice runs and its document-cell writes. The register file holds no reference, so it is native
+// storage from its carrier's (WorldDeliveryMemory), and every typed subscriber reads an entry's State as the memory the
+// snapshot hands it, whatever backs it; the entries and cells carry references and stay managed.
+internal sealed class WorldSnapshotStorage(NativeStorage native) {
+    // The storage the register file is registered with, kept alive by every holder of this storage (a loan that adopted
+    // it included), so the register file is freed only once nothing can read it.
+    public NativeStorage Native { get; } = native;
     public EntitySnapshot[] Entries { get; set; } = [];
-    public long[] State { get; set; } = [];
+    public OwnedBuffer<long> State { get; } = native.Buffer<long>(length: 0);
     public WorldFieldChangeBuffer Fields { get; } = new();
     public DocumentCellDelta[] Cells { get; set; } = [];
 
@@ -14,6 +21,17 @@ internal sealed class WorldSnapshotStorage {
     public bool HoldsCells(in WorldSnapshot snapshot) => (Fields.Lends(changes: snapshot.Fields) ||
         (!snapshot.DocumentCells.IsEmpty && System.Runtime.InteropServices.MemoryMarshal.TryGetArray(memory: snapshot.DocumentCells, segment: out var segment) &&
             ReferenceEquals(objA: segment.Array, objB: Cells)));
+}
+
+// The native storage of a world's tick deliveries: the register files its snapshot carriers lend and the reference-free
+// copies its outbox's loans hold. Each carrier and each outbox holds one NativeStorage for the storage it pools, freed
+// with its owner, which nothing disposes: the collector's finding the owner unreachable frees it. Charged to one account
+// row, play storage that cannot give way, since a delivery is built inside the tick.
+internal static class WorldDeliveryMemory {
+    private static readonly Lazy<MemoryAccount.Owner> Owner = new(valueFactory: static () => MemoryAccount.Shared.CreateOwner(name: "world-deliveries"));
+
+    // A new pooling owner's storage: the process's allocator, charged to the deliveries' row.
+    public static NativeStorage Storage() => new(allocator: null, observer: Owner.Value);
 }
 
 // The owner of the storage a built snapshot lends, which hands that storage to the outbox for as long as a recorded
