@@ -1050,7 +1050,7 @@ public static partial class CreationCanonicalizer {
     // (a zero axis is an identity rotation, an unresolvable driver never advances, either facet beside a domain op
     // composes onto a transform nothing reads for that shape's geometry). Each of those is refused rather than folded
     // to a default: a limb that silently never moves reads as a rig defect, not as authored data.
-    private static void ValidateShapeAnimation(CreationDocument document, CreationShapeLookup lookup, ShapeDocument shape, List<DocumentValidationError> errors, string path) {
+    private static void ValidateShapeAnimation(CreationDocument document, CreationShapeLookup lookup, ShapeDocument shape, List<DocumentValidationError> errors, ErrorPath path) {
         var swings = (shape.Swings ?? []);
         var slides = (shape.Slides ?? []);
 
@@ -1152,7 +1152,7 @@ public static partial class CreationCanonicalizer {
             }
         }
     }
-    private static void ValidatePanel(CreationDocument document, ShapeDocument shape, List<DocumentValidationError> errors, string path) {
+    private static void ValidatePanel(CreationDocument document, ShapeDocument shape, List<DocumentValidationError> errors, ErrorPath path) {
         if (shape.Panel is not { } panel) {
             return;
         }
@@ -1236,7 +1236,7 @@ public static partial class CreationCanonicalizer {
     // A trim's own scope opens AFTER the host shape's own emission closes, so it never has to nest inside one the
     // host's own emission already opened. Grouped and creation-wide shared emission do not lower independent trim
     // copies, and domain folds own their point/field. Mirrors ValidatePanel's supported authoring recipes.
-    private static void ValidateTrims(CreationDocument document, CreationShapeLookup lookup, ShapeDocument shape, List<DocumentValidationError> errors, string path) {
+    private static void ValidateTrims(CreationDocument document, CreationShapeLookup lookup, ShapeDocument shape, List<DocumentValidationError> errors, ErrorPath path) {
         if (shape.Trims is not { Count: > 0 } trims) {
             return;
         }
@@ -1296,7 +1296,7 @@ public static partial class CreationCanonicalizer {
     // shape), so it carries none of Panel/Trims' scope-nesting refusals. It IS refused alongside either: both emit a
     // second, independently-composed copy of the shape, and one Detail bit cannot describe two instructions' shading
     // visibility.
-    private static void ValidateDetail(ShapeDocument shape, List<DocumentValidationError> errors, string path) {
+    private static void ValidateDetail(ShapeDocument shape, List<DocumentValidationError> errors, ErrorPath path) {
         if (shape.Detail != true) {
             return;
         }
@@ -1310,7 +1310,7 @@ public static partial class CreationCanonicalizer {
     }
     // A face's light is the rectangle a box's front face spans, so only a box carries one, and a fold, which would draw
     // the box many times over, has no one face to light from.
-    private static void ValidateLightsAs(ShapeDocument shape, List<DocumentValidationError> errors, string path) {
+    private static void ValidateLightsAs(ShapeDocument shape, List<DocumentValidationError> errors, ErrorPath path) {
         if (shape.LightsAs is not ShapeLightForm.Face) {
             return;
         }
@@ -1373,7 +1373,7 @@ public static partial class CreationCanonicalizer {
     // from the render's field, while contact holds every copy whole (SdfDomainExpansion). A subject whose box crosses an
     // interior wall would draw every copy cut there, so it is refused. An axis of one cell clamps every point to that
     // cell and cuts nothing. Naming the subject's own position as the origin centres the cells on it.
-    private static void ValidateRepeatCell(ShapeDocument shape, List<DocumentValidationError> errors, string path) {
+    private static void ValidateRepeatCell(ShapeDocument shape, List<DocumentValidationError> errors, ErrorPath path) {
         if ((shape.Domain is not [ShapeDomainOp.Repeat { IsUnbounded: false }]) ||
             (CreationStampEmitter.ShapeSubjectStampBox(shape: shape, transform: CreationFrame) is not { } box) ||
             (ShapeDomainOps.ToDomainOps(domain: shape.Domain, subject: shape.Position) is not [SdfDomainOp.Repeat folded])) {
@@ -1404,7 +1404,7 @@ public static partial class CreationCanonicalizer {
     // A NaN/infinite param, or a wallpaper group SdfProgram would refuse, would reach the builder's own guards at
     // emission, past the point an author could see why, so it is refused here. Range clamps (spacing floors, limits,
     // the polar axis and wallpaper plane fallbacks) are Normalize's; only what Normalize cannot repair is refused.
-    private static void ValidateDomain(IReadOnlyList<ShapeDomainOp>? domain, List<DocumentValidationError> errors, string path) {
+    private static void ValidateDomain(IReadOnlyList<ShapeDomainOp>? domain, List<DocumentValidationError> errors, ErrorPath path) {
         if (domain is not { Count: > 0 } ops) {
             return;
         }
@@ -2726,13 +2726,18 @@ public static partial class CreationCanonicalizer {
         for (var i = 0; (i < (document.Shapes?.Count ?? 0)); i++) {
             var shape = document.Shapes![i];
 
-            if (ReportsAbsentMembers(
-                errors: errors,
-                members: [("position", shape.Position), ("rotation", shape.Rotation), ("scale", shape.Scale)],
-                noun: "shape",
-                path: $"shapes[{i}]",
-                subject: $"shape '{shape.Id}'"
-            )) {
+            // Each check below is handed where it reports as the shape's index and its member (ErrorPath), spelled only
+            // when it refuses: a shape that passes builds no text.
+            if (
+                (Absent(value: shape.Position) || Absent(value: shape.Rotation) || Absent(value: shape.Scale)) &&
+                ReportsAbsentMembers(
+                    errors: errors,
+                    members: [("position", shape.Position), ("rotation", shape.Rotation), ("scale", shape.Scale)],
+                    noun: "shape",
+                    path: $"shapes[{i}]",
+                    subject: $"shape '{shape.Id}'"
+                )
+            ) {
                 continue;
             }
 
@@ -2775,15 +2780,15 @@ public static partial class CreationCanonicalizer {
                 index: i,
                 shape: shape
             );
-            ValidateCells(document: document, errors: errors, path: $"shapes[{i}].cells", shape: shape);
+            ValidateCells(document: document, errors: errors, path: new ErrorPath(List: "shapes", Index: i, Member: ".cells"), shape: shape);
             ValidateShear(
                 errors: errors,
-                path: $"shapes[{i}].shear",
+                path: new ErrorPath(List: "shapes", Index: i, Member: ".shear"),
                 shape: shape
             );
             ValidateBumps(
                 errors: errors,
-                path: $"shapes[{i}].bumps",
+                path: new ErrorPath(List: "shapes", Index: i, Member: ".bumps"),
                 shape: shape
             );
             ValidateWarpFacets(errors: errors, index: i, shape: shape);
@@ -2877,7 +2882,7 @@ public static partial class CreationCanonicalizer {
             }
             ValidateRotation(
                 errors: errors,
-                path: $"shapes[{i}].rotation",
+                path: new ErrorPath(List: "shapes", Index: i, Member: ".rotation"),
                 rotation: shape.Rotation
             );
             if (
@@ -2893,38 +2898,38 @@ public static partial class CreationCanonicalizer {
             ValidateDomain(
                 domain: shape.Domain,
                 errors: errors,
-                path: $"shapes[{i}].domain"
+                path: new ErrorPath(List: "shapes", Index: i, Member: ".domain")
             );
-            ValidateRepeatCell(errors: errors, path: $"shapes[{i}].domain[0]", shape: shape);
+            ValidateRepeatCell(errors: errors, path: new ErrorPath(List: "shapes", Index: i, Member: ".domain[0]"), shape: shape);
             ValidateShapeAnimation(
                 document: document,
                 errors: errors,
                 lookup: lookup,
-                path: $"shapes[{i}]",
+                path: new ErrorPath(List: "shapes", Index: i),
                 shape: shape
             );
             ValidatePanel(
                 document: document,
                 errors: errors,
-                path: $"shapes[{i}].panel",
+                path: new ErrorPath(List: "shapes", Index: i, Member: ".panel"),
                 shape: shape
             );
             ValidateTrims(
                 document: document,
                 errors: errors,
                 lookup: lookup,
-                path: $"shapes[{i}].trims",
+                path: new ErrorPath(List: "shapes", Index: i, Member: ".trims"),
                 shape: shape
             );
             ValidateDetail(
                 errors: errors,
-                path: $"shapes[{i}].detail",
+                path: new ErrorPath(List: "shapes", Index: i, Member: ".detail"),
                 shape: shape
             );
-            ValidateLightsAs(errors: errors, path: $"shapes[{i}].lightsAs", shape: shape);
+            ValidateLightsAs(errors: errors, path: new ErrorPath(List: "shapes", Index: i, Member: ".lightsAs"), shape: shape);
             ValidateCurve(
                 errors: errors,
-                path: $"shapes[{i}].curve",
+                path: new ErrorPath(List: "shapes", Index: i, Member: ".curve"),
                 shape: shape
             );
         }

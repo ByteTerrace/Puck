@@ -11,7 +11,7 @@ public static partial class CreationCanonicalizer {
     // needs its own field scope or a collider CreationStampEmitter.EmitFixed never builds for it. The ratio checks
     // below mirror SdfProgramBuilder.Sweep's own admission exactly, so a bad curve is refused HERE, where it is
     // authored, rather than by an uncaught exception at emission.
-    private static void ValidateCurve(ShapeDocument shape, List<DocumentValidationError> errors, string path) {
+    private static void ValidateCurve(ShapeDocument shape, List<DocumentValidationError> errors, ErrorPath path) {
         if (shape.Curve is not { } curve) {
             if (shape.Type == SdfSolidPrimitive.Sweep) {
                 errors.Add(item: new(
