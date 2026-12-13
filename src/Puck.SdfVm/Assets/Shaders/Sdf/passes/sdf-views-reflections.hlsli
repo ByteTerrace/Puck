@@ -278,6 +278,12 @@ bool sdfViewsReflectionReadsSky(SdfViewsScreenRead read, SdfReflectionShare shar
     }
     return ((read.open != 0.0) || ((share.sky != 0.0) && (saturate(1.0 - (read.hit + read.open)) != 0.0)));
 }
+// Whether the reflection takes any of the volume's: none where the records answer the whole lobe, the rays' hits and the
+// open sky together, so the caller evaluates the volume's reflection (sdfViewsReflectionShare) only when this is true and
+// passes a zero share otherwise.
+bool sdfViewsReflectionReadsVolume(SdfViewsScreenRead read) {
+    return (!read.kept || (saturate(1.0 - (read.hit + read.open)) != 0.0));
+}
 // The environment a pixel reflects where the records answer `read`: `fallback`, the reflection the volume gives where no
 // ray answers, under the colour the rays reached and the open sky (`sky`) by the shares the records hold.
 float3 sdfViewsScreenOver(SdfViewsScreenRead read, float3 fallback, float3 sky) {

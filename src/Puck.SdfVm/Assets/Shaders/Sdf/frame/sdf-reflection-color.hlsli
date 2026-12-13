@@ -61,15 +61,21 @@ float4 sdfReflectColorLevel(SdfReflectDepthBases bases, float2 uv, uint2 dims, u
     }
     return color;
 }
-// The history colour about `uv` averaged over a footprint of `radius` history pixels: the levels whose texels span the
-// radius, blended between the two either side of it, so the read widens smoothly as the footprint grows and a footprint
-// under a pixel reads the history itself, which the caller reads at `uv` as level zero (`history`, the hit's read of the
-// history pixels that show it, sdfReflectHistoryRead).
-float4 sdfReflectColorFootprint(float2 uv, uint2 dims, float radius, float4 history) {
-    SdfReflectDepthBases bases = sdfReflectDepthBases(dims);
+// The finer of the two levels a footprint of `radius` history pixels reads, and in `blend` the share of the level above
+// it. Level zero is the history itself, so only a footprint whose finer level is zero reads the history's own colour.
+uint sdfReflectColorFine(float radius, out float blend) {
     float lod = clamp(log2(max(radius, 1.0)), 0.0, float(SDF_REFLECTION_COLOR_LEVELS));
     uint fine = min((uint)lod, (SDF_REFLECTION_COLOR_LEVELS - 1u));
-    float blend = saturate(lod - float(fine));
+
+    blend = saturate(lod - float(fine));
+    return fine;
+}
+// The history colour about `uv` averaged over a footprint: the levels whose texels span its radius (`fine` and `blend`,
+// sdfReflectColorFine), blended between the two either side of it, so the read widens smoothly as the footprint grows
+// and a footprint under a pixel reads the history itself, which the caller reads at `uv` as level zero (`history`, the
+// hit's read of the history pixels that show it, sdfReflectHistoryRead) and need not read where `fine` is above zero.
+float4 sdfReflectColorFootprint(float2 uv, uint2 dims, uint fine, float blend, float4 history) {
+    SdfReflectDepthBases bases = sdfReflectDepthBases(dims);
     float4 color = history;
 
     if (fine > 0u) {
