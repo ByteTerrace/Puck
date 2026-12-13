@@ -785,7 +785,8 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
                 Look: WorldDefinitionRows.ResolveLook(index: entry.Look, rows: Definition.Looks),
                 Collider: (entry.Kit < Colliders.Length) ? Colliders[entry.Kit] : null,
                 Contact: (entry.Kit < Contacts.Length) ? Contacts[entry.Kit] : WorldBodyContactMode.Overlap,
-                Wears: entry.Wears
+                Wears: entry.Wears,
+                Facts: entry.Facts
             );
         }
         // Reads one slot into bodies and notes it in changed when it differs from the base's, reporting whether its
@@ -904,10 +905,12 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
     }
 
     /// <summary>One slot from a retained body image, with its look and collider resolved against the delivered document,
-    /// and the attachment cases its look composes it with as delivered (<see cref="EntitySnapshot.Wears"/>).</summary>
+    /// the attachment cases its look composes it with as delivered (<see cref="EntitySnapshot.Wears"/>), and its fact
+    /// mask (<see cref="EntitySnapshot.Facts"/>).</summary>
     public readonly record struct Body(bool Active, WorldEntityAddress Address, int PoseEpoch, string? PlacementId,
         Vector3 PreviousPosition, Quaternion PreviousOrientation, Vector3 CurrentPosition, Quaternion CurrentOrientation,
-        Vector3 Color, WorldLook Look, FixedWorldCollider? Collider, WorldBodyContactMode Contact, ReadOnlyMemory<short> Wears = default);
+        Vector3 Color, WorldLook Look, FixedWorldCollider? Collider, WorldBodyContactMode Contact, ReadOnlyMemory<short> Wears = default,
+        BodyFacts Facts = default);
 
     // Publishes the entity table, inputs and arrival history as one complete image (see m_images). Called by a writer
     // holding m_snapshotWriteGate once its writes are done.
@@ -1104,9 +1107,13 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
             }
         }
     }
-    // A body's presented pose, read without the gate while no seat presents one, which is every world but the one a
-    // remote seat is presented in.
-    private bool TryPresentedPose(int index, out (Vector3 Position, Quaternion Orientation) pose) {
+    /// <summary>Reads the pose a seat presents one of this world's bodies at (<see cref="PresentPose"/>), read without a
+    /// gate while no seat presents one, which is every world but the one a remote seat is presented in. Safe from any
+    /// thread.</summary>
+    /// <param name="index">The 0-based entity index.</param>
+    /// <param name="pose">The presented position and orientation when this returns <see langword="true"/>.</param>
+    /// <returns><see langword="true"/> when a seat presents the body at its own pose.</returns>
+    public bool TryPresentedPose(int index, out (Vector3 Position, Quaternion Orientation) pose) {
         if (Volatile.Read(location: ref m_presentedCount) == 0) {
             pose = default;
 

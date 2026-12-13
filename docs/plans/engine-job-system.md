@@ -640,9 +640,6 @@ ordinary work.
 - [medium] A held body's motion no pack has posed yet is outside its bound,
   and a held body shows its held pose for the one frame the rate views lag a
   camera cut (`PresentationRate.Holds`, `MotionReach`).
-- A remote `WorldSessionMirror`'s per-property pose reads
-  (`WorldSessionSceneEmitter`) can compose a frame from two ticks: use the
-  coherent copy (`WorldSessionMirror.CaptureBodyImage`). Owner: federation.
 - [medium] Publication readers retry in a loop where one atomic step would do
   (`LatestSlotPublication.TryAcquireLatest`, `SingleSlotPublication`): move the
   rings' acquire onto `PublishBuffer<T>`'s index mechanism, keeping slot counts
