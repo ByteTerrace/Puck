@@ -73,6 +73,9 @@ public sealed class QueuedWorkerLifecycle<TWorkItem> where TWorkItem : IQueuedWo
     private ulong m_completedBarrier;
     private Thread? m_worker;
     private Exception? m_workerFault;
+    // The fault's description, spelled once when the worker faults: a machine's presentation and state read it every
+    // frame while it stays faulted.
+    private string? m_workerFaultText;
 
     /// <summary>Creates a lifecycle for a worker that is not yet running.</summary>
     /// <param name="maximumPendingSteps">The finite number of accepted-but-incomplete step items before
@@ -118,10 +121,7 @@ public sealed class QueuedWorkerLifecycle<TWorkItem> where TWorkItem : IQueuedWo
     public string? Fault {
         get {
             lock (m_workLock) {
-                return ((m_workerFault is { } fault)
-                    ? $"{fault.GetType().Name}: {fault.Message}"
-                    : null
-                );
+                return m_workerFaultText;
             }
         }
     }
@@ -291,6 +291,7 @@ public sealed class QueuedWorkerLifecycle<TWorkItem> where TWorkItem : IQueuedWo
     public void FaultWith(Exception exception, in TWorkItem current) {
         lock (m_workLock) {
             m_workerFault = exception;
+            m_workerFaultText = $"{exception.GetType().Name}: {exception.Message}";
             m_acceptingWork = false;
             current.Completion?.Set();
 
@@ -312,6 +313,7 @@ public sealed class QueuedWorkerLifecycle<TWorkItem> where TWorkItem : IQueuedWo
         lock (m_workLock) {
             m_work.Clear();
             m_workerFault = null;
+            m_workerFaultText = null;
 
             if (resetCounters) {
                 m_submittedSteps = 0L;
