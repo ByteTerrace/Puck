@@ -34,29 +34,31 @@ public sealed partial class WorldInputOwner {
             (old.Name == current.Name) && (old.Kind == current.Kind) && (old.Binding == current.Binding));
         bool SameSource(WorldInputSource old, WorldInputSource current) => (SameBinding(current: current, old: old) && keep[current.Channel]);
         var rebound = new HashSet<string>(comparer: StringComparer.Ordinal);
+        var currentSources = SourceView();
+        var previousSources = previous.SourceView();
 
-        foreach (var old in previous.m_sources) {
-            if ((old.Source.Kind == WorldInputContributionKind.Level) && !m_sources.Any(predicate: row => SameSource(old.Source, row.Source))) {
+        foreach (var old in previousSources) {
+            if ((old.Source.Kind == WorldInputContributionKind.Level) && !currentSources.Any(predicate: row => SameSource(old.Source, row.Source))) {
                 rebound.Add(item: old.Source.Name);
             }
         }
-        foreach (var current in m_sources) {
-            if ((current.Source.Kind == WorldInputContributionKind.Level) && !previous.m_sources.Any(predicate: row => SameSource(row.Source, current.Source))) {
+        foreach (var current in currentSources) {
+            if ((current.Source.Kind == WorldInputContributionKind.Level) && !previousSources.Any(predicate: row => SameSource(row.Source, current.Source))) {
                 rebound.Add(item: current.Source.Name);
             }
         }
-        var sources = new WorldInputSourceState[m_sources.Length];
+        var sources = new WorldInputSourceState[m_registrations.Length];
 
         for (var index = 0; (index < sources.Length); index++) {
-            var source = m_sources[index].Source;
+            var source = m_registrations[index];
 
             sources[index] = new(Activation: 0, AwaitingNeutral: true, RawValue: 0, Source: source);
-            foreach (var old in previous.m_sources) {
+            foreach (var old in previousSources) {
                 // A policy edit cancels a hold, not an already neutral, still-live binding. Preserve that
                 // accepted neutral without making an untouched key require a gratuitous press/release.
                 // An inactive destination or a held/rearming sibling cannot prove physical neutral.
                 if (SameBinding(old.Source, source) && previous.Mapping.IsLive(logicalId: old.Source.Channel) && Mapping.IsLive(logicalId: source.Channel) &&
-                    (old.RawValue == 0) && !old.AwaitingNeutral && !previous.m_sources.Any(predicate: sibling =>
+                    (old.RawValue == 0) && !old.AwaitingNeutral && !previousSources.Any(predicate: sibling =>
                         ((sibling.Source.Name == source.Name) && ((sibling.RawValue != 0) || sibling.AwaitingNeutral)))) {
                     sources[index] = old with { Source = source };
                     break;
@@ -107,9 +109,9 @@ public sealed partial class WorldInputOwner {
             if ((current >= 0) && keep[current] && (m_scriptByChannel[current] >= 0)) { presses.Add(item: press with { Channel = ((ushort)current) }); }
         }
         Restore(checkpoint: new(Revision, previous.Epoch, Mapping.Id, image, calibration, default, previous.RefusedBatches,
-            0, previous.m_eventId, default, default, interval.Tick, 0, sources, holds.ToArray(),
+            0, previous.Scalars.EventId, default, default, interval.Tick, 0, sources, holds.ToArray(),
             history.Skip(count: (history.Count - retained)).ToArray(), new bool[m_crossings.Length], [], [],
-            (HasScripts ? new WorldInputScriptStream(scriptImage, 0, default, default, previous.m_scriptActivation) : default), presses.ToArray()));
+            (HasScripts ? new WorldInputScriptStream(scriptImage, 0, default, default, previous.m_scriptState.Read.Activation) : default), presses.ToArray()));
         Switch(Mapping, interval, consumedActivations: consumedActivations);
         var decisions = LastSwitch.Decisions.ToArray().ToList();
 
@@ -121,11 +123,11 @@ public sealed partial class WorldInputOwner {
         }
         LastSwitch = LastSwitch with { Decisions = decisions.ToArray() };
         m_switches[(((m_switchHead + m_switchCount) - 1) % m_switches.Length)] = LastSwitch;
-        ReserveHistory(count: (m_count + inactive.Count));
+        ReserveHistory(count: (HistoryCount + inactive.Count));
         foreach (var hold in inactive) {
             var cancellation = Cancellation(cause: 0, epoch: Epoch, hold: hold, interval: interval);
 
-            m_history[((m_head + m_count++) % m_history.Length)] = cancellation;
+            AppendHistory(record: in cancellation);
         }
     }
 }

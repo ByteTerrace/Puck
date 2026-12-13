@@ -12,7 +12,6 @@ public sealed partial class WorldInputOwner {
     public const int MaxClaims = (CompiledWorldInputPattern.MaxPatterns * WorldInputHistory.MaxRetainedEvents);
 
     private readonly CompiledWorldInputPattern[] m_patterns;
-    private readonly ulong[][] m_claimed;
     private readonly int[] m_matchPaths;
     private readonly bool[] m_matchValid;
     private readonly int m_matchWidth;
@@ -29,7 +28,7 @@ public sealed partial class WorldInputOwner {
     /// <summary>Finds the earliest ending match, then latest start, then lexicographic event identities.</summary>
     public bool TryMatch(int patternIndex, WorldInputInterval now, out WorldInputMatch match) {
         match = default;
-        if ((((uint)patternIndex) >= ((uint)m_patterns.Length)) || (m_count == 0)) { return false; }
+        if ((((uint)patternIndex) >= ((uint)m_patterns.Length)) || (HistoryCount == 0)) { return false; }
         if (m_matchTick != now.Tick) { Array.Clear(array: m_matchCached); m_matchTick = now.Tick; }
         if (m_matchCached[patternIndex]) { match = m_matchCache[patternIndex]; return (match.First != 0); }
         var found = MatchCore(match: out match, now: now, patternIndex: patternIndex);
@@ -64,7 +63,7 @@ public sealed partial class WorldInputOwner {
                 var last = -1;
                 var offset = (term * m_historyCapacity);
 
-                for (var index = 0; (index < m_count); index++) {
+                for (var index = 0; (index < HistoryCount); index++) {
                     var record = Record(index: index);
                     var eligible = Eligible(record, pattern.Group);
 
@@ -76,12 +75,12 @@ public sealed partial class WorldInputOwner {
                 }
                 var next = -1;
 
-                for (var index = (m_count - 1); (index >= 0); index--) {
+                for (var index = (HistoryCount - 1); (index >= 0); index--) {
                     if (m_matchPrevious[(offset + index)] == index) { next = index; }
                     m_matchNext[(offset + index)] = next;
                 }
             }
-            for (var end = 0; (end < m_count); end++) {
+            for (var end = 0; (end < HistoryCount); end++) {
                 var ending = Record(index: end);
 
                 if (!Eligible(ending, pattern.Group)) { continue; }
@@ -171,18 +170,18 @@ public sealed partial class WorldInputOwner {
 
     /// <summary>Consumes the exact range selected at preflight; call only after its rule transaction commits.</summary>
     public bool Consume(int pattern, WorldInputMatch match) {
-        if ((((uint)pattern) >= ((uint)m_patterns.Length)) || (match.Epoch > Epoch) || (match.First == 0) || (match.Last < match.First) || (match.Last > m_eventId)) { return false; }
-        var claims = m_claimed[m_patterns[pattern].Group];
+        if ((((uint)pattern) >= ((uint)m_patterns.Length)) || (match.Epoch > Epoch) || (match.First == 0) || (match.Last < match.First) || (match.Last > Scalars.EventId)) { return false; }
+        var group = m_patterns[pattern].Group;
 
         TouchRetained();
         Array.Clear(array: m_matchCached);
         var found = false;
 
-        for (var index = 0; (index < m_count); index++) {
+        for (var index = 0; (index < HistoryCount); index++) {
             var record = Record(index: index);
 
             if ((record.Epoch != match.Epoch) || (record.Id < match.First) || (record.Id > match.Last)) { continue; }
-            claims[((int)(record.Id % ((ulong)claims.Length)))] = record.Id;
+            m_claims.Write[ClaimSlot(group: group, id: record.Id)] = record.Id;
             found = true;
         }
         for (var address = 0; (address < m_holds.Length); address++) {
@@ -202,7 +201,7 @@ public sealed partial class WorldInputOwner {
         return (candidate.SequenceCompareTo(other: previous) < 0);
     }
     private bool Eligible(WorldInputRecord record, int group) => ((record.Epoch == Epoch) &&
-        (m_claimed[group][((int)(record.Id % ((ulong)m_historyCapacity)))] != record.Id));
+        !Claimed(group: group, id: record.Id));
     private bool Matches(WorldInputPatternTerm term, WorldInputRecord record) {
         MatchWork++;
         return ((record.Event.Channel == term.Channel) && (record.Event.Kind == term.Kind) && (record.Crossing == term.Crossing) &&
