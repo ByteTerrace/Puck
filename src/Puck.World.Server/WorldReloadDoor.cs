@@ -154,7 +154,9 @@ public sealed class WorldReloadDoor(WorldServer server, IServerLink link, WorldD
         public bool Holding() => Advance();
 
         // Settles a verdict, or for a refusal the host can explain, asks for the explanation on the thread pool and leaves
-        // the settlement to the pump call that finds it in. Runs wherever the authority's verdict settles.
+        // the settlement to the pump call that finds it in. Runs wherever the authority's verdict settles. The explanation
+        // reads the build's files.
+        [OffPool(reason: OffPoolReason.Io)]
         private void Conclude(CommandResult verdict, bool submitted) {
             if (verdict.IsError && (m_explain is { } explain)) {
                 Volatile.Write(location: ref m_explaining, value: new Explanation(Explaining: Task.Run(function: explain), Refusal: verdict, Submitted: submitted));

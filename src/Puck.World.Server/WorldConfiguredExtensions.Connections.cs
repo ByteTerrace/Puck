@@ -14,6 +14,7 @@ public sealed partial class WorldConfiguredExtensions {
     /// and collection scans run every <c>scanEveryTicks</c>. Old clients remain revoked after replay; restarting live
     /// integration requires a fresh composition. Results are keyed by the original request key, so late completion
     /// cannot overwrite another incarnation's result.</remarks>
+    [OffPool(reason: OffPoolReason.Io)]
     public void Pump(ulong completedTick) {
         if (m_disposed) { return; }
         PumpParticipants(completedTick: completedTick);

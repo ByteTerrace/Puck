@@ -346,6 +346,7 @@ internal sealed class HostMemoryCommandModule(IAllocator allocator, IEnumerable<
     // waits for it. A settling session is answered when the answer settles, and holds its own next line behind it; a
     // session that settles nothing holds until the walk completes and then publishes the answer. A line no session
     // carries walks where it runs.
+    [OffPool(reason: OffPoolReason.Tool)]
     private CommandResult Answer(CommandContext context) {
         if (context.TextSession is not { } session) {
             return new CommandResult(Output: Describe(taken: Take()));

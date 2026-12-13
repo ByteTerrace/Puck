@@ -405,11 +405,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     var runsAsPlayer = Puck.Launcher.Release.PlayerBuildLayout.ProcessRunsAsPlayer();
 
     Puck.Assets.DerivedBytes.DefaultDirectory = ((cacheRoot is null) ? null : Path.Join(path1: cacheRoot, path2: "derived"));
-    // The code identities the world's load asks for first, the compiler's and the compiled world's, are worked out beside
-    // each other and beside the extensions' composition: after an edit to code they read, each walks its closure, and
-    // the walks share their images and names (CodeClosure.ModuleSet.Acquire) rather than running one after the other.
-    _ = Task.Run(action: Puck.World.Transpiler.WorldCompileSession.PrepareIdentity);
-    _ = Task.Run(function: static () => CompiledWorldChunks.Standard.EngineBuild);
+    PrepareCodeIdentities();
     var caches = new WorldCacheRoots(
         compilations: ((cacheRoot is null) ? PuckUserDirectory.Resolve(name: "compilations") : Path.Join(path1: cacheRoot, path2: "compilations")),
         compiledWorlds: ((cacheRoot is null) ? PuckUserDirectory.Resolve(name: "compiled-worlds") : Path.Join(path1: cacheRoot, path2: "compiled-worlds")),
@@ -950,15 +946,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     // failure here is named at once, and the presenter's activation tries the bring-up again and fails the boot if it
     // also fails.
     if (!hostSettings.Headless && hostSettings.HostsOnDirectX && (host.Services.GetService<IGpuDeviceContext>() is { } bootDevice)) {
-        _ = Task.Run(action: () => {
-            try {
-                if (bootDevice.Open()) { ProcessClock.Mark(name: "device"); }
-            } catch (ObjectDisposedException) {
-                // The host ended before the bring-up began.
-            } catch (Exception exception) {
-                Console.Error.WriteLine(value: $"[world.host] the device's early bring-up failed, and the presenter tries again: {exception.GetType().Name}: {exception.Message}");
-            }
-        });
+        OpenDeviceEarly(device: bootDevice);
     }
     // The signing oracle is configured before DI exists; each fresh batch host binds its own live definition.
     admissionServer = host.Services.GetRequiredService<Puck.World.Server.WorldServer>();
@@ -1018,3 +1006,24 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     );
 
 }
+// The code identities the world's load asks for first, the compiler's and the compiled world's, are worked out beside
+// each other and beside the extensions' composition, before the host composes its job pool: after an edit to code they
+// read, each walks its closure, and the walks share their images and names (CodeClosure.ModuleSet.Acquire) rather than
+// running one after the other; a remembered identity is a few header reads.
+[Puck.OffPool(reason: Puck.OffPoolReason.Io)]
+static void PrepareCodeIdentities() {
+    _ = Task.Run(action: Puck.World.Transpiler.WorldCompileSession.PrepareIdentity);
+    _ = Task.Run(function: static () => CompiledWorldChunks.Standard.EngineBuild);
+}
+// Opens the device beside the wiring and the render root's build: the driver's own bring-up, seconds on some adapters.
+[Puck.OffPool(reason: Puck.OffPoolReason.Io)]
+static void OpenDeviceEarly(IGpuDeviceContext device) =>
+    _ = Task.Run(action: () => {
+        try {
+            if (device.Open()) { ProcessClock.Mark(name: "device"); }
+        } catch (ObjectDisposedException) {
+            // The host ended before the bring-up began.
+        } catch (Exception exception) {
+            Console.Error.WriteLine(value: $"[world.host] the device's early bring-up failed, and the presenter tries again: {exception.GetType().Name}: {exception.Message}");
+        }
+    });

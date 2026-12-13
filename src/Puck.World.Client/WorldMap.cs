@@ -475,9 +475,9 @@ public sealed class WorldMap {
             legend.Add(item: $"route {route.Name} drawn orange");
         }
     }
-    // The threads a drawing's forks run on at most off the job pool: the request's, at least one; on a pool's worker the
-    // pool's cap decides.
-    private static int Workers(WorldMapRequest request) => Math.Clamp(value: request.Workers, min: 1, max: Environment.ProcessorCount);
+    // The threads a drawing's forks run on at most off the job pool: the request's, at least one, which the fork's
+    // fallback bounds by the processors (PoolFork.Run); on a pool's worker the pool's cap decides.
+    private static int Workers(WorldMapRequest request) => Math.Max(val1: 1, val2: request.Workers);
     // A colour as the canvas takes it, 0xFFRRGGBB: also the packed pixel of an image whose bytes run blue, green, red,
     // alpha.
     internal static uint Pack(Vector3 color) =>

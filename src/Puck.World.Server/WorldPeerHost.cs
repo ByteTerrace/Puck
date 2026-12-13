@@ -232,6 +232,7 @@ public sealed class WorldPeerHost : IDisposable {
             // The listener is closing.
         }
     }
+    [OffPool(reason: OffPoolReason.Io)]
     private async Task AcceptLoopAsync(CancellationToken ct) {
         var incoming = m_network.Peer.IncomingLinks;
 
@@ -2266,6 +2267,7 @@ public sealed class WorldPeerHost : IDisposable {
     /// <exception cref="FormatException"><paramref name="listen"/> is not a parseable IP endpoint.</exception>
     /// <exception cref="ListenEndpointUnavailableException">This host cannot bind <paramref name="listen"/>: the address
     /// is in use, the operating system refused it, or QUIC is not offered here.</exception>
+    [OffPool(reason: OffPoolReason.Io)]
     public void Start(string listen) {
         ArgumentException.ThrowIfNullOrWhiteSpace(argument: listen);
         ObjectDisposedException.ThrowIf(

@@ -100,6 +100,7 @@ public sealed partial class WorldConfiguredExtensions {
             ));
         }
     }
+    [OffPool(reason: OffPoolReason.Io)]
     private void PumpObservations(ulong tick) {
         foreach (var observation in m_observations) {
             if (!observation.Client.Runtime.IsActive) { continue; }

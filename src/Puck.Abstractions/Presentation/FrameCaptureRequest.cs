@@ -192,6 +192,7 @@ public sealed class FrameCaptureRequest {
     /// <exception cref="ArgumentNullException"><paramref name="rgba"/> or <paramref name="encode"/> is
     /// <see langword="null"/>.</exception>
     /// <exception cref="InvalidOperationException">The request is settled.</exception>
+    [OffPool(reason: OffPoolReason.Tool)]
     public bool Present(byte[] rgba, int width, int height, long presentation, long rendered, ulong? tick, Action<string, byte[], int, int> encode) {
         ArgumentNullException.ThrowIfNull(argument: rgba);
         ArgumentNullException.ThrowIfNull(argument: encode);

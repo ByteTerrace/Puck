@@ -4,7 +4,8 @@ Puck.Analyzers provides the Roslyn analyzers used when building the repository.
 It checks strict-enum usage, unmanaged function-pointer calls, environment
 reads, any-address listeners, the GPU trait on test classes, references read
 after their replacement, dropped rule outcomes, blocking waits outside the
-wait door, weak-table caches outside the code-derived door, and
+wait door, CPU work beside the job pool, weak-table caches outside the
+code-derived door, and
 `InternalsVisibleTo` grants. It is a
 compiler extension, not an engine runtime dependency or a published package.
 
@@ -156,6 +157,32 @@ a Vulkan entry point's last argument) polls and passes; a task's `Result` or
 branch whose condition tests the same expression's completion. To list a
 project's sites without failing it, build it with `-p:PuckWaitRule=true
 -p:TreatWarningsAsErrors=false -p:CodeAnalysisTreatWarningsAsErrors=false`.
+
+SCHED001 reports CPU work started or sized beside the engine's one job pool,
+`JobPool` in `Puck.Hosting.Jobs`
+([the job system plan](../../docs/plans/engine-job-system.md#the-scheduler)).
+It holds a project whose `PuckSchedulerRule` is `true`, which
+`Directory.Build.props` sets for the runtime projects (those `PuckHotPathRule`
+holds) except the holdouts its `PuckSchedulerHoldouts` names, never a test
+assembly, and fails that project's build under `TreatWarningsAsErrors`. A
+holdout leaves the list once it builds clean with the rule. It reads symbols:
+a call or a method group of
+`Task.Run`, a task's `Start`, `TaskFactory.StartNew`, any `Parallel` member,
+`ThreadPool.QueueUserWorkItem` and `UnsafeQueueUserWorkItem`, and the thread
+door `HostThreads.Create` and `Start`; a `new Thread`; and a read of
+`Environment.ProcessorCount`, from which a parallel loop or a private pool
+sizes itself beside the pool's own count. These pass inside the pool's
+namespace, inside `PoolFork` (whose fork falls back to the runtime's thread
+pool for a thread no job pool runs) and `HostThreads`, and inside a member, a
+local function or a lambda marked `[OffPool(reason)]`
+(`build/OffPoolAttribute.cs`, linked into every project like the GPU mark),
+the lambdas and local functions inside it included. The reasons
+are `Io` (a wait on a file, a socket, a device or a process, which holds no
+worker), `DedicatedThread` (audio, a machine's core, an input or socket loop),
+`Tool` (a verb-driven tool or diagnostic no frame waits on) and
+`MachineReading` (the processor count read to describe the machine, sizing
+nothing). Listing a project's sites without failing it takes the same flags
+as WAIT001 with `-p:PuckSchedulerRule=true`.
 
 HOT001 and HOT002 report allocations a runtime path makes on every call or every
 pass of a loop, where the code's shape alone proves it. They hold a project

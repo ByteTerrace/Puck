@@ -47,6 +47,8 @@ public sealed class WorldMapCommandModule(WorldClient client) : ICommandModule, 
         }
     }
 
+    // The verb draws on a thread of its own, which no frame or tick waits on.
+    [OffPool(reason: OffPoolReason.Tool)]
     private CommandResult Handle(WireArgs args) {
         if ((args.Count == 1) && args.Is(index: 0, value: "status")) {
             lock (m_gate) { return new CommandResult(Output: m_status); }

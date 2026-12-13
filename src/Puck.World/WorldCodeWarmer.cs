@@ -23,6 +23,7 @@ public static class WorldCodeWarmer {
     /// <returns>The started thread.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="entry"/> or <paramref name="error"/> is
     /// <see langword="null"/>.</exception>
+    [OffPool(reason: OffPoolReason.DedicatedThread)]
     public static Thread Start(Assembly entry, TextWriter error) {
         ArgumentNullException.ThrowIfNull(argument: entry);
         ArgumentNullException.ThrowIfNull(argument: error);

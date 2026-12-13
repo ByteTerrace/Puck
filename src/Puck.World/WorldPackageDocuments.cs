@@ -1,3 +1,5 @@
+using Puck.Abstractions.Jobs;
+using Puck.Hosting.Jobs;
 using Puck.World.Server;
 
 namespace Puck.World;
@@ -9,12 +11,14 @@ namespace Puck.World;
 /// prediction builds its population from (<see cref="WorldSeatPrediction"/>), since a delivered document is what its
 /// authority disclosed and may lack the kits and motion programs the body step reads.
 /// </summary>
-/// <remarks>A document other than the boot one is loaded off the asking thread, once per id: <see cref="Find"/> answers
-/// <see langword="null"/> until the load completes, so composing a document never stalls the thread that pumps and
-/// presents. The load tries first the references whose name or document is the id, then the rest. <see cref="Find"/>
-/// runs on the thread that pumps and presents.</remarks>
+/// <remarks>A document other than the boot one is loaded once per id as a <see cref="JobClass.Bake"/> job of the host's
+/// job pool, since its parse is the cost: <see cref="Find"/> answers <see langword="null"/> until the load completes, so
+/// composing a document never stalls the thread that pumps and presents. The load tries first the references whose name
+/// or document is the id, then the rest. <see cref="Find"/> runs on the thread that pumps and presents.</remarks>
 /// <param name="boot">The boot document and the path it was loaded from.</param>
-public sealed class WorldPackageDocuments(WorldDefinitionSource boot) {
+/// <param name="jobs">The host's job pool the loads run on, or <see langword="null"/> for the process's offline pool
+/// (<see cref="JobPool.Offline"/>).</param>
+public sealed class WorldPackageDocuments(WorldDefinitionSource boot, JobPool? jobs = null) {
     private readonly Dictionary<string, Task<WorldDefinition?>> m_byId = new(comparer: StringComparer.Ordinal);
 
     /// <summary>Returns the package's copy of the document a document id names.</summary>
@@ -29,7 +33,7 @@ public sealed class WorldPackageDocuments(WorldDefinitionSource boot) {
             return boot.Definition;
         }
         if (!m_byId.TryGetValue(key: documentId, value: out var load)) {
-            load = Task.Run(function: () => Load(documentId: documentId));
+            load = (jobs ?? JobPool.Offline).Run(jobClass: JobClass.Bake, work: _ => Load(documentId: documentId)).Outcome;
             m_byId.Add(key: documentId, value: load);
         }
 

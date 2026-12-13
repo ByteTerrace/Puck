@@ -1174,7 +1174,7 @@ public static class WorldBootComposition {
         services.AddSingleton(implementationFactory: static sp => new WorldSeatPrediction(
             client: sp.GetRequiredService<Puck.World.Client.WorldClient>(),
             jobs: sp.GetService<Puck.Hosting.Jobs.JobPool>(),
-            packageDocument: new WorldPackageDocuments(boot: sp.GetRequiredService<WorldDefinitionSource>()).Find
+            packageDocument: new WorldPackageDocuments(boot: sp.GetRequiredService<WorldDefinitionSource>(), jobs: sp.GetService<Puck.Hosting.Jobs.JobPool>()).Find
         ));
         services.AddSingleton<ICommandModule, WorldPredictionCommandModule>();
         services.AddSingleton(implementationFactory: static sp => new Puck.World.Client.WorldSeatSenses(

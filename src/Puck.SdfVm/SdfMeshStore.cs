@@ -1047,6 +1047,7 @@ public sealed class SdfMeshStore {
     // The entry keys this store knows, by identity and entry kind (a finished mesh's, a checkpoint's or a sample set's).
     private readonly System.Collections.Concurrent.ConcurrentDictionary<(UInt128 Identity, string Extension), EntrySet> m_entrySets = new();
 
+    [OffPool(reason: OffPoolReason.Io)]
     private EntrySet EntrySetOf(UInt128 identity, string extension) {
         if (m_entrySets.TryGetValue((identity, extension), out var known)) { return known; }
         var set = new EntrySet();
@@ -1054,8 +1055,8 @@ public sealed class SdfMeshStore {
         if (!m_entrySets.TryAdd((identity, extension), set)) { return m_entrySets[(identity, extension)]; }
         var directory = Path.Combine(IsFinishedKind(extension: extension) ? Directory : IntermediateDirectory, SetNameOf(identity: identity));
 
-        // A cold store has no directory, which one look settles; a directory is listed on the pool, and the set answers
-        // "may hold" until the listing stands.
+        // A cold store has no directory, which one look settles; a directory is listed on the runtime's thread pool, as
+        // I/O beside the job pool, and the set answers "may hold" until the listing stands.
         if (!System.IO.Directory.Exists(directory)) {
             set.Listed([]);
         } else {

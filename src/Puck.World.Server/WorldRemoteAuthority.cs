@@ -807,6 +807,7 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
             sink.CloseSpan(stream: stream);
         }
     }
+    [OffPool(reason: OffPoolReason.Io)]
     private async Task<bool> ObserveSessionAsync(WorldSinkRoute sink, ObservedStream observed, CancellationToken ct) {
         var upstream = (m_submissionAuthority ?? this);
 
@@ -1380,6 +1381,7 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
             )
         );
     }
+    [OffPool(reason: OffPoolReason.Io)]
     public IDisposable AttachSink(IClientSink sink) {
         ArgumentNullException.ThrowIfNull(sink);
         var lease = new ObservationLease(parent: m_lifetime.Token);
@@ -1763,6 +1765,7 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
             maxCount: 1
         );
 
+        [OffPool(reason: OffPoolReason.Io)]
         public FederatedIntentPump(WorldRemoteAuthority owner, string sourceAuthority) {
             m_owner = owner;
             m_sourceAuthority = sourceAuthority;

@@ -40,6 +40,7 @@ public sealed class StreamShaderCoreBroker : IShaderCoreBroker {
     /// <param name="requests">Receives each request and release as one line. Writes are serialized on the writer
     /// itself, so a log sharing it keeps whole lines.</param>
     /// <param name="cancel">Signals the build to cancel and join its compilers when its host cancels or disconnects.</param>
+    [OffPool(reason: OffPoolReason.Io)]
     public StreamShaderCoreBroker(TextReader answers, TextWriter requests, Action? cancel = null) {
         ArgumentNullException.ThrowIfNull(argument: answers);
         ArgumentNullException.ThrowIfNull(argument: requests);

@@ -29,6 +29,7 @@ public readonly record struct ForeignLoad(double WallSeconds, int Processors, do
     public const double DisturbedFloorCores = 0.5;
 
     /// <summary>Gets a load nothing measured.</summary>
+    [OffPool(reason: OffPoolReason.MachineReading)]
     public static ForeignLoad Unknown => new(WallSeconds: 0, Processors: Environment.ProcessorCount, OthersCpuSeconds: double.NaN, OthersShare: double.NaN, OthersCores: double.NaN);
 
     /// <summary>Gets whether the load was measured.</summary>
@@ -55,6 +56,7 @@ public readonly record struct ForeignLoad(double WallSeconds, int Processors, do
     /// <param name="othersCpuSeconds">The CPU seconds the other processes used over the window.</param>
     /// <param name="wallSeconds">The window's length, in seconds.</param>
     /// <returns>The load, or <see cref="Unknown"/> when either figure is missing.</returns>
+    [OffPool(reason: OffPoolReason.MachineReading)]
     public static ForeignLoad Of(double othersCpuSeconds, double wallSeconds) {
         if (!(wallSeconds > 0) || !double.IsFinite(d: othersCpuSeconds)) { return Unknown; }
 

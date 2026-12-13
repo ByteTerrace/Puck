@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using Puck.Abstractions.Jobs;
 using Puck.Commands;
 using Puck.Maths;
 using Puck.Physics;
@@ -110,7 +111,10 @@ internal sealed class WorldDiagnostics(WorldServer server, WorldRenderProbe? ren
 
     public bool HasPending(string view) => m_pending.ContainsKey(key: view);
     // Only this host-thread door captures live state. Workers receive values, immutable collider/field inputs and
-    // an acquired mesh-scene claim; they never read a server, body, renderer or the retained findings tracker.
+    // an acquired mesh-scene claim; they never read a server, body, renderer or the retained findings tracker. A report
+    // is a verb's diagnostic, evaluated on a thread of the runtime's pool within its answer's deadline; its witness
+    // readings fork on the server's job pool.
+    [OffPool(reason: OffPoolReason.Tool)]
     public Task<Evaluation> BeginReport(string view, TextAnswerDeadline? deadline = null) {
         if (m_pending.TryGetValue(key: view, value: out var pending)) { return pending; }
         deadline ??= new TextAnswerDeadline(TimeProvider.System, ReportBudget);
@@ -150,10 +154,11 @@ internal sealed class WorldDiagnostics(WorldServer server, WorldRenderProbe? ren
         var meshRevision = frame?.DrawRowsRevision;
         var exactPose = ((frame is not null) && (frame.Clock.Whole == server.CompletedEngineTicks) && (frame.Clock.Fraction == 0));
         var rendered = (render is not null);
+        var jobs = server.Jobs;
         var job = Task.Run(function: () => {
             using (scene) {
                 return Evaluate(bakeError: bakeError, cache: cache, collision: collision, contacts: contacts, deadline: deadline, exactPose: exactPose, field: field, fieldRefusal: fieldRefusal, frameNumber: frameNumber,
-                    instance: instance, meshRevision: meshRevision, rendered: rendered, revision: revision, rows: rows, scene: scene, snapshot: snapshot, sourcePath: sourcePath, staticRows: staticRows, tick: tick, view: view);
+                    instance: instance, jobs: jobs, meshRevision: meshRevision, rendered: rendered, revision: revision, rows: rows, scene: scene, snapshot: snapshot, sourcePath: sourcePath, staticRows: staticRows, tick: tick, view: view);
             }
         });
 
@@ -172,6 +177,7 @@ internal sealed class WorldDiagnostics(WorldServer server, WorldRenderProbe? ren
     private const float CoincidentSpacing = 0.2f;
 
     // Scans the drawn static meshes' trace scene on a worker, under the claim it takes here on the host thread.
+    [OffPool(reason: OffPoolReason.Tool)]
     private Task<Evaluation> BeginCoincident(TextAnswerDeadline deadline) {
         var view = CoincidentView;
         var tick = Tick;
@@ -278,7 +284,7 @@ internal sealed class WorldDiagnostics(WorldServer server, WorldRenderProbe? ren
             new(0, 0, 0), default, default, identity) { Coverage = coverage }], coverage);
     }
     private static Evaluation Evaluate(string view, TextAnswerDeadline deadline, ulong tick, long snapshot, long revision,
-        string instance, string? sourcePath, WorldCollision collision, WorldSolidField? field, string fieldRefusal,
+        string instance, string? sourcePath, Puck.Hosting.Jobs.JobPool? jobs, WorldCollision collision, WorldSolidField? field, string fieldRefusal,
         IReadOnlyList<WorldDiagnosticCollider> rows, IReadOnlyList<WorldDiagnosticCollider> staticRows, WitnessCache? cache,
         IReadOnlyList<ContactInput> contacts, SdfMeshIrradianceScene? scene, double bakeError, long? frameNumber,
         long? meshRevision, bool exactPose, bool rendered) {
@@ -337,7 +343,7 @@ internal sealed class WorldDiagnostics(WorldServer server, WorldRenderProbe? ren
                     // Each collider's bounding radius, once: a witness beyond a neighbour's is neither inside it nor on its face.
                     var bounds = rows.Select(selector: static row => WorldDiagnosticGeometry.Bound(collider: row.Collider)).ToArray();
 
-                    ReadWitnesses(bounds: bounds, cache: cache!, token: token);
+                    ReadWitnesses(bounds: bounds, cache: cache!, jobs: (jobs ?? Puck.Hosting.Jobs.JobPool.Offline), token: token);
 
                     if (cache!.Pending > 0) {
                         return new(Unfinished(view, snapshot, tick, instance, revision, "TextAnswerDeadline reached while reading witnesses", cache.Pending), static _ => false);
@@ -645,21 +651,17 @@ internal sealed class WorldDiagnostics(WorldServer server, WorldRenderProbe? ren
 
     private WitnessCache WitnessesFor(IReadOnlyList<WorldDiagnosticCollider> rows, WorldSolidField field) =>
         (m_witnesses = (((m_witnesses is { } kept) && ReferenceEquals(objA: kept.Rows, objB: rows) && ReferenceEquals(objA: kept.Field, objB: field)) ? kept : new WitnessCache(field: field, rows: rows)));
-    // Reads each unread collider's boundary witnesses in parallel, stopping when the caller's answer is owed. The work (a
-    // buried test and a field reading per witness) reads only the immutable colliders and field, and every collider's
-    // readings land in their own slot, so the answers are the same as one after another. Half the processors serve it: a
-    // diagnostic never takes the whole machine.
-    private static void ReadWitnesses(WitnessCache cache, float?[] bounds, CancellationToken token) {
+    // Reads each unread collider's boundary witnesses across the job pool, stopping when the caller's answer is owed. The
+    // work (a buried test and a field reading per witness) reads only the immutable colliders and field, and every
+    // collider's readings land in their own slot, so the answers are the same as one after another however the pool cuts
+    // and runs them. The fork runs at Lighting on the calling thread and the workers the pool's cap leaves background
+    // work, behind the frame's and the tick's forks: a diagnostic never takes the whole machine.
+    private static void ReadWitnesses(WitnessCache cache, float?[] bounds, IForkPool jobs, CancellationToken token) {
         var rows = cache.Rows;
 
-        _ = Parallel.For(
-            body: (index, state) => {
-                if (cache.Readings[index] is not null) {
-                    return;
-                }
-                if (token.IsCancellationRequested) {
-                    state.Stop();
-
+        PoolFork.For(
+            body: index => {
+                if ((cache.Readings[index] is not null) || token.IsCancellationRequested) {
                     return;
                 }
 
@@ -691,9 +693,10 @@ internal sealed class WorldDiagnostics(WorldServer server, WorldRenderProbe? ren
 
                 cache.Readings[index] = own;
             },
-            fromInclusive: 0,
-            parallelOptions: new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = Math.Max(val1: 1, val2: (Environment.ProcessorCount / 2)) },
-            toExclusive: rows.Count
+            count: rows.Count,
+            jobClass: JobClass.Lighting,
+            least: 1,
+            pool: jobs
         );
     }
     // Whether another collider covers the witness: it lies inside it, or on a face it shares with it. Only a collider

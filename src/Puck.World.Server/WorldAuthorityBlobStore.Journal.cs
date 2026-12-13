@@ -88,6 +88,7 @@ public sealed partial class WorldAuthorityBlobStore {
 
     // Publication sequence never rewinds. A writer that can still win a CAS after this checkpoint must
     // use a newer sequence, and a restore can only revive payloads under its protected archive.
+    [OffPool(reason: OffPoolReason.Io)]
     private async Task<WorldAuthorityStoreOutcome> RetireCheckpointHistoryAsync(WorldAuthorityIdentity identity,
         WorldAuthorityRoot previous, HashSet<string> liveJournal, WorldAuthorityStoreOutcome published, CancellationToken token) {
         var retired = 0;

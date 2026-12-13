@@ -415,6 +415,9 @@ public sealed class WorldMachineTape {
     /// <param name="machines">The authority's machine host.</param>
     /// <param name="definition">The authority's live document.</param>
     /// <returns>The tick's step record, its epoch's.</returns>
+    /// <remarks>A digest's capture waits for the machines' own threads to reach it, which no pool worker may wait for, so
+    /// it is taken and hashed on the runtime's thread pool.</remarks>
+    [OffPool(reason: OffPoolReason.DedicatedThread)]
     public byte[] Seal(ulong tick, IWorldMachineHost machines, WorldDefinition definition) {
         if (m_sealed is { } held && (held.Tick == tick)) { return held.Record; }
         Follow(definition: definition, machines: machines, tick: tick);
@@ -481,6 +484,9 @@ public sealed class WorldMachineTape {
     /// <param name="machines">The authority's machine host.</param>
     /// <param name="records">Adds the records in order.</param>
     /// <returns><see langword="true"/> when the records were added; <see langword="false"/> while the image is taken.</returns>
+    /// <remarks>An image's capture waits for the machines' own threads to reach it, which no pool worker may wait for, so
+    /// it is taken and encoded on the runtime's thread pool.</remarks>
+    [OffPool(reason: OffPoolReason.DedicatedThread)]
     public bool Start(ulong tick, IWorldMachineHost machines, List<byte[]> records) {
         if ((m_image is null) && (m_unavailable is null) && (m_pending is null)) {
             m_imageTick = tick;
