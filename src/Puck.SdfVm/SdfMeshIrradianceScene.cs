@@ -22,33 +22,43 @@ namespace Puck.SdfVm;
 /// simulation state.
 /// </summary>
 public sealed partial class SdfMeshIrradianceScene : IDisposable {
-    private int m_claimCount = 1;
+    // The claims' state word, as a publication's state word is laid out (PublishArena): its high bits say whether the scene
+    // stands (clear) or was released (Released, written once by the last release), and its low bits count the claims. An
+    // acquisition is one interlocked increment whose answer says both whether it took a claim and whether the scene still
+    // stands, so no reader retries; one made after the release finds the mark and is refused, and the count it moved
+    // under the mark is never read again. The mark sits far enough above ReleasedFloor that no count of acquisitions or
+    // releases made after it brings the word below the floor.
+    private long m_claims = 1L;
+    private const long Released = (1L << 62);
+    private const long ReleasedFloor = (1L << 61);
 
     private readonly SdfMeshClaims m_meshClaims;
 
-    /// <summary>Acquires a scene claim before an independently completing reader starts.</summary>
+    /// <summary>Acquires a scene claim before an independently completing reader starts: one interlocked step, which a
+    /// released scene refuses.</summary>
+    /// <returns>This scene, under the claim taken.</returns>
+    /// <exception cref="ObjectDisposedException">The scene's last claim was already released.</exception>
     public SdfMeshIrradianceScene Acquire() {
-        var count = Volatile.Read(location: ref m_claimCount);
-
-        while (true) {
-            ObjectDisposedException.ThrowIf(condition: (count <= 0), instance: this);
-            var observed = Interlocked.CompareExchange(comparand: count, location1: ref m_claimCount, value: (count + 1));
-
-            if (observed == count) { return this; }
-            count = observed;
-        }
+        // An acquisition that meets a count the last release took to zero before it marked the word holds the scene: that
+        // release's mark then fails, frees nothing, and this claim's release is the last. Only an acquisition no claim
+        // stood under can meet one, which the contract refuses; it still never reads freed storage.
+        ObjectDisposedException.ThrowIf(condition: (Interlocked.Increment(location: ref m_claims) >= ReleasedFloor), instance: this);
+        return this;
     }
     /// <summary>Releases one scene claim; the last reader releases the scene's mesh claims and its share of the scene's
     /// arrays, which go back to the pool once no scene shares them.</summary>
+    /// <exception cref="InvalidOperationException">More claims were released than taken.</exception>
     public void Dispose() {
-        var count = Interlocked.Decrement(location: ref m_claimCount);
+        var state = Interlocked.Decrement(location: ref m_claims);
 
-        if (count == 0) {
-            m_meshClaims.Dispose();
-            m_content.Release();
-            foreach (var geometry in m_geometries.Values) { geometry.Release(); }
-            foreach (var entry in m_retained) { entry.Value.Release(); }
-        } else if (count < 0) { throw new InvalidOperationException(message: "A scene claim was released twice."); }
+        if ((state >= ReleasedFloor) || (state < 0L)) { throw new InvalidOperationException(message: "A scene claim was released twice."); }
+        // The last claim marks the word in one step that holds only while no acquisition raced it in; one that did holds
+        // the scene, and its own release is the last.
+        if ((state != 0L) || (Interlocked.CompareExchange(location1: ref m_claims, value: Released, comparand: 0L) != 0L)) { return; }
+        m_meshClaims.Dispose();
+        m_content.Release();
+        foreach (var geometry in m_geometries.Values) { geometry.Release(); }
+        foreach (var entry in m_retained) { entry.Value.Release(); }
     }
 
     internal SdfMeshIrradianceScene WithoutRetained() => ((m_retained.Count == 0) ? Acquire() : new(source: this));
