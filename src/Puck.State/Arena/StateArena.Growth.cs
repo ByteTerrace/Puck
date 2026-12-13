@@ -376,16 +376,17 @@ public sealed partial class StateArena {
         m_memberKeys.AsSpan(start: start, length: count).Fill(value: -1);
         for (var position = 0; (position < count); position++) { SetBit(words: m_presence, index: (start + position), value: false); }
     }
-    // Backing storage grows by doubling, so its copies amortize to BackingCopiesPerSlot per added slot.
+    // Backing storage grows by doubling, so its copies amortize to BackingCopiesPerSlot per added slot. A numeric
+    // column's native block grows in place where the allocator can, its new slots zero as an array's would be.
     private void EnsureBacking(int cells, int vectorBytes) {
         if (cells > m_numbers.Length) {
             var length = (int)Math.Min(val1: Array.MaxLength, val2: Math.Max(val1: cells, val2: (2L * m_numbers.Length)));
             var keys = m_memberKeys.Length;
 
-            Array.Resize(array: ref m_numbers, newSize: length);
-            Array.Resize(array: ref m_memberKeys, newSize: length);
+            m_numbers.Resize(length: length);
+            m_memberKeys.Resize(length: length);
             m_memberKeys.AsSpan(start: keys).Fill(value: -1);
-            Array.Resize(array: ref m_presence, newSize: length.CeilingDivide(divisor: 64));
+            m_presence.Resize(length: length.CeilingDivide(divisor: 64));
         }
         if (vectorBytes > m_vectors.Length) {
             Array.Resize(array: ref m_vectors, newSize: (int)Math.Min(val1: Array.MaxLength, val2: Math.Max(val1: vectorBytes, val2: (2L * m_vectors.Length))));
@@ -453,10 +454,10 @@ public sealed partial class StateArena {
     private void InstallLayout(ArenaLayout next) {
         var work = WholeCost(layout: next);
         var previous = m_layout;
-        var numbers = new long[BackingLength(grows: next.Grows, used: next.CellSlotCount)];
-        var keys = new int[numbers.Length];
-        Array.Fill(array: keys, value: -1);
-        var presence = new ulong[numbers.Length.CeilingDivide(divisor: 64)];
+        var numbers = m_storage.Buffer<long>(length: BackingLength(grows: next.Grows, used: next.CellSlotCount));
+        var keys = m_storage.Buffer<int>(length: numbers.Length);
+        keys.GetSpan().Fill(value: -1);
+        var presence = m_storage.Buffer<ulong>(length: numbers.Length.CeilingDivide(divisor: 64));
         var vectors = new sbyte[BackingLength(grows: next.Grows, used: next.VectorByteCount)];
         foreach (var row in previous.ColumnRows) {
             ref readonly var source = ref previous[row];
@@ -484,6 +485,10 @@ public sealed partial class StateArena {
         }
         next.Claim(owner: this);
         m_layout = next;
+        // The replaced columns are read for the last time above, so their native blocks are freed here.
+        m_storage.Free(held: m_numbers);
+        m_storage.Free(held: m_memberKeys);
+        m_storage.Free(held: m_presence);
         m_numbers = numbers;
         m_memberKeys = keys;
         m_presence = presence;
