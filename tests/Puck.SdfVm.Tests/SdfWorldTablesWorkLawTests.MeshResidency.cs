@@ -14,8 +14,9 @@ public sealed partial class SdfWorldTablesWorkLawTests {
     );
 
     // Lands what a packed frame owes through the background work, as the residency does: the frame's upload, the pump
-    // after it, which submits the landing job, the job's completion, the pump that answers it, and the next staging,
-    // which names the landed draws. Returns the upload's fence.
+    // after it, which submits the landing job, the job's completion, the pump that answers it, the next staging, which
+    // names the landed draws, and its upload's completion, which the next frame's upkeep serves. Returns the first
+    // upload's fence.
     private static FakeGpuDevice.Fence Land(Rig rig, SdfFrame frame) {
         rig.Engine.SubmitUpload();
         var upload = Assert.IsType<FakeGpuDevice.Fence>(@object: rig.Gpu.LastSubmittedFence);
@@ -44,6 +45,8 @@ public sealed partial class SdfWorldTablesWorkLawTests {
         rig.Engine.SubmitUpload();
         Assert.False(condition: rig.Engine.MeshesResident);
         rig.Gpu.LastSubmittedFence!.Wait();
+        // The first upload carried the store's copies; their slot comes back at the frame thread's service.
+        rig.ServiceTrim();
         return upload;
     }
 
@@ -113,7 +116,8 @@ public sealed partial class SdfWorldTablesWorkLawTests {
         rig.Engine.SubmitUpload();
         var oldFence = Assert.IsType<FakeGpuDevice.Fence>(@object: rig.Gpu.LastSubmittedFence);
 
-        // Each frame waits out the landing words a worker packs, so the frames, not the pool's timing, bound the loops.
+        // Each frame waits out the landing words a worker packs, so the frames, not the pool's timing, bound the loops. It
+        // ends with the service the next frame's upkeep makes before anything reads the readiness.
         void Frame(SdfFrame drawn) {
             rig.Step();
             rig.Engine.GpuWork.Pump(tables: rig.Engine);
@@ -125,6 +129,7 @@ public sealed partial class SdfWorldTablesWorkLawTests {
                 rig.Engine.SubmitUpload();
                 rig.Gpu.LastSubmittedFence!.Wait();
             }
+            rig.ServiceTrim();
         }
         TestLiveness.Within(
             building: () => rig.Engine.MeshesPacking,

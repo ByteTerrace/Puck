@@ -139,6 +139,8 @@ public sealed partial class SdfWorldTablesWorkLawTests {
 
         rig.Render();
         rig.Complete();
+        // The graph's counts are diagnostics, recorded and read back only while a reading demands them.
+        rig.Node.DemandKernelCounting();
         var written = new long[3];
         var unread = new bool[3];
         var recorded = new List<long>();
@@ -207,6 +209,8 @@ public sealed partial class SdfWorldTablesWorkLawTests {
         var expectedBytes = ((int)GpuKernelCounters.SlotBytesOf(rows: (7 + rig.Engine.SkyDetails.Labels.Count)));
         var reads = new List<int>();
 
+        // The graph's counts are diagnostics, recorded and read back only while a reading demands them.
+        rig.Node.DemandKernelCounting();
         rig.Readbacks = (name, destination) => {
             if ((name.Owner != SdfTestView.EnvironmentInstance) || (name.Part != "kernel counters")) { return; }
             reads.Add(item: destination.Length);

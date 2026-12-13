@@ -70,7 +70,10 @@ public sealed class SdfWorldResidencyWorkLawTests {
         using var rig = new Rig();
         var sample = new GpuWorkSample();
 
+        // A host's whole frame: the residency's upkeep at its top, which serves what completed (the mesh store's copy
+        // slots among it, which a readiness read never reclaims), then the produced frame.
         void Frame() {
+            rig.Node.Upkeep();
             rig.Produce();
             _ = rig.Node.Work.TryReadCompleted(sample: sample);
         }
