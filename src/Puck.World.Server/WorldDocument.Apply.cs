@@ -1585,7 +1585,7 @@ public sealed partial class WorldDocument {
     // Build the SDF contact field for a candidate — null when the requirements permit analytic contact (the set is
     // derived inside the population's compile, not here), the built field under the FIELD provider, or a
     // named failure when a solid names an op the warp-free evaluator cannot interpret.
-    internal static bool TryBuildSolids(WorldDefinition definition, out WorldSolidField? solids, out string reason) {
+    internal static bool TryBuildSolids(WorldDefinition definition, out WorldSolidField? solids, out string reason, WorldSolidField? previous = null) {
         reason = string.Empty;
 
         if (!RequiresSolidField(definition: definition)) {
@@ -1595,6 +1595,7 @@ public sealed partial class WorldDocument {
         }
 
         return WorldSolidField.TryBuild(
+            previous: previous,
             built: out solids,
             definition: definition,
             reason: out reason

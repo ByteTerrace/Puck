@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using Puck.Maths;
+using Puck.SignedDistance;
 using Puck.SdfVm.Views;
 
 namespace Puck.World.Client;
@@ -153,6 +154,17 @@ public sealed class WorldCameraClearance {
     private readonly record struct ClearanceQuery(WorldQueryField Field, bool TargetObstructed, Vector3 Target, Vector3 Direction, float Length, long Radius, float Scale,
         float RetractionSkin, float ObstructedSkin, float Margin) : IWorldFieldQuery<ClearanceQuery, float> {
         public static WorldFieldQueryFamily Family => WorldFieldQueryWork.Clearance;
+
+        public bool SharesField(WorldQueryField field) {
+            if (ReferenceEquals(Field, field)) { return true; }
+            var start = FixedVector3.FromVector3(Target);
+            var end = start + FixedVector3.FromVector3(Direction).Normalize() * FixedQ4816.FromDouble(Length);
+            var swept = SdfEditReach.Padded(new FixedAabb(start, start), new FixedAabb(end, end),
+                FixedQ4816.FromRawBits(Radius) + FixedQ4816.FromDouble(Margin) + FixedQ4816.Epsilon);
+            return Field.Fixed.SameDistancesOver(field.Fixed, swept) &&
+                (ReferenceEquals(Field.Responding, field.Responding) || (Field.Responding is { } before &&
+                    field.Responding is { } after && before.SameDistancesOver(after, swept)));
+        }
 
         public bool Covers(in ClearanceQuery asked, in float room) {
             if (

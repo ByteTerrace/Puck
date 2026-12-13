@@ -21,12 +21,6 @@ This finite work list consolidates the remaining unbuilt unification work for in
 - **Touches:** `SdfMeshIrradiance`, `SdfWorldTables`, `SdfMeshIrradianceScene`.
 - **After:** bake-and-residency 24.
 
-### 2. Shared pure edit-reach box function across authority and presentation
-- **Delivers:** One pure function computes the padded bounding box affected by a delivered edit, called independently by clearance, irradiance, dirty-page caches, and authority contact without sharing mutable state.
-- **Done when:** Laws verify that edit-reach boxes enclose every voxel and surface changed between pre-edit and post-edit `SdfProgram` snapshots across hard cuts, fills, and placement moves.
-- **Touches:** `src/Puck.SignedDistance/`, `WorldSolidField`, `SdfMeshIrradiance`, `WorldPresentationField`.
-- **After:** 1.
-
 ### 3. Narrowed authority solid-field install and field-backed `IRegionalContactField.TryDifference`
 - **Delivers:** Authority edits produce an incremental `WorldSolidField` update over the affected region instead of `WorldInstallKind.Full`, keeping existing `WorldPopulation` bodies and `WorldInputRuntime` configuration intact while `WorldSolidField` / `FixedFieldContactSolver` implements `IRegionalContactField.TryDifference` for localized navigation rebakes.
 - **Done when:** Laws compare a partial navigation/contact rebake against a full rebuild across every construction-lab edit route with bit-identical contact answers and 0 population or input-runtime rebuilds on field-only edits.

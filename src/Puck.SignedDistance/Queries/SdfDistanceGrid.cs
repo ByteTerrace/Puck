@@ -37,6 +37,47 @@ public sealed class SdfDistanceGrid {
     private readonly int[]?[] m_materials;
 
     private long m_bakedCornerCount;
+    private readonly List<int> m_resident = [];
+    private readonly Lock m_gate = new();
+
+    /// <summary>Copies only resident pages outside an edit whose exact point
+    /// walks still agree. Each grid owns its lazy cells independently. A changed
+    /// lattice origin or stride always starts a new set of pages.</summary>
+    public long CarryPages(SdfDistanceGrid previous, in FixedAabb change) {
+        ArgumentNullException.ThrowIfNull(previous);
+        if (change.IsEverywhere || Origin != previous.Origin || CellSize != previous.CellSize ||
+            ReferenceEquals(this, previous)) { return 0; }
+        long carried = 0;
+        int[] pages;
+        lock (previous.m_gate) { pages = [.. previous.m_resident]; }
+        foreach (var old in pages) {
+            var bx = old % previous.m_blockCountX;
+            var by = old / previous.m_blockCountX % previous.m_blockCountY;
+            var bz = old / previous.m_blockCountX / previous.m_blockCountY;
+            int x = bx << BlockShift, y = by << BlockShift, z = bz << BlockShift;
+            if (x >= CornerCountX || y >= CornerCountY || z >= CornerCountZ) { continue; }
+            var block = ((bz * m_blockCountY + by) * m_blockCountX) + bx;
+            if (m_distances[block] is not null) { continue; }
+            var page = SdfEditReach.Padded(FixedAabb.Empty,
+                new FixedAabb(CornerPosition(x, y, z), CornerPosition(x + BlockMask, y + BlockMask, z + BlockMask)), Slack);
+            if (change.Intersects(page) || !m_exact.SameDistancesOver(previous.m_exact, page)) { continue; }
+
+            var source = previous.m_distances[old]!;
+            var distances = new long[BlockCornerCount];
+            var materials = new int[BlockCornerCount];
+            for (var i = 0; i < distances.Length; i++) {
+                distances[i] = Volatile.Read(ref source[i]);
+                if (distances[i] == UnbakedCorner) { continue; }
+                materials[i] = previous.m_materials[old]![i];
+                carried++;
+            }
+            m_materials[block] = materials;
+            m_distances[block] = distances;
+            m_resident.Add(block);
+        }
+        m_bakedCornerCount += carried;
+        return carried;
+    }
 
     private SdfDistanceGrid(SdfFieldEvaluator exact, FixedVector3 origin, FixedQ4816 cellSize, int cornerCountX, int cornerCountY, int cornerCountZ) {
         m_exact = exact;
@@ -79,21 +120,21 @@ public sealed class SdfDistanceGrid {
     private long Corner(int x, int y, int z, out int material) {
         var block = (((((z >> BlockShift) * m_blockCountY) + (y >> BlockShift)) * m_blockCountX) + (x >> BlockShift));
         var inner = (((((z & BlockMask) << BlockShift) + (y & BlockMask)) << BlockShift) + (x & BlockMask));
-        var distances = m_distances[block];
-        var materials = m_materials[block];
-
+        var distances = Volatile.Read(ref m_distances[block]);
         if (distances is null) {
-            distances = new long[BlockCornerCount];
-            materials = new int[BlockCornerCount];
-            Array.Fill(
-                array: distances,
-                value: UnbakedCorner
-            );
-            m_distances[block] = distances;
-            m_materials[block] = materials;
+            lock (m_gate) {
+                distances = m_distances[block];
+                if (distances is null) {
+                    distances = new long[BlockCornerCount];
+                    Array.Fill(distances, UnbakedCorner);
+                    m_materials[block] = new int[BlockCornerCount];
+                    m_resident.Add(block);
+                    Volatile.Write(ref m_distances[block], distances);
+                }
+            }
         }
-
-        var raw = distances[inner];
+        var materials = m_materials[block]!;
+        var raw = Volatile.Read(ref distances[inner]);
 
         if (raw == UnbakedCorner) {
             raw = (m_exact.TryDistance(
@@ -108,9 +149,10 @@ public sealed class SdfDistanceGrid {
                 ? distance.Value
                 : UnansweredCorner
             );
-            distances[inner] = raw;
-            materials![inner] = baked;
-            m_bakedCornerCount++;
+            materials[inner] = baked;
+            if (Interlocked.CompareExchange(ref distances[inner], raw, UnbakedCorner) == UnbakedCorner) {
+                Interlocked.Increment(ref m_bakedCornerCount);
+            }
         }
 
         material = materials![inner];

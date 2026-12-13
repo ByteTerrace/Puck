@@ -1,5 +1,6 @@
 using Puck.Maths;
 using Puck.Physics;
+using Puck.SignedDistance;
 using Puck.World.Protocol;
 
 namespace Puck.World.Server;
@@ -37,11 +38,15 @@ internal static class WorldConstructionClearance {
     /// <param name="reason">The body the material meets; empty when it meets none.</param>
     /// <returns><see langword="true"/> when the material meets no body.</returns>
     public static bool TryClear(WorldPopulation population, IReadOnlyList<FixedOrientedBox> material, out string reason) {
+        var support = FixedAabb.Empty;
+        foreach (var box in material) { support = support.Enclose(FixedAabb.FromCenter(box.Center, box.WorldExtent)); }
+        var reach = SdfEditReach.Padded(FixedAabb.Empty, support, FixedQ4816.Epsilon);
         for (var index = 0; (index < population.Capacity); index++) {
             if (!population.IsActive(index: index) || (population.EntryBody(index: index) is not { } body)) { continue; }
             foreach (ref readonly var volume in body.ScaledColliderVolumes()) {
                 var occupied = FixedOrientedBox.FromVolume(orientation: body.FixedOrientation, position: body.FixedPosition, volume: in volume);
 
+                if (!reach.Intersects(FixedAabb.FromCenter(occupied.Center, occupied.WorldExtent))) { continue; }
                 foreach (var box in material) {
                     if (FixedOrientedBox.Overlaps(left: in box, right: in occupied)) {
                         reason = $"it would close material onto body {index}";

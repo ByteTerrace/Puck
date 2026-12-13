@@ -640,6 +640,46 @@ public sealed partial class SdfFieldEvaluator {
     // The regional box walk over a box (the walk a region's tape is recorded by), over the whole stream or a parent's tape,
     // with the primer chosen among the instances that walk can meet; the ranges it kept, in this thread's record list, which
     // the next recording walk on the thread reuses.
+    /// <summary>Proves equality of the point walks throughout a box, including
+    /// ties, material and free-space distance. The regional culler drops only
+    /// instructions that cannot win anywhere in the box. A surface-only proof
+    /// would be insufficient for exact corner samples and sphere marching.</summary>
+    public bool SameDistancesOver(SdfFieldEvaluator other, in FixedAabb box) {
+        ArgumentNullException.ThrowIfNull(other);
+        if (ReferenceEquals(this, other)) { return true; }
+        if (box.IsEmpty || m_reading != SdfFieldReading.Contact || other.m_reading != m_reading ||
+            m_stepScale != other.m_stepScale || m_hasShape != other.m_hasShape ||
+            !IsInFrame(box.Minimum) || !IsInFrame(box.Maximum) ||
+            !other.IsInFrame(box.Minimum) || !other.IsInFrame(box.Maximum)) { return false; }
+        var query = new BoxQuery(new IntervalVector3(
+            new FixedInterval(box.Minimum.X, box.Maximum.X),
+            new FixedInterval(box.Minimum.Y, box.Maximum.Y),
+            new FixedInterval(box.Minimum.Z, box.Maximum.Z)));
+        var left = Tape(this, in query);
+        var right = Tape(other, in query);
+        int a = 0, b = 0, i = 0, j = 0;
+        while (true) {
+            var x = Next(left, ref a, ref i);
+            var y = Next(right, ref b, ref j);
+            if (x < 0 || y < 0) { return x == y; }
+            if (m_instructions[x].SampledRegion is not null || m_instructions[x] != other.m_instructions[y] ||
+                (!m_rootFrames.IsEmpty ? m_rootFrames.Span[x] : default) !=
+                (!other.m_rootFrames.IsEmpty ? other.m_rootFrames.Span[y] : default)) { return false; }
+        }
+
+        static int[] Tape(SdfFieldEvaluator field, in BoxQuery query) => TapeOf(
+            record: field.RecordWalk(in query, null, out _), within: null, length: field.m_instructions.Length, instructions: out _);
+
+        static int Next(int[] tape, ref int range, ref int index) {
+            while (range < tape.Length) {
+                index = Math.Max(index, tape[range]);
+                if (index < tape[range + 1]) { return index++; }
+                range += 2;
+            }
+            return -1;
+        }
+    }
+
     private List<(int First, int End)> RecordWalk(in BoxQuery query, RegionNode? parent, out int walked) {
         var cullBounds = m_cullBounds;
         var reaches = BoxReaches();

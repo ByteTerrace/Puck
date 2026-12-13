@@ -17,6 +17,10 @@ public interface IWorldFieldQuery<TQuery, TResult> where TQuery : struct, IWorld
     /// layer never changes after construction.</summary>
     WorldQueryField Field { get; }
 
+    /// <summary>Whether the field supplying this answer still agrees over
+    /// the whole query. By default only the identical field qualifies.</summary>
+    bool SharesField(WorldQueryField field) => ReferenceEquals(Field, field);
+
     /// <summary>Returns whether the answer this query was marched for stands for <paramref name="asked"/>: never
     /// further from the answer a march of <paramref name="asked"/> would give than the bound this query's family
     /// states. A query that cannot prove that answers <see langword="false"/>, and the asked query marches.</summary>
@@ -111,7 +115,7 @@ public struct WorldFieldAnswer<TQuery, TResult> where TQuery : struct, IWorldFie
 
         WorldFieldQueryWork.Process.Count(kind: family.Requests);
 
-        if (m_held && ReferenceEquals(objA: m_query.Field, objB: asked.Field)) {
+        if (m_held && m_query.SharesField(asked.Field)) {
             if (m_query.Covers(asked: in asked, held: in m_result)) {
                 WorldFieldQueryWork.Process.Count(kind: family.Reused);
 

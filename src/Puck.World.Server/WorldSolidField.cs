@@ -394,12 +394,13 @@ public sealed class WorldSolidField : IContactField {
     /// <param name="posed">Attached solid rows to union in at the given poses (an attached row of
     /// <paramref name="definition"/> is otherwise left to the moving set, which follows its body), or <see langword="null"/>.</param>
     /// <returns><see langword="true"/> when the field compiled, <see langword="false"/> with a named reason otherwise.</returns>
-    public static bool TryBuild(WorldDefinition definition, out WorldSolidField? built, out string reason, IReadOnlyList<WorldFieldRegion>? regions = null, IReadOnlyList<WorldPosedSolid>? posed = null) {
+    /// <param name="previous">The previous immutable field snapshot, if present, for carrying certified grid pages.</param>
+    public static bool TryBuild(WorldDefinition definition, out WorldSolidField? built, out string reason, IReadOnlyList<WorldFieldRegion>? regions = null, IReadOnlyList<WorldPosedSolid>? posed = null, WorldSolidField? previous = null) {
         var recording = WorldDocumentReads.Begin();
         WorldSolidField? product = null;
 
         try {
-            var compiled = TryBuildCore(built: out product, definition: definition, posed: posed, reason: out reason, regions: regions);
+            var compiled = TryBuildCore(previous: previous, built: out product, definition: definition, posed: posed, reason: out reason, regions: regions);
 
             built = product;
             return compiled;
@@ -414,7 +415,7 @@ public sealed class WorldSolidField : IContactField {
         }
     }
 
-    private static bool TryBuildCore(WorldDefinition definition, out WorldSolidField? built, out string reason, IReadOnlyList<WorldFieldRegion>? regions, IReadOnlyList<WorldPosedSolid>? posed) {
+    private static bool TryBuildCore(WorldDefinition definition, out WorldSolidField? built, out string reason, IReadOnlyList<WorldFieldRegion>? regions, IReadOnlyList<WorldPosedSolid>? posed, WorldSolidField? previous) {
         built = null;
         reason = string.Empty;
 
@@ -594,7 +595,7 @@ public sealed class WorldSolidField : IContactField {
             placementShapeCount += (creation.Document.Shapes?.Count ?? 0);
         }
 
-        var program = builder.Build();
+        var program = builder.Build(replaces: previous?.m_program);
 
         WorldBootWork.Count(kind: WorldBootWork.ShapeBuilds);
         var evaluator = new SdfFieldEvaluator(program: program);
@@ -615,13 +616,14 @@ public sealed class WorldSolidField : IContactField {
                 new SdfBandedFieldEvaluator(exact: exact, grid: grid, contactReach: (kitReach + tuning.ContactSkin)), localBounds, materials, query)));
         }
         moving.PlaceSpaces(definition: definition, spaces: contactSpaces);
+        var coverage = CoverGrid(evaluator, program, tuning.GridCellSize);
+        if (coverage is not null && previous?.Grid is { } held) {
+            var reach = SdfEditReach.Between(previous.m_program, program, kitReach + tuning.ContactSkin);
+            _ = coverage.CarryPages(held, reach);
+        }
         built = new WorldSolidField(
             evaluator: evaluator,
-            grid: CoverGrid(
-                cellSize: tuning.GridCellSize,
-                evaluator: evaluator,
-                program: program
-            ),
+            grid: coverage,
             kitReach: kitReach,
             regions: (regions ?? []),
             placementShapeCount: placementShapeCount,

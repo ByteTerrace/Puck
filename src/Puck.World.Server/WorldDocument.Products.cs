@@ -92,7 +92,7 @@ public sealed partial class WorldDocument {
             solids = live.WithTuning(tuning: FixedWorldCollision.Compile(collision: candidate.Collision));
             return true;
         }
-        return TryBuildSolids(definition: candidate, reason: out reason, solids: out solids);
+        return TryBuildSolids(definition: candidate, reason: out reason, solids: out solids, previous: m_solids);
     }
     // Runs the render envelope's fit over a candidate, recording what it read; the inputs are adopted only when the
     // candidate installs.

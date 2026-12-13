@@ -1846,9 +1846,13 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             return false;
         }
 
-        var extent = oriented.AxisHalf;
-
-        box = new Box(High: ((oriented.Center + extent) + new Vector3(value: SdfMeshIrradianceProbe.BoxMargin)), Low: ((oriented.Center - extent) - new Vector3(value: SdfMeshIrradianceProbe.BoxMargin)));
+        var reach = SdfEditReach.Padded(FixedAabb.Empty, SdfEditReach.Bounds(oriented.Center, oriented.AxisHalf),
+            FixedQ4816.FromDouble(SdfMeshIrradianceProbe.BoxMargin) + FixedQ4816.Epsilon);
+        if (reach.IsEverywhere) { box = default; return false; }
+        var high = reach.Maximum.ToVector3();
+        var low = reach.Minimum.ToVector3();
+        box = new Box(High: new Vector3(MathF.BitIncrement(high.X), MathF.BitIncrement(high.Y), MathF.BitIncrement(high.Z)),
+            Low: new Vector3(MathF.BitDecrement(low.X), MathF.BitDecrement(low.Y), MathF.BitDecrement(low.Z)));
         return true;
     }
     // Publish completed slots together. Full cell coordinates reject old owners as soon as a window moves.

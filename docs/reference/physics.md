@@ -303,6 +303,10 @@ World rules keep world time, so they can resume a paused body. The [standard fie
 
 ## Contact and rigid-body kernels
 
+`SdfEditReach.Padded` encloses both sides of a change and adds the caller's probe radius with saturating fixed-point arithmetic. The construction clearance test, camera, relight bounds, contact grid and solid field derive their own boxes. A hard union uses the packed bounds of the instances whose program keys, poses or order changed. An unknown or unbounded dependency invalidates the whole region.
+
+A distant edit can change the distance in empty space. Before a distance grid copies a resident page, `SdfFieldEvaluator.SameDistancesOver` compares the two regional instruction walks, including material, fixed-point scale and root transforms. Each snapshot owns its remaining lazy samples.
+
 `FixedBodyColliderVolume` is the shared sphere/capsule/oriented-box/ellipsoid/polyhedron vocabulary.
 For polyhedra (`FixedBodyColliderKind.Polyhedron`), `FixedPolyhedra` in `Puck.Maths` holds the single source of truth for all twelve `SdfPolyhedron` ordinals (unit circumradius vertices, sharp faces, piecewise-linear eroded regimes across `0..Inradius`, inradii, volume coefficients $c$ where $V = c \cdot R^3$, and isotropic inertia coefficients $k$ where $I = k \cdot m \cdot R^2$ — edge rounding is omitted from mass and inertia). `SdfPolyhedra` reads those same tables without duplicating them. Static colliders (`WorldColliderSet`) keep their existing bounding-box treatment and are not turned into convex polyhedra.
 `FixedOrientedBox` is the one owner of a box's geometry: its center, unit face
