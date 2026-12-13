@@ -1,7 +1,6 @@
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Puck.Abstractions.Gpu;
-using Puck.Abstractions.Waiting;
 using Puck.Hosting;
 
 namespace Puck.Launcher;
@@ -85,24 +84,38 @@ public sealed class OffscreenHostPresentation {
                 m_logger.LogInformation(message: "Offscreen boot: a real GPU device and the composed-frame render pipeline — no window, no swapchain.");
             }
 
-            var time = m_time;
-            var frequency = time.TimestampFrequency;
-
             var deviceLoss = new DeviceLossRecovery(
                 logger: m_logger,
                 root: m_root,
                 rootHostContext: m_rootHostContext,
-                sleep: duration => HostWaits.Until(
-                    deadlineTimestamp: (time.GetTimestamp() + ((long)(duration.TotalSeconds * frequency))),
-                    precisionWaiter: loop.PrecisionWaiter,
-                    time: time
-                ),
-                time: time,
+                time: m_time,
                 writeLine: m_bufferedOutput.WriteErrorLine
             );
             var composedTick = false;
+            // The loss a pending recovery answers for: a recovery that gives up after the loss's own iteration faults the
+            // run with it, as one that gives up at once does.
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo? owedLoss = null;
 
             loop.Run(stoppingToken: stoppingToken, produce: iteration => {
+                // A lost device whose adapter is absent owes its rebuild: each iteration polls it after the control phase
+                // and composes nothing until it lands, holding the tick the loss left owed.
+                if (deviceLoss.Pending) {
+                    switch (deviceLoss.Poll()) {
+                        case DeviceRecoveryStep.GaveUp:
+                            owedLoss!.Throw();
+                            break;
+                        case DeviceRecoveryStep.Rebuilt:
+                            // The next iteration composes on the rebuilt device.
+                            owedLoss = null;
+                            break;
+                        case DeviceRecoveryStep.Pending:
+                            break;
+                    }
+                    m_timeline.Mark(phase: HostFramePhase.Produce);
+                    m_bufferedOutput.Flush();
+                    return iteration.HasSimulation;
+                }
+
                 // A host whose time is its tick count composes a frame only when one is owed: a tick just stepped, the
                 // previous frame holds its tick, or the simulation awaits a frame (a capture, a pending bake).
                 if (
@@ -168,15 +181,22 @@ public sealed class OffscreenHostPresentation {
                     );
                     reason = produced.Render.Reason;
                 } catch (DeviceLostException deviceLost) {
-                    if (!deviceLoss.TryRecover(
+                    var step = deviceLoss.Begin(
                         deviceLost: deviceLost,
                         rebuild: m_deviceRebuild
-                    )) {
+                    );
+
+                    if (step == DeviceRecoveryStep.GaveUp) {
                         throw;
+                    }
+                    if (step == DeviceRecoveryStep.Pending) {
+                        owedLoss = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(source: deviceLost);
                     }
 
                     holding = iteration.HasSimulation;
-                    reason = "the device was lost and rebuilt";
+                    reason = ((step == DeviceRecoveryStep.Rebuilt)
+                        ? "the device was lost and rebuilt"
+                        : "the device was lost, and its adapter is absent");
                 }
 
                 m_timeline.Mark(phase: HostFramePhase.Produce);

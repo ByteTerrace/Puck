@@ -491,8 +491,13 @@ Both GPU hosts recover from a loss through one policy, `DeviceLossRecovery` in
 naming the attempt, the frames the previous rebuild produced and what surfaced
 the loss, drains what the device still runs, calls `OnDeviceLost` on the render root
 while the lost device still exists, and then rebuilds the device in place
-through an `IDeviceRebuild`, retrying every 250 ms for up to 10 seconds while
-the adapter is absent. The windowed host rebuilds through its presenter
+through an `IDeviceRebuild`. While the adapter is absent the rebuild is owed
+(`DeviceLossRecovery.Pending`): the host polls it once an iteration, after its
+control phase (`DeviceLossRecovery.Poll`), and renders nothing meanwhile, so the
+window, the console and the control phase keep running. A poll backs off
+through the wait door towards the next attempt, which comes 250 ms after the
+last; on the pump that backoff is a slice the iteration's allowance clips. The
+recovery gives up 10 seconds after the loss. The windowed host rebuilds through its presenter
 (`PresenterDeviceRebuild`). The offscreen host rebuilds through the rebuild
 the World's offscreen GPU activation registers: on Vulkan the presenter
 rebuilds on the hidden window's surface, and on Direct3D 12 the device context
