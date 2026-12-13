@@ -237,6 +237,7 @@ public sealed class ShaderPipelineDispatchLawTests {
             GlassTiles = 6,
             InstanceMaskWords = 2,
             Instances = 7,
+            MeshDrawMaskWords = 10,
             ProgramWords = 100,
             ShadeLightPool = 9,
             Viewports = 3,
@@ -274,7 +275,7 @@ public sealed class ShaderPipelineDispatchLawTests {
                 count: Per(basis: basis),
                 name: basis.ToString()
             ).ResolveSizeBytes(counts: counts) / 4UL)),
-            expected: [32UL, 7UL, 100UL, 3UL, 5UL, 2UL, 32UL, 1UL, 1UL, 6UL, 9UL]
+            expected: [32UL, 7UL, 100UL, 3UL, 5UL, 2UL, 32UL, 1UL, 1UL, 6UL, 9UL, 10UL]
         );
         // A count is the sum of its terms, each the product of its bases' units.
         Assert.Equal(
