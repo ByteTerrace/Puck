@@ -37,7 +37,7 @@ This finite work list consolidates the remaining unbuilt rendering work (RTX 206
 
 ### 4. Celestial sky bodies (`render.sky.bodies`) and infinity-view external verification
 - **Delivers:** Authored `render.sky.bodies` simulates discs, crescents, and rings bound to named lights illuminating one another while deleting legacy fallbacks (`WorldRenderSkyLayer.Disc`, `SdfSkyDisc.Light`, `SdfLights.DefaultSunDirection`), and `InfinityViewFrame` qualifies live external sources against capture fills.
-- **Done when:** Two moving debug-world celestial bodies mutually illuminate each other and cast cascade shadows with reorder-stable identities, legacy sun fallbacks are removed, and external-source infinity views match reference capture fills.
+- **Done when:** Two moving debug-world celestial bodies mutually illuminate each other and cast cascade shadows with reorder-stable identities, legacy sun fallbacks are removed, and each external-source infinity view's capture stays within 2% mean per-channel difference of its reference capture fill.
 - **Touches:** `WorldRenderSky`, `WorldRenderSkyLayer`, `SdfSkyDisc`, `SdfLights`, `InfinityViewFrame`.
 - **After:** none.
 
@@ -107,13 +107,13 @@ This finite work list consolidates the remaining unbuilt rendering work (RTX 206
 
 ### 15. GPU presentation particle pool with SDF brick collision and glass front-face split (`W3`)
 - **Delivers:** Adds a fixed-capacity GPU compute particle pool in `Puck.SdfVm` stepped before `views` using deterministic `sdfPcg3d` seeds, authoring emitters (`impactSplash`), colliding against SDF lattice bricks (`sdfSampledRegion`), drawing instanced quads indirectly split per fragment around `sdfGlassFrontDistanceOf`, and taking step budget from `impactSpray`.
-- **Done when:** Plunge-basin presented bursts show splash drops resting cleanly on basin steps and refracting behind water surfaces while `gpu.draws` records one indirect draw, `world.counters gpu` records one compute step, and total spray+splash cost fits within the budget table.
+- **Done when:** In plunge-basin presented bursts no splash drop ends below a basin step's surface (the pool's positions read back against the step field), drops behind a water surface draw refracted (the glass split's per-fragment count is non-zero), `gpu.draws` records one indirect draw, `world.counters gpu` records one compute step, and spray and splash together cost no more than the baseline cloud volume (item 18's bar).
 - **Touches:** `SdfPaintShape`, `SdfWorldTables`, `GpuRegion`, `SdfParticles`, `src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-particles.comp.hlsl`, `worlds/standard/water.puck`.
 - **After:** 7, 12.
 
 ### 16. Sampled field-row flow source in `SdfFlow` (`W2`)
 - **Delivers:** Connects `SdfFlow` / `shade-flow.hlsli` to read flow vectors from `FieldLattice.StepFlow`'s derived `m_flowFlux` / `field` lattice rows published into `sdfFrameSampled`, keeping flow strictly deterministic from simulation state and tick.
-- **Done when:** Presented bursts on the river show water bending smoothly around bridge piers from `world.fields` flux rows with no authored comb shape.
+- **Done when:** The flow vectors `SdfFlow` reads at the river's bridge piers equal the `world.fields` flux rows at those cells (a test reads both), and the river carries no authored comb shape.
 - **Touches:** `SdfFlow`, `SdfFrameSampled`, `FieldLattice`, `src/Puck.SdfVm/Assets/Shaders/Sdf/shade/shade-flow.hlsli`.
 - **After:** none.
 
@@ -127,7 +127,7 @@ This finite work list consolidates the remaining unbuilt rendering work (RTX 206
 
 ### 18. Full-arc water tour, visual acceptance, and pass-count/frame-bar budget
 - **Delivers:** Executes `puck sweep --tour` across all five hydrology stages (`water.speed 60` under pinned exposure and `world.lockstep on`, Direct3D 12 across all 5 stages and Vulkan on stages 1 and 5, plus 8-frame presented bursts on moving water) and verifies every water pass counter and frame bar.
-- **Done when:** On both the RTX 4070 and RTX 2060 at highest quality, worst presented frame <= 16.67 ms (60 FPS), every stage view passes visual checks against `docs/game/art/caldera-water-pack/`, presented bursts show animated stream/falls motion cleanly above baseline, and water counts satisfy glass draws <= 8, glass texels <= 2x image, water mesh vertices <= 150,000, and combined spray+splash cost <= baseline cloud volume cost.
+- **Done when:** On both the RTX 4070 and RTX 2060 at highest quality, worst presented frame <= 16.67 ms (60 FPS), the owner accepts every stage view's capture against `docs/game/art/caldera-water-pack/`, every presented burst's stream and falls pixels change from frame to frame, and water counts satisfy glass draws <= 8, glass texels <= 2x image, water mesh vertices <= 150,000, and combined spray+splash cost <= baseline cloud volume cost.
 - **Touches:** `worlds/debug/labs/`, `SweepCommand`, `worlds/standard/water.puck`.
 - **After:** 1, 17.
 

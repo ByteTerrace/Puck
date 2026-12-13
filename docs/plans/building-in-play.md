@@ -85,7 +85,7 @@ This finite work list consolidates the remaining unbuilt work for declarative mo
 
 ### 11. Arbitrary-orientation portal pairs and multi-door segment query walk
 - **Delivers:** `WorldFrameIsometry` and `WorldBody.CrossInPlace` lift `PreservesWorldUp` on portals while re-splitting velocity and easing body attitude and view up after arbitrary crossings, and `WorldPopulation`'s composed contact/sight field walks bounded segment hops (`doors`) across open portals for contact, `$los`, directed surface queries, and tethers.
-- **Done when:** Floor-to-wall drops rotate fall speed into horizontal velocity with smooth attitude/camera righting, and rays/tethers traverse open portals up to the authored hop bound while stopping at closed doors or gates.
+- **Done when:** A `puck test` world drops a body from a floor portal onto a wall portal: after the crossing its horizontal speed equals its fall speed before it within 1%, its up and its camera's up come within 1° of the destination's up inside 30 ticks, and no tick turns either by more than 15°. A ray, a `$los` query and a tether cross open portals up to the authored hop bound (`doors`) and stop at a closed door or gate, each asserted in the same world.
 - **Touches:** `WorldFrameIsometry`, `WorldBody`, `WorldPopulation`, `IContactField`, `WorldSolidField`.
 - **After:** 10.
 
@@ -115,13 +115,13 @@ This finite work list consolidates the remaining unbuilt work for declarative mo
 
 ### 16. Static gallery portal routing, `portal.return`, federated library entries, reflected mirror crossing, and routed straddle clips
 - **Delivers:** Level 3 gallery portals route to standalone labs through `worlds/gallery/portal-library.puck` with lab way-back frames and restored endless fall / linked pair; `portal.return [all]` returns travellers across machines via carried origin routes; `WorldFaceRoutes.Entries` expands dynamic federated hub members; `WorldFrameIsometry.MapVector`/`WorldBody.CrossInPlace` fix reflected mirror arrivals (confirmed defect); and `WorldPortalStraddle` derives per-route straddle clips instead of skipping routed faces (confirmed defect).
-- **Done when:** Crossing from the world-link lab to the moon and running `portal.return` returns to the lab door, federated hub joins appear in portal panels on follow adoption, mirror crossings preserve reflected orientation, and routed portals clip straddling bodies without popping.
+- **Done when:** Crossing from the world-link lab to the moon and running `portal.return` returns to the lab door, federated hub joins appear in portal panels on follow adoption, mirror crossings preserve reflected orientation, and a body straddling a routed portal is clipped on both sides on every tick it straddles, so no tick shows it whole on either side (asserted per tick in a `puck test` world).
 - **Touches:** `worlds/gallery/portal-library.puck`, `worlds/debug/labs/portals.puck`, `WorldFaceRoutes`, `WorldFrameIsometry`, `WorldBody`, `WorldPortalStraddle`.
 - **After:** none.
 
 ### 17. Combat yard portal sentries and player-placed moon portal
 - **Delivers:** Gallery combat yard sentries sight and fire projectiles redirected through door pairs, and (once moon content receives owner go-ahead) a player places one portal on the valley floor and aims its counterpart onto the astronomical moon surface under cross-gravity rules where missing visitor socket grants refuse by name.
-- **Done when:** Sentries engage targets across door pairs cleanly, and a valley-to-moon player portal transfers bodies across gravities while an ungranted moon refuses the second portal by name.
+- **Done when:** In a `puck test` world a sentry sights a target only through a door pair and its projectile reaches the target through that pair (the hit asserted); a valley-to-moon player portal transfers a body, which takes the moon's gravity on the tick it arrives; and an ungranted moon refuses the second portal by name.
 - **Touches:** `worlds/gallery/`, `worlds/moon/`, `worlds/standard/doors.puck`, `WorldPortalGate`.
 - **After:** 14.
 
