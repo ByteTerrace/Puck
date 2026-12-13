@@ -169,8 +169,8 @@ from the building plan and uses the lift buttons to move between storeys.
 
 Both walks finish with a stationary view. Read the end stamp in the report
 before using the figures. The
-[benchmark plan](../../docs/plans/benchmark.md) gives the
-commands and report layout.
+[route benchmark's reference](../../docs/reference/cli.md#puck-benchmarkthe-route-benchmark)
+gives the commands and report layout.
 
 ## What was taken out
 
@@ -186,7 +186,7 @@ labs' way back with them, each to come back in a later architecture pass:
   back out of the gallery root. A lab now boots alone and references no other
   world. The carried origin record that would return a traveller to the portal
   they entered by is designed and not built
-  ([decision](../../docs/decisions/play.md#portals-and-their-panels)).
+  ([the way home](../../docs/plans/portals-in-play.md#static-portals-panels-and-the-way-home)).
 - **The endless fall.** A painting in the wing's floor under its twin in the
   ceiling, so a body that stepped onto the floor glass dropped out of the
   ceiling glass still falling. Level 1's floor hole over it had stayed closed
@@ -207,7 +207,7 @@ game stations and gaming devices are, and the gallery's level 3 holds twelve,
 one against the outer wall of each of six bays on each gallery, facing across
 the nave's void as level 1's deck stations face it. A portal wired to nothing
 is a mirror, and the gallery wires nothing until an artist does
-([decision](../../docs/decisions/play.md#portals-and-their-panels)).
+([the plan](../../docs/plans/portals-in-play.md#static-portals-panels-and-the-way-home)).
 
 [gallery/portals.puck](building/portals.puck) stands them where
 [layout.puck](building/layout.puck)'s `galleryPortalBays` puts them: bays 5 to
@@ -435,8 +435,8 @@ complementary/bold." And then: "I wanted shrunken players to slip through the
 nets." So every panel carries the standard's `latticeNet` facet
 (architecture.puck, `ropeNet`'s material), a mesh of knots from post to post
 and from the floor to the head, pinned at the frame, that the authority steps
-as rope (the engine's net,
-[the decision](../../docs/decisions/engine-design.md#a-net-is-a-node-grid-the-authority-steps-drawn-by-displacing-one-rest-mesh)).
+as rope (the engine's net, drawn by
+[displacing one rest mesh](../../docs/rendering/sdf/mesh-baking-and-residency.md#draw-time-height-and-sheet-displacements)).
 Bodies meet its strands, and the openings between them are real: the strands
 across stand at most 0.42 m apart and the strands up about 0.48 m apart
 (layout.puck's `toyLatticeNet`, 4 cm rope), so an opening is narrower than the
@@ -500,7 +500,7 @@ and the tree's two level-1 branches for a body holding a wonder pass.
 
 ### The time puzzles
 
-The owner's rulings ([time dilation fields](../../docs/decisions/play.md#time-dilation-fields)):
+The owner's rulings:
 two puzzles on the play floor use the time field, the standard's personal ability
 ([time-field.puck](../standard/time-field.puck)): T, or the pad's West with the
 left trigger held, casts a field round the body that stands where it was cast for
@@ -849,7 +849,7 @@ nothing; Previous and Next turn it a page. [shapes.md](shapes.md#the-displays) l
 the displays and the console lines.
 
 The terracotta foot of the left column is LEARN: a tap opens the exhibit's
-[learn panel](../../docs/authoring/learn-panel.md) on the same glass. It says
+[learn panel](../../docs/reference/standard-library.md#learn-panelpuck) on the same glass. It says
 the exhibit plainly first; THE MATHS adds the engine's own formula for it,
 typeset from the formula tree the renderer runs, the formula with its live
 value written in, its terms a row each (a tap highlights one wherever it
@@ -907,8 +907,7 @@ the displays by [shape-station.puck](shape-station.puck)'s `shapeStation`, which
 
 The owner asked for a restricted console at the stations, and then ruled that
 it is diegetic: part of the station's own screen in its look, a secret baked
-into the world, which anyone watching that screen sees too
-([in-world consoles](../../docs/decisions/play.md#in-world-consoles)). So
+into the world, which anyone watching that screen sees too. So
 while a player uses a display, the backtick turns its screen into a hidden terminal
 (the standard's terminal console,
 [terminal-console.puck](../standard/contexts/terminal-console.puck), with the
@@ -991,9 +990,7 @@ own whose shapes read those cells, as `motion-state-blend` reads
 `galleryInputs.probe` and re-emits its seam. The turntable then shows that
 creation through one more response entry, and the console's screen gains a
 layout of regions for the operations. Nothing about the station or its list
-changes.
-[The editor plan](../../docs/plans/editor.md#editing-on-an-in-world-screen)
-holds this as open work.
+changes. None of the operations is built yet.
 
 ## The modules
 
@@ -1116,8 +1113,7 @@ about a leaded light of 119 coloured panes held by lead came, a sun rising over
 green hills under a blue sky in a ruby border (look.puck's `lookStained`, the
 pattern written as rows of palette indices). Each pane is glass that tints what
 is seen through it; the morning sun puts the came's grid on the nave's floor
-and far wall, but the light through the panes is not yet coloured there
-([open items](../../docs/plans/open-items.md#lighting-and-gi)).
+and far wall, but the light through the panes is not yet coloured there.
 
 ### The balustrades
 
@@ -1172,14 +1168,13 @@ are four kinds:
 |---|---|---|
 | The sun | The world's sun, with its night moon and the companion star ([day.puck](day.puck), its day and companion in [day-system.puck](day-system.puck) over the moon package's [frame.puck](../moon/frame.puck)) | Through the windows and skylights |
 | The flaw | The glowing tube that weaves through every floor ([flaw.puck](building/flaw.puck)) | A chain of tube lights along it, each in one storey, on that storey's switch |
-| Screens | The toybox's twelve visible pictures ([toybox.puck](building/toybox.puck)) | Each lights what stands before it with its own picture: the engine reduces the picture to its mean on the GPU and shades it as an area light the size of the face. The irradiance volume does not trace screens yet, so their light reaches only the surfaces before them and bounces nowhere ([open items](../../docs/plans/open-items.md#lighting-and-gi)) |
+| Screens | The toybox's twelve visible pictures ([toybox.puck](building/toybox.puck)) | Each lights what stands before it with its own picture: the engine reduces the picture to its mean on the GPU and shades it as an area light the size of the face. The irradiance volume does not trace screens yet, so their light reaches only the surfaces before them and bounces nowhere |
 | Lamps | Each lift car's luminous ceiling and the south-west stair's pendant, hung from the soffit of level 2's half landing (the standard's `pendantLamp`) | A spot at the lamp's glowing face, in that face's colour, giving what the face shows (`glowSpotPower`); the pendant follows level 1's switch and goes dark with it |
 
 Glowing marquees, indicators and the display consoles' interfaces are emissive
 surfaces that light nothing directly. A material's emission reaches its
 surroundings through the irradiance volume's bounce. The consoles' interfaces
-are paint on glass, which the volume does not trace, so they light nothing yet
-([open items](../../docs/plans/open-items.md#debug-tools)).
+are paint on glass, which the volume does not trace, so they light nothing yet.
 `gallery.inspect On` pins the camera at EV100 7 so that captures of different
 exhibits compare at one exposure. It adds no light.
 
