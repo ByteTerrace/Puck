@@ -845,7 +845,8 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
         PopulationsBuilt++;
         return null;
     }
-    // Builds a prediction's population of a document, which no authority steps. Runs on the thread pool.
+    // Builds a prediction's population of a document, which no authority steps. Runs in its build's job on the pool, so
+    // the population is given no pool of its own: a navigation bake it begins runs there too.
     private static WorldPopulation BuildPopulation(WorldDefinition definition) {
         var population = new WorldPopulation(definition: definition, fields: false);
 

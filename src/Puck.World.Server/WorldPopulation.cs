@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Abstractions.Jobs;
 using Puck.Maths;
 using Puck.Networking;
 using Puck.World.Protocol;
@@ -359,6 +360,8 @@ public sealed partial class WorldPopulation : IWorldCarriers {
     // The area types and cost profiles a navigated target's FixedBodyTargetSource.NavigationProfileIndex selects from.
     private WorldNavigationAreas? m_navigationAreas;
     private NavigationRuntime m_navigation = null!;
+    // The pool every navigation runtime the population compiles bakes and derives on ahead of its reads, or null.
+    private readonly IBackgroundJobs? m_navigationJobs;
     // The definition's LOOK rows (empty ⇒ the implicit single catalog look), resolved by CompileFixedTables. Each
     // entry's LookIndex points into this list. PRESENTATION-ONLY — the snapshot carries it to the client's renderer.
     private IReadOnlyList<WorldLook> m_lookRows = [WorldLook.Implicit];
@@ -394,9 +397,14 @@ public sealed partial class WorldPopulation : IWorldCarriers {
     /// <param name="fields">Whether the population installs the document's field lattices. A client's prediction of its
     /// own body builds from a document an authority disclosed, whose field reactions may read rows withheld from it, and
     /// installs none: a predicted body meets no field's resistance.</param>
+    /// <param name="navigationJobs">The job pool the population's navigation bakes its domains and derives requested goal
+    /// fields on, ahead of their read (<see cref="NavigationRuntime"/>), or <see langword="null"/> for none: the bakes and
+    /// derivations then run on the thread that asks for them, as a browser's single thread does. Which runs them never
+    /// changes what the tick reads.</param>
     /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
-    public WorldPopulation(WorldDefinition definition, bool fields = true) {
+    public WorldPopulation(WorldDefinition definition, bool fields = true, IBackgroundJobs? navigationJobs = null) {
         ArgumentNullException.ThrowIfNull(argument: definition);
+        m_navigationJobs = navigationJobs;
 
         m_entries = new Entry[definition.Population.Capacity];
         m_slotNotes = new SlotNotes(count: m_entries.Length, partitionSlots: HashSegmentSlots);

@@ -1,3 +1,4 @@
+using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.Physics.Navigation;
@@ -5,8 +6,8 @@ using Puck.Physics.Navigation;
 namespace Puck.Physics.Tests;
 
 /// <summary>Pins the navigation kernel's contract over the static contact geometry bodies collide with: a bake proves
-/// what a body's own resolve and sweep would, gives the same answer on the thread pool as inline, and is kept across a
-/// replacement exactly when the geometry part its domain reads is equal.</summary>
+/// what a body's own resolve and sweep would, gives the same answer resumed a cell at a time on a pool as inline, and is
+/// kept across a replacement exactly when the geometry part its domain reads is equal.</summary>
 public sealed class NavigationRuntimeLawTests {
     private static readonly FixedStaticContactSolver Solver = new(ContactSkin: Q(x: 0.02), GroundedThreshold: Q(x: 0.5), MaxIterations: 4);
 
@@ -61,10 +62,10 @@ public sealed class NavigationRuntimeLawTests {
     }
 
     [Fact]
-    public void ABakeOnTheThreadPoolEqualsAnInlineBake() {
+    public void ABakeResumedACellAtATimeOnAPoolEqualsAnInlineBake() {
         var geometry = Field(Floor(), Wall());
         var inline = new NavigationRuntime(domains: [Surface()], geometry: geometry, fields: null, capacity: Capacity())[0];
-        var background = new NavigationRuntime(domains: [Surface()], geometry: geometry, fields: null, capacity: Capacity());
+        var background = new NavigationRuntime(domains: [Surface()], geometry: geometry, fields: null, capacity: Capacity(), jobs: new CellAtATimeJobs());
 
         background.BeginBakes();
         var pooled = background[0];
@@ -148,5 +149,25 @@ public sealed class NavigationRuntimeLawTests {
 
         Assert.False(domain.AdmitsLocomotion(from: V(x: 1, y: 1, z: 0.5), scratch: ScratchContext.OfThread, to: V(x: 3, y: 1, z: 0.5)));
         Assert.True(domain.AdmitsLocomotion(from: V(x: 1, y: 1, z: 2.5), scratch: ScratchContext.OfThread, to: V(x: 3, y: 1, z: 2.5)));
+    }
+
+    // A pool that runs submitted work at once, each unit bound to a single tick, so every unit returns after the one cell
+    // it must prove and the work resumes from where it stopped, unit after unit, until it finishes.
+    private sealed class CellAtATimeJobs : IBackgroundJobs {
+        public IBackgroundTicket Submit(IBackgroundWork work, BackgroundClass backgroundClass) {
+            var ticket = new Ticket();
+
+            while (!work.RunUnit(unit: new BackgroundUnit(boundTicks: 1L, started: System.Diagnostics.Stopwatch.GetTimestamp(), ticket: ticket))) { }
+            return ticket;
+        }
+
+        private sealed class Ticket : IBackgroundTicket {
+            public bool CancellationRequested => false;
+            public bool IsSettled => true;
+            public Exception? Fault => null;
+
+            public void Cancel() { }
+            public void Reclaim() { }
+        }
     }
 }

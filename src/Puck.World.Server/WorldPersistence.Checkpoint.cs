@@ -165,7 +165,7 @@ public sealed partial class WorldPersistence {
             drawKeys: keys, positions: checkpoint.Server.DrawPositions,
             documentDirectory: documentDirectory, utf8Json: checkpoint.Server.DefinitionJson, machines: machines.ValidationCatalog);
         var definition = admission.Definition;
-        var population = new WorldPopulation(definition: definition);
+        var population = new WorldPopulation(definition: definition, navigationJobs: jobs);
         var server = new WorldServer(
             drawKeys: keys,
             admission: admission,

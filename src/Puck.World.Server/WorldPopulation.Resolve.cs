@@ -223,6 +223,7 @@ public sealed partial class WorldPopulation {
                 GoalFieldBytes: WorldNavigationCapacity.MaxGoalFieldBytes,
                 MaxMediumSegmentSubdivisions: WorldNavigationCapacity.MaxMediumSegmentSubdivisions
             ),
+            jobs: m_navigationJobs,
             previous: previousNavigation
         );
         if (NavigationBakesAhead(definition: definition)) {

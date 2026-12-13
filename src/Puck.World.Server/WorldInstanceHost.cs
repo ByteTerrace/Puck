@@ -1251,7 +1251,7 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
         try {
             var server = new WorldServer(
                 definition: definition!,
-                population: new WorldPopulation(definition: definition!),
+                population: new WorldPopulation(definition: definition!, navigationJobs: m_jobs),
                 profiles: account,
                 envelope: new WorldRenderEnvelope(),
                 machines: machines,

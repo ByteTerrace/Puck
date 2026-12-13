@@ -69,6 +69,9 @@ public static class WorldBootComposition {
 
         return presenter;
     }
+    // Compiles a delivered document's navigation for a seat's senses, its bakes on the host's pool.
+    private static Func<WorldDefinition, Puck.World.Client.IWorldSeatNavigation?, Puck.World.Client.IWorldSeatNavigation> NavigationCompiler(Puck.Hosting.Jobs.JobPool? jobs) =>
+        (definition, previous) => WorldDocumentNavigation.Compile(definition: definition, jobs: jobs, previous: (previous as WorldDocumentNavigation));
     private static WorldViewGraphHost BuildGraphHost(IServiceProvider sp) {
         var documentDirectory = WorldDocumentPaths.DirectoryOf(documentPath: sp.GetRequiredService<WorldDefinitionSource>().SourcePath);
         // A compiled package carries its package store beside its root document (`puck compile --tree` writes it at the
@@ -1176,7 +1179,7 @@ public static class WorldBootComposition {
         services.AddSingleton<ICommandModule, WorldPredictionCommandModule>();
         services.AddSingleton(implementationFactory: static sp => new Puck.World.Client.WorldSeatSenses(
             client: sp.GetRequiredService<Puck.World.Client.WorldClient>(),
-            navigation: static (definition, previous) => WorldDocumentNavigation.Compile(definition: definition, previous: (previous as WorldDocumentNavigation)),
+            navigation: NavigationCompiler(jobs: sp.GetService<Puck.Hosting.Jobs.JobPool>()),
             prediction: sp.GetRequiredService<WorldSeatPrediction>(),
             routes: sp.GetRequiredService<Puck.World.Client.WorldSeatAuthorityRouter>()
         ));
