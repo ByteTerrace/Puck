@@ -4103,27 +4103,42 @@ public sealed partial class SdfMeshPathBake {
     // only there: a split stage that meshes the group at once, or an advance past its last round, runs the material cut's
     // build, the merge of the cut mesh, its levels and its publication into the library one after another, each tens of
     // milliseconds on a large mesh, so each starts a unit of its own once the stage's unit has held its worker for the
-    // pool's bound. What each carries is the group's state or a mesh no claim holds yet, which the group's release lets go
-    // of as it does a stage's, so none releases anything should the pool drop it.
+    // pool's bound, and the build, the merge (or the split) and the levels are resumable work besides, which runs from
+    // their own resume points across the stage's units (Advance). What each carries is the group's state or a mesh no
+    // claim holds yet, which the group's release lets go of as it does a stage's; a run the pool drops lets its workspace
+    // go.
     private void ResumeBuild(Group group) => Resume(next: () => Build(group: group));
     private void ResumeLand(Group group, SdfMesh? mesh) => Resume(next: () => Land(group: group, mesh: mesh));
     private void ResumeCollapse(Group group, SdfMesh whole, int contoured) => Resume(next: () => {
         var started = SdfMeshBakeReport.StageStart.Now();
 
-        Landed(contoured: contoured, group: group, mesh: SimplificationStage.Collapse(whole, group.Glass, group.Geometry.ContainsGlyph, group.Memory, group.Allocator, Library.SurfaceOnly), started: started);
+        if (SimplificationStage.BeginCollapse(whole, group.Glass, group.Geometry.ContainsGlyph, group.Memory, group.Allocator, Library.SurfaceOnly) is not { } levelling) {
+            Landed(contoured: contoured, group: group, mesh: whole, started: started);
+            return;
+        }
+        Advance(dropped: levelling.Dispose, work: levelling, then: () => {
+            var levelled = levelling.Take();
+
+            levelling.Dispose();
+            Landed(contoured: contoured, group: group, mesh: levelled, started: started);
+        });
     });
     private void ResumeLevel(Group group, SdfMeshChunks.Pieces pieces, int contoured) => Resume(next: () => {
         var started = SdfMeshBakeReport.StageStart.Now();
+        var levelling = SimplificationStage.BeginLevel(pieces, part: 0, group.Geometry.ContainsGlyph, group.Memory, group.Allocator);
 
-        SimplificationStage.Level(pieces, part: 0, group.Geometry.ContainsGlyph, group.Memory, group.Allocator);
-        Landed(contoured: contoured, group: group, mesh: SimplificationStage.Join(pieces), started: started);
+        Advance(dropped: levelling.Dispose, work: levelling, then: () => {
+            levelling.Dispose();
+            Landed(contoured: contoured, group: group, mesh: SimplificationStage.Join(pieces), started: started);
+        });
     });
     private void ResumePublish(Group group, SdfMesh mesh, int merged) => Resume(next: () => PublishMesh(group: group, mesh: mesh, merged: merged));
     // Lands a group's finished mesh, its coplanar triangles merged into the polygons they tile (SdfMeshPlanarMerge) and its
     // coarser levels collapsed from those (SdfMeshCollapse): in the library, which keeps it for another program or
     // residency and its store, and as the group's drawn mesh. A mesh cut into several pieces (SdfMeshChunks.Split) levels
     // each piece as a pool stage of its own (LandPieces); any other is simplified here, on this worker, its levels from a
-    // resume point after the merge (ResumeCollapse, ResumeLevel).
+    // resume point after the merge (ResumeCollapse, ResumeLevel). The merge, or the split with its merge, runs as resumable
+    // work across the stage's units (Advance).
     private void Land(Group group, SdfMesh? mesh) {
         if (mesh is null) {
             PublishMesh(group: group, mesh: null, merged: 0);
@@ -4135,13 +4150,29 @@ public sealed partial class SdfMeshPathBake {
 
         // The merge (and a large static mesh's cut into pieces) and the level chain are accounted as two stages, since
         // one is linear in the contour's triangles and the other runs up to every level's passes.
-        if (SimplificationStage.Split(mesh, group.Dynamic, group.Glass, group.Instances, group.Memory, group.Allocator, Library.SurfaceOnly) is not { } pieces) {
-            var whole = SimplificationStage.Merge(mesh, group.Glass, group.Geometry.ContainsGlyph, group.Memory, group.Allocator);
+        if (SimplificationStage.BeginSplit(mesh, group.Dynamic, group.Glass, group.Instances, group.Memory, group.Allocator, Library.SurfaceOnly) is { } splitting) {
+            Advance(dropped: splitting.Dispose, work: splitting, then: () => {
+                var pieces = splitting.Take();
 
-            Account(detail: new(Count: contoured, Kept: whole.TriangleCount), group: group, since: started, stage: BakeStage.Merge);
-            ResumeCollapse(contoured: contoured, group: group, whole: whole);
+                splitting.Dispose();
+                LandSplit(contoured: contoured, group: group, pieces: pieces, started: started);
+            });
             return;
         }
+
+        var merging = SimplificationStage.BeginMerge(mesh, group.Glass, group.Geometry.ContainsGlyph, group.Memory, group.Allocator);
+
+        Advance(dropped: merging.Dispose, work: merging, then: () => {
+            var whole = merging.Take();
+
+            merging.Dispose();
+            Account(detail: new(Count: contoured, Kept: whole.TriangleCount), group: group, since: started, stage: BakeStage.Merge);
+            ResumeCollapse(contoured: contoured, group: group, whole: whole);
+        });
+    }
+    // Lands a mesh cut into pieces once its split has ended: one piece levels from a resume point, several as stages of
+    // their own (LandPieces).
+    private void LandSplit(Group group, SdfMeshChunks.Pieces pieces, int contoured, SdfMeshBakeReport.StageStart started) {
         var merged = 0;
 
         for (var part = 0; (part < pieces.Count); part++) { merged += pieces.TriangleCount(part: part); }
@@ -4182,16 +4213,43 @@ public sealed partial class SdfMeshPathBake {
     }
     // Its own method, so each piece's closure captures its own part.
     private bool SchedulePiece(Group group, PieceLanding landing, int part) => ScheduleStage(group: group, size: landing.Pieces.TriangleCount(part: part), work: () => LandPiece(group: group, landing: landing, part: part));
-    // Levels one piece of a group's mesh, on the pool; the last piece's worker joins them and lands the mesh.
+    // Levels one piece of a group's mesh, on the pool, as resumable work across the stage's units (Advance); the last
+    // piece's worker joins them and lands the mesh.
     private void LandPiece(Group group, PieceLanding landing, int part) {
         var started = SdfMeshBakeReport.StageStart.Now();
+        var levelling = new PieceLevel(landing: landing, part: part, start: () => SimplificationStage.BeginLevel(landing.Pieces, part, group.Geometry.ContainsGlyph, group.Memory, group.Allocator));
+
+        Advance(dropped: levelling.Dispose, work: levelling, then: () => {
+            levelling.Dispose();
+            LevelledPiece(group: group, landing: landing, part: part, started: started);
+        });
+    }
+    // A piece's levelling as resumable work whose failure is the landing's (PieceLanding.Fail): it ends at an exception,
+    // which the last piece's worker rethrows as the lowest-numbered failure.
+    private sealed class PieceLevel(PieceLanding landing, int part, Func<SdfMeshChunks.PieceLevelling> start) : Puck.Abstractions.Jobs.IResumableWork, IDisposable {
+        private SdfMeshChunks.PieceLevelling? m_levelling;
+        private bool m_ended;
+
+        public bool Advance(Puck.Abstractions.Jobs.WorkBudget budget) {
+            if (m_ended) { return true; }
+            try {
+                m_levelling ??= start();
+                if (!m_levelling.Advance(budget: budget)) { return false; }
+            } catch (Exception exception) {
+                landing.Fail(exception: exception, part: part);
+            }
+            m_ended = true;
+            return true;
+        }
+        public void Dispose() {
+            m_levelling?.Dispose();
+            m_levelling = null;
+        }
+    }
+    // Ends one piece's levelling: the last piece's worker joins the pieces and lands the mesh.
+    private void LevelledPiece(Group group, PieceLanding landing, int part, SdfMeshBakeReport.StageStart started) {
         var triangles = landing.Pieces.TriangleCount(part: part);
 
-        try {
-            SimplificationStage.Level(landing.Pieces, part, group.Geometry.ContainsGlyph, group.Memory, group.Allocator);
-        } catch (Exception exception) {
-            landing.Fail(exception: exception, part: part);
-        }
         Account(detail: new(Count: triangles, Kept: triangles), group: group, since: started, stage: BakeStage.Collapse);
         if (!landing.Finish()) { return; }
         landing.Rethrow();
