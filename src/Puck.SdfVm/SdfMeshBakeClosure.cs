@@ -224,12 +224,13 @@ public sealed partial class SdfMeshBakeClosure {
             Puck.Assets.CodeIdentity.Of(directory: directory, roots: BakeRoots, stopTypes: StopTypes, neutralHidden: NeutralMembers, reportUnlisted: reportUnlisted), ReadEntryVersion(directory: directory),
             sampling: sampling, contouring: contouring, simplification: simplified, checkpoints: meshCheckpoints);
     }
-    /// <summary>Names explicit roots with the bake's transport boundaries.</summary>
+    /// <summary>Names explicit roots with the bake's transport boundaries and its neutral members.</summary>
     /// <param name="directory">The deployed build directory.</param>
     /// <param name="roots">Assembly, type and method roots.</param>
+    /// <param name="reportUnlisted">Whether to report folded hidden members through engine diagnostics.</param>
     /// <returns>The closure.</returns>
-    public static SdfMeshBakeClosure Of(string directory, IReadOnlyList<(string Assembly, string Type, string? Method)> roots) =>
-        new(Puck.Assets.CodeIdentity.Of(directory: directory, roots: roots, stopTypes: StopTypes), ReadEntryVersion(directory: directory));
+    public static SdfMeshBakeClosure Of(string directory, IReadOnlyList<(string Assembly, string Type, string? Method)> roots, bool reportUnlisted = true) =>
+        new(Puck.Assets.CodeIdentity.Of(directory: directory, roots: roots, stopTypes: StopTypes, neutralHidden: NeutralMembers, reportUnlisted: reportUnlisted), ReadEntryVersion(directory: directory));
     private static string ReadEntryVersion(string directory) {
         using var modules = Puck.Assets.CodeClosure.ModuleSet.Acquire(directory: directory);
 

@@ -118,7 +118,7 @@ public sealed class CompiledWorldChunks : IReadOnlyList<ICompiledWorldChunk> {
         m_code = new Lazy<CodeIdentity>(valueFactory: () => CodeIdentity.Of(directory: AppContext.BaseDirectory,
             roots: [.. m_chunks.SelectMany(selector: ProducerRoots).Distinct()],
             stopTypes: new HashSet<string>(collection: [typeof(CompiledWorld).FullName!, typeof(CompiledWorldChunks).FullName!, typeof(CodeClosure).FullName!, typeof(CodeIdentity).FullName!, typeof(WorldCacheIdentity).FullName!], comparer: StringComparer.Ordinal),
-            neutralHidden: WorldCacheIdentity.Composition));
+            neutralHidden: WorldCacheIdentity.Members));
     }
 
     private static IEnumerable<(string Assembly, string Type, string? Method)> ProducerRoots(ICompiledWorldChunk chunk) {

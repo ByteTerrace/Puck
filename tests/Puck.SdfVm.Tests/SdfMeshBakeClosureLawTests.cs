@@ -47,6 +47,17 @@ public sealed class SdfMeshBakeClosureLawTests {
 
         Assert.True(condition: (unlisted.Length == 0), userMessage: $"Unlisted hidden members:\n{string.Join(separator: '\n', value: unlisted)}");
     }
+    [Fact]
+    public void EveryMemberTheTraceJudgeReachesOnlyThroughABoundaryIsClassified() {
+        // The trace judge's own identity (SdfMeshTraceJudge.CodeIdentity) walks from the judge as the bake's walks do, and a
+        // cold boot reports what it folds unlisted just the same.
+        var unlisted = SdfMeshBakeClosure.Of(directory: AppContext.BaseDirectory, reportUnlisted: false, roots: [("Puck.SdfVm", "Puck.SdfVm.SdfMeshTraceJudge", null)]).Hidden
+            .Where(predicate: static entry => (entry.Value.Reason is null))
+            .Select(selector: static entry => $"{entry.Key} <- {entry.Value.Chain}")
+            .ToArray();
+
+        Assert.True(condition: (unlisted.Length == 0), userMessage: $"Unlisted hidden members:\n{string.Join(separator: '\n', value: unlisted)}");
+    }
 
     [Fact]
     public void AClassLayoutCountsOnlyTheFieldsTheCodeTouches() {
