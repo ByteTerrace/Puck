@@ -112,13 +112,13 @@ internal sealed class TerminalCommandModule(
             // Unbindable: ending the host process belongs to whoever runs the host, never to a document, so neither a
             // binding row nor an authored command (which calls only what a binding may name) reaches it.
             bindability: CommandBindability.Unbindable,
-            description: "Ends the session once the work queued ahead of it in the same session has run — every earlier line, its pending mutations, and any world.wait — and exits the host without taking another step.",
+            description: "Ends the session once the work queued ahead of it in the same session has run — every earlier line, its pending mutations, and any world.wait — and exits the host without taking another step. A host holding its tick for a frame that has not rendered takes the step a pending mutation waits on rather than hold the quit behind it.",
             handler: _ => {
                 terminal.RequestExit();
                 return new CommandResult(Output: "[quit: exiting]");
             },
             name: "quit",
             valueKind: CommandValueKind.Digital
-        );
+        ) with { EndsHost = true };
     }
 }

@@ -185,6 +185,58 @@ public sealed class TextCommandSourceTests {
         source.Collect();
         Assert.True(condition: await operation);
     }
+    // THE LAW: a line that ends the host, queued on the administrative session behind a mutation only a step applies
+    // (with other lines between), waits for that step alone (AdministrativeExitAwaitsStep), which a host holding its tick
+    // for a frame then takes; the lines run at the drain after the step, the exit last. Lines that do not end the host,
+    // and an exit behind a hold of the session's own, are not such a wait.
+    [Fact]
+    public void AnExitQueuedBehindAPendingMutationAwaitsOnlyTheStepThatAppliesIt() {
+        var exits = 0;
+        var held = true;
+        var registry = new CommandRegistry(modules: [new ProbeModule(), new DeferredModule(), new ExitModule(exit: () => exits++), new HoldModule(held: () => held)]);
+        var router = new InputRouter(registry: registry, bindings: new EmptyBindings(), principalResolver: new ConsolePrincipal());
+
+        registry.RouteSimulationTo(sink: router.ConsoleTextSink);
+
+        var source = new TextCommandSource(registry);
+
+        source.Enqueue(line: "sim.defer payload");
+        source.Enqueue(line: "probe");
+        source.Collect();
+        Assert.True(condition: source.AdministrativeSessionAwaitsStep);
+        Assert.False(condition: source.AdministrativeExitAwaitsStep);
+        Step(router: router, registry: registry, tick: 1UL);
+        source.Collect();
+
+        source.Enqueue(line: "sim.defer payload");
+        source.Enqueue(line: "probe");
+        source.Enqueue(line: "exit.host");
+        source.Collect();
+        Assert.Equal(expected: 0, actual: exits);
+        Assert.True(condition: source.AdministrativeExitAwaitsStep);
+        Step(router: router, registry: registry, tick: 2UL);
+        source.Collect();
+        Assert.Equal(expected: 1, actual: exits);
+        Assert.False(condition: source.AdministrativeExitAwaitsStep);
+
+        // Behind the session's own hold, the exit waits for the hold, which no step of the host's releases.
+        source.Enqueue(line: "hold plain");
+        source.Enqueue(line: "sim.defer payload");
+        source.Enqueue(line: "exit.host");
+        source.Collect();
+        Assert.False(condition: source.AdministrativeExitAwaitsStep);
+        held = false;
+        source.Collect();
+        Step(router: router, registry: registry, tick: 3UL);
+        source.Collect();
+        Assert.Equal(expected: 2, actual: exits);
+
+        static void Step(InputRouter router, CommandRegistry registry, ulong tick) {
+            var snapshot = router.SnapshotForTick(tick: tick, windowEndTick: ulong.MaxValue);
+
+            registry.ApplySnapshot(snapshot: in snapshot);
+        }
+    }
     [InlineData("identity plain")]
     [InlineData("identity \"quoted value\"")]
     [Theory]
@@ -431,6 +483,23 @@ public sealed class TextCommandSourceTests {
         Assert.Equal(actual: published, expected: [("hold publish", "[hold: armed]"), ("hold publish", "[hold: released]"), ("probe after", "")]);
     }
 
+    // exit.host ends the host, as a launcher's quit does, counting each run.
+    private sealed class ExitModule(Action exit) : ICommandModule {
+        public IEnumerable<CommandDefinition> GetCommands() {
+            yield return CommandDefinition.Verb(
+                audience: CommandAudience.Anyone,
+                name: "exit.host",
+                description: "Ends the host, as the law counts.",
+                valueKind: CommandValueKind.Digital,
+                handler: _ => {
+                    exit();
+
+                    return CommandResult.None;
+                },
+                bindability: CommandBindability.Unbindable
+            ) with { EndsHost = true };
+        }
+    }
     // hold report arms a hold that reports its release; hold plain arms one with no report.
     private sealed class HoldModule(Func<bool> held) : ICommandModule {
         public IEnumerable<CommandDefinition> GetCommands() {

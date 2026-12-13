@@ -306,7 +306,10 @@ public sealed class HostLoop(
                 beside = !tickLocked;
 
                 using (timeline.FrameWork.Bind()) {
-                    if (!tickLocked) {
+                    // A quit queued behind the step a held frame withholds ends the hold: the frames of the ticks that
+                    // remain are shown to no one, so the step the quit waits on runs, the work queued ahead of it lands,
+                    // and the next control phase serves it.
+                    if (!tickLocked || (holding && textSource.AdministrativeExitAwaitsStep)) {
                         holding = false;
                     }
                     if (holding) {

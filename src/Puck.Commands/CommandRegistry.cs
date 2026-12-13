@@ -383,6 +383,17 @@ public sealed partial class CommandRegistry {
             (definition!.Routing == CommandRouting.Simulation)
         );
     }
+    /// <summary>Determines whether the line's verb resolves to a command that ends the host
+    /// (<see cref="CommandDefinition.EndsHost"/>).</summary>
+    /// <param name="line">The command line whose leading verb token is classified.</param>
+    /// <param name="slot">The slot of the session submitting the line, which decides the authored commands it can
+    /// name (<see cref="AuthoredCommandsFor"/>).</param>
+    /// <returns><see langword="true"/> when the leading verb names a command that ends the host.</returns>
+    public bool EndsHost(string line, int slot = 0) {
+        var verb = LeadingVerb(line: line);
+
+        return (!verb.IsEmpty && TryResolveVerb(definition: out var definition, metadata: out _, slot: slot, verb: verb) && definition!.EndsHost);
+    }
     /// <summary>Submits one line through a host-issued session, stamped with the identity that session was bound
     /// to at its own construction.</summary>
     /// <param name="line">The command line.</param>

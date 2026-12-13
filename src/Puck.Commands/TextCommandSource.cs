@@ -205,6 +205,26 @@ public sealed class TextCommandSource : ITextCommandSink {
         }
     }
 
+    /// <summary>Gets whether a line that ends the host (<see cref="CommandRegistry.EndsHost"/>) is queued on the
+    /// administrative session, and the session waits only for a fixed step to apply the Simulation submission queued
+    /// ahead of its lines, not for a hold of its own (a tick wait or a capture): a host holding its tick for a frame then
+    /// takes the step, since no frame of the ticks that remain is shown, and the lines run at the boundary after it, the
+    /// exit last as it was queued.</summary>
+    /// <remarks>Read on the thread that calls <see cref="Collect"/>, after the drain.</remarks>
+    public bool AdministrativeExitAwaitsStep {
+        get {
+            var session = m_administrativeSession;
+
+            return (
+                !session.IsHolding() &&
+                session.HasPendingSimulationSubmission &&
+                session.TryPeekPending(work: out var work) &&
+                (work is { IsTerminal: false }) &&
+                session.AnyPendingLine(predicate: line => m_registry.EndsHost(line: line, slot: session.Slot))
+            );
+        }
+    }
+
     /// <summary>Creates a seat-authenticated text session over this source's shared queue and registry.</summary>
     /// <param name="router">The input router that mints the session's fixed simulation ingress.</param>
     /// <param name="slot">The local seat slot.</param>

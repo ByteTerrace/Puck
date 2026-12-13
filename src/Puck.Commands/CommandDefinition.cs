@@ -91,6 +91,10 @@ public sealed record CommandDefinition {
     /// on Completed/Canceled), so a plain-bound entry — no <c>activateOn</c> — delivers both edges, exactly as a
     /// channel destination does. An author binds it once; only an explicit <c>activateOn</c> narrows to one edge.</summary>
     public bool Held { get; init; }
+    /// <summary>Gets whether running this command ends the host (<c>quit</c>). A host holding its tick for a frame yields
+    /// it to the step such a line waits on (<see cref="TextCommandSource.AdministrativeExitAwaitsStep"/>): no frame of the
+    /// ticks that remain is shown, so the line's wait for the work queued ahead of it ends with that work.</summary>
+    public bool EndsHost { get; init; }
     /// <summary>Gets the command map that classifies source-driven activation.</summary>
     public string Map { get; internal init; }
     /// <summary>Gets the publicly readable facts about this command — including whether it accepts wire arguments —
