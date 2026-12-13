@@ -110,10 +110,16 @@ public sealed class JobOwner : IDisposable {
                 fresh = Fresh.Peek();
             }
         }
+        if (Held(job: ready)) { ready = null; }
+        if (Held(job: fresh)) { fresh = null; }
         if (ready is null) { return fresh; }
         if (fresh is null) { return ready; }
         return ((Compare(left: ready, right: fresh) <= 0) ? ready : fresh);
     }
+    // A job that has run no unit and whose channel is full waits until its consumer reads (JobChannel.Full), so a channel
+    // holds at most its capacity and the results of the jobs that were running as it filled; a cancelled one is taken, to
+    // settle.
+    private static bool Held(BackgroundJob? job) => (job is { Ran: false, Channel.Full: true, CancellationRequested: false });
     internal void NoteUnit(long ticks) {
         _ = Interlocked.Increment(location: ref m_units);
         if (ticks > JobPool.UnitOverTicks) { _ = Interlocked.Increment(location: ref m_unitsOverBound); }

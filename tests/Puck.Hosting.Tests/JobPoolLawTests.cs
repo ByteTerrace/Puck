@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Puck.Abstractions.Jobs;
 using Puck.Hosting.Jobs;
 using Puck.Abstractions.Waiting;
@@ -276,6 +277,44 @@ public sealed class JobPoolLawTests {
             RanAt = spinning.Units;
             return JobStep.Done;
         }
+    }
+    // A one-unit job that counts the units its kind has run.
+    private sealed class Counted(StrongBox<int> runs) : BackgroundJob {
+        protected override JobStep RunUnit(JobUnit unit) {
+            _ = Interlocked.Increment(location: ref runs.Value);
+            return JobStep.Done;
+        }
+    }
+    // A channel no one reads holds its capacity and the results of the jobs that were running as it filled, never every
+    // result submitted to it: the pool starts none of its jobs that have not run while it is full. Each read that makes
+    // room lets one more start, so reading drains every job.
+    [Fact]
+    public void AFullChannelNoOneReadsStartsNoMoreOfItsJobs() {
+        const int Jobs = 10;
+        const int Workers = 2;
+        using var pool = new JobPool(workers: new JobWorkers(requested: Workers));
+        using var channel = pool.CreateChannel<Counted>(capacity: 1, discard: static _ => { }, name: "law");
+        var owner = pool.SharedOwner(jobClass: JobClass.Bake);
+        var runs = new StrongBox<int>();
+
+        for (var index = 0; (index < Jobs); index++) {
+            pool.Submit(channel: channel, job: new Counted(runs: runs), owner: owner);
+        }
+        // Quiet: every job that ran has published (one in the channel, the rest parked), and none runs.
+        TestLiveness.Until(step: () => {
+            var reading = pool.ReadScheduler();
+            var ran = Volatile.Read(location: ref runs.Value);
+
+            return ((reading.BackgroundRunning == 0) && ((reading.Queued + ran) == Jobs) && (channel.Parked == (ran - 1)));
+        }, reason: () => $"ran {Volatile.Read(location: ref runs.Value)}, parked {channel.Parked}, {pool.ReadScheduler().Queued} queued");
+        Assert.InRange(actual: Volatile.Read(location: ref runs.Value), high: (1 + Workers), low: 1);
+
+        var read = 0;
+
+        TestLiveness.Until(step: () => {
+            while (channel.TryRead(result: out _)) { read++; }
+            return (read == Jobs);
+        }, reason: () => $"read {read} of {Jobs}, ran {Volatile.Read(location: ref runs.Value)}, parked {channel.Parked}");
     }
     // A one-unit job whose settlement hook holds until the law releases it, as a result's publication can be slow.
     private sealed class SlowHandoff(ManualResetEventSlim entered, ManualResetEventSlim released) : BackgroundJob {

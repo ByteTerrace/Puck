@@ -191,6 +191,8 @@ public sealed partial class JobPool {
             }
         }
     }
+    // Wakes an idle worker for the jobs a full channel held back, once its reader has made room (JobChannel.Left).
+    internal void WakeForRoom() => WakeBackground(wanted: 1);
     // Wakes idle workers for background work: as many as the cap leaves room for and the work in queue can use.
     private void WakeBackground(int wanted) {
         var room = BackgroundRoom();

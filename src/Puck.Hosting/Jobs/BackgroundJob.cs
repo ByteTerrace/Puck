@@ -132,6 +132,9 @@ public abstract class BackgroundJob {
     internal List<(BackgroundJob Job, long Sequence)>? Successors;
     // Whether a channel holds the job until its consumer takes it (or the channel discards it); written by the channel.
     internal volatile bool InChannel;
+    // Whether a unit of this submission has run: a job that has not waits while its channel is full (JobChannel.Full).
+    // Written by the worker that runs its first unit, before the gate requeues it.
+    internal bool Ran;
     private volatile int m_status;
     private int m_cancel;
     private ExceptionDispatchInfo? m_fault;
@@ -191,6 +194,7 @@ public abstract class BackgroundJob {
         Channel = channel;
         Admission = admission;
         Admitted = false;
+        Ran = false;
         Sequence = sequence;
         Heap = null;
         HeapIndex = -1;

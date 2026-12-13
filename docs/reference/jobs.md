@@ -233,8 +233,11 @@ against.
   `System.Threading.Channels` channel whose one reader is fixed by its first
   read) with a discard action. A completed or faulted job is written to its
   channel, the fault in `JobResult.Fault`; a cancelled one goes to the discard
-  action on the thread that settles it. A job settling into a full channel
-  parks with it and enters as `JobChannel.TryRead` makes room, in the order
+  action on the thread that settles it. While a channel holds its capacity
+  the pool starts none of its jobs that have not run (`JobOwner.CandidateLocked`),
+  and the read that makes room wakes a worker, so a channel no one reads holds
+  its capacity and the results of the jobs running as it filled. A job settling
+  into a full channel parks with it and enters as `JobChannel.TryRead` makes room, in the order
   its handoff reached the channel: the handoff is made outside the pool's
   gate, so two jobs settling on two workers may arrive in either order, and a
   consumer that needs an order reads it from the jobs. A job may be submitted

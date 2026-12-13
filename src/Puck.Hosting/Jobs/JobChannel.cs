@@ -10,14 +10,18 @@ namespace Puck.Hosting.Jobs;
 /// kind (<see cref="JobPool.CreateChannel{TJob}"/>). A job that settles completed or faulted is written to its channel; a
 /// faulted job carries its exception (<see cref="JobResult{TJob}.Fault"/>), which its consumer rethrows or reports on the
 /// frame thread. A cancelled job goes to the channel's discard action instead, on the thread that settles it. The
-/// capacity is the most results the producer can land in one frame; a job that settles while the channel is full parks
-/// with it, holding no worker, and enters the channel in settlement order as the reader makes room.
+/// capacity is the most results the producer can land in one frame. While the channel holds that many results its pool
+/// starts none of its jobs that have not run, so the results of the jobs already running as it filled are all that wait
+/// beyond it: such a job parks with the channel, holding no worker, and enters it in settlement order as the reader
+/// makes room, and the read that leaves room wakes a worker for the jobs that waited.
 /// <para>At shutdown the pool's settlement (<see cref="JobPool.Settle()"/>) hands everything a channel still holds to its
 /// discard action, on the settling thread; a disposed channel does the same, and discards what is published to it
 /// afterwards.</para>
 /// </summary>
 public abstract class JobChannel : IDisposable {
     private int m_disposed;
+    // The results published and not yet read or discarded, parked ones included.
+    private int m_held;
 
     private protected JobChannel(JobPool pool, string name, int capacity) {
         Pool = pool;
@@ -34,6 +38,16 @@ public abstract class JobChannel : IDisposable {
 
     internal JobPool Pool { get; }
     internal bool Disposed => (Volatile.Read(location: ref m_disposed) != 0);
+    // Whether the channel holds its capacity of results: its jobs that have not run wait (JobOwner.CandidateLocked).
+    internal bool Full => (Volatile.Read(location: ref m_held) >= Capacity);
+
+    // A result entered the channel or parked behind it.
+    private protected void Held() => _ = Interlocked.Increment(location: ref m_held);
+    // A result left the channel, read or discarded; the one that leaves room in a full channel wakes a worker for the jobs
+    // that waited on it.
+    private protected void Left() {
+        if (Interlocked.Decrement(location: ref m_held) == (Capacity - 1)) { Pool.WakeForRoom(); }
+    }
 
     /// <summary>Closes the channel: unregisters it from its pool and hands what it holds to its discard action, on the
     /// calling thread, its reader's. A job that settles afterwards with this channel goes to the discard action.</summary>
@@ -123,6 +137,7 @@ public sealed class JobChannel<TJob> : JobChannel where TJob : BackgroundJob {
             _ = Unpark();
         }
         result.Job.InChannel = false;
+        Left();
         return true;
     }
     /// <summary>Hands the channel's reading on: the next thread that reads it becomes its one reader. For a consumer whose
@@ -143,10 +158,14 @@ public sealed class JobChannel<TJob> : JobChannel where TJob : BackgroundJob {
         var result = new JobResult<TJob>(fault: fault, job: (TJob)job);
 
         lock (m_parkGate) {
-            if (!Disposed && (m_parkedCount == 0) && m_channel.Writer.TryWrite(item: result)) { return; }
+            if (!Disposed && (m_parkedCount == 0) && m_channel.Writer.TryWrite(item: result)) {
+                Held();
+                return;
+            }
             if (!Disposed) {
                 m_parked.Enqueue(item: result);
                 m_parkedCount++;
+                Held();
                 return;
             }
         }
@@ -175,6 +194,7 @@ public sealed class JobChannel<TJob> : JobChannel where TJob : BackgroundJob {
             if (result.Fault is { } fault) {
                 Report(channel: Name, error: fault.SourceException, what: "discarded a faulted job at settlement");
             }
+            Left();
             Discard(job: result.Job);
             discarded++;
         }

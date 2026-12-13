@@ -498,6 +498,8 @@ public sealed partial class JobPool {
         var step = JobStep.Done;
         ExceptionDispatchInfo? fault = null;
 
+        job.Ran = true;
+
         RunningRank = (rank + 1);
         try {
             step = job.RunUnit(unit: new JobUnit(job: job, pool: this, started: started));
