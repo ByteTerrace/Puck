@@ -4,6 +4,7 @@
         <IsAotCompatible>false</IsAotCompatible>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Shared substrate</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
     </PropertyGroup>
     <ItemGroup>
         <!-- Puck.Platform.Windows remains net11.0 (the same neutral TFM Puck.Platform uses) so CA1416's

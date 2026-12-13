@@ -1,3 +1,4 @@
+using Puck.Abstractions.Waiting;
 using Puck.Maths;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
@@ -44,6 +45,9 @@ namespace Puck.Platform.Windows;
 [SupportedOSPlatform("windows10.0.19041")]
 public sealed class Win32GraphicsCaptureFeed : INativeImageCaptureFeed {
     private const long DisposeTimeoutMilliseconds = 2000L;
+
+    private static readonly WaitReason CallbacksReason = new(Subsystem: "capture", WaitsFor: "a graphics capture feed's frame callbacks to drain");
+    private static readonly WaitReason StoppingReason = new(Subsystem: "capture", WaitsFor: "another dispose of a graphics capture feed to finish");
     private const int FramePoolBufferCount = 2;
     // MONITOR_DEFAULTTONEAREST: a window off every display is captured as the nearest one shows it.
     private const int MonitorDefaultToNearest = 2;
@@ -500,8 +504,12 @@ public sealed class Win32GraphicsCaptureFeed : INativeImageCaptureFeed {
     /// <inheritdoc/>
     public void Dispose() {
         lock (m_lifetimeGate) {
+            // Another dispose already stopping the feed is waited out in synchronous rounds through the door: its drain
+            // is bounded, so a round it outlasts is named rather than abandoned.
             while (m_state == Stopping) {
-                Monitor.Wait(obj: m_lifetimeGate);
+                if (HostWaits.OnCondition(deadline: WaitDeadline.Synchronous(), monitor: m_lifetimeGate, reason: in StoppingReason) == WaitOutcome.DeadlinePassed) {
+                    Abstractions.EngineDiagnostics.For(source: "Puck.Platform.Windows")?.WriteLine(value: $"[capture] a graphics capture feed's dispose has waited {WaitDeadline.SynchronousBudget.TotalSeconds:0} s for another dispose of it to finish; it waits on");
+                }
             }
 
             if (m_state == Stopped) {
@@ -521,20 +529,14 @@ public sealed class Win32GraphicsCaptureFeed : INativeImageCaptureFeed {
         var callbacksDrained = true;
 
         lock (m_lifetimeGate) {
-            var deadline = (Environment.TickCount64 + DisposeTimeoutMilliseconds);
+            // Through the door under one synchronous deadline: the dispose cannot resume a drain it gave up on.
+            var deadline = WaitDeadline.Synchronous(budget: TimeSpan.FromMilliseconds(value: DisposeTimeoutMilliseconds));
 
             while (m_activeCallbacks != 0) {
-                var remaining = (deadline - Environment.TickCount64);
-
-                if (remaining <= 0L) {
-                    callbacksDrained = false;
+                if (HostWaits.OnCondition(deadline: deadline, monitor: m_lifetimeGate, reason: in CallbacksReason) == WaitOutcome.DeadlinePassed) {
+                    callbacksDrained = (m_activeCallbacks == 0);
                     break;
                 }
-
-                Monitor.Wait(
-                    millisecondsTimeout: ((int)remaining),
-                    obj: m_lifetimeGate
-                );
             }
         }
 

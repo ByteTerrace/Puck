@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Puck.Abstractions.Waiting;
 using Puck.Commands;
 using Puck.Input.Devices;
 
@@ -127,6 +128,10 @@ public sealed class Win32XboxAcquisitionSource : IGamepadAcquisitionSource {
         var lastSlotChange = Stopwatch.GetTimestamp();  // the last time a slot opened or closed
         var nextBatteryPoll = 0L;
         using var timer = Win32HighResolutionWaitableTimer.TryCreate();
+        // The poll thread is the slots' consumer: between cycles it idles until the next is due, on the high-resolution
+        // timer where the system offers one, and ends the idle early when it is cancelled.
+        var consumer = HostWaits.ClaimConsumer(reason: in PollReason);
+        var cycleWait = ((timer is null) ? default : new TimerSlices(cancel: cancellationToken.WaitHandle, timer: timer));
 
         try {
             while (!cancellationToken.IsCancellationRequested) {
@@ -255,12 +260,9 @@ public sealed class Win32XboxAcquisitionSource : IGamepadAcquisitionSource {
                     var due = TimeSpan.FromSeconds(value: (remaining / ((double)Stopwatch.Frequency)));
 
                     if (timer is not null) {
-                        _ = timer.WaitOne(
-                            cancellationWaitHandle: cancellationToken.WaitHandle,
-                            dueTime: due
-                        );
+                        _ = HostWaits.Idle(consumer: consumer, slice: due, slices: ref cycleWait);
                     } else {
-                        _ = cancellationToken.WaitHandle.WaitOne(timeout: pollPeriod);
+                        _ = HostWaits.Idle(consumer: consumer, handle: cancellationToken.WaitHandle, timeout: pollPeriod);
                     }
                 }
             }
@@ -292,13 +294,25 @@ public sealed class Win32XboxAcquisitionSource : IGamepadAcquisitionSource {
         // Join the poll thread, whose finally disposes the GameInput haptics it solely owns. A thread that does not
         // stop in time may still be inside a native call and read the token afterwards, so its cancellation source is
         // left to finalization rather than disposed under it.
-        if (m_thread?.Join(millisecondsTimeout: DisposeJoinMilliseconds) == false) {
+        if (
+            (m_thread is { } thread) &&
+            (HostWaits.Join(deadline: WaitDeadline.Synchronous(budget: TimeSpan.FromMilliseconds(value: DisposeJoinMilliseconds)), reason: in JoinReason, thread: thread) == WaitOutcome.DeadlinePassed)
+        ) {
             m_diagnostics?.Invoke("[gamepad] XInput poll thread did not stop within its teardown bound; continuing shutdown");
 
             return;
         }
 
         m_cancellation.Dispose();
+    }
+
+    private static readonly WaitReason JoinReason = new(Subsystem: "input", WaitsFor: "the XInput poll thread to stop");
+    private static readonly WaitReason PollReason = new(Subsystem: "input", WaitsFor: "the next XInput poll cycle");
+
+    // One idle between poll cycles on the high-resolution timer, for the wait door: a slice is the time to the next
+    // cycle, and the idle ends early, answering that it ended, when the poll is cancelled.
+    private readonly struct TimerSlices(Win32HighResolutionWaitableTimer timer, WaitHandle cancel) : IWaitSlices {
+        public bool WaitSlice(TimeSpan slice) => !timer.WaitOne(cancellationWaitHandle: cancel, dueTime: slice);
     }
     /// <inheritdoc />
     public void Start(IGamepadConnectionRegistry registry) {

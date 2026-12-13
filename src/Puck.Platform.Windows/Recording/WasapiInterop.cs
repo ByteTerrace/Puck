@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Puck.Abstractions.Waiting;
 
 namespace Puck.Platform.Windows.Recording;
 
@@ -60,6 +61,20 @@ internal static class Wasapi {
     public static extern nint CreateEventW(nint lpEventAttributes, [MarshalAs(UnmanagedType.Bool)] bool bManualReset, [MarshalAs(UnmanagedType.Bool)] bool bInitialState, [MarshalAs(UnmanagedType.LPWStr)] string? lpName);
     [DllImport("Kernel32.dll", SetLastError = true)]
     public static extern uint WaitForSingleObject(nint hHandle, uint dwMilliseconds);
+    // WaitForSingleObject's answer when the object signaled.
+    public const uint WaitObject0 = 0U;
+
+    /// <summary>A stream's event wait for the wait door, a slice at a time: the device sets the event when its buffer has
+    /// room (render) or holds a packet (capture). The audio thread is the event's consumer, so it waits each slice
+    /// through <c>HostWaits.Idle</c>, and the slice bounds how soon it reads its stop.</summary>
+    /// <param name="handle">The stream's event handle.</param>
+    public readonly struct EventSlices(nint handle) : IWaitSlices {
+        /// <inheritdoc/>
+        public bool WaitSlice(TimeSpan slice) => (WaitForSingleObject(
+            dwMilliseconds: ((uint)Math.Min(val1: uint.MaxValue - 1U, val2: Math.Ceiling(a: slice.TotalMilliseconds))),
+            hHandle: handle
+        ) == WaitObject0);
+    }
     /// <summary>Creates the device enumerator, resolves the endpoint (by id when one is given, otherwise the default
     /// for the data flow), and activates its <see cref="IAudioClient"/>. The enumerator and device are released before
     /// returning; the caller owns the client.</summary>

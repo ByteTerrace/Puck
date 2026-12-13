@@ -1,4 +1,5 @@
 using Puck.Abstractions;
+using Puck.Abstractions.Waiting;
 using Puck.Commands;
 using Puck.Input.Hid;
 using Puck.Input.Output;
@@ -223,35 +224,45 @@ public sealed class GamepadDevice : IGamepadConnection {
         }
 
         using var timeout = new CancellationTokenSource(millisecondsDelay: DisposeOutputMilliseconds);
+        // Each final write waits through the door for what is left of the disposal's bound; a write that outlasts it
+        // ends the neutralizing, since the bound's cancellation has ended every write after it too.
+        var bound = WaitDeadline.Synchronous(budget: TimeSpan.FromMilliseconds(value: DisposeOutputMilliseconds));
 
         try {
             if (
                 (m_parser is IRumbleParser rumbleParser) &&
-                (m_rumbleActive || RumbleSent)
-            ) {
-                _ = WriteRumbleAsync(
+                (m_rumbleActive || RumbleSent) &&
+                (HostWaits.Wait(deadline: bound, reason: in NeutralizeReason, task: WriteRumbleAsync(
                     cancellationToken: timeout.Token,
                     left: HdRumbleSide.Rest,
                     parser: rumbleParser,
                     right: HdRumbleSide.Rest,
                     timestamp: m_time.GetTimestamp()
-                ).AsTask().Wait(millisecondsTimeout: DisposeOutputMilliseconds);
+                ).AsTask()) == WaitOutcome.DeadlinePassed)
+            ) {
+                // The pad may be wedged; there is nothing left to stop in time.
+                return;
             }
 
             if (
                 (m_parser is ITriggerEffectParser triggerParser) &&
-                m_triggerEffectApplied
-            ) {
-                _ = triggerParser.SetTriggerEffectAsync(
+                m_triggerEffectApplied &&
+                (HostWaits.Wait(deadline: bound, reason: in NeutralizeReason, task: triggerParser.SetTriggerEffectAsync(
                     cancellationToken: timeout.Token,
                     left: TriggerEffectSpec.Off,
                     right: TriggerEffectSpec.Off
-                ).AsTask().Wait(millisecondsTimeout: DisposeOutputMilliseconds);
+                ).AsTask()) == WaitOutcome.DeadlinePassed)
+            ) {
+                // As above: the bound has passed.
+                return;
             }
         } catch (Exception exception) when ((exception is AggregateException or IOException or OperationCanceledException or ObjectDisposedException)) {
             // The pad may already be gone; there is nothing left to stop.
         }
     }
+
+    private static readonly WaitReason JoinReason = new(Subsystem: "input", WaitsFor: "a gamepad's I/O loop to stop");
+    private static readonly WaitReason NeutralizeReason = new(Subsystem: "input", WaitsFor: "a released gamepad's final neutral write");
     // The earliest instant rumble work falls due: a duration's expiry, a held update's write, or a refresh.
     private long NextRumbleDeadline() {
         var deadline = (m_rumbleActive
@@ -798,7 +809,9 @@ public sealed class GamepadDevice : IGamepadConnection {
             timeProvider: m_time
         );
 
-        _ = Task.WaitAny(tasks: [deadline, loop]);
+        // The join's bound runs on the device's own clock, so the door settles the first of the loop's end and that
+        // deadline, which always comes.
+        HostWaits.Settle(reason: in JoinReason, source: "Puck.Input", task: Task.WhenAny(task1: deadline, task2: loop));
         joined.Cancel();
 
         return loop.IsCompleted;

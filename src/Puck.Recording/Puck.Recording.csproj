@@ -7,6 +7,7 @@
         <PackageTags>av1;capture;matroska;opus;recording;webm</PackageTags>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Engine services</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
         <RootNamespace>Puck.Recording</RootNamespace>
     </PropertyGroup>
     <ItemGroup>

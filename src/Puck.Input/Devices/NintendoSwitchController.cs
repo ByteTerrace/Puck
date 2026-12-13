@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Numerics;
 using Puck.Abstractions;
+using Puck.Abstractions.Waiting;
 using Puck.Input.Hid;
 using Puck.Input.Output;
 
@@ -930,12 +931,15 @@ public sealed class NintendoSwitchController : IGamepadParser, IRumbleParser, IL
         m_homeLedPending = false;
         m_imuReenablePending = false;
 
-        try {
-            _ = FlushOutputAsync(cancellationToken: CancellationToken.None).AsTask().Wait(millisecondsTimeout: 100);
-        } catch (AggregateException) {
-            // The pad may already be gone; there is nothing left to stop.
+        // A best-effort last write through the door, bounded at a tenth of a second; a write that fails or outlasts the
+        // bound means the pad is already gone or wedged, and there is nothing left to stop.
+        if (HostWaits.Wait(deadline: WaitDeadline.Synchronous(budget: FinalFlushBound), reason: in FinalFlushReason, task: FlushOutputAsync(cancellationToken: CancellationToken.None).AsTask()) == WaitOutcome.DeadlinePassed) {
+            return;
         }
     }
+
+    private static readonly TimeSpan FinalFlushBound = TimeSpan.FromMilliseconds(value: 100);
+    private static readonly WaitReason FinalFlushReason = new(Subsystem: "input", WaitsFor: "a released Switch controller's final output");
     /// <inheritdoc />
     /// <remarks>Flushes held output once its spacing passes, re-enables a silent IMU every three seconds, and on USB
     /// resends the HID-only command when reports stop for 100 ms (SDL), since another driver such as Steam can

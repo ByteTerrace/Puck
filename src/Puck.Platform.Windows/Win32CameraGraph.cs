@@ -1,6 +1,7 @@
 using System.Runtime.Versioning;
 
 using Puck.Abstractions;
+using Puck.Abstractions.Waiting;
 
 namespace Puck.Platform.Windows;
 
@@ -13,6 +14,9 @@ namespace Puck.Platform.Windows;
 [SupportedOSPlatform("windows")]
 internal abstract class Win32CameraGraph<TStream> : ICameraGraph<TStream> where TStream : class, ICameraStream {
     private const int StopTimeoutMilliseconds = 2000;
+
+    private static readonly WaitReason ReadyReason = new(Subsystem: "camera", WaitsFor: "a camera graph's worker to negotiate its streams");
+    private static readonly WaitReason StopReason = new(Subsystem: "camera", WaitsFor: "a camera graph's worker to stop");
 
     private readonly TaskCompletionSource<string?> m_ready = new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -58,8 +62,9 @@ internal abstract class Win32CameraGraph<TStream> : ICameraGraph<TStream> where 
         m_thread.SetApartmentState(state: ApartmentState.MTA);
         m_thread.Start();
 
-        var failure = (m_ready.Task.Wait(millisecondsTimeout: readyTimeoutMilliseconds)
-            ? m_ready.Task.Result
+        // The worker's negotiation through the door under the open's ready budget; one that outlasts it stops the worker.
+        var failure = (((HostWaits.Wait(deadline: WaitDeadline.Synchronous(budget: TimeSpan.FromMilliseconds(value: readyTimeoutMilliseconds)), reason: in ReadyReason, task: m_ready.Task) == WaitOutcome.Completed) && (m_ready.Task is { IsCompleted: true } ready))
+            ? ready.Result
             : readyTimeoutMessage
         );
 
@@ -81,7 +86,7 @@ internal abstract class Win32CameraGraph<TStream> : ICameraGraph<TStream> where 
 
         if (
             (m_thread is { } thread) &&
-            !thread.Join(millisecondsTimeout: StopTimeoutMilliseconds)
+            (HostWaits.Join(deadline: WaitDeadline.Synchronous(budget: TimeSpan.FromMilliseconds(value: StopTimeoutMilliseconds)), reason: in StopReason, thread: thread) == WaitOutcome.DeadlinePassed)
         ) {
             EngineDiagnostics.For(source: "Puck.Platform.Windows")?.WriteLine(value: $"[camera] '{Name}' did not stop within {StopTimeoutMilliseconds} ms; its worker retains its native resources until the driver call returns.");
         }

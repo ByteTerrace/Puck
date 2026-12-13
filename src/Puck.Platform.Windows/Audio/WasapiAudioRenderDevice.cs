@@ -1,5 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Puck.Abstractions;
+using Puck.Abstractions.Waiting;
 using Puck.Platform.Audio;
 using Puck.Platform.Windows.Recording;
 
@@ -49,7 +51,12 @@ internal sealed class WasapiAudioRenderDeviceFactory : IAudioRenderDeviceFactory
 internal sealed class WasapiAudioRenderDevice : IAudioRenderDevice {
     // The event wait's watchdog, matching the capture source's value: the pump re-checks the stop flag at least
     // this often even if the endpoint stops signaling, bounding both dispose latency and a wedged-driver hang.
-    private const uint EventTimeoutMilliseconds = 100;
+    private static readonly TimeSpan EventTimeout = TimeSpan.FromMilliseconds(value: 100);
+    // The longest a dispose, or a failed initialization, waits for the render thread to leave.
+    private static readonly TimeSpan JoinBudget = TimeSpan.FromSeconds(value: 2);
+    private static readonly WaitReason BufferReason = new(Subsystem: "audio", WaitsFor: "the render endpoint's buffer event");
+    private static readonly WaitReason InitReason = new(Subsystem: "audio", WaitsFor: "the render thread to initialize its endpoint");
+    private static readonly WaitReason JoinReason = new(Subsystem: "audio", WaitsFor: "the render thread to stop");
 
     private readonly AudioRenderFill m_fill;
     private readonly ManualResetEventSlim m_initDone = new(initialState: false);
@@ -77,11 +84,13 @@ internal sealed class WasapiAudioRenderDevice : IAudioRenderDevice {
         };
         m_thread.SetApartmentState(state: ApartmentState.MTA);
         m_thread.Start();
-        m_initDone.Wait();
+        // The endpoint's initialization is this open's own work on the render thread, which sets the handshake however
+        // it ends: it settles through the door.
+        HostWaits.Settle(reason: in InitReason, signal: m_initDone, source: "Puck.Platform.Windows");
 
         if (!m_initOk) {
             m_stop = true;
-            m_thread.Join(millisecondsTimeout: 2000);
+            Join();
 
             throw new COMException(
                 errorCode: m_initHResult,
@@ -109,11 +118,19 @@ internal sealed class WasapiAudioRenderDevice : IAudioRenderDevice {
 
         m_disposed = true;
         m_stop = true;
-        m_thread.Join(millisecondsTimeout: 2000);
+        Join();
         m_initDone.Dispose();
 
         if (m_eventHandle != 0) {
             _ = Wasapi.CloseHandle(hObject: m_eventHandle);
+        }
+    }
+
+    // Joins the render thread, already told to stop, under the join budget; one that outlasts it is left to finish the
+    // native call it is in, and named.
+    private void Join() {
+        if (HostWaits.Join(deadline: WaitDeadline.Synchronous(budget: JoinBudget), reason: in JoinReason, thread: m_thread) == WaitOutcome.DeadlinePassed) {
+            EngineDiagnostics.For(source: "Puck.Platform.Windows")?.WriteLine(value: $"[audio: the render thread did not stop within {JoinBudget.TotalSeconds:0} s; it is left to finish its native call]");
         }
     }
 
@@ -253,11 +270,13 @@ internal sealed class WasapiAudioRenderDevice : IAudioRenderDevice {
             return;
         }
 
+        // The render thread is its endpoint's consumer: it idles on the buffer event a watchdog slice at a time, and a
+        // slice that passes with no event only re-reads the stop flag and the buffer.
+        var consumer = HostWaits.ClaimConsumer(reason: in BufferReason);
+        var bufferEvent = new Wasapi.EventSlices(handle: m_eventHandle);
+
         while (!m_stop) {
-            _ = Wasapi.WaitForSingleObject(
-                dwMilliseconds: EventTimeoutMilliseconds,
-                hHandle: m_eventHandle
-            );
+            _ = HostWaits.Idle(consumer: consumer, slice: EventTimeout, slices: ref bufferEvent);
 
             if (
                 m_stop ||

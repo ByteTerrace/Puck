@@ -8,6 +8,7 @@
         <PackageTags>controllers;gamepad;hid;input;motion-fusion;simulation</PackageTags>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Shared substrate</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
         <RootNamespace>Puck.Input</RootNamespace>
     </PropertyGroup>
     <ItemGroup>
