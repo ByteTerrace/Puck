@@ -35,14 +35,50 @@ public static class FixedConvexContact {
         (((FixedQ3232.FromFixedQ4816(value: a.X) * FixedQ3232.FromFixedQ4816(value: b.X)) +
         (FixedQ3232.FromFixedQ4816(value: a.Y) * FixedQ3232.FromFixedQ4816(value: b.Y))) +
         (FixedQ3232.FromFixedQ4816(value: a.Z) * FixedQ3232.FromFixedQ4816(value: b.Z)));
-    private static Vertex Support(in FixedStaticCollider collider, FixedVector3 position, in FixedQuaternion orientation,
-        in FixedBodyColliderVolume volume, FixedQ4816 skin, FixedVector3 direction, ref int supportQueries) {
-        supportQueries++;
-        var unit = direction.Normalize();
-        var a = FixedConvexGeometry.Support(collider: in collider, direction: unit);
-        var b = ((position + orientation.Rotate(vector: FixedRigidWitness.LocalSupportPoint(volume, orientation.RotateInverse(vector: -unit)))) - (unit * skin));
+    private interface ISupportMap {
+        FixedVector3 InitialDirection { get; }
+        Vertex Sample(FixedVector3 direction, ref int supportQueries);
+    }
 
-        return new Vertex(A: a, B: b);
+    private readonly struct StaticBodyMap(
+        FixedStaticCollider collider,
+        FixedVector3 position,
+        FixedQuaternion orientation,
+        FixedBodyColliderVolume volume,
+        FixedQ4816 skin
+    ) : ISupportMap {
+        public FixedVector3 InitialDirection => ((position == FixedVector3.Zero) ? FixedVector3.UnitX : position);
+
+        public Vertex Sample(FixedVector3 direction, ref int supportQueries) {
+            supportQueries++;
+            var unit = direction.Normalize();
+            var a = FixedConvexGeometry.Support(collider: in collider, direction: unit);
+            var b = ((position + orientation.Rotate(vector: FixedRigidWitness.LocalSupportPoint(volume, orientation.RotateInverse(vector: -unit)))) - (unit * skin));
+
+            return new Vertex(A: a, B: b);
+        }
+    }
+
+    private readonly struct BodyPairMap(
+        FixedVector3 leftPosition,
+        FixedQuaternion leftOrientation,
+        FixedBodyColliderVolume left,
+        FixedVector3 rightPosition,
+        FixedQuaternion rightOrientation,
+        FixedBodyColliderVolume right,
+        FixedQ4816 margin,
+        FixedVector3 initialDirection
+    ) : ISupportMap {
+        public FixedVector3 InitialDirection => initialDirection;
+
+        public Vertex Sample(FixedVector3 direction, ref int supportQueries) {
+            supportQueries++;
+            var unit = direction.Normalize();
+            var a = (rightPosition + rightOrientation.Rotate(vector: FixedRigidWitness.LocalSupportPoint(volume: right, localDirection: rightOrientation.RotateInverse(vector: unit))));
+            var b = ((leftPosition + leftOrientation.Rotate(vector: FixedRigidWitness.LocalSupportPoint(volume: left, localDirection: leftOrientation.RotateInverse(vector: -unit)))) - (unit * margin));
+
+            return new Vertex(A: a, B: b);
+        }
     }
     // Closest point of every proper simplex feature; a tetrahedron containing the origin is the sole interior case.
     private static FixedVector3 Reduce(Span<Vertex> simplex, ref int count, out FixedVector3 witness, out bool inside, out FixedVector3 direction) {
@@ -137,19 +173,19 @@ public static class FixedConvexContact {
 
     // separatedEarly ends the descent once a support plane proves the origin lies outside the difference by more than
     // SeparationMargin: a contact query needs only that verdict, while a nearest-point query needs the converged delta.
-    private static bool Distance(in FixedStaticCollider collider, FixedVector3 position, in FixedQuaternion orientation,
-        in FixedBodyColliderVolume volume, FixedQ4816 skin, Span<Vertex> simplex, out int count,
-        out FixedVector3 delta, out FixedVector3 witness, ref int supportQueries, bool separatedEarly = false) {
+    private static bool Distance<TMap>(in TMap map, Span<Vertex> simplex, out int count,
+        out FixedVector3 delta, out FixedVector3 witness, ref int supportQueries, bool separatedEarly = false)
+        where TMap : struct, ISupportMap {
         count = 1;
-        var direction = ((position == FixedVector3.Zero) ? FixedVector3.UnitX : position);
+        var direction = map.InitialDirection;
 
-        simplex[0] = Support(collider: in collider, direction: direction, orientation: in orientation, position: position, skin: skin, supportQueries: ref supportQueries, volume: in volume);
+        simplex[0] = map.Sample(direction: direction, supportQueries: ref supportQueries);
         delta = simplex[0].Delta;
         direction = -delta.Normalize();
         witness = simplex[0].A;
         for (var iteration = 0; (iteration < 64); iteration++) {
             if (delta.Length <= Tolerance) { return true; }
-            var next = Support(collider: in collider, direction: direction, orientation: in orientation, position: position, skin: skin, supportQueries: ref supportQueries, volume: in volume);
+            var next = map.Sample(direction: direction, supportQueries: ref supportQueries);
 
             // Every point of the difference lies at or below its support along direction, so a support behind the
             // origin bounds the separation from below, and no later simplex can come within tolerance of it.
@@ -197,8 +233,8 @@ public static class FixedConvexContact {
     // The polytope's buffers (some 24 KB) are read only below their counts, so they skip the zero fill every query
     // would otherwise pay.
     [System.Runtime.CompilerServices.SkipLocalsInit]
-    private static bool Penetration(in FixedStaticCollider collider, FixedVector3 position, in FixedQuaternion orientation,
-        in FixedBodyColliderVolume volume, FixedQ4816 skin, ReadOnlySpan<Vertex> simplex, out FixedContactPush push, ref int supportQueries) {
+    private static bool Penetration<TMap>(in TMap map, ReadOnlySpan<Vertex> simplex, out FixedContactPush push, ref int supportQueries)
+        where TMap : struct, ISupportMap {
         Span<Vertex> vertices = stackalloc Vertex[128];
         var count = simplex.Length;
 
@@ -212,14 +248,14 @@ public static class FixedConvexContact {
             var perpendicular = FixedVector3.Cross(left: axis, right: FixedVector3.UnitX).Normalize();
 
             if (perpendicular == FixedVector3.Zero) { perpendicular = FixedVector3.Cross(left: axis, right: FixedVector3.UnitY).Normalize(); }
-            var vertex = Support(collider: in collider, direction: perpendicular, orientation: in orientation, position: position, skin: skin, supportQueries: ref supportQueries, volume: in volume);
+            var vertex = map.Sample(direction: perpendicular, supportQueries: ref supportQueries);
 
             if (FixedVector3.Dot(left: perpendicular, right: vertex.Delta) <= Tolerance) { push = default; return false; }
             vertices[count++] = vertex;
         }
         if (count == 3) {
             var normal = Normal(a: vertices[0].Delta, b: vertices[1].Delta, c: vertices[2].Delta);
-            var vertex = Support(collider: in collider, direction: normal, orientation: in orientation, position: position, skin: skin, supportQueries: ref supportQueries, volume: in volume);
+            var vertex = map.Sample(direction: normal, supportQueries: ref supportQueries);
 
             if ((normal == FixedVector3.Zero) || (FixedVector3.Dot(left: normal, right: vertex.Delta) <= Tolerance)) { push = default; return false; }
             vertices[count++] = vertex;
@@ -237,7 +273,7 @@ public static class FixedConvexContact {
         for (var iteration = 0; ((iteration < 96) && (count < vertices.Length)); iteration++) {
             best = faces[0];
             for (var i = 1; (i < faceCount); i++) { if (faces[i].Distance < best.Distance) { best = faces[i]; } }
-            var vertex = Support(in collider, position, in orientation, in volume, skin, best.Normal, ref supportQueries);
+            var vertex = map.Sample(direction: best.Normal, supportQueries: ref supportQueries);
             var depth = FixedVector3.Dot(left: best.Normal, right: vertex.Delta);
 
             if (depth <= Tolerance) { push = default; return false; }
@@ -264,7 +300,7 @@ public static class FixedConvexContact {
             }
             count++;
         }
-        var final = Support(in collider, position, in orientation, in volume, skin, best.Normal, ref supportQueries);
+        var final = map.Sample(direction: best.Normal, supportQueries: ref supportQueries);
         var penetration = FixedVector3.Dot(left: best.Normal, right: final.Delta);
 
         push = new FixedContactPush(best.Normal, penetration, FixedRoundedBoxContact.IsEdge(delta: best.Normal));
@@ -314,9 +350,10 @@ public static class FixedConvexContact {
             push = default; return false;
         }
         Span<Vertex> simplex = stackalloc Vertex[4];
+        var map = new StaticBodyMap(collider: collider, position: localPosition, orientation: localOrientation, volume: volume, skin: skin);
 
-        if (!Distance(collider: in collider, count: out var count, delta: out _, orientation: in localOrientation, position: localPosition, separatedEarly: true, simplex: simplex, skin: skin, supportQueries: ref supportQueries, volume: in volume, witness: out _) ||
-            !Penetration(in collider, localPosition, in localOrientation, in volume, skin, simplex[..count], out push, ref supportQueries)) {
+        if (!Distance(map: in map, simplex: simplex, count: out var count, delta: out _, witness: out _, supportQueries: ref supportQueries, separatedEarly: true) ||
+            !Penetration(map: in map, simplex: simplex[..count], push: out push, supportQueries: ref supportQueries)) {
             push = default; return false;
         }
         // Recover exact face normals from the analytic vocabulary after EPA. In particular, a microscopic
@@ -333,7 +370,7 @@ public static class FixedConvexContact {
                         Z: (FixedQ4816.FromInteger(value: z) * ((axes == 3) ? rootTwo : FixedQ4816.One))).Normalize();
 
                     if (FixedVector3.Dot(left: normal, right: push.Normal) < FixedQ4816.FromDouble(value: 0.95)) { continue; }
-                    var vertex = Support(collider: in collider, direction: normal, orientation: in localOrientation, position: localPosition, skin: skin, supportQueries: ref supportQueries, volume: in volume);
+                    var vertex = map.Sample(direction: normal, supportQueries: ref supportQueries);
                     var depth = FixedVector3.Dot(left: normal, right: vertex.Delta);
 
                     if (depth <= push.Penetration) { push = new FixedContactPush(IsEdge: (axes > 1), Normal: normal, Penetration: depth); }
@@ -342,6 +379,60 @@ public static class FixedConvexContact {
         }
         push = push with { Normal = rotation.Rotate(vector: push.Normal) };
         return (push.Penetration > FixedQ4816.Zero);
+    }
+
+    /// <summary>Queries an exact dynamic volume-pair contact and returns the correction vector moving
+    /// <paramref name="left"/> away from <paramref name="right"/>.</summary>
+    public static bool TryVolumePush(
+        FixedVector3 leftPosition,
+        in FixedQuaternion leftOrientation,
+        in FixedBodyColliderVolume left,
+        FixedVector3 rightPosition,
+        in FixedQuaternion rightOrientation,
+        in FixedBodyColliderVolume right,
+        FixedQ4816 margin,
+        out FixedVector3 correction
+    ) {
+        var leftBounds = FixedColliderBounds.WorldBounds(orientation: in leftOrientation, position: leftPosition, volume: in left);
+        var rightBounds = FixedColliderBounds.WorldBounds(orientation: in rightOrientation, position: rightPosition, volume: in right);
+
+        if (((leftBounds.Maximum.X + margin) < rightBounds.Minimum.X) ||
+            ((rightBounds.Maximum.X + margin) < leftBounds.Minimum.X) ||
+            ((leftBounds.Maximum.Y + margin) < rightBounds.Minimum.Y) ||
+            ((rightBounds.Maximum.Y + margin) < leftBounds.Minimum.Y) ||
+            ((leftBounds.Maximum.Z + margin) < rightBounds.Minimum.Z) ||
+            ((rightBounds.Maximum.Z + margin) < leftBounds.Minimum.Z)) {
+            correction = FixedVector3.Zero;
+            return false;
+        }
+
+        var initialDirection = (leftBounds.Center - rightBounds.Center);
+
+        if (initialDirection == FixedVector3.Zero) {
+            initialDirection = FixedVector3.UnitX;
+        }
+
+        var supportQueries = 0;
+        var map = new BodyPairMap(
+            leftPosition: leftPosition,
+            leftOrientation: leftOrientation,
+            left: left,
+            rightPosition: rightPosition,
+            rightOrientation: rightOrientation,
+            right: right,
+            margin: margin,
+            initialDirection: initialDirection
+        );
+        Span<Vertex> simplex = stackalloc Vertex[4];
+
+        if (!Distance(map: in map, simplex: simplex, count: out var count, delta: out _, witness: out _, supportQueries: ref supportQueries, separatedEarly: true) ||
+            !Penetration(map: in map, simplex: simplex[..count], push: out var push, supportQueries: ref supportQueries)) {
+            correction = FixedVector3.Zero;
+            return false;
+        }
+
+        correction = (push.Normal * push.Penetration);
+        return true;
     }
 
     // A ball against a collider whose field is its true signed distance (FixedStaticCollider.MeasuresDistance): the push
@@ -383,11 +474,11 @@ public static class FixedConvexContact {
         var identity = FixedQuaternion.Identity;
         var supportQueries = 0;
         Span<Vertex> simplex = stackalloc Vertex[4];
-        var inside = Distance(in collider, local, in identity, in pointVolume, FixedQ4816.Zero,
-            simplex, out var count, out var delta, out var point, ref supportQueries);
+        var map = new StaticBodyMap(collider: collider, position: local, orientation: identity, volume: pointVolume, skin: FixedQ4816.Zero);
+        var inside = Distance(map: in map, simplex: simplex, count: out var count, delta: out var delta, witness: out var point, supportQueries: ref supportQueries);
         FixedVector3 normal;
 
-        if (inside && Penetration(in collider, local, in identity, in pointVolume, FixedQ4816.Zero, simplex[..count], out var push, ref supportQueries)) {
+        if (inside && Penetration(map: in map, simplex: simplex[..count], push: out var push, supportQueries: ref supportQueries)) {
             normal = push.Normal;
             point = (local + (normal * push.Penetration));
         } else {

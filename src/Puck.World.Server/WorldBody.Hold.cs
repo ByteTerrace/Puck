@@ -62,7 +62,9 @@ public sealed partial class WorldBody {
         }
     }
     private FixedQ4816 HoldStandoff => ((m_collider is { Volumes.Length: > 0 } collider)
-        ? (collider.Volumes[0].Radius * PoseSection.Scale)
+        ? (((collider.Volumes[0].Kind == FixedBodyColliderKind.Polyhedron)
+            ? FixedColliderBounds.MinimumSupportRadius(in collider.Volumes[0])
+            : collider.Volumes[0].Radius) * PoseSection.Scale)
         : FixedQ4816.Zero
     );
     // The middle of the collider, which stands along the body's own up: on a round world that is the radius through

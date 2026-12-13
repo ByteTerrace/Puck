@@ -6,7 +6,7 @@ namespace Puck.Physics;
 /// <summary>Deterministic compound convex-body overlap and depenetration geometry.</summary>
 public static class FixedDynamicBodyContacts {
     private static bool IsSupported(FixedBodyColliderKind kind) =>
-        (kind is FixedBodyColliderKind.Sphere or FixedBodyColliderKind.Capsule or FixedBodyColliderKind.Box or FixedBodyColliderKind.Ellipsoid);
+        (kind is FixedBodyColliderKind.Sphere or FixedBodyColliderKind.Capsule or FixedBodyColliderKind.Box or FixedBodyColliderKind.Ellipsoid or FixedBodyColliderKind.Polyhedron);
     private static bool TryVolumeCorrection(
         FixedVector3 leftPosition,
         FixedQuaternion leftOrientation,
@@ -42,6 +42,19 @@ public static class FixedDynamicBodyContacts {
 
             correction = (found ? (ellipsoidPush.Normal * (ellipsoidIsLeft ? -ellipsoidPush.Penetration : ellipsoidPush.Penetration)) : FixedVector3.Zero);
             return found;
+        }
+
+        if ((left.Kind == FixedBodyColliderKind.Polyhedron) || (right.Kind == FixedBodyColliderKind.Polyhedron)) {
+            return FixedConvexContact.TryVolumePush(
+                leftPosition: leftPosition,
+                leftOrientation: in leftOrientation,
+                left: in left,
+                rightPosition: rightPosition,
+                rightOrientation: in rightOrientation,
+                right: in right,
+                margin: margin,
+                correction: out correction
+            );
         }
 
         if (
@@ -131,6 +144,7 @@ public static class FixedDynamicBodyContacts {
                 FixedBodyColliderKind.Box => (volume.Center.Length + volume.HalfExtents.Length),
                 FixedBodyColliderKind.Ellipsoid => (volume.Center.Length + FixedQ4816.Max(x: volume.HalfExtents.X,
                     y: FixedQ4816.Max(x: volume.HalfExtents.Y, y: volume.HalfExtents.Z))),
+                FixedBodyColliderKind.Polyhedron => (volume.Center.Length + volume.HalfExtents.X),
                 _ => throw new InvalidOperationException(message: $"Unknown body collider kind {volume.Kind}."),
             };
 

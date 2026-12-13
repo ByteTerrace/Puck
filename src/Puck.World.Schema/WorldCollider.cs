@@ -372,6 +372,20 @@ public readonly struct FixedWorldCollider : IEquatable<FixedWorldCollider> {
                                     center: copy.Center,
                                     radius: (FixedQ4816.FromDouble(value: sphere.HalfExtents.X) * copy.UniformScale)
                                 ));
+                            } else if (
+                                (copy.Shape.Type == SdfSolidPrimitive.Polyhedron) &&
+                                (copy.UniformScale > FixedQ4816.Zero)
+                            ) {
+                                var radius = (FixedQ4816.FromDouble(value: SdfSolidGeometry.PolyhedronRadius) * copy.UniformScale);
+                                var rounding = (FixedQ4816.FromDouble(value: (copy.Shape.Rounding ?? 0f)) * copy.StampScale);
+
+                                volumes.Add(item: FixedBodyColliderVolume.Polyhedron(
+                                    center: copy.Center,
+                                    radius: radius,
+                                    rotation: copy.Rotation,
+                                    rounding: rounding,
+                                    solid: ((byte)(copy.Shape.Polyhedron ?? SdfPolyhedron.Tetrahedron))
+                                ));
                             } else if ((copy.Shape.Type is SdfSolidPrimitive.Sphere or SdfSolidPrimitive.Ellipsoid) || ((copy.Shape.Type == SdfSolidPrimitive.Superellipsoid) &&
                                 (ShapeDocument.EffectiveExponent(exponent: copy.Shape.Exponent) == SdfProgramBuilder.MinSuperellipsoidExponent))) {
                                 volumes.Add(item: new FixedBodyColliderVolume(Kind: FixedBodyColliderKind.Ellipsoid,

@@ -218,6 +218,7 @@ public sealed class FixedFieldContactSolver(
                     break;
                 case FixedBodyColliderKind.Box:
                 case FixedBodyColliderKind.Ellipsoid:
+                case FixedBodyColliderKind.Polyhedron:
                     refusal = Core(
                         certified: certified,
                         delta: in delta,

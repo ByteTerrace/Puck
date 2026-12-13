@@ -250,6 +250,35 @@ public readonly record struct FixedWorldRigid(
                         y: FixedQ4816.Max(x: volume.HalfExtents.Y, y: volume.HalfExtents.Z)) : volume.HalfExtents.Length);
                     break;
                 }
+            case FixedBodyColliderKind.Polyhedron: {
+                    // Sharp polyhedron mass and isotropic inertia at unit density (edge rounding is omitted from inertia).
+                    var radiusDouble = (double)volume.HalfExtents.X;
+                    var unitVolume = (FixedPolyhedra.VolumeCoefficient(solid: volume.Solid) * ((radiusDouble * radiusDouble) * radiusDouble));
+                    var unitInertia = ((FixedPolyhedra.InertiaCoefficient(solid: volume.Solid) * unitVolume) * (radiusDouble * radiusDouble));
+                    var unitMassDouble = (unitVolume * (1L << MassFractionBitCount));
+                    unitInertiaFractionBits = 48;
+                    var unitInertiaDouble = (unitInertia * (1L << 48));
+
+                    if (
+                        !double.IsFinite(d: unitMassDouble) ||
+                        !double.IsFinite(d: unitInertiaDouble) ||
+                        (unitMassDouble < 1.0) ||
+                        (unitInertiaDouble < 1.0) ||
+                        (unitMassDouble >= long.MaxValue) ||
+                        (unitInertiaDouble >= long.MaxValue)
+                    ) {
+                        reason = "A rigid polyhedron's mass properties are not representable.";
+                        return false;
+                    }
+
+                    unitMass = (long)Math.Round(a: unitMassDouble);
+                    unitIxx = (long)Math.Round(a: unitInertiaDouble);
+                    unitIyy = unitIxx;
+                    unitIzz = unitIxx;
+                    centerOffset = volume.Center;
+                    boundingRadius = volume.HalfExtents.X;
+                    break;
+                }
             default:
                 reason = $"A rigid kit's collider kind '{volume.Kind}' has no closed-form mass properties.";
                 return false;

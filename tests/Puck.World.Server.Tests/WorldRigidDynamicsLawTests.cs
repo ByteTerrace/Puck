@@ -167,6 +167,94 @@ public sealed class WorldRigidDynamicsLawTests {
         };
     }
 
+    // A polyhedral die as a rigid body, its corners rounded by a twentieth of its radius. Uses a 2 mm contact skin so a
+    // 4 cm d4 (inradius 13.33 mm) exercises Inset without exceeding half its inradius, and FallingRigidBallDocument's
+    // 0.5 mm rolling-resistance lever so a 4 cm d20's gravity torque clears its +-3.4 degree edge balance onto a face.
+    private static WorldDefinition DieOnFloorDocument(SdfPolyhedron solid, float radius, float contactSkin = 0.002f, float rollingResistance = 0.0005f, bool field = true) {
+        var source = FallingRigidBallDocument();
+        var creation = CreationCanonicalizer.Canonicalize(document: new CreationDocument(
+            Schema: CreationDocument.CurrentSchema, Name: "die", Palette: null, Frames: null,
+            Shapes: [new ShapeDocument(Id: 0, Name: "die", Type: SdfSolidPrimitive.Polyhedron,
+                Position: Vector3.Zero, Rotation: Quaternion.Identity, Scale: new Vector3(value: radius),
+                Material: 0, Blend: SdfBlendOp.Union, Smooth: 0, Group: 0, Rounding: (radius * 0.05f), Polyhedron: solid)]), source: "die");
+
+        return source with {
+            CollisionRaw = source.Collision with {
+                ContactSkin = contactSkin,
+                Requirements = (field ? source.Collision.Requirements : []),
+            },
+            CreationsRaw = [.. source.Creations, new WorldPrototype(Id: "die", Document: creation.Document, HashRaw: creation.Hash)],
+            KitRowsRaw = [.. source.Kits.Select(selector: kit => kit with {
+                Collider = new WorldCollider.FromCreation(PrototypeId: "die"),
+                Rigid = kit.Rigid! with { Mass = 0.02f, Restitution = 0.2f, Friction = 0.6f, RollingResistance = rollingResistance },
+            })],
+        };
+    }
+
+    // A die dropped tilted tumbles and lies on a face: its centre rests its inradius above the floor (the floor's top is at
+    // 0.1). On an edge or a corner it would stand higher (at least 13% of its inradius for these solids), and a box sized
+    // to its corners, the collider it had before, at its whole radius.
+    [Theory]
+    [InlineData(SdfPolyhedron.Tetrahedron)]
+    [InlineData(SdfPolyhedron.Cube)]
+    [InlineData(SdfPolyhedron.Octahedron)]
+    [InlineData(SdfPolyhedron.Dodecahedron)]
+    [InlineData(SdfPolyhedron.Icosahedron)]
+    public void ADroppedDieRestsOnAFace(SdfPolyhedron solid) {
+        const float Radius = 0.04f;
+        using var fixture = Fixtures.FreshServer(definition: DieOnFloorDocument(radius: Radius, solid: solid));
+        var die = fixture.JoinSeat();
+
+        die.Pose(pitchRadians: 0.7f, rollRadians: 0.4f, x: 0, y: 0.2f, yawRadians: 0.3f, z: 0);
+        for (var tick = 0; ((tick < 3000) && !die.Resting); tick++) { fixture.Step(); }
+        Assert.True(condition: die.Resting, userMessage: $"position={die.FixedPosition} velocity={die.RigidVelocity} angular={die.RigidAngularVelocity}");
+
+        var height = ((double)die.FixedPosition.Y - 0.1);
+        var inradius = (SdfPolyhedra.Inradius(solid: solid) * Radius);
+
+        Assert.True(condition: (Math.Abs(value: (height - inradius)) < 0.001),
+            userMessage: $"{solid} rests {height:0.#####} m above the floor; its inradius is {inradius:0.#####} m.");
+    }
+
+    [Theory]
+    [InlineData(SdfPolyhedron.Cube)]
+    [InlineData(SdfPolyhedron.Icosahedron)]
+    public void ADroppedDieRestsOnAnAnalyticFloor(SdfPolyhedron solid) {
+        const float Radius = 0.04f;
+        using var fixture = Fixtures.FreshServer(definition: DieOnFloorDocument(radius: Radius, solid: solid, field: false));
+        var die = fixture.JoinSeat();
+
+        die.Pose(pitchRadians: 0.7f, rollRadians: 0.4f, x: 0, y: 0.2f, yawRadians: 0.3f, z: 0);
+        for (var tick = 0; ((tick < 3000) && !die.Resting); tick++) { fixture.Step(); }
+        Assert.True(condition: die.Resting, userMessage: $"position={die.FixedPosition} velocity={die.RigidVelocity} angular={die.RigidAngularVelocity}");
+
+        var height = ((double)die.FixedPosition.Y - 0.1);
+        var inradius = (SdfPolyhedra.Inradius(solid: solid) * Radius);
+
+        Assert.True(condition: (Math.Abs(value: (height - inradius)) < 0.001),
+            userMessage: $"{solid} (analytic floor) rests {height:0.#####} m above the floor; its inradius is {inradius:0.#####} m.");
+    }
+
+    [Theory]
+    [InlineData(SdfPolyhedron.Tetrahedron)]
+    [InlineData(SdfPolyhedron.Dodecahedron)]
+    [InlineData(SdfPolyhedron.Icosahedron)]
+    public void ADroppedLargerDieWithDefaultSkinRestsOnAFace(SdfPolyhedron solid) {
+        const float Radius = 0.15f;
+        using var fixture = Fixtures.FreshServer(definition: DieOnFloorDocument(radius: Radius, solid: solid, contactSkin: 0.02f, rollingResistance: 0.002f));
+        var die = fixture.JoinSeat();
+
+        die.Pose(pitchRadians: 0.7f, rollRadians: 0.4f, x: 0, y: 0.35f, yawRadians: 0.3f, z: 0);
+        for (var tick = 0; ((tick < 3000) && !die.Resting); tick++) { fixture.Step(); }
+        Assert.True(condition: die.Resting, userMessage: $"position={die.FixedPosition} velocity={die.RigidVelocity} angular={die.RigidAngularVelocity}");
+
+        var height = ((double)die.FixedPosition.Y - 0.1);
+        var inradius = (SdfPolyhedra.Inradius(solid: solid) * Radius);
+
+        Assert.True(condition: (Math.Abs(value: (height - inradius)) < 0.001),
+            userMessage: $"{solid} (R=0.15, skin=0.02) rests {height:0.#####} m above the floor; its inradius is {inradius:0.#####} m.");
+    }
+
     [Fact]
     public void ATiltedLensTipsBeforeItRests() {
         using var fixture = Fixtures.FreshServer(definition: LensOnFloorDocument());

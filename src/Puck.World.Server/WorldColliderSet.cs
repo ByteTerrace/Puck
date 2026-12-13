@@ -1716,6 +1716,12 @@ public sealed partial class WorldColliderSet : IContactField {
                         box = box.Enclose(point: a).Enclose(point: b).Enclose(other: FixedAabb.Around(center: a, radius: volume.Radius)).Enclose(other: FixedAabb.Around(center: b, radius: volume.Radius));
                         break;
                     }
+                case FixedBodyColliderKind.Polyhedron: {
+                        var center = (position + orientation.Rotate(vector: volume.Center));
+
+                        box = box.Enclose(other: FixedAabb.Around(center: center, radius: volume.HalfExtents.X));
+                        break;
+                    }
                 default: {
                         var center = (position + orientation.Rotate(vector: volume.Center));
                         var worldRot = (orientation * volume.Rotation);

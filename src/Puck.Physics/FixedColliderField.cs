@@ -674,7 +674,7 @@ public static class FixedFieldColliderContact {
     private static FixedFieldContact SolveVolume(ref Sampler sampler, in FixedStaticCollider collider, FixedVector3 position, in FixedQuaternion orientation, in FixedBodyColliderVolume volume, FixedQ4816 skin) {
         var worldCenter = (position + orientation.Rotate(vector: volume.Center));
         var center = ToLocal(collider: in collider, world: worldCenter);
-        var outer = (volume.HalfExtents.Length + skin);
+        var outer = (((volume.Kind == FixedBodyColliderKind.Polyhedron) ? volume.HalfExtents.X : volume.HalfExtents.Length) + skin);
 
         if (sampler.Clears(from: center, reach: outer, to: center)) {
             return default;
@@ -729,7 +729,7 @@ public static class FixedFieldColliderContact {
         var sampler = new Sampler(field: Field(collider: in collider), width: Tolerance);
         FixedFieldContact contact;
 
-        if (volume.Kind is FixedBodyColliderKind.Box or FixedBodyColliderKind.Ellipsoid) {
+        if (volume.Kind is FixedBodyColliderKind.Box or FixedBodyColliderKind.Ellipsoid or FixedBodyColliderKind.Polyhedron) {
             contact = SolveVolume(collider: in collider, orientation: in orientation, position: position, sampler: ref sampler, skin: skin, volume: in volume);
         } else {
             var (start, end) = FixedDynamicBodyContacts.Segment(orientation: orientation, position: position, volume: in volume);

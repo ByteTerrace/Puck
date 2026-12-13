@@ -115,6 +115,8 @@ public sealed class WorldCreationOccluders {
                         Shape = SdfOccluderShape.Box,
                     };
                 }
+            case FixedBodyColliderKind.Polyhedron:
+                return null;
             default:
                 return null;
         }

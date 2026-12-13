@@ -303,7 +303,8 @@ World rules keep world time, so they can resume a paused body. The [standard fie
 
 ## Contact and rigid-body kernels
 
-`FixedBodyColliderVolume` is the shared sphere/capsule/oriented-box vocabulary.
+`FixedBodyColliderVolume` is the shared sphere/capsule/oriented-box/ellipsoid/polyhedron vocabulary.
+For polyhedra (`FixedBodyColliderKind.Polyhedron`), `FixedPolyhedra` in `Puck.Maths` holds the single source of truth for all twelve `SdfPolyhedron` ordinals (unit circumradius vertices, sharp faces, piecewise-linear eroded regimes across `0..Inradius`, inradii, volume coefficients $c$ where $V = c \cdot R^3$, and isotropic inertia coefficients $k$ where $I = k \cdot m \cdot R^2$ — edge rounding is omitted from mass and inertia). `SdfPolyhedra` reads those same tables without duplicating them. Static colliders (`WorldColliderSet`) keep their existing bounding-box treatment and are not turned into convex polyhedra.
 `FixedOrientedBox` is the one owner of a box's geometry: its center, unit face
 axes and half-extents, with the projection radius, world-axis extent
 (`FixedColliderBounds.WorldBounds` reads it), box-local frame, closest point,
@@ -762,12 +763,13 @@ geometry query found into manifold candidates (`FixedTwoBodyContact`): a body
 against a surface takes every support point of its face toward the surface
 (`FixedRigidWitness.SupportManifold`: a box's four face corners named by corner,
 a capsule's two caps, an ellipsoid's support point and a ring of four tilted
-points), each with its own separation, so a lifted corner is a speculative
+points, a polyhedron's up to five evenly sampled eroded face vertices pushed
+along its cap direction by its core radius), each with its own separation, so a lifted corner is a speculative
 contact rather than a missing one; two boxes take the B face's corners clamped
 onto the A box; a curved body or a kinematic side takes one witness point. The
 substeps and passes re-derive every separation from the displacement the solve
 accumulated, so no geometry query runs inside the solve. A round side (a
-sphere, a capsule's cap) names its core radius on the candidate (`RadiusA`,
+sphere, a capsule's cap, or a polyhedron whose `CoreRadius` floors edge rounding at 2% of its circumradius so swept cores keep positive thickness; `Inset` shrinks rounding down to that floor before shrinking circumradius in proportion to inradius) names its core radius on the candidate (`RadiusA`,
 `RadiusB`, from `FixedRigidWitness.CoreRadius`), and the separation follows
 that core's centre (`FixedPairManifoldSlot.TrackedA`, `TrackedB`) rather than
 the material point at the contact, which rolling turns up off the surface: a

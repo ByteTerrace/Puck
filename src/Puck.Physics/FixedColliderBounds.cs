@@ -9,10 +9,13 @@ public static class FixedColliderBounds {
     /// <summary>The smallest support radius of a convex volume: its sphere/capsule radius or least box/ellipsoid half-extent.</summary>
     /// <param name="volume">The body's convex volume.</param>
     /// <returns>The least radius, before contact skin.</returns>
-    public static FixedQ4816 MinimumSupportRadius(in FixedBodyColliderVolume volume) =>
-        ((volume.Kind is FixedBodyColliderKind.Box or FixedBodyColliderKind.Ellipsoid)
-            ? FixedQ4816.Min(x: volume.HalfExtents.X, y: FixedQ4816.Min(x: volume.HalfExtents.Y, y: volume.HalfExtents.Z))
-            : volume.Radius);
+    public static FixedQ4816 MinimumSupportRadius(in FixedBodyColliderVolume volume) => volume.Kind switch {
+        FixedBodyColliderKind.Box or FixedBodyColliderKind.Ellipsoid =>
+            FixedQ4816.Min(x: volume.HalfExtents.X, y: FixedQ4816.Min(x: volume.HalfExtents.Y, y: volume.HalfExtents.Z)),
+        FixedBodyColliderKind.Polyhedron =>
+            (volume.HalfExtents.X * FixedPolyhedra.InradiusFixed(solid: volume.Solid)),
+        _ => volume.Radius,
+    };
     /// <summary>Returns the body's least projection along a unit direction, including its radius.</summary>
     /// <param name="position">The body position.</param>
     /// <param name="orientation">The body orientation.</param>
@@ -26,7 +29,7 @@ public static class FixedColliderBounds {
                 x: FixedVector3.Dot(left: (position + orientation.Rotate(vector: volume.Center)), right: normal),
                 y: FixedVector3.Dot(left: (position + orientation.Rotate(vector: volume.Endpoint)), right: normal)) - volume.Radius),
             FixedBodyColliderKind.Box => FixedOrientedBox.FromVolume(orientation: in orientation, position: position, volume: in volume).MinimumProjection(normal: normal),
-            FixedBodyColliderKind.Ellipsoid => FixedVector3.Dot(left: (position + orientation.Rotate(vector:
+            FixedBodyColliderKind.Ellipsoid or FixedBodyColliderKind.Polyhedron => FixedVector3.Dot(left: (position + orientation.Rotate(vector:
                 FixedRigidWitness.LocalSupportPoint(volume, orientation.RotateInverse(vector: -normal)))), right: normal),
             _ => throw new InvalidOperationException(message: $"Unknown body collider kind {volume.Kind}."),
         };
@@ -73,6 +76,20 @@ public static class FixedColliderBounds {
             var z = (-MinimumProjection(position, in orientation, in volume, -FixedVector3.UnitZ) - center.Z);
 
             return FixedAabb.FromCenter(center: center, extent: new FixedVector3(X: x, Y: y, Z: z));
+        }
+
+        if (volume.Kind == FixedBodyColliderKind.Polyhedron) {
+            var minX = MinimumProjection(position, in orientation, in volume, FixedVector3.UnitX);
+            var minY = MinimumProjection(position, in orientation, in volume, FixedVector3.UnitY);
+            var minZ = MinimumProjection(position, in orientation, in volume, FixedVector3.UnitZ);
+            var maxX = -MinimumProjection(position, in orientation, in volume, -FixedVector3.UnitX);
+            var maxY = -MinimumProjection(position, in orientation, in volume, -FixedVector3.UnitY);
+            var maxZ = -MinimumProjection(position, in orientation, in volume, -FixedVector3.UnitZ);
+
+            return new FixedAabb(
+                Minimum: new FixedVector3(X: minX, Y: minY, Z: minZ),
+                Maximum: new FixedVector3(X: maxX, Y: maxY, Z: maxZ)
+            );
         }
 
         throw new InvalidOperationException(message: $"Unknown body collider kind {volume.Kind}.");

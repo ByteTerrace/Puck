@@ -192,6 +192,13 @@ public static partial class WorldDefinitionValidator {
                         (remainder < 0) ||
                         ((remainder * remainder) < ((4 * centerSquared) * extentSquared))
                     ) { return false; }
+                } else if (volume.Kind == FixedBodyColliderKind.Polyhedron) {
+                    var remainder = (radius - volume.HalfExtents.X.Value);
+
+                    if (
+                        (remainder < 0) ||
+                        ((remainder * remainder) < centerSquared)
+                    ) { return false; }
                 } else {
                     var remainder = (radius - volume.Radius.Value);
 

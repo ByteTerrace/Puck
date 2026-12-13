@@ -317,6 +317,7 @@ public readonly struct WorldChaseBody {
                     x: Depth(center: center, radius: radius),
                     y: Depth(center: volume.Endpoint.ToVector3(), radius: radius)
                 ),
+                FixedBodyColliderKind.Polyhedron => Depth(center: center, radius: ((float)(double)volume.HalfExtents.X)),
                 _ => Depth(center: center, radius: (radius + volume.HalfExtents.ToVector3().Length())),
             });
         }
@@ -394,6 +395,17 @@ public readonly struct WorldChaseBody {
                     origin: localOrigin,
                     radius: volumeRadius,
                     upper: volume.Endpoint.ToVector3()
+                ),
+                FixedBodyColliderKind.Polyhedron => (SphereInterval(
+                    center: volume.Center.ToVector3(),
+                    direction: localDirection,
+                    enter: out _,
+                    exit: out var polyExit,
+                    origin: localOrigin,
+                    radius: (localRadius + ((float)(double)volume.HalfExtents.X))
+                )
+                    ? polyExit
+                    : float.NegativeInfinity
                 ),
                 _ => BoxExit(
                     center: volume.Center.ToVector3(),

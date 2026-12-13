@@ -12,6 +12,9 @@ public enum FixedBodyColliderKind : byte {
     Box,
     /// <summary>An ellipsoid defined by local radii and orientation.</summary>
     Ellipsoid,
+    /// <summary>A canonical convex polyhedron defined by its solid ordinal, local center, circumradius, corner
+    /// rounding, and orientation.</summary>
+    Polyhedron,
 }
 /// <summary>One deterministic convex volume in a body's local frame.</summary>
 /// <param name="Kind">The volume kind.</param>
@@ -19,14 +22,18 @@ public enum FixedBodyColliderKind : byte {
 /// <param name="Endpoint">The capsule upper endpoint.</param>
 /// <param name="HalfExtents">The box half-extents or ellipsoid radii.</param>
 /// <param name="Rotation">The box or ellipsoid's local orientation.</param>
-/// <param name="Radius">The sphere/capsule radius.</param>
+/// <param name="Radius">The sphere, capsule radius, or polyhedron corner-rounding radius, in metres; zero for
+/// boxes and ellipsoids.</param>
+/// <param name="Solid">The polyhedron solid ordinal (<c>0..11</c>) when <see cref="Kind"/> is
+/// <see cref="FixedBodyColliderKind.Polyhedron"/>; zero otherwise.</param>
 public readonly record struct FixedBodyColliderVolume(
     FixedBodyColliderKind Kind,
     FixedVector3 Center,
     FixedVector3 Endpoint,
     FixedVector3 HalfExtents,
     FixedQuaternion Rotation,
-    FixedQ4816 Radius
+    FixedQ4816 Radius,
+    byte Solid = 0
 ) {
     /// <summary>Returns the volume scaled uniformly about the body root: every length and offset multiplied, its
     /// orientation kept.</summary>
@@ -52,6 +59,7 @@ public readonly record struct FixedBodyColliderVolume(
 
         return (Kind switch {
             FixedBodyColliderKind.Sphere or FixedBodyColliderKind.Capsule => (this with { Radius = Shrink(length: Radius, depth: depth) }),
+            FixedBodyColliderKind.Polyhedron => InsetPolyhedron(volume: this, insetDepth: depth),
             _ => (this with {
                 HalfExtents = new FixedVector3(
                     X: Shrink(length: HalfExtents.X, depth: depth),
@@ -60,6 +68,27 @@ public readonly record struct FixedBodyColliderVolume(
                 ),
             }),
         });
+
+        static FixedBodyColliderVolume InsetPolyhedron(FixedBodyColliderVolume volume, FixedQ4816 insetDepth) {
+            if (insetDepth == FixedQ4816.Zero) {
+                return volume;
+            }
+
+            var radius = volume.HalfExtents.X;
+            var inradius = FixedPolyhedra.InradiusFixed(solid: volume.Solid);
+            var halfRadius = (radius / FixedQ4816.FromInteger(value: 2L));
+            var maxDepth = (halfRadius * inradius);
+            var radiusDrop = ((insetDepth >= maxDepth) ? halfRadius : (insetDepth / inradius));
+            var insetRadius = (radius - radiusDrop);
+            var floor = FixedRigidWitness.PolyhedronRoundingFloor(radius: insetRadius);
+            var ceiling = (insetRadius * inradius);
+            var insetRounding = FixedQ4816.Min(x: FixedQ4816.Max(x: (volume.Radius - insetDepth), y: floor), y: ceiling);
+
+            return (volume with {
+                HalfExtents = new FixedVector3(X: insetRadius, Y: insetRadius, Z: insetRadius),
+                Radius = insetRounding,
+            });
+        }
 
         static FixedQ4816 Shrink(FixedQ4816 length, FixedQ4816 depth) =>
             (length - FixedQ4816.Min(x: depth, y: (length / FixedQ4816.FromInteger(value: 2L))));
@@ -101,5 +130,21 @@ public readonly record struct FixedBodyColliderVolume(
         HalfExtents: halfExtents,
         Rotation: rotation,
         Radius: FixedQ4816.Zero
+    );
+    /// <summary>Creates a convex polyhedron volume.</summary>
+    /// <param name="solid">The polyhedron solid ordinal (<c>0..11</c>).</param>
+    /// <param name="center">The body-local center, in metres.</param>
+    /// <param name="radius">The circumradius, in metres.</param>
+    /// <param name="rounding">The edge-rounding radius, in metres.</param>
+    /// <param name="rotation">The body-local orientation.</param>
+    /// <returns>The volume.</returns>
+    public static FixedBodyColliderVolume Polyhedron(byte solid, FixedVector3 center, FixedQ4816 radius, FixedQ4816 rounding, FixedQuaternion rotation) => new(
+        Kind: FixedBodyColliderKind.Polyhedron,
+        Center: center,
+        Endpoint: FixedVector3.Zero,
+        HalfExtents: new FixedVector3(X: radius, Y: radius, Z: radius),
+        Rotation: rotation,
+        Radius: rounding,
+        Solid: solid
     );
 }

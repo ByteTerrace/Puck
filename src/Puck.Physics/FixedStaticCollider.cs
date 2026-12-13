@@ -442,7 +442,7 @@ public readonly record struct FixedStaticCollider(FixedStaticColliderKind Kind, 
         in FixedBodyColliderVolume volume,
         FixedQ4816 skin,
         out FixedContactPush push
-    ) => (((volume.Kind == FixedBodyColliderKind.Ellipsoid) && (Kind != FixedStaticColliderKind.HalfSpace))
+    ) => (((volume.Kind is FixedBodyColliderKind.Ellipsoid or FixedBodyColliderKind.Polyhedron) && (Kind != FixedStaticColliderKind.HalfSpace))
         ? FixedConvexContact.TryPush(collider: in this, orientation: in orientation, position: position,
             push: out push, skin: skin, volume: in volume)
         : Kind switch {

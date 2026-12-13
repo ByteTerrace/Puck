@@ -87,17 +87,40 @@ public static class FixedRigidWitness {
                     return (volume.Center + volume.Rotation.Rotate(vector: corner));
                 }
 
+            case FixedBodyColliderKind.Polyhedron: {
+                    if (unit == FixedVector3.Zero) {
+                        return volume.Center;
+                    }
+
+                    var local = volume.Rotation.RotateInverse(vector: unit);
+                    var radius = volume.HalfExtents.X;
+                    var coreRadius = CoreRadius(volume: volume);
+                    var eroded = FixedPolyhedra.SupportErodedVertex(solid: volume.Solid, direction: local, radius: radius, rounding: coreRadius);
+
+                    return (volume.Center + volume.Rotation.Rotate(vector: (eroded + (local * coreRadius))));
+                }
+
             default:
                 return volume.Center;
         }
     }
+    private static readonly FixedQ4816 PolyhedronRoundingFloorFraction = FixedQ4816.FromDouble(value: 0.02);
+
+    internal static FixedQ4816 PolyhedronRoundingFloor(FixedQ4816 radius) => (radius * PolyhedronRoundingFloorFraction);
+
     /// <summary>Returns the radius every support point of <paramref name="volume"/> stands out from its core by: a
-    /// sphere's or a capsule's radius, whose support point lies that far from a core point along the contact normal, and
-    /// zero for a box, whose support points are its corners, and an ellipsoid, whose curvature differs by direction.</summary>
+    /// sphere's or a capsule's radius, a polyhedron's effective core rounding radius (floored at 2% of circumradius),
+    /// and zero for a box or ellipsoid.</summary>
     /// <param name="volume">The collider volume.</param>
     /// <returns>The core radius, in the volume's units, non-negative.</returns>
-    public static FixedQ4816 CoreRadius(FixedBodyColliderVolume volume) =>
-        ((volume.Kind is FixedBodyColliderKind.Sphere or FixedBodyColliderKind.Capsule) ? volume.Radius : FixedQ4816.Zero);
+    public static FixedQ4816 CoreRadius(FixedBodyColliderVolume volume) => volume.Kind switch {
+        FixedBodyColliderKind.Sphere or FixedBodyColliderKind.Capsule => volume.Radius,
+        FixedBodyColliderKind.Polyhedron => FixedQ4816.Min(
+            x: FixedQ4816.Max(x: volume.Radius, y: PolyhedronRoundingFloor(radius: volume.HalfExtents.X)),
+            y: (volume.HalfExtents.X * FixedPolyhedra.InradiusFixed(solid: volume.Solid))
+        ),
+        _ => FixedQ4816.Zero,
+    };
     /// <summary>The largest number of points <see cref="SupportManifold"/> writes.</summary>
     public const int MaximumSupportPoints = 5;
     // The tilt of an ellipsoid's ring points from straight into the contact: cos and sin of 20 degrees.
@@ -197,6 +220,34 @@ public static class FixedRigidWitness {
                     }
 
                     return 5;
+                }
+
+            case FixedBodyColliderKind.Polyhedron: {
+                    var localInto = volume.Rotation.RotateInverse(vector: orientation.RotateInverse(vector: into));
+                    var radius = volume.HalfExtents.X;
+                    var coreRadius = CoreRadius(volume: volume);
+                    var piece = FixedPolyhedra.SelectPiece(solid: volume.Solid, radius: radius, rounding: coreRadius);
+                    var face = FixedPolyhedra.BestFace(solid: volume.Solid, piece: piece, direction: localInto);
+                    var indices = FixedPolyhedra.FaceVertexIndices(solid: volume.Solid, piece: piece, face: in face);
+                    var capDirection = localInto.Normalize();
+
+                    if (capDirection == FixedVector3.Zero) {
+                        capDirection = face.Normal;
+                    }
+
+                    var capOffset = (capDirection * coreRadius);
+                    var count = Math.Min(val1: indices.Length, val2: MaximumSupportPoints);
+
+                    for (var slot = 0; (slot < count); slot++) {
+                        var vertexIndex = indices[((slot * indices.Length) / count)];
+                        var localPoint = (FixedPolyhedra.ErodedVertex(solid: volume.Solid, piece: piece, erodedIndex: vertexIndex, radius: radius, rounding: coreRadius) + capOffset);
+                        var bodyLocal = (volume.Center + volume.Rotation.Rotate(vector: localPoint));
+
+                        anchors[slot] = orientation.Rotate(vector: (bodyLocal - centerOffset));
+                        features[slot] = ((piece << 8) | vertexIndex);
+                    }
+
+                    return count;
                 }
 
             case FixedBodyColliderKind.Capsule when (volume.Endpoint != volume.Center): {

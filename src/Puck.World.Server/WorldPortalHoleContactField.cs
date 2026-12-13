@@ -66,10 +66,11 @@ public sealed class WorldPortalHoleContactField : IContactField {
 
     // How far a volume reaches from its centre (and a capsule's from its endpoint) along any axis: its radius, or for a
     // box or an ellipsoid the sum of its half-extents, which bounds it whatever its rotation.
-    private static FixedQ4816 Extent(in FixedBodyColliderVolume volume) => ((volume.Kind is FixedBodyColliderKind.Box or FixedBodyColliderKind.Ellipsoid)
-        ? FixedVector3.L1Norm(value: volume.HalfExtents)
-        : volume.Radius
-    );
+    private static FixedQ4816 Extent(in FixedBodyColliderVolume volume) => volume.Kind switch {
+        FixedBodyColliderKind.Box or FixedBodyColliderKind.Ellipsoid => FixedVector3.L1Norm(value: volume.HalfExtents),
+        FixedBodyColliderKind.Polyhedron => volume.HalfExtents.X,
+        _ => volume.Radius,
+    };
     // How far the body's collider reaches from its origin along a face's normal, either way, from each volume's support
     // (FixedColliderBounds.MinimumProjection): how far from a door's glass its origin can stand while the collider meets
     // the glass's plane.
