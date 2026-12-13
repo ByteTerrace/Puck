@@ -111,13 +111,13 @@ Leaf contracts and data  Puck.Abstractions  Puck.Assets  Puck.Attestation
                          Puck.Platform.Windows.Tests  Puck.Recording.Tests
                          Puck.SdfVm.Tests  Puck.Shaders.Tests
                          Puck.SignedDistance.Tests  Puck.State.Generators.Tests
-                         Puck.State.Rebuild.Corpus  Puck.State.Rules.Tests
-                         Puck.State.Search.Tests  Puck.State.Tests
-                         Puck.State.Topology.Tests  Puck.State.Vectors.Tests
-                         Puck.Text.Tests  Puck.Vulkan.Tests
-                         Puck.World.Agents.Tests  Puck.World.Azure.Tests
-                         Puck.World.Browser.Tests  Puck.World.Client.Tests
-                         Puck.World.Games.Tests  Puck.World.Machines.Tests
+                         Puck.State.Rules.Tests  Puck.State.Search.Tests
+                         Puck.State.Tests  Puck.State.Topology.Tests
+                         Puck.State.Vectors.Tests  Puck.Text.Tests
+                         Puck.Vulkan.Tests  Puck.World.Agents.Tests
+                         Puck.World.Azure.Tests  Puck.World.Browser.Tests
+                         Puck.World.Client.Tests  Puck.World.Games.Tests
+                         Puck.World.Machines.Tests
                          Puck.World.Presentation.Tests
                          Puck.World.Protocol.Tests  Puck.World.Schema.Tests
                          Puck.World.Server.Tests  Puck.World.Silo.Tests

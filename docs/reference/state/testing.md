@@ -14,7 +14,6 @@ Start from what you changed. Most changes need more than one row.
 | You changed | Run | What it proves |
 |---|---|---|
 | A type or behavior in a `Puck.State*` library | The project's [law suite](#run-the-library-law-suites) | The library's own contracts over a headless arena, with no world involved. |
-| Anything that could change what an authored `.puck` source means | The [author-expression corpus](#check-that-authored-sources-still-mean-the-same-thing) | Every shipped source compiles, decompiles, and recompiles to the same document. |
 | A world's state, rules, or schedule | That world's [`test` blocks](#test-a-world-with-its-own-verdicts) through `puck test` | The rules reach the conclusions the world states about itself. |
 | Engine behavior that shipped games rely on | The [shipped-world state baselines](#compare-shipped-worlds-against-their-baselines) | What moved in each game's state after a fixed input sequence, as a reviewable diff. |
 | Behavior you can observe from the running `Puck.World` executable | The [canaries](#run-the-canaries) | Real-executable behavior, with a second leg that shows the proof can fail. |
@@ -59,22 +58,6 @@ path, even when every value is still correct.
 The world document's own converters and validators are covered by
 `tests/Puck.World.Schema.Tests`, and game-level behavior that boots a server is
 covered by the [World games tests](../../../tests/Puck.World.Games.Tests/README.md).
-
-## Check that authored sources still mean the same thing
-
-You're free to change any C# type and the shape of the compiled document. What
-an author wrote must keep its meaning. The author-expression corpus checks that
-every `.puck` source the repository ships compiles cleanly, decompiles, and
-recompiles to the same document, and that every shipped world source compiles
-to the document beside it:
-
-```powershell
-dotnet test tests/Puck.State.Rebuild.Corpus -c Release
-```
-
-The corpus drives the transpiler in process, so it needs no running world. Its
-README lists the sources
-it reads and the one source it excludes.
 
 ## Test a world with its own verdicts
 

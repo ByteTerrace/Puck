@@ -391,7 +391,7 @@ The inventory comes from the code: `SdfSolidPrimitive`, `SdfBlendOp`,
 | A moving shape through a smooth blend with a still one, skinned | `motion-smooth-blend` (a slide), `motion-nod` (a swing) |
 | A moving cutter through a smooth subtraction, an operand of the box's group | `motion-carve` |
 | Three moving owners meeting in one blend: the split fallback | `motion-three` |
-| A paint across a skinned seam | `motion-seam-paint`, expected to fail until blended seam material coordinates land ([open items](../../docs/plans/open-items.md#bake-detail)) |
+| A paint across a skinned seam | `motion-seam-paint`, expected to fail until blended seam material coordinates land |
 | Mirrored and folded shapes in motion | `motion-mirror`, `motion-polar` |
 | Paints and an inset on a moving surface | `motion-paint`, `motion-inset` |
 | Effector (IK) with a `state` target | `motion-ik` |
@@ -425,7 +425,7 @@ takes a still of each exhibit it shows, beside its screen and its prototype's
 mesh audit: the old debug world's walkthrough (prior art in
 `experimental/debug-world/walkthrough-tests.puck`) held the programs and its sweep's
 route stops played them; the benchmark's exhibits route replaces both
-([the benchmark plan](../../docs/plans/benchmark.md)).
+([`puck benchmark`](../../docs/reference/cli.md#puck-benchmarkthe-route-benchmark)).
 
 Every inspection the debug world offers works on an exhibit:
 
@@ -553,8 +553,7 @@ same turntable without moving the camera. The motion exhibits list on the
   crosses box, fillet and sphere. On the box and the sphere it holds; on the
   fillet's blended band it shades in the box's frame, so it slides across the
   band as the sphere moves. That is expected until blended seam material
-  coordinates map through the skin ([open items](../../docs/plans/open-items.md#bake-detail)),
-  and the screen says so.
+  coordinates map through the skin, and the screen says so.
 - **Folds in motion.** `gallery.go motion-mirror`, then `gallery.show
   motion-polar`: the mirrored wing pair and the eight blades must stay whole and
   symmetric through the swing; a copy that lags, tears or vanishes is the
@@ -623,6 +622,6 @@ Each of these was seen in a Direct3D 12 capture of the gallery or in
 - **A paint swims across a blended seam.** `motion-seam-paint`'s stripe
   slides across the fillet's blended band while it holds on the box and the
   sphere: a blended vertex's material layers still shade in its first owner's
-  frame ([open items](../../docs/plans/open-items.md#bake-detail)).
+  frame.
   `motion-pulse` gives the core and each petal a group of its own, so its
   petals slide clear of the core with no seam to stretch.
