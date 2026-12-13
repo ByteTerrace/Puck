@@ -20,7 +20,7 @@ Before tuning smaller costs, collect on the RTX 4070:
    - **Resumable recovery:** `DeviceLossRecovery.TryRecover` still holds the pump while an absent adapter returns (up to `ReacquireBudget`); make the rebuild a per-iteration attempt the host polls after its control phase.
    - **Clear the remaining projects** for `WAIT001`: `Puck.Abstractions` (`FileLock.Acquire` and `GpuFenceWatch` sit beneath the door), `Puck.Hosting` and `Puck.Assets` (sites in linked `build/` sources, which cannot see the door), `Puck.Confinement` (the file-lock primitive itself), `Puck.Platform*`, `Puck.SdfVm`, `Puck.World`, `Puck.World.Server`, `.Silo`, `.Console`, `.Presentation` and `.Azure`, `Puck.Input`, `Puck.Recording`, `Puck.Azure*`, and the tools (`Puck.Cli*`, `Puck.Mcp`) and Post batteries.
    - *Check:* armed `gpu.faults` device loss recovers across iterations with console responsive; minimized/occluded window keeps control gap within wait budget + pacer period; teardown past deadline prints no device-after-dispose errors.
-5. **J1 pool and channels.** `JobPool` (`Puck.Hosting.Jobs`, `max(2, ProcessorCount - 3)` workers) has strict class order (`Frame` > `Tick` > `Bake` > `Lighting`), resumable bounded background units (2 ms), run-after dependency edges, pump-owned pollable fork operations, the hysteresis background cap while the frame thread works, per-consumer bounded `System.Threading.Channels` result channels, admission from the byte account and clean shutdown settlement, with the host loop wired to it ([the concurrency design](#the-concurrency-design)). The mesh bake runs on it ([the bake on the pool](#the-bake-on-the-pool)), and so do `BackgroundBuild` and every build through it, the pass-pipeline cache's creations, `GpuImageLeases`' disposals, `ShaderCompiler`'s compiles (`ShaderCompileTurns` is gone), `SdfKernelTreeLoad`, `WorldServer.Reflow`'s preview, `NavigationRuntime`'s bakes and goal fields through `IBackgroundJobs`, and `ManagedFontAtlasGenerator`'s raster fork ([the host and runtime on the pool](#the-host-and-runtime-on-the-pool)), and the presentation's CPU work ([the presentation on the pool](#the-presentation-on-the-pool)). Left: cross-family review of that design, turning on the scheduler analyzer and `puck scan`'s `LockAnalyzer` per migrated project, the bake's, the host and runtime's and the presentation's remainders (below), and the migration onto it of `WorldDiagnostics`' witness reads. *Check:* cold bake thread count matches `workers + 3` plus dedicated I/O/audio/machine threads; `quit` mid-bake exits cleanly on both backends; first visible group bakes before unseen ones.
+5. **J1 pool and channels.** `JobPool` (`Puck.Hosting.Jobs`, `max(2, ProcessorCount - 3)` workers) has strict class order (`Frame` > `Tick` > `Bake` > `Lighting`), resumable bounded background units (2 ms), run-after dependency edges, pump-owned pollable fork operations, the hysteresis background cap while the frame thread works, per-consumer bounded `System.Threading.Channels` result channels, admission from the byte account and clean shutdown settlement, with the host loop wired to it ([the concurrency design](#the-concurrency-design)). The mesh bake runs on it ([the bake on the pool](#the-bake-on-the-pool)), and so do `BackgroundBuild` and every build through it, the pass-pipeline cache's creations, `GpuImageLeases`' disposals, `ShaderCompiler`'s compiles (`ShaderCompileTurns` is gone), `SdfKernelTreeLoad`, `WorldServer.Reflow`'s preview, `NavigationRuntime`'s bakes and goal fields through `IBackgroundJobs`, and `ManagedFontAtlasGenerator`'s raster fork ([the host and runtime on the pool](#the-host-and-runtime-on-the-pool)), the presentation's CPU work ([the presentation on the pool](#the-presentation-on-the-pool)), `WorldDiagnostics`' witness reads (a `Lighting` fork through `PoolFork.For`) and `WorldPackageDocuments`' loads (a `Bake` job). The scheduler analyzer holds it ([the analyzers](#the-analyzers)): SCHED001 refuses CPU work started or sized beside the pool in every runtime project but the holdouts, and `puck scan --only locks` names each lock held across a wait and each lock taken inside another. Left: cross-family review of that design, the holdouts' sites, the lock sweep as a build gate, and the bake's, the host and runtime's and the presentation's remainders (below). *Check:* cold bake thread count matches `workers + 3` plus dedicated I/O/audio/machine threads; `quit` mid-bake exits cleanly on both backends; first visible group bakes before unseen ones.
 6. **T3 crossing scan partitions.** The boundary scan's selection, seam sweep and portal observation run in fixed partitions of 32 seats (`WorldBoundaryScan`): a partition records its latch changes (`WorldPortalOccupancy.Changes`) and its arrival-border releases as views over state it only reads, and the join makes them face by face, seat by seat, the serial scan's order; the portal gates, the crossing narration, the winners and the transfers stay serial. Owed: rank it against the serial tick cuts using the tick breakdown. *Check:* 40-seat fixture straddling boundary matches crossing log across worker counts.
 7. **T2 rigid advance partitions.** The rigid step's probes (with each body's surface manifold) and its commits (with each body's finish) run in fixed partitions of 32 entity indices with partition-owned scratch, and the `FixedRigidWorld` solve runs island by island (`FixedRigidIslands`: the bodies a chain of manifolds through dynamic bodies joins, numbered by lowest roster body, each island's manifolds in the one sweep's order filtered), the islands forked as `Tick` jobs (`WorldPopulation.RigidPartitions.cs`). Serial still: `PrepareRigidStep` (its action state writes the arena's register lanes), the body pairs' manifolds (they write the shared partner index), the solve's opening and close, and the contact store. A pile is one island, so one tall stack still solves on one thread. *Check:* 200-rigid-body + kit-producer fixture matches hashes across `--workers` counts with 0 B median tick allocation.
 8. **T4 silo and multi-world rows as jobs.** Fork per-row `WorldInstanceHost.StepInstances` as `Tick` jobs after serial transfer drain (reading neighbours as of the previous collect via outbox), move remaining synchronous gate paths into the row mailbox, and stagger cadence checkpoints off-step (`WorldSiloHost.TryCaptureRow`). *Check:* multi-row silo fixture matches serial per-tick hashes across worker counts and master step tracks longest row.
@@ -49,7 +49,8 @@ J1 has left is moving the rest of the work below.
 **One pool, sized from the machine.** `max(2, Environment.ProcessorCount - 3)`
 workers (`JobWorkers.MachineWorkers`): every logical processor less the frame
 thread, the simulation step's thread and the audio render thread; the Steam
-Deck runs 5. Nothing else in the engine starts a CPU worker, so these move
+Deck runs 5. Nothing else in the engine starts a CPU worker, which SCHED001
+holds ([the analyzers](#the-analyzers)), so these move
 onto it: the thread-pool `Task.Run` sites below, and every site that sized work
 from `Environment.ProcessorCount` on its own (`GpuPassPipelineCache`'s
 `BuildConcurrency` and `ShaderCompileTurns` are gone, their turns now the
@@ -128,8 +129,10 @@ build, the irradiance volume and `SdfMeshProbeGpuWork.Scene`'s export, the
 bake's pool, `BackgroundBuild.Start`, `GpuImageLeases`' disposer,
 `WorldFramePresenter`'s rebuild and responses, `WorldServer.Reflow`,
 `ShaderCompiler` and its turnstile, and `NavigationRuntime`'s domain bake. Not
-moved: I/O, which completes into its owner's channel; verb-driven tools (the
-capture encoder, diagnostics); and dedicated threads (audio render, input
+moved, and marked `[OffPool]` with its reason wherever SCHED001 holds the
+project: I/O, which completes into its
+owner's channel; verb-driven tools (the capture encoder, diagnostics); and
+dedicated threads (audio render, input
 loops, sockets, the hot-reload agent, the code warmer, the machine worker,
 whose `QueuedWorkerLifecycle.Drain` should reuse one retained reset event
 rather than allocate one per synchronous step).
@@ -452,6 +455,71 @@ settlement cancels is not submitted again; a later read finishes it. Document
 admissions and the source watch's stamp reads stay pool units though they read
 files, since their stats and parses are the cost.
 
+### The analyzers
+
+**SCHED001** (`SchedulerAnalyzer`) reports CPU work started or sized beside the
+pool: `Task.Run`, a task's `Start`, `TaskFactory.StartNew`, any `Parallel`
+member, `ThreadPool.QueueUserWorkItem` and `UnsafeQueueUserWorkItem`,
+`HostThreads.Create` and `Start`, `new Thread`, and a read of
+`Environment.ProcessorCount`. It passes inside `Puck.Hosting.Jobs`, inside
+`PoolFork`, whose fork falls back to the runtime's thread pool for a thread no
+pool runs (at most a helper for each other processor), and inside
+`HostThreads`, and inside a member, a local function or a lambda marked
+`[OffPool(reason)]` (`build/OffPoolAttribute.cs`). `Directory.Build.props`
+holds every runtime project to it (the projects `PuckHotPathRule` holds) but
+the holdouts `PuckSchedulerHoldouts` lists; the tools and the test assemblies
+are not held. What stands beside the pool names its reason:
+- *I/O* (`OffPoolReason.Io`): a far product's store read, a camera's open and
+  teardown, the adapter telemetry's open, the iteration clock's line, the mesh
+  store's directory listing (`SdfMeshStore.EntrySetOf`), the shader core
+  broker's answer reader, the authority store's checkpoint retirement, the
+  extension host's worker, connections, embeddings and observations, the
+  issuance exchange, the peer host's listener and accept loop, the remote
+  authority's observations, acknowledgements and intent pump, the reload
+  door's explanation, and a World's boot-time code identities and early device
+  bring-up, which start before the host composes its pool.
+- *A dedicated thread* (`DedicatedThread`): the audio render thread, the code
+  warmer, the fence watch, the GPU memory provisioner, the stack lane, and the
+  machine tape's image and digest captures (`WorldMachineTape.Start`, `Seal`),
+  which wait on the machines' own threads and then encode or hash on the
+  runtime's pool.
+- *A tool* (`Tool`): `WorldDiagnostics`' reports and coincidence scan, each
+  evaluated within its answer's deadline (the witness reads fork on the pool),
+  `host.memory`'s walk, `world.map`'s drawing, a frame capture's encoder, and
+  the irradiance volume's receiver readback for the probe verbs
+  (`SdfMeshIrradiance.CpuQueryReady`).
+- *A reading of the machine* (`MachineReading`): `ForeignLoad`,
+  `ReadingProvenance.ThisMachine` and the benchmark report's processor count.
+
+The holdouts are `Puck.Azure`, `Puck.Azure.Functions`, `Puck.Input`,
+`Puck.Launcher`, `Puck.Machines`, `Puck.Networking`, `Puck.Platform`,
+`Puck.Platform.Linux`, `Puck.Platform.Windows`, `Puck.Recording`,
+`Puck.World.AgentHarness`, `Puck.World.Schema`, `Puck.World.Silo` and
+`Puck.World.Transpiler`: 43 sites, most of them I/O loops and dedicated threads
+to name, and two CPU work to move (`WorldSiloHost`'s checkpoint encode and
+`WorldProjectionFeed`'s detached projection). A holdout leaves the list once it
+builds clean with the rule (`-p:PuckSchedulerRule=true
+-p:TreatWarningsAsErrors=false` lists its sites).
+
+**The lock sweep.** `puck scan --only locks` records, beside each lock site,
+each call that blocks while a `lock` statement holds its lock (`held-wait`) and
+each `lock` taken inside another (`nested`). Over the migrated projects it
+records two of the first and fifteen of the second. Each nesting keeps one
+order wherever it is taken: a restorable mesh's gate before the idle queue's
+(`SdfMesh.Restore`), a probe client's before the shared bottoms'
+(`SdfMeshProbeGpuWork`), the memory account's sample and availability gates
+before its own (`MemoryAccount`), and the audio director's before its mixer's
+(`WorldAudioDirector`). The demand measure's join (`DemandMeasure.JoinMeasure`)
+holds the measure's gate across the pool's join, so every joiner returns once
+the measure has run; the frame thread's polls (`Running`, `MeasureCollected`)
+try the gate and answer "not collected" while another thread joins, rather than
+waiting out its join. `VolumeWords.Reclaim` under the irradiance volume's gate
+frees storage and does not block. The sweep is syntactic, so a wait or a
+nesting reached through a call, or under a `Lock.EnterScope` scope, is not
+seen, and it is no build gate: that is a semantic rule in `Puck.Analyzers` (a
+lock held across a member WAIT001 holds, the order of locks taken through
+calls), not yet built.
+
 ## The parallel tick's contract
 
 The rules every partitioned phase (T2 to T4) is checked against:
@@ -567,12 +635,22 @@ ordinary work.
   weighs a view's cost against a screen's. A phase on the shared presentation
   clock restores the spread but changes what `PresentationRate.Holds`
   promises: decide that first. Placement by cost belongs in J1's frame plan.
-- [high] Concurrency is hand-rolled across the engine (`lock`, `Task.Run`,
-  `new Thread`, `ThreadPool`, `Parallel.For`), densest in the bake and
-  irradiance code; C0 and J1 move it. Beside them: make thread ownership of
-  the state arena, the frame thread and each GPU queue a checked type, prefer
-  publish-once hand-off to shared state under locks, and research a schedule
-  explorer (Microsoft Coyote) beside the `--workers` harness.
+- [high] Concurrency was hand-rolled across the engine (`lock`, `Task.Run`,
+  `new Thread`, `ThreadPool`, `Parallel.For`); SCHED001 now refuses CPU work
+  beside the pool in every runtime project but the holdouts, whose 43 sites
+  are still unnamed ([the analyzers](#the-analyzers)), and the lock sweep names
+  each lock held across a wait and each nested lock. Left: clear the holdouts;
+  a semantic lock rule as the build gate (a lock held across a wait reached
+  through a call, a lock order across calls), since the sweep is syntactic;
+  make thread ownership of the state arena, the frame thread and each GPU queue
+  a checked type; prefer publish-once hand-off to shared state under locks;
+  and research a schedule explorer (Microsoft Coyote) beside the `--workers`
+  harness.
+- [low] Beside the pool still, by name: the machine tape's captures wait on
+  the machines' threads from the runtime's pool and encode or hash there
+  (`WorldMachineTape`), where an asynchronous capture would let the encode be a
+  pool job; and a World's boot-time code identities run on the runtime's pool
+  because they start before the host composes its pool.
 - [medium · unconfirmed] A tick-cadence screen source asked for at the tick's
   own rate has a new image only on a step's frame, so it would upload beside
   every tick (`RenderGraphScheduler`'s `SourceDue`). Read it with the
