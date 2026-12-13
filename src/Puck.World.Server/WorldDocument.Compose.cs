@@ -210,6 +210,8 @@ public sealed partial class WorldDocument {
     // before this boundary's refusal could run. Null means the submitter carried none: the canonical hash is adopted
     // (an absent hash is trivially self-consistent — WorldPrototype.Hash's own rule), while a CARRIED hash must equal
     // the one this pipeline computes.
+    // `canonical` answers the canonicalization whole, whose hash names the document a row carries
+    // (WorldPrototype.WithCanonicalDocument), so the row never canonicalizes it again to name it.
     private static bool TryCanonicalizeDocument<TDocument>(
         TDocument document,
         string id,
@@ -217,8 +219,9 @@ public sealed partial class WorldDocument {
         string kind,
         Func<TDocument, string, Puck.Assets.Documents.CanonicalDocument<TDocument>> canonicalize,
         out TDocument canonicalDocument,
+        out Puck.Assets.Documents.CanonicalDocument<TDocument>? canonical,
         out string reason) {
-        Puck.Assets.Documents.CanonicalDocument<TDocument> canonical;
+        canonical = null;
 
         try {
             canonical = canonicalize(
@@ -597,7 +600,7 @@ public sealed partial class WorldDocument {
 
                         return false;
                     }
-                    if (!TryCanonicalizeDocument(
+                    if (!TryCanonicalizeDocument<Puck.World.Authoring.CreationDocument>(
                         document: creation.Document,
                         id: creation.Id,
                         hash: creation.HashRaw,
@@ -607,7 +610,8 @@ public sealed partial class WorldDocument {
                             source: source,
                             onto: onto
                         ),
-                        canonicalDocument: out var canonicalDocument,
+                        canonical: out var canonical,
+                        canonicalDocument: out _,
                         reason: out reason
                     )) {
                         candidate = current;
@@ -615,10 +619,12 @@ public sealed partial class WorldDocument {
                         return false;
                     }
 
+                    // The row carries the hash the canonicalization named, which every later read of its identity (its
+                    // rig, its engine document, the validator's hash check) takes rather than canonicalizing it again.
                     candidate = (current with {
                         CreationsRaw = Upsert(
                         list: current.Creations,
-                        item: (creation with { Document = canonicalDocument }),
+                        item: creation.WithCanonicalDocument(canonical: canonical!),
                         keys: WorldRowKeys.Creations
                     ),
                     });
@@ -691,7 +697,7 @@ public sealed partial class WorldDocument {
                     }
                     if (
                         !WorldDig.TryStroke(creation: creation, document: out var stroked, reason: out reason, stroke: m.Edit) ||
-                        !TryCanonicalizeDocument(
+                        !TryCanonicalizeDocument<Puck.World.Authoring.CreationDocument>(
                             document: stroked,
                             id: creation.Id.Value,
                             hash: null,
@@ -700,7 +706,8 @@ public sealed partial class WorldDocument {
                                 document: document,
                                 source: source
                             ),
-                            canonicalDocument: out var canonicalStroked,
+                            canonical: out var canonicalStroked,
+                            canonicalDocument: out _,
                             reason: out reason
                         )
                     ) {
@@ -712,7 +719,11 @@ public sealed partial class WorldDocument {
                     candidate = (current with {
                         CreationsRaw = Upsert(
                             list: current.Creations,
-                            item: (creation with { Document = canonicalStroked, HashRaw = null }),
+                            // An attachment row names its bytes judged alone (CanonicalizeAttachment), which this
+                            // canonicalization of the stroked document is not, so only a base row carries the hash.
+                            item: ((creation.AttachesTo is null)
+                                ? (creation with { HashRaw = null }).WithCanonicalDocument(canonical: canonicalStroked!)
+                                : (creation with { Document = canonicalStroked!.Document, HashRaw = null })),
                             keys: WorldRowKeys.Creations
                         ),
                     });

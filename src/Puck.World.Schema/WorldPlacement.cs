@@ -147,6 +147,23 @@ public sealed partial record WorldPrototype(
     public string CanonicalHash => (m_canonicalHash ??= (m_composedKey ?? ((AttachesTo is null)
         ? CreationCanonicalizer.Canonicalize(document: Document, source: Id).Hash
         : CreationCanonicalizer.CanonicalizeAttachment(document: Document, source: Id).Hash)));
+    /// <summary>Returns this row holding the document a canonicalization produced, with the hash that canonicalization
+    /// named its bytes by as <see cref="CanonicalHash"/>: the compose boundary canonicalizes every creation it upserts,
+    /// and a normalized document canonicalizes to the bytes it was normalized into, so the row it builds need not
+    /// validate, normalize and serialize the document again to name it.</summary>
+    /// <param name="canonical">The canonicalization of this row's document (<see cref="CreationCanonicalizer.Canonicalize"/>
+    /// or, for an attachment, composed onto its base, which names the same bytes as
+    /// <see cref="CreationCanonicalizer.CanonicalizeAttachment"/>).</param>
+    /// <returns>The row.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="canonical"/> is <see langword="null"/>.</exception>
+    public WorldPrototype WithCanonicalDocument(Puck.Assets.Documents.CanonicalDocument<CreationDocument> canonical) {
+        ArgumentNullException.ThrowIfNull(argument: canonical);
+
+        var row = (this with { Document = canonical.Document });
+
+        row.m_canonicalHash = canonical.Hash;
+        return row;
+    }
     /// <summary>Gets the SHA-256 hex64 of <see cref="Document"/>'s canonical bytes — <see cref="HashRaw"/> when
     /// authored, else <see cref="CanonicalHash"/>, so an absent hash is trivially self-consistent with no validator
     /// special case.</summary>
