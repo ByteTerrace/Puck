@@ -126,12 +126,12 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant {
         internal readonly Dictionary<LatchKey, BindingEntry> Bindings = [];
 
         // Moved by every write of an edge bit (SetHeld, a rewind, a removal, a clear): the version the rule's hash
-        // digest is cached under, beside the key names it was taken with.
+        // digest is cached under, beside the key table and its layout the digest read names through.
         internal ulong EdgeVersion;
         internal bool HasHashDigest;
         internal ulong HashDigestVersion;
-        internal object? HashDigestKeys;
-        internal int HashDigestKeyCount;
+        internal CellKeyTable? HashDigestKeys;
+        internal (object? Identity, uint Generation, int Count) HashDigestKeyLayout;
         internal ulong HashDigest;
 
         /// <summary>Returns whether the binding's gate held at its last evaluation.</summary>
@@ -247,12 +247,13 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant {
     /// interned ordinal: an ordinal is arena layout, and a restored arena interns the same names in another order.</summary>
     /// <param name="hash">The running hash.</param>
     /// <param name="compiled">The family's compiled rules.</param>
-    /// <param name="keyNames">The arena's interned key names by ordinal, for a family whose bindings are iteration keys
-    /// (<see cref="LatchKey.Left"/> an interned ordinal); <see langword="null"/> for a family bound to participant
-    /// indices, which are simulation identities and fold as themselves.</param>
+    /// <param name="keys">The arena's key table, for a family whose bindings are iteration keys (<see cref="LatchKey.Left"/>
+    /// an interned ordinal): a key-bound entry folds the digest the table took of its name when it was interned.
+    /// <see langword="null"/> for a family bound to participant indices, which are simulation identities and fold as
+    /// themselves.</param>
     /// <param name="recompute">Whether every rule's digest is taken afresh rather than from the cache its edge version
     /// keys: the fold a cached one is checked against.</param>
-    public void AppendStateHash(ref ProbeHash hash, CompiledRule[] compiled, IReadOnlyList<CellName>? keyNames = null, bool recompute = false) {
+    public void AppendStateHash(ref ProbeHash hash, CompiledRule[] compiled, CellKeyTable? keys = null, bool recompute = false) {
         ArgumentNullException.ThrowIfNull(argument: compiled);
 
         hash.Add(value: ((uint)compiled.Length));
@@ -266,7 +267,7 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant {
             // evaluation and not by a restore, so a live latch and the one restored from its checkpoint differ in
             // whether an empty rule has one.
             hash.Add(value: (m_byRule.TryGetValue(key: compiled[at].Name, value: out var state)
-                ? RuleDigest(keyNames: keyNames, recompute: recompute, state: state)
+                ? RuleDigest(keys: keys, recompute: recompute, state: state)
                 : EmptyRuleDigest
             ));
         }
@@ -284,16 +285,18 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant {
     }
     private CompiledRule[]? m_nameDigestsFor;
     private ulong[] m_nameDigests = [];
-    // One rule's held bindings as one digest: cached while its edge version stands and the key names it read are the
-    // same table at the same length (a key's name never changes once interned; a rewind shortens the table).
-    private ulong RuleDigest(RuleState state, IReadOnlyList<CellName>? keyNames, bool recompute) {
-        var keyCount = (keyNames?.Count ?? -1);
+    // One rule's held bindings as one digest: cached while its edge version stands and the key table it read names
+    // through is the same table in the same layout (CellKeyTable.Layout moves at a rewind, which can free an ordinal
+    // for another name, and with the count at an intern). A replaced arena brings another table; a remap of the
+    // bindings onto it moves every rule's edge version.
+    private ulong RuleDigest(RuleState state, CellKeyTable? keys, bool recompute) {
+        var layout = ((keys is null) ? default((object?, uint, int)) : keys.Layout);
 
-        if (!recompute && state.HasHashDigest && (state.HashDigestVersion == state.EdgeVersion) && ReferenceEquals(objA: state.HashDigestKeys, objB: keyNames) && (state.HashDigestKeyCount == keyCount)) {
+        if (!recompute && state.HasHashDigest && (state.HashDigestVersion == state.EdgeVersion) && ReferenceEquals(objA: state.HashDigestKeys, objB: keys) && ReferenceEquals(objA: state.HashDigestKeyLayout.Identity, objB: layout.Item1) && (state.HashDigestKeyLayout.Generation == layout.Item2) && (state.HashDigestKeyLayout.Count == layout.Item3)) {
             return state.HashDigest;
         }
 
-        var ordered = OrderedBindings(state, keyNames);
+        var ordered = OrderedBindings(state, keys);
         var digest = ProbeHash.Create();
 
         digest.Add(value: ((uint)ordered.Length));
@@ -308,18 +311,18 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant {
         }
         state.HashDigest = (ordered.IsEmpty ? EmptyRuleDigest : digest.Value);
         state.HashDigestVersion = state.EdgeVersion;
-        state.HashDigestKeys = keyNames;
-        state.HashDigestKeyCount = keyCount;
+        state.HashDigestKeys = keys;
+        state.HashDigestKeyLayout = layout;
         state.HasHashDigest = true;
         return state.HashDigest;
     }
 
     // Hashing and checkpoints share one canonical binding order; scheduler-only entries never enter either.
-    private Span<HashEntry> OrderedBindings(RuleState state, IReadOnlyList<CellName>? keyNames) {
+    private Span<HashEntry> OrderedBindings(RuleState state, CellKeyTable? keys) {
         m_hashScratch.Clear();
         foreach (var (binding, entry) in state.Bindings) {
             if (entry.Held is not { } held) { continue; }
-            m_hashScratch.Add(new HashEntry(binding, held, LeftIdentity(binding, keyNames)));
+            m_hashScratch.Add(new HashEntry(binding, held, LeftIdentity(binding, keys)));
         }
         var ordered = CollectionsMarshal.AsSpan(m_hashScratch);
         ordered.Sort(comparison: static (left, right) => {
@@ -333,11 +336,11 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant {
         return ordered;
     }
 
-    // The layout-free identity of a binding's left side: the key name's own digest for a key-bound entry, the index
-    // itself for a participant or an unbound (-1) entry.
-    private static ulong LeftIdentity(LatchKey binding, IReadOnlyList<CellName>? keyNames) => (
-        ((keyNames is not null) && (binding.Left >= 0) && (binding.Left < keyNames.Count))
-            ? ProbeHash.Compute(values: keyNames[binding.Left].Value.AsSpan())
+    // The layout-free identity of a binding's left side: the digest the key table took of the key's name when it was
+    // interned for a key-bound entry, the index itself for a participant or an unbound (-1) entry.
+    private static ulong LeftIdentity(LatchKey binding, CellKeyTable? keys) => (
+        ((keys is not null) && (binding.Left >= 0) && (binding.Left < keys.Count))
+            ? keys.NameDigestAt(ordinal: binding.Left)
             : unchecked((ulong)((long)binding.Left))
     );
 
@@ -594,14 +597,14 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant {
     /// <summary>Appends every entry as its rule name, its binding, and whether the gate held — what
     /// <see cref="Restore"/> reads back.</summary>
     /// <param name="into">The list to append to, in ordinal rule-name order and the hash's binding order.</param>
-    /// <param name="keyNames">Key names by ordinal for key-bound entries, as in <see cref="AppendStateHash"/>.</param>
+    /// <param name="keys">The key table for key-bound entries, as in <see cref="AppendStateHash"/>.</param>
     /// <remarks>A binding's <see cref="LatchKey.Left"/> is an interned ordinal for a key-bound entry, so a caller
     /// persisting this must carry the key's NAME and re-intern it before restoring under another catalog.</remarks>
-    public void Flatten(List<(string Rule, LatchKey Binding, bool Held)> into, IReadOnlyList<CellName>? keyNames = null) {
+    public void Flatten(List<(string Rule, LatchKey Binding, bool Held)> into, CellKeyTable? keys = null) {
         ArgumentNullException.ThrowIfNull(argument: into);
 
         foreach (var (name, state) in m_byRule.OrderBy(static row => row.Key, StringComparer.Ordinal)) {
-            foreach (var entry in OrderedBindings(state, keyNames)) {
+            foreach (var entry in OrderedBindings(state, keys)) {
                 into.Add(item: (name, entry.Binding, entry.Held));
             }
         }

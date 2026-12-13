@@ -17,6 +17,12 @@ public sealed partial class WorldPopulation {
     // index of each body's Parked(root) state (WorldBody.RigidSleepRootPlusOne), which a wake reads instead of walking
     // contacts. Written only with that state, by ParkIslandMember and WakeIsland.
     private readonly Dictionary<int, List<int>> m_islandMembers = [];
+    // The island roots (plus one) in ascending order, the order the sleep hash folds islands in, and each island's
+    // cached digest: its sleeping members and their solved gravity. Membership and gravity change only by
+    // ParkIslandMember, WakeIsland, SetSleepGravity and a restore, and each drops the island's digest.
+    private readonly List<int> m_islandRoots = [];
+    private readonly Dictionary<int, ulong> m_islandDigests = [];
+    private int m_islandSampleCursor;
     private readonly Stack<List<int>> m_islandMemberPool = [];
     private readonly List<int> m_island = [];
     private readonly HashSet<int> m_islandVisited = [];
@@ -174,6 +180,7 @@ public sealed partial class WorldPopulation {
     // the body's Parked(root) state, the sleeping work set and the root index change together here and nowhere else.
     private void WakeIsland(int rootPlusOne) {
         if (!m_islandMembers.Remove(key: rootPlusOne, value: out var members)) { return; }
+        DropIsland(rootPlusOne: rootPlusOne);
         foreach (var member in members) {
             if (!m_sleepingBodies.Remove(item: member)) { continue; }
             m_sleepGravity.Remove(key: member);
@@ -200,11 +207,51 @@ public sealed partial class WorldPopulation {
         if (!m_islandMembers.TryGetValue(key: rootPlusOne, value: out var members)) {
             members = ((m_islandMemberPool.Count > 0) ? m_islandMemberPool.Pop() : []);
             m_islandMembers.Add(key: rootPlusOne, value: members);
+
+            var rootAt = m_islandRoots.BinarySearch(item: rootPlusOne);
+
+            if (rootAt < 0) { m_islandRoots.Insert(index: ~rootAt, item: rootPlusOne); }
         }
         var position = members.BinarySearch(item: index);
 
         if (position < 0) { members.Insert(index: ~position, item: index); }
+        m_islandDigests.Remove(key: rootPlusOne);
         m_sleepIndexDirty = true;
+    }
+    // Records a sleeper's solved gravity, which its island's digest folds.
+    private void SetSleepGravity(int index, FixedVector3? acceleration) {
+        m_sleepGravity[index] = acceleration;
+        m_islandDigests.Remove(key: m_entries[index].Body!.RigidSleepRootPlusOne);
+    }
+    // Forgets a woken island's place in the fold and its digest.
+    private void DropIsland(int rootPlusOne) {
+        var rootAt = m_islandRoots.BinarySearch(item: rootPlusOne);
+
+        if (rootAt >= 0) { m_islandRoots.RemoveAt(index: rootAt); }
+        m_islandDigests.Remove(key: rootPlusOne);
+    }
+    // One island's digest: its sleeping members in slot order, each with its solved gravity. Cached until the island's
+    // membership or a member's gravity is written; a recompute takes it afresh and caches nothing.
+    private ulong IslandDigest(int rootPlusOne, bool recompute) {
+        if (!recompute && m_islandDigests.TryGetValue(key: rootPlusOne, value: out var cached)) { return cached; }
+
+        var digest = ProbeHash.Create();
+        var members = m_islandMembers[rootPlusOne];
+        var count = 0U;
+
+        foreach (var member in members) { if (m_sleepingBodies.Contains(item: member)) { count++; } }
+        digest.Add(value: count);
+        foreach (var member in members) {
+            if (!m_sleepingBodies.Contains(item: member)) { continue; }
+            digest.Add(value: member);
+
+            var acceleration = m_sleepGravity.GetValueOrDefault(key: member);
+
+            digest.Add(value: ((byte)(acceleration.HasValue ? 1 : 0)));
+            if (acceleration is { } vector) { vector.AppendHash(hash: ref digest); }
+        }
+        if (!recompute) { m_islandDigests[rootPlusOne] = digest.Value; }
+        return digest.Value;
     }
 
     /// <summary>Parks a body a scoped replay restored under the island root its captured clocks name, as the
@@ -215,7 +262,7 @@ public sealed partial class WorldPopulation {
     internal void AdoptRestoredIsland(int index, int rootPlusOne) {
         if ((rootPlusOne == 0) || m_sleepingBodies.Contains(item: index) || (m_entries[index] is not { Active: true, Body: not null })) { return; }
         ParkIslandMember(contactFieldVersion: m_sleepFieldVersion, index: index, rootPlusOne: rootPlusOne);
-        m_sleepGravity[index] = m_entries[index].Body!.SolvedGravity;
+        SetSleepGravity(acceleration: m_entries[index].Body!.SolvedGravity, index: index);
     }
 
     // Collects into m_island, in slot order, the rigid bodies the root's occupied rigid contacts join it to: the island
@@ -385,7 +432,7 @@ public sealed partial class WorldPopulation {
 
             foreach (var member in m_island) {
                 ParkIslandMember(contactFieldVersion: m_sleepFieldVersion, index: member, rootPlusOne: rootPlusOne);
-                m_sleepGravity[member] = m_entries[member].Body!.SolvedGravity;
+                SetSleepGravity(acceleration: m_entries[member].Body!.SolvedGravity, index: member);
             }
         }
     }
@@ -399,6 +446,8 @@ public sealed partial class WorldPopulation {
             m_islandMemberPool.Push(item: members);
         }
         m_islandMembers.Clear();
+        m_islandRoots.Clear();
+        m_islandDigests.Clear();
         for (var index = 0; (index < Capacity); index++) {
             if (m_entries[index] is { Active: true, Body: not null }) { m_awakeBodies.Add(item: index); }
         }
@@ -434,7 +483,7 @@ public sealed partial class WorldPopulation {
         RecordSleepFieldObservation(known: !pendingFieldWake);
         if (pendingFieldWake) { m_sleepFieldVersion = unchecked((ContactFieldVersion - 1UL)); }
         foreach (var row in checkpoint.SleepingGravity) {
-            if (m_sleepingBodies.Contains(item: row.Body)) { m_sleepGravity.Add(key: row.Body, value: row.Acceleration); }
+            if (m_sleepingBodies.Contains(item: row.Body)) { SetSleepGravity(acceleration: row.Acceleration, index: row.Body); }
         }
         // A body whose contact partner did not survive the restore (a retired remote human) has lost that contact: the
         // contact is released, and a sleeper holding it wakes.
@@ -460,16 +509,26 @@ public sealed partial class WorldPopulation {
     }
 
     // Folded beside the slots' digests: the event set and each parked body's solved gravity are the population's own.
-    internal void AppendSleepStateHash(ref ProbeHash hash) {
+    // The sleepers fold by island, in ascending root order, each island from the digest it keeps until a park, a wake,
+    // a gravity write or a restore touches it, so a tick that parks or wakes nothing folds one digest an island. A
+    // recompute takes every island afresh; a checked fold re-takes one cached island a fold and reports a difference.
+    internal void AppendSleepStateHash(ref ProbeHash hash, bool recompute = false) {
         hash.Add(value: ((uint)m_eventBodies.Count));
         foreach (var index in m_eventBodies) { hash.Add(value: index); }
         hash.Add(value: ((uint)m_sleepingBodies.Count));
-        foreach (var index in m_sleepingBodies) {
-            hash.Add(value: index);
-            var acceleration = m_sleepGravity[index];
+        hash.Add(value: ((uint)m_islandRoots.Count));
+        foreach (var rootPlusOne in m_islandRoots) {
+            hash.Add(value: rootPlusOne);
+            hash.Add(value: IslandDigest(recompute: recompute, rootPlusOne: rootPlusOne));
+        }
+        if (m_slotNotes.Checked && !recompute && (m_islandRoots.Count > 0)) {
+            var rootPlusOne = m_islandRoots[(m_islandSampleCursor++ & int.MaxValue) % m_islandRoots.Count];
+            var fresh = IslandDigest(recompute: true, rootPlusOne: rootPlusOne);
 
-            hash.Add(value: ((byte)(acceleration.HasValue ? 1 : 0)));
-            if (acceleration is { } vector) { vector.AppendHash(hash: ref hash); }
+            if (m_islandDigests.TryGetValue(key: rootPlusOne, value: out var cached) && (cached != fresh)) {
+                m_slotNotes.ReportStale(fault: $"island {rootPlusOne - 1}: the cached sleep digest {cached:X16} differs from its fresh fold's {fresh:X16}, so a park, wake or gravity write reached it without dropping its digest");
+                m_islandDigests[rootPlusOne] = fresh;
+            }
         }
     }
     internal ReadOnlySpan<int> EventBodies() {

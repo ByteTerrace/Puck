@@ -170,6 +170,14 @@ public sealed class CellKeyTable {
 
     /// <summary>Gets how many distinct keys are interned.</summary>
     public int Count => m_names.Count;
+    /// <summary>Gets a stamp of the names this table holds by ordinal: it moves at every rewind (which can free an
+    /// ordinal that another name then takes) and with <see cref="Count"/> at every intern, so a reader that cached
+    /// something read through ordinals holds it while the stamp, the count and the table stand.</summary>
+    public (object Identity, uint Generation, int Count) Layout => (m_runtimeIdentity, m_generation, m_names.Count);
+    /// <summary>Gets the digest of the name at an ordinal, taken once when the name was interned.</summary>
+    /// <param name="ordinal">The key's ordinal, below <see cref="Count"/>.</param>
+    /// <returns>The name's digest.</returns>
+    public ulong NameDigestAt(int ordinal) => m_nameDigests[ordinal];
     /// <summary>Gets the deterministic storage charge for retained names and their table entries. Spare backing
     /// capacity is bounded separately by <see cref="StateCapacity.MaxCellKeys"/>.</summary>
     public long Bytes => m_bytes;

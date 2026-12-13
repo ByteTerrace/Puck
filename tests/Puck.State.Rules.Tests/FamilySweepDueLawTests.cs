@@ -157,7 +157,7 @@ public sealed class FamilySweepDueLawTests {
 
                 var hash = ProbeHash.Create();
 
-                latch.AppendStateHash(compiled: rules, hash: ref hash, keyNames: host.Arena.Keys.Names);
+                latch.AppendStateHash(compiled: rules, hash: ref hash, keys: host.Arena.Keys);
                 trace.Add(item: $"{tick}: held={TransformFixture.Listing(arena: host.Arena, rowOrdinal: Ordinal(row: "held"))} latch={latch.Count}/{hash.Value:x16}");
             }
             Assert.Empty(evaluator.Diagnostics());

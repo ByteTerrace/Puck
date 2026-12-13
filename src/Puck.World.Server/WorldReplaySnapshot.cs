@@ -2066,7 +2066,7 @@ public sealed partial class WorldReplaySnapshot {
     }
 
     // One slot's share of the population hash; an inactive slot folds nothing.
-    private static void AppendBodyState(ref ProbeHash hash, WorldPopulation population, int index) {
+    internal static void AppendBodyState(ref ProbeHash hash, WorldPopulation population, int index) {
         {
             if (
                 !population.IsActive(index: index) ||

@@ -603,7 +603,7 @@ public sealed partial class WorldPopulation {
             var index = partition.Bodies[at];
             var entry = m_entries[index];
             var body = entry.Body!;
-            ref var autonomy = ref entry.AutonomyEdit;
+            ref readonly var autonomy = ref entry.Autonomy;
 
             if (!partition.Steps[at].SteeringDue && autonomy.SteeringSeeded) {
                 body.StageProducerIntent(intent: in autonomy.SteeringIntent);

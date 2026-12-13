@@ -99,7 +99,7 @@ public sealed partial class WorldPersistence {
                 break;
             case WorldStateHashComponent.BodyContinuation:
                 Host.Population.AppendContinuationHash(hash: ref hash, recompute: recompute);
-                Host.Population.AppendSleepStateHash(hash: ref hash);
+                Host.Population.AppendSleepStateHash(hash: ref hash, recompute: recompute);
                 Host.Population.AppendNetStateHash(hash: ref hash);
                 Host.Events.AppendDiscoveryHash(hash: ref hash);
 
@@ -117,7 +117,7 @@ public sealed partial class WorldPersistence {
 
                 break;
             case WorldStateHashComponent.Flock:
-                Host.Population.AppendFlockStateHash(hash: ref hash);
+                Host.Population.AppendFlockStateHash(hash: ref hash, recompute: recompute);
 
                 break;
             case WorldStateHashComponent.HostOwnedRows:
@@ -145,11 +145,13 @@ public sealed partial class WorldPersistence {
 
                 break;
             case WorldStateHashComponent.Navigation:
-                Host.Population.AppendNavigationStateHash(hash: ref hash);
+                Host.Population.AppendNavigationStateHash(hash: ref hash, recompute: recompute);
 
                 break;
             case WorldStateHashComponent.PopulationPose:
-                hash.Add(value: WorldReplaySnapshot.HashState(population: Host.Population));
+                // One digest a slot, each cached under the slot's note version: the poses' fold reads only the slots
+                // written since their digests were taken (WorldReplaySnapshot.HashState folds the same shares inline).
+                Host.Population.AppendPoseStateHash(hash: ref hash, recompute: recompute);
 
                 break;
             case WorldStateHashComponent.RuleGroups:
@@ -165,7 +167,7 @@ public sealed partial class WorldPersistence {
                 Host.RuleHost.RuleGateHeld.AppendStateHash(
                     compiled: Host.RuleHost.Rules,
                     hash: ref hash,
-                    keyNames: Host.Arena.Keys.Names,
+                    keys: Host.Arena.Keys,
                     recompute: recompute
                 );
 

@@ -118,7 +118,7 @@ public sealed class DueListParityLawTests {
 
             var hash = ProbeHash.Create();
 
-            latch.AppendStateHash(compiled: rules, hash: ref hash, keyNames: host.Arena.Keys.Names);
+            latch.AppendStateHash(compiled: rules, hash: ref hash, keys: host.Arena.Keys);
             trace.Add(item: $"{tick}: {string.Join(separator: ' ', values: rows.Select(row => $"{row}={TransformFixture.Listing(arena: host.Arena, rowOrdinal: TransformFixture.Ordinal(context: context, name: row))}"))} latch={latch.Count}/{hash.Value:x16} refusals={evaluator.Diagnostics().Count}");
         }
 

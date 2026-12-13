@@ -60,7 +60,7 @@ public sealed partial class WorldScopedReplayRuntime {
     }
     private void AppendRuleHash(ref ProbeHash hash) {
         BindRules();
-        m_server.RuleHost.RuleGateHeld.AppendStateHash(ref hash, m_rules, m_server.Arena.Keys.Names);
+        m_server.RuleHost.RuleGateHeld.AppendStateHash(ref hash, m_rules, m_server.Arena.Keys);
         m_server.RuleHost.InteractionGateHeld.AppendStateHash(ref hash, m_interactions);
         m_server.RuleHost.GroupState.AppendStateHash(compiled: m_groups, hash: ref hash);
     }

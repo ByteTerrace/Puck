@@ -366,14 +366,17 @@ public sealed partial class WorldPopulation {
         );
     }
 
-    internal void AppendFlockStateHash(ref ProbeHash hash) {
-        foreach (var entry in m_entries) {
+    // One slot's share of the flock hash (AppendFlockStateHash), read through the entry's read doors, which note nothing.
+    private void AppendFlockSlot(ref ProbeHash hash, int index) {
+        var entry = m_entries[index];
+
+        {
             hash.Add(value: entry.Admission.Generation);
             if (
                 !entry.Active ||
                 (entry.Body is not { } body)
-            ) { continue; }
-            ref var state = ref entry.ProducerEdit;
+            ) { return; }
+            ref readonly var state = ref entry.Producer;
 
             hash.Add(value: ((byte)(state.FlockSeeded
                 ? 1
@@ -390,7 +393,7 @@ public sealed partial class WorldPopulation {
                 hash.Add(value: observed.Generation);
                 observed.Position.AppendHash(hash: ref hash);
             }
-            ref var autonomy = ref entry.AutonomyEdit;
+            ref readonly var autonomy = ref entry.Autonomy;
 
             if (
                 (autonomy.MotionPeriodTicks != 0UL) ||
