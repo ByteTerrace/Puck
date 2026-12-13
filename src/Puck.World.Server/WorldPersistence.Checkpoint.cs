@@ -150,8 +150,11 @@ public sealed partial class WorldPersistence {
     /// <see langword="null"/> for <paramref name="instanceIdentity"/> (see the <see cref="WorldServer"/>
     /// constructor).</param>
     /// <param name="drawKeys">Sampler opened from the authority root, or an explicit replay sampler.</param>
+    /// <param name="jobs">The engine's job pool the restored server's partitioned phases fork onto, as the
+    /// <see cref="WorldServer"/> constructor takes it: a host passes the pool its freshly booted rows take, so a
+    /// restored row steps exactly as one booted fresh. <see langword="null"/> runs every phase serially.</param>
     /// <returns>The restored server and the population it owns.</returns>
-    internal static (WorldServer Server, WorldPopulation Population) FromCheckpoint(WorldAuthorityCheckpoint checkpoint, WorldOwnedWorlds profiles, IWorldMachineHost machines, string instanceIdentity, IWorldAdjacencySource? adjacencies = null, string? documentDirectory = null, bool bindHomeSeats = true, string? authorityIdentity = null, WorldPrivateDrawKeys? drawKeys = null) {
+    internal static (WorldServer Server, WorldPopulation Population) FromCheckpoint(WorldAuthorityCheckpoint checkpoint, WorldOwnedWorlds profiles, IWorldMachineHost machines, string instanceIdentity, IWorldAdjacencySource? adjacencies = null, string? documentDirectory = null, bool bindHomeSeats = true, string? authorityIdentity = null, WorldPrivateDrawKeys? drawKeys = null, Puck.Hosting.Jobs.JobPool? jobs = null) {
         ArgumentNullException.ThrowIfNull(argument: checkpoint);
         ArgumentNullException.ThrowIfNull(argument: profiles);
         ArgumentNullException.ThrowIfNull(argument: machines);
@@ -170,6 +173,7 @@ public sealed partial class WorldPersistence {
             definition: definition,
             envelope: new WorldRenderEnvelope(),
             instanceIdentity: instanceIdentity,
+            jobs: jobs,
             machines: machines,
             population: population,
             profiles: profiles

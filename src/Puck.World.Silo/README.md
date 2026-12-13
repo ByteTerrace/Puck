@@ -21,8 +21,11 @@ collects and settles the rows in name order (`WorldInstanceHost.TryStepInstances
 `WorldStepThread`). A master step therefore lasts about as long as its longest
 row. `--workers <n>` sizes the pool as `Puck.World --workers` does: `1` steps
 every row on the step thread, `0` (the default) sizes it from the machine. A
-row's tick reads only input closed before the hand-off and its neighbours as
-of the previous collect, so every count gives the same state.
+row's server takes the same pool whether the row boots fresh or is restored
+from a checkpoint (`WorldServer.FromCheckpoint`), so its own partitioned
+phases fork nested inside its partition. A row's tick reads only input closed
+before the hand-off and its neighbours as of the previous collect, so every
+count gives the same state.
 
 Optional capabilities are installed [extensions](../../docs/reference/extensions.md),
 discovered from `--extensions-dir`, or from `extensions` under the working

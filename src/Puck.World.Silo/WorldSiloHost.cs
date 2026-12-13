@@ -132,6 +132,9 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
     private readonly WorldAttestationIssuer? m_issuer;
     private readonly int m_guestKeysPerSession;
     private readonly int m_guestKeys;
+    // The pool the instance host forks a wave of rows onto, which every row's own server takes too, booted fresh or
+    // restored from a checkpoint (ActivateCoreAsync).
+    private readonly Puck.Hosting.Jobs.JobPool? m_jobs;
 
     /// <summary>Initializes the silo host over a validated document and its resolved blob store.</summary>
     /// <param name="definition">The validated silo document.</param>
@@ -155,13 +158,16 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
     /// rewind group (<see cref="WorldTransferBoundary.GuestKeys"/>), under the same rule.</param>
     /// <param name="jobs">The engine's job pool a wave of rows' ticks forks onto, one <c>Tick</c> partition a row
     /// (<see cref="WorldStepThread"/>), so a master step's wave lasts as long as its longest row rather than the sum of
-    /// its rows; <see langword="null"/> runs every wave on the step thread, one row after another. Shared, not owned: the
-    /// composition root disposes it. Which thread runs a row never changes what it computes.</param>
+    /// its rows. Each row's server takes the same pool, whether the row boots fresh or is restored from a checkpoint, so
+    /// a row's own partitioned phases fork nested inside its partition. <see langword="null"/> runs every wave on the
+    /// step thread, one row after another, and every row's phases serially. Shared, not owned: the composition root
+    /// disposes it. Which thread runs a row or a phase never changes what it computes.</param>
     public WorldSiloHost(WorldSiloDefinition definition, IObjectBlobStore blobStore, SiloConsoleRouting routing, ObjectStorageTarget storageTarget, WorldMachineCatalog? machineCatalog = null,
         IMachineContentAdmissionPolicy? contentAdmissionPolicy = null, TimeProvider? timeProvider = null, Puck.Abstractions.PuckExtensionSet? extensions = null,
         int guestKeysPerSession = WorldTransferLimits.GuestTransferKeysPerSession, int guestKeys = WorldTransferLimits.GuestTransferKeys, Puck.Hosting.Jobs.JobPool? jobs = null) {
         m_guestKeysPerSession = guestKeysPerSession;
         m_guestKeys = guestKeys;
+        m_jobs = jobs;
         ArgumentNullException.ThrowIfNull(argument: definition);
         ArgumentNullException.ThrowIfNull(argument: blobStore);
         ArgumentNullException.ThrowIfNull(argument: routing);
@@ -217,7 +223,7 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
             stateRoot: m_stateRoot,
             machineCatalog: m_machineCatalog,
             catalogFingerprint: m_catalogFingerprint,
-            jobs: jobs
+            jobs: m_jobs
         );
         if (ClosedGroupRewind) {
             if (definition.Worlds.Any(predicate: row => (!row.Pinned || (row.Owner != m_releaseManagement!.Owner)))) {
@@ -1307,6 +1313,8 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
             );
 
             try {
+                // Either way the server takes the pool the instance host forks its waves onto, so a restored row's own
+                // partitioned phases fork exactly as a fresh one's do.
                 if (checkpoint is { } cp) {
                     (server, population) = WorldServer.FromCheckpoint(
                         adjacencies: adjacencies,
@@ -1314,6 +1322,7 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
                         drawKeys: drawKeys,
                         documentDirectory: m_documentDirectory,
                         instanceIdentity: identity.World.Value,
+                        jobs: m_jobs,
                         machines: machines,
                         profiles: profiles
                     );
@@ -1330,6 +1339,7 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
                         definition: definition,
                         envelope: new WorldRenderEnvelope(),
                         instanceIdentity: identity.World.Value,
+                        jobs: m_jobs,
                         machines: machines,
                         population: population,
                         profiles: profiles
