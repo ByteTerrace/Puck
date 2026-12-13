@@ -122,6 +122,31 @@ public readonly record struct CreationRigGateToken(CreationRigGateTokenKind Kind
 /// <param name="Driver">The earlier driver's index, or -1 when none answers.</param>
 /// <param name="Curve">The curve row.</param>
 public readonly record struct CreationRigCurveRead(int Driver, CreationRigRead Curve);
+/// <summary>What a compiled driver's signal reads (<see cref="CreationRigDriver.Kind"/>).</summary>
+public enum CreationRigSignal : byte {
+    /// <summary>The cadence times an earlier driver's phase (<c>driver.&lt;name&gt;</c>).</summary>
+    Driver,
+    /// <summary>A state cell presented at the frame (<see cref="CreationRigDriver.Signal"/>).</summary>
+    State,
+    /// <summary>Planar rendered travel, accumulated (<see cref="CreationDriverDocument.SignalPlanarTravel"/>).</summary>
+    PlanarTravel,
+    /// <summary>Rendered travel, accumulated (<see cref="CreationDriverDocument.SignalTravel"/>).</summary>
+    Travel,
+    /// <summary>Time, accumulated (<see cref="CreationDriverDocument.SignalTime"/>).</summary>
+    Time,
+    /// <summary>Planar ground speed (<see cref="CreationDriverDocument.SignalSpeed"/>).</summary>
+    Speed,
+    /// <summary>Vertical speed (<see cref="CreationDriverDocument.SignalVerticalSpeed"/>).</summary>
+    VerticalSpeed,
+    /// <summary>The travel direction (<see cref="CreationDriverDocument.SignalTravelDirection"/>).</summary>
+    TravelDirection,
+    /// <summary>Lateral acceleration (<see cref="CreationDriverDocument.SignalLateralAcceleration"/>).</summary>
+    LateralAcceleration,
+    /// <summary>Forward acceleration (<see cref="CreationDriverDocument.SignalForwardAcceleration"/>).</summary>
+    ForwardAcceleration,
+    /// <summary>The turn rate (<see cref="CreationDriverDocument.SignalTurnRate"/>), and any name no other kind reads.</summary>
+    TurnRate,
+}
 /// <summary>One driver as its rig plays it: the authored row, what it reads and the earlier drivers it rides.</summary>
 public sealed class CreationRigDriver {
     internal CreationRigDriver(int index, CreationDriverDocument document, CreationRigRead? signal, IReadOnlyList<CreationRigGateToken> gate, int source, CreationRigCurveRead[] cadenceBy, CreationRigCurveRead[] weightBy, CreationRigRead? lead) {
@@ -133,6 +158,35 @@ public sealed class CreationRigDriver {
         Source = source;
         CadenceBy = cadenceBy;
         WeightBy = weightBy;
+        Kind = KindOf(document: document, state: signal);
+    }
+
+    /// <summary>Gets what the driver's signal reads, resolved once from its name, so a frame dispatches on it rather
+    /// than comparing names.</summary>
+    public CreationRigSignal Kind { get; }
+    // The precedence a frame reads a signal by: an earlier driver's phase, then a state cell, then the integrating body
+    // signals, then the rates; an unknown or absent name reads the turn rate, as a frame always has.
+    private static CreationRigSignal KindOf(CreationDriverDocument document, CreationRigRead? state) {
+        var signal = document.Signal;
+
+        if (CreationDriverDocument.TryDriverSignalName(name: out _, signal: signal)) {
+            return CreationRigSignal.Driver;
+        }
+        if (state is not null) {
+            return CreationRigSignal.State;
+        }
+
+        return signal switch {
+            CreationDriverDocument.SignalPlanarTravel => CreationRigSignal.PlanarTravel,
+            CreationDriverDocument.SignalTravel => CreationRigSignal.Travel,
+            CreationDriverDocument.SignalTime => CreationRigSignal.Time,
+            CreationDriverDocument.SignalSpeed => CreationRigSignal.Speed,
+            CreationDriverDocument.SignalVerticalSpeed => CreationRigSignal.VerticalSpeed,
+            CreationDriverDocument.SignalTravelDirection => CreationRigSignal.TravelDirection,
+            CreationDriverDocument.SignalLateralAcceleration => CreationRigSignal.LateralAcceleration,
+            CreationDriverDocument.SignalForwardAcceleration => CreationRigSignal.ForwardAcceleration,
+            _ => CreationRigSignal.TurnRate,
+        };
     }
 
     /// <summary>Gets the driver's position in <see cref="CreationDocument.Drivers"/>.</summary>

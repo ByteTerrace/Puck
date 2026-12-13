@@ -315,8 +315,8 @@ public sealed class CreationLocomotionLawTests {
         var wrapped = seam.Follow(deltaSeconds: Frame, index: 0, period: (2f * MathF.PI), target: -3.1f);
 
         Assert.InRange(actual: wrapped, high: 3.2f, low: 3.09f);
-        Assert.Equal(expected: (4f * MathF.PI), actual: WorldGaitKinematics.Period(cadence: -2f, signal: CreationDriverDocument.SignalTravelDirection), precision: 4);
-        Assert.Equal(expected: 0f, actual: WorldGaitKinematics.Period(cadence: 2f, signal: CreationDriverDocument.SignalTurnRate));
+        Assert.Equal(expected: (4f * MathF.PI), actual: WorldGaitKinematics.Period(cadence: -2f, kind: CreationRigSignal.TravelDirection), precision: 4);
+        Assert.Equal(expected: 0f, actual: WorldGaitKinematics.Period(cadence: 2f, kind: CreationRigSignal.TurnRate));
         // An unresolved row, and a frame with no time, leave the eased motion where it was.
         seam.Resolve(drivers: ClientFixtures.DriverRig(drivers: [Driver(dynamics: "absent", signal: CreationDriverDocument.SignalTurnRate)]).Drivers, rows: rows);
         Assert.Equal(expected: 0.25f, actual: seam.Follow(deltaSeconds: Frame, index: 0, period: 0f, target: 0.25f));

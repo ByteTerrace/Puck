@@ -188,10 +188,9 @@ public static class WorldGaitDrivers {
 
             var cadence = (driver.Cadence.Value * CurvesScale(curves: compiled.CadenceBy, definition: definition, phases: phases));
 
-            if (CreationDriverDocument.TryDriverSignalName(
-                name: out _,
-                signal: driver.Signal
-            )) {
+            var kind = compiled.Kind;
+
+            if (kind == CreationRigSignal.Driver) {
                 phases[index] = (cadence * PhaseOf(
                     driver: compiled.Source,
                     phases: phases
@@ -200,7 +199,7 @@ public static class WorldGaitDrivers {
                 phaseChanges += ((phases[index] != previousPhase) ? 1 : 0);
                 continue;
             }
-            if (compiled.Signal is { } signal) {
+            if ((kind == CreationRigSignal.State) && (compiled.Signal is { } signal)) {
                 // A state cell presented at the frame: a cycle-trait clock, a drawn value, an advancing counter —
                 // the phase is the sim's own number, read through the state mirror like every other binding. While the
                 // presenting seat's guess on the driver's lead is in force, its own level stands in for the cell.
@@ -229,7 +228,7 @@ public static class WorldGaitDrivers {
                 continues |= (kinematics?.FollowerContinues(index: index) ?? false);
                 continue;
             }
-            if (!CreationDriverDocument.Integrates(signal: driver.Signal)) {
+            if (kind is not (CreationRigSignal.PlanarTravel or CreationRigSignal.Travel or CreationRigSignal.Time)) {
                 // A frame that charged no time (a held capture) has no rate to read: the phase holds what the last
                 // frame with time read, where a zero rate would drop a speed-driven swing to rest.
                 if (deltaSeconds <= 0f) {
@@ -237,15 +236,15 @@ public static class WorldGaitDrivers {
                     continue;
                 }
 
-                var target = (cadence * driver.Reading(signal: driver.Signal switch {
-                    CreationDriverDocument.SignalSpeed => MathF.Min(
+                var target = (cadence * driver.Reading(signal: kind switch {
+                    CreationRigSignal.Speed => MathF.Min(
                         x: (groundTravel * perSecond),
                         y: MaxRate
                     ),
-                    CreationDriverDocument.SignalVerticalSpeed => (travel.Y * perSecond),
-                    CreationDriverDocument.SignalTravelDirection => (kinematics?.TravelDirection ?? 0f),
-                    CreationDriverDocument.SignalLateralAcceleration => (kinematics?.LateralAcceleration ?? 0f),
-                    CreationDriverDocument.SignalForwardAcceleration => (kinematics?.ForwardAcceleration ?? 0f),
+                    CreationRigSignal.VerticalSpeed => (travel.Y * perSecond),
+                    CreationRigSignal.TravelDirection => (kinematics?.TravelDirection ?? 0f),
+                    CreationRigSignal.LateralAcceleration => (kinematics?.LateralAcceleration ?? 0f),
+                    CreationRigSignal.ForwardAcceleration => (kinematics?.ForwardAcceleration ?? 0f),
                     _ => (yawDelta * perSecond),
                 }));
 
@@ -254,7 +253,7 @@ public static class WorldGaitDrivers {
                     index: index,
                     period: WorldGaitKinematics.Period(
                         cadence: cadence,
-                        signal: driver.Signal
+                        kind: kind
                     ),
                     target: target
                 ) ?? target);
@@ -268,7 +267,7 @@ public static class WorldGaitDrivers {
                 continue;
             }
 
-            continues |= ((driver.Signal is CreationDriverDocument.SignalTime) && (cadence != 0f));
+            continues |= ((kind == CreationRigSignal.Time) && (cadence != 0f));
             if ((deltaSeconds <= 0f) || (cadence == 0f)) {
                 continue;
             }
@@ -276,9 +275,9 @@ public static class WorldGaitDrivers {
             integrations++;
             // Wrapped into [0, 2π) every frame: both waveforms are 2π-periodic in their argument, so wrapping is
             // exact for the motion and is what keeps a rotor's phase from losing float precision after an hour.
-            phases[index] = VectorFunctions.WrapTurn(radians: (phases[index] + (cadence * (driver.Signal switch {
-                CreationDriverDocument.SignalPlanarTravel => planar,
-                CreationDriverDocument.SignalTravel => total,
+            phases[index] = VectorFunctions.WrapTurn(radians: (phases[index] + (cadence * (kind switch {
+                CreationRigSignal.PlanarTravel => planar,
+                CreationRigSignal.Travel => total,
                 _ => deltaSeconds,
             }))));
             phaseChanges += ((phases[index] != previousPhase) ? 1 : 0);

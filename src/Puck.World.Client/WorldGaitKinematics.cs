@@ -189,10 +189,10 @@ public sealed class WorldGaitKinematics {
     }
     /// <summary>Returns the period a driver's target repeats over: one turn of the travel direction scaled by the
     /// cadence, zero for every other signal.</summary>
-    /// <param name="signal">The driver's signal.</param>
+    /// <param name="kind">What the driver's signal reads.</param>
     /// <param name="cadence">The driver's cadence.</param>
     /// <returns>The period, or zero.</returns>
-    public static float Period(string? signal, float cadence) => ((signal is CreationDriverDocument.SignalTravelDirection)
+    public static float Period(CreationRigSignal kind, float cadence) => ((kind == CreationRigSignal.TravelDirection)
         ? (TwoPi * MathF.Abs(x: cadence))
         : 0f
     );
