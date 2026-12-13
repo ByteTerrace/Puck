@@ -150,6 +150,21 @@ public sealed partial class SdfCompositeAtmosphereDeviceLawTests {
         var viewImage = ((coverageProbe?.ViewImage is { } viewPixels)
             ? viewUpload.Upload(pixels: MemoryMarshal.AsBytes(span: viewPixels.AsSpan()).ToArray(), format: GpuPixelFormat.R16G16B16A16Float, width: Width, height: Height)
             : fillerSampled);
+        // The sky pass's field grid at SkyFieldExtent: the lowest field run's colour, every texel marked evaluated.
+        using var skyBaseUpload = services.SurfaceTransferFactory.CreateUpload();
+        var skyBase = fillerSampled;
+
+        if (coverageProbe is not null) {
+            var grid = new Half[((Width * Height) * 4)];
+
+            for (var texel = 0; (texel < (Width * Height)); texel++) {
+                grid[(texel * 4)] = ((Half)coverageProbe.SkyBase.X);
+                grid[((texel * 4) + 1)] = ((Half)coverageProbe.SkyBase.Y);
+                grid[((texel * 4) + 2)] = ((Half)coverageProbe.SkyBase.Z);
+                grid[((texel * 4) + 3)] = Half.One;
+            }
+            skyBase = skyBaseUpload.Upload(pixels: MemoryMarshal.AsBytes(span: grid.AsSpan()).ToArray(), format: GpuPixelFormat.R16G16B16A16Float, width: Width, height: Height);
+        }
         using var readback = services.SurfaceTransferFactory.CreateReadback();
         var sampler = services.Bindings.CreateSampler();
         using var commands = services.CommandPoolFactory.Create(name: default);
@@ -171,6 +186,7 @@ public sealed partial class SdfCompositeAtmosphereDeviceLawTests {
                 [At(member: SdfWorldPackage.LitImage)] = litView,
                 [At(member: SdfWorldPackage.Output)] = output.ImageViewHandle,
                 [At(member: SdfWorldPackage.SkyViewImages)] = viewImage,
+                [At(member: SdfWorldPackage.SkyBaseImage)] = skyBase,
             };
             var buffers = new Dictionary<(uint, uint), IGpuBuffer> {
                 [At(member: ShaderWorkCounters.Buffer)] = counters,

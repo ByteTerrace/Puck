@@ -7,7 +7,10 @@ using Xunit;
 namespace Puck.World.Tests;
 
 public sealed partial class SdfCompositeAtmosphereDeviceLawTests {
-    private sealed record CoverageProbe(bool GeometryOnly, SdfSky Sky, Half[] Lit, Half[]? ViewImage = null);
+    // SkyBase is the colour the sky pass (sdf-sky-runs.comp) writes into its field grid's base for the sky's lowest field
+    // run: the composite reads every field kind from that grid and evaluates only the point kinds itself, so a probe whose
+    // sky opens with a gradient hands the composite the grid the sky pass would have written for it.
+    private sealed record CoverageProbe(bool GeometryOnly, SdfSky Sky, Half[] Lit, Vector3 SkyBase, Half[]? ViewImage = null);
     private sealed record CompositeResult((long Atmosphere, long Layers) Counts, Half[] Color);
 
     [Fact]
@@ -53,9 +56,9 @@ public sealed partial class SdfCompositeAtmosphereDeviceLawTests {
             Elevation1 = 1f,
         });
         var far = Run(services: services, extension: extension, atmosphere: SdfAtmosphere.None, lights: lights,
-            coverageProbe: new CoverageProbe(GeometryOnly: true, Sky: sky, Lit: lit));
+            coverageProbe: new CoverageProbe(GeometryOnly: true, Sky: sky, Lit: lit, SkyBase: backdrop));
         var ordinary = Run(services: services, extension: extension, atmosphere: SdfAtmosphere.None, lights: lights,
-            coverageProbe: new CoverageProbe(GeometryOnly: false, Sky: sky, Lit: lit));
+            coverageProbe: new CoverageProbe(GeometryOnly: false, Sky: sky, Lit: lit, SkyBase: backdrop));
 
         Assert.Equal(expected: (Atmosphere: 0L, Layers: 0L), actual: far.Counts);
         for (var y = 0u; (y < Height); y++) {
@@ -79,7 +82,7 @@ public sealed partial class SdfCompositeAtmosphereDeviceLawTests {
             Rect = new Vector4(w: 0.5f, x: (-1f - (1f / Width)), y: -0.5f, z: (1f - (1f / Width))),
         });
         var composed = Run(services: services, extension: extension, atmosphere: SdfAtmosphere.None, lights: lights,
-            coverageProbe: new CoverageProbe(GeometryOnly: false, Sky: sky, Lit: new Half[lit.Length], ViewImage: far.Color));
+            coverageProbe: new CoverageProbe(GeometryOnly: false, Sky: sky, Lit: new Half[lit.Length], SkyBase: backdrop, ViewImage: far.Color));
 
         foreach (var (x, coverage) in new[] { (1u, 0f), (3u, 0.25f), (5u, 0.5f), (7u, 0.75f), (12u, 1f) }) {
             CheckCoverage(pixels: composed.Color, x: x, y: 3, expected: ((surface * coverage) + (backdrop * (1f - coverage))), alpha: 1f);
