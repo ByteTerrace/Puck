@@ -658,6 +658,18 @@ public sealed partial record WorldDefinition(
     /// nested field).</summary>
     [JsonIgnore]
     public WorldBodiesDefaults Population => (PopulationRaw ?? WorldBodiesDefaults.Default);
+    /// <summary>Gets where the population's stand-ins spawn: the authored distribution, or for a world that authors none,
+    /// a square of <see cref="SpawnSquareHalfExtent"/> about the spawn its first seat boots at (or, with no seat spawn, its
+    /// first spawn point), rather than the origin, which it may hold no ground at; a world with no spawn point takes
+    /// <see cref="WorldDistribution.Default"/>.</summary>
+    [JsonIgnore]
+    public WorldDistribution PopulationDistribution => (Population.DistributionRaw
+        ?? (((Population.SeatSpawns is { Count: > 0 } seats) ? seats[0] : ((SpawnPoints is { Count: > 0 } spawns) ? spawns[0].Id : null)) is { } spawn
+            ? new WorldDistribution(Region: new WorldDistributionRegion.Points(HalfExtent: SpawnSquareHalfExtent, Names: [spawn]), Fill: new WorldSequence(Name: WorldSequence.R2, Offset: 0, Step: 0f))
+            : WorldDistribution.Default));
+    /// <summary>The half-extent, in metres, of the square an unauthored population's stand-ins scatter in about the first
+    /// spawn point: room for a few bodies side by side, near enough that the ground the spawn stands on holds them.</summary>
+    public const float SpawnSquareHalfExtent = 2f;
     /// <summary>Gets the compiled form of <see cref="WorldBodiesDefaults.ReconnectGraceSeconds"/> — a
     /// <see cref="CompiledTickDuration"/>, the unit <c>Server.WorldPopulation</c> actually consumes. Not a raw tick
     /// count: at <see cref="SimulationRateHz"/> 0 a positive authored grace has no tick mapping at all

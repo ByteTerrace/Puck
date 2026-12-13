@@ -3930,6 +3930,7 @@ public static partial class WorldModelShape {
                 M("placementRowsRaw", typeof(global::System.Collections.Generic.IReadOnlyList<global::Puck.World.WorldPlacement>), typeof(global::Puck.World.WorldDefinition), "PlacementRowsRaw", None),
                 M("playerDefaults", typeof(global::Puck.World.WorldPlayerDefaults), typeof(global::Puck.World.WorldDefinition), "PlayerDefaults", None),
                 M("population", typeof(global::Puck.World.WorldBodiesDefaults), typeof(global::Puck.World.WorldDefinition), "Population", None),
+                M("populationDistribution", typeof(global::Puck.World.WorldDistribution), typeof(global::Puck.World.WorldDefinition), "PopulationDistribution", None),
                 M("populationReconnectGraceTicks", typeof(global::System.Object), typeof(global::Puck.World.WorldDefinition), "PopulationReconnectGraceTicks", None),
                 M("schema", typeof(global::System.String), typeof(global::Puck.World.WorldDefinition), "Schema", Read | Write, static value => ((global::Puck.World.WorldDefinition)value).Schema, text: "a schema or program version"),
                 M("screenFrames", typeof(global::System.Collections.Generic.IReadOnlyList<global::Puck.World.WorldScreen>), typeof(global::Puck.World.WorldDefinition), "ScreenFrames", None),

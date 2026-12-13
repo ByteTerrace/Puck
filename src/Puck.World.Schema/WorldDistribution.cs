@@ -75,9 +75,10 @@ public abstract record WorldDistributionRegion {
 /// <param name="Fill">The per-index fill sequence.</param>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldDistribution(WorldDistributionRegion Region, WorldSequence Fill) {
-    /// <summary>Gets the inert distribution every world declaring no <c>population.distribution</c> resolves to —
-    /// the smallest valid disc (the validator's positive-radius floor admits no zero disc here) with an inert fill
-    /// sequence. Never read unless the document also authors simulated peers past its local/network seat count.</summary>
+    /// <summary>Gets the inert distribution a world declaring no <c>population.distribution</c> and no spawn point
+    /// resolves to (<see cref="WorldDefinition.PopulationDistribution"/>; one with a spawn point stands its stand-ins
+    /// about it) — the smallest valid disc (the validator's positive-radius floor admits no zero disc here) with an inert
+    /// fill sequence.</summary>
     public static WorldDistribution Default { get; } = new(
         Region: new WorldDistributionRegion.Disc(
             Radius: 0.01f,

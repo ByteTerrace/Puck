@@ -123,7 +123,7 @@ public sealed partial class WorldPopulation {
         // The compiled population distribution — read ONLY by SeedSimulated (never the authored floats). The validator has already
         // resolved every named spawn point, so Compile's lookups always hit.
         m_distribution = FixedWorldDistribution.Compile(
-            distribution: definition.Population.Distribution,
+            distribution: definition.PopulationDistribution,
             spawnPoints: definition.SpawnPoints
         );
         m_arrivals = FixedWorldArrivals.Compile(
