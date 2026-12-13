@@ -206,6 +206,9 @@ public sealed class OffscreenHostPresentation {
                     // Before the render root goes: a capture still owed a frame is decided while the chain that would
                     // have served it is alive, never refused by the disposal of a node still holding it.
                     ("settle owed frames", () => m_simulation?.SettleOwedFrames()),
+                    // Before the render root and the device go: every background job is cancelled, the job pool runs to
+                    // quiescence, and every result channel is drained on this, the frame thread.
+                    ("settle jobs", loop.SettleJobs),
                     ("drain device", () => {
                         if (m_rootHostContext.TryResolveCapability<IGpuDeviceContext>(capability: out var deviceContext)) {
                             deviceContext.WaitIdle();

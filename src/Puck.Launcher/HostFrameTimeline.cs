@@ -485,7 +485,24 @@ public sealed class HostFrameTimeline {
     // its fence waits. Every reading judges an iteration over its budget by this, so a vsync-paced interval a few
     // hundredths past the period is not counted as a slow frame, and a GPU-bound frame's wait is never the CPU's work on
     // any backend.
-    private double WorkOf(int slot) => Milliseconds(ticks: (m_intervals[slot] - m_phases[((slot * PhaseCount) + ((int)HostFramePhase.Wait))] - m_blocked[slot]));
+    private double WorkOf(int slot) => Milliseconds(ticks: WorkTicksOf(slot: slot));
+    private long WorkTicksOf(int slot) => (m_intervals[slot] - m_phases[((slot * PhaseCount) + ((int)HostFramePhase.Wait))] - m_blocked[slot]);
+    // The work of the iteration that closed last (WorkOf) and the steps it collected: what the job pool's cap judges
+    // against the period the iteration was paced to (JobPool.RecordIteration). False before an iteration has closed since
+    // the last reset.
+    internal bool TryReadLastWork(out TimeSpan work, out int steps) {
+        if (m_count == 0L) {
+            work = TimeSpan.Zero;
+            steps = 0;
+            return false;
+        }
+
+        var slot = ((int)((m_count - 1L) % Capacity));
+
+        work = TimeSpan.FromSeconds(value: (Math.Max(val1: 0L, val2: WorkTicksOf(slot: slot)) / ((double)m_frequency)));
+        steps = m_steps[slot];
+        return true;
+    }
     // The milliseconds an iteration's pacer wait spent running the thread's registered services (HostWaits.ServicedTicks),
     // which the wait's phase includes: background GPU work answered and taken inside the wait.
     private double ServicedMilliseconds(int slot) => ((m_serviced[slot] * 1000.0) / Stopwatch.Frequency);
