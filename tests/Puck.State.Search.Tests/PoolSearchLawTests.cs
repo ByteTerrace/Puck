@@ -44,8 +44,9 @@ public sealed class PoolSearchLawTests {
     public void RuleJudgeDataflowIncludesPoolGenerationAndFieldWrites() {
         var position = Position();
         var rule = new Rule(Name: Name(value: "spawn"), Effects: [
-            new ActionEffect.Claim(Pool: "pieces", Binding: Name(value: "piece"), Effects: [
-                new ActionEffect.SetState(State: StateChannelRef.OfBindingField(binding: "piece", field: "score"), Value: 3m),
+            // The binding takes its own name: a pool's rows are declared state rows, so a binding named for one is refused.
+            new ActionEffect.Claim(Pool: "pieces", Binding: Name(value: "claimed"), Effects: [
+                new ActionEffect.SetState(State: StateChannelRef.OfBindingField(binding: "claimed", field: "score"), Value: 3m),
             ]),
         ]);
         var judge = SearchFixture.RuleJudge(position: position, rules: [rule]);
