@@ -85,10 +85,11 @@ public sealed class DeviceLossRecovery {
     /// adapter returns.</summary>
     public static readonly TimeSpan ReacquireBackoff = TimeSpan.FromMilliseconds(value: 250);
     /// <summary>How long one loss's recovery waits for the device to return. A full adapter removal can leave the
-    /// driver unable to reinitialize in this process at all, so the wait is bounded. A stall deadline awaiting
-    /// measurement: the host renders nothing for it while the adapter is absent, though its console and control phase
-    /// run on.</summary>
-    public static readonly TimeSpan ReacquireBudget = TimeSpan.FromSeconds(value: 10);
+    /// driver unable to reinitialize in this process at all, so the wait is bounded. Measured: a loss recovers in one
+    /// attempt in 2.3–2.4 s on the Steam Machine (Vulkan) and in 4.2–8.7 s on an RTX 2060 (D3D12, a removal 7.9 s), so the
+    /// budget is over three times the slowest; the host renders nothing for it while the adapter is absent, though its
+    /// console and control phase run on.</summary>
+    public static readonly TimeSpan ReacquireBudget = TimeSpan.FromSeconds(value: 30);
 
     private static readonly WaitReason ReacquireReason = new(Subsystem: "gpu", WaitsFor: "a lost device's adapter to return");
 

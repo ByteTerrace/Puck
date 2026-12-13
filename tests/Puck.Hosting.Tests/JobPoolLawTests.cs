@@ -326,6 +326,32 @@ public sealed class JobPoolLawTests {
         Assert.Same(expected: job.Outcome, actual: finished);
         Assert.True(condition: job.Outcome.IsCompleted);
     }
+    // Peers whose order names no first among their next jobs (each says it runs before the other, as an order reading
+    // moving state can for a moment) still run while another owner of the class keeps offering work: the group competes
+    // without its order, rather than wait for the class to run dry.
+    [Fact]
+    public void PeersWhoseOrderNamesNoFirstStillRunBesideAnotherOwner() {
+        const int Units = 400;
+        using var pool = new JobPool(workers: new JobWorkers(requested: 1));
+        var peers = new JobPeers(name: "inconsistent", order: Comparer<BackgroundJob>.Create(comparison: static (_, _) => -1), urgency: JobUrgency.Awaited);
+        using var first = pool.CreateOwner(jobClass: JobClass.Bake, name: "first", peers: peers);
+        using var second = pool.CreateOwner(jobClass: JobClass.Bake, name: "second", peers: peers);
+        using var backlog = pool.CreateOwner(name: "backlog", jobClass: JobClass.Bake, urgency: JobUrgency.Backlog);
+        var spinning = new Spinning(units: Units);
+
+        pool.Submit(job: spinning, owner: backlog, channel: null);
+        TestLiveness.Until(step: () => (spinning.Units >= 2), reason: () => $"the backlog job ran {spinning.Units} unit(s)");
+
+        var submittedAt = spinning.Units;
+        var left = new Probe(spinning: spinning);
+        var right = new Probe(spinning: spinning);
+
+        pool.Submit(job: left, owner: first, channel: null);
+        pool.Submit(job: right, owner: second, channel: null);
+        TestLiveness.Until(step: () => (left.IsSettled && right.IsSettled), reason: () => $"the peers stand {left.Status} and {right.Status} after {spinning.Units} backlog unit(s)");
+        spinning.Cancel();
+        Assert.InRange(actual: (Math.Max(val1: left.RanAt, val2: right.RanAt) - submittedAt), high: JobPool.ShareLeadUnits, low: 0);
+    }
     // A token cancelled before the job reached its pool fires the job's registration when there is no pool to cancel it
     // through: the thread that takes the work refuses it, and the outcome answers cancelled.
     [Fact]

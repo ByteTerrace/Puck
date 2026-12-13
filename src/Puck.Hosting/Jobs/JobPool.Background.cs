@@ -41,6 +41,8 @@ public sealed partial class JobPool {
     private readonly long[] m_clocks = new long[ClassCount];
     // The account each set of peers shares on this pool: peers hold no pool's state, so one serves every pool.
     private readonly Dictionary<JobPeers, JobShare> m_peerShares = new(comparer: ReferenceEqualityComparer.Instance);
+    // Under the gate, a take's scratch: the peers whose order named a first among their next jobs (TakeLocked).
+    private readonly HashSet<JobPeers> m_ledPeers = new(comparer: ReferenceEqualityComparer.Instance);
 
     /// <summary>Gets the owner the pool's one-off work of a background class shares, in submission order and at
     /// <see cref="JobUrgency.Awaited"/>: work no subsystem ranks against its own and some consumer waits for (a build, a
@@ -539,17 +541,26 @@ public sealed partial class JobPool {
         BackgroundJob? best = null;
         JobOwner? bestOwner = null;
         var bestPass = 0L;
-        var found = false;
+        var leaderless = false;
+        var led = m_ledPeers;
 
+        led.Clear();
         foreach (var candidateOwner in owners) {
             if (candidateOwner.CandidateLocked() is not { } candidate) { continue; }
-            found = true;
-            if ((candidateOwner.Peers is { } peers) && !LeadsPeersLocked(candidate: candidate, owner: candidateOwner, owners: owners, peers: peers)) { continue; }
+            if (candidateOwner.Peers is { } peers) {
+                if (!LeadsPeersLocked(candidate: candidate, owner: candidateOwner, owners: owners, peers: peers)) {
+                    leaderless = true;
+                    continue;
+                }
+                _ = led.Add(item: peers);
+            }
             Consider(best: ref best, bestOwner: ref bestOwner, bestPass: ref bestPass, candidate: candidate, candidateOwner: candidateOwner, clock: clock);
         }
-        if (found && (best is null)) {
+        // A peers' order that named no first among its group's next jobs (one reading moving state inconsistently for a
+        // moment) leaves that group, and that group alone, to compete without it, whatever other owners offer.
+        if (leaderless) {
             foreach (var candidateOwner in owners) {
-                if (candidateOwner.CandidateLocked() is { } candidate) {
+                if ((candidateOwner.Peers is { } peers) && !led.Contains(item: peers) && (candidateOwner.CandidateLocked() is { } candidate)) {
                     Consider(best: ref best, bestOwner: ref bestOwner, bestPass: ref bestPass, candidate: candidate, candidateOwner: candidateOwner, clock: clock);
                 }
             }
