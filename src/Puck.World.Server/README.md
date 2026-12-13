@@ -1849,10 +1849,17 @@ completion when the lane answers (`WorldRemoteAuthority.AnswerAsync`). Other
 submissions still wait for their answer, bounded by the same deadline.
 
 The route follows later transfers whether a hop is local or reached over QUIC.
-Each hop checks its own source-scoped credential before following the next route,
-and a local call releases its authority lock before entering another authority.
-Synchronous local traversal refuses after 64 hops, bounding stack use when a
-broken route forms a cycle. An accepted leave retires the traveled credentials
+Each hop checks its own source-scoped credential before following the next route.
+A forwarded intent never enters a local hop from its caller's thread, which is
+another row's tick thread draining that row's mailbox: it crosses the hop's own
+mailbox and is published at that row's next tick boundary
+(`WorldLocalForwardedAuthority.TryForwardIntent`), as a batch reaching a remote
+hop is published at that authority's boundary. The row admits it at the tick
+after the last one it completed, and a row whose tick is already prepared in the
+same wave is never reached. A local submission or route question releases its
+authority lock before entering another authority, and its synchronous traversal
+refuses after 64 hops, bounding stack use when a broken route forms a cycle. An
+accepted leave retires the traveled credentials
 and every retained branch for that incarnation in each forwarding host, without
 removing another traveler's routes. The final body still follows the world's
 authored reconnect-grace policy.

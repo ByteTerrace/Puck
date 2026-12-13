@@ -33,6 +33,21 @@ public sealed partial class WorldServer {
             : tcs.Task
         );
     }
+    // Posts one unit of work to the tick thread's next drain for a caller that waits for no answer: an input handed on
+    // and never answered, as a socket's published intent batch is. It runs under the authority gate at the tick
+    // boundary, in the order posted, never inside a tick, so a poster on another authority's tick thread never enters
+    // this gate while a tick of it is prepared or held. False when the mailbox no longer admits work (the activation
+    // stopped or froze for retirement), and the work never runs; work the freeze's or stop's own drain reaches finds
+    // the authority retiring and is dropped there, as input to a retiring authority is.
+    internal bool TryPostToTickThread(Action work) {
+        ArgumentNullException.ThrowIfNull(argument: work);
+
+        return m_pending.Writer.TryWrite(item: () => {
+            using (EnterAtTickBoundary()) {
+                if (!m_authorityRetiring) { work(); }
+            }
+        });
+    }
     internal void DrainMailbox() {
         using var prepare = PrepareArrivals();
         // A crossing record the log has answered settles here, at the tick boundary, before any reply that may wait on it;

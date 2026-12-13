@@ -81,11 +81,16 @@ public sealed record WorldForwardingDestination(string DestinationAuthority, str
 /// server's. Every population read and the act it authorizes therefore run inside ONE
 /// <see cref="WorldServer.ExecuteAuthorityOperation{T}"/>: split across two, a body that detaches in between would
 /// let a submission apply to a slot its traveler no longer owns.</para>
+/// <para>An intent never enters the destination from the caller's thread: it crosses the destination's mailbox and is
+/// resolved, stamped and published at the destination's next tick boundary, as a remote arm's batch is when it
+/// reaches that authority, so a caller draining another row's mailbox mid-wave never reaches a row whose tick is
+/// already prepared (<see cref="TryForwardIntent"/>).</para>
 /// <para>The instance owns a held-input lease for as long as it is a traveler's route. Replacing or dropping the
 /// route MUST <see cref="Dispose"/> it, or the destination keeps republishing the last image it was handed.</para>
 /// <para>A credential that still authenticates but no longer owns a live body follows the destination's committed
-/// onward route. Forwarding never holds one authority gate while entering the next. Synchronous local traversal
-/// refuses past 64 hops to bound stack use; an accepted leave retires the credential on every visited hop.</para>
+/// onward route. Forwarding never holds one authority gate while entering the next. Synchronous local traversal of a
+/// submission or a route question refuses past 64 hops to bound stack use; an intent takes one hop a boundary. An
+/// accepted leave retires the credential on every visited hop.</para>
 /// </remarks>
 public sealed class WorldLocalForwardedAuthority : IWorldForwardedAuthority, IDisposable {
     private readonly string m_endpoint;
@@ -122,36 +127,54 @@ public sealed class WorldLocalForwardedAuthority : IWorldForwardedAuthority, IDi
         return m_server.TransferForwarder?.DescribeForwardingAsync(m_server, m_mobility) ??
             new((null, "the traveler is no longer live at this authority"));
     }
+    // The caller is another authority's tick thread draining that authority's mailbox, and the destination is a row the
+    // same host steps: it may hold a tick prepared earlier in the same wave, or one held across wait slices, whose
+    // closed input nothing may reach. So the intent never enters the destination's gate from here. It crosses the
+    // destination's mailbox and is published at its next tick boundary, as a remote arm's batch is once it reaches that
+    // authority's socket, and the destination admits it at the tick after the last one it completed. Like a remote
+    // arm, the arm accepts once the intent is handed on; what the destination drops it notes there.
     private bool TryForwardIntentCore(in IntentSubmission submission, out string reason) {
-        var intent = submission;
-        var (stamped, applied, closed) = m_server.ExecuteAuthorityOperation(() => {
-            if (Volatile.Read(ref m_disposed) != 0) { return ((IntentSubmission?)null, false, true); }
-
-            var (stamped, applied) = TryApplyIntent(m_server, m_sourceAuthority, in m_mobility, m_leaseId, in intent);
-            return (stamped, applied, false);
-        });
-
-        if (applied) {
-            reason = string.Empty;
-            return true;
-        }
-
-        // Never hold one authority's operation gate while calling the next authority.
-        if (stamped is { } onward && m_server.TransferForwarder is { } forwarder) {
-            if (forwarder.TryForwardIntent(source: m_server, mobility: in m_mobility, submission: in onward, reason: out reason)) {
-                return true;
-            }
-            m_server.NoteFederatedDrop(bodyIndex: onward.EntityIndex, reason: reason);
+        if (Volatile.Read(location: ref m_disposed) != 0) {
+            reason = "the forwarding lease is closed";
             return false;
         }
 
-        reason = (closed || stamped.HasValue)
-            ? "the forwarding lease is closed or the traveler is no longer live at this authority"
-            : $"traveler {m_mobility.Incarnation} has no committed credential at this authority";
-        if (!closed && stamped is { } unrouted) {
-            m_server.NoteFederatedDrop(bodyIndex: unrouted.EntityIndex, reason: reason);
+        var intent = submission;
+
+        if (!m_server.TryPostToTickThread(work: () => PublishAtBoundary(intent: in intent))) {
+            reason = $"forwarding destination '{m_server.AuthorityIdentity}' no longer admits input";
+            return false;
         }
-        return false;
+
+        reason = string.Empty;
+        return true;
+    }
+    // Runs at the destination's tick boundary, under its gate: resolves, stamps and publishes there. A traveler that
+    // walked on from the destination follows its committed onward route, whose next hop is handed the intent the same
+    // way (a colocated one through its own mailbox, a remote one through its lane), so no other authority's gate is
+    // entered from this one's boundary.
+    private void PublishAtBoundary(in IntentSubmission intent) {
+        // A lease released after the post publishes nothing: release and publication are serialized by this gate.
+        if (Volatile.Read(location: ref m_disposed) != 0) {
+            return;
+        }
+
+        var (stamped, applied) = TryApplyIntent(m_server, m_sourceAuthority, in m_mobility, m_leaseId, in intent);
+
+        // An unresolved credential is noted as a drop where it is refused.
+        if (applied || (stamped is not { } onward)) {
+            return;
+        }
+
+        var reason = "the traveler is no longer live at this authority";
+
+        if (m_server.TransferForwarder is { } forwarder) {
+            if (forwarder.TryForwardIntent(source: m_server, mobility: in m_mobility, submission: in onward, reason: out var refusal)) {
+                return;
+            }
+            reason = refusal;
+        }
+        m_server.NoteFederatedDrop(bodyIndex: onward.EntityIndex, reason: reason);
     }
     private bool TryResolvePrincipal(out Principal principal, out string reason) {
         if (!m_server.TryTransferredPrincipal(
@@ -419,6 +442,9 @@ public sealed class WorldLocalForwardedAuthority : IWorldForwardedAuthority, IDi
         using (scope) { return DescribeRouteCoreAsync(); }
     }
     /// <inheritdoc/>
+    /// <remarks>Accepts once the intent is posted to the destination's mailbox, as a remote arm accepts once its lane
+    /// takes it; refuses only a released lease or a destination that no longer admits work. The destination publishes
+    /// the intent at its next tick boundary, or follows its onward route from there, and notes a drop itself.</remarks>
     public bool TryForwardIntent(in IntentSubmission submission, out string reason) {
         if (!WorldForwardingScope.TryEnter(
             reason: out reason,
