@@ -350,7 +350,7 @@ public sealed partial class SdfFieldEvaluator {
             for (var index = first; (index < end); index++) {
                 ref readonly var instruction = ref m_instructions[index];
 
-                if ((instruction.PointAction == SdfPointAction.RenderWarp) && (instruction.Material != 0)) { return false; }
+                if (SdfFieldOps.StridesMaterials(op: instruction.Op) && (instruction.Material != 0)) { return false; }
                 if (instruction.Op != SdfOp.ShapeBlend) { continue; }
                 if (found && (instruction.Material != material)) { material = 0; return false; }
                 (material, found) = (instruction.Material, true);

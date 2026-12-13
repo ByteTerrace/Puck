@@ -13,7 +13,8 @@ namespace Puck.SignedDistance.Tests;
 /// reads the fixed-point answer against it on a lattice through a box and the space about it; a point the formula puts
 /// within a seam's rounding (a sector wall, a cell wall, a shell boundary) is left out, since the two sides may round it
 /// onto different copies. The box bounds enclose every point answer under each op, and the contact reading refuses each
-/// op by name.
+/// op by name. The polar repeat, a reflection fold every reader shares, is read here against the same kind of float
+/// statement (the atan2 sector form it replaced), and the contact reading answers it as the render reading does.
 /// </summary>
 public sealed class SdfRenderOpsLawTests {
     private const float Tolerance = 2e-3f;
@@ -87,6 +88,15 @@ public sealed class SdfRenderOpsLawTests {
     }
     private static void AssertContactRefuses(SdfProgram program) =>
         _ = Assert.Throws<ArgumentException>(testCode: () => new SdfFieldEvaluator(program: program));
+    // A fold every reader shares (the polar repeat's reflection fold): the contact reading answers as the render reading.
+    private static void AssertContactAgrees(SdfProgram program) {
+        var contact = new SdfFieldEvaluator(program: program);
+        var render = new SdfFieldEvaluator(program: program, reading: SdfFieldReading.Render);
+
+        foreach (var point in Points()) {
+            Assert.Equal(expected: Read(field: render, point: point), actual: Read(field: contact, point: point));
+        }
+    }
     // Whether a value lies within reach of the rounding seam between two integers.
     private static bool NearHalf(float value, float reach = 2e-3f) => (MathF.Abs(x: (value - MathF.Floor(x: value)) - 0.5f) < reach);
     // The kernel's float fraction of a hash.
@@ -186,7 +196,7 @@ public sealed class SdfRenderOpsLawTests {
             return Box(p: (folded - new Vector3(x: 0.15f, y: 0.05f, z: 0.1f)));
         });
         AssertBoundsEnclose(program: program);
-        AssertContactRefuses(program: program);
+        AssertContactAgrees(program: program);
     }
     [Fact]
     public void RepeatPolarStridesTheMaterialBySector() {

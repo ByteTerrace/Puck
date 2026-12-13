@@ -150,7 +150,7 @@ During live frame rendering, views never evaluate the SDF for normals; they inte
 - **`sdf-mesh-bake-gradient`:** Walks the field in forward-mode dual arithmetic (`SdfDual`, `SdfDual2`, `SdfDual3`) generated from the same formulas as the plain evaluator. Piecewise branches (`min`, `max`, `clamp`, `select`) forward the winning branch's derivative, preserving exact crease normals.
 - **`sdf-mesh-bake-surface`:** Runs the shared edge-root search directly on the GPU, returning each edge crossing's exact position and analytic gradient in one round trip.
 
-Primitives evaluated through side tables, atlases, or inner searches (`RegularPolygon`, `Star`, `ConvexPolygon`, `Path`, `Glyph`, `SampledRegion`, and bulging/multi-strand `Sweep` searches) take **four local tetrahedral taps of that single primitive alone** and transform the local slope through the walk's Jacobian without re-evaluating the rest of the program. Only three GPU cases clear dual coverage and fall back to four full-field tetrahedral taps at the call site: **`WallpaperFold`**, **`LaneErode`**, and **masked `NoiseDisplace`** (where mask rows stay constant on the GPU to preserve RADV register occupancy). The bake start log reports any stencil-forcing opcodes via `stencil-ops=[…]`.
+Primitives evaluated through side tables, atlases, or inner searches (`ConvexPolygon`, `Path`, `Glyph`, `SampledRegion`, and bulging/multi-strand `Sweep` searches) take **four local tetrahedral taps of that single primitive alone** and transform the local slope through the walk's Jacobian without re-evaluating the rest of the program. Only three GPU cases clear dual coverage and fall back to four full-field tetrahedral taps at the call site: **`WallpaperFold`**, **`LaneErode`**, and **masked `NoiseDisplace`** (where mask rows stay constant on the GPU to preserve RADV register occupancy). The bake start log reports any stencil-forcing opcodes via `stencil-ops=[…]`.
 
 ## The CPU's gradients
 
@@ -160,7 +160,7 @@ Every CPU consumer that needs a bake gradient—offline mesh audits (`puck mesh 
 |---|---|
 | Formula-backed shapes, warps, blends, reliefs, and masked reliefs | Single forward-mode fixed-point dual pass (including analytic mask-weight slopes); hard branches propagate the winning face. |
 | `Ellipse`, `CellDisplace`, `Sweep` | Analytic projection, winning Voronoi feature/bisector, or winning curve sphere normal. |
-| `RegularPolygon`, `Star`, `ConvexPolygon`, `Path`, `Glyph`, `SampledRegion` | Four local tetrahedral taps of that primitive alone at the lattice spacing, pulled back through the point's Jacobian. |
+| `ConvexPolygon`, `Path`, `Glyph`, `SampledRegion` | Four local tetrahedral taps of that primitive alone at the lattice spacing, pulled back through the point's Jacobian. |
 | Operations without a fixed-point dual | Full-field four-tap stencil fallback clamped to at least `ResolutionSpacing`. |
 
 > [!IMPORTANT]

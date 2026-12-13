@@ -39,6 +39,11 @@ public sealed partial class SdfFieldEvaluator {
                 key = (side <= FixedQ4816.Zero ? 1 : 0, 0, 0);
                 return SdfSymmetryResidual(point, first, side);
             }
+            case SdfOp.RepeatPolar: {
+                // The sector only strides a material, so a fold without a stride reads none.
+                key = ((instruction.Material != 0) ? (PolarSector(instruction: in instruction, point: point), 0L, 0L) : default);
+                return RepeatPolarPoint(instruction: in instruction, p: point);
+            }
             default:
                 throw new InvalidOperationException("Invalid keyed fold.");
         }
@@ -61,19 +66,11 @@ public sealed partial class SdfFieldEvaluator {
     private static readonly FixedQ4816 Three = FixedQ4816.FromInteger(value: 3L);
     private static readonly FixedQ4816 Four = FixedQ4816.FromInteger(value: 4L);
 
-    // The render reading's folds: RepeatPolar, WallpaperFold, LogSphere and CellJitter. A fold with a material stride or
-    // variant count also writes the delta a later shape's material takes (mapCore's parityMaterialDelta).
+    // The render reading's folds: WallpaperFold, LogSphere and CellJitter. A fold with a material stride or variant count
+    // also writes the delta a later shape's material takes (mapCore's parityMaterialDelta).
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static FixedVector3 RenderWarpPoint(in CompiledInstruction instruction, FixedVector3 localPosition, ref FixedQ4816 distanceScale, ref int materialDelta) {
         switch (SdfFieldOps.RenderWarpOf(value: instruction.Op)) {
-            case SdfRenderWarpAction.RepeatPolar: {
-                    var folded = RepeatPolar(instruction, localPosition, out var sector);
-                    if (instruction.Material != 0) {
-                        var key = sector.FloorModulo(IntegerCell(instruction.Data0Z));
-                        ApplyCellMaterial((int)key, instruction.Material, ref materialDelta);
-                    }
-                    return folded;
-                }
             case SdfRenderWarpAction.WallpaperFold: {
                     var folded = WallpaperFold(instruction, localPosition, out var cell);
                     if (instruction.Material != 0) {
@@ -94,34 +91,38 @@ public sealed partial class SdfFieldEvaluator {
                 throw new InvalidOperationException(message: "Invalid RenderWarp action.");
         }
     }
-    // SDF_OP_REPEAT_POLAR: the plane perpendicular to the axis folded into count sectors, each sector turned onto the
-    // base one and, when mirrored, reflected across its bisector; the sector index strides the material.
-    private static FixedVector3 RepeatPolar(in CompiledInstruction instruction, FixedVector3 localPosition, out long key) {
+    // SDF_OP_REPEAT_POLAR's sector, which strides the material: the dihedral fold's third lane holds its turn t and
+    // determinant s as t + s/4 (SdfFieldFormulas.DihedralFold), and a point at angle β from u ends at s·β + t·π/count, so
+    // its sector is −s·t/2, wrapped into [0, count). KEEP IN SYNC with sdfRepeatPolarMaterial in field/sdf-map.hlsli.
+    private static long PolarSector(in CompiledInstruction instruction, FixedVector3 point) {
         var (u, v) = PolarAxes(axis: instruction.Shape);
-        var pu = localPosition[u];
-        var pv = localPosition[v];
-        var sectorAngle = instruction.Data0X;
-        var halfSector = (sectorAngle * Half);
-        var a = (FixedQ4816.Atan2(x: pu, y: pv) + halfSector);
-        var r = new FixedVector2(X: pu, Y: pv).Length;
-        var sector = FixedQ4816.Floor(value: (a * instruction.Data0Y));
-        key = IntegerCell(sector);
+        var turn = SdfPolarFold2D(count: instruction.Data0Z, p: new FixedVector2(X: point[v], Y: point[u])).Z;
+        var steps = FixedQ4816.Round(value: turn);
+        var sector = (((turn > steps) ? -IntegerCell(steps) : IntegerCell(steps)) / 2L);
 
-        a = ((a - (sectorAngle * sector)) - halfSector);
-        if (instruction.Blend != 0u) {
-            a = FixedQ4816.Abs(value: a);
-        }
-
-        var (sin, cos) = FixedQ4816.SinCos(angle: a);
-
-        return localPosition.With(axis: u, value: (cos * r)).With(axis: v, value: (sin * r));
+        return sector.FloorModulo(IntegerCell(instruction.Data0Z));
     }
-    // The fold plane (u, v) of a polar axis, as mapCore picks it: (y, z) about X, (x, y) about Z, (x, z) about Y.
+    // The fold plane (u, v) of a polar axis, as mapCore picks it: (y, z) about X, (x, y) about Z, (x, z) about Y. The
+    // polar repeat's formula reads them as operands (PolarU, PolarV), with its mirror flag (PolarMirror).
     private static (int U, int V) PolarAxes(uint axis) => axis switch {
         ((uint)SdfAxis.X) => (1, 2),
         ((uint)SdfAxis.Z) => (0, 1),
         _ => (0, 2),
     };
+    private static uint PolarU(in CompiledInstruction instruction) => ((uint)PolarAxes(axis: instruction.Shape).U);
+    private static uint PolarV(in CompiledInstruction instruction) => ((uint)PolarAxes(axis: instruction.Shape).V);
+    private static FixedQ4816 PolarMirror(in CompiledInstruction instruction) => FixedQ4816.FromInteger(value: instruction.Blend);
+    private static uint PolarU(in WideOperands instruction) => PolarU(instruction: in instruction.Compiled);
+    private static uint PolarV(in WideOperands instruction) => PolarV(instruction: in instruction.Compiled);
+    private static Wide PolarMirror(in WideOperands instruction) => ((double)instruction.Blend);
+    // A guarded wide formula's vector answer, lane by lane (SdfFormula's wide reader).
+    private static Wide2 WideSelect(WideMask mask, Wide2 whenSet, Wide2 whenClear) =>
+        new(X: Wide.Select(mask: mask, whenClear: whenClear.X, whenSet: whenSet.X), Y: Wide.Select(mask: mask, whenClear: whenClear.Y, whenSet: whenSet.Y));
+    private static Wide3 WideSelect(WideMask mask, Wide3 whenSet, Wide3 whenClear) => new(
+        X: Wide.Select(mask: mask, whenClear: whenClear.X, whenSet: whenSet.X),
+        Y: Wide.Select(mask: mask, whenClear: whenClear.Y, whenSet: whenSet.Y),
+        Z: Wide.Select(mask: mask, whenClear: whenClear.Z, whenSet: whenSet.Z)
+    );
     // SDF_OP_WALLPAPER_FOLD: the in-plane point reduced to its lattice cell and folded by the group's in-cell isometry
     // (SdfWallpaperFold.Fold's statement, in fixed point); the cell key strides the material.
     private static FixedVector3 WallpaperFold(in CompiledInstruction instruction, FixedVector3 localPosition, out (long X, long Y) cellIndex) {

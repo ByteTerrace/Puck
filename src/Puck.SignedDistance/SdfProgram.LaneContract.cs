@@ -117,7 +117,7 @@ public sealed partial class SdfProgram {
 
                     var count = instruction.Data0.Z;
 
-                    audit.Require(condition: ((count >= 1f) && (count <= SdfProgramBuilder.MaxExactFloatSectorCount) && (count == MathF.Floor(x: count))), lane: SdfOperandLanes.Data0Z, requirement: $"a sector count is a whole number in [1, {SdfProgramBuilder.MaxExactFloatSectorCount}]");
+                    audit.Require(condition: ((count >= 1f) && (count <= SdfProgramBuilder.MaxPolarSectors) && (count == MathF.Floor(x: count))), lane: SdfOperandLanes.Data0Z, requirement: $"a sector count is a whole number in [1, {SdfProgramBuilder.MaxPolarSectors}]");
 
                     var (angle, inverseAngle, inverseCount) = SdfDerivedLanes.PolarSectors(sectors: ((int)count));
 
@@ -448,12 +448,13 @@ public sealed partial class SdfProgram {
             _ = components.MoveNext();
             Derived(derivation: derivation, expected: expected.Z, lane: components.Current);
         }
-        // A star's or regular polygon's half-sector π/n, for a whole n of at least the minimum; returns n.
+        // A star's or regular polygon's half-sector π/n, for a whole n of at least the minimum and at most the fold's
+        // reach; returns n.
         public int HalfSector(SdfOperandLanes lane, int minimumSides) {
             var value = Float(lane: lane);
             var sides = ((value > 0f) ? MathF.Round(x: (MathF.PI / value)) : 0f);
 
-            Require(condition: ((sides >= minimumSides) && (sides <= int.MaxValue)), lane: lane, requirement: $"a half-sector angle is π/n for a whole n of at least {minimumSides}");
+            Require(condition: ((sides >= minimumSides) && (sides <= SdfProgramBuilder.MaxPolygonSides)), lane: lane, requirement: $"a half-sector angle is π/n for a whole n in [{minimumSides}, {SdfProgramBuilder.MaxPolygonSides}]");
             Derived(derivation: "half-sector angle", expected: SdfDerivedLanes.HalfSector(sides: ((int)sides)), lane: lane);
 
             return ((int)sides);

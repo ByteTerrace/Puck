@@ -1,7 +1,7 @@
-// The target-escape primitives (the star polygon, the convex polygon, the path, the glyph and the sampled region), the
-// sweep's search primitive, and evaluateShape. Every other primitive, the sweep's formula, and the 2D lift every profile
-// shares, is a shared formula generated with its fixed-point twin (Puck.SignedDistance's SdfFieldFormulas,
-// isa/sdf-field-shape-formulas.hlsli).
+// The target-escape primitives (the convex polygon, the path, the glyph and the sampled region), the sweep's search
+// primitive, and evaluateShape. Every other primitive (the regular polygon and star over their reflection fold among
+// them), the sweep's formula, and the 2D lift every profile shares, is a shared formula generated with its fixed-point
+// twin (Puck.SignedDistance's SdfFieldFormulas, isa/sdf-field-shape-formulas.hlsli).
 #ifndef FIELD_SDF_SHAPES_HLSLI
 #define FIELD_SDF_SHAPES_HLSLI
 // The glyph median decode (puckMsdfReconstruct) is the overlays' too.
@@ -37,26 +37,6 @@ bool sdfSuperellipsoidNormIsClamped(float approximate, float norm, float exponen
 // Extrude an exact 2D distance d (evaluated on the XY plane) to half-height h along Z: exact for any exact d.
 precise float sdfExtrude2D(float d, float pz, float h) {
     return sdfBoxDistance2(float2(d, (abs(pz) - h)));
-}
-// Exact star-polygon SDF (n points, inner-radius control m): r = outer radius, an = pi/n (baked), ecs = (cos(pi/m), sin(pi/m))
-// (baked). ecs = (0, 1) collapses this to the exact regular n-gon (m = 2). The GLSL `mod` is FLOOR modulo — use the
-// house sdfFloorMod so a negative atan2 sector index folds correctly (HLSL fmod truncates and would mis-fold).
-precise float sdfStar2D(float2 p, float r, float an, float2 ecs) {
-    float2 acs = sdfSinCos(an).yx;
-    float bn = (sdfFloorMod(atan2(p.x, p.y), (2.0 * an)) - an);
-    float2 sc = sdfSinCos(bn);
-    p = (length(p) * float2(sc.y, abs(sc.x)));
-    p = (p - (r * acs));
-    p = (p + (ecs * clamp((-dot(p, ecs)), 0.0, ((r * acs.y) / ecs.y))));
-    return (length(p) * sign(p.x));
-}
-// Regular polygon AND star share this: data0 = (r, an, ecs.x, lift), data1.z = ecs.y (the polygon bakes ecs = (0, 1)).
-precise float sdfPolyStar(float3 p, float4 data0, float4 data1) {
-    float2 ecs = float2(data0.z, data1.z);
-
-    return (((data1.y > 0.5)
-        ? sdfExtrude2D(sdfStar2D(p.xy, data0.x, data0.y, ecs), p.z, data0.w)
-        : sdfStar2D(sdfRevolve2D(p, data0.w), data0.x, data0.y, ecs)) - data1.w);
 }
 // One vertex of a SDF_SHAPE_CONVEX_POLYGON side table (see its own define comment): two packed (x, y) vertices per
 // uvec4 word in sdfWords, so vertex index i lives at word (tableOffset + (i >> 1)), lane .xy for an even index and
@@ -509,7 +489,6 @@ precise float evaluateShape(uint shapeType, float3 p, float4 data0, float4 data1
 }
 
 #ifdef SDF_FIELD_DUAL
-SDF_DUAL_LOCAL_TAPS(sdfPolyStar)
 SDF_DUAL_LOCAL_TAPS(sdfConvexPolygonSolid)
 SDF_DUAL_LOCAL_TAPS(sdfPathSolid)
 SDF_DUAL_LOCAL_TAPS(sdfGlyphQuad)

@@ -80,6 +80,14 @@ uint sdfPlaneU(uint plane) {
 uint sdfPlaneV(uint plane) {
     return ((plane == SDF_PLANE_XY) ? SDF_AXIS_Y : SDF_AXIS_Z);
 }
+// The fold plane (u, v) a RepeatPolar's Shape lane (an SDF_AXIS_*) names, which its formula (sdfRepeatPolarPoint) folds:
+// (Y, Z) about X, (X, Y) about Z, (X, Z) about Y (SdfFieldEvaluator.PolarAxes).
+uint sdfPolarU(uint axis) {
+    return ((axis == SDF_AXIS_X) ? SDF_AXIS_Y : SDF_AXIS_X);
+}
+uint sdfPolarV(uint axis) {
+    return ((axis == SDF_AXIS_Z) ? SDF_AXIS_Y : SDF_AXIS_Z);
+}
 
 // GLSL-style FLOOR modulo. HLSL's fmod truncates toward zero, so it disagrees with GLSL's mod for negative
 // operands — and the wallpaper parity keys take mod of (possibly negative) cell indices, where a trunc-mod would

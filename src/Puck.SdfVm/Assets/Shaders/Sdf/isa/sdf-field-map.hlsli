@@ -327,21 +327,11 @@ case SDF_OP_CELL_JITTER:
 case SDF_OP_REPEAT_POLAR:
 {
     SDF_VM_LOAD_DATA0;
-    int sector;
-    float signedAngle;
-    localPosition = sdfRepeatPolarOp(localPosition, instructionHeader, data0, trackMaterial, parityMaterialDelta, sector, signedAngle);
+    sdfRepeatPolarMaterial(localPosition, instructionHeader, data0, trackMaterial, parityMaterialDelta);
 #ifdef SDF_FIELD_DUAL
-    // The fold turns the plane by -sector angles, then a mirrored sector reflects its second axis.
-    {
-        uint polarAxis = SDF_INSTRUCTION_SHAPE(instructionHeader);
-        float turnCos = cos(data0.x * sector), turnSin = sin(data0.x * sector);
-        uint axisU = ((polarAxis == SDF_AXIS_X) ? SDF_AXIS_Y : SDF_AXIS_X);
-        uint axisV = ((polarAxis == SDF_AXIS_Z) ? SDF_AXIS_Y : SDF_AXIS_Z);
-        float3 rowU = puckComponent(localJacobian, axisU), rowV = puckComponent(localJacobian, axisV);
-        float mirror = (((SDF_INSTRUCTION_BLEND(instructionHeader) != 0u) && (signedAngle < 0.0)) ? -1.0 : 1.0);
-        puckSetComponent(localJacobian, axisU, (turnCos * rowU) + (turnSin * rowV));
-        puckSetComponent(localJacobian, axisV, ((turnCos * rowV) - (turnSin * rowU)) * mirror);
-    }
+    { SdfDual3 sdfDualMapped = sdfRepeatPolarPoint(sdfdMake(localPosition, localJacobian), sdfPolarU(SDF_INSTRUCTION_SHAPE(instructionHeader)), sdfPolarV(SDF_INSTRUCTION_SHAPE(instructionHeader)), data0.z, ((float)SDF_INSTRUCTION_BLEND(instructionHeader))); localPosition = sdfDualMapped.v; localJacobian = sdfDualMapped.d; }
+#else
+    localPosition = sdfRepeatPolarPoint(localPosition, sdfPolarU(SDF_INSTRUCTION_SHAPE(instructionHeader)), sdfPolarV(SDF_INSTRUCTION_SHAPE(instructionHeader)), data0.z, ((float)SDF_INSTRUCTION_BLEND(instructionHeader)));
 #endif
     break;
 }

@@ -134,9 +134,10 @@ public sealed partial class SdfProgramBuilder {
     }
     /// <summary>Adds a regular convex <paramref name="sides"/>-gon (the exact star-polygon SDF with the m = 2 regular-polygon case) lifted to
     /// a 3D solid — <see cref="SdfLift.Extrude"/> gives a prism (a nut, a column, a gem), <see cref="SdfLift.Revolve"/>
-    /// a lathe of the polygon's profile. The half-sector π/n is host-baked. Exact and 1-Lipschitz. KEEP IN SYNC with
-    /// sdfPolyStar/sdfStar2D in Assets/Shaders/Sdf/field/sdf-shapes.hlsli.</summary>
-    /// <param name="sides">The side count n (clamped to ≥ 3).</param>
+    /// a lathe of the polygon's profile; a vertex points along +Y. The half-sector π/n is host-baked. Exact and
+    /// 1-Lipschitz: every reader folds the profile by the dihedral reflection fold and measures one edge (the shared
+    /// formula <c>SdfFieldFormulas.PolygonStar</c>).</summary>
+    /// <param name="sides">The side count n (clamped to [3, <see cref="MaxPolygonSides"/>]).</param>
     /// <param name="radius">The circumradius (centre to a vertex).</param>
     /// <param name="lift">Whether to revolve the profile around Y or extrude it along Z.</param>
     /// <param name="liftAmount">The revolve offset or the extrude half-height; clamped to ≥ 0.</param>
@@ -173,9 +174,10 @@ public sealed partial class SdfProgramBuilder {
             paramName: nameof(lift)
         );
 
-        var n = Math.Max(
-            val1: 3,
-            val2: sides
+        var n = Math.Clamp(
+            max: MaxPolygonSides,
+            min: 3,
+            value: sides
         );
         var absRadius = MathF.Abs(x: radius);
         var clampedLift = MathF.Max(
@@ -368,9 +370,10 @@ public sealed partial class SdfProgramBuilder {
     }
     /// <summary>Adds an <paramref name="points"/>-pointed star (the exact star-polygon SDF) lifted to a 3D solid — <see cref="SdfLift.Extrude"/>
     /// gives a star prism (a badge, a gem), <see cref="SdfLift.Revolve"/> a spiked lathe. The baked constants
-    /// (π/n and ecs = (cos(π/m), sin(π/m))) are host-baked. Exact and 1-Lipschitz. KEEP IN SYNC with
-    /// sdfPolyStar/sdfStar2D in Assets/Shaders/Sdf/field/sdf-shapes.hlsli.</summary>
-    /// <param name="points">The point count n (clamped to ≥ 2).</param>
+    /// (π/n and ecs = (cos(π/m), sin(π/m))) are host-baked; a tip points along +Y. Exact and 1-Lipschitz: every reader
+    /// folds the profile by the dihedral reflection fold and measures one edge (the shared formula
+    /// <c>SdfFieldFormulas.PolygonStar</c>).</summary>
+    /// <param name="points">The point count n (clamped to [2, <see cref="MaxPolygonSides"/>]).</param>
     /// <param name="radius">The outer radius (centre to a point tip).</param>
     /// <param name="sharpness">The inner-radius control m, clamped to [2, n]: 2 is a convex n-gon, larger is sharper
     /// (deeper notches between points).</param>
@@ -408,9 +411,10 @@ public sealed partial class SdfProgramBuilder {
             paramName: nameof(lift)
         );
 
-        var n = Math.Max(
-            val1: 2,
-            val2: points
+        var n = Math.Clamp(
+            max: MaxPolygonSides,
+            min: 2,
+            value: points
         );
         var m = Math.Clamp(
             max: n,

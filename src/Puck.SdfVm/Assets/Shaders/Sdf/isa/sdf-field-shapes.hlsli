@@ -35,7 +35,7 @@ case SDF_SHAPE_ROUNDED_RECTANGLE:
 case SDF_SHAPE_REGULAR_POLYGON:
 case SDF_SHAPE_STAR:
 {
-    result = sdfPolyStar(p, data0, data1); break;
+    result = sdfPolygonStar(p, data0.x, data0.y, data0.z, data1.z, data0.w, data1.y, data1.w); break;
 }
 case SDF_SHAPE_ROUND_CONE:
 {

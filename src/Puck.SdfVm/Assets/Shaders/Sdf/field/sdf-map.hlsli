@@ -67,37 +67,19 @@ float3 sdfWallpaperFoldOp(float3 p, uint4 instructionHeader, float4 data0, float
 
     return p;
 }
-// SDF_OP_REPEAT_POLAR's point map, which the generic walk and a rigid leaf's fold run share. The header's shape lane is
-// the axis, its blend lane the mirror; data0 = (sector angle, 1/angle, count, 1/count). The point turns by -sector
-// sectors in the plane perpendicular to the axis, and a mirrored sector reflects across its bisector. sector and
-// signedAngle (the in-sector angle before the mirror) are what the gradient walk's Jacobian reads. The per-sector
-// material variant wraps the raw sector into [0, count) and strides the palette, the channel the wallpaper fold and
-// cell jitter recolor through.
-float3 sdfRepeatPolarOp(float3 p, uint4 instructionHeader, float4 data0, bool trackMaterial, inout int parityMaterialDelta, out int sector, out float signedAngle) {
+// SDF_OP_REPEAT_POLAR's per-sector material, which the generic walk and a rigid leaf's fold run share ahead of the
+// point map (the shared formula sdfRepeatPolarPoint). The header's shape lane is the axis, its material the stride;
+// data0.z is the count. The dihedral fold's third lane holds its turn t and determinant s as t + s/4, and a point at
+// angle β from u ends at s·β + t·π/count, so its sector is −s·t/2: wrapped into [0, count), it strides the palette, the
+// channel the wallpaper fold and cell jitter recolor through. KEEP IN SYNC with SdfFieldEvaluator.PolarSector.
+void sdfRepeatPolarMaterial(float3 p, uint4 instructionHeader, float4 data0, bool trackMaterial, inout int parityMaterialDelta) {
+    if (!trackMaterial || (SDF_INSTRUCTION_MATERIAL(instructionHeader) == 0u)) { return; }
     uint polarAxis = SDF_INSTRUCTION_SHAPE(instructionHeader);
-    float2 pv;
-    if (polarAxis == SDF_AXIS_X) { pv = p.yz; }
-    else if (polarAxis == SDF_AXIS_Z) { pv = p.xy; }
-    else { pv = p.xz; }   // SDF_AXIS_Y (default): the XZ ground plane
+    float turn = sdfPolarFold2D(float2(puckComponent(p, sdfPolarV(polarAxis)), puckComponent(p, sdfPolarU(polarAxis))), data0.z).z;
+    float steps = round(turn);
+    float sector = (((turn > steps) ? -steps : steps) * 0.5);
 
-    float sectorAngle = data0.x;
-    float a = (atan2(pv.y, pv.x) + (0.5 * sectorAngle));
-    float r = length(pv);
-    sector = (int)floor(a * data0.y);
-    a = ((a - (sectorAngle * sector)) - (0.5 * sectorAngle));  // a in [-angle/2, angle/2)
-    signedAngle = a;
-    if (SDF_INSTRUCTION_BLEND(instructionHeader) != 0u) { a = abs(a); }
-    pv = (float2(cos(a), sin(a)) * r);
-
-    if (polarAxis == SDF_AXIS_X) { p.yz = pv; }
-    else if (polarAxis == SDF_AXIS_Z) { p.xy = pv; }
-    else { p.xz = pv; }
-
-    int count = (int)data0.z;
-    int wrapped = (sector < 0) ? (sector + count) : ((sector >= count) ? (sector - count) : sector);
-    sdfApplyCellMaterial(wrapped, SDF_INSTRUCTION_MATERIAL(instructionHeader), trackMaterial, parityMaterialDelta);
-
-    return p;
+    sdfApplyCellMaterial((int)sdfFloorMod(sector, data0.z), SDF_INSTRUCTION_MATERIAL(instructionHeader), trackMaterial, parityMaterialDelta);
 }
 // A shape's material once a fold's stride has recolored it: never a screen sentinel (the whole >= SDF_SCREEN_MATERIAL
 // range, not just the exact value: a screen-instance id must survive intact). The generic walk's shape and a rigid leaf

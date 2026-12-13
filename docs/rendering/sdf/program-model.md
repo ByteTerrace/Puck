@@ -199,7 +199,7 @@ Puck therefore enforces one strict admission rule on its instruction set archite
 | --- | --- | --- |
 | **Builder macros (no extra opcode)** | `SymmetryX`, `SymmetryY`, `SymmetryZ` → `SymmetryPlane`; `BendX`, `BendY`, `BendZ`, `TwistY` → `RotatePlane`; `MirrorX` → `Scale(-1, 1, 1)` with unit distance correction | Exact compositions of existing ops; zero kernel weight added. |
 | **Earned opcodes** | `Ellipse` (`SdfShapeType.Ellipse`) | Requires an exact analytic curve formula that no existing composition reproduces. |
-| **Consolidation candidates** | `RegularPolygon` (slot `8`), `Star` (slot `9`) | Currently occupy ISA slots and remain candidates to fold into exact `RepeatPolar`-based builder macros. |
+| **One fold** | `RegularPolygon` (slot `8`), `Star` (slot `9`), `RepeatPolar` | Share the dihedral reflection fold (`SdfFieldFormulas.DihedralFold`): conditional reflections alone, no `atan2`, so every reader (contact, both gradient readers, the wide and affine readers) reads them. |
 
 Operations and shapes are numbered densely in declaration order in `SdfFieldOps` and `SdfFieldShapes` with no reserved tombstones. Removing or renumbering an entry updates both C# and generated HLSL declarations together, verified by `puck shaders generate --check`.
 
