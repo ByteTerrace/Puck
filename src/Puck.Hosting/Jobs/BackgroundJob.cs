@@ -176,7 +176,8 @@ public abstract class BackgroundJob {
     /// outside the pool's scheduler gate. A unit that reads <see cref="JobUnit.CancellationRequested"/> between bounded
     /// steps needs nothing here; a unit that runs one call it cannot split (a compiler's tool run) stops the call here,
     /// so the unit returns rather than hold its worker, and the settlement waiting for it, to the call's end. It must not
-    /// throw or wait.</summary>
+    /// throw or wait. It is told after the gate is left, so the cancelled submission may have settled by then: a job that
+    /// overrides it is submitted once (every override is), or tolerates being told during a later submission.</summary>
     protected internal virtual void OnCancelRequested() { }
 
     // Under the gate, or before the job is published.

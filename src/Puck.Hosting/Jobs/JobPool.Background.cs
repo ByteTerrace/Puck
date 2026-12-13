@@ -18,10 +18,18 @@ public sealed partial class JobPool {
     private readonly Lock m_gate = new();
     private readonly List<JobOwner>[] m_owners;
     private readonly List<JobChannel> m_channels = [];
-    // Set while no job is unsettled: what a settlement waits for.
+    // Set while no job is unsettled and no settlement's handoff is still being made (m_delivering): what a settlement
+    // waits for, so the host's teardown never starts beside a worker still publishing a result or releasing its memory.
+    // Never disposed: a slim event the door waits on holds no handle, and a step posted after the pool's disposal still
+    // settles through it.
     private readonly ManualResetEventSlim m_quiet = new(initialState: true, spinCount: 0);
-    private long m_sequence;
+    // Every submission's sequence, across every pool: a run-after edge names its successor's submission by it
+    // (SettleLocked), so a job submitted again, even to another pool, is never mistaken for the submission an old
+    // edge was made to.
+    private static long Submissions;
     private int m_unsettled;
+    // The settled jobs whose handoffs (Deliveries) are still being made outside the gate.
+    private int m_delivering;
     private int m_queued;
     private int m_deferredOwners;
     private int m_roomPoller;
@@ -33,8 +41,6 @@ public sealed partial class JobPool {
     private readonly long[] m_clocks = new long[ClassCount];
     // The account each set of peers shares on this pool: peers hold no pool's state, so one serves every pool.
     private readonly Dictionary<JobPeers, JobShare> m_peerShares = new(comparer: ReferenceEqualityComparer.Instance);
-    // The most a competitor's account stands ahead of its class's clock (ShareLeadUnits), in virtual ticks.
-    private static readonly long ShareLeadTicks = (ShareLeadUnits * UnitBoundTicks * AwaitedShare);
 
     /// <summary>Gets the owner the pool's one-off work of a background class shares, in submission order and at
     /// <see cref="JobUrgency.Awaited"/>: work no subsystem ranks against its own and some consumer waits for (a build, a
@@ -247,10 +253,12 @@ public sealed partial class JobPool {
                 }
             }
 
-            job.Reset(admission: admission, channel: channel, owner: owner, pool: this, sequence: ++m_sequence);
+            job.Reset(admission: admission, channel: channel, owner: owner, pool: this, sequence: Interlocked.Increment(location: ref Submissions));
             m_unsettled++;
             owner.UnsettledCount++;
-            m_quiet.Reset();
+            // A settling pool settles the job here and now, so the pool stays quiet: an await's step posted after the
+            // pool settled (JobSteps) runs on the posting thread as its settlement, with nothing for a settlement to wait on.
+            if (!m_settling) { m_quiet.Reset(); }
             if (m_settling) {
                 _ = job.RequestCancel();
                 SettleLocked(deliveries: ref deliveries, fault: null, job: job, owner: owner, status: JobStatus.Cancelled);
@@ -404,21 +412,34 @@ public sealed partial class JobPool {
                 deliveries.Deliver(pool: this);
                 return true;
             }
-            if (admit && !Admit(alone: alone, epoch: epoch, job: job, owner: owner)) {
-                continue;
+            // The admission's own answer decides, never the job's status read after it: a job it settled can be
+            // submitted again by its settlement hook and taken by another worker before this one looks.
+            if (admit) {
+                switch (Admit(alone: alone, epoch: epoch, job: job, owner: owner)) {
+                    case Admission.Deferred:
+                        continue;
+                    case Admission.Settled:
+                        return true;
+                }
             }
-            if (job.StatusLocked == JobStatus.Running) {
-                RunUnit(job: job, owner: owner, rank: rank);
-            }
+            RunUnit(job: job, owner: owner, rank: rank);
             return true;
         }
         return false;
     }
+    // What an admission decided for the job a worker holds.
+    private enum Admission : byte {
+        // Admitted: the worker runs its unit.
+        Runs,
+        // Refused for now: the job holds its place in its owner's queue, and the worker looks again.
+        Deferred,
+        // Settled on the way (cancelled, or the account threw): the job is no longer the worker's.
+        Settled,
+    }
     // Asks the byte account for a job's admission outside the gate: the job's peak where it fits, or whatever the room
     // says where nothing else of its owner holds one. A refusal defers the job, which holds its place in its owner's
-    // queue; answers whether the job may run. A job settled on the way (cancelled, or its owner refused) answers true
-    // with its status no longer running.
-    private bool Admit(BackgroundJob job, JobOwner owner, bool alone, long epoch) {
+    // queue.
+    private Admission Admit(BackgroundJob job, JobOwner owner, bool alone, long epoch) {
         var memory = job.Admission.Memory!;
         var admitted = false;
         Exception? error = null;
@@ -435,7 +456,7 @@ public sealed partial class JobPool {
         }
 
         var deliveries = default(Deliveries);
-        var runs = true;
+        var decided = Admission.Runs;
 
         lock (m_gate) {
             owner.Admitting = false;
@@ -450,9 +471,11 @@ public sealed partial class JobPool {
             if (error is not null) {
                 _ = owner.Running.Remove(item: job);
                 SettleLocked(deliveries: ref deliveries, fault: ExceptionDispatchInfo.Capture(source: error), job: job, owner: owner, status: JobStatus.Faulted);
+                decided = Admission.Settled;
             } else if (job.CancellationRequested) {
                 _ = owner.Running.Remove(item: job);
                 SettleLocked(deliveries: ref deliveries, fault: null, job: job, owner: owner, status: JobStatus.Cancelled);
+                decided = Admission.Settled;
             } else if (!admitted) {
                 _ = owner.Running.Remove(item: job);
                 job.StatusLocked = JobStatus.Queued;
@@ -460,11 +483,11 @@ public sealed partial class JobPool {
                 owner.DeferredEpoch = epoch;
                 m_deferredOwners++;
                 m_queued++;
-                runs = false;
+                decided = Admission.Deferred;
             }
         }
         deliveries.Deliver(pool: this);
-        return runs;
+        return decided;
     }
     // Runs one unit of a job a worker holds, then queues it again at its rank or settles it.
     private void RunUnit(BackgroundJob job, JobOwner owner, int rank) {
@@ -656,6 +679,7 @@ public sealed partial class JobPool {
         job.InChannel = (job.Channel is not null);
         m_unsettled--;
         owner.UnsettledCount--;
+        m_delivering++;
         deliveries.Add(delivery: new Delivery(Channel: job.Channel, Fault: fault, Job: job, Owner: owner, Release: release, Status: status));
         if (job.Successors is { Count: > 0 } successors) {
             foreach (var (successor, sequence) in successors) {
@@ -676,9 +700,6 @@ public sealed partial class JobPool {
                 deliveries.Runnable++;
             }
             successors.Clear();
-        }
-        if (m_unsettled == 0) {
-            m_quiet.Set();
         }
         if (owner.Closed && (owner.UnsettledCount == 0)) {
             _ = m_owners[(int)owner.Class].Remove(item: owner);
@@ -703,6 +724,15 @@ public sealed partial class JobPool {
             }
         }
         return false;
+    }
+    // Counts a pass's handoffs made: the pool is quiet once no job is unsettled and none is still being handed off.
+    private void Delivered(int count) {
+        lock (m_gate) {
+            m_delivering -= count;
+            if ((m_unsettled == 0) && (m_delivering == 0)) {
+                m_quiet.Set();
+            }
+        }
     }
     // Names the owners whose units still run, for a settlement's report.
     private string DescribeRunning() {
@@ -757,11 +787,15 @@ public sealed partial class JobPool {
                 }
             }
             if (Count != 0) {
-                Hand(delivery: in m_first);
-                if (m_rest is { } rest) {
-                    foreach (var delivery in rest) {
-                        Hand(delivery: in delivery);
+                try {
+                    Hand(delivery: in m_first);
+                    if (m_rest is { } rest) {
+                        foreach (var delivery in rest) {
+                            Hand(delivery: in delivery);
+                        }
                     }
+                } finally {
+                    pool.Delivered(count: Count);
                 }
             }
             if (Runnable > 0) {

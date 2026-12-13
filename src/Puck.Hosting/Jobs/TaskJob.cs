@@ -40,6 +40,7 @@ public sealed class TaskJob<T> : BackgroundJob {
     // still runs, and a source with no timer holds nothing to release; a linked one's registration on the caller's token
     // lasts as long as the caller's source.
     private CancellationTokenSource? m_unitCancellation;
+    private Task? m_cancelling;
 
     /// <summary>Initializes a new instance of the <see cref="TaskJob{T}"/> class over synchronous work.</summary>
     /// <param name="work">The work, given the token.</param>
@@ -76,13 +77,13 @@ public sealed class TaskJob<T> : BackgroundJob {
         if (!Take()) { return false; }
         // A queued job settles at once, taken, so no worker runs it; the work runs here.
         Cancel();
-        Run(token: m_cancellation);
+        if (!CancelledBeforeStart()) { Run(token: m_cancellation); }
         return true;
     }
 
     /// <inheritdoc/>
     protected internal override JobStep RunUnit(JobUnit unit) {
-        if (!Take()) { return JobStep.Done; }
+        if (!Take() || CancelledBeforeStart()) { return JobStep.Done; }
         if (m_work is null) {
             Run(token: m_cancellation);
             return JobStep.Done;
@@ -102,10 +103,15 @@ public sealed class TaskJob<T> : BackgroundJob {
     protected internal override void OnCancelRequested() {
         if (Volatile.Read(location: ref m_unitCancellation) is { } cancellation) {
             // Off this thread: the work's cancellation callbacks (a tool's kill) and what resumes behind them are the
-            // work's, never the cancelling thread's, which may be the frame thread settling the pool.
-            _ = cancellation.CancelAsync();
+            // work's, never the cancelling thread's, which may be the frame thread settling the pool. Kept, so a waiter
+            // for the cancelled work (BackgroundBuild's CancelAndWait) also waits out its callbacks.
+            Volatile.Write(location: ref m_cancelling, value: cancellation.CancelAsync());
         }
     }
+    /// <summary>Gets the run of the work's cancellation callbacks a cancellation of its unit started, or a completed task
+    /// when none was: once both it and <see cref="Outcome"/> have completed, nothing the cancellation began still
+    /// runs.</summary>
+    internal Task Cancelling => (Volatile.Read(location: ref m_cancelling) ?? Task.CompletedTask);
     /// <inheritdoc/>
     protected internal override void OnSettled() {
         // Settled before any thread took the work: cancelled through the pool, or submitted to one settling.
@@ -116,6 +122,15 @@ public sealed class TaskJob<T> : BackgroundJob {
     }
 
     private bool Take() => (Interlocked.Exchange(location1: ref m_taken, value: 1) == 0);
+    // Whether the caller's token was cancelled before the work started, answering the outcome cancelled if so: a token
+    // cancelled before the job reached a pool fires its registration in the constructor, when there is no pool to cancel
+    // the job through, so the thread that takes the work is the first that can refuse it.
+    private bool CancelledBeforeStart() {
+        if (!m_cancellation.IsCancellationRequested) { return false; }
+        _ = m_registration.Unregister();
+        _ = m_outcome.TrySetCanceled(cancellationToken: m_cancellation);
+        return true;
+    }
     // Runs the work with the token it is handed: the caller's, or for a unit's run of synchronous work, the unit's.
     private void Run(CancellationToken token) {
         _ = m_registration.Unregister();

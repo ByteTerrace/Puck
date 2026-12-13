@@ -62,6 +62,10 @@ public sealed partial class JobPool {
     /// <summary>Gets the work one background unit holds (<see cref="UnitBoundMilliseconds"/>).</summary>
     public static TimeSpan UnitBound { get; } = TimeSpan.FromMilliseconds(value: UnitBoundMilliseconds);
     internal static readonly long UnitBoundTicks = ((long)((Stopwatch.Frequency * UnitBoundMilliseconds) / 1000.0));
+    // The most a competitor's account stands ahead of its class's clock (ShareLeadUnits), in virtual ticks. Declared
+    // after UnitBoundTicks in the same file: a partial type's static initializers run in file order, so one in another
+    // file would read UnitBoundTicks before it is set, as zero.
+    private static readonly long ShareLeadTicks = (ShareLeadUnits * UnitBoundTicks * AwaitedShare);
     // The length past which a unit counts as over its bound: the bound and its grace.
     internal static readonly long UnitOverTicks = ((long)((Stopwatch.Frequency * (UnitBoundMilliseconds + UnitGraceMilliseconds)) / 1000.0));
     private static readonly TimeSpan CapRiseMargin = TimeSpan.FromMilliseconds(value: CapRiseMarginMilliseconds);

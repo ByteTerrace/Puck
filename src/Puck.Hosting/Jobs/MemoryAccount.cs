@@ -1761,9 +1761,13 @@ public sealed class MemoryAccount {
 
                 var extra = (Math.Max(val1: 0L, val2: (peak - m_bytes)) - Promise);
 
+                var fits = m_account.Fits(allowance: m_allowance, extra: extra, pool: PhysicalMemory.Host);
+
                 if (alone) {
-                    if (extra > 0L) { m_account.m_aloneAdmissions++; }
-                } else if (!m_account.Fits(allowance: m_allowance, extra: extra, pool: PhysicalMemory.Host)) {
+                    // Counted only where the room would have refused it: an admission the room has space for overrides
+                    // nothing.
+                    if (!fits) { m_account.m_aloneAdmissions++; }
+                } else if (!fits) {
                     return RefusePeak(peak);
                 }
                 m_refusedPeak = -1L;

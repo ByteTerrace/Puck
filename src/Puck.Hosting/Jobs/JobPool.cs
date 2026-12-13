@@ -470,7 +470,6 @@ public sealed partial class JobPool : IDisposable, IForkPool, IBackgroundJobs {
             }
         }
         m_wake.Dispose();
-        m_quiet.Dispose();
         for (var rank = 0; (rank < m_slots.Length); rank++) {
             var held = Volatile.Read(location: ref m_held[rank]);
 

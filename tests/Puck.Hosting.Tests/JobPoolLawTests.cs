@@ -1,6 +1,7 @@
 using Puck.Abstractions.Jobs;
 using Puck.Hosting.Jobs;
 using Puck.Abstractions.Waiting;
+using Puck.Testing;
 
 namespace Puck.Hosting.Tests;
 
@@ -254,5 +255,113 @@ public sealed class JobPoolLawTests {
             pool.Fork(jobClass: JobClass.Tick, body: body, partitions: 2);
             Assert.InRange(actual: pool.PendingWakes, high: 2, low: 0);
         }
+    }
+
+    // A resumable job whose every unit runs its whole bound, until it has run its units or is cancelled.
+    private sealed class Spinning(int units) : BackgroundJob {
+        private int m_units;
+
+        public int Units => Volatile.Read(location: ref m_units);
+
+        protected override JobStep RunUnit(JobUnit unit) {
+            while (!unit.Spent) { Thread.SpinWait(iterations: 64); }
+            return ((Interlocked.Increment(location: ref m_units) >= units) || CancellationRequested) ? JobStep.Done : JobStep.Continue;
+        }
+    }
+    // A one-unit job that notes how many units the spinning job had run when it ran.
+    private sealed class Probe(Spinning spinning) : BackgroundJob {
+        public int RanAt { get; private set; } = -1;
+
+        protected override JobStep RunUnit(JobUnit unit) {
+            RanAt = spinning.Units;
+            return JobStep.Done;
+        }
+    }
+    // A one-unit job whose settlement hook holds until the law releases it, as a result's publication can be slow.
+    private sealed class SlowHandoff(ManualResetEventSlim entered, ManualResetEventSlim released) : BackgroundJob {
+        protected override JobStep RunUnit(JobUnit unit) => JobStep.Done;
+        protected override void OnSettled() {
+            entered.Set();
+            _ = released.Wait(timeout: TestLiveness.Bound);
+        }
+    }
+    // A settlement is the host's word that nothing a job hands over is still in motion: it waits out the handoff a worker
+    // makes outside the pool's gate (the settlement hook, the channel's publication, the memory's release), not only the
+    // count of unsettled jobs, which falls before the handoff begins.
+    [Fact]
+    public void ASettlementWaitsOutTheHandoffOfTheLastJobToSettle() {
+        using var entered = new ManualResetEventSlim(initialState: false);
+        using var released = new ManualResetEventSlim(initialState: false);
+        using var pool = new JobPool(workers: new JobWorkers(requested: 2));
+        var owner = pool.SharedOwner(jobClass: JobClass.Bake);
+
+        try {
+            pool.Submit(job: new SlowHandoff(entered: entered, released: released), owner: owner, channel: null);
+            Assert.True(condition: entered.Wait(timeout: TestLiveness.Bound, cancellationToken: TestContext.Current.CancellationToken), userMessage: "No worker settled the job.");
+            Assert.False(condition: pool.Settle(deadline: WaitDeadline.In(budget: TimeSpan.FromMilliseconds(value: 50))), userMessage: "The settlement returned while the job's handoff was still being made.");
+        } finally {
+            released.Set();
+        }
+        Assert.True(condition: pool.Settle(deadline: WaitDeadline.In(budget: TestLiveness.Bound)), userMessage: "The settlement did not end once the handoff had.");
+    }
+    // An await's continuation that comes after the pool has gone runs as the step's settlement on the thread that
+    // completes the awaited task, so the work awaiting it finishes, cancelled or not, rather than failing on the pool's
+    // disposed state and never finishing.
+    [Fact]
+    public async Task AnAwaitThatResumesAfterThePoolIsDisposedStillFinishes() {
+        var awaited = new TaskCompletionSource(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskJob<int> job;
+
+        using (var pool = new JobPool(workers: new JobWorkers(requested: 2))) {
+            job = pool.Run(cancellationToken: TestContext.Current.CancellationToken, jobClass: JobClass.Bake, work: async _ => {
+                await awaited.Task.OnJobs();
+                return 7;
+            });
+            TestLiveness.Until(step: () => job.IsSettled, reason: () => $"the job's synchronous start stands {job.Status}");
+        }
+        awaited.SetResult();
+
+        var finished = await Task.WhenAny(job.Outcome, Task.Delay(delay: TestLiveness.Bound, cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Same(expected: job.Outcome, actual: finished);
+        Assert.True(condition: job.Outcome.IsCompleted);
+    }
+    // A token cancelled before the job reached its pool fires the job's registration when there is no pool to cancel it
+    // through: the thread that takes the work refuses it, and the outcome answers cancelled.
+    [Fact]
+    public void WorkWhoseTokenWasCancelledBeforeItsSubmissionNeverRuns() {
+        using var cancelled = new CancellationTokenSource();
+        using var pool = new JobPool(workers: new JobWorkers(requested: 2));
+        var ran = 0;
+
+        cancelled.Cancel();
+
+        var job = pool.Run(cancellationToken: cancelled.Token, jobClass: JobClass.Bake, work: _ => Interlocked.Increment(location: ref ran));
+
+        TestLiveness.Until(step: () => job.Outcome.IsCompleted, reason: () => $"the job stands {job.Status}");
+        Assert.True(condition: job.Outcome.IsCanceled, userMessage: $"The outcome is {job.Outcome.Status}.");
+        Assert.Equal(expected: 0, actual: Volatile.Read(location: ref ran));
+    }
+    // One worker, so one unit runs at a time. A backlog owner's job that keeps continuing must leave an awaited owner's
+    // job submitted behind it a turn within the share's lead (JobPool.ShareLeadUnits), not hold the class until its last
+    // unit: the shares stand on that lead, and one read as zero let the continuing job win every turn.
+    [Fact]
+    public void AnAwaitedJobRunsWithinTheShareLeadOfABacklogJobThatKeepsContinuing() {
+        const int Units = 400;
+        using var pool = new JobPool(workers: new JobWorkers(requested: 1));
+        using var backlog = pool.CreateOwner(name: "backlog", jobClass: JobClass.Bake, urgency: JobUrgency.Backlog);
+        using var awaited = pool.CreateOwner(name: "awaited", jobClass: JobClass.Bake, urgency: JobUrgency.Awaited);
+        var spinning = new Spinning(units: Units);
+
+        pool.Submit(job: spinning, owner: backlog, channel: null);
+        TestLiveness.Until(step: () => (spinning.Units >= 2), reason: () => $"the backlog job ran {spinning.Units} unit(s)");
+
+        var submittedAt = spinning.Units;
+        var probe = new Probe(spinning: spinning);
+
+        pool.Submit(job: probe, owner: awaited, channel: null);
+        TestLiveness.Until(step: () => probe.IsSettled, reason: () => $"the awaited job stands {probe.Status} after {spinning.Units} backlog unit(s)");
+        spinning.Cancel();
+        Assert.InRange(actual: (probe.RanAt - submittedAt), high: JobPool.ShareLeadUnits, low: 0);
     }
 }

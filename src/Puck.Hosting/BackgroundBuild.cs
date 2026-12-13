@@ -70,11 +70,19 @@ public sealed class BackgroundBuild<T> where T : class {
     internal TaskJob<T>? PendingJob => m_job;
 
     // Cancellation callbacks can outlive the build and fault independently. Keep the source and the build's
-    // dependencies alive until both finish, and observe callback failures like other detached failures.
-    private static async Task<T> CompleteCancellationAsync(Task<T> task, CancellationTokenSource cancellation) {
+    // dependencies alive until both finish, and observe callback failures like other detached failures: the build's own
+    // token's callbacks, the build, then the callbacks its job's cancellation started on the unit's token when the pool
+    // cancelled the running job first (TaskJob.Cancelling), which this cancel, finding the unit's source already
+    // cancelled, does not wait for.
+    private static async Task<T> CompleteCancellationAsync(Task<T> task, CancellationTokenSource cancellation, TaskJob<T>? job) {
         await cancellation.CancelAsync().ConfigureAwait(options: ConfigureAwaitOptions.SuppressThrowing);
-
-        return await task.ConfigureAwait(continueOnCapturedContext: false);
+        try {
+            return await task.ConfigureAwait(continueOnCapturedContext: false);
+        } finally {
+            if (job is not null) {
+                await job.Cancelling.ConfigureAwait(options: ConfigureAwaitOptions.SuppressThrowing);
+            }
+        }
     }
     // A faulted build's one exception, or every one; an asynchronous build that was canceled has none of its own.
     private static Exception FailureOf(Task<T> task) {
@@ -140,9 +148,10 @@ public sealed class BackgroundBuild<T> where T : class {
         }
 
         var cancellation = m_cancellation!;
+        var job = m_job;
 
         // A build no thread has started leaves the pool's queue at once, its task canceled.
-        m_job?.Cancel();
+        job?.Cancel();
         m_job = null;
         m_task = null;
         m_cancellation = null;
@@ -150,7 +159,7 @@ public sealed class BackgroundBuild<T> where T : class {
             cancellation: cancellation,
             jobClass: m_class,
             jobs: Jobs,
-            task: CompleteCancellationAsync(cancellation: cancellation, task: task)
+            task: CompleteCancellationAsync(cancellation: cancellation, job: job, task: task)
         );
     }
     /// <summary>Starts a build that only works, such as a compilation or a bake, as a job on the build's pool.</summary>
