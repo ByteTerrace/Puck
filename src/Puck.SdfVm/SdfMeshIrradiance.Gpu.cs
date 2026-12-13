@@ -316,7 +316,10 @@ public sealed partial class SdfMeshIrradiance {
         var lightingRows = (batch.LightingRows = LightingRows(lighting, in snapshot, feedback, rows: batch.LightingRows));
         var inputWords = (count * SdfMeshProbeRelight.InputWords);
         var origins = ArrayCapacity.EnsureScratch(ref batch.Origins, count);
-        var input = ArrayCapacity.EnsureScratch(ref batch.Input, inputWords);
+        // Each in-flight batch owns its input until the device consumes it.
+        // Retain only the high-water row count of this stage.
+        if (batch.Input.Length < inputWords) { batch.Input = GC.AllocateUninitializedArray<uint>(inputWords); }
+        var input = batch.Input;
         var relightRays = ArrayCapacity.EnsureScratch(ref batch.Rays, count);
         var revision = unchecked(++m_relightRevision);
         // A probe without hits leaves its row and origin untouched, and Compose and the row writes below skip words, so

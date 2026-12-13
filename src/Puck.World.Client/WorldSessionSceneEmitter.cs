@@ -336,7 +336,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
             WorldNamedCameraPose pose;
 
             lock (cameras) {
-                cameras.State = mirror.FollowState();
+                cameras.State = mirror.FollowCamera(cameraRow);
                 cameras.Source.Present();
                 var framer = cameras.Framers.GetValue(key: cameraRow, derive: static _ => new WorldNamedCameraFramer());
 

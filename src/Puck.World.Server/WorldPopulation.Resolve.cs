@@ -217,7 +217,7 @@ public sealed partial class WorldPopulation {
         m_navigation = new NavigationRuntime(
             areas: areas.Set,
             domains: CompileNavigationDomains(areas: areas, definition: definition),
-            geometry: NavigationGeometry(contact: m_baseContactField),
+            geometry: definition.Navigation.Domains is { Count: > 0 } ? NavigationGeometry(contact: m_baseContactField) : null,
             fields: ((m_fieldRegions.Length == 0) ? null : new NavigationMediumFieldAdapter(regions: m_fieldRegions)),
             capacity: new NavigationCapacity(
                 GoalFieldBytes: WorldNavigationCapacity.MaxGoalFieldBytes,

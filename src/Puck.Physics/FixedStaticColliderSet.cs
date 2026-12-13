@@ -276,6 +276,18 @@ public sealed class FixedStaticColliderSet {
             m_groupBoxes = new FixedAabb[count];
         }
     }
+    // A fixed field has a single group. Its broad phase uses the exact per-row
+    // grid. The group's envelope used for composition may conservatively grow.
+    internal void Refit(int index, in FixedStaticCollider collider, FixedColliderGrid grid) {
+        if (m_colliders[index] == collider) { return; }
+        var box = collider.WorldBox();
+        grid.Refit(index, m_boxes[index], box);
+        m_colliders[index] = collider;
+        m_boxes[index] = box;
+        m_frames[index] = FixedColliderFrame.Of(in collider);
+        m_groupBoxes[0] = m_groupBoxes[0].Enclose(box);
+    }
+
     private void Compile(ReadOnlySpan<FixedStaticCollider> colliders, ReadOnlySpan<int> groups) {
         var count = colliders.Length;
         var group = -1;

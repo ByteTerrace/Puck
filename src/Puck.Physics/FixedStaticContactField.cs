@@ -47,6 +47,18 @@ public sealed class FixedStaticContactField : IRegionalContactField, IEquatable<
         m_grid = new FixedColliderGrid(boxes: Set.Boxes);
     }
 
+    private ulong m_revision;
+
+    /// <summary>Updates an exclusively owned, unpublished field at fixed collider ordinals.
+    /// Published snapshots (including geometry held by a navigation worker) must stay immutable.</summary>
+    public void Refit(int first, ReadOnlySpan<FixedStaticCollider> colliders) {
+        _ = m_colliders.AsSpan(first, colliders.Length);
+        for (var index = 0; index < colliders.Length; index++) {
+            Set.Refit(first + index, in colliders[index], m_grid);
+        }
+        m_revision++;
+    }
+
     /// <summary>Gets the colliders with their compiled bounds.</summary>
     public FixedStaticColliderSet Set { get; }
     /// <summary>Gets the relaxation solver's tuning.</summary>
@@ -261,9 +273,9 @@ public sealed class FixedStaticContactField : IRegionalContactField, IEquatable<
         return true;
     }
     /// <inheritdoc/>
-    /// <remarks>The field never changes once built, so one stamp names every answer it gives.</remarks>
+    /// <remarks>An owner refitting a private field moves its revision before the next query.</remarks>
     public bool TrySupportStamp(out ContactStamp stamp) {
-        stamp = default;
+        stamp = default(ContactStamp) with { Revision = m_revision };
         return true;
     }
     /// <inheritdoc/>

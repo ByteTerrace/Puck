@@ -36,6 +36,10 @@ public sealed partial class WorldColliderSet {
     /// <summary>Reconstructs the last collision sample without consuming the next carrier displacement.</summary>
     public void RestoreAttached(IReadOnlyList<WorldAttachedSolidCheckpoint> rows) {
         ValidateAttached(rows: rows);
+        ReposeAttached(rows);
+    }
+
+    private void ReposeAttached(IReadOnlyList<WorldAttachedSolidCheckpoint>? rows) {
         m_attachedColliders.Clear(); m_attachedColliderRows.Clear();
         m_movingHoldable.Clear(); m_movingHoldableRows.Clear(); m_movingGripOverrides.Clear();
         m_previousAttachedColliders.Clear(); m_previousAttachedColliderRows.Clear();
@@ -50,7 +54,14 @@ public sealed partial class WorldColliderSet {
         // row poses afresh (m_posedRows' invariant): a prediction restores the same sample tick after tick.
         var moved = false;
 
-        for (var row = 0; (row < rows.Count); row++) {
+        for (var row = 0; row < m_attachedRows.Count; row++) {
+            if (rows is null) {
+                if (m_attachedResolved[row]) {
+                    RestoreAttachedRow(row, m_attachedOrigins[row], m_attachedRotations[row], m_attachedScales[row]);
+                    m_refreshHash.Add(value: m_attachedScales[row].Value);
+                }
+                continue;
+            }
             var image = rows[row];
 
             moved |= ((image.Resolved != m_attachedResolved[row]) || (image.Resolved && ((image.Origin != m_attachedOrigins[row]) ||

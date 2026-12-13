@@ -1117,10 +1117,13 @@ public sealed partial record WorldDefinition(
         var placements = (section with { Rows = next });
         var updated = (this with { PlacementsRaw = placements });
 
+        WorldPlacementIndex.CarryAcrossHolding(rows, next);
+        WorldPlacementInstances.CarryAcrossHolding(rows, next);
         WorldPlacementFrameCompilation.CarryAcrossHolding(source: section, target: placements);
         WorldPlacementStamp.CarryAcrossHolding(replaced: replaced, source: section, target: placements);
         WorldSpatialQueryCompilation.CarryAcrossHolding(source: section, target: placements);
         WorldStateDocumentValues.CarryReferencedRows(source: this, target: updated);
+        Client.WorldPresentationManifest.CarryAcrossHolding(source: this, target: updated);
         WorldFaceCatalog.CarryAcrossHolding(holdings: holdings, source: this, target: updated);
         var move = new HoldingMove(new WeakReference<WorldDefinition>(this), [.. holdings]);
 

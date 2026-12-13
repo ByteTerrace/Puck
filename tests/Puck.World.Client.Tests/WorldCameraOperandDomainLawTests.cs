@@ -75,6 +75,18 @@ public sealed class WorldCameraOperandDomainLawTests {
             new WorldKey<BindableScalar>(At: 50d, Ease: WorldEase.Linear, Value: second),
         ]
     ));
+    [Fact]
+    public void APortalCameraCanFollowWithoutInstallingTheSceneMirror() {
+        var document = PathDocument(new BindableScalar(literal: 0.25f), closed: true);
+        var session = new WorldSessionMirror(placeholder: document);
+        session.DeliverDefinition(definition: document, version: default, stream: default);
+        var scoped = session.FollowCamera(document.Cameras[0]);
+        var first = WorldSessionSceneEmitter.ResolveCamera(session, "probe", 320, 240, new WorldValueDomainGuard());
+        Assert.NotSame(scoped, session.FollowState());
+        var full = WorldSessionSceneEmitter.ResolveCamera(session, "probe", 320, 240, new WorldValueDomainGuard());
+        Assert.Equal(full, first);
+    }
+
     private static (Vector3 Eye, Vector3 Target, float FovRadians) Present(WorldDefinition definition) {
         var mirror = ClientFixtures.StateMirror(
             definition: definition,

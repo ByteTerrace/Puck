@@ -80,6 +80,14 @@ public sealed class WorldRowKey<T, TKey>(Func<T, TKey> keyOf, Func<T, string?>? 
             state: (keyOf, referenceOf)
         );
     }
+
+    // Only a caller which established that every ordinal retains its key
+    // may transfer the immutable map. The row view itself always changes.
+    internal void CarryPositions(IReadOnlyList<T> before, IReadOnlyList<T> after) {
+        if (m_indices.TryGetValue(before, out var held) && held.RowCount == after.Count) {
+            m_indices.AddOrUpdate(after, new WorldRowIndex<T, TKey>(after, held));
+        }
+    }
 }
 
 /// <summary>A keyed section's rows by key, derived from one list instance by <see cref="WorldRowKey{T, TKey}.IndexOf"/>:
@@ -90,6 +98,13 @@ public sealed class WorldRowKey<T, TKey>(Func<T, TKey> keyOf, Func<T, string?>? 
 public sealed class WorldRowIndex<T, TKey> : IReadOnlyDictionary<TKey, T> where TKey : notnull {
     private readonly IReadOnlyList<T> m_rows;
     private readonly Dictionary<TKey, int> m_positions;
+
+    internal WorldRowIndex(IReadOnlyList<T> rows, WorldRowIndex<T, TKey> held) {
+        m_rows = rows;
+        RowCount = rows.Count;
+        Bound = held.Bound;
+        m_positions = held.m_positions;
+    }
 
     internal WorldRowIndex(IReadOnlyList<T> rows, Func<T, TKey> keyOf, Func<T, string?>? referenceOf) {
         m_rows = rows;

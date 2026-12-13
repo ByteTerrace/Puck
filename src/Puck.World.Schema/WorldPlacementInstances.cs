@@ -274,6 +274,12 @@ public static class WorldPlacementInstances {
 
         return WorldPlacementStamp.IsStatic(creation: creation, placement: ((placement.Deal is null) ? placement : (placement with { Deal = null })));
     }
+    private static readonly Puck.Abstractions.CodeDerivedTable<IReadOnlyList<WorldPlacement>, Dictionary<string, int[]>> Showing = new();
+
+    internal static void CarryAcrossHolding(IReadOnlyList<WorldPlacement> before, IReadOnlyList<WorldPlacement> after) {
+        if (Showing.TryGetValue(before, out var held)) { Showing.AddOrUpdate(after, held); }
+    }
+
     /// <summary>Returns, for each prototype an instanced placement can show (<see cref="ShownPrototypes"/>), the
     /// instances that show it, ascending and each once: the instances whose state its <see cref="Token"/> reads.</summary>
     /// <param name="placements">The document's placements.</param>
@@ -282,20 +288,26 @@ public static class WorldPlacementInstances {
     public static IReadOnlyDictionary<string, int[]> InstancesShowing(IReadOnlyList<WorldPlacement> placements) {
         ArgumentNullException.ThrowIfNull(argument: placements);
 
-        var sets = new Dictionary<string, SortedSet<int>>(comparer: StringComparer.Ordinal);
-
-        for (var index = 0; (index < placements.Count); index++) {
-            if (placements[index] is not { Instance: { } instance } placement) { continue; }
-            foreach (var id in ShownPrototypes(placement: placement)) {
-                if (!sets.TryGetValue(key: id, value: out var set)) {
-                    set = [];
-                    sets.Add(key: id, value: set);
+        return Showing.GetValue(placements, static rows => {
+            var sets = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+            foreach (var placement in rows) {
+                if (placement is not { Instance: { } instance }) { continue; }
+                foreach (var id in ShownPrototypes(placement)) {
+                    if (!sets.TryGetValue(id, out var set)) { sets.Add(id, set = []); }
+                    set.Add(instance);
                 }
-                _ = set.Add(item: instance);
             }
-        }
-
-        return sets.ToDictionary(comparer: StringComparer.Ordinal, elementSelector: static pair => pair.Value.ToArray(), keySelector: static pair => pair.Key);
+            var result = new Dictionary<string, int[]>(sets.Count, StringComparer.Ordinal);
+            foreach (var (id, set) in sets) {
+                set.Sort();
+                var count = 0;
+                for (var i = 0; i < set.Count; i++) {
+                    if (count == 0 || set[i] != set[count - 1]) { set[count++] = set[i]; }
+                }
+                result.Add(id, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(set)[..count].ToArray());
+            }
+            return result;
+        });
     }
     /// <summary>Returns whether a prototype reads an instance's state: a paint's colour or ink cell, or a text paint's
     /// template or scroll, of its palette spells <see cref="Token"/>. Such a prototype is shown only by a still

@@ -197,7 +197,11 @@ public static partial class WorldPlacementStamp {
         var context = ContextFor(definition, definition.Generation?.WorldSeed ?? 0UL, CodeRevision.Current);
         lock (context.Gate) { return context.TryDescriptor(placement, out _, out reason); }
     }
+    private static readonly CodeDerivedTable<WorldPlacement, WorldPlacement> FrameSources = new();
+    private static WorldPlacement Original(WorldPlacement row) => FrameSources.TryGetValue(row, out var original) ? original : row;
+
     internal static void CarryAcrossHolding(WorldPlacement before, WorldPlacement after) {
+        FrameSources.AddOrUpdate(after, Original(before));
         if (Stamps.TryGetValue(before, out var entry)) { Stamps.AddOrUpdate(after, entry); }
     }
     // A holding-only replacement section keeps the source section's context, rebased onto the replacing rows, so a
@@ -211,11 +215,38 @@ public static partial class WorldPlacementStamp {
         lock (held.Gate) { context = held.Context; creations = held.Creations; seed = held.Seed; }
         if ((context is null) || (context.Revision != CodeRevision.Current)) { return; }
 
+        // A selection outside the projection graph changes no stamp inputs.
+        // Its row has the same authored transform as the original, including
+        // inherited scale. Keep the context and its sampled live inputs.
+        if (Independent()) {
+            lock (held.Gate) {
+                if (ReferenceEquals(context, held.Context)) {
+                    Contexts.AddOrUpdate(target, new ContextEntry {
+                        Context = context, Seed = seed, Creations = creations,
+                        Live = held.Live is { } live ? [.. live] : null,
+                    });
+                }
+            }
+            return;
+        }
         var rebased = context.Rebase(replaced: replaced, section: target);
         var entry = Contexts.GetValue(target, static _ => new ContextEntry());
 
         lock (entry.Gate) {
             if (entry.Context is null) { entry.Creations = creations; entry.Seed = seed; entry.Context = rebased; }
+        }
+
+        bool Independent() {
+            foreach (var row in replaced.Keys) {
+                if (row.Surface is not null) { return false; }
+            }
+            foreach (var row in source.Rows ?? []) {
+                if (row.Surface is not { } surface) { continue; }
+                foreach (var changed in replaced.Keys) {
+                    if (surface.Targets.Contains(changed.Id, StringComparer.Ordinal)) { return false; }
+                }
+            }
+            return true;
         }
     }
 }

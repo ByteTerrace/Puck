@@ -239,7 +239,13 @@ public sealed partial class WorldTick {
     // fresh one would.
     private void IndexResponders(WorldDefinition definition) {
         if (ReferenceEquals(objA: m_respondersOf, objB: definition)) { return; }
+        var previous = m_respondersOf;
         m_respondersOf = definition;
+        if (previous is not null && !definition.HoldingsFrom(previous).IsEmpty) {
+            // The position and the declared selectors stand. RowsUnmoved also
+            // checks the mask, so a changed selector cannot reuse its verdict.
+            return;
+        }
         m_responderReuse.Clear();
         foreach (var held in m_responders) { m_responderReuse[held.Responses] = held; }
         m_responders.Clear();

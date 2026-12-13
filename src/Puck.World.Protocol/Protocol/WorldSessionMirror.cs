@@ -1557,6 +1557,36 @@ public sealed class WorldSessionMirror : IClientSink, IWorldAuditSink, IWorldCar
         _ = m_pending.Add(index: ordinal);
     }
 
+    private sealed class CameraState {
+        internal int Revision = -1;
+        internal WorldStateMirror? State;
+    }
+
+    private readonly CodeDerivedTable<WorldCamera, CameraState> m_cameraStates = new();
+
+    /// <summary>Follows the named camera without activating all document bindings
+    /// or consuming the next scene follow's pending rows.</summary>
+    public WorldStateMirror FollowCamera(WorldCamera camera) {
+        ArgumentNullException.ThrowIfNull(camera);
+        lock (m_followGate) {
+            if (m_state is not null) { return FollowState(); }
+            var held = m_cameraStates.GetValue(camera, static _ => new CameraState());
+            var revision = DefinitionRevision;
+            var fresh = held.State is null || held.Revision != revision;
+            var state = fresh ? new WorldStateMirror(m_synchronizedStateView) : held.State!;
+            ArenaTime? time;
+            lock (m_stampGate) { time = m_stateTime; }
+            state.Refresh(new WorldStateStamp(Tick: time?.Tick ?? Tick, EngineTick: time?.EngineTick ?? EngineTick,
+                Everything: true, MovedRows: default));
+            if (fresh) {
+                state.Register(camera, WorldPresentationManifest.CameraBindings(Definition, camera));
+                held.State = state;
+                held.Revision = revision;
+            }
+            return state;
+        }
+    }
+
     /// <summary>Brings this mirror's state mirror up to the latest delivery and returns it: a definition delivery
     /// installs it, the rows state deliveries moved since the last follow refresh only the slots bound to them, and a
     /// newer tick with nothing moved refreshes only the slots still moving. Called on the thread that presents

@@ -72,6 +72,7 @@ public sealed class WorldPresentationManifest {
     private readonly WorldClock[] m_clocks;
     private readonly Lazy<HashSet<(string Path, StateBinding Binding)>> m_authored;
     private readonly Dictionary<object, WorldPresentationBinding[]> m_templates;
+    private readonly WorldPresentationBinding[] m_rootTemplates;
     private readonly WorldSurfaceText[] m_surfaceTexts;
     // Each text paint's slot at each instance it reads, its position in m_surfaceTexts, built on the first lookup.
     private readonly Lazy<Dictionary<WorldSurfaceText, int>> m_surfaceTextSlots;
@@ -94,6 +95,7 @@ public sealed class WorldPresentationManifest {
         m_bindings = bindings;
         m_bodyBindings = bodyBindings;
         m_clocks = clocks;
+        m_rootTemplates = definition is not null && templates.TryGetValue(definition, out var root) ? root : [];
         m_templates = templates;
         SimulationRateHz = (definition?.SimulationRateHz ?? WorldDefinition.UnauthoredSimulationRateHz);
     }
@@ -208,6 +210,9 @@ public sealed class WorldPresentationManifest {
     public ReadOnlySpan<WorldPresentationBinding> TemplatesOf(object owner) {
         ArgumentNullException.ThrowIfNull(argument: owner);
 
+        if (owner is WorldDefinition document && m_rootTemplates.Length > 0 &&
+            Compiled.TryGetValue(document, out var manifest) && ReferenceEquals(manifest, this)) { return m_rootTemplates; }
+
         return (m_templates.TryGetValue(
             key: owner,
             value: out var templates
@@ -216,6 +221,23 @@ public sealed class WorldPresentationManifest {
             : []
         );
     }
+    // The walker records every response arm. InstancesShowing likewise names
+    // all variants, so changing only which arm holds moves no manifest row.
+    internal static void CarryAcrossHolding(WorldDefinition source, WorldDefinition target) =>
+        Compiled.Carry(source, target);
+
+    /// <summary>Returns just the slots needed to evaluate a named camera and the state clocks its keys can use.</summary>
+    public static WorldPresentationBinding[] CameraBindings(WorldDefinition definition, WorldCamera camera) {
+        ArgumentNullException.ThrowIfNull(definition);
+        ArgumentNullException.ThrowIfNull(camera);
+        var builder = new Builder { Definition = definition };
+        Walker.Walk(root: camera, visitor: builder);
+        foreach (var clock in definition.Timeline.Clocks ?? []) {
+            if (clock is { IsStateClock: true }) { builder.AddClock(clock, scene: false); }
+        }
+        return [.. builder.Bindings];
+    }
+
     /// <summary>Returns a document's manifest, compiling it on the first request for that document instance and
     /// answering later requests for the same instance from a table that does not keep the document alive.</summary>
     /// <param name="definition">The document.</param>
@@ -446,10 +468,17 @@ public sealed class WorldPresentationManifest {
     // one a tick) replays its reads, where it resolved the paint's tokens and parsed its text's templates again at every
     // instance.
     private sealed class InstanceReads {
-        private readonly System.Collections.Concurrent.ConcurrentDictionary<int, (StateBinding Binding, bool Number)[]> m_reads = new();
+        private readonly Dictionary<int, (StateBinding Binding, bool Number)[]> m_reads = [];
+        private readonly Lock m_gate = new();
 
-        public (StateBinding Binding, bool Number)[] At(PalettePaintDocument paint, int instance) =>
-            m_reads.GetOrAdd(key: instance, valueFactory: static (at, read) => Recorded.Of(instance: at, paint: read), factoryArgument: paint);
+        public (StateBinding Binding, bool Number)[] At(PalettePaintDocument paint, int instance) {
+            lock (m_gate) {
+                if (m_reads.TryGetValue(instance, out var result)) { return result; }
+                result = Recorded.Of(paint, instance);
+                m_reads.Add(instance, result);
+                return result;
+            }
+        }
     }
     // Records one paint's reads at one instance (WorldPaletteReads.ReadPaint), in order.
     private sealed class Recorded : IWorldPaletteReader {
@@ -560,7 +589,17 @@ public sealed class WorldPresentationManifest {
         // text of that instance. A placement standing for no instance reads none (validation refuses it).
         public void AddInstances(IReadOnlyList<WorldPlacement> placements) {
             if (m_instancePaints.Count == 0) { return; }
-            foreach (var (prototype, instances) in WorldPlacementInstances.InstancesShowing(placements: placements)) {
+            var showing = WorldPlacementInstances.InstancesShowing(placements);
+            // An instanced paint normally contributes at least one binding.
+            // Reserve once for the visible prototype/instance pairs so the
+            // ordered stream and its de-duplication set grow together.
+            var capacity = Bindings.Count;
+            foreach (var (id, rows) in showing) {
+                if (m_instancePaints.ContainsKey(id)) { capacity += rows.Length; }
+            }
+            Bindings.EnsureCapacity(capacity);
+            m_seen.EnsureCapacity(capacity);
+            foreach (var (prototype, instances) in showing) {
                 if (!m_instancePaints.TryGetValue(key: prototype, value: out var paints)) { continue; }
                 var reads = new InstanceReads[paints.Count];
 

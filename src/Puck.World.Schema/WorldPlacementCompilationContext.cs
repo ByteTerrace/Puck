@@ -125,7 +125,14 @@ public static partial class WorldPlacementStamp {
             return WorldPlacementFrameCompilation.Compose(child: row, parent: parent, parentFrame: parentFrame, worldSeed: m_seed);
         }
 
+        // Equivalent rows in a shared holding context use the original cache
+        // key. An unrelated row with the same name keeps its own transform.
+        private WorldPlacement FrameSource(WorldPlacement row) =>
+            row is { Surface: null, Respond.Count: > 0 } && m_rows.TryGetValue(row.Id, out var held) &&
+            !ReferenceEquals(held, row) && ReferenceEquals(Original(held), Original(row)) ? held : row;
+
         public CompiledPlacementFrame FrameOf(WorldPlacement row) {
+            row = FrameSource(row);
             if (m_frames.TryGetValue(key: row, value: out var held)) { return held; }
             if ((row.Surface is not null) && SingleRoot(row: row)) {
                 // As with ordinary invalid parent chains, frame inspection is best-effort for unvalidated
@@ -142,6 +149,7 @@ public static partial class WorldPlacementStamp {
             } finally { m_resolvingFrames.Remove(item: row); }
         }
         public CompiledPlacementStamp StampOf(WorldPlacement row, CompiledPlacementFrame? frameOverride = null) {
+            row = FrameSource(row);
             var owned = (Owned(row: row) && (frameOverride is null));
 
             if (owned && m_stamps.TryGetValue(key: row, value: out var retained)) { return retained; }

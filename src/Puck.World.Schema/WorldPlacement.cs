@@ -188,23 +188,22 @@ public sealed partial record WorldPrototype(
     public bool DiffersInShadingAlone(WorldPrototype other) {
         ArgumentNullException.ThrowIfNull(argument: other);
 
-        if (
-            (UnshadedDigest(row: this) is not { } before) ||
-            (UnshadedDigest(row: other) is not { } after) ||
-            (before != after)
-        ) {
-            return false;
-        }
+        // A palette edit normally shares the immutable shape and rig rows. Compare
+        // those references before taking the canonical path for re-read JSON.
+        var sameStructure = Id == other.Id && Mesh == other.Mesh && ReferenceEquals(Lights, other.Lights) &&
+            Occlusion == other.Occlusion && LocalMaterials == other.LocalMaterials && ReferenceEquals(Sockets, other.Sockets) &&
+            Dig == other.Dig && AttachesTo == other.AttachesTo && (Document with { Palette = other.Document.Palette }) == other.Document;
+        if (!sameStructure && (UnshadedDigest(this) is not { } before || UnshadedDigest(other) != before)) { return false; }
 
-        var left = (EngineDocument.Palette ?? []);
-        var right = (other.EngineDocument.Palette ?? []);
+        var left = Document.Palette ?? [];
+        var right = other.Document.Palette ?? [];
 
         if (left.Count != right.Count) {
             return false;
         }
 
         for (var index = 0; (index < left.Count); index++) {
-            if (left[index].IsGlass != right[index].IsGlass) {
+            if (left[index]?.IsGlass != right[index]?.IsGlass) {
                 return false;
             }
         }

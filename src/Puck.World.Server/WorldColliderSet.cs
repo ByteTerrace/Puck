@@ -74,7 +74,7 @@ public sealed partial class WorldColliderSet : IContactField {
         public StateHandle SizeHandle;
     }
 
-    private readonly IReadOnlyList<MovingSolidRow> m_attachedRows;
+    private readonly List<MovingSolidRow> m_attachedRows;
 
     private FixedQ4816[] m_attachedScales;
     private FixedQ4816[] m_previousAttachedScales;
@@ -373,7 +373,15 @@ public sealed partial class WorldColliderSet : IContactField {
     // what it nears.
     private WorldColliderBox m_attachedMoves;
 
-    private WorldColliderSet(FixedStaticCollider[] colliders, int[] identities, FixedStaticCollider[] holdableColliders, bool[] holdableGrantedByOverride, FixedWorldCollision tuning, IReadOnlyList<MovingSolidRow> attachedRows, (int[] Slots, ulong[] Rows) passes, bool movingOnly, bool defaultGrip, FixedStaticContactField? previousStatic = null, FixedStaticContactField? previousHoldable = null) {
+    private void BindMovingField(int row, MovingSolidRow moving, bool movingOnly) {
+        var (placement, creation, _, rotation, reflection) = moving;
+        m_fieldContactRows[row] = (movingOnly || CreationStampEmitter.CollidesAsField(document: creation.EngineDocument));
+        m_attachedFields[row] = ReliefCollider(creation.EngineDocument,
+            new FixedCreationStampTransform(FixedVector3.Zero, FixedQuaternion.Identity, moving.FrameScale, ((reflection is { } normal) ? rotation.RotateInverse(vector: normal) : null)),
+            placement.Solid!.Margin, partitioned: false);
+    }
+
+    private WorldColliderSet(FixedStaticCollider[] colliders, int[] identities, FixedStaticCollider[] holdableColliders, bool[] holdableGrantedByOverride, FixedWorldCollision tuning, List<MovingSolidRow> attachedRows, (int[] Slots, ulong[] Rows) passes, bool movingOnly, bool defaultGrip, FixedStaticContactField? previousStatic = null, FixedStaticContactField? previousHoldable = null) {
         m_defaultGrip = defaultGrip;
         (m_passSlots, m_rowPasses) = passes;
         (m_sidedRows, m_rowSideOrdinals, m_sideDirections) = SideGates(rows: attachedRows);
@@ -392,11 +400,7 @@ public sealed partial class WorldColliderSet : IContactField {
         m_scaledAttachedSizes = new FixedQ4816[attachedRows.Count];
         m_liveFields = new FixedStaticCollider?[attachedRows.Count];
         for (var row = 0; (row < attachedRows.Count); row++) {
-            var (placement, creation, _, rotation, reflection) = attachedRows[row];
-            m_fieldContactRows[row] = (movingOnly || CreationStampEmitter.CollidesAsField(document: creation.EngineDocument));
-            m_attachedFields[row] = ReliefCollider(creation.EngineDocument,
-                new FixedCreationStampTransform(FixedVector3.Zero, FixedQuaternion.Identity, attachedRows[row].FrameScale, ((reflection is { } normal) ? rotation.RotateInverse(vector: normal) : null)),
-                placement.Solid!.Margin, partitioned: false);
+            BindMovingField(row, attachedRows[row], movingOnly);
         }
         m_attachedVisitor = RecordAttachedCopy;
         m_keepsRow = row => !Excludes(row: row);
@@ -433,7 +437,16 @@ public sealed partial class WorldColliderSet : IContactField {
     /// <summary>Gets the static colliders alone as a contact field: what a body collides with here apart from the
     /// attached solids that move each tick. It never changes and may be read from any thread, so navigation bakes
     /// against it off the authority's tick.</summary>
-    public FixedStaticContactField StaticField => m_static;
+    public FixedStaticContactField StaticField {
+        get {
+            m_sharedGeometry = true;
+            return m_static;
+        }
+    }
+    private bool m_sharedGeometry;
+    private readonly record struct ResponseRange(int First, int Holdable, int Moving, int Count, int Space = -1);
+    private Dictionary<int, ResponseRange> m_responseRanges = [];
+    private IReadOnlyList<WorldPlacement>? m_rows;
     /// <summary>Gets a counter that advances whenever <see cref="RefreshAttached"/> finds an attached solid row at a
     /// different resolved pose than the snapshot it replaces — never on a call that leaves every collider unchanged.
     /// A sleeping body compares this against the value it last observed to decide whether a moving carrier woke it.</summary>
@@ -769,6 +782,7 @@ public sealed partial class WorldColliderSet : IContactField {
         var spaces = WorldPlacementFrameCompilation.MovingSpaces(definition: definition);
         var ranges = new List<SpaceRange>();
         var frames = definition.PlacementFrames;
+        var responsesByRow = new Dictionary<int, ResponseRange>();
         var placementsCompiled = new Dictionary<WorldPlacement, PlacementColliders>(comparer: ReferenceEqualityComparer.Instance);
         var boxes = 0;
         var placementSpheres = 0;
@@ -824,6 +838,7 @@ public sealed partial class WorldColliderSet : IContactField {
             // every tick by RefreshAttached rather than compiled here once. Collected separately; never folded into the
             // static m_colliders array.
             if (WorldPlacementStamp.CollidesLive(creation: creation, placement: placement)) {
+                var firstMoving = attachedRows.Count;
                 if (placement.Attach is not null) {
                     attachedRows.Add(item: new MovingSolidRow(placement, creation, default, FixedQuaternion.Identity, null) { FrameScale = FixedQ4816.FromDouble(value: placement.Scale) });
                 } else {
@@ -838,6 +853,9 @@ public sealed partial class WorldColliderSet : IContactField {
                             RestSpace = ((owner is null) ? default : frames[owner]),
                         });
                     }
+                }
+                if (placement.Respond is { Count: > 0 }) {
+                    responsesByRow[row] = new(-1, -1, firstMoving, attachedRows.Count - firstMoving);
                 }
                 continue;
             }
@@ -886,6 +904,10 @@ public sealed partial class WorldColliderSet : IContactField {
                 WorldBootWork.Count(kind: WorldBootWork.ColliderPlacementsReused);
             }
 
+            if (placement.Respond is { Count: > 0 }) {
+                responsesByRow[row] = new(colliders.Count, compiled.Holdable ? holdableColliders.Count : -1, -1, compiled.Colliders.Length, space is null ? -1 : ranges.Count);
+                placementsCompiled[placement] = compiled;
+            }
             if (space is null) { placementsCompiled[placement] = compiled; } else { ranges.Add(item: new(placement, space, compiled.Colliders, compiled.Diagnostics, colliders.Count, (compiled.Holdable ? holdableColliders.Count : -1))); }
             colliders.AddRange(collection: compiled.Colliders);
             for (var ordinal = 0; (ordinal < compiled.Colliders.Length); ordinal++) { identities.Add(item: StaticIdentity(ordinal: ordinal, row: row, screen: false)); }
@@ -936,9 +958,16 @@ public sealed partial class WorldColliderSet : IContactField {
             PlaneCount = placementPlanes,
             SphereCount = placementSpheres,
             m_placements = placementsCompiled,
+            m_responseRanges = responsesByRow,
+            m_rows = movingOnly ? null : definition.Placements,
             m_spaceRanges = ranges,
             m_spaceTable = frames,
         };
+
+        if (previous is not null && (ReferenceEquals(set.m_static, previous.m_static) ||
+            ReferenceEquals(set.m_holdable, previous.m_holdable))) {
+            previous.m_sharedGeometry = set.m_sharedGeometry = true;
+        }
 
         set.m_scatter = WorldScatterContact.Of(defaultGrip: worldDefaultGrip, definition: definition, materialBase: attachedRows.Count);
 
@@ -1005,7 +1034,7 @@ public sealed partial class WorldColliderSet : IContactField {
     /// when a changed row's colliders differ (or it is attached), so the set must be built again, and nothing was
     /// changed.</returns>
     internal bool TryCarryAcrossHolding(WorldDefinition previous, WorldDefinition definition, IReadOnlyList<int> rows) {
-        List<(WorldPlacement Before, WorldPlacement After, PlacementColliders Compiled)>? carried = null;
+        List<(int Row, WorldPlacement Before, WorldPlacement After, PlacementColliders Compiled)>? carried = null;
 
         foreach (var row in rows) {
             var before = previous.Placements[row];
@@ -1016,6 +1045,7 @@ public sealed partial class WorldColliderSet : IContactField {
                 continue;
             }
             if (
+                !m_responseRanges.TryGetValue(row, out var range) || range.Space >= 0 ||
                 !m_placements.TryGetValue(key: before, value: out var compiled) ||
                 (WorldDefinitionRows.FindCreation(creations: definition.Creations, id: after.ShownPrototypeId) is not { } creation) ||
                 WorldPlacementStamp.CollidesLive(creation: creation, placement: after)
@@ -1043,16 +1073,17 @@ public sealed partial class WorldColliderSet : IContactField {
                 return false;
             }
 
-            (carried ??= []).Add(item: (before, after, next));
+            (carried ??= []).Add(item: (row, before, after, next));
         }
 
+        m_rows = definition.Placements;
         if (carried is null) {
             return true;
         }
 
-        var diagnostics = DiagnosticColliders.ToArray();
+        var diagnostics = (WorldDiagnosticCollider[])DiagnosticColliders;
 
-        foreach (var (before, after, next) in carried) {
+        foreach (var (row, before, after, next) in carried) {
             var compiled = m_placements[before];
 
             _ = m_placements.Remove(key: before);
@@ -1062,17 +1093,105 @@ public sealed partial class WorldColliderSet : IContactField {
                 continue;
             }
 
-            var start = Array.FindIndex(array: diagnostics, match: diagnostic => ReferenceEquals(objA: diagnostic, objB: compiled.Diagnostics[0]));
-
-            if (start >= 0) {
-                next.Diagnostics.CopyTo(array: diagnostics, index: start);
-            }
+            next.Diagnostics.CopyTo(array: diagnostics, index: m_responseRanges[row].First);
         }
-
-        DiagnosticColliders = diagnostics;
 
         return true;
     }
+    // Preflight the entire change before writing the first row. A topology
+    // change (new ordinal count, grip partition, space or live/static split)
+    // needs the constructor. A same-layout change only replaces its slices.
+    /// <summary>Refits a direct holding change into the live set, preserving published
+    /// static fields. Returns false without changing the set if its layout must change.</summary>
+    public bool TryRefit(WorldDefinition previous, WorldDefinition definition) {
+        ArgumentNullException.ThrowIfNull(previous);
+        ArgumentNullException.ThrowIfNull(definition);
+        if (m_rows is null || m_rows.Count != previous.Placements.Count) { return false; }
+        var moves = definition.HoldingsFrom(previous);
+        if (moves.IsEmpty) { return false; }
+        foreach (var projected in definition.Placements) {
+            if (projected.Surface is not { } surface) { continue; }
+            foreach (var (row, _) in moves) {
+                if (surface.Targets.Contains(definition.Placements[row].Id, StringComparer.Ordinal)) { return false; }
+            }
+        }
+        var movingChanged = false;
+        var staticChanged = false;
+        foreach (var (row, _) in moves) {
+            var after = definition.Placements[row];
+            if (after.Solid is null || after.Deal is not null) { continue; }
+            if (!ReferenceEquals(m_rows[row], previous.Placements[row]) || !m_responseRanges.TryGetValue(row, out var range) ||
+                WorldDefinitionRows.FindCreation(creations: definition.Creations, id: after.ShownPrototypeId) is not { } creation) { return false; }
+            if (range.Moving >= 0) {
+                if (!WorldPlacementStamp.CollidesLive(creation: creation, placement: after) || range.Count == 0 ||
+                    m_attachedRows[range.Moving].Creation.Document.SizeBy != creation.Document.SizeBy) { return false; }
+                movingChanged = true;
+            } else {
+                if (WorldPlacementStamp.CollidesLive(creation: creation, placement: after) ||
+                    !m_placements.TryGetValue(previous.Placements[row], out var prior) ||
+                    prior.Shows?.GetValueOrDefault(creation) is not { } next ||
+                    next.Holdable != prior.Holdable || next.HoldableIsOverride != prior.HoldableIsOverride ||
+                    next.Colliders.Length != range.Count || next.Boxes != prior.Boxes || next.Spheres != prior.Spheres ||
+                    next.Cylinders != prior.Cylinders || next.Fields != prior.Fields || next.Planes != prior.Planes) { return false; }
+                staticChanged = true;
+            }
+        }
+        if (staticChanged && m_sharedGeometry) {
+            // Readers on a navigation job keep the old immutable field.
+            var all = ReferenceEquals(m_static, m_holdable);
+            m_colliders = [.. m_colliders];
+            m_static = new FixedStaticContactField(m_colliders, m_solver);
+            m_holdable = all ? m_static : new FixedStaticContactField(m_holdable.Set.Colliders.ToArray(), m_solver);
+            m_sharedGeometry = false;
+        }
+        foreach (var (row, _) in moves) {
+            var after = definition.Placements[row];
+            if (after.Solid is null || after.Deal is not null) { continue; }
+            var range = m_responseRanges[row];
+            var creation = WorldDefinitionRows.FindCreation(creations: definition.Creations, id: after.ShownPrototypeId)!;
+            if (range.Moving >= 0) {
+                for (var index = range.Moving; index < range.Moving + range.Count; index++) {
+                    var moving = m_attachedRows[index] with { Placement = after, Creation = creation };
+                    m_attachedRows[index] = moving;
+                    BindMovingField(index, moving, movingOnly: false);
+                    m_scaledAttachedFields[index] = null;
+                    m_scaledAttachedSizes[index] = default;
+                    m_posedRows[index].Posed = false;
+                }
+            } else {
+                var before = previous.Placements[row];
+                var next = m_placements[before].Shows![creation];
+                var diagnostics = (WorldDiagnosticCollider[])DiagnosticColliders;
+                var colliders = next.Colliders;
+                if (range.Space >= 0) {
+                    var space = m_spaceRanges[range.Space] with {
+                        Placement = after, Colliders = next.Colliders, Diagnostics = next.Diagnostics,
+                    };
+                    m_spaceRanges[range.Space] = space;
+                    colliders = new FixedStaticCollider[range.Count];
+                    for (var i = 0; i < range.Count; i++) {
+                        var frame = space.Frame;
+                        var collider = next.Colliders[i].Placed(frame.FixedPosition, frame.FixedRotation, frame.FixedScale);
+                        colliders[i] = collider;
+                        diagnostics[range.First + i] = next.Diagnostics[i] with { Collider = collider };
+                    }
+                } else {
+                    next.Diagnostics.CopyTo(diagnostics, range.First);
+                }
+                m_static.Refit(range.First, colliders);
+                if (range.Holdable >= 0 && !ReferenceEquals(m_static, m_holdable)) {
+                    m_holdable.Refit(range.Holdable, colliders);
+                }
+                m_placements.Remove(before);
+                m_placements[after] = next;
+            }
+        }
+        m_rows = definition.Placements;
+        if (movingChanged) { ReposeAttached(null); }
+        m_contentRevision++;
+        return true;
+    }
+
     // A changed contact source can move roots of rows whose own holding did not change.
     internal static bool MovesProjectedSurfaces(WorldDefinition definition, IReadOnlyList<int> rows) {
         foreach (var projected in definition.Placements) {
@@ -1286,7 +1405,9 @@ public sealed partial class WorldColliderSet : IContactField {
         foreach (var row in rows) {
             var placement = definition.Placements[row];
 
-            if (m_placements.TryGetValue(key: placement, value: out var compiled)) {
+            if (m_responseRanges.TryGetValue(row, out var indexed) && indexed.First >= 0) {
+                foreach (ref readonly var collider in m_colliders.AsSpan(indexed.First, indexed.Count)) { box.Fold(in collider); }
+            } else if (m_placements.TryGetValue(key: placement, value: out var compiled)) {
                 foreach (ref readonly var collider in compiled.Colliders.AsSpan()) { box.Fold(collider: in collider); }
             } else {
                 foreach (var range in m_spaceRanges) {

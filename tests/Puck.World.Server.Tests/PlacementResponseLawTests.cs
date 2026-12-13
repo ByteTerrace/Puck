@@ -1,4 +1,7 @@
 using Puck.Commands;
+using Puck.Abstractions.Memory;
+using Puck.Maths;
+using Puck.World.Client;
 using System.Numerics;
 using Puck.Abstractions.Counting;
 using Puck.Assets.Documents;
@@ -434,6 +437,44 @@ public sealed class PlacementResponseStateConditionLawTests(ITestOutputHelper ou
         Assert.NotEmpty(collection: fixture.Server.Population.DiagnosticColliders);
         Assert.All(collection: fixture.Server.Population.DiagnosticColliders, action: static collider => Assert.Equal(expected: TargetCreation, actual: collider.Creation));
     }
+    [Fact]
+    public void HoldingSlicesMatchFreshCollidersAndPresentationInBothDirections() {
+        var source = CrossingDocument();
+        var live = source with {
+            CreationsRaw = [CreationFixtures.UnitSphere(id: BaseCreation), CreationFixtures.Sphere(id: TargetCreation, scale: 6f)],
+            PlacementRowsRaw = [source.Placements[0] with { Solid = new WorldSolid(Margin: 0f) }],
+            Rules = [],
+            TimelineRaw = new WorldTimelineSection(Clocks: [new WorldClock("counter", State: CounterRow)]),
+        };
+        var set = WorldColliderSet.Build(live);
+        var manifest = WorldPresentationManifest.Of(live);
+        Assert.False(manifest.Bindings.IsEmpty);
+        var original = set.StaticField;
+        var originalColliders = original.Set.Colliders.ToArray();
+        foreach (var mask in new[] { WorldResponseHolding.Single(0), WorldResponseHolding.None }) {
+            var next = live.WithPlacementHoldings([(0, mask)]);
+            var full = WorldColliderSet.Build(next);
+            Assert.True(set.TryRefit(live, next));
+            Assert.Equal(full.DiagnosticColliders.ToArray(), set.DiagnosticColliders.ToArray());
+            Assert.Equal(full.StaticField, set.StaticField);
+            Assert.Equal(originalColliders, original.Set.Colliders.ToArray());
+            for (var x = -7; x <= 7; x++) {
+                var origin = FixedVector3.FromVector3(new Vector3(x, 10, 0));
+                var reach = FixedQ4816.FromInteger(20);
+                Assert.Equal(full.TryNearestSurfaceAlongDirection(origin, -FixedVector3.UnitY, reach, FixedQ4816.Zero, out var expected, ScratchContext.OfThread),
+                    set.TryNearestSurfaceAlongDirection(origin, -FixedVector3.UnitY, reach, FixedQ4816.Zero, out var actual, ScratchContext.OfThread));
+                Assert.Equal(expected, actual);
+            }
+            var fresh = WorldPresentationManifest.Compile(next);
+            Assert.Same(manifest, WorldPresentationManifest.Of(next));
+            Assert.Equal(fresh.Bindings.ToArray(), manifest.Bindings.ToArray());
+            Assert.Equal(fresh.BodyBindings.ToArray(), manifest.BodyBindings.ToArray());
+            Assert.Equal(fresh.SurfaceTexts.ToArray(), manifest.SurfaceTexts.ToArray());
+            Assert.True(fresh.SceneRows.SetEquals(manifest.SceneRows));
+            live = next;
+        }
+    }
+
     /// <summary>A solid row whose response shows a creation of another shape collides as that shape from the tick it
     /// shows it, and back as its authored one when the response lets go, with the population revision standing.</summary>
     [Fact]

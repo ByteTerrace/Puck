@@ -351,6 +351,8 @@ public static class WorldPlacementFrameCompilation {
     // A holding-only replacement has the same authored transforms.
     internal static void CarryAcrossHolding(WorldPlacementsSection source, WorldPlacementsSection target) {
         if (Cache.TryGetValue(source, out var table)) { Cache.AddOrUpdate(target, table); }
+        if (MovingRoots.TryGetValue(source, out var roots)) { MovingRoots.AddOrUpdate(target, roots); }
+        if (Inputs.TryGetValue(source, out var inputs)) { Inputs.AddOrUpdate(target, inputs); }
     }
     /// <summary>Rotates an authored vector through the same fixed rotation used by parent composition.</summary>
     /// <param name="vector">The local vector.</param><param name="degrees">The yaw in degrees.</param>

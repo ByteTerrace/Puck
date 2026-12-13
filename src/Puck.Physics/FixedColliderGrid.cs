@@ -16,7 +16,7 @@ public sealed class FixedColliderGrid {
     public const int CellLimit = 64;
 
     private readonly Dictionary<(long X, long Z), int[]> m_cells;
-    private readonly int[] m_unbounded;
+    private int[] m_unbounded;
 
     /// <summary>Initializes a new instance of the <see cref="FixedColliderGrid"/> class over a set's bounds.</summary>
     /// <param name="boxes">Each collider's bounds, at its index (<see cref="FixedStaticColliderSet.Boxes"/>).</param>
@@ -51,6 +51,41 @@ public sealed class FixedColliderGrid {
             m_cells.Add(key: cell, value: [.. list]);
         }
         m_unbounded = [.. unbounded];
+    }
+
+    // Keep the same ascending cell lists as the constructor. A collider moving
+    // inside its old cells only changes its exact box in the owner's set.
+    internal void Refit(int index, FixedAabb before, FixedAabb after) {
+        var wasFinite = TryCellRange(in before, out var old);
+        var finite = TryCellRange(in after, out var next);
+        if (before.IsEmpty == after.IsEmpty && wasFinite == finite && (!finite || old == next)) { return; }
+        Change(before, old, wasFinite, add: false);
+        Change(after, next, finite, add: true);
+
+        void Change(FixedAabb box, (long X0, long X1, long Z0, long Z1) range, bool bounded, bool add) {
+            if (box.IsEmpty) { return; }
+            if (!bounded) {
+                m_unbounded = Edit(m_unbounded, add);
+                return;
+            }
+            for (var x = range.X0; x <= range.X1; x++) {
+                for (var z = range.Z0; z <= range.Z1; z++) {
+                    var cell = Edit(m_cells.GetValueOrDefault((x, z)) ?? [], add);
+                    if (cell.Length == 0) { m_cells.Remove((x, z)); }
+                    else { m_cells[(x, z)] = cell; }
+                }
+            }
+        }
+
+        int[] Edit(int[] cell, bool add) {
+            var at = Array.BinarySearch(cell, index);
+            if (add) { at = ~at; }
+            var edited = new int[cell.Length + (add ? 1 : -1)];
+            cell.AsSpan(0, at).CopyTo(edited);
+            if (add) { edited[at] = index; }
+            cell.AsSpan(at + (add ? 0 : 1)).CopyTo(edited.AsSpan(at + (add ? 1 : 0)));
+            return edited;
+        }
     }
 
     /// <summary>Lists the colliders whose bounds meet a region grown by the contact skin, ascending and distinct, for a

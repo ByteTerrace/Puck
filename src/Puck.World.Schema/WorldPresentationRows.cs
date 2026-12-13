@@ -75,6 +75,9 @@ public sealed record WorldPresentationRows(WorldPresentationCreation[] Creations
     public bool TryApply(WorldDefinition held, [NotNullWhen(true)] out WorldDefinition? changed) {
         changed = null;
         if ((!HasCreations && held.Creations.Count != 0) || (!HasShades && Shades.Any(static row => row.Definition is not null))) { return false; }
+        if (MovesHoldingsOnly && HasCreations == (held.CreationsRaw is not null) && HasShades == (held.ShadesRaw is not null)) {
+            return TryApplyPlacements(held, out changed);
+        }
         var creations = held.CreationsRaw;
         if (Creations.Length != 0) {
             var next = held.Creations.ToArray();

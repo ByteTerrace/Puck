@@ -130,6 +130,19 @@ public static class WorldStateDocumentValues {
             return again;
         }
 
+        // An arm selection changes none of the bound values. Apply its row
+        // indices to the projection this reader already owns. Do not revisit
+        // unrelated branches or keep the superseded document alive in Bound.
+        if (shareUnchanged && definition.TryReadHoldingMove(out var source, out var moves) &&
+            live.TryProjection(source, out var projected)) {
+            var updated = ReferenceEquals(source, projected) ? definition : projected.WithPlacementHoldings(moves.ToArray());
+            live.Bound.Remove(source);
+            live.Bound.Remove(projected);
+            live.Bound[definition] = updated;
+            live.Bound[updated] = updated;
+            return updated;
+        }
+
         var bound = definition;
 
         // A set already collected answers a definition that names no reference without a walk; nothing collects one here.

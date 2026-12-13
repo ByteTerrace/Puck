@@ -27,7 +27,25 @@ public sealed class WorldPlacementIndex {
     private readonly int[] m_returnBoards;
     private readonly int[] m_tabletops;
     private readonly Dictionary<string, int[]> m_children;
-    private readonly Dictionary<string, WorldPlacement> m_boards;
+    private readonly Dictionary<string, int> m_boards;
+    private readonly IReadOnlyList<WorldPlacement> m_placements;
+
+    internal static void CarryAcrossHolding(IReadOnlyList<WorldPlacement> before, IReadOnlyList<WorldPlacement> after) {
+        WorldRowKeys.Placements.CarryPositions(before, after);
+        if (Indices.TryGetValue(before, out var prior)) { Indices.AddOrUpdate(after, new WorldPlacementIndex(after, prior)); }
+    }
+
+    private WorldPlacementIndex(IReadOnlyList<WorldPlacement> placements, WorldPlacementIndex prior) {
+        m_placements = placements;
+        RowCount = placements.Count;
+        Rows = ById(placements);
+        m_responders = prior.m_responders;
+        m_dealers = prior.m_dealers;
+        m_returnBoards = prior.m_returnBoards;
+        m_tabletops = prior.m_tabletops;
+        m_children = prior.m_children;
+        m_boards = prior.m_boards;
+    }
 
     private WorldPlacementIndex(IReadOnlyList<WorldPlacement> placements) {
         RowCount = placements.Count;
@@ -36,7 +54,8 @@ public sealed class WorldPlacementIndex {
         List<int>? responders = null, dealers = null, returnBoards = null, tabletops = null;
         Dictionary<string, List<int>>? children = null;
 
-        m_boards = new Dictionary<string, WorldPlacement>(comparer: StringComparer.Ordinal);
+        m_placements = placements;
+        m_boards = new Dictionary<string, int>(comparer: StringComparer.Ordinal);
 
         for (var ordinal = 0; (ordinal < placements.Count); ordinal++) {
             if (placements[ordinal] is not { } row) { continue; }
@@ -47,7 +66,7 @@ public sealed class WorldPlacementIndex {
                 if (board.Engage is not null) { (tabletops ??= []).Add(item: ordinal); }
                 // Every real placement carries at most one board facet naming a topology (validated:
                 // WorldDefinitionValidator.Board.cs refuses a second), so the first is the only one there can be.
-                if (board.Topology is { } topology) { _ = m_boards.TryAdd(key: topology, value: row); }
+                if (board.Topology is { } topology) { _ = m_boards.TryAdd(key: topology, value: ordinal); }
             }
             if (row.Parent is { } parent) {
                 children ??= new Dictionary<string, List<int>>(comparer: StringComparer.Ordinal);
@@ -108,5 +127,5 @@ public sealed class WorldPlacementIndex {
     /// <summary>Gets the row whose board facet names a topology.</summary>
     /// <param name="topology">The topology's name.</param>
     /// <returns>The anchoring row, or <see langword="null"/> when no row's board names the topology.</returns>
-    public WorldPlacement? BoardOf(string topology) => m_boards.GetValueOrDefault(key: topology);
+    public WorldPlacement? BoardOf(string topology) => m_boards.TryGetValue(topology, out var ordinal) ? m_placements[ordinal] : null;
 }

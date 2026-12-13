@@ -63,12 +63,21 @@ public sealed partial class WorldPopulation {
 
         var previousNavigation = m_navigation;
 
-        CompileSolidConsumers(
-            definition: definition,
-            previousDefinition: previous,
-            previousNavigation: previousNavigation,
-            solids: solids
-        );
+        if (local && solids is null && m_targetField is null &&
+            definition.Navigation.Domains is not { Count: > 0 } &&
+            ((WorldColliderSet)m_baseContactField!).TryRefit(previous, definition)) {
+            m_contactCensus = null;
+            m_censusDefinition = definition;
+            m_adjacencyDefinition = definition;
+            m_contactFieldInstallVersion++;
+        } else {
+            CompileSolidConsumers(
+                definition: definition,
+                previousDefinition: previous,
+                previousNavigation: previousNavigation,
+                solids: solids
+            );
+        }
         if (local && (m_baseContactField is WorldColliderSet rebuilt)) {
             rebuilt.FoldRows(box: ref box, definition: definition, rows: rows);
             // What the new set reported moved as it was built (its contact spaces placed over the new solid field): the
