@@ -29,6 +29,14 @@ public enum HostFrameWorkPart {
     Record,
     /// <summary>Flushes the render batch.</summary>
     Flush,
+    /// <summary>Runs the render root's frame outside every part named beneath it: latching and sealing the frame, its
+    /// history, and what follows a produced frame.</summary>
+    Frame,
+    /// <summary>Runs the presentation host's own share of produce around the render root's frame (a headless host's
+    /// device memory service and device-loss bookkeeping, the capture bracket), which the host's timeline times from
+    /// the produce phase's start to the root's call and from the call's return to the phase's end. With
+    /// <see cref="Frame"/> and every part beneath it, the produce parts sum to produce less its fence waits.</summary>
+    Host,
     /// <summary>Applies tick inputs and pending commands.</summary>
     TickIngress,
     /// <summary>Runs the bodies' producer programs.</summary>
@@ -104,6 +112,45 @@ public struct HostFrameWorkTimes {
     private long m_ticks;
 }
 
+/// <summary>Why the frame thread captured a residency's frame, or began preparing (packing) it, during produce: the door
+/// whose ask reached the residency first in the frame, since a residency captures and prepares at most once a frame.
+/// A door names itself with <see cref="HostFrameWork.Attribute"/>; the residency counts under it
+/// (<see cref="HostFrameWork.NoteCapture"/>, <see cref="HostFrameWork.NotePrepare"/>), and a preparation no door names
+/// counts under the cause its frame was captured for.</summary>
+public enum HostPrepareCause {
+    /// <summary>A door no cause names.</summary>
+    Other,
+    /// <summary>The host residency's own frame, captured at every frame's start to place the cameras and windows the
+    /// frame's roots read.</summary>
+    Host,
+    /// <summary>A parked residency the presentation's sight wants again, woken at the frame's start.</summary>
+    Wake,
+    /// <summary>A consumer minimum: work a residency owes whether or not anything reads it this frame (meshes arriving,
+    /// lighting settling, a first frame to show).</summary>
+    Minimum,
+    /// <summary>An instance the frame reads, prepared as the frame's readers are found.</summary>
+    Read,
+    /// <summary>An upload a residency owes whether or not a view renders it: a retirement's unbinding, or the copies the
+    /// shared mesh region owes.</summary>
+    OwedUpload,
+    /// <summary>The freshness check that decides whether an instance stands unchanged this frame
+    /// (<c>RenderGraphRuntime.CollectUnchanged</c>).</summary>
+    Freshness,
+    /// <summary>A render the frame scheduled, prepared before any render records.</summary>
+    Scheduled,
+    /// <summary>A recording that found its residency's frame unstaged (a graph installed during the frame).</summary>
+    Late,
+    /// <summary>The number of causes.</summary>
+    Count
+}
+
+/// <summary>One count per <see cref="HostPrepareCause"/>: the captures or preparations one iteration's produce ran for
+/// that cause (<see cref="HostFrameWork.Captures"/>, <see cref="HostFrameWork.Prepares"/>).</summary>
+[InlineArray((int)HostPrepareCause.Count)]
+public struct HostPrepareCounts {
+    private int m_count;
+}
+
 /// <summary>One world instance's work within a host iteration, in stopwatch ticks.</summary>
 /// <param name="World">The instance's identity.</param>
 /// <param name="Steps">The completed world steps.</param>
@@ -117,10 +164,15 @@ public record struct HostWorldWork(string World, int Steps, long Ticks) {
 public sealed class HostFrameWork {
     [ThreadStatic]
     private static HostFrameWork? Active;
+    // The door the calling thread's captures and preparations count under now (Attribute).
+    [ThreadStatic]
+    private static HostPrepareCause Attributed;
     private readonly Dictionary<string, int> m_worlds = new(StringComparer.Ordinal);
     private readonly List<HostWorldWork> m_worldWork = [];
     private HostFrameWorkTimes m_times;
     private HostFrameWorkTimes m_bytes;
+    private HostPrepareCounts m_captures;
+    private HostPrepareCounts m_prepares;
     private HostFrameWorkPart m_part = HostFrameWorkPart.Count;
     private int m_world = -1;
     private long m_stamp;
@@ -137,15 +189,75 @@ public sealed class HostFrameWork {
     public ReadOnlySpan<HostWorldWork> Worlds => CollectionsMarshal.AsSpan(m_worldWork);
     /// <summary>Gets the number of graph nodes scheduled in the current iteration.</summary>
     public int ScheduledRenders { get; private set; }
+    /// <summary>The residency captures this iteration's produce ran, by cause (<see cref="NoteCapture"/>).</summary>
+    public HostPrepareCounts Captures => m_captures;
+    /// <summary>The residency preparations this iteration's produce began, by cause (<see cref="NotePrepare"/>).</summary>
+    public HostPrepareCounts Prepares => m_prepares;
 
     /// <summary>Clears the current iteration after the host takes its readings.</summary>
     public void Clear() {
         m_times = default;
         m_bytes = default;
+        m_captures = default;
+        m_prepares = default;
         m_worlds.Clear();
         m_worldWork.Clear();
         ScheduledRenders = 0;
         m_executed = 0L;
+    }
+
+    /// <summary>Spells a cause as every reading of the counts names it: lower case, words joined by hyphens.</summary>
+    /// <param name="cause">The cause.</param>
+    /// <returns>The spelling.</returns>
+    public static string Spell(HostPrepareCause cause) => cause switch {
+        HostPrepareCause.Host => "host",
+        HostPrepareCause.Wake => "wake",
+        HostPrepareCause.Minimum => "minimum",
+        HostPrepareCause.Read => "read",
+        HostPrepareCause.OwedUpload => "owed-upload",
+        HostPrepareCause.Freshness => "freshness",
+        HostPrepareCause.Scheduled => "scheduled",
+        HostPrepareCause.Late => "late",
+        _ => "other",
+    };
+    /// <summary>Gets the cause the calling thread's captures and preparations count under now: the innermost
+    /// <see cref="Attribute"/> scope open on it, or <see cref="HostPrepareCause.Other"/>.</summary>
+    public static HostPrepareCause CurrentCause => Attributed;
+    /// <summary>Names the door the calling thread's captures and preparations count under until the scope closes, which
+    /// restores the enclosing door. Moves no measurement and changes nothing the door does.</summary>
+    /// <param name="cause">The door.</param>
+    /// <returns>The scope to dispose.</returns>
+    public static CauseScope Attribute(HostPrepareCause cause) {
+        var previous = Attributed;
+
+        Attributed = cause;
+        return new CauseScope(previous);
+    }
+    /// <summary>Restores the door a cause scope replaced.</summary>
+    public readonly ref struct CauseScope(HostPrepareCause previous) {
+        /// <summary>Restores the enclosing door.</summary>
+        public void Dispose() => Attributed = previous;
+    }
+    /// <summary>Counts a residency capture the calling thread ran in the iteration it measures, under its cause.</summary>
+    /// <param name="cause">The cause the capture ran for.</param>
+    public static void NoteCapture(HostPrepareCause cause) {
+        if (Active is { } work) { work.m_captures[(int)cause]++; }
+    }
+    /// <summary>Counts a residency preparation the calling thread began in the iteration it measures, under its
+    /// cause.</summary>
+    /// <param name="cause">The cause the preparation ran for.</param>
+    public static void NotePrepare(HostPrepareCause cause) {
+        if (Active is { } work) { work.m_prepares[(int)cause]++; }
+    }
+    /// <summary>Charges a part work its caller timed itself, outside every part scope (the host's own share of produce,
+    /// <see cref="HostFrameWorkPart.Host"/>): stopwatch ticks with the span's fence waits already deducted, as a part
+    /// scope deducts them, and the bytes the span allocated. A negative reading charges nothing.</summary>
+    /// <param name="part">The part.</param>
+    /// <param name="ticks">The stopwatch ticks.</param>
+    /// <param name="bytes">The bytes.</param>
+    public void Charge(HostFrameWorkPart part, long ticks, long bytes) {
+        m_times[(int)part] += Math.Max(0L, ticks);
+        m_bytes[(int)part] += Math.Max(0L, bytes);
     }
 
     /// <summary>Adds the stopwatch ticks a step thread spent executing authority ticks to the calling thread's
@@ -175,6 +287,10 @@ public sealed class HostFrameWork {
             for (var part = 0; (part < (int)HostFrameWorkPart.Count); part++) {
                 work.m_times[part] += source.m_times[part];
                 work.m_bytes[part] += source.m_bytes[part];
+            }
+            for (var cause = 0; (cause < (int)HostPrepareCause.Count); cause++) {
+                work.m_captures[cause] += source.m_captures[cause];
+                work.m_prepares[cause] += source.m_prepares[cause];
             }
             foreach (ref readonly var row in CollectionsMarshal.AsSpan(source.m_worldWork)) {
                 if (!work.m_worlds.TryGetValue(row.World, out var index)) {
