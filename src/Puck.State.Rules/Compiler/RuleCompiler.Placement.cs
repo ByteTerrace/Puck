@@ -16,6 +16,7 @@ public static partial class RuleCompiler {
 
     private static CompiledRule CompilePlaced(Rule rule, RuleCompileContext context, RuleExtension? extension, bool requireEffects) {
         RulePlacement? layout = null;
+        PlacedSlot[] priced = [];
         var pinned = 0;
         var written = CompileOnce(context, rule, requireEffects, placement: null, extension,
             declare: extension is null ? null : compiled => pinned = Declare(extension, compiled, context),
@@ -43,29 +44,36 @@ public static partial class RuleCompiler {
                 }
             }
 
-            if (inPlace.Count == 0 && !context.ReadOccurrences.Values.Any(occurrence =>
-                TryBound(context, occurrence.Operand, footprint, out _) && occurrence.Operand.Cost(context).Units > LocalOperand.LoadUnits)) {
-                return;
+            if (inPlace.Count == 0) { Discover(footprint); }
+            if (inPlace.Count > 0 || priced.Length > 0) {
+                layout = new RulePlacement(inPlace, footprint, [], pinned);
             }
-
-            layout = new RulePlacement(inPlace, footprint, [], pinned);
         });
 
         if (layout is null) { return written; }
 
-        PlacedSlot[] priced = [];
-        var best = CompileOnce(context, rule, requireEffects, layout, extension, finish: _ => {
+        // The written program is already the unplaced one unless a local disappeared.
+        var basis = layout.InPlace.Count == 0 ? written :
+            CompileOnce(context, rule, requireEffects, layout, extension, finish: _ => Discover(layout.Footprint));
+
+        void Discover(List<CellAccess> footprint) {
             priced = [.. context.ReadOccurrences
-                .Where(entry => entry.Value.Operand.Cost(context).Units > LocalOperand.LoadUnits)
+                .Where(entry => entry.Value.Operand.Cost(context).Units > LocalOperand.LoadUnits &&
+                    TryBound(context, entry.Value.Operand, footprint, out _))
                 .OrderBy(entry => entry.Key.RowOrdinal).ThenBy(entry => entry.Key.Binding)
                 .ThenBy(entry => entry.Key.Key.Ordinal).ThenBy(entry => entry.Key.Kind)
                 .Select(entry => new PlacedSlot(entry.Key, entry.Value.Operand, entry.Value.Repeats))];
-        });
-        if (priced.Length == 0) { return best; }
+        }
+        if (priced.Length == 0) { return basis; }
 
-        var price = best.CostBreakdown(context);
-        var bindings = RuleWorkBudget.ForEachCount(best, context);
-        var members = best.ForEachFamily?.Count ?? 1;
+        var price = basis.CostBreakdown(context);
+        // A host extension may bind its own locals and price a second check. Only the
+        // extension itself can say how that layout changes its price.
+        var projection = extension is null ? new SlotPricing() : null;
+        var bindings = RuleWorkBudget.ForEachCount(basis, context);
+        var members = basis.ForEachFamily?.Count ?? 1;
+        var guard = bindings > members ? RuleSweepGuard.ForRule(basis) : null;
+        var best = basis;
         for (var start = 0; start < priced.Length;) {
             var end = start + 1;
             if (priced[start].Repeats) {
@@ -75,24 +83,35 @@ public static partial class RuleCompiler {
             start = end;
         }
 
-        return best;
+        return best ?? CompileOnce(context, rule, requireEffects, layout, extension);
+
+        // Moving an invariant read to a local can shorten a sweep guard. Only a
+        // trial that might win needs the actual guard (or a host's extended rule).
+        RuleCost Price(RulePlacement trial, out CompiledRule? compiled, out bool judged) {
+            compiled = null;
+            if (projection is not null) {
+                var projected = projection.Price(basis, context, trial, out judged);
+                if (guard is null || RuleWork.Compare(projected.Total, price.Total) > 0) {
+                    return projected;
+                }
+            }
+            compiled = CompileOnce(context, rule, requireEffects, trial, extension);
+            judged = trial.Slots.Length > 0 && !compiled.IsDeferred(trial.PinnedLocals + trial.Slots.Length - 1);
+            return compiled.CostBreakdown(context);
+        }
 
         void TrySlots(ReadOnlySpan<PlacedSlot> slots) {
             if (slots.IsEmpty) { return; }
             var current = layout!;
             var trial = new RulePlacement(current.InPlace, current.Footprint, [.. current.Slots, .. slots], current.PinnedLocals);
-            var compiled = CompileOnce(context, rule, requireEffects, trial, extension);
-            var cost = compiled.CostBreakdown(context);
-            var ordinal = trial.PinnedLocals + trial.Slots.Length - 1;
+            var cost = Price(trial, out var compiled, out var judged);
 
             // When the gate already needs the cell, a load in the check can pay for itself by saving a
             // firing read. A slot needed only by a firing must still earn its place without growing the check.
             if (KeepsClosedSweepPrice(compiled, cost) &&
-                (Cheaper(cost, price) || (slots.Length == 1 && !compiled.IsDeferred(ordinal) && cost.Total.IsKnown && price.Total.IsKnown &&
+                (Cheaper(cost, price) || (slots.Length == 1 && judged && cost.Total.IsKnown && price.Total.IsKnown &&
                 cost.Check.IsKnown && price.Check.IsKnown && cost.Total.Units < price.Total.Units))) {
-                layout = trial;
-                best = compiled;
-                price = cost;
+                Accept(trial, compiled, cost);
                 if (slots.Length > 1) { PruneSlots(); }
                 return;
             }
@@ -112,13 +131,10 @@ public static partial class RuleCompiler {
                 var current = layout;
                 var trial = new RulePlacement(current.InPlace, current.Footprint,
                     [.. current.Slots.AsSpan(0, index), .. current.Slots.AsSpan(index + 1)], current.PinnedLocals);
-                var compiled = CompileOnce(context, rule, requireEffects, trial, extension);
-                var cost = compiled.CostBreakdown(context);
+                var cost = Price(trial, out var compiled, out _);
                 if (KeepsClosedSweepPrice(compiled, cost) &&
                     (Cheaper(cost, price) || (cost.Check.IsKnown && cost.Total.IsKnown && cost.Check == price.Check && cost.Total == price.Total))) {
-                    layout = trial;
-                    best = compiled;
-                    price = cost;
+                    Accept(trial, compiled, cost);
                     index = 0;
                 } else {
                     index++;
@@ -126,8 +142,16 @@ public static partial class RuleCompiler {
             }
         }
 
-        bool KeepsClosedSweepPrice(CompiledRule trial, RuleCost cost) {
-            if (bindings <= members || RuleSweepGuard.ForRule(best) is not { } guard) { return true; }
+        void Accept(RulePlacement trial, CompiledRule? compiled, RuleCost cost) {
+            layout = trial;
+            best = compiled;
+            price = cost;
+            if (guard is not null) { guard = RuleSweepGuard.ForRule(compiled!); }
+        }
+
+        bool KeepsClosedSweepPrice(CompiledRule? trial, RuleCost cost) {
+            if (guard is null) { return true; }
+            if (trial is null) { return false; }
             var baseline = ClosedSweep(price, guard);
             var candidate = ClosedSweep(cost, RuleSweepGuard.ForRule(trial));
             return candidate.IsKnown && baseline.IsKnown && candidate.Units <= baseline.Units;
@@ -138,6 +162,46 @@ public static partial class RuleCompiler {
             // Each run of keys takes a first ordinary check and, if it has a second key, one guard check.
             // Subsequent keys only pay for the visit. Fresh, unscheduled runs can skip those visits too.
             return ((cost.Check * members) + (RuleWorkBudget.GateCost(guard, context) * Math.Min(members, bindings - members))) + (bindings - members);
+        }
+    }
+
+    // Price the substitutions on the compiled graph. This sees the very same fold
+    // multipliers, shared subprograms, branch maxima and per-program reuse as the work
+    // sheet. The first checked use moves a slot's single source read into the check.
+    internal sealed class SlotPricing {
+        private readonly HashSet<PlacedSlot> m_judged = [];
+        private RulePlacement? m_trial;
+        internal bool Checking { get; set; }
+
+        internal bool Loads(StateCellOperand cell) {
+            if (cell is not { RowFrom: null, UnheldAbsent: false, KeyFrom: null or { IsEach: true } or { IsMember: true } }) {
+                return false;
+            }
+            var key = new BoundRead(cell.RowOrdinal, cell.KeyFrom?.Binding ?? BoundKey.None, cell.Key, cell.ValueKind);
+            if (!m_trial!.ByRead.TryGetValue(key, out var slot)) { return false; }
+            if (Checking) { m_judged.Add(slot); }
+            return true;
+        }
+
+        internal RuleCost Price(CompiledRule basis, RuleCompileContext context, RulePlacement trial, out bool judged) {
+            m_trial = trial;
+            m_judged.Clear();
+            RuleCost projected;
+            context.Pricing = this;
+            try {
+                projected = basis.CostBreakdown(context);
+            } finally {
+                context.Pricing = null;
+                m_trial = null;
+            }
+            var check = projected.Check;
+            var effects = projected.Effects;
+            foreach (var slot in trial.Slots) {
+                if (m_judged.Contains(slot)) { check += slot.Source.Cost(context); }
+                else { effects += slot.Source.Cost(context); }
+            }
+            judged = trial.Slots.Length > 0 && m_judged.Contains(trial.Slots[^1]);
+            return projected with { Check = check, Effects = effects };
         }
     }
 
@@ -152,7 +216,7 @@ public static partial class RuleCompiler {
         if (operand is not StateCellOperand { UnheldAbsent: false } read) { return operand; }
         var placement = context.Placement;
         if (placement is null or { Slots.Length: 0 }) {
-            if (!context.SkipReadDiscovery && TryBound(context, read, placement?.Footprint ?? [], out var candidate)) {
+            if (!context.SkipReadDiscovery && TryBound(context, read, placement?.Footprint, out var candidate)) {
                 var repeated = context.FoldMember is not null || context.ReadOccurrences.ContainsKey(candidate);
                 context.ReadOccurrences[candidate] = new ReadOccurrence(read, repeated);
             }
@@ -164,7 +228,7 @@ public static partial class RuleCompiler {
         return operand;
     }
 
-    private static bool TryBound(RuleCompileContext context, StateCellOperand read, List<CellAccess> footprint, out BoundRead bound) {
+    private static bool TryBound(RuleCompileContext context, StateCellOperand read, List<CellAccess>? footprint, out BoundRead bound) {
         bound = default;
         if ((read.RowFrom is not null) || read.UnheldAbsent || (read.ValueKind is not (CellKind.Int or CellKind.Fixed)) ||
             (read.KeyFrom is not (null or { IsEach: true } or { IsMember: true })) ||
@@ -174,8 +238,10 @@ public static partial class RuleCompiler {
         }
 
         var cell = new CellAccess(read.RowOrdinal, read.Key, Reach: read.KeyFrom?.KeyReach ?? CellReach.Key);
-        if (footprint.Exists(write => write.Overlaps(cell))) {
-            return false;
+        if (footprint is not null) {
+            foreach (var write in footprint) {
+                if (write.Overlaps(cell)) { return false; }
+            }
         }
 
         bound = new BoundRead(Binding: (read.KeyFrom?.Binding ?? BoundKey.None), Key: read.Key, Kind: read.ValueKind, RowOrdinal: read.RowOrdinal);
@@ -284,7 +350,7 @@ public static partial class RuleCompiler {
         }
         if (!answered && !consumesAbsence && token.Operation is ExpressionOp.Let or ExpressionOp.LetRead && input.Operand is StateCellOperand cell) {
             var value = cell.AnsweringAbsence(false);
-            if (TryBound(context, value, [], out _)) {
+            if (TryBound(context, value, null, out _)) {
                 replacement = input with { Operand = value };
                 return true;
             }

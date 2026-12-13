@@ -56,6 +56,9 @@ public interface IStateReader {
     /// <summary>Gets a count the host moves whenever what <see cref="TryScheduleFact"/> answers for a fact could
     /// change (a register file rebound to other rows), so a schedule derived under another count is derived again.</summary>
     int FactScheduleEpoch => 0;
+    /// <summary>Gets the subset of fact epoch changes that can change a host sweep declaration.
+    /// Move the fact epoch with it. By default any rebind can change a host declaration.</summary>
+    int SweepSetEpoch => FactScheduleEpoch;
 
     /// <summary>Names what one host fact depends on, when the host versions it: the arena rows the read resolves to,
     /// and the host's own versioned sources it reads. A fact the host cannot name keeps every schedule that reads

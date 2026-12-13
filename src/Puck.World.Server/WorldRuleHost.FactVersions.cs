@@ -219,6 +219,10 @@ public sealed partial class WorldRuleHost {
         }
     }
 
+    /// <inheritdoc/>
+    // A register-file rebind changes action reads, never player, region or interaction selectors.
+    public int SweepSetEpoch { get; private set; }
+
     private int m_scheduledBinding;
     private int m_scheduleEpoch;
 
@@ -237,6 +241,7 @@ public sealed partial class WorldRuleHost {
         m_seenFieldRows.Clear();
         m_fieldRowVersions.Clear();
         m_ruleRegions.Clear();
+        SweepSetEpoch++;
         m_scheduleEpoch++;
         m_factMovesAll = true;
     }

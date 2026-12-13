@@ -17,6 +17,30 @@ public sealed class DueListRestartLawTests {
         int IStateReader.FactScheduleEpoch => Epoch;
     }
 
+    // An extension is allowed to change the price at every layout, so even this
+    // identity extension must materialize every trial.
+    private sealed class IdentityExtension : RuleExtension {
+        public override CompiledRule Extend(CompiledRule placed, RuleCompileContext context, RuleExtensionNeeds needs) => placed;
+    }
+
+    [Theory]
+    [InlineData("hand[$each]")]
+    [InlineData("hand[$each] + hand[$each]")]
+    [InlineData("(hand[$each] + 7) * (hand[$each] + 7)")]
+    [InlineData("hand[$each] > 0 ? hand[$each] : 0")]
+    public void ProjectedPlacementAgreesWithMaterializingEveryTrial(string expression) {
+        var context = TransformFixture.Context(Section());
+        var rule = Rules()[0] with {
+            Effects = [new ActionEffect.SetState(Key: "$each", State: "mark", Expression: RulesFixture.Program(expression))],
+        };
+        var full = RuleCompiler.Compile(rule, context, new IdentityExtension());
+        var projected = RuleCompiler.Compile(rule, context);
+        Assert.Equal(full.CostBreakdown(context), projected.CostBreakdown(context));
+        Assert.Equal(full.Deferred, projected.Deferred);
+        Assert.Equal(full.Locals!.Select(local => local.Name), projected.Locals!.Select(local => local.Name));
+        Assert.Equal(RuleDataflow.Reads(full), RuleDataflow.Reads(projected));
+    }
+
     private static StateRow Row(string name, params (string Key, long Value)[] cells) => new(
         Name: TransformFixture.Name(value: name), Kind: CellKind.Int, Capacity: 8,
         Cells: [.. cells.Select(cell => TransformFixture.Cell(key: cell.Key, value: cell.Value))]);
@@ -46,7 +70,7 @@ public sealed class DueListRestartLawTests {
         return (context, RuleCompiler.CompileAll(context: context, rules: Rules()), new EpochHost(arena: new StateArena(catalog: context.Catalog, options: null, section: section, time: ArenaTime.Origin)));
     }
 
-    // A move of the epoch alone derives every schedule again, and each comes back the very schedule it was.
+    // Moving the epoch rebinds host answers without visiting the compiled programs or rebuilding row sets.
     [Fact]
     public void AnEpochMoveThatChangesNothingKeepsEverySchedule() {
         var (_, rules, host) = Build();
@@ -59,9 +83,13 @@ public sealed class DueListRestartLawTests {
         var schedules = rules.Select(rule => evaluator.ScheduleOf(rule: rule, latch: latch)).ToArray();
         var firings = rules.Select(rule => evaluator.FiringScheduleOf(rule: rule, latch: latch)).ToArray();
 
+        Assert.Equal(rules.Length, evaluator.ScheduleWalks);
+        Assert.Equal(rules.Length, evaluator.SweepBindings);
         host.Epoch++;
         host.Advance(engineTick: 1UL, tick: 1UL);
         _ = evaluator.EvaluateDue(latch: latch, rules: rules, stepTicks: 1UL);
+        Assert.Equal(rules.Length, evaluator.ScheduleWalks);
+        Assert.Equal(rules.Length, evaluator.SweepBindings);
         for (var index = 0; (index < rules.Length); index++) {
             Assert.Same(expected: schedules[index], actual: evaluator.ScheduleOf(rule: rules[index], latch: latch));
             Assert.Same(expected: firings[index], actual: evaluator.FiringScheduleOf(rule: rules[index], latch: latch));

@@ -60,12 +60,7 @@ public static partial class RuleWorkBudget {
     public static RuleWork ExpressionCost(CompiledExpressionToken[] tokens, CellKind kind, IRuleCostContext context) {
         ArgumentNullException.ThrowIfNull(argument: tokens);
 
-        return ExpressionCost(
-            context: context,
-            kind: kind,
-            priced: null,
-            tokens: Unshared(tokens)
-        );
+        return PriceExpression(tokens, null, kind, context);
     }
 
     /// <summary>Prices a compiled program, including the stores and loads in its value reuse plan.</summary>
@@ -75,7 +70,7 @@ public static partial class RuleWorkBudget {
     /// <returns>The work units.</returns>
     public static RuleWork ExpressionCost(CompiledProgram tokens, CellKind kind, IRuleCostContext context) {
         ArgumentNullException.ThrowIfNull(tokens);
-        return ExpressionCost(Planned(tokens), kind, context, null);
+        return PriceExpression(tokens.Tokens, tokens, kind, context);
     }
 
     /// <summary>Prices a compiled integer program and its value reuse.</summary>
@@ -124,11 +119,25 @@ public static partial class RuleWorkBudget {
 
     // A body is shared by every site that calls it, so it is priced once per kind and the price reused: walking each
     // call site again would take as long as evaluating the chain does.
-    private static RuleWork ExpressionCost(IEnumerable<(CompiledExpressionToken Token, bool Slot)> tokens, CellKind kind,
-        IRuleCostContext context, Dictionary<(CompiledProgram Body, CellKind Kind), RuleWork>? priced) {
-        var cost = RuleWork.Zero;
+    [ThreadStatic] private static Dictionary<(CompiledProgram, CellKind), RuleWork>? Prices;
 
-        foreach (var (token, slot) in tokens) {
+    private static RuleWork PriceExpression(CompiledExpressionToken[] tokens, CompiledProgram? program, CellKind kind, IRuleCostContext context) {
+        var priced = Prices ?? [];
+        Prices = null;
+        try {
+            return ExpressionCost(tokens, program, kind, context, priced);
+        } finally {
+            priced.Clear();
+            Prices = priced;
+        }
+    }
+
+    private static RuleWork ExpressionCost(CompiledExpressionToken[] tokens, CompiledProgram? program, CellKind kind,
+        IRuleCostContext context, Dictionary<(CompiledProgram Body, CellKind Kind), RuleWork> priced) {
+        var cost = RuleWork.Zero;
+        using var plan = program is { Reuse.Count: > 0 } ? Planned(program, context).GetEnumerator() : null;
+        for (var index = 0; plan is null ? index < tokens.Length : plan.MoveNext(); index++) {
+            var (token, slot) = plan is null ? (tokens[index], false) : plan.Current;
             if (slot) { cost += OperationCost(ExpressionOp.LetRead, kind); }
             switch (token) {
                 case { Operand: { } operand }:
@@ -169,10 +178,9 @@ public static partial class RuleWorkBudget {
         return cost;
 
         RuleWork PriceBody(CompiledProgram program, CellKind carrier) {
-            priced ??= [];
             var key = (program, carrier);
             if (!priced.TryGetValue(key: key, value: out var body)) {
-                body = ExpressionCost(Planned(program), carrier, context, priced);
+                body = ExpressionCost(program.Tokens, program, carrier, context, priced);
                 priced[key] = body;
             }
 
@@ -180,17 +188,16 @@ public static partial class RuleWorkBudget {
         }
     }
 
-    private static IEnumerable<(CompiledExpressionToken Token, bool Slot)> Unshared(CompiledExpressionToken[] tokens) {
-        foreach (var token in tokens) { yield return (token, false); }
-    }
-    private static IEnumerable<(CompiledExpressionToken Token, bool Slot)> Planned(CompiledProgram program) {
-        if (program.Reuse.Count == 0) { return Unshared(program.Tokens); }
-        return WithReuse();
-
-        IEnumerable<(CompiledExpressionToken, bool)> WithReuse() {
-            foreach (var (node, store, load) in program.Reuse.Emit(program.Nodes)) {
-                yield return load >= 0 ? (new CompiledExpressionToken(ExpressionOp.LetRead), false) : (node.Token, store >= 0);
+    private static IEnumerable<(CompiledExpressionToken Token, bool Slot)> Planned(CompiledProgram program, IRuleCostContext context) {
+        foreach (var (node, store, load) in program.Reuse.Emit(program.Nodes)) {
+            // A cell moved to a local no longer needs the program's own
+            // probe store. Every occurrence becomes a single local load.
+            if (node.ProbesKey && context is RuleCompileContext { Pricing: { } pricing } &&
+                node.Token.Operand is StateCellOperand cell && pricing.Loads(cell)) {
+                yield return (node.Token, false);
+                continue;
             }
+            yield return load >= 0 ? (new CompiledExpressionToken(ExpressionOp.LetRead), false) : (node.Token, store >= 0);
         }
     }
 

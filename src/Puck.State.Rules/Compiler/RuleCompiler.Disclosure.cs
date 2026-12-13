@@ -117,6 +117,25 @@ public static partial class RuleCompiler {
 
         scalar.DisclosureCost = RuleWork.Known(units: comparisons.MultiplySaturating(right: spans));
     }
+    // Only transforms consume a control set. A branch with no transform below it
+    // need not expand every row of every live family in its condition.
+    private static bool HasControlledTransform(ReadOnlySpan<IRuleEffect> effects) {
+        foreach (var effect in effects) {
+            if (effect is TransformStateEffect { Arena: not ArenaTransform.Observe } or (VectorEffect and not VectorCopyEffect)) {
+                return true;
+            }
+            if (HasControlledArm(effect)) { return true; }
+        }
+        return false;
+    }
+
+    private static bool HasControlledArm(IRuleEffect effect) {
+        for (var index = 0; index < effect.Arms.Count; index++) {
+            if (HasControlledTransform(effect.Arms[index])) { return true; }
+        }
+        return false;
+    }
+
     /// <summary>Checks and retains state dependencies that decide whether a transform runs. Hosts with additional
     /// choice policies pass their gates, scores and membership dependencies through this same door.</summary>
     /// <param name="effects">The effects controlled by those dependencies.</param>
@@ -151,7 +170,7 @@ public static partial class RuleCompiler {
                 RuleEffects.CollectReads(effects: [vector], into: reads);
                 vector.DisclosureCost = DisclosureCost(reads: reads.Select(static read => read.RowOrdinal).Concat(vector.DisclosureControls), writes: [vector.RowOrdinal], context: context);
             }
-            if (effect.Arms.Count == 0) { continue; }
+            if (!HasControlledArm(effect)) { continue; }
             var nested = new List<CellAccess>(collection: controls);
             if (effect is IfEffect branch) {
                 RuleDataflow.CollectGate(gate: branch.Condition, into: nested);

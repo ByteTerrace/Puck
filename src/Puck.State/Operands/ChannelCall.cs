@@ -232,6 +232,12 @@ public static class ChannelSpelling {
     public static string Print(ChannelCall call) {
         ArgumentNullException.ThrowIfNull(argument: call);
 
+        if (call.Arguments is [ChannelArgument.Word word]) {
+            return $"{StateRow.ReservedNamePrefix}{call.Channel}:{word.Text}";
+        }
+        if (call.Arguments is [ChannelArgument.Word first, ChannelArgument.Word second]) {
+            return $"{StateRow.ReservedNamePrefix}{call.Channel}:{first.Text}:{second.Text}";
+        }
         var tail = (ExpressionTail.TryGetValue(key: call.Channel, value: out var before) ? before : -1);
 
         return ((call.Count == 0)

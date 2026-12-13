@@ -152,6 +152,8 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant {
         internal RuleSchedule[] LocalSchedules = [];
 
         internal int ScheduleEpoch;
+        internal int SweepEpoch;
+        internal RuleEvaluator.ScheduleInputs? Inputs;
 
         // A fresh latch's one entry, which every binding of the rule answers with: it never holds a bit (SetHeld,
         // Restore and the journal never write a fresh latch), and the scheduler caches beside it are read only by an

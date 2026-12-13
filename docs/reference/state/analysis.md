@@ -104,6 +104,12 @@ change is priced for a tick at rest plus one change
 it can hold. The sheet also reports the **worst tick**, every line with every
 binding judged and firing at once, which it never refuses.
 
+The compiler prices candidate cell slots on the compiled expression graph.
+A slot pays for one read in the check if the gate or a judged local needs it,
+and in the firing otherwise. A use loads the slot and no longer needs a
+separate key probe cache. Host extensions and guards that depend on the
+layout use the lowered trial. The evaluator runs the selected layout.
+
 ### What one line costs
 
 `CompiledRule.CostBreakdown` returns a `RuleCost` with three parts:
@@ -958,9 +964,13 @@ every `puck test --reproduce` replay.
 > Scheduling caches are acceleration. They live in `RuleLatch`, per rule and
 > iteration binding, and in the due list, and never enter `AppendStateHash`,
 > `Flatten`, or `Restore`. Each cache belongs to the exact `RuleSchedule`
-> instance that captured it, and a schedule belongs to one compiled rule
-> instance and host fact epoch (`IStateReader.FactScheduleEpoch`), so
-> recompiling a rule under the same name can't match an old cache. When a host
+> instance that captured it. The evaluator collects the judgement, local and
+> firing reads once per compiled rule in the latch. It resolves the saved
+> observations against the host again when the fact epoch moves (`IStateReader.FactScheduleEpoch`), so
+> recompiling a rule under the same name can't match an old cache. Row and
+> family sweep declarations stay with the compiled rule. Host selectors
+> rebind when the host advances `IStateReader.SweepSetEpoch` with its fact
+> epoch. A World register rebind leaves selectors intact. When a host
 > replaces its arena, it calls `RuleLatch.InvalidateScheduler`, which keeps the
 > edge-held bindings and forgets the versions the old arena counted; the due
 > list also notices a replaced arena or a forgotten cache itself

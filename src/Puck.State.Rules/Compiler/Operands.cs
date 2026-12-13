@@ -132,7 +132,9 @@ public sealed class StateCellOperand : RuleOperand, IStateAddressedOperand {
     /// <remarks>One unit for the value and one for each of <see cref="AddressLookups"/>, so a keyed read prices above
     /// a slot read, and a repeated one is read once and reused within its program (<c>ProgramReuse</c>); a key fact the
     /// row or the key resolves through adds its own path (<see cref="IRuleKey.ResolveCost"/>).</remarks>
-    public override RuleWork Cost(IRuleCostContext context) => ((1L + AddressLookups) +
+    public override RuleWork Cost(IRuleCostContext context) =>
+        context is RuleCompileContext { Pricing: { } pricing } && pricing.Loads(this) ? LocalOperand.LoadUnits :
+        ((1L + AddressLookups) +
         (RowFrom?.Index.Custom?.ResolveCost(context: context, use: AddressUse.Index) ?? RuleWork.Zero) +
         (KeyFrom?.Custom?.ResolveCost(context: context, use: (ReadsByPosition ? AddressUse.Index : AddressUse.Key)) ?? RuleWork.Zero));
     /// <inheritdoc/>

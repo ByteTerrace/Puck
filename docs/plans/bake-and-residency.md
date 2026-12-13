@@ -174,12 +174,6 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 
 ## Stream 5: Allocation and churn
 
-### 30. Rule compilation and epoch-tick dataflow allocation
-- **Delivers:** Fresh-build rule compilation cuts temporary allocations beneath `RuleCompiler.CompilePlaced` and `RuleDataflow.WalkExpression`, and epoch-moving ticks reuse unchanged rule dataflow and sweep-set bindings instead of re-walking every rule.
-- **Done when:** `puck host allocations` on a fresh build of `worlds/official/official.puck` reports `RuleCompiler.CompilePlaced` plus `RuleDataflow.WalkExpression` <= 500 MiB *(proposed)* (down from ~3.6 GiB), and a law asserts an epoch-moving tick re-walks 0 unchanged rules.
-- **Touches:** `RuleCompiler`, `RuleDataflow`, `WorldRuleHost`.
-- **After:** none.
-
 ### 31. Incremental collider-set, presentation-manifest, shading-edit, and relight installs
 - **Delivers:** `WorldColliderSet.Build` and `WorldPresentationManifest.Builder` update incrementally over rows moved by a definition install; `WorldPrototype.DiffersInShadingAlone` avoids normalizing and copying every shape; `WorldSessionSceneEmitter.ResolveCamera` avoids installing a whole `WorldStateMirror` on first portal follow; and `SdfMeshIrradiance.BeginRelightGpu` stops doubling batch input rows per volume.
 - **Done when:** On the RTX 4070 running `puck benchmark --headless --route gallery`, lift-step allocation drops from 10–12 MB to <= 1 MB per step, worst step stays <= 20 ms, and GC pauses >= 20 ms equal 0 across the route.

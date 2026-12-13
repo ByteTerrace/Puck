@@ -342,16 +342,10 @@ public static partial class RuleCompiler {
     // A live selection's first candidate row: every member of a zone table or a family shares its kind and shape,
     // so one of them answers every compile-time question about the destination.
     private static int FirstCandidate(LiveRow row) {
-        var candidates = new List<CellAccess>();
-
-        row.CollectRows(
-            into: candidates,
-            isSet: false
-        );
-
-        return ((candidates.Count > 0)
-            ? candidates[0].RowOrdinal
-            : -1);
+        if (row.Family is { } family) {
+            return family.TryFirstOrdinal(out var first) ? first : -1;
+        }
+        return row.Table!.FirstOrdinal;
     }
     // The ordinal a resolved transform carries for one row end: the named row's, or -1 for an end the binding selects live.
     // A live end's first candidate answers the compile-time questions every member shares and nothing else, so no walk

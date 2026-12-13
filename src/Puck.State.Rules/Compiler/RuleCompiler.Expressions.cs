@@ -530,12 +530,13 @@ public static partial class RuleCompiler {
     // Validation precedes folding: every authored operand, kind, and token still has to be legal. Only a
     // successful reader-free evaluation becomes a raw constant. Conditional bodies obey the same choice as at runtime.
     private static CompiledExpressionToken[] FoldConstants(CompiledExpressionToken[] tokens, CellKind kind) {
-        var constants = new bool[tokens.Length];
-        var starts = new int[tokens.Length];
+        var constants = tokens.Length <= 128 ? stackalloc bool[tokens.Length] : new bool[tokens.Length];
+        var starts = tokens.Length <= 128 ? stackalloc int[tokens.Length] : new int[tokens.Length];
         var count = 0;
         var depth = 0;
-        var output = new CompiledExpressionToken[tokens.Length];
-        var folded = false;
+        // Lowering owns this buffer. Each reduction emits at most the number
+        // of tokens already consumed, so its output can occupy the same prefix.
+        var output = tokens;
 
         foreach (var token in tokens) {
             var arity = RuleExpressions.Arity(token: in token);
@@ -570,7 +571,6 @@ public static partial class RuleCompiler {
                             Parameters = [], ConsumesAbsence = true,
                         });
                     starts[depth++] = start;
-                    folded = true;
                     continue;
                 }
                 if ((!holds && token.Operation == ExpressionOp.And) || (holds && token.Operation == ExpressionOp.Or)) {
@@ -578,7 +578,6 @@ public static partial class RuleCompiler {
                     output[count++] = new CompiledExpressionToken(ExpressionOp.Constant, Constant: holds ? 1 : 0, CarrierKind: CellKind.Int);
                     constants[depth] = true;
                     starts[depth++] = start;
-                    folded = true;
                     continue;
                 }
             }
@@ -631,7 +630,6 @@ public static partial class RuleCompiler {
                         CarrierKind: ((token.Operation is ExpressionOp.Select or ExpressionOp.Coalesce or ExpressionOp.Let or ExpressionOp.Call) ? token.CarrierKind : null),
                         Operation: ExpressionOp.Constant
                     );
-                    folded = true;
                 }
             }
 
@@ -639,11 +637,7 @@ public static partial class RuleCompiler {
             starts[depth++] = start;
         }
 
-        // A body folds one token into one constant, so the length alone does not say whether anything folded.
-        return ((!folded && (count == tokens.Length))
-            ? tokens
-            : output[..count]
-        );
+        return count == tokens.Length ? tokens : output[..count];
     }
     // Whether a body reads nothing a running rule supplies: no live state, fold member or fold at any depth, and no
     // argument except inside a function's body, whose call supplies it.
@@ -699,6 +693,39 @@ public static partial class RuleCompiler {
     // The one walk every program, subprogram and fold body enters through. `memberKind` is the kind a bound family
     // member reads as inside a fold body; `argumentKinds` are the kinds a subprogram's own operands carry;
     // `calling` is the chain of subprograms already open, which is what makes the call graph a proven DAG; and
+    // Calls nest while lowering lexical bodies. One frame belongs to each active
+    // lowering and carries only numeric scratch. The returned token array escapes.
+    private sealed class InstructionFrame(int size) : IDisposable {
+        [ThreadStatic] private static InstructionFrame? Available;
+        private InstructionFrame? m_next;
+        internal readonly CellKind[] Kinds = new CellKind[size];
+        internal readonly int[] LiteralAt = new int[size];
+        internal readonly decimal[] Literals = new decimal[size];
+        internal readonly int[] ProducedAt = new int[size];
+        internal readonly (ExpressionOp Operation, CellKind Input)?[] Promotions = new (ExpressionOp, CellKind)?[size];
+        internal readonly bool[] Fixed = new bool[size];
+        internal readonly bool[] Absence = new bool[size];
+        internal readonly int[][] Inputs = new int[size][];
+        internal readonly Stack<int> Producers = new(size);
+        internal readonly Stack<int> Pending = new();
+
+        internal static InstructionFrame Take(int count) {
+            if (Available is not { } frame) { return new InstructionFrame(count); }
+            Available = frame.m_next;
+            frame.m_next = null;
+            if (frame.Kinds.Length < count) { return new InstructionFrame(count); }
+            Array.Clear(frame.Fixed, 0, count);
+            Array.Clear(frame.Absence, 0, count);
+            frame.Pending.Clear();
+            return frame;
+        }
+
+        public void Dispose() {
+            m_next = Available;
+            Available = this;
+        }
+    }
+
     // `shared` holds each subprogram body compiled once per signature.
     private static CompiledExpressionToken[] CompileInstructions(ExpressionProgram expression, IReadOnlyList<Instruction> instructions, CellKind kind, CellKind? resultKind, CellKind? memberKind, IReadOnlyList<CellKind> argumentKinds, IReadOnlyList<int> calling, string ruleName, string verb, RuleCompileContext context, LexicalBinding.Bodies shared, out CellKind result, bool[]? contextualArguments = null, bool? infer = null, LetResult? lexicalResult = null) {
         if (instructions is not { Count: > 0 } authored) {
@@ -710,18 +737,18 @@ public static partial class RuleCompiler {
         }
 
         var depth = 0;
-        var kinds = new CellKind[authored.Count];
+        using var frame = InstructionFrame.Take(authored.Count);
+        var kinds = frame.Kinds;
         // Per stack slot: the token index of the one constant instruction that produced it, or -1, and the exact
         // decimal that constant was authored as. A comparison reads both to lower a fractional literal exactly.
-        var literalAt = new int[authored.Count];
-        var literals = new decimal[authored.Count];
+        var literalAt = frame.LiteralAt;
+        var literals = frame.Literals;
         var tokens = new CompiledExpressionToken[authored.Count];
-        var producedAt = new int[authored.Count];
-        var promotions = new (ExpressionOp Operation, CellKind Input)?[authored.Count];
-        var fixedAt = new bool[authored.Count];
-        var inputs = new int[authored.Count][];
-        var producers = new Stack<int>();
-        Stack<int>? pendingFixed = null;
+        var producedAt = frame.ProducedAt;
+        var promotions = frame.Promotions;
+        var fixedAt = frame.Fixed;
+        var inputs = frame.Inputs;
+        var producers = frame.Producers;
         // Each read of a literal cell its row does not declare, by instruction, with the refusal it stands under.
         Dictionary<int, RuleException>? undeclared = null;
         var changed = false;
@@ -736,7 +763,7 @@ public static partial class RuleCompiler {
             changed = false;
             depth = 0;
             producers.Clear();
-            Array.Clear(promotions);
+            Array.Clear(promotions, 0, authored.Count);
             for (var index = 0; (index < authored.Count); index++) {
                 current = index;
                 var instruction = (authored[index] ?? throw Malformed(detail: "contains a null instruction"));
@@ -773,7 +800,7 @@ public static partial class RuleCompiler {
                     throw refusal.Within(segment: InstructionPath(calling: calling, index: index));
                 }
                 var arity = tokens[index].Call?.Arity ?? ExpressionOperators.Arity(tokens[index].Operation);
-                inputs[index] ??= new int[arity];
+                if (inputs[index]?.Length != arity) { inputs[index] = arity == 0 ? [] : new int[arity]; }
                 for (var argument = arity - 1; argument >= 0; argument--) { inputs[index][argument] = producers.Pop(); }
                 producers.Push(index);
                 producedAt[depth - 1] = index;
@@ -797,7 +824,7 @@ public static partial class RuleCompiler {
         // A cell read whose consumer answers absence (the left side of `??`, or `isAbsent`) reads a cell its row does not
         // hold as absent, so `row[k] ?? 1` reads 1 until a write mints the cell; every other read takes such a cell as
         // zero. A read of a literal cell the row does not declare is admitted only there.
-        var answersAbsence = new bool[authored.Count];
+        var answersAbsence = frame.Absence;
         if (lexicalResult is not null) { answersAbsence[producers.Peek()] = true; }
 
         for (var consumer = 0; (consumer < authored.Count); consumer++) {
@@ -863,7 +890,10 @@ public static partial class RuleCompiler {
             token is { PreservesAbsence: true, Call: CompiledLet { Name.Length: 0, Slots.Length: 0, ConsumesAbsence: false } };
 
         CompiledExpressionToken[] WithPromotions() {
-            var count = promotions.Count(static promotion => promotion.HasValue) + (lexicalConversions?.Count ?? 0);
+            var count = lexicalConversions?.Count ?? 0;
+            for (var i = 0; i < tokens.Length; i++) {
+                if (promotions[i].HasValue) { count++; }
+            }
             if (count == 0) { return tokens; }
             var lowered = new List<CompiledExpressionToken>(tokens.Length + count);
             for (var index = 0; index < tokens.Length; index++) {
@@ -1034,7 +1064,7 @@ public static partial class RuleCompiler {
         }
         void RequireFixed(int producer) {
             if (fixedAt[producer]) { return; }
-            var pending = pendingFixed ??= new Stack<int>();
+            var pending = frame.Pending;
             pending.Push(producer);
             while (pending.TryPop(out var next)) {
                 if (fixedAt[next]) { continue; }

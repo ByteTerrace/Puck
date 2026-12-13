@@ -152,10 +152,11 @@ public static partial class RuleCompiler {
                 MaxFirings = (rule.MaxFirings ?? 0),
             };
             // What decides whether the transforms run is what the compiled rule reads before its effects.
-            var controls = new List<CellAccess>();
-
-            compiled.CollectControls(into: controls);
-            RequireTransformControlAudience(effects: effects, controls: controls, context: context, ruleName: rule.Name);
+            if (HasControlledTransform(effects)) {
+                var controls = new List<CellAccess>();
+                compiled.CollectControls(into: controls);
+                RequireTransformControlAudience(effects: effects, controls: controls, context: context, ruleName: rule.Name);
+            }
             declare?.Invoke(compiled);
             if (extension is not null) {
                 var needs = new RuleExtensionNeeds();

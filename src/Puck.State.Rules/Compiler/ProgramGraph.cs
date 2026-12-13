@@ -24,9 +24,22 @@ internal sealed class ProgramGraph {
         return roots.Length == 1 ? roots[0].Program : new CompiledProgram(roots);
     }
 
+    [ThreadStatic] private static List<Node>? NodeStack;
+
     internal static Node[] Read(ReadOnlySpan<CompiledExpressionToken> tokens, ProgramGraph? graph = null,
         CellKind carrier = default, CellKind? result = null) {
-        var stack = new List<Node>(tokens.Length);
+        var stack = NodeStack ?? new List<Node>();
+        NodeStack = null;
+        try {
+            return Read(tokens, graph, carrier, result, stack);
+        } finally {
+            stack.Clear();
+            NodeStack = stack;
+        }
+    }
+
+    private static Node[] Read(ReadOnlySpan<CompiledExpressionToken> tokens, ProgramGraph? graph,
+        CellKind carrier, CellKind? result, List<Node> stack) {
         for (var index = 0; index < tokens.Length; index++) {
             var token = tokens[index];
             var count = token.Step switch {

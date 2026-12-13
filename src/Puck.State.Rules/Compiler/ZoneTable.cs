@@ -44,6 +44,20 @@ public sealed class ZoneTable {
     public IReadOnlyList<string> Names { get; }
     /// <summary>Gets the catalog ordinals of every entry, in index order; <c>-1</c> at a gap.</summary>
     public IReadOnlyList<int> Ordinals => m_ordinals;
+    internal int FirstOrdinal {
+        get {
+            if (m_families is { } families) {
+                foreach (var family in families) {
+                    if (family.Count > 0 && family.TryFirstOrdinal(out var first)) { return first; }
+                }
+            } else {
+                foreach (var ordinal in m_ordinals) {
+                    if (ordinal >= 0) { return ordinal; }
+                }
+            }
+            return -1;
+        }
+    }
     /// <summary>Gets every pre-gate reference to this table, one per distinct compiled index, in the
     /// order they were compiled. An evaluation applies only when every one of them selects a row.</summary>
     public IReadOnlyList<LiveRow> References => m_references;

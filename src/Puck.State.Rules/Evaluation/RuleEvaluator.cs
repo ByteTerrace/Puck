@@ -245,58 +245,72 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         return state.FiringSchedule;
     }
 
-    // A rule's and its locals' schedules are a function of the compiled rule, the layout and what the host answers
-    // for its facts, all of which outlive one tick, so they are derived once per compiled instance and host fact
-    // epoch and held in the rule's latch state beside it.
-    private RuleSchedule Schedule(CompiledRule rule, RuleLatch.RuleState state) {
-        if (
-            ReferenceEquals(objA: state.ScheduleRule, objB: rule) &&
-            ReferenceEquals(objA: state.ScheduleEvaluator, objB: this) &&
-            (state.ScheduleEpoch == m_host.FactScheduleEpoch)
-        ) {
-            return state.Schedule!;
-        }
+    // The program determines the reads. Only their interpretation (host fact addresses,
+    // row traits and host-selected binding sets) can change while the program stands.
+    internal readonly record struct Observations(CellAccess[] Reads, RuleNeeds Needs) {
+        internal RuleSchedule Bind(IStateReader host, RuleSchedule? held, RuleDeadline? deadline = null, SweepSet? set = null) =>
+            RuleSchedule.Build(Reads, Needs, Needs.FacetFacts, host, set, deadline, held);
+    }
 
-        m_readScratch.Clear();
+    internal sealed record ScheduleInputs(Observations Check, Observations? Fire, Observations[] Locals);
 
-        // The same compiled rule under this evaluator derived again for a new fact epoch keeps each schedule whose
-        // derivation names what it named (RuleSchedule.Build's held), so a host whose answers did not move leaves the
-        // schedules, and the due list built over them, as they stood.
-        var again = (ReferenceEquals(objA: state.ScheduleRule, objB: rule) && ReferenceEquals(objA: state.ScheduleEvaluator, objB: this));
+    /// <summary>Gets the number of compiled rules walked to collect scheduling dependencies.</summary>
+    public long ScheduleWalks { get; private set; }
+    /// <summary>Gets the number of sweep declarations resolved for this evaluator.</summary>
+    public long SweepBindings { get; private set; }
+
+    private ScheduleInputs CollectSchedule(CompiledRule rule) {
+        ScheduleWalks++;
         var needs = new RuleNeedsBuilder();
         var deadline = rule.Gate.Deadline;
-
-        RuleDataflow.CollectJudgement(
-            deadline: deadline,
-            facts: needs,
-            reads: m_readScratch,
-            rule: rule
-        );
-
-        var schedule = RuleSchedule.Build(
-            deadline: deadline,
-            facts: needs.FacetFacts,
-            held: (again ? state.Schedule : null),
-            needs: needs.Build(),
-            reader: m_host,
-            reads: m_readScratch,
-            set: SetOf(rule: rule)
-        );
-        var locals = (rule.Locals ?? []);
-        var heldLocals = ((again && (state.LocalSchedules is { } previous) && (previous.Length == locals.Length)) ? previous : null);
-        var localSchedules = heldLocals ?? ((locals.Length == 0) ? [] : new RuleSchedule[locals.Length]);
-
-        for (var ordinal = 0; (ordinal < locals.Length); ordinal++) {
-            localSchedules[ordinal] = Schedule(binding: locals[ordinal], held: heldLocals?[ordinal]);
+        m_readScratch.Clear();
+        RuleDataflow.CollectJudgement(rule, m_readScratch, needs, deadline);
+        var check = new Observations(m_readScratch.ToArray(), needs.Build());
+        var locals = rule.Locals ?? [];
+        var inputs = new Observations[locals.Length];
+        for (var ordinal = 0; ordinal < locals.Length; ordinal++) {
+            var local = locals[ordinal];
+            needs.Clear();
+            RuleDataflow.CollectExpressionSchedulingFacts(local.Expression, needs);
+            inputs[ordinal] = new Observations(local.Reads, needs.Build());
         }
 
-        state.FiringSchedule = FiringSchedule(deadline: deadline, held: (again ? state.FiringSchedule : null), rule: rule);
+        // Only a Level firing without a group rewind can settle.
+        Observations? fire = null;
+        if (rule.Mode != ActionTriggerMode.Edge && rule.Effects is not [RewindGroupEffect]) {
+            m_readScratch.Clear();
+            needs.Clear();
+            RuleDataflow.CollectFiring(rule: rule, reads: m_readScratch, facts: needs, deadline: deadline);
+            fire = new Observations(m_readScratch.ToArray(), needs.Build());
+        }
+        return new ScheduleInputs(check, fire, inputs);
+    }
+
+    private RuleSchedule Schedule(CompiledRule rule, RuleLatch.RuleState state) {
+        var sameRule = ReferenceEquals(state.ScheduleRule, rule);
+        var again = sameRule && ReferenceEquals(state.ScheduleEvaluator, this);
+        var epoch = m_host.FactScheduleEpoch;
+        if (again && state.ScheduleEpoch == epoch) { return state.Schedule!; }
+
+        var inputs = sameRule ? state.Inputs! : CollectSchedule(rule);
+        var deadline = rule.Gate.Deadline;
+        var sweepEpoch = m_host.SweepSetEpoch;
+        var set = again && (state.SweepEpoch == sweepEpoch ||
+            (rule.Iteration is null && !rule.ForEachBodies && m_owner?.Owns(rule) != true))
+            ? state.Schedule!.Set : SetOf(rule);
+        var schedule = inputs.Check.Bind(m_host, again ? state.Schedule : null, deadline, set);
+        var locals = again ? state.LocalSchedules : new RuleSchedule[inputs.Locals.Length];
+        for (var ordinal = 0; ordinal < locals.Length; ordinal++) {
+            locals[ordinal] = inputs.Locals[ordinal].Bind(m_host, locals[ordinal]);
+        }
+        state.FiringSchedule = inputs.Fire?.Bind(m_host, again ? state.FiringSchedule : null, deadline);
         state.Schedule = schedule;
-        state.LocalSchedules = localSchedules;
+        state.LocalSchedules = locals;
+        state.Inputs = inputs;
         state.ScheduleRule = rule;
         state.ScheduleEvaluator = this;
-        state.ScheduleEpoch = m_host.FactScheduleEpoch;
-
+        state.ScheduleEpoch = epoch;
+        state.SweepEpoch = sweepEpoch;
         return schedule;
     }
     // What decides the bindings a rule's visit holds, by the kind of sweep it is: the one place a sweep's set is
@@ -304,6 +318,7 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
     // chooses the bindings declares them: a host that evaluates the rule itself, a host iteration, or the evaluator for
     // the kinds it binds. A kind that declares nothing is swept every tick.
     private SweepSet SetOf(CompiledRule rule) {
+        SweepBindings++;
         var set = new SweepSet.Builder();
 
         if ((m_owner is { } owner) && owner.Owns(rule: rule)) {
@@ -333,56 +348,6 @@ public sealed partial class RuleEvaluator : Puck.Abstractions.Counting.IWorkCoun
         }
 
         return set.Build();
-    }
-    // Everything one firing of a rule observes or writes (RuleDataflow.CollectFiring), for the rules whose firing can
-    // be taken as settled: a Level rule fires every tick its gate holds, so a firing that changed nothing is the one
-    // worth not repeating. An Edge fires once per crossing, and a group rewind restores state no scope encloses.
-    private RuleSchedule? FiringSchedule(CompiledRule rule, RuleDeadline? deadline, RuleSchedule? held) {
-        if ((rule.Mode == ActionTriggerMode.Edge) || (rule.Effects is [RewindGroupEffect])) {
-            return null;
-        }
-
-        m_readScratch.Clear();
-
-        var needs = new RuleNeedsBuilder();
-
-        RuleDataflow.CollectFiring(
-            deadline: deadline,
-            facts: needs,
-            reads: m_readScratch,
-            rule: rule
-        );
-
-        return RuleSchedule.Build(
-            deadline: deadline,
-            facts: needs.FacetFacts,
-            held: held,
-            needs: needs.Build(),
-            reader: m_host,
-            reads: m_readScratch
-        );
-    }
-    private RuleSchedule Schedule(CompiledRuleLocal binding, RuleSchedule? held) {
-        m_readScratch.Clear();
-        RuleDataflow.CollectExpression(
-            into: m_readScratch,
-            tokens: binding.Expression
-        );
-
-        var needs = new RuleNeedsBuilder();
-
-        RuleDataflow.CollectExpressionSchedulingFacts(
-            into: needs,
-            tokens: binding.Expression
-        );
-
-        return RuleSchedule.Build(
-            facts: needs.FacetFacts,
-            held: held,
-            needs: needs.Build(),
-            reader: m_host,
-            reads: m_readScratch
-        );
     }
     // The one door every elision and reuse passes: whether every dependency a schedule names — each row, then each
     // host fact, read for the body bound now where the fact is read for $each — reports the version it did when the

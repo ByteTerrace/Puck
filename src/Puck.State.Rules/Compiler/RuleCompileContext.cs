@@ -227,6 +227,7 @@ public class RuleCompileContext : IRuleCostContext {
     public HashSet<int>? LocalReads { get; set; }
 
     // Null compiles the rule as written and records where reads can become placement candidates.
+    internal RuleCompiler.SlotPricing? Pricing { get; set; }
     internal RuleCompiler.RulePlacement? Placement { get; set; }
 
     internal Dictionary<string, CompiledRuleLocal> Substituted { get; } = new(comparer: StringComparer.Ordinal);

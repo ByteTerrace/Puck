@@ -371,6 +371,8 @@ public record CompiledRule(string Name, ActionTriggerMode Mode, CompiledGate Gat
     /// <param name="context">The context the rule was priced against.</param>
     /// <returns>The breakdown.</returns>
     public virtual RuleCost CostBreakdown(IRuleCostContext context) {
+        var pricing = (context as RuleCompileContext)?.Pricing;
+        pricing?.Checking = true;
         var check = (1L + RuleWorkBudget.GateCost(
             context: context,
             tokens: Gate
@@ -381,6 +383,7 @@ public record CompiledRule(string Name, ActionTriggerMode Mode, CompiledGate Gat
         foreach (var reference in (Zones?.References ?? [])) {
             check += reference.ResolveCost(context: context);
         }
+        pricing?.Checking = false;
         var effects = RuleWorkBudget.EffectsCost(
             context: context,
             effects: Effects
@@ -388,6 +391,7 @@ public record CompiledRule(string Name, ActionTriggerMode Mode, CompiledGate Gat
         var locals = (Locals ?? []);
 
         for (var ordinal = 0; (ordinal < locals.Length); ordinal++) {
+            pricing?.Checking = !IsDeferred(ordinal);
             var cost = RuleWorkBudget.ExpressionCost(
                 context: context,
                 kind: locals[ordinal].Kind,
@@ -401,6 +405,7 @@ public record CompiledRule(string Name, ActionTriggerMode Mode, CompiledGate Gat
             }
         }
 
+        pricing?.Checking = false;
         return new RuleCost(
             Check: check,
             Effects: effects,

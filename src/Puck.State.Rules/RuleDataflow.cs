@@ -138,10 +138,31 @@ public static class RuleDataflow {
     /// <param name="tokens">The compiled postfix program, or <see langword="null"/>.</param>
     /// <returns>The distinct reads; empty when the program reads no cell.</returns>
     public static CellAccess[] DistinctReads(CompiledExpressionToken[]? tokens) {
-        var reads = new List<CellAccess>();
+        // Compiling a chain of locals repeatedly expands the earlier locals' rows.
+        // Keep the work space, and only allocate the distinct prefix that escapes.
+        var scratch = ReadScratch ?? new ReadSet();
+        ReadScratch = null;
+        try {
+            var reads = scratch.Reads;
+            CollectExpression(into: reads, tokens: tokens);
+            var count = 0;
+            for (var index = 0; index < reads.Count; index++) {
+                var access = reads[index];
+                if (scratch.Seen.Add(access)) { reads[count++] = access; }
+            }
+            return System.Runtime.InteropServices.CollectionsMarshal.AsSpan(reads)[..count].ToArray();
+        } finally {
+            scratch.Reads.Clear();
+            scratch.Seen.Clear();
+            ReadScratch = scratch;
+        }
+    }
 
-        CollectExpression(into: reads, tokens: tokens);
-        return [.. reads.Distinct()];
+    [ThreadStatic] private static ReadSet? ReadScratch;
+    [ThreadStatic] private static HashSet<CompiledExpressionToken[]>? BodyScratch;
+    private sealed class ReadSet {
+        internal readonly List<CellAccess> Reads = [];
+        internal readonly HashSet<CellAccess> Seen = [];
     }
     /// <summary>Appends every state cell a compiled expression reads.</summary>
     /// <param name="tokens">The compiled postfix program, or <see langword="null"/>.</param>
@@ -149,7 +170,17 @@ public static class RuleDataflow {
     public static void CollectExpression(CompiledExpressionToken[]? tokens, List<CellAccess> into) {
         ArgumentNullException.ThrowIfNull(argument: into);
 
-        WalkExpression(tokens: tokens, reads: into, facts: null, includeKeyDependencies: false);
+        if (tokens is not { Length: > 0 }) { return; }
+        // An operand can start an independent walk. Lend the set to just this
+        // walk and its nested bodies, returning it empty even after a refusal.
+        var visited = BodyScratch ?? [];
+        BodyScratch = null;
+        try {
+            WalkExpression(tokens, into, null, false, visited);
+        } finally {
+            visited.Clear();
+            BodyScratch = visited;
+        }
     }
     /// <summary>Appends the facts a compiled expression observes as values.</summary>
     /// <param name="tokens">The compiled postfix program, or <see langword="null"/>.</param>
@@ -308,7 +339,9 @@ public static class RuleDataflow {
 
         void Body(CompiledProgram program) {
             var body = program.Tokens;
-            if ((visited ??= []).Add(body)) {
+            // A fact walk is a union across the entire builder. A read walk
+            // preserves occurrence order and only coalesces shared bodies.
+            if (facts is null ? visited!.Add(body) : facts.TryEnter(body, includeKeyDependencies)) {
                 WalkExpression(body, reads, facts, includeKeyDependencies, visited);
             }
         }
