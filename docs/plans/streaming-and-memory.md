@@ -182,7 +182,7 @@ walk all the same.
 | A painting's fallback or a held image turning into the place; haze standing nearer than authored | Steps 3 and 5 count each; prediction (10) is what makes zero reachable | Nothing: it is this plan's |
 | A crack or a line where terrain tiles of different detail meet | [The seam rule](#the-source-tile-and-its-seam-rule) (10) | Tile size and relief: the terrain pass. A parent drawn in place of its children: virtual geometry |
 | A stall from an upload, a copy, a clear or a relocation | One background budget in bytes and time (3), backing that grows without a copy (7), relocation within the device (5) | A view node's first submission after a reconfiguration blocking on Vulkan: GPU robustness |
-| Bake, decode or disk starvation on an approach, an abrupt turn or a reveal | The lead and cancellation (10), bounded speculative work (3) | One pool with classes: the [job system](engine-job-system.md#the-scheduler)'s J1 |
+| Bake, decode or disk starvation on an approach, an abrupt turn or a reveal | The lead and cancellation (10), bounded speculative work (3) | One pool with classes: the [job system](../reference/jobs.md#the-scheduler)'s J1 |
 | A collection pause as an arrival allocates | Managed churn (11), CPU copies (6) | The allocation list in [the job system plan](engine-job-system.md#defects-beside-the-build) |
 | A hitch from JIT, the loader or a pipeline-state compile on the first crossing | Nothing; the fresh-process leg measures it. The player build publishes one composite ReadyToRun image, which cut the methods compiled before `world.status` by about seven eighths, and ships its prepared kernels with their bindings, so a player needs no shader compiler | What the composite image still leaves to the JIT, and pipeline-state creation on a cold driver cache: iteration's boot |
 | A frame-thread hitch from rebuilding the draw list, claims or tables on an arrival or a portal straddle | Nothing | Arrival proportional to change and the visibility plan's instance split |
@@ -1269,7 +1269,7 @@ Steps 0, 1 and 2 change no behaviour and run beside any other lane. Step 3 is
 the first that can change a picture, and step 5 the first that changes what a
 miss looks like; each of those lands with captures. Scheduling is not rebuilt
 here: the bake's pool and the lighting's workers move onto the one pool in the
-[job system](engine-job-system.md#the-scheduler)'s J1, and the selector hands
+[job system](../reference/jobs.md#the-scheduler)'s J1, and the selector hands
 it comparers, never a second executor. Until J1 lands each step keeps the
 executor it finds.
 

@@ -167,7 +167,7 @@ it with `-p:PuckWaitRule=true -p:TreatWarningsAsErrors=false
 
 SCHED001 reports CPU work started or sized beside the engine's one job pool,
 `JobPool` in `Puck.Hosting.Jobs`
-([the job system plan](../../docs/plans/engine-job-system.md#the-scheduler)).
+([the job system](../../docs/reference/jobs.md#the-scheduler)).
 It holds a project whose `PuckSchedulerRule` is `true`, which
 `Directory.Build.props` sets for the runtime projects (those `PuckHotPathRule`
 holds) except the holdouts its `PuckSchedulerHoldouts` names, never a test
