@@ -412,6 +412,8 @@ public sealed class WorldAdjacencyContactField : IEntityContactField {
         Span<FixedSurfaceContact> destination, ScratchContext scratch) =>
         m_inner.CollectContacts(destination: destination, margin: margin, orientation: in orientation, position: in position, scratch: scratch, volume: in volume);
     /// <inheritdoc/>
+    public int SurfaceIdentity(in FixedSurfaceContact contact) => m_inner.SurfaceIdentity(contact: in contact);
+    /// <inheritdoc/>
     public ContactSupportWitness? SupportWitness(ReadOnlySpan<FixedSurfaceContact> contacts, in FixedVector3 position, in FixedQuaternion orientation,
         in FixedBodyColliderVolume volume, in FixedVector3 up, ScratchContext scratch) =>
         m_inner.SupportWitness(contacts: contacts, orientation: in orientation, position: in position, scratch: scratch, up: in up, volume: in volume);

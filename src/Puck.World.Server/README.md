@@ -1556,7 +1556,12 @@ solved bodies, manifolds, contact points, guard sweeps and solver refusals and
 the compiled policy. The checkpoint entry carries each body's owned contact
 slots (`BodyContactsSection`: partner, slot, identity,
 anchors, normal, normal and friction impulses, idle count), so the continuation
-hash, the checkpoint and a scoped replay all carry the warm start; the
+hash, the checkpoint and a scoped replay all carry the warm start. A surface
+slot names a static collider by an identity that is a function of the document
+alone (`IContactField.SurfaceIdentity`: the row that compiles the collider and
+its ordinal among that row's colliders, `WorldColliderSet`), never by its index
+in the set, so a rebuild that changes one row's colliders (a door swap) leaves
+every other surface slot's warm start standing; the
 diagnostic population hash (`WorldReplaySnapshot.HashState`) covers linear and
 angular velocity, the resting latch and hold-tick counter and canonical
 sleeping-island membership. A kit swap that

@@ -254,6 +254,8 @@ public sealed class WorldPortalHoleContactField : IContactField {
             ? -1
             : m_inner.CollectContacts(destination: destination, margin: margin, orientation: in orientation, position: in position, scratch: scratch, volume: in volume));
     /// <inheritdoc/>
+    public int SurfaceIdentity(in FixedSurfaceContact contact) => m_inner.SurfaceIdentity(contact: in contact);
+    /// <inheritdoc/>
     /// <remarks>The wrapped field's own: an opening takes back a push only at a landing, so the landing sweep, which runs
     /// through this field, is what lets a body standing in a door drop through it instead of standing on the ground
     /// behind its glass.</remarks>

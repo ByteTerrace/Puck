@@ -51,8 +51,9 @@ public readonly record struct RigidContactPolicy(
 
 /// <summary>One static surface a rigid body's contact generation found this step: its unit normal toward the body, the
 /// gap of the body's deepest support point to it at the step's start, and a source id stable while the surface stays.</summary>
-/// <param name="SourceId">The surface's source id: its collider for a per-surface query, the walkable or non-walkable
-/// channel for a sweep probe.</param>
+/// <param name="SourceId">The surface's source id: its collider's identity for a per-surface query
+/// (<see cref="Puck.Physics.IContactField.SurfaceIdentity"/>, which stands across a rebuild that keeps the collider), the
+/// walkable or non-walkable channel for a sweep probe.</param>
 /// <param name="Normal">The unit surface normal, toward the body.</param>
 /// <param name="Separation">The deepest support point's gap at the step's start; negative overlaps.</param>
 internal readonly record struct RigidSurface(int SourceId, FixedVector3 Normal, FixedQ4816 Separation);
@@ -702,7 +703,9 @@ public sealed partial class WorldBody {
             var count = 0;
 
             foreach (var contact in found[..collected]) {
-                var sourceId = ((contact.Source == FixedSurfaceColliderSource.Static) ? contact.ColliderIndex : ~contact.ColliderIndex);
+                // The surface's identity, which stands while the surface does: a slot keeps its warm start across a
+                // rebuild of the field that moved only other rows' colliders.
+                var sourceId = field.SurfaceIdentity(contact: in contact);
                 var merged = false;
 
                 for (var index = 0; (index < count); index++) {
