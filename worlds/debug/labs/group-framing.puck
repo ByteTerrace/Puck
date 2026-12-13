@@ -1,5 +1,5 @@
 // The group-framing lab: a camera program that holds every body of a group inside one shared view. Four bodies stand on
-// the stage's floor, the Moth (seat 1) and three fighters that stand where they are put, and `group-frame` is the
+// the stage's floor, the default character (seat 1) and three fighters that stand where they are put, and `group-frame` is the
 // standard's `groupCamera` (../../standard/camera.puck) riding the whole live population: a fixed heading, its distance
 // not authored but fitted each frame so every body's whole collision volume, with half a metre to spare, lies inside the
 // view at the view's own aspect. Boot it with `--world worlds/debug/labs/group-framing.puck`, then show the shared view

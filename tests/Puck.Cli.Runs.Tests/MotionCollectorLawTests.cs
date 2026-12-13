@@ -10,9 +10,9 @@ namespace Puck.Cli.Runs.Tests;
 
 /// <summary>
 /// CONTRACT UNDER TEST: what <c>puck motion</c> makes of the lines a World wrote. A scenario whose stills were all
-/// announced, served at their ticks and written for every camera, with no pinned line refused and body 0 in the declared
-/// form, has no problems and gets a combined sheet and one per camera; each failure is named in the scenario's problems;
-/// and the manifest and the reproduce report written from the outcome carry each still's hashes and pixel counts.
+/// announced, served at their ticks and written for every camera, with no pinned line refused, has no problems and gets
+/// a combined sheet and one per camera; each failure is named in the scenario's problems; and the manifest and the
+/// reproduce report written from the outcome carry each still's hashes and pixel counts.
 /// </summary>
 public sealed class MotionCollectorLawTests : IDisposable {
     private static readonly string[] Cameras = ["motion-profile", "motion-front"];
@@ -21,9 +21,9 @@ public sealed class MotionCollectorLawTests : IDisposable {
 
     private string Root => m_directory.FullName.Replace(newChar: '/', oldChar: '\\');
 
-    private static MotionPlan PlanOf(string root, MotionForm form = MotionForm.Suited) {
+    private static MotionPlan PlanOf(string root) {
         var set = new MotionScenarioSet(Layout: "motion", Scenarios: [
-            new MotionScenario(Name: "walk", Note: "n", Form: form, Pose: new MotionPose(Spawn: null, X: 0d, Y: 0d, YawDegrees: 0d, Z: 0d), Settle: 10, Tail: 0, Steps: [], Capture: [0, 2]),
+            new MotionScenario(Name: "walk", Note: "n", Setup: [], Pose: new MotionPose(Spawn: null, X: 0d, Y: 0d, YawDegrees: 0d, Z: 0d), Settle: 10, Tail: 0, Steps: [], Capture: [0, 2]),
         ]);
 
         return MotionPlan.Build(selected: set.Scenarios, set: set, startTick: 100UL, stillsRoot: root);
@@ -35,11 +35,9 @@ public sealed class MotionCollectorLawTests : IDisposable {
         return path;
     }
     // The lines a healthy World writes for the plan's one scenario, writing the files they name.
-    private List<string> Lines(MotionPlan plan, byte value, string creation = "moth", bool announceSecond = true, string shownOffset = "", bool dropFile = false) {
+    private List<string> Lines(MotionPlan plan, byte value, bool announceSecond = true, string shownOffset = "", bool dropFile = false) {
         var scenario = plan.Scenarios[0];
-        var lines = new List<string> {
-            $"[world.at] tick {scenario.ZeroTick.ToString(provider: CultureInfo.InvariantCulture)} ran: body.rig 0 -> [body.rig: body:0 creation={creation} speed=0.00]",
-        };
+        var lines = new List<string>();
 
         foreach (var still in scenario.Stills) {
             var tick = still.Tick.ToString(provider: CultureInfo.InvariantCulture);
@@ -79,7 +77,6 @@ public sealed class MotionCollectorLawTests : IDisposable {
         Assert.Equal(expected: Cameras, actual: result.Cameras);
         Assert.Equal(expected: ["combined", "motion-profile", "motion-front"], actual: scenario.Sheets.Keys.ToArray());
         Assert.All(collection: scenario.Sheets.Values, action: sheet => Assert.True(condition: File.Exists(path: Path.Combine(path1: Root, path2: sheet))));
-        Assert.Equal(expected: "moth", actual: scenario.ObservedForm);
         Assert.Equal(expected: "walk/raw/t0000-motion-profile.png", actual: scenario.Stills[0].Slots["motion-profile"]);
         Assert.Equal(expected: (("aa" + plan.Scenarios[0].Stills[1].Tick.ToString(provider: CultureInfo.InvariantCulture)), "bb2"), actual: (scenario.Stills[1].Hash, scenario.Stills[1].Pose));
         Assert.Contains(expectedSubstring: "body.where", actualString: scenario.Stills[0].Where);
@@ -93,13 +90,13 @@ public sealed class MotionCollectorLawTests : IDisposable {
         Assert.Contains(expectedSubstring: "announced no still", actualString: string.Join(separator: "|", values: Problems(lines: Lines(plan: plan, value: 5, announceSecond: false))));
         Assert.Contains(expectedSubstring: "shows tick", actualString: string.Join(separator: "|", values: Problems(lines: Lines(plan: plan, value: 5, shownOffset: " (the frame shows another tick)"))));
         Assert.Contains(expectedSubstring: "1 of 2 camera files", actualString: string.Join(separator: "|", values: Problems(lines: Lines(plan: plan, value: 5, dropFile: true))));
-        Assert.Contains(expectedSubstring: "wore 'moth-pilot'", actualString: string.Join(separator: "|", values: Problems(lines: Lines(plan: plan, value: 5, creation: "moth-pilot"))));
 
         var refused = Lines(plan: plan, value: 5);
 
         refused.Add(item: $"[world.at] tick {plan.Scenarios[0].ZeroTick.ToString(provider: CultureInfo.InvariantCulture)} refused: body.nope 0 -> [unknown verb]");
         Assert.Contains(expectedSubstring: "was refused: [unknown verb]", actualString: string.Join(separator: "|", values: Problems(lines: refused)));
-        Assert.Contains(expectedSubstring: "never answered", actualString: string.Join(separator: "|", values: Problems(lines: [])));
+        // A World that wrote nothing announced none of the scenario's stills, and each is named.
+        Assert.Equal(expected: plan.Scenarios[0].Stills.Count, actual: Problems(lines: []).Count(predicate: static problem => problem.Contains(comparisonType: StringComparison.Ordinal, value: "announced no still")));
     }
 
     private sealed class Blocking(string message) : IMotionClearance {

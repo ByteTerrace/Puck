@@ -1,8 +1,8 @@
 # Lanternfray
 
-A four-fighter arena brawl in a lantern court, a world of its own: the Moth's arena, where fighters are drawn to light.
-Four local seats share one screen under one camera, each in a fighter of its own: the Moth, who leads the cast, and
-Tallow, Cinder and Gnat. Boot it with `--world worlds/concept/lanternfray`.
+A four-fighter arena brawl in a lantern court, a world of its own, where fighters are drawn to light. Four local seats
+share one screen under one camera, each in a fighter of its own: the lead, the standard's default character, and Tallow,
+Cinder and Gnat. Boot it with `--world worlds/concept/lanternfray`.
 
 Power Stone is the benchmark for how it plays: four fighters in a compact, fully 3D arena, scenery to climb, props and
 weapons to take, gems that change whoever holds three of them, rounds of health and knock-outs. The benchmark is for how
@@ -21,8 +21,8 @@ its foot decides who gets up.
 
 ## Look intent
 
-Nothing in this world is taken from another world of this repository. It imports the standard's mechanisms and the Moth,
-and sets every look value itself.
+Nothing in this world is taken from another world of this repository. It imports the standard's mechanisms and its
+default character, and sets every look value itself.
 
 **The place is a courtyard at golden hour.** Dark indigo stone, a paler trim and a ring of lamp-light inlaid round the
 plaza's middle; warm lamp-paper lit from within on posts at the corners and along the terrace; bamboo and brass. The
@@ -33,17 +33,17 @@ the floor by being lit: warm against the cool stone.
 
 | Fighter | Silhouette | Colours |
 |---|---|---|
-| The Moth | the gallery's pilot in her own body | her own |
+| The lead | the standard's default character in its unsuited form | its own |
 | Tallow | tall, slender and straight: a candle in a long wax robe, a flame crest, thin long arms | wax white, rust trim, a lit flame |
 | Cinder | low, wide and domed: a shell-backed brawler on six short legs, a small head between two mandibles | deep red shell, soot joints, vents lit from within |
 | Gnat | small and light: a big-eyed head, two long antennae, a pair of paper wings, thin legs | teal and pale wings, lit eyes |
 
-A fighter that wears its powered form gains a halo of light a hand over its head and a glowing belt; the Moth takes the
-plate-by-plate form change into her mech suit, which her own look already plays.
+A fighter that wears its powered form gains a halo of light a hand over its head and a glowing belt; the lead takes the
+form change into its mech suit, which the default character's own looks already play.
 
 ## How it plays
 
-Four seats play a match of rounds. Each seat stands at a corner of the court's diagonal (the Moth south-west and Tallow
+Four seats play a match of rounds. Each seat stands at a corner of the court's diagonal (the lead south-west and Tallow
 south-east on the plaza, Cinder north-west and Gnat north-east on the terrace) and the camera fits all four.
 
 Every fighter fights with the standard's fighting kit (`worlds/standard/fighting/`), on the standard's fight page, which
@@ -63,7 +63,7 @@ every seat's controls switch to (`worlds/standard/contexts/fighting.puck`'s `fig
   for a fighter in its powered form and 4 for one holding the pole. The struck fighter is shoved along its striker's
   facing and frozen for a moment: hitstop is the struck body's own clock (`fightTime`, `bodies.localTimeRate`), so
   everything else runs on. A guard blocks or parries, an evade lets the blow pass, and each strike's windup shows on the
-  striker's body first (the Moth leans into her back pods; Tallow draws its arm back, Cinder gapes, Gnat spreads its
+  striker's body first (the lead leans into its back pods; Tallow draws its arm back, Cinder gapes, Gnat spreads its
   wings).
 - **A grab and a throw.** A grab picks up what it meets, if the grabber can lift it (three times its own weight; Cinder
   is heavy, Gnat light), and the throw sends it forward and up. A thrown fighter flies and lands; a thrown globe or pole
@@ -93,7 +93,7 @@ every seat's controls switch to (`worlds/standard/contexts/fighting.puck`'s `fig
 | `lanternfray.puck` | The root: the gallery's set, the seats and spawn points, the court and the game. |
 | `lantern.puck` | A library of the world's shared values: the court's measures and places, the colours, what each blow wounds for. |
 | `arena.puck` | The court: floor, terrace, walls, trellis, lanterns, and the shutter with the rules that glide it. |
-| `cast.puck` | The Moth's two forms and three fighters' creations, forms and looks, the powered form's halo attachments and nova, and the avatar the standard player seats, with the menu her worn screen shows and its companion roster. |
+| `cast.puck` | The lead's two forms (the default character's unsuited form and mech suit on the kits `lantern-lead` and `lantern-lead-power`), three fighters' creations, forms and looks, the powered form's halo attachments and nova, and the avatar the standard player seats, with the menu its worn screen shows and its companion roster. |
 | `rules.puck` | The game, over the cast it imports and refines: the standard's fighting kit and combat modules composed with this court's values, the gem and pole prototypes, the globe, the shared camera, the layouts that show it at every seat count and the status panel. |
 | `dusk.puck` | The hour: the standard's day cycle held at golden hour. |
 | `lanternfray-tests.puck` | The checks: `puck test worlds/concept/lanternfray/lanternfray-tests.puck --reproduce`. |
@@ -107,7 +107,7 @@ standard's `groupCamera` over the four fighters' bodies.
 
 ## The benchmark route
 
-The route `lanternfray-brawl` plays the Moth through a brawl, for the frame bar
+The route `lanternfray-brawl` plays the lead through a brawl, for the frame bar
 (`puck benchmark --world worlds/concept/lanternfray --route lanternfray-brawl`, or `world.benchmark run lanternfray-brawl`
 in a running World). It uses the standard walker ([benchmark.puck](../../standard/benchmark.puck)) on seat 1 and presses
 each blow, grab and throw on its channel, so the fighting kit's rules do all the work. It poses nobody and begins where the
@@ -116,10 +116,10 @@ at them. The shared camera frames all four whatever the route does.
 
 | Chapter | The view | What moves |
 |---|---|---|
-| three gems on the plaza | The court at rest, then the Moth taking the plaza's three gems | The shutter and its lamp; the third gem changes the Moth into her powered form |
-| the powered form's blows | The Moth and the southeast fighter | A knocked globe, jabs and the nova, hits and their hitstop |
+| three gems on the plaza | The court at rest, then the lead taking the plaza's three gems | The shutter and its lamp; the third gem changes the lead into its powered form |
+| the powered form's blows | The lead and the southeast fighter | A knocked globe, jabs and the nova, hits and their hitstop |
 | the pole, grabbed and thrown | The plaza's south end | The pole grabbed, carried and thrown at the southeast fighter |
-| two laps of the plaza | The plaza's edge, the Moth at a run | The view follows the fighters' spread as the Moth moves |
+| two laps of the plaza | The plaza's edge, the lead at a run | The view follows the fighters' spread as the lead moves |
 | the court at rest, every lamp lit | The whole court, still for fourteen seconds | The shutter's glide and every lamp |
 
 ## What is open

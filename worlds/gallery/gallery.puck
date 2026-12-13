@@ -2,7 +2,7 @@
 // and composes them as any author's world does. It stands the whole building (building/root.puck's `galleryStand`) with
 // every module the owner laid out on its floors (building/layout.puck's `galleryFloorsAll`, the board game room's twelve
 // stations included), at full size, on the gallery set (set.puck), and makes the gallery's world-level choices
-// (gallery-world.puck's `galleryWorldChoices`: its seats, population, spawn and admission; defaults.puck: the Moth, the day,
+// (gallery-world.puck's `galleryWorldChoices`: its seats, population, spawn and admission; defaults.puck: the default character, the day,
 // the controls). The painting wing's room (painting-room.puck) stands its fins with nothing hung in them, and level 3's
 // twelve portals are mirrors (building/portals.puck): the gallery links to no other world. gallery-shell.puck boots the
 // shell and its theme alone, and gallery-half.puck and gallery-double.puck the whole building at half and twice its

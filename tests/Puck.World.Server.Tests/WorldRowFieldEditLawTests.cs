@@ -25,7 +25,7 @@ public sealed class WorldRowFieldEditLawTests {
         }
     }
 
-    private const string PrototypeId = "moth";
+    private const string PrototypeId = "figure";
 
     private static WorldStateRow ArmLift(string text = "[2,3,4]") => new(
         CellName.Parse(candidate: "armLift"),
@@ -35,23 +35,23 @@ public sealed class WorldRowFieldEditLawTests {
                 Value: CellValue.Text(value: text)
             )]
     );
-    private static HostRow Build(WorldPrototype? moth = null, IReadOnlyList<WorldStateRow>? state = null) => HostRow.Build(
+    private static HostRow Build(WorldPrototype? figure = null, IReadOnlyList<WorldStateRow>? state = null) => HostRow.Build(
         definition: BuildDocument(
-            moth: moth,
+            figure: figure,
             state: state
         ),
         name: "boot"
     );
-    private static WorldDefinition BuildDocument(WorldPrototype? moth, IReadOnlyList<WorldStateRow>? state) {
+    private static WorldDefinition BuildDocument(WorldPrototype? figure, IReadOnlyList<WorldStateRow>? state) {
         var document = (Fixtures.BuildDocument() with {
-            CreationsRaw = [(moth ?? BuildMoth())],
+            CreationsRaw = [(figure ?? BuildFigure())],
             StateRaw = new WorldStateSection(World: (state ?? [])),
         });
 
         return (document with {
             PlacementsRaw = (document.PlacementsRaw! with {
                 Rows = [new WorldPlacement(
-                Id: "mothPlacement",
+                Id: "figurePlacement",
                 PrototypeId: PrototypeId,
                 Position: Vector3.Zero,
                 YawDegrees: 0f,
@@ -60,7 +60,7 @@ public sealed class WorldRowFieldEditLawTests {
             }),
         });
     }
-    private static WorldPrototype BuildMoth(IReadOnlyList<ShapeDocument>? shapes = null, IReadOnlyList<PaletteEntryDocument>? palette = null) {
+    private static WorldPrototype BuildFigure(IReadOnlyList<ShapeDocument>? shapes = null, IReadOnlyList<PaletteEntryDocument>? palette = null) {
         var document = new CreationDocument(
             Schema: CreationDocument.CurrentSchema,
             Name: PrototypeId,
@@ -134,10 +134,10 @@ public sealed class WorldRowFieldEditLawTests {
         Assert.Contains("privateCard", control.Output);
         Assert.Equal(37L, row.Server.ExportDefinition().State.Single().Cells!.Single().Value.AsInt);
     }
-    [InlineData("world.row.step creations.moth.document.shapes[name=missing].rounding 1")]
-    [InlineData("world.row.set creations moth document.shapes[name=missing].rounding 1")]
-    [InlineData("world.row.add creations moth document.shapes {} after=name=missing")]
-    [InlineData("world.row.remove creations moth document.shapes name=missing")]
+    [InlineData("world.row.step creations.figure.document.shapes[name=missing].rounding 1")]
+    [InlineData("world.row.set creations figure document.shapes[name=missing].rounding 1")]
+    [InlineData("world.row.add creations figure document.shapes {} after=name=missing")]
+    [InlineData("world.row.remove creations figure document.shapes name=missing")]
     [Theory]
     public void MutationAdmissionPrecedesSelectorCandidateErrors(string line) {
         using var row = Build();
@@ -164,7 +164,7 @@ public sealed class WorldRowFieldEditLawTests {
         Assert.Equal(CommandBindability.Unbindable, module.GetCommands().Single(predicate: command => (command.Name == "world.row.step")).Bindability);
     }
 
-    private static ShapeDocument FindShape(HostRow row, string name) => MothDocument(row: row).Shapes!.Single(predicate: shape => string.Equals(
+    private static ShapeDocument FindShape(HostRow row, string name) => FigureDocument(row: row).Shapes!.Single(predicate: shape => string.Equals(
         a: shape.Name?.Value,
         b: name,
         comparisonType: StringComparison.Ordinal
@@ -188,8 +188,8 @@ public sealed class WorldRowFieldEditLawTests {
         Group: 0,
         Rounding: rounding
     );
-    private static CreationDocument MothDocument(HostRow row) => MothPrototype(row: row).Document;
-    private static WorldPrototype MothPrototype(HostRow row) => row.Server.Definition.Creations.Single(predicate: static creation => (creation.Id.Value == PrototypeId));
+    private static CreationDocument FigureDocument(HostRow row) => FigurePrototype(row: row).Document;
+    private static WorldPrototype FigurePrototype(HostRow row) => row.Server.Definition.Creations.Single(predicate: static creation => (creation.Id.Value == PrototypeId));
     private static void Step(HostRow row) => row.Server.Advance(stepTicks: Fixtures.StepTicks);
     private static ShapeDocument Torso() => new(
         Id: 0,
@@ -232,7 +232,7 @@ public sealed class WorldRowFieldEditLawTests {
         var shading = new WorldBootWork();
 
         using (WorldBootWork.Attribute(work: shading)) {
-            var result = registry.Submit(line: "world.row.set creations moth document.palette[1].roughness 0.4");
+            var result = registry.Submit(line: "world.row.set creations figure document.palette[1].roughness 0.4");
 
             Assert.False(condition: result.IsError, userMessage: result.Output);
             Step(row: edited);
@@ -244,7 +244,7 @@ public sealed class WorldRowFieldEditLawTests {
         Assert.Equal(expected: 0L, actual: shading.Read(kind: WorldBootWork.ArenaBuilds));
         Assert.Same(expected: arena, actual: edited.Server.Arena);
         Assert.Same(expected: placements, actual: edited.Server.Definition.PlacementsRaw);
-        Assert.Equal(expected: 0.4f, actual: MothDocument(row: edited).Palette![1].Roughness);
+        Assert.Equal(expected: 0.4f, actual: FigureDocument(row: edited).Palette![1].Roughness);
 
         var tick = (edited.Server.NextInputTick - 1UL);
 
@@ -257,7 +257,7 @@ public sealed class WorldRowFieldEditLawTests {
         var geometry = new WorldBootWork();
 
         using (WorldBootWork.Attribute(work: geometry)) {
-            var result = registry.Submit(line: "world.row.set creations moth document.shapes[name=forearmL].rounding 0.02");
+            var result = registry.Submit(line: "world.row.set creations figure document.shapes[name=forearmL].rounding 0.02");
 
             Assert.False(condition: result.IsError, userMessage: result.Output);
             Step(row: edited);
@@ -286,7 +286,7 @@ public sealed class WorldRowFieldEditLawTests {
         row.Server.EchoTap = echo => { if (echo.Rejected) { diag = echo.Message; } };
         var registry = BuildRegistry(row: row);
 
-        var appendResult = registry.Submit(line: """world.row.add creations moth document.palette {"color":"#112233"}""");
+        var appendResult = registry.Submit(line: """world.row.add creations figure document.palette {"color":"#112233"}""");
 
         Assert.False(
             condition: appendResult.IsError,
@@ -295,7 +295,7 @@ public sealed class WorldRowFieldEditLawTests {
 
         Step(row: row);
 
-        var palette = MothDocument(row: row).Palette!;
+        var palette = FigureDocument(row: row).Palette!;
 
         Assert.True(
             condition: (palette.Count == 3),
@@ -306,7 +306,7 @@ public sealed class WorldRowFieldEditLawTests {
             actual: palette[2].Color
         );
 
-        var afterResult = registry.Submit(line: """world.row.add creations moth document.shapes {"id":9,"type":"Sphere","position":[0,0,0],"rotation":[0,0,0,1],"scale":[0.2,0.2,0.2]} after=name=torso""");
+        var afterResult = registry.Submit(line: """world.row.add creations figure document.shapes {"id":9,"type":"Sphere","position":[0,0,0],"rotation":[0,0,0,1],"scale":[0.2,0.2,0.2]} after=name=torso""");
 
         Assert.False(
             condition: afterResult.IsError,
@@ -315,7 +315,7 @@ public sealed class WorldRowFieldEditLawTests {
 
         Step(row: row);
 
-        var shapes = MothDocument(row: row).Shapes!;
+        var shapes = FigureDocument(row: row).Shapes!;
 
         Assert.True(
             condition: (shapes.Count == 3),
@@ -349,13 +349,13 @@ public sealed class WorldRowFieldEditLawTests {
             json: "\"state.armRot\"",
             options: Puck.Assets.Documents.DocumentJsonOptions.Shared
         )!;
-        var moth = BuildMoth();
-        var submitted = (moth with {
-            Document = (moth.Document with { Shapes = [Torso(), (ForearmL() with { Rotation = bound })] }),
+        var figure = BuildFigure();
+        var submitted = (figure with {
+            Document = (figure.Document with { Shapes = [Torso(), (ForearmL() with { Rotation = bound })] }),
             HashRaw = null,
         });
         var definition = BuildDocument(
-            moth: BuildMoth(),
+            figure: BuildFigure(),
             state: [armRot]
         );
 
@@ -416,12 +416,12 @@ public sealed class WorldRowFieldEditLawTests {
     }
     [Fact]
     public void LiteralSet_AmbiguousSelector_RefusesByName() {
-        var duplicated = BuildMoth(shapes: [Torso(), ForearmL(), (ForearmL() with { Id = 2 })]);
+        var duplicated = BuildFigure(shapes: [Torso(), ForearmL(), (ForearmL() with { Id = 2 })]);
 
-        using var row = Build(moth: duplicated);
+        using var row = Build(figure: duplicated);
         var registry = BuildRegistry(row: row);
 
-        var result = registry.Submit(line: "world.row.set creations moth document.shapes[name=forearmL].rounding 0.02");
+        var result = registry.Submit(line: "world.row.set creations figure document.shapes[name=forearmL].rounding 0.02");
 
         Assert.True(condition: result.IsError);
         Assert.Contains(
@@ -435,7 +435,7 @@ public sealed class WorldRowFieldEditLawTests {
         using var row = Build();
         var registry = BuildRegistry(row: row);
 
-        var setResult = registry.Submit(line: "world.row.set creations moth document.shapes[name=forearmL].rounding 0.03");
+        var setResult = registry.Submit(line: "world.row.set creations figure document.shapes[name=forearmL].rounding 0.03");
 
         Assert.False(
             condition: setResult.IsError,
@@ -452,7 +452,7 @@ public sealed class WorldRowFieldEditLawTests {
         Assert.NotNull(@object: shape.Rounding);
         Assert.True(condition: (MathF.Abs(x: (shape.Rounding!.Value - 0.03f)) < 0.0001f));
 
-        var readResult = registry.Submit(line: "world.row creations moth document.shapes[name=forearmL].rounding");
+        var readResult = registry.Submit(line: "world.row creations figure document.shapes[name=forearmL].rounding");
 
         Assert.False(
             condition: readResult.IsError,
@@ -507,7 +507,7 @@ public sealed class WorldRowFieldEditLawTests {
         using var row = Build();
         var registry = BuildRegistry(row: row);
 
-        var badResult = registry.Submit(line: "world.row.set creations moth document.palette[specular=0.5].color \"#010203\"");
+        var badResult = registry.Submit(line: "world.row.set creations figure document.palette[specular=0.5].color \"#010203\"");
 
         Assert.True(condition: badResult.IsError);
         Assert.Contains(
@@ -521,7 +521,7 @@ public sealed class WorldRowFieldEditLawTests {
             comparisonType: StringComparison.Ordinal
         );
 
-        var goodResult = registry.Submit(line: "world.row.set creations moth document.palette[specular=0.1].color \"#010203\"");
+        var goodResult = registry.Submit(line: "world.row.set creations figure document.palette[specular=0.1].color \"#010203\"");
 
         Assert.False(
             condition: goodResult.IsError,
@@ -532,7 +532,7 @@ public sealed class WorldRowFieldEditLawTests {
 
         Assert.Equal(
             expected: "#010203",
-            actual: MothDocument(row: row).Palette![1].Color
+            actual: FigureDocument(row: row).Palette![1].Color
         );
     }
     [Fact]
@@ -543,8 +543,8 @@ public sealed class WorldRowFieldEditLawTests {
         row.Server.EchoTap = echo => { if (echo.Rejected) { diag = echo.Message; } };
 
         var registry = BuildRegistry(row: row);
-        var before = MothDocument(row: row);
-        var setResult = registry.Submit(line: "world.row.set creations moth document.shapes[name=forearmL].position \"state.nowhere\"");
+        var before = FigureDocument(row: row);
+        var setResult = registry.Submit(line: "world.row.set creations figure document.shapes[name=forearmL].position \"state.nowhere\"");
 
         Assert.False(
             condition: setResult.IsError,
@@ -566,7 +566,7 @@ public sealed class WorldRowFieldEditLawTests {
         );
         Assert.Same(
             expected: before,
-            actual: MothDocument(row: row)
+            actual: FigureDocument(row: row)
         );
     }
     [Fact]
@@ -580,7 +580,7 @@ public sealed class WorldRowFieldEditLawTests {
         row.Server.EchoTap = echo => { if (echo.Rejected) { diag = echo.Message; } };
 
         var registry = BuildRegistry(row: row);
-        var setResult = registry.Submit(line: "world.row.set creations moth document.shapes[name=forearmL].position \"state.armLift\"");
+        var setResult = registry.Submit(line: "world.row.set creations figure document.shapes[name=forearmL].position \"state.armLift\"");
 
         Assert.False(
             condition: setResult.IsError,
@@ -609,7 +609,7 @@ public sealed class WorldRowFieldEditLawTests {
             actual: shape.Position.Value
         );
 
-        var readResult = registry.Submit(line: "world.row creations moth document.shapes[name=forearmL].position");
+        var readResult = registry.Submit(line: "world.row creations figure document.shapes[name=forearmL].position");
 
         Assert.False(
             condition: readResult.IsError,
@@ -655,7 +655,7 @@ public sealed class WorldRowFieldEditLawTests {
         row.Server.EchoTap = echo => { if (echo.Rejected) { diag = echo.Message; } };
 
         var registry = BuildRegistry(row: row);
-        var setResult = registry.Submit(line: "world.row.set placements mothPlacement position \"state.armLift\"");
+        var setResult = registry.Submit(line: "world.row.set placements figurePlacement position \"state.armLift\"");
 
         Assert.False(
             condition: setResult.IsError,
@@ -666,7 +666,7 @@ public sealed class WorldRowFieldEditLawTests {
 
         Assert.Null(@object: diag);
 
-        var placement = row.Server.Definition.Placements.Single(predicate: static p => (p.Id == "mothPlacement"));
+        var placement = row.Server.Definition.Placements.Single(predicate: static p => (p.Id == "figurePlacement"));
 
         Assert.Equal(
             expected: "state.armLift",
@@ -682,7 +682,7 @@ public sealed class WorldRowFieldEditLawTests {
         );
 
         // Control: the identical field addressed with a plain literal drops the reference.
-        var controlResult = registry.Submit(line: "world.row.set placements mothPlacement position [1,2,3]");
+        var controlResult = registry.Submit(line: "world.row.set placements figurePlacement position [1,2,3]");
 
         Assert.False(
             condition: controlResult.IsError,
@@ -691,7 +691,7 @@ public sealed class WorldRowFieldEditLawTests {
 
         Step(row: row);
 
-        var literal = row.Server.Definition.Placements.Single(predicate: static p => (p.Id == "mothPlacement"));
+        var literal = row.Server.Definition.Placements.Single(predicate: static p => (p.Id == "figurePlacement"));
 
         Assert.Null(@object: literal.Position.Reference);
         Assert.Equal(
@@ -721,7 +721,7 @@ public sealed class WorldRowFieldEditLawTests {
         row.Server.EchoTap = echo => { if (echo.Rejected) { diag = echo.Message; } };
 
         var registry = BuildRegistry(row: row);
-        var setResult = registry.Submit(line: "world.row.set creations moth document.shapes[name=forearmL].rotation \"state.armRot\"");
+        var setResult = registry.Submit(line: "world.row.set creations figure document.shapes[name=forearmL].rotation \"state.armRot\"");
 
         Assert.False(
             condition: setResult.IsError,
@@ -747,7 +747,7 @@ public sealed class WorldRowFieldEditLawTests {
         );
 
         // Control: an unrelated edit to the same row re-canonicalizes it and the binding is still there.
-        var otherResult = registry.Submit(line: "world.row.set creations moth document.shapes[name=forearmL].rounding 0.02");
+        var otherResult = registry.Submit(line: "world.row.set creations figure document.shapes[name=forearmL].rounding 0.02");
 
         Assert.False(
             condition: otherResult.IsError,
@@ -770,34 +770,34 @@ public sealed class WorldRowFieldEditLawTests {
         using var row = Build();
         var registry = BuildRegistry(row: row);
 
-        var setResult = registry.Submit(line: "world.row.set creations moth document.shapes[name=forearmL].rounding 0.02");
+        var setResult = registry.Submit(line: "world.row.set creations figure document.shapes[name=forearmL].rounding 0.02");
 
         Assert.False(
             condition: setResult.IsError,
             userMessage: setResult.Output
         );
 
-        var addCollided = registry.Submit(line: """world.row.add creations moth document.palette {"color":"#112233"}""");
+        var addCollided = registry.Submit(line: """world.row.add creations figure document.palette {"color":"#112233"}""");
 
         Assert.True(condition: addCollided.IsError);
         Assert.Contains(
-            expectedSubstring: "row 'creations.moth' already has an edit buffered this tick",
+            expectedSubstring: "row 'creations.figure' already has an edit buffered this tick",
             actualString: addCollided.Output,
             comparisonType: StringComparison.Ordinal
         );
 
-        var removeCollided = registry.Submit(line: "world.row.remove creations moth document.shapes name=torso");
+        var removeCollided = registry.Submit(line: "world.row.remove creations figure document.shapes name=torso");
 
         Assert.True(condition: removeCollided.IsError);
         Assert.Contains(
-            expectedSubstring: "row 'creations.moth' already has an edit buffered this tick",
+            expectedSubstring: "row 'creations.figure' already has an edit buffered this tick",
             actualString: removeCollided.Output,
             comparisonType: StringComparison.Ordinal
         );
 
         Step(row: row);
 
-        var addResult = registry.Submit(line: """world.row.add creations moth document.palette {"color":"#112233"}""");
+        var addResult = registry.Submit(line: """world.row.add creations figure document.palette {"color":"#112233"}""");
 
         Assert.False(
             condition: addResult.IsError,
@@ -806,7 +806,7 @@ public sealed class WorldRowFieldEditLawTests {
 
         Step(row: row);
 
-        var removeResult = registry.Submit(line: "world.row.remove creations moth document.shapes name=torso");
+        var removeResult = registry.Submit(line: "world.row.remove creations figure document.shapes name=torso");
 
         Assert.False(
             condition: removeResult.IsError,
@@ -815,7 +815,7 @@ public sealed class WorldRowFieldEditLawTests {
 
         Step(row: row);
 
-        var document = MothDocument(row: row);
+        var document = FigureDocument(row: row);
 
         Assert.Equal(
             expected: 3,
@@ -829,25 +829,25 @@ public sealed class WorldRowFieldEditLawTests {
         using var row = Build();
         var registry = BuildRegistry(row: row);
 
-        var setResult = registry.Submit(line: "world.row.set creations moth document.shapes[name=forearmL].rounding 0.02");
+        var setResult = registry.Submit(line: "world.row.set creations figure document.shapes[name=forearmL].rounding 0.02");
 
         Assert.False(
             condition: setResult.IsError,
             userMessage: setResult.Output
         );
 
-        var collided = registry.Submit(line: "world.row.step creations.moth.document.shapes[name=forearmL].rounding 0.01");
+        var collided = registry.Submit(line: "world.row.step creations.figure.document.shapes[name=forearmL].rounding 0.01");
 
         Assert.True(condition: collided.IsError);
         Assert.Contains(
-            expectedSubstring: "row 'creations.moth' already has a step buffered this tick",
+            expectedSubstring: "row 'creations.figure' already has a step buffered this tick",
             actualString: collided.Output,
             comparisonType: StringComparison.Ordinal
         );
 
         Step(row: row);
 
-        var stepResult = registry.Submit(line: "world.row.step creations.moth.document.shapes[name=forearmL].rounding 0.01");
+        var stepResult = registry.Submit(line: "world.row.step creations.figure.document.shapes[name=forearmL].rounding 0.01");
 
         Assert.False(
             condition: stepResult.IsError,
@@ -868,7 +868,7 @@ public sealed class WorldRowFieldEditLawTests {
         using var row = Build();
         var registry = BuildRegistry(row: row);
 
-        var badResult = registry.Submit(line: "world.row.set creations moth document.shapes[name=bogus].rounding 0.02");
+        var badResult = registry.Submit(line: "world.row.set creations figure document.shapes[name=bogus].rounding 0.02");
 
         Assert.True(condition: badResult.IsError);
         Assert.Contains(
@@ -888,7 +888,7 @@ public sealed class WorldRowFieldEditLawTests {
         );
 
         // Control: the identical field addressed by its genuine name steps cleanly.
-        var goodResult = registry.Submit(line: "world.row.set creations moth document.shapes[name=forearmL].rounding 0.02");
+        var goodResult = registry.Submit(line: "world.row.set creations figure document.shapes[name=forearmL].rounding 0.02");
 
         Assert.False(
             condition: goodResult.IsError,
@@ -907,11 +907,11 @@ public sealed class WorldRowFieldEditLawTests {
         };
 
         var registry = BuildRegistry(row: row);
-        var before = MothDocument(row: row);
+        var before = FigureDocument(row: row);
 
         // 5 world units is well past this Cylinder's rounding ceiling (min(radius, height) = 1 at its authored
         // unit scale) — the SdfSolidGeometry validator's own refusal, not this door's.
-        var setResult = registry.Submit(line: "world.row.set creations moth document.shapes[name=forearmL].rounding 5");
+        var setResult = registry.Submit(line: "world.row.set creations figure document.shapes[name=forearmL].rounding 5");
 
         Assert.False(
             condition: setResult.IsError,
@@ -929,7 +929,7 @@ public sealed class WorldRowFieldEditLawTests {
         // The candidate never swapped in: the live document is the SAME object the pre-submit read saw.
         Assert.Same(
             expected: before,
-            actual: MothDocument(row: row)
+            actual: FigureDocument(row: row)
         );
     }
     [Fact]
@@ -937,7 +937,7 @@ public sealed class WorldRowFieldEditLawTests {
         using var row = Build();
         var registry = BuildRegistry(row: row);
 
-        var result = registry.Submit(line: "world.row creations moth document.shapes");
+        var result = registry.Submit(line: "world.row creations figure document.shapes");
 
         Assert.False(
             condition: result.IsError,
@@ -951,7 +951,7 @@ public sealed class WorldRowFieldEditLawTests {
             actual: lines.Length
         );
         Assert.Equal(
-            expected: "[world.row: creations moth.document.shapes: 2 element(s)]",
+            expected: "[world.row: creations figure.document.shapes: 2 element(s)]",
             actual: lines[0]
         );
         Assert.StartsWith(
@@ -978,7 +978,7 @@ public sealed class WorldRowFieldEditLawTests {
         using var row = Build();
         var registry = BuildRegistry(row: row);
 
-        var result = registry.Submit(line: "world.row creations moth document.shapes[name=forearmL]");
+        var result = registry.Submit(line: "world.row creations figure document.shapes[name=forearmL]");
 
         Assert.False(
             condition: result.IsError,
@@ -998,14 +998,14 @@ public sealed class WorldRowFieldEditLawTests {
         row.Server.EchoTap = echo => { if (echo.Rejected) { diag = echo.Message; } };
 
         var registry = BuildRegistry(row: row);
-        var result = registry.Submit(line: "world.row creations moth");
+        var result = registry.Submit(line: "world.row creations figure");
 
         Assert.False(
             condition: result.IsError,
             userMessage: result.Output
         );
         Assert.StartsWith(
-            expectedStartString: "[world.row: creations moth = {",
+            expectedStartString: "[world.row: creations figure = {",
             actualString: result.Output,
             comparisonType: StringComparison.Ordinal
         );
@@ -1016,14 +1016,14 @@ public sealed class WorldRowFieldEditLawTests {
         );
 
         // The digest stays readable by field path.
-        var hashResult = registry.Submit(line: "world.row creations moth hash");
+        var hashResult = registry.Submit(line: "world.row creations figure hash");
 
         Assert.False(
             condition: hashResult.IsError,
             userMessage: hashResult.Output
         );
         Assert.Contains(
-            expectedSubstring: $"\"{MothPrototype(row: row).Hash}\"",
+            expectedSubstring: $"\"{FigurePrototype(row: row).Hash}\"",
             actualString: hashResult.Output,
             comparisonType: StringComparison.Ordinal
         );
@@ -1052,7 +1052,7 @@ public sealed class WorldRowFieldEditLawTests {
 
         // Control: the same edited row carrying its pre-edit digest is refused at compose by the hash check.
         echoed["document"]!["shapes"]![1]!["rounding"] = 0.05;
-        echoed["hash"] = MothPrototype(row: row).Hash;
+        echoed["hash"] = FigurePrototype(row: row).Hash;
 
         var staleResult = registry.Submit(line: $"world.row.set creations {echoed.ToJsonString()}");
 
@@ -1079,7 +1079,7 @@ public sealed class WorldRowFieldEditLawTests {
         using var row = Build();
         var registry = BuildRegistry(row: row);
 
-        var result = registry.Submit(line: "world.row.remove creations moth document.shapes name=torso");
+        var result = registry.Submit(line: "world.row.remove creations figure document.shapes name=torso");
 
         Assert.False(
             condition: result.IsError,
@@ -1088,7 +1088,7 @@ public sealed class WorldRowFieldEditLawTests {
 
         Step(row: row);
 
-        var shapes = MothDocument(row: row).Shapes!;
+        var shapes = FigureDocument(row: row).Shapes!;
 
         Assert.Single(collection: shapes);
         Assert.Equal(
@@ -1101,10 +1101,10 @@ public sealed class WorldRowFieldEditLawTests {
         // world.row.step's delta needs an EXISTING leaf value to add to (world.row.set's literal form does not — see
         // WorldRowFieldPath.TrySetLeaf's remarks) — the shape authors a starting rounding rather than the null every
         // other law in this file starts from.
-        using var row = Build(moth: BuildMoth(shapes: [Torso(), ForearmL(rounding: 0.01f)]));
+        using var row = Build(figure: BuildFigure(shapes: [Torso(), ForearmL(rounding: 0.01f)]));
         var registry = BuildRegistry(row: row);
 
-        var result = registry.Submit(line: "world.row.step creations.moth.document.shapes[name=forearmL].rounding 0.04");
+        var result = registry.Submit(line: "world.row.step creations.figure.document.shapes[name=forearmL].rounding 0.04");
 
         Assert.False(
             condition: result.IsError,

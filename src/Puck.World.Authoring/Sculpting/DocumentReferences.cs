@@ -15,19 +15,19 @@ namespace Puck.World.Authoring.Sculpting;
 /// </summary>
 public static class DocumentReferences {
     /// <summary>Builds a <c>state.&lt;row&gt;[.&lt;key&gt;]</c> reference quaternion.</summary>
-    /// <param name="reference">The reference string (e.g. <c>state.mothRot.z180</c>).</param>
+    /// <param name="reference">The reference string (e.g. <c>state.bodyRot.z180</c>).</param>
     public static DocumentQuaternion Quaternion(string reference) => JsonSerializer.Deserialize<DocumentQuaternion>(
         json: JsonSerializer.Serialize(value: reference),
         options: CreationJsonContext.Document.Options
     )!;
     /// <summary>Builds a <c>state.&lt;row&gt;[.&lt;key&gt;]</c> reference scalar.</summary>
-    /// <param name="reference">The reference string (e.g. <c>state.mothTuning.strideThigh</c>).</param>
+    /// <param name="reference">The reference string (e.g. <c>state.bodyTuning.strideThigh</c>).</param>
     public static DocumentScalar Scalar(string reference) => JsonSerializer.Deserialize<DocumentScalar>(
         json: JsonSerializer.Serialize(value: reference),
         options: CreationJsonContext.Document.Options
     )!;
     /// <summary>Builds a <c>state.&lt;row&gt;[.&lt;key&gt;]</c> reference vector.</summary>
-    /// <param name="reference">The reference string (e.g. <c>state.mothJoints.waist</c>).</param>
+    /// <param name="reference">The reference string (e.g. <c>state.bodyJoints.waist</c>).</param>
     public static DocumentVector3 Vector3(string reference) => JsonSerializer.Deserialize<DocumentVector3>(
         json: JsonSerializer.Serialize(value: reference),
         options: CreationJsonContext.Document.Options

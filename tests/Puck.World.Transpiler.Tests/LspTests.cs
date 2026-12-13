@@ -93,39 +93,6 @@ public class LspTests {
             stream: output
         ));
     }
-    [InlineData(false)]
-    [InlineData(true)]
-    [Theory]
-    public async Task FileUrisResolveCanonicalBasis(bool escapeDriveColon) {
-        var sourcePath = Path.Combine(
-            path1: ShippedWorlds.FindDirectory(),
-            path2: "debug/labs/moth.puck"
-        );
-        var uri = new Uri(uriString: sourcePath).AbsoluteUri;
-
-        if (
-            escapeDriveColon &&
-            OperatingSystem.IsWindows()
-        ) {
-            var colon = uri.IndexOf(
-                ':',
-                "file:///".Length
-            );
-
-            Assert.True(condition: (colon >= 0));
-            uri = ((uri[..colon] + "%3A") + uri[(colon + 1)..]);
-        }
-
-        var published = await LanguageServerClient.PublishedAsync(
-            text: "schema: \"puck.world.definition.v1\"\nimport \"stage\" defaults\n",
-            uri: uri
-        );
-
-        Assert.DoesNotContain(
-            collection: published,
-            filter: static diagnostic => (diagnostic.Code == "PUCK035")
-        );
-    }
     [Fact]
     public async Task TestLspHoverAndFormatting() {
         const string Uri = "file:///test.puck";

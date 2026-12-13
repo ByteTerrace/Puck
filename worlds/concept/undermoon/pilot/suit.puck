@@ -1,14 +1,15 @@
 // Undermoon's pilot in her power suit: the standard's power suit (../../../standard/equipment/power-suit/) worn over the
-// gallery's pilot (../../../gallery/avatars/moth/suit-wearer.puck: her head, her blink and the surfaces of her skin, hair
-// and eyes), so she and the gallery's suited pilot are plainly of one family. The suit's set and colourway are
-// Undermoon's own (outfit.puck). It builds two creations of the one set:
+// standard's humanoid (../../../standard/avatar/humanoid/wearer.puck: its head, its blink and the surfaces of its skin,
+// hair and eyes) in the standard's appearance, so she and the standard's default character are plainly of one family.
+// The suit's set and colourway are Undermoon's own (outfit.puck). It builds two creations of the one set:
 //
 //   undermoon-pilot        the set with no back item, as she is before she finds the pack
 //   undermoon-pilot-pack   the same set wearing the jet pack, whose thrusters her look lights while she glides
 //
 // A document of prototypes and nothing else: no kit, rule, light, air or floor.
 import "../../../standard/equipment/power-suit/power-suit"
-import "../../../gallery/avatars/moth/suit-wearer" { mothSuitWearer }
+import "../../../standard/avatar/humanoid/appearance" { defaultAppearance }
+import "../../../standard/avatar/humanoid/wearer" { humanoidWearer }
 import "contract"
 import "outfit"
 
@@ -17,9 +18,11 @@ exports {
   reads [$"undermoon-pilot", $"undermoon-pilot-pack"]
 }
 
-// The wearer: the gallery's pilot, shaded in the cel look (pilot.puck's `pilotStyle` row holds it), with no worn
-// screens (Undermoon has no menu on her arm) and her form's mantle and turn-around seconds for her suit's rig.
-let undermoonWearer = mothSuitWearer(
+// The wearer: the standard's humanoid in the standard's appearance, shaded in the cel look (pilot.puck's `pilotStyle`
+// row holds it), with no worn screens (Undermoon has no menu on her arm) and her form's mantle and turn-around seconds
+// for her suit's rig.
+let undermoonWearer = humanoidWearer(
+  defaultAppearance,
   "state.pilotStyle",
   null,
   {

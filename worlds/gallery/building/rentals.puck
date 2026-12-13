@@ -720,7 +720,7 @@ function rentalHandheld(d) = $"rental-handheld-{d.id}"
 // Every device's handheld: a world's visitors' screen controls (root.puck's `galleryVisitorControls`) and a fixture
 // that stops the machines read them.
 let rentalHandhelds = map(rentalDevices, d => rentalHandheld(d))
-// A device's machine: every brick in the stalls plays the tetromino game and every advanced brick the moth's pip; their
+// A device's machine: every brick in the stalls plays the tetromino game and every advanced brick the pip; their
 // paths are this folder's, which `home` carries to the document that expands the module.
 function rentalMachine(d, home) = ((d.model == 0) ? brickMachine(
   rentalHandheld(d),

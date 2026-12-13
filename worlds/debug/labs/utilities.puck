@@ -4,7 +4,7 @@
 // `--world worlds/debug/labs/utilities.puck`; its `test` blocks run under
 // `puck test worlds/debug/labs/utilities.puck --reproduce`, each a fresh World.
 //
-// What it holds, the Moth on the stage's floor and three grids:
+// What it holds, the default character on the stage's floor and three grids:
 //
 //   - power: ports 1 to 4 in a line (links a, b, c) and ports 10 and 11 (link other), producers 1 (60) and 10 (80),
 //     consumers 2 (30), 4 (50) and 11 (70), shared by supply (shareSupply). Its links are switched (powerSwitch) and

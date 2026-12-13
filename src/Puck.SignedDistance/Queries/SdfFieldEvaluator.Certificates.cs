@@ -471,7 +471,7 @@ public sealed partial class SdfFieldEvaluator {
     // power has a unit component and a root >= One, so v >= max(q)-s, also for e=2's full-width norm.
     // Thus v >= (s/max(r))/sqrt(3)*|p| - s - E. The frame's uncullable interval walk proves intermediate
     // operations fit; outside that frame this certificate grants nothing. The numeric sign/range proof and the
-    // ratio-rounding envelope live in docs/rendering/sdf/handbook/queries-and-determinism.md.
+    // ratio-rounding envelope live in docs/rendering/sdf/queries-and-determinism.md.
     // Point-only: the sweep's candidate is |p - S| - r at a strand centre S and a radius r the formula or the search
     // picked. A centreline point is a convex combination of a, b and c, so it lies in the ball about the control points'
     // box centre C through the farthest of them, of radius R; a strand stands at most strandOffset off it, and r is at most

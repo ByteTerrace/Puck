@@ -1,5 +1,5 @@
-// The gallery's stewards: four of the Moth's crew (docs/game/art/moth-concept-pack, the owner's Arcade Flight Crew
-// sheet: Vector, Skylark, Bulwark and Forge) who stand on level 0 and, asked, give a visitor its normal size back. The
+// The gallery's stewards: four of the Arcade Flight Crew (docs/game/art/moth-concept-pack, the owner's Arcade Flight
+// Crew sheet: Vector, Skylark, Bulwark and Forge) who stand on level 0 and, asked, give a visitor its normal size back. The
 // owner's ruling: a visitor who leaves the toybox small has several ways back to its size, and any steward is one. Where
 // each stands is layout.puck's `stewardPlan`; why there, gallery.md's "Ways back to normal size".
 //
@@ -19,7 +19,7 @@ import "../../standard/contexts/conversation"
 import "../shapes"
 import "layout"
 
-// The crew, each a colourway of the suit the Moth's crew share (thick plates on a charcoal undersuit, ivory trim, a hood
+// The crew, each a colourway of the suit the crew share (thick plates on a charcoal undersuit, ivory trim, a hood
 // with round ear discs) and a build: `bulk` widens the torso, shoulders and arms, `bob` gives a bob of hair under the
 // hood and `beard` a beard. The names are what each slate is headed with.
 let stewardCrew = [

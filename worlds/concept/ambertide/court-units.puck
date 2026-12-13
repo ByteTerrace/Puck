@@ -7,7 +7,7 @@
 //   prototypes { tideUnitPrototypes() }
 //   looks: tideUnitLooks()
 //
-// The units are built in the language of the Moth's power suit (docs/game/art/moth-concept-pack): thick shell plates
+// The units are built in the language of the standard's power suit (docs/game/art/moth-concept-pack): thick shell plates
 // that sit on plates, over dark joints with room to bend, a visible pivot wherever something moves, paired vent slots,
 // and small lit lenses. Each wears the suit's hierarchy of colour in its own court's colours, never the suit's own: one
 // main colour on the big shells, the court's second colour on the secondary plates, dark joints, a small accent, and

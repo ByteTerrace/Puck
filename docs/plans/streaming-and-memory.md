@@ -974,7 +974,7 @@ Because physical relief depends on it, the backing lands before
 replacement peak (decision 3), so the copy is admitted, not hidden, and step
 3 claims only that growth stops. Both backends' mapped destinations are
 described in
-[the handbook](../rendering/sdf/handbook/frame-rendering.md#the-mesh-regions-mapped-backing);
+[the handbook](../rendering/sdf/mesh-baking-and-residency.md#the-mesh-regions-mapped-backing);
 page-only reservation, placement policy and physical compaction remain, and
 no device is hardware-qualified ([step 7](#step-7-the-backing)).
 
@@ -1448,7 +1448,7 @@ distinguish a hole in a buffer, a returned page and actual physical release.
 **Scope and remaining work.** Mapped destinations (`DirectXGpuMappedBuffer`,
 `VulkanGpuMappedBuffer`), `GpuBufferPages` leases, `GpuMemoryPool.Trim` and
 `GpuDeviceRetirement` live in
-[the handbook](../rendering/sdf/handbook/frame-rendering.md#the-mesh-regions-mapped-backing).
+[the handbook](../rendering/sdf/mesh-baking-and-residency.md#the-mesh-regions-mapped-backing).
 Reservation credit still counts the whole tile heap a new run opens (M2's
 page-only credit is not built), and nothing compacts physical pages. Every
 region is held to the storage view a kernel can size (`GpuRegion.MostBytes`,
@@ -1720,7 +1720,7 @@ of its bytes are empty. A renewed request during retirement takes a new
 generation after the unmap completes; it cannot resurrect the old ticket.
 
 `GpuMemoryPool` trims itself under pressure
-([the handbook](../rendering/sdf/handbook/frame-rendering.md#the-mesh-regions-mapped-backing)):
+([the handbook](../rendering/sdf/mesh-baking-and-residency.md#the-mesh-regions-mapped-backing)):
 its kept empty blocks are released, a block that empties when a pending unmap
 finishes is released too, since the trim request persists through the pending
 retirements, and a block the provisioning thread lands after the trim is
@@ -1794,7 +1794,7 @@ across worlds; those remain explicit costs of the chosen shader path.
 
 Page-only reservation and physical compaction are still **proposed** (mapped
 destinations and the retirement timeline live in
-[the handbook](../rendering/sdf/handbook/frame-rendering.md#the-mesh-regions-mapped-backing)),
+[the handbook](../rendering/sdf/mesh-baking-and-residency.md#the-mesh-regions-mapped-backing)),
 and no row is qualified on hardware yet. The reviewer checks the state machine
 before each remaining piece, and the implementation gets the GPU-lifetime review
 that [the hazards](../development/hazards.md#silent-invariants) requires.
@@ -1814,14 +1814,14 @@ that [the hazards](../development/hazards.md#silent-invariants) requires.
 ##### Implementation sequence and open readings
 
 Pieces 1 to 3 stand in the code, and
-[the handbook](../rendering/sdf/handbook/frame-rendering.md#the-mesh-regions-mapped-backing)
+[the handbook](../rendering/sdf/mesh-baking-and-residency.md#the-mesh-regions-mapped-backing)
 describes them. The laws behind them use modeled buffers and native-call
 recording: they prove call ordering, not driver execution or physical-page
 lifetime, which the hardware windows below qualify.
 
 **Vulkan's sparse destination draws on the RTX 4070 and is otherwise unqualified.**
 `VulkanGpuMappedBuffer` owns the sparse resource behind `IGpuMappedBuffer`.
-The [mapped backing](../rendering/sdf/handbook/frame-rendering.md#the-mesh-regions-mapped-backing)
+The [mapped backing](../rendering/sdf/mesh-baking-and-residency.md#the-mesh-regions-mapped-backing)
 orders page changes and holds uncertified retirements until teardown.
 The buffer reserves its address range out of the device's one sparse allowance
 (`VulkanLogicalDevice.TryReserveSparseAddress`), is refused where a storage
@@ -1941,7 +1941,7 @@ until the place's floors and lighting stand, and the same holds when a mesh
 cannot be derived at all.
 
 **What remains.**
-[The handbook](../rendering/sdf/handbook/frame-rendering.md#floors-eviction-and-one-placement-per-world)
+[The handbook](../rendering/sdf/mesh-baking-and-residency.md#floors-eviction-and-one-placement-per-world)
 describes the floor, the ladder past it, the one placement per world and the
 region's order of giving way. The compact vertex grid (`SdfMeshVertexGrid`) cuts a mesh's
 region words by about a seventh on paper; its reading belongs beside

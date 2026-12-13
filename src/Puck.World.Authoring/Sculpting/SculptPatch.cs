@@ -47,7 +47,7 @@ public sealed record SculptPatchTouchedRow(string Section, string? KeyField, str
 /// key in place (preserving its position) or appends a new one; every other member of the document, and every other
 /// row of the same array, is left byte-identical. <see cref="SetMember"/>/<see cref="RemoveMember"/> take a dotted
 /// path whose segments may carry ONE <c>[field=value]</c> selector each (e.g.
-/// <c>looks.rows[name=moth].motion.poses</c>) to descend through a keyed array without naming an index.
+/// <c>looks.rows[name=default-mech].motion.poses</c>) to descend through a keyed array without naming an index.
 /// <para>
 /// This type understands JSON only — no section is special-cased, and it never parses a
 /// <c>Puck.World.Schema.WorldDefinition</c> (that project cannot be referenced from here; see the remarks on

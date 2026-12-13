@@ -7,10 +7,11 @@ namespace Puck.Cli.Runs.Tests;
 
 /// <summary>
 /// CONTRACT UNDER TEST: <c>puck motion</c>'s pure parts. A scenario file parses strictly (an unknown member, a repeated
-/// name or a line that belongs to the verb is refused by name) and expands capture ranges; a plan pins every line and
-/// still to ticks that depend only on the scenarios and the start tick, in the order they run, toggling the suit only
-/// when a scenario's form differs; the sheet layout puts a camera's frames in order across bands; the transcript
-/// parsers read the lines the World writes; and the reproduce report counts pixels and names a pose mismatch.
+/// name or a line that belongs to the verb is refused by name), expands capture ranges, and gives every scenario the
+/// file's setup lines unless it names its own; a plan pins every line and still to ticks that depend only on the
+/// scenarios and the start tick, in the order they run, with each scenario's setup lines at its reset in the order
+/// written; the sheet layout puts a camera's frames in order across bands; the transcript parsers read the lines the
+/// World writes; and the reproduce report counts pixels and names a pose mismatch.
 /// </summary>
 public sealed class MotionLawTests {
     private const string Valid = """
@@ -19,10 +20,11 @@ public sealed class MotionLawTests {
           "layout": "motion",
           "settle": 20,
           "pose": [1, 0, 2, 90],
+          "setup": ["body.register form 1", "body.register pace 2"],
           "scenarios": [
-            { "name": "walk", "form": "suited", "steps": [ { "at": 2, "run": "body.fly 1 0 0 0 0 0 1" }, { "at": 0, "run": "body.press run 1 1" } ], "capture": [0, 4, { "from": 10, "to": 20, "step": 5 }] },
-            { "name": "pilot-jump", "form": "pilot", "settle": 12, "tail": 3, "spawn": "stage", "steps": [ { "at": 1, "run": "body.press jump 1 0.3" } ], "capture": [1, 9] },
-            { "name": "back-in", "form": "suited", "steps": [ { "at": 0, "run": "body.press suit 1 0.2" } ], "capture": [2] }
+            { "name": "walk", "steps": [ { "at": 2, "run": "body.fly 1 0 0 0 0 0 1" }, { "at": 0, "run": "body.press run 1 1" } ], "capture": [0, 4, { "from": 10, "to": 20, "step": 5 }] },
+            { "name": "hop", "settle": 12, "tail": 3, "spawn": "stage", "setup": ["body.register form 0"], "steps": [ { "at": 1, "run": "body.press jump 1 0.3" } ], "capture": [1, 9] },
+            { "name": "turn", "setup": [], "steps": [ { "at": 0, "run": "body.press turn 1 0.2" } ], "capture": [2] }
           ]
         }
         """;
@@ -44,7 +46,7 @@ public sealed class MotionLawTests {
         var set = Parse(json: Valid);
 
         Assert.Equal(expected: "motion", actual: set.Layout);
-        Assert.Equal(expected: ["walk", "pilot-jump", "back-in"], actual: set.Scenarios.Select(selector: static scenario => scenario.Name).ToArray());
+        Assert.Equal(expected: ["walk", "hop", "turn"], actual: set.Scenarios.Select(selector: static scenario => scenario.Name).ToArray());
 
         var walk = set.Scenarios[0];
 
@@ -54,21 +56,23 @@ public sealed class MotionLawTests {
         Assert.Equal(expected: "body.pose 1 0 2 90 0 0 0", actual: walk.Pose.ToConsoleLine());
         Assert.Equal(expected: 20, actual: walk.LastTick);
 
-        var jump = set.Scenarios[1];
+        var hop = set.Scenarios[1];
 
-        Assert.Equal(expected: MotionForm.Pilot, actual: jump.Form);
-        Assert.Equal(expected: 12, actual: jump.Settle);
-        Assert.Equal(expected: 3, actual: jump.Tail);
-        Assert.Equal(expected: "body.pose spawn:stage 0", actual: jump.Pose.ToConsoleLine());
-        Assert.Equal(expected: MotionForm.Pilot, actual: jump.EndForm);
+        Assert.Equal(expected: 12, actual: hop.Settle);
+        Assert.Equal(expected: 3, actual: hop.Tail);
+        Assert.Equal(expected: "body.pose spawn:stage 0", actual: hop.Pose.ToConsoleLine());
     }
+    // A scenario with no setup runs the file's, a scenario's own setup replaces the file's whole, an empty one runs no
+    // line, and a file with no setup gives its scenarios none.
     [Fact]
-    public void ASuitPressFlipsTheFormAScenarioEndsIn() {
+    public void AScenariosSetupReplacesTheFilesAndAScenarioWithoutOneRunsTheFiles() {
         var set = Parse(json: Valid);
 
-        Assert.Equal(expected: MotionForm.Pilot, actual: set.Scenarios[2].EndForm);
-        Assert.True(condition: MotionScenarioFile.TogglesSuit(line: " body.press suit 1 0.2 0"));
-        Assert.False(condition: MotionScenarioFile.TogglesSuit(line: "body.press suitcase"));
+        Assert.Equal(expected: ["body.register form 1", "body.register pace 2"], actual: set.Scenarios[0].Setup.ToArray());
+        Assert.Equal(expected: ["body.register form 0"], actual: set.Scenarios[1].Setup.ToArray());
+        Assert.Empty(collection: set.Scenarios[2].Setup);
+        Assert.Empty(collection: Parse(json: """{"schema":"puck.motion.scenarios.v1","scenarios":[{"name":"a","capture":[0]}]}""").Scenarios[0].Setup);
+        Assert.Equal(expected: ["body.register form 1"], actual: Parse(json: """{"schema":"puck.motion.scenarios.v1","scenarios":[{"name":"a","capture":[0],"setup":["  body.register form 1  "]}]}""").Scenarios[0].Setup.ToArray());
     }
     [InlineData("""{"schema":"puck.motion.scenarios.v1","scenarios":[{"name":"a","capture":[0],"colour":1}]}""", "no member 'colour'")]
     [InlineData("""{"schema":"puck.motion.scenarios.v2","scenarios":[]}""", "schema")]
@@ -79,7 +83,13 @@ public sealed class MotionLawTests {
     [InlineData("""{"schema":"puck.motion.scenarios.v1","scenarios":[{"name":"a","capture":[0],"steps":[{"at":0,"run":"world.screenshot x.png"}]}]}""", "not a single pinnable line")]
     [InlineData("""{"schema":"puck.motion.scenarios.v1","scenarios":[{"name":"a","capture":[0],"steps":[{"at":0,"run":"quit"}]}]}""", "not a single pinnable line")]
     [InlineData("""{"schema":"puck.motion.scenarios.v1","scenarios":[{"name":"a","capture":[{"from":9,"to":3,"step":1}]}]}""", "steps forward")]
-    [InlineData("""{"schema":"puck.motion.scenarios.v1","scenarios":[{"name":"a","capture":[0],"form":"mech"}]}""", "\"suited\" or \"pilot\"")]
+    [InlineData("""{"schema":"puck.motion.scenarios.v1","scenarios":[{"name":"a","capture":[0],"form":"walker"}]}""", "no member 'form'")]
+    [InlineData("""{"schema":"puck.motion.scenarios.v1","form":"walker","scenarios":[{"name":"a","capture":[0]}]}""", "the file has no member 'form'")]
+    [InlineData("""{"schema":"puck.motion.scenarios.v1","setup":"body.register form 1","scenarios":[{"name":"a","capture":[0]}]}""", "the file's setup is an array of console lines")]
+    [InlineData("""{"schema":"puck.motion.scenarios.v1","scenarios":[{"name":"a","capture":[0],"setup":{"run":"body.register form 1"}}]}""", "scenario 'a''s setup is an array of console lines")]
+    [InlineData("""{"schema":"puck.motion.scenarios.v1","scenarios":[{"name":"a","capture":[0],"setup":[1]}]}""", "scenario 'a''s setup is an array of console lines")]
+    [InlineData("""{"schema":"puck.motion.scenarios.v1","scenarios":[{"name":"a","capture":[0],"setup":["world.wait 1"]}]}""", "setup line 'world.wait 1' is not a single pinnable line")]
+    [InlineData("""{"schema":"puck.motion.scenarios.v1","setup":["body.register form 1","quit"],"scenarios":[{"name":"a","capture":[0]}]}""", "setup line 'quit' is not a single pinnable line")]
     [InlineData("""{"schema":"puck.motion.scenarios.v1","scenarios":[{"name":"a","capture":[0],"pose":[0,0,0,0],"spawn":"stage"}]}""", "replaces pose")]
     [InlineData("not json", "not JSON")]
     [Theory]
@@ -110,19 +120,26 @@ public sealed class MotionLawTests {
 
         var atZero = walk.Lines.Where(predicate: line => (line.Tick == walk.ZeroTick)).Select(selector: static line => line.Line).ToArray();
 
-        Assert.Equal(actual: atZero, expected: ["body.rig 0", "body.press run 1 1", "body.where 0", "body.rig 0", "world.contacts 1", "world.view.camera", "world.screenshot D:/out/walk/raw/t0000.png slots"]);
+        Assert.Equal(actual: atZero, expected: ["body.press run 1 1", "body.where 0", "body.rig 0", "world.contacts 1", "world.view.camera", "world.screenshot D:/out/walk/raw/t0000.png slots"]);
     }
+    // The setup lines run once the reset's stop and pose have, SetupTick ticks after the reset and before tick 0, in the
+    // order the file writes them, and they are the only lines pinned to that tick.
     [Fact]
-    public void APlanPressesTheSuitOnlyWhereTheFormChanges() {
+    public void APlanPinsEachScenariosSetupAfterItsResetInTheOrderWritten() {
         var set = Parse(json: Valid);
         var plan = MotionPlan.Build(selected: set.Scenarios, set: set, startTick: 500UL, stillsRoot: "D:/out");
 
-        string[] Presses(MotionPlannedScenario scenario) => [.. scenario.Lines.Where(predicate: static line => MotionScenarioFile.TogglesSuit(line: line.Line)).Select(selector: static line => line.Line)];
+        foreach (var scenario in plan.Scenarios) {
+            var setupTick = (scenario.ResetTick + ((ulong)MotionPlan.SetupTick));
+            var reset = scenario.Lines.Where(predicate: line => (line.Tick == scenario.ResetTick)).Select(selector: static line => line.Line).ToArray();
 
-        Assert.Empty(collection: Presses(scenario: plan.Scenarios[0]));
-        Assert.Equal(expected: ["body.press suit 1 0.2 0"], actual: Presses(scenario: plan.Scenarios[1]));
-        // The third scenario starts suited after the second ended a pilot, and presses once more of its own.
-        Assert.Equal(expected: ["body.press suit 1 0.2 0", "body.press suit 1 0.2"], actual: Presses(scenario: plan.Scenarios[2]));
+            Assert.True(condition: (setupTick < scenario.ZeroTick));
+            Assert.Equal(expected: ["body.stop 0", scenario.Scenario.Pose.ToConsoleLine()], actual: reset[^2..]);
+            Assert.Equal(expected: scenario.Scenario.Setup.ToArray(), actual: scenario.Lines.Where(predicate: line => (line.Tick == setupTick)).Select(selector: static line => line.Line).ToArray());
+        }
+
+        Assert.Equal(expected: ["body.register form 1", "body.register pace 2"], actual: plan.Scenarios[0].Lines.Where(predicate: line => (line.Tick == (plan.Scenarios[0].ResetTick + ((ulong)MotionPlan.SetupTick)))).Select(selector: static line => line.Line).ToArray());
+        Assert.DoesNotContain(collection: plan.Scenarios[2].Lines, filter: static line => line.Line.StartsWith(comparisonType: StringComparison.Ordinal, value: "body.register "));
     }
     [Fact]
     public void TheArmingLinesAreSingleLineWorldAtScriptsWithOffsetsFromTheirStart() {
@@ -173,7 +190,7 @@ public sealed class MotionLawTests {
     }
     [Fact]
     public void ABodyRigReadGivesTheSpeedAndEachFootsPlantState() {
-        const string Answer = "[body.rig: body:0 creation=moth speed=2.50 drivers=1 driver:pace phase=0.00 weight=1.00 effector:foot-left weight=1.00 planted=yes target=(1.00, 0.00, -2.00) align=1.00 normal=(0.00, 0.97, 0.26) effector:foot-right weight=0.50 planted=stepping target=none align=0.00 normal=(0.00, 1.00, 0.00)]";
+        const string Answer = "[body.rig: body:0 creation=walker speed=2.50 drivers=1 driver:pace phase=0.00 weight=1.00 effector:foot-left weight=1.00 planted=yes target=(1.00, 0.00, -2.00) align=1.00 normal=(0.00, 0.97, 0.26) effector:foot-right weight=0.50 planted=stepping target=none align=0.00 normal=(0.00, 1.00, 0.00)]";
 
         Assert.True(condition: MotionRig.TryParse(answer: Answer, reading: out var rig));
         Assert.Equal(expected: 2.5d, actual: rig.Speed);
@@ -272,8 +289,6 @@ public sealed class MotionLawTests {
         Assert.True(condition: MotionTranscript.TryParseReadBack(line: "[world.at: tick 812 pending 0 ran 0]", tick: out var tick));
         Assert.Equal(actual: tick, expected: 812UL);
         Assert.False(condition: MotionTranscript.TryParseReadBack(line: "[world.at: armed 3 line(s) at ticks 1..2 (now tick 0)]", tick: out _));
-        Assert.Equal(expected: "moth-pilot", actual: MotionTranscript.CreationOf(answer: "[body.rig: body:0 creation=moth-pilot speed=0.00]"));
-        Assert.Null(@object: MotionTranscript.CreationOf(answer: "[body.rig: a procedural catalog rig]"));
     }
     [Fact]
     public void AReproduceReportNamesAPoseMismatchAndCountsPixelsPerStill() {

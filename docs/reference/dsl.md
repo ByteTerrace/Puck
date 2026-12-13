@@ -1,5 +1,7 @@
 # Puck DSL and document transpilation
 
+For naming, declaration order and a runnable example, see [Writing `.puck` files](../../worlds/README.md).
+
 The `.puck` authoring language's core, with no knowledge of any particular document schema. It turns source text
 into a syntax tree, formats it, resolves its imports, and reports diagnostics against source spans. What the tree
 means is defined by its document vocabulary: `Puck.World.Transpiler` is the one that lowers it to

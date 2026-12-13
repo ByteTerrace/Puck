@@ -1,0 +1,103 @@
+// The default character's forms: what the standard player module (../../player/player.puck) reads of it. A module
+// library: it hands its importers lets and emits no document. Its unsuited form is the humanoid's
+// (../humanoid/unsuited.puck), and it owns three power suits (built in character.puck), each named by the kit and look
+// rows it wears, its capsule, its pace and the actions it grants. The register `suit` holds what the body wears: 0 the
+// unsuited form, 1 the mech suit it is born in, 2 the scout suit, 3 the bell suit.
+//
+// What each form grants:
+//
+//   unsuited     sprint, a 3.7 m/s jump (a fit adult's standing jump, 0.56 m), the mantle to 1.5 m, the climb, a swim,
+//                lock and strafe
+//   mech suit    sprint, a 5.1 m/s jump and an air jump the heel jets push, the back pods' dash and jetpack (whose
+//                flight turns the jump into thrust), the mantle to 1.9 m, the climb, a swim, lock and strafe
+//   scout suit   sprint at a quicker pace, a 6 m/s jump with no air jump, a shorter dash, the mantle to 2.2 m, a
+//                faster climb, a swim, lock and strafe: no jetpack, so its pods and heel jets stay dark
+//   bell suit    the mech suit's actions, flown on one central bell jetpack and its round heel nozzles
+
+import "../../player/player"
+import "../../player/actions"
+import "../humanoid/unsuited" { unsuitedHeight, unsuitedRadius, unsuitedWornScreen }
+import "../humanoid/wearer" { humanoidSuitCamera, humanoidSuitWornScreen }
+
+// How long every form's mantle takes, seconds: the move's own length, and the span its rigs' mantle move layer plays
+// the catch, pull, tuck and step out over.
+let defaultMantleSeconds = 0.3
+
+// Every form's turn-around: a tenth of a second's skid, then a spin onto the push in a little more, so the body
+// reverses on the spot. `defaultTurnSeconds` is the whole move, the span its rigs' turn move layer plays the plant,
+// spin and push away over.
+let defaultTurnSkid = 0.1
+let defaultTurnSpin = 0.13
+let defaultTurnSeconds = defaultTurnSkid + defaultTurnSpin
+let defaultTurnAround = turnAroundAction(skid: defaultTurnSkid, spin: defaultTurnSpin)
+
+let defaultUnsuitedForm = playerForm(
+  name: "unsuited",
+  kit: "unsuited",
+  look: "default-unsuited",
+  height: unsuitedHeight,
+  radius: unsuitedRadius,
+  value: 0,
+  speed: 5,
+  wornScreen: unsuitedWornScreen,
+  actions: [
+    sprintAction()
+    defaultTurnAround
+    jumpAction(speed: 3.7)
+    mantleAction(height: 1.5, depth: 0.4, seconds: defaultMantleSeconds)
+    climbAction()
+    swimAction(equilibriumOffset: 1, settleRate: 2.5, speed: 2.5)
+    lockAction()
+    strafeAction()
+  ]
+)
+
+let defaultMechSuit = playerForm(
+  name: "mech",
+  kit: "walker",
+  look: "default-mech",
+  height: 2.06,
+  radius: 0.35,
+  value: 1,
+  speed: 5,
+  camera: humanoidSuitCamera,
+  wornScreen: humanoidSuitWornScreen,
+  actions: [
+    sprintAction()
+    defaultTurnAround
+    jumpAction(speed: 5.1, airJumps: 1, when: [notFlying])
+    dashAction(speed: 15, duration: 0.2, cooldown: 0.8)
+    mantleAction(height: 1.9, seconds: defaultMantleSeconds, when: [notFlying])
+    jetpackAction(speed: 10)
+    climbAction()
+    swimAction(equilibriumOffset: 1.25, settleRate: 2.5, speed: 2.5)
+    lockAction()
+    strafeAction()
+  ]
+)
+
+let defaultScoutSuit = playerForm(
+  name: "scout",
+  kit: "scout",
+  look: "default-scout",
+  height: 2.06,
+  radius: 0.35,
+  value: 2,
+  speed: 5.5,
+  camera: humanoidSuitCamera,
+  wornScreen: humanoidSuitWornScreen,
+  actions: [
+    sprintAction()
+    defaultTurnAround
+    jumpAction(speed: 6)
+    dashAction(speed: 12, duration: 0.15, cooldown: 0.6)
+    mantleAction(height: 2.2, seconds: defaultMantleSeconds)
+    climbAction(speed: 2.8)
+    swimAction(equilibriumOffset: 1.25, settleRate: 2.5, speed: 3)
+    lockAction()
+    strafeAction()
+  ]
+)
+
+// The bell suit grants what the mech suit does; only what it wears differs.
+let defaultBellSuit = defaultMechSuit with { name: "bell", kit: "bell", look: "default-bell", value: 3 }

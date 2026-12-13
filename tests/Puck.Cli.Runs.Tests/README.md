@@ -9,11 +9,13 @@ Reports require explicit detail keys and pass detail labels.
 Quarantined: the laws that read the canary corpus, the release profile or the verdict worlds (the shipped-corpus
 laws of the canary and release-profile classes) live in `experimental/tests/Puck.Cli.Runs.Tests/` beside those files.
 
-`MotionClearanceLawTests` resolve the debug world's own motion cameras on the CPU and hold the studio's open floor clear
-and a camera in a wall or behind a pole named. `MotionLawTests`, `MotionCollectorLawTests` and `MotionCommandLawTests` hold `puck motion`'s CPU parts: the scenario
-file's strict parse and the shipped file's validity, the plan's ticks and the order of its lines, the sheet layout, the
-transcript parsers, what the collector makes of a World's lines (each failure named) and the manifest and reproduce
-reports. The verb's World run needs a GPU.
+`MotionLawTests`, `MotionCollectorLawTests` and `MotionCommandLawTests` hold `puck motion`'s CPU parts: the scenario
+file's strict parse and its setup lines, the plan's ticks and the order of its lines, the sheet layout, the transcript
+parsers, what the collector makes of a World's lines (each failure named), the manifest and reproduce reports, and the
+refusals the verb answers before it boots a World. The verb's World run needs a GPU. No law here reads a world package
+under `worlds/` or the scenario files beside them.
+
+`SweepWorldLawTests` holds that a sweep's World launch starts no child when it cannot open that child's logs.
 
 `WorldArtifactBuildLawTests` count builds of the stored `Puck.World` artifact over small git checkouts of their own,
 with a counting builder in place of `dotnet build`. Two resolutions of an unchanged tree build once, and concurrent

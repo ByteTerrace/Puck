@@ -10,7 +10,7 @@ import "items/legs/round-nozzles"
 import "items/back/swept-wings"
 import "items/back/bell"
 
-// Swept moth-wing pods on the back, heel thrusters on the legs.
+// Swept wing pods on the back, heel thrusters on the legs.
 let sweptWingSet = {
   head: sweptVisor
   chest: tieredPauldrons

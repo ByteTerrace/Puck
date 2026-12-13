@@ -5,7 +5,7 @@ schema: "puck.world.definition.v1"
 documentId: "pair"
 
 let cast = {
-  name: "moth"
+  name: "walker"
   forms [
     { value: 1, actions [{ name: "jetpack" }, { name: "dash" }] }
     { value: 2, actions [{ name: "dash" }] }

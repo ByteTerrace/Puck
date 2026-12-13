@@ -12,8 +12,8 @@ namespace Puck.World;
 /// <param name="Leave">What plays as the look stops being worn, or <see langword="null"/> for an instant end. While it
 /// plays, the outgoing form is drawn beside the incoming one.</param>
 /// <param name="Switches">The effects that replace <paramref name="Arrive"/> and <paramref name="Leave"/> for a switch
-/// with one particular look (a suit shed piece by piece when the next form is another suit, dissolved when it is the bare
-/// body), or <see langword="null"/> for none.</param>
+/// with one particular look (one form shed piece by piece when the next is of its own family, dissolved when it is not),
+/// or <see langword="null"/> for none.</param>
 /// <param name="Detach">What plays as a piece comes off by its lane while the look is worn (a creation shape's piece with a
 /// lane), outside any form change: played in pieces on that piece and what hangs from it. <see langword="null"/> takes the
 /// piece off at once.</param>

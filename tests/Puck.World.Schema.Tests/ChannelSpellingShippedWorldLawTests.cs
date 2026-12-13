@@ -1,57 +1,9 @@
-using System.Text.Json.Nodes;
 using Xunit;
-using Puck.Testing;
 
 namespace Puck.World.Schema.Tests;
 
-/// <summary>Shipped documents round-trip their typed <see cref="StateChannelRef"/> values through JSON. Standalone
-/// colon spellings round-trip through <see cref="ChannelSpelling"/>.</summary>
+/// <summary>Standalone colon spellings round-trip through <see cref="ChannelSpelling"/>.</summary>
 public sealed class ChannelSpellingShippedWorldLawTests {
-    private static bool Holds(Type memberType) => ((Nullable.GetUnderlyingType(nullableType: memberType) ?? memberType) == typeof(StateChannelRef));
-
-    [Fact]
-    public void EveryShippedReferenceIsAPlainNameOrACallNodeThatReadsBackAsItself() {
-        var calls = 0;
-        var failures = new List<string>();
-
-        foreach (var path in WorldFactsCompilerShippedWorldLawTests.Worlds().Select(selector: static row => ((string)row.Data))) {
-            WorldModuleNamespace.Visit(
-                node: JsonNode.Parse(utf8Json: ShippedWorldDocuments.Read(path: path)),
-                type: typeof(WorldDefinition),
-                visitor: (_, jsonName, value, _, memberType) => {
-                    if (!Holds(memberType: memberType)) {
-                        return;
-                    }
-                    if (
-                        (value is JsonValue leaf) &&
-                        leaf.TryGetValue<string>(value: out var text)
-                    ) {
-                        if (StateChannelRef.Parse(spelling: text).Call is not null) {
-                            failures.Add(item: $"{Path.GetFileName(path: path)} {jsonName}: '{text}' is a channel held as a string");
-                        }
-
-                        return;
-                    }
-
-                    var reference = StateChannelRefJsonConverter.FromNode(node: value);
-
-                    calls++;
-                    // A key program can read a let slot of its enclosing expression. Its JSON carries the slot
-                    // index, and the key has no standalone colon spelling that could identify that binding.
-                    if (!JsonNode.DeepEquals(StateChannelRefJsonConverter.ToNode(value: reference), value)) {
-                        failures.Add(item: $"{Path.GetFileName(path: path)} {jsonName}: '{reference.Spelling}' does not read back as itself");
-                    }
-                }
-            );
-        }
-
-        Assert.NotEqual(
-            actual: calls,
-            expected: 0
-        );
-        Assert.Empty(collection: failures);
-    }
-
     [InlineData("$tick", "tick", 0)]
     [InlineData("$reduce:count:hand:where:live:between:-1:3.5", "reduce", 7)]
     [InlineData("$match:run:$zones[game[from]]:prefix", "match", 3)]

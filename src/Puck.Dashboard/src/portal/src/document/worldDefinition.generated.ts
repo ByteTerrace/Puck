@@ -5224,7 +5224,7 @@ export type ShapePanelDocument = {
    */
   inset: number;
   /**
-   * How far the panel's own face sits from the plate's face along Face, in creation units, exact whatever the Inset. Positive recesses it: the eroded copy is composed with Subtraction so its near face becomes the recess floor exactly Depth below the plate's face — the floor and walls shade with Material, the subtraction-shades-with-the-subtrahend convention the Moth's hood opening rides. Negative raises the panel proud by |Depth| instead: the copy is composed with Union, its far face standing |Depth| past the plate's own and its back end buried inside the plate. Finite; refused by name past ±2·h′, the eroded copy's own full extent along Face — deeper, a recess carves an enclosed void and a raise floats detached, both silent no-ops on the surface. See Resolve for the offset each case translates the copy by.
+   * How far the panel's own face sits from the plate's face along Face, in creation units, exact whatever the Inset. Positive recesses it: the eroded copy is composed with Subtraction so its near face becomes the recess floor exactly Depth below the plate's face — the floor and walls shade with Material, the subtraction-shades-with-the-subtrahend convention a power suit's hood opening rides. Negative raises the panel proud by |Depth| instead: the copy is composed with Union, its far face standing |Depth| past the plate's own and its back end buried inside the plate. Finite; refused by name past ±2·h′, the eroded copy's own full extent along Face — deeper, a recess carves an enclosed void and a raise floats detached, both silent no-ops on the surface. See Resolve for the offset each case translates the copy by.
    */
   depth: number;
   /**
@@ -9935,7 +9935,7 @@ export type WorldFormTransition = {
    */
   leave?: WorldFormEffect | null;
   /**
-   * The effects that replace Arrive and Leave for a switch with one particular look (a suit shed piece by piece when the next form is another suit, dissolved when it is the bare body), or null for none.
+   * The effects that replace Arrive and Leave for a switch with one particular look (one form shed piece by piece when the next is of its own family, dissolved when it is not), or null for none.
    */
   switches?: (WorldFormSwitch | null)[] | null;
   /**

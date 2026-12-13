@@ -22,7 +22,7 @@ The owner wants the whole campaign, built to the highest performance and quality
    - Move the hand-written rules in `SdfFieldEvaluator.Bounds.cs` onto `SdfFormula`'s `FixedInterval` lowering (which the blends already read) where enclosures stay as tight, and widen affine coverage (superellipsoid power, render-only warps) where counts pay.
    - Make the wide lattice noise wide: the wide carrier's `WideFbm3` (`SdfFieldEvaluator.Wide.cs`) still evaluates `Pcg3dLatticeNoise.Fbm3` once a lane, so foot probes and CPU bake and audit lattice fills that reach a relief still pay a per-lane loop. The wide dual carrier (`TryWideGradient`) stands.
    - Explore degree-2 jets (`MonogenicAlgebra`, `x³ = 0`) for bake simplification/detail curvature and dual walks for physics/motion/effector Jacobians when profiles show differencing costs.
-4. **Certified skipping and sparse final lattice:** extend the field levels' certified skipping (`TryCertified` in `SdfMeshPathBake.FieldLevels.cs`) to the main bake's refinement and crossing stages with per-vertex field certification, and finish the sparse adaptive final lattice: region cells measure in two rounds ([the handbook](../rendering/sdf/handbook/frame-rendering.md#a-region-cell-in-two-rounds)), and the rest of the dense fine-sample work is listed under [the sparse final lattice](#the-sparse-final-lattice).
+4. **Certified skipping and sparse final lattice:** extend the field levels' certified skipping (`TryCertified` in `SdfMeshPathBake.FieldLevels.cs`) to the main bake's refinement and crossing stages with per-vertex field certification, and finish the sparse adaptive final lattice: region cells measure in two rounds ([the handbook](../rendering/sdf/mesh-baking-and-residency.md#a-region-cell-in-two-rounds)), and the rest of the dense fine-sample work is listed under [the sparse final lattice](#the-sparse-final-lattice).
 5. **GPU crossing search and contour (after CPU-stage attribution):** move crossing choice and contouring onto the GPU if CPU stage seconds remain dominant, keeping the CPU mesher as the oracle. (Per-brick GPU tape pruning stays deferred unless per-group GPU-time readings put `mapCore` back on the critical path.)
 6. **Authored field functions.** Build a lab for author-written field functions with derivative bounds certifying safe stepping and skip spheres. Use `FixedDual<FixedInterval>` from `Puck.Maths` for interval derivatives. A certificate requires bounded value and slope enclosures.
 7. **Wide march bounds (conditional):** only if live `world.counters sdf.regions` / `sdf.point` readings show marches still dominate presentation queries.
@@ -30,7 +30,7 @@ The owner wants the whole campaign, built to the highest performance and quality
 ## The sparse final lattice
 
 A region cell's two rounds (`SdfSampledLattice.RefineNear`,
-[the handbook](../rendering/sdf/handbook/frame-rendering.md#a-region-cell-in-two-rounds))
+[the handbook](../rendering/sdf/mesh-baking-and-residency.md#a-region-cell-in-two-rounds))
 measure only the sub-cells the surface can enter. These still measure work in
 proportion to volume, and each is a candidate for the same test:
 

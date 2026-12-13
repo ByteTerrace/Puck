@@ -1,15 +1,15 @@
-// The menu's lab: the Moth, her menu on its worn screen and her companion, on the basis's floor under a clear day,
+// The menu's lab: the default character, its menu on its worn screen and its companion, on the basis's floor under a clear day,
 // booted alone so a change to the menu, its worn screen, its pages, the companion roster or a companion's creation bakes
 // and settles in a fraction of the debug world's time (AGENTS.md, the labs ruling). Boot it with
 // `--world worlds/debug/labs/menu.puck`; the seat starts a few steps from the stage's centre, facing it.
 //
 // What it holds, and nothing else:
 //
-//   - the Moth (../avatars/moth/moth.puck), whose stage basis brings her menu (../../standard/menu.puck), its worn
-//     screen on her gauntlets (../../standard/worn-screen.puck) and her companion roster
-//     (../../standard/companion-roster.puck, with ../../standard/companions/kinds.puck's kinds), so she starts keeping Mintstitch
-//     and Tangerine with Mintstitch active;
-//   - her companion (../../standard/companion.puck), wearing whichever kind is active.
+//   - the default character (../../standard/avatar/default/character.puck), whose stage basis brings its menu
+//     (../../standard/menu.puck), its worn screen on its gauntlets (../../standard/worn-screen.puck) and its companion
+//     roster (../../standard/companion-roster.puck, with ../../standard/companions/kinds.puck's kinds), so it starts
+//     keeping Mintstitch and Tangerine with Mintstitch active;
+//   - its companion (../../standard/companion.puck), wearing whichever kind is active.
 //
 // To work it: I, Escape or the pad's Menu button opens the menu and closes it (the View page's West on a pad), so does
 // Backspace while it is open. Standing still she raises her left forearm and the camera focuses in (the focused read);
@@ -32,7 +32,7 @@ import "../../standard/companion"
 
 metadata {
   title: "Menu lab"
-  description: "The Moth's menu on its worn screen, its companions page and her companion, on a small floor."
+  description: "The default character's menu on its worn screen, its companions page and its companion, on a small floor."
 }
 
 // The hook's arrival, facing the stage (yaw 0 faces -Z), where the seats boot too.

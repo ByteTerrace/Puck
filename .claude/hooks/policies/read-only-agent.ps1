@@ -35,7 +35,9 @@ $script:ReadOnlyGitVerbs = @(
 
 # Reads the agent types whose definitions deny them both editors, from the definitions beside this hook.
 function Get-ReadOnlyAgentTypes {
-    if ($null -ne $script:ReadOnlyAgentTypes) { return $script:ReadOnlyAgentTypes }
+    # The leading comma returns the set itself: PowerShell unrolls a returned collection, and an empty one would
+    # reach the caller as $null.
+    if ($null -ne $script:ReadOnlyAgentTypes) { return ,$script:ReadOnlyAgentTypes }
     $types = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $directory = Join-Path $PSScriptRoot '../../agents'
     if (Test-Path -LiteralPath $directory -PathType Container) {
@@ -56,7 +58,7 @@ function Get-ReadOnlyAgentTypes {
         }
     }
     $script:ReadOnlyAgentTypes = $types
-    return $types
+    return ,$types
 }
 
 # True when a resolved path lies where a read-only agent may write: a scratch directory, the temp directory or the

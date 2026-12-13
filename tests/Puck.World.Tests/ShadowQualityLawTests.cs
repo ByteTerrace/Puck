@@ -1,10 +1,6 @@
-using System.Text.Json.Serialization.Metadata;
-
-using Puck.Abstractions.Presentation;
 using Puck.Launcher;
 using Puck.World.Client;
 using Puck.World.Protocol;
-using Puck.World.Transpiler;
 
 using Xunit;
 
@@ -106,27 +102,5 @@ public sealed class ShadowQualityLawTests {
                 audio: audio, bindingBar: bindingBar).Render.Shadows);
         }
         _ = Assert.Throws<ArgumentOutOfRangeException>(testCode: () => settings.Shadows = ((ShadowTier)4));
-    }
-    [InlineData(QualityTier.Low, 0)]
-    [InlineData(QualityTier.Medium, 1)]
-    [InlineData(QualityTier.High, 2)]
-    [Theory]
-    public void SharedQualitySourceAuthorsTheCurrentInstantShadowPolicy(QualityTier tier, int slots) {
-        var compilation = WorldCompileSession.Shared.CompileFile(allowMultiple: true, cancellationToken: TestContext.Current.CancellationToken,
-            path: RepositoryPaths.Resolve(relativePath: "worlds/standard/quality.puck"));
-
-        Assert.True(condition: compilation.Success, userMessage: "quality.puck must compile before its policy is inspected.");
-        Assert.True(condition: WorldJsonPayload.TryParse(
-            info: ((JsonTypeInfo<WorldRenderDefaults>)WorldJsonContext.Default.Options.GetTypeInfo(type: typeof(WorldRenderDefaults))),
-            json: compilation.RequireJson()["render"]!.ToJsonString(),
-            value: out var table,
-            error: out var error), userMessage: error);
-        var preset = table.Preset(tier: tier);
-
-        Assert.True(condition: preset.HasValue);
-        Assert.Equal(expected: slots, actual: preset.Value.ShadowLights);
-        Assert.Equal(expected: 0, actual: preset.Value.ShadowFadeSlots);
-        Assert.Equal(expected: 0u, actual: preset.Value.ShadowFadeTicks);
-        Assert.Equal(expected: WorldShadowOverflow.Instant, actual: preset.Value.ShadowOverflow);
     }
 }

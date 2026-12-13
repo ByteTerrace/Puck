@@ -9,7 +9,7 @@ namespace Puck.World.Transpiler.Tests;
 /// wherever one exists: a <c>.world.json</c> file beside that source is never read in its place, and one standing
 /// alone is read.</summary>
 public class CanonicalBasisTests {
-    private const string Root = """{ "schema": "puck.world.definition.v1", "imports": [{ "document": "avatars/moth", "defaults": true }], "documentId": "courtyard" }""";
+    private const string Root = """{ "schema": "puck.world.definition.v1", "imports": [{ "document": "avatars/walker", "defaults": true }], "documentId": "courtyard" }""";
 
     private static JsonObject Compose(string rootPath) {
         Assert.True(
@@ -33,12 +33,12 @@ public class CanonicalBasisTests {
         File.WriteAllText(
             contents: """
                 schema: "puck.world.definition.v1"
-                documentId: "moth"
+                documentId: "walker"
                 metadata { title: "From source" }
                 """,
             path: Path.Combine(
                 path1: avatars,
-                path2: "moth.puck"
+                path2: "walker.puck"
             )
         );
 
@@ -50,7 +50,7 @@ public class CanonicalBasisTests {
             contents: """{ "schema": "puck.world.definition.v1", "documentId": "stale", "stale": true }""",
             path: Path.Combine(
                 path1: avatars,
-                path2: "moth.world.json"
+                path2: "walker.world.json"
             )
         );
 
@@ -71,10 +71,10 @@ public class CanonicalBasisTests {
         var avatars = Directory.CreateDirectory(path: directory.PathOf(name: "avatars")).FullName;
 
         File.WriteAllText(
-            contents: """{ "schema": "puck.world.definition.v1", "documentId": "moth", "authored": true }""",
+            contents: """{ "schema": "puck.world.definition.v1", "documentId": "walker", "authored": true }""",
             path: Path.Combine(
                 path1: avatars,
-                path2: "moth.world.json"
+                path2: "walker.world.json"
             )
         );
 
@@ -87,12 +87,12 @@ public class CanonicalBasisTests {
         Assert.False(condition: WorldCompileSession.Shared.TryCompose(
             composed: out _,
             reason: out var reason,
-            rootBytes: Encoding.UTF8.GetBytes(s: """{ "schema": "puck.world.definition.v1", "imports": [{ "document": "avatars/moth.world.json", "defaults": true }] }"""),
+            rootBytes: Encoding.UTF8.GetBytes(s: """{ "schema": "puck.world.definition.v1", "imports": [{ "document": "avatars/walker.world.json", "defaults": true }] }"""),
             rootResolvedPath: directory.PathOf(name: "courtyard.world.json")
         ));
         Assert.Contains(
             actualString: reason,
-            expectedSubstring: "'avatars/moth.world.json' names a file; a document reference names the document ('avatars/moth')"
+            expectedSubstring: "'avatars/walker.world.json' names a file; a document reference names the document ('avatars/walker')"
         );
     }
 }

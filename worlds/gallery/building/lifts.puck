@@ -85,7 +85,7 @@ let liftCells = 72
 let liftCars = length(galleryLifts)
 // Button reach boxes in each car, six side by side before its back rail: floors 0 to 3, door open and door close, each
 // button drawn at its cell's centre. A cell is given in the car's own frame (x across the cab, z toward its back), where
-// the Moth's body can stand between -0.93 and 0.93; the outer two reach to the walls. Each landing's CALL plate reach is
+// the default character's body can stand between -0.93 and 0.93; the outer two reach to the walls. Each landing's CALL plate reach is
 // its control point's (layout.puck's galleryLiftLandings).
 let carPadHi = 0.95
 let carPadPitch = (1.9 / 6)
@@ -305,7 +305,7 @@ template galleryLifts(frame) {
   let shellPlain = shellPlainIn(frame)
 
   prototypes {
-    // The car's platform: what the Moth stands on, attached solid to the car's body.
+    // The car's platform: what a body stands on, attached solid to the car's body.
     prototype "lift-platform" {
       document {
         name: "lift-platform"

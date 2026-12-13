@@ -1,6 +1,6 @@
 # Puck.World.Transpiler.Tests
 
-This xUnit v3 suite targets `net11.0` and checks the `.puck` world vocabulary pipeline. Parser, lowering, emitter, formatter, decompiler, linter, diagnostics, LSP, lambda, machine, shape, sugar, source-position, and round-trip tests cover canonical source fidelity and compiled world output; shipped-world tests compare committed sources with their generated JSON. A build-only CLI dependency generates those documents before the tests run; see [generated assets](../../build/README.md).
+This xUnit v3 suite targets `net11.0` and checks the `.puck` world vocabulary pipeline. Parser, lowering, emitter, formatter, decompiler, linter, diagnostics, LSP, lambda, machine, shape, sugar, source-position, and round-trip tests cover canonical source fidelity and compiled world output. No law here reads a world package under `worlds/`: those worlds prove themselves with their own `test` blocks.
 
 `ModuleExpansionTests` covers typed source modules, aliased and nested `use` expansion, export requirements,
 recursive namespace rewriting, collision refusals, bounded recursion, source origins, and formatter preservation.
@@ -41,15 +41,15 @@ usage linting and refusal of malformed operands.
 
 `ProjectionLawTests` is the projection law: compile, print, compile again and
 the two documents are equal; format, compile and the document is unchanged. It
-runs over every shipped `.puck` source and over `ConstructCorpus`, one generated
+runs over `ConstructCorpus`, one generated
 source per construct `ConstructRegistry` reads out of the registries themselves
 — the polymorphic `$type` tables in `Puck.State`, `ExpressionComparisons`'
 comparison operators — so a construct the
 generator does not cover, or one the printer cannot reproduce, fails under its
 own name.
 
-`SyntaxRewriterLawTests` is the rewrite law over `Puck.Transpiler.Rewriting`: over every shipped source and every
-registered construct, printing the identity rewrite's tree equals printing the unrewritten one, so a descent arm
+`SyntaxRewriterLawTests` is the rewrite law over `Puck.Transpiler.Rewriting`: over every registered construct,
+printing the identity rewrite's tree equals printing the unrewritten one, so a descent arm
 that drops a node's trivia or a child fails there; and the descent is walked over an instance of every concrete
 syntax node type, so a node kind with no arm fails under its own name. (The comparison is print against print, not
 print against the source: the construct corpus is authored with four-space indentation, and the point is to isolate
@@ -68,8 +68,7 @@ clean, `Lower` when the diagnostics matter too, `Parse` for the tree alone, and 
 decompile-and-recompile law. A refusal is a `Refusal` row — body, code, and a needle whose line the diagnostic must
 name — that holds the code to exactly one report at that line (`Alone` further holds it to be the source's only error),
 added to its file's table and held by `WorldSources.AssertRefused` (compile) or `AssertRefusedBy` (parse), so a
-failure names the case. Every committed source compiles once per run through `ShippedWorlds.Compile`. Drive the
-language server through `LanguageServerClient`, which frames with the product's own `LspFraming` and returns
+failure names the case. Drive the language server through `LanguageServerClient`, which frames with the product's own `LspFraming` and returns
 everything the server wrote; `MarkedSource` reads a `|` in a source as the cursor.
 
 ## Verification

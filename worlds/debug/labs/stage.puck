@@ -1,5 +1,5 @@
 // The labs' stage: the gallery set (../../gallery/set.puck: its bodies, gravity, collision, pacing, sun, sky and air) on an
-// 18 m inspection floor, seating the Moth (../../gallery/player.puck), with the inspection cameras round the stage's
+// 18 m inspection floor, seating the default character (../../gallery/player.puck), with the inspection cameras round the stage's
 // centre and the seats
 // booting there, at the `stage` spawn point. A lab built on it seats her and overrides what it needs by id: its own
 // light, air, draw distance or floor; a lab that seats another character builds on the set instead. A lab that declares

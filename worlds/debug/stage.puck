@@ -35,7 +35,7 @@ function tileRing(prefix, centre, y, radius, target) = map(
 )
 
 // Eight cameras round the jetpack alone, framed on her hovering 2 m above the hero spawn (body.pose 48 2 -48 0 0 0 in
-// flight mode, then view.isolate moth pod* nozzle*): rear, rear-low, top, below, both sides, the body-facing front and a
+// flight mode, then view.isolate default-mech pod* nozzle*): rear, rear-low, top, below, both sides, the body-facing front and a
 // rear three-quarter.
 let podsCameras = [
   tileCamera("pods-rear", [48, 3.12, -45.4], [48, 3.12, -47.8])

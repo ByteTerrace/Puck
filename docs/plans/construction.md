@@ -35,7 +35,8 @@ a neutral engine default.
   correct contact is measured on the world's own route, under the quiet lease.
 - **A lab first.** `worlds/debug/labs/construction.puck` holds one diggable
   wall, one snap-in plug, a module kit on a grid, and routes either side. The
-  Moth plays it. What the lab writes by hand moves into the standard.
+  default character plays it. What the lab writes by hand moves into the
+  standard.
 
 ## What is settled
 

@@ -25,8 +25,7 @@ needs, so a suite below the server or the client can link the part it uses:
 | | `CreationFixtures.Emission.cs`: the stamp pool and its worst-case probe | the client |
 | `StateFixtures` | `StateFixtures.cs`: slot rows and cells | the document model |
 | | `StateFixtures.Server.cs`: arena transforms and live reads | the server |
-| `AuthoredGameFixtures` | `AuthoredGameFixtures.cs`: a shipped game's state program | the transpiler |
-| | `AuthoredGameFixtures.Load.cs`: loading and composing a shipped world | the transpiler and machine host |
+| `AuthoredGameFixtures` | `AuthoredGameFixtures.cs`: the repository root a law reads its committed `tests/` fixtures from | nothing |
 | | `AuthoredGameFixtures.Server.cs`: a population for identity checks | the server |
 | `CompiledWorldFixtures` | `CompiledWorldFixtures.cs`: the compiled-world fixture document | the document model |
 | | `CompiledWorldFixtures.Compile.cs`: compiling and booting it | the transpiler and machine host |
@@ -49,17 +48,11 @@ Use the smallest fixture that exercises the behavior under test:
 
 - `Fixtures.BuildDocument` supplies a compiler-maintained world for engine laws.
   `FreshServer` validates its serialized document and owns a fresh server and
-  scratch directory for every case.
-- `AuthoredGameFixtures` loads a shipped game's state, rules, patterns,
-  and tables into that minimal world. A poker hand must not build the Nexus
-  navigation graph or simulate unrelated creatures.
+  scratch directory for every case. No fixture reads a world package under
+  `worlds/`: those worlds prove themselves with their own `test` blocks.
 - A deterministic run several laws read is computed once and shared as its
-  immutable results, never as a live server.
-- Composition checks load the complete Nexus once. Placement-identity checks
-  retain its complete placement order and kit assignments, but use one-cell
-  navigation domains because they do not advance the simulation.
-  `AuthoredGameFixtures.Load` loads each shipped or fixture world once per run;
-  derive from the shared definition with `with`, never mutate it.
+  immutable results, never as a live server; derive from a shared definition
+  with `with`, never mutate it.
 
 Build a law's raw material from the shared fixtures rather than a private
 copy: `CreationFixtures` for creation documents, prototypes, and both emission

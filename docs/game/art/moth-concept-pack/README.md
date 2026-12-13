@@ -1,9 +1,8 @@
 # Moth concept pack
 
-These images are the visual standard for the Moth, the gallery's avatar. Her suits are the
-standard's [power suit](../../../../worlds/standard/equipment/README.md) worn over her, built in
-[suits.puck](../../../../worlds/gallery/avatars/moth/suits.puck), and her unsuited form is
-[body.puck](../../../../worlds/gallery/avatars/moth/body.puck) ([the studio guide](../../../../worlds/gallery/avatars/moth/moth.md)).
+These images are the visual standard for the standard's default character. Its suits are the standard's [power suit](../../../../worlds/standard/equipment/README.md) worn over the humanoid, built in
+[character.puck](../../../../worlds/standard/avatar/default/character.puck), and its unsuited form is
+[unsuited.puck](../../../../worlds/standard/avatar/humanoid/unsuited.puck) ([the avatar kit's guide](../../../../worlds/standard/avatar/README.md)).
 They show her in two forms. Suited, she wears a mech suit of thick layered
 plates over charcoal joints, with heavy shoulders, gauntlets and boots and a
 jetpack on her back. Off-suit, she is the 1.68 m woman inside it.
@@ -71,5 +70,5 @@ The owner source and the owner's feedback take precedence over every generated
 image, which are concept interpretations rather than orthographic blueprints.
 Small perspective differences do not authorize new parts. For implementation
 priorities, see the [hero brief](../armored-chibi-hero-brief.md); the
-[studio guide](../../../../worlds/gallery/avatars/moth/moth.md) covers the current
+[avatar kit's guide](../../../../worlds/standard/avatar/README.md) covers the current
 model, its controls and live editing.

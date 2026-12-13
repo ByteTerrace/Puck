@@ -415,7 +415,7 @@ public sealed class PagedInputBindings : IInputBindings, IChordEdgeSource, IInpu
     // view, and the command-row transition edges (releases of broken armed rows first, then fresh completions).
     // Returns whether a row that fired on this signal counts signalModifierIndex among its members — only then does
     // the chord own the signal, so the source's own page binding does not also resolve (the most specific match
-    // wins: LT+RB recenters, it does not also jetpack).
+    // wins: a chord's command runs, and the page's own binding for that source does not).
     //
     // Membership is the whole test, and it is exact: CompiledBindingProfile.Completes only demands that the down set
     // equal the row's members, so a modifier RELEASE can leave a SHORTER row exactly satisfied ([left, right] breaks,

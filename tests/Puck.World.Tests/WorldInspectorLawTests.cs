@@ -89,10 +89,10 @@ public sealed class WorldInspectorLawTests {
         var hit = new SdfPickResult(Request: 1, X: 1, Y: 1, Width: 4, Height: 4, Identity: 0x40000001, Distance: 4, Material: 0,
             Program: new SdfProgramBuilder().Build(), MeshRevision: 0, Map: maps.Snapshot(pool: []));
         string[] diagnostics = [
-            $"[world.reload: {Root}/moth.puck(41,17): error PUCK012: the member 'wingspan' is not a member of prototype 'moth'; the prototype's members are body, wings, antennae, palette and rig]",
-            $"[world.reload: cannot read {Root}/moth.puck: The process cannot access the file '{Root}/moth.puck' because it is being used by another process.]",
+            $"[world.reload: {Root}/body.puck(41,17): error PUCK012: the member 'wingspan' is not a member of prototype 'body'; the prototype's members are body, wings, antennae, palette and rig]",
+            $"[world.reload: cannot read {Root}/body.puck: The process cannot access the file '{Root}/body.puck' because it is being used by another process.]",
         ];
-        string[] leads = ["reload=moth.puck(41,17): error PUCK012", "reload=moth.puck: cannot read moth.puck: The process"];
+        string[] leads = ["reload=body.puck(41,17): error PUCK012", "reload=body.puck: cannot read body.puck: The process"];
         var text = new WorldInspectorText();
 
         for (var index = 0; (index < diagnostics.Length); index++) {

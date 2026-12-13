@@ -1,0 +1,55 @@
+// The standard's default character: the humanoid (../humanoid/) in the standard's appearance, owning three power suits
+// built from the standard's equipment kit (../../equipment/power-suit/), the character a world seats until a player
+// makes one of their own. A library: pass `defaultAvatar` to the standard player module, which expands
+// `defaultCharacterCreations` for it.
+//
+// Its suits:
+//
+//   default-mech    the swept-wing set in lavender and ivory, the suit it is born in
+//   default-scout   the same set in bone and teal with no back item, so its clean back plates show
+//   default-bell    the bell set in lavender and ivory: a round helmet, stepped chest plates and one central bell pack
+//
+// Each may be worn at runtime in either of the standard's colourways (`suitColourway` 1 lavender and ivory, 2 bone and
+// teal), and the unsuited form changes to and from a suit in motes, the suits to and from each other plate by plate.
+import "../../equipment/power-suit/colourways"
+import "../../equipment/power-suit/sets"
+import "../../form-transition"
+import "../humanoid/appearance" { defaultAppearance }
+import "../humanoid/humanoid"
+import "contract"
+
+let defaultCharacter = {
+  name: "default"
+  appearance: defaultAppearance
+  unsuited: defaultUnsuitedForm
+  suits [
+    { form: defaultMechSuit, set: sweptWingSet, colourway: lavenderIvoryColourway }
+    {
+      form: defaultScoutSuit
+      set: sweptWingSet with { back: null }
+      colourway: boneTealColourway
+      transition {
+        arrive: formMaterialize()
+        leave: formDissolve()
+        switches [
+          { look: defaultMechSuit.look, arrive: formAssemble(), leave: formShed() }
+          { look: defaultBellSuit.look, arrive: formAssemble(), leave: formShed() }
+        ]
+      }
+    }
+    { form: defaultBellSuit, set: bellSet, colourway: lavenderIvoryColourway }
+  ]
+  worn: defaultMechSuit.value
+  colourways [
+    { value: 1, name: "lavender", colourway: lavenderIvoryColourway }
+    { value: 2, name: "bone-teal", colourway: boneTealColourway }
+  ]
+  moves { mantleSeconds: defaultMantleSeconds, turnSeconds: defaultTurnSeconds }
+}
+
+// Its creations, given the kinds of companion the player's menu offers.
+template defaultCharacterCreations(companions) {
+  humanoidCreations(defaultCharacter, companions)
+}
+
+let defaultAvatar = humanoidAvatar(defaultCharacter, defaultCharacterCreations)

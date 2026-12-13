@@ -331,7 +331,7 @@ then the bake stages whose arrays no owner claims.
   or a capture option, comparing two stills against a noise floor measured
   from repeat captures and reporting the regions beyond it, reusing the
   tick-exact motion comparison's tolerance
-  ([procedure](../../.claude/skills/puck-world/references/running.md#tick-exact-debug-capture)).
+  ([procedure](../../.claude/skills/world-operator/references/captures-and-scripts.md#tick-exact-debug-capture)).
 
 ## Open questions
 

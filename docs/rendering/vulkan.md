@@ -1,398 +1,469 @@
-# Vulkan backend substrate
+# Vulkan backend
 
-Puck.Vulkan provides a self-contained Vulkan layer for the Puck engine. It
-loads the native Vulkan loader, mirrors the structures it needs, and exposes
-small interface-driven APIs so the renderer is built and tested against seams
-rather than raw `vkXxx` calls.
+Vulkan is Puck's cross-platform GPU backend, driving Windows, Linux, and any other platform with a Vulkan 1.3 loader. Together with the [Direct3D 12 backend](directx.md), it implements the neutral GPU contracts in `Puck.Abstractions` so worlds, shaders, and the SDF renderer run identically across operating systems without depending on Vulkan-specific types.
 
-It carries **no windowing and no shader compilation**: native window handles arrive as
-`NativeSurfaceBinding`/`NativeDisplayKind` from `Puck.Abstractions`, and compiled SPIR-V arrives
-as `ShaderStageInfo` from `Puck.Shaders`. This library consumes those and talks to the GPU.
+Where `Puck.DirectX` leans on CsWin32 to generate COM bindings, `Puck.Vulkan` takes a deliberate "from scratch" philosophy: **no binding generator, no third-party Vulkan wrapper, and no hard dependency on `Puck.Platform`**. Every Vulkan structure is hand-mirrored against `vulkan_core.h`, every function pointer is resolved dynamically into compact command tables, and every subsystem sits behind a small C# interface so the renderer can be tested without touching a physical driver.
 
-Unmanaged marshaling memory comes through an injected `IAllocator` (`Puck.Abstractions`): the native
-API classes take it via constructor, so this library has **no hard dependency on a concrete allocator
-or on `Puck.Platform`**. The composition root binds the concrete (e.g. `services.AddPuckAllocator()`).
+This guide explains how `Puck.Vulkan` and `Puck.Vulkan.Presentation` work from the native loader all the way up to swap-chain presentation, sparse virtual memory, ray queries, and GPU fault forensics.
 
-```text
-namespaces  Puck.Vulkan (+ .Bindings, .Interop, .Interfaces, .Apis, .Factories, .Messages)
-target      net11.0
-deps        Puck.Abstractions (display / surface kinds, IAllocator), Puck.Shaders (shader stage info)
+## Architecture at a glance
+
+Puck divides its Vulkan implementation across two projects that mirror the Direct3D 12 split:
+
+- **`Puck.Vulkan`** (`ByteTerrace.Puck.Vulkan`) is the low-level GPU substrate. It resolves the platform Vulkan loader, mirrors native structs, manages device memory arenas, sparse buffers, descriptor pools, render passes, pipelines, ray-tracing acceleration structures, timestamps, and queue submission. It carries **no windowing** (native window handles arrive as `NativeSurfaceBinding` and `NativeDisplayKind` from `Puck.Abstractions`) and **no shader compilation** (compiled SPIR-V arrives as `ShaderStageInfo` from `Puck.Shaders`). Unmanaged marshalling memory comes through an injected `IAllocator`, keeping `Puck.Vulkan` completely independent of `Puck.Platform`.
+- **`Puck.Vulkan.Presentation`** connects that substrate to a host window or headless runner. It owns `VulkanRenderer` (the backend's `IGpuDeviceContext`), `VulkanHeadlessDevice`, `SurfaceCompositor`, `VulkanSurfacePresenter`, command-buffer recording for the swap chain, and dependency-injection registration (`AddVulkanPresenter`). Like its Direct3D 12 counterpart, it carries no shaders of its own—it leases `Puck.Shaders`'s precompiled `SurfaceEncoder` from `GpuPassPipelineCache`.
+
+```mermaid
+flowchart TD
+    Host["Puck.Launcher / Puck.Cli.Worlds"]
+    Abstractions["Puck.Abstractions (neutral GPU contracts)"]
+    Shaders["Puck.Shaders (SPIR-V, SurfaceEncoder)"]
+    Pres["Puck.Vulkan.Presentation (renderer, presenter)"]
+    Substrate["Puck.Vulkan (loader, arenas, VulkanGpu*)"]
+    Loader["Native Vulkan loader (vulkan-1 / libvulkan)"]
+
+    Host --> Abstractions
+    Host --> Pres
+    Pres --> Abstractions
+    Pres --> Shaders
+    Pres --> Substrate
+    Substrate --> Abstractions
+    Substrate --> Shaders
+    Substrate --> Loader
 ```
 
-> **Everything in this library is public by design.** It is the engine's low-level GPU
-> substrate; visibility is intentionally wide so higher layers and tests can reach the
-> unsafe plumbing. Do not "tidy up" by reducing accessibility. Every public type and member
-> is XML-documented and validated against the official Vulkan specification.
+| Property | `Puck.Vulkan` | `Puck.Vulkan.Presentation` |
+|---|---|---|
+| **Target framework** | `net11.0` (`x64`, `AllowUnsafeBlocks`, `IsAotCompatible`) | `net11.0` (`x64`, `AllowUnsafeBlocks`, `IsAotCompatible`) |
+| **Project references** | `Puck.Abstractions`, `Puck.Shaders` | `Puck.Assets`, `Puck.Hosting`, `Puck.Shaders`, `Puck.Vulkan` |
+| **Platform dependency** | None (uses injected `IAllocator`) | None directly (`Puck.Hosting` provides host wiring) |
 
-## Key features
+### The six-layer structure of `Puck.Vulkan`
 
-- *No binding generator, no wrapper library:* the loader is resolved and every struct is
-  mirrored by hand against the Vulkan spec, behind small, interface-driven APIs.
-- *A resilient frame loop:* `VulkanFramePresenter.Present` turns swapchain lifecycle codes
-  (`SuboptimalKhr`, `ErrorOutOfDateKhr`, not-ready) into an actionable outcome enum instead of
-  exceptions, and only (re)records a frame's command buffer after its in-flight fence proves
-  prior work retired.
-- *Scored physical-device selection:* `VulkanPhysicalDeviceSelector` keeps only devices that
-  expose both a graphics- and a present-capable queue family, then scores discrete over
-  integrated over virtual over CPU.
-- *Injected allocation, no hard `Puck.Platform` dependency:* unmanaged marshaling memory comes
-  through an injected `IAllocator`, so this library has no dependency on a concrete allocator
-  or platform implementation.
+Think of `Puck.Vulkan` as a six-layer stack—raw C-compatible data at the bottom, owning handles and factories at the top—plus the backend-neutral `VulkanGpu*` adapters sitting at the project root:
+
+| Folder | Namespace | Prefix | Responsibility |
+|---|---|---|---|
+| `Bindings/` | `Puck.Vulkan.Bindings` | `Vk*` | 121 blittable, ABI-faithful mirrors of `vulkan_core.h` structs and enums (`VkResult`, `VkImageCreateInfo`, `VkPhysicalDeviceType`, …). |
+| `Messages/` | `Puck.Vulkan.Messages` | `Vulkan*` | Immutable `readonly record struct` parameter and result bundles (`Vulkan*Request`, `Vulkan*Result`, `VulkanBufferHandles`, barrier structs). |
+| `Interfaces/` | `Puck.Vulkan.Interfaces` | `IVulkan*` | Dependency-injection and mocking seams (`IVulkan*Api`, `IVulkan*Factory`, `IVulkanDeviceContext`, `IVulkanFramePresenter`). |
+| `Apis/` | `Puck.Vulkan` (and `Puck.Vulkan.Apis` for `VulkanSwapchainSupportApi`) | `VulkanNative*Api` | Thin wrappers invoking `vk*` function pointers through command tables, grouped by concern. |
+| `Factories/` | `Puck.Vulkan.Factories` | `Vulkan*Factory` | Orchestrate one or more APIs to turn typed request messages into owning `Interop` handles. |
+| `Interop/` | `Puck.Vulkan.Interop` | `Vulkan*` | `IDisposable` native handle owners (`VulkanInstance`, `VulkanLogicalDevice`, `VulkanSwapchain`, `VulkanPipelineCache`), loader/command tables, and fault diagnostics. |
+| Project root | `Puck.Vulkan` | `VulkanGpu*`, `Vulkan*` | Implementations of `Puck.Abstractions` contracts (`IGpuRecorder`, `IGpuBindings`, `IGpuBufferFactory`, `IGpuPipelineFactory`, `IGpuQueueSubmitter`, `IGpuAccelerationStructures`, `IGpuTimestampFactory`) plus helpers (`VulkanFramePresenter`, `VulkanPhysicalDeviceSelector`, `VulkanMemoryArena`, `VulkanShaderCapabilities`). |
+
+Every major resource follows the same factory pipeline:
+
+```text
+IVulkan{Thing}Factory.Create(request)
+  -- drives --> IVulkan{Thing}Api (vkXxx)
+  -- returns -> Vulkan{Thing} (IDisposable)
+```
+
+> [!NOTE]
+> **Wide public visibility is intentional.** Almost every type in `Puck.Vulkan` is `public` by design so higher layers, diagnostics tools, and unit laws can reach the low-level plumbing directly. Every public type and member carries XML documentation validated against the official Vulkan specification; only a few internal batching/timeline mechanics stay `internal`.
 
 ---
 
-## Structure
+## Quick start: strict bootstrap order
 
-The library is six cooperating layers, one per folder. Read them as a stack: **Bindings**
-at the bottom (raw data), **Factories** plus the frame presenter at the top (the entry
-points you call into).
+Vulkan requires you to bring objects up in an explicit dependency order and tear them down in the exact reverse order. Assuming your factories are wired up via dependency injection, here is the full sequence from an empty process to a presentation-ready pipeline:
 
-| Folder | Prefix | What lives here |
-|--------|--------|-----------------|
-| `Bindings/` | `Vk*` | Blittable, P/Invoke-shaped mirrors of Vulkan structs & enums (`VkResult`, `VkImageCreateInfo`, `VkPhysicalDeviceType`, …). |
-| `Messages/` | `Vulkan*Request` / `…Result` | `readonly record struct` parameter / return bundles for factory & API calls. |
-| `Interfaces/` | `IVulkan*Api`, `IVulkan*Factory` | The contracts—the dependency-injection / mocking seam. |
-| `Apis/` | `VulkanNative*Api` | Thin implementations that call the native `vkXxx` entry points through the instance or device command table, grouped by concern. |
-| `Factories/` | `Vulkan*Factory` | Build `Interop` objects from request **Messages** by driving the **Apis**. |
-| `Interop/` | `Vulkan*` | `IDisposable` wrappers that **own a native handle** (`VulkanInstance`, `VulkanLogicalDevice`, `VulkanSwapchain`, …), the command tables, and the loader. |
+```csharp
+using Puck.Abstractions.Gpu;
+using Puck.Abstractions.Windowing;
+using Puck.Vulkan;
+using Puck.Vulkan.Bindings;
+using Puck.Vulkan.Interop;
 
-### The factory pattern
+// 1. Instance: enables OS surface extensions and optional validation.
+VulkanInstance instance = instanceFactory.Create(
+    applicationName: "Puck.World",
+    displayKind: NativeDisplayKind.Win32,
+    validation: GpuValidation.Basic
+);
 
-Every resource follows the same shape, so the whole graph is injectable and the native
-calls are mockable in tests:
+// 2. Surface: binds to an OS window handle from Puck.Platform.
+VulkanSurface surface = surfaceFactory.Create(
+    instance: instance.Commands,
+    binding: nativeSurfaceBinding
+);
 
-```text
-IVulkan{Thing}Factory.Create(request) ─drives→ IVulkan{Thing}Api (vkXxx) ─returns→ Vulkan{Thing}  (IDisposable handle owner)
+// 3. Physical device: scores GPUs supporting graphics, present, and 1.3+.
+var selector = new VulkanPhysicalDeviceSelector(physicalDeviceApi);
+VkPhysicalDevice physicalDevice = selector.Select(
+    instance: instance,
+    surface: surface
+);
+
+// 4. Logical device + queues: verifies features and opens pipeline cache.
+VulkanLogicalDevice device = logicalDeviceFactory.Create(
+    instance: instance,
+    physicalDevice: physicalDevice
+);
+
+// 5. Presentation chain: swapchain, render pass, and framebuffers.
+VulkanSwapchain swapchain = swapchainFactory.Create(
+    logicalDevice: device,
+    surface: surface,
+    supportDetails: supportDetails,
+    desiredWidth: width,
+    desiredHeight: height
+);
+VulkanRenderPass renderPass = renderPassFactory.Create(
+    logicalDevice: device,
+    swapchain: swapchain
+);
+VulkanFramebufferSet framebuffers = framebufferSetFactory.Create(
+    logicalDevice: device,
+    renderPass: renderPass,
+    swapchain: swapchain
+);
+
+// 6. Shaders, graphics pipeline, and per-frame command/sync objects.
+VulkanShaderModule vertexShader = shaderModuleFactory.Create(
+    stageInfo: vertexStage,
+    logicalDevice: device
+);
+VulkanShaderModule fragmentShader = shaderModuleFactory.Create(
+    stageInfo: fragmentStage,
+    logicalDevice: device
+);
+IGpuPipeline pipeline = gpuPipelineFactory.Create(
+    renderPass: gpuRenderPass,
+    vertexShaderModule: vertexShader,
+    fragmentShaderModule: fragmentShader,
+    description: pipelineDescription,
+    name: new GpuObjectName(owner: "display-encode", part: "pipeline")
+);
+VulkanCommandResources commands = commandResourcesFactory.Create(
+    logicalDevice: device,
+    commandBufferCount: imageCount
+);
+VulkanFrameSynchronization sync = frameSyncFactory.Create(
+    logicalDevice: device,
+    renderFinishedSemaphoreCount: (int)imageCount
+);
 ```
 
-An API class is constructed once and shared; a factory holds the API(s) it needs and turns
-a typed request into a live, owning wrapper.
+Always dispose handles in **reverse creation order**:
 
-Plus a handful of top-level helpers: `VulkanException`, `VulkanResultExtensions`,
-`VulkanFramePresenter`, `VulkanPhysicalDeviceSelector`, `VulkanQueueSubmitter`,
-`VulkanNativeLibrary`, `VulkanMarshalHelpers`, `Utf8StringArray`, `VulkanPipelineLayouts`, and small
-value types (`VulkanQueueFamilySelection`, `VulkanPushConstantBinding`, `VulkanVertexBufferBinding`).
+```text
+sync & commands -> pipeline & shaders -> framebuffers -> render pass
+  -> swapchain -> logical device -> surface -> instance
+```
 
----
-
-## Capabilities
-
-| Concern | Factory | API(s) | Interop result |
-|---------|---------|--------|----------------|
-| Instance | `IVulkanInstanceFactory` | `IVulkanInstanceApi` | `VulkanInstance` |
-| Surface | `IVulkanSurfaceFactory` | `IVulkanSurfaceApi` | `VulkanSurface` |
-| Physical device |—(`VulkanPhysicalDeviceSelector`) | `IVulkanPhysicalDeviceApi` | `VkPhysicalDevice` |
-| Logical device + queues | `IVulkanLogicalDeviceFactory` | `IVulkanLogicalDeviceApi` | `VulkanLogicalDevice` |
-| Swapchain | `IVulkanSwapchainFactory` | `IVulkanSwapchainApi`, `IVulkanSwapchainSupportApi` | `VulkanSwapchain` |
-| Render pass | `IVulkanRenderPassFactory` | `IVulkanRenderPassApi` | `VulkanRenderPass` |
-| Framebuffers | `IVulkanFramebufferSetFactory` | `IVulkanFramebufferSetApi` | `VulkanFramebufferSet` |
-| Shader module | `IVulkanShaderModuleFactory` | `IVulkanShaderModuleApi` | `VulkanShaderModule` |
-| Graphics pipeline | `VulkanGpuPipelineFactory` (`IGpuPipelineFactory`) | `IVulkanGraphicsPipelineApi` | `VulkanGraphicsPipeline` |
-| Command buffers | `IVulkanCommandResourcesFactory` | `IVulkanCommandResourcesApi`, `IVulkanCommandBufferRecordingApi` | `VulkanCommandResources` |
-| Frame sync | `IVulkanFrameSynchronizationFactory` | `IVulkanFrameSynchronizationApi` | `VulkanFrameSynchronization` |
-| Buffers (every usage) |—(`VulkanBuffer.Create`) | `IVulkanBufferApi` | `VulkanBuffer` |
-| Descriptors / samplers |—| `IVulkanDescriptorApi` |—|
-| Frame present |—(`VulkanFramePresenter`) | `IVulkanFramePresentationApi` |—|
-| Offscreen image |—| `IVulkanOffscreenImageApi` |—|
+If any factory fails halfway through (for example, `VulkanLogicalDeviceFactory` creates the `VkDevice` but fails while retrieving a queue or opening the pipeline cache), it destroys everything it already created before propagating the exception. `VulkanRenderer` applies the same rollback guarantee across steps 1–4 (`CreateDeviceChain` / `DisposeDeviceChain`), so a failed startup never leaks handles and leaves the renderer clean to retry.
 
 ---
 
 ## The native loader
 
-`VulkanNativeLibrary` resolves and lazily loads the platform loader—`vulkan-1` on Windows,
-`libvulkan.so.1` on Linux and FreeBSD, `libvulkan.1.dylib` on Apple platforms, and
-`libvulkan.so` on Android. Override it **before the first Vulkan call** when you need a
-specific loader (for example, a console SDK backend):
+`VulkanNativeLibrary` resolves and lazily loads the operating system's Vulkan loader once per process using a `SafeHandle` (`VulkanNativeLibraryHandle`):
+
+| Platform | Default loader library |
+|---|---|
+| Windows | `vulkan-1` |
+| Linux / FreeBSD | `libvulkan.so.1` |
+| macOS / iOS / MacCatalyst | `libvulkan.1.dylib` |
+| Android | `libvulkan.so` |
+
+If you are targeting a custom environment (such as a console SDK or a local loader build), override the library path **before the first Vulkan call**—setting it after the loader has loaded throws `InvalidOperationException`:
 
 ```csharp
 using Puck.Vulkan.Interop;
 
-VulkanNativeLibrary.LibraryPathOverride = "/path/to/libvulkan.so.1"; // throws if set too late
+VulkanNativeLibrary.LibraryPathOverride = "/path/to/libvulkan.so.1";
 ```
 
 ---
 
 ## Command tables
 
-Every entry point is resolved once, when its instance or device is created, into one
-table that every API reads:
+In Vulkan, calling exported loader functions directly on every draw or dispatch routes through the loader's dispatch trampoline—and extension functions are not exported statically at all. Instead, applications look up function pointers dynamically through `vkGetInstanceProcAddr` and `vkGetDeviceProcAddr`.
 
-- `VulkanInstanceCommands` holds the instance-level entry points, including the
-  physical-device and surface queries, resolved through `vkGetInstanceProcAddr` inside
-  `IVulkanInstanceApi.CreateInstance`. `VulkanInstance.Commands` owns it.
-- `VulkanDeviceCommands` holds the device-level entry points, resolved through
-  `vkGetDeviceProcAddr` inside `IVulkanLogicalDeviceApi.CreateLogicalDevice`, so each call
-  goes straight to the driver rather than through the loader's dispatch trampoline.
-  `VulkanLogicalDevice.Commands` owns it, and destroying the device disposes it.
+Puck resolves every procedure **once** into two flat tables of C# unmanaged function pointers:
 
-Each table's constructor also takes the `VulkanProcResolver` it resolves through. The
-host registers one resolver over the loader, whose `vkGetInstanceProcAddr` and
-`vkGetDeviceProcAddr` load on its first resolution, and the native instance and device
-APIs take it through their constructors; a law builds a resolver over lookups that stand
-in for the driver, so its tables are built exactly as real ones are.
+- **`VulkanInstanceCommands`** holds instance-level procedures (physical-device queries, surface creation, debug-utils messenger), resolved through `vkGetInstanceProcAddr` inside `VulkanNativeInstanceApi.CreateInstance` and owned by `VulkanInstance.Commands`.
+- **`VulkanDeviceCommands`** holds device-level procedures, resolved through `vkGetDeviceProcAddr` inside `VulkanNativeLogicalDeviceApi.CreateLogicalDevice` and owned by `VulkanLogicalDevice.Commands`. Because device-level pointers bypass the loader's trampoline, every hot-path call is just one field load and one indirect call straight into the GPU driver.
 
-The APIs take the table itself, not a raw `VkDevice` or `VkInstance`, so a call is one
-field load and one indirect call, with no lookup. Code that needs the raw handle reads
-`Handle` from the table. Core entry points are required, and a missing one fails table
-creation. An extension entry point is `null` when its extension is not enabled, and the
-caller checks it. Swapchain creation, for example, checks the whole `VK_KHR_swapchain` set
-once, so acquire and present call straight through.
+Both tables resolve through an injected `VulkanProcResolver`:
 
-The backend-neutral `IGpu*` services carry no device value. The renderer creates them
-with itself as their device context (`IGpuDeviceContext.Services`), and each `VulkanGpu*`
-adapter reads the table from that context's logical device when it makes a call.
+- In production, the host registers one `VulkanProcResolver` backed by `VulkanNativeLibrary` (which doesn't touch the native library until the first lookup). Every resolution attempt—found or not—increments `vulkan.procedures.instance-resolved` or `vulkan.procedures.device-resolved` under the `procedures.vulkan` counter source.
+- In unit tests, laws construct a `VulkanProcResolver` backed by synthetic C# delegates, allowing command tables to be built and exercised identically to real ones with zero native driver loaded.
+- **Required vs. optional entry points**: Missing a core entry point fails table creation immediately (destroying the unresolved instance or device). Extension entry points remain `null` when their extension is inactive, and callers check them—for instance, swapchain creation validates the entire `VK_KHR_swapchain` group once so acquire and present can invoke straight through.
 
-Every buffer goes through one `IVulkanBufferApi`. A caller states the buffer's usage
-(`VulkanBufferUsageFlags`), the memory it needs (`VulkanBufferMemory`), and its size;
-`Create` makes the buffer, picks a memory type, allocates and binds the memory, and returns
-`VulkanBufferHandles`, and `Destroy` releases them. The API also maps and unmaps the memory.
-`VulkanBuffer` owns one buffer when a caller wants an owner: it maps a host-coherent buffer
-once and keeps it mapped, and it implements the neutral buffer interfaces: a storage buffer,
-or a geometry buffer created with the vertex and index usages its `GpuBufferUsage` declares.
+### One destroy guard for every handle
 
-Every image is a `VulkanGpuImage`, created with the Vulkan usage its declared
-`GpuImageUsage` maps to (`VulkanGpuFormats.ToVkImageUsage`: a color image is also a
-transfer source and destination, a depth image only a depth attachment) and viewed
-through the aspect its format needs. An image whose view cannot be created is destroyed
-with its memory before the failure propagates, and so is an imported writable image
-(`VulkanImportedWritableImage`), whose imported semaphore is destroyed too. A `VulkanGpuRenderPass` is a `VkRenderPass` over the colors and the
-optional depth attachment of a `GpuRenderPassDescription`: an attachment that loads
-begins in its attachment layout, one that clears or discards begins undefined, and a
-color attachment ends in its declared final layout. An attachment that begins undefined
-loses its whole image, not only the render area, so a pass with a clearing attachment
-keeps a compatible twin whose clearing attachments begin in their attachment layout, and
-the recorder begins the twin whenever the area is less than the framebuffer
-(`VulkanGpuRenderPass.Begun`): a clear then covers the area alone, as `ClearDepthStencilView`
-with a rectangle does on Direct3D 12, and a shadow entry's rectangle redraw keeps the rest
-of its layer. `VulkanGpuFramebuffer` binds one to
-its images' views, and the recorder begins it with one clear value per attachment:
-opaque black for a color, the declared `GpuDepthAttachment.ClearDepth` for the depth.
-A transition into or out of the depth-attachment layout covers the image's depth aspect.
+Every Vulkan object in `Puck.Vulkan` is destroyed through `VulkanDeviceCommands.Destroy` (or `VulkanInstanceCommands.Destroy` for surfaces and debug messengers). That single seam handles three tricky responsibilities in one place:
 
-`VulkanGpuPipelineFactory` creates every graphics pipeline, the presenter's display encode included,
-from its description's groups: opaque, with one blend state per color attachment, a
-depth-stencil state that tests and writes exactly when the render pass has a depth
-attachment, and a dynamic viewport and scissor. `VulkanGpuRecorder` begins a render pass by
-setting a viewport of negative height over the area the pass draws, so clip-space +y is the
-top of the attachment as on Direct3D 12, and a scissor over the same area. The presenter's
-recorder (`VulkanCommandBufferRecorder`) sets the same viewport over the swapchain image, and
-its compositor leases the display encode from the device's `GpuPassPipelineCache` for a render pass
-in the swapchain's format (`VulkanGpuRenderPass.PresentDescription` over `VulkanSwapchain.Output`'s format);
-the swapchain's own render pass is that description's request ending in `PRESENT_SRC_KHR`
-(`VulkanGpuRenderPass.PresentRequestOf`), so the two are compatible: attachments and dependencies
-match and only a final layout differs. A swapchain is only ever created in a `DisplayOutput`, a
-`GpuPixelFormat` and a `DisplayColorSpace`: `VulkanSwapchainFactory.SelectOutput` reads the surface's
-format and color-space pairs (the instance enables `VK_EXT_swapchain_colorspace` when the loader has it,
-so a surface on an HDR display lists its HDR pairs) and chooses through `DisplayOutput.TrySelect`. A
-requested HDR color space (`PresentationOptions.ColorSpace`, which every host leaves at `Srgb`) is taken
-when the surface offers it in its format; otherwise the output is SDR, an `SRGB_NONLINEAR_KHR` pair in the
-caller's preference when offered, else the first of `DisplayOutput.SdrFormats` (8-bit unsigned
-normalized, 8-bit sRGB, 10-bit, half float) the surface offers, whatever the surface's own order. A
-surface offering none of them refuses swapchain creation with a `NotSupportedException` naming the
-`VkFormat` values it offers. `BindIndexBuffer`
-and `DrawIndexed` record `vkCmdBindIndexBuffer` and `vkCmdDrawIndexed`.
+1. **Zero-handle and post-destroy skip**: Calling `Destroy` with handle `0`—or after `VulkanDeviceCommands.MarkDestroyed()` during device teardown—is a silent no-op. Owners and failure-cleanup paths pass handles straight through without duplicating null-checks everywhere.
+2. **Arena-aware memory release**: The `(destroy, handle, memoryHandle)` overload checks whether `VulkanMemoryArena` owns `memoryHandle`. If so, it returns the sub-allocated range to the arena *before* destroying the Vulkan handle (eliminating handle-reuse races across threads) and leaves the shared memory block intact.
+3. **Device memory accounting**: When the destroy function pointer matches `vkFreeMemory`, `Destroy` automatically notifies `GpuDeviceMemoryWork.CountReleased`, keeping `memory.vulkan` leak detection airtight.
 
-| Kind | Usage | Memory |
-|---|---|---|
-| Storage (host-written) | `Storage` (storage, transfer source, transfer destination) | `HostCoherent` |
-| Storage (device-written) | `Storage` | `DeviceLocal` |
-| Indirect arguments | `Storage` with `IndirectBuffer` | `HostCoherent`, or `DeviceLocal` when the device writes them |
-| Upload staging | `Storage` | `HostCoherent` |
-| Geometry | `VertexBuffer`, `IndexBuffer`, or both, as declared | `HostCoherent` |
-| Readback | `TransferDestination` | `HostCoherent` |
+### Unmanaged marshalling and `VkResult` handling
 
-`HostCoherent` and `DeviceLocal` fail when no permitted memory type carries their
-properties; `PreferDeviceLocal` falls back to the first permitted type.
-`VulkanMemoryTypes.FindIndex` makes that choice for buffers and images alike.
+Because `Puck.Vulkan` avoids GC allocations and hidden runtime marshalling when calling native functions:
 
-Every child object is released through `VulkanDeviceCommands.Destroy`, which takes the
-object type's `vkDestroy*` entry point from the table and skips a zero handle; its memory
-overload also frees the memory bound to a buffer or image. The instance's children, the
-surface and the debug messenger, are released the same way through
-`VulkanInstanceCommands.Destroy`. Those two skips are the only zero-handle guards in the
-backend: every owner, factory cleanup and failed-creation path passes its handles straight
-through, zero or not, and a zero handle makes no native call. Surface creation refuses an
-instance without `vkDestroySurfaceKHR`, so a surface that exists can always be destroyed.
-
-The neutral `TransitionBuffer` records a `VkBufferMemoryBarrier` over the whole buffer with
-the declared access and stage scopes; `MemoryBarrier` records a global `VkMemoryBarrier`.
-
-Layouts are created and destroyed through `VulkanPipelineLayouts`. The compute pipeline API
-creates its own for a pipeline described by bindings: an optional descriptor set layout
-over the pipeline's bindings, and a pipeline layout over that set and an optional
-push-constant range; a failed creation leaves neither alive. A pipeline described with a
-`GpuPipelineLayoutDescription`, which every graphics pipeline is, takes the layout
-`VulkanPipelineLayouts.Create` makes from `VulkanGroupLayouts.Plan` instead: one set layout
-per planned set number, empty where no group sits, each binding with the pipeline's stage
-flags, and a pipeline layout over every set layout in set order and the planned push range.
-`VulkanGpuPipelineFactory` creates it before the pipeline and hands it to the pipeline API,
-which neither creates nor destroys a layout it is handed, and the pipeline owns it. The
-graphics pipeline API takes only a handed layout (`VulkanGraphicsPipelineCreateRequest`
-requires `PipelineLayoutHandle`), and its viewport and scissor are always dynamic state the
-drawing command buffer sets.
-
-A `VkDescriptorSet` handle cannot say which group it belongs to, so the logical device's
-`VulkanDescriptorSetGroups` (`VulkanLogicalDevice.SetGroups`) records it. A grouped pipeline
-records its set layouts under their set numbers for as long as it lives, `AllocateSet`
-records a set of one of them under that group and its pool, and `DestroyPool` forgets the
-pool's sets. `BindDescriptorSet` binds a set at its group as `firstSet` on either bind point
-and refuses, by name, a set bound at any other group; a set of any other layout belongs to
-group 0. A group's constant buffer is a uniform buffer descriptor, its separate image a
-sampled image in the shader-read-only layout, and its sampler a sampler descriptor.
-
----
-
-## Marshalling
-
-Arrays a native call reads come from `VulkanMarshalHelpers.AllocateArray<T>`, which copies
-a list into one block from the injected `IAllocator`. Extension and layer names go through
-`Utf8StringArray`, which owns the pointer array and every NUL-terminated string. Both turn
-an allocator's `null` into an `OutOfMemoryException`. If one string of an array cannot be
-allocated, the strings already allocated and the array itself are freed before the
-exception propagates. Single structures a call reads are stack locals, because every
-create call reads them synchronously. Every shader stage names its entry point through
-`VulkanMarshalHelpers.MainEntryPoint`, one static `"main"u8` that is never freed.
-
----
-
-## Result handling
-
-Native calls return `VkResult`. Two extensions on it carry all error handling:
-
-```csharp
-using Puck.Vulkan;
-
-result.IsSuccess();                                   // VkResult >= Success
-result.ThrowIfFailed(operation: "vkCreateInstance");  // throws VulkanException on failure
-```
-
-`VulkanException` carries the failing `Operation` name and the `Result` code. Note that
-swapchain status codes (`SuboptimalKhr`, `ErrorOutOfDateKhr`) and not-ready codes are **not**
-treated as hard failures by the frame presenter—see below.
-
-A blocking fence wait (`VulkanFenceWait.Wait`) never reports a loss because time passed: it waits
-in slices until the fence signals or the driver answers `VK_ERROR_DEVICE_LOST`, so a slow device is
-waited for ([device loss](../reference/hosting.md#render-lifecycle-and-publication)).
-
----
-
-## Quick start—bootstrap order
-
-Resources must be created in a strict order. Assuming the factories are already wired up
-(each holding the API dependencies it needs):
-
-```csharp
-using Puck.Abstractions.Gpu;
-using Puck.Vulkan;
-using Puck.Vulkan.Factories;
-
-// 1. Instance — picks the right surface extension for the display kind.
-VulkanInstance instance = instanceFactory.Create(
-    applicationName: "Puck.World",
-    displayKind: NativeDisplayKind.Win32,   // from Puck.Abstractions
-    validation: GpuValidation.Basic
-);
-
-// 2. Surface — from a native window binding (NativeSurfaceBinding, from Puck.Abstractions).
-VulkanSurface surface = surfaceFactory.Create(instance: instance.Commands, binding: nativeSurfaceBinding);
-
-// 3. Physical device — scored selection (see below).
-VkPhysicalDevice physicalDevice = new VulkanPhysicalDeviceSelector(physicalDeviceApi: physicalDeviceApi)
-    .Select(instance: instance, surface: surface);
-
-// 4. Logical device + queues — enables optional features when supported.
-VulkanLogicalDevice device = logicalDeviceFactory.Create(instance: instance, physicalDevice: physicalDevice);
-
-// 5. Presentation chain.
-VulkanSwapchain      swapchain    = swapchainFactory.Create(/* device, surface, supportDetails, w, h */);
-VulkanRenderPass     renderPass   = renderPassFactory.Create(logicalDevice: device, swapchain: swapchain);
-VulkanFramebufferSet framebuffers = framebufferSetFactory.Create(logicalDevice: device, renderPass: renderPass, swapchain: swapchain);
-
-// 6. Pipeline + per-frame resources.
-VulkanShaderModule         shader   = shaderModuleFactory.Create(stageInfo: stage, logicalDevice: device);
-VulkanGraphicsPipeline     pipeline = pipelineFactory.Create(/* device, renderPass, swapchain, shaders, ... */);
-VulkanCommandResources     commands = commandResourcesFactory.Create(logicalDevice: device, commandBufferCount: imageCount);
-VulkanFrameSynchronization sync     = frameSyncFactory.Create(logicalDevice: device, renderFinishedSemaphoreCount: imageCount);
-```
-
-Every `Vulkan*` wrapper is `IDisposable` and owns its handle—**dispose in reverse creation
-order** (per-frame resources → pipeline → framebuffers → render pass → swapchain → device →
-surface → instance). A factory that fails partway destroys what it created before the
-failure propagates: the instance factory its messenger and instance, and the logical-device
-factory its pipeline cache and device when a queue or the cache file fails.
-`VulkanRenderer` builds steps 1–4 as one chain and tears down every link it built when any
-link fails, so a later attempt starts clean. The swapchain and pipeline factories take several more
-parameters, elided as `/* ... */`; consult the factory interface in `Interfaces/` (or the
-generated API reference) for the precise signature.
+- **Arrays and strings**: `VulkanMarshalHelpers.AllocateArray<T>` and `Utf8StringArray` allocate unmanaged scratch blocks from the injected `IAllocator`, turning a `null` allocation into `OutOfMemoryException`. If allocating the *N*th string in `Utf8StringArray` fails, all previously allocated strings and the pointer array are freed before rethrowing.
+- **Single structs and entry points**: Single create-info structs live on the stack (Vulkan reads them synchronously during `vkCreate*`). Every shader stage reuses `VulkanMarshalHelpers.MainEntryPoint`, a single static `"main"u8` pointer that is never freed.
+- **Error mapping**: `VulkanResultExtensions.IsSuccess` treats `result >= VkResult.Success` as success, and `VulkanResultExtensions.ThrowIfFailed` converts `VK_ERROR_DEVICE_LOST` (reading and logging `VK_EXT_device_fault` first) and `VK_ERROR_SURFACE_LOST_KHR` into the backend-neutral `DeviceLostException`, while all other negative codes throw `VulkanException`. Bring-up paths use `ThrowIfUnavailable` to wrap driver refusals as `GpuDeviceUnavailableException(backend: "vulkan")`.
 
 ---
 
 ## Physical-device selection
 
-`VulkanPhysicalDeviceSelector.Select` enumerates devices, keeps only those that expose
-**both** a graphics-capable and a present-capable queue family for the surface, and scores
-the rest:
+A workstation or gaming laptop can expose several GPUs—an integrated Intel/AMD GPU, a discrete NVIDIA/AMD GPU, or a software rasterizer like Lavapipe. `VulkanPhysicalDeviceSelector.Select` filters the enumerated devices to those exposing **both** a graphics queue family (`VK_QUEUE_GRAPHICS_BIT`) and a queue family capable of presenting to the target `VulkanSurface`, then scores each candidate:
 
-- Base score by device type: discrete `400`, integrated `300`, virtual `200`, CPU `100`.
-- `+25` when a single queue family can do both graphics and present (fewer queues).
+| Criterion | Points |
+|---|---|
+| Discrete GPU (`VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU`) | `+400` |
+| Integrated GPU (`VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU`) | `+300` |
+| Virtual GPU (`VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU`) | `+200` |
+| CPU software device (`VK_PHYSICAL_DEVICE_TYPE_CPU`) | `+100` |
+| Single queue family supports both graphics and present | `+25` |
 
-The highest score wins; it throws if no device supports both graphics and present.
+Once the highest-scoring physical device wins, the selector enforces Puck's **Vulkan 1.3 API version floor** (required for SPIR-V 1.6, core timeline semaphores, and pipeline creation feedback). If the winning GPU reports an API version below 1.3—or if no device supports graphics and present—selection throws `GpuDeviceUnavailableException` naming the device and its reported version.
+
+For compute-only or offline runs with no window, `VulkanHeadlessDevice` (`Puck.Vulkan.Presentation`) boots an instance with `NativeDisplayKind.Headless` (no surface extensions) and picks the first graphics-capable physical device, preferring discrete GPUs.
+
+---
+
+## Required and optional GPU features
+
+Unlike Direct3D 12's coarse feature tiers, Vulkan splits capabilities across dozens of fine-grained feature flags and extensions. `VulkanLogicalDeviceFactory` probes the physical device before calling `vkCreateDevice`, refusing devices upfront with a clear message rather than letting the first shader dispatch crash mysteriously.
+
+### Mandatory requirements
+
+Every Vulkan device running Puck must meet all of the following:
+
+- **Grouped binding limits**: `maxBoundDescriptorSets >= 4` and `maxPushConstantsSize >= 4` (`RequireGroupedBinding`).
+- **7 core `VkPhysicalDeviceFeatures`**:
+  - `geometryShader` — lets mesh and glass fragment shaders read their triangle's `PrimitiveId`.
+  - `fragmentStoresAndAtomics` — lets the mesh visibility pass count written texels.
+  - `shaderStorageImageExtendedFormats` — allows `r8` and `rg8` storage images in authored shaders.
+  - `shaderStorageImageWriteWithoutFormat` — allows probe kernels to write storage images without a format qualifier.
+  - `shaderSampledImageArrayDynamicIndexing` — lets SDF screen shading dynamically index its source textures and samplers.
+  - `shaderClipDistance` — clips meshes and shadows against portal glass planes.
+  - `shaderInt64` — backs the glass rasterizer's 64-bit layer lists.
+- **4 chained core/promoted features**:
+  - `shaderDemoteToHelperInvocation` — maps HLSL `discard` in view-local character fades cleanly to `OpDemoteToHelperInvocation`.
+  - `shaderDrawParameters` — supplies `DrawIndex` for indirect mesh draws.
+  - `shaderBufferInt64Atomics` — atomic 64-bit updates to glass layer lists.
+  - `timelineSemaphore` — drives the device's monotonic retirement timeline and cross-device waits.
+- **Subgroup operations (`VkPhysicalDeviceSubgroupProperties`)**: Basic, arithmetic, and ballot operations in both **compute and fragment** stages, plus vote operations in **compute** stages. (Vulkan's baseline spec guarantees only basic compute subgroups, but modern desktop GPUs such as RADV and NVIDIA Turing/Ada support all four.)
+
+### Optional features and extensions
+
+When supported (and not disabled via `--withhold-gpu`), `VulkanLogicalDeviceFactory` enables these enhancements automatically:
+
+| Area | Extensions / Features | What it unlocks |
+|---|---|---|
+| **Presentation & pacing** | `VK_KHR_swapchain`, `VK_KHR_present_id` + `VK_KHR_present_wait` | Presenting to OS windows and closed-loop display-confirmed frame pacing (omitted on headless devices). |
+| **Sparse virtual buffers** | `sparseBinding` + `sparseResidencyBuffer` + sparse queue family | On-demand 1 MiB virtual mapped buffers (`GpuOptionalCapabilities.MappedBuffers`). |
+| **Indirect draws** | `VK_KHR_draw_indirect_count`, `multiDrawIndirect`, `drawIndirectFirstInstance` | GPU-driven draw counts without CPU readback. |
+| **Hardware ray queries** | `VK_KHR_deferred_host_operations`, `VK_KHR_acceleration_structure`, `VK_KHR_ray_query` + `bufferDeviceAddress` | BLAS/TLAS builds and inline ray queries (`GpuOptionalCapabilities.RayQuery`). |
+| **Shader capability floor** | `shaderFloat16`, `storageBuffer16BitAccess`, `subgroupSizeControl`, `shaderStorageImageReadWithoutFormat`, `shaderStorageImageArrayDynamicIndexing` | Available for kernels opting into 16-bit math or subgroup size control. |
+| **Memory control** | `VK_EXT_memory_budget`, `VK_EXT_memory_priority` | Live per-heap VRAM budget readings and high-priority arena blocks (`1.0f`). |
+| **Diagnostics & profiling** | `VK_KHR_pipeline_executable_properties`, `VK_EXT_device_fault`, `VK_NV_device_diagnostic_checkpoints`, `VK_AMD_buffer_marker`, `VK_EXT_device_address_binding_report` | Driver register/shared-memory statistics, crash fault addresses, checkpoints, live queue breadcrumbs, and VA-to-object lookup. |
+| **Windows D3D12 interop** | `VK_KHR_external_memory_win32`, `VK_KHR_external_semaphore_win32` | Zero-copy sharing of Direct3D 12 textures and shared fences on Windows. |
+
+### SPIR-V shader capability gating (`VulkanShaderCapabilities`)
+
+Before `VulkanShaderModuleFactory` hands a SPIR-V binary to `vkCreateShaderModule`, `VulkanShaderCapabilities.Require` parses the binary's header (`0x07230203`) and every `OpCapability` instruction. Any module declaring a capability outside Puck's 14 always-enabled capabilities (or `RayQueryKHR` when `RayQuery` is active) is immediately refused with a `NotSupportedException` naming both the shader and the offending capability ID.
+
+This means a kernel edit that accidentally introduces an unapproved Vulkan requirement fails loudly at startup—and `VulkanShaderCapabilitiesLawTests` scans every `.spv` file in `Puck.World`'s build output at test time to catch regressions before they ever reach a player.
+
+---
+
+## Device lifecycle, thread safety, and teardown
+
+`VulkanRenderer` (and `VulkanHeadlessDevice` for headless runs) implements `IGpuDeviceContext`. Backend-neutral services (`VulkanGpu*`) hold no raw `VkDevice` handle—they reach the current logical device through `IVulkanDeviceContext` on every call.
+
+Because pipeline builds, buffer allocations, and sparse mappings run on worker threads while the window pump thread drives device recovery (`VulkanRenderer.RecreateDevice`) and shutdown, `VulkanLogicalDevice` guards native lifetime with a lock-free `ReleaseGate`:
+
+- Every creating or descriptor-writing member of `IGpuDeviceContext.Services` passes through `GpuCreationDoor`, which acquires a hold via `IVulkanDeviceContext.HoldDevice()` (retrying if a recreated device swapped in, or throwing `DeviceLostException` if the current device is closing).
+- Paths outside `Services`—such as `VulkanGpuMappedBuffer.Map`, `VulkanSurfaceImport.Import`, submission fences, drain fences, queue timelines, compaction query pools, breadcrumbs, and the background memory provisioning thread—take a hold directly.
+- During `VulkanLogicalDevice.Dispose()`, `ReleaseGate.Close()` immediately rejects new holds and waits for every in-flight hold to finish before closing sparse bindings, flushing the pipeline cache, freeing the memory arena, destroying `VkDevice`, marking `Commands.MarkDestroyed()`, and validating `GpuDeviceMemoryWork.EndDevice` for leaks.
+- **No raw `vkDeviceWaitIdle`**: Draining a device (`WaitIdle` / `TryWaitIdle`) splits any open submission batch and submits an empty fence wait on the graphics (and distinct present) queue via `VulkanFenceWait`—looping in wait slices indefinitely for slow devices (printing periodic stall diagnostics) so a slow GPU is never falsely declared lost.
+- **Clean backend switches vs. real recovery**: Switching presentation backends (`ReleasePresentation`) tears down the swap chain and `VulkanSurface` while keeping `VulkanInstance` and `VulkanLogicalDevice` alive so scene resources stay intact. Real device-loss recovery (`RecreateDevice`) tears down everything—**including `VulkanInstance`**—because some GPU drivers crash inside `vkCreateDevice` if reused on a stale `VkInstance` after hardware adapter removal.
 
 ---
 
 ## Memory profile
 
-When `VulkanLogicalDeviceFactory` creates a device it reads the physical
-device's memory profile beside its identity and hangs it on
-`VulkanLogicalDevice.MemoryProfile`; the renderer reports it as
-`IGpuDeviceContext.MemoryProfile`. `GpuMemoryProfile.FromVulkan` fills it from
-the device type and the memory types and heaps of
-`vkGetPhysicalDeviceMemoryProperties`:
+Every GPU exposes a set of **memory heaps** (physical regions of VRAM or system RAM) and **memory types** (combinations of flags like `DEVICE_LOCAL`, `HOST_VISIBLE`, `HOST_COHERENT`, and `HOST_CACHED` that specify *how* the CPU and GPU can access each heap).
 
-- The device-local bytes are the sum of the heaps flagged device-local, and the
-  largest device-local heap is the biggest of them.
-- The host-visible device-local bytes are the biggest device-local heap that a
-  memory type reaches as device-local, host-visible and host-coherent. On a
-  discrete adapter that is its aperture, often 256 MiB, and it is zero when
-  there is none.
-- An integrated or CPU device with such a type is coherent unified memory.
+When `VulkanLogicalDeviceFactory` creates a device, `GpuMemoryProfile.FromVulkan` summarizes `vkGetPhysicalDeviceMemoryProperties` into the same backend-neutral `GpuMemoryProfile` that Direct3D 12 produces ([Direct3D 12 memory profile](directx.md#memory-profile)):
 
-The identity is recorded and never branched on. The profile is branched on in
-two places. `GpuMemorySegments.ExpectedPool` names the pool a reservation of
-device memory is made in, the adapter's own or the host's on unified memory
-(see [the memory budget](../reference/shaders.md#memory-budget)).
-`GpuResidency.Select` chooses where a region the host writes every
-frame lives from the profile and the region's size. A region within
-one-sixteenth (`GpuResidency.HostVisibleShare`) of the host-visible
-device-local heap is written in place on coherent unified memory when no
-submission reading it is in flight while the host writes, and through a
-per-frame ring otherwise, which is every per-frame owner's case. Any other region, and any region on a device that
-reports no host-visible device-local memory, is staged and copied by a compute
-dispatch. `GpuRegion` writes a region under whichever policy was chosen, over
-the neutral buffer, descriptor and recorder interfaces, so both backends share
-it. A shader pipeline instance owns every region its graph writes from the host,
-a package's (the overlay's buffer) and a host buffer port's (an uploaded source's),
-and records their staged copies in one command buffer ahead of its frame's passes,
-behind a memory barrier ordering earlier reads before the copies and followed by a
-buffer barrier per copied buffer (see
-[the region copy](../reference/shaders.md#the-region-copy)). Direct3D 12 fills the same profile from its own queries; see
-[its memory profile](directx.md#memory-profile). `pipeline.inspect` prints the
-profile and the policy chosen for a pipeline instance's parameter bytes.
+- **`DeviceLocalBytes`** and **`LargestDeviceLocalHeapBytes`**: Sum and maximum of heaps carrying `VK_MEMORY_HEAP_DEVICE_LOCAL_BIT`.
+- **`HostVisibleDeviceLocalBytes`**: Largest device-local heap reachable through a `DEVICE_LOCAL | HOST_VISIBLE | HOST_COHERENT` memory type. On a discrete GPU without Resizable BAR, this is typically the 256 MiB PCIe aperture (or `0` if none exists).
+- **`UnifiedMemory` / `CoherentUnifiedMemory`**: Set on `IntegratedGpu` and `Cpu` devices (coherent when `HostVisibleDeviceLocalBytes > 0`).
 
-`GpuResidency.RingMemory` places a ring's buffers in the device-local aperture
-on a discrete adapter that exposes one: `CreateHostVisibleDeviceLocal`
-allocates a `DEVICE_LOCAL`, `HOST_VISIBLE` and `HOST_COHERENT` memory type
-(Direct3D 12 uses a `GPU_UPLOAD` heap), counted under `memory.vulkan` because
-it is the adapter's memory. On unified memory (`GpuMemoryProfile.UnifiedMemory`:
-an integrated or CPU device, or Direct3D 12's `UMA`) a ring's buffers are
-ordinary host-visible buffers in the device's one pool.
+Two backend-neutral decisions branch on this profile (and never on GPU vendor strings):
+
+1. **Memory budget pool (`GpuMemorySegments`)**: Places every heap into `PhysicalMemory.Host` on unified memory, and splits device-local heaps (`Device`) from host heaps (`Host`) on discrete GPUs ([Memory budget](../reference/shaders.md#memory-budget)).
+2. **Per-frame upload policy (`GpuResidency.Select`)**: Any host-written region fitting within `1/16` (`HostVisibleShare = 16`) of `HostVisibleDeviceLocalBytes` is written **in place** on coherent unified memory when no GPU reader is in flight, or through a **per-frame ring** otherwise (living in the discrete GPU's host-visible device-local aperture via `CreateHostVisibleDeviceLocal` on discrete cards, or ordinary host-coherent memory on unified memory). Larger regions—or any region on a device with no host-visible VRAM—fall back to a **staged compute copy** ([The region copy](../reference/shaders.md#the-region-copy)). You can inspect the chosen profile and policy live with `pipeline.inspect`.
+
+### Memory types and buffer mapping
+
+`VulkanMemoryTypes.FindIndex` chooses the first memory type allowed by `memoryTypeBits` matching all preferred property bits, optionally falling back to a relaxed property mask when `requireProperties` is false:
+
+| Buffer kind | Vulkan usage flags | `VulkanBufferMemory` | Property bits |
+|---|---|---|---|
+| **Storage (host-written)** | `Storage \| TransferSrc \| TransferDst` | `HostCoherent` | Requires `HOST_VISIBLE \| HOST_COHERENT` |
+| **Storage (discrete ring)** | `Storage \| TransferSrc \| TransferDst` | `HostCoherentDeviceLocal` | Requires `DEVICE_LOCAL \| HOST_VISIBLE \| HOST_COHERENT` |
+| **Storage (device-written)** | `Storage \| TransferSrc \| TransferDst` | `DeviceLocal` | Requires `DEVICE_LOCAL` |
+| **Uniform / Constant** | `Uniform` (+ transfer as declared) | `HostCoherent` or `DeviceLocal` | Matches buffer host/device creation method |
+| **Indirect arguments** | `Storage \| IndirectBuffer` | `HostCoherent` or `DeviceLocal` | Matches CPU-written vs. GPU-written |
+| **Geometry (vertex / index)** | `VertexBuffer`, `IndexBuffer`, or both | `HostCoherent` or `DeviceLocal` | Matches creation method |
+| **Acceleration structure input** | `AccelerationStructureBuildInput \| ShaderDeviceAddress` | `HostCoherent` or `DeviceLocal` | Addressable by ray-tracing builds |
+| **Readback & breadcrumbs** | `TransferDestination` | `HostCachedCoherent` | Prefers `HOST_VISIBLE \| HOST_COHERENT \| HOST_CACHED`; falls back to `HOST_VISIBLE \| HOST_COHERENT` |
+
+> [!TIP]
+> Using `HostCachedCoherent` for readback buffers is a major win on CPU read speeds: reading pixels or timestamps back from uncached write-combined memory can be 10× slower than reading from cached system RAM.
+
+### Pooled memory arenas (`VulkanMemoryArena`)
+
+Vulkan implementations impose a strict hardware limit (`maxMemoryAllocationCount`, often as low as `4,096` allocations) on how many `vkAllocateMemory` calls a process can keep alive at once—and calling `vkAllocateMemory` directly on the frame thread can stutter.
+
+`VulkanMemoryArena` (owned lazily by `VulkanDeviceCommands.Arena`) solves both problems by sub-allocating resources inside pooled `VkDeviceMemory` blocks via `GpuMemoryPool`:
+
+- **Resource pool (`64 MiB` blocks)**: Serves bound buffers and offscreen images, keyed by `(MemoryTypeIndex, MemoryRole, IsImage, ResidencyPriority)`. Separating buffers from images respects Vulkan's `bufferImageGranularity` automatically; any single resource over `32 MiB` gets its own dedicated block.
+- **Sparse page pool (`4 MiB` blocks)**: Serves sparse mapped buffers separately so shrinking sparse buffers can empty and return blocks without being pinned by long-lived textures or static buffers.
+- **Persistent mapping**: Host-visible arena blocks are `vkMapMemory`'d once when created; `TryMapped` simply returns `block.Mapped + offset`.
+- **Automatic `pNext` chaining**: Whenever ray queries are enabled on the device, every arena block automatically chains `VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT`. High-priority device-local blocks chain `VkMemoryPriorityAllocateInfoEXT` (`1.0f`) when `VK_EXT_memory_priority` is enabled.
+- **Off-frame-thread provisioning (`GpuMemoryProvisioning.Defer()`)**: Frame-thread callers that can wait a frame enter `GpuMemoryProvisioning.Defer()`. When no held block has room, the arena admits the budget grant, queues native allocation onto the single `"puck-gpu-memory"` background thread (which holds `ReleaseGate`), and throws `GpuMemoryRefusedException.Deferred`. Emptied blocks stay cached for 10 seconds before release (or free immediately on `Trim()`).
+- **Live budget readings**: `VulkanRenderer.RefreshMemoryReading()` polls `VK_EXT_memory_budget` (or heap totals if unavailable) on a bounded refresh cadence or after any memory refusal.
+
+### Sparse virtual buffers (`VulkanGpuMappedBuffer`)
+
+When the GPU supports `sparseBinding`, `sparseResidencyBuffer`, and a sparse queue family (and `mapped-buffers` is not withheld), `VulkanGpuMappedBuffer` creates a real Vulkan sparse buffer (`VK_BUFFER_CREATE_SPARSE_BINDING_BIT | VK_BUFFER_CREATE_SPARSE_RESIDENCY_BIT`):
+
+- Reserves a contiguous virtual address range (counted against the device's `SparseAddressSpaceBytes` budget and rounded to `1 MiB` mapping chunks, provided the device's sparse alignment divides `1 MiB`).
+- `Map(offset, bytes)` holds the device, places backing ranges from the arena's `4 MiB` page pool, and queues `VkSparseMemoryBind` operations into `VulkanLogicalDevice.SparseBindings`.
+- Before submitting subsequent graphics work, `VulkanQueueTimeline.BindSparse` executes `vkQueueBindSparse` in strict timeline order.
+
+> [!NOTE]
+> **Why `BindSparse` joins with a binary semaphore:** After chaining sparse binds on the sparse queue via the timeline semaphore, `VulkanQueueTimeline.BindSparse` signals a dedicated binary `m_joined` semaphore on the final bind and submits an empty graphics-queue wait on it. Khronos's `SyncValidator` currently lacks a `QueueBindSparse` hook and would otherwise stall its validation state machine on a timeline wait-before-signal; the binary join keeps both real drivers and validation happy.
+
+### Images and views (`VulkanGpuImage`)
+
+`VulkanGpuFormats.ToVkImageUsage` assigns `TransferSource | TransferDestination` to **every** image—both color and depth (depth images need transfer bits for shadow-cascade copies)—plus `DepthStencilAttachment` (and optional `Sampled`) for depth formats, or the declared color usages (`Sampled`, `Storage`, `ColorAttachment`). Before allocating, `VulkanNativeOffscreenImageApi.RequireSupported` checks dimensions against `maxImageDimension2D` and verifies `VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT` for sampled images. If `vkCreateImageView` fails after image allocation, `VulkanGpuImage` immediately destroys both the image and its memory before propagating the error.
+
+---
+
+## Descriptors, render passes, and pipelines
+
+### Grouped layouts and descriptor sets
+
+Vulkan organizes shader bindings into **descriptor sets** (set 0–3, matching Puck's four semantic binding groups):
+
+- **`VulkanGroupLayouts.Plan` & `VulkanPipelineLayouts.Create`**: For every grouped pipeline (`GpuPipelineLayoutDescription`, which includes all graphics pipelines and grouped compute pipelines), Puck builds one `VkDescriptorSetLayout` per set number (inserting empty layouts across any gaps), maps `ConstantBuffer` → `UniformBuffer`, `ReadOnlyBuffer`/`ReadWriteBuffer` → `StorageBuffer`, `SampledImage`, `StorageImage`, `Sampler`, and `AccelerationStructure`, and adds a 4-byte push-constant range when `PushesIndex` is set. Legacy flat compute pipelines create a single set layout and optional push-constant range; on any partial failure, every created set layout is destroyed cleanly.
+- **Set-group verification (`VulkanDescriptorSetGroups`)**: Because a raw `VkDescriptorSet` handle does not encode which set index it was allocated for, `VulkanLogicalDevice.SetGroups` tracks each set's group ordinal and owning pool. `BindDescriptorSet` binds the set at `firstSet = group` on either bind point and refuses by name if a caller tries to bind a set into the wrong group slot.
+- **2 GiB storage-view ceiling**: `VulkanLogicalDevice.MaxStorageBufferBytes` clamps the reported `maxStorageBufferRange` to `int.MaxValue` (`2^31 - 1`) because NVIDIA drivers advertise `2^32 - 1` yet return `0` for `OpArrayLength` / `GetDimensions` on storage views past 2 GiB.
+- **Independent pools**: Unlike Direct3D 12's single device-wide heap pair, each Vulkan descriptor pool is its own `VkDescriptorPool`, so `IGpuBindings.CanAdmit` always answers `true` and `HeapReleaseRevision` remains `0`.
+
+### Render passes and the partial-area clear twin
+
+In Vulkan, a `VkRenderPass` declares what happens to each attachment when a pass starts (`loadOp`) and ends (`storeOp`), along with its initial and final image layouts.
+
+There is a subtle trap when clearing only a *sub-rectangle* of a texture (for example, redrawing one shadow tile inside a shared shadow atlas): if a clearing attachment begins with `initialLayout = VK_IMAGE_LAYOUT_UNDEFINED`, Vulkan is allowed to discard the **entire** image outside `renderArea`, wiping out neighboring tiles.
+
+`VulkanGpuRenderPass` solves this transparently: whenever any attachment uses `Load == Clear`, it builds a **compatible twin `VkRenderPass`** (`m_partial`) whose clearing attachments start in their attachment layout rather than `UNDEFINED`. When `VulkanGpuRecorder.BeginRenderPass` sees a draw area smaller than the framebuffer, it automatically begins the twin pass—clearing *only* the requested rectangle and preserving the rest of the image, matching Direct3D 12's rectangle `ClearDepthStencilView`.
+
+### Graphics pipelines, coordinate flip, and compute statistics
+
+- **Graphics pipelines (`VulkanGpuPipelineFactory`)**: Always consume a handed grouped `VulkanPipelineLayouts` layout, support depth-only passes (`fragmentShaderModule == null`, 1 shader stage), configure opaque blending per color attachment, enable depth test and write whenever `description.DepthCompare` is specified (`ToVkCompareOp`), use counter-clockwise front faces with configurable cull mode, and keep `Viewport` and `Scissor` dynamic.
+- **Aligning clip-space Y with Direct3D 12**: Vulkan's default clip space puts `+Y` pointing *down*, whereas Direct3D 12 and Puck's shaders expect `+Y` pointing *up*. Both `VulkanGpuRecorder.BeginRenderPass` and `VulkanCommandBufferRecorder` set a **negative-height viewport** (`y = area.Y + area.Height`, `height = -area.Height`), flipping Y cleanly in hardware with zero shader changes.
+- **Driver shader statistics (`VulkanPipelineStatistics`)**: Whenever the device enables `VK_KHR_pipeline_executable_properties`, `VulkanNativeComputePipelineApi` sets `VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR` and reads back executable 0's metrics into `IGpuComputePipeline.Statistics`, normalizing vendor-specific names across drivers:
+  - **RADV (AMD on Linux)**: `"VGPRs"` → `Registers`, `"Subgroups per SIMD"` → `WavesPerSimd`, `"Spilled VGPRs"` → `SpilledRegisters`, `"Scratch size" / SubgroupSize` → `PrivateBytes`, `"LDS size"` → `SharedBytes`.
+  - **NVIDIA**: `"Register Count"` → `Registers`, `"Local Memory Size" & 0xFFFF_FFFF` (masking off NVIDIA's high metadata bit 36) → `PrivateBytes`, `"Shared Memory Size"` → `SharedBytes`.
+  - Under `--debug-layers` or `--capture-tool`, Puck logs `[pipeline-statistics] <name> (compute, subgroup <N>): ...`, and `world.shaders.status` or `puck kernel-statistics` prints them live.
+
+---
+
+## Pipeline cache
+
+Every `VulkanLogicalDevice` owns a **`VulkanPipelineCache`**, created alongside the device, seeded from disk, and passed into every `vkCreateComputePipelines` and `vkCreateGraphicsPipelines` call.
+
+### Disk layout, header validation, and LRU retention
+
+Both Vulkan and Direct3D 12 share `GpuPipelineCacheFile` (`Puck.Abstractions`), storing cache blobs under the device cache root (`WorldCacheRoots.Pipelines`, beside baked meshes and never inside world state):
+
+```text
+pipelines/vulkan/<vendor4>-<device4>-<driver16>/<kernelSet>.bin
+```
+
+- **Key components**: `<vendor4>` and `<device4>` are 4-digit hex PCI IDs, `<driver16>` is the raw 16-digit hex driver version, and `<kernelSet>` is the content hash of Puck's shipped SDF kernels (`SdfKernelSet.ContentKey`). Updating a GPU driver or changing a kernel starts a fresh file instead of loading a stale one.
+- **Strict header validation**: Before passing bytes to `vkCreatePipelineCache`, Puck checks that the file is at least 32 bytes, has `headerVersion == 1`, and matches the device's `vendorID`, `deviceID`, and 16-byte `pipelineCacheUUID`. Any mismatched or corrupt file is logged as `[pipeline-cache] discarded <path>: <reason>` and ignored; if `vkCreatePipelineCache` refuses even an empty cache, `Handle` stays `0` and pipelines compile uncached.
+- **Vulkan 1.3 creation feedback**: Every compute and graphics pipeline creation chains `VkPipelineCreationFeedbackCreateInfo` so the driver reports accurately whether the application cache answered the request. Counts flow into `pipeline-cache.vulkan` (`gpu.created.pipelines`, `gpu.pipeline-cache.hits`, `gpu.pipeline-cache.misses`, `gpu.pipeline-cache.pruned`), surviving device loss.
+- **Non-blocking background persistence**: Pipeline creations enter a `ReaderWriterLockSlim` read lock so multiple threads can compile pipelines in parallel. Background disk flushes run via `QuietTrigger` (`WriteQuiet = 2 s`, `WriteLatest = 10 s`) using **`TryEnterWriteLock(0)`**—if any creation is in flight, the background writer skips cleanly and retries at the next quiet window instead of stalling cold-boot compilation (and avoiding NVIDIA driver crashes during concurrent `vkGetPipelineCacheData`). Only `Dispose` enters a blocking write lock so nothing owed is lost on exit. Writes go through atomic temp-file rename (`AtomicFile.WriteAllBytes`), making it safe for multiple Worlds to share one cache root.
+- **8-file LRU pruning**: Each backend keeps its **8 most recently used `.bin` files** across all device directories (`RetainedFiles = 8`), deleting older files and empty directories on open (files locked by another Windows process log `[pipeline-cache] not pruned <path>: <reason>` and stay untouched).
+
+---
+
+## Command recording, barriers, queues, and ray tracing
+
+### Recording and barrier batching (`VulkanGpuRecorder`)
+
+- **Coalesced barrier batches**: Wrapping transitions in `BeginBarriers` / `EndBarriers` collects global memory barriers, `VulkanBufferBarrier`s, and `VulkanImageBarrier`s in a per-thread `[ThreadStatic]` pooled batch (zero heap allocation once warmed) and emits a single `vkCmdPipelineBarrier` at the outer `EndBarriers`—stack-allocating up to 64 buffer + 64 image barriers before touching `ArrayPool`. If the same `VkImage` is transitioned twice inside one batch, the batch flushes early to preserve ordering.
+- **Depth aspects**: Both `TransitionImageLayout` and `CopyImage` automatically choose `VK_IMAGE_ASPECT_DEPTH_BIT` whenever the layout is `DepthAttachment` or `VulkanGpuImage.IsDepth(handle)` is true (handling transitions of sampled depth textures seamlessly).
+- **Buffer clears and copies**: `ClearStorageBuffer` records `vkCmdFillBuffer` (4-byte aligned) followed by an explicit `TransferWrite` → `ComputeShader` memory barrier. `ClearStorageImage` clears to `(0, 0, 0, 0)` in `GENERAL`. Buffer-to-image copies need no row padding (`CopyRowAlignment = 1`).
+- **3-tier `DrawIndirectCount`**: Adapts cleanly to whatever the driver supports:
+  1. **`VK_KHR_draw_indirect_count`**: pushes one base word offset and records a single `vkCmdDrawIndexedIndirectCountKHR`.
+  2. **`multiDrawIndirect` (without count extension)**: pushes one base offset and records one `vkCmdDrawIndexedIndirect(maxDrawCount)` over argument records whose inactive entries have zero index/instance counts.
+  3. **Fallback**: loops `0..maxDrawCount`, pushing each record's base word offset at offset 0 and issuing `vkCmdDrawIndexedIndirect(1)`.
+
+### Submission batching and queue doors (`VulkanSubmissionBatch`)
+
+`VulkanGpuQueueSubmitter` coalesces deferred submissions inside `BeginBatch()` / `FlushBatch()` into a single `vkQueueSubmit` carrying multiple `VkSubmitInfo` structures (each with its own chained `VkTimelineSemaphoreSubmitInfo` external waits):
+
+- Earlier submission fences in the batch alias the final submission's fence so waiting on them creates no redundant submissions.
+- Background work (`Bake`, `Probe`, `Upload` — `GpuQueueWork.OwnsSignal`) gets its own `vkQueueSubmit` and signal ahead of frame-graph passes.
+- Reading `VulkanLogicalDevice.GraphicsQueue` or `PresentQueue`, calling `WaitIdle`, or calling `SubmitAndWait` automatically splits and flushes any open batch (`QueueDoor`), ensuring presents and drains strictly follow deferred commands.
+- Every execute, list, signal, present, batch, and external wait is counted under `gpu.queue`.
+
+### Hardware ray tracing (`VulkanGpuAccelerationStructures` & `VulkanRayCommands`)
+
+When `GpuOptionalCapabilities.RayQuery` is enabled, `VulkanRayCommands` resolves the 8 KHR ray-tracing / device-address procedures and `VulkanGpuAccelerationStructures` drives BLAS and TLAS builds:
+
+- **BLAS** holds opaque triangles (`R16G16B16A16Snorm` vertices, `UInt32` indices, matching Direct3D 12) built with `PREFER_FAST_TRACE | ALLOW_COMPACTION`; **TLAS** holds opaque instance arrays built with `PREFER_FAST_TRACE` and binds via `VkWriteDescriptorSetAccelerationStructureKHR`.
+- **Sizing & scratch**: `Size()` queries `vkGetAccelerationStructureBuildSizesKHR` with `256`-byte scratch alignment slack; `Create()` allocates device-local `AccelerationStructureStorage | ShaderDeviceAddress` buffers and caches each structure's GPU device address.
+- **Compaction**: `WriteCompactedSize` lazily creates a 1-slot `VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR` query pool owned by the structure, runs `vkCmdWriteAccelerationStructuresPropertiesKHR`, and copies the 64-bit compacted size to a destination buffer; `CompactAccelerationStructure` then runs `vkCmdCopyAccelerationStructureKHR` (`COMPACT`) followed by a post-build barrier.
+
+### GPU pass timestamps (`VulkanGpuTimestampFactory`)
+
+Timestamp pools are created only when the graphics queue family reports nonzero `TimestampValidBits`, reading `timestampPeriod` from `VkPhysicalDeviceLimits`. `Write` emits `vkCmdWriteTimestamp` at `BOTTOM_OF_PIPE`. Unlike Direct3D 12, **`Resolve` is intentionally a no-op**: avoiding `vkCmdCopyQueryPoolResults` with `VK_QUERY_RESULT_WAIT_BIT` prevents stalling the queue front-end. Instead, once the submission fence retires, `TryRead` calls `vkGetQueryPoolResults` directly from the host with `VK_QUERY_RESULT_64_BIT` alone.
 
 ---
 
 ## The frame loop
 
-`VulkanFramePresenter.Present` runs the full **acquire → record → submit → present** dance
-and turns swapchain lifecycle codes into actionable outcomes instead of exceptions:
+Presenting a frame in Vulkan is a delicate choreography between CPU command recording, GPU execution, and the operating system's display compositor. `VulkanFramePresenter.Present` encapsulates the entire **wait → acquire → record → submit → present** cycle and translates swapchain status codes into a clean outcome enum instead of throwing exceptions:
+
+```mermaid
+flowchart TD
+    Wait["1. Wait in-flight fence"]
+    Acquire["2. vkAcquireNextImageKHR"]
+    Record["3. recordAcquiredImage(imageIndex)"]
+    Submit["4. vkQueueSubmit (signal renderFinished)"]
+    Present["5. vkQueuePresentKHR"]
+    Recreate["Outcome: RecreatePresentationResources"]
+    Reset["Outcome: ResetVulkanResources"]
+    Skip["Outcome: Skipped"]
+
+    Wait --> Acquire
+    Acquire -->|"Success or suboptimal"| Record
+    Record --> Submit
+    Submit --> Present
+    Acquire -->|"OutOfDate"| Recreate
+    Present -->|"OutOfDate or suboptimal"| Recreate
+    Acquire -->|"DeviceLost or SurfaceLost"| Reset
+    Present -->|"DeviceLost or SurfaceLost"| Reset
+    Wait -->|"NotReady or timeout"| Skip
+    Acquire -->|"NotReady or timeout"| Skip
+```
 
 ```csharp
 using Puck.Vulkan;
@@ -401,391 +472,161 @@ VulkanFramePresentationOutcome outcome = presenter.Present(
     commandResources: commands,
     frameSynchronization: sync,
     logicalDevice: device,
-    recordAcquiredImage: imageIndex => {
-        // Called inside the post-fence-wait window — every prior submission has retired,
-        // so (re)recording *this one* image's command buffer cannot race the GPU.
+    recordAcquiredImage: imageIndex =>
+    {
+        // Runs after the fence wait: every prior submission for this ring
+        // slot has retired, so recording cannot race the GPU.
     },
     swapchain: swapchain
 );
 
-switch (outcome.Result) {
-    case VulkanFramePresentationResult.Presented:                     break; // outcome.ImageIndex valid
-    case VulkanFramePresentationResult.Skipped:                       break; // frame not ready; try next tick
-    case VulkanFramePresentationResult.RecreatePresentationResources: break; // out-of-date/suboptimal: rebuild swapchain + framebuffers
-    case VulkanFramePresentationResult.ResetVulkanResources:          break; // device/surface lost: tear down and rebuild
+switch (outcome.Result)
+{
+    case VulkanFramePresentationResult.Presented:
+        // outcome.ImageIndex is valid.
+        break;
+    case VulkanFramePresentationResult.Skipped:
+        // Not ready; try next tick.
+        break;
+    case VulkanFramePresentationResult.RecreatePresentationResources:
+        // Rebuild swapchain and framebuffers.
+        break;
+    case VulkanFramePresentationResult.ResetVulkanResources:
+        // Device or surface lost; recover.
+        break;
 }
 ```
 
-Two design points worth knowing:
+Four subtle engineering details make this loop rock-solid under validation layers and real window managers:
 
-- **Lazy per-image recording.** The command buffer for the acquired image is (re)recorded
-  *after* the in-flight fence wait proves prior work retired—via the `recordAcquiredImage`
-  callback—so recording never races in-flight GPU work.
-- **Careful suboptimal handling.** `SUBOPTIMAL_KHR` is a success code with a *pending*
-  semaphore signal, so the presenter renders and presents the frame anyway (the present call
-  reports suboptimal again and recreation routes from there), rather than abandoning a
-  semaphore mid-signal.
+1. **2-slot presentation ring (`PresentFrameRingSize = 2`)**: `VulkanRenderer` keeps two sets of `VulkanCommandResources` and `VulkanFrameSynchronization`, and `SurfaceCompositor` keeps a matching 2-set descriptor ring (`DescriptorSetRingSize = 2`), cycling descriptor sets whenever the source image view changes so neither command buffers nor descriptor sets are overwritten while the other slot is still in flight. `VulkanSurfacePresenter.BeginFrame` waits only on the active slot (`WaitForFrameSlot`), never stalling the entire GPU with `WaitIdle`.
+2. **Safe `SuboptimalKhr` handling**: When `vkAcquireNextImageKHR` returns `VK_SUBOPTIMAL_KHR`, that is still a *success* code with a pending signal on the `ImageAvailableSemaphore`. Abandoning the frame immediately would leave a semaphore signal orphaned (`VUID-vkDestroySemaphore-semaphore-01137`). The presenter therefore finishes rendering and presenting the frame, letting `vkQueuePresentKHR` report suboptimal and trigger swapchain recreation safely afterward.
+3. **Closed-loop present pacing (`VK_KHR_present_id` + `VK_KHR_present_wait`)**: When supported, each present chains a monotonic `VkPresentIdKhr`. `RecordPresentTiming` polls the *N−2* present non-blockingly (`0 ns`) to feed real display-confirmed timestamps to the host pacer, and under `Fifo` (VSync), `TryWaitForPresentQueue` waits up to `50 ms` on *N−2* so the CPU stays tightly phase-locked to the monitor. If `4` consecutive waits time out (for example, an occluded window, remote desktop, or capture layer), it automatically degrades to `0 ns` polling until a present displays again.
+4. **SDR and HDR swapchain selection (`VulkanSwapchainFactory.SelectOutput`)**: Enables `VK_EXT_swapchain_colorspace` when offered so HDR displays advertise `HDR10_ST2084_EXT` and `EXTENDED_SRGB_LINEAR_EXT`. If `PresentationOptions.ColorSpace` asks for HDR and the surface offers that pair, it selects it; otherwise it chooses an `SRGB_NONLINEAR_KHR` SDR pair preferring the caller's format or `DisplayOutput.SdrFormats` order regardless of the surface's reported order, throwing `NotSupportedException` naming the offered `VkFormat`s if none match. The swapchain's render pass (`PresentRequestOf`, ending in `PRESENT_SRC_KHR`) is layout-compatible with the `SurfaceEncoder` pipeline leased for `PresentDescription(format)`.
 
-For the simpler "record, then read the results back" case (offscreen rendering, headless
-work), `VulkanQueueSubmitter.SubmitAndWait` batches command buffers into a single submit plus
-one fence waited through `VulkanFenceWait`. Reading an image back to the CPU is backend-neutral: `GpuSurfaceReadback`
-copies it into a readback buffer through `GpuReadbackCopy.RecordImage`, which records a
-barrier to the host (`GpuStage.Host`, `GpuAccess.HostRead`) behind the copy, since a
-completed submission alone makes no device write visible to the host;
-`VulkanSurfaceReadbackLawTests` holds it on Vulkan.
+### Offscreen submission and host readback
+
+For headless work or single-shot GPU tasks, `VulkanQueueSubmitter.SubmitAndWait` batches command buffers into one submit and waits through `VulkanFenceWait`. Reading an image back to the CPU uses the backend-neutral `GpuSurfaceReadback` and `GpuReadbackCopy.RecordImage`: after copying the image into a `HostCachedCoherent` readback buffer, it records an explicit `CopyWrite/Transfer` → `HostRead/Host` buffer barrier (`MakeHostVisible`), because a retired fence alone does not guarantee device writes are visible to the CPU cache in Vulkan's memory model.
 
 ---
-
-## Required GPU features and shader capabilities
-
-The logical-device factory refuses a device, naming what it lacks, unless it reports each of these:
-
-- `fragmentStoresAndAtomics`: the mesh pass's fragments count the texels they write.
-- `shaderSampledImageArrayDynamicIndexing`: the SDF screen shading indexes its sources and samplers.
-- `geometryShader`: the mesh and glass fragments read their triangle's primitive id.
-- `shaderInt64` and `shaderBufferInt64Atomics`: the glass raster keeps its layer list in 64-bit words.
-- `shaderClipDistance`: the mesh and shadow passes clip a body at a portal's glass.
-- `shaderStorageImageExtendedFormats`: an author's shader interface may declare an `r8` or `rg8`
-  storage image.
-- `shaderStorageImageWriteWithoutFormat`: a probe kernel writes its output storage image with no
-  format qualifier.
-- `shaderDrawParameters`: indirect mesh identities are read through `DrawIndex`.
-- `shaderDemoteToHelperInvocation`: the view-local character fade's `discard` compiles to
-  `OpDemoteToHelperInvocation`.
-- `timelineSemaphore`: the device's retirement timeline.
-- Subgroup support (`VkPhysicalDeviceSubgroupProperties`): basic operations, arithmetic and
-  ballots in compute and fragment stages, and votes in compute stages.
-
-Vulkan guarantees less subgroup support than that: only the compute stage and basic operations
-([`VkPhysicalDeviceSubgroupProperties`](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDeviceSubgroupProperties.html)),
-and each `GroupNonUniform*` capability is valid only in a stage where the device reports its
-operation class
-([`VkSubgroupFeatureFlagBits`](https://docs.vulkan.org/refpages/latest/refpages/source/VkSubgroupFeatureFlagBits.html)).
-Real devices report more, but not all of them: most value groups of
-[`subgroupSupportedOperations` on gpuinfo.org](https://vulkan.gpuinfo.org/displaycoreproperty.php?core=1.1&name=subgroupSupportedOperations&platform=all)
-include basic, vote, arithmetic and ballot, while a few lack arithmetic (187, 699, 1595, 1723) or
-report next to nothing (0, 1, 1537). The bar devices report all four: the Steam Machine's RADV
-reports them in every graphics and compute stage (`vulkaninfo`), and the RTX 4070 and RTX 2060
-are confirmed by a Windows Vulkan boot, which this check would refuse by name if anything were
-missing. A device that lacks one cannot run the shipped kernels, so it is refused at creation
-rather than failing at its first dispatch.
-
-Before a shader module is created, `VulkanShaderCapabilities` reads the SPIR-V capabilities it
-declares and refuses, naming the module and the capability, any capability outside
-`VulkanShaderCapabilities.Enabled` (Vulkan core's `Shader` and `ImageQuery`, and the capabilities
-the requirements above grant) or outside what the device's optional capabilities enable
-(`VulkanShaderCapabilities.Optional`: `RayQueryKHR` for the ray-query probe kernels). A kernel
-that needs a new capability therefore fails at startup until the factory requires what grants it
-and the list names it. `VulkanShaderCapabilitiesLawTests` reads every SPIR-V module in the
-World's own build output, whatever kind of shader output wrote it, and holds each to that list.
-The check reads capabilities, not stages: a subgroup capability declared in a stage the factory
-does not require it for (a vote in a fragment shader) passes it. Modules compiled while the World
-runs (authored shading programs, `world.shaders.reload`) are checked only when they are created.
-
-## Optional GPU features
-
-The logical-device factory probes and enables these only when the device fully supports them;
-callers still re-probe before relying on a path, and fall back otherwise:
-
-- **Pipeline executable properties**—`VK_KHR_pipeline_executable_properties` for diagnostics
-  (compiled register counts, etc.); nothing reads them back yet.
-- **Storage-image reads without a format**—`shaderStorageImageReadWithoutFormat`; no shader
-  declares the capability it grants yet.
-- **Shader capability floor**—half-precision arithmetic, 16-bit storage and
-  subgroup-size control, enabled on a device that reports them for kernels that adopt them.
-- **External semaphores and timeline semaphores**—`VK_KHR_external_semaphore_win32` and the
-  `timelineSemaphore` feature, which let the device wait on a Direct3D 12 shared fence.
-  `IGpuSurfaceTransferFactory.TryImportFence` imports the fence's NT handle into a timeline
-  semaphore (`VulkanSharedFence`, `VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D12_FENCE_BIT`) whose value
-  is the fence's, and refuses by name on a device created without the extension.
 
 ## Waiting on another device
 
-A Direct3D 11 producer (a camera, a desktop capture) writes into shared targets and signals a
-Direct3D 12 shared fence after each write; the consumer's submission waits for the value on the
-GPU, with no keyed mutex and no CPU wait on either side. The wait rides the image's lease
-(`GpuImageLease.Wait`), and the node that samples the image adds it with
-`IGpuQueueSubmitter.AddExternalWait` immediately before the submission that samples it
-(`LeaseRetireList.AddWaits`). `VulkanGpuQueueSubmitter` puts every wait added since its last
-submission into the next one's wait list: the imported
-semaphore, its value in a chained `VkTimelineSemaphoreSubmitInfo`, and
-`VK_PIPELINE_STAGE_ALL_COMMANDS_BIT`, so no stage of the batch runs early. A submission with no
-command buffers keeps the list. `VulkanQueueSubmitter`'s submits take the wait semaphores and
-values directly. The order back, from consumer to producer, is the CPU slot lease the consumer
-releases once its own fence has signalled.
+On Windows, Direct3D 11 media pipelines (cameras and desktop capture) run on a separate Direct3D 11 device. A Vulkan host allocates the shared textures and shared fence on a headless Direct3D 12 device pinned to the same render adapter LUID (`DirectXGpuSurfaceExportProvider.OpenExportDevice`) and imports both into Vulkan—achieving zero-copy, zero-CPU-wait synchronization:
 
-The other direction, a Vulkan write a Direct3D 11 device reads (a camera view retained by a
-camera-triggered probe on a Direct3D 11 camera graph),
-imports what a Direct3D 12 device made: `IGpuSurfaceTransferFactory.TryImportWritable` imports a
-Direct3D 12 simultaneous-access texture with the usages the writer declares and a Direct3D 12 shared
-fence as a timeline semaphore (`VulkanImportedWritableImage`). Between writes the reader owns the
-image: `CompleteWrite` submits, in one batch through `VulkanQueueSubmitter.Signal`, a barrier that
-releases the image from the graphics queue family to `VK_QUEUE_FAMILY_EXTERNAL` and the semaphore's
-next value, and `BeginWrite` submits the barrier that acquires it back ahead of the next submission
-that writes it. Both barriers keep the image in `VK_IMAGE_LAYOUT_GENERAL` and are recorded once, into
-command buffers begun for resubmission while pending. `VulkanImportedWritableImageLawTests` pins the
-two barriers. The Direct3D 11 reader opens the texture and the fence by their handles and waits for
-the value on its own device.
-
-For view- and probe-triggered probes on Windows and Linux alike, a camera view exported to a probe and
-a rendered probe's own output ring are images of the render device alone, read and written by a kernel
-on that device (`GpuDeviceProbeKernelHost`) on the same queue. Nothing is imported or exported and no
-external-memory or external-semaphore extension is involved: a slot is published only after the
-submission that wrote it was handed to the submitter, the kernel's submission follows it, and the
-kernel's pipeline barriers order its reads after those writes, since a barrier's first
-synchronization scope holds every command earlier in the queue's submission order ([Vulkan
-specification, "Synchronization and Cache Control": submission order and pipeline
-barriers](https://docs.vulkan.org/spec/latest/chapters/synchronization.html); [Arntzen, "Yet another
-blog explaining Vulkan synchronization"](https://themaister.net/blog/2019/08/14/yet-another-blog-explaining-vulkan-synchronization/),
-which states the same: a barrier waits on every command submitted to the queue before it). The
-reader holds the slot until its own fence has signalled, so the producer's next write is not
-recorded under the read.
+- **Direct3D 11 producer → Vulkan consumer**: `VulkanGpuSurfaceTransferFactory.TryImportFence` imports the D3D12 shared fence's NT handle into a timeline `VkSemaphore` (`VulkanSharedFence`, using `VK_KHR_external_semaphore_win32` and `VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D12_FENCE_BIT`). `VulkanSurfaceImport` imports the D3D12 shared texture via `VK_KHR_external_memory_win32` (`VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D12_RESOURCE_BIT` + `VkMemoryDedicatedAllocateInfo`). When a render node samples the leased image, `IGpuQueueSubmitter.AddExternalWait` skips already-reached values and attaches outstanding `(semaphore, value)` waits at `VK_PIPELINE_STAGE_ALL_COMMANDS_BIT` to the next submission's `VkTimelineSemaphoreSubmitInfo`.
+- **Vulkan producer → Direct3D 11 consumer**: `TryImportWritable` creates a `VulkanImportedWritableImage` wrapping a D3D12 simultaneous-access texture and shared fence. Between writes, the external reader owns the image; two pre-recorded `SIMULTANEOUS_USE` command buffers transfer queue-family ownership between `GraphicsQueueFamilyIndex` and `VK_QUEUE_FAMILY_EXTERNAL` while keeping the image in `VK_IMAGE_LAYOUT_GENERAL`:
+  - `CompleteWrite()` submits the release barrier together with the timeline semaphore's next value in one `VulkanQueueSubmitter.Signal` batch.
+  - `BeginWrite()` submits the acquire barrier ahead of the next writing submission.
+- **Same-device probes (Windows and Linux)**: Camera views and probe outputs consumed on the render device itself require no external-memory or external-semaphore extensions at all. Publishing a slot only after its writing submission has entered the queue means the reader's pipeline barriers automatically order its reads after all earlier submissions in the queue's submission order ([Vulkan synchronization specification](https://docs.vulkan.org/spec/latest/chapters/synchronization.html)).
 
 ---
 
-## Pipeline cache
-
-Every logical device owns a `VulkanPipelineCache`. `VulkanLogicalDeviceFactory`
-creates it with the device, seeded from the file kept for that device and
-driver, and passes it to every `vkCreateComputePipelines` and
-`vkCreateGraphicsPipelines` call. The cache file writes it back to disk in the
-background once creations have been quiet for `GpuPipelineCacheFile.WriteQuiet`,
-or once the oldest creation it owes has waited `GpuPipelineCacheFile.WriteLatest`
-while they keep coming, and
-the device writes what is still owed before it is destroyed. No pipeline
-build writes the file itself, so a cold start writes it a handful of times
-rather than once a pipeline. The cache is internally synchronized, so
-pipelines may be created on several threads at once; reading its data for a
-write waits for the creations in flight, which the quiet period makes rare.
-
-A file is loaded only when its header matches the device: header version one,
-the device's vendor and device IDs, and its `pipelineCacheUUID`, which the
-device identity records as `pipeline-cache.uuid`. A file that
-fails that check, or that `vkCreatePipelineCache` refuses, is reported on
-standard error as `[pipeline-cache] discarded <path>: <reason>`, and the cache
-starts empty. A hit is read from creation feedback (core in Vulkan 1.3): a
-creation the driver marks as answered by the application's pipeline cache. A
-driver that reports no valid feedback counts every creation as a miss.
-
-The file lives under the device cache root (`WorldCacheRoots.Pipelines`,
-beside the meshes and compiles, never the state root), at
-`pipelines/<backend>/<vendor>-<device>-<driver>/<kernel-set>.bin`. The
-device segment is the device identity's `CacheKey`, the same format on both
-backends: the PCI vendor and device IDs in four hexadecimal digits and the raw
-driver version in sixteen (`<vendor>-<device>-<driver-version>`). A driver version the
-backend could not read is zero and still names a file. The host names the
-kernel set with a hash of the SDF kernels it ships
-(`SdfKernelSet.ContentKey`), so a driver update or a kernel change starts a
-new file rather than loading one that could never hit.
-
-Each backend keeps at most eight `.bin` files (`GpuPipelineCacheFile.RetainedFiles`),
-counted across all its device directories, and evicts the least recently used.
-Opening a device's file, and the background write after a creation the cache
-answers, sets that file's last-write time to now. Opening then keeps the backend's eight most recently
-written files, the opened file always among them even before its first write,
-deletes the rest, and removes each device directory left empty. Equal times
-fall to the ordinally lesser path. Several worktrees or sessions running
-different commits against one state root therefore keep each other's files
-instead of starting cold, while a directory named for an old driver or an old
-key format ages out. Pruning never touches another backend's tree or a `.tmp`
-file, and a directory holding a `.tmp` is not empty. A file another process
-holds open cannot be deleted on Windows; it is reported on standard error as
-`[pipeline-cache] not pruned <path>: <reason>` and left in place.
-
-Several Worlds may share the root: a write goes to a temporary file and
-replaces the cache in one rename, so a reader never sees a partial file. A
-rename another process blocks leaves the old file whole, and the next write
-retries. `GpuPipelineCacheFile` in `Puck.Abstractions` owns that layout, the
-retention, the read and the write for both backends; `GpuPipelineCacheStore`
-holds the directory and the kernel-set key.
-
-Each backend counts its pipelines through a `GpuPipelineCacheWork`, an
-`IWorkCounterSource`: `gpu.created.pipelines`, `gpu.pipeline-cache.hits`,
-`gpu.pipeline-cache.misses`, and `gpu.pipeline-cache.pruned`, the `.bin` files
-deleted beyond the eight (removed directories are not counted). Every pipeline
-created is exactly one hit or one miss, and the counts survive device loss.
-`VulkanProcResolver` counts every procedure it resolves under the
-`procedures.vulkan` source: `vulkan.procedures.device-resolved` and
-`vulkan.procedures.instance-resolved`, found or not. Each resolver counts into its
-own `Work`, and the host's resolver is registered once, so its counts cover every
-table the host builds and a device recreated after a loss adds its table again.
-
-## Constraints and invariants
-
-- **Don't reach for raw `vkXxx`.** Go through an `IVulkan*Api`; if a call is missing, add it
-  to the relevant API interface + `VulkanNative*Api` implementation, not inline.
-- **Handles are owned.** Each `Vulkan*` interop type disposes its handle exactly once. Respect
-  creation / teardown order; don't double-wrap a handle.
-- **`VkResult` is a value, not always an error.** Use `.ThrowIfFailed(op)` for genuine
-  failures, but let the frame presenter's outcome enum drive swapchain recreation—don't throw
-  on `ErrorOutOfDateKhr` / `SuboptimalKhr` / `NotReady`.
-- **A creation off the pump holds the device.** The pump destroys the logical device on a
-  recovery (`VulkanRenderer.RecreateDevice`) or at teardown, while creations run on other
-  threads, so every device-object creation that can run off the pump holds the device for its
-  call: `IVulkanDeviceContext.HoldDevice` enters `VulkanLogicalDevice.Hold`, whose
-  `ReleaseGate` makes `VulkanLogicalDevice.Dispose` refuse later holds at once and wait for the
-  standing ones before it destroys anything. Every call through the context's services passes
-  `GpuCreationDoor`, which holds around it; what the backend creates off the services holds
-  for itself (a mapped buffer's chunk allocations, a surface import, a submission fence or
-  drain, the queue timeline and its join semaphore, a structure's compaction query pool, the
-  drain fence, the queue breadcrumbs). The instance, surface, device, swapchain and the
-  presentation chain are made only on the pump and need none. While the device is down for a
-  recreation, `VulkanRenderer.Device` throws `DeviceLostException`; before the first
-  initialization it throws `InvalidOperationException`.
-- **Public is intentional.** Wide visibility is a deliberate design choice for this layer; a
-  large public surface is not a smell here.
-- **Bindings are spec-faithful mirrors.** A `Vk*` struct is a byte-identical ABI mirror of its
-  `vulkan_core.h` counterpart (deviations are flagged `EXCEPTION` in the type's `<remarks>`);
-  document and use fields by their Vulkan-spec meaning.
-- See the [generated API reference](../api/index.md) for full member docs.
-
-## Core types
-
-Beyond the factory/API/interop triads in [Capabilities](#capabilities):
-`VulkanException`, `VulkanResultExtensions` (`.IsSuccess()`/`.ThrowIfFailed(operation)`),
-`VulkanFramePresenter`, `VulkanPhysicalDeviceSelector`, `VulkanQueueSubmitter`,
-`VulkanNativeLibrary` (loader resolution and `LibraryPathOverride`),
-`VulkanMarshalHelpers` and `Utf8StringArray` (see [Marshalling](#marshalling)),
-`VulkanPipelineLayouts`, and the small value types `VulkanQueueFamilySelection`,
-`VulkanPushConstantBinding` and `VulkanVertexBufferBinding`.
-
 ## Validation
 
-Device creation enables `VK_EXT_device_fault` when the physical device reports
-both the extension and its `deviceFault` feature. After `VK_ERROR_DEVICE_LOST`,
-the backend queries the driver for a fault description, typed GPU addresses
-with their precision, and vendor descriptions, codes and data. These details
-appear in the `DeviceLostException` message and on standard error. Presentation
-recovery and upload teardown also log the report when they handle a loss without
-throwing. The first query is retained for that device; an unavailable extension
-or failed query is reported without hiding the original loss. Vendor binary
-crash dumps are not enabled. Vulkan has no call that removes a healthy device,
-so `gpu.faults remove` loses a Vulkan device as `gpu.faults lose` does, and the
-loss says so.
+Pass `--debug-layers [basic|full]` (`GpuValidation`) to attach `VK_LAYER_KHRONOS_validation` and a debug-utils messenger during instance creation (`VulkanInstanceCreateChain`):
 
-Device creation also enables `VK_NV_device_diagnostic_checkpoints` where the
-physical device offers it, the peer of Direct3D 12's DRED breadcrumbs
-(`VulkanDeviceCheckpoints`). Every debug label a command buffer opens, one per
-render-graph pass, records a checkpoint whose marker names the label. After a
-loss, the fault report goes on to the graphics queue's last checkpoints: the
-pass its work had started at the top of the pipe, and the pass every earlier
-pass had finished before. Boot logs whether both extensions are enabled as
-`[device-fault]` lines. No synthetic loss proves the checkpoints, since only a
-real hang reaches the queue's checkpoint data.
+| Level | CLI flag | What it enables | Output & practical use |
+|---|---|---|---|
+| `Basic` | `--debug-layers` or `--debug-layers basic` | `VK_LAYER_KHRONOS_validation` + **`VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT`** (`VK_EXT_validation_features`). | Flags missing or under-scoped barriers as `[vulkan-debug] validation` lines naming `SYNC-HAZARD-*`. Used by every verification verb and gate. |
+| `Full` | `--debug-layers full` | `Basic` + **`GPU_ASSISTED`** (instruments shaders for out-of-bounds accesses and shared-memory races) + **`BEST_PRACTICES`** + `VkLayerSettingsCreateInfoEXT` enabling `validate_best_practices_nvidia`. | Hunting level only (very slow). Best-practices advice routes to `[vulkan-debug] best-practices` (`IsBestPractice`) for triage rather than failing runs, while GPU-assisted errors print as `validation ERROR`. |
 
-`--debug-layers [basic|full]` (`GpuValidation`) creates the instance with
-`VK_LAYER_KHRONOS_validation`, and every level turns on the layer's
-synchronization validation: the create-info chains a `VkValidationFeaturesEXT`
-enabling `VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT`, declared
-by the layer's `VK_EXT_validation_features`, ahead of the debug-utils messenger
-(`VulkanNativeInstanceApi.LinkCreateChain`). A missing barrier, or one whose
-stages or accesses do not cover a read-after-write, write-after-read or
-write-after-write, then prints a `[vulkan-debug] validation` line naming the
-`SYNC-HAZARD-*` it found. A bare flag is `basic`, the level every verb that
-boots a World under its layer passes.
+At startup, Puck logs `[vulkan] validation layer live: ... (basic: synchronization)` or `(full: ...)`—or `[vulkan] validation layer requested but not live: ...` if the SDK layer isn't installed—so a silent run can always be distinguished from an unmonitored one. Both the create-chain messenger and the standalone messenger write through a thread-safe `VulkanDebugOutput` handle that intentionally outlives `vkDestroyInstance` so teardown validation warnings never crash.
 
-`full` adds `VK_VALIDATION_FEATURE_ENABLE_GPU_ASSISTED_EXT` and
-`VK_VALIDATION_FEATURE_ENABLE_BEST_PRACTICES_EXT` to the same features, and
-chains a `VkLayerSettingsCreateInfoEXT` (the layer's `VK_EXT_layer_settings`)
-setting `validate_best_practices_nvidia`. GPU-assisted validation instruments
-every shader for out-of-bounds access and shared-memory races and forces the
-device features it needs (buffer device address, 64-bit integers, the memory
-model); the layer prints those adjustments, and that core and GPU-assisted
-validation together run slowly, as `validation WARNING` lines at device
-creation. Best-practices advice prints as `[vulkan-debug] best-practices`
-lines: the callback tells it from a finding by its `BestPractices` message
-identifier (`VulkanNativeInstanceApi.IsBestPractice`), so advice is triaged
-rather than failing a run, while a GPU-assisted finding prints as a
-`validation ERROR` like any other. It is a hunting level that no verb or gate
-uses.
+### Crash forensics: device faults, address bindings, checkpoints, and breadcrumbs
 
-An instance created with validation prints
-`[vulkan] validation layer live: … (basic: synchronization)` or `… (full: …)`
-once its debug messenger exists, or
-`[vulkan] validation layer requested but not live` when it has none, so a run
-with no message can be told from one the layer never watched. Both messengers
-(the one chained into `vkCreateInstance` and the standalone one) carry the
-instance's writer as their `pUserData` (`VulkanDebugOutput`): the
-`debugOutput` the instance factory is given, or the process's standard error
-when it is given none, as the Direct3D 12 context's `DebugOutput` does. `VulkanInstanceCreateChainLawTests` holds the chain
-and the extension without a loader.
+When a GPU hangs or page-faults (`VK_ERROR_DEVICE_LOST`), Vulkan provides several optional extensions that Puck layers together automatically to pinpoint the exact shader, pass, and resource:
+
+1. **Fault report (`VK_EXT_device_fault`, `VulkanDeviceFault`)**: Enabled automatically whenever supported (binary crash dumps stay off). On `VK_ERROR_DEVICE_LOST`, Puck queries the driver once, retaining and printing the fault description, typed GPU fault addresses (`read invalid`, `write invalid`, `execute invalid`, instruction-pointer faults) with precision, and vendor fault codes/data into both stderr and `DeviceLostException`. (Because Vulkan has no API to hardware-remove a healthy device, `gpu.faults remove` synthesizes a device loss just like `gpu.faults lose`.)
+2. **Virtual-address lookup (`VK_EXT_device_address_binding_report`, `VulkanDeviceAddressBindings`)**: Created on `VulkanInstance` whenever `VK_EXT_debug_utils` is available (**even with validation off**), and enabled on any logical device supporting the extension. It continuously tracks live GPU virtual address ranges, keeps a **16,384-entry circular history** of recently unbound ranges, and cross-references every faulting address from `VK_EXT_device_fault` to report:
+   - Any currently bound object covering that address (with its debug name).
+   - Recently unbound objects at that address (`unbound N reports ago`).
+   - The two nearest bound neighbors below and above an unmapped address.
+   - **Negative 32-bit wrapped-offset suspects** (checking `low - 4 GiB` within `1 MiB`, a common sign of an unsigned underflow indexing a buffer).
+3. **NVIDIA diagnostic checkpoints (`VK_NV_device_diagnostic_checkpoints`, `VulkanDeviceCheckpoints`)**: The Vulkan peer to Direct3D 12's DRED breadcrumbs. Every `BeginDebugGroup` marks the command buffer with `vkCmdSetCheckpointNV`; after `VK_ERROR_DEVICE_LOST`, Puck reads the graphics queue's checkpoints to report the last pass started (`TOP_OF_PIPE`) and the last pass whose predecessors finished (`BOTTOM_OF_PIPE`).
+4. **Live queue breadcrumbs (`VK_AMD_buffer_marker`, `VulkanBufferMarkers`)**: When `GpuDeviceOptions.Breadcrumbs` is enabled on supporting drivers, Puck writes live `(label, sequence)` markers into a 16-byte `HostCachedCoherent` buffer at `TOP_OF_PIPE` and `BOTTOM_OF_PIPE` on every debug group and recorded step (`Dispatch`, `Clear*`, `Copy*`). If a fence wait stalls while the device is *still alive*, `GpuFenceWait` prints the active GPU pass immediately without waiting for a driver TDR.
+
+---
 
 ## GPU captures
 
-`--capture-tool renderdoc` loads RenderDoc's `renderdoc.dll` (`librenderdoc.so`
-off Windows) and binds its in-application API before the instance is created
-(`RenderDocCaptureTool`): loading the library turns on RenderDoc's implicit
-Vulkan layer for the process, so the instance and device it captures are the
-ones the World creates. Its overlay is off, and the run names its objects
-through `VK_EXT_debug_utils`, which also carries every pass's label. PIX
-captures Direct3D 12 only, so `--capture-tool pix` refuses a Vulkan boot.
-`gpu.capture <path> [<frames>]` captures the next frames, one `.rdc` a frame
-(`<path>_capture.rdc`, then `<path>_capture_2.rdc` and on), each bracketed by
-`StartFrameCapture` and `EndFrameCapture` around the frame's work and present
-(`GpuFrameCapture`). A capture holds every submission of its frame: on the
-debug world five in a steady frame from the spawn camera (the residency's
-upload, its environment, the world view, the main graph and the display
-encode) and nine in the chase layout with the portal windows in view.
+Capture support uses RenderDoc via `RenderDocCaptureTool` (`Puck.Launcher`):
 
-Read a capture in `qrenderdoc` for its events, textures and per-event GPU
-durations, or export it with `renderdoccmd convert -f <file>.rdc -o
-<file>.zip.xml -c zip.xml`: the XML holds every API call of the frame with its
-parameters and the objects' debug names, so a script counts submissions,
-barriers by stage and access, copies and query copies without opening the UI
-(`-c chrome.json` writes each call's CPU time instead). Delete the `.rdc` once
-read: a frame of the debug world is tens to hundreds of MB.
+- Launch with **`--capture-tool renderdoc`**, which loads `renderdoc.dll` (Windows) or `librenderdoc.so` (Linux) and binds `RENDERDOC_API_1_6_0` *before* `vkCreateInstance` so RenderDoc's implicit Vulkan layer intercepts the instance and device cleanly (with its overlay disabled). PIX captures Direct3D 12 only, so `--capture-tool pix` refuses Vulkan boots.
+- Run **`gpu.capture <path> [<frames>]`** (`GpuFrameCapture`, up to 16 frames) in the console. RenderDoc writes one `.rdc` file per frame (`<path>_capture.rdc`, `<path>_capture_2.rdc`, …), bracketing every submission in the frame (for example, five submissions in a steady debug-world frame from spawn, or nine with portal windows in view).
+- Every render-graph pass, upload, copy, and display encode carries `VK_EXT_debug_utils` labels (`world/sdf.world$views`, `display-encode`) so events are easy to navigate in `qrenderdoc`.
+- For automated inspection without opening the GUI, export the full API call log (every barrier, stage, access, copy, and object debug name) to XML, or export CPU timings to Chrome trace format:
+
+```powershell
+renderdoccmd convert -f <file>.rdc -o <file>.zip.xml -c zip.xml
+renderdoccmd convert -f <file>.rdc -o <file>.chrome.json -c chrome.json
+```
+
+> [!TIP]
+> A single debug-world `.rdc` capture can be tens to hundreds of megabytes. Delete capture files once you finish inspecting them.
+
+---
 
 ## Debug names
 
-Objects carry the names [the GPU seam](../reference/abstractions.md#gpu-object-names)
-defines. `VulkanGpuObjectNaming` applies names through `vkSetDebugUtilsObjectNameEXT`,
-and only when the renderer names objects (`VulkanRendererOptions.NameObjects`,
-which any `--debug-layers` level and any `--capture-tool` turn on) and the instance has
-`VK_EXT_debug_utils`. Otherwise naming returns before it formats anything, so a
-normal run builds no strings. The validation layer prints the name in
-brackets after the handle, so a leak report reads
-`VkBuffer 0x30000000003[law/leaked]` inside the `[vulkan-debug] validation`
-line; `VulkanValidationLivenessTests` holds that.
+Objects receive deterministic names (`GpuObjectName`, such as `sdf.world/program[1]` or `overlay/pass`) defined by [GPU object names](../reference/abstractions.md#gpu-object-names).
+
+`VulkanGpuObjectNaming` applies names through `vkSetDebugUtilsObjectNameEXT` (using stack-allocated UTF-8 buffers for names under 256 bytes) and registers them in `VulkanDeviceAddressBindings` whenever **any** of these is true:
+
+- `--debug-layers` is enabled,
+- `--capture-tool` is enabled, or
+- `VK_EXT_device_address_binding_report` is active on the logical device (so crash address-binding reports name faulting objects even in normal runs).
+
+When none of those is active, naming returns before formatting any string. Naming covers 10 object kinds: `Buffer`, `CommandBuffer`, `CommandPool`, `DescriptorPool`, `DescriptorSet`, `Image`, `ImageView`, `Pipeline`, `RenderPass`, and `TimestampPool`. Under validation, leak reports display the name in brackets right after the handle—for example, `VkBuffer 0x30000000003[law/leaked]`.
+
+---
+
+## Constraints and invariants
+
+Follow these rules whenever you extend or modify `Puck.Vulkan` or `Puck.Vulkan.Presentation`:
+
+- **Never call raw `vk*` entry points outside an `IVulkan*Api` / command table.** Add missing procedures to `VulkanInstanceCommands` or `VulkanDeviceCommands` and expose them through the appropriate API interface.
+- **Every handle has one owner and one destroy guard.** Each `Vulkan*` interop wrapper disposes its handle once through `Commands.Destroy`; respect reverse-creation teardown order and never double-wrap a handle.
+- **Keep `Vk*` structs spec-faithful.** Bindings in `Bindings/` are byte-identical ABI mirrors of `vulkan_core.h` (the 8 unions/fixed-array flattenings that deviate are explicitly marked `EXCEPTION` in their `<remarks>`).
+- **Treat swapchain status codes as outcomes, not exceptions.** Use `.ThrowIfFailed(op, device)` for real failures, but let `VulkanFramePresenter` route `SuboptimalKhr`, `ErrorOutOfDateKhr`, and `NotReady` cleanly.
+- **Every off-pump creation holds the device.** Any creation or descriptor write that can run outside the pump thread must go through `GpuCreationDoor` or `IVulkanDeviceContext.HoldDevice()` so `VulkanLogicalDevice.Dispose` waits for it before destroying `VkDevice`.
+- **Keep `GraphicsQueue` and `PresentQueue` as queue doors.** Accessing them flushes open `VulkanSubmissionBatch` entries and issues pending sparse binds so operations execute in strict submission order.
+- **Never block the frame thread on `vkAllocateMemory`.** Frame-thread allocation paths that can retry enter `GpuMemoryProvisioning.Defer()` and handle `GpuMemoryRefusedException.Deferred`.
+
+---
 
 ## Verification
 
-`tests/Puck.Vulkan.Tests` checks the backend's device-free decisions: native
-marshalling under an allocator that refuses one allocation, the usage and
-memory every storage and geometry buffer is created with, the usage and view
-aspect an image's declared usages map to, that an image
-whose view cannot be created is destroyed with its memory, and that every handle
-kind reaches the zero-handle guard through the API its owners call. That law
-drives command tables built over a resolver whose destroy entry points record
-rather than reach a driver. A chain law runs the renderer's boot chain through
-the real factories and physical-device selector over a recording driver, fails
-it at each link (instance, debug messenger, surface, physical device, device
-identity, device, each queue, the pipeline-cache file), and checks that every
-object created before the link is destroyed once in reverse order and that no
-later link runs; a completed chain is destroyed the same way by `Dispose`. The readback, upload
-staging and acceleration-structure buffers are created inside paths that also
-record device commands, so only their usage constants are checked. It creates
-no real instance or device. The backend itself is verified by a windowed Vulkan boot of the debug world
-(`puck_world_start` with `windowed: true` and `backend: vulkan`, under a granted
-GPU lease), reading its captures and counters beside the Direct3D 12 boot. Full
-cross-backend parity qualification waits for the owner's call:
+`tests/Puck.Vulkan.Tests` contains **26 test classes** (plus shared `NativeTraps` and `SignaledFences` helpers) organized across device-free driver simulations and live GPU validation:
+
+| Tier | Count | What it verifies |
+|---|---|---|
+| **Core, memory & layout laws** | 11 classes | Unmanaged marshalling cleanup (`VulkanMarshalLawTests`), zero-handle destroy guards and memory accounting (`VulkanDestroyGuardLawTests`), boot-chain rollback at every link (`VulkanDeviceChainCleanupLawTests`), device ownership across recreation, buffer/image/arena pooling (`VulkanBufferLawTests`, `VulkanImageLawTests`, `VulkanMemoryArenaLawTests`), grouped layouts and binding floors (`VulkanGroupedBindingFloorLawTests`, `VulkanGroupedBindingLawTests`, `VulkanGroupedPipelineLayoutLawTests`), and validating every compiled `.spv` shader in `Puck.World` (`VulkanShaderCapabilitiesLawTests`). |
+| **Recording, presentation & fault laws** | 14 classes | Partial-area clear render passes (`VulkanAttachmentLawTests`), barrier batching (`VulkanBarrierRunLawTests`), 3-tier `DrawIndirectCount` (`VulkanIndirectCountLawTests`), submission batching and sparse timeline joins (`VulkanSubmissionBatchLawTests`), swapchain format selection and 4-miss present-wait fallback (`VulkanSwapchainFormatLawTests`, `VulkanPresentWaitLawTests`), presenter composition, readback barriers and cross-device handoff (`VulkanSurfaceReadbackLawTests`, `VulkanSurfaceTransferLawTests`, `VulkanImportedWritableImageLawTests`), and validation chains, debug output lifetime, device faults, and checkpoints (`VulkanInstanceCreateChainLawTests`, `VulkanDebugOutputLifetimeLawTests`, `VulkanDeviceFaultLawTests`, `VulkanDeviceCheckpointsLawTests`). |
+| **Live GPU validation** | 1 class (`[Trait("Category", "Gpu")]`) | `VulkanValidationLivenessTests` creates a real `VulkanInstance` and `VulkanLogicalDevice` on Windows (skipping off Windows or when the loader/validation layer is absent) to prove a deliberate invalid API call reaches `[vulkan-debug] validation ERROR` and a leaked named `VkBuffer` reports `[law/leaked]` at teardown. |
+
+Run the test suite with:
 
 ```powershell
 dotnet test tests/Puck.Vulkan.Tests/Puck.Vulkan.Tests.csproj -c Release
 ```
 
+Live frame behavior is verified by booting `Puck.World` on Vulkan (`backend: vulkan`) with `--debug-layers`, inspecting `world.counters` (`gpu.queue`, `memory.vulkan`, `pipeline-cache.vulkan`, `procedures.vulkan`) and `world.shaders.status`, and comparing RenderDoc captures beside Direct3D 12.
+
+---
+
 ## Packaging
 
-`ByteTerrace.Puck.Vulkan` depends on `Puck.Abstractions` (display/surface
-kinds, `IAllocator`) and `Puck.Shaders` (`ShaderStageInfo`, compiled SPIR-V).
-`Puck.Vulkan.Presentation` and both launcher backends
-(`Puck.Launcher.Windows`, `Puck.Launcher.Linux`) depend on it for the Vulkan
-backend; it has no hard dependency on `Puck.Platform` or a concrete
-allocator, and it carries no windowing or shader-compilation dependency of
-its own.
+`ByteTerrace.Puck.Vulkan` (`src/Puck.Vulkan/Puck.Vulkan.csproj`) is a packable NuGet library depending only on `Puck.Abstractions` and `Puck.Shaders`—with no dependency on `Puck.Platform`, no concrete allocator, no windowing library, and no shader compiler. `Puck.Launcher.Windows`, `Puck.Launcher.Linux`, and `Puck.Cli.Worlds` reference `Puck.Vulkan.Presentation`, which pulls in `Puck.Vulkan` and wires presentation and host services.
 
-## Documentation
+---
 
-- [Rendering](README.md)
-- [Engine overview](../overview.md)
-- [Contributing to Puck](../development/contributing.md)
-- [API reference](../api/index.md)
+## Related documentation
+
+- [Rendering overview](README.md) — how Puck's renderer turns world documents into frames.
+- [Direct3D 12 backend](directx.md) — the Windows Direct3D 12 peer to this backend.
+- [Seam abstractions](../reference/abstractions.md) — the backend-neutral GPU, presentation, and object-naming contracts.
+- [Shader manifests, pipelines, and compilation](../reference/shaders.md) — pass interfaces, region copies, memory budgets, and the display encode.
+- [Hosting and render lifecycle](../reference/hosting.md#render-lifecycle-and-publication) — how hosts recover from device loss.
+- [Engine overview](../overview.md) and [Project map](../project-map.md) — where the GPU backends sit in the full solution.
+- [API reference](../api/index.md) — generated member documentation.

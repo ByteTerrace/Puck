@@ -31,7 +31,6 @@
         <Using Include="Puck.World.Testing" />
     </ItemGroup>
     <ItemGroup>
-        <Compile Include="../Shared/CommittedCartridges.cs" Link="CommittedCartridges.cs" />
         <Compile Include="../Shared/VirtualClock.cs" Link="VirtualClock.cs" />
     </ItemGroup>
     <ItemGroup>

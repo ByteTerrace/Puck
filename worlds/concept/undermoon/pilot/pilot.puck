@@ -1,5 +1,5 @@
 // Undermoon's pilot, a document fragment: her power suit with and without its jet pack (suit.puck), the rows her suit's
-// rig reads (the gallery's pilot-rig.puck, which the gallery's suits share, so each row has one home), the look that
+// rig reads (the standard humanoid's rig.puck, which every humanoid shares, so each row has one home), the look that
 // wears each creation, the rules that light the pack while she glides, and the lamp light that rides her. It authors no
 // kit, camera, seat, air or floor: the player module (player.puck) and the world that seats her do.
 //
@@ -8,15 +8,15 @@
 // glide's own register, `gliding`), the suit plays its flight pose and opens the pack's pods (the power suit's `flight`,
 // `cruise` and `wings` drivers read `airPose` and `airWings`), and the thrusters burn: render lane 1 lights the exhaust
 // and lane 2 the nozzles' lenses and cores. When the glide closes, they go out.
-import "../../../gallery/avatars/moth/pilot-rig"
+import "../../../standard/avatar/humanoid/rig"
 import "../../../standard/rig"
 import "../../../standard/equipment/power-suit/chassis" { powerSuitCurves }
 import "contract"
 import "suit"
 
-pilotRig()
+humanoidRig()
 
-// The curves her suit reads beside the pilot rig's: the travel directions its stride blends between, and the power
+// The curves her suit reads beside the humanoid rig's: the travel directions its stride blends between, and the power
 // suit's stride.
 curves: concat(travelCurves, powerSuitCurves)
 

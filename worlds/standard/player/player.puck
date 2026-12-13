@@ -3,8 +3,8 @@
 // module and expanding `player` with that avatar's contract once:
 //
 //   import "../standard/player/player"
-//   import "avatars/moth/moth"
-//   player(avatar: mothAvatar)
+//   import "../standard/avatar/default/character"
+//   player(avatar: defaultAvatar)
 //
 // Three contracts meet here, and the module reads nothing of an avatar but them:
 //

@@ -16,13 +16,12 @@ public sealed record MotionStillResult(int Offset, ulong Tick, string? Hash, str
 /// <param name="Planned">The scenario as laid out on ticks.</param>
 /// <param name="Cameras">The cameras of the layout the scenario ran in, in slot order.</param>
 /// <param name="Stills">Its stills, by tick.</param>
-/// <param name="ObservedForm">Which creation body 0 wore at tick 0 (<c>moth</c> or <c>moth-pilot</c>), or empty when the read never came back.</param>
 /// <param name="Sheets">The contact sheets, by name (<c>combined</c> and each camera), as paths relative to the run's directory.</param>
-/// <param name="Problems">What went wrong: a refused line, a missing still, a body in the wrong form. Empty when nothing did.</param>
+/// <param name="Problems">What went wrong: a refused line, a missing still, a blocked camera. Empty when nothing did.</param>
 /// <param name="Track">A shot's judged camera track (<c>&lt;name&gt;/track.png</c>, relative to the run's directory), or
 /// <see langword="null"/> for a scenario that records none or whose track was not written.</param>
 /// <param name="TrackFigures">The shot's measured figures, one per line, or empty.</param>
-public sealed record MotionScenarioResult(MotionPlannedScenario Planned, IReadOnlyList<string> Cameras, IReadOnlyList<MotionStillResult> Stills, string ObservedForm, IReadOnlyDictionary<string, string> Sheets, IReadOnlyList<string> Problems, string? Track = null, string TrackFigures = "");
+public sealed record MotionScenarioResult(MotionPlannedScenario Planned, IReadOnlyList<string> Cameras, IReadOnlyList<MotionStillResult> Stills, IReadOnlyDictionary<string, string> Sheets, IReadOnlyList<string> Problems, string? Track = null, string TrackFigures = "");
 /// <summary>One whole run's outcome.</summary>
 /// <param name="Error">Why the run could not complete, or empty. A run with an error holds no scenarios.</param>
 /// <param name="TooLateStart">The earliest start tick a retry needs, when the World had passed the start the run asked for; otherwise <see langword="null"/>.</param>

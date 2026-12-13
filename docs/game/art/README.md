@@ -121,7 +121,7 @@ regular cadence ([orchestration](../../../.claude/skills/orchestration/SKILL.md#
 
 Live avatar implementations, authored SDF primitives, and in-game controls live directly alongside the world assets:
 
-- [Moth flight studio](../../../worlds/gallery/avatars/moth/moth.md)—Authored body geometry, vanity slots, controls, and live iteration recipes.
+- [The standard's avatar kit](../../../worlds/standard/avatar/README.md)—The humanoid and the default character: authored body geometry, appearance, power suits, and live iteration recipes.
 
 - [Moth courtyard](../../../experimental/src/Puck.World/Assets/worlds/moth-courtyard.md)—Quarantined prior art: a playable environment combining authored terrain, lighting, and avatar locomotion.
 
@@ -129,6 +129,4 @@ Live avatar implementations, authored SDF primitives, and in-game controls live 
 
 For the mathematical principles, lighting models, material palettes, and signed-distance rendering techniques used to present this art, see:
 
-- [SDF handbook](../../rendering/sdf/handbook/README.md)—A nine-chapter guide to signed-distance evaluation and shader pipelines.
-
-- [SDF technical reference](../../rendering/sdf/reference/README.md)—Focused references on distance bounds, blending, and lighting formulations.
+- [SDF renderer guide](../../rendering/sdf/README.md)—Guided chapters and technical contracts covering signed-distance evaluation, mesh baking, lighting, materials, and shader pipelines.

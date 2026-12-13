@@ -47,7 +47,7 @@ never a Vulkan or DirectX type by name.
 
 A frame runs these kernels: `region-copy.comp` (from `Puck.Shaders`: the words each
 staged region of frame data owes, copied into its device-local buffer; see
-[what a frame uploads](../../docs/rendering/sdf/handbook/frame-rendering.md#what-a-frame-uploads))
+[what a frame uploads](../../docs/rendering/sdf/mesh-baking-and-residency.md#what-a-frame-uploads))
 → `sdf-mesh-bake-mask.comp` and `sdf-mesh-bake.comp` (the bake's instance
 selection and field samples, only while a bake is pending) → the shadow
 cascades (`sdf-mesh-shadow.vert`/`.frag`, rasterizing the frame's mesh draws
@@ -517,7 +517,7 @@ environment resolver delivers them to the frame. The tier sizes the baked-mesh
 path's irradiance volume (`SdfMeshIrradiance`), which traces the gains and
 bounces on the CPU; the sources mask, sky gain and application controls reach
 the mesh views kernel through the pass block. The
-[lighting handbook](../../docs/rendering/sdf/handbook/lighting-and-shading.md#indirect-light-controls)
+[lighting handbook](../../docs/rendering/sdf/lighting-and-shading.md#indirect-light-controls)
 owns their ranges and tier limits.
 
 ## Capture completion

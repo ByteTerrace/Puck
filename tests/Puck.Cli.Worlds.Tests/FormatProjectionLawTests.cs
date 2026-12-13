@@ -13,8 +13,8 @@ namespace Puck.Cli.Worlds.Tests;
 
 /// <summary>Formatting prints the tree a source parsed to, so it can move the bytes of a source but never the bytes
 /// of the document that source compiles to — and formatting an already-formatted source changes nothing at all.
-/// The law walks every tracked <c>.puck</c> in the repository, through both vocabularies, the way <c>puck format</c>
-/// resolves them.</summary>
+/// The law walks every tracked <c>.puck</c> outside the world packages (<see cref="TrackedPuckSources"/>), through
+/// both vocabularies, the way <c>puck format</c> resolves them.</summary>
 public sealed class FormatProjectionLawTests {
     // The text is compiled as if it were the file it stands for, so a relative `basis`, an `import`, and the
     // embedding lock beside it all resolve — and nothing is written into the checkout.

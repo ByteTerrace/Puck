@@ -226,7 +226,7 @@ function guardMove() = noAction with {
 
 // Every move, each with its default tuning.
 // `tell` names the timer register every strike's windup runs on: the kit's own `fightWindup` by default, or a hook an
-// avatar's rig and look already animate (the Moth's `dashActive`, which leans her and burns her back pods). `heavy`
+// avatar's rig and look already animate (a power suit's `dashActive`, which leans the wearer and burns the back pods). `heavy`
 // replaces the heavy strike with a form's own move on its button (a `heavyStrike` of its own name and tuning).
 function fightingActions(tell = "fightWindup", heavy = null) = [
   lightStrike(tell: tell)

@@ -1,6 +1,6 @@
 namespace Puck.SdfVm;
 
-/// <summary>One of the forms an owner can be drawn in (a body's look: its own body, or that body in a suit): the producer
+/// <summary>One of the forms an owner can be drawn in (one of the looks a body can switch between): the producer
 /// keeps one for as long as the form's geometry lives in the program, and the bake answers through it which of an owner's
 /// forms the frame draws (<see cref="Drawn"/>). Every form of an owner rides dynamic slots of its own
 /// (<see cref="SdfMeshFormRange"/>), so its groups bake while another form draws and wait in the mesh library and its

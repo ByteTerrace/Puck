@@ -1,5 +1,5 @@
 // The debug world's shadow counters workload: fixes one 1920x1080 camera at (0, 2.5, 7) looking at (0, 0.8, 0) over the
-// debug world's ground, reference cubes and Moth, driven offscreen by shadow.script.txt.
+// debug world's ground, reference cubes and avatar, driven offscreen by shadow.script.txt.
 
 schema: "puck.world.definition.v1"
 documentId: "counters-debug"

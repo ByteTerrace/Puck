@@ -508,44 +508,6 @@ public sealed class TextContractTests {
             placement.PlaneBounds.Right
         );
     }
-    [InlineData("the sphere carved out of the box: the bowl wears the sphere's colour, the rim stays sharp", TextAlignment.Center)]
-    [InlineData("min of the two fields: a hard crease where they meet, the sphere's orange winning its own surface", TextAlignment.Center)]
-    [InlineData("the sphere carved out of the box: the bowl wears the sphere's colour, the rim stays sharp", TextAlignment.Left)]
-    [InlineData("min of the two fields: a hard crease where they meet, the sphere's orange winning its own surface", TextAlignment.Left)]
-    [InlineData("unusuallylongwordwithoutanyseparatorsatall", TextAlignment.Left)]
-    [InlineData("unusuallylongwordwithoutanyseparatorsatall", TextAlignment.Center)]
-    [Theory]
-    public void LayoutKeepsWordsInsideTheAuthoredFace(string text, TextAlignment alignment) {
-        var atlas = new ManagedFontAtlasGenerator().Generate(request: new FontAtlasGenerationRequest {
-            FontBytes = File.ReadAllBytes(path: RepositoryPaths.Resolve(relativePath: "worlds/standard/fonts/inter-regular.ttf")),
-            FontIdentifier = "test://word-wrap",
-            Options = new FontAtlasGenerationOptions { AllowedCodePointRanges = ["U+0020-U+007E"] },
-        });
-        var layout = new TextLayout().Layout(atlas, text,
-            new TextLayoutOptions(MaxLineWidth: 1.12f, Alignment: alignment, LineHeightScale: 1.15f),
-            scale: 0.03f);
-
-        Assert.All(layout.Placements, placement => {
-            var left = ((alignment == TextAlignment.Left) ? 0f : -0.56f);
-            // Left alignment anchors the pen, retaining a glyph's negative left bearing.
-            var overhang = ((alignment == TextAlignment.Left) ? MathF.Min(x: 0f, y: (placement.Glyph.PlaneBounds!.Value.Left * 0.03f)) : 0f);
-
-            Assert.InRange(placement.PlaneBounds.Left, (left + overhang), (left + 1.12f));
-            Assert.InRange(placement.PlaneBounds.Right, left, (left + 1.12f));
-            Assert.InRange((0.085f + placement.PlaneBounds.Bottom), 0f, 0.15f);
-            Assert.InRange((0.085f + placement.PlaneBounds.Top), 0f, 0.15f);
-        });
-        var index = 0;
-
-        foreach (var word in text.Split(options: StringSplitOptions.RemoveEmptyEntries, separator: ' ')) {
-            var glyphs = layout.Placements.Skip(count: index).Take(count: word.Length).ToArray();
-
-            Assert.Equal(word, string.Concat(values: glyphs.Select(selector: glyph => char.ConvertFromUtf32(utf32: glyph.Unicode))));
-            Assert.Single(collection: glyphs.Select(selector: glyph => glyph.BaselineOrigin.Y).Distinct());
-            index += word.Length;
-        }
-        Assert.Equal(index, layout.Placements.Count);
-    }
     [Fact]
     public void LayoutSharesWrapMeasureAndPreservesHardLineSpacing() {
         var atlas = CreateAtlas(

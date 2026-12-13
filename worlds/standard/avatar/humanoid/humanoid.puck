@@ -1,0 +1,371 @@
+// The humanoid character: every creation, look, row and rule a character built on the humanoid needs, from one record
+// that says what the character is. A library: `humanoidCreations(character, companions)` writes them into the document
+// of the world that seats the character, and `humanoidAvatar(character, creations)` is the avatar the standard player
+// module (../../player/player.puck) seats. The standard's default character (../default/character.puck) is the worked
+// example.
+//
+// A character is a record:
+//
+//   name         the avatar's name, which the world exports it by
+//   appearance   the colours of its skin, hair and eyes (appearance.puck's roles)
+//   unsuited     its unsuited form (`playerForm`), whose look names its creation
+//   suits        the power suits it owns, each `{ form, set, colourway, transition }`: the form worn (a `playerForm`
+//                whose `value` is the suit register's value that wears it and whose look names the suit's creation),
+//                the equipment set and colourway it is built in (../../equipment/power-suit/), and optionally the
+//                look's form transition (formPieces, the default: plates shed and assembled)
+//   worn         the suit register's value the body is born wearing
+//   colourways   the colourways its suits may be worn in at runtime, each `{ value, name, colourway }`: the
+//                `suitColourway` register's value that wears it, the name its attachments carry and the colourway
+//   moves        how its moves play: `mantleSeconds` and `turnSeconds`, the seconds its forms' mantle and turn-around
+//                actions run for, which its rigs' move layers play over
+//
+// It builds the unsuited form's creation (unsuited.puck) and one power suit for each suit over the humanoid as its
+// wearer (wearer.puck), each colourway over each suit as an attachment of colours alone, the rows the rigs read
+// (rig.puck's `humanoidRig`), and the rules that ease the actions' hooks into the poses the suits play (the jetpack's
+// flight pose and burn, the heel jets' boost, the dash). It authors no kit, camera, seat, light, air or floor: the
+// player module and the world that seats the character do.
+//
+// `avatar.style` swaps the look live for playtesting: each painted slot (the plates, the undersuit, the skin, hair and
+// fittings) shades plain or with the standard's cel look by the avatarStyle row, which changes only those materials'
+// style rows and programs and bakes nothing. It boots Cel. The `suitColourway` register recolours whichever suit the
+// body wears at runtime: `body.register suitColourway <value>` wears the character's colourway of that value, and 0 the
+// colourway each suit was built in; it too bakes nothing.
+import "../../rig"
+import "../../equipment/power-suit/chassis" { powerSuitCurves }
+import "../../equipment/power-suit/power-suit"
+import "../../form-transition"
+import "../../player/player"
+import "../../inter"
+import "rig"
+import "unsuited"
+import "wearer"
+
+// The character as the avatar the player module seats: its unsuited form, its suits' forms and the one it is born in,
+// with `creations` the template that writes its creations (one that expands `humanoidCreations` for the character).
+function humanoidAvatar(character, creations) = playerAvatar(
+  name: character.name,
+  body: character.unsuited,
+  suits: map(character.suits, suit => suit.form),
+  worn: character.worn,
+  creations: creations
+)
+
+// The id of the attachment wearing the colourway `worn` over the suit creation `suit`.
+function humanoidSuitColourwayId(suit, worn) = $"{suit}-{worn.name}"
+
+// A suit look's colourway choice: each of the character's colourways, worn over the suit creation `suit`.
+function humanoidColourwayChoice(character, suit) = suitColourwayChoice(
+  "suitColourway",
+  map(character.colourways, worn => { value: worn.value, prototypeId: humanoidSuitColourwayId(suit, worn) })
+)
+
+// Whether the body wears a suit of the character's that grants flight.
+function wearsJetpack(character, body) = any(
+  formsGranting(humanoidAvatar(character, null), "jetpack"),
+  v => (bodyState(body, suit) == v)
+)
+
+// Every creation, look, row and rule of `character`, its worn screens listing `companions` (null for forms with no worn
+// screens).
+template humanoidCreations(character, companions) {
+  let moves = character.moves
+  let suitForms = map(character.suits, suit => suit.form)
+
+  // The unsuited form's creation, with its own stride, and the rows every rig of the character reads (rig.puck): the
+  // gait, mantle and turn-around curves, the followers of its pace, turn, lean and vertical speed, and the blink.
+  humanoidRig()
+  humanoidUnsuitedCreation(
+    id: character.unsuited.look,
+    appearance: character.appearance,
+    moves: moves with { footLift: character.unsuited.stepHeight },
+    companions: companions
+  )
+
+  // The power suits, each worn over the humanoid in the character's appearance: its palette's look switch is the
+  // avatarStyle row, its worn screen lists the roster's kinds, and its rig plays the forms' mantle and turn-around over
+  // their own seconds and lifts its foot probes over the tallest riser any suit steps.
+  let wearer = humanoidWearer(
+    character.appearance,
+    "state.avatarStyle",
+    companions,
+    moves with { footLift: maximum(map(suitForms, form => form.stepHeight)) }
+  )
+  for suit in character.suits {
+    powerSuit(id: suit.form.look, set: suit.set, colourway: suit.colourway, wearer: wearer)
+  }
+  for suit in character.suits {
+    for worn in character.colourways {
+      powerSuitColourway(
+        id: humanoidSuitColourwayId(suit.form.look, worn),
+        suit: suit.form.look,
+        colourway: worn.colourway
+      )
+    }
+  }
+
+  state {
+    world {
+      // 1 while the body holds the handheld up in front of it.
+      table holdingHandheld capacity(1) {
+        "0" = 0
+      }
+    }
+  }
+
+  // The font the worn screen letters the menu in.
+  interText(ranges: interAscii)
+
+  // Each form's look. Lane 0 is every weathering's default lane, and on every suit it carries armour damage
+  // (armourDamage, 0 to 5, `suit.damage`): the suits' plates carry no wear, so it only takes pieces off, at the steps
+  // their items name (the chassis's `suitDamageLane`): the waist plates and belt first, then the pauldrons, the chest
+  // and back plates, the gauntlets, the pelvic plates and the ankle collars, then the pack and the thigh and knee
+  // plates, and the hood last, with no limb going with them. The unsuited form keeps lane 0 at 0. On a suit with a back
+  // item, lane 1 is the jets (dark out of flight mode, a pilot flame at a fifth when flight mode is on, full burn in
+  // flight), lane 2 flight mode itself (the heel and nozzle glows it lights) and lane 3 the heel jets' flame under the
+  // air jump; on a suit with none, only the dash lights lanes 1 and 2.
+  //
+  // How a form changes (../../form-transition.puck): a suit comes apart and goes together plate by plate, its moving
+  // parts blown off when it is shed and flown on and locked when it is put on, while the unsuited form dissolves into
+  // motes and rebuilds behind a sweeping edge.
+  looks [
+    // One look for each suit, in the order the character lists them: a list item cannot be an `if`'s branch, so each
+    // suit passes through the one of the two loops below its back item selects.
+    for suit in character.suits {
+      let transition = isAbsent(suit.transition) ? formPieces() : suit.transition
+      for flying in filter([suit], s => s.set.back != null) {
+        {
+          motion {
+            replayFrames: false
+            secondsPerFrame: 0
+            lanes [
+              armourDamage[$body]
+              maximum(bodyState($body, flightFuel) / 1000 * (0.2 + 0.8 * airPose[$body]), dashPose[$body])
+              maximum(bodyState($body, flightFuel) / 1000, dashPose[$body])
+              bootBoost[$body]
+            ]
+            poses {
+              blink: "state.blink.$body"
+            }
+          }
+          name: suit.form.look
+          scale: 1
+          source: creation(prototypeId: suit.form.look)
+          transition: transition
+          attachments [humanoidColourwayChoice(character, suit.form.look)]
+        }
+      }
+      for grounded in filter([suit], s => s.set.back == null) {
+        {
+          motion {
+            replayFrames: false
+            secondsPerFrame: 0
+            lanes [armourDamage[$body], dashPose[$body], dashPose[$body], 0]
+            poses {
+              blink: "state.blink.$body"
+            }
+          }
+          name: suit.form.look
+          scale: 1
+          source: creation(prototypeId: suit.form.look)
+          transition: transition
+          attachments [humanoidColourwayChoice(character, suit.form.look)]
+        }
+      }
+    }
+    {
+      motion {
+        replayFrames: false
+        secondsPerFrame: 0
+        // Lane 0 stays 0: it is every weathering's default lane.
+        lanes [0]
+        // The first holding frame wins, so the eyes stay open while the handheld is held.
+        poses {
+          hold: "state.holdingHandheld.$body"
+          blink: "state.blink.$body"
+        }
+      }
+      name: character.unsuited.look
+      scale: 1
+      source: creation(prototypeId: character.unsuited.look)
+      transition: formMotes()
+    }
+  ]
+
+  // The rig's followers the suits' drivers read, beside the ones every form shares (rig.puck): the flight pose and wing
+  // deploy, and the heel jets' flame. The curves the suits read are the standard's (../../rig.puck): the travel
+  // directions the stride blends between, and the power suit's stride (the chassis's `powerSuitCurves`); the gait,
+  // mantle and turn-around curves are rig.puck's.
+  curves: concat(travelCurves, powerSuitCurves)
+
+  dynamics [
+    {
+      f: 3
+      name: "flight-pose"
+      r: 0.5
+      zeta: 0.9
+    }
+    {
+      f: 1.2
+      name: "wing-deploy"
+      r: 0.2
+      zeta: 0.8
+    }
+    // The boot jets' flame: lit within a few frames of the air jump and out within a quarter second of its cut.
+    {
+      f: 6
+      name: "boot-boost"
+      r: 0
+      zeta: 1
+    }
+  ]
+
+  // Fly: a player pressing rise without jump (the fly bindings, not Space or South, which press both) switches flight
+  // mode on, so the body takes off and climbs. Only a suit with a jetpack flies. One rule over every player's body, a
+  // seat's or a visitor's.
+  rule "fly" {
+    when channel(each, rise) >= 1 and channel(each, jump) == 0 and bodyState(each, flightFuel) == 0 and wearsJetpack(
+        character,
+        each
+      )
+    mode: Level
+    forEach: $players
+    setBodyState(key: $each, state: "flightFuel", expression: 1000)
+  }
+
+  // Out of a jetpack suit a body cannot fly, so flight mode worn when it came off ends.
+  rule "suit-off-flight" {
+    when not wearsJetpack(character, each) and bodyState(each, flightFuel) > 0
+    mode: Level
+    forEach: $players
+    setBodyState(key: $each, state: "flightFuel", expression: 0)
+  }
+
+  // The flight pose and wings deploy only in flight mode, in a jetpack suit; an ordinary jump keeps the body upright.
+  rule "airborne-on" {
+    when fact(each, Airborne) == 1 and bodyState(each, flightFuel) > 0 and wearsJetpack(character, each)
+    mode: Edge
+    forEach: airPose
+    airPose[$each] = 1
+    airWings[$each] = 1
+  }
+
+  rule "airborne-off" {
+    when fact(each, Airborne) == 0 or bodyState(each, flightFuel) == 0
+    mode: Edge
+    forEach: airPose
+    airPose[$each] = 0
+    airWings[$each] = 0
+  }
+
+  // The air jump spends the last jump: the heel jets fire for a quarter second, then ease out.
+  rule "boot-boost-on" {
+    when bodyState(each, jumps) == 0 and fact(each, Airborne) == 1 and bodyState(each, flightFuel) == 0
+    mode: Edge
+    forEach: bootBoost
+    bootBoost[$each] = 1
+    schedule bootBoostEnd[$each] in 0.25s
+  }
+
+  rule "boot-boost-off" {
+    when bootBoost[$each] == 1 and $tick >= bootBoostEnd[$each]
+    mode: Level
+    forEach: bootBoost
+    bootBoost[$each] = 0
+  }
+
+  // The bodies the local seats stand in, which the per-body pose cells are keyed by: the first four, as many seats as a
+  // world can seat.
+  let seatBodies = map(range(0, 4), body => $"{body}")
+
+  state {
+    enums [
+      { name: "AvatarStyle", members ["Plain", "Cel"] }
+    ]
+
+    // The colourway the body wears its suit in: 0 the one each suit was built in, and each of the character's
+    // colourways by its value. Each suit look's colourway choice reads it, so a write recolours the suit at runtime and
+    // bakes nothing.
+    body [
+      {
+        name: "suitColourway"
+        kind: "Counter"
+        initial: 0
+        envelope { $type: "set", values: concat([0], map(character.colourways, worn => worn.value)) }
+      }
+    ]
+
+    world {
+      // The look (`suitStyles`): Plain shades every slot continuously, Cel the painted slots with the standard's
+      // celStyle.
+      slot avatarStyle: AvatarStyle = 1
+
+      // The poses, one eased cell per seat's body, so every seat that wears the character shows its own windup, flight
+      // and boost.
+      table dashPose: Fixed capacity(auto) {
+        for body in seatBodies {
+          [body] = 0 dynamics(row: `flight-pose`)
+        }
+      }
+      table airPose: Fixed capacity(auto) {
+        for body in seatBodies {
+          [body] = 0 dynamics(row: `flight-pose`)
+        }
+      }
+      table airWings: Fixed capacity(auto) {
+        for body in seatBodies {
+          [body] = 0 dynamics(row: `wing-deploy`)
+        }
+      }
+      table bootBoost: Fixed capacity(auto) {
+        for body in seatBodies {
+          [body] = 0 dynamics(row: `boot-boost`)
+        }
+      }
+      table bootBoostEnd capacity(auto) {
+        for body in seatBodies {
+          [body] = 0
+        }
+      }
+      table armourDamage capacity(1) {
+        "0" = 0
+      }
+    }
+  }
+
+  commands [
+    {
+      name: "avatar.style"
+      help: "Swaps the avatar's look for playtesting: Plain shades every slot of its suit continuously, Cel its painted slots with the standard's cel look (the default). Writes the avatarStyle row its palette's look selection reads; only its materials' style rows and programs change, so nothing bakes."
+      parameters [
+        { name: "style", kind: Choice, values ["Plain", "Cel"] }
+      ]
+      lines [
+        "world.state.cell.set avatarStyle $value {style}"
+      ]
+    }
+    {
+      name: "suit.damage"
+      help: "Sets the armour damage the worn power suit takes, 0 to 5, and its pieces come off at their steps without a limb going: 1 the waist plates and belt, 2 the pauldrons and the sternum shield, 3 the chest and back plates, the gauntlets, the pelvic plates and the ankle collars, 4 the pack, the thigh and knee plates and the helmet's brow and cheek guards, 5 the hood. Lowering it puts them back. The unsuited form has no armour."
+      parameters [
+        { name: "step", kind: Integer, default: "0" }
+      ]
+      lines [
+        "world.state.cell.set armourDamage 0 {step}"
+      ]
+    }
+  ]
+
+  // The simulation timer drives one eased presentation cell for the torso lean and back-pod burn.
+  rule "dash-pose-on" {
+    when bodyState(each, dashActive) > 0
+    mode: Edge
+    forEach: dashPose
+    dashPose[$each] = 1
+  }
+  rule "dash-pose-off" {
+    when bodyState(each, dashActive) == 0
+    mode: Edge
+    forEach: dashPose
+    dashPose[$each] = 0
+  }
+}

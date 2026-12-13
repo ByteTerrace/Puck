@@ -1,4 +1,4 @@
-# The seated-avatar workload script: the debug world as played, its Moth avatar seated before the default third-person
+# The seated-avatar workload script: the debug world as played, its avatar seated before the default third-person
 # camera, at the shipped high preset with temporal reuse and indirect light off, so every frame rasterizes and lights
 # every pixel afresh. Its counts hold the frame's mesh passes over the avatar's baked groups and the bake's field
 # evaluations, which an avatar whose bake groups grow multiplies.

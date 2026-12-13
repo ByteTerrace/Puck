@@ -8,7 +8,7 @@ namespace Puck.World.Schema.Tests;
 public sealed class WorldDocumentNameLawTests {
     [InlineData("klondike.world.json", "klondike")]
     [InlineData("games/klondike.world.json", "games/klondike")]
-    [InlineData("../avatars/moth.puck", "../avatars/moth")]
+    [InlineData("../avatars/walker.puck", "../avatars/walker")]
     [InlineData("standard.basis.json", "standard.basis")]
     [Theory]
     public void AFileFormSpellingIsRefusedNamingTheDocument(string authored, string document) {
@@ -111,11 +111,11 @@ public sealed class WorldDocumentNameLawTests {
             expectedSubstring: "'games/klondike.assets.json' carries no world document"
         );
     }
-    [InlineData("worlds/moth.puck", "worlds/moth.assets.json")]
-    [InlineData("worlds/moth.PUCK", "worlds/moth.assets.json")]
-    [InlineData("worlds/moth.world.json", "worlds/moth.assets.json")]
-    [InlineData("worlds/moth.assets.json", "worlds/moth.assets.json")]
-    [InlineData("worlds/moth.txt", "worlds/moth.txt.assets.json")]
+    [InlineData("worlds/walker.puck", "worlds/walker.assets.json")]
+    [InlineData("worlds/walker.PUCK", "worlds/walker.assets.json")]
+    [InlineData("worlds/walker.world.json", "worlds/walker.assets.json")]
+    [InlineData("worlds/walker.assets.json", "worlds/walker.assets.json")]
+    [InlineData("worlds/walker.txt", "worlds/walker.txt.assets.json")]
     [Theory]
     public void ASidecarSitsBesideItsSourceUnderTheDocumentName(string sourcePath, string sidecar) {
         Assert.Equal(
@@ -137,7 +137,7 @@ public sealed class WorldDocumentNameLawTests {
             suffix: ".assets.json"
         ));
         Assert.ThrowsAny<ArgumentException>(testCode: () => WorldDocumentName.SidecarFile(
-            sourcePath: "moth.puck",
+            sourcePath: "walker.puck",
             suffix: blank
         ));
         Assert.Throws<ArgumentNullException>(testCode: static () => WorldDocumentName.SidecarFile(

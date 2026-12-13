@@ -27,11 +27,11 @@ before it and one from after it on the same device, held to each other with
 
 | Workload | Scene | Script |
 |---|---|---|
-| `debug.puck` | The debug world's wide key light over its ground, cubes and Moth, inherited from `debug.puck`, seen from the fixed counters camera | `shadow.script.txt` |
-| `avatar.puck` | The debug world as played: its Moth avatar seated before the default third-person camera, inherited from `debug.puck` | `avatar.script.txt` |
+| `debug.puck` | The debug world's wide key light over its ground, cubes and avatar, inherited from `debug.puck`, seen from the fixed counters camera | `shadow.script.txt` |
+| `avatar.puck` | The debug world as played: its avatar seated before the default third-person camera, inherited from `debug.puck` | `avatar.script.txt` |
 
 Every view renders from the meshes its program is baked into
-([frame rendering](../../docs/rendering/sdf/handbook/frame-rendering.md#the-bake)),
+([frame rendering](../../docs/rendering/sdf/mesh-baking-and-residency.md#the-bake)),
 so a frame's field evaluations are the bake's alone: they fall to zero once
 every group has baked, and the counts read after readiness are the mesh
 passes' raster and lighting work.
@@ -44,7 +44,7 @@ afresh. The script disables cadence, pauses simulation until the renderer is
 ready, and then advances 120 ticks before its one reading.
 
 The seated-avatar workload is the debug world as played: its 1280×720 output
-shows the Moth seated before the default third-person camera, at the shipped
+shows the avatar seated before the default third-person camera, at the shipped
 high preset with temporal reconstruction and indirect lighting off, read 30
 ticks after readiness.
 

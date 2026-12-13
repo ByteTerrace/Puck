@@ -6,7 +6,7 @@
 //
 //   puck test worlds/concept/lanternfray/lanternfray-tests.puck --reproduce
 //
-// Seats stand where the court's four spawn points put them: the Moth (body 0) south-west, Tallow (1) south-east, Cinder (2)
+// Seats stand where the court's four spawn points put them: the lead (body 0) south-west, Tallow (1) south-east, Cinder (2)
 // on the terrace north-west and Gnat (3) north-east. Every test places the seats it needs with `body.pose <x> <y> <z> <yaw>
 // 0 0 <body>` and leaves the rest where they stand.
 schema: "puck.world.definition.v1"
@@ -40,7 +40,7 @@ rule "lanternfray-record-thrown" {
   thrownMet = strike(each, struck)
 }
 
-// Four seats join as the cast, each in its own form and at full health: the Moth's body (0), then Tallow (2), Cinder (3)
+// Four seats join as the cast, each in its own form and at full health: the lead's body (0), then Tallow (2), Cinder (3)
 // and Gnat (4), on the fight page.
 test "four seats stand as the cast" {
   when {
@@ -61,7 +61,7 @@ test "four seats stand as the cast" {
   }
 }
 
-// The Moth's light strike meets Tallow 1.4 m ahead: 8 off, a hit, and Tallow's clock held from the hit's own tick for
+// The lead's light strike meets Tallow 1.4 m ahead: 8 off, a hit, and Tallow's clock held from the hit's own tick for
 // the blow's three ticks.
 test "a light strike wounds the fighter it meets and freezes it for a moment" {
   when {
@@ -95,7 +95,7 @@ test "a frozen fighter thaws" {
   }
 }
 
-// Tallow guards two ticks after the Moth's jab is pressed, inside the parry window of its contact: turned aside, no damage.
+// Tallow guards two ticks after the lead's jab is pressed, inside the parry window of its contact: turned aside, no damage.
 test "a guard pressed just before the blow parries" {
   when {
     ticks 12
@@ -151,7 +151,7 @@ test "an evade on the blow's tick takes no damage" {
   }
 }
 
-// The Moth grabs Tallow 0.9 m ahead and throws it: released and launched in one operation from the carry point 0.95 m
+// The lead grabs Tallow 0.9 m ahead and throws it: released and launched in one operation from the carry point 0.95 m
 // ahead, Tallow flies north, more than a metre and a half on, and lands on its feet on the plaza.
 test "a grabbed fighter is thrown and lands" {
   when {
@@ -253,7 +253,7 @@ test "the form's expiry restores the base kit" {
   }
 }
 
-// The powered form lands heavier blows: the Moth, powered, wounds Tallow for the jab's 8 plus the form's 6.
+// The powered form lands heavier blows: the lead, powered, wounds Tallow for the jab's 8 plus the form's 6.
 test "a powered fighter's hit is heavier" {
   when {
     ticks 12
@@ -312,7 +312,7 @@ test "a fighter that grabs the pole is armed with it" {
 }
 
 // A heavy swing that meets the paper lantern knocks it flying along the striker's facing, and flying it wounds Tallow
-// beyond it, the Moth its striker.
+// beyond it, the lead its striker.
 test "a globe knocked flying wounds the fighter it meets" {
   when {
     ticks 12
@@ -332,7 +332,7 @@ test "a globe knocked flying wounds the fighter it meets" {
   }
 }
 
-// The Moth grabs the globe and throws it at Tallow: thrown, it flies with the Moth as its thrower and wounds the fighter it
+// The lead grabs the globe and throws it at Tallow: thrown, it flies with the lead as its thrower and wounds the fighter it
 // meets.
 test "a thrown globe wounds" {
   when {

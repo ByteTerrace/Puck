@@ -85,7 +85,7 @@ public sealed class CompositionSyntaxTests {
 
         Assert.IsType<BlockNode>(@object: state.Statements[0]);
     }
-    [InlineData("host { world: concat(\"moth\", \"-courtyard\") }")]
+    [InlineData("host { world: concat(\"walker\", \"-courtyard\") }")]
     [InlineData("host { world [1, 2] }")]
     [InlineData("host { border: 2 }")]
     [InlineData("host { door { enabled: true } }")]

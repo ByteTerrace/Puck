@@ -1,62 +1,57 @@
 ---
 name: puck-world
-description: "Maps Puck.World documents, grants, tick mutations, seats, views, addons, and hosted machines. Use for world definitions, console commands, live Operator sessions, and world verification."
+description: >-
+  Use when modifying Puck.World's document schema, authoritative simulation,
+  grants/admission/disclosure, cross-world federation and followed rows, replay,
+  client/presentation split, seats, cameras, HUD, screens, audio, probes, console
+  commands, retained interface UI (Puck.World.Interface), WASM/recorded addons
+  (Puck.World.Addons), hosted machines (Puck.World.Machines), Orleans silo
+  (Puck.World.Silo), browser-WASM engine (Puck.World.Browser), or autonomous
+  agent extensions (Puck.World.AgentBridge, Puck.World.AgentHarness). Do not use
+  for starting, scripting, testing, or capturing live Worlds (use
+  world-operator), .puck compiler syntax (use puck-dsl), or 3D SDF shape
+  authoring (use sdf-authoring).
 ---
 
 # Puck.World
 
-Read the world model before changing how worlds see, reach or act on one another. [World architecture](../../../docs/architecture/worlds.md#the-idea-in-plain-terms)
-
 | Task | Start here |
 |---|---|
-| Add an authored field or section | `WorldDefinition`, `WorldDefinitionValidator` and `WorldDefinitionSerialization` in `Puck.World.Schema`. Follow the DSL lowering in `WorldCompileSession` and the section vocabulary in `Puck.World.Transpiler`. |
-| Change simulation, admission, transfer or replay | `WorldServer`, `WorldTick`, `WorldGrants` and `WorldReplayTape` in `Puck.World.Server`. The command envelope, link and mirrors are in `Puck.World.Protocol`. [Authority and tick contracts](references/authority.md) |
-| Change camera feel, possession, or framed controls | `SeatController`, `WorldCameraRigCompiler`, `WorldSeatBindings` and `WorldViewInstances` in Client. Find the authored defaults in `worlds/standard/contexts/`. |
-| Change HUD, screens or audio | Presentation consumes Client frames and the published `WorldPresentationFeed`. Start at `WorldHudBindingResolver`, `WorldScreenBinder` or the audio director. Machine state belongs to `WorldMachineHost` in Machines. |
-| Read or act on another world's value (a followed row) | `WorldStateFollow` in Schema, its validator in `WorldDefinitionValidator.Follows.cs`, and its one writer, the boundary adoption in `WorldAdjacencyFields.Follows.cs`. An adoption carries the leader's whole line (advance, envelope, base and epoch, `StateAdvance.TryCarry`), so the follower reads the leader's value every tick; `world.counters world.federation` counts reads and adoptions. Where a row stands against its leader (the leader's instance and generation, the delayed lines in flight) is checkpointed in the follower's host row slice (`CaptureFollows`, `PrepareFollows`). [The decision](../../../docs/decisions/worlds-and-federation.md#reading-and-acting-across-worlds) |
-| Change a console verb | Find its module in `Puck.World.Console` or its presentation handler in the host. Read the live grammar with `help <prefix>`. [Console commands](../../../docs/reference/commands.md) |
-| Change guest code or host providers | `Puck.World.Addons` mounts guests. `PuckExtensionSet` in the host loads installed extensions. `Puck.World.Silo` owns hosted activation. Keep provider code behind its extension interface. |
+| Document schema, validation, registries | `WorldDefinition`, `WorldDefinitionValidator`, `WorldAffordances` (`Puck.World.Schema`, `Puck.World.Vocabulary`), `puck schema`, `puck registry`. |
+| Tick step, authority, grants, disclosure, federation, replay | `WorldServer`, `WorldTick`, `WorldGrants`, `WorldReplayTape`, `WorldStateFollow`, and [Authority and federation](references/authority.md). |
+| Seats, cameras, scene emitters, stamp pool | `SeatController`, `WorldClient`, `WorldCameraRigCompiler`, `WorldViewInstances`, `WorldSceneEmitter`, `WorldBodyStampCensus` (`Puck.World.Client`, defaults in `worlds/standard/contexts/`). |
+| Frame presentation, HUD, screens, audio, probes | `WorldPresentationCollect`, `WorldPresentationFeed`, `WorldHudBindingResolver`, `WorldScreenBinder`, `WorldAudioDirector`, `WorldProbes` (`Puck.World.Presentation`, `Puck.World`). |
+| Console command modules | `Puck.World.Console` (server verbs), `Puck.World` (client/presentation verbs), `IWorldConsoleAuthority`, `puck verbs`. |
+| UI, addons, machines, silo, browser, agents, cloud | `Puck.World.Interface`, `Addons`, `Machines`, `Silo`, `Browser`, `AgentBridge`, `AgentHarness`, `Azure`, and [Hosts and extensions](references/hosts-and-extensions.md). |
 
-## Contracts that bite
+## Architecture contracts that bite
 
-- Compile through `WorldCompileSession`. A live document edit goes through the validated mutation path. `WorldSourceWatch` submits saved edits across the reload boundary, `WorldReloadDelta.Between` computes the keyed change against a pinned base revision, `WorldDefinitionMembers.MergeReload` and `WorldDefinitionMembers.Replace` share unchanged rows, and `WorldPersistence.ToggledEdit` and `WorldDocument.TryInstallEdit` (classified by `WorldDocument.ReloadInstallKindOf`) apply narrow value and presentation reloads and undos without full installs. `WorldPersistence.FoldJournal` folds the journal's oldest entries, and the World's own entries ahead of the first authored edit, into the base once per completed tick, so they cost an undo neither compose nor journal depth. Hold the installed definition and editor pins on refusal. Use `GeneratedName` for compiler-generated names.
-- What a body draws is resolved from its look, delivered cases, placement, occupant and activity, which the client's appearance journal names body by body (`IWorldStampSource.AppearanceChanges`; a body that left is named through `WorldPoseTable.Left`). The scene reconciles only the bodies it names; a new snapshot field the stamp census reads goes into that journal in `WorldClient.DeliverSnapshot`, or a body changing it keeps its old form.
-- Presentation reads the mirror and published frame inputs. Keep an authority read or query with the world that owns it. Treat view overrides as presentation changes and keep their output out of simulation.
-- Body camera feel belongs to the seat and its authored context. Chase-eye clearance and the view's screen framing are separate from the body's contact shape. Follow the rig compiler for camera operators and the control application for input ownership.
-- A standing read of another world (a followed row's leader, a sky view, a seam's neighbour) starts nothing unless its destinations row says `starts`; a door, a screen and a traveller's arrival start what they reach. A passive read goes only through `TryLookUpStandingRead` in `WorldInstanceHost.TransferResolution.cs`, which looks up a running instance or remote authority and never mints a generation, adopts or asks admission; a read whose row says `starts` takes the activation path doors use (`TryResolveSession`), with no start path of its own. A followed row's leader is the destination its own row names, never the world a visitor came from. [The decision](../../../docs/decisions/worlds-and-federation.md#who-a-follower-follows-and-what-a-read-starts)
-- A console verb that addresses another running world takes a trailing `instance:<name>`, resolved only by `TryResolveInstanceToken` or `TryResolveInstance(context, args, …)` in `IWorldConsoleAuthority.cs`; its grammar reads `args.Head(count)`. Never parse the token in a module. A verb that answers for one world only says why in its help. `world.history` keeps one history per row (`WorldInstance.History`, `WorldHistory.TryOpen`), and `world.screens` reads the frame door's last verdict on each session screen.
-- A host or player build ships the packages its entry's composition reads, each under `worlds/<package>/` in its authored layout (`WorldShipment.Of`, laid out by `WorldShipment.Lay`), so `../gallery/...` paths resolve on the host as in the tree. A hosted silo's document directory is the primary package's, from `WorldHostLayout.DocumentDirectory`; never spell `worlds` or `worlds/official` at a call site.
-- A running authority's `admission` changes through its mutations (`world.admission add|remove|pin`), never a side table. The section is operator-only (`WorldSectionFacts.IsOperatorOnly`): `WorldGrants.TryAdmitMutation` refuses the write and the grant door refuses a non-operator's `Mutate` row over it, as over grants and the program sections. Any install that changes the policy re-authorizes connected peers and sessions in its own authority transition (`PeerAdmissionRemovals` and `SessionAdmissionChanges` at prepare, sharing `AdmissionRowsTaken`; `PreparedAuthorityTransition.Reauthorize` after the install, which the full door `CommitInstall` and the narrow door `TryInstallEdit` both call), so a new door that installs a document transition calls `Reauthorize` and gets that for free. A session keeps its admitting row's identity (`WorldAdmissionDoor.AdmittingArrivalRow` re-finds it): it ends only when that row is gone or changes tier, and loses only the grants a narrowed row no longer mints.
-- A principal's rows live exactly as long as the principal (a peer generation, a transferred body, a session), enforced at both applies in `WorldTick.ApplyServerEvent`: an end (`PeerDisconnected`, `SessionEnded`) carries no rows and revokes what the principal holds as it applies, and a live admission mints only for a principal that still stands as it applies (`WorldPopulation.Stands` for a body's generation, a held reservation in `m_pendingSessions` re-decided against its admitting row by `DecidePendingSession`, a standing session and body generation for `ApplySessionEmbodied`). An end that acts at once (a transfer rollback, a departure, a retirement, a reset or restore dropping a pending session) therefore needs no ordering against an admission still queued; a skipped admission is not taped. A replayed admission (`WorldServer.ApplyServerEvent`) is one that applied and applies as recorded.
-- Only a door's verdict mints rows. A remote peer holds what its admission verdict mints (`TryAdmitVerifiedParticipant`, a resume through `ResumeTemplates`); a locally simulated inhabitant (a placement's, the census's, an autonomous traveller) holds no row, since `WorldGrants.ApplyLifecycleEvents` mints nothing without one. Its body acts through the world's own programs and rules (`Principal.World`), and an operator who engages or possesses it is checked as the actor. No grant reader acts for an inhabitant's own principal: the pointer and contact sweeps and the engage probes walk only human-occupied bodies and sessions, and screen, machine and composition ops check the envelope's actor. A capability an inhabitant needs goes on its authored `inhabit` facet with a neutral default of none, never an engine seed.
-- A HUD structural edit can change overlay reservations. Use the existing reconciliation path and let changing values flow through bindings. A guest mount prepares the replacement before it commits and releases the prior instance.
+- **Enforced dependency firewalls (`build/Architecture.props`, `puck architecture --check`):** `Puck.World.Schema`, `Protocol`, `Server`, `Addons`, and `Console` must never reference Presentation, GPU backends, or cloud provider SDKs; `Puck.World.Presentation` reads `WorldPresentationFeed` snapshots and must never reference `Server` or backends; `Puck.World.Vocabulary` compiles documents without pulling in `Client` or `Server`. Keep cloud SDKs (`PUCKARCH009`) isolated inside `<PuckProvider>` projects (`Puck.World.Azure`).
+- **Validated edits & incremental reloads:** Compile via `WorldCompileSession`. Saved reloads run through `WorldSourceWatch` → `WorldReloadDelta.Between` → `WorldDefinitionMembers.MergeReload` → `WorldDocument.TryInstallEdit` (choosing narrow vs. full install via `ReloadInstallKindOf`), folding host/old entries via `WorldPersistence.FoldJournal`. Hold the installed definition and pins on refusal, and name compiler-generated entries via `GeneratedName`.
+- **Client appearance journal parity:** `WorldClient` / `WorldSceneEmitter` reconciles only the bodies named by `IWorldStampSource.AppearanceChanges` (`WorldPoseTable.Left` for departures). Whenever `WorldBodyStampCensus` reads a new snapshot field, emit it into `AppearanceChanges` inside `WorldClient.DeliverSnapshot` or bodies stay visually stale.
+- **Standing cross-world reads vs. activations:** Passive cross-world reads (`WorldStateFollow`, sky views, seam neighbors) go exclusively through `WorldInstanceHost.TryLookUpStandingRead` and start nothing unless the destinations row declares `starts` (which uses `TryResolveSession`). A followed row always tracks its destination row's own leader (`StateAdvance.TryCarry`, `world.counters world.federation`), never the visitor's prior world.
+- **Console cross-world addressing:** Verbs addressing another running world take a trailing `instance:<name>` token parsed solely via `TryResolveInstanceToken` / `TryResolveInstance` (`args.Head(count)`), never parsed per module; world-local verbs explain why in their help text.
+- **Package layout & camera separation:** Resolve shipped packages via `WorldShipment` and document directories via `WorldHostLayout.DocumentDirectory`—never hardcode `worlds/official`. Keep body camera feel, chase clearance, and HUD layout changes presentation-side without feeding back into simulation state.
 
-## Running it
+## Deep-dive references and docs
 
-A World driven by a whole stdin script (`--devices none --headless`, both streams captured) follows [the stdin recipe](references/running.md#drive-a-whole-script-through-stdin). Use `puck compile --validate <source.puck>` for an offline document check. Request a lead run in the lab that owns the feature, with the exact commands and expected output. [Authoring and testing](../../../docs/authoring/testing-a-world.md)
+| Reference | Covers |
+|---|---|
+| [Authority, disclosure, and federation](references/authority.md) | Submission envelopes, grants, `WorldStateDisclosure`, atomic `WorldStreamIngress` cuts, transfers, `$origin` validation, and replay. |
+| [Hosts, UI, addons, silo, browser, agents](references/hosts-and-extensions.md) | `WorldPresentationFeed`, `InterfaceSurface`, Orleans `WorldSiloHost`, WASM `BrowserSession`, addons, hosted machines, `AgentBridge`/`AgentHarness`, and MCP/Azure extensions. |
 
-Use `body.where`, `world.view.camera`, `world.view.pick` and `world.state` to identify what a scene shows. For state writes, inspect the completion and read the affected row. `world.why` distinguishes authority and admission refusals. [Run and attach](references/running.md)
-
-## The live World is shared
-
-List attachments with `puck_worlds` and name the attachment or process in each call. Use shared Worlds for inspection. Follow the grant in the brief for any mutation, and use an isolated worktree World to prove a source change. Read back the original value before an authorized temporary change and restore it afterward. After an unknown result, read the state before retrying.
-
-## Other pages that own the detail
-
-- [Operator tool reference](../../../src/Puck.Mcp/README.md), [`Puck.World.Server`](../../../src/Puck.World.Server/README.md) and [`Puck.World`](../../../src/Puck.World/README.md) READMEs.
-- [CLI reference](../../../docs/reference/cli.md): `puck test`, `sweep`, `benchmark` and `motion`.
-- [Hosting](../../../docs/reference/hosting.md), [scripting](../../../docs/reference/scripting.md) and [extensions](../../../docs/reference/extensions.md).
+Full docs: [Project map](../../../docs/project-map.md), [`Puck.World.Schema`](../../../src/Puck.World.Schema/README.md), [`Puck.World.Server`](../../../src/Puck.World.Server/README.md), [`Puck.World`](../../../src/Puck.World/README.md), [Console commands](../../../docs/reference/commands.md), [Hosting](../../../docs/reference/hosting.md), [Scripting](../../../docs/reference/scripting.md), [Extensions](../../../docs/reference/extensions.md).
 
 ## Route adjacent work
 
-| Skill | For |
+| Skill | Use when the task involves |
 |---|---|
-| [puck-dsl](../puck-dsl/SKILL.md) | DSL grammar, modules and diagnostics. |
-| [input](../input/SKILL.md) | Channels, bindings, seat modes and devices. |
-| [state](../state/SKILL.md) | Rules, arenas, search and journals. |
-| [physics](../physics/SKILL.md) | Body motion, contact and world-boundary queries. |
-| [sdf-authoring](../sdf-authoring/SKILL.md) | Creation geometry, materials and rigs. |
-| [rendering](../rendering/SKILL.md) | Render passes, residency and frame evidence. |
-| [media](../media/SKILL.md) | Audio and video capture. |
-| [gaming-bricks](../gaming-bricks/SKILL.md) | Emulated machines and clocks. |
-| [verification](../verification/SKILL.md) | Build provenance, leases and settled readings. |
+| [world-operator](../world-operator/SKILL.md) | Running, attaching to, scripting, testing, or capturing screenshots from a World (`puck_operator` MCP and CLI). |
+| [puck-dsl](../puck-dsl/SKILL.md) | `.puck` grammar, `module`/`use`, lowering, and `PUCKnnn` diagnostics. |
+| [sdf-authoring](../sdf-authoring/SKILL.md) | Creation geometry, materials, paints, rigs, attachments, and volumes. |
+| [rendering](../rendering/SKILL.md) | SDF render passes, irradiance probes, shader reloads, and GPU counters. |
+| [state](../state/SKILL.md) | State arenas, rules, transforms, topologies, and generators. |
+| [physics](../physics/SKILL.md) | Body motion kits, fixed-point contact fields, and rigid pairs. |
+| [input](../input/SKILL.md) | Channels, control applications, bindings, and seat modes. |
+| [media](../media/SKILL.md) | Audio mixing, music clocks, and video/audio recording. |
+| [gaming-bricks](../gaming-bricks/SKILL.md) | Emulated console cores (`HGB`, `AGB`, `HGD`) inside hosted screens. |

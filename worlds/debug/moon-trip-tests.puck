@@ -1,4 +1,4 @@
-// The ship's boarding and lift-off as one deterministic scenario: the Moth beside the standard's ship presses the
+// The ship's boarding and lift-off as one deterministic scenario: the default character beside the standard's ship presses the
 // context button (the pad's right shoulder; the standard binds no key to it), rides it, and climbs on the rise channel
 // (Space) with the boost (Left Shift) held. `puck test --reproduce` replays it to
 // show the tick a seat boards on re-drives as it ran (the routed input from the pilot to the ship).
@@ -11,7 +11,7 @@ import "ship-rows"
 import "noclip"
 import "../standard/kits"
 
-// The ship takes the population's highest slot (the Moth studio's capacity of eight, less one).
+// The ship takes the population's highest slot (the studio's capacity of eight, less one).
 grants [
   { budget: 64, capability: Drive, grantee: "seat1", subject: "body:7" }
 ]

@@ -2611,25 +2611,26 @@ cost more than the ground, since each is a ground projection of its own; `--no-s
 
 ## `puck motion`—tick-pinned motion stills and contact sheets
 
-`puck motion` is the one command for judging how the Moth moves, and how a
-camera moves ([camera shots](#camera-shots)). It boots the
+`puck motion` is the one command for judging how a body moves, and how a
+camera moves ([camera shots](#camera-shots)). It knows no avatar: what a
+scenario needs the body to be wearing or holding, its own setup lines say. It boots the
 real `Puck.World` on the world `--world` names (required: the world whose layout
 the scenarios or the route are written for; windowed, always with `--devices none`, with a
 state directory of its own that the run removes), turns `world.lockstep` on
 before waiting for the bakes, selects the scenario file's layout (a world's
-`motion` layout, such as the Moth lab's (`worlds/debug/labs/motion-studio.puck`, run with
-`--world worlds/debug/labs/moth.puck --scenarios worlds/debug/labs/moth-motion.scenarios.json`):
+`motion` layout, such as the humanoid lab's (`worlds/debug/labs/motion-studio.puck`, run with
+`--world worlds/debug/labs/humanoid.puck --scenarios worlds/debug/labs/humanoid-motion.scenarios.json`):
 four cameras riding body 0, `profile`, `front`, `feet` and a world-axes `turn` camera), and runs each scenario from a
 reset body on exact ticks with `world.at` and settled `world.screenshot … slots`
-stills. Every scenario runs in the avatar studio, a neutral grey room with
-judging aids ([the studio](#the-studio)). It is GPU work: take the GPU lease and
+stills. The humanoid lab's scenarios run in its motion studio, a neutral grey
+room with judging aids ([the studio](#the-studio)). It is GPU work: take the GPU lease and
 run nothing else on the GPU beside it. One World runs every selected scenario;
 allow for a cold mesh bake as well as captures and contact-sheet generation.
 
 ```text
 puck motion --world <world> --scenarios <file>                     # every scenario of the file
 puck motion --world <world> --scenarios <file> --scenario walk-stop  # one (repeat or list several)
-puck motion --world <world> --scenarios <file> --list              # names, forms, still counts and notes; boots nothing
+puck motion --world <world> --scenarios <file> --list              # names, setup line counts, still counts and notes; boots nothing
 puck motion --world <world> --scenarios <file> --reproduce         # everything twice in fresh Worlds, compared per still
 puck motion --world <world> --scenarios <file> --output <dir>      # keep the output somewhere named
 puck motion --world <world> --scenarios <file> --reproduce --cache-dir <dir>  # share a writable device cache across the fresh Worlds
@@ -2656,7 +2657,7 @@ offset from the scenario's tick 0 and its absolute tick, with a second line
 reading `L plant R step | spd 2.50 | grounded`: each foot's plant state, the
 body's eased speed and its facts at that tick; and `<name>/sheet-<camera>.png`,
 one camera's frames. `manifest.json` (`puck.motion.manifest.v1`) lists per
-scenario its steps, the form body 0 was observed to wear at tick 0, its cameras
+scenario its setup lines, its steps, its cameras
 and sheets and, per still, the tick, the capture hash, the pose hash, the
 `body.where 0` read at that tick (position, velocity, facts), the `body.rig 0`
 read (`speed`, and per foot effector its `planted` state, `weight`, `target` and
@@ -2734,29 +2735,29 @@ readiness conditions.
 
 ### The studio
 
-The scenarios run in `worlds/debug/studio.puck`'s avatar studio, a 48 by 56 m
-room spanning x 24 to 72 and z -80 to -24, with a 12 m wall, an open sky, a
-floor top at 0.01 and a 3 m radius, 0.3 m tall platform at 48, -48, so nothing
-of the debug world is in frame. The far end provides run-out and camera
-clearance at the kits' 5 m/s walk and 10 m/s run. Its aids are authored in
-`studio.puck` (`studioAidPrototypes`):
+The humanoid lab's scenarios run in its motion studio
+(`worlds/debug/labs/motion-studio.puck`, `motionStudio(at:)`, which the lab
+stands at `humanoidMotionAt`), a 48 by 56 m room with 12 m walls, an open sky, a
+floor top 0.01 m above the ground and a 3 m radius, 0.3 m tall disc at its
+centre, so nothing else of the lab is in frame. The far end provides run-out
+and camera clearance at the kits' 5 m/s walk and 10 m/s run. Its aids, as
+offsets from the studio's centre in world axes:
 
-| Aid | Where (world) | What it shows in a still |
+| Aid | Where (offset from the centre) | What it shows in a still |
 |---|---|---|
-| Metric floor grid | the lane at x 29.5 to 34.5, z -51 to -27 (poses start at 32, -26.5, walking toward -Z) | 1 m lines (dark), 0.25 m lines (light) and a wide orange line every 5 m, so stride length, stopping distance and a foot's slide read against the floor |
-| Height poles | x 35, z -48, -43, -38, -33, -28 | a red tick every 0.5 m and a yellow one every metre up to 3 m, behind the body in the `profile` camera: a jump's apex, the flight climb and the hip's bob |
-| Contact course | x 60, z -33 to -69 | a 0.15 m and a 0.30 m step, a 15 degree and a 30 degree ramp (up and down), and a stair of six 0.17 m risers with 0.3 m treads, a landing and the stair down: planted-foot judgement on edges, slopes and risers |
-| Platform | x 48, z -48 | the 0.3 m step-up and step-down onto a round edge |
+| Metric floor grid | the lane at x -18.5 to -13.5, z -3 to 21 (poses start at -16, 18, walking toward -Z) | 1 m lines (dark), 0.25 m lines (light) and a wide orange line every 5 m, so stride length, stopping distance and a foot's slide read against the floor |
+| Height poles | x -13, z 0, 5, 10, 15, 20 | a red tick every 0.5 m and a yellow one every metre up to 3 m, behind the body in the `profile` camera: a jump's apex, the flight climb and the hip's bob |
+| Contact course | x 10.5 to 13.5, z 15 to -21 | a 0.15 m and a 0.30 m step, a 15 degree and a 30 degree ramp (up and down), and a stair of six 0.17 m risers with 0.3 m treads, a landing and the stair down: planted-foot judgement on edges, slopes and risers |
+| Disc | the centre | the 0.3 m step-up and step-down onto a round edge |
 
 The course scenarios set `"layout": "motion-course"`, which swaps the `front`
-camera (5.2 m ahead of her, so inside the ramps she walks toward) for `rear`,
+camera (5.2 m ahead of the body, so inside the ramps it walks toward) for `rear`,
 behind and above; switching layouts costs 150 ticks of exposure adaptation. A
-`motion.scenarios.json` pose is in world coordinates; a creation in `studio.puck`
-is authored in the creation frame, the world turned a half turn about Y.
+scenario's pose is in world coordinates: the studio's centre plus the offset.
 
 ### Camera clearance
 
-A camera that stands in a wall, or looks at her through one, is a failed still, so
+A camera that stands in a wall, or looks at the body through one, is a failed still, so
 the run checks every slot camera at every still, from the stills' own
 `body.where 0` reads. Each camera's rig is compiled as the World compiles it
 (`WorldCameraRigCompiler`) and resolved against body 0's pose, giving the eye and
@@ -2765,20 +2766,20 @@ out of (`WorldCameraClearance`): the world's placements as `WorldPlacementStampe
 emits them, read through the CPU field evaluator, which holds no body. An eye is
 blocked when a 0.3 m sphere about it overlaps geometry, and a sight line is
 blocked when a 0.05 m sphere swept from the eye toward the aim point (stopping
-0.2 m short, so the floor she stands on is not an obstruction) hits geometry. A
+0.2 m short, so the floor the body stands on is not an obstruction) hits geometry. A
 blocked camera is a problem of its scenario that names the scenario, the tick,
 the camera, where the eye and the point are and the placement nearest the
 obstruction (`scenario 'against-the-wall' tick 612 (t+0): camera 'motion-turn' is
 blocked: the line from the eye (…) to the aim point (…) meets geometry …, nearest
-placement 'avatar-studio' …`), exits 1 and writes no contact sheet for that
+placement 'motion-studio-room' …`), exits 1 and writes no contact sheet for that
 scenario; its stills stay in `raw/` as evidence. A camera whose program anchors
 on something other than its reference (a placement it rides, an entity, a
 point) stands where that subject is, which body 0's pose does not say: it is
 judged only at the eye the still's `world.view.camera` read names for it, and
 fails only an eye inside geometry. The check is built before the
 World boots, so a world it cannot read refuses the run. The shipped scenarios keep
-the eye offsets of the `motion` layout (profile 5.2 m to her left, front 5.2 m
-ahead, feet 2.2 m to the left, turn 3.8 m west and south of her in world axes) in
+the eye offsets of the `motion` layout (profile 5.2 m to the body's left, front 5.2 m
+ahead, feet 2.2 m to the left, turn 3.8 m west and south of it in world axes) in
 open air: the lane starts 6 m from the near wall, and the course scenarios use the
 `motion-course` layout. `world.collision.probe` and the `cameraInside` capture
 refusal need a field-selecting collision provider and a world-point camera anchor,
@@ -2803,11 +2804,21 @@ old debug world's prior-art manifest sits in `experimental/debug-world/motion.sc
   "layout": "motion",
   "settle": 45,
   "pose": [0, 0, 0, 0],
+  "setup": ["body.register suit 1"],
   "scenarios": [
     {
       "name": "run-stop",
       "note": "What the scenario shows.",
-      "form": "suited",
+      "steps": [
+        { "at": 0, "run": "body.press run 1 2" },
+        { "at": 0, "run": "body.fly 1 0 0 0 0 0 2" }
+      ],
+      "capture": [{ "from": 51, "to": 90, "step": 3 }]
+    },
+    {
+      "name": "unsuited-run-stop",
+      "note": "The same run out of the suit.",
+      "setup": ["body.register suit 0"],
       "steps": [
         { "at": 0, "run": "body.press run 1 2" },
         { "at": 0, "run": "body.fly 1 0 0 0 0 0 2" }
@@ -2821,27 +2832,28 @@ old debug world's prior-art manifest sits in `experimental/debug-world/motion.sc
 | Member | Meaning |
 |---|---|
 | `layout` | The `views` layout every still is captured through. Default `motion`; a scenario may name its own, and the run switches to it (and waits 150 ticks) when it differs from the scenario before. |
-| `settle`, `tail`, `pose` | File-level defaults of the scenario members below. |
+| `settle`, `tail`, `pose`, `setup` | File-level defaults of the scenario members below. |
 | `name` | Lowercase words joined by hyphens; the scenario's folder. |
 | `note` | What the scenario shows and what to look for; printed by `--list` and kept in the manifest. |
-| `form` | `suited` (the 2.06 m Moth) or `pilot` (out of the suit). The run presses the suit channel before the scenario when the form differs from the form the previous scenario ended in. A step that presses the suit (`body.press suit …`) flips the form the scenario ends in. |
-| `pose` / `spawn` | `[x, y, z, yawDegrees]` or a `spawnPoints` id (`spawn` replaces `pose`). World coordinates; the shipped file defaults to the grid lane's start, `[32, 0, -26.5, 0]`. |
-| `settle` | Ticks body 0 stands still after the reset and before tick 0, at least 8. Default 45. |
+| `setup` | Console lines run once body 0 is reset and posed, before it settles: whatever state the world needs the body in before tick 0, such as a register written (`body.register suit 0`) or a form worn. They run 3 ticks after the reset (`MotionPlan.SetupTick`), all on that tick, and are refused as `steps` are. A scenario's `setup` replaces the file's, and an empty list runs none. The verb gives the lines no meaning and checks nothing of what the body wears. |
+| `pose` / `spawn` | `[x, y, z, yawDegrees]` or a `spawnPoints` id (`spawn` replaces `pose`). World coordinates; the humanoid lab's file defaults to the grid lane's start, `[-116, 0, 18, 0]`. |
+| `settle` | Ticks body 0 stands still after the reset and before tick 0, at least 8 (`MotionScenarioFile.MinimumSettle`), which the pose, the reseed and the setup lines need. Default 45. |
 | `steps` | `{ "at": <tick>, "run": "<console line>" }`, pinned `at` ticks after tick 0: `body.fly`, `body.press`, `player.signal`, `body.pose`, any verb `world.at` admits. `world.at`, `world.wait`, `quit` and `world.screenshot` are refused; the verb owns them. A step at a tick runs before the still of that tick, and a `body.*` step applies in the tick after it, so a still at the step's own tick shows the state before it. |
 | `capture` | The ticks to capture, counted from tick 0: whole numbers and `{ "from", "to", "step" }` ranges. Any tick, here or in `steps`, is at most 9000 (five minutes at 30 ticks a second). |
 | `tail` | Ticks the scenario runs past its last step or capture before the next scenario resets. Default 0. |
 | `track` | `true` makes the scenario a camera shot ([below](#camera-shots)): the first seat's camera is recorded on every tick from 0 to the last and judged. Default `false`. |
 | `subjects` | For a shot, the points it frames, as `{ "<name>": [x, y, z] }` in world metres: each one's place in the frame is plotted and measured, and it is marked on the plan. |
 
-Each scenario starts with `body.stop 0`, a `body.pose`, `view.reseed 0` and the
-suit press if needed, so it does not depend on the one before it, with three
-exceptions the scenario must handle itself: flight mode (a scenario that
-switches it on, `body.press flight 1 0.2`, switches it off again before it
-ends), the form it ends in (a suit press in its steps is counted), and a
+Each scenario starts with `body.stop 0` and a `body.pose` at its reset tick,
+`view.reseed 0` a tick later and its setup lines after that, so it does not
+depend on the one before it, with three exceptions the scenario must handle
+itself: flight mode (a scenario that switches it on, `body.press flight 1 0.2`,
+switches it off again before it ends), state its steps change that the next
+scenario's setup does not write again (a suit press, for one: give every
+scenario of a file that changes form a setup that names its form), and a
 `body.fly` or `body.press` whose seconds outlast the scenario, which the next
-reset cancels. The run reads `body.rig 0` at tick 0 and reports a body that
-wears the wrong creation as a problem, and every pinned line the World refuses
-is a problem.
+reset cancels. Every pinned line the World refuses, a setup line included, is a
+problem.
 
 ### Camera shots
 
@@ -2957,14 +2969,14 @@ stills are pixel-identical, and the rest differ on a handful of pixels by one
 level. Lockstep completes program and mesh
 changes, irradiance and hosted machine steps before their frames are read;
 machine source publication numbers alone cannot establish equal video pixels.
-The small remaining residue stays an [open item](../plans/open-items.md#dual-stick-play-and-the-moths-motion).
+The small remaining residue stays an [open item](../plans/open-items.md#dual-stick-play-and-the-avatars-motion).
 Investigate any failed still by scenario, tick and camera before judging its animation; the
-[tick-exact procedure](../../.claude/skills/puck-world/references/running.md#tick-exact-debug-capture)
+[tick-exact procedure](../../.claude/skills/world-operator/references/captures-and-scripts.md#tick-exact-debug-capture)
 describes the measurement sequence. Do not increase the bound to admit those
 differences.
 
 Exit codes: 0 every scenario ran clean, 1 a refused line, a missing still, a
-blocked camera, a body in the wrong form or a failed reproduction, 2 a refusal
+blocked camera or a failed reproduction, 2 a refusal
 (a scenario file that does not parse, a build, or a World that did not complete).
 
 ---

@@ -508,8 +508,8 @@ never land a fixed number of ticks apart. A script whose commands and stills
 must land on exact ticks is armed in one call with `world.at`, which pins
 console lines to boot ticks however long the calls take, and is waited for with
 `world.wait until <tick>`; the procedure is
-the `puck-world` skill's
-[tick-exact debug capture](../../.claude/skills/puck-world/references/running.md#tick-exact-debug-capture).
+the `world-operator` skill's
+[tick-exact debug capture](../../.claude/skills/world-operator/references/captures-and-scripts.md#tick-exact-debug-capture).
 
 Each tool's arguments are declared once (`McpInput`, a list of `McpParameter`s): the declaration is both the input
 schema a client is shown and the parser that reads a call, so an argument the tool does not declare, a value its

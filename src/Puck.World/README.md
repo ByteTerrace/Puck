@@ -47,8 +47,8 @@ presentation only: nothing reaches the simulation. A headless boot keeps and
 lists outlines but has no window to draw them in; offscreen draws no overlay.
 
 `view.isolate toggle <prototype> <shape-name>...` flips between the named
-shapes alone and the whole creation; `view.isolate toggle moth pod* nozzle*` shows the Moth's
-jetpack alone.
+shapes alone and the whole creation; `view.isolate toggle default-mech pod* nozzle*` shows the
+default character's mech-suit jetpack alone.
 
 `world.inspect on|off|toggle` shows or hides the acting seat's editor panel; bare
 `world.inspect` prints the same formatted snapshot. It includes the completed
@@ -131,11 +131,11 @@ For the prior-art debug world's portals (a window onto a second world, walking t
 it, and a portal seen through a portal) and the verbs that inspect them, see
 [Prior-art debug world portals](../../experimental/debug-world/debug.md).
 
-For the standalone avatar prototype, see the [Moth flight studio](../../worlds/gallery/avatars/moth/moth.md).
-It is a rebuilt SDF avatar with inspection cameras, walking and flight poses,
-and live document reload.
+For the standard's avatar, see [the avatar kit](../../worlds/standard/avatar/README.md):
+the humanoid and the default character built from it, with the humanoid lab's
+inspection cameras, walking and flight poses, and live document reload.
 
-The [Moth courtyard](../../experimental/src/Puck.World/Assets/worlds/moth-courtyard.md) imports that model into an
+The prior-art [Moth courtyard](../../experimental/src/Puck.World/Assets/worlds/moth-courtyard.md) imported an earlier model into an
 eight-body scene: one isolated inspection subject and seven held pose stations,
 with named cameras and independent sky and volumetric-cloud toggles.
 
@@ -460,7 +460,7 @@ pointer event before a seat sees it; stdin, `player.signal`, `body.*`, schedule
 rows and MCP are unaffected, and stderr opens with `[world.host] physical input
 devices are off`. It is an operator's per-run choice with no document member, and
 the default is `all`. Agents and `puck` verbs that boot a World pass it
-([the ruling](../../.claude/skills/puck-world/references/running.md#an-agents-world-opens-no-physical-device)).
+([the ruling](../../.claude/skills/world-operator/references/captures-and-scripts.md#an-agents-world-opens-no-physical-device)).
 A headless or offscreen boot opens no device either way.
 
 **Headless.** `--headless` (or the document's `host.presentation: none`) boots
@@ -581,7 +581,7 @@ A capture row can set `converge` to 1–256 to render that many temporal samples
 at its armed tick before writing the last one; zero, the default, captures the
 next frame. Convergence freezes the first composition's presentation values,
 including animation and camera followers, and advances only the ray-sampling
-sequence. See [motion and views](../../docs/rendering/sdf/handbook/motion-and-views.md)
+sequence. See [motion and views](../../docs/rendering/sdf/motion-and-views.md)
 for the sampling and reset contract. Convergence captures a render-graph
 instance, not a screen source.
 
@@ -594,15 +594,13 @@ stick yaw turns the upright character through `FaceX`/`FaceZ`, while both axes
 orbit/look and never write `Turn`. Authors can pair `player.move` with
 `player.look` for movement-facing/free-orbit alternatives, or use
 `player.move.strafe` with `player.look.steer` for the standard action scheme.
-The debug world's Moth (`worlds/gallery/avatars/moth/suits.puck`, with the bar's pages
-in the prior-art `experimental/debug-world/controls.puck`) binds the left stick to `player.move.strafe`,
-the right stick to `player.look.steer`, mouse buttons 1 and 2 to `player.orbit`
-and `player.steer`, West/J to the authored dash, the `run` channel held on Left Shift and toggled
-(`BindingEntryMode.Toggle`) on the left stick's press and N, and, on the left
-trigger's page, autorun and autofly as toggles of `forward` and `rise` and the
-held `player.look.free`, which suppresses body steering while camera look
-continues. Its full control table is
-[the Moth's controls](../../worlds/gallery/avatars/moth/moth.md#controls).
+The standard's on-foot controls (`onFootControls()` in
+`worlds/standard/contexts/on-foot.puck`, which `worlds/standard/controls.puck`
+lists) bind the left stick to `player.move`, the right stick to `player.look`,
+mouse buttons 1 and 2 to `player.orbit` and `player.steer`, West to the dash,
+and the `run` channel held on Left Shift and toggled
+(`BindingEntryMode.Toggle`) on the left stick's press. Every context's controls
+are listed in [the standard's contexts](../../worlds/standard/README.md#contexts).
 `views.seatRig` authors framing, `views.seatControl` authors the
 world's `World|Body` yaw reference and pitch envelope, and
 `seatDefaults.seatCameraFeel` authors portable sensitivity/inversion/arming/rate.
@@ -1128,8 +1126,8 @@ Facts a script needs:
   frames the world whatever a seat's look sensitivity is, which is a player
   input setting and not an operator lever (the engine default is zero, so
   `player.look` and a look stick turn nothing until a world authors
-  `seatDefaults.seatCameraFeel`, which the debug world's Moth basis does, at a
-  stick rate of 3.5 radians a second; `world.row.set playerDefaults.seatLook`
+  `seatDefaults.seatCameraFeel`, which the standard's `cameraResponse()` in
+  `worlds/standard/camera.puck` does, at a stick rate of 3.5 radians a second; `world.row.set playerDefaults.seatLook`
   edits it live).
   `pose <x> <y> <z> <yaw> <pitch> [<fov>]` sets an absolute eye and heading,
   `look <x> <y> <z> <tx> <ty> <tz> [<fov>]` an eye facing a point, and
@@ -1149,8 +1147,8 @@ Facts a script needs:
   them, wherever the world renders it, and hides the rest of that creation: no
   mesh, no shadow, and the paints and volumes riding hidden shapes go too. A
   name ending in `*` is a prefix. Hidden parents still pose and animate the
-  kept shapes, so `view.isolate moth thigh-left thigh-right` shows both legs
-  walking as they do on the whole Moth. It echoes `[view.isolate: <prototype>
+  kept shapes, so `view.isolate default-mech thigh-left thigh-right` shows both
+  legs walking as they do on the whole suit. It echoes `[view.isolate: <prototype>
   kept=<n> hidden=<n> names=<names>]`, refuses an unknown prototype or a name
   matching no shape by name, and `view.isolate off` restores the whole
   creation; `view.isolate` alone echoes the live isolation. It is session
@@ -1343,9 +1341,10 @@ Facts a script needs:
 - `Assets/`—the engine's own content: the default recording. The World ships no
   world. While the current campaign runs, the one live world is the asset
   package `worlds/debug/` at the repository root (`--world worlds/debug`): its
-  entry `debug.puck`, with its defaults import `avatars/moth/suits.puck`, the `quality.puck`
-  presets that avatar imports, the `skies.puck` and `shapes.puck` modules it
-  imports, the standard package's skin, controls, camera feel and shared
+  entry `debug.puck`, with its defaults import the gallery's `set.puck` (which
+  imports the standard's `quality.puck` presets), the gallery's player module
+  (`worlds/gallery/player.puck`, which seats the standard's default character),
+  and the standard package's skin, controls, camera feel and shared
   binding-bar layouts (`worlds/standard/`). The prior-art debug world
   (`experimental/debug-world/`) refined its Go and Tour pages and added Places
   beside the standard Act, View and Bar rings, with `garden.puck` and
@@ -1479,9 +1478,9 @@ The fixed collider vocabulary and generic contact geometry live in
 `Puck.Physics`; World retains document compilation, authority, pair selection,
 grounding/walkability, obstruction reporting, and body-state writes.
 A walking kit's `motion.stepHeight` (default 0) is the tallest riser its body
-walks up onto instead of stopping against; the Moth authors 0.3 m, so she
-walks up onto the debug world's test-room floor, while the 1 m reference cube
-still stops her.
+walks up onto instead of stopping against; the standard player module's forms
+default to 0.3 m (`playerForm`), so the default character walks up onto the
+debug world's test-room floor, while the 1 m reference cube still stops it.
 `body.motion [body]` echoes the body's effective `stepHeight=`.
 
 A kit carrying a `rigid` facet is a passive physical entity—a billiard ball,
@@ -2446,7 +2445,7 @@ The `render.skyFieldScale` boot value and a preset's `skyFieldScale` default
 to one; preset application and `world.save` retain the selected fraction. The names are
 the engine's one quality vocabulary (`QualityTiers`), and a preset the world
 does not author is refused by name. The shipped worlds share one table,
-`worlds/standard/quality.puck`: the standard and the Moth's suits import it, and a world on
+`worlds/standard/quality.puck`: the standard and the gallery's set import it, and a world on
 other defaults imports it by name, so every presenting world answers each tier
 without moving its own boot levers. Render scale applies
 to both seat views and named cameras as each view's ceiling. A layout
@@ -2648,7 +2647,7 @@ through AO; `reflection` scales map reflections with analytic rectangular
 panels. Both gains default to one and skip their shading work at zero.
 A `panel` defaults to lighting-only visibility and additive blending; its
 colour, intensity and blur use the same bindings and key clocks as the sky.
-The [frame rendering guide](../../docs/rendering/sdf/handbook/frame-rendering.md)
+The [frame rendering guide](../../docs/rendering/sdf/frame-rendering.md)
 describes the environment's refresh threshold and counted work.
 
 A directional's
@@ -2693,7 +2692,7 @@ rank order. Reusing a light-table index for a different name is a crossing.
 
 The frame carries the full K selection and active handoffs. The first two
 stable slots' directional lights cast cascade shadows
-([the shadow cascades](../../docs/rendering/sdf/handbook/frame-rendering.md#the-shadow-cascades));
+([the shadow cascades](../../docs/rendering/sdf/lighting-and-shading.md#the-shadow-cascades));
 directionals outside them shade unshadowed. During a handoff, the outgoing
 light's shadow deficit fades out with its weight, and the incoming light lights
 unshadowed until it takes the slot, each retaining its radiance. A handoff
@@ -2902,8 +2901,8 @@ settled capture also culls by box and rates no work; and `view.reseed <body>`
 (`WorldCreationInstances.Reseed`) restarts a body's gait drivers, foot plants and
 followers as for a new occupant, which a `body.pose` teleport deliberately does
 not. The procedure is in
-the `puck-world` skill's
-[captures reference](../../.claude/skills/puck-world/references/running.md#tick-exact-debug-capture).
+the `world-operator` skill's
+[captures reference](../../.claude/skills/world-operator/references/captures-and-scripts.md#tick-exact-debug-capture).
 
 `--unbounded-presentation` boots a window with immediate presentation that begins paced
 (`PresentPacingControl.UnboundedCapable`). `world.unbounded on|off` then removes or restores the present timer and the

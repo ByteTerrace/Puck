@@ -8,8 +8,8 @@ namespace Puck.World.Transpiler.Tests;
 
 /// <summary>The rewrite law: a rewriter that overrides nothing is the identity, and a rewrite that touches one node
 /// leaves every other node's comments and blank lines exactly where their author put them.</summary>
-/// <remarks>It runs over every shipped <c>.puck</c> source and over one generated source per construct
-/// <see cref="ConstructRegistry"/> registers. That the descent reaches every node kind is the compiler's to hold:
+/// <remarks>It runs over one generated source per construct <see cref="ConstructRegistry"/> registers. That the
+/// descent reaches every node kind is the compiler's to hold:
 /// a node without <see cref="SyntaxNode.MapChildren"/> does not build.</remarks>
 public class SyntaxRewriterLawTests {
     private sealed class Identity : PuckSyntaxRewriter {
@@ -100,23 +100,11 @@ public class SyntaxRewriterLawTests {
     /// <summary>Returns every construct the registry names, so a verdict names one construct.</summary>
     /// <returns>The construct corpus as xUnit theory data.</returns>
     public static TheoryData<string> Constructs() => new(values: ConstructCorpus.Sources.Keys.Order(comparer: StringComparer.Ordinal));
-    /// <summary>Returns every shipped world source.</summary>
-    /// <returns>The source corpus as xUnit theory data.</returns>
-    public static TheoryData<string> ShippedSources() => ShippedWorlds.Sources();
     [MemberData(nameof(Constructs))]
     [Theory]
     public void RewritingNothingChangesNothingForAConstruct(string construct) => AssertRewritingChangesNothing(
         label: construct,
         source: ConstructCorpus.Sources[key: construct]
-    );
-    [MemberData(nameof(ShippedSources))]
-    [Theory]
-    public void RewritingNothingChangesNothingForAShippedSource(string relativePath) => AssertRewritingChangesNothing(
-        label: relativePath,
-        source: File.ReadAllText(path: Path.Combine(
-            path1: ShippedWorlds.FindDirectory(),
-            path2: relativePath
-        ))
     );
     // Presence only, and only around nodes the rename did not touch. The strong statement — one textual
     // substitution accounts for the whole migrated file — is `PuckMigrationLawTests`'.

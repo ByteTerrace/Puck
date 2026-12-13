@@ -201,8 +201,9 @@ Puck.World extends the rule compiler the way any host does (see
   `engaged(each, 0)` reads `1` while the body's participant holds a control
   application onto screen 0, captured or mirrored, and `0` otherwise or for no
   live body; a screen index the document declares no screen at is refused with
-  `WorldRuleRefusal.EngagedMalformed`. The debug world's `brick-pick-up` rule
-  reads it to have the Moth pick up the brick she plays.
+  `WorldRuleRefusal.EngagedMalformed`. The gallery's toybox rules
+  (`toybox-cartridge-<station>` in `worlds/gallery/building/rentals.puck`) read
+  it to swap the cartridge a player holds into the console they engage.
   `forEach: strikes()` sweeps the tick's strike meetings: a kit action's
   `strike(name:, radius:, from:, to:, activeSeconds:, startupSeconds:, arc:,
   yawDegrees:, curve:)` effect starts a strike the body holds (one at a time, a

@@ -467,7 +467,7 @@ public sealed record CreationReliefMaskDocument(
 /// pre-expanded, so the run stays font-independent on the wire). The run sits on its own plane (<paramref name="Position"/>
 /// centre + <paramref name="Rotation"/>, in the creation's workbench space: local +X = advance, +Y = ascent, +Z = the
 /// relief normal). The glyph slab straddles the host surface, so the lettering is proud (emboss / Union) or recessed
-/// (engrave / Subtraction) but never coplanar — coincident zero-sets speckle (docs/rendering/sdf/reference/text-and-glyphs.md).
+/// (engrave / Subtraction) but never coplanar — coincident zero-sets speckle (docs/rendering/sdf/text-and-glyphs.md).
 /// <paramref name="Position"/>/<paramref name="Rotation"/> are in the creation's frame, so an unturned run reads from
 /// +Z, behind a creation facing −Z: a run on its front turns a half turn about up.
 /// </summary>

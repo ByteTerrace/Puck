@@ -18,7 +18,7 @@ public sealed class LocalDocumentSourceLawTests {
         }
     }
 
-    private const string Root = """{ "schema": "puck.world.definition.v1", "imports": [{ "document": "moth", "defaults": true }] }""";
+    private const string Root = """{ "schema": "puck.world.definition.v1", "imports": [{ "document": "walker", "defaults": true }] }""";
 
     private static bool ComposeThroughDirectory(TemporaryDirectory directory, out string reason) {
         var root = directory.WriteText(
@@ -66,7 +66,7 @@ public sealed class LocalDocumentSourceLawTests {
         using var directory = new TemporaryDirectory();
 
         _ = directory.WriteText(
-            name: "moth.puck",
+            name: "walker.puck",
             text: "schema: \"puck.world.definition.v1\"\n"
         );
 
@@ -81,7 +81,7 @@ public sealed class LocalDocumentSourceLawTests {
 
         // A document file beside the source changes nothing: it is never read in the source's place.
         _ = directory.WriteText(
-            name: "moth.world.json",
+            name: "walker.world.json",
             text: """{ "schema": "puck.world.definition.v1", "documentId": "stale" }"""
         );
 
@@ -99,8 +99,8 @@ public sealed class LocalDocumentSourceLawTests {
         using var directory = new TemporaryDirectory();
 
         _ = directory.WriteText(
-            name: "moth.world.json",
-            text: """{ "schema": "puck.world.definition.v1", "documentId": "moth" }"""
+            name: "walker.world.json",
+            text: """{ "schema": "puck.world.definition.v1", "documentId": "walker" }"""
         );
 
         Assert.True(

@@ -10,7 +10,7 @@ The current owner-selected prototype is **Moth**, from the subsequent character
 collage: ivory/lilac armor, warm brown skin, an open hood, a side braid, and folding
 flight vanes. Virtual On and Power Stone join the broad style references. These
 choices supersede the island-ranger palette and helmet defaults below. The
-[Moth studio guide](../../../worlds/gallery/avatars/moth/moth.md) owns the current authored
+[avatar kit's guide](../../../worlds/standard/avatar/README.md) owns the current authored
 model, controls, and live iteration recipe; the quality priorities here still apply.
 
 The [Moth concept pack](moth-concept-pack/README.md) expands the selected
@@ -182,7 +182,7 @@ Apply the palette, face, three identifying features, and restrained specular/emi
 
 Use existing material controls first. If the image still needs help, identify the precise defect with an A/B capture: washed-out plate boundaries, unstable highlights, or loss of shape in shade. Add only the reusable control that fixes that defect.
 
-The optional `world.styled` mode supplies a soft cel ramp, bounded highlight patches and depth/normal outlines; `render.styled` tunes it independently of the default look ([cel shading](../../rendering/sdf/handbook/lighting-and-shading.md#cel-shading)). Judge the suited and out-of-suit Moth in motion as well as in stills: lighting thresholds must not crawl during rotation, and outlines must not trail. A rim must not draw through occluders or brighten every dark edge. Bloom and a different material stack remain separate work.
+The optional `world.styled` mode supplies a soft cel ramp, bounded highlight patches and depth/normal outlines; `render.styled` tunes it independently of the default look ([cel shading](../../rendering/sdf/lighting-and-shading.md#cel-shading)). Judge the suited and unsuited default character in motion as well as in stills: lighting thresholds must not crawl during rotation, and outlines must not trail. A rim must not draw through occluders or brighten every dark edge. Bloom and a different material stack remain separate work.
 
 **Exit:** armor, undersuit, face, and equipment lights remain visibly different under neutral, warm, cool, and shadowed conditions. Bright light does not clip away the character's color hierarchy. Any shared shader change has a no-change/default control on existing content.
 

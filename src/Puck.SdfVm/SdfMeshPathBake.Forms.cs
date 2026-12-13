@@ -3,7 +3,7 @@ using System.Text;
 
 namespace Puck.SdfVm;
 
-// An owner with several forms (a body that can switch looks: its own body, or that body in a suit) rides every form in
+// An owner with several forms (a body that can switch between looks) rides every form in
 // the program at once, each on dynamic slots of its own (SdfFrame.MeshForms). The bake draws one form of each owner and
 // keeps the others dormant: planned, baked and measured where their slots stand (the body's root, so at the tier its
 // demand asks), and drawn by no row. A dormant form is not resident: its meshes stand in the library and the store

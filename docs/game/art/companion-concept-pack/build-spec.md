@@ -184,7 +184,7 @@ Apply the masks in the moving part's rest frame. Feather a mask by at least
 one projected pixel. At distance, spread subpixel stitches into adjacent felt
 at lower intensity and preserve their integrated brightness. Keep quilt
 relief and the enamel seams visible through the light.
-[Moving surface frames](../../../rendering/sdf/handbook/authoring-scenes.md#materials-and-scopes)
+[Moving surface frames](../../../rendering/sdf/authoring-scenes.md#materials-and-scopes)
 
 | Region | Parts and footprint | Motion coordinate |
 | --- | --- | --- |
@@ -354,7 +354,7 @@ should colour a glove, crystal or stone rim and leave the contact shapes
 visible. Check leakage across near walls in the gallery. Anchored lights
 and static face emitters use different occlusion paths.
 [Carried light expansion](../../../../src/Puck.World.Schema/WorldCreationLights.cs)
-· [Photometric units](../../../rendering/sdf/handbook/lighting-and-shading.md#photometric-units-and-exposure)
+· [Photometric units](../../../rendering/sdf/lighting-and-shading.md#photometric-units-and-exposure)
 
 
 ## Flight keys

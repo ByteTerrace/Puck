@@ -21,7 +21,7 @@ namespace Puck.World.Schema.Tests;
 public sealed class CreationDomainOriginLawTests {
     private const string PrototypeId = "domain-origin";
 
-    // Mirrors the moth wing-band defect: a shape at y=0.96 with a Y repeat of spacing 0.21, limit 1 folds around the
+    // Mirrors the avatar's wing-band defect: a shape at y=0.96 with a Y repeat of spacing 0.21, limit 1 folds around the
     // creation root and collapses to one visible band at y=1.17 instead of three at 0.75/0.96/1.17. Scaled up here
     // (x10) so a small sphere radius still clears each band's neighbours with headroom.
     private static readonly Vector3 BandShapePosition = new(

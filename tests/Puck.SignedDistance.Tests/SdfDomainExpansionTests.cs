@@ -434,7 +434,7 @@ public sealed class SdfDomainExpansionTests {
     }
     [Fact]
     public void RepeatExpansionMatchesTheFoldedFieldWhenTheOriginIsOffTheCreationRoot() {
-        // Mirrors the moth wing-band defect: the shape sits off the creation root and the fold's origin recentres
+        // Mirrors the avatar's wing-band defect: the shape sits off the creation root and the fold's origin recentres
         // cell selection on it, moving the fundamental domain's boundaries — the fold and the expansion (which
         // enumerates every cell unconditionally, indifferent to where the boundary sits) must still agree in sign
         // everywhere, proving TryExpand's copies land where the origin-aware fold renders them.

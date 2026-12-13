@@ -29,7 +29,8 @@ leg). By hand, `--world worlds/debug/labs/<lab>.puck` on the
 [puck-world recipe](../../../.claude/skills/puck-world/SKILL.md#running-it).
 Every lab on a floor is built on the labs' stage (`import "stage" defaults`,
 [stage.puck](stage.puck): the debug set on an 18 m inspection floor, seating the
-Moth through the standard player module at its centre spawn `stage`), and a lab
+default character through the standard player module at its centre spawn
+`stage`), and a lab
 standing its own site (the tree's) or seating another character (the avatar
 lab's home, which seats the standard's walker) on the set itself
 (`import "../set" defaults`), which seats no one, composing its own player. The
@@ -112,9 +113,9 @@ and the four-seat run. Its body capacity of 8 leaves room for those seats.
 
 ### Climbing
 
-[climbing.puck](climbing.puck): the Moth's climb (`climbAction`, granted by her
-[contract](../../gallery/avatars/moth/contract.puck)) on a studio floor under a
-held midday. Three bays face the seat along one line, which boots before them
+[climbing.puck](climbing.puck): the default character's climb (`climbAction`,
+granted by its forms in [contract.puck](../../standard/avatar/default/contract.puck))
+on a studio floor under a held midday. Three bays face the seat along one line, which boots before them
 facing +Z ([climbing-plan.puck](climbing-plan.puck) holds the plan):
 
 - `climb-practice`: a holdable face 6 m tall before a block whose top is floor,
@@ -135,7 +136,7 @@ Places: `hero` (12 m before the faces), `climb-practice`, `climb-net`,
 `climb-wall` (3 m before each); `debug.go <place>` poses a body there, facing the
 face. The regions `place-climb-wall-top` and `place-climb-net-high` end the
 routes. Settled when the bake's done line has printed; the climb itself is judged
-in motion (a presented burst while she climbs), not in stills. On a face, run
+in motion (a presented burst while the body climbs), not in stills. On a face, run
 climbs faster and never takes or releases the hold, jump leaps up the face and
 ends back on it, and the context button (`interact`) lets go; the routes press
 it to drop.
@@ -161,8 +162,8 @@ reaches another's:
   a window and glass on a floor seen at a glance, and clear glass against light;
 - `light-occluders`: a roofed room behind a baffle under a bright pendant lamp
   holding a standing citizen and three props with the standard's
-  `propOcclusion` (a crate, a drum, a plinth); walk the Moth in to add her
-  body's occluder. Each darkens the floor about it and shadows the lamp, which
+  `propOcclusion` (a crate, a drum, a plinth); walk the default character in to
+  add its body's occluder. Each darkens the floor about it and shadows the lamp, which
   outshines the little daylight round the baffle (`world.occluders` lists them);
 - `light-night`: a closed room behind a baffle, dark but for its own light:
   three bare bulbs, a screen showing the test pattern and a console whose panel
@@ -255,7 +256,7 @@ instead of removing it at once.
 
 ### Construction
 
-[construction.puck](construction.puck): the Moth builds and digs in play, every
+[construction.puck](construction.puck): the default character builds and digs in play, every
 edit a mutation through the authority, on a studio floor under the held noon.
 Three stations: a build plate of 6 by 4 one-metre cells holding the standard's
 block kit ([construction.puck](../../standard/construction.puck): a tile, a post
@@ -303,15 +304,16 @@ start and stop from rest, and no glimpse of the body. Places: `cinematic`.
 [camera-operator.puck](camera-operator.puck): cameras that ride moving things and
 frame others, each the standard's `ridingCamera`
 ([camera.puck](../../standard/camera.puck)), on the stage. `rear-view` rides a
-camera pod the Moth carries over her shoulder (an attached placement) and looks
-back; `operator` rides her companion, a body flying under its own program, and
-frames her on the `camera-operator` lag; `lift-camera` rides a platform that
-shifts up and down by `labLiftY`; `crane-camera` rides the tip of an arm that
-turns on its clock. `view.override camera <name>` shows each in the window and
-`view.override camera auto` returns. The left wrist glass of her worn screen
-shows `rear-view` while her menu is open, and a HUD frame in the window's corner
-shows `operator`. `route.play operator-run` walks her past each and opens the
-menu. Each subject is judged by `world.view.camera` while it moves: the eye moves
+camera pod the default character carries over its shoulder (an attached
+placement) and looks back; `operator` rides its companion, a body flying under
+its own program, and frames the character on the `camera-operator` lag;
+`lift-camera` rides a platform that shifts up and down by `labLiftY`;
+`crane-camera` rides the tip of an arm that turns on its clock.
+`view.override camera <name>` shows each in the window and
+`view.override camera auto` returns. The left wrist glass of the worn screen
+shows `rear-view` while the menu is open, and a HUD frame in the window's corner
+shows `operator`. `route.play operator-run` walks the body past each and opens
+the menu. Each subject is judged by `world.view.camera` while it moves: the eye moves
 with what it rides, never standing at the world origin or the thing's resting
 place. Places: `start`, where the seats boot.
 
@@ -319,8 +321,8 @@ place. Places: `start`, where the seats boot.
 
 [group-framing.puck](group-framing.puck): the standard's shared-screen camera
 (`groupCamera`, [camera.puck](../../standard/camera.puck)) holding four bodies
-in one view, on the stage. The Moth and three fighters that stand where they are
-put are one group; `group-frame` rides its centroid at a fixed heading and its
+in one view, on the stage. The seat's body and three fighters that stand where
+they are put are one group; `group-frame` rides its centroid at a fixed heading and its
 `fitGroup` op stands the eye back, each frame, by the exact distance at which
 every body's whole collision volume (its girth at its live scale, plus half a
 metre) lies inside the frustum at the view's own aspect. `group-frame-lens` caps
@@ -339,14 +341,14 @@ the far body's volume wherever it is nearest the edge. Places: `start`.
 
 [strikes.puck](strikes.puck): a strike, what a body's action reaches with,
 meeting the bodies it sweeps through ([strikes](../../../docs/reference/physics.md#strikes)),
-on the stage. Two Moths in their mech suits carry five strikes in place of
-their dash and mantle: a jab on `dash`, a low swing on `mantle`, and three on
-channels the lab declares, `strikeArc` (an overhand whose two ends fall short and
-whose bow reaches, inside one tick), `strikeSweep` (a half turn through her front
-inside one tick) and `strikeCrowd` (a wide sphere over a crowd of seventeen
-stones). A rigid ball rests to the east. Rules read every meeting with
-`forEach: strikes()`: a jab pushes the struck Moth back, a swing throws what it
-meets. What to read: `body.where` (`strike=`, its clock, `met=` and its predicted
+on the stage. Two bodies in the default character's mech suit carry five strikes
+in place of their dash and mantle: a jab on `dash`, a low swing on `mantle`, and
+three on channels the lab declares, `strikeArc` (an overhand whose two ends fall
+short and whose bow reaches, inside one tick), `strikeSweep` (a half turn through
+the body's front inside one tick) and `strikeCrowd` (a wide sphere over a crowd
+of seventeen stones). A rigid ball rests to the east. Rules read every meeting
+with `forEach: strikes()`: a jab pushes the struck body back, a swing throws what
+it meets. What to read: `body.where` (`strike=`, its clock, `met=` and its predicted
 `sweep=` box) after `body.press dash`, and the lab's `jab*` cells in
 `world.state`, graded against the striker's own firing time
 (`fired(strike, striker, dash, tick|time)`). Its `test` blocks are its proof,
@@ -357,20 +359,20 @@ north facing it.
 ### Fighting kit
 
 [fighting-kit.puck](fighting-kit.puck): the standard's fighting kit
-([fighting/](../../standard/fighting/fighting.puck)) on two Moths on the stage,
-each in her mech suit as a fighter (`fighterForm`): a light strike, a rotating
-heavy strike, an evade, a grab, a throw and a guard beside her own walk, jump
-and suit actions, and a carry point. Both seats fight on the standard's fight
+([fighting/](../../standard/fighting/fighting.puck)) on two bodies on the stage,
+each in the default character's mech suit as a fighter (`fighterForm`): a light
+strike, a rotating heavy strike, an evade, a grab, a throw and a guard beside the
+suit's own walk, jump and suit actions, and a carry point. Both seats fight on the standard's fight
 page (`fightingPlay()`: J or the pad's West light, K or North heavy, L or the
 right trigger evade, U or East grab and throw, I or the left shoulder guard);
 every move is also `body.press <channel>`. Everything a hit does is the
 standard's rules (`fighting()`): damage, a push along the striker's facing,
 hitstop through each fighter's own clock (`fightTime`), and a guard graded by
 its press's time against the strike's contact, inside the three-tick parry
-window a parry, outside it a block. The tell: every windup runs on her dash
-hook, which leans her and burns her back pods over the strike's own startup,
-one eased cell per seat's body. What to read: `body.state 1` for the struck
-Moth's `fightHealth`, `fightGrade` (0 hit, 1 block, 2 parry, 3 evaded),
+window a parry, outside it a block. The tell: every windup runs on the suit's
+dash hook, which leans the body and burns its back pods over the strike's own
+startup, one eased cell per seat's body. What to read: `body.state 1` for the
+struck body's `fightHealth`, `fightGrade` (0 hit, 1 block, 2 parry, 3 evaded),
 `fightGradeLead` and `fightTime`; `body.where` for `strike=` and, through a grab
 and a throw, `carrying=` and `carriedBy=` (a rule's `carry(each,
 carrying|carriedBy)`). Its `test` blocks prove a hit, a rotating strike, a hit
@@ -411,7 +413,7 @@ What each part uses, all of it the standard's:
   `companion.torch <owner> 1`);
 - its eye: what seat 1's companion sees (`companionEye`, `companion0-eye`, the
   camera at its own eye, nothing carried) is shown by a HUD frame in the window's
-  corner and by the left wrist glass of seat 1's worn screen while her menu is
+  corner and by the left wrist glass of seat 1's worn screen while its menu is
   open; `companion-chase` rides 2.8 m behind it, in the frame its driver turns
   along its flight, and frames it. The guided flight it serves is not what the
   owner asked for (the companion introducing a place through its own eye,
@@ -428,38 +430,38 @@ flight with the window on `companion-chase`. Places: `hero`, `second`,
 The headless readings are exact state; look and motion are judged in a windowed
 World once the bake's done line has printed, in presented bursts, never stills.
 
-The lead's readings, by chapter of `companion-run`. "Her companion" is seat 1's,
+The lead's readings, by chapter of `companion-run`. "The companion" is seat 1's,
 the body `world.inhabitants` names for `companion0`, and `body.where` reads it by
-that index:
+that index; "the player" is seat 1's body, body 0:
 
 - **Following.** Through the turns, the stair, the hops, the ledge and the
-  jetpack, her companion stays within about 3 m of `body.where 0` across the
-  plane and within about 2 m of her head's height, rising past 12 m while she
-  stands on the tower's deck. Windowed: no pop, no stall against a stair or the
-  deck, and `world.debug-view report contacts --json` names no contact between
-  body 0 and her companion (the sweep's companion overlap, open-items "Sweep and
-  visual checks").
-- **Idling.** At the bell, her companion moves about within 2 m of her while she
-  stands; it never stands still for the whole ten seconds.
+  jetpack, the companion stays within about 3 m of `body.where 0` across the
+  plane and within about 2 m of the player's head height, rising past 12 m while
+  the player stands on the tower's deck. Windowed: no pop, no stall against a
+  stair or the deck, and `world.debug-view report contacts --json` names no
+  contact between body 0 and the companion (the sweep's companion overlap,
+  open-items "Sweep and visual checks").
+- **Idling.** At the bell, the companion moves about within 2 m of the player
+  while the player stands; it never stands still for the whole ten seconds.
 - **Evading.** Each `lab.swing` reads `companionThreat.active` 1, and within
-  0.5 s her companion has moved at least 0.5 m away from the swing's line, never
-  through her; its driver logs `[addon.log] companion0: evade` on stderr.
+  0.5 s the companion has moved at least 0.5 m away from the swing's line, never
+  through the player; its driver logs `[addon.log] companion0: evade` on stderr.
 - **Senses.** At each of the three stops `companionSense0.kind` reads 3, 2 and
   1 (lantern, sign, exhibit), and `ix`/`iz` the interest's point. Every eight
   seconds `companionSound.level` reads 1 for 0.4 s, the bell glows and is heard
   from where it hangs (the rule's `lab.bell` cue, `[world.cue: lab.bell …]` on
-  stderr); while she stands at the bell, `companionSense0.sound` follows it.
+  stderr); while the player stands at the bell, `companionSense0.sound` follows it.
 - **Guiding.** After each guide line `companionGuiding0.mode` reads 1, 2 and 3:
-  her companion hovers about 0.45 m over the plinth's top, then over the second while
-  `companionGlow0.level` swings wider, then flies about 5 m ahead of her toward
+  the companion hovers about 0.45 m over the plinth's top, then over the second while
+  `companionGlow0.level` swings wider, then flies about 5 m ahead of the player toward
   the far post, and returns once the guide is cleared. Locked onto seat 2,
-  `lockTarget["0"]` reads 1, `companionGuiding0.body` 1 and her companion hovers about
-  2.1 m over body 1's root; after her ping `companionGuiding0.ping` and
+  `lockTarget["0"]` reads 1, `companionGuiding0.body` 1 and the companion hovers about
+  2.1 m over body 1's root; after the player's ping `companionGuiding0.ping` and
   `companionGuiding1.ping` read 1, so both companions fly to it, and lapse 6 s
   later.
 - **The quest's guide.** After `lab.flight`, `companionQuesting0labFlight` reads
   1, `companionGuiding0.mode` 3, and `companionGuide0` steps through
-  `labFlightWayX`/`Y`/`Z` key by key as she comes within 4 m of each point; past
+  `labFlightWayX`/`Y`/`Z` key by key as the player comes within 4 m of each point; past
   the last point the quest is done and `companionGuiding0.mode` returns to 0.
   `lab.flight` starts the quest on seat 1 alone, so `companionGuiding1.mode`
   stays 0 and seat 2's companion keeps to seat 2.
@@ -469,13 +471,13 @@ that index:
   then 1, and the companion changes what it wears on the next tick; seat 2's
   companion's kind follows seat 2's own `companionActive`.
 - **The torch.** In the night chapter `bodyState(placement, companion0, faceAt)` reads 1 and
-  `faceAtX`/`faceAtZ` a point about 4 m ahead of her; windowed, a lit cone
-  falls on the floor ahead of her as she weaves, and the beam goes out when the
+  `faceAtX`/`faceAtZ` a point about 4 m ahead of the player; windowed, a lit cone
+  falls on the floor ahead of the player as it weaves, and the beam goes out when the
   torch is switched off.
-- **The camera.** The HUD frame shows seat 1 from her companion throughout, its eye
+- **The camera.** The HUD frame shows seat 1 from the companion throughout, its eye
   moving with the companion and easing on `camera-operator`, never standing at
-  the world origin; with her menu open the wrist glass shows the same.
-- **Facing.** While her companion flies faster than about 0.8 m/s across the plane,
+  the world origin; with the menu open the wrist glass shows the same.
+- **Facing.** While the companion flies faster than about 0.8 m/s across the plane,
   `world.view.pick` or a presented burst shows it facing its travel, turning
   through a heading change over a few tenths of a second, never snapping; while
   it hovers it keeps the heading it last flew on.
@@ -520,21 +522,21 @@ that index:
   the window's feed of the companion's eye, which otherwise covers a corner
   of every capture; the scenarios switch it off themselves.
 - **The guided flight.** Windowed on `companion-chase`, both laps play in one
-  unbroken shot from behind her companion as it leads her, turning toward each point
-  as she nears the last, through the tower's pylons and back over the start,
+  unbroken shot from behind the companion as it leads the player, turning toward each point
+  as the player nears the last, through the tower's pylons and back over the start,
   with the benchmark's frame statistics for the chapter. Headless, every chapter
   of `companion-run` arrives.
 
 ### Menu
 
-[menu.puck](menu.puck): the Moth, her menu on its worn screen
+[menu.puck](menu.puck): the default character, its menu on its worn screen
 ([menu.puck](../../standard/menu.puck),
-[worn-screen.puck](../../standard/worn-screen.puck)) and her companion wearing
-the active kind of her roster
+[worn-screen.puck](../../standard/worn-screen.puck)) and its companion wearing
+the active kind of its roster
 ([companion-roster.puck](../../standard/companion-roster.puck)), on the stage
 under a clear day. Its header says how to work the menu: I, Escape or the pad's
-Menu button opens it, she raises her forearm standing and glances at it walking,
-and the arrows mark and call a companion or turn the pages.
+Menu button opens it, the body raises its forearm standing and glances at it
+walking, and the arrows mark and call a companion or turn the pages.
 [menu-tests.puck](../menu-tests.puck) reads the menu's aims and the roster
 headless on this lab (`puck test worlds/debug/menu-tests.puck --jobs 1
 --reproduce`). Place: `menu`, a few steps from the stage's centre, facing it.
@@ -633,72 +635,189 @@ each row from that command so every capture frames it the same way.
 Places: `hero`, `surface-near`, `surface-middle`, `surface-far` (6 m before
 each row) and `surface-sight` (the sight line's head, facing east along it).
 
-### Moth
+### Humanoid
 
-[moth.puck](moth.puck): where the Moth's look, motion and camera are judged,
-on a grey floor under the held midday. Nine stations stand apart, each course
-running north (-Z, the way she faces) from its spawn point, and nothing here
-adds or re-authors an ability: the walk, run, jump, dash, mantle, climb and
-jetpack are her forms' own ([contract.puck](../../gallery/avatars/moth/contract.puck),
+[humanoid.puck](humanoid.puck): where the standard's humanoid avatar
+([the avatar kit](../../standard/avatar/README.md)) is judged, its look, motion
+and camera, worn by the default character on a grey floor under the held
+midday. Nine stations stand apart, each course running north (-Z, the way the
+body faces at yaw 0) from its spawn point, and nothing here adds or re-authors
+an ability: the walk, run, jump, dash, mantle, climb and jetpack are the
+character's forms' own ([contract.puck](../../standard/avatar/default/contract.puck),
 read by the standard player module).
 
 - `look-stage`: a closed grey room round the origin, lit only by its own lamps
-  (a key, a fill, a rim light behind her on each side and a wash on the walls,
-  so no sky tints the card), whose doorway a screen hides from every camera.
-  `moth.look front|three-quarter|side|back|close` poses her there and picks one
-  of the stage's own cameras, each 3.9 m out and framing her at about four
-  fifths of the frame's height (`close` is her basis's head camera);
-  `moth.turntable [turns a second]` turns the disc she stands on (still until
-  asked, 0 stops it);
+  (a key, a fill, a rim light behind the body on each side and a wash on the
+  walls, so no sky tints the card), whose doorway a screen hides from every
+  camera. `humanoid.look front|three-quarter|side|back|close` poses the body
+  there and picks one of the stage's own cameras, each 3.9 m out and framing
+  the body at about four fifths of the frame's height (`close` is the basis's
+  head camera); `humanoid.turntable [turns a second]` turns the disc the body
+  stands on (still until asked, 0 stops it);
 - `locomotion`: a 100 m lane with a mark every metre, longer at 5 and 10 m, for
   walk, run, turn on the spot, stop and start; `slalom`: posts 8 m apart, then
   4 m apart;
-- `terrain`: step-ups 0.1 to 0.5 m (her step height is 0.3 m), ramps at 10, 20,
-  30, 40, 50, 58, 62 and 70 degrees (her limit is 60) and two stairs, one with
+- `terrain`: step-ups 0.1 to 0.5 m (the step height is 0.3 m), ramps at 10, 20,
+  30, 40, 50, 58, 62 and 70 degrees (the limit is 60) and two stairs, one with
   0.25 m risers and one with 0.35 m. Each item has a board on posts behind it
   and each group a banner; `terrain-steps`, `terrain-ramps-low`,
-  `terrain-ramps-steep` and `terrain-stairs` stand her beside a group and
-  `moth.frame` shows it;
+  `terrain-ramps-steep` and `terrain-stairs` stand the body beside a group and
+  `humanoid.frame` shows it;
 - `jump`: a run-up and raised platforms with gaps of 1, 2, 3, 4, 6 and 8 m for
   the jump, air jump and dash, and plain ledges 0.6 to 2.6 m high, none
-  holdable, for the mantle: in the mech suit she runs up the 0.6 to 1.8 m ones
-  with the run held and jumps for the 2.2 and 2.6 m ones;
+  holdable, for the mantle: in the mech suit the body runs up the 0.6 to 1.8 m
+  ones with the run held and jumps for the 2.2 and 2.6 m ones;
 - `climb`: a holdable face 3.5 m tall over a block to stand on, small beside the
   climbing lab's walls;
 - `flight`: four pylons with decks at 10, 20 and 30 m, bands every 5 m, for the
-  jetpack (F);
+  jetpack (the `flight` channel, the pad's North);
 - `camera`: a 2 m wide corridor, a low ceiling at 2.4 m and pillars
-  (`camera-pillar` stands her with a pillar close behind), for the chase
+  (`camera-pillar` stands the body with a pillar close behind), for the chase
   camera's clearance, fade and cutaway (`camera.clearance Cutaway|Fade`);
-- `suits`: four pads, one for each form she owns (her body, the mech, scout
-  and bell suits), each with a board of what it grants, before two plain ledges
-  1.4 m and 2 m high that tell the forms' mantles apart; the suit press (the
-  pad's right trigger with West) or `moth.suit` steps her to the next form
-  where she stands;
+- `suits`: four pads, one for each form the character owns (the unsuited form,
+  the mech, scout and bell suits), each with a board of what it grants, before
+  two plain ledges 1.4 m and 2 m high that tell the forms' mantles apart; the
+  suit press (the pad's right trigger with West) or `humanoid.suit` steps the
+  body to the next form where it stands;
 - `motion`: the motion studio ([motion-studio.puck](motion-studio.puck)), a
   walled room west of the slalom with a metric grid lane, height poles, a
-  contact course of steps, ramps and stairs and four cameras that ride her
+  contact course of steps, ramps and stairs and four cameras that ride the body
   (the `motion` and `motion-course` layouts). `puck motion` runs the scenarios
-  of [moth-motion.scenarios.json](moth-motion.scenarios.json) there
-  ([cli](../../../docs/reference/cli.md#puck-motiontick-pinned-motion-stills-and-contact-sheets)),
-  and `debug.go motion` stands her at the grid lane's start.
+  of [humanoid-motion.scenarios.json](humanoid-motion.scenarios.json) there
+  ([cli](../../../docs/reference/cli.md#puck-motiontick-pinned-motion-stills-and-contact-sheets)):
+  the file's `setup` console lines put the body in the mech suit
+  (`body.register suit 1`), and a scenario's own `setup` lines change that.
+  `debug.go motion` stands the body at the grid lane's start.
 
-Her motion is proved two ways. [moth-motion-tests.puck](moth-motion-tests.puck)
-holds the trials, `puck test worlds/debug/labs/moth-motion-tests.puck`: it walks,
-sprints and jumps her over the terrain station's ramps, steps and stairs and
-claims each run's counts and speeds through the standard's motion watch
-([motion-watch.puck](../../standard/motion-watch.puck)), the drawn body's path
-included. Play is judged after the fact: `body.trace 0 <file> <reads>` writes her
-motion each tick while you play, and `puck motion --trace <file>` plots it and
-lists what stands out, pops, blips, refusals and stalls
-([cli](../../../docs/reference/cli.md)).
+The motion is proved two ways.
+[humanoid-motion-tests.puck](humanoid-motion-tests.puck) holds the trials,
+`puck test worlds/debug/labs/humanoid-motion-tests.puck`: it walks, sprints and
+jumps the body over the terrain station's ramps, steps and stairs, in the mech
+suit and in the unsuited form, and claims each run's counts and speeds through
+the standard's motion watch ([motion-watch.puck](../../standard/motion-watch.puck)),
+the drawn body's path included. Play is judged after the fact:
+`body.trace 0 <file> <reads>` writes the body's motion each tick while you play,
+and `puck motion --trace <file>` plots it and lists what stands out, pops,
+blips, refusals and stalls ([cli](../../../docs/reference/cli.md)).
 
-`moth.frame <station>` stands her at a station's spawn point and shows it from
-a fixed overview camera, the same every time; `debug.go` hands back the chase
-camera. The lab's air is a clear day's (the standard's `clearDayAir`), so a
-mark reads at 40 m. A sign outside the stage's doorway says where each station
-lies. Settled when the bake is done; the look stage is judged in stills,
-everything else in motion.
+`humanoid.frame <station>` stands the body at a station's spawn point and shows
+it from a fixed overview camera, the same every time; `debug.go` hands back the
+chase camera. The lab's air is a clear day's (the standard's `clearDayAir`), so
+a mark reads at 40 m. A sign outside the stage's doorway says where each
+station lies. Settled when the bake is done; the look stage is judged in
+stills, everything else in motion.
+
+#### Open it by hand
+
+From the repository root, with a Release build of the World (an agent starts it
+through the `puck` server instead, as [booting a lab](#booting-a-lab) says):
+
+```powershell
+dotnet src/Puck.World/bin/Release/net11.0/Puck.World.dll --world worlds/debug/labs/humanoid.puck --state-dir artifacts/humanoid-demo/state --exit-after-seconds 0
+```
+
+`dotnet run --project src/Puck.World -c Release -- <the same arguments>` builds
+it first. The view starts on the seat's chase camera. The labs' stage adds its
+inspection layouts round the origin, where the look stage stands:
+`three-quarter`, `front`, `rear`, `flight-stage`, `head`, `face`, `face-side`,
+`shoulder`, `back-close`, `shoulder-top`, `boots`, `knee`, `boots-side` and
+`boots-rear`, each shown by `view.override layout <name>`.
+
+The controls are the standard's minimal base:
+the on-foot page's binds ([on-foot.puck](../../standard/contexts/on-foot.puck)
+lists them) and one of the lab's own, the pad's right trigger with West, which
+presses `humanoid.suit`. Everything else is reached through the console:
+`body.press <channel>` presses any channel, and each command is a verb. Fly is
+rise pressed without jump, which the `fly` rule reads as switching flight mode
+on in a suit that grants the jetpack, so Space and South, which press both,
+stay a jump; `body.press rise` from the console flies too. While a mouse drag
+orbits or steers the camera, the window locks and hides the cursor, so the drag
+keeps turning however far the mouse travels.
+
+#### Edit the character live
+
+A creation's `document.shapes`, `palette`, `drivers`, `frames` and `volumes` are
+the authoring surface; the mech suit's creation row is `default-mech`. Shape
+positions and pivots use one rest frame, the creation's: +Y up, -Z forward,
+with the soles near Y = 0 and a suit's hood crown near 2.06 m. Parent names
+carry animation deltas, so a child's position is authored in that frame rather
+than relative to its parent.
+
+For a small live change:
+
+```text
+world.row creations default-mech document.shapes[name=kneeGuard-left]
+world.row.set creations default-mech document.palette[1].roughness 0.34
+world.wait 4
+world.screenshot artifacts/humanoid-demo/paint.png
+```
+
+Wait for the capture's completion message, not just `world.screenshot: pending`.
+Two mutations to the same creation row in one tick window collide: put
+`world.wait` between edits, or submit the edited whole row once with
+`world.row.set creations <json>`. `world.row creations default-mech` reads the
+whole row, and its echoed JSON is what that command takes.
+
+For larger edits, edit the `.puck` source and issue `world.reload`, which
+replaces the authored geometry, materials and rig without restarting the GPU
+host. It also clears the live mutation journal, so keep live edits elsewhere
+before reloading. A live look-only edit keeps the registration's previous lane
+expressions: when changing `looks.rows[].motion.lanes`, also change and reload
+the creation document, or restart the World, so the registration is recreated.
+A live edit to a suit the body is wearing does not show until the body changes
+form (the held form keeps its meshes), so make it with another form worn and
+swap back.
+
+For a different close-up, edit a stage camera's `rig.operations` (each is the
+standard's `lookCamera`, whose rig takes its camera's name). When copying
+another camera's whole row, keep the row's own name and give its rig a unique
+name; duplicate camera-program names are refused. Reload the world to restore
+the saved view.
+
+`view.isolate default-mech thigh-left thigh-right` renders only the legs, both
+thighs and everything parented beneath them, still posed and animated by the
+hidden rest of the suit; `view.isolate off` restores the whole suit.
+
+#### Check an edit
+
+Check the document's admission, the bake groups and instructions, and what one
+suit bakes for an eye 4 m in front of the `hero` spawn:
+
+```powershell
+dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll creation stats --world worlds/debug/labs/humanoid.puck --prototype default-mech
+dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll mesh audit --world worlds/debug/labs/humanoid.puck --prototype default-mech --cpu --eye 0,1.2,-4
+```
+
+The unsuited form's creation is `default-unsuited`, checked the same way. Then
+compare the live suit with the concept pack's turnaround at the sheet's
+framing, standing on the look stage:
+`view.override camera orbit 0 1.03 0 7.5 <yaw> 0 19`, yaw 180 the front, 90 the
+right side, 0 the back and 140 the three-quarter. The unsuited form, shorter,
+frames like the off-suit turnaround at
+`view.override camera orbit 0 1.17 0 6.2 <yaw> 0 19`, and
+`view.override camera orbit 0 1.36 0 7.8 <yaw> 0 19` frames both forms at the
+same scale. The rear three-quarter in flight is
+`view.override camera orbit 0 <the body's height + 1> 0 7 35 -4 22` after
+`body.press flight 1 0.1` and `body.press rise 1 0.7`. Exercise the airborne
+pose and landing through the declared jump channel:
+
+```text
+body.stop
+body.pose 0 0 0 0 0 0
+view.override layout flight-stage
+body.press jump 1 0.4
+world.wait 15
+body.where
+world.wait 90
+body.where
+body.stop
+view.override layout play
+```
+
+The first readback should report `airborne`, the last `grounded`. Capture the
+rear while airborne to inspect the exhaust's clearance and the back item's
+deploy. Keep cameras matched when comparing against a concept sheet, and tell a
+pose difference from a geometry difference.
 
 ### Physics
 
@@ -708,7 +827,7 @@ lab only lays out the standard's pieces: the courses of
 [kits.puck](../../standard/kits.puck) (`pieceKit`, `rigidPiece`) under the soft-contact response of
 [physics.puck](../../standard/physics.puck).
 
-North of the hero spawn, along one foot line, the walker's courses: step-ups from 0.1 to 0.5 m about her 0.3 m step
+North of the hero spawn, along one foot line, the walker's courses: step-ups from 0.1 to 0.5 m about its 0.3 m step
 height, slabs from 10 to 70 degrees (orange past the 60 degree limit), a flight of 0.25 m risers and one of 0.35 m,
 and drums with sharp, rounded and chamfered rims, low ones to stand on and tall ones to brush past. South of it: crates
 stacked three and four high, a row of pucks to knock, balls let go at the top of a 20 degree ramp that faces another
@@ -722,11 +841,11 @@ facing its subject.
 What decides each, once the bake's done line has printed:
 
 - **Steps and stairs.** `body.motion` after walking each counts a step-up for the 0.1 to 0.3 m blocks and the
-  0.25 m flight, and a step refusal (`stepRefusals`) at the 0.35 m and higher ones, never a snag on a block she
+  0.25 m flight, and a step refusal (`stepRefusals`) at the 0.35 m and higher ones, never a snag on a block it
   steps.
-- **Slopes.** She walks up every slab to 58 degrees; at 62 and 70 she slides back (`slopeRefusals`).
+- **Slopes.** The body walks up every slab to 58 degrees; at 62 and 70 it slides back (`slopeRefusals`).
 - **Drums.** Standing on a low drum's top, `body.where`'s support height reads the drawn top (0.25 m) on every rim, not
-  0.1 m under it; walking into a tall drum's side, a windowed look shows her body against the drawn surface, not
+  0.1 m under it; walking into a tall drum's side, a windowed look shows the body against the drawn surface, not
   sunk into a rounded or chamfered side.
 - **Pieces.** Once settled, each stack's base crate's `body.where` height stays at half a crate over the floor and
   `body.motion`'s `penetration` stays within the rest band; the stacks park (`asleep=`), and walking into a puck
@@ -736,8 +855,8 @@ What decides each, once the bake's done line has printed:
   leaves the floor.
 - **Walls.** A body walking, running or flung at the walls stops at the first, the 2 cm one, and never comes out the
   far side.
-- **Screen.** Walking at the turned screen's face and edges, she stops at the drawn slab: never at an invisible wall in
-  front of it or past its corners, where its world-axis box would have held her.
+- **Screen.** Walking at the turned screen's face and edges, the body stops at the drawn slab: never at an invisible
+  wall in front of it or past its corners, where its world-axis box would have held the body.
 
 Its `test` blocks are the determinism proof (`puck test worlds/debug/labs/physics.puck --reproduce --jobs 1`, which
 replays every tick with the schedule off and compares the states): the crates stand and the pucks lie flat, the balls
@@ -807,7 +926,7 @@ the aisle on its right.
 
 [attachments.puck](attachments.puck): a figure whose look builds its creation at
 runtime from a base and the attachments its registers pick
-([how attachments compose](../../../docs/rendering/sdf/handbook/authoring-scenes.md#attachments-compose-a-creation-at-runtime)).
+([how attachments compose](../../../docs/rendering/sdf/authoring-scenes.md#attachments-compose-a-creation-at-runtime)).
 The base is primitive bones, its arms swinging on one driver, with its eyes in
 palette slot 1, which it leaves open. Two choices dress it:
 
@@ -878,20 +997,22 @@ panelChoice portal <n>` points it from the console as a tap does.
 
 [avatars.puck](avatars.puck) and [avatars-visit.puck](avatars-visit.puck): a
 character carrying the avatar it claims from one world into another. The home
-seats the standard's plain walker and exports it; the visit is the Moth's set,
-whose admit policy (`seatDefaults.admit`) takes a claimed avatar under a 3 m/s
+seats the standard's plain walker and exports it; the visit is the labs' stage,
+seating the default character, whose admit policy (`seatDefaults.admit`) takes
+a claimed avatar under a 3 m/s
 speed envelope. `identity.avatar walker` makes the seat's character claim the
 walker, and walking through the door (`debug.go door`) carries it to the visit,
 which installs the walker's rows under the module's hash when the crossing
 commits and seats the body in them, its pace held to 3 m/s. `world.assign`
 shows the installed selectors (`avatar=` and `otherwise=`), and
 `identity.show`'s moveEffective the clamped pace. A character claiming nothing
-wears the visit's own Moth; one claiming the Moth is substituted in the home,
-since her looks read rows no module carries yet. Each world's door leads to
+wears the visit's own default character; one claiming the default character is
+seated in the home as the walker, since its looks read rows no module carries
+yet. Each world's door leads to
 the other. Both stand under the labs' midday ([still-noon.puck](../still-noon.puck)),
 its sky mode and the set's controls and noclip (lab-standard). The home stands
 on the debug set (`import "../set" defaults`), the visit on the labs' stage, which seats
-the Moth (`import "stage" defaults`). Each floor carries a sign that says where you are and what
+the default character (`import "stage" defaults`). Each floor carries a sign that says where you are and what
 to do, and each door shows its destination's title on its lintel.
 
 Places: `hero` on each floor, `door` 3.2 m before the door; `debug.go <place>`
@@ -983,7 +1104,7 @@ and its walkway alone, with just enough of the building for every branch to
 land: the hall's floor about the trunk, a stretch of balcony at each landing,
 the magic barrier behind each level-1 landing and the doorway at each level-2
 and level-3 landing, under the debug world's day, on the debug set
-(`import "../set" defaults`) with the Moth composed as its player.
+(`import "../set" defaults`) with the default character composed as its player.
 [tree-walk-tests.puck](../tree-walk-tests.puck) plays the walkway's route
 `tree-walk` through seat 1's own controls on this lab and reads where the walk
 got to and why it stopped, if it did. Place: `hero`, at the walkway's approach.

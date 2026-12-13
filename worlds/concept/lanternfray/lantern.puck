@@ -86,6 +86,6 @@ let lanternBlows = concat(
 let lanternThrownSpeed = 4
 
 // The `suit` register's value each seat's fighter wears at rest, in body order, and the powered form each takes: the two
-// lists a gem economy pairs (../../standard/combat/gems.puck). The Moth is 0 and her powered form 1; the fighters follow.
+// lists a gem economy pairs (../../standard/combat/gems.puck). The lead is 0 and its powered form 1; the fighters follow.
 let lanternBase = [0, 2, 3, 4]
 let lanternPowered = [1, 5, 6, 7]

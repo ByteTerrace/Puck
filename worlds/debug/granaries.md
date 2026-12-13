@@ -120,7 +120,7 @@ let a guarded, undoable batch rearrange footprints
 
 ## Playing at the table
 
-The Moth starts at the table's south edge, close enough to sit. Press the context
+The default character starts at the table's south edge, close enough to sit. Press the context
 button (E or the pad's RB) to sit facing the lectern and look down at the board.
 The [tabletop controls](../standard/contexts/tabletop.puck) apply while seated.
 

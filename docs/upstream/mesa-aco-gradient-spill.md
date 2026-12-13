@@ -24,7 +24,7 @@ NVIDIA's driver runs the same `-O3` module correctly, so the defect is the drive
 
 The kernel replays headless from a bake capture, with no World:
 
-1. In the Moth lab (`worlds/debug/labs/moth.puck`), with a cold mesh cache, capture group -211's bake:
+1. In the humanoid lab (`worlds/debug/labs/humanoid.puck`), with a cold mesh cache, capture group -211's bake:
    `world.shaders.bake-capture <file> lattice -211`.
 2. Compile `sdf-mesh-bake-gradient.comp.hlsl` at `-O3` (the shader build's SPIR-V options with `-O0` replaced).
 3. Replay it on RADV under each scheduler setting and compare the samples:
@@ -41,7 +41,7 @@ The reduction so far:
   That is not minimal; a longer run, or reducing from a smaller hand-cut start, should get further.
 
 The modules and the 24 MB capture are not kept in the repository. The steps above regenerate them; a capture
-from a newer tree may need another group if the lab's Moth changes.
+from a newer tree may need another group if the lab's avatar changes.
 
 ## What Puck does about it
 

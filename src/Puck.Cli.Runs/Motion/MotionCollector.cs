@@ -3,7 +3,7 @@ using System.Globalization;
 namespace Puck.Cli.Motion;
 
 /// <summary>Reads what a World wrote while a plan ran, and judges each scenario against the plan: every still announced and
-/// served at its tick with a file for every camera, no pinned line refused, and body 0 in the declared form at tick 0.</summary>
+/// served at its tick with a file for every camera, and no pinned line refused.</summary>
 public static class MotionCollector {
     /// <summary>Collects a run's outcome from the World's output and writes its contact sheets.</summary>
     /// <param name="directory">The run's directory; the sheets are written under it and the files are named relative to it.</param>
@@ -46,20 +46,6 @@ public static class MotionCollector {
                 problems.Add(item: $"tick {refused.Tick.ToString(provider: CultureInfo.InvariantCulture)}: '{refused.Line}' was refused: {refused.Answer}");
             }
 
-            var observed = string.Empty;
-
-            if (pinned.FirstOrDefault(predicate: answer => ((answer.Tick == planned.ZeroTick) && (answer.Line == "body.rig 0"))) is { } rig) {
-                observed = (MotionTranscript.CreationOf(answer: rig.Answer) ?? string.Empty);
-
-                var expected = ((planned.Scenario.Form == MotionForm.Suited) ? "moth" : "moth-pilot");
-
-                if (observed != expected) {
-                    problems.Add(item: $"body 0 wore '{observed}' at tick 0, not the '{expected}' of its {planned.Scenario.Form} form");
-                }
-            } else {
-                problems.Add(item: "the form read at tick 0 never answered");
-            }
-
             foreach (var still in planned.Stills) {
                 var name = $"{still.Stem}.png";
                 var stamp = stamps.FirstOrDefault(predicate: candidate => string.Equals(a: candidate.Path, b: name, comparisonType: StringComparison.OrdinalIgnoreCase));
@@ -95,7 +81,7 @@ public static class MotionCollector {
             var sheets = ((clear.Count == 0) ? MotionSheetWriter.Write(cameras: scenarioCameras, cellWidth: cellWidth, columns: columns, directory: directory, problems: problems, scenario: planned, stills: stillResults) : ((IReadOnlyDictionary<string, string>)new Dictionary<string, string>()));
             var (track, figures) = JudgeTrack(clearance: clearance as MotionClearance, directory: directory, planned: planned, problems: problems, stills: stillResults);
 
-            results.Add(item: new MotionScenarioResult(Cameras: scenarioCameras, ObservedForm: observed, Planned: planned, Problems: problems, Sheets: sheets, Stills: stillResults, Track: track, TrackFigures: figures));
+            results.Add(item: new MotionScenarioResult(Cameras: scenarioCameras, Planned: planned, Problems: problems, Sheets: sheets, Stills: stillResults, Track: track, TrackFigures: figures));
         }
 
         return new MotionRunResult(

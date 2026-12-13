@@ -1,54 +1,64 @@
 ---
 name: puck-dsl
-description: "Maps the .puck parser, lowering, modules, let, template, for, map and range, world and cartridge vocabularies, compile, decompile, format, and PUCK diagnostics. Shapes: sdf-authoring."
+description: >-
+  Use when authoring, formatting, linting, compiling, decompiling, or debugging
+  .puck sources—including let, template, module/use, multi-world
+  world/border/door/ground/spawn compositions, inline test blocks,
+  for/if/map/range, state sugar (table/slot/pile/grid), units, render lanes,
+  asset and .embeddings.json pins, PUCKnnn diagnostics, or worlds/standard
+  search—or when modifying Puck.Transpiler, Puck.World.Transpiler,
+  Puck.GamingBricks.Transpiler, or puck lsp. Do not use for 3D SDF shape
+  modeling (use sdf-authoring), World runtime/server code (use puck-world), or
+  cartridge native codegen (use rom-forge).
 ---
 
-# The .puck authoring language
+# The `.puck` authoring language
 
 | Task | Owner |
 |---|---|
-| Syntax, spans, printing or diagnostics | `Puck.Transpiler`: `PuckParser`, `PuckPrinter`, `SourceLexemes` and `PuckDiagnosticCodes`. |
-| AST children and bindings | `SyntaxChildrenGenerator` generates child traversal. `SyntaxScopes.Binds` defines the names visible to child nodes. |
-| Compile-time evaluation and imports | `DocumentLowering`, `DocumentScope`, `DocumentKeptEvaluations` and `PuckSourceTable`. |
-| Rule operands and kinded folds | `OperandBinder` resolves document bindings, `ExpressionSpelling.TryCompileSyntax` emits the bound tree, and `RuleCompiler` resolves each runtime let read in its consumer's kind. `ProgramClosures` caches each kind's result on first read. An inlined function body's nodes carry their origin (`DocumentLowering.InlineFunctions` with `traceOrigins`, `ExpressionNode.Origin`, `SyntaxNode.Origin`); `WorldDocumentEmitter.ProgramNode` registers each instruction's origin at its pointer, and a `RuleException` names its instruction, so a rule refusal lands on the authored line. |
-| Host composition and vocabulary | `WorldCompileSession`, `WorldDocumentMembers`, the world vocabulary and `Puck.GamingBricks.Transpiler` for cartridge forms. |
-| Editor analysis | `Puck.World.Transpiler/Lsp` shares the compiler's scopes and source spans. |
+| Syntax, lexer/parser, canonical printer, diagnostics | `Puck.Transpiler`: `PuckParser`, `PuckPrinter`, `PuckDiagnosticCodes`, `UnitConversion`. |
+| AST child traversal, scopes, source rewrites | `SyntaxChildrenGenerator`, `SyntaxScopes.Binds`, `SyntaxWalk.PathAt`, `QualifiedName`, `PuckSyntaxRewriter`. |
+| World compilation, staging, source index | `Puck.World.Transpiler`: `WorldCompileSession`, `WorldCompiler`, `WorldSourceIndex`, `WorldStaging`, `WorldDocumentEmitter`. |
+| World vocabulary, linter, semantic validation | `WorldConstructs`, `WorldDocumentMembers`, `PuckLinter`, `WorldSemanticValidator`, `puck vocabulary`. |
+| Decompiler & legacy frame/syntax upgrades | `WorldDecompiler`, `CartridgeDecompiler`, `puck decompile`, `puck migrate`. |
+| Editor LSP (hover, completion, inlay hints, rename) | `PuckLanguageServer`, `PuckSymbolResolver`, `LspJson`, `DocumentSymbolUses`. |
+| Cartridge vocabulary (`puck.cartridge.v1`) | `Puck.GamingBricks.Transpiler` (`CartridgeDocumentEmitter`, `CartridgeOperand`). |
 
-## Grammar that bites
+## Language and composition rules that bite
 
-- Scalar members use a colon. A named block or bracketed collection uses its block or array directly. A `let` reference in a value position uses the name itself. Prefer a compile-time `map(range(...), ...)` or `for` for repeated authored data.
-- A row kind (`: Int`, `: Fixed`, `: Bool`, `: Text`, `: Vector`, `: Enum`, or a template text binding) is always allowed in a declaration header; `StateRowKinds` owns the canonical spelling. State sugar (`table`, `slot`, `pile`, `grid`) covers every authored `WorldStateRow` and `StateCell` member via `WorldConstructs`, so authored sources write declarations rather than `row { }`. See [row declarations](../../../docs/reference/dsl.md#row-declarations-tableslotpilegrid).
-- A compile-time `for` or `if` in a rule body expands through `DocumentLowering.ExpandBody` before rules run. A rule-body `if` expands at compile time when its condition depends only on compile-time names (splicing `local`, `when`, effects, `for`, nested `if`, and rule templates in source order), and stays a runtime conditional over effects when its condition reads state; a `local`, `when`, `decision`, or rule property inside a runtime `if` raises `PUCK147`. Nested rule forms inside a rule-body `for` raise `PUCK114`.
-- PUCK037 means the vocabulary cannot lower a parsed form there. World rules use the admitted rule and effect forms for iteration and expiry. Cartridge control flow has its own lowering.
-- Kept evaluations prove lexical reads in the declaration scope and argument reads in the invocation. A member read can prove the selected value of a binding. `ExpandTemplateOverlay` records declaration renaming, source entries, member origins and catalog writes. Its parent can prove a child expansion by opening the child's door again at the same position. Read scoped inputs through their owning accessors so an edit invalidates every expansion it reaches. State outside the bindings lives in `DocumentAnnotations` and is read only through a `DocumentAnnotation<T>` key or a `DocumentCatalog`: an `Input` read is a fact, a `Context` position held before the evaluation began is a fact, and a `Ledger` key's readers prove what they read themselves (a cache stamps its entries for `DocumentKeptEvaluations.NoteMadeAt`). Every file read through `CompileInputs` while an evaluation records is a fact too (`CompileInputs.Observe`), whichever reader made it. `DocumentEvaluationBudget` checks memoized and served evaluations against the same nesting limits as fresh evaluation. A document let's program for places of a kind (`DocumentLowering.ClosedArithmetic`) and the elements it is written as are kept beside its value in its `DocumentBindingMemo` (`DocumentWritten`, each element in its own scope marked `DocumentScope.Written`); a reader notes a `Program` read that its proof closes again, and a let bound by need is closed where it is read. Pass values through `DocumentEvaluationBudget.Take` to preserve ownership and charging.
-- A persistent `WorldCompileSession` publishes a successful compile's kept evaluations in indexed packs. The background writer runs between compiles. When the pending weight reaches the in-memory cache's weight cap, new compiles wait for publication and any compiles already in flight finish. `puck compile` drains its packs at the end, with the same backpressure for multi-source runs. The compile cache verifies the index and each selected record, then `DocumentKeptEvaluations` proves its reads before serving it and marking the pack used. A vocabulary catalog's `DocumentCatalogEncoding` gives its writes a disk spelling and reconstructs them for that proof.
+- **Syntax conventions:** Scalar fields use `key: value`; named blocks and collections use `{ }` or `[ ]` directly; `let` names evaluate bare. Prefer compile-time `map(range(...), ...)` or `for` over hand-unrolled repetitive data. Check `worlds/standard` via `puck_library` (MCP) or `puck library search` before duplicating helpers.
+- **State sugar & kinds:** Declare authored state using `table`, `slot`, `pile`, and `grid` (`WorldConstructs`) with explicit kinds `: Int`, `: Fixed`, `: Bool`, `: Text`, `: Vector`, or `: Enum` (`StateRowKinds`) rather than verbose `row { }`. See [row declarations](../../../docs/reference/dsl.md#row-declarations-tableslotpilegrid).
+- **Compile-time vs. runtime `for`/`if`:** `DocumentLowering.ExpandBody` expands rule-body `for` and compile-time `if` (constant condition) in source order; `if` reading runtime state lowers as a runtime effect conditional—putting `local`, `when`, `decision`, or rule properties inside a runtime `if` raises `PUCK147`, and nesting rule forms inside rule-body `for` raises `PUCK114`. `PUCK037` signals an unlowerable parsed form in the active vocabulary.
+- **Typed `module` & `use`:** `import` exposes modules and `let`s without instantiating them; `use name as alias(...)` stamps an independent copy, prefixing declarations and internal references as `alias$name` (read outside as `alias.name` via `DocumentScope.TryQualify`). Module parameter kinds (`Point`, `Angle`, `Asset`, `Module exporting ...`, `Pool`, `Row`, `Gate`) validate at expansion time.
+- **Multi-world composition & inline `test`s:** Composition files emit multiple `world name = module(...)` outputs and wire them via `ground`, `spawn`, `border a.east, b.west`, and `door a.arch1, b.arrival`. Inline `test` blocks (including `test ... with module(...)` and sibling-world `expect` blocks) compile beside—never inside—shipped world JSONs (`WorldCompilation.TestWorlds`).
+- **Asset & embedding pins:** `asset "path"` checks the `<stem>.assets.json` lock (refresh via `puck compile --update-assets`); vector text checks `.embeddings.json` (`puck embed lock` / `puck embed probe`).
 
-## The verbs
+## Verbs
 
 ```text
 puck format <file> --check
 puck lint <file> --strict
-puck compile <file> --validate
-puck symbol <file> <name>
-puck symbol <file> <name> --uses
+puck compile <file> --validate [--budget <lines>] [--measure] [--profile <n>]
+puck decompile <source.json> --output <out.puck>
+puck symbol <file> <name> [--uses]
 puck eval <file> "<expression>"
+puck library search <words>
 ```
 
-Run `puck decompile` to import a JSON document, then edit the source. A bare `puck compile <file>` writes derived JSON beside the source, which is never committed; a cartridge source still writes its JSON under `--validate`. Use `--output` for a disposable cartridge or world compile product where you need the artifact. Keep the working directory and imports consistent with the authored package.
+Keep `.puck` sources as hand-authored truth (`puck compile --tree <root> --output <dir>` compiles full world packages; bare `puck compile <file>` writes derived adjacent `.world.json`, which is never committed for `.puck`-backed worlds). Inspect MCP equivalents (`puck_compile`, `puck_library`, `puck_test`) in `world-operator`.
 
-## Other pages that own the detail
+## Deep-dive references and docs
 
-- [The `.puck` language](../../../docs/reference/dsl.md), [diagnostics](../../../docs/reference/diagnostics.md) and [world vocabulary](../../../docs/reference/world-vocabulary.md).
-- [CLI reference](../../../docs/reference/cli.md) for the DSL verbs.
-- [`Puck.Transpiler`](../../../src/Puck.Transpiler/README.md) and [`Puck.World.Transpiler`](../../../src/Puck.World.Transpiler/README.md) READMEs.
+- Compiler internals, origin tracing, and `CompileInputs` caching: [Compiler internals](references/compiler-internals.md).
+- Reference manuals: [Puck DSL](../../../docs/reference/dsl.md), [Diagnostics (`PUCKnnn`)](../../../docs/reference/diagnostics.md), [World vocabulary](../../../docs/reference/world-vocabulary.md), [Standard library](../../../docs/reference/standard-library.md), [CLI DSL verbs](../../../docs/reference/cli.md#the-puck-dsl-verbs), [`Puck.Transpiler`](../../../src/Puck.Transpiler/README.md), [`Puck.World.Transpiler`](../../../src/Puck.World.Transpiler/README.md).
 
 ## Route adjacent work
 
-| Skill | For |
+| Skill | Use when the task involves |
 |---|---|
-| [puck-world](../puck-world/SKILL.md) | Document composition, mutations and running a World. |
-| [sdf-authoring](../sdf-authoring/SKILL.md) | Creation shapes, rigs and materials. |
-| [input](../input/SKILL.md) | Channels, modes and bindings. |
-| [state](../state/SKILL.md) | Expression, rule and state execution. |
-| [rom-forge](../rom-forge/SKILL.md) | Cartridge-specific lowering and native compilation. |
-| [dashboard](../dashboard/SKILL.md) | Editor and browser integration. |
+| [sdf-authoring](../sdf-authoring/SKILL.md) | Creation shapes, profiles, materials, paints, rigs, and volumes. |
+| [puck-world](../puck-world/SKILL.md) | Document schema sections, runtime reloads, server/client, and addons. |
+| [world-operator](../world-operator/SKILL.md) | Running `puck_compile`, `puck_test`, `puck_library`, or live Worlds. |
+| [state](../state/SKILL.md) | State expressions, rules, transforms, boards, and generators. |
+| [input](../input/SKILL.md) | Authored input channels, contexts, and bindings syntax. |
+| [rom-forge](../rom-forge/SKILL.md) | Cartridge `puck.cartridge.v1` authoring and native compilation. |

@@ -1,8 +1,8 @@
 # Modeling authoring
 
-Compiler lowerings and inspection tools that remove blind manual quaternion and absolute-coordinate arithmetic from SDF creation authoring. Every construct lowers to existing canonical shape rows at zero runtime cost and keeps a per-field inverse for `world.save` (or refuses by name). **Status:** language constructs wait for owner review ([for the owner](owner.md#decide)); Moth and swallow modeling stays held for a pair session.
+Compiler lowerings and inspection tools that remove blind manual quaternion and absolute-coordinate arithmetic from SDF creation authoring. Every construct lowers to existing canonical shape rows at zero runtime cost and keeps a per-field inverse for `world.save` (or refuses by name). **Status:** language constructs wait for owner review ([for the owner](owner.md#decide)); the default character's and the swallow's modeling stays held for a pair session.
 
-**The Moth and the swallow are held (the owner's ruling).** Their remaining
+**The default character and the swallow are held (the owner's ruling).** Their remaining
 modeling waits for a pair session with the owner, and no lane models either
 until then. The slices use them only as sources to rewrite without changing
 what they compile to; where a construct's output differs from the hand-written
@@ -22,8 +22,9 @@ owner kept the side template: one general mechanism already in use everywhere,
 with no new construct, and no `mirror` block
 ([G16](../decisions/state-and-language.md#ergonomic-is-optimal)). Each limb is
 written once as a template over `side` (`side.index`, `side.name`,
-`side.sign`), as the Moth's and the power suit's are (`pilotArm` in
-`worlds/gallery/avatars/moth/body.puck`, `suitArm` and `suitLeg` in
+`side.sign`), as the humanoid's unsuited form's and the power suit's are
+(`unsuitedArm` in `worlds/standard/avatar/humanoid/unsuited.puck`, `suitArm`
+and `suitLeg` in
 `worlds/standard/equipment/power-suit/chassis-shapes.puck`). The `symmetry`
 domain fold (`ShapeDomainOp`) stays for static symmetric detail, but it is one
 shape and refuses its own swing or slide, so a limb cannot be a fold. A
@@ -32,7 +33,7 @@ right only for shapes symmetric in their local Z, and a shin's side-panel cut
 once shipped flipped front to back, so a mirrored limb's preview sheet is read
 from both sides.
 
-**Decision 2: orientation by intent.** The Moth's suits hold about two hundred
+**Decision 2: orientation by intent.** The power suits hold about two hundred
 literal quaternions an author derived off the page, and two rotation libraries
 were written on two branches under two names, neither landed. Favoured:
 rotation builtins folded at compile time in double, as `DocumentScalars` folds
@@ -61,7 +62,7 @@ carries no `relativeTo`, and `WorldDocumentMembers` refuses an unconsumed member
 by name. A registered `relative-placement` migration rewrites a creation's
 children with the composed inverse, and `puck migrate --check` proves the
 compiled document unchanged apart from declared last-place float moves; the
-Moth's arm template is the first subject. Named frames (`anchors { }`, S4) are
+humanoid's arm template (`unsuitedArm`) is the first subject. Named frames (`anchors { }`, S4) are
 the same mechanism with a named origin, and the one home for a shape placed at
 another's frame, a placement attached to a family's frame (lowering to
 `WorldPlacementAttach`'s offset), and the editor's snap targets and measure
@@ -106,7 +107,8 @@ pivots and the rig's animated composition (`WorldCreationInstances`); `puck
 migrate` and `PuckMigrations`; the live loop and `WorldSourceSave`; the editor
 plan's E1 to E3, E7, E8 and E11; `puck mesh preview`, `MeshRaster` and `puck
 mesh audit`; `puck creation shape`; the unlanded rotation libraries, which
-the builtins replace; and the Moth's limb templates over `side`, which stay.
+the builtins replace; and the humanoid's and the power suit's limb templates
+over `side`, which stay.
 
 ## Proposed constructs & slices
 
@@ -117,8 +119,8 @@ the builtins replace; and the Moth's limb templates over `side`, which stay.
    - *Finish line:* corpus pairs hold (`turn([0, 1, 0], 90)` against the literal, `turns(a, b)` against the hand product, `frame` against its literal, `yawPitchRoll(0, 0, 0)` against the identity); `--frame` on the swallow prints each wing's thin axis, pasted in the hand-back; a fixture compiling `between(a, -a)` refuses by name; a fixture `turn` edited live and saved writes the new angle into the call.
 2. **S2 — `relativeTo` placement & `relative-placement` migration.**
    - Consume source-level `relativeTo: "<shape>"` during lowering (composing position, rotation, joint, swing pivots/axes, slide axes and sweep curves through the named earlier shape's rest frame, never its scale); refuse unconsumed `relativeTo` in `WorldDocumentMembers`.
-   - Add `world.save` rigid-frame inverse, `relative-placement` corpus pair, and `PuckMigrations` `relative-placement` rewrite (`puck migrate --check` on Moth arms/legs).
-   - *Finish line:* the corpus pair holds; `puck migrate relative-placement worlds/gallery/avatars --check` proves the Moth's arm and leg sources compile to the documents they did; a fixture child edited live and saved writes the relative offset.
+   - Add `world.save` rigid-frame inverse, `relative-placement` corpus pair, and `PuckMigrations` `relative-placement` rewrite (`puck migrate --check` on the humanoid's arms and legs).
+   - *Finish line:* the corpus pair holds; `puck migrate relative-placement worlds/standard/avatar --check` proves the humanoid's arm and leg sources compile to the documents they did; a fixture child edited live and saved writes the relative offset.
 3. **S3 — Shape-attributed preview compare.** Add `puck mesh preview --against <dir>` using `MeshVisibility.Triangle` and the triangle-to-shape map to report changed pixels and every affected shape name per view before taking captures, so an author who edited the hips reads that the thighs changed too. *Check:* a fixture edited in one shape reports that shape alone; an edit that moves a blend seam reports both shapes; an unchanged source reports nothing.
 4. **S4 — Named frames (`anchors { }`).** Declare named local frames on shapes/creations usable by `relativeTo: "shape.anchor"`, `WorldPlacementAttach`, and [editor](editor.md) E3/E7 snap/measure/gizmo targets. *Check:* a placement attached to a family's named frame follows it when the family's height argument changes, with the lowered offset equal to the hand-typed one; a child placed at a named frame compiles to the document its absolute placement did.
 

@@ -86,10 +86,10 @@ public sealed class WorldSiloDocumentDirectoryLawTests {
 
         _ = Directory.CreateDirectory(path: worlds);
         _ = Directory.CreateDirectory(path: cartridges);
-        // The authored source is the truth and its compiled twin is never committed, so the image's cartridge is
-        // compiled from the source here.
+        // The image's cartridge is the forge's minimal canonical document: the law is about where its content resolves,
+        // not what the cartridge does.
         File.WriteAllBytes(
-            bytes: Puck.GamingBricks.Forge.CartridgeDocuments.Canonicalize(document: Puck.GamingBricks.Transpiler.CartridgeSource.Read(sourcePath: Puck.Testing.CommittedCartridges.Find(fileName: "hgb-mirror.cgb.puck"))).Bytes,
+            bytes: Puck.GamingBricks.Forge.CartridgeDocuments.Canonicalize(document: Puck.GamingBricks.Forge.CartridgeDocuments.Create(target: "cgb", title: "MIRROR")).Bytes,
             path: Path.Combine(path1: cartridges, path2: Path.GetFileName(path: ContentPath))
         );
         File.WriteAllBytes(keyFile, key.ExportPkcs8PrivateKey());

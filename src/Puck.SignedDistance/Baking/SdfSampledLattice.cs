@@ -1035,7 +1035,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// <summary>The workspace bytes the contour holds a crossing edge (<see cref="ContourWorkspaceBytes"/>). The sum of
     /// what it names comes to about 520 bytes (a vertex's 207 bytes of planes times 1.25, the fine cells' map and the
     /// vertex cells, a quad's 25 bytes three times over and its material, the surface's float planes and the diagonal
-    /// choice's edge set); measured, the Moth lab's 332 groups held a mean of 711 bytes a crossing and at most 812, and the
+    /// choice's edge set); measured, the humanoid lab's 332 groups held a mean of 711 bytes a crossing and at most 812, and the
     /// moon's largest group (1.76 million crossings) 930, the buffers that still grow by doubling making up the rest, more
     /// of it the larger the surface. A bake's done line prints the measured figure beside this one
     /// (<c>contour-held</c>).</summary>

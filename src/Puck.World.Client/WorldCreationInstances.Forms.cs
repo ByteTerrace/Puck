@@ -4,7 +4,7 @@ using Puck.SignedDistance;
 
 namespace Puck.World.Client;
 
-// A body's forms: the creations its look can wear (its own body, or that body in a suit), each a registration of its
+// A body's forms: the creations its look can wear, each a registration of its
 // own on slots of its own, all of one body naming one SdfMeshForm owner. The registration its look wears is named
 // (m_bodySlots); the bake draws one form of the owner (SdfMeshPathBake's forms: the named one once every group of it has
 // landed, the one it drew until then) and answers which through SdfMeshForm.Drawn.
@@ -37,7 +37,7 @@ namespace Puck.World.Client;
 // its rows from (SeatPool, SdfSlotSeats), so no other registration, rigid template, screen or emitter shifts when it
 // comes, goes or the table grows. So admitting a form emits that form, releasing one emits nothing, no other owner's
 // instances, materials or slots move, and the program's words go back to what they were once the old form has left. The pool keeps no form the authored resident sets do not name: a form kept dormant
-// stays in the program, a power suit's is about a quarter of a million words, and a switch back costs one form's
+// stays in the program, a large creation's as much as a quarter of a million words, and a switch back costs one form's
 // emission, so which forms are worth their words is the author's to say (WorldRowSelector.Resident).
 //
 // Forms that share parts share their meshes too, since a

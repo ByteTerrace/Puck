@@ -12,7 +12,7 @@ doors ([construction](construction.md), order step 3).
 ## Steps
 
 How the distant map reads the box door is
-[frame rendering's](../rendering/sdf/handbook/frame-rendering.md#the-distant-shadow-map).
+[frame rendering's](../rendering/sdf/lighting-and-shading.md#the-distant-shadow-map).
 
 1. **The light reads the box door.** Once the trace scene is built
    incrementally rather than whole, its changed boxes come from the staging's

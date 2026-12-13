@@ -23,7 +23,7 @@ namespace Puck.World.Authoring;
 /// units, exact whatever the <see cref="Inset"/>. Positive recesses it: the eroded copy is composed with
 /// <see cref="SdfBlendOp.Subtraction"/> so its near face becomes the recess floor exactly <see cref="Depth"/> below
 /// the plate's face — the floor and walls shade with <see cref="Material"/>, the subtraction-shades-with-the-subtrahend
-/// convention the Moth's hood opening rides. Negative raises the panel proud by <c>|Depth|</c> instead: the copy is
+/// convention a power suit's hood opening rides. Negative raises the panel proud by <c>|Depth|</c> instead: the copy is
 /// composed with <see cref="SdfBlendOp.Union"/>, its far face standing <c>|Depth|</c> past the plate's own and its
 /// back end buried inside the plate. Finite; refused by name past <c>±2·h′</c>, the eroded copy's own full extent
 /// along <see cref="Face"/> — deeper, a recess carves an enclosed void and a raise floats detached, both silent

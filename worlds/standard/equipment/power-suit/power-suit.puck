@@ -41,7 +41,7 @@ template powerSuit(id, set, colourway, wearer) {
           restRate: 10
         }
         frames: wearer.frames
-        colors: suitColours(colourway)
+        colors: concat(suitColours(colourway), wearer.colors)
         palette: buildSuitPalette(
           suitColourRefs,
           wearer,

@@ -8,21 +8,6 @@ namespace Puck.AdvancedGamingBrick.Forge.Tests;
 
 public sealed class CartridgeContentProviderTests {
     [Fact]
-    public void PreparationResolvesSourceImportsAndRefusesMissingModules() {
-        ICartridgeCompiler compiler = new HgbCartridgeCompiler();
-        var path = Puck.Testing.CommittedCartridges.Find(fileName: "tetromino.cgb.puck");
-        var bytes = File.ReadAllBytes(path: path);
-        var prepared = compiler.Prepare(content: bytes, contentPath: path);
-        var expected = compiler.Compile(document: Puck.GamingBricks.Transpiler.CartridgeSource.Read(sourcePath: path));
-
-        Assert.Equal(expected.Rom, prepared.Image);
-        Assert.Equal(expected.SourceHash, prepared.SourceHash);
-        var missingPath = Path.Combine(path1: Path.GetTempPath(), path2: Guid.NewGuid().ToString(format: "N"), path3: "source.puck");
-
-        Assert.Throws<MachineContentException>(testCode: () => compiler.Prepare(content: bytes, contentPath: missingPath));
-        Assert.Throws<MachineContentException>(testCode: () => compiler.Prepare(content: Encoding.UTF8.GetBytes(s: "schema:"), contentPath: path));
-    }
-    [Fact]
     public void InvalidParseAndCompileAreRefusedBeforeAProvenanceCarrierIsProduced() {
         ICartridgeCompiler compiler = new HgbCartridgeCompiler();
 

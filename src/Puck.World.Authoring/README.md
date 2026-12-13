@@ -55,7 +55,7 @@ non-degenerate; `cornerRadius` is a fraction of the raw vertices' own
 inradius; omission is sharp). Separate `rounding` adds an edge fillet within
 the remaining inradius and extrusion half-depth. Omission uses `Trapezoid`.
 `Path` adds bounded curved contours and variable-width strokes; see
-[curved path profiles](../../docs/rendering/sdf/reference/materials-and-primitives.md#curved-path-profiles)
+[curved path profiles](../../docs/rendering/sdf/materials-and-primitives.md#curved-path-profiles)
 for the segment vocabulary, error tolerance, budgets, and contact limitation.
 Extrusion caps stay flat; corner rounding or chamfering shapes the outline,
 while `dilate` rounds the depth edges too. Polygon and ellipse profiles scale
@@ -717,7 +717,7 @@ idempotent: applying a sculpt to its own settled output changes nothing.
 `SculptPatch` is the world-document patch primitive: an ordered list of
 `UpsertRow`/`RemoveRow` (by an id/name key—never an array index) and
 `SetMember`/`RemoveMember` (a dotted path whose segments may carry ONE
-`[field=value]` selector each, e.g. `looks.rows[name=moth].motion.poses`)
+`[field=value]` selector each, e.g. `looks.rows[name=default-mech].motion.poses`)
 operations over a raw `JsonObject`/`JsonArray` tree. It understands JSON
 only—no `Puck.World.Schema` type, since that project depends on this one
 (the reverse reference would cycle)—so a sculpt builds the sections it

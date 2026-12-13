@@ -617,12 +617,12 @@ let galleryRoomStood = 12
 function galleryRoomStationsIn(frame) = map(range(0, galleryRoomStood), i => galleryGameStationsIn(frame)[i])
 let galleryRoomStations = galleryRoomStationsIn(galleryFrame)
 
-// The visitor every small door is sized for: the Moth's capsule, 0.35 m round and 2.06 m tall at full size
-// (avatars/moth/contract.puck's mech suit capsule; a change there moves these).
+// The visitor every small door is sized for: the default character's capsule, 0.35 m round and 2.06 m tall at full
+// size (../../standard/avatar/default/contract.puck's mech suit capsule; a change there moves these).
 let galleryVisitorRadius = 0.35
 let galleryVisitorHeight = 2.06
 
-// The stewards (stewards.puck): four of the Moth's crew who stand in the gallery and, asked, give a visitor its normal
+// The stewards (stewards.puck): four of the Arcade Flight Crew who stand in the gallery and, asked, give a visitor its normal
 // size back. Each stands on level 0, where a visitor that left level 1 small comes down (the tree's walkway ends at its
 // foot) or goes looking for help: at the tree's foot, east of the trunk where the walkway comes in; in the west hall,
 // beside the way in from the entrance and facing it; in the north aisle under the toybox's north gallery; and in the painting wing, against
@@ -683,10 +683,10 @@ let toyLatticePitch = (galleryTile / 16)
 let toyLatticeBar = 0.025
 // The toybox's nets (architecture.puck's `lattice` net and `latticeNet` facet): 4 cm rope, which reads as rope from
 // across the void and as a thick cable to a body at Alice's size. The strands across stand at most 0.42 m apart, so an
-// opening is at most 0.38 m wide: narrower than the slimmest full-size body (the Moth out of her suit, 0.5 m across, so
-// a quarter to spare) and four times as wide as a body at Alice's size (look.puck's `lookWonderSize`, 0.15: the suited
-// Moth 0.105 m across). The strands up stand about 0.48 m apart, so an opening is about 0.44 m tall, with a third to
-// spare over the suited Moth's 0.31 m at Alice's size. No sill crosses the opening, so she walks straight through.
+// opening is at most 0.38 m wide: narrower than the slimmest full-size body (the default character unsuited, 0.5 m across,
+// so a quarter to spare) and four times as wide as a body at Alice's size (look.puck's `lookWonderSize`, 0.15: the mech
+// suit 0.105 m across). The strands up stand about 0.48 m apart, so an opening is about 0.44 m tall, with a third to
+// spare over the mech suit's 0.31 m at Alice's size. No sill crosses the opening, so a small body walks straight through.
 let toyLatticeNet = { strand: 0.04, across: 0.42, up: 0.48 }
 // The rope net the benchmark climbs and `debug.go rope-net` stands a body before: the north edge's net in the bay west of
 // the little house (gallery.md "The lattice"). Kept clear of the toybox's stairs, lifts, stations and house and of every
@@ -700,9 +700,9 @@ let toyLatticeNetBay = (galleryBays - 4)
 // (shell.puck's lattice panel `south-4`)
 // while a body stands on it. Released, it rises over `timeButtonWindow` local seconds, and the net closes over its
 // `closeSeconds` once it has risen. The button's middle stands 6.8 m from the net (tileZ(0) to the net at the balcony
-// edge, 7.72 m), so a body leaving its edge runs 6.35 m. The Moth runs at 5 m/s and sprints at twice that
-// (avatars/moth/contract.puck: `speed: 5`, `sprintAction()`, multiplier 2 in standard/player/actions.puck), 0.64 s for the
-// run, and her suit's dash adds 3 m in 0.2 s (`dashAction(speed: 15, duration: 0.2)`): sprint and dash cross in about
+// edge, 7.72 m), so a body leaving its edge runs 6.35 m. The default character runs at 5 m/s and sprints at
+// twice that (../../standard/avatar/default/contract.puck: `speed: 5`, `sprintAction()`, multiplier 2 in
+// standard/player/actions.puck), 0.64 s for the run, and its mech suit's dash adds 3 m in 0.2 s (`dashAction(speed: 15, duration: 0.2)`): sprint and dash cross in about
 // half a second, before any reaction. The window is a quarter second, and the net's hole holds a body's width for about
 // a third of its closing, so the way stays open about 0.42 s: no sprint makes it. A field cast over the button slows its
 // rise to a tenth (the standard's slowdown), 2.5 s and the closing's share after it, so an average player who casts on the
@@ -731,7 +731,7 @@ let timeNetPanel = $"south-{timeButtonBay}"
 // The net's opening (WorldNetOpening, in the panel's frame: from its left post along its width, and up from the floor): a
 // tall ellipse in the panel's middle, its foot below the floor so the ropes there are drawn down onto it. The net moves its
 // centre to the middle of the cell holding it (1.2 m up), and the hole that cell's corners frame, the inscribed rectangle,
-// runs from the floor, where its lowest strand lies, to 2.4 m up and 1.1 m across: the suited Moth, 0.7 m across and
+// runs from the floor, where its lowest strand lies, to 2.4 m up and 1.1 m across: the mech suit, 0.7 m across and
 // 2.06 m tall, walks or leaps through. Beyond it lies the void, so a body passing steps off the balcony's edge.
 let timeNetOpening = {
   by: "state.timeNetOpen"
@@ -788,7 +788,7 @@ let treeRimTiles = 4
 // The trunk: a taper `base` metres in radius at the floor that would close `apex` metres up, ending at `top` inside the
 // canopy. Its treads climb from `treeTreadStart` degrees round it (from +x toward +z in the plan, so the first stands just
 // south of east, facing the hall's long axis), one every `treeTreadStep` degrees and `treeTreadRise` metres, a storey a
-// turn in risers under the Moth's 0.3 m step.
+// turn in risers under the default character's 0.3 m step.
 let treeTrunk = { base: (treeBaseTiles * galleryTile), apex: 34, top: 17.1 }
 let treeTreadStart = -12
 let treeTreadStep = 18
