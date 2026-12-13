@@ -152,7 +152,6 @@ internal static partial class SdfFieldFormulas {
     private static SdfValue<SdfRotation> CellJitterTumble(Vector3 cell, SdfValue<SdfIndex> seed, Scalar tumble) =>
         SdfValue<SdfRotation>.Of(SdfFormulaOp.CellJitterTumble, cell, seed, tumble);
     private static Scalar Smoothstep(Scalar edge0, Scalar edge1, Scalar value) => Scalar.Of(SdfFormulaOp.Smoothstep, edge0, edge1, value);
-    private static Scalar Round(Scalar value) => Scalar.Of(SdfFormulaOp.Round, value);
     private static Vector3 Round(Vector3 value) => Vector3.Of(SdfFormulaOp.Round, value);
     private static Vector3 Clamp(Vector3 value, Vector3 low, Vector3 high) => Vector3.Of(SdfFormulaOp.Clamp, value, low, high);
     private static Vector3 Multiply(Vector3 a, Vector3 b) => Vector3.Of(SdfFormulaOp.MultiplyComponents, a, b);
