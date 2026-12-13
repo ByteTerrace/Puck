@@ -44,18 +44,23 @@ public sealed class RetiredBuildsLawTests {
         Assert.Same(expected: candidate, actual: received);
         Assert.Equal(expected: 0, actual: retired.Running);
     }
+    // A build already running when it is retired: one no worker has started is withdrawn from the pool's queue as it is
+    // detached, and leaves nothing to wait out or discard.
     [Fact]
     public async Task ADrainWaitsOutARunningBuildAndItsDiscard() {
         var build = new BackgroundBuild<object>(jobs: null);
         var retired = new RetiredBuilds();
+        using var creating = new ManualResetEventSlim(initialState: false);
         using var created = new ManualResetEventSlim(initialState: false);
         var discarded = 0;
 
         build.Start(build: _ => {
+            creating.Set();
             Assert.True(condition: created.Wait(timeout: TestLiveness.Bound));
 
             return new object();
         });
+        Assert.True(condition: creating.Wait(timeout: TestLiveness.Bound, cancellationToken: TestContext.Current.CancellationToken), userMessage: "The build never started.");
         retired.Retire(build: build.Detach(), discard: _ => Volatile.Write(location: ref discarded, value: 1));
 
         var drain = Task.Run(action: retired.Drain, cancellationToken: TestContext.Current.CancellationToken);
