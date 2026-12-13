@@ -1,5 +1,6 @@
 using Puck.Abstractions.Gpu;
 using Puck.Hosting;
+using Puck.Hosting.Jobs;
 using Puck.Shaders;
 
 namespace Puck.SdfVm;
@@ -108,7 +109,7 @@ public sealed class SdfSkyEnvironmentPasses(SdfWorldPasses views) : IRenderGraph
 
         residency.Retain();
         try {
-            var tables = await residency.WaitReadyTablesAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+            var tables = await residency.WaitReadyTablesAsync(cancellationToken: cancellationToken).OnJobs();
             return new Built(residency: residency, tables: tables, view: registration.View);
         } catch { residency.Release(); throw; }
     }

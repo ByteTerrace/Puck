@@ -2,6 +2,7 @@ using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
 using Puck.Assets;
 using Puck.Hosting;
+using Puck.Hosting.Jobs;
 using Puck.SignedDistance;
 
 namespace Puck.SdfVm;
@@ -591,7 +592,7 @@ public sealed partial class SdfWorldResidency {
             entry.Build = new BackgroundBuild<SdfShadePipelines>(jobs: catalog.Jobs);
             entry.Build.Start(async token => {
                 try {
-                    return await SdfShadePipelines.BuildAsync(request, catalog.ShadeCompiler, target, catalog.Pipelines, device, boot, token).ConfigureAwait(false);
+                    return await SdfShadePipelines.BuildAsync(request, catalog.ShadeCompiler, target, catalog.Pipelines, device, boot, token).OnJobs();
                 } finally { catalog.ReleaseSpecialization(); }
             });
             entry.Started = true;

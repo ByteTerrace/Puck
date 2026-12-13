@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Puck.Hosting;
+using Puck.Hosting.Jobs;
 using Puck.Shaders;
 
 namespace Puck.SdfVm;
@@ -186,7 +187,7 @@ public sealed class SdfKernelTreeLoad : IDisposable {
         ))]);
     }
     private static async Task<object> Compiled(Task[] compiles) {
-        await Task.WhenAll(tasks: compiles).ConfigureAwait(continueOnCapturedContext: false);
+        await Task.WhenAll(tasks: compiles).OnJobs();
 
         return Finished;
     }
@@ -194,7 +195,7 @@ public sealed class SdfKernelTreeLoad : IDisposable {
         var result = await compiler.CompileOutputAsync(
             cancellationToken: cancellationToken,
             plan: plan
-        ).ConfigureAwait(continueOnCapturedContext: false);
+        ).OnJobs();
 
         if (!result.IsSuccess) {
             var reported = result.Diagnostics.Where(predicate: static diagnostic => diagnostic.IsError).Select(selector: diagnostic => $"{(diagnostic.Path ?? plan.Stage.Path)}:{diagnostic.Line}:{diagnostic.Column}: {diagnostic.Message}").ToArray();

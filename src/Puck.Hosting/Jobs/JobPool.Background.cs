@@ -80,6 +80,27 @@ public sealed partial class JobPool {
         Submit(channel: null, job: job, owner: SharedOwner(jobClass: jobClass));
         return job;
     }
+    /// <summary>Runs work as one unit of the class's shared owner once a task has completed, however it completed: the
+    /// step that follows what asynchronous work waited for (a canceled build's discard once the build returns), run on
+    /// the pool rather than where the task completed (<see cref="JobSteps"/>). A step the pool cancels before it runs
+    /// (its settlement) runs on the settling thread, so the work always runs once.</summary>
+    /// <param name="task">The task the work follows.</param>
+    /// <param name="jobClass">The class it runs at: <see cref="JobClass.Bake"/> or <see cref="JobClass.Lighting"/>.</param>
+    /// <param name="work">The work.</param>
+    /// <returns>A task that completes once the work has run, faulted with what it threw.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="task"/> or <paramref name="work"/> is
+    /// <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="jobClass"/> is a foreground class.</exception>
+    public Task RunAfter(Task task, JobClass jobClass, Action work) {
+        ArgumentNullException.ThrowIfNull(argument: task);
+        ArgumentNullException.ThrowIfNull(argument: work);
+        _ = SharedOwner(jobClass: jobClass);
+
+        var step = new StepJob(completion: new TaskCompletionSource(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously), jobClass: jobClass, pool: this, step: work);
+
+        task.ConfigureAwait(continueOnCapturedContext: false).GetAwaiter().UnsafeOnCompleted(continuation: step.Post);
+        return step.Completion!;
+    }
     /// <summary>Submits resumable work from below the host (<see cref="IBackgroundJobs"/>) as a job of the class's shared
     /// owner.</summary>
     /// <param name="work">The work.</param>

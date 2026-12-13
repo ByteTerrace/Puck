@@ -1,6 +1,7 @@
 using System.Runtime.ExceptionServices;
 using Puck.Abstractions.Gpu;
 using Puck.Hosting;
+using Puck.Hosting.Jobs;
 using Puck.Maths;
 
 namespace Puck.Shaders;
@@ -560,9 +561,10 @@ public sealed partial class ShaderPipelineRenderNode {
 
         // Builds every pass's modules and pipelines, then the preview's. Safe on any thread: it only creates objects on
         // the device, counted through the node's wrapped services, and awaits every pipeline lease and package build, so
-        // it holds no thread while it waits. Every pass's build starts at once and they are awaited together: a package
-        // pass that waits for its host (a residency's readiness) would otherwise hold back the passes after it, and a
-        // cold driver would translate their pipelines only once it ends. The token is checked before the passes start and
+        // it holds no thread while it waits, each step after an await running on the build's pool (JobSteps.OnJobs).
+        // Every pass's build starts at once and they are awaited together: a package pass that waits for its host (a
+        // residency's readiness) would otherwise hold back the passes after it, and a cold driver would translate their
+        // pipelines only once it ends. The token is checked before the passes start and
         // before the preview, and a build that fails or is canceled releases what it created once every pass has ended.
         public static async Task<GraphBuild> CreateAsync(BuildRequest request, CancellationToken cancellationToken) {
             var pipeline = request.Key.Pipeline!;
@@ -588,14 +590,14 @@ public sealed partial class ShaderPipelineRenderNode {
                         specs: specs
                     );
                 }
-                await Task.WhenAll(tasks: passes).ConfigureAwait(continueOnCapturedContext: false);
+                await Task.WhenAll(tasks: passes).OnJobs();
 
                 await build.StateRegionsAsync(
                     cancellationToken: cancellationToken,
                     plan: plan,
                     request: request
-                ).ConfigureAwait(continueOnCapturedContext: false);
-                // The graph's storage is created here, synchronously on whichever thread the build resumed on.
+                ).OnJobs();
+                // The graph's storage is created here, synchronously in the step the build resumed in on its pool.
                 using (GpuMemoryAdmissionScope.Enter(givesWay: request.GivesWay)) {
                     build.CreatePassRegions(cancellationToken: cancellationToken, plan: plan, request: request);
                     build.CreateGraphRegions(cancellationToken: cancellationToken, plan: plan, request: request);
@@ -619,7 +621,7 @@ public sealed partial class ShaderPipelineRenderNode {
                         height: preview.Height,
                         inFlight: request.InFlight,
                         width: preview.Width
-                    ).ConfigureAwait(continueOnCapturedContext: false);
+                    ).OnJobs();
                 }
             } catch {
                 build.Dispose();
@@ -678,7 +680,7 @@ public sealed partial class ShaderPipelineRenderNode {
                 instance: request.Instance,
                 packages: request.Packages
             ).Acquire(device: request.Device);
-            CopyPipeline = (await RegionCopy.WaitAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false)).Compute;
+            CopyPipeline = (await RegionCopy.WaitAsync(cancellationToken: cancellationToken).OnJobs()).Compute;
         }
         // Creates every owned image storage's images at the build's extent, so the install takes them rather than
         // creating them on the frame thread, where creating a view's targets cost a frame 10 to 40 ms. Object creation is
@@ -1041,7 +1043,7 @@ public sealed partial class ShaderPipelineRenderNode {
                 PackageBuilt = await PackageFactory.BuildAsync(
                     cancellationToken: cancellationToken,
                     context: PackageContext
-                ).ConfigureAwait(continueOnCapturedContext: false);
+                ).OnJobs();
 
                 return;
             }
@@ -1140,7 +1142,7 @@ public sealed partial class ShaderPipelineRenderNode {
                 device: request.Device,
                 key: key
             );
-            _ = await Pipeline.WaitAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+            _ = await Pipeline.WaitAsync(cancellationToken: cancellationToken).OnJobs();
         }
 
         // A pass with a depth attachment tests by its declared comparison, less when it declares none; any other pass has

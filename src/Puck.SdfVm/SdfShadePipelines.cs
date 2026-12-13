@@ -1,6 +1,7 @@
 using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
 using Puck.Hosting;
+using Puck.Hosting.Jobs;
 using Puck.Shaders;
 using System.Diagnostics;
 
@@ -47,10 +48,10 @@ internal sealed class SdfShadePipelines : IDisposable {
         if (scope is not null && !plans.All(predicate: plan => compiler.IsCached(plan: plan.Plan)) &&
             (Reuse(compiler: compiler, request: request, scope: scope, target: target) is var (held, reused))) {
             EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: bytecode program={request.Name} reused={held.Name} seconds={Stopwatch.GetElapsedTime(started).TotalSeconds:F3}]");
-            return await CreateAsync(bytecodes: reused, cache: cache, cancellationToken: cancellationToken, compiler: compiler, device: device, request: held).ConfigureAwait(continueOnCapturedContext: false);
+            return await CreateAsync(bytecodes: reused, cache: cache, cancellationToken: cancellationToken, compiler: compiler, device: device, request: held).OnJobs();
         }
 
-        var bytecodes = await SdfShadeKernels.CompileAsync(cancellationToken: cancellationToken, compiler: compiler, plans: plans).ConfigureAwait(continueOnCapturedContext: false);
+        var bytecodes = await SdfShadeKernels.CompileAsync(cancellationToken: cancellationToken, compiler: compiler, plans: plans).OnJobs();
 
         EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: bytecode program={request.Name} seconds={Stopwatch.GetElapsedTime(started).TotalSeconds:F3} bytes={bytecodes.Sum(b => b.Bytecode.Length)}]");
         if (scope is not null) {
@@ -60,7 +61,7 @@ internal sealed class SdfShadePipelines : IDisposable {
                 Ready: request.Ready,
                 Scope: scope));
         }
-        return await CreateAsync(bytecodes: bytecodes, cache: cache, cancellationToken: cancellationToken, compiler: compiler, device: device, request: request).ConfigureAwait(continueOnCapturedContext: false);
+        return await CreateAsync(bytecodes: bytecodes, cache: cache, cancellationToken: cancellationToken, compiler: compiler, device: device, request: request).OnJobs();
     }
     // The cached hinted unit sharing the most programs with a request, if one holds every kernel the request specializes and
     // lacks no more of its programs than an edit leaves (a quarter of them, at least two), with the request narrowed to the
@@ -115,7 +116,7 @@ internal sealed class SdfShadePipelines : IDisposable {
                     description: description with { Name = $"{description.Name}.shade-{request.IdentityOf(kernel: kernel)[..12]}" }
                 )));
             }
-            await Task.WhenAll(tasks: leases.Values.Select(selector: lease => lease.WaitAsync(cancellationToken: cancellationToken))).ConfigureAwait(continueOnCapturedContext: false);
+            await Task.WhenAll(tasks: leases.Values.Select(selector: lease => lease.WaitAsync(cancellationToken: cancellationToken))).OnJobs();
             EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: pipelines program={request.Name} seconds={Stopwatch.GetElapsedTime(started).TotalSeconds:F3}]");
             cancellationToken.ThrowIfCancellationRequested();
             return new SdfShadePipelines(leases: leases, request: request);

@@ -432,6 +432,22 @@ most for the unit a worker holds, after which the owner runs the rest itself.
   loads. `GpuBuildCache` has no turnstile: the pool's workers bound its
   creations, and a holder that blocks for a value builds it itself where no
   worker has.
+- **Steps.** An asynchronous build's start runs in its job's unit, and each step
+  between its awaits is a one-unit job of its pool's shared owner at its class
+  (`JobSteps`): the start and every step name their pool and class on their
+  thread, and an await written `await work.OnJobs()` (in place of
+  `ConfigureAwait(false)`) queues the step that follows once what it awaits
+  completes, so only that queuing runs where the completion lands (the
+  runtime's thread pool, an I/O completion, a waiter's thread). Every await in
+  the builds' code is one: a render node's graph and preview builds, the
+  package passes' builds (`PassPipelineBuild`, the SDF world's and sky's passes,
+  the overlay's), a residency's reload, specialization, on-demand pipelines and
+  table waits, `SdfShadePipelines`, `SdfShadeKernels`' compiles,
+  `SdfKernelTreeLoad`'s compiles and `GpuBuildCache`'s lease wait. A canceled
+  build's discard is a step too (`JobPool.RunAfter`, from
+  `CanceledBuild.DiscardAsync` and `RetiredBuilds`), at the build's class. A
+  step the pool's settlement cancels runs on the settling thread, so an
+  awaiting build always reaches its end and a discard always runs.
 - **Disposals.** `GpuImageLeases`' disposer is a disposal sweep, a `Bake` job
   disposing a few objects a unit. `DrainDisposals` takes it back; a sweep the
   pool's settlement cancels disposes the rest on the settling thread.
@@ -461,12 +477,13 @@ most for the unit a worker holds, after which the owner runs the rest itself.
 - **Forks.** `ManagedFontAtlasGenerator` rasterizes its cells through
   `PoolFork.RunRanges`.
 
-Left for the host and runtime: an asynchronous build's steps between its awaits
-(a render node's graph build after its pass pipelines, a residency's reload and
-specialization after their leases and compiles) and a canceled build's discard
-(`CanceledBuild.DiscardAsync`, `RetiredBuilds`) still run as continuations on
-the runtime's thread pool; as jobs they become run-after edges on what they
-await. Read `UnitsOverBound` and `LongestUnit` of the shared `Bake` owner on a
+Left for the host and runtime: a compile's own asynchronous core
+(`ShaderCompiler.CompileCoreAsync`, `CompileOutputCoreAsync`: its tool's run,
+its output's reads and its cache's writes) is awaited synchronously by the
+worker its job holds, and its continuations still run on the runtime's thread
+pool meanwhile; and a canceled build's cancellation callbacks
+(`CancellationTokenSource.CancelAsync`) and its wrapper's tail run there, as
+plumbing that does no build's work. Read `UnitsOverBound` and `LongestUnit` of the shared `Bake` owner on a
 cold boot, where compiles and driver translations are single units past the
 bound. `SdfMeshIrradiance` keeps an offline pool of its own rather than
 `JobPool.Offline`. A replay's, a browser table's, a bench server's and a seat

@@ -78,7 +78,7 @@ public sealed class GpuBuildCache<TKey, T> where TKey : IEquatable<TKey> where T
     public IWorkCounterSource Work => m_work;
 
     /// <summary>Takes a lease on <paramref name="key"/>'s value on <paramref name="device"/>, joining the entry another
-    /// holder already leases or starting its build on the thread pool. Safe on any thread.</summary>
+    /// holder already leases or starting its build on the cache's job pool. Safe on any thread.</summary>
     /// <param name="device">The device the value is created on, through its services.</param>
     /// <param name="key">What the value is built from.</param>
     /// <returns>The lease, which the caller releases once nothing it recorded with the value is in flight.</returns>
@@ -201,7 +201,7 @@ public sealed class GpuBuildCache<TKey, T> where TKey : IEquatable<TKey> where T
             }
 
             // A failed build is taken, and rethrown, under the gate on the next pass.
-            await completion.WaitAsync(cancellationToken: cancellationToken).ConfigureAwait(options: ConfigureAwaitOptions.SuppressThrowing);
+            await completion.WaitAsync(cancellationToken: cancellationToken).OnJobsSuppressingThrow();
             cancellationToken.ThrowIfCancellationRequested();
         }
     }

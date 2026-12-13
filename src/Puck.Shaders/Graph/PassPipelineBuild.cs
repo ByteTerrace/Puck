@@ -1,5 +1,6 @@
 using Puck.Abstractions.Gpu;
 using Puck.Hosting;
+using Puck.Hosting.Jobs;
 
 namespace Puck.Shaders;
 
@@ -42,7 +43,7 @@ public sealed class PassPipelineBuild : IDisposable {
         );
 
         try {
-            _ = await lease.WaitAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+            _ = await lease.WaitAsync(cancellationToken: cancellationToken).OnJobs();
         } catch {
             lease.Release();
 

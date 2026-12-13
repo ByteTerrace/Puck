@@ -219,11 +219,11 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             // the residency is ready, a cold driver translates them only once the whole set is built, and the first frame
             // waits for both in turn.
             if (OnDemandKernelsOf(context: context) is { Length: > 0 } kernels) {
-                var tables = await view.Residency.WaitTablesAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+                var tables = await view.Residency.WaitTablesAsync(cancellationToken: cancellationToken).OnJobs();
                 Volatile.Write(location: ref m_onDemandSource, value: new OnDemandSource(Cache: context.Pipelines, Device: context.Device));
-                await tables.Pipelines.BuildOnDemandAsync(cache: context.Pipelines, device: context.Device, kernels: kernels, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+                await tables.Pipelines.BuildOnDemandAsync(cache: context.Pipelines, device: context.Device, kernels: kernels, cancellationToken: cancellationToken).OnJobs();
             }
-            ready = await view.Residency.WaitReadyTablesAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+            ready = await view.Residency.WaitReadyTablesAsync(cancellationToken: cancellationToken).OnJobs();
         } catch {
             view.Residency.Release();
             throw;

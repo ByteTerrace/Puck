@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
 using Puck.Hosting;
+using Puck.Hosting.Jobs;
 using Puck.Maths;
 
 namespace Puck.Shaders;
@@ -122,7 +123,7 @@ public sealed class SourceConversionPackage : IRenderGraphPackageFactory {
                 )
             ),
             package: m_package
-        ).ConfigureAwait(continueOnCapturedContext: false);
+        ).OnJobs();
     }
     /// <inheritdoc/>
     /// <exception cref="ArgumentNullException"><paramref name="context"/> or <paramref name="groups"/> is

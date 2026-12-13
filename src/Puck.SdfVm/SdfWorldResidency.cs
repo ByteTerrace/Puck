@@ -69,7 +69,8 @@ public sealed partial class SdfWorldResidency : IDisposable {
 
     // Completed while the residency is ready, which a view's passes await before they install (SdfWorldPasses.BuildAsync). A
     // reset replaces only a completed source, so every wait begun before the next build sees it complete; its
-    // continuations run on the thread pool, never on the frame thread that completes it.
+    // continuations never run on the frame thread that completes it: a build's await resumes as a step of its job pool
+    // (JobSteps.OnJobs).
     private TaskCompletionSource m_ready = new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
     // Completed while the residency holds tables (EnsureTables), reset when it lets them go (ReleaseDeviceObjects).
     private TaskCompletionSource m_tablesBuilt = new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
@@ -641,7 +642,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// <returns>The tables, or a task canceled with <paramref name="cancellationToken"/>.</returns>
     public Task<SdfWorldTables> WaitTablesAsync(CancellationToken cancellationToken) =>
         TablesAfterAsync(cancellationToken: cancellationToken, signal: static residency => Volatile.Read(location: ref residency.m_tablesBuilt));
-    /// <summary>Returns the residency's tables once it is ready (<see cref="IsReady"/>), for a build on the thread pool. A
+    /// <summary>Returns the residency's tables once it is ready (<see cref="IsReady"/>), for a build on the job pool. A
     /// park between readiness and the continuation waits for the next readiness. It never completes on the frame thread's
     /// stack.</summary>
     /// <param name="cancellationToken">Cancels the wait.</param>
@@ -657,7 +658,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
         while (true) {
             var awaited = signal(arg: this);
 
-            await awaited.Task.WaitAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+            await awaited.Task.WaitAsync(cancellationToken: cancellationToken).OnJobs();
             if (Volatile.Read(location: ref m_tables) is { } tables) { return tables; }
             if (ReferenceEquals(objA: awaited, objB: signal(arg: this))) {
                 throw new InvalidOperationException(message: $"Residency '{Name}' completed a tables signal without holding tables.");

@@ -12,7 +12,8 @@ namespace Puck.Hosting.Jobs;
 /// <para>A thread that would otherwise wait for the outcome first takes the work where no thread has started it
 /// (<see cref="TryRunHere"/>), as a fork's owner takes its own partitions, so a waiter never waits behind the queue and
 /// a worker that waits never waits on work no worker will take. Asynchronous work runs its synchronous start in the unit,
-/// and its task completes the outcome; the steps between its own awaits run where what it awaits completes.</para>
+/// and its task completes the outcome; each step between its own awaits, written <c>await work.OnJobs()</c>, runs as a
+/// one-unit step of the job's pool at its class (<see cref="JobSteps"/>), wherever what it awaited completed.</para>
 /// <para>The token cancels a job no thread has started, whose outcome then ends canceled, and is handed to the work.
 /// A job cancelled through its pool (<see cref="BackgroundJob.Cancel"/>, the pool's settlement at shutdown) before any
 /// thread took the work ends canceled too. The outcome's continuations run asynchronously, never inside the
@@ -97,7 +98,14 @@ public sealed class TaskJob<T> : BackgroundJob {
         Task<T> task;
 
         try {
-            task = m_asynchronousWork!(arg: m_cancellation);
+            // The start names the job's pool and class for its awaits (JobSteps.OnJobs), on whichever thread runs it.
+            if ((Volatile.Read(location: ref Pool) is { } pool) && (Owner is { } owner)) {
+                using (JobSteps.Enter(jobClass: owner.Class, pool: pool)) {
+                    task = m_asynchronousWork!(arg: m_cancellation);
+                }
+            } else {
+                task = m_asynchronousWork!(arg: m_cancellation);
+            }
         } catch (Exception exception) {
             _ = m_outcome.TrySetException(exception: exception);
             return;
