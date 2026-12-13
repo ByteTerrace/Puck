@@ -9,8 +9,8 @@ them. The Steam Deck's budgets wait for hardware readings ([for the
 owner](owner.md#deferred)).
 
 - **A body's own overhangs and hollows shadow its dark side** (the
-  next-surface rule): the Moth's wing shadows her torso's dark side as it
-  shadows her lit side, a hollow box's outer back is dark, and overlapping
+  next-surface rule): the mech suit's wing pod shadows the torso's dark
+  side as it shadows its lit side, a hollow box's outer back is dark, and overlapping
   components of one authored mesh over-shadow each other. The alternative
   (own matter never shadows own dark side) is one layer cheaper and shows a
   seam of `wrap / (1 + wrap)` at the terminator under every overhang.

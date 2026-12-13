@@ -911,8 +911,8 @@ is a style mark and a program, `{ styled, shade }`; `celLook(style)` writes the
 cel pair and `plainLook` the continuous one. Every case's program is declared
 by the document, so it is compiled and specialized before a swap; a command
 that writes the cell changes only the material's rows and program reference,
-so nothing bakes. The debug world's Moth reads her `mothStyle` row this way,
-and `moth.style Plain|Cel` swaps her between the two.
+so nothing bakes. The standard's humanoid reads its `avatarStyle` row this way,
+and `avatar.style Plain|Cel` swaps it between the two.
 
 `world.styled on|off|toggle` is the live lever over every style. Off shades every
 styled material continuously and uninked, a material's own style and the

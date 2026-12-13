@@ -360,7 +360,7 @@ builds, caches and hosts it. The runs that show it plays as it reads are
 Read every GPU timing with the clock and the render scale beside it. A light
 scene under vsync lets the driver lower the clock, so its passes read high
 ([rendering](../../.claude/skills/rendering/SKILL.md) has the 80 % rule). The
-Moth lab renders with automatic scaling and the gallery renders native, so pin
+humanoid lab renders with automatic scaling and the gallery renders native, so pin
 the scale (`world.render-scale pin <s>`) and record it; `resolve` and
 `composite` run at output resolution and do not fall with it.
 
@@ -642,13 +642,13 @@ On the labs and the gallery root:
   layer leaves another view standing.
 - **Climbing lab, settled:** `pose.displacements` near zero, and the posed
   line of `world.residency` reaching `buffers=1`.
-- **Moth lab:**
+- **Humanoid lab:**
   - one `tables.meshIrradiance` move when the history fill ends;
-  - no dark plume at the jetpack nozzles or heels while the Moth idles;
+  - no dark plume at the jetpack nozzles or heels while the suited body idles;
   - `volume[n]` standing in `world.cadence status`;
   - boot bake time in `world.iteration` not regressed now that bake workers
     run in the `Background` thread class;
-  - the suit swap, settled, with `moth.suit` cycling through every form: no
+  - the suit swap, settled, with `humanoid.suit` cycling through every form: no
     `[sdf.mesh-bake] start` line and no program build per swap
     (`world.counters sdf.mesh-cache` `groups-baked` unchanged),
     `world.residency` `forms-handed` one more per swap, and frame times at the
@@ -727,7 +727,7 @@ instead. Items 10 and 11 run in `Puck.SdfVm.Tests`.
 3. **`cpu-frame-2`.** `world.rows check on` reports no mismatch while bodies
    move; standing still at the rate range, `world.counters world.field-queries`
    shows resting feet reusing their probes and `sdf.instances.records.posed`
-   counts the records a moving body restages; captures of the Moth's feet on
+   counts the records a moving body restages; captures of the avatar's feet on
    a slope and on the stairs (`debug.go stairs`) show them planted.
 4. **The hunt 14 lanes.** `world.gpu-timing` (now per-frame milliseconds, stale
    rows marked) at the pool, the valley and the gallery entrance;
@@ -757,7 +757,7 @@ instead. Items 10 and 11 run in `Puck.SdfVm.Tests`.
      recolours and reverts with no full install (`world.iteration`).
    - `withdraw-1-fix`, in the painting wing: `world.revoke <session> observe all`
      shows the fallback colour and `world.grant` redraws.
-   - `pose-reach`: the Moth's walk, jump and stop on the gallery's uneven
+   - `pose-reach`: the default character's walk, jump and stop on the gallery's uneven
      ground show no foot pop.
    - `rays`: with hardware ray queries on, `world.rays off` and `on` agree at
      the teal corner (`world.probe`), and `--withhold-gpu ray-query` falls
@@ -850,7 +850,7 @@ Each is true until the named fix.
 - **Local Bicep can be older than CI's.** CI's result decides.
 - **`world.reload` can answer "source unchanged" after an edit** the source
   watch already took on its own. The answer should name the loop
-  (`world.iteration` #n) that took the edit. A probe over the Moth lab's
+  (`world.iteration` #n) that took the edit. A probe over the humanoid lab's
   import closure found no edit that moved the composed document without
   moving the content pin `WorldReloadDoor` compares. The next occurrence
   should record the edited file and whether the importer's compile reads it.
@@ -1541,8 +1541,8 @@ The frame thread's CPU work, largest first:
   reaches ([the
   decision](../decisions/rendering.md#a-program-is-composed-from-segments-that-keep-their-seats)).
   What a change still costs whatever it touched, each read over the switch
-  with `puck bench frames worlds/debug/labs/moth.puck --plan
-  worlds/debug/labs/moth.sweep.json --window` or the attachment lab's plan:
+  with `puck bench frames worlds/debug/labs/humanoid.puck --plan
+  worlds/debug/labs/humanoid.sweep.json --window` or the attachment lab's plan:
   - The build worker still walks the whole program for one segment's change,
     though the upload writes only that segment's words
     (`SdfProgram.TryAddRunsFrom`): the link copies every segment
@@ -1563,7 +1563,7 @@ The frame thread's CPU work, largest first:
     vacated seat; `SdfWorldTables.UploadProgram`'s write step,
     `GpuRegion.WriteRuns`). Rooms grow by a quarter again past the top, so this
     is rare after boot in a large world, but a boot that admits its bodies
-    after its first program lays it twice, and in the Moth lab the first
+    after its first program lays it twice, and in the humanoid lab the first
     arrival of a second form outgrows the rooms. Laying the grown stream into
     the region off the frame thread (the provisioning thread already makes the
     larger region, `SdfWorldTables.TryReserveProgram`) removes it.
@@ -1612,7 +1612,7 @@ The frame thread's CPU work, largest first:
     made on the frame thread (`SdfMeshPathBake.Renumbers` with
     `SdfMeshLibrary.TryTake` in `Place`). Seats make it rare; it takes the
     worker path a renumbering take from the library does (`TakeOnWorker`).
-  - Seats fragment under first-fit: the Moth lab reads two free runs after
+  - Seats fragment under first-fit: the humanoid lab reads two free runs after
     six switches between three suits. `SdfProgramSegments` bounds the holes
     by settling the topmost segment; no long run has confirmed the bound
     with many forms of different sizes.
@@ -1623,7 +1623,7 @@ The frame thread's CPU work, largest first:
     (`host.frames`' worst iterations) on Direct3D 12 and on Vulkan alike,
     with no device memory block made, no pipeline created and no `long` line
     from the pack. The cause is unknown: read it with a GPU capture of the
-    frames around `body.register suit 3` in the Moth lab
+    frames around `body.register suit 3` in the humanoid lab
     (`--capture-tool pix`), starting from what the frame submits when a
     program upload and a mesh landing share it.
   - A copy root's chunk of dynamic slots is never given back once taken
@@ -1716,7 +1716,7 @@ Stalls and hitches to attribute:
   (`WorldBody.CaptureMotion` into `CaptureIntegrationResidue`).
 - [low] A reading taken while the compositor is not composing looks like a
   slow frame and nothing flags it: a present-side signal would.
-- [low] The hall lift ride's `host.frames` is unread: pose the Moth inside
+- [low] The hall lift ride's `host.frames` is unread: pose the body inside
   the car first.
 - [low] Confirm the bar and VRR pacing hold under Windows' Dynamic Refresh
   Rate in front of and behind another window, and that `world.target display`
@@ -1916,11 +1916,11 @@ Next: fill the engine gaps first:
   - Step two, cheaper bakes: the target chooses a coarser starting contour,
     refined where needed. Step one shrinks the output but still pays for the
     dense contour first, and only step two serves the edit loop's bake time.
-- [medium] **Cell folds raised the moth lab's cold bake** from 71.1 s to
+- [medium] **Cell folds raised the humanoid lab's cold bake** from 71.1 s to
   85.7 s for 12% more triangles. Both figures are single quiet D3D12 runs at
   1920×1080 on the RTX 2060, from private cold caches: indicative, not a
   measured verdict. Most of the added work is geometry the earlier bake
-  dropped: the moth lane's marks and the studio grid.
+  dropped: the running lane's marks and the studio grid.
   - Next: the studio grid first. It went from 40k to 631k level-0 triangles.
     Then a paired `puck measure` reading on the lead machine.
 - [medium] **A cold Direct3D 12 bake of the debug world cannot be admitted on
@@ -1939,14 +1939,14 @@ Next: fill the engine gaps first:
   gallery's fix-side audit.
 
 - [medium] A group's tier follows only its screen demand, never what its
-  geometry needs: the moth lab's stairs boards (`moth-terrain-boards-stairs`,
+  geometry needs: the humanoid lab's stairs boards (`humanoid-terrain-boards-stairs`,
   boxes and posts across a 17 m box) bake at about a centimetre a cell, a
   120x120x38 lattice whose crossings take 2 to 4.8 s a stage, so a warm boot's
   detail tiers take minutes to land behind it, though dual contouring draws a
   box's flat faces and sharp edges exactly at any cell that holds its thinnest
   wall. Bound a group's finest useful tier by its finest feature (a box's
   thinnest dimension, a declared detail, a glyph's stroke) and partition a
-  sparse union's box, then time the moth lab's warm boot to settled detail.
+  sparse union's box, then time the humanoid lab's warm boot to settled detail.
 - [medium] A flat box's wall that falls just inside a sample plane is
   contoured as a slanted wedge. The gallery's tall stained-glass bay
   (`gallery-bay-stained`'s glass group) puts its outer panes' left wall
@@ -1979,7 +1979,7 @@ Next: fill the engine gaps first:
   and +4,000,000 m one key and bakes both at −2,097,152 m (a rounded
   component shares an out-of-range sentinel). Carry large offsets through the
   pose, key and uploaded rows, with absence represented independently.
-- [high] Compare the CPU and D3D12 mesh audits of the Moth's groups to confirm
+- [high] Compare the CPU and D3D12 mesh audits of the mech suit's groups to confirm
   the [CPU gradient walk](../rendering/sdf/reference/gradients-and-normals.md#the-cpus-gradients).
   `shape-groove-union` differs by field alone (32 folds and 20 flipped on CPU
   against 47 and 14 on the device): compare the two interpreters' groove-union
@@ -2010,7 +2010,7 @@ Next: fill the engine gaps first:
   The thresholds (`folds > 0` amber, `flipped > 0` red) stay.
 - [high] A blade tapering to a rim thinner than the 2 mm floor (two creases in
   one cell) contours as strings of flipped sub-square-millimetre triangles
-  (`nozzleGlow-*` on the Moth; the Humble Brick's face is the worst sampled).
+  (`nozzleGlow-*` on the mech suit; the Humble Brick's face is the worst sampled).
   The contour needs a rule for a face it cannot resolve: close it to one
   crease, as `SdfSampledLattice.CloseSheets` closes a sheet, or refine it. The
   CPU twin cannot judge this at slope 0.2 (its value and gradient steps are
@@ -2032,7 +2032,7 @@ Next: fill the engine gaps first:
   shows thin red lines across the bezel and a ragged d-pad outline on both
   backends: look again, then audit the device's groups.
 - [medium] Blend groups on the static union's lattice more than doubled the
-  Moth's pooled bake: measure her frame cost on the bar devices; if it misses,
+  mech suit's pooled bake: measure its frame cost on the bar devices; if it misses,
   coarsen at the cause (the union's base spacing or the level budget).
 - [medium] A flare's field bound is loose (`SdfProgramBuilder.AxialProfile`,
   `SdfProgram.FlareOperatorNorm`; slope about 0.22), so the bake refines more
@@ -2225,7 +2225,7 @@ What the light gets wrong:
   and the valley summit on both backends.
 - [medium] After bake-scale, member normals stay unit length while root
   normals take the inverse scale (`sdf-mesh.hlsli`), the likely cause of thin
-  bright lines on a quarter-size Moth's back plates: normalize both after the
+  bright lines on a quarter-size mech suit's back plates: normalize both after the
   scale. Repro: `body.pose 6.16 0.07 30.43 23 0 0` at scale 0.25 with
   `view.override camera look 6.40 0.30 31.05 6.16 0.24 30.43`.
 - [medium] The stairwell's flight B side walls read black in `indirect`
@@ -2267,7 +2267,7 @@ Artefacts still to isolate:
   remain around the NOISE and ERODE plinths.
 - Settlement is configured sweeps, not history-independent convergence. Open:
   a general refusal of lighting captures before every bake and the irradiance
-  have settled; grazing marks at the Moth backdrop and the boardroom jamb feet
+  have settled; grazing marks at the avatar studio's backdrop and the boardroom jamb feet
   (re-read them after the finest probes' blocker-evidence rule, which closed
   the teal room's wall foot and vertical corner); bright bands in the painting
   wing and camera-bay roof; curved bands on the level-3 stairwell wall; the
@@ -2688,7 +2688,7 @@ step 7 is this packet.
   projection and bracketing against the Superellipsoid's lower-bound field.
 - [low] Relieved instances are never culled from `WorldSolidField`:
   `NoiseDisplace` has no reach certificate (`TryCertifyInstance`).
-- [low] The Moth creeps 0.04 m in x over 3,000 ticks at the rim, cause
+- [low] The default character creeps 0.04 m in x over 3,000 ticks at the rim, cause
   unknown; the 58° face check has not run on the certified solve.
 - Contact cost at the rim: further cuts go over the job system's partitions;
   an octave cut is only the drawn relief's own, never a contact
@@ -2757,7 +2757,7 @@ left worse, then the buried terrain masses' colliders.
   cannot be measured through `puck_world_start`: let it admit a crowd.
 - Bake-side causes are [rendering](rendering.md)'s: a long thin member baking
   at the union's capped lattice, sharp-edge rounding of a tenth of a cell, the
-  Moth's interpenetrating meshes.
+  power suit's interpenetrating meshes.
 - [high] **A walker on relieved ground solves its whole field every query.**
   Ambertide's motion step is its walkers' ground (`shore-ground`, soft blends
   under a relief, so its partition holds no exact piece and every query near
@@ -2844,13 +2844,13 @@ lifecycle lows as one pass.
 
 Owner: look lanes (sdf-authoring, rendering) with a separate critic, the lead
 scheduling · high · Next: the engine gaps behind these misses, ahead of any
-look lane: the Moth and the swallow wait on [bake detail](#bake-detail)'s
+look lane: the default character and the swallow wait on [bake detail](#bake-detail)'s
 gap 7. Then the per-milestone review across every place. The bar the rebuilt
 valley meets, with what its walls and water wait on, is
 [valley and moons](valley-and-moons.md#the-bar-a-rebuilt-valley-meets)'.
 
-- [low] The moth lab's look stage draws its lamps as bare dark boxes hanging in
-  the air (`moth-stage-lamps` in `worlds/debug/labs/moth.puck`), so they read
+- [low] The humanoid lab's look stage draws its lamps as bare dark boxes hanging in
+  the air (`humanoid-stage-lamps` in `worlds/debug/labs/humanoid.puck`), so they read
   as stray cubes. Give them fixtures: a can on a floor stand for the key and
   fill, a rod from the roof for the rims and the washers' cluster, each kept
   out of the stage cameras' frames.
@@ -2931,7 +2931,7 @@ many places and exhibits each blocks.
 | 3. A distant surface has no useful shadow and no stand-in mesh | Every view of the valley from a distance: the rim, the far walls, the ridges | The floor's remaining work (a coarse mesh kept resident on its own stands), and the distant shadow map's reading on a GPU leg (`SdfMeshShadowCascades.DistantEntry` stands) | `valley-rim`: far walls with ridge shadows, and no hole on arrival | [Streaming and memory](streaming-and-memory.md#step-5-the-floor-and-eviction) for the floor, [the terrain pass](terrain-pass.md#open-order-of-work) for the far shadow map |
 | 4. Relief noise cannot be masked or flattened | Anything set into terrain: the lake's bowl, the pool, the river's channel, the glacier's cradle | The mask's remaining steps | The lake's bowl in the north-west wall | [The terrain pass](terrain-pass.md#open-order-of-work) |
 | 5. Water does not read as shallow or deep over its bed | The lake, the pool, the river and the plunge | View one known sloping bed from overhead and from a low angle, and record its geometry, the water's thickness along the ray and what the material returned | The lake over its bowl and stones | [Water](water.md#open-engine-gaps-before-look-sculpting) |
-| 7. Thin and creased features bake wrongly | Six of the fourteen blend exhibits, the Moth's shin rims and the swallow's streamers | For each failing shape, name which of four defects it is and whether its cell was ever flagged for finer sampling | The blend exhibits' mesh audit | [Bake detail](#bake-detail), [rendering](rendering.md#the-contour-rule-for-cells-the-lattice-cannot-resolve) |
+| 7. Thin and creased features bake wrongly | Six of the fourteen blend exhibits, the mech suit's shin rims and the swallow's streamers | For each failing shape, name which of four defects it is and whether its cell was ever flagged for finer sampling | The blend exhibits' mesh audit | [Bake detail](#bake-detail), [rendering](rendering.md#the-contour-rule-for-cells-the-lattice-cannot-resolve) |
 | 13. Haze is tied to how far the world draws | Every distant view: rock used to judge materials and shadows changes when the draw distance does | Haze as a range the author sets | `valley-draw-distance`: rock 700 m out | [The terrain pass](terrain-pass.md#open-order-of-work) |
 | 8. A cutter that moves against the surface it cuts keeps its rest cut, and a creation with one takes no relief | The glacier; a door carved into rock; erosion | Relief with operands (G2), then source tiles keyed by the cutter's reach (G3) | The glacier retreating by a cut up its trough | [Water](water.md#gap-8-a-cutter-that-moves-against-the-surface-it-cuts) |
 | 15. The falls have no spray or splash | The falls and the plunge pocket | The particle pool, which is designed | The falls from below | [Water](water.md#w3-the-presentation-particle-pool) |
@@ -2985,13 +2985,14 @@ lead's presented striped-neck check is listed under
   checkers, Sternhalma and backgammon play on. Whether an empty table keeps
   playing as live idle play is the table author's (`Auto`); decide the
   standard's default.
-- [held, the owner's ruling] The Moth and the swallow wait for a pair session
-  with the owner, and no lane models either until then; engine limits the
-  critics named proceed on their own ([bake detail](#bake-detail),
+- [held, the owner's ruling] The default character and the swallow wait for a
+  pair session with the owner, and no lane models either until then; engine
+  limits the critics named proceed on their own ([bake detail](#bake-detail),
   [modeling authoring](modeling-authoring.md)). The session's agenda:
-  - rebuild the Moth to [her concept pack](../game/art/moth-concept-pack/README.md)
-    (suit, off-suit pilot, shared head); her current sculpt, palette, rig and
-    bake cost carry no weight;
+  - rebuild the humanoid and the default character's suits to
+    [their concept pack](../game/art/moth-concept-pack/README.md) (suit,
+    unsuited form, shared head); their current sculpt, palette, rig and bake
+    cost carry no weight;
   - fit helmet and armour around the wearer, then shape the shoulder, greave
     and jetpack silhouettes to the owner's references and fit study;
   - judge boots and greaves together (`body.pose 48 0 -48 0 0 0`,
@@ -3007,11 +3008,11 @@ lead's presented striped-neck check is listed under
 - [high] Night is a void: a flat black sky, a few uniform dots, no moons, no
   horizon gradient. Exposure and relight are [lighting](#lighting-and-gi)'s
   night item.
-- [medium] Beside the Moth: blown-out white boot jets with oversized bloom;
-  purple and cream reading pink and mustard at night; nothing separating her
-  from the background; a hovering Moth casts no readable shadow; a
-  context-free yellow sprite beside her.
-- [medium] The binding-bar overlay sits over the Moth's legs in third person.
+- [medium] Beside the default character: blown-out white boot jets with
+  oversized bloom; purple and cream reading pink and mustard at night; nothing
+  separating it from the background; a hovering suited body casts no readable
+  shadow; a context-free yellow sprite beside it.
+- [medium] The binding-bar overlay sits over the avatar's legs in third person.
 - [medium] The Humble Gaming Brick's orange shell reads deep red: it is a solid
   prism crossing 13 mm of tint; a `depth` sized to 4 mm walls.
 - [medium · unverified] Sunlight along the top of Wonderland's west wall
@@ -3042,7 +3043,7 @@ The plan owns the feature; these are the defects it does not.
   (1.2 m) under the surface, the walk steps up 0.3 m, and jump does nothing
   in water. Give the hold a way out
   (a ledge climb or a jump from the surface), values in the standard.
-- [medium] Swimming switched the Moth into flight with `flightFuel` at 1000
+- [medium] Swimming switched the suited body into flight with `flightFuel` at 1000
   (suspected: jump reads zero for a tick across the hold change), and
   `body.hold` kept answering `hold=swim` on grass.
 - [medium] The carved channel's acceptance gaps: stage 1's river so shallow
@@ -3706,7 +3707,7 @@ Owner: language lane (transpiler) · medium · Next: the cost corpus, then the
   the waystation lab; a probe with one library declaring `maximum(a)` and another calling the builtin `maximum(a, b)`
   is refused), and a library works only beside the imports its importers happen to make, which many standard
   libraries lean on (`climbing.puck` reads `paths.puck`'s `weylShare`, `architecture.puck` reads `rig.puck`'s `swing`,
-  the Moth's `contract.puck` reads `playerAvatar` and `playerForm`, `chess/station.puck` reads `gameStationGameOf`,
+  `chess/station.puck` reads `gameStationGameOf`,
   `companion.puck` reads `ridingCamera`, `player/actions.puck` reads `swimHold`). A rewrite pinning each unseen
   builtin call in the module resolver closed the capture but broke incremental compilation
   (`IncrementalCompositionLawTests.AServedCompileOfTheTreeLabIsTheCleanCompile`: a served compile kept the old document
@@ -4266,7 +4267,7 @@ compared stop by stop with `--attach` on one World for both runs.
   `DivideByZeroException`; read it windowed again, and if it throws, catch it
   in `WorldDiagnostics` with the exception's `ToString()`.
 - [medium] The full windowed sweep records companion overlaps between bodies 0
-  and 42: find which transitions let the companion touch her and fix its
+  and 42: find which transitions let the companion touch body 0 and fix its
   separation (`worlds/standard/addons/companion.wat`).
 - [medium] The windowed `--tour` does not repeat to its 2 % threshold on a
   long-running World (`sdf.mesh-gi.camera-traces` differs with history): the
@@ -4591,7 +4592,7 @@ The standard's own surface:
     id recolours every foliage family, and the mesh store gains no entry);
   - creations in the source-attributed cost report (`WorldCostAnalysis`) with
     a bake-independent estimate (check: `world.budget` names the span that
-    wrote the Moth's largest group);
+    wrote the mech suit's largest group);
   - a browser of placeable creations;
   - named attachment frames ([the modeling plan](modeling-authoring.md)'s S4).
 - [low] The inline mesh path (`WorldPrototypeMesh`) is validated, pinned and
@@ -4877,27 +4878,43 @@ developer exhibits; the diagnostics (findings, pins, goto, annotate, the
 
 ### The avatar modules
 
-Owner: the lead machine, after a lane frees · high · Next: the Moth as a
-module that travels.
+Owner: the lead machine, after a lane frees · high · Next: the default
+character as a module that travels.
 
-- Examine the modular suit and body under `worlds/gallery/avatars/moth/` for
-  engine flaws and performance, and clean the small labs' visual flaws
-  ([the lab book](../../worlds/debug/labs/README.md)), the Moth lab's close
+- Examine the humanoid (`worlds/standard/avatar/humanoid/`) and the power suit
+  (`worlds/standard/equipment/power-suit/`) for engine flaws and performance,
+  and clean the small labs' visual flaws
+  ([the lab book](../../worlds/debug/labs/README.md)), the humanoid lab's close
   views first, then the heavier gallery. A flaw that meets an engine limit
   goes to its engine item first; [the visual bar](#the-visual-bar) holds the
   open flaws.
-- [high] The Moth cannot travel as a module yet: her suits' and body's drivers
-  read world rows her own rules write per body (`state.dashPose.$body`,
-  `airPose`, `bootBoost`, `blink`, the worn screen's raise) and dynamics and
-  curve rows (`gait-pace`, `power-suit-stride`) that no module carries. Fix it
-  in the module: per-body presentation state moves to body registers the
-  module carries, the rows her rig reads travel with it under its hash, and
-  her pose easing becomes presentation programs the module carries
+- [high] The default character cannot travel as a module yet: its suits' and
+  unsuited form's drivers read world rows the humanoid's rules write per body
+  (`state.dashPose.$body`, `airPose`, `bootBoost`, `blink`, the worn screen's
+  raise; the pose cells exist for the first four seat bodies only, `seatBodies`
+  in `worlds/standard/avatar/humanoid/humanoid.puck`), and dynamics and curve
+  rows (`gait-pace`, `power-suit-stride`) that no module carries. Fix it in the
+  module: per-body presentation state moves to body registers the module
+  carries, the rows its rig reads travel with it under its hash, and its pose
+  easing becomes presentation programs the module carries
   ([decision](../decisions/play.md#a-player-an-avatar-and-the-suits-it-wears)).
   [H10's remainder](hub-and-saves.md#build-order) schedules this move beside
   fetching a module from another host; this item holds what the move is.
+- [medium] What the character creator still lacks in the humanoid. A
+  character record's appearance is fixed when the world compiles: every
+  humanoid creation declares it as named colours
+  (`humanoidAppearanceColours`), so an attachment of colours alone could
+  recolour skin, hair and eyes at runtime, but nothing wires a second
+  appearance (no `appearance` body register and no appearance attachments, as
+  `suitColourway` and `powerSuitColourway` give a suit's colourway). The
+  unsuited outfit's named colours (`unsuitedOutfitColours` in
+  `worlds/standard/avatar/humanoid/unsuited.puck`) likewise have no register
+  and are not the record's. Proportions and face and hair variants have no
+  surface: the head (`humanoidHead`) and the unsuited body are one fixed model.
+  Equipment composed at runtime is the play plan's power-suit item
+  ([active packages](play.md#active--near-term-packages)).
 
-### Dual-stick play and the Moth's motion
+### Dual-stick play and the avatar's motion
 
 Owner: play-feel lane, with the owner's feel sittings · ordinary · Next: the
 reversal brake, then a sitting.
@@ -4915,20 +4932,20 @@ reversal brake, then a sitting.
   rides with it: the ground line takes the float's onset at a ramp's foot as a
   riser and eases it in, so the drawn body lags and then catches up (drawn path
   5.86 m/s against a walk of 5 at the 58° ramp's foot in
-  `worlds/debug/labs/moth.puck`, 5.3 on its back faces). Stand the drawn foot
+  `worlds/debug/labs/humanoid.puck`, 5.3 on its back faces). Stand the drawn foot
   point on the ground under the axis on slopes, as the stair's line stands it on
   the flight's line (`FixedStepUp.TryAxisGround` probed only where the support
   is not level), then add `motionShownPathMin/Max` claims to the ramp test in
-  `moth-motion-tests.puck` beside the stair's. Judge it on the gallery's slopes
+  `humanoid-motion-tests.puck` beside the stair's. Judge it on the gallery's slopes
   from every side before keeping it.
 - [low] A stair's line is found only when the body's collider meets the first
   riser (`WorldBody.FollowGroundLine`), and a collider narrower than the tread
   meets it with its axis already past where the line meets the floor; the fold
   walk cannot take the walk back without lifting the body off the riser it
-  stepped onto, so the pilot's first riser draws one tick at 5.59 m/s against a
-  walk of 5 (the mech suit's, 4.88). Find the flight a step ahead of contact,
-  then hold `pilot-stair-up-line`'s drawn path to the stair's other claims in
-  `moth-motion-tests.puck`.
+  stepped onto, so the unsuited form's first riser draws one tick at 5.59 m/s
+  against a walk of 5 (the mech suit's, 4.88). Find the flight a step ahead of
+  contact, then hold `unsuited-stair-up-line`'s drawn path to the stair's other
+  claims in `humanoid-motion-tests.puck`.
 - [low] A part read of a body before its first pack answers from the origin
   (`LatchedShapePose`), and an effector's ease keeps its registration awake only
   through its restless slots, a coupling nothing states.
@@ -4939,16 +4956,16 @@ reversal brake, then a sitting.
   extraction comparison beside the zoom and reset, the dash lean and thruster
   flare, both bar layouts and the compact and full stills, the same on Vulkan,
   standing and walking frame time, and a patrol of the stage.
-- The Moth's directional motion is authored rig data. Open: starts and stops
-  blend over the driver weights and the replant settle, and a stride stopping
-  mid-swing eases to rest rather than finishing the step; a run's stance is
-  shorter than the plant weight's ease, so a planted foot is neither on its
-  latch nor level and the boot lifts late; walking backward, her legs cross.
-  Her hip, trail, lean and stride values are first readings for the owner's
-  sitting.
+- The humanoid's directional motion is authored rig data. Open: starts and
+  stops blend over the driver weights and the replant settle, and a stride
+  stopping mid-swing eases to rest rather than finishing the step; a run's
+  stance is shorter than the plant weight's ease, so a planted foot is neither
+  on its latch nor level and the boot lifts late; walking backward, its legs
+  cross. Its hip, trail, lean and stride values are first readings for the
+  owner's sitting.
 - Keep the run channel held through the steady-run captures: `body.press run
   1 4` is capped by the default Drive grant to two seconds, so `run-steady` and
-  `pilot-run-steady` sample the return to walking.
+  `unsuited-run-steady` sample the return to walking.
 - The camera: tune per-form eye and close-target points; the tight-space
   course's three-up `camera-compare` layout and a live mode toggle on the Debug
   page remain to author.
@@ -4958,10 +4975,6 @@ reversal brake, then a sitting.
   `IntegratePlanarAndVerticalVelocity` and `IntegrateScratchVelocity`, so a
   `planarImpulse` waits on a body whose program has neither: drain or refuse
   the overlay there.
-- [low] The Moth's `dashPose`, `airPose`, `airWings` and `bootBoost` are each
-  one cell keyed `"0"` (`worlds/gallery/avatars/moth/moth.puck`), though her
-  rig already reads them by `$body`: key them per body together, as
-  Undermoon's pilot sizes them by `pilotRows`.
 - [low] A requested boom distance replaces the orbit op's distance outright
   (`SdfCameraProgram`'s `Evaluate`), and `WorldSeatViewState.AuthoredDistance`
   reads the first orbit op's literal, so a scalar-bound distance stops
@@ -5125,7 +5138,7 @@ and [the field decisions](../decisions/play.md#time-dilation-fields).
 ### Panes: split screens the player drives
 
 Owner: specialist lane (views, rendering graphs, input) · ordinary · Next: a
-machine-screen source for a pane. The owner's direction: the Moth in one pane,
+machine-screen source for a pane. The owner's direction: the avatar in one pane,
 the desktop in another, the HGD in a third and another camera angle in a
 fourth.
 
@@ -5219,14 +5232,14 @@ the owner's call.
 - [medium] The streaming campaign's scale workloads
   ([the seam walk](streaming-and-memory.md#the-seam-walk)): a hub of large
   worlds and a crowd of distinct looks.
-- The faerie: small, abstract and original beside the Moth, rich reactive
+- The faerie: small, abstract and original beside the default character, rich reactive
   animation, dodging a swat through one generic threat input
   (`companion.threat`).
 - Camera as controller (the owner's stretch goal): the faerie flies through a
   portal into a camera world a real camera drives through the probes system; a
   track advanced by the tick would steer state deterministically.
-- The suit toggle's handheld: only body 0 holds the brick (`pilotHold` keys
-  `"0"`), only standing still, and its glass shell reads near white.
+- The suit toggle's handheld: only body 0 holds the brick (`holdingHandheld`
+  keys `"0"`), only standing still, and its glass shell reads near white.
 - A frameless portal, authored and not built
   ([seams](../decisions/worlds-and-federation.md#seams)): a `threshold`
   template in `worlds/standard/`, a box face drawing no frame

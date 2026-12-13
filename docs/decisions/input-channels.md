@@ -161,8 +161,8 @@ inputModes {
       ]
       states [
         { name: "unembodied", values [], channels [] }
-        { name: "walking", values ["moth"], channels ["forward", "strafe", "jump", "run", "rise", "flight"] }
-        { name: "flying", values ["moth-flight"], channels ["forward", "strafe", "rise", "run", "flight"] }
+        { name: "walking", values ["walker"], channels ["forward", "strafe", "jump", "run", "rise", "flight"] }
+        { name: "flying", values ["walker-flight"], channels ["forward", "strafe", "rise", "run", "flight"] }
       ]
     }
     {
@@ -331,7 +331,7 @@ owner rulings from agent-written conventions.
 
 | Choice | Guideline that drives it |
 |---|---|
-| Declare continuity per action and directed family transition, with no engine genre names | The owner's generic-engine requirement above, and the ratified [game charter](../game/design.md#design-decisions): "every capability it needs lands as a game-agnostic primitive". Different worlds can keep fire, charge or a note without inheriting the Moth's locomotion policy. |
+| Declare continuity per action and directed family transition, with no engine genre names | The owner's generic-engine requirement above, and the ratified [game charter](../game/design.md#design-decisions): "every capability it needs lands as a game-agnostic primitive". Different worlds can keep fire, charge or a note without inheriting the default character's locomotion policy. |
 | Release by default; explicitly keep unchanged movement and auto-actions in the debug world | The same requirement includes board and UI worlds, where entry must not act, and the owner's restored auto-controls must remain useful. The charter says "Design is **feel-first**". A conservative omission default protects new transitions; explicit continuity preserves feel where the author knows the meaning. No guideline prescribes one universal reset for every genre. |
 | Keep eligibility separate from continuity; never retain an inactive action or changed meaning | The owner's intelligent-use requirement calls for states where channels do not apply. Suppression removes authority as well as storage; continuity cannot bypass it. |
 | Extend binding toggles, state selectors and the ordered mutation path | [AGENTS.md rule 7](../../AGENTS.md#core-rules): "Find the system before building one." Existing pages, contexts and destination-owned toggles supply the host mechanism; finite authoritative selectors and continuity admission are the gap. |
@@ -797,18 +797,18 @@ kept hold whose press predates the current epoch or ring retention window.
 ## Debug-world transition policy
 
 The shared input vocabulary lives in `worlds/standard/inputs.puck`, consumed by
-the Moth, suit, noclip and chess modules; world-specific `suit` and `noclip`
+the humanoid, suit, noclip and chess modules; world-specific `suit` and `noclip`
 declarations stay in debug. Auto-run and auto-fly are ordinary
 destination-owned toggles of `forward` and `rise`, and follow the same authored
 continuity as a held source; a page change alone leaves their latches intact.
 
 The debug world declares finite authoritative form,
 flight and engagement selections; an active kit alone cannot distinguish a
-suited Moth walking from the same kit flying. Flight eligibility follows the
+suited body walking from the same kit flying. Flight eligibility follows the
 existing flight-fuel register through the selector's zero/positive partition,
 not the camera page, a shadow mode register or an enumeration of every fuel
-value. The `rise` action remains eligible in a suited walking state: the Moth's
-existing `fly` rule uses it to start flight. The out-of-suit pilot has no such
+value. The `rise` action remains eligible in a suited walking state: the
+humanoid's `fly` rule uses it to start flight. The unsuited form has no such
 action except while noclip is active. All form changes below remain subject to
 their existing mutation gates.
 
@@ -817,7 +817,7 @@ their existing mutation gates.
 | Enter or leave a screen or chess board; change the engaged target | None; engagement transitions keep an empty set | All held channels and toggles, including run, autorun (`forward`) and autofly (`rise`). The recipient or dispatch changes. The entry/leave activation is consumed; held movement cannot navigate the board or drive a machine, and leaving never resumes a dormant auto-action. |
 | Enter flight in the suit | `forward`, `strafe`, `turn`, facing components, `run`, `rise` | `jump`, `flight`, `interact` and other unlisted actions release. A jump must not turn into climb through a shared physical button. An already admitted independent rise/autofly request keeps climbing after it starts flight; its triggering activation is spent. |
 | Leave flight for suited walking, including loss of flight availability | `forward`, `strafe`, `turn`, facing components, `run` | `rise` and autofly clear, even though walking admits rise to request a later takeoff. This prevents a Level rule immediately turning flight back on. Jump and transition buttons require neutral/re-actuation. |
-| Suit on/off while grounded and not engaged | `forward`, `strafe`, `turn`, facing components, `run` | `rise`/autofly, `jump`, and the suit/flight/interaction buttons clear. Run and autorun keep the same movement request; flight does not exist in the pilot kit. The existing suit mutation's grounded gate remains. |
+| Suit on/off while grounded and not engaged | `forward`, `strafe`, `turn`, facing components, `run` | `rise`/autofly, `jump`, and the suit/flight/interaction buttons clear. Run and autorun keep the same movement request; flight does not exist in the unsuited kit. The existing suit mutation's grounded gate remains. |
 | Enter noclip from a walking form | `forward`, `strafe`, `turn`, facing components, `run` | `rise`/autofly and other unlisted actions clear; entering free flight alone does not start climbing. Run/autorun continue on the same body. |
 | Enter noclip from suited flight, or leave noclip into suited flight | The movement set above plus `rise` | The vertical request keeps its meaning and recipient, so held rise/autofly may continue; transition buttons and jump clear. |
 | Leave noclip into a non-flying form, or change suit while noclip stays active | The movement set above; also `rise` when both sides remain noclip | A destination without vertical travel clears rise/autofly. A suit change that leaves noclip active keeps vertical travel on the same body. Other unlisted actions clear. |
@@ -877,7 +877,7 @@ real world should use our touchscreen in game. Fully diegetic experience;
 immediately sells some of the magic of Puck." The intent is that a player's finger
 on their monitor lands on the in-world screen it covers, through the player's own
 view, with no menu or overlay in between. Player avatar interactions follow later:
-the Moth's hand will mirror the player's real touch, so a contact carries what that
+the avatar's hand will mirror the player's real touch, so a contact carries what that
 needs from the start: a stable number while it is down, its position, its phase
 (down, move, up, cancel) and a timestamp.
 

@@ -283,7 +283,7 @@ visible to their group by default, and an author may allow fully public marks.
 
 **The menu is one thing: pages on a worn screen (the owner's ruling).** The
 owner's words were "Journal IS the menu": menu, journal and wrist panel are one
-thing, a screen worn on the Moth's forearm and revealed through a cover in her
+thing, a screen worn on the avatar's forearm and revealed through a cover in its
 armour when the player opens it. The owner's terms (journal, wrist panel,
 menagerie, pause read, action read) describe the player's experience and are
 illustrative. Code, documents and tests name each piece for what it is and does:
@@ -297,9 +297,9 @@ illustrative. Code, documents and tests name each piece for what it is and does:
 | the pause read | the `focused` read: standing still, the arm all the way up |
 | the action read | the `glance` read: moving, the arm part way up |
 
-The Moth wears it on her left forearm by default, and a player can move it to
-the right (the power suit's mount is the standard's `suitWristMount`, and her unsuited form keeps her own,
-`mothBodyWristMount`). Its look
+The avatar wears it on its left forearm by default, and a player can move it to
+the right (the power suit's mount is the standard's `suitWristMount`, and the humanoid's unsuited form keeps its own,
+`unsuitedWristMount`). Its look
 is minimalist and suits the mecha-cartoon style, yet distinctive and full of
 character, as the Pip-Boy is without its clutter. Opening it raises the arm and
 the camera focuses in slightly, tastefully and smoothly animated, in the two
@@ -665,7 +665,7 @@ toward head height, and as the eye nears the target the avatar's stamp fades
 from solid to hidden. It avoids the failures with the strongest evidence:
 forced yaw swings, exposing the void behind a thin wall, and losing the room
 ahead. **Target shift with a near-plane cut-away** (`cutaway`) keeps the avatar
-fully opaque and advances the near plane to the wall face on her side; it is one
+fully opaque and advances the near plane to the wall face on its side; it is one
 toggle away, for inspecting the avatar. Fixed camera volumes and occluder
 dithering are supplementary, not general: authored volumes cannot cover
 arbitrary authored geometry, and dithering handles thin occluders between eye
@@ -966,9 +966,10 @@ that wanted them.
 
 ## A player, an avatar and the suits it wears
 
-The owner's ruling: the Moth stands for a player and their standard controls, the avatar varies by player choice, each
-player has their avatar, avatars regularly wear suits, and one avatar may own several. So a player is not a character
-document. The standard's player module (`worlds/standard/player/player.puck`) reads three contracts and nothing else:
+The owner's ruling: the standard's default character stands for a player and their standard controls, the avatar varies
+by player choice, each player has their avatar, avatars regularly wear suits, and one avatar may own several. So a player
+is not a character document. The standard's player module (`worlds/standard/player/player.puck`) reads three contracts
+and nothing else:
 
 - **A form** is one way a body stands in the world: its kit and look rows, its capsule, its pace and step, the actions
   it grants with their tuning, the camera's offsets on it, and for a suit its worn screen's mount and glass slots.
@@ -984,6 +985,18 @@ rule, a replay, the console and a crossing switch it alike, and a world that rea
 refines the `form` selectors by name. An avatar or a suit authors no world setting: light, air, floor, gravity, bodies
 and spawn points are the world's (the debug world set's settings are `worlds/gallery/set.puck`, and each world of the
 set stands its own floor and spawn points).
+
+An avatar is built from one of the standard's kits by a character record. The humanoid
+(`worlds/standard/avatar/humanoid/`) is the kit for a person-shaped avatar: its head, unsuited form, rig and the wearer
+it is inside a power suit, beside the power suit's equipment kit (`worlds/standard/equipment/`). A character record
+names its appearance, its unsuited form, the power suits it owns with the equipment set and colourway each is built in,
+the colourways it may wear at runtime and how its moves play. `humanoidCreations(character, companions)` writes every
+creation, look, row and rule the record needs, and `humanoidAvatar(character, creations)` is the avatar the player module
+seats. The standard ships a default character (`defaultCharacter` in `worlds/standard/avatar/default/character.puck`):
+the gallery and the labs seat it, and the character creator starts from it.
+
+The engine's C# tests cover engine concerns only. `.puck` content, the standard's kits and characters included, tests
+itself with its own `test` blocks, which `puck test` runs, so no C# test loads a gallery, debug or standard world.
 
 Every action is one value of one shape (`worlds/standard/player/actions.puck`: holds, shaping, held pace, programs
 keyed by the action's own channel, registers, a restore and the hook register its avatar animates it by), so a new
@@ -1023,7 +1036,8 @@ The owner's rulings, made ahead of the character creator and the first power-sui
   palette and its items' paints name colour roles (`@primary`, `@primarySeam`), the suit declares the colourway it is
   built in as its named colours, and another colourway is an attachment of colours alone, so a colourway switch recolours
   every plate and paint and bakes nothing.
-- **The equipment kit lives in the standard** (`worlds/standard/`). A character such as the Moth owns sets from it.
+- **The equipment kit lives in the standard** (`worlds/standard/`). A character such as the standard's default character owns sets
+  from it.
 - **The engine stays generic.** Equipment is the standard's vocabulary, built on the engine's creation attachments: a
   look builds its creation from a base creation plus attachments, each chosen per body by a body register's value, and
   proven at compile time to compose in every combination. The character creator's appearance choices, a vehicle's
@@ -1036,7 +1050,7 @@ Each word has one meaning, in code, documents and console verbs alike.
 | Word | Means |
 |---|---|
 | Player | The person at a seat. |
-| Character | What an account mints and the character creator makes: a name, an avatar and the equipment it owns. |
+| Character | What an account mints and the character creator makes: a name, an avatar and the equipment it owns. In `.puck` it is a character record a standard kit builds the avatar from; the standard's is the default character. |
 | Avatar | The person a character appears as: its appearance and the forms it can take. |
 | Appearance | The choices the character creator edits on an avatar: face, hair, skin and proportions. |
 | Form | One way an avatar stands in the world: its kit, look, capsule and actions. |
@@ -1164,7 +1178,7 @@ become, is open work and lives in
   two placed trees look cloned.
 - **Time of day varies, and the sun's direction is authored.** The valley's
   light runs through an authored cycle rather than one fixed sun.
-- **The Moth climbs:** an indoor rock-climbing wall is a must-have; it stands
+- **The avatar climbs:** an indoor rock-climbing wall is a must-have; it stands
   in the nave before the north edge in bay 10 and climbs to level 3
   ([the climbing wall](../../worlds/gallery/README.md#the-climbing-wall)).
   Climbability scales from one wall to a whole world, because the owner

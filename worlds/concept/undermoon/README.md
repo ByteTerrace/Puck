@@ -11,8 +11,8 @@ mood. The benchmark is for how the game moves and how much there is to look at, 
 everything here is Puck's own.
 
 **Its roots (owner).** Undermoon is an independent game. Its avatar is a pilot in a power suit, alike enough to the
-gallery's to sell a crossover between the two, and "Moth" is the name of that suit's design and nothing more: no
-insect is the subject of this world's art. The root its direction is seeded from is a hybrid: Metroid Prime, FireFall,
+standard's default character in its suits to sell a crossover between the two, and no insect is the subject of this
+world's art. The root its direction is seeded from is a hybrid: Metroid Prime, FireFall,
 Dragon Ball Z, Anthem, Earthsiege, Power Stone and Command & Conquer: Tiberian Sun. That is armour and machines at
 a person's scale and above it, flight on thrust and energy, power that is seen when it is used, and a strange land
 with something growing in it that should not be. They are roots for what kind of thing belongs here, never a source

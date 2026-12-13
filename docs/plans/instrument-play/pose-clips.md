@@ -24,8 +24,8 @@ says which choices it could overturn.
 
 ## Summary
 
-- **The swing cap already binds.** The Moth's two thighs and her pelvis use
-  all 8 of the swings a shape may carry, and her upper arms and torso use 7. A
+- **The swing cap already binds.** The power suit's two thighs and its pelvis
+  use all 8 of the swings a shape may carry, and its upper arms and torso use 7. A
   dance move cannot add one swing to a leg today.
 - **A pose clip is key poses on joints.** Each key gives a shape a turn about
   its joint, written as an axis and an angle and measured from rest. Keys
@@ -62,7 +62,7 @@ says which choices it could overturn.
   mesh format's limit of 255 moving members in one group is a separate limit
   that stays, and is reported when the document compiles.
 - **Fingers and wrists get joints.** A clip needs a joint on a shape and no
-  swing, so the Moth's hand can become segments on pivots.
+  swing, so the power suit's hand can become segments on pivots.
 - **Timeline frames stay.** Turning them into clips needs three things this
   page does not design, so that step is withdrawn.
 
@@ -71,13 +71,13 @@ says which choices it could overturn.
 ### The caps, and what uses them
 
 Before step 3 a shape carried at most 8 swings and 4 slides, and a creation
-32 drivers and 8 effectors. The Moth's thighs and pelvis used all 8 swings,
-her upper arms and torso 7, and she declares 18 drivers and 2 effectors (a
-count of `swing(` calls and list entries in
-[her document](../../../worlds/gallery/avatars/moth/suits.puck)). Step 3 removed those
+32 drivers and 8 effectors. The power suit's thighs and pelvis used all 8
+swings, its upper arms and torso 7, and it declared 18 drivers and 2 effectors
+(a count of `swing(` calls and list entries in
+[its chassis](../../../worlds/standard/equipment/power-suit/chassis.puck)). Step 3 removed those
 caps. A chain keeps its 8-bone limit (`CreationEffectorDocument.MaxChainBones`).
 
-Her hand has no joints. The palm, the wrist and each finger are separate
+Its hand has no joints. The palm, the wrist and each finger are separate
 shapes parented straight to the forearm, and a finger is one swept curve.
 Nothing in the hand can bend.
 
@@ -317,10 +317,10 @@ on that shape.
 and nothing else. The order in which motions compose on one shape is the
 shape's own ([section 2](#2-a-pose-clip-is-key-poses-on-joints)). One order
 cannot stand for both, because the two disagree whenever two turns on a shape
-do not commute. The Moth's thigh shows why the shape's order must win: her
-stride swing sits between two pairs of heading swings that turn the plane it
-strides in. Sorting a shape's swings by their drivers would pull the stride
-out from between them and break her sidestep. A replacing layer scales those
+do not commute. The power suit's thigh shows why the shape's order must win:
+its stride swing sits between two pairs of heading swings that turn the plane
+it strides in. Sorting a shape's swings by their drivers would pull the stride
+out from between them and break the sidestep. A replacing layer scales those
 five swings by one factor, which keeps the arrangement intact at any weight.
 
 Declaration order already carries meaning for drivers: a driver may read only
@@ -637,7 +637,7 @@ with no `parts` covers them by definition
 driver with `parts` that leave out a shape its effector writes is refused,
 naming the shape.
 
-So the Moth's foot plants yield to any replacing layer that takes the legs,
+So the humanoid's foot plants yield to any replacing layer that takes the legs,
 with no edit to them. A move that wants planted feet declares its own two
 effectors, weighted by its own driver and planted on that driver's phase
 windows, which the existing `plant` already expresses. A fingertip effector
@@ -923,7 +923,7 @@ belongs to the delivered-cue design.
 ### 9. The caps come off
 
 **The problem.** What becomes of the rig's caps, given the reading above: the
-swing cap is already full on three of the Moth's shapes.
+swing cap is already full on three of the power suit's shapes.
 
 **What we propose.**
 
@@ -972,16 +972,16 @@ look's rig waits on that budget, and
 
 ### 10. The hand gets joints
 
-This is authoring on the Moth, for the plan's hands lane, and it is here to
-show what changes on her. The engine side is already above: a shape a clip
+This is authoring on the power suit, for the plan's hands lane, and it is
+here to show what changes on it. The engine side is already above: a shape a clip
 poses needs a `joint` and no swing.
 
 - The palm takes a `joint` at the wrist and parents to the forearm.
 - Each finger becomes two or three armour segments, each parented to the one
   before with a `joint` at its pivot. The thumb the same.
 - Each segment then moves on its own and takes a transform slot. Two hands add
-  about thirty. The plan's stage 2 already counts transform rows for one Moth
-  before and after.
+  about thirty. The plan's stage 2 already counts transform rows for one suited
+  body before and after.
 - Segments meet at visible pivots and carry no smooth seam, so the small-joint
   seam gap (gap E) stays with the bare hand, as the plan says.
 
@@ -1006,7 +1006,7 @@ parts [
 ]
 
 drivers [
-  // The eighteen she has today come first.
+  // The suit's eighteen come first.
   { name: "play", signal: "state.playPose.$body", cadence: 1,
     when ["state.playPose.$body"], blendInSeconds: 0.18, blendOutSeconds: 0.12,
     mode: "replace", parts ["arms"] }
@@ -1096,7 +1096,7 @@ step whose check runs the reviewer's counterexample.
 | 5 | In split screen one seat's early pose is drawn in both views, and anything anchored to it reads it. | The guess is off unless the client presents for one seat ([section 8](#8-the-owning-seat-sees-its-own-press-early-as-a-guess)). | 8 |
 | 6 | A held button could override a cell for as long as it was held. | The promise is narrowed to a guess that lasts while an input is outstanding and ends at the authority's answer, a new epoch or its age limit. Level channels only (section 8). | 8 |
 | 7 | The wake test misses another body's pose and the seat's input, and a woken body can still be held. | The rig's reads are compiled and are the only way to read. Another body's pose and the guess are reads with revisions. A guess in force is never held ([section 7](#7-a-pose-is-packed-again-when-something-it-reads-changes)). | 2, 8 |
-| 8 | "Clips after swings" and "layers in declaration order" give different poses, and sorting swings by driver breaks the Moth's sidestep. | Order on a shape is the shape's own. Driver order decides shares only ([section 3](#3-a-driver-is-a-layer-with-a-weight-a-mask-and-a-mode)). | 1, 6 |
+| 8 | "Clips after swings" and "layers in declaration order" give different poses, and sorting swings by driver breaks the power suit's sidestep. | Order on a shape is the shape's own. Driver order decides shares only ([section 3](#3-a-driver-is-a-layer-with-a-weight-a-mask-and-a-mode)). | 1, 6 |
 | 9 | An aligned tip that is not a bone moves on its own and is counted nowhere. A later solve can move an earlier tip. | The compiled rig lists every writer, the aligned tip among them, and every reader uses it. Later effectors win, the compiler warns, and `error` is read on the final pose (sections 4 and 6). | 1, 7 |
 | 10 | The angle rule left out the distance that admits a skin, and keyed slides had no bound. | The distance is computed from the clip turn at its joint and from keyed slides. The fixtures state their reach (section 4). | 6 |
 | 11 | A plant could keep a point after its target's cell was cleared, a miss stopped the solve at once, and clearing a cell could not be told from body zero. | The target's identity is checked before the latch, a loss is a fade that reads nothing more, and only a whole number naming an active body selects one ([section 5](#5-an-effector-reaches-its-own-creation-or-a-body-a-rule-chose)). The designation register is not a cell (section 5). | 7 |
@@ -1108,7 +1108,7 @@ step whose check runs the reviewer's counterexample.
 | 17 | Listing a large rig does not show that it runs: several tables and loops clamp for themselves, and the mesh format has its own limit. | Every table is sized from the compiled rig, with a check that drives the entries past each old cap. The mesh limit is reported at compile time ([section 9](#9-the-caps-come-off)). | 3 |
 | 18 | Frames cannot become clips by adding a cue clock. | The step is withdrawn. The three missing pieces are listed ([what this design does not cover](#what-this-design-does-not-cover)). | none |
 | 19 | The channel's level does not exist until the next tick takes the press in. | The guess starts at that tick. The remaining wait is stated, measured, and given a named follow-up (section 8). | 8 |
-| 20 | Three of the Moth's shapes are at the swing cap, not four. | Corrected. | none |
+| 20 | Three of the power suit's shapes are at the swing cap, not four. | Corrected. | none |
 | 21 | A pose never drawn can be outside the sphere a body is judged unseen by. | The sphere takes a reach derived from the compiled rig (section 7). | 2 |
 
 ### The review of steps 7 and 8 as built
@@ -1175,7 +1175,7 @@ Two pieces of work remain.
   return to the cell between, and ends at `leadSeconds` when no answer comes.
   Step 8's order log records, for each press, the times of capture, the tick
   that takes it in, the cell's change and each presented frame.
-- **Step 9, the Moth's hand** (joints, segments, the stance, the vents), is
+- **Step 9, the avatar's hand** (joints, segments, the stance, the vents), is
   the plan's hands lane:
   [stage 2](../instrument-play.md#open-stages-stages-01-rhythm-judge--haptics-exist),
   read in the lead's windowed batch.

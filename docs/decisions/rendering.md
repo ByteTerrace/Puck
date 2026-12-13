@@ -402,9 +402,9 @@ engine draws no line of its own.
 - **A style can follow state.** A palette row's `styleSelect` binds its look, a
   style mark and a program per case, to a state cell, so a command that writes
   the cell swaps the look with no rebake and no compile (every case's program
-  is declared). The Moth supports both cel and plain looks this way, swappable
-  live for playtesting as binding layouts are (the owner's ruling): `moth.style
-  Cel|Plain` writes the cell her palette rows read.
+  is declared). The humanoid supports both cel and plain looks this way, swappable
+  live for playtesting as binding layouts are (the owner's ruling): `avatar.style
+  Cel|Plain` writes the `avatarStyle` cell its palette rows read.
 - **A program that omits the surface phase keeps the material's layers.**
   `cel` only lights and composes, so a banded material keeps its weathering,
   inset and flow until the layers themselves migrate
@@ -935,11 +935,11 @@ measures for a level, so that the field's scale never enters a recorded error:
   thinner than level 0's sampling; the audit's `MissingCrossings` runs on every
   level as part of acceptance.
 
-Measured on the Moth, the `hall-stairs` union and the `shape-trims` face, an
-outward-offset field contour was rejected as the route past the collapse's
-floor: at no more triangles its recorded error exceeded the collapse's on most
-groups, carved and thin parts flipped or were refused, and appended below the
-collapse it cut the Moth's coarsest total by about a third, not the order of
+Measured on the default character's mech suit, the `hall-stairs` union and the
+`shape-trims` face, an outward-offset field contour was rejected as the route
+past the collapse's floor: at no more triangles its recorded error exceeded the
+collapse's on most groups, carved and thin parts flipped or were refused, and
+appended below the collapse it cut the suit's coarsest total by about a third, not the order of
 magnitude needed. `SdfMeshCollapse` stays the one level source; the bake pays
 for no field level. The normal component binds the contract on nearly every
 level measured, so appearance filtering at coarse levels is what would let any
@@ -1919,11 +1919,12 @@ fill, and the one the body collides as. A placement, and a body whose kit has
 no such collider, fits a solid to the box the creation's shapes fill at rest
 (`WorldCreationOccluders.LocalOf`). That box counts a shape no box holds (a
 flared, twisted, elongated or swept one) by its cull sphere, which for a
-character stands far wider than the body. The Moth's rest box is about 2 m
-by 2.4 m by 1.6 m and reaches 0.37 m under her feet, because her flared shins
-and shoulder pods count by cull spheres up to 0.8 m in radius; the capsule fitted to it
-is 0.9 m in radius, sunk into the floor, against her 0.35 m kit capsule, and it
-takes most of the sky from the floor and furniture a metre and more about her.
+character stands far wider than the body. The default character's mech suit
+has a rest box of about 2 m by 2.4 m by 1.6 m that reaches 0.37 m under its
+feet, because its flared shins and shoulder pods count by cull spheres up to
+0.8 m in radius; the capsule fitted to it is 0.9 m in radius, sunk into the
+floor, against the suit's 0.35 m kit capsule, and it takes most of the sky from
+the floor and furniture a metre and more about the body.
 
 **What enforces it, and where that stops.** `sdfOccludersAmbient` and
 `sdfOccludersShadow` are the only readers of an occluder: the first multiplies by

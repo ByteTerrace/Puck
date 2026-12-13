@@ -1,26 +1,24 @@
 # Puck.World.Games.Tests
 
-These laws check authored worlds: shipped games and fixture worlds compiled from
-`.puck` source through the same `WorldCompileSession` path as the executable
-host, then run on the authoritative server. They cover each game's state program
+These laws check the engine's handling of authored worlds: fixture worlds
+compiled from `.puck` source through the same `WorldCompileSession` path as the
+executable host, then run on the authoritative server. They cover state programs
 and rules, module imports and aliases, document round trips through the
-decompiler, compiled worlds and the boot's counted work, navigation over the
-shipped island, and the recorded state baselines. The suite references
-`Puck.World.Transpiler`, the server, the console, the machine host and both
-Gaming Brick cores, because the shipped worlds carry Gaming Brick screens; it
+decompiler, compiled worlds and the boot's counted work, and navigation. The
+suite references `Puck.World.Transpiler`, the server, the console, the machine
+host and both Gaming Brick cores, so a fixture's machine screens validate; it
 references no client, renderer or graphics backend.
 
-Its fixtures come from [`tests/Shared/World`](../Shared/World/README.md), with the
-server vocabulary hooks and the Gaming Brick machine catalog. That every shipped
-world the World's own build compiled boots from its compiled world was held by
-`CompiledCatalogLawTests` in [`Puck.World.Tests`](../Puck.World.Tests/README.md),
-which is quarantined under `experimental/tests`.
+No law here reads the world packages under `worlds/`: those worlds prove
+themselves with their own `test` blocks.
 
-Quarantined: the laws that boot the island, the game modules, the root `worlds/`
-packages, the moth courtyard, `pipeline.puck`, the fixture worlds of
-`experimental/tests/Puck.World.Fixtures` and the canaries, among them `PaddleballContactLawTests`
-and `ShippedWorldStateBaselineTests` with its `ShippedWorldStateBaselines` records
-(`puck baselines state`), live under
+Its fixtures come from [`tests/Shared/World`](../Shared/World/README.md), with the
+server vocabulary hooks and the Gaming Brick machine catalog.
+
+Quarantined: the laws that boot the island, the game modules, `pipeline.puck`,
+the fixture worlds of `experimental/tests/Puck.World.Fixtures` and the canaries,
+among them `PaddleballContactLawTests` and `ShippedWorldStateBaselineTests` with
+its `ShippedWorldStateBaselines` records (`puck baselines state`), live under
 [`experimental/tests/Puck.World.Games.Tests`](../../experimental/tests/Puck.World.Games.Tests)
 beside the documents they read.
 

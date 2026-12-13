@@ -43,7 +43,7 @@ each failing shape's defect class (vertex off the surface at a crease,
 sliver beside a crease, face narrower than the cell, or thin tip stopping
 short) and whether its cell was flagged for finer sampling
 (`SdfSampledLattice.Refine`). The failing cells of the blend exhibits and
-nearly all of the Moth's were flagged and measured, so the fix is the
+nearly all of the default character's mech suit's were flagged and measured, so the fix is the
 contour rule, not a trigger (`SdfContour.Weld`, `SdfMeshMaterialCut.Boundary`,
 `SdfMeshPathBake.FactorOf` and `SdfMeshPathBake.ThinSplit` handle near-crease
 welding, crease material boundaries, floor refinement and broad thin sheets).
@@ -51,13 +51,13 @@ Still open, each read in the exhibit's own vertices: the junction
 where a groove's lips meet a box edge (`shape-groove-union`) and where a
 rounded rim fades into a sharp edge (`shape-smooth-subtraction`), where the
 field check moves solved vertices up to half a cell or refuses a kinked one;
-the Moth's shin blades; and closed thin sheets (the lawn's blades,
+the mech suit's shin blades; and closed thin sheets (the lawn's blades,
 the swallow's streamers), whose rims fold against a field the closing
 deliberately thickens. A crossing whose gradient blends two faces
 contributing no plane, and a sub-cell face closing to one crease, are the
 steps left for those.
 
-The Moth's boots are the worst case of the second: two faces that meet at a
+The power suit's boots are the worst case of the second: two faces that meet at a
 shallow angle, so the air between them thins below the fine cell along a line.
 The heel housing sits in the clearance pocket off the pocket's axis
 (`bootJetClearance` and `heelHousing` in `legs-c.puck` share the nozzle's 14°
@@ -86,7 +86,7 @@ What remains of the case:
   (glyphs and sampled regions) and unsampled groups apart from passed
   groups. Require no defect class worse than before, zero wrongly facing
   triangles on the fourteen blend exhibits, every audited group non-empty,
-  `open` and `uncovered` no higher than before, blend seams and the Moth's
+  `open` and `uncovered` no higher than before, blend seams and the mech suit's
   rim captured in motion from failing sides, and cold-bake time reported
   beside each fix. State the audit's blind spot: it samples around the
   output mesh box, so vanished parts are caught only by authored-bounds

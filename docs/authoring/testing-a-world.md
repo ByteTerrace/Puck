@@ -205,7 +205,7 @@ debug world declares `documentId: "debug"` for that reason: under another id, th
 way back would start a second debug world and leave the booted one's body empty.
 
 An expectation outside any block reads the booted world, so it reads the traveller
-once she is home. One in a block named for the sibling document is judged in that
+once it is home. One in a block named for the sibling document is judged in that
 document, in the instance the crossing starts:
 
 ```puck
@@ -232,18 +232,18 @@ garden fails when the crossing does not happen. Two things follow from reading a
 body that may not be there yet:
 
 - An absent body's register reads `0`, so a claim that a register is `0` holds
-  before she arrives. Say she is present as well (`size == 1 and suit == 0`, with a
-  register she always holds above zero), and settle a refusal on what she brings
-  home, where the booted world reads her again.
-- The instance must outlive her visit to be exported. A destination whose
+  before the body arrives. Say it is present as well (`size == 1 and suit == 0`,
+  with a register it always holds above zero), and settle a refusal on what it
+  brings home, where the booted world reads it again.
+- The instance must outlive the visit to be exported. A destination whose
   `durability` is `persisted` is retained when it empties (the garden's is); one
   that is reaped on emptying leaves nothing to read.
 
 A step after the crossing lands in whichever world the seat is in, so a pose in the
 sibling's coordinates stands a body that never left far from any door. A claim that
-she left and came home needs a witness only where the booted world must tell her
-return from the pose she took beforehand: `worlds/debug/wonderland-tests.puck`
-latches `away`, a rule gated on a register she always holds above zero (an absent
+the body left and came home needs a witness only where the booted world must tell
+its return from the pose it took beforehand: `worlds/debug/wonderland-tests.puck`
+latches `away`, a rule gated on a register it always holds above zero (an absent
 body reads `0`), for its `homeSmall` rule.
 
 ## The three blocks

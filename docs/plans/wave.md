@@ -378,7 +378,7 @@ The pool, now landed, meets the failure bars on the RTX 4070's cold D3D12 debug 
 - no refused, forced, readmitted, discarded or failed work;
 - 0 play refusals;
 - the contour inside its estimate;
-- the same `levels:` output as base on the light, Moth and physics labs and on the moon.
+- the same `levels:` output as base on the light, humanoid and physics labs and on the moon.
 
 It does not yet meet the accounting bar. At the private-resident peak, the native allocator holds about 2 GB that no owner names (`allocator-unnamed` 1.96–2.67 GB, against a baseline of 33 MB), so the slots can't bound what the bake really holds.
 

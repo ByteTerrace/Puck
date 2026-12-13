@@ -281,9 +281,9 @@ the norm.
   failures). The judgement is against intent, never against an older capture.
 - **One run answers several questions:** frame times per segment, the captures
   and signals above, and an end-state hash that two runs must share.
-- **Creations get an inspection pass.** The owner asked for "some way of
-  'walking through' the moth model and other things": each authored creation is
-  put through its real motion in the avatar studio's fixed multi-view layouts,
+- **Creations get an inspection pass.** The owner asked for a way of "walking
+  through" the avatar and every other model: each authored creation is put
+  through its real motion in the avatar studio's fixed multi-view layouts,
   with stills and presented bursts, and a creation the pass does not cover is
   reported by name.
 
@@ -331,15 +331,16 @@ engine's ([portals in play](../plans/portals-in-play.md)).
 A world's length unit is the metre, and content is authored at the size the
 real thing has: a handheld console is its real millimetres, a door its real
 height. An avatar is content too, authored at whatever size its author chose.
-The Moth stands 2.06 m because she wears a suit. The engine holds no scale
+The standard's default character stands 2.06 m in a power suit and 1.68 m in
+its unsuited form. The engine holds no scale
 derived from an avatar's proportions and no notion of a "normal" body:
 movement, reach, camera framing and engagement read each body's own authored
 or current size. A world that wants an object to read well in a body's hands
-authors that body at a matching size, for example a Moth out of her suit,
+authors that body at a matching size, for example the unsuited form,
 rather than rescaling the object.
 
-Why: the owner's ruling. The debug world's sizing follows the owner's choices
-for the Moth, which are an author's choices and not the engine's.
+Why: the owner's ruling. The standard's sizes follow the owner's choices
+for the default character, which are an author's choices and not the engine's.
 
 ## The engine is generic
 
@@ -782,7 +783,7 @@ Reading the material in the crossing walk was weighed and left: a crossing is
 not one of the points the material cut samples, so it would cost every dual
 walk material tracking and spare no sample. Bounding the refinement's fine
 samples at the grid's band was left too: only a sixth of them lie past it on
-the Moth, and a sparse final lattice that never lays out a block proved off the
+the default character's mech suit, and a sparse final lattice that never lays out a block proved off the
 surface is the structural answer.
 
 ## A derived product is a cache, never the truth

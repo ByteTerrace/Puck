@@ -13,14 +13,16 @@ A deep valley around the gallery under a sky with federated moons reached seamle
   darker, both pocked by asteroid craters; no rings yet. Phase 2 finishes one
   and measures it before the second.
 - **A ship flies from the valley to the moon, and a portal reaches it too**
-  (the owner's ruling, superseding "the Moth's wings, no craft"): a player
+  (the owner's ruling, superseding an earlier one that the avatar fly there
+  on its own jetpack, with no craft): a player
   can fly a ship from the debug world up through the atmosphere to the debug
   moon and land, and can also step through a portal to it. Each way in is made
   as seamless and natural as its perspective allows (the owner: "Implement what
   is needed to make each perspective as seamless/natural as possible"), in
   keeping with [one world, many perspectives](../decisions/play.md#the-game).
   The ship is a real engine body a seat possesses; its flight is an authored
-  motion program in `worlds/standard/`, and the Moth's own free flight stays.
+  motion program in `worlds/standard/`, and the avatar's own jetpack flight
+  stays.
 - **The journey is continuous, planet to atmosphere to space to the moon, and
   movement includes jetpack flight and a space mode** (the owner's direction,
   naming No Man's Sky for the continuous journey and Anthem and Firefall for
@@ -104,7 +106,7 @@ first proof follows them.
 - **Phase 2 — The second moon, and what the first still lacks.** *Check:* a windowed boot of `worlds/debug/debug.puck` on both backends shows the moon lit on its sun side over the moon door, the door's glass shows the pole pad, a crossing lands on the pad and the return lands at the door (`body.where`, `world.transfer`), the moon's `day` and `moonBeacon` follow the debug world's, and the moon's sky shows the valley without a full residency of it (`world.residency`). Still to rebuild from `experimental/debug-world/`: the ship and its launch pad, the `moon` flight route, the doors opened in play (`agreement.puck`), the sun's world and the companion on the moon, exposure that follows altitude, a moon lab under `worlds/debug/labs/`, and the moon trip on the debug world's benchmark route. Measure before adding the second moon.
 - **Phase 3 — Exact frames for finite bodies.** Subtract an exact render origin before narrowing `FixedPosition` to float across interpolation, cameras, shading, shadows, GI and picking; widen planetary gravity arithmetic; then lift the 8,192 m `WorldRenderDefaults.MaxFarDistance` cap and decouple haze extinction from draw distance.
 - **Phase 4 — Residency and merged world adjacency.** Stream valley terrain tiles and moons via [streaming and memory](streaming-and-memory.md) step 10; render far neighbour ridges from disclosed floors beyond the crossing band (feeding [visibility](visibility.md) V5) with cross-border shadows and immediate drop on permission revocation.
-- **Phase 5 — Atmosphere, clouds and flight.** Add a body-frame spherical-shell atmosphere with surface occlusion (keeping valley mist), bounded clouds, and continuous exposure into vacuum; keep Moth free flight unassisted and ship assisted cruise/touchdown as authored `worlds/standard/` motion programs.
+- **Phase 5 — Atmosphere, clouds and flight.** Add a body-frame spherical-shell atmosphere with surface occlusion (keeping valley mist), bounded clouds, and continuous exposure into vacuum; keep the avatar's jetpack flight unassisted and ship assisted cruise/touchdown as authored `worlds/standard/` motion programs.
 - **Phase 6 — Approach and handoff.** Carry full body frame (orientation, up, linear/angular velocity, integrator remainder, held input, identity, history) across the seam with zero silhouette pop between the moon's far product and detailed surface.
 - **Phase 7 — Round trip at the frame bar.** Complete gallery -> rim -> clouds -> vacuum -> moon landing -> portal -> gallery (and reverse flight, including cold work and refused/delayed transfers) at the frame bar on all target devices and both backends.
 

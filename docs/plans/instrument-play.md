@@ -32,7 +32,7 @@ The intent, in this plan's words:
    sits beside the dash and the existing controls.
 4. Dancing is a second expression of the same rhythm. Dance moves are attacks,
    they are funny, and they trade off with the instrument.
-5. The instrument and the moves are original and belong to the Moth's
+5. The instrument and the moves are original and belong to the avatar's
    futuristic direction. No existing instrument or game is copied.
 6. The work is meant to load several systems at once and show where they must
    improve.
@@ -46,19 +46,19 @@ against the owner's words and [the concept pack](../game/art/instrument-play-pac
   against authored layering have no synthesis in the tree;
   [pose clips](instrument-play/pose-clips.md#what-the-research-round-could-change)
   names the choices it could overturn.
-- **Body render lanes (gap D):** expand beyond 4 per-body render lanes (`SdfLanes.SlotCount`, 3 already used on the Moth) so four vents, breath and beat pulse can drive separate emissives.
-- **Small-joint blended seams (gap E):** measure finger/knuckle skinning on the bare pilot hand once modeled (current moving-blend envelope allows <= 60° turn and 2-owner blends).
+- **Body render lanes (gap D):** expand beyond 4 per-body render lanes (`SdfLanes.SlotCount`; a power suit with a back item uses all four) so four vents, breath and beat pulse can drive separate emissives.
+- **Small-joint blended seams (gap E):** measure finger/knuckle skinning on the unsuited form's bare hand once modeled (current moving-blend envelope allows <= 60° turn and 2-owner blends).
 - **Present-latency measurement (gap H):** offer an automatic calibration starting value once [benchmark](benchmark.md#open-build-stages) stage 8 records input-to-display latency.
-- **The pose clips' remaining steps:** step 8's windowed readings, and step 9, the Moth's hand, which is stage 2 below ([pose clips](instrument-play/pose-clips.md#steps-each-with-its-check)).
+- **The pose clips' remaining steps:** step 8's windowed readings, and step 9, the avatar's hand, which is stage 2 below ([pose clips](instrument-play/pose-clips.md#steps-each-with-its-check)).
 - **Delivered cues' remaining defects** are [media and capture](open-items.md#media-and-capture)'s: a late listener is not primed with the score's state, and a cue, beat or bar boundary defeats a projection's throttle.
-- **Crowd & per-body dependencies:** skinned/multi-slot draw bounds & coarser levels ([virtual geometry](virtual-geometry.md#open-build-order) G3a and G3b), GPU/compiled rig motion ([visibility](visibility.md) V2c), keying the Moth's ability pose cells by body ([the Moth's motion](open-items.md#dual-stick-play-and-the-moths-motion)), physical-pad haptics feel pass, and limb-accurate strikes/telegraphs/parries ([play](play.md#readable-interaction) readable interaction).
+- **Crowd & per-body dependencies:** skinned/multi-slot draw bounds & coarser levels ([virtual geometry](virtual-geometry.md#open-build-order) G3a and G3b), GPU/compiled rig motion ([visibility](visibility.md) V2c), the humanoid's ability pose cells for every body rather than the first four seats' ([the avatar modules](open-items.md#the-avatar-modules)' per-body presentation state), physical-pad haptics feel pass, and limb-accurate strikes/telegraphs/parries ([play](play.md#readable-interaction) readable interaction).
 - **The rig's cost to other clients:** the rig's caps are off and a world's creations pay a counted cost (`sdf.creations.terms.evaluated`, `sdf.creations.effectors.solves`). A visiting look's rig is work another client must do, and admitting it waits on a budget the plan that admits visiting looks owns.
 - **The debug tooling's Go and Tour pages:** the bard holds both triggers, so bringing those pages back needs another modifier or a context (a small authored-controls lane).
 - [low · unconfirmed] In `puck test` a press scheduled in tick T landed in the judge's interval T+2: find whether the harness or the ingress adds the tick.
 
 ## Open stages (stages 0–1 rhythm judge & haptics exist)
 
-- **Stage 2 — The hands play:** sculpt worn gauntlet vents on the Moth, add close hand cameras, verify `puck motion` sheets (`play-idle`, `play-walk`, `play-run`, four-note phrase), 8-frame burst without temporal trail/flicker, close finger shadows, and `puck mesh audit`. The art pack's chase view hides the instrument's vent lights at four metres: this stage places or lights the deck so a chase camera reads it.
+- **Stage 2 — The hands play:** sculpt worn gauntlet vents on the default character's suits, add close hand cameras, verify `puck motion` sheets (`play-idle`, `play-walk`, `play-run`, four-note phrase), 8-frame burst without temporal trail/flicker, close finger shadows, and `puck mesh audit`. The art pack's chase view hides the instrument's vent lights at four metres: this stage places or lights the deck so a chase camera reads it.
 - **Stage 3 — Sound & music answer:** wire the instrument's notes as delivered cues with pitch arguments (the engine side, `emitCue` and `pitchFromCueArgument`, is in [the audio reference](../reference/audio.md#delivered-rule-cues)), music layer gain/embellishments, and beat haptics; verify `capture.start` clip and remote-authority `speaker.state` parity.
 - **Stage 4 — The body dances:** author dance input mode and three moves (step, spin, leap) using the `timedMove` effect + `setVerticalVelocity`, active-tick beat-graded strikes, `puck motion` stance/camera bursts, and `--reproduce`.
 - **Stage 5 — One rhythm:** author mixed note+move phrases, finisher moves, and playing-while-dancing arm/leg layering with ally haste/shield and enemy resonance effects.

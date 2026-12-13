@@ -667,8 +667,9 @@ is proved by a spelling-equivalence pair
   language. The owner kept side templates as one general mechanism already in
   use everywhere, and declined a `mirror` construct over a set of shape rows,
   which would have emitted the reflected copies at compile time, though three
-  lanes had hand-mirrored three creatures. The Moth's body (`pilotArm` and
-  `pilotLeg` in `worlds/gallery/avatars/moth/body.puck`) and the power suit
+  lanes had hand-mirrored three creatures. The humanoid's unsuited form
+  (`unsuitedArm` and `unsuitedLeg` in
+  `worlds/standard/avatar/humanoid/unsuited.puck`) and the power suit
   (`suitArm` and `suitLeg` in
   `worlds/standard/equipment/power-suit/chassis-shapes.puck`) are written this
   way, and so is every later creature. The [modeling authoring

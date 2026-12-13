@@ -1605,7 +1605,7 @@ gap's support meets. Every other sub-cell interpolates its corners.
 [A region cell in two rounds](#a-region-cell-in-two-rounds) holds the test and
 the invariants it keeps.
 
-A 1.5 cm cell cannot hold what the Moth's armour is made of: shells that thin to
+A 1.5 cm cell cannot hold what a power suit's armour is made of: shells that thin to
 a knife edge (the top of a shin, the helmet's rim), paint layers a millimetre
 proud of the plate beneath, and shells resting on the joints under them. Its
 samples step over a sheet thinner than a cell, so the mesh frays into fragments
@@ -1619,7 +1619,7 @@ samples cannot resolve the surface (`SdfSampledLattice.Refine`):
   each other from both sides and meet below the surface, a sheet that passed
   between them. "Steeply" is measured against the field's own change over a
   step there, since a scoped, flared or non-uniformly scaled shape's field reads
-  well under the distance (a fifth of it on the Moth's shins), and a test in
+  well under the distance (a fifth of it on the mech suit's shins), and a test in
   world units misses every sheet such a field holds. A solid's edge or corner
   that a line crosses near its tip, or grazes, is as thin along the line, but
   the lines beside it either cross its body two samples thick or more, which a
@@ -1658,7 +1658,7 @@ lumps a centimetre proud); and a sheet one sample thick stepping diagonally
 across the lattice is joined along the faces its steps share. Its samples alone
 leave it holed, its two faces closer than a vertex's placement can tell apart,
 and its thinning end frayed into slivers and specks: the white fringe and the
-hole along the top of the Moth's shins where the shell thins against the knee. Every other cell
+hole along the top of the mech suit's shins where the shell thins against the knee. Every other cell
 contours whole. The gradients are then measured at the samples the contour reads
 one at: the corners of every crossed cell that contours whole, the coarse
 corners of every refined cell, whose unmeasured fine samples interpolate them,
@@ -1751,13 +1751,13 @@ stays below that smaller turn so the corner does not blend across its rim.
 A quad whose two triangles face apart past the split angle
 splits into its triangles first, so each takes its own side's normal rather
 than the whole quad taking one side's and its other triangle shading as a spike
-of that side (the star points round the Moth's ankle bezels). A sharp edge
+of that side (the star points round the mech suit's ankle bezels). A sharp edge
 shades as the two faces meeting at it rather than as a band of blended normals a
-cell wide, the band that serrated the test room's plates and frayed the Moth's
+cell wide, the band that serrated the test room's plates and frayed the mech suit's
 plate rims into pale and dark fringes. Pieces of the surface apart from the rest,
 under two lattice cells across and a hundredth of the largest piece's quads, are
 dropped: the specks a shell leaves where it thins to a knife edge (the top of the
-Moth's shins). The inner band of the Moth's face opening still shows jagged
+mech suit's shins). The inner band of the mech suit's face opening still shows jagged
 slivers at the fine spacing ([bake detail](../../../plans/open-items.md#bake-detail)).
 
 The material is then sampled where a field hit would read it, at points lifted

@@ -312,8 +312,11 @@ World settings (light, air, floor, gravity, bodies, spawn points) are never a pl
 - `lockAction` and `strafeAction` name what the lock-on context (`lockon.puck`'s `lockOn`) runs: its rules keep the
   `lockOn` row, and the walk program faces a locked body at its target through the `faceAt` counters (`motion.puck`).
 
-The Moth is the gallery's avatar ([`../gallery/avatars/moth/`](../gallery/avatars/moth/contract.puck)), with three
-power suits worn from the equipment kit below; the plain walker (`walker.puck`) is a one-form avatar on the same module.
+[`avatar/`](avatar/README.md) is the avatar kit. The humanoid (`avatar/humanoid/humanoid.puck`) builds an avatar from a
+character record: `humanoidCreations(character, companions)` writes its creations, looks, rows and rules, and
+`humanoidAvatar(character, creations)` is the avatar this module seats. The standard's default character
+(`avatar/default/character.puck`'s `defaultAvatar`), with three power suits worn from the equipment kit below, is the
+one the gallery and the labs seat. The plain walker (`walker.puck`) is a one-form avatar on the same module.
 
 ## Fighting
 
@@ -506,7 +509,7 @@ composes, and it depends on nothing outside this package: its controls author th
 resting page (the `on-foot` overlay) every refinement builds on. `walker.puck` is the plain avatar: a capsule that
 walks, runs, jumps and falls, seated through the player module (`player(...)`, one form, no suits). It imports the
 standard and refines it, so a world imports it in the standard's place; an author's own avatar replaces it with a
-contract of its own (the gallery's Moth, [`../gallery/avatars/moth/`](../gallery/avatars/moth/contract.puck)).
+contract of its own (the default character's, [`avatar/default/contract.puck`](avatar/default/contract.puck)).
 `collision-policy.puck` holds how bodies meet the world (`bodyCollision`) and the contact and overlap policies a world
 sets beside it; the walker and the debug set both take it rather than writing the block out.
 
@@ -514,7 +517,7 @@ sets beside it; the walker and the debug set both take it rather than writing th
 the body flies on along its view, and the size hold that keeps it at full size while it is on (no key binds it;
 `body.press noclip` presses it). Its kit selector must
 read before any suit selector, so a world seating a suited avatar imports it ahead of its player
-(`../debug/labs/stage.puck` imports it before the Moth); a world that folds noclip into its own form register refines
+(`../debug/labs/stage.puck` imports it before the gallery's player, which seats the default character); a world that folds noclip into its own form register refines
 it by name, as the debug world does (`../debug/noclip.puck`).
 
 `character.puck` names the identity template every character an account mints starts as, `identity.puck`, whose
@@ -664,8 +667,9 @@ families: a band that sweeps the form's real surface behind a bright edge, disso
 motes settling on (`formDissolve`, `formMaterialize`, paired by `formMotes`), and a form that comes apart or goes
 together part by part, each moving part launched off to tumble and bounce off the world's real surfaces or flown in from
 a scattered start to lock into place (`formShed`, `formAssemble`, paired by `formPieces`). Every value is an argument or
-a member an author overrides; the engine plays them (`WorldFormEffects`). The Moth's suits and body
-(`../gallery/avatars/moth/moth.puck`) and the holodeck are the worked examples. `formParting` is a net's parting (a net
+a member an author overrides; the engine plays them (`WorldFormEffects`). The humanoid's suits and
+unsuited form (`avatar/humanoid/humanoid.puck`, with the default character's own transitions in
+`avatar/default/character.puck`) and the holodeck are the worked examples. `formParting` is a net's parting (a net
 facet's `opening.effect`): a ring of light that grows out from the opening as the ropes splay, with a few motes rising off
 the strands it crosses, which the engine sweeps over the net's displaced strands.
 
@@ -724,7 +728,7 @@ still (`stillLook` for one row with its own source), which pieces, cursors, a sh
 `contact-course.puck` is a library of shape templates a world lays out to try how bodies meet ground: `stepUpRow`,
 `slopeRow` (with `slopeTop` and `slopeRun` for what stands past a slab), `stairFlight`, `drumRow` (sharp, rounded and
 chamfered rims side by side) and `wallRow` (walls thin enough that only a certified sweep stops a body at them). Each
-takes the palette slots its pieces wear. The Moth lab's terrain station and the physics lab
+takes the palette slots its pieces wear. The humanoid lab's terrain station and the physics lab
 ([`../debug/labs/physics.puck`](../debug/labs/physics.puck)) are built from it.
 
 `gravity.puck` is a library of gravity designs for a world of planetoids: a gravity area row for each shape of pull

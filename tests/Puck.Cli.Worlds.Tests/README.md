@@ -1,10 +1,11 @@
 # Puck.Cli.Worlds.Tests
 
 These laws hold the world-authoring verbs. `ShippedSourceLintLawTests` runs `puck lint --strict` over every tracked
-source under `worlds`, `src/Puck.World/Assets` and `experimental/tests/Puck.World.Verdicts`, so an error or warning in a
-shipped world or cartridge fails the suite with the report the verb printed. `FormatProjectionLawTests` holds every
-tracked source outside `experimental` to what `puck format` prints, and holds that formatting leaves its compiled
-document unchanged.
+source under `src/Puck.World.Transpiler/Samples` and `tests/Puck.World.Verdicts`, so an error or warning in one fails
+the suite with the report the verb printed. `FormatProjectionLawTests` holds every tracked source outside
+`experimental`, the world packages under `worlds/` and the counter workloads composed from them to what `puck format`
+prints, and holds that formatting leaves its compiled document unchanged. No law here reads a world package: those
+worlds prove themselves with their own `test` blocks.
 
 `CompileBatchTests` verifies ordered compilation, independent source bindings, byte parity with single-source
 compilation, stopping on failure, and refusal of batch requests with a shared output path or watch mode.

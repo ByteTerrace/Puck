@@ -42,7 +42,7 @@ its east wall.
 Level 0's aisles and the galleries over them on levels 1 to 3 stand round it,
 their balcony edges guarded by a glass balustrade. The stairs, the lift's
 glass tower and the entrance stand together against the south wall. Every
-piece a body meets is a union of boxes, so the Moth walks every floor, climbs
+piece a body meets is a union of boxes, so the default character walks every floor, climbs
 the stairs and rides the lift, and the chase camera's clearance keeps the eye
 inside the rooms.
 
@@ -104,7 +104,7 @@ place of its own for `debug.go`: `chess`, `granaries`, `cards`, `auction`,
 
 Every table is a tabletop: walk within 2.5 m of its board and press the context
 button (E, or RB on a pad) to sit down, the camera easing to the board from the
-side she stands on; the same button stands her up. Seated, the keys, the pad or
+side the body stands on; the same button stands it up. Seated, the keys, the pad or
 the pointer move a cursor over the board and the pick button plays. Chess has a
 computer opponent on one side by default and either side can be given to it, or
 neither; the card table is single-player. The
@@ -124,7 +124,7 @@ judge it. The card table's cards are posed by the rules, which judge each reques
 | Spread or gather a level's fan shades | `gallery.blinds <level> up\|down` |
 | Compare exhibits at one exposure | `gallery.inspect on\|off`: On pins the camera at EV100 7 with no local adaptation (the `galleryExposure` cell the world's `render.exposure.hold` reads), so captures of different exhibits compare at one exposure; Off releases it to the automatic exposure. It adds no light: the building's own lights ([gallery.md](README.md#lighting)) light every exhibit as `gallery.lights` and `gallery.blinds` leave them |
 | Switch a level's lights | Stand before the level's wall switch (`body.pose spawn:hall-switch-<level>`) and press the context button (E, or RB on a pad), or `gallery.lights <level> on\|off`. The press counts while a body stands in the reach box before the plate; a rule reads no facing, so that box stands in for facing the plate |
-| Walk to an exhibit | `gallery.go <exhibit> [body]` (`gallery.go shape-shear`) stands her before its display's console, turned past it (`gallerySpawnTurn`) so the chase camera frames the display beside her, and shows the exhibit on its turntable; `gallery.go` alone returns to the entrance |
+| Walk to an exhibit | `gallery.go <exhibit> [body]` (`gallery.go shape-shear`) stands the body before its display's console, turned past it (`gallerySpawnTurn`) so the chase camera frames the display beside it, and shows the exhibit on its turntable; `gallery.go` alone returns to the entrance |
 | Show an exhibit without walking | `gallery.show <exhibit>`: its display's turntable shows it and its screen names it |
 | Choose a display's exhibit | Point at its console's list and tap a row (the left mouse button): any exhibit in the catalog shows on its turntable. Drag the list to scroll it a row at a time, or tap Previous and Next to turn it a page. Or `gallery.step <display>`, or write the display's cell: `world.state.cell.set gallerySelect <display> <catalog index>` |
 | Step through every exhibit in walking order | `gallery.next` and `gallery.prev`: `=` steps on, `-` steps back, or the gallery wheel; each stands body 0 before the exhibit's display and shows it there; after the last it wraps to the first |
@@ -175,7 +175,7 @@ are shown by riding a lift.
 
 A section board hangs on two rods from the ceiling beside each display, on
 its console's right, naming its group. Its lower edge is 2.6 m above the floor,
-clear of a walking Moth.
+clear of the default character walking in a suit.
 
 The gallery's keys live in `gallery/displays.puck`'s `gallery-keys` overlay on
 the debug world's resting page: `=`, `-`, `G`, `V` and `B` act at once, and
@@ -376,7 +376,7 @@ The inventory comes from the code: `SdfSolidPrimitive`, `SdfBlendOp`,
 | Text runs: emboss | every label |
 | Text runs: engrave; riding a shape with `maxWidth`, `tracking`, `lineSpacing` | `shape-text-engrave`, `shape-text-ride` |
 | Volumes: flow with pulse, cloud, flow parented to a moving shape | `shape-volume-flow`, `shape-volume-cloud`, `motion-volume` |
-| `emissiveLane`, `weathering.lane`, `volumes[].intensityLane`, a lane-driven `erode` | not exhibited: render lanes reach only body registrations, and a placement reads them as zero; the Moth carries them |
+| `emissiveLane`, `weathering.lane`, `volumes[].intensityLane`, a lane-driven `erode` | not exhibited: render lanes reach only body registrations, and a placement reads them as zero; the default character's suits carry them |
 | Text `font` | not exhibited: the debug world declares one font |
 
 ### Motion
@@ -400,8 +400,8 @@ The inventory comes from the code: `SdfSolidPrimitive`, `SdfBlendOp`,
 | A `state.<row>` driver signal and `state.<row>.<key>` gate tokens | every motion exhibit |
 | A scale pulse | approximated by `motion-pulse`; a true one is not authorable, because a dynamic slot carries a rigid pose with no scale, and a timeline frame carries a position and a rotation only |
 | A blend or op parameter animated over time (smooth radius, twist rate, fold spacing) | not authorable: every one is a program constant baked into the mesh. Change one through a write that rebakes (see below) |
-| `curve:<row>` waves, `cadenceBy`, `weightBy`, driver `dynamics`, `driver.<name>` signals, body signals | not exhibited: they need world `curves` or `dynamics` rows or a body; the Moth exercises them |
-| `surface` and `body` effector targets, plants and replants | not exhibited here; the Moth's feet exercise them |
+| `curve:<row>` waves, `cadenceBy`, `weightBy`, driver `dynamics`, `driver.<name>` signals, body signals | not exhibited: they need world `curves` or `dynamics` rows or a body; the humanoid exercises them |
+| `surface` and `body` effector targets, plants and replants | not exhibited here; the humanoid's feet exercise them |
 
 ## Looking at one exhibit
 

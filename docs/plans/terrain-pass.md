@@ -62,7 +62,7 @@ One field serves drawing and contact
 ([the handbook](../rendering/sdf/handbook/queries-and-determinism.md#contact-on-a-relieved-or-blended-solid)).
 Step 7 is what remains: the packet in
 [certified field contact](open-items.md#certified-field-contact), and a check
-of the sweep's 64-query budget against the Moth's top speed.
+of the sweep's 64-query budget against the default character's top speed.
 
 ### Slope, altitude and curvature materials
 

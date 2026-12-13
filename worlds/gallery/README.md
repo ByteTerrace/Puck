@@ -140,7 +140,7 @@ either side.
 | Window bays | one every 4 m along a face, but level 3's portal bays | opening 3.2 by 3.1 m, sill 0.6 m; the nave's end wall holds a 3.2 by 7.3 m bay of clear glass through levels 0 and 1 and one of stained glass through levels 2 and 3 either side of the climbing wall, each midway between the wall and a lift's shaft |
 | Display stations | the nave's two lines, 4.5 m in from each balcony edge, and along the middle of each gallery | a display plinth 2.5 m wide with its cap 1.05 m up, staged 12 m or more apart on a cream pad |
 
-The Moth is 2.06 m tall in her suit, so a door is 2.7 m or more, every
+The default character is 2.06 m tall in its suits, so a door is 2.7 m or more, every
 display leaves a walkway of 2.5 m or more round it, and the stairs keep 2.4 m
 of headroom over every tread.
 
@@ -440,13 +440,13 @@ as rope (the engine's net,
 Bodies meet its strands, and the openings between them are real: the strands
 across stand at most 0.42 m apart and the strands up about 0.48 m apart
 (layout.puck's `toyLatticeNet`, 4 cm rope), so an opening is narrower than the
-slimmest full-size body, the Moth out of her suit at 0.5 m across, and four
+slimmest full-size body, the default character's unsuited form at 0.5 m across, and four
 times as wide as a body at Alice's size, with no sill across its foot.
 
 - **At full size** a body is held: it cannot fly or jump in from the void or
   drop out, and none climbs over a net, since its head meets the fascia. A
   body that walks into a net takes it and climbs it like a park climbing net
-  (the standard's climb, in or out of the Moth's suit), and its weight bellies
+  (the standard's climb, suited or unsuited), and its weight bellies
   the net under its hands in proportion to the weight, about a fifth of a
   metre, with a bounce and a ripple outward. A body leaning on a net bulges
   it.
@@ -519,8 +519,8 @@ splay out to an ellipse's rim and the strands round it bow and crowd, opening a
 hole a full-size body walks through, with a ring of light running out over the
 strands and motes rising off them (the net facet's `opening`). Stepped
 off, the button rises over a quarter of its local second and the net closes once
-it has risen. The button's middle stands 6.8 m from the net; the Moth sprints at
-10 m/s and her suit's dash adds 3 m in a fifth of a second, so the way is shut
+it has risen. The button's middle stands 6.8 m from the net; the default character sprints at
+10 m/s and its mech suit's dash adds 3 m in a fifth of a second, so the way is shut
 before any run reaches it (layout.puck's comment holds the arithmetic). A field
 cast while standing on the button covers it, its rise takes ten times as long,
 and its caster sprints through. Beyond the net lies the void.
@@ -654,7 +654,7 @@ stands as two creations on one spot:
   turns, and six branches, each a bark limb carrying a timber deck from a
   level pad on the spiral out to its balcony, forking and carrying knots, with
   nests in two of the forks. A low rail of living branch runs along every
-  edge a body could fall from, about the Moth's hip, rising from a stub here
+  edge a body could fall from, about the suited default character's hip, rising from a stub here
   and there; it collides exactly as drawn, so a body can stand on it or jump
   over it, and what keeps a walker on the walkway is its width. The rail is a
   hand-polished timber capsule on square posts sunk into the treads and decks,
@@ -701,7 +701,7 @@ stands as two creations on one spot:
 
 **Climbing it.** The treads start on the trunk's east side, just south of
 east, and climb a storey a turn: one every 18 degrees, each 0.225 m above the
-last, under the Moth's 0.3 m step (`treeTreadStart`, `treeTreadStep`,
+last, under the default character's 0.3 m step (`treeTreadStart`, `treeTreadStep`,
 `treeTreadRise`). Each is a board out to a rim 5 m from the trunk's axis
 (`treeRim`), its risers radial, so its top spans its whole step at every
 radius, and a body walks the spiral midway between the trunk's foot and the rim
@@ -710,7 +710,7 @@ The way in is the floor between the first riser and a root that flanks it.
 The tree's lab, [labs/tree.puck](../debug/labs/tree.puck) (document id `lab-tree`),
 holds the tree with just the floor and the balcony landings its branches
 reach; boot it to build, walk and judge the tree, and `body.pose spawn:tree 0`
-stands her at the foot there and in the gallery root.
+stands the body at the foot there and in the gallery root.
 
 **The branches.** Two reach each of levels 1 to 3, one to each balcony edge
 (`treeLimbs`, `treeLanding`), each landing at its own bay. Each leaves the
@@ -736,8 +736,8 @@ the nave's east end wall, on the nave's axis, facing west down the whole hall
 it. It is one face from the pad at its foot to the ceiling: no ledge, band or
 walkway crosses it. A player who walks into it climbs past the toybox's level,
 the board game room's and the portals', to the ceiling 17.7 m over the floor,
-with the nave, the tree and the galleries below her; there the face ends and
-she hangs until she lets go. A fall, or letting go at the top, lands on the
+with the nave, the tree and the galleries below; there the face ends and the
+climber hangs until letting go. A fall, or letting go at the top, lands on the
 sage pad at its foot. It answers the tree pack's
 [climbing pier](../../docs/game/art/gallery-tree-pack/07-climbing-pier.png),
 grown from a bouldering face into a climb of the whole hall.
@@ -756,12 +756,12 @@ glass on levels 0 and 1 and stained glass on levels 2 and 3.
 `grip { holdable: true }`, so the standard's `climbAction` takes it and nothing
 else of the wall. A climber stops at the face's edges, since the cheeks beside
 them cannot be held, and under the ceiling, where the face ends with nowhere to
-stand. The face's plates and every hold are drawn only. Her contact is the
-face's flat backing, so the hold system reads one plane and she climbs anywhere
-on it at the ability's pace and stamina; the hands and feet her rig plants on
-the drawn surface find the holds. By the climb's own figures (the standard's
-`climbAction`: 2.2 m a second against a wheel that lasts ten seconds of
-climbing) the whole wall takes about four fifths of her stamina wheel.
+stand. The face's plates and every hold are drawn only. A climber's contact is
+the face's flat backing, so the hold system reads one plane and the body climbs
+anywhere on it at the ability's pace and stamina; the hands and feet its rig
+plants on the drawn surface find the holds. By the climb's own figures (the
+standard's `climbAction`: 2.2 m a second against a wheel that lasts ten seconds
+of climbing) the whole wall takes about four fifths of the stamina wheel.
 
 **The routes.** Three lines of holds climb the face, each one saturated colour
 (look.puck's `lookClimb`), so a route reads from across the nave:
@@ -887,14 +887,14 @@ the displays by [shape-station.puck](shape-station.puck)'s `shapeStation`, which
 [gallery/displays.puck](building/displays.puck) calls):
 
 - Standing before a console (within 1.6 m of the display's spawn point), the
-  context button (E, or the pad's RB) uses it: she stands at the display's
+  context button (E, or the pad's RB) uses it: the body stands at the display's
   spawn point and the seat's camera eases to the display's station view
   (`gallery-station-<id>`, shape-station.puck's `lookStation`), whose near plane cuts
-  her away where she stands between the camera and the console. In the debug
-  world the E key's lamp lights while she is in reach.
-- While she uses it, the left mouse button is the console's tap and nothing
-  turns the camera or walks her: the seat's controls are the terminal's binding
-  group, and the debug world's `terminal` input family suspends her movement
+  the body away where it stands between the camera and the console. In the debug
+  world the E key's lamp lights while the body is in reach.
+- While the player uses it, the left mouse button is the console's tap and nothing
+  turns the camera or walks the body: the seat's controls are the terminal's binding
+  group, and the debug world's `terminal` input family suspends its movement
   (input-modes.puck). E or Backspace (RB or B, or the right mouse button)
   steps back, and the camera eases back to the chase camera. Leaving the
   reach any other way (`gallery.go`, a pose) steps back too.
@@ -909,7 +909,7 @@ The owner asked for a restricted console at the stations, and then ruled that
 it is diegetic: part of the station's own screen in its look, a secret baked
 into the world, which anyone watching that screen sees too
 ([in-world consoles](../../docs/decisions/play.md#in-world-consoles)). So
-while she uses a display, the backtick turns its screen into a hidden terminal
+while a player uses a display, the backtick turns its screen into a hidden terminal
 (the standard's terminal console,
 [terminal-console.puck](../standard/contexts/terminal-console.puck), with the
 gallery's command set `galleryConsole` in
@@ -918,11 +918,11 @@ to the display's `terminalConsoleOpen` cell with its terminal mode
 (`terminalScreenPaints` in [shapes.puck](shapes.puck)): the same dark glass
 under faint scanlines, ochre rules in the console's palette, the last line run
 in teal over its reply in cream, and the line being typed in amber behind a
-prompt, in type large enough to read from a step or two behind her. Nothing on
+prompt, in type large enough to read from a step or two behind the body. Nothing on
 screen hints that it exists, and taps on the glass do nothing while it shows.
-Every key she types goes into the line, and the backtick returns the screen to
+Every key the player types goes into the line, and the backtick returns the screen to
 its interface (Escape opens the menu, which the console does not offer); stepping back
-closes it too. The console's state is the display's, not hers, so another
+closes it too. The console's state is the display's, not the player's, so another
 player engaged at the same display types into the same line, and everyone
 looking at the glass watches the characters appear. It answers only these
 lines, and only for the display it belongs to:
@@ -942,14 +942,14 @@ command posts its action to the display's terminal mailbox, and the
 writes (`gallerySelect`, and the turntable's mailbox with `galleryTurnCodes`),
 so a typed command and a press on the glass leave the same state. The typed
 text reaches the simulation only as the seat's `terminalText` input events,
-which the authority admits only while her body works the open console, and the
-console's rules can write only the line and mailbox of the display she is
+which the authority admits only while the seat's body works the open console, and the
+console's rules can write only the line and mailbox of the display it is
 engaged with, so no line reaches a console verb or another display.
 
 Read the state with `world.state terminalNear` and `world.state terminalAt`
 (keyed by body index: the display's place in `galleryDisplays` plus one, 0 for
 none), `world.state terminalConsoleAt` (keyed by body: the display whose console
-she works), `player.bindings 1` (`group=terminal` while engaged,
+it works), `player.bindings 1` (`group=terminal` while engaged,
 `group=terminal-console` while the console is open), and the console's rows,
 keyed by that display number (`world.state terminalConsoleOpen`,
 `terminalLine`, `terminalReply`, `terminalAction`).
@@ -1214,7 +1214,7 @@ document compiles, as the other world-space pieces are.
 
 The owner's ruling: a body reaches level 1 by the stairs or the lifts, but too
 small to use its devices or rental stalls; a puzzle grants the pass that lets
-it in at full size. The level stays its normal size, so it is giant to her.
+it in at full size. The level stays its normal size, so it is giant to a small body.
 [`gallery/wonder.puck`](building/wonder.puck) holds it: its zones and sizes join
 the building's one size field (the standard's
 [`size-field.puck`](../standard/size-field.puck), `gallerySizeField` in
@@ -1222,15 +1222,15 @@ the building's one size field (the standard's
 frame, whose zones are, first match winning:
 
 - **Each corner stair's well**, two storeys of it: from level 0's floor up to
-  level 1's, and from level 2's floor down to it. Her size follows her height
-  over the flight, `full * power(small / full, t)` with `t` the fraction of
-  the storey she has climbed or descended, so she shrinks smoothly as she goes
-  into level 1 and grows as she leaves, and each tread costs her the same share
-  of her stride. The zones come from layout.puck's `galleryStairs`, so a stair
+  level 1's, and from level 2's floor down to it. A body's size follows its
+  height over the flight, `full * power(small / full, t)` with `t` the fraction
+  of the storey it has climbed or descended, so it shrinks smoothly as it goes
+  into level 1 and grows as it leaves, and each tread costs it the same share
+  of its stride. The zones come from layout.puck's `galleryStairs`, so a stair
   moved there moves its zone, and height serves a switchback and a spiral
   alike.
 - **Each lift's shaft**, the same two storeys: the car's ride between level 0
-  (or 2) and level 1 is the transition, so she shrinks or grows with the car,
+  (or 2) and level 1 is the transition, so a rider shrinks or grows with the car,
   and an observer outside sees it through the car's and the shaft's glass. The
   lifts serve level 1 like any other level.
 - **Level 1's floor**: the two aisles to their arcades' plane and the bridge,
@@ -1260,34 +1260,34 @@ fact would, but `setIdentityFact` refuses a seat driving under no identity.
 **Out of reach while small.** A screen's engage reach is its route's radius
 times the body's size, measured on the ground plane and within that reach of
 the screen's height (`WorldTick.CheckScreenEngagePolicy`). At Alice's size a
-cabinet's picture, 1.62 m over the floor, is far above her 0.45 m reach; at
+cabinet's picture, 1.62 m over the floor, is far above the body's 0.45 m reach; at
 full size it is within 3 m. A terminal ([`terminal.puck`](../standard/contexts/terminal.puck))
 names what it needs in `needs`, such as `[{ register: "size", atLeast: 0.5 }]`:
 a body that falls short stands in no terminal's reach, so the context button
 does nothing there.
 
-**The stairs shrink with her.** A body's step height is its kit's 0.3 m times
+**The stairs shrink with the body.** A body's step height is its kit's 0.3 m times
 its size (`WorldBody.StepHeight`), so the two storeys of each corner stair
-either side of level 1 are shaped to the size she has on them: each storey's
+either side of level 1 are shaped to the size it has on them: each storey's
 piece is its own creation (`gallery-switchback-<k>`, `gallery-spiral-<k>` in
 `gallery/shell.puck`), its foot and head taking their floors' sizes (Alice's on
 level 1, full elsewhere, from the same `lookWonderSize` the field reads), and
 the standard's riser schedule (`stairFlight`, `stairRiserCount` and
 `stairStepHeight` in [`architecture.puck`](../standard/architecture.puck))
-steps the reciprocal of her size evenly over the risers. Each riser is then
-the same share of her size, 0.25 m at full size, so every step costs her the
-same stride and leaves her the same 1.2 margin of step height over the riser;
+steps the reciprocal of its size evenly over the risers. Each riser is then
+the same share of its size, 0.25 m at full size, so every step costs it the
+same stride and leaves it the same 1.2 margin of step height over the riser;
 the storey's rise stays 4.5 m, so the risers grow finer and more numerous
 toward level 1 (a switchback's flights take 16 and 40 treads, a spiral 60 a
 turn, against 8, 8 and 18 elsewhere), and the treads shrink with them at the
 flight's slope. To an observer it is an ordinary stair that grows finer as it
-nears level 1, and she shrinks in step with it. A spiral's treads turn as far
+nears level 1, and the body shrinks in step with it. A spiral's treads turn as far
 as they rise, so their centres stay on the one helix its panes and handrail
 follow. Retuning `lookWonderSize` reshapes these flights at the next reload.
 
-The size is fixed-point state on the authority, so her collider, pace, step
+The size is fixed-point state on the authority, so a body's collider, pace, step
 height, jump, reach and camera follow it, and a window, another player or a
-spectator sees her the size she is. A body asked to grow where it does not fit
+spectator sees it the size it is. A body asked to grow where it does not fit
 (under a low ceiling) stays the largest size that fits, and grows on once it is
 clear. The register's envelope (`size.puck`) allows a tenth to one.
 
@@ -1317,8 +1317,8 @@ down the trunk to the nave). The ways back:
 
 - **The stairs and the lifts.** Level 1's size field gives a body its full size
   as it climbs or rides out ([The size of level 1](#the-size-of-level-1)).
-- **A steward.** Four stewards stand on level 0, each one of the Moth's crew
-  (the owner's Arcade Flight Crew sheet, [the Moth concept
+- **A steward.** Four stewards stand on level 0, each one of the default
+  character's crew (the owner's Arcade Flight Crew sheet in [its concept
   pack](../../docs/game/art/moth-concept-pack/README.md)) in its own colours.
   Walk up to a steward's slate and press the context button (E, the pad's RB):
   it greets you on the slate and lists what you can ask. W and S (the pad's
@@ -1360,8 +1360,8 @@ step keys move the mark rather than the body.
 A toy house stands free on level 1's north gallery in bay 12, its front toward
 the nave ([gallery/mouse-house.puck](building/mouse-house.puck), placed by
 layout.puck's `mouseHouse`). Its front door is a mouse door: the standard's
-`sizedDoorway` (architecture.puck), an opening sized for the Moth's capsule at
-a fifth of her size with room to spare, so a body at the toybox's size walks in
+`sizedDoorway` (architecture.puck), an opening sized for the default character's
+suited capsule at a fifth of its size with room to spare, so a body at the toybox's size walks in
 and a full-size one meets the frame. Inside is one low room with a cake on a
 table at its back. Press the context button before the table and the cake
 grants the full-size pass: level 1's size field gives the body its full size
@@ -1428,7 +1428,7 @@ yet, and its points in the building's frame are still to be chosen.
 - **The kit's banner.** Its motif is geometry a few millimetres proud of the
   cloth, because a paint cannot follow each copy of a static piece.
 - **The console's future, recorded and not built** (the owner's ruling):
-  - the Moth's hand mirrors the player's real touch on the screen;
+  - the avatar's hand mirrors the player's real touch on the screen;
   - hidden ports under the display's overhang, where an avatar connects a gaming
     brick by link cable and plays it on the console's screen, as old Nintendo
     kiosk stations did;

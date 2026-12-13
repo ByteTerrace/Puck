@@ -268,7 +268,7 @@ atomic file writer.
 
 **The file.** A compiled world is a [chunk container](../reference/assets.md#chunk-containers)
 with the magic `PWLD` and format version 2, named `<name>.puckb` after its
-document (`moth.puck` maps to `moth.puckb`, and `puck.world.json` to `puck.puckb`). Its header
+document (`humanoid.puck` maps to `humanoid.puckb`, and `puck.world.json` to `puck.puckb`). Its header
 holds, in order, five keys. A boot whose engine build, catalog fingerprint or
 instance identity differs ignores the whole file; otherwise it takes the file
 when its source hash names the bytes the boot composed, and else when its

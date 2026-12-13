@@ -51,8 +51,8 @@ captured PNG returns from `FrameCaptureRequest.Completion`.
   `hasHeelJets`; make each look one power-suit look with a choice per equipment slot read from one register per slot
   (derived from `equipmentSlots`) plus the colourway choice, so a set becomes the register values a suit swap writes; make
   `wearsJetpack` read the back slot's register; and play a look's `Detach`/`Attach` effects on the pieces an attachment
-  swap takes off and puts on, so an item swap sheds and fits plates as a form change does. *Check:* the Moth lab's three
-  suits read as before from every side (the worn screen, `moth.style`, the suit swap, damage steps), each slot swaps alone
+  swap takes off and puts on, so an item swap sheds and fits plates as a form change does. *Check:* the humanoid lab's three
+  suits read as before from every side (the worn screen, `avatar.style`, the suit swap, `suit.damage` steps), each slot swaps alone
   at runtime baking only that item's groups, and flight follows the back item.
 - **Audio remainder (`Puck.Audio`):** add a text-to-syllable-count producer for `VoiceBabbler.ComputeTriggerTicks`; place babble at live body positions; prove region-conditioned `music.transition` locally and over `--connect`; promote sole-coverage `experimental/scripts` checks (`mux-check.cs`, `audio-device.cs`, `audio-mix.cs`) into law tests or `puck` verbs. *Check:* the audio guide's and reference's recipes run against the real executable, and `experimental/scripts` holds no sole coverage.
 
@@ -120,7 +120,8 @@ that is modeled after PS, but very puck." The arena is the forcing artifact for 
 its own, shaped as [Ambertide](../../worlds/concept/ambertide/README.md) is: Power Stone sets how it plays (four fighters in
 compact, fully 3D, interactive arenas; props and fighters grabbed and thrown; scenery climbed; weapons that spawn;
 gems, three of which transform a fighter into a powered form until a timer runs out, a gem knocked loose by a hit;
-health and knock-outs over rounds), never its look, names or assets. The Moth leads a cast of the world's own. What
+health and knock-outs over rounds), never its look, names or assets. The standard's default character leads a cast of
+the world's own. What
 makes it Puck's: the arena's moving scenery shows where it is going from its own motion, through the same derivation
 that makes a fighter's windup readable (the predicted sweep).
 
@@ -130,7 +131,7 @@ every fighter strikes, evades, guards, grabs and throws with the kit's moves, an
 the strike stage. Its README names what is open: the moving scenery's path drawn from its own motion, a grab that
 reaches for a prop lying on the floor, and the occlusion of a framed fighter by foreground scenery.
 
-The first playable slice is one compact two-level arena with the Moth and three fighters on the fighting kit, one
+The first playable slice is one compact two-level arena with the default character and three fighters on the fighting kit, one
 throwable prop, one spawned weapon, one climbable route and the three-gem form with its own move and a visible expiry,
 playing whole rounds of health and knock-outs. Its checks:
 

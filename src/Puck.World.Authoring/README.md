@@ -717,7 +717,7 @@ idempotent: applying a sculpt to its own settled output changes nothing.
 `SculptPatch` is the world-document patch primitive: an ordered list of
 `UpsertRow`/`RemoveRow` (by an id/name key—never an array index) and
 `SetMember`/`RemoveMember` (a dotted path whose segments may carry ONE
-`[field=value]` selector each, e.g. `looks.rows[name=moth].motion.poses`)
+`[field=value]` selector each, e.g. `looks.rows[name=default-mech].motion.poses`)
 operations over a raw `JsonObject`/`JsonArray` tree. It understands JSON
 only—no `Puck.World.Schema` type, since that project depends on this one
 (the reverse reference would cycle)—so a sculpt builds the sections it
