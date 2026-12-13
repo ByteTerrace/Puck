@@ -1113,6 +1113,7 @@ Values: `backgammonStationCell`, `backgammonStationBarColumn`, `backgammonStatio
 |---|---|
 | `boardComputerState(game, count, difficulty)` | Seat changes and rematches keep the setting. |
 | `boardComputerNotices(seed, games, moves, percent)` | Decide whether the player notices a tactic once for the whole decision. |
+| `boardComputerAllowance(level, unit)` | How far below the best score a move may stand and still be chosen: one 'unit' of the game's scoring for each step below Hard, so Hard varies only between exact ties. |
 | `boardComputerRank(score, seed, games, moves, candidate, level, unit)` | Rank a legal move with nonnegative value. |
 
 Values: `boardLevels`, `boardLevelIds`, `boardLevelNames`.

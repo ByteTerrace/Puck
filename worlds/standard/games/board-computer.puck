@@ -6,7 +6,10 @@ let boardLevelNames = ["BEGINNER", "EASY", "NORMAL", "ADVANCED", "HARD"]
 
 // Seat changes and rematches keep the setting. Each table has an independent decision stream.
 template boardComputerState(game, count, difficulty) {
-  table $"{game.rows}Difficulty" capacity(count) bounds(1..5) = map(range(0, count), t => difficulty)
+  table $"{game.rows}Difficulty" capacity(count) bounds(boardLevels.beginner..boardLevels.hard) = map(
+    range(0, count),
+    t => difficulty
+  )
   table $"{game.rows}Seed" capacity(count) ruleOwned = range(0, count)
 }
 
@@ -14,10 +17,11 @@ template boardComputerState(game, count, difficulty) {
 // draw keeps every alternative on the same footing across ticks, including during a paced fold.
 function boardComputerNotices(seed, games, moves, percent) = floorModulo(hash(seed, games, moves, -1), 100) < percent
 
-// Rank a legal move with nonnegative value. Each step below Hard allows one more unit of variation.
-// A lead greater than the allowance always wins. At Hard only exact ties can vary.
+// How far below the best score a move may stand and still be chosen: one `unit` of the game's scoring for each step
+// below Hard, so Hard varies only between exact ties.
+function boardComputerAllowance(level, unit) = (boardLevels.hard - level) * unit
+
+// Rank a legal move with nonnegative value. A lead greater than the allowance always wins.
 // A game can reserve -1 for illegal moves, regardless of its scoring scale.
-function boardComputerRank(score, seed, games, moves, candidate, level, unit) = let allowance = (boardLevels.hard -
-  level) *
-  unit in
-score * 256 + (hash(seed, games, moves, candidate) & 255) * (allowance + 1)
+function boardComputerRank(score, seed, games, moves, candidate, level, unit) = score * 256 +
+  (hash(seed, games, moves, candidate) & 255) * (boardComputerAllowance(level, unit) + 1)
