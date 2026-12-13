@@ -84,7 +84,7 @@ public sealed partial class WorldPopulation {
 
     // A broadphase pair within its speculative margin: the correction's direction is the contact normal, and the depth
     // is the signed overlap (negative is a gap the step may close).
-    private readonly record struct RigidPairHit(int Left, int Right, FixedVector3 Correction, FixedQ4816 Depth);
+    private readonly record struct RigidPairHit(int Left, int Right, FixedVector3 Correction, FixedQ4816 Depth, FixedQ4816 Margin);
 
     /// <summary>Describes the rigid solver's current census and last-tick work — the <c>world.budget</c> cost-sheet
     /// segment: rigid body count, resting and sleeping counts, the bodies, manifolds and contact points the last step
@@ -211,34 +211,93 @@ public sealed partial class WorldPopulation {
             m_rigidCandidates.Clear();
 
             var (owner, partner) = WorldRigidContacts.Owner(left: hit.Left, leftRigid: left.IsRigid, right: hit.Right, rightRigid: right.IsRigid);
+            var ownerBody = m_entries[owner].Body!;
+            var partnerBody = m_entries[partner].Body!;
+            var ownerVolumes = ownerBody.ScaledColliderVolumes();
+            var partnerVolumes = partnerBody.ScaledColliderVolumes();
+            var ownerIsA = WorldRigidContacts.OwnerIsA(partnerRigid: partnerBody.IsRigid);
 
-            if (WorldRigidContacts.OwnerIsA(partnerRigid: m_entries[partner].Body!.IsRigid)) {
-                // The owner is the pair's A side; the normal runs from right to left.
-                _ = FixedRigidContacts.AppendPair(
-                    a: m_entries[owner].Body!.RigidContactShape(id: owner),
-                    b: m_entries[partner].Body!.RigidContactShape(id: partner),
-                    candidates: m_rigidCandidates,
-                    clipMargin: RigidPairClipMargin,
-                    depth: depth,
-                    normal: ((owner == hit.Right) ? normal : -normal),
-                    sourceId: 0
-                );
+            if ((ownerVolumes.Length == 1) && (partnerVolumes.Length == 1)) {
+                if (ownerIsA) {
+                    // The owner is the pair's A side; the normal runs from right to left.
+                    _ = FixedRigidContacts.AppendPair(
+                        a: ownerBody.RigidContactShape(id: owner),
+                        b: partnerBody.RigidContactShape(id: partner),
+                        candidates: m_rigidCandidates,
+                        clipMargin: RigidPairClipMargin,
+                        depth: depth,
+                        normal: ((owner == hit.Right) ? normal : -normal),
+                        sourceId: 0
+                    );
+                } else {
+                    // The owner is the pair's B side; the kit body is a static A side.
+                    _ = FixedRigidContacts.AppendWitness(
+                        aCenter: partnerBody.FixedPosition,
+                        aId: partner,
+                        b: ownerBody.RigidContactShape(id: owner),
+                        candidates: m_rigidCandidates,
+                        depth: depth,
+                        normal: ((owner == hit.Left) ? normal : -normal),
+                        sourceId: 0
+                    );
+                }
             } else {
-                // The owner is the pair's B side; the kit body is a static A side.
-                _ = FixedRigidContacts.AppendWitness(
-                    aCenter: m_entries[partner].Body!.FixedPosition,
-                    aId: partner,
-                    b: m_entries[owner].Body!.RigidContactShape(id: owner),
-                    candidates: m_rigidCandidates,
-                    depth: depth,
-                    normal: ((owner == hit.Left) ? normal : -normal),
-                    sourceId: 0
-                );
+                for (var va = 0; (va < ownerVolumes.Length); va++) {
+                    for (var vb = 0; (vb < partnerVolumes.Length); vb++) {
+                        if (!FixedDynamicBodyContacts.TryVolumeCorrection(
+                            leftPosition: ownerBody.FixedPosition,
+                            leftOrientation: ownerBody.FixedOrientation,
+                            left: in ownerVolumes[va],
+                            rightPosition: partnerBody.FixedPosition,
+                            rightOrientation: partnerBody.FixedOrientation,
+                            right: in partnerVolumes[vb],
+                            tieBreaker: (((hit.Left ^ hit.Right) ^ (va * 17)) ^ (vb * 31)),
+                            margin: hit.Margin,
+                            correction: out var volCorrection
+                        )) {
+                            continue;
+                        }
+
+                        var volNormal = volCorrection.Normalize();
+
+                        if (volNormal == FixedVector3.Zero) {
+                            continue;
+                        }
+
+                        var volDepth = (volCorrection.Length - hit.Margin);
+                        var pairSourceId = ((va << 4) | vb);
+                        var featureOffset = (pairSourceId << 6);
+
+                        if (ownerIsA) {
+                            _ = FixedRigidContacts.AppendPair(
+                                a: ownerBody.RigidContactShape(id: owner, volumeIndex: va),
+                                b: partnerBody.RigidContactShape(id: partner, volumeIndex: vb),
+                                candidates: m_rigidCandidates,
+                                clipMargin: RigidPairClipMargin,
+                                depth: volDepth,
+                                featureOffset: featureOffset,
+                                normal: -volNormal,
+                                sourceId: pairSourceId
+                            );
+                        } else {
+                            _ = FixedRigidContacts.AppendWitness(
+                                aCenter: partnerBody.FixedPosition,
+                                aId: partner,
+                                b: ownerBody.RigidContactShape(id: owner, volumeIndex: va),
+                                candidates: m_rigidCandidates,
+                                depth: volDepth,
+                                featureOffset: featureOffset,
+                                normal: volNormal,
+                                sourceId: pairSourceId
+                            );
+                        }
+                    }
+                }
+
+                TrimRigidCandidates(candidates: m_rigidCandidates, limit: FixedPairManifoldSlotTable.Capacity);
             }
 
-            var ownerBody = m_entries[owner].Body!;
-
-            if (!ownerBody.RigidStepPrepared && !m_entries[partner].Body!.RigidStepPrepared) {
+            if (!ownerBody.RigidStepPrepared && !partnerBody.RigidStepPrepared) {
                 continue;
             }
 
@@ -671,5 +730,41 @@ public sealed partial class WorldPopulation {
                 : 0L)));
 
         return FixedQ4816.FromRawBits(value: averageRaw);
+    }
+
+    private static void TrimRigidCandidates(List<FixedTwoBodyContact> candidates, int limit) {
+        if (candidates.Count <= limit) {
+            return;
+        }
+
+        for (var i = 1; (i < candidates.Count); i++) {
+            var current = candidates[i];
+            var j = (i - 1);
+
+            while ((j >= 0) && (CompareCandidate(left: candidates[j], right: current) > 0)) {
+                candidates[(j + 1)] = candidates[j];
+                j--;
+            }
+
+            candidates[(j + 1)] = current;
+        }
+
+        candidates.RemoveRange(index: limit, count: (candidates.Count - limit));
+
+        static int CompareCandidate(in FixedTwoBodyContact left, in FixedTwoBodyContact right) {
+            var order = left.Separation.Value.CompareTo(value: right.Separation.Value);
+
+            if (order != 0) {
+                return order;
+            }
+
+            order = left.SourceId.CompareTo(value: right.SourceId);
+
+            if (order != 0) {
+                return order;
+            }
+
+            return left.FeatureId.CompareTo(value: right.FeatureId);
+        }
     }
 }

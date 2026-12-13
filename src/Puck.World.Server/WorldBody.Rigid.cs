@@ -56,7 +56,9 @@ public readonly record struct RigidContactPolicy(
 /// walkable or non-walkable channel for a sweep probe.</param>
 /// <param name="Normal">The unit surface normal, toward the body.</param>
 /// <param name="Separation">The deepest support point's gap at the step's start; negative overlaps.</param>
-internal readonly record struct RigidSurface(int SourceId, FixedVector3 Normal, FixedQ4816 Separation);
+/// <param name="VolumeIndex">The body collider volume index this surface came from, or <c>-1</c> for a whole-body sweep
+/// plane.</param>
+internal readonly record struct RigidSurface(int SourceId, FixedVector3 Normal, FixedQ4816 Separation, int VolumeIndex = 0);
 /// <summary>What one rigid body's contact generation found this step: the static surfaces within the step's reach, and
 /// the root the step predicted (for a sweep probe, the root it certified the predicted motion to): a solved motion that
 /// departs from it far enough is re-certified by a guard sweep.</summary>
@@ -71,7 +73,7 @@ public sealed partial class WorldBody {
     [NotSection(NotSectionKind.Derived)]
     private FixedRigidBody? m_rigidHandle;
     [NotSection(NotSectionKind.Scratch)]
-    private readonly FixedBodyColliderVolume[] m_staticContactVolume = new FixedBodyColliderVolume[1];
+    private readonly FixedBodyColliderVolume[] m_staticContactVolume = new FixedBodyColliderVolume[WorldCollider.MaxVolumes];
     // The step the rigid solve is preparing: its engine ticks (zero when no step is prepared) and the body's state at its
     // start, which a refused sweep restores.
     [NotSection(NotSectionKind.Scratch)]
@@ -224,6 +226,21 @@ public sealed partial class WorldBody {
         ),
             InverseInertiaZZ = ScaleRaw(
             raw: rigid.InverseInertiaZZ,
+            fractionBits: FixedWorldRigid.Scales.InverseInertia,
+            factorRaw: inverseScaleFifth
+        ),
+            InverseInertiaXY = ScaleSignedRaw(
+            raw: rigid.InverseInertiaXY,
+            fractionBits: FixedWorldRigid.Scales.InverseInertia,
+            factorRaw: inverseScaleFifth
+        ),
+            InverseInertiaXZ = ScaleSignedRaw(
+            raw: rigid.InverseInertiaXZ,
+            fractionBits: FixedWorldRigid.Scales.InverseInertia,
+            factorRaw: inverseScaleFifth
+        ),
+            InverseInertiaYZ = ScaleSignedRaw(
+            raw: rigid.InverseInertiaYZ,
             fractionBits: FixedWorldRigid.Scales.InverseInertia,
             factorRaw: inverseScaleFifth
         ),
@@ -449,6 +466,9 @@ public sealed partial class WorldBody {
             handle.InverseInertiaXX = 0L;
             handle.InverseInertiaYY = 0L;
             handle.InverseInertiaZZ = 0L;
+            handle.InverseInertiaXY = 0L;
+            handle.InverseInertiaXZ = 0L;
+            handle.InverseInertiaYZ = 0L;
         } else if ((Motion.CarriedBy < 0) && (m_rigid is { } rigid)) {
             var scaledRigid = ScaleRigid(rigid: rigid);
 
@@ -459,6 +479,9 @@ public sealed partial class WorldBody {
             handle.InverseInertiaXX = ScaleRaw(scaledRigid.InverseInertiaXX, FixedWorldRigid.Scales.InverseInertia, ratio.Value, FixedQ4816.FractionBitCount);
             handle.InverseInertiaYY = ScaleRaw(scaledRigid.InverseInertiaYY, FixedWorldRigid.Scales.InverseInertia, ratio.Value, FixedQ4816.FractionBitCount);
             handle.InverseInertiaZZ = ScaleRaw(scaledRigid.InverseInertiaZZ, FixedWorldRigid.Scales.InverseInertia, ratio.Value, FixedQ4816.FractionBitCount);
+            handle.InverseInertiaXY = ScaleSignedRaw(scaledRigid.InverseInertiaXY, FixedWorldRigid.Scales.InverseInertia, ratio.Value, FixedQ4816.FractionBitCount);
+            handle.InverseInertiaXZ = ScaleSignedRaw(scaledRigid.InverseInertiaXZ, FixedWorldRigid.Scales.InverseInertia, ratio.Value, FixedQ4816.FractionBitCount);
+            handle.InverseInertiaYZ = ScaleSignedRaw(scaledRigid.InverseInertiaYZ, FixedWorldRigid.Scales.InverseInertia, ratio.Value, FixedQ4816.FractionBitCount);
         } else {
             handle.LinearVelocity = ApproximateWorldVelocity() * LocalTimeRate;
             handle.AngularVelocity = FixedVector3.Zero;
@@ -466,11 +489,11 @@ public sealed partial class WorldBody {
             handle.InverseInertiaXX = 0L;
             handle.InverseInertiaYY = 0L;
             handle.InverseInertiaZZ = 0L;
+            handle.InverseInertiaXY = 0L;
+            handle.InverseInertiaXZ = 0L;
+            handle.InverseInertiaYZ = 0L;
         }
 
-        handle.InverseInertiaXY = 0L;
-        handle.InverseInertiaXZ = 0L;
-        handle.InverseInertiaYZ = 0L;
         if (!handle.IsDynamic) { handle.ResetStepAccumulators(); }
 
         return handle;
@@ -481,6 +504,20 @@ public sealed partial class WorldBody {
         FusedArithmetic.TryMixedScaleProduct(raw, fractionBits, factorRaw, factorBits, fractionBits, out var scaled)
             ? scaled : RepresentableInverseCeiling;
 
+    private static long ScaleSignedRaw(long raw, int fractionBits, long factorRaw, int factorBits = InverseFractionBits) {
+        if ((raw == 0L) || (factorRaw == (1L << factorBits))) {
+            return raw;
+        }
+
+        var negative = (raw < 0L);
+        var absRaw = (negative ? ((raw == long.MinValue) ? long.MaxValue : -raw) : raw);
+        var absScaled = (FusedArithmetic.TryMixedScaleProduct(absRaw, fractionBits, factorRaw, factorBits, fractionBits, out var scaled)
+            ? scaled
+            : RepresentableInverseCeiling);
+
+        return (negative ? -absScaled : absScaled);
+    }
+
     // The saturation ceiling ScaleRigid's InverseMass/InverseInertia scaling falls back to when the correctly
     // rounded Scale⁻³/Scale⁻⁵ product overflows the signed 64-bit raw — long.MaxValue right-shifted 8 leaves two
     // such raws (the largest sum any solver path adds, InverseMassRaw plus one angular term) eight bits of headroom
@@ -488,16 +525,6 @@ public sealed partial class WorldBody {
     // overflow-checked sum rather than wrapping past it.
     private const long RepresentableInverseCeiling = (long.MaxValue >> 8);
 
-    /// <summary>Gets this rigid body's own collider volume, scaled for its live <see cref="Scale"/>, in body-root-local
-    /// axes — the single volume a rigid kit's facet requires (<see cref="Puck.World.FixedWorldRigid.TryCompile"/>). A
-    /// default (zero-sphere) volume for a locomotion kit — never read there, callers gate on <see cref="IsRigid"/>.</summary>
-    internal FixedBodyColliderVolume RigidWitnessVolume() {
-        if (m_collider is not { Volumes.Length: > 0 }) {
-            return default;
-        }
-
-        return ScaledColliderVolumes()[0];
-    }
     /// <summary>Gets the volumes this body meets static surfaces with. A rigid body's is its own volume inset by the
     /// world's contact skin (<see cref="FixedBodyColliderVolume.Inset"/>): every static query keeps the skin between a
     /// volume and a surface, so the inset volume rests the body's drawn surface on the floor where its full volume would
@@ -506,24 +533,33 @@ public sealed partial class WorldBody {
     /// makes (its probe, its guard sweep, a carried follow, the penetration check a release asks) asks with these, so all
     /// of them agree on where its surface lies.</summary>
     /// <returns>The volumes, valid until the next call on this body.</returns>
+    internal int RigidVolumeCount => (m_collider?.Volumes.Length ?? 0);
+
     internal ReadOnlySpan<FixedBodyColliderVolume> StaticContactVolumes() {
         if (!IsRigid || (m_collider is not { Volumes.Length: > 0 })) {
             return ScaledColliderVolumes();
         }
 
-        m_staticContactVolume[0] = RigidWitnessVolume().Inset(depth: Configuration.ContactSkin);
+        var volumes = ScaledColliderVolumes();
+        var count = volumes.Length;
+        var depth = Configuration.ContactSkin;
 
-        return m_staticContactVolume;
+        for (var i = 0; (i < count); i++) {
+            m_staticContactVolume[i] = volumes[i].Inset(depth: depth);
+        }
+
+        return m_staticContactVolume.AsSpan(start: 0, length: count);
     }
     /// <summary>Gets this rigid body's pose and collider as the rigid contact generators read them.</summary>
     /// <param name="id">The id the candidates name the body by: its population index.</param>
+    /// <param name="volumeIndex">The volume index on the body's scaled collider.</param>
     /// <returns>The contact shape.</returns>
-    internal FixedRigidContactShape RigidContactShape(int id) => new(
+    internal FixedRigidContactShape RigidContactShape(int id, int volumeIndex = 0) => new(
         CenterOffset: RigidCenterOffset,
         Id: id,
         Orientation: PoseSection.Orientation,
         Root: PoseSection.Position,
-        Volume: RigidWitnessVolume()
+        Volume: ScaledColliderVolumes()[volumeIndex]
     );
 
     private static FixedQ4816 StepSeconds(ulong stepTicks) =>
@@ -606,8 +642,11 @@ public sealed partial class WorldBody {
             inverseInertiaXX: rigid.InverseInertiaXX,
             inverseInertiaYY: rigid.InverseInertiaYY,
             inverseInertiaZZ: rigid.InverseInertiaZZ,
-            orientation: PoseSection.Orientation,
-            stepSeconds: seconds
+            stepSeconds: seconds,
+            inverseInertiaXY: rigid.InverseInertiaXY,
+            inverseInertiaXZ: rigid.InverseInertiaXZ,
+            inverseInertiaYZ: rigid.InverseInertiaYZ,
+            orientation: PoseSection.Orientation
         )) {
             case GyroscopicStepOutcome.Applied:
                 MotionEdit.RigidAngularVelocity = gyroscopicVelocity;
@@ -680,29 +719,138 @@ public sealed partial class WorldBody {
         }
 
         Span<FixedSurfaceContact> found = stackalloc FixedSurfaceContact[16];
-        // The probe asks with the volume the body meets static surfaces with, as the guard sweep does.
-        var volume = StaticContactVolumes()[0];
+        var staticVolumes = StaticContactVolumes();
         var travel = ContactTravel(stepTicks: m_rigidStepTicks);
-        // The per-surface query states each surface as a plane through its nearest feature at the start pose. Over a
-        // move longer than the reach that plane parts from the real surface: a body falling past a table's edge meets
-        // the plane through the edge's slanted normal and is knocked over by a surface it never touches. A body that
-        // can move that far is certified by one sweep of its predicted motion instead, which pushes only what it
-        // actually meets.
-        var collected = ((travel <= reach)
-            ? field.CollectContacts(
-                destination: found,
-                margin: (travel + reach),
-                orientation: in PoseSection.Orientation,
-                position: in root,
-                scratch: ContactScratch,
-                volume: in volume
-            )
-            : -1);
 
-        if (collected >= 0) {
+        if (staticVolumes.Length == 1) {
+            var volume = staticVolumes[0];
+            // The per-surface query states each surface as a plane through its nearest feature at the start pose. Over a
+            // move longer than the reach that plane parts from the real surface: a body falling past a table's edge meets
+            // the plane through the edge's slanted normal and is knocked over by a surface it never touches. A body that
+            // can move that far is certified by one sweep of its predicted motion instead, which pushes only what it
+            // actually meets.
+            var collected = ((travel <= reach)
+                ? field.CollectContacts(
+                    destination: found,
+                    margin: (travel + reach),
+                    orientation: in PoseSection.Orientation,
+                    position: in root,
+                    scratch: ContactScratch,
+                    volume: in volume
+                )
+                : -1);
+
+            if (collected >= 0) {
+                var count = MergeVolumeSurfaces(field: field, found: found[..collected], surfaces: surfaces, volumeIndex: 0);
+
+                DiagnosticSupport = field.SupportWitness(contacts: found[..collected], orientation: in PoseSection.Orientation, position: in root,
+                    scratch: ContactScratch, up: FixedVector3.UnitY, volume: in volume);
+
+                return new RigidSurfaceProbe(Count: count, Refused: false, ResolvedRoot: resolved);
+            }
+        } else if (travel <= reach) {
+            var totalCount = 0;
+            var fellBack = false;
+
+            DiagnosticSupport = null;
+
+            for (var v = 0; (v < staticVolumes.Length); v++) {
+                ref readonly var volume = ref staticVolumes[v];
+                var collected = field.CollectContacts(
+                    destination: found,
+                    margin: (travel + reach),
+                    orientation: in PoseSection.Orientation,
+                    position: in root,
+                    scratch: ContactScratch,
+                    volume: in volume
+                );
+
+                if (collected < 0) {
+                    fellBack = true;
+                    break;
+                }
+
+                if (collected == 0) {
+                    continue;
+                }
+
+                totalCount += MergeVolumeSurfaces(
+                    field: field,
+                    found: found[..collected],
+                    surfaces: surfaces.Slice(start: totalCount, length: MaximumRigidSurfaces),
+                    volumeIndex: v
+                );
+
+                DiagnosticSupport ??= field.SupportWitness(
+                    contacts: found[..collected],
+                    orientation: in PoseSection.Orientation,
+                    position: in root,
+                    scratch: ContactScratch,
+                    up: FixedVector3.UnitY,
+                    volume: in volume
+                );
+            }
+
+            if (!fellBack) {
+                return new RigidSurfaceProbe(Count: totalCount, Refused: false, ResolvedRoot: resolved);
+            }
+        }
+
+        var resolution = SweepContact(
+            field: field,
+            orientation: in PoseSection.Orientation,
+            position: ref resolved,
+            previousPosition: in root,
+            up: FixedVector3.UnitY,
+            velocity: ref velocity,
+            volumes: staticVolumes
+        );
+
+        if (resolution.Refusal != ContactRefusal.None) {
+            NoteSweepRefusal(refusal: resolution.Refusal);
+            RestoreRigidStart();
+
+            return new RigidSurfaceProbe(Count: 0, Refused: true, ResolvedRoot: root);
+        }
+
+        var written = 0;
+        var sweepVolumeIndex = ((staticVolumes.Length == 1) ? 0 : -1);
+
+        if (resolution.Grounded) {
+            // A grounded resolution with no normal comes only from a cross-authority merge; +Y is the up the sweep assumed.
+            var normal = ((resolution.GroundNormal != FixedVector3.Zero) ? resolution.GroundNormal : FixedVector3.UnitY);
+
+            surfaces[written++] = new RigidSurface(Normal: normal, Separation: FixedVector3.Dot(left: (root - resolved), right: normal),
+                SourceId: WorldRigidContacts.GroundSource, VolumeIndex: sweepVolumeIndex);
+        }
+
+        if (resolution.ObstructionNormal != FixedVector3.Zero) {
+            surfaces[written++] = new RigidSurface(Normal: resolution.ObstructionNormal,
+                Separation: FixedVector3.Dot(left: (root - resolved), right: resolution.ObstructionNormal), SourceId: WorldRigidContacts.ObstructionSource, VolumeIndex: sweepVolumeIndex);
+        }
+
+        // A sweep that held the predicted motion back without naming a surface (it proved neither contact nor clearance
+        // there) still stopped the body: the push it applied is the surface the step meets.
+        if (
+            (written == 0) &&
+            FixedVector3.TrySubtract(difference: out var held, left: resolved, right: predicted) &&
+            (held != FixedVector3.Zero)
+        ) {
+            var normal = held.Normalize();
+
+            surfaces[written++] = new RigidSurface(Normal: normal, Separation: FixedVector3.Dot(left: (root - resolved), right: normal),
+                SourceId: WorldRigidContacts.GroundSource, VolumeIndex: sweepVolumeIndex);
+        }
+
+        // A rigid body has no flat foot: only walkable support is its.
+        DiagnosticSupport = ((resolution.Support is { Walkable: true } walkable) ? walkable : null);
+
+        return new RigidSurfaceProbe(Count: written, Refused: false, ResolvedRoot: resolved);
+
+        static int MergeVolumeSurfaces(IContactField field, ReadOnlySpan<FixedSurfaceContact> found, Span<RigidSurface> surfaces, int volumeIndex) {
             var count = 0;
 
-            foreach (var contact in found[..collected]) {
+            foreach (var contact in found) {
                 // The surface's identity, which stands while the surface does: a slot keeps its warm start across a
                 // rebuild of the field that moved only other rows' colliders.
                 var sourceId = field.SurfaceIdentity(contact: in contact);
@@ -711,7 +859,7 @@ public sealed partial class WorldBody {
                 for (var index = 0; (index < count); index++) {
                     if (FixedVector3.Dot(left: surfaces[index].Normal, right: contact.Normal) >= RigidSurfaceAgreement) {
                         if (contact.Separation < surfaces[index].Separation) {
-                            surfaces[index] = new RigidSurface(Normal: contact.Normal, Separation: contact.Separation, SourceId: sourceId);
+                            surfaces[index] = new RigidSurface(Normal: contact.Normal, Separation: contact.Separation, SourceId: sourceId, VolumeIndex: volumeIndex);
                         }
 
                         merged = true;
@@ -724,7 +872,7 @@ public sealed partial class WorldBody {
                 }
 
                 if (count < MaximumRigidSurfaces) {
-                    surfaces[count++] = new RigidSurface(Normal: contact.Normal, Separation: contact.Separation, SourceId: sourceId);
+                    surfaces[count++] = new RigidSurface(Normal: contact.Normal, Separation: contact.Separation, SourceId: sourceId, VolumeIndex: volumeIndex);
 
                     continue;
                 }
@@ -739,65 +887,12 @@ public sealed partial class WorldBody {
                 }
 
                 if (contact.Separation < surfaces[shallowest].Separation) {
-                    surfaces[shallowest] = new RigidSurface(Normal: contact.Normal, Separation: contact.Separation, SourceId: sourceId);
+                    surfaces[shallowest] = new RigidSurface(Normal: contact.Normal, Separation: contact.Separation, SourceId: sourceId, VolumeIndex: volumeIndex);
                 }
             }
 
-            DiagnosticSupport = field.SupportWitness(contacts: found[..collected], orientation: in PoseSection.Orientation, position: in root,
-                scratch: ContactScratch, up: FixedVector3.UnitY, volume: in volume);
-
-            return new RigidSurfaceProbe(Count: count, Refused: false, ResolvedRoot: resolved);
+            return count;
         }
-
-        var resolution = SweepContact(
-            field: field,
-            orientation: in PoseSection.Orientation,
-            position: ref resolved,
-            previousPosition: in root,
-            up: FixedVector3.UnitY,
-            velocity: ref velocity,
-            volumes: StaticContactVolumes()
-        );
-
-        if (resolution.Refusal != ContactRefusal.None) {
-            NoteSweepRefusal(refusal: resolution.Refusal);
-            RestoreRigidStart();
-
-            return new RigidSurfaceProbe(Count: 0, Refused: true, ResolvedRoot: root);
-        }
-
-        var written = 0;
-
-        if (resolution.Grounded) {
-            // A grounded resolution with no normal comes only from a cross-authority merge; +Y is the up the sweep assumed.
-            var normal = ((resolution.GroundNormal != FixedVector3.Zero) ? resolution.GroundNormal : FixedVector3.UnitY);
-
-            surfaces[written++] = new RigidSurface(Normal: normal, Separation: FixedVector3.Dot(left: (root - resolved), right: normal),
-                SourceId: WorldRigidContacts.GroundSource);
-        }
-
-        if (resolution.ObstructionNormal != FixedVector3.Zero) {
-            surfaces[written++] = new RigidSurface(Normal: resolution.ObstructionNormal,
-                Separation: FixedVector3.Dot(left: (root - resolved), right: resolution.ObstructionNormal), SourceId: WorldRigidContacts.ObstructionSource);
-        }
-
-        // A sweep that held the predicted motion back without naming a surface (it proved neither contact nor clearance
-        // there) still stopped the body: the push it applied is the surface the step meets.
-        if (
-            (written == 0) &&
-            FixedVector3.TrySubtract(difference: out var held, left: resolved, right: predicted) &&
-            (held != FixedVector3.Zero)
-        ) {
-            var normal = held.Normalize();
-
-            surfaces[written++] = new RigidSurface(Normal: normal, Separation: FixedVector3.Dot(left: (root - resolved), right: normal),
-                SourceId: WorldRigidContacts.GroundSource);
-        }
-
-        // A rigid body has no flat foot: only walkable support is its.
-        DiagnosticSupport = ((resolution.Support is { Walkable: true } walkable) ? walkable : null);
-
-        return new RigidSurfaceProbe(Count: written, Refused: false, ResolvedRoot: resolved);
     }
     /// <summary>Gets this body's solver view for the step: a dynamic view of a prepared, unrefused rigid body carrying the
     /// step's acceleration, and a static one (which pushes with its velocity and is never pushed) for a refused or

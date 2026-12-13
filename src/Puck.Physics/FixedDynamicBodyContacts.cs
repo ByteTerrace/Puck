@@ -7,7 +7,9 @@ namespace Puck.Physics;
 public static class FixedDynamicBodyContacts {
     private static bool IsSupported(FixedBodyColliderKind kind) =>
         (kind is FixedBodyColliderKind.Sphere or FixedBodyColliderKind.Capsule or FixedBodyColliderKind.Box or FixedBodyColliderKind.Ellipsoid or FixedBodyColliderKind.Polyhedron);
-    private static bool TryVolumeCorrection(
+    /// <summary>Computes the shortest separating correction vector moving <paramref name="left"/> out of
+    /// <paramref name="right"/> (including <paramref name="margin"/>), if any overlap exists.</summary>
+    public static bool TryVolumeCorrection(
         FixedVector3 leftPosition,
         FixedQuaternion leftOrientation,
         in FixedBodyColliderVolume left,

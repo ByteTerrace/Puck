@@ -82,7 +82,7 @@ public sealed partial class WorldPopulation {
         // The run of the roster the partition holds: ordinals [Start, Start + Count).
         public int Start;
         public int Count;
-        public readonly RigidSurface[] Surfaces = new RigidSurface[WorldBody.MaximumRigidSurfaces];
+        public readonly RigidSurface[] Surfaces = new RigidSurface[WorldCollider.MaxVolumes * WorldBody.MaximumRigidSurfaces];
         public readonly List<FixedTwoBodyContact> Candidates = [];
         public readonly RigidSurfaceProbe[] Probes = new RigidSurfaceProbe[RigidPartitionSlots];
         // Each body's surface manifold, and whether its probe produced the candidates of one.
@@ -201,6 +201,8 @@ public sealed partial class WorldPopulation {
     // The probe phase of one partition: each body's surface contacts, and its surface manifold when it has any.
     private void ProbeRigidPartition(RigidPartition partition) {
         var candidates = partition.Candidates;
+        Span<FixedVector3> sweepAnchors = stackalloc FixedVector3[FixedRigidWitness.MaximumSupportPoints];
+        Span<int> sweepFeatures = stackalloc int[FixedRigidWitness.MaximumSupportPoints];
 
         for (var member = 0; (member < partition.Count); member++) {
             var index = m_rigidRoster[(partition.Start + member)];
@@ -219,12 +221,90 @@ public sealed partial class WorldPopulation {
                 }
                 candidates.Clear();
 
-                var shape = body.RigidContactShape(id: index);
+                var volumeCount = body.RigidVolumeCount;
 
-                for (var surface = 0; (surface < probe.Count); surface++) {
-                    _ = FixedRigidContacts.AppendSurface(body: in shape, candidates: candidates, normal: partition.Surfaces[surface].Normal,
-                        separation: partition.Surfaces[surface].Separation, sourceId: partition.Surfaces[surface].SourceId, surfaceId: WorldRigidContacts.Surface);
+                if (volumeCount <= 1) {
+                    var shape = body.RigidContactShape(id: index);
+
+                    for (var surface = 0; (surface < probe.Count); surface++) {
+                        _ = FixedRigidContacts.AppendSurface(body: in shape, candidates: candidates, normal: partition.Surfaces[surface].Normal,
+                            separation: partition.Surfaces[surface].Separation, sourceId: partition.Surfaces[surface].SourceId, surfaceId: WorldRigidContacts.Surface);
+                    }
+                } else {
+                    for (var surface = 0; (surface < probe.Count); surface++) {
+                        ref readonly var s = ref partition.Surfaces[surface];
+
+                        if (s.VolumeIndex >= 0) {
+                            var shape = body.RigidContactShape(id: index, volumeIndex: s.VolumeIndex);
+                            var sourceId = ((s.VolumeIndex == 0) ? s.SourceId : (s.SourceId ^ ((s.VolumeIndex + 1) * 0x10000)));
+
+                            _ = FixedRigidContacts.AppendSurface(
+                                body: in shape,
+                                candidates: candidates,
+                                featureOffset: (s.VolumeIndex * 64),
+                                normal: s.Normal,
+                                separation: s.Separation,
+                                sourceId: sourceId,
+                                surfaceId: WorldRigidContacts.Surface
+                            );
+                        } else {
+                            // Whole-body swept plane: rebase every volume's anchors against the deepest point of the whole compound body.
+                            var bodyDeepest = FixedQ4816.MaxValue;
+                            var offset = body.RigidCenterOffset;
+                            var orientation = body.FixedOrientation;
+
+                            for (var v = 0; (v < volumeCount); v++) {
+                                var shape = body.RigidContactShape(id: index, volumeIndex: v);
+                                var count = FixedRigidWitness.SupportManifold(
+                                    anchors: sweepAnchors,
+                                    centerOffset: offset,
+                                    features: sweepFeatures,
+                                    normal: s.Normal,
+                                    orientation: orientation,
+                                    volume: shape.Volume
+                                );
+                                var radiusB = FixedRigidWitness.CoreRadius(volume: shape.Volume);
+
+                                for (var pt = 0; (pt < count); pt++) {
+                                    bodyDeepest = FixedQ4816.Min(x: bodyDeepest, y: (FixedVector3.Dot(left: sweepAnchors[pt], right: s.Normal) - radiusB));
+                                }
+                            }
+
+                            for (var v = 0; (v < volumeCount); v++) {
+                                var shape = body.RigidContactShape(id: index, volumeIndex: v);
+                                var count = FixedRigidWitness.SupportManifold(
+                                    anchors: sweepAnchors,
+                                    centerOffset: offset,
+                                    features: sweepFeatures,
+                                    normal: s.Normal,
+                                    orientation: orientation,
+                                    volume: shape.Volume
+                                );
+                                var radiusB = FixedRigidWitness.CoreRadius(volume: shape.Volume);
+                                var sourceId = ((v == 0) ? s.SourceId : (s.SourceId ^ ((v + 1) * 0x10000)));
+                                var featureOffset = (v * 64);
+
+                                for (var pt = 0; (pt < count); pt++) {
+                                    candidates.Add(item: new FixedTwoBodyContact(
+                                        AnchorA: FixedVector3.Zero,
+                                        AnchorB: sweepAnchors[pt],
+                                        BodyIdA: WorldRigidContacts.Surface,
+                                        BodyIdB: index,
+                                        FeatureId: (sweepFeatures[pt] + featureOffset),
+                                        Normal: s.Normal,
+                                        Separation: (s.Separation + ((FixedVector3.Dot(left: sweepAnchors[pt], right: s.Normal) - radiusB) - bodyDeepest)),
+                                        SourceId: sourceId,
+                                        RadiusA: FixedQ4816.Zero,
+                                        RadiusB: radiusB
+                                    ));
+                                }
+                            }
+                        }
+                    }
+
+                    TrimRigidCandidates(candidates: candidates, limit: FixedPairManifoldSlotTable.Capacity);
                 }
+
                 if (candidates.Count == 0) {
                     continue;
                 }

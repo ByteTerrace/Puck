@@ -729,6 +729,8 @@ caller-supplied; nothing here derives one from a document.
 
 ### The rigid solver
 
+Compound rigid bodies are supported with 1 to `WorldCollider.MaxVolumes` (16) convex volumes (`WorldCollider.FromCreation`, including circular `SdfSolidPrimitive.Capsule` compilation alongside spheres, boxes, ellipsoids and uniformly scaled polyhedra): `FixedWorldRigid.TryCompile` rotates each volume's inertia tensor into the body frame, transfers it to the compound centre of mass by the parallel-axis theorem (overlapping volumes are summed independently and count twice without boolean subtraction), inverts the full symmetric 3x3 tensor (`InverseInertiaXX/YY/ZZ/XY/XZ/YZ`), and encloses every volume in `BoundingRadius`, while `FixedGyroscopicStep.Advance` integrates full symmetric 3x3 gyroscopic precession when any off-diagonal inverse moment is non-zero. Single-volume non-tilted bodies keep the diagonal fast path bit-identically.
+
 `FixedRigidWorld` is the one rigid contact solver, for the World and for any
 caller: a soft-step sequential-impulse solve over temporal substeps (integrate
 velocities, warm start, biased solve, integrate positions, unbiased relax; then
@@ -774,10 +776,15 @@ sphere, a capsule's cap, or a polyhedron whose `CoreRadius` floors edge rounding
 that core's centre (`FixedPairManifoldSlot.TrackedA`, `TrackedB`) rather than
 the material point at the contact, which rolling turns up off the surface: a
 rolling ball keeps its height and its load through the step. A rigid body
-meets static surfaces with its volume inset by the world's contact skin
+meets static surfaces with every volume inset by the world's contact skin
 (`FixedBodyColliderVolume.Inset`, `WorldBody.StaticContactVolumes`), so the skin
 every static query keeps puts its own surface, not a shell a skin out, on the
-floor; body pairs keep no skin and meet the full volume. A manifold's points
+floor; body pairs keep no skin and meet the full volume. Multi-volume bodies
+probe every inset volume against static surfaces (rebasing whole-body swept
+planes across all volumes) and narrow-phase dynamic volume pairs in deterministic
+order with volume indices folded into `SourceId` and `FeatureId` and in-place
+16-slot candidate trimming, while single-volume bodies execute the unindexed fast
+path. A manifold's points
 are solved together (each takes an equal share of what it asks for from the
 same velocities), and restitution likewise, so a flat impact never spins a body
 on visiting order; friction runs in the relax pass only, along two tangents

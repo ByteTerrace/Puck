@@ -121,6 +121,17 @@ public static partial class WorldDefinitionValidator {
             if (!FixedFieldContactSolver.VolumeCoreSweeps(volume: in volumes[index])) {
                 errors.Add(item: $"{path} volume {index} ({volumes[index].Kind}) has a radius or least half extent under the {FixedFieldContactSolver.MinimumColliderRadiusRaws} raws (2⁻¹⁵ units) a moving body's certified sweep needs for its core; widen it.");
             }
+            if (
+                (collider is WorldCollider.FromCreation) &&
+                (volumes[index].Kind == FixedBodyColliderKind.Capsule) &&
+                !FixedFieldContactSolver.CapsuleCoreFitsSweep(
+                    core: (volumes[index].Endpoint - volumes[index].Center),
+                    pieces: out _,
+                    radius: volumes[index].Radius
+                )
+            ) {
+                errors.Add(item: $"{path} volume {index} (Capsule) has a core too long for its radius, needing more than the {FixedFieldContactSolver.MaximumCapsuleSweepPieces} sweep pieces a moving body's certified sweep covers; shorten the capsule or widen its radius.");
+            }
         }
     }
 }

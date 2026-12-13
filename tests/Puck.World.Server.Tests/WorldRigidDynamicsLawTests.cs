@@ -255,6 +255,84 @@ public sealed class WorldRigidDynamicsLawTests {
             userMessage: $"{solid} (R=0.15, skin=0.02) rests {height:0.#####} m above the floor; its inradius is {inradius:0.#####} m.");
     }
 
+    private static WorldDefinition CompoundOnFloorDocument(string name, float mass, params ShapeDocument[] shapes) {
+        var source = FallingRigidBallDocument();
+        var creation = CreationCanonicalizer.Canonicalize(
+            document: new CreationDocument(Schema: CreationDocument.CurrentSchema, Name: name, Palette: null, Frames: null, Shapes: shapes),
+            source: name
+        );
+
+        return source with {
+            CollisionRaw = source.Collision with { ContactSkin = 0.002f },
+            CreationsRaw = [.. source.Creations, new WorldPrototype(Id: name, Document: creation.Document, HashRaw: creation.Hash)],
+            KitRowsRaw = [.. source.Kits.Select(selector: kit => kit with {
+                Collider = new WorldCollider.FromCreation(PrototypeId: name),
+                Rigid = kit.Rigid! with { Mass = mass, Restitution = 0.1f, Friction = 0.6f, RollingResistance = 0.002f },
+            })],
+        };
+    }
+
+    [Fact]
+    public void ADroppedDumbbellRestsOnBothSpheres() {
+        const float SphereRadius = 0.08f;
+        const float CapsuleRadius = 0.03f;
+        const float HalfSpan = 0.20f;
+        var horizontalZ = Quaternion.CreateFromAxisAngle(axis: Vector3.UnitZ, angle: (-MathF.PI / 2f));
+        var definition = CompoundOnFloorDocument(
+            name: "dumbbell",
+            mass: 2.0f,
+            new ShapeDocument(0, "left", SdfSolidPrimitive.Sphere, new Vector3(-HalfSpan, 0f, 0f), Quaternion.Identity, new Vector3(SphereRadius), 0, SdfBlendOp.Union, 0f, 0),
+            new ShapeDocument(1, "bar", SdfSolidPrimitive.Capsule, new Vector3(-HalfSpan, 0f, 0f), horizontalZ, new Vector3(CapsuleRadius, (HalfSpan * 4f), CapsuleRadius), 0, SdfBlendOp.Union, 0f, 0),
+            new ShapeDocument(2, "right", SdfSolidPrimitive.Sphere, new Vector3(HalfSpan, 0f, 0f), Quaternion.Identity, new Vector3(SphereRadius), 0, SdfBlendOp.Union, 0f, 0)
+        );
+        using var fixture = Fixtures.FreshServer(definition: definition);
+        var dumbbell = fixture.JoinSeat();
+
+        dumbbell.Pose(pitchRadians: 0f, rollRadians: 0.25f, x: 0f, y: 0.30f, yawRadians: 0.4f, z: 0f);
+        for (var tick = 0; ((tick < 2400) && !dumbbell.Resting); tick++) { fixture.Step(); }
+        Assert.True(condition: dumbbell.Resting, userMessage: $"position={dumbbell.FixedPosition} velocity={dumbbell.RigidVelocity} angular={dumbbell.RigidAngularVelocity}");
+
+        var leftSphereCenter = (dumbbell.FixedPosition + dumbbell.FixedOrientation.Rotate(vector: new FixedVector3(X: FixedQ4816.FromDouble(-HalfSpan), Y: FixedQ4816.Zero, Z: FixedQ4816.Zero)));
+        var rightSphereCenter = (dumbbell.FixedPosition + dumbbell.FixedOrientation.Rotate(vector: new FixedVector3(X: FixedQ4816.FromDouble(HalfSpan), Y: FixedQ4816.Zero, Z: FixedQ4816.Zero)));
+        var leftHeight = ((double)leftSphereCenter.Y - 0.1);
+        var rightHeight = ((double)rightSphereCenter.Y - 0.1);
+
+        Assert.InRange(actual: Math.Abs(value: (leftHeight - SphereRadius)), low: 0.0, high: 0.001);
+        Assert.InRange(actual: Math.Abs(value: (rightHeight - SphereRadius)), low: 0.0, high: 0.001);
+    }
+
+    [Fact]
+    public void AnOffDiagonalLShapeOfBoxesRestsOnItsBroadFace() {
+        var baseHalf = new Vector3(x: 0.30f, y: 0.05f, z: 0.25f);
+        var armHalf = new Vector3(x: 0.05f, y: 0.15f, z: 0.25f);
+        var definition = CompoundOnFloorDocument(
+            name: "l-box",
+            mass: 1.5f,
+            new ShapeDocument(0, "base", SdfSolidPrimitive.Box, Vector3.Zero, Quaternion.Identity, baseHalf, 0, SdfBlendOp.Union, 0f, 0),
+            new ShapeDocument(1, "arm", SdfSolidPrimitive.Box, new Vector3(0.25f, 0.20f, 0f), Quaternion.Identity, armHalf, 0, SdfBlendOp.Union, 0f, 0)
+        );
+
+        var compiled = FixedWorldRigid.Compile(
+            rigid: definition.Kits[0].Rigid!,
+            collider: FixedWorldCollider.Compile(collider: definition.Kits[0].Collider, creations: definition.Creations)!.Value
+        );
+
+        Assert.NotEqual(expected: 0L, actual: compiled.InverseInertiaXY);
+
+        using var fixture = Fixtures.FreshServer(definition: definition);
+        var body = fixture.JoinSeat();
+
+        body.Pose(pitchRadians: 0.1f, rollRadians: 0.15f, x: 0f, y: 0.25f, yawRadians: 0.2f, z: 0f);
+        for (var tick = 0; ((tick < 2400) && !body.Resting); tick++) { fixture.Step(); }
+        Assert.True(condition: body.Resting, userMessage: $"position={body.FixedPosition} velocity={body.RigidVelocity} angular={body.RigidAngularVelocity}");
+
+        var height = ((double)body.FixedPosition.Y - 0.1);
+        var localUp = body.FixedOrientation.Rotate(vector: FixedVector3.UnitY);
+
+        Assert.InRange(actual: Math.Abs(value: (height - baseHalf.Y)), low: 0.0, high: 0.0015);
+        Assert.True(condition: ((double)localUp.Y > 0.995), userMessage: $"L-shape did not rest flat on its base face: localUp={localUp}");
+    }
+
     [Fact]
     public void ATiltedLensTipsBeforeItRests() {
         using var fixture = Fixtures.FreshServer(definition: LensOnFloorDocument());

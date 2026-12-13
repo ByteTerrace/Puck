@@ -245,9 +245,8 @@ public static partial class WorldDefinitionValidator {
             errors: errors
         );
     }
-    // A rigid kit's mass properties derive from its own collider shape (WorldRigid.cs), so the collider it names must
-    // have exactly one compiled primitive with closed-form inertia — a compound creation is refused rather than
-    // silently approximated by its first primitive.
+    // A rigid kit's mass properties derive from its own collider volumes (WorldRigid.cs), so the collider must
+    // compile cleanly to 1..WorldCollider.MaxVolumes convex volumes with finite inertia.
     private static void ValidateRigid(WorldRigid? rigid, WorldCollider? collider, IReadOnlyList<WorldPrototype> creations,
         WorldBodyContactMode bodyContact, string path, List<string> errors) {
         if (rigid is null) {

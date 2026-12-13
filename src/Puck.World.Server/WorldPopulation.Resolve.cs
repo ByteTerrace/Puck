@@ -925,7 +925,7 @@ public sealed partial class WorldPopulation {
                         // The pair is a body contact of this tick's rigid step; its sleepers join the step.
                         if (left.PopulationSleeping) { WakeBodyIsland(index: leftIndex); }
                         if (right.PopulationSleeping) { WakeBodyIsland(index: rightIndex); }
-                        m_rigidPairHits.Add(item: new RigidPairHit(Correction: correction, Depth: depth, Left: leftIndex, Right: rightIndex));
+                        m_rigidPairHits.Add(item: new RigidPairHit(Correction: correction, Depth: depth, Left: leftIndex, Margin: margin, Right: rightIndex));
                     } else {
                         var (leftShare, rightShare) = SplitPairCorrection(
                             correction: correction,

@@ -386,6 +386,25 @@ public readonly struct FixedWorldCollider : IEquatable<FixedWorldCollider> {
                                     rounding: rounding,
                                     solid: ((byte)(copy.Shape.Polyhedron ?? SdfPolyhedron.Tetrahedron))
                                 ));
+                            } else if (copy.Shape.Type == SdfSolidPrimitive.Capsule) {
+                                var radii = (FixedVector3.FromVector3(value: SdfSolidGeometry.CapsuleRadii(scale: copy.Shape.Scale)) * copy.StampScale);
+
+                                if ((radii.X == radii.Z) && (radii.X > FixedQ4816.Zero)) {
+                                    var halfSegment = (FixedQ4816.FromDouble(value: SdfSolidGeometry.CapsuleHalfSegment(scaleY: copy.Shape.Scale.Y)) * copy.StampScale);
+                                    var axis = copy.Rotation.Rotate(vector: new FixedVector3(X: FixedQ4816.Zero, Y: halfSegment, Z: FixedQ4816.Zero));
+
+                                    volumes.Add(item: FixedBodyColliderVolume.Capsule(
+                                        lower: (copy.Center - axis),
+                                        upper: (copy.Center + axis),
+                                        radius: radii.X
+                                    ));
+                                } else {
+                                    volumes.Add(item: FixedBodyColliderVolume.Box(
+                                        center: copy.Center,
+                                        halfExtents: copy.LocalHalfExtents,
+                                        rotation: copy.Rotation
+                                    ));
+                                }
                             } else if ((copy.Shape.Type is SdfSolidPrimitive.Sphere or SdfSolidPrimitive.Ellipsoid) || ((copy.Shape.Type == SdfSolidPrimitive.Superellipsoid) &&
                                 (ShapeDocument.EffectiveExponent(exponent: copy.Shape.Exponent) == SdfProgramBuilder.MinSuperellipsoidExponent))) {
                                 volumes.Add(item: new FixedBodyColliderVolume(Kind: FixedBodyColliderKind.Ellipsoid,

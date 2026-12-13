@@ -31,9 +31,10 @@ public static class FixedRigidContacts {
     /// <param name="body">The body, the candidates' B side.</param>
     /// <param name="normal">The unit surface normal, pointing from the surface toward the body.</param>
     /// <param name="separation">The signed gap of the body's deepest support point; negative overlaps.</param>
+    /// <param name="featureOffset">Optional feature-id offset for compound volumes.</param>
     /// <returns>The number of candidates appended.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="candidates"/> is <see langword="null"/>.</exception>
-    public static int AppendSurface(List<FixedTwoBodyContact> candidates, int surfaceId, int sourceId, in FixedRigidContactShape body, FixedVector3 normal, FixedQ4816 separation) {
+    public static int AppendSurface(List<FixedTwoBodyContact> candidates, int surfaceId, int sourceId, in FixedRigidContactShape body, FixedVector3 normal, FixedQ4816 separation, int featureOffset = 0) {
         ArgumentNullException.ThrowIfNull(argument: candidates);
 
         Span<FixedVector3> anchors = stackalloc FixedVector3[FixedRigidWitness.MaximumSupportPoints];
@@ -58,7 +59,7 @@ public static class FixedRigidContacts {
                 AnchorB: anchors[point],
                 BodyIdA: surfaceId,
                 BodyIdB: body.Id,
-                FeatureId: features[point],
+                FeatureId: (features[point] + featureOffset),
                 Normal: normal,
                 Separation: (separation + (FixedVector3.Dot(left: anchors[point], right: normal) - deepest)),
                 SourceId: sourceId,
@@ -80,9 +81,10 @@ public static class FixedRigidContacts {
     /// <param name="normal">The unit contact normal, from <paramref name="a"/> toward <paramref name="b"/>.</param>
     /// <param name="depth">The signed overlap depth along the normal; negative is a gap.</param>
     /// <param name="clipMargin">The non-negative growth of the A box a face point is clamped onto.</param>
+    /// <param name="featureOffset">Optional feature-id offset for compound volume pairs.</param>
     /// <returns>The number of candidates appended.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="candidates"/> is <see langword="null"/>.</exception>
-    public static int AppendPair(List<FixedTwoBodyContact> candidates, int sourceId, in FixedRigidContactShape a, in FixedRigidContactShape b, FixedVector3 normal, FixedQ4816 depth, FixedQ4816 clipMargin) {
+    public static int AppendPair(List<FixedTwoBodyContact> candidates, int sourceId, in FixedRigidContactShape a, in FixedRigidContactShape b, FixedVector3 normal, FixedQ4816 depth, FixedQ4816 clipMargin, int featureOffset = 0) {
         ArgumentNullException.ThrowIfNull(argument: candidates);
 
         var centerA = a.Center;
@@ -121,7 +123,7 @@ public static class FixedRigidContacts {
                     AnchorB: (point - centerB),
                     BodyIdA: a.Id,
                     BodyIdB: b.Id,
-                    FeatureId: features[index],
+                    FeatureId: (features[index] + featureOffset),
                     Normal: normal,
                     Separation: (-depth + (FixedVector3.Dot(left: anchors[index], right: normal) - deepest)),
                     SourceId: sourceId,
@@ -145,7 +147,7 @@ public static class FixedRigidContacts {
         );
 
         AddWitness(aCenter: centerA, aId: a.Id, b: in b, candidates: candidates, depth: depth, normal: normal, sourceId: sourceId, witness: witness,
-            radiusA: FixedRigidWitness.CoreRadius(volume: a.Volume));
+            radiusA: FixedRigidWitness.CoreRadius(volume: a.Volume), featureOffset: featureOffset);
 
         return 1;
     }
@@ -159,25 +161,26 @@ public static class FixedRigidContacts {
     /// <param name="b">The body the normal points toward.</param>
     /// <param name="normal">The unit contact normal, from the A side toward <paramref name="b"/>.</param>
     /// <param name="depth">The signed overlap depth along the normal; negative is a gap.</param>
+    /// <param name="featureOffset">Optional feature-id offset for compound volume pairs.</param>
     /// <returns>The number of candidates appended: one.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="candidates"/> is <see langword="null"/>.</exception>
-    public static int AppendWitness(List<FixedTwoBodyContact> candidates, int sourceId, int aId, FixedVector3 aCenter, in FixedRigidContactShape b, FixedVector3 normal, FixedQ4816 depth) {
+    public static int AppendWitness(List<FixedTwoBodyContact> candidates, int sourceId, int aId, FixedVector3 aCenter, in FixedRigidContactShape b, FixedVector3 normal, FixedQ4816 depth, int featureOffset = 0) {
         ArgumentNullException.ThrowIfNull(argument: candidates);
         AddWitness(aCenter: aCenter, aId: aId, b: in b, candidates: candidates, depth: depth, normal: normal, sourceId: sourceId,
-            witness: WitnessPoint(b: in b, normal: normal), radiusA: FixedQ4816.Zero);
+            witness: WitnessPoint(b: in b, normal: normal), radiusA: FixedQ4816.Zero, featureOffset: featureOffset);
 
         return 1;
     }
 
     // Both anchors stand on the witness; each side's core radius is its own volume's, so a round side is followed by its
     // core however the witness was chosen.
-    private static void AddWitness(List<FixedTwoBodyContact> candidates, int sourceId, int aId, FixedVector3 aCenter, in FixedRigidContactShape b, FixedVector3 normal, FixedQ4816 depth, FixedVector3 witness, FixedQ4816 radiusA) =>
+    private static void AddWitness(List<FixedTwoBodyContact> candidates, int sourceId, int aId, FixedVector3 aCenter, in FixedRigidContactShape b, FixedVector3 normal, FixedQ4816 depth, FixedVector3 witness, FixedQ4816 radiusA, int featureOffset = 0) =>
         candidates.Add(item: new FixedTwoBodyContact(
             AnchorA: (witness - aCenter),
             AnchorB: (witness - b.Center),
             BodyIdA: aId,
             BodyIdB: b.Id,
-            FeatureId: PairWitnessFeature,
+            FeatureId: (PairWitnessFeature + featureOffset),
             Normal: normal,
             Separation: -depth,
             SourceId: sourceId,

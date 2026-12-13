@@ -75,14 +75,16 @@ public static class FixedGyroscopicStep {
     /// <summary>Advances a rigid body's world angular velocity by one implicit gyroscopic step.</summary>
     /// <param name="angularVelocity">The world-space angular velocity, in radians per second.</param>
     /// <param name="orientation">The unit rotation from body-local to world axes.</param>
-    /// <param name="inverseInertiaXX">The body-local inverse principal moment about X, at any placement shared by the
-    /// three; must be positive.</param>
-    /// <param name="inverseInertiaYY">The body-local inverse principal moment about Y, at the same placement.</param>
-    /// <param name="inverseInertiaZZ">The body-local inverse principal moment about Z, at the same placement.</param>
+    /// <param name="inverseInertiaXX">The body-local inverse moment XX, at any shared placement; must be positive.</param>
+    /// <param name="inverseInertiaYY">The body-local inverse moment YY, at the same placement.</param>
+    /// <param name="inverseInertiaZZ">The body-local inverse moment ZZ, at the same placement.</param>
     /// <param name="stepSeconds">The step's duration, in seconds.</param>
     /// <param name="advanced">The advanced world angular velocity; <paramref name="angularVelocity"/> unchanged when the
     /// outcome is <see cref="GyroscopicStepOutcome.Unneeded"/> or <see cref="GyroscopicStepOutcome.Refused"/>, or when
     /// the correction rounds to zero.</param>
+    /// <param name="inverseInertiaXY">The optional off-diagonal inverse moment XY at the same placement.</param>
+    /// <param name="inverseInertiaXZ">The optional off-diagonal inverse moment XZ at the same placement.</param>
+    /// <param name="inverseInertiaYZ">The optional off-diagonal inverse moment YZ at the same placement.</param>
     /// <returns>What the step did; see <see cref="GyroscopicStepOutcome"/>.</returns>
     public static GyroscopicStepOutcome Advance(
         FixedVector3 angularVelocity,
@@ -91,7 +93,10 @@ public static class FixedGyroscopicStep {
         long inverseInertiaYY,
         long inverseInertiaZZ,
         FixedQ4816 stepSeconds,
-        out FixedVector3 advanced
+        out FixedVector3 advanced,
+        long inverseInertiaXY = 0L,
+        long inverseInertiaXZ = 0L,
+        long inverseInertiaYZ = 0L
     ) {
         advanced = angularVelocity;
 
@@ -101,6 +106,24 @@ public static class FixedGyroscopicStep {
             (inverseInertiaZZ <= 0L)
         ) {
             return GyroscopicStepOutcome.Refused;
+        }
+        if (
+            (inverseInertiaXY != 0L) ||
+            (inverseInertiaXZ != 0L) ||
+            (inverseInertiaYZ != 0L)
+        ) {
+            return AdvanceFullTensor(
+                angularVelocity: angularVelocity,
+                orientation: orientation,
+                inverseInertiaXX: inverseInertiaXX,
+                inverseInertiaYY: inverseInertiaYY,
+                inverseInertiaZZ: inverseInertiaZZ,
+                inverseInertiaXY: inverseInertiaXY,
+                inverseInertiaXZ: inverseInertiaXZ,
+                inverseInertiaYZ: inverseInertiaYZ,
+                stepSeconds: stepSeconds,
+                advanced: out advanced
+            );
         }
         if (
             (angularVelocity == FixedVector3.Zero) ||
@@ -315,6 +338,268 @@ public static class FixedGyroscopicStep {
             ? -((long)magnitude)
             : ((long)magnitude)
         ));
+        return true;
+    }
+
+    private static GyroscopicStepOutcome AdvanceFullTensor(
+        FixedVector3 angularVelocity,
+        FixedQuaternion orientation,
+        long inverseInertiaXX,
+        long inverseInertiaYY,
+        long inverseInertiaZZ,
+        long inverseInertiaXY,
+        long inverseInertiaXZ,
+        long inverseInertiaYZ,
+        FixedQ4816 stepSeconds,
+        out FixedVector3 advanced
+    ) {
+        advanced = angularVelocity;
+
+        if ((angularVelocity == FixedVector3.Zero) || (stepSeconds <= FixedQ4816.Zero)) {
+            return GyroscopicStepOutcome.Unneeded;
+        }
+
+        // Shift the symmetric inverse inertia matrix so every entry fits comfortably within 2^30 before 3x3 cofactors.
+        var maxEntry = UInt128.Max(
+            x: ((UInt128)Math.Max(val1: inverseInertiaXX, val2: Math.Max(val1: inverseInertiaYY, val2: inverseInertiaZZ))),
+            y: UInt128.Max(
+                x: FusedArithmetic.RawMagnitude(value: inverseInertiaXY),
+                y: UInt128.Max(x: FusedArithmetic.RawMagnitude(value: inverseInertiaXZ), y: FusedArithmetic.RawMagnitude(value: inverseInertiaYZ))
+            )
+        );
+        var shift = Math.Max(val1: 0, val2: (97 - ((int)UInt128.LeadingZeroCount(value: maxEntry))));
+        var a = ((Int128)(inverseInertiaXX >> shift));
+        var d = ((Int128)(inverseInertiaYY >> shift));
+        var f = ((Int128)(inverseInertiaZZ >> shift));
+        var b = ((Int128)(inverseInertiaXY >> shift));
+        var c = ((Int128)(inverseInertiaXZ >> shift));
+        var e = ((Int128)(inverseInertiaYZ >> shift));
+
+        var cxx = ((d * f) - (e * e));
+        var cxy = ((c * e) - (b * f));
+        var cxz = ((b * e) - (c * d));
+        var cyy = ((a * f) - (c * c));
+        var cyz = ((b * c) - (a * e));
+        var czz = ((a * d) - (b * b));
+        var det = (((a * cxx) + (b * cxy)) + (c * cxz));
+
+        if ((a <= 0) || (cxx <= 0) || (cyy <= 0) || (czz <= 0) || (det <= 0)) {
+            return GyroscopicStepOutcome.Refused;
+        }
+
+        var maxCofactor = Int128.Max(x: cxx, y: Int128.Max(x: cyy, y: czz));
+
+        if (
+            !TryNormalizeEntry(numerator: cxx, denominator: maxCofactor, normalized: out var ixx) || (ixx <= 0L) ||
+            !TryNormalizeEntry(numerator: cyy, denominator: maxCofactor, normalized: out var iyy) || (iyy <= 0L) ||
+            !TryNormalizeEntry(numerator: czz, denominator: maxCofactor, normalized: out var izz) || (izz <= 0L) ||
+            !TryNormalizeEntry(numerator: cxy, denominator: maxCofactor, normalized: out var ixy) ||
+            !TryNormalizeEntry(numerator: cxz, denominator: maxCofactor, normalized: out var ixz) ||
+            !TryNormalizeEntry(numerator: cyz, denominator: maxCofactor, normalized: out var iyz)
+        ) {
+            return GyroscopicStepOutcome.Refused;
+        }
+
+        var omega = orientation.RotateInverse(vector: angularVelocity);
+
+        if (
+            !TryStepRotation(omega: omega.X, stepSeconds: stepSeconds, rotation: out var px) ||
+            !TryStepRotation(omega: omega.Y, stepSeconds: stepSeconds, rotation: out var py) ||
+            !TryStepRotation(omega: omega.Z, stepSeconds: stepSeconds, rotation: out var pz)
+        ) {
+            return GyroscopicStepOutcome.Refused;
+        }
+
+        const int Q = FixedQ4816.FractionBitCount;
+
+        if (
+            !TryProduct(rotation: px, difference: ixx, entry: out var p00) ||
+            !TryProduct(rotation: py, difference: ixy, entry: out var p01) ||
+            !TryProduct(rotation: pz, difference: ixz, entry: out var p02) ||
+            !TryProduct(rotation: px, difference: ixy, entry: out var p10) ||
+            !TryProduct(rotation: py, difference: iyy, entry: out var p11) ||
+            !TryProduct(rotation: pz, difference: iyz, entry: out var p12) ||
+            !TryProduct(rotation: px, difference: ixz, entry: out var p20) ||
+            !TryProduct(rotation: py, difference: iyz, entry: out var p21) ||
+            !TryProduct(rotation: pz, difference: izz, entry: out var p22) ||
+            !TrySum3(a: p00, b: p01, c: p02, sum: out var hLx) ||
+            !TrySum3(a: p10, b: p11, c: p12, sum: out var hLy) ||
+            !TrySum3(a: p20, b: p21, c: p22, sum: out var hLz) ||
+            !TryCrossResidual(wy: omega.Y.Value, wz: omega.Z.Value, l2: hLz, l3: hLy, component: out var fx) ||
+            !TryCrossResidual(wy: omega.Z.Value, wz: omega.X.Value, l2: hLx, l3: hLz, component: out var fy) ||
+            !TryCrossResidual(wy: omega.X.Value, wz: omega.Y.Value, l2: hLy, l3: hLx, component: out var fz) ||
+            !TryProduct(rotation: pz, difference: ixy, entry: out var qzy) ||
+            !TryProduct(rotation: py, difference: ixz, entry: out var qyz) ||
+            !TryProduct(rotation: pz, difference: iyy, entry: out var qzyy) ||
+            !TryProduct(rotation: py, difference: iyz, entry: out var qyyz) ||
+            !TryProduct(rotation: pz, difference: iyz, entry: out var qzyz) ||
+            !TryProduct(rotation: py, difference: izz, entry: out var qyzz) ||
+            !TryProduct(rotation: pz, difference: ixx, entry: out var qzxx) ||
+            !TryProduct(rotation: pz, difference: ixz, entry: out var qzxz) ||
+            !TryProduct(rotation: px, difference: ixz, entry: out var qxxz) ||
+            !TryProduct(rotation: px, difference: iyz, entry: out var qxyz) ||
+            !TryProduct(rotation: px, difference: izz, entry: out var qxzz) ||
+            !TryProduct(rotation: py, difference: ixx, entry: out var qyxx) ||
+            !TryProduct(rotation: py, difference: ixy, entry: out var qyxy) ||
+            !TryProduct(rotation: px, difference: ixy, entry: out var qxxy) ||
+            !TryProduct(rotation: px, difference: iyy, entry: out var qxyy) ||
+            !TrySum4(a: (ixx << Q), b: -qzy, c: qyz, d: 0L, sum: out var m00) ||
+            !TrySum4(a: (ixy << Q), b: -qzyy, c: qyyz, d: hLz, sum: out var m01) ||
+            !TrySum4(a: (ixz << Q), b: -qzyz, c: qyzz, d: -hLy, sum: out var m02) ||
+            !TrySum4(a: (ixy << Q), b: qzxx, c: -qxxz, d: -hLz, sum: out var m10) ||
+            !TrySum4(a: (iyy << Q), b: qzy, c: -qxyz, d: 0L, sum: out var m11) ||
+            !TrySum4(a: (iyz << Q), b: qzxz, c: -qxzz, d: hLx, sum: out var m12) ||
+            !TrySum4(a: (ixz << Q), b: -qyxx, c: qxxy, d: hLy, sum: out var m20) ||
+            !TrySum4(a: (iyz << Q), b: -qyxy, c: qxyy, d: -hLx, sum: out var m21) ||
+            !TrySum4(a: (izz << Q), b: -qyz, c: qxyz, d: 0L, sum: out var m22) ||
+            !FixedLinearSolve.TrySolve3(
+                m00: m00, m01: m01, m02: m02,
+                m10: m10, m11: m11, m12: m12,
+                m20: m20, m21: m21, m22: m22,
+                outputFractionShift: Q,
+                rhsX: fx, rhsY: fy, rhsZ: fz,
+                x: out var cx, y: out var cy, z: out var cz
+            )
+        ) {
+            return GyroscopicStepOutcome.Refused;
+        }
+
+        var correction = new FixedVector3(
+            X: FixedQ4816.FromRawBits(value: cx),
+            Y: FixedQ4816.FromRawBits(value: cy),
+            Z: FixedQ4816.FromRawBits(value: cz)
+        );
+
+        if (correction == FixedVector3.Zero) {
+            return GyroscopicStepOutcome.Applied;
+        }
+
+        advanced = (angularVelocity - orientation.Rotate(vector: correction));
+
+        if (
+            !TryInvariantsFull(
+                x: omega.X.Value, y: omega.Y.Value, z: omega.Z.Value,
+                ixx: ixx, iyy: iyy, izz: izz, ixy: ixy, ixz: ixz, iyz: iyz,
+                momentumSquared: out var momentumBefore, twiceEnergy: out var energyBefore
+            ) ||
+            !TryInvariantsFull(
+                x: (((Int128)omega.X.Value) - cx), y: (((Int128)omega.Y.Value) - cy), z: (((Int128)omega.Z.Value) - cz),
+                ixx: ixx, iyy: iyy, izz: izz, ixy: ixy, ixz: ixz, iyz: iyz,
+                momentumSquared: out var momentumAfter, twiceEnergy: out var energyAfter
+            ) ||
+            (momentumAfter == UInt128.Zero) ||
+            (energyAfter == UInt128.Zero)
+        ) {
+            return GyroscopicStepOutcome.AppliedUnrescaled;
+        }
+
+        var ratio = UInt128.Min(
+            x: FloorRatio(numerator: momentumBefore, denominator: momentumAfter),
+            y: FloorRatio(numerator: energyBefore, denominator: energyAfter)
+        );
+
+        if (ratio <= (UInt128.One << RatioFractionBits)) {
+            return GyroscopicStepOutcome.Applied;
+        }
+
+        var factor = ratio.SquareRoot();
+
+        if (
+            !TryScale(component: advanced.X, factor: factor, scaled: out var sx) ||
+            !TryScale(component: advanced.Y, factor: factor, scaled: out var sy) ||
+            !TryScale(component: advanced.Z, factor: factor, scaled: out var sz)
+        ) {
+            return GyroscopicStepOutcome.AppliedUnrescaled;
+        }
+
+        advanced = new FixedVector3(X: sx, Y: sy, Z: sz);
+        return GyroscopicStepOutcome.Applied;
+    }
+
+    private static bool TryNormalizeEntry(Int128 numerator, Int128 denominator, out long normalized) {
+        var negative = (numerator < 0);
+        var absNum = ((UInt128)(negative ? -numerator : numerator));
+
+        if (!FusedArithmetic.TryDivideMagnitudeRounded(
+            denominatorMagnitude: ((UInt128)denominator),
+            fractionBitCount: InertiaFractionBits,
+            numeratorMagnitude: absNum,
+            quotient: out var quotient
+        ) || (quotient > ((UInt128)long.MaxValue))) {
+            normalized = 0L;
+            return false;
+        }
+
+        normalized = (negative ? -((long)quotient) : ((long)quotient));
+        return true;
+    }
+
+    private static bool TryCrossResidual(long wy, long wz, long l2, long l3, out long component) {
+        const int Q = FixedQ4816.FractionBitCount;
+
+        if (!FusedArithmetic.TryMixedScaleProduct(a: wy, fractionBitsA: Q, b: l2, fractionBitsB: Q, fractionBitsOut: Q, result: out var a) ||
+            !FusedArithmetic.TryMixedScaleProduct(a: wz, fractionBitsA: Q, b: l3, fractionBitsB: Q, fractionBitsOut: Q, result: out var b)) {
+            component = 0L;
+            return false;
+        }
+
+        var diff = (((Int128)a) - b);
+
+        if ((diff > long.MaxValue) || (diff < long.MinValue)) {
+            component = 0L;
+            return false;
+        }
+
+        component = ((long)diff);
+        return true;
+    }
+
+    private static bool TrySum3(long a, long b, long c, out long sum) => TrySum4(a: a, b: b, c: c, d: 0L, sum: out sum);
+
+    private static bool TrySum4(long a, long b, long c, long d, out long sum) {
+        var total = (((((Int128)a) + b) + c) + d);
+
+        if ((total > long.MaxValue) || (total < long.MinValue)) {
+            sum = 0L;
+            return false;
+        }
+
+        sum = ((long)total);
+        return true;
+    }
+
+    private static bool TryInvariantsFull(
+        Int128 x, Int128 y, Int128 z,
+        long ixx, long iyy, long izz, long ixy, long ixz, long iyz,
+        out UInt128 momentumSquared, out UInt128 twiceEnergy
+    ) {
+        momentumSquared = UInt128.Zero;
+        twiceEnergy = UInt128.Zero;
+        var limit = ((Int128.One) << 61);
+
+        if ((Int128.Abs(value: x) >= limit) || (Int128.Abs(value: y) >= limit) || (Int128.Abs(value: z) >= limit)) {
+            return false;
+        }
+
+        var lx = (((ixx * x) + (ixy * y)) + (ixz * z));
+        var ly = (((ixy * x) + (iyy * y)) + (iyz * z));
+        var lz = (((ixz * x) + (iyz * y)) + (izz * z));
+        var ax = ((UInt128)Int128.Abs(value: lx));
+        var ay = ((UInt128)Int128.Abs(value: ly));
+        var az = ((UInt128)Int128.Abs(value: lz));
+
+        if ((ax >= WeightedComponentLimit) || (ay >= WeightedComponentLimit) || (az >= WeightedComponentLimit)) {
+            return false;
+        }
+
+        momentumSquared = (((ax * ax) + (ay * ay)) + (az * az));
+        var signedEnergy = (((x * lx) + (y * ly)) + (z * lz));
+
+        if (signedEnergy <= 0) {
+            return false;
+        }
+
+        twiceEnergy = ((UInt128)signedEnergy);
         return true;
     }
 }
