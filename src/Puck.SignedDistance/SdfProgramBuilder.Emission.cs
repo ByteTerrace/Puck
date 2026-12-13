@@ -31,6 +31,9 @@ public sealed partial class SdfProgramBuilder {
         internal SdfScreenSurface[] EmitterFaces { get; init; } = [];
         internal SdfInstruction[] Instructions { get; init; } = [];
         internal int Materials { get; init; }
+        // The first row of the palette run the emission names alone, from it to Materials, or -1 for an emission that names
+        // another row and so appends only at the material ids it was emitted at.
+        internal int PaletteBase { get; init; } = -1;
         internal SdfCompiledPath[] Paths { get; init; } = [];
         internal (int InstructionIndex, Vector2[] Vertices)[] Polygons { get; init; } = [];
         internal (int InstructionIndex, int ReachPerUnit, SdfOp Op)? Recolor { get; init; }
@@ -46,7 +49,44 @@ public sealed partial class SdfProgramBuilder {
         return new(m_instructions.Count, m_instances.Count, m_convexPolygonProfiles.Count, m_paths.Count, m_sweepCurves.Count, m_materialRecolorWindows.Count, m_shapeCount, MaterialEnd, m_screenSurfaces.Count, m_materialScopes.Count, m_sampledBindings.Count, m_emitterFaces.Count, m_bakeUnions);
     }
     /// <summary>Retains the completed instances since a mark. Materials remain registered by the caller.</summary>
-    public Emission RetainEmission(EmissionMark mark) {
+    public Emission RetainEmission(EmissionMark mark) => Retain(mark: mark, paletteBase: -1);
+    /// <summary>Retains the completed instances since a mark with the palette they were emitted against: the run of
+    /// materials from <paramref name="paletteBase"/> to the mark, which the caller registered just before it. When every
+    /// palette row the emission names (its shapes', recolor windows' and emitter faces' materials) lies in that run, the
+    /// emission appends wherever the caller registers the same palette again
+    /// (<see cref="AppendEmission(Emission, int)"/>), so a palette that moves because rows before it came or went keeps
+    /// its emission. An emission naming any other row appends only at the ids it was emitted at, as
+    /// <see cref="RetainEmission(EmissionMark)"/>'s does.</summary>
+    /// <param name="mark">The mark the emission began at.</param>
+    /// <param name="paletteBase">The palette's first material id.</param>
+    /// <returns>The retained emission.</returns>
+    /// <exception cref="InvalidOperationException">The builder is not between instances, field scopes and bake unions,
+    /// or a material, screen or material scope was registered after the mark.</exception>
+    public Emission RetainEmission(EmissionMark mark, int paletteBase) =>
+        Retain(mark: mark, paletteBase: (NamesOnlyPalette(first: paletteBase, mark: mark) ? paletteBase : -1));
+
+    // Whether every palette row the instructions, recolor windows and emitter faces since a mark name lies in the run from
+    // `first` to the builder's material end: a shape's material below the screen sentinels (the one instruction lane that
+    // names a palette row, as Build's palette gate reads it), a window's base material and an emitter face's material.
+    private bool NamesOnlyPalette(EmissionMark mark, int first) {
+        var end = MaterialEnd;
+
+        if ((first < 0) || (first > end)) { return false; }
+
+        bool Holds(int material) => ((material >= first) && (material < end));
+
+        foreach (var instruction in CollectionsMarshal.AsSpan(list: m_instructions)[mark.Instructions..]) {
+            if ((instruction.Op == SdfOp.ShapeBlend) && (instruction.Material < ((uint)ScreenMaterialId)) && !Holds(material: ((int)instruction.Material))) { return false; }
+        }
+        for (var index = mark.Windows; (index < m_materialRecolorWindows.Count); index++) {
+            if (!Holds(material: m_materialRecolorWindows[index].Material)) { return false; }
+        }
+        foreach (var face in CollectionsMarshal.AsSpan(list: m_emitterFaces)[mark.EmitterFaces..]) {
+            if ((face.EmitterMaterial >= 0) && !Holds(material: face.EmitterMaterial)) { return false; }
+        }
+        return true;
+    }
+    private Emission Retain(EmissionMark mark, int paletteBase) {
         RequireEmissionBoundary();
         if ((mark.Materials != MaterialEnd) || (mark.Screens != m_screenSurfaces.Count) || (mark.Scopes != m_materialScopes.Count)) {
             throw new InvalidOperationException(message: "A retained emission must use materials and screens registered before its mark.");
@@ -89,6 +129,7 @@ public sealed partial class SdfProgramBuilder {
             EmitterFaces = CollectionsMarshal.AsSpan(list: m_emitterFaces)[mark.EmitterFaces..].ToArray(),
             Windows = windows,
             Materials = MaterialEnd,
+            PaletteBase = paletteBase,
             ScopeBase = scope?.MaterialBase,
             Shapes = (m_shapeCount - mark.Shapes),
             Recolor = m_materialRecolor,
@@ -96,14 +137,47 @@ public sealed partial class SdfProgramBuilder {
         };
     }
     /// <summary>Returns whether the current palette and material scope match a retained emission's.</summary>
-    public bool CanAppendEmission(Emission emission) => ((emission.Materials == MaterialEnd) && (emission.ScopeBase == ((m_materialScopes.Count == 0) ? null : m_materialScopes[^1].MaterialBase)));
+    public bool CanAppendEmission(Emission emission) => ((emission.Materials == MaterialEnd) && ScopeHolds(emission: emission));
+    /// <summary>Returns whether a retained emission appends with the palette the caller has just registered from
+    /// <paramref name="paletteBase"/>: one retained with its palette (<see cref="RetainEmission(EmissionMark, int)"/>)
+    /// where that palette is as long as the one it was emitted against, wherever it now starts; any other where the
+    /// palette and material scope match its own (<see cref="CanAppendEmission(Emission)"/>).</summary>
+    /// <param name="emission">The retained emission.</param>
+    /// <param name="paletteBase">The first material id of the palette registered for it, which ends at the builder's
+    /// material count.</param>
+    /// <returns>Whether <see cref="AppendEmission(Emission, int)"/> takes it.</returns>
+    public bool CanAppendEmission(Emission emission, int paletteBase) {
+        ArgumentNullException.ThrowIfNull(emission);
+        return (((emission.PaletteBase >= 0) && (paletteBase >= 0))
+            ? (((MaterialEnd - paletteBase) == (emission.Materials - emission.PaletteBase)) && ScopeHolds(emission: emission))
+            : CanAppendEmission(emission: emission));
+    }
     /// <summary>Appends a retained emission using the same material ids, relocating its instruction references.</summary>
     public void AppendEmission(Emission emission) {
         ArgumentNullException.ThrowIfNull(emission);
-        RequireEmissionBoundary();
         if (!CanAppendEmission(emission: emission)) {
             throw new InvalidOperationException(message: "A retained emission requires the same palette and material scope base.");
         }
+        Append(emission: emission, materialShift: 0);
+    }
+    /// <summary>Appends a retained emission with the palette the caller has just registered from
+    /// <paramref name="paletteBase"/> (<see cref="CanAppendEmission(Emission, int)"/>): every palette row it names moves
+    /// with the palette, and its instruction references are relocated.</summary>
+    /// <param name="emission">The retained emission.</param>
+    /// <param name="paletteBase">The first material id of the palette registered for it.</param>
+    /// <exception cref="InvalidOperationException">The emission does not append with that palette.</exception>
+    public void AppendEmission(Emission emission, int paletteBase) {
+        ArgumentNullException.ThrowIfNull(emission);
+        if (!CanAppendEmission(emission: emission, paletteBase: paletteBase)) {
+            throw new InvalidOperationException(message: "A retained emission requires a palette of its own length and the same material scope base.");
+        }
+        Append(emission: emission, materialShift: (((emission.PaletteBase >= 0) && (paletteBase >= 0)) ? (paletteBase - emission.PaletteBase) : 0));
+    }
+
+    private bool ScopeHolds(Emission emission) => (emission.ScopeBase == ((m_materialScopes.Count == 0) ? null : m_materialScopes[^1].MaterialBase));
+    // Appends an emission the caller judged appendable, its palette rows moved by materialShift.
+    private void Append(Emission emission, int materialShift) {
+        RequireEmissionBoundary();
         if ((m_instanceBase + m_instances.Count + emission.Instances.Length) > MaxInstances) {
             throw new SdfProgramCapacityException(capacity: "instances", limit: MaxInstances, message: $"A program may declare at most {MaxInstances} instances.");
         }
@@ -115,7 +189,16 @@ public sealed partial class SdfProgramBuilder {
         // have opened at here: two emissions appended side by side never share one.
         var unionOffset = (m_bakeUnions - emission.FirstBakeUnion);
 
-        m_instructions.AddRange(collection: emission.Instructions);
+        if (materialShift == 0) {
+            m_instructions.AddRange(collection: emission.Instructions);
+        } else {
+            // Only a shape's material names a palette row (Build's palette gate); a screen sentinel stays as it is.
+            foreach (var instruction in emission.Instructions) {
+                m_instructions.Add(item: (((instruction.Op == SdfOp.ShapeBlend) && (instruction.Material < ((uint)ScreenMaterialId)))
+                    ? (instruction with { Material = ((uint)(((int)instruction.Material) + materialShift)) })
+                    : instruction));
+            }
+        }
         foreach (var instance in emission.Instances) {
             m_instances.Add(item: instance with {
                 BakeUnion = ((instance.BakeUnion < 0) ? -1 : (instance.BakeUnion + unionOffset)),
@@ -137,10 +220,10 @@ public sealed partial class SdfProgramBuilder {
             m_sampledBindings.Add(item: sample with { InstructionIndex = (sample.InstructionIndex + offset) });
         }
         foreach (var face in emission.EmitterFaces) {
-            m_emitterFaces.Add(item: face with { ScreenIndex = m_emitterFaces.Count, Instance = (face.Instance - emission.FirstInstance + instanceBase) });
+            m_emitterFaces.Add(item: face with { ScreenIndex = m_emitterFaces.Count, Instance = (face.Instance - emission.FirstInstance + instanceBase), EmitterMaterial = ((face.EmitterMaterial < 0) ? face.EmitterMaterial : (face.EmitterMaterial + materialShift)) });
         }
         foreach (var window in emission.Windows) {
-            m_materialRecolorWindows.Add(item: (window.Op, window.Material, window.MaxDelta, (window.Scoped ? m_materialScopes[^1] : null)));
+            m_materialRecolorWindows.Add(item: (window.Op, (window.Material + materialShift), window.MaxDelta, (window.Scoped ? m_materialScopes[^1] : null)));
         }
         m_shapeCount += emission.Shapes;
         if (emission.Instructions.Length > 0) {

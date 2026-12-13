@@ -1052,8 +1052,9 @@ public static partial class WorldPlacementStamper {
 
             if (displacement is not null) { _ = builder.BeginDisplaced(displacement: displacement); }
 
-            if (retain && registered.Emissions.TryGetValue(key: placement, value: out var held) && (held.Key == key) && builder.CanAppendEmission(emission: held.Program)) {
-                builder.AppendEmission(emission: held.Program);
+            // A row's palette may be one an earlier row registered, so its emission replays only at the ids it was emitted
+            // at (paletteBase -1); its key holds the palette's first id.
+            if (retain && registered.TryReplay(builder: builder, held: out var held, key: key, owner: placement, paletteBase: -1)) {
                 if (volumes is not null) {
                     foreach (var volume in held.Volumes) { volumes.Add(item: volume); }
                 }
@@ -1092,7 +1093,7 @@ public static partial class WorldPlacementStamper {
                     foreach (var draw in emittedDraws) { meshDraws!.Add(item: draw); }
                 }
                 if (retain) {
-                    registered.Emissions.AddOrUpdate(key: placement, value: new(key, builder.RetainEmission(mark: mark), [.. emittedVolumes!], ((emittedDraws is null) ? [] : [.. emittedDraws])));
+                    registered.Retain(owner: placement, emission: new(key, builder.RetainEmission(mark: mark), [.. emittedVolumes!], ((emittedDraws is null) ? [] : [.. emittedDraws])));
                 }
             }
             if (displacement is not null) { _ = builder.EndDisplaced(); }
