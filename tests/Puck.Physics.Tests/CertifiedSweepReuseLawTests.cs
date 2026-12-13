@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.SignedDistance;
 using Puck.SignedDistance.Queries;
@@ -49,7 +50,7 @@ public sealed class CertifiedSweepReuseLawTests(ITestOutputHelper output) {
 
             position += velocity;
             var resolution = solver.ResolveSweep(orientation: FixedQuaternion.Identity, position: ref position,
-                previousPosition: previous, up: FixedVector3.UnitY, velocity: ref velocity, volumes: volumes);
+                previousPosition: previous, scratch: ScratchContext.OfThread, up: FixedVector3.UnitY, velocity: ref velocity, volumes: volumes);
 
             Add(hash: ref hash, vector: position);
             Add(hash: ref hash, vector: velocity);

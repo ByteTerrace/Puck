@@ -1,4 +1,5 @@
 using static Puck.Testing.FixedTestValues;
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 
 namespace Puck.Physics.Tests;
@@ -34,6 +35,7 @@ public sealed class FixedContactProbeStandLawTests {
             position: in at,
             reach: reach,
             rise: Rise,
+            scratch: ScratchContext.OfThread,
             up: FixedVector3.UnitY,
             volumes: Capsule
         );

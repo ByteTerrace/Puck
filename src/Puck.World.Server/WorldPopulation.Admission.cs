@@ -161,7 +161,8 @@ public sealed partial class WorldPopulation {
             }
             var landed = candidate;
 
-            if ((field is not null) && (FixedContactProbe.Stand(drop: out _, field: field, fall: fall, landed: out landed, orientation: in orientation, position: in candidate, reach: fall, rise: rise, up: FixedVector3.UnitY, volumes: volumes) != FixedStanding.Stands)) {
+            if ((field is not null) && (FixedContactProbe.Stand(drop: out _, field: field, fall: fall, landed: out landed, orientation: in orientation, position: in candidate, reach: fall, rise: rise,
+                scratch: SerialScratch, up: FixedVector3.UnitY, volumes: volumes) != FixedStanding.Stands)) {
                 blocked++;
                 continue;
             }

@@ -153,7 +153,7 @@ public sealed partial class WorldPopulation {
     /// <returns><see langword="true"/> when a cell was found.</returns>
     public bool TryRouteEndpoint(FixedVector3 point, FixedSpatialShape? within, out int domain, out int cell) {
         if (within is not { } shape) {
-            return m_navigation.TryLocateNear(cell: out cell, domain: out domain, position: in point, reach: 2);
+            return m_navigation.TryLocateNear(cell: out cell, domain: out domain, position: in point, reach: 2, scratch: SerialScratch);
         }
 
         domain = -1;
@@ -246,7 +246,7 @@ public sealed partial class WorldPopulation {
                 var fraction = ((steps == 0) ? FixedQ4816.Zero : (FixedQ4816.FromInteger(value: step) / FixedQ4816.FromInteger(value: steps)));
                 var probe = new FixedVector3(X: (start.X + (planar.X * fraction)), Y: height, Z: (start.Z + (planar.Z * fraction)));
                 samples++;
-                if (!FixedContactProbe.IsClear(field: field, start: previous, end: probe, orientation: FixedQuaternion.Identity, up: FixedVector3.UnitY, volumes: volumes)) {
+                if (!FixedContactProbe.IsClear(field: field, start: previous, end: probe, orientation: FixedQuaternion.Identity, scratch: SerialScratch, up: FixedVector3.UnitY, volumes: volumes)) {
                     walls.Add(item: probe);
                 }
                 previous = probe;

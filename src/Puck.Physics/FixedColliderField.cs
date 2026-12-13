@@ -199,7 +199,9 @@ public static class FixedFieldColliderContact {
             }
 
             Bounds++;
-            return (bounds.TryDistanceBounds(distance: out var interval, lower: FixedPosition.FromLocal(local: least), upper: FixedPosition.FromLocal(local: most)) &&
+            // Only whether the box is clear is read, so the clearance reading serves: a cache may answer it from a clear
+            // box enclosing this one, which decides alike (IFieldBounds.TryClearanceBounds).
+            return (bounds.TryClearanceBounds(distance: out var interval, lower: FixedPosition.FromLocal(local: least), upper: FixedPosition.FromLocal(local: most)) &&
                 !interval.IsUnbounded && (interval.Lower > FixedQ4816.Zero));
         }
         // The one read of the field a solve takes, which also notes every point it reads inside the solid as a witness.

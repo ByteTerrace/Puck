@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Abstractions.Memory;
 using Puck.Commands;
 using Puck.Maths;
 using Puck.Physics;
@@ -680,17 +681,20 @@ public sealed class InPlacePortalCrossingLawTests {
 
         Assert.True(condition: field.TryUp(position: FixedVector3.Zero, up: out var up));
         Assert.Equal(expected: FixedVector3.UnitY, actual: up);
-        Assert.False(condition: field.TryHoldableSurfaceAlongDirection(candidate: out _, direction: -FixedVector3.UnitY, girth: FixedQ4816.Zero, grantedByOverride: out _, maxDistance: FixedQ4816.One, origin: FixedVector3.Zero));
-        Assert.False(condition: field.TryNearestSurfaceAlongDirection(assistHalfAngle: FixedQ4816.Zero, candidate: out _, direction: -FixedVector3.UnitY, maxDistance: FixedQ4816.One, origin: FixedVector3.Zero));
+        Assert.False(condition: field.TryHoldableSurfaceAlongDirection(candidate: out _, direction: -FixedVector3.UnitY, girth: FixedQ4816.Zero, grantedByOverride: out _, maxDistance: FixedQ4816.One, origin: FixedVector3.Zero,
+            scratch: ScratchContext.OfThread));
+        Assert.False(condition: field.TryNearestSurfaceAlongDirection(assistHalfAngle: FixedQ4816.Zero, candidate: out _, direction: -FixedVector3.UnitY, maxDistance: FixedQ4816.One, origin: FixedVector3.Zero,
+            scratch: ScratchContext.OfThread));
 
         static ContactResolution Resolve(IContactField field, ref FixedVector3 position, ref FixedVector3 velocity, bool sweep, FixedBodyColliderVolume[]? volumes = null) => (sweep
-            ? field.ResolveSweep(orientation: FixedQuaternion.Identity, position: ref position, previousPosition: position, up: FixedVector3.UnitY, velocity: ref velocity, volumes: (volumes ?? []))
-            : field.Resolve(orientation: FixedQuaternion.Identity, position: ref position, up: FixedVector3.UnitY, velocity: ref velocity, volumes: (volumes ?? [])));
+            ? field.ResolveSweep(orientation: FixedQuaternion.Identity, position: ref position, previousPosition: position, scratch: ScratchContext.OfThread, up: FixedVector3.UnitY, velocity: ref velocity, volumes: (volumes ?? []))
+            : field.Resolve(orientation: FixedQuaternion.Identity, position: ref position, scratch: ScratchContext.OfThread, up: FixedVector3.UnitY, velocity: ref velocity, volumes: (volumes ?? [])));
     }
 
     // Solid ground under y = 0: a foot point below it stands on it, its fall stopped.
     private sealed class FlatGround : IContactField {
-        public ContactResolution Resolve(ref FixedVector3 position, ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up) {
+        public ContactResolution Resolve(ref FixedVector3 position, ref FixedVector3 velocity, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up,
+            ScratchContext scratch) {
             if (position.Y > FixedQ4816.Zero) {
                 return new ContactResolution(Grounded: false, ObstructionNormal: FixedVector3.Zero);
             }
@@ -701,7 +705,7 @@ public sealed class InPlacePortalCrossingLawTests {
             return new ContactResolution(Grounded: true, ObstructionNormal: FixedVector3.Zero, GroundNormal: FixedVector3.UnitY);
         }
         public bool TrySupportDistance(in FixedVector3 position, in FixedQuaternion orientation, ReadOnlySpan<FixedBodyColliderVolume> volumes,
-            in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent) {
+            in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent, ScratchContext scratch) {
             descent = FixedQ4816.Max(x: position.Y, y: FixedQ4816.Zero);
 
             return (descent <= reach);

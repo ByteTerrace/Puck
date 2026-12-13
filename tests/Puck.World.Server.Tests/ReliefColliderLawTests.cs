@@ -1,5 +1,6 @@
 using System.Numerics;
 
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.Physics;
 using Puck.SignedDistance;
@@ -49,7 +50,7 @@ public sealed class ReliefColliderLawTests {
 
         Assert.Equal(expected: 1, actual: set.FieldCount);
         Assert.True(condition: set.TryNearestSurfaceAlongDirection(origin: V(x: 3, y: 6, z: -2), direction: -FixedVector3.UnitY,
-            maxDistance: Q(value: 3), assistHalfAngle: Q(value: 0.01), candidate: out var top));
+            maxDistance: Q(value: 3), assistHalfAngle: Q(value: 0.01), scratch: ScratchContext.OfThread, candidate: out var top));
         Assert.InRange(actual: ((double)top.Point.Y), low: 4.06, high: 4.065);
     }
     [Fact]
@@ -145,7 +146,7 @@ public sealed class ReliefColliderLawTests {
 
             position += V(x: 0d, y: -0.05d, z: 0d);
             var resolution = set.ResolveSweep(orientation: FixedQuaternion.Identity, position: ref position, previousPosition: in start,
-                up: FixedVector3.UnitY, velocity: ref velocity, volumes: volumes);
+                scratch: ScratchContext.OfThread, up: FixedVector3.UnitY, velocity: ref velocity, volumes: volumes);
 
             if (tick == 60) {
                 Assert.True(condition: resolution.Grounded);

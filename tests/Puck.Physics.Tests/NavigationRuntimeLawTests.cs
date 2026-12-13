@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.Physics.Navigation;
 
@@ -145,7 +146,7 @@ public sealed class NavigationRuntimeLawTests {
         );
         var domain = new NavigationRuntime(domains: [row], geometry: Field(Floor(), Wall()), fields: null, capacity: Capacity())[0];
 
-        Assert.False(domain.AdmitsLocomotion(from: V(x: 1, y: 1, z: 0.5), to: V(x: 3, y: 1, z: 0.5)));
-        Assert.True(domain.AdmitsLocomotion(from: V(x: 1, y: 1, z: 2.5), to: V(x: 3, y: 1, z: 2.5)));
+        Assert.False(domain.AdmitsLocomotion(from: V(x: 1, y: 1, z: 0.5), scratch: ScratchContext.OfThread, to: V(x: 3, y: 1, z: 0.5)));
+        Assert.True(domain.AdmitsLocomotion(from: V(x: 1, y: 1, z: 2.5), scratch: ScratchContext.OfThread, to: V(x: 3, y: 1, z: 2.5)));
     }
 }

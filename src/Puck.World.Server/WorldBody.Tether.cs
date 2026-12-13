@@ -211,7 +211,8 @@ public sealed partial class WorldBody {
             candidate: out var anchorCandidate,
             direction: in facing,
             maxDistance: policy.MaxAnchorDistance,
-            origin: in PoseSection.Position
+            origin: in PoseSection.Position,
+            scratch: ContactScratch
         )) {
             AttachTether(candidate: in anchorCandidate);
         }

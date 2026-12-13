@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.Physics;
 using Puck.Physics.Motion;
@@ -52,8 +53,19 @@ public sealed partial class WorldBody {
     // body's step, so a wake or fact change lands in the partition's log and the population applies it at the join.
     [NotSection(NotSectionKind.Scratch)]
     private WorldBodyStepLog? m_stepLog;
+    // The scratch this body's contact queries borrow from while a partition runs its work (a plan, a producer, a move,
+    // a rigid probe or settle): bound by the partition around that work, so a query never borrows from another
+    // partition's context or from the thread's.
+    [NotSection(NotSectionKind.Scratch)]
+    private ScratchContext? m_partitionScratch;
 
     internal void BindStepLog(WorldBodyStepLog? log) => m_stepLog = log;
+    internal void BindScratch(ScratchContext? scratch) => m_partitionScratch = scratch;
+
+    // The scratch every contact query this body asks borrows from (IContactField's remarks): the partition's that runs
+    // its work, else its population's serial context, which the one thread stepping the population owns, else, for a
+    // body no population holds (a tool's, a test's), the calling thread's.
+    private ScratchContext ContactScratch => (m_partitionScratch ?? m_population?.SerialScratch ?? ScratchContext.OfThread);
 
     // The context button's probe for one tick (ArmEngageProbe) and the tick its rising edge last fired. Both are stamped
     // with the tick they belong to, so a body nothing armed this tick probes nothing without a reset pass, and neither is
@@ -104,6 +116,8 @@ public sealed partial class WorldBody {
         if (!TryBeginStep(entityIndex: entityIndex, outputs: outputs, scratch: scratch, start: out var start, stepTicks: stepTicks, tick: tick, transactional: transactional)) {
             return;
         }
+        // A support answer kept from an earlier step stands only under the contact-field version this step reads.
+        m_supportMemo.BeginStep(contactFieldVersion: contactFieldVersion);
         MoveStep(effectTargets: effectTargets, entityIndex: entityIndex, outputs: outputs, start: ref start, stepTicks: stepTicks);
         if (EndStep(contactFieldVersion: contactFieldVersion, outputs: outputs, scratch: scratch, sleepAfterTicks: sleepAfterTicks, start: in start, stepTicks: stepTicks, tick: tick)) {
             m_engagedTick = tick;

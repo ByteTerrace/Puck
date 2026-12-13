@@ -2210,7 +2210,6 @@ public sealed partial class WorldBody {
         public List<WorldDesignation>? DesignationOutputs;
         public List<WorldGeneratorInvocation>? GeneratorInvocations;
         public int GoverningShapingRow;
-        public BodySupportMemo SupportMemo;
         // The strike table of the action whose effects are applying (CompiledActionSpec.Strikes), which a Strike
         // instruction indexes, and how far into the body's step the firing's instant stands, in its engine ticks (its
         // press's judged time; negative for a press judged in an earlier tick), which a strike it starts counts from;

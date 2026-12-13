@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Puck.Abstractions;
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.Physics;
 using Puck.Physics.Fields;
@@ -15,8 +16,9 @@ namespace Puck.World.Server;
 /// attached colliders. Cells come from the world's one <see cref="WorldScatterStore"/>, shared with every presentation in
 /// the process; each cell's colliders and fields are compiled once into an immutable <see cref="Cell"/> held against the
 /// generated cell and its state stamp, so every read is lock-free. An analytic query composes the cells its bounds can
-/// reach after the attached set, copying their compiled bounds (<see cref="FixedStaticColliderSet.Compose"/>), and a
-/// thread keeps its last composition while the cells and the attached set stand. A field query visits the cells whose
+/// reach after the attached set, copying their compiled bounds (<see cref="FixedStaticColliderSet.Compose"/>), and each
+/// caller's scratch context (a partition's, or the stepping thread's) keeps its last composition while the cells and the
+/// attached set stand. A field query visits the cells whose
 /// instances can reach the point, each instance culled by its certified bounds. Scatter takes no part in a provider's
 /// static geometry, so navigation never bakes against cells that stream.
 /// </summary>
@@ -61,7 +63,7 @@ internal sealed class WorldScatterContact {
     }
     /// <summary>One instance's posed contact field, with the certified world box that holds it.</summary>
     internal readonly record struct Fielded(FixedStaticCollider Collider, FixedAabb Bounds, int Material);
-    /// <summary>A thread's last composition of the attached set and the scatter cells a query reached.</summary>
+    /// <summary>A scratch context's last composition of the attached set and the scatter cells a query reached.</summary>
     internal sealed class Composed {
         public readonly FixedStaticColliderSet Set = new();
         public readonly List<Cell> Cells = [];
@@ -92,7 +94,10 @@ internal sealed class WorldScatterContact {
         public readonly Composed Holdable = new();
     }
 
-    [ThreadStatic] private static CodeDerivedTable<WorldScatterContact, Compositions>? ThreadCompositions;
+    // Each caller's compositions, by the scratch context it queries with: a partition's or the stepping thread's, never
+    // the thread's, so two partitions that run at once never share one, and a partition finds its own on whichever
+    // thread runs it. An entry lives no longer than its context.
+    private readonly CodeDerivedTable<ScratchContext, Compositions> m_compositions = new();
 
     private readonly WorldScatterStore m_store;
     private readonly Entry[] m_entries;
@@ -230,12 +235,12 @@ internal sealed class WorldScatterContact {
     /// <param name="baseSet">The attached set the composition starts with.</param>
     /// <param name="baseVersion">A value that changes whenever <paramref name="baseSet"/>'s content may have.</param>
     /// <param name="baseGrips">The base set's grip overrides, parallel to it, for a holdable query; otherwise <see langword="null"/>.</param>
-    /// <returns>The thread's composition, valid until its next call.</returns>
-    public Composed? Query(in FixedAabb bounds, FixedStaticColliderSet baseSet, ulong baseVersion, IReadOnlyList<bool>? baseGrips = null) {
+    /// <param name="scratch">The caller's scratch context, whose composition this keeps and answers.</param>
+    /// <returns>The context's composition, valid until the context's next query.</returns>
+    public Composed? Query(in FixedAabb bounds, FixedStaticColliderSet baseSet, ulong baseVersion, ScratchContext scratch, IReadOnlyList<bool>? baseGrips = null) {
         if (bounds.IsEmpty) { return null; }
         var holdable = (baseGrips is not null);
-        var table = (ThreadCompositions ??= new CodeDerivedTable<WorldScatterContact, Compositions>());
-        var compositions = table.GetValue(key: this, derive: static _ => new Compositions());
+        var compositions = m_compositions.GetValue(key: scratch, derive: static _ => new Compositions());
         var memo = (holdable ? compositions.Holdable : compositions.Contact);
         // The reached cells are written over the memo's own list as they are found, so no list is gathered beside it:
         // the memo still stands only while every cell matches the one its composition holds at that place.

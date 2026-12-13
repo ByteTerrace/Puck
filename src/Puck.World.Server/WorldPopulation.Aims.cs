@@ -9,11 +9,13 @@ public sealed partial class WorldPopulation {
     /// (<see cref="WorldAimEvaluation"/>). A surface of an analytic static solid names its placement.</summary>
     public IWorldAimField AimField => (m_aimField ??= new PopulationAimField(population: this));
 
-    // The aim field over whichever contact field the population holds when a cast asks.
+    // The aim field over whichever contact field the population holds when a cast asks. Rule evaluation casts it, on the
+    // serial path, so a cast borrows from the population's serial scratch.
     private sealed class PopulationAimField(WorldPopulation population) : IWorldAimField {
         public bool TryCast(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 reach, out WorldAimHit hit) {
             switch (population.m_baseContactField) {
-                case WorldColliderSet colliders when colliders.TrySurfaceAlong(candidate: out var candidate, direction: in direction, maxDistance: reach, origin: in origin, placement: out var placement):
+                case WorldColliderSet colliders when colliders.TrySurfaceAlong(candidate: out var candidate, direction: in direction, maxDistance: reach, origin: in origin, placement: out var placement,
+                    scratch: population.SerialScratch):
                     hit = new WorldAimHit(Normal: candidate.Normal, Placement: placement, Point: candidate.Point);
                     return true;
                 case WorldSolidField solids when solids.Query.Raycast(dir: direction, hit: out var ray, maxDist: reach, origin: FixedPosition.FromLocal(local: origin)):

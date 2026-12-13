@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.Physics;
 using Puck.Physics.Navigation;
@@ -205,7 +206,7 @@ public static class WorldWalkReach {
             var fields = new List<NavigationGoalField>();
 
             for (var start = ((from == AnySeat) ? 0 : from); (start < ((from == AnySeat) ? seatPoints.Count : (from + 1))); start++) {
-                if (runtime.TryLocateNear(cell: out var startCell, domain: out var startDomain, position: FixedVector3.FromVector3(value: starts[start]), reach: 2)) {
+                if (runtime.TryLocateNear(cell: out var startCell, domain: out var startDomain, position: FixedVector3.FromVector3(value: starts[start]), reach: 2, scratch: ScratchContext.OfThread)) {
                     fields.Add(item: runtime.GoalField(goalCell: startCell, goalDomain: startDomain));
                 }
             }
@@ -459,7 +460,8 @@ public static class WorldWalkReach {
     private static (FindingKind Kind, string Detail)? NotStanding(Vector3 at, IContactField field, float step, ReadOnlySpan<FixedBodyColliderVolume> volumes) {
         var rise = FixedQ4816.FromDouble(value: step);
 
-        switch (FixedContactProbe.Stand(drop: out var drop, landed: out _, field: field, fall: (rise + FixedQ4816.FromDouble(value: 0.05d)), orientation: FixedQuaternion.Identity, position: FixedVector3.FromVector3(value: at), reach: FixedQ4816.FromDouble(value: FallReach), rise: rise, up: FixedVector3.UnitY, volumes: volumes)) {
+        switch (FixedContactProbe.Stand(drop: out var drop, landed: out _, field: field, fall: (rise + FixedQ4816.FromDouble(value: 0.05d)), orientation: FixedQuaternion.Identity, position: FixedVector3.FromVector3(value: at), reach: FixedQ4816.FromDouble(value: FallReach), rise: rise,
+            scratch: ScratchContext.OfThread, up: FixedVector3.UnitY, volumes: volumes)) {
             case FixedStanding.Stands:
                 return null;
             case FixedStanding.Embedded:
@@ -482,7 +484,7 @@ public static class WorldWalkReach {
         foreach (var lift in (ReadOnlySpan<float>)[step, (height / 2f)]) {
             var start = (at + new Vector3(x: 0f, y: lift, z: 0f));
 
-            if (FixedContactProbe.IsClear(end: FixedVector3.FromVector3(value: (start + ahead)), field: field, orientation: FixedQuaternion.Identity, start: FixedVector3.FromVector3(value: start), up: FixedVector3.UnitY, volumes: volumes)) {
+            if (FixedContactProbe.IsClear(end: FixedVector3.FromVector3(value: (start + ahead)), field: field, orientation: FixedQuaternion.Identity, scratch: ScratchContext.OfThread, start: FixedVector3.FromVector3(value: start), up: FixedVector3.UnitY, volumes: volumes)) {
                 return null;
             }
         }
@@ -499,7 +501,7 @@ public static class WorldWalkReach {
         var start = (at + new Vector3(x: 0f, y: step, z: 0f));
         var end = (start + (new Vector3(x: heading.X, y: 0f, z: heading.Y) * FacingOpen));
 
-        if (!FixedContactProbe.IsClear(end: FixedVector3.FromVector3(value: end), field: field, orientation: FixedQuaternion.Identity, start: FixedVector3.FromVector3(value: start), up: FixedVector3.UnitY, volumes: volumes)) {
+        if (!FixedContactProbe.IsClear(end: FixedVector3.FromVector3(value: end), field: field, orientation: FixedQuaternion.Identity, scratch: ScratchContext.OfThread, start: FixedVector3.FromVector3(value: start), up: FixedVector3.UnitY, volumes: volumes)) {
             return null;
         }
 
@@ -541,7 +543,7 @@ public static class WorldWalkReach {
     // any walkable cell whose foot lies inside a place.
     private static (bool Stands, bool Walked) Walk(List<NavigationGoalField> fields, NavigationRuntime runtime, Target target) {
         if (target.Place is not { } shape) {
-            if (!runtime.TryLocateNear(cell: out var cell, domain: out var domain, position: FixedVector3.FromVector3(value: target.At), reach: 2)) {
+            if (!runtime.TryLocateNear(cell: out var cell, domain: out var domain, position: FixedVector3.FromVector3(value: target.At), reach: 2, scratch: ScratchContext.OfThread)) {
                 return (false, false);
             }
 

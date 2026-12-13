@@ -333,6 +333,7 @@ public sealed partial class WorldBody {
             orientation: in orientation,
             position: ref end,
             previousPosition: in start,
+            scratch: ContactScratch,
             up: FixedVector3.UnitY,
             velocity: ref velocity,
             volumes: StaticContactVolumes()

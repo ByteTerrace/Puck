@@ -1480,8 +1480,9 @@ awake rigid body together through `Puck.Physics.FixedRigidWorld`
   commits (with each body's finish) run in fixed partitions of 32 consecutive
   entity indices (`WorldPopulation.RigidPartitionSlots`), forked as `Tick` jobs
   across the step's `JobPool`; each partition owns its surfaces, candidates,
-  manifolds and step log, and the join opens their contacts and replays their
-  logs in roster order (`WorldPopulation.RigidPartitions.cs`). The
+  manifolds, step log and the `ScratchContext` its bodies' contact queries
+  borrow from (`WorldBody.BindScratch`), and the join opens their contacts and
+  replays their logs in roster order (`WorldPopulation.RigidPartitions.cs`). The
   `FixedRigidWorld` solve runs island by island (`FixedRigidIslands`), the
   islands forked the same way: an island is the bodies a chain of manifolds
   through dynamic bodies joins (a static side, the floor or a kit body, joins

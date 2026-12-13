@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.Physics;
 using Puck.Physics.Navigation;
@@ -20,6 +21,8 @@ public sealed class WorldDocumentNavigation : IWorldSeatNavigation {
     private readonly IContactField? m_field;
     private readonly List<NavigationRouteNode> m_routeNodes = [];
     private readonly NavigationRuntime m_runtime;
+    // The scratch every contact sweep a plan asks borrows from: the instance's own, held by the one thread that owns it.
+    private readonly ScratchContext m_scratch = new();
 
     private WorldDocumentNavigation(WorldDefinition definition, WorldColliderSet? colliders, IContactField? field, NavigationRuntime runtime) {
         Definition = definition;
@@ -130,7 +133,7 @@ public sealed class WorldDocumentNavigation : IWorldSeatNavigation {
             work: out _
         );
 
-        m_runtime.Straighten(corners: m_cornerNodes, margin: margin, route: m_routeNodes);
+        m_runtime.Straighten(corners: m_cornerNodes, margin: margin, route: m_routeNodes, scratch: m_scratch);
         if ((status is not (NavigationStatus.Active or NavigationStatus.Arrived)) || (m_cornerNodes.Count == 0)) {
             return new WorldSeatPlan(Refusal: status.ToString().ToLowerInvariant(), StartsOnCell: false);
         }
@@ -148,7 +151,7 @@ public sealed class WorldDocumentNavigation : IWorldSeatNavigation {
         var startsOnCell = true;
 
         if ((corners.Count > 1) && (m_cornerNodes[1].Domain == m_cornerNodes[0].Domain) &&
-            m_runtime[m_cornerNodes[0].Domain].IsStraightClear(from: walker.Position, margin: margin, to: corners[1])) {
+            m_runtime[m_cornerNodes[0].Domain].IsStraightClear(from: walker.Position, margin: margin, scratch: m_scratch, to: corners[1])) {
             corners.RemoveAt(index: 0);
             startsOnCell = false;
         }
@@ -167,8 +170,8 @@ public sealed class WorldDocumentNavigation : IWorldSeatNavigation {
     public WorldSeatReach Reach(in FixedVector3 from, INavigationRouteGoal goal, in FixedVector3 goalProbe, FixedQ4816 limit) {
         ArgumentNullException.ThrowIfNull(argument: goal);
         if (!m_runtime.IsBaked
-            || !m_runtime.TryLocateNear(cell: out var cell, domain: out var domain, position: in from, reach: 2, connects: static (_, _) => true)
-            || !m_runtime.TryLocateNear(cell: out _, domain: out _, position: in goalProbe, reach: 2, connects: static (_, _) => true)) {
+            || !m_runtime.TryLocateNear(cell: out var cell, domain: out var domain, position: in from, reach: 2, scratch: m_scratch, connects: static (_, _) => true)
+            || !m_runtime.TryLocateNear(cell: out _, domain: out _, position: in goalProbe, reach: 2, scratch: m_scratch, connects: static (_, _) => true)) {
             return new WorldSeatReach(Kind: WorldSeatReachKind.Uncovered, Metres: 0f);
         }
 
@@ -189,9 +192,9 @@ public sealed class WorldDocumentNavigation : IWorldSeatNavigation {
     // Finds a cell joined to a point by a clear sweep of the walker's volume, raised a step so a tread it climbs passes
     // under it: from the point to the cell for the body's own foot, from the cell to the point for a goal.
     private bool TryLocate(in WorldSeatWalker walker, FixedVector3 point, bool fromPoint, out int domain, out int cell) {
-        var (field, orientation, step, authored) = (m_field, walker.Orientation, walker.StepHeight, walker.Volumes);
+        var (field, orientation, step, authored, scratch) = (m_field, walker.Orientation, walker.StepHeight, walker.Volumes, m_scratch);
 
-        return m_runtime.TryLocateNear(cell: out cell, domain: out domain, position: in point, reach: 2, connects: (candidate, node) => {
+        return m_runtime.TryLocateNear(cell: out cell, domain: out domain, position: in point, reach: 2, scratch: scratch, connects: (candidate, node) => {
             if ((field is null) || (candidate.Tuning.Kind != NavigationKind.Surface)) {
                 return true;
             }
@@ -209,7 +212,7 @@ public sealed class WorldDocumentNavigation : IWorldSeatNavigation {
             Span<FixedBodyColliderVolume> volumes = stackalloc FixedBodyColliderVolume[authored.Length];
 
             WorldPopulation.LiftRouteVolumes(destination: volumes, lift: stepHeight, source: authored.Span);
-            return FixedContactProbe.IsClear(field: field, start: start, end: end, orientation: orientation, up: FixedVector3.UnitY, volumes: volumes);
+            return FixedContactProbe.IsClear(field: field, start: start, end: end, orientation: orientation, scratch: scratch, up: FixedVector3.UnitY, volumes: volumes);
         });
     }
 }
