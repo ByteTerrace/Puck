@@ -25,8 +25,8 @@ namespace Puck.SdfVm;
 // Invariant: no lattice cell with a corner in a skipped block holds a zero, and every skipped sample reads at least the
 // band from zero with its true sign. Every reader of a lattice judges a sample near the surface only by a small value or
 // a sign change across a cell (Refine's narrowing, SdfSampledLattice's crossed cells, rings, sheet and gap tests), so it
-// judges the lattice exactly as it judges the fully sampled one. Enforced by the one function that classifies a box
-// (Classify): its only skip is an enclosure that excludes [-band, band] over the block's samples widened by one cell on
+// judges the lattice exactly as it judges the fully sampled one. Enforced by the one descent that classifies a box
+// (BoundsDescent): its only skip is an enclosure that excludes [-band, band] over the block's samples widened by one cell on
 // every side and padded past every float position the kernel computes. The render reading's bounds take every
 // parameter as the enclosure of the packed float the kernel reads (SdfFieldEvaluator's parameter enclosures), so the
 // enclosure holds the field over the kernel's parameters, not only over the raws the CPU's point walk rounds them to.
@@ -41,10 +41,10 @@ public sealed partial class SdfMeshPathBake {
     // within one diagonal of a zero, and their ring, sheet and gap tests read one more cell about them.
     private const float BoundBandDiagonals = 3f;
     // The affine walks a group's bounds take before judging whether they pay, and the affine walks each box they settle
-    // past the interval reading may cost for the group to go on asking (Classify).
+    // past the interval reading may cost for the group to go on asking (BoundsDescent).
     private const int AffineTrialWalks = 64;
     private const int AffineWalksPerSettle = 32;
-    // The walks a lattice's bounds take before judging whether they pay for the sampling they save (Classify).
+    // The walks a lattice's bounds take before judging whether they pay for the sampling they save (BoundsDescent).
     private const int BoundTrialWalks = 64;
 
     /// <summary>Gets or sets whether the bake samples on the GPU, which prices a sample its bounds would skip against the
@@ -356,11 +356,6 @@ public sealed partial class SdfMeshPathBake {
                 group.ReleaseProjectedField();
             }
         }
-        var walks = 0L;
-        var instructions = 0L;
-        var affineWalks = 0L;
-        var affineSettled = 0L;
-        var pricedOut = false;
         var lattice = (final?.Lattice ?? request);
         var tile = group.ClosingBox;
         var firstBox = !group.BoxSign.HasValue && (tile.HasValue || (!group.Dynamic && !group.IsWorld && SdfMeshBakeReport.ReadsSurfaces));
@@ -400,7 +395,29 @@ public sealed partial class SdfMeshPathBake {
         // What one sample of the lattice costs the GPU in the work units a take prices it in (TakeLimit.PerSample); zero
         // for a bake that samples on the CPU, whose bounds are never priced.
         var sampleWork = (SamplesOnGpu ? (((long)Math.Ceiling(Volatile.Read(location: ref m_setupWork)) + group.FieldInstructions) * lattice.GpuTapsPerSample) : 0L);
-        var blocks = ((evaluator is null) || refusedTile ? null : Classify(affineSettled: out affineSettled, affineWalks: out affineWalks, evaluator: evaluator, helpersIdle: PoolFork.Idle, instructions: out instructions, lattice: lattice, pricedOut: out pricedOut, sampleWork: sampleWork, trial: group.AffineTrial, walks: out walks));
+
+        if ((evaluator is null) || refusedTile) {
+            Bounded(descent: null, field: field, final: final, firstBox: firstBox, group: group, heightFunction: heightFunction, refusedTile: refusedTile, request: in request, sign: sign, started: started);
+            return;
+        }
+
+        // The descent runs from resume points between its runs (BoundsDescent), each unit of the stage's job as many runs
+        // as the pool's bound allows; the request is a copy, which the rest of the stage reads.
+        var descent = new BoundsDescent(evaluator: evaluator, helpersIdle: PoolFork.Idle, lattice: in lattice, sampleWork: sampleWork, trial: group.AffineTrial);
+        var carried = request;
+
+        Advance(work: descent, then: () => Bounded(descent: descent, field: field, final: final, firstBox: firstBox, group: group, heightFunction: heightFunction, refusedTile: refusedTile, request: in carried, sign: sign, started: started));
+    }
+    // Ends a lattice's bounds once its descent has classified its blocks (or none was asked): accounts the walks and gives
+    // the group its next lattice, or finishes it as empty when no block can hold the surface.
+    private void Bounded(Group group, FinalLattice? final, in SdfMeshBakeRequest request, long field, SdfMeshBakeReport.StageStart started, BoundsDescent? descent, bool firstBox, SdfBakeBoxSign sign, bool heightFunction, bool refusedTile) {
+        var lattice = (final?.Lattice ?? request);
+        var blocks = descent?.Blocks;
+        var walks = (descent?.Walks ?? 0L);
+        var instructions = (descent?.Instructions ?? 0L);
+        var affineWalks = (descent?.AffineWalks ?? 0L);
+        var affineSettled = (descent?.AffineSettled ?? 0L);
+        var pricedOut = (descent?.PricedOut ?? false);
         var empty = refusedTile || (blocks is { Sampled: 0 });
 
         Account(detail: new(Count: ((int)Math.Min(val1: walks, val2: int.MaxValue)), Dims: lattice.Dims, Factor: null, Measured: null), group: group, since: started, stage: BakeStage.Bound);
@@ -495,139 +512,182 @@ public sealed partial class SdfMeshPathBake {
     // before each run, and a priced run takes no more boxes than the trial has left or than would still pay were none to
     // skip a sample (RunOf), so a lattice walks at most one box past the point where its walks stop paying; AffineBudget admits only the affine walks that keep AffinePays true were every one to settle nothing, so
     // the affine reading never overspends what the serial rule allows.
-    private static LatticeBlocks Classify(SdfFieldEvaluator evaluator, in SdfMeshBakeRequest lattice, (long Walks, long Settled) trial, long sampleWork, Func<bool>? helpersIdle, out long walks, out long instructions, out long affineWalks, out long affineSettled, out bool pricedOut) {
-        var blocks = new LatticeBlocks(dims: lattice.Dims);
-        var (origin, cell) = (lattice.Origin, lattice.Cell);
-        var band = BoundBand(lattice);
-        // Past every float position the kernel computes for a sample in the box (origin + index · cell, two roundings).
-        var pad = BoundsPad(lattice, cell.Length());
-        var size = new Vector3(x: blocks.Size.X, y: blocks.Size.Y, z: blocks.Size.Z);
-        var count = 0L;
-        var affineCount = 0L;
-        var affineWins = 0L;
-        var skipped = 0L;
-        var stopped = false;
-        var walked = 0L;
-        var level = new List<BoundBox> { new(Low: (0, 0, 0), High: blocks.Count) };
-        var next = new List<BoundBox>();
+    //
+    // The descent is resumable work (IResumableWork): its state is the level, the next level, the run's place in the
+    // level and the totals, and its resume points fall between runs, where its decisions are made from those totals
+    // alone, so a descent cut by any budgets classifies the blocks, and counts the walks, as one run to its end does.
+    private sealed class BoundsDescent : IResumableWork {
+        private readonly SdfFieldEvaluator m_evaluator;
+        private readonly (long Walks, long Settled) m_trial;
+        private readonly long m_sampleWork;
+        private readonly Func<bool>? m_helpersIdle;
+        private readonly LatticeBlocks m_blocks;
+        private readonly Vector3 m_origin;
+        private readonly Vector3 m_cell;
+        private readonly float m_band;
+        private readonly Vector3 m_pad;
+        private readonly Vector3 m_size;
+        private long m_count;
+        private long m_affineCount;
+        private long m_affineWins;
+        private long m_skipped;
+        private bool m_stopped;
+        private long m_walked;
+        private List<BoundBox> m_level;
+        private List<BoundBox> m_next = [];
+        // Where the next run starts in the level.
+        private int m_first;
         // One run's answers, indexed by the box's place in the run: its fill (NaN while it may hold the surface), whether
         // its interval was looser than its diagonal, and the instructions its walks visited.
-        var fills = new float[DescentRun];
-        var loose = new bool[DescentRun];
-        var visits = new long[DescentRun];
-        var affine = new List<int>();
+        private readonly float[] m_fills = new float[DescentRun];
+        private readonly bool[] m_loose = new bool[DescentRun];
+        private readonly long[] m_visits = new long[DescentRun];
+        private readonly List<int> m_affine = [];
 
-        bool Pays() => ((sampleWork == 0L) || (count < BoundTrialWalks) || ((skipped * sampleWork) >= (walked * WalkWork)));
+        public BoundsDescent(SdfFieldEvaluator evaluator, in SdfMeshBakeRequest lattice, (long Walks, long Settled) trial, long sampleWork, Func<bool>? helpersIdle) {
+            m_evaluator = evaluator;
+            m_trial = trial;
+            m_sampleWork = sampleWork;
+            m_helpersIdle = helpersIdle;
+            m_blocks = new LatticeBlocks(dims: lattice.Dims);
+            (m_origin, m_cell) = (lattice.Origin, lattice.Cell);
+            m_band = BoundBand(lattice);
+            // Past every float position the kernel computes for a sample in the box (origin + index · cell, two roundings).
+            m_pad = BoundsPad(lattice, m_cell.Length());
+            m_size = new Vector3(x: m_blocks.Size.X, y: m_blocks.Size.Y, z: m_blocks.Size.Z);
+            m_level = [new(Low: (0, 0, 0), High: m_blocks.Count)];
+        }
+
+        // The lattice's blocks, each sampled or skipped with its fill, once the descent has ended.
+        public LatticeBlocks Blocks => m_blocks;
+        // The boxes walked in the interval reading, the instructions every walk visited, the affine walks and the boxes
+        // they settled, and whether the walks stopped for not paying.
+        public long Walks => m_count;
+        public long Instructions => m_walked;
+        public long AffineWalks => m_affineCount;
+        public long AffineSettled => m_affineWins;
+        public bool PricedOut => m_stopped;
+
+        // Runs the descent's runs until it ends or the budget is spent between two runs.
+        public bool Advance(WorkBudget budget) {
+            while (true) {
+                if (m_stopped || (m_level.Count == 0)) { return true; }
+                if (m_first >= m_level.Count) {
+                    // The level is walked: the next one is the halves its unsettled boxes split into.
+                    (m_level, m_next) = (m_next, m_level);
+                    m_next.Clear();
+                    m_first = 0;
+                    continue;
+                }
+                RunOnce();
+                if (!m_stopped && (m_level.Count > 0) && budget.Spent) { return false; }
+            }
+        }
+
+        private bool Pays() => ((m_sampleWork == 0L) || (m_count < BoundTrialWalks) || ((m_skipped * m_sampleWork) >= (m_walked * WalkWork)));
         // The boxes the next run walks of the `left` its level holds: no more than the trial has left, and past the trial
         // no more than would still pay were none of them to skip a sample, at the walks' mean cost so far, and at least
         // one; so a priced lattice walks at most one box past the point where its walks stop paying, as a serial walk
         // would. A bake that samples on the CPU prices nothing and takes whole runs.
-        int RunOf(int left) {
+        private int RunOf(int left) {
             var run = Math.Min(val1: DescentRun, val2: left);
 
-            if (sampleWork == 0L) { return run; }
-            if (count < BoundTrialWalks) { return (int)Math.Min(val1: run, val2: (BoundTrialWalks - count)); }
+            if (m_sampleWork == 0L) { return run; }
+            if (m_count < BoundTrialWalks) { return (int)Math.Min(val1: run, val2: (BoundTrialWalks - m_count)); }
 
-            var mean = (Math.Max(val1: 1L, val2: (walked / Math.Max(val1: 1L, val2: count))) * WalkWork);
-            var slack = Math.Max(val1: 0L, val2: ((skipped * sampleWork) - (walked * WalkWork)));
+            var mean = (Math.Max(val1: 1L, val2: (m_walked / Math.Max(val1: 1L, val2: m_count))) * WalkWork);
+            var slack = Math.Max(val1: 0L, val2: ((m_skipped * m_sampleWork) - (m_walked * WalkWork)));
 
             return (int)Math.Min(val1: run, val2: ((slack / mean) + 1L));
         }
 
         // The nearer end of an enclosure that clears the band, or NaN where it may hold the surface.
-        float FillOf(FixedInterval bounds) {
+        private float FillOf(FixedInterval bounds) {
             if (bounds.IsUnbounded) { return float.NaN; }
 
             var lower = ((float)((double)bounds.Lower));
             var upper = ((float)((double)bounds.Upper));
 
-            return ((lower > band) ? lower : ((upper < -band) ? upper : float.NaN));
+            return ((lower > m_band) ? lower : ((upper < -m_band) ? upper : float.NaN));
         }
         // One cell past its blocks' samples on every side, so each lattice cell with a corner in a skipped block lies in
         // that block's box: a zero between two skipped blocks' facing samples is in both boxes.
-        (Vector3 Low, Vector3 High) Extent(BoundBox box) => (
-            ((origin + ((blocks.CornerOf(x: box.Low.X, y: box.Low.Y, z: box.Low.Z) - Vector3.One) * cell)) - pad),
-            ((origin + ((blocks.CornerOf(x: (box.High.X - 1), y: (box.High.Y - 1), z: (box.High.Z - 1)) + size) * cell)) + pad)
+        private (Vector3 Low, Vector3 High) Extent(BoundBox box) => (
+            ((m_origin + ((m_blocks.CornerOf(x: box.Low.X, y: box.Low.Y, z: box.Low.Z) - Vector3.One) * m_cell)) - m_pad),
+            ((m_origin + ((m_blocks.CornerOf(x: (box.High.X - 1), y: (box.High.Y - 1), z: (box.High.Z - 1)) + m_size) * m_cell)) + m_pad)
         );
         // One walk over a box in a reading: its fill, or NaN where the walk refused it, and whether the enclosure is
         // looser than the box's diagonal. Reads only the evaluator and the box, so any thread may take it.
-        float Walk(BoundBox box, SdfBoundsReading reading, out bool wide, out long visited) {
+        private float Walk(BoundBox box, SdfBoundsReading reading, out bool wide, out long visited) {
             var (low, high) = Extent(box: box);
-            var answered = evaluator.TryDistanceBounds(distance: out var bounds, instructionsWalked: out var instructions, lower: SdfMeshAudit.Fixed(point: low), reading: reading, upper: SdfMeshAudit.Fixed(point: high));
+            var answered = m_evaluator.TryDistanceBounds(distance: out var bounds, instructionsWalked: out var instructions, lower: SdfMeshAudit.Fixed(point: low), reading: reading, upper: SdfMeshAudit.Fixed(point: high));
 
             visited = Math.Max(val1: 1, val2: instructions);
             wide = (answered && (bounds.IsUnbounded || ((((double)bounds.Upper) - ((double)bounds.Lower)) > (high - low).Length())));
             return (answered ? FillOf(bounds: bounds) : float.NaN);
         }
-        void Settle(BoundBox box, float fill) {
+        private void Settle(BoundBox box, float fill) {
             for (var z = box.Low.Z; (z < box.High.Z); z++) {
                 for (var y = box.Low.Y; (y < box.High.Y); y++) {
                     for (var x = box.Low.X; (x < box.High.X); x++) {
-                        blocks.Fill[blocks.Index(x: x, y: y, z: z)] = fill;
+                        m_blocks.Fill[m_blocks.Index(x: x, y: y, z: z)] = fill;
                     }
                 }
             }
-            if (float.IsNaN(f: fill)) { blocks.Sampled += box.Blocks; } else { skipped += ((long)box.Blocks * blocks.PerBlock); }
+            if (float.IsNaN(f: fill)) { m_blocks.Sampled += box.Blocks; } else { m_skipped += ((long)box.Blocks * m_blocks.PerBlock); }
         }
+        // One run of the level from where the last ended: the decision whether the walks still pay, then the run's
+        // interval walks, the affine walks the budget admits, and each box split or settled, in level order.
+        private void RunOnce() {
+            var level = m_level;
+            var first = m_first;
+            var run = RunOf(left: (level.Count - first));
 
-        while (level.Count > 0) {
-            for (var first = 0; (first < level.Count);) {
-                var run = RunOf(left: (level.Count - first));
-
-                stopped |= !Pays();
-                // Every box not yet settled when the walks stop paying is sampled.
-                if (stopped) {
-                    for (var at = first; (at < level.Count); at++) { Settle(box: level[at], fill: float.NaN); }
-                    break;
-                }
-                count += run;
-                ForkWalks(count: run, helpersIdle: helpersIdle, body: at => fills[at] = Walk(box: level[(first + at)], reading: SdfBoundsReading.Interval, visited: out visits[at], wide: out loose[at]));
-                for (var at = 0; (at < run); at++) { walked += visits[at]; }
-
-                // The boxes the interval left unsettled and wider than their diagonal, in level order, as many as the
-                // affine budget admits.
-                var budget = AffineBudget(settled: (trial.Settled + affineWins), walks: (trial.Walks + affineCount));
-
-                affine.Clear();
-                for (var at = 0; ((at < run) && (affine.Count < budget)); at++) {
-                    if (float.IsNaN(f: fills[at]) && loose[at]) { affine.Add(item: at); }
-                }
-                if (affine.Count > 0) {
-                    affineCount += affine.Count;
-                    ForkWalks(count: affine.Count, helpersIdle: helpersIdle, body: index => {
-                        var at = affine[index];
-
-                        fills[at] = Walk(box: level[(first + at)], reading: SdfBoundsReading.Affine, visited: out visits[at], wide: out _);
-                    });
-                    foreach (var at in affine) {
-                        walked += visits[at];
-                        affineWins += (float.IsNaN(f: fills[at]) ? 0L : 1L);
-                    }
-                }
-                for (var at = 0; (at < run); at++) {
-                    var box = level[(first + at)];
-
-                    if (float.IsNaN(f: fills[at]) && !box.Single) {
-                        var (low, high) = box.Halves();
-
-                        next.Add(item: low);
-                        next.Add(item: high);
-                    } else {
-                        Settle(box: box, fill: fills[at]);
-                    }
-                }
-                first += run;
+            m_stopped |= !Pays();
+            // Every box not yet settled when the walks stop paying is sampled.
+            if (m_stopped) {
+                for (var at = first; (at < level.Count); at++) { Settle(box: level[at], fill: float.NaN); }
+                return;
             }
-            if (stopped) { break; }
-            (level, next) = (next, level);
-            next.Clear();
+            m_count += run;
+            ForkWalks(count: run, helpersIdle: m_helpersIdle, body: at => m_fills[at] = Walk(box: level[(first + at)], reading: SdfBoundsReading.Interval, visited: out m_visits[at], wide: out m_loose[at]));
+            for (var at = 0; (at < run); at++) { m_walked += m_visits[at]; }
+
+            // The boxes the interval left unsettled and wider than their diagonal, in level order, as many as the affine
+            // budget admits.
+            var budget = AffineBudget(settled: (m_trial.Settled + m_affineWins), walks: (m_trial.Walks + m_affineCount));
+            var affine = m_affine;
+
+            affine.Clear();
+            for (var at = 0; ((at < run) && (affine.Count < budget)); at++) {
+                if (float.IsNaN(f: m_fills[at]) && m_loose[at]) { affine.Add(item: at); }
+            }
+            if (affine.Count > 0) {
+                m_affineCount += affine.Count;
+                ForkWalks(count: affine.Count, helpersIdle: m_helpersIdle, body: index => {
+                    var at = affine[index];
+
+                    m_fills[at] = Walk(box: level[(first + at)], reading: SdfBoundsReading.Affine, visited: out m_visits[at], wide: out _);
+                });
+                foreach (var at in affine) {
+                    m_walked += m_visits[at];
+                    m_affineWins += (float.IsNaN(f: m_fills[at]) ? 0L : 1L);
+                }
+            }
+            for (var at = 0; (at < run); at++) {
+                var box = level[(first + at)];
+
+                if (float.IsNaN(f: m_fills[at]) && !box.Single) {
+                    var (low, high) = box.Halves();
+
+                    m_next.Add(item: low);
+                    m_next.Add(item: high);
+                } else {
+                    Settle(box: box, fill: m_fills[at]);
+                }
+            }
+            m_first = (first + run);
         }
-        pricedOut = stopped;
-        walks = count;
-        instructions = walked;
-        affineWalks = affineCount;
-        affineSettled = affineWins;
-        return blocks;
     }
     // The boxes one run of the descent walks at most between its decisions.
     private const int DescentRun = 256;

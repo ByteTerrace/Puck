@@ -550,14 +550,15 @@ public sealed partial class SdfMeshPathBake {
         CloseJobs();
     }
 
-    // The residency's display share, which the bake's work line reports. The account decides room in bytes.
+    // The residency's display share, which orders the bake's stages against other residencies' and the bake's work line
+    // reports. The account decides room in bytes.
     private double m_weight = 1.0;
 
     /// <summary>Gets or sets the weight of the residency's views on the display, between
     /// <see cref="SdfGpuWorkBudget.LeastWeight"/> and one, set each prepared frame and reported on the bake's work line
-    /// (<see cref="DescribeWork"/>). The bake's jobs run under an owner of its own, which the pool takes among the
-    /// class's owners by submission (<see cref="Puck.Hosting.Jobs.JobOwner"/>), so it orders no residency's work against
-    /// another's.</summary>
+    /// (<see cref="DescribeWork"/>). The bake's jobs run under an owner of its own, whose next stage the pool ranks against
+    /// every other residency's bake by its rank on the display (<see cref="Puck.Hosting.Jobs.JobPeers"/>): a group in view
+    /// in a residency the display shows first, then by its priority times this weight.</summary>
     internal double Weight {
         get => Volatile.Read(location: ref m_weight);
         set => Volatile.Write(location: ref m_weight, value: SdfGpuWorkBudget.WeightOf(share: value));

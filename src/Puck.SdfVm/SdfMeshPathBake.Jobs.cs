@@ -1,5 +1,5 @@
-using System.Diagnostics;
 using Puck.Abstractions;
+using Puck.Abstractions.Jobs;
 using Puck.Hosting.Jobs;
 
 namespace Puck.SdfVm;
@@ -126,7 +126,7 @@ public sealed partial class SdfMeshPathBake {
 
         _ = Interlocked.Increment(location: ref LiveStageCount);
         if (!urgent) { _ = Interlocked.Increment(location: ref QueuedStageCount); }
-        SubmitJob(admission: admission, job: new StageJob(drop: Drop, group: group, run: Run, size: size, urgent: urgent, work: work));
+        SubmitJob(admission: admission, job: new StageJob(bake: this, drop: Drop, group: group, run: Run, size: size, urgent: urgent, work: work));
     }
 
     // A resume point of a stage: runs `next` now, or, when the stage's unit has held its worker for the pool's bound
@@ -136,6 +136,19 @@ public sealed partial class SdfMeshPathBake {
     // releases what `next` holds should the pool discard the job before it runs.
     private static void Resume(Action next, Action? dropped = null) {
         if (!StageJob.Defer(dropped: dropped, next: next)) { next(); }
+    }
+    // Runs resumable work (IResumableWork: a contour's extraction, a merge, a level's collapse, a decode) from a stage, as
+    // far as the stage's unit's bound allows (StageJob.Budget), and its rest from a resume point in later units of the
+    // same job, each queued again at its group's rank; then `then`, in the unit that finished it. The work's own resume
+    // points are where a frame's or a tick's fork waits for this worker at most. Called only where the rest of the stage
+    // is the work and `then` alone, as at Resume. `dropped` releases what the work holds should the pool discard the job
+    // before it ends. A thread that runs no stage runs the work to its end at once.
+    private static void Advance(IResumableWork work, Action then, Action? dropped = null) {
+        if (!work.Advance(budget: StageJob.Budget)) {
+            if (StageJob.Carry(dropped: dropped, next: () => Advance(dropped: dropped, then: then, work: work))) { return; }
+            while (!work.Advance(budget: WorkBudget.Unbounded)) { }
+        }
+        then();
     }
 
     /// <summary>Submits one of the bake's jobs to its owner on the pool: an answer's readback
@@ -169,7 +182,7 @@ public sealed partial class SdfMeshPathBake {
                     m_jobResults ??= pool.CreateChannel<BakeJob>(capacity: JobResultCapacity, discard: static job => job.Discard(), name: ("mesh bake: " + Residency));
                     owner = (judge
                         ? (m_judgeOwner ??= pool.CreateOwner(jobClass: JobClass.Bake, name: ("mesh floor judge: " + Residency)))
-                        : (m_jobOwner ??= pool.CreateOwner(comparer: JobOrder.Instance, jobClass: JobClass.Bake, name: ("mesh bake: " + Residency))));
+                        : (m_jobOwner ??= pool.CreateOwner(comparer: JobOrder.Instance, jobClass: JobClass.Bake, name: ("mesh bake: " + Residency), peers: BakePeers)));
                     results = m_jobResults;
                     return true;
                 } catch (ObjectDisposedException) {
@@ -274,6 +287,9 @@ public sealed partial class SdfMeshPathBake {
         internal Kind JobKind { get; }
         /// <summary>Gets the rank of the group a stage serves (<see cref="RankOf"/>), read live; zero for other kinds.</summary>
         internal virtual float Rank => 0f;
+        /// <summary>Gets the rank on the display of the group a stage serves (<see cref="DisplayRankOf"/>), read live; zero
+        /// for other kinds.</summary>
+        internal virtual float DisplayRank => 0f;
         /// <summary>Gets a stage's size among stages of equal rank (a mesh piece's triangles); zero for other kinds.</summary>
         internal virtual int Size => 0;
 
@@ -314,19 +330,21 @@ public sealed partial class SdfMeshPathBake {
         // The stage the calling worker runs, which a resume point carries the rest of its work in.
         [ThreadStatic] private static StageJob? Running;
 
+        private readonly SdfMeshPathBake m_bake;
         private readonly Group m_group;
         private readonly int m_size;
         private readonly Func<Action, bool> m_run;
         private readonly Action m_drop;
         // The step the next unit runs and what it holds; the step a resume point of the running unit carried, and what
-        // that holds; and when the running unit started.
+        // that holds; and the running unit's bound.
         private Action? m_step;
         private Action? m_stepDropped;
         private Action? m_resumed;
         private Action? m_resumedDropped;
-        private long m_unitStarted;
+        private WorkBudget m_budget;
 
-        public StageJob(Group group, bool urgent, int size, Action work, Func<Action, bool> run, Action drop) : base(kind: (urgent ? BakeJob.Kind.Answer : BakeJob.Kind.Stage)) {
+        public StageJob(SdfMeshPathBake bake, Group group, bool urgent, int size, Action work, Func<Action, bool> run, Action drop) : base(kind: (urgent ? BakeJob.Kind.Answer : BakeJob.Kind.Stage)) {
+            m_bake = bake;
             m_group = group;
             m_size = size;
             m_run = run;
@@ -335,16 +353,21 @@ public sealed partial class SdfMeshPathBake {
         }
 
         internal override float Rank => RankOf(group: m_group);
+        internal override float DisplayRank => DisplayRankOf(group: m_group, weight: m_bake.Weight);
         internal override int Size => m_size;
         // Whether a resume point of the stage the calling worker runs carried the rest of its work to a later unit.
         public static bool Resumed => (Running?.m_resumed is not null);
+        // The bound of the unit the calling worker runs for its stage, which resumable work it calls reads
+        // (IResumableWork); unbounded on a thread that runs no stage, where such work runs to its end.
+        public static WorkBudget Budget => ((Running is { } stage) ? stage.m_budget : WorkBudget.Unbounded);
 
         // Carries `next` to a later unit of the stage the calling worker runs, once that unit has held its worker for the
         // pool's bound; false, carrying nothing, when the unit has time left or the calling thread runs no stage.
-        public static bool Defer(Action next, Action? dropped) {
-            if ((Running is not { } stage) || (stage.m_resumed is not null) || (Stopwatch.GetElapsedTime(startingTimestamp: stage.m_unitStarted) < JobPool.UnitBound)) {
-                return false;
-            }
+        public static bool Defer(Action next, Action? dropped) => ((Running is { } stage) && stage.m_budget.Spent && Carry(dropped: dropped, next: next));
+        // Carries `next` to a later unit of the stage the calling worker runs, whatever time its unit has left: the rest of
+        // resumable work whose budget ran out (Advance); false, carrying nothing, on a thread that runs no stage.
+        public static bool Carry(Action next, Action? dropped) {
+            if ((Running is not { } stage) || (stage.m_resumed is not null)) { return false; }
             stage.m_resumed = next;
             stage.m_resumedDropped = dropped;
             return true;
@@ -357,7 +380,7 @@ public sealed partial class SdfMeshPathBake {
 
             m_step = null;
             m_stepDropped = null;
-            m_unitStarted = unit.Started;
+            m_budget = unit.Budget;
             Running = this;
             try {
                 ended = m_run(arg: step);
@@ -405,6 +428,44 @@ public sealed partial class SdfMeshPathBake {
             if ((kind != 0) || (left.JobKind != BakeJob.Kind.Stage)) { return kind; }
 
             var rank = right.Rank.CompareTo(value: left.Rank);
+
+            return ((rank != 0) ? rank : right.Size.CompareTo(value: left.Size));
+        }
+    }
+
+    // Every bake's owner in the process ranks its next job against the others' (JobPeers), so the residencies' bakes are
+    // one queue to the player: a residency's owner orders its own jobs (JobOrder), and the pool takes, of the bakes' next
+    // jobs, the first by the order the player sees them in (DisplayOrder). The peers hold no pool's state, so one serves
+    // every pool a bake runs on.
+    private static readonly JobPeers BakePeers = new(name: "mesh bakes", order: DisplayOrder.Instance);
+
+    // A stage's rank on the display (DisplayOrder): a group in view in a residency the display shows (its weight past
+    // SdfGpuWorkBudget.LeastWeight, which a residency no view shows is held at) ahead of every other, each side by its
+    // priority times its residency's weight, the pixels a metre of it covers on the display rather than in its own views.
+    // A residency shown whole (weight one) ranks its groups as RankOf does.
+    private static float DisplayRankOf(Group group, double weight) {
+        var priority = (group.Priority * ((float)weight));
+
+        return ((group.InView && (weight > SdfGpuWorkBudget.LeastWeight)) ? priority : (-1f / (1f + priority)));
+    }
+
+    // The order the bakes' next jobs run in against one another's, read live under the pool's gate: readbacks first, then
+    // answers and the other urgent work, both in the order they came (the GPU's budget already weighed the residencies'
+    // takes by their weights), then the stages by their rank on the display (DisplayRankOf) and, among equal ranks, the
+    // largest first; ties go by submission. So the first visible group of any residency bakes before the groups no view
+    // shows. Cheap, and throws nothing.
+    [CodeIdentityBoundary]
+    private sealed class DisplayOrder : IComparer<BackgroundJob> {
+        public static DisplayOrder Instance { get; } = new();
+
+        public int Compare(BackgroundJob? x, BackgroundJob? y) {
+            if ((x is not BakeJob left) || (y is not BakeJob right)) { return 0; }
+
+            var kind = ((int)left.JobKind).CompareTo(value: (int)right.JobKind);
+
+            if ((kind != 0) || (left.JobKind != BakeJob.Kind.Stage)) { return kind; }
+
+            var rank = right.DisplayRank.CompareTo(value: left.DisplayRank);
 
             return ((rank != 0) ? rank : right.Size.CompareTo(value: left.Size));
         }
