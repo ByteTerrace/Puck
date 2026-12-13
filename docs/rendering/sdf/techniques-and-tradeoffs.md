@@ -134,7 +134,7 @@ Puck treats [Direct3D 12](../directx.md) and [Vulkan](../vulkan.md) as co-equal 
 
 ## Related resources
 
-- [Rendering programme](../../plans/rendering.md) — active rendering roadmap and design notes.
+- [Rendering and water work list](../../plans/rendering-and-water.md) — active rendering and water work list.
 - [Lipschitz and field correctness](lipschitz-and-field-correctness.md) — marching safety, chamfer recurrences, and bounded `NoiseDisplace`.
 - [Bounds and level of detail](bounds-and-lod.md) — instance bounds, unified scale rules, and closed-form fold budgets.
 - [Text and glyphs](text-and-glyphs.md) — outline-derived MTSDF atlases, decals, and surface text.

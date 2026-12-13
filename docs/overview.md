@@ -77,6 +77,6 @@ see [contributing](contributing.md).
 
 The baked-mesh SDF rendering path is described in the
 [rendering guide](rendering/README.md), and open rendering work is tracked in the
-[rendering programme](plans/rendering.md). Proposed features are not a
+[rendering and water work list](plans/rendering-and-water.md). Proposed features are not a
 promise that every configuration is supported. Check the relevant subsystem
 guide for restrictions before depending on a capability.

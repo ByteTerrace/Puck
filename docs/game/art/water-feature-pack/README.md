@@ -19,7 +19,7 @@ and chunky civic forms carry forward the selected
 Build the snow, rain, water, and ice looks first. Give each its own shape and
 rhythm in motion before wiring the full cycle from melt to precipitation.
 The paintings establish the view and the materials. The scene layout and
-cycle are authored separately. [Water feature scope](../../../plans/water.md)
+cycle are authored separately. [Rendering and water scope](../../../plans/rendering-and-water.md)
 
 ## Ice
 
@@ -146,14 +146,14 @@ for the checks.
 - Can the same pool material keep the mint shallows clear over warm stones
   and the plunge pocket dark from both lift heights, with authored depth
   bands stable at grazing angles and when the eye crosses the waterline?
-  See [the eye inside a medium](../../../plans/water.md#eye-inside-a-medium).
+  See [the eye inside a medium and water shading](../../../plans/rendering-and-water.md#stream-3-water-engine-gaps-and-moving-cutters).
 - Can the fall’s authored flow carry a single foam pattern across the lip
   and stretch it as it accelerates, then break the foam into surface ripples
-  where that same sheet lands? [Flow and depth work](../../../plans/water.md#w2s-field-source)
+  where that same sheet lands? [Flow field source work](../../../plans/rendering-and-water.md#16-sampled-field-row-flow-source-in-sdfflow-w2)
 - Can the presentation particles keep rain streaks and near snow legible
   during a lift ride, resolve their contacts with the canyon and pool, and
   spawn the corresponding crowns or ripple rings at the strike point?
-  [Presentation particle pool](../../../plans/water.md#w3-the-presentation-particle-pool)
+  [Presentation particle pool](../../../plans/rendering-and-water.md#15-gpu-presentation-particle-pool-with-sdf-brick-collision-and-glass-front-face-split-w3)
 - Can an authored mist volume keep irregular density bands, open gaps, and
   wet-rock contrast from both heights while it drifts across the cliff and
   overlaps the spray particles? [Standard water source](../../../../worlds/standard/water.puck)

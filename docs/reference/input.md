@@ -480,8 +480,7 @@ the local user has opened. Its presses take the same door a physical press does
 (the router above), so a drag, a release going where its press went and a
 revocation behave as a mouse's do. A recorded run on real
 hardware, in which a click reaches a captured editor window at the mapped point,
-is [deferred to the end](../plans/rendering.md#deferred-to-the-end) of the
-rendering programme.
+is tracked in the [rendering and water work list](../plans/rendering-and-water.md#8-visibility-culling-parity-and-end-of-programme-hardwareos-qualifications).
 
 ## Output and haptics
 

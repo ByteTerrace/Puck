@@ -1907,7 +1907,7 @@ face from that mapping, and a hit maps to the same source pixel under either.
 
 A route's `input` names where a pointer hit on the screen's source goes:
 `Presentation` (the default: hover and highlight, which only a displayed pane
-receives until GPU picking reaches a screen's surface; see P4) or `Simulation`,
+receives until GPU picking reaches a screen's surface) or `Simulation`,
 where a pointer ray arriving as
 `source.pointer.origin`/`source.pointer.direction` command values is mapped in fixed point from the row alone
 (`WorldScreenMappings.Of`: the whole source filling the face, or inset in the
@@ -1915,7 +1915,7 @@ bezel of a screen whose `material` is `Crt`). The
 validator refuses `Passthrough` by name, because only a source the local user
 opened may send input to a host window. `world.screens` echoes each screen's
 destination as `input:<destination>`. The mapping and its laws are described in
-[the rendering plan](../../docs/plans/rendering.md).
+[frame rendering](../../docs/rendering/sdf/frame-rendering.md#presentation-picking).
 On a windowed host, `WorldPointerRayCapture` casts the OS pointer through its
 seat's camera each frame and holds the two commands on that seat's lane, the
 seat folds them into its intent's `SourceRay`, and a rule reads the mapped hit
@@ -2668,7 +2668,7 @@ and positive fade ticks with no F, positive F with zero fade ticks, and a
 queue policy that cannot progress, at every reachable tier including `auto`.
 The shipped quality table currently selects K = 0/1/2, F = 0, zero fade ticks
 and instant overflow for low/medium/high. Final sky defaults remain the
-[rendering plan](../../docs/plans/rendering.md).
+[rendering and water work list](../../docs/plans/rendering-and-water.md).
 
 The allocator detects a crossing at a delivered tick and holds at most F CPU
 handoffs. Each reports the outgoing and incoming light indices, stable slot

@@ -77,4 +77,4 @@ Every guide in this section rests on three invariants:
 - [`Puck.SdfVm` README](../../../src/Puck.SdfVm/README.md) — runtime assembly, captures, and host-facing APIs.
 - [`Puck.SignedDistance` README](../../../src/Puck.SignedDistance/README.md) — instruction catalogue, primitives, and fixed-point evaluation.
 - [`Puck.Shaders` README](../../../src/Puck.Shaders/README.md) — shader manifests, render graphs, and descriptor bindings.
-- [Rendering programme](../../plans/rendering.md) — planned rendering work beyond the current implementation.
+- [Rendering and water work list](../../plans/rendering-and-water.md) — planned rendering and water work beyond the current implementation.

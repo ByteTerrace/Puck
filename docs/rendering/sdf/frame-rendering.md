@@ -210,7 +210,7 @@ An authored sky is an open stack of up to **8 layers** combined in authored orde
 Every view finishes with up to four coordinated stages:
 
 1. **`sky`:** Evaluates field runs on the sky's own grid—either full render resolution or ceil-half (`world.sky-field-scale 1|0.5`)—only where a texel's lit footprint or its 1-pixel border has coverage below 1. Wholly covered interior regions evaluate zero sky layers.
-2. **Particles (dispatched inside `composite` when live):** Completely procedural—zero persistent particle arrays. Each invocation computes closed-form position from emitter seed, index, and host-integrated drift (wrapping cleanly modulo 65,536), then accumulates streaks into a fixed-point light buffer split into **direct** and **behind-glass** channels (1 or 2 output pixels per texel). Landing emitters trace backward across scene depth to trigger impact bursts and shelter falling rain behind roofs.
+2. **Particles (dispatched inside `composite` when live):** Completely procedural—zero persistent particle arrays. Each invocation computes closed-form position from emitter seed, index, and host-integrated drift (wrapping cleanly modulo 65,536), then accumulates streaks into a fixed-point light buffer split into **direct** and **behind-glass** channels (`SdfParticles` tier settings configure `budget` and `lightTexel`, defaulting to 2 output pixels per texel, and `sdfParticleIncident` currently illuminates streaks without cast shadow attenuation). Landing emitters trace backward across scene depth to trigger impact bursts and shelter falling rain behind roofs.
 3. **`composite-survey` (on tiled views):** Classifies 8×8 output tiles into simple **ordinary** opaque tiles and **deferred** tiles requiring sky, particles, or bounded volumes, writing indirect dispatch arguments for deferred full composition.
 4. **`composite`:** Adds atmospheric in-scatter, composites sky runs and point layers wherever coverage is below 1 (applying behind-glass sky tinting and local-adaptation sky peak scaling), integrates cone-culled bounded volumes per 8×8 tile, adds direct and refracted behind-glass particle light, applies exposure, updates the center-weighted log-luminance exposure histogram, and draws optional editor grids and `field` overlays last so diagnostics never skew auto-exposure.
 
@@ -227,6 +227,8 @@ Along a ray segment of length $L$ starting at height $y_0$ with vertical directi
 $$\tau = \text{density} \cdot e^{-(y_0 - \text{base})/\text{falloff}} \cdot L \cdot \frac{1 - e^{-x}}{x}$$
 
 Horizontal rays ($x = 0$) use the exact series limit, total transmittance is the product across segments, and fog and haze split air in-scatter in proportion to their optical depths.
+
+`PreparedShaderBindings` validates and loads offline-reflected Direct3D 12 shader packages without runtime shader compiler invocation on warm player builds; `ImageColorEncoding` tracks primaries, transfer, matrix, and range while nits/applied-exposure join checks and display-referred shader/grid constants (`sdf-grid.hlsli`, standby/preview tints) remain raw. Reflections test conservative program-wide `SdfShadeGloss` envelopes before per-pixel roughness pruning, and `InfinityViewFrame` renders angular-rect external `view`/`far` sky layers.
 
 ### The environment map
 

@@ -1886,7 +1886,7 @@ quad—retroreflective tape on a real wall becomes a tracked painting frame.
 
 ## Shader pipelines and live development
 
-The [rendering programme](../plans/rendering.md) holds the remaining execution, timing, packaging, and hybrid-rendering work, with dependencies and completion evidence.
+The [rendering and water work list](../plans/rendering-and-water.md) tracks the remaining rendering, colour, sky, lighting, and water work.
 
 A shader is source code for a GPU stage. A pass dispatches compute work or
 renders a fullscreen triangle or indexed geometry. A pipeline connects those

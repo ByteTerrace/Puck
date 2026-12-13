@@ -47,4 +47,4 @@ Whether you are studying Puck's graphics architecture for the first time or trac
 - [Engine overview](../overview.md) — how simulation, rendering, emulation, and networking fit together.
 - [Project map](../project-map.md) — which `Puck.*` assembly owns each layer.
 - [Seam abstractions](../reference/abstractions.md) — the backend-neutral GPU, presentation, and object-naming contracts.
-- [Rendering programme](../plans/rendering.md) — planned rendering work beyond the currently shipped implementation.
+- [Rendering and water work list](../plans/rendering-and-water.md) — planned rendering and water work beyond the currently shipped implementation.
