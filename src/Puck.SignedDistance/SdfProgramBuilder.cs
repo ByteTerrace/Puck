@@ -503,6 +503,12 @@ public sealed partial class SdfProgramBuilder {
             paramName: paramName,
             value: value
         );
+    private static void RequireDefined(SdfPolyhedron value, string paramName) =>
+        RequireDefined(
+            maximum: SdfPolyhedron.Icosidodecahedron,
+            paramName: paramName,
+            value: value
+        );
     // A direction the builder NORMALIZES host-side: a zero-length (or underflowing) vector divides by zero and packs
     // NaN into the lane the shader trusts to be a unit vector, so the normalized result is what has to be finite.
     private static void RequireDirection(Vector3 value, string paramName, string subject) {

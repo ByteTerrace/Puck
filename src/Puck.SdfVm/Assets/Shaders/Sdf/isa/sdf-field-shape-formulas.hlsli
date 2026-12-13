@@ -264,3 +264,49 @@ precise float sdfSweep(float3 p, float3 a, float3 b, float3 c, float radiusStart
     if (((bulge == 0.0) && (strandOffset == 0.0))) { return sdfSweepTubeGap(p, a, b, c, radiusStart, radiusEnd, sdfSweepParameter(p, a, b, c, radiusStart, radiusEnd)); }
     return sdfSweepSearch(p, a, b, c, radiusStart, radiusEnd, bulge, strands, twist, strandOffset);
 }
+
+precise float sdfChamberDistance(float3 q, float3 vertex, float3 root0, float3 root1, float3 root2, float3 normal0, float3 normal1, float3 normal2) {
+    precise float3 v = (q - vertex);
+    precise float face = max(dot(v, normal0), max(dot(v, normal1), dot(v, normal2)));
+    precise float along0 = dot(v, root0);
+    precise float along1 = dot(v, root1);
+    precise float along2 = dot(v, root2);
+    precise float3 across0 = (v - (root0 * along0));
+    precise float edge0 = (((dot(across0, root1) >= 0.0) && (dot(across0, root2) >= 0.0)) ? length(across0) : face);
+    precise float3 across1 = (v - (root1 * along1));
+    precise float edge1 = (((dot(across1, root2) >= 0.0) && (dot(across1, root0) >= 0.0)) ? length(across1) : face);
+    precise float3 across2 = (v - (root2 * along2));
+    precise float edge2 = (((dot(across2, root0) >= 0.0) && (dot(across2, root1) >= 0.0)) ? length(across2) : face);
+    precise float apex = ((((along0 >= 0.0) && (along1 >= 0.0)) && (along2 >= 0.0)) ? length(v) : face);
+    return max(max(face, apex), max(edge0, max(edge1, edge2)));
+}
+
+precise float3 sdfOctahedralFold(float3 p) {
+    precise float3 q = abs(p);
+    precise float low = min(q.x, q.y);
+    precise float high = max(q.x, q.y);
+    return float3(max(high, q.z), max(low, min(high, q.z)), min(low, q.z));
+}
+
+precise float3 sdfTetrahedralFold(float3 p) {
+    precise float3 sorted = sdfOctahedralFold(p);
+    precise float parity = (((p.x < 0.0) ? (-1.0) : 1.0) * (((p.y < 0.0) ? (-1.0) : 1.0) * ((p.z < 0.0) ? (-1.0) : 1.0)));
+    return float3(sorted.x, sorted.y, (sorted.z * parity));
+}
+
+precise float3 sdfIcosahedralFold(float3 p) {
+    precise float3 q0 = abs(p);
+    precise float3 q1 = (q0 - (float3(-0.5, -0.8090169943749475, 0.3090169943749474) * (2.0 * min(dot(q0, float3(-0.5, -0.8090169943749475, 0.3090169943749474)), 0.0))));
+    precise float3 a2 = float3(abs(q1.x), abs(q1.y), q1.z);
+    precise float3 q2 = (a2 - (float3(-0.5, -0.8090169943749475, 0.3090169943749474) * (2.0 * min(dot(a2, float3(-0.5, -0.8090169943749475, 0.3090169943749474)), 0.0))));
+    precise float3 a3 = float3(abs(q2.x), abs(q2.y), q2.z);
+    precise float3 q3 = (a3 - (float3(-0.5, -0.8090169943749475, 0.3090169943749474) * (2.0 * min(dot(a3, float3(-0.5, -0.8090169943749475, 0.3090169943749474)), 0.0))));
+    return q3;
+}
+
+precise float sdfPolyhedron(float3 p, float vertexX, float vertexY, float vertexZ, float group, float rounding) {
+    precise float3 vertex = float3(vertexX, vertexY, vertexZ);
+    if ((group < 3.5)) { return (sdfChamberDistance(sdfTetrahedralFold(p), vertex, float3(0.7071067811865476, -0.7071067811865476, 0.0), float3(0.0, 0.7071067811865476, -0.7071067811865476), float3(0.0, 0.7071067811865476, 0.7071067811865476), float3(1.0, 0.0, 0.0), float3(0.5773502691896257, 0.5773502691896257, -0.5773502691896257), float3(0.5773502691896257, 0.5773502691896257, 0.5773502691896257)) - rounding); }
+    if ((group < 4.5)) { return (sdfChamberDistance(sdfOctahedralFold(p), vertex, float3(0.7071067811865476, -0.7071067811865476, 0.0), float3(0.0, 0.7071067811865476, -0.7071067811865476), float3(0.0, 0.0, 1.0), float3(1.0, 0.0, 0.0), float3(0.7071067811865476, 0.7071067811865476, 0.0), float3(0.5773502691896257, 0.5773502691896257, 0.5773502691896257)) - rounding); }
+    return (sdfChamberDistance(sdfIcosahedralFold(p), vertex, float3(1.0, 0.0, 0.0), float3(0.0, 1.0, 0.0), float3(-0.5, -0.8090169943749475, 0.3090169943749474), float3(0.5257311121191336, 0.0, 0.8506508083520399), float3(0.0, 0.35682208977308993, 0.9341723589627157), float3(0.0, 0.0, 1.0)) - rounding);
+}

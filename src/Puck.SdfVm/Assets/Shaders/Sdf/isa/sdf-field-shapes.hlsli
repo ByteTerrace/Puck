@@ -82,3 +82,7 @@ case SDF_SHAPE_PATH:
 {
     result = sdfPathSolid(p, data0, data1); break;
 }
+case SDF_SHAPE_POLYHEDRON:
+{
+    result = sdfPolyhedron(p, data0.y, data0.z, data0.w, data1.y, data1.w); break;
+}

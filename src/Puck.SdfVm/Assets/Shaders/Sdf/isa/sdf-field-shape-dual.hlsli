@@ -201,3 +201,49 @@ SdfDual sdfSweep(SdfDual3 p, float3 a, float3 b, float3 c, float radiusStart, fl
     if (((bulge == 0.0) && (strandOffset == 0.0))) { return sdfSweepTubeGap(p, a, b, c, radiusStart, radiusEnd, sdfSweepParameter(p.v, a, b, c, radiusStart, radiusEnd)); }
     return sdfSweepSearch(p, a, b, c, radiusStart, radiusEnd, bulge, strands, twist, strandOffset);
 }
+
+SdfDual sdfChamberDistance(SdfDual3 q, float3 vertex, float3 root0, float3 root1, float3 root2, float3 normal0, float3 normal1, float3 normal2) {
+    SdfDual3 v = sdfdSubtract(q, vertex);
+    SdfDual face = sdfdMax(sdfdDot(v, normal0), sdfdMax(sdfdDot(v, normal1), sdfdDot(v, normal2)));
+    SdfDual along0 = sdfdDot(v, root0);
+    SdfDual along1 = sdfdDot(v, root1);
+    SdfDual along2 = sdfdDot(v, root2);
+    SdfDual3 across0 = sdfdSubtract(v, sdfdMultiply(root0, along0));
+    SdfDual edge0 = sdfdSelect(((sdfdDot(across0, root1).v >= 0.0) && (sdfdDot(across0, root2).v >= 0.0)), sdfdLength(across0), face);
+    SdfDual3 across1 = sdfdSubtract(v, sdfdMultiply(root1, along1));
+    SdfDual edge1 = sdfdSelect(((sdfdDot(across1, root2).v >= 0.0) && (sdfdDot(across1, root0).v >= 0.0)), sdfdLength(across1), face);
+    SdfDual3 across2 = sdfdSubtract(v, sdfdMultiply(root2, along2));
+    SdfDual edge2 = sdfdSelect(((sdfdDot(across2, root0).v >= 0.0) && (sdfdDot(across2, root1).v >= 0.0)), sdfdLength(across2), face);
+    SdfDual apex = sdfdSelect((((along0.v >= 0.0) && (along1.v >= 0.0)) && (along2.v >= 0.0)), sdfdLength(v), face);
+    return sdfdMax(sdfdMax(face, apex), sdfdMax(edge0, sdfdMax(edge1, edge2)));
+}
+
+SdfDual3 sdfOctahedralFold(SdfDual3 p) {
+    SdfDual3 q = sdfdAbs(p);
+    SdfDual low = sdfdMin(sdfdX(q), sdfdY(q));
+    SdfDual high = sdfdMax(sdfdX(q), sdfdY(q));
+    return sdfdVec3(sdfdMax(high, sdfdZ(q)), sdfdMax(low, sdfdMin(high, sdfdZ(q))), sdfdMin(low, sdfdZ(q)));
+}
+
+SdfDual3 sdfTetrahedralFold(SdfDual3 p) {
+    SdfDual3 sorted = sdfOctahedralFold(p);
+    float parity = (((sdfdX(p).v < 0.0) ? (-1.0) : 1.0) * (((sdfdY(p).v < 0.0) ? (-1.0) : 1.0) * ((sdfdZ(p).v < 0.0) ? (-1.0) : 1.0)));
+    return sdfdVec3(sdfdX(sorted), sdfdY(sorted), sdfdMultiply(sdfdZ(sorted), parity));
+}
+
+SdfDual3 sdfIcosahedralFold(SdfDual3 p) {
+    SdfDual3 q0 = sdfdAbs(p);
+    SdfDual3 q1 = sdfdSubtract(q0, sdfdMultiply(float3(-0.5, -0.8090169943749475, 0.3090169943749474), sdfdMultiply(2.0, sdfdMin(sdfdDot(q0, float3(-0.5, -0.8090169943749475, 0.3090169943749474)), 0.0))));
+    SdfDual3 a2 = sdfdVec3(sdfdAbs(sdfdX(q1)), sdfdAbs(sdfdY(q1)), sdfdZ(q1));
+    SdfDual3 q2 = sdfdSubtract(a2, sdfdMultiply(float3(-0.5, -0.8090169943749475, 0.3090169943749474), sdfdMultiply(2.0, sdfdMin(sdfdDot(a2, float3(-0.5, -0.8090169943749475, 0.3090169943749474)), 0.0))));
+    SdfDual3 a3 = sdfdVec3(sdfdAbs(sdfdX(q2)), sdfdAbs(sdfdY(q2)), sdfdZ(q2));
+    SdfDual3 q3 = sdfdSubtract(a3, sdfdMultiply(float3(-0.5, -0.8090169943749475, 0.3090169943749474), sdfdMultiply(2.0, sdfdMin(sdfdDot(a3, float3(-0.5, -0.8090169943749475, 0.3090169943749474)), 0.0))));
+    return q3;
+}
+
+SdfDual sdfPolyhedron(SdfDual3 p, float vertexX, float vertexY, float vertexZ, float group, float rounding) {
+    float3 vertex = float3(vertexX, vertexY, vertexZ);
+    if ((group < 3.5)) { return sdfdSubtract(sdfChamberDistance(sdfTetrahedralFold(p), vertex, float3(0.7071067811865476, -0.7071067811865476, 0.0), float3(0.0, 0.7071067811865476, -0.7071067811865476), float3(0.0, 0.7071067811865476, 0.7071067811865476), float3(1.0, 0.0, 0.0), float3(0.5773502691896257, 0.5773502691896257, -0.5773502691896257), float3(0.5773502691896257, 0.5773502691896257, 0.5773502691896257)), rounding); }
+    if ((group < 4.5)) { return sdfdSubtract(sdfChamberDistance(sdfOctahedralFold(p), vertex, float3(0.7071067811865476, -0.7071067811865476, 0.0), float3(0.0, 0.7071067811865476, -0.7071067811865476), float3(0.0, 0.0, 1.0), float3(1.0, 0.0, 0.0), float3(0.7071067811865476, 0.7071067811865476, 0.0), float3(0.5773502691896257, 0.5773502691896257, 0.5773502691896257)), rounding); }
+    return sdfdSubtract(sdfChamberDistance(sdfIcosahedralFold(p), vertex, float3(1.0, 0.0, 0.0), float3(0.0, 1.0, 0.0), float3(-0.5, -0.8090169943749475, 0.3090169943749474), float3(0.5257311121191336, 0.0, 0.8506508083520399), float3(0.0, 0.35682208977308993, 0.9341723589627157), float3(0.0, 0.0, 1.0)), rounding);
+}

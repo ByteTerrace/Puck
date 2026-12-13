@@ -352,6 +352,10 @@ internal static partial class SdfFieldFormulas {
 
     private static Vector3 ChamberVector(double[][] chamber, int index) =>
         Vec3(Literal(chamber[index][0]), Literal(chamber[index][1]), Literal(chamber[index][2]));
+    // The chamber distance from a folded point to the polyhedron with the given vertex, over a group's chamber table.
+    private static Scalar ChamberOf(Vector3 q, Vector3 vertex, double[][] chamber) => ChamberDistance.Call(q, vertex,
+        ChamberVector(chamber, 0), ChamberVector(chamber, 1), ChamberVector(chamber, 2),
+        ChamberVector(chamber, 3), ChamberVector(chamber, 4), ChamberVector(chamber, 5));
     // p reflected in the mirror through the origin with unit normal n when it lies on the mirror's far side.
     private static Vector3 ReflectInto(Vector3 p, Vector3 n) => p - Scale(n, Two * Min(Dot(p, n), Zero));
 
@@ -672,6 +676,19 @@ internal static partial class SdfFieldFormulas {
         var norm = f.Bind("norm", m * Power((ux + uy) + uz, One / exponent));
         f.ReturnIf((Two < exponent) & (exponent <= Literal(SuperellipsoidClampedExponent)), Max(ClampSuperellipsoidNorm.Call(norm, Length(q), exponent) - minRadius, box));
         f.Return(Max(norm - minRadius, box));
+    });
+    // A convex polyhedron (SdfShapeType.Polyhedron): the point folded by its group (Data1.y, the first label of the
+    // group's Coxeter diagram: 3, 4 or 5), then the chamber distance to the faces about its vertex (Data0.yzw), less the
+    // edge rounding (Data1.w) the builder has eroded the vertex by. Data0.x is the bounding radius, which only the bounds
+    // read. Each group is a guard on an instruction lane, so a reader folds by its own group alone.
+    internal static readonly SdfFormula<SdfScalar> Polyhedron = Shape("sdfPolyhedron", static f => {
+        var p = f.Input("p", Point);
+        var vertex = f.Bind("vertex", Vec3(f.Input("vertexX", Data0Y), f.Input("vertexY", Data0Z), f.Input("vertexZ", Data0W)));
+        var group = f.Input("group", Data1Y);
+        var rounding = f.Input("rounding", Data1W);
+        f.ReturnIf(group < Literal(3.5), ChamberOf(TetrahedralFold.Call(p), vertex, TetrahedralChamber) - rounding);
+        f.ReturnIf(group < Literal(4.5), ChamberOf(OctahedralFold.Call(p), vertex, OctahedralChamber) - rounding);
+        f.Return(ChamberOf(IcosahedralFold.Call(p), vertex, IcosahedralChamber) - rounding);
     });
     // The sweep (SdfShapeType.Sweep): a tube tapering linearly takes its least gap at SweepParameter's parameter, which
     // the dual readers hold constant, since the gap is stationary in t there. A bulging radius or a strand orbiting the

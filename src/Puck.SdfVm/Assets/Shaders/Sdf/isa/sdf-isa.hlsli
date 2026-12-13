@@ -54,6 +54,7 @@
 #define SDF_SHAPE_CONVEX_POLYGON      18u
 #define SDF_SHAPE_SWEEP               19u
 #define SDF_SHAPE_PATH                20u
+#define SDF_SHAPE_POLYHEDRON          21u
 
 // Puck.SignedDistance.SdfBlendOp.
 #define SDF_BLEND_UNION                        0u

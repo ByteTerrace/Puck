@@ -850,4 +850,66 @@ public sealed partial class SdfProgramBuilder {
             smooth: smooth
         );
     }
+    /// <summary>The largest share of a polyhedron's inradius its edge rounding may take: past it the eroded solid the
+    /// rounding offsets back out collapses toward its centre.</summary>
+    public const float MaxPolyhedronRoundingShare = 0.9f;
+    /// <summary>Adds an exact convex polyhedron centred on the local origin: a Platonic solid, or a truncated or rectified
+    /// solid of the same groups (<see cref="SdfPolyhedron"/>; its orientation is the one its group's chamber fixes,
+    /// see <see cref="SdfReflectionGroup"/>). Every reader folds the point into one chamber of the solid's reflection
+    /// group by plane reflections alone and measures the faces about the solid's one vertex there (the shared formula
+    /// <c>SdfFieldFormulas.Polyhedron</c>), so the field is exact inside and out and 1-Lipschitz.</summary>
+    /// <param name="solid">The solid.</param>
+    /// <param name="radius">The circumradius (centre to a vertex); its sign is absorbed.</param>
+    /// <param name="material">The material index assigned to the shape.</param>
+    /// <param name="blend">The operation used to combine the shape with the accumulated field.</param>
+    /// <param name="smooth">The blend smoothing radius.</param>
+    /// <param name="rounding">The edge-rounding radius: the solid is eroded by it and offset back out, so its faces stay
+    /// in place and every edge and vertex fillets. Clamped to [0, <see cref="MaxPolyhedronRoundingShare"/> times the
+    /// solid's inradius].</param>
+    /// <param name="detail">Whether the shape is a detail shape (<see cref="SdfInstruction.Detail"/>): baked like any
+    /// other shape and excluded from contact.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="radius"/> or <paramref name="rounding"/> is not
+    /// finite, <paramref name="solid"/> is not a defined <see cref="SdfPolyhedron"/>, <paramref name="material"/> is
+    /// negative, <paramref name="blend"/> is not a defined <see cref="SdfBlendOp"/>, or <paramref name="smooth"/> is not
+    /// finite.</exception>
+    public SdfProgramBuilder Polyhedron(SdfPolyhedron solid, float radius, int material, SdfBlendOp blend = SdfBlendOp.Union, float smooth = 0f, float rounding = 0f, bool detail = false) {
+        RequireFinite(
+            value: radius,
+            paramName: nameof(radius),
+            subject: "A polyhedron circumradius"
+        );
+        RequireFinite(
+            value: rounding,
+            paramName: nameof(rounding),
+            subject: "An edge-rounding radius"
+        );
+        RequireDefined(
+            value: solid,
+            paramName: nameof(solid)
+        );
+
+        var circumradius = MathF.Abs(x: radius);
+        var round = Math.Clamp(
+            max: (MaxPolyhedronRoundingShare * SdfPolyhedra.Inradius(solid: solid) * circumradius),
+            min: 0f,
+            value: rounding
+        );
+        var vertex = SdfPolyhedra.ErodedVertex(radius: circumradius, rounding: round, solid: solid);
+
+        return Shape(
+            blend: blend,
+            derived1: ((float)((int)SdfPolyhedra.GroupOf(solid: solid))),   // Data1.y = the group's label
+            derived3: round,                                                // Data1.w = the edge-rounding radius
+            detail: detail,
+            dimensions: new Vector4(
+                w: vertex.Z,
+                x: SdfDerivedLanes.PolyhedronReach(rounding: round, vertex: vertex),
+                y: vertex.X,
+                z: vertex.Y
+            ),
+            material: material,
+            shape: SdfShapeType.Polyhedron,
+            smooth: smooth
+        );
+    }
 }

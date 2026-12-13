@@ -19,12 +19,12 @@ Puck solves both problems with one strict winner rule (`SdfFieldBlends.MaterialS
 
 ## Primitive contract
 
-Every ISA primitive has a fixed numeric identifier (`SdfShapeType`, values `0..20`) and a uniform 8-lane payload (`Data0.xyzw`, `Data1.xyzw`) shared across `SdfInstruction`, `SdfProgramBuilder`, and `SdfFieldShapes`.
+Every ISA primitive has a fixed numeric identifier (`SdfShapeType`, values `0..21`) and a uniform 8-lane payload (`Data0.xyzw`, `Data1.xyzw`) shared across `SdfInstruction`, `SdfProgramBuilder`, and `SdfFieldShapes`.
 
 | Category | ISA shapes (`SdfShapeType`) | Lift and evaluation notes |
 |---|---|---|
-| **3D solids** | `Box` (0), `Capsule` (1), `Sphere` (2), `Torus` (3), `Cylinder` (4), `Plane` (5), `Vesica` (6), `RoundCone` (10), `ScreenSlab` (13), `Superellipsoid` (17) | Inline exact formulas—except `Superellipsoid`, which evaluates an exact 1-Lipschitz gauge for exponent $e \in [2, 8]$ ($e = 2$ is Puck's sole ellipsoid on a `pow`-free fast path). `ScreenSlab` shares `Box`'s distance core. |
-| **Lifted 2D profiles** | `RoundedRectangle` (7), `RegularPolygon` (8), `Star` (9), `Trapezoid` (11), `Ellipse` (12), `ChamferedRectangle` (16), `ConvexPolygon` (18) | Lifted to 3D via `SdfLift.Revolve` (mode `0`, around Y) or `SdfLift.Extrude` (mode `1`, along Z). `ConvexPolygon` stores its clockwise vertices in the program's side table. |
+| **3D solids** | `Box` (0), `Capsule` (1), `Sphere` (2), `Torus` (3), `Cylinder` (4), `Plane` (5), `Vesica` (6), `RoundCone` (10), `ScreenSlab` (13), `Superellipsoid` (17), `Polyhedron` (21) | Inline exact formulas—except `Superellipsoid`, which evaluates an exact 1-Lipschitz gauge for exponent $e \in [2, 8]$ ($e = 2$ is Puck's sole ellipsoid on a `pow`-free fast path). `ScreenSlab` shares `Box`'s distance core. `Polyhedron` draws the Platonic, truncated and rectified solids (`SdfPolyhedron`) exactly: the point folds into one chamber of the solid's tetrahedral, octahedral or icosahedral reflection group by plane reflections alone, and the faces about the solid's one vertex there give the distance, with an edge rounding that erodes the vertex and offsets the solid back out. |
+| **Lifted 2D profiles** | `RoundedRectangle` (7), `RegularPolygon` (8), `Star` (9), `Trapezoid` (11), `Ellipse` (12), `ChamferedRectangle` (16), `ConvexPolygon` (18) | Lifted to 3D via `SdfLift.Revolve` (mode `0`, around Y) or `SdfLift.Extrude` (mode `1`, along Z). `ConvexPolygon` stores its clockwise vertices in the program's side table. `RegularPolygon` and `Star` fold their profile by the dihedral reflection fold and measure one edge. |
 | **Table and texture shapes** | `Glyph` (14), `SampledRegion` (15), `Sweep` (19), `Path` (20) | `Glyph` samples the bound font atlas; `SampledRegion` trilinearly samples a voxel snapshot; `Sweep` sweeps 1–4 strands along a quadratic Bézier curve (single-strand supports contact, multi-strand is render-only); `Path` evaluates a compiled 2D edge table extruded along Z. |
 
 Adding a new primitive to the ISA requires all six pieces:

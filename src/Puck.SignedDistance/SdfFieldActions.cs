@@ -228,6 +228,7 @@ internal enum SdfShapeAdmissionAction {
     ConvexPolygon,
     Sweep,
     Path,
+    Polyhedron,
     Unknown,
 }
 
