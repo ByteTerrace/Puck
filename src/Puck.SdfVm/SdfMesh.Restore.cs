@@ -476,10 +476,11 @@ public sealed partial record SdfMesh {
             };
         }
 
-        // The storage waiting for a restore, worked off by at most a quarter of the processors' pool items at once, so a
-        // rebuilt region's thousand restores never fill the pool with blocking reads and decodes. Run reports its own
+        // The storage waiting for a restore, worked off by at most a quarter of the job pool's machine-sized workers at
+        // once (JobWorkers.MachineWorkers), so a rebuilt region's thousand restores never fill the host's pool with
+        // blocking reads and decodes, nor take more processors than the engine's workers leave. Run reports its own
         // failures (the storage ends Lost).
-        private static readonly BoundedWorkQueue<Restorable> Waiting = new(concurrency: Math.Max(val1: 1, val2: (Environment.ProcessorCount / 4)), run: static restorable => restorable.Run());
+        private static readonly BoundedWorkQueue<Restorable> Waiting = new(concurrency: Math.Max(val1: 1, val2: (JobWorkers.MachineWorkers / 4)), run: static restorable => restorable.Run());
 
         private static void Enqueue(Restorable restorable) => Waiting.Enqueue(item: restorable);
 
