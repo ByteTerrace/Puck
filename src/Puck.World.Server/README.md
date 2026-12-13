@@ -2387,11 +2387,16 @@ snapshot updates, rather than an authority install counter or object identity.
 A disclosed definition's identity digests its frame (the document less its state
 rows) beside each row's image and cell-free skeleton, so a tick that writes cells
 refreshes only the rows it changed. The whole definition is composed again only for
-a new source, a changed policy index, or a withheld row its disclosed placements
-were dealt or answered from; it is assembled as a document only for a delivery or a
-read. Whether a value-only delivery owes the document (`WorldDeliveryCursor.FrameMoved`)
-reads only the images of those placement-read rows, and a write that leaves a row's
-disclosed content as it was keeps the image it had. `world.budget` reports shared image storage and per-tick work to the operator,
+a new source that no run of holdings moves and value installs reaches, a changed
+policy index, or a withheld row its disclosed placements were dealt or answered
+from; a source such a run reaches (door swaps and state writes, however many since
+the audience was last asked) is adopted row by row (`WorldDisclosureImages.TryReadSourceRun`),
+its placements digested over a tree of their rows' digests that each holdings move
+carries forward, folding only the swapped rows' paths. The definition is assembled
+as a document only for a delivery or a read. Whether a value-only delivery owes the
+document (`WorldDeliveryCursor.FrameMoved`) reads only the images of those
+placement-read rows, and a write that leaves a row's disclosed content as it was
+keeps the image it had. `world.budget` reports shared image storage and per-tick work to the operator,
 and `world.counters world.disclosure` its monotonic totals.
 
 A remote-admitted body is tagged `WorldAdmissionFacts.RemoteHuman` on its entry

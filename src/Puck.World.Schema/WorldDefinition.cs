@@ -1134,6 +1134,51 @@ public sealed partial record WorldDefinition(
         HoldingMoves.TryGetValue(this, out var move) && move.Previous.TryGetTarget(out var source) && ReferenceEquals(previous, source)
             ? move.Rows
             : default;
+    /// <summary>Reads the holding-only edit this definition came from (<see cref="WithPlacementHoldings"/>): the
+    /// definition it was made from, while that one lives, and the rows the edit changed, as indices into
+    /// <see cref="Placements"/> with their new masks.</summary>
+    /// <param name="previous">The definition the edit was made from.</param>
+    /// <param name="rows">The rows the edit changed.</param>
+    /// <returns><see langword="false"/> when this definition came from no holding-only edit, or the one it came from is
+    /// gone.</returns>
+    public bool TryReadHoldingMove([System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out WorldDefinition? previous,
+        out ReadOnlyMemory<(int Row, WorldResponseHolding Holding)> rows) {
+        if (HoldingMoves.TryGetValue(key: this, value: out var move) && move.Previous.TryGetTarget(target: out previous)) {
+            rows = move.Rows;
+
+            return true;
+        }
+
+        previous = null;
+        rows = default;
+
+        return false;
+    }
+    /// <summary>Reads the holding-only edit that produced a placement row list (<see cref="WithPlacementHoldings"/>, of
+    /// any document): the list it was produced from, while that one lives, and the ordinals the edit replaced. Every other
+    /// ordinal holds the very row instance in both lists.</summary>
+    /// <param name="current">The later row list.</param>
+    /// <param name="previous">The list the edit produced it from.</param>
+    /// <param name="rows">The ordinals the edit replaced, with their new masks.</param>
+    /// <returns><see langword="false"/> when no holding-only edit produced <paramref name="current"/>, or the list it
+    /// came from is gone.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="current"/> is <see langword="null"/>.</exception>
+    public static bool TryReadHoldingRowsMove(IReadOnlyList<WorldPlacement> current,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out IReadOnlyList<WorldPlacement>? previous,
+        out ReadOnlyMemory<(int Row, WorldResponseHolding Holding)> rows) {
+        ArgumentNullException.ThrowIfNull(argument: current);
+
+        if (HoldingRowMoves.TryGetValue(key: current, value: out var move) && move.Previous.TryGetTarget(target: out previous)) {
+            rows = move.Rows;
+
+            return true;
+        }
+
+        previous = null;
+        rows = default;
+
+        return false;
+    }
     /// <summary>Reads the ordinals at which a placement row list can hold another row than an earlier list, when a run
     /// of holding-only edits (<see cref="WithPlacementHoldings"/>, of any document: a source or a disclosure composed
     /// from one) produced the later list from the earlier. Every ordinal not read holds the very row instance in both

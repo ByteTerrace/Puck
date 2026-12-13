@@ -106,9 +106,10 @@ public sealed class WorldDeliveryCursor {
     /// authority transition moves it when it makes or unmakes the recipient an operator; a hidden-only change never
     /// does, so whether a value-only delivery carries the document is a function of the recipient's view
     /// alone. The check follows what changed: the rows the store names as moved since the audience's frame was last
-    /// proven (nothing, once another stream of the same audience has asked this delivery), and a move of holdings alone
-    /// adopted into the audience's definition after the rows that moved since it was last brought current, never a
-    /// composition of the whole document.</summary>
+    /// proven (nothing, once another stream of the same audience has asked this delivery), and a run of holdings moves
+    /// and value installs (however many since the audience was last asked, in any order) adopted into the audience's
+    /// definition after the rows that moved since it was last brought current, its placements digested over the rows the
+    /// moves replaced, never a composition of the whole document.</summary>
     /// <param name="view">The stream's view.</param>
     /// <returns><see langword="true"/> when the stream owes a document for a value-only change.</returns>
     public bool FrameMoved(WorldRecipientView view) => view.Observes && (view.Ceiling == Puck.World.Protocol.WorldDisclosureTier.Replica) &&
