@@ -268,6 +268,7 @@ public sealed class WorldAgentParticipant : IWorldParticipant {
     public void Pump(ulong completedTick) => m_mailbox.Drain();
     /// <inheritdoc/>
     /// <exception cref="ObjectDisposedException">The participant has been disposed.</exception>
+    [OffPool(reason: OffPoolReason.Tool)]
     public void Start() {
         ObjectDisposedException.ThrowIf(
             condition: (Volatile.Read(location: ref m_disposed) != 0),

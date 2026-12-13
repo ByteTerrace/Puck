@@ -315,6 +315,7 @@ public sealed class Win32XboxAcquisitionSource : IGamepadAcquisitionSource {
         public bool WaitSlice(TimeSpan slice) => !timer.WaitOne(cancellationWaitHandle: cancel, dueTime: slice);
     }
     /// <inheritdoc />
+    [OffPool(reason: OffPoolReason.DedicatedThread)]
     public void Start(IGamepadConnectionRegistry registry) {
         ArgumentNullException.ThrowIfNull(registry);
 

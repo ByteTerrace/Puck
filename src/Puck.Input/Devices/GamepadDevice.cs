@@ -872,6 +872,7 @@ public sealed class GamepadDevice : IGamepadConnection {
         }
     }
     /// <summary>Starts the device's I/O loop on a background task.</summary>
+    [OffPool(reason: OffPoolReason.DedicatedThread)]
     public void Start() {
         lock (m_lifecycleGate) {
             if (

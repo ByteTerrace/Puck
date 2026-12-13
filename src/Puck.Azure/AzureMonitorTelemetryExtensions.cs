@@ -68,6 +68,7 @@ public static class AzureMonitorTelemetryExtensions {
     /// empty when every one did.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="services"/> is <see langword="null"/>.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled first.</exception>
+    [OffPool(reason: OffPoolReason.Io)]
     public static async Task<IReadOnlyList<string>> ShutdownAsync(IServiceProvider services, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(argument: services);
         var budget = ((int)ShutdownBudget.TotalMilliseconds);

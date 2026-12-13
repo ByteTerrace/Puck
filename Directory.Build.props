@@ -63,12 +63,10 @@
         <PuckRuntimeProject Condition="$([MSBuild]::MakeRelative('$(MSBuildThisFileDirectory)', '$(MSBuildProjectDirectory)').Replace('\', '/').StartsWith('src/')) AND !$(MSBuildProjectName.StartsWith('Puck.Cli')) AND !$(MSBuildProjectName.StartsWith('Puck.Mcp')) AND !$(MSBuildProjectName.EndsWith('.Forge')) AND !$(MSBuildProjectName.EndsWith('.Post'))">true</PuckRuntimeProject>
         <!-- HotPathAllocationAnalyzer (HOT001, HOT002) holds the runtime projects to it. A test assembly holds itself out. -->
         <PuckHotPathRule Condition="('$(PuckHotPathRule)' == '') AND ('$(PuckRuntimeProject)' == 'true')">true</PuckHotPathRule>
-        <!-- SchedulerAnalyzer (SCHED001) holds the runtime projects to the one job pool, except the holdouts: projects whose
-             thread-pool tasks, threads and loops have not yet moved onto the pool or been marked [OffPool] with their
-             reason. A holdout leaves the list once it builds clean with the rule (docs/plans/engine-job-system.md). A test
+        <!-- SchedulerAnalyzer (SCHED001) holds the runtime projects to the one job pool: their CPU work forks or submits
+             through it, and each thread, thread-pool task or loop beside it is marked [OffPool] with its reason. A test
              assembly holds itself out. -->
-        <PuckSchedulerHoldouts>;Puck.Azure;Puck.Azure.Functions;Puck.Input;Puck.Launcher;Puck.Machines;Puck.Networking;Puck.Platform;Puck.Platform.Linux;Puck.Platform.Windows;Puck.Recording;Puck.World.AgentHarness;Puck.World.Schema;Puck.World.Silo;Puck.World.Transpiler;</PuckSchedulerHoldouts>
-        <PuckSchedulerRule Condition="('$(PuckSchedulerRule)' == '') AND ('$(PuckRuntimeProject)' == 'true') AND !$(PuckSchedulerHoldouts.Contains(';$(MSBuildProjectName);'))">true</PuckSchedulerRule>
+        <PuckSchedulerRule Condition="('$(PuckSchedulerRule)' == '') AND ('$(PuckRuntimeProject)' == 'true')">true</PuckSchedulerRule>
         <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
         <!-- Build output is hard-linked rather than copied wherever the copy's source is replaced, never rewritten, when it
              changes. Every project otherwise copies its whole dependency closure into its own bin, so one built tree held

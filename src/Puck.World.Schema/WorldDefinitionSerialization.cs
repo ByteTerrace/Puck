@@ -637,6 +637,7 @@ public sealed class WorldJsonContext : IJsonTypeInfoResolver {
     /// does is visible in a document's bytes. A failure is left to the first parse to report: the serializer caches a
     /// configuration error and raises it again there.</remarks>
     /// <returns>The started thread.</returns>
+    [OffPool(reason: OffPoolReason.DedicatedThread)]
     public static Thread StartPreparing() {
         var thread = new Thread(start: static () => {
             try {

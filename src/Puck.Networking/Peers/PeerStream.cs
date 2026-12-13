@@ -38,6 +38,7 @@ public sealed class PeerStream : Stream {
     /// <param name="schedule">Optional seeded delivery jitter and bunching schedule applied to asynchronous reads and writes.</param>
     /// <param name="timeProvider">Clock used when <paramref name="schedule"/> delays delivery; defaults to <see cref="TimeProvider.System"/>.</param>
     /// <param name="streamOrdinal">Zero-based stream ordinal folded into <paramref name="schedule"/>'s deterministic RNG stream id.</param>
+    [OffPool(reason: OffPoolReason.Io)]
     public PeerStream(PeerLink link, PeerDeliverySchedule schedule = default, TimeProvider? timeProvider = null, ulong streamOrdinal = 0UL) {
         m_link = (link ?? throw new ArgumentNullException(paramName: nameof(link)));
         if (schedule.IsEnabled) {

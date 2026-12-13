@@ -229,7 +229,8 @@ public sealed partial class WorldSiloHost {
                 Admitted: image.Admitted,
                 AdmittedBytes: image.AdmittedBytes,
                 Coverage: image.Coverage,
-                Encoded: Task.Run(function: () => WorldAuthorityCheckpointCodec.Encode(checkpoint: checkpoint)),
+                // The encode is one background unit on the silo's pool, off the step and beneath the frame's class.
+                Encoded: (m_jobs ?? Puck.Hosting.Jobs.JobPool.Offline).Run(jobClass: Puck.Abstractions.Jobs.JobClass.Bake, work: _ => WorldAuthorityCheckpointCodec.Encode(checkpoint: checkpoint)).Outcome,
                 Tick: image.Tick
             );
         } else {

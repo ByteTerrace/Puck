@@ -16,6 +16,7 @@ internal sealed class HidrawPollLoop {
 
     /// <summary>Adds <paramref name="readiness"/> to the wait set.</summary>
     /// <param name="readiness">The armed read.</param>
+    [OffPool(reason: OffPoolReason.Io)]
     public void Arm(HidrawReadiness readiness) {
         lock (m_gate) {
             if (m_wakeDescriptor < 0) {

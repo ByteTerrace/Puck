@@ -15,6 +15,7 @@ public sealed class ContentAddressedUpdateStager(IReleaseSource source, ContentA
     private readonly IReleaseSource m_source = source;
 
     /// <inheritdoc/>
+    [OffPool(reason: OffPoolReason.Io)]
     public async Task<UpdateStageResult> StageAsync(ReleaseManifest manifest, string rid, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(argument: manifest);
         ArgumentException.ThrowIfNullOrWhiteSpace(argument: rid);

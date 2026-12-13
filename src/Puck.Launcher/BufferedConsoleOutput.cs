@@ -241,6 +241,7 @@ public sealed class BufferedConsoleOutput : IDisposable {
             }
         }
     }
+    [OffPool(reason: OffPoolReason.Io)]
     private void EnsureThreadLocked() {
         if (m_thread is not null) {
             return;

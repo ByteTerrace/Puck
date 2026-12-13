@@ -43,6 +43,7 @@ public sealed partial class MimallocAllocator : IAllocator, IAllocatorStatistics
 
     // Runs before any import of this class loads the library. The owner thread must not call into this class: its type
     // initializer is still running, so the call would wait on it (Loader holds the import it makes instead).
+    [OffPool(reason: OffPoolReason.DedicatedThread)]
     static MimallocAllocator() {
         var loaded = new TaskCompletionSource(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
         var owner = new Thread(start: () => {

@@ -399,6 +399,7 @@ public sealed class QueuedWorkerLifecycle<TWorkItem> where TWorkItem : IQueuedWo
     /// <param name="resetCounters">When <see langword="true"/>, zeroes the step and backpressure counters; when
     /// <see langword="false"/>, keeps the completed count and reopens the pending window empty against it, so a count
     /// a consumer already reads survives a stop/start rather than appearing to restart.</param>
+    [OffPool(reason: OffPoolReason.DedicatedThread)]
     public void Start(ThreadStart body, bool resetCounters = true) {
         lock (m_workLock) {
             m_work.Clear();

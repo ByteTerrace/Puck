@@ -19,6 +19,7 @@ public sealed class SiloControlSessionHost(WorldSiloHost silo, SiloConsoleRoutin
         } catch (Exception error) when ((error is ObjectDisposedException or InvalidOperationException or OperationCanceledException)) { /* Retirement discards the row and its peer table. */ }
     }
     /// <inheritdoc/>
+    [OffPool(reason: OffPoolReason.Io)]
     public ValueTask<IControlSession> AttachAsync(string target, ControlIdentity identity, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(identity);
         cancellationToken.ThrowIfCancellationRequested();

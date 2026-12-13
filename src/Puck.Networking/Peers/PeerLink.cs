@@ -103,6 +103,7 @@ public sealed class PeerLink : IAsyncDisposable {
 
     /// <summary>Starts the link's background read loop. Called once, after the caller has finished wiring up
     /// whatever consumes <see cref="Events"/>.</summary>
+    [OffPool(reason: OffPoolReason.Io)]
     internal void Start() => m_readLoop = Task.Run(function: ReadLoopAsync);
 
     private async ValueTask CloseAsync(PeerFailure failure) {

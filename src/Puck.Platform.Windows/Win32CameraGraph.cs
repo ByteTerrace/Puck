@@ -54,6 +54,7 @@ internal abstract class Win32CameraGraph<TStream> : ICameraGraph<TStream> where 
     /// its first frame; on the shared-texture tier, every stream has validated a live native sample.</summary>
     protected void Ready() => _ = m_ready.TrySetResult(result: null);
     /// <summary>Starts the worker and blocks until it is ready; a failure or timeout stops the worker and throws.</summary>
+    [OffPool(reason: OffPoolReason.DedicatedThread)]
     protected void RunWorker(string threadName, int readyTimeoutMilliseconds, string readyTimeoutMessage) {
         m_thread = new Thread(start: Worker) {
             IsBackground = true,

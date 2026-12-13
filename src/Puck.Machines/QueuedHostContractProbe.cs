@@ -131,6 +131,7 @@ public static class QueuedHostContractProbe {
     }
     private static bool HeaderIntact(ReadOnlySpan<byte> region) =>
         !region[..ImageSourceUploadLayout.HeaderBytes].ContainsAnyExcept(value: HeaderSentinel);
+    [OffPool(reason: OffPoolReason.DedicatedThread)]
     private static QueuedHostProbeResult? VerifyConcurrentPokeStress<THost>(Func<THost> withContent, ulong budget, in MachinePadState input, int scratchAddress, int hammers)
         where THost : QueuedMachineHost, IQueuedMachineRuntime, IMachineMemoryPeek {
         var padState = input;
@@ -323,6 +324,7 @@ public static class QueuedHostContractProbe {
             : null
         );
     }
+    [OffPool(reason: OffPoolReason.DedicatedThread)]
     private static QueuedHostProbeResult? VerifyPeekIsSideEffectFree<THost>(Func<THost> withContent, int steps, ulong budget, in MachinePadState input, int regionStart, int regionLength)
         where THost : QueuedMachineHost, IQueuedMachineRuntime, IMachineMemoryPeek {
         var padState = input;
@@ -402,6 +404,7 @@ public static class QueuedHostContractProbe {
     // The worker completes frames on its own thread while the probe writes them: every write of one sequence carries the
     // same bytes, so no write tears a frame; the sequence never falls; the header is never touched; and frames kept
     // completing while the writes ran.
+    [OffPool(reason: OffPoolReason.DedicatedThread)]
     private static QueuedHostProbeResult? VerifyWholeFrameWrites<THost>(Func<THost> withContent)
         where THost : QueuedMachineHost, IQueuedMachineRuntime {
         using var host = withContent();

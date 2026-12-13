@@ -120,6 +120,7 @@ public sealed class BlobCloudEvent(
         ); // NOTE: drops trailing slash if necessary
     }
     [Function(nameof(BlobCloudEvent))]
+    [OffPool(reason: OffPoolReason.Io)]
     public async Task Run([EventGridTrigger(IsBatched = true)] CloudEvent[] cloudEvents) {
         try {
             using var cancellationTokenSource = new CancellationTokenSource(

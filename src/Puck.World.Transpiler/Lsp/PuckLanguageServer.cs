@@ -1992,6 +1992,7 @@ public sealed partial class PuckLanguageServer {
     /// meanwhile is handled at once; a message that marks the document being diagnosed again cancels that diagnosis.
     /// When the input ends, the work still pending runs before the loop ends, since input that has ended is as quiet as
     /// input can be. When the session closes, a running diagnosis is cancelled and awaited, never abandoned.</remarks>
+    [OffPool(reason: OffPoolReason.Tool)]
     public async Task RunAsync(Stream input, Stream output, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(argument: input);
         ArgumentNullException.ThrowIfNull(argument: output);

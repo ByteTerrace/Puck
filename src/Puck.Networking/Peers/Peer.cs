@@ -118,6 +118,7 @@ public sealed class Peer : IAsyncDisposable {
     /// accepts nothing further until it is disposed.</summary>
     public Exception? ListenerFault => Volatile.Read(location: ref m_listenerFault);
 
+    [OffPool(reason: OffPoolReason.Io)]
     private async Task AcceptLoopAsync(IPeerListener listener, CancellationToken ct) {
         try {
             while (!ct.IsCancellationRequested) {
@@ -468,6 +469,7 @@ public sealed class Peer : IAsyncDisposable {
     /// <returns>The bound endpoint.</returns>
     /// <exception cref="InvalidOperationException">The peer is already listening.</exception>
     /// <exception cref="ObjectDisposedException">The peer has been disposed.</exception>
+    [OffPool(reason: OffPoolReason.Io)]
     public async Task<IPEndPoint> ListenAsync(IPEndPoint endpoint, CancellationToken ct = default) {
         ArgumentNullException.ThrowIfNull(argument: endpoint);
 

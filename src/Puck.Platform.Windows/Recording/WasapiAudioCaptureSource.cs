@@ -51,6 +51,7 @@ internal sealed class WasapiAudioCaptureSource : IAudioCaptureSource {
     private int m_sampleRate;
     private volatile bool m_stop;
 
+    [OffPool(reason: OffPoolReason.DedicatedThread)]
     public WasapiAudioCaptureSource(RecordingSessionClock clock, bool loopback, string? deviceId) {
         m_clock = clock;
         m_loopback = loopback;

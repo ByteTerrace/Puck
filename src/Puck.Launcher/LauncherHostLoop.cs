@@ -64,6 +64,7 @@ internal static class LauncherHostLoop {
 
         return completion.Task;
     }
+    [OffPool(reason: OffPoolReason.DedicatedThread)]
     public static Thread StartBackgroundThread(Action action, string name, HostThreadClass threadClass = HostThreadClass.Normal) =>
         HostThreads.Start(start: () => action(), name: name, threadClass: threadClass);
 }

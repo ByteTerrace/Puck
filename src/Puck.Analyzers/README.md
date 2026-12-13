@@ -170,9 +170,8 @@ SCHED001 reports CPU work started or sized beside the engine's one job pool,
 ([the job system](../../docs/reference/jobs.md#the-scheduler)).
 It holds a project whose `PuckSchedulerRule` is `true`, which
 `Directory.Build.props` sets for the runtime projects (those `PuckHotPathRule`
-holds) except the holdouts its `PuckSchedulerHoldouts` names, never a test
-assembly, and fails that project's build under `TreatWarningsAsErrors`. A
-holdout leaves the list once it builds clean with the rule. It reads symbols:
+holds), never a test assembly, and fails that project's build under
+`TreatWarningsAsErrors`. It reads symbols:
 a call or a method group of
 `Task.Run`, a task's `Start`, `TaskFactory.StartNew`, any `Parallel` member,
 `ThreadPool.QueueUserWorkItem` and `UnsafeQueueUserWorkItem`, and the thread

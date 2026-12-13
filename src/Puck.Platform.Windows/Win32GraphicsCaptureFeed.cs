@@ -367,6 +367,7 @@ public sealed class Win32GraphicsCaptureFeed : INativeImageCaptureFeed {
         ? m_targetHandle
         : User32.MonitorFromWindow(flags: MonitorDefaultToNearest, windowHandle: m_targetHandle));
 
+    [OffPool(reason: OffPoolReason.Io)]
     private Win32GraphicsCaptureFeed(CaptureTargetKind targetKind, nint targetHandle, int width, int height, double refreshRateHz, long? adapterLuid, Func<IDisplayAdapterOutputs?>? openOutputs, Func<int, byte[]>? allocatePixels) {
         m_targetHandle = targetHandle;
         m_targetHeight = height;
@@ -582,6 +583,7 @@ public sealed class Win32GraphicsCaptureFeed : INativeImageCaptureFeed {
     }
     // Never close WGC objects from inside one of their own event invocations. The owner can still dispose immediately
     // after observing IsEnded; this queued cleanup guarantees release when no consumer samples the ended feed.
+    [OffPool(reason: OffPoolReason.Io)]
     private void EndAndScheduleDispose() {
         m_isEnded = true;
         if (Interlocked.Exchange(

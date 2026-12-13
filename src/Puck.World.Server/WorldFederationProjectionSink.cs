@@ -83,7 +83,8 @@ public sealed class WorldFederationProjectionSink(WorldDisclosureTier tier,
     private readonly WorldProjectionFeed? m_feed = ((tier == WorldDisclosureTier.Presentation)
         ? new WorldProjectionFeed(
             recipient: recipient,
-            seeds: (server ?? throw new ArgumentNullException(paramName: nameof(server), message: "A presentation-tier projection reads its authority's store, clock and document.")).ClockSeeds
+            seeds: (server ?? throw new ArgumentNullException(paramName: nameof(server), message: "A presentation-tier projection reads its authority's store, clock and document.")).ClockSeeds,
+            jobs: server.Jobs
         )
         : null);
     private readonly WorldBodyHistory m_history = new();

@@ -169,6 +169,7 @@ public sealed class PersistentRequestLane<TRequestKind, TResponseKind> : IDispos
     /// <exception cref="ArgumentException"><paramref name="sourceAuthority"/> is null or whitespace.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="connectRetryDelay"/> or
     /// <paramref name="requestTimeout"/> is negative or exceeds one day.</exception>
+    [OffPool(reason: OffPoolReason.Io)]
     public PersistentRequestLane(Func<LaneRoute> route, string sourceAuthority, ILaneProtocol<TRequestKind, TResponseKind> protocol, Func<EndPoint, CancellationToken, ValueTask<Stream>> connect, CancellationToken lifetime, TimeSpan connectRetryDelay, TimeSpan unavailableBackoff, TimeSpan requestTimeout, Action<Exception>? onUnavailable = null, TimeProvider? timeProvider = null) {
         ArgumentNullException.ThrowIfNull(argument: route);
         ArgumentException.ThrowIfNullOrWhiteSpace(argument: sourceAuthority);
@@ -511,6 +512,8 @@ public sealed class PersistentRequestLane<TRequestKind, TResponseKind> : IDispos
             : $"'{route.Description}' did not take {request.Kind} inside {m_requestTimeout}; the request write did not complete and is not re-sent, so it may or may not have been applied"),
             refusal: WireRefusal.RequestTimedOut
         );
+    // Its callback may dispose the lane, which joins the lane's worker, so it runs on no pool worker.
+    [OffPool(reason: OffPoolReason.DedicatedThread)]
     private LaneResponse<TResponseKind> Unreachable(Exception exception, LaneRoute route) {
         _ = Interlocked.Exchange(
             location1: ref m_unavailableUntil,

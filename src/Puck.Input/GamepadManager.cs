@@ -672,6 +672,7 @@ public sealed class GamepadManager : IDisposable {
     /// Performs an initial scan for connected controllers, starts the background rescan loop that picks up
     /// hotplugged devices, and starts the optional acquisition source. Idempotent.
     /// </summary>
+    [OffPool(reason: OffPoolReason.DedicatedThread)]
     public void Start() {
         lock (m_gate) {
             if (

@@ -4,7 +4,9 @@ using Puck.Assets;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Puck.Abstractions.Documents;
+using Puck.Abstractions.Jobs;
 using Puck.Commands;
+using Puck.Hosting.Jobs;
 using Puck.World.Protocol;
 
 namespace Puck.World;
@@ -66,7 +68,9 @@ public readonly record struct WorldProjectionDelivery(WorldProjectionDeliveryKin
 /// <param name="seeds">The phases a late view seeds a clock from while its row holds no number
 /// (<see cref="WorldClockAnchors.Seeds"/>), or <see langword="null"/> for none.</param>
 /// <param name="content">The store receiving disclosed prototype bodies, or the shared store.</param>
-public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionary<string, ulong>? seeds = null, ContentAddressedStore? content = null) {
+/// <param name="jobs">The job pool a detached composition runs on (its authority's), or <see langword="null"/> for the
+/// process's offline pool (<see cref="JobPool.Offline"/>).</param>
+public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionary<string, ulong>? seeds = null, ContentAddressedStore? content = null, JobPool? jobs = null) {
     private const string ObservationsMember = "observations";
     private const string ProvenanceMember = "provenance";
     private const string SpacesMember = "spaces";
@@ -178,7 +182,9 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
             var revision = DeliveredWhole(view: view, cursor: cursor);
             var ledger = WorldProjectionWork.Current;
 
-            return m_pending = new WorldProjectionPending(Task.Run(function: () => {
+            // The detached composition is one background unit on the authority's pool, so the frame's class order and cap
+            // stand above it.
+            return m_pending = new WorldProjectionPending((jobs ?? JobPool.Offline).Run(jobClass: JobClass.Bake, work: _ => {
                 using var attributed = WorldProjectionWork.Attribute(work: ledger);
                 var walked = WorldDocumentWalker.MembersVisited;
                 var allocated = GC.GetAllocatedBytesForCurrentThread();
@@ -197,7 +203,7 @@ public sealed class WorldProjectionFeed(Principal? recipient, IReadOnlyDictionar
                     WorldProjectionWork.Count(amount: (WorldDocumentWalker.MembersVisited - walked), kind: WorldProjectionWork.WalkedMembers);
                     WorldProjectionWork.Count(amount: (GC.GetAllocatedBytesForCurrentThread() - allocated), kind: WorldProjectionWork.ComposedBytes);
                 }
-            }));
+            }).Outcome);
         }
     }
     /// <summary>Takes a first delivery <see cref="TryBeginWhole"/> composed, once it is complete, on the thread that steps

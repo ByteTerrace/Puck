@@ -562,6 +562,7 @@ public sealed class RecordingSession : ICaptureSink, IAudioPacketSink {
     /// <summary>Gets the resolved output file path.</summary>
     public string OutputPath { get; }
 
+    [OffPool(reason: OffPoolReason.DedicatedThread)]
     private RecordingSession(
         OpusAudioLane? audioLane,
         string codecLanded,

@@ -75,6 +75,7 @@ public sealed class CameraDeviceScanner : IDisposable {
     }
     // Keep the captured service outside TryPoll's scope: C# otherwise allocates its display class on every poll,
     // including the in-flight and cadence-wait branches. Only a due scan needs a task and its capture.
+    [OffPool(reason: OffPoolReason.Io)]
     private static Task<CameraDeviceScanResult> StartScan(ICameraCaptureService service) => Task.Run(function: () => Scan(service: service));
 
     /// <inheritdoc/>

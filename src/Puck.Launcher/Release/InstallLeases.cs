@@ -37,6 +37,7 @@ public static class InstallLeases {
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> fired.</exception>
     /// <remarks>The wait holds no thread: it polls the lease asynchronously (<see cref="FileLockWait.AcquireAsync"/>)
     /// rather than block a pool thread for as long as another holder keeps it.</remarks>
+    [OffPool(reason: OffPoolReason.Io)]
     public static Task<FileStream> AcquireAsync(string installRoot, string fileName, CancellationToken cancellationToken) => Task.Run(function: async () => {
         using var root = ConfinedDirectory.OpenAnchor(create: true, path: installRoot)!;
 

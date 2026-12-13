@@ -49,6 +49,7 @@ public sealed partial class WorldSiloHost {
         /// that leaves the returned task cancelled.</param>
         /// <returns>The store's outcome, or a failed outcome for a write a blocked activation did not send or that
         /// threw before it could land.</returns>
+        [OffPool(reason: OffPoolReason.Io)]
         public Task<WorldAuthorityStoreOutcome> Enqueue(Func<WorldAuthorityFence, Task<WorldAuthorityStoreOutcome>> write, bool live = false, CancellationToken cancellationToken = default) =>
             Append(start: previous => Task.Run(function: () => PublishAsync(cancellationToken: cancellationToken, live: live, previous: previous, write: write)));
         /// <summary>Queues an operation that publishes nothing the queue observes behind every write enqueued before
@@ -56,6 +57,7 @@ public sealed partial class WorldSiloHost {
         /// <typeparam name="T">The operation's result.</typeparam>
         /// <param name="operation">Reads what the earlier publications left.</param>
         /// <returns>The operation's result.</returns>
+        [OffPool(reason: OffPoolReason.Io)]
         public Task<T> After<T>(Func<RowPublished, Task<T>> operation) =>
             Append(start: previous => Task.Run(function: async () => {
                 await previous.ConfigureAwait(options: ConfigureAwaitOptions.SuppressThrowing);
@@ -102,6 +104,7 @@ public sealed partial class WorldSiloHost {
         }
     }
 
+    [OffPool(reason: OffPoolReason.Io)]
     private async Task<WorldAuthorityStoreOutcome> PublishDefinitionCoreAsync(WorldAuthorityIdentity identity, WorldDefinition composed, CancellationToken ct) {
         var admission = new TaskCompletionSource<Task<WorldAuthorityStoreOutcome>>(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 

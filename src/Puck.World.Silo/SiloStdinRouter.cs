@@ -122,6 +122,7 @@ public sealed class SiloStdinRouter(WorldSiloHost host, SiloConsoleRouting routi
     }
 
     /// <inheritdoc/>
+    [OffPool(reason: OffPoolReason.Io)]
     protected override Task ExecuteAsync(CancellationToken stoppingToken) {
         var readerThread = new Thread(start: () => ReadLoop(stoppingToken: stoppingToken)) {
             IsBackground = true,

@@ -74,6 +74,7 @@ internal sealed class WasapiAudioRenderDevice : IAudioRenderDevice {
     private bool m_initOk;
     private volatile bool m_stop;
 
+    [OffPool(reason: OffPoolReason.DedicatedThread)]
     public WasapiAudioRenderDevice(int sampleRate, int maxQuantumFrames, AudioRenderFill fill) {
         SampleRate = sampleRate;
         m_maxQuantumFrames = maxQuantumFrames;

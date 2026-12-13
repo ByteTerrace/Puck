@@ -58,6 +58,7 @@ public sealed class LampLegendDriver : IDisposable {
     /// what it returns.</param>
     /// <param name="kind">The kind of array the legend is painted on.</param>
     /// <exception cref="ArgumentNullException"><paramref name="open"/> is <see langword="null"/>.</exception>
+    [OffPool(reason: OffPoolReason.DedicatedThread)]
     public LampLegendDriver(Func<ILampArrayDeviceSource> open, LampArrayKind kind = LampArrayKind.Keyboard) {
         ArgumentNullException.ThrowIfNull(argument: open);
 
