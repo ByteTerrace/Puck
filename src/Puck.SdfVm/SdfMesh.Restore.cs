@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using Puck.Abstractions;
+using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
 using Puck.Hosting.Jobs;
 
@@ -190,8 +192,10 @@ public sealed partial record SdfMesh {
         private volatile State m_state;
         // The bytes the blocks hold while resident.
         private long m_bytes;
-        // Whether a worker or a NeedResident caller is running the restore, and the event the others wait on.
+        // Whether a job's attempt or a NeedResident caller has claimed the restore, the attempt while a job's holds it, and
+        // the event the others wait on: set as the restore ends, and as an attempt's turn comes free or its bytes come in.
         private bool m_running;
+        private Attempt? m_attempt;
         private ManualResetEventSlim? m_done;
 
         public bool Lost => (m_state == State.Lost);
@@ -229,13 +233,19 @@ public sealed partial record SdfMesh {
                 if (freed) { _ = Interlocked.Add(location1: ref ReleasedNow, value: -bytes); }
             }
         }
+        // Takes a need; the first on planes let go queues their restore on the job pool its library names (RestoreQueue),
+        // off the caller's thread, or ends it lost where no pool takes jobs any more.
         public void Need() {
             lock (m_gate) {
                 m_needs++;
                 if (m_state != State.Released) { return; }
                 m_state = State.Restoring;
             }
-            Enqueue(restorable: this);
+            if (RestoreQueue.Of(library: library) is { } queue) {
+                queue.Enqueue(restorable: this);
+            } else {
+                Unclaimed(queue: null);
+            }
         }
         public void Unneed() {
             lock (m_gate) {
@@ -268,28 +278,44 @@ public sealed partial record SdfMesh {
             }
             m_idleQueued = true;
         }
-        // Takes a need and returns once the parts are resident or lost: a restore no worker has started runs on the
-        // caller, one a worker is running is waited for.
+        // Takes a need and returns once the parts are resident or lost: a restore no job has claimed runs on the caller.
+        // One a job's attempt holds is never waited on behind a queue: the caller takes over the attempt's next step (a
+        // read waiting for its admission, a decode waiting for a worker or between its units), cancelling the job queued
+        // for it, and runs the rest itself; it waits only while the attempt's bytes are being fetched or a unit (or another
+        // caller) holds its turn, each of which ends without the pool.
         public void NeedResident() {
             Need();
             while (true) {
-                ManualResetEventSlim? running;
+                ManualResetEventSlim? waits = null;
+                Attempt? helps = null;
+                RestoreJob? stale = null;
+                var runs = false;
 
                 lock (m_gate) {
                     if (m_state != State.Restoring) { return; }
                     if (!m_running) {
                         m_running = true;
-                        running = null;
+                        runs = true;
+                    } else if (m_attempt is { Turn: false, Step: AttemptStep.Fetch or AttemptStep.Decode } attempt) {
+                        attempt.Turn = true;
+                        stale = attempt.Next;
+                        attempt.Next = null;
+                        helps = attempt;
                     } else {
-                        running = (m_done ??= new ManualResetEventSlim(initialState: false));
-                        running.Reset();
+                        waits = (m_done ??= new ManualResetEventSlim(initialState: false));
+                        waits.Reset();
                     }
                 }
-                if (running is null) {
+                if (runs) {
                     RunClaimed();
                     return;
                 }
-                running.Wait();
+                if (helps is not null) {
+                    stale?.Cancel();
+                    Help(attempt: helps);
+                    return;
+                }
+                waits!.Wait();
             }
         }
 
@@ -312,65 +338,81 @@ public sealed partial record SdfMesh {
             _ = Interlocked.Add(location1: ref ReleasedBytes, value: m_bytes);
             _ = Interlocked.Add(location1: ref ReleasedNow, value: m_bytes);
         }
-        // A worker's turn at this storage: nothing when its restore already ran (on a NeedResident caller) or another
-        // worker claimed it.
-        private void Run() {
-            lock (m_gate) {
-                if ((m_state != State.Restoring) || m_running) { return; }
-                m_running = true;
-            }
-            RunClaimed();
-        }
-        // Reads the store entry the mesh was published from and decodes the planes back into their blocks with the gate
-        // open: while the state is Restoring nothing reads the blocks (readers need Resident) and nothing frees them (Free
-        // needs Resident), and a claim on each owning payload keeps its blocks from being disposed. The decode skips every
-        // plane the storage did not let go (the members, vertex members and influences) and checks the entry's counts
-        // against the blocks' before it writes any (Refill). The store answers what it answered at publication (the
-        // published mesh and its entry both hold what its vertex grid decodes, SdfMeshVertexGrid), so the words a region
-        // writes again are the words it wrote first. Any failure, an allocation's included, ends the storage Lost, which bakes its
-        // groups again; nothing escapes to the worker.
+        // A restore runs one of two ways, each claiming it (m_running) and reading the store entry the mesh was published
+        // from, then decoding the planes back into their blocks with the gate open: while the state is Restoring nothing
+        // reads the blocks (readers need Resident) and nothing frees them (Free needs Resident), and a claim on each owning
+        // payload keeps its blocks from being disposed. The decode skips every plane the storage did not let go (the members,
+        // vertex members and influences) and checks the entry's counts against the blocks' before it writes any (Refill).
+        // The store answers what it answered at publication (the published mesh and its entry both hold what its vertex grid
+        // decodes, SdfMeshVertexGrid), so the words a region writes again are the words it wrote first. Any failure, an
+        // allocation's included, ends the storage Lost, which bakes its groups again; nothing escapes to a worker.
+        //
+        // A NeedResident caller that finds the restore unclaimed runs it on its own thread (RunClaimed), reading and
+        // decoding the entry as TryReadInto does. Otherwise a job of the restores' owner on the library's job pool claims it
+        // (RestoreQueue, Open) and runs it as an attempt (Attempt): the opening unit opens the entry for asynchronous reads,
+        // sizes and reserves its bytes without waiting, and starts their fetch, which completes off every thread and queues
+        // the job that decodes them, admitted for the decode's peak, a bounded unit at a time (Decode); an entry whose bytes
+        // the account has no room for waits for a job the pool admits for them (Fetch). No unit waits on the file or for
+        // room, and a NeedResident caller takes over whatever step an attempt waits to run (Help).
+        private const string NoEntry = "the store holds no entry";
+        private const string Cancelled = "its restore was cancelled before it ran";
+
+        // Runs a restore a NeedResident caller claimed, on the caller's thread.
         private void RunClaimed() {
+            var claimed = new List<Payload>();
+            var filled = false;
+            string? failure;
+
+            try {
+                var refill = Claim(claimed: claimed);
+
+                if (library.Disk is { } disk) {
+                    // A declined entry says why: its parts no longer fit these blocks, or the read found no workspace memory.
+                    filled = disk.TryReadInto(declined: out _, geometry: geometry, identity: identity, materials: out _, mesh: out _, refusal: out var refusal, storage: refill, taking: materials, restoring: true);
+                    failure = (filled ? null : (refusal ?? NoEntry));
+                } else {
+                    failure = NoEntry;
+                }
+            } catch (Exception exception) {
+                filled = false;
+                failure = Described(exception: exception);
+            }
+            Publish(attempt: null, claimed: claimed, failure: failure, filled: filled);
+        }
+        // Claims each payload that owns a let-go block, into `claimed`, and returns the storage the decode refills: the
+        // blocks the claimed payloads hold.
+        private Refill Claim(List<Payload> claimed) {
             var owners = new List<Payload>();
 
             lock (m_gate) {
                 foreach (var entry in m_vectors) { if (!owners.Contains(item: entry.Owner)) { owners.Add(item: entry.Owner); } }
                 foreach (var entry in m_words) { if (!owners.Contains(item: entry.Owner)) { owners.Add(item: entry.Owner); } }
             }
-
-            var claimed = new List<Payload>(capacity: owners.Count);
-            var filled = false;
-            string? failure;
-
-            try {
-                foreach (var owner in owners) {
-                    try {
-                        owner.Acquire(cached: false);
-                        claimed.Add(item: owner);
-                    } catch (ObjectDisposedException) {
-                        // Its last claim went: Detach drops its blocks, and nothing reads them.
-                    }
+            foreach (var owner in owners) {
+                try {
+                    owner.Acquire(cached: false);
+                    claimed.Add(item: owner);
+                } catch (ObjectDisposedException) {
+                    // Its last claim went: Detach drops its blocks, and nothing reads them.
                 }
-                Refill refill;
-
-                lock (m_gate) {
-                    refill = new Refill(
-                        vectors: [.. m_vectors.Where(predicate: entry => claimed.Contains(item: entry.Owner))],
-                        words: [.. m_words.Where(predicate: entry => claimed.Contains(item: entry.Owner))]
-                    );
-                }
-                if (library.Disk is { } disk) {
-                    // A declined entry says why: its parts no longer fit these blocks, or the read found no workspace memory.
-                    filled = disk.TryReadInto(declined: out _, geometry: geometry, identity: identity, materials: out _, mesh: out _, refusal: out var refusal, storage: refill, taking: materials, restoring: true);
-                    failure = (filled ? null : (refusal ?? "the store holds no entry"));
-                } else {
-                    failure = "the store holds no entry";
-                }
-            } catch (Exception exception) {
-                filled = false;
-                failure = $"{exception.GetType().Name}: {exception.Message}";
             }
-
             lock (m_gate) {
+                return new Refill(
+                    vectors: [.. m_vectors.Where(predicate: entry => claimed.Contains(item: entry.Owner))],
+                    words: [.. m_words.Where(predicate: entry => claimed.Contains(item: entry.Owner))]
+                );
+            }
+        }
+        // Publishes a restore's end: Resident once the blocks are refilled, Lost otherwise, which loses the geometry; and
+        // gives back the payload claims. An attempt's ends with it.
+        private void Publish(Attempt? attempt, List<Payload> claimed, bool filled, string? failure) {
+            lock (m_gate) {
+                if (attempt is not null) {
+                    attempt.Step = AttemptStep.Ended;
+                    attempt.Turn = false;
+                    attempt.Next = null;
+                    m_attempt = null;
+                }
                 m_running = false;
                 if (filled) {
                     m_state = State.Resident;
@@ -384,10 +426,246 @@ public sealed partial record SdfMesh {
                 m_done?.Set();
             }
             foreach (var owner in claimed) { owner.Release(cached: false); }
-            if (!filled) {
-                _ = Interlocked.Increment(location: ref RestoreMisses);
-                library.Lose(geometry: geometry, identity: identity, reason: (failure ?? "unknown"));
+            if (!filled) { Missed(failure: (failure ?? "unknown")); }
+        }
+        // Counts a restore that ended lost and loses its geometry, whose groups bake again.
+        private void Missed(string failure) {
+            _ = Interlocked.Increment(location: ref RestoreMisses);
+            library.Lose(geometry: geometry, identity: identity, reason: failure);
+        }
+        private static string Described(Exception exception) => $"{exception.GetType().Name}: {exception.Message}";
+
+        // An opening job's unit (RestoreJob): claims the restore for an attempt unless it already ran (on a NeedResident
+        // caller) or another job or caller claimed it, which gives back the job's slot; a job cancelled before it claims
+        // leaves the restore to its discard (Unclaimed). The attempt claims the payloads, opens the entry for asynchronous
+        // reads and measures it, reserves its bytes without waiting and starts their fetch, or, where the account has no
+        // room for them, queues a job the pool admits for them (Fetch); either way its turn comes free.
+        private JobStep Open(RestoreJob job, JobUnit unit) {
+            Attempt? attempt = null;
+
+            lock (m_gate) {
+                if ((m_state == State.Restoring) && !m_running) {
+                    if (unit.CancellationRequested) { return JobStep.Done; }
+                    m_running = true;
+                    attempt = m_attempt = new Attempt(queue: job.Queue) { Step = AttemptStep.Open, Turn = true };
+                }
             }
+            // The job's slot passes to the attempt, which gives it back as it ends; one with nothing to claim gives it back now.
+            if (job.TryEnd() && (attempt is null)) { job.Queue.Free(); }
+            if (attempt is null) { return JobStep.Done; }
+
+            JobAdmission admission = default;
+            RestoreJob? fetch = null;
+            string? failure = null;
+
+            try {
+                var refill = Claim(claimed: attempt.Claimed);
+
+                if (library.Disk is not { } disk) {
+                    failure = NoEntry;
+                } else {
+                    var read = attempt.Read = disk.BeginRead(geometry: geometry, identity: identity, restoring: true, storage: refill, taking: materials);
+
+                    if (!read.Open(asynchronous: true)) {
+                        failure = (read.Refusal ?? NoEntry);
+                    } else if (!read.TryReserveEntry(patience: TimeSpan.Zero)) {
+                        fetch = RestoreJob.Fetching(attempt: attempt, restorable: this);
+                        admission = new JobAdmission(memory: read.Owner, peak: read.EntryBytes) { KeepsReservation = true };
+                    }
+                }
+            } catch (Exception exception) {
+                failure = Described(exception: exception);
+            }
+            if (failure is not null) {
+                Finish(attempt: attempt, failure: failure, filled: false);
+                return JobStep.Done;
+            }
+            // The fetching job holds the read before it is the attempt's, so a caller that takes its step over and ends the
+            // attempt first leaves the owner its admission names alive.
+            if (fetch is not null) { attempt.Hold(); }
+            lock (m_gate) {
+                attempt.Turn = false;
+                attempt.Step = ((fetch is null) ? AttemptStep.Fetching : AttemptStep.Fetch);
+                attempt.Next = fetch;
+                m_done?.Set();
+            }
+            if (fetch is null) {
+                _ = FetchThenDecode(attempt: attempt);
+            } else {
+                attempt.Queue.Submit(admission: admission, job: fetch);
+            }
+            return JobStep.Done;
+        }
+        // A fetching job's unit, run once the pool admitted the entry's bytes: reserves them (the admission holds them) and
+        // starts their fetch. Nothing for a job whose step a NeedResident caller took over, or an attempt that ended.
+        private JobStep Fetch(Attempt attempt, RestoreJob job, JobUnit unit) {
+            if (!TryTakeTurn(attempt: attempt, job: job, step: AttemptStep.Fetch, unit: unit, done: out var step)) { return step; }
+
+            string? failure = null;
+
+            try {
+                if (!attempt.Read!.TryReserveEntry(patience: TimeSpan.Zero)) { failure = $"its entry {SdfMeshStore.WorkspaceRefusal}"; }
+            } catch (Exception exception) {
+                failure = Described(exception: exception);
+            }
+            if (failure is not null) {
+                Finish(attempt: attempt, failure: failure, filled: false);
+            } else {
+                lock (m_gate) {
+                    attempt.Turn = false;
+                    attempt.Step = AttemptStep.Fetching;
+                    attempt.Next = null;
+                    m_done?.Set();
+                }
+                _ = FetchThenDecode(attempt: attempt);
+            }
+            if (job.TryEnd()) { attempt.Unhold(); }
+            return JobStep.Done;
+        }
+        // Waits, off every thread, for an attempt's bytes to come in (SdfMeshStore.EntryRead.FetchAsync), then queues the
+        // job that decodes them, admitted for the decode's whole peak (the entry and the payload its header states), which
+        // the reservation the read holds afterwards keeps.
+        private async Task FetchThenDecode(Attempt attempt) {
+            var read = attempt.Read!;
+
+            await read.FetchAsync().ConfigureAwait(continueOnCapturedContext: false);
+
+            JobAdmission admission;
+
+            try {
+                admission = (read.Ended ? default : new JobAdmission(memory: read.Owner, peak: read.DecodePeak) { KeepsReservation = true });
+            } catch (Exception exception) {
+                Abandoned(attempt: attempt, failure: Described(exception: exception));
+                return;
+            }
+
+            var decode = RestoreJob.Decoding(attempt: attempt, restorable: this);
+
+            // The decoding job holds the read before it is the attempt's, as a fetching job does (Open).
+            attempt.Hold();
+            lock (m_gate) {
+                attempt.Step = AttemptStep.Decode;
+                attempt.Next = decode;
+                m_done?.Set();
+            }
+            attempt.Queue.Submit(admission: admission, job: decode);
+        }
+        // A decoding job's unit: decodes the entry's bytes into the blocks until the unit's budget is spent, then gives the
+        // turn back, and once the read has ended publishes what it answered. Nothing for a job whose step a NeedResident
+        // caller took over, or an attempt that ended.
+        private JobStep Decode(Attempt attempt, RestoreJob job, JobUnit unit) {
+            if (!TryTakeTurn(attempt: attempt, job: job, step: AttemptStep.Decode, unit: unit, done: out var step)) { return step; }
+
+            var ended = true;
+            var filled = false;
+            string? failure;
+
+            try {
+                var read = attempt.Read!;
+
+                ended = read.Advance(budget: unit.Budget);
+                filled = (ended && read.Found);
+                failure = (filled ? null : (read.Refusal ?? NoEntry));
+            } catch (Exception exception) {
+                failure = Described(exception: exception);
+            }
+            if (!ended) {
+                lock (m_gate) {
+                    attempt.Turn = false;
+                    m_done?.Set();
+                }
+                return JobStep.Continue;
+            }
+            Finish(attempt: attempt, failure: failure, filled: filled);
+            if (job.TryEnd()) { attempt.Unhold(); }
+            return JobStep.Done;
+        }
+        // Takes an attempt's turn for the job queued to run its step: false, with the answer its unit gives, for a job no
+        // longer the attempt's (a caller took the step over, or the attempt ended), which lets go of its hold, and for a
+        // cancelled one, whose discard ends the attempt.
+        private bool TryTakeTurn(Attempt attempt, RestoreJob job, AttemptStep step, JobUnit unit, out JobStep done) {
+            done = JobStep.Done;
+            lock (m_gate) {
+                if (ReferenceEquals(objA: attempt.Next, objB: job) && !attempt.Turn && (attempt.Step == step)) {
+                    if (unit.CancellationRequested) { return false; }
+                    attempt.Turn = true;
+                    return true;
+                }
+            }
+            if (job.TryEnd()) { attempt.Unhold(); }
+            return false;
+        }
+        // Runs the rest of an attempt whose turn a NeedResident caller took (NeedResident) on the caller's thread: the
+        // entry's reservation with the store's patience and its bytes read synchronously where the attempt waited for them,
+        // then the decode to its end, and publishes what it answered.
+        private void Help(Attempt attempt) {
+            var filled = false;
+            string? failure;
+
+            try {
+                var read = attempt.Read!;
+
+                while (!read.Advance(budget: WorkBudget.Unbounded)) { }
+                filled = read.Found;
+                failure = (filled ? null : (read.Refusal ?? NoEntry));
+            } catch (Exception exception) {
+                failure = Described(exception: exception);
+            }
+            Finish(attempt: attempt, failure: failure, filled: filled);
+        }
+        // Ends an attempt whose turn the caller holds: a read cut short abandons what it wrote into the blocks, the restore
+        // publishes, and the attempt lets go of its hold on its read and gives back its slot.
+        private void Finish(Attempt attempt, bool filled, string? failure) {
+            try {
+                if (!filled) { attempt.Read?.Abandon(); }
+            } finally {
+                Publish(attempt: attempt, claimed: attempt.Claimed, failure: failure, filled: filled);
+                attempt.Unhold();
+                attempt.Queue.Free();
+            }
+        }
+        // Ends an attempt whose fetch met a failure outside any unit, unless a NeedResident caller holds its turn or it ended.
+        private void Abandoned(Attempt attempt, string failure) {
+            RestoreJob? stale;
+
+            lock (m_gate) {
+                if (attempt.Turn || (attempt.Step == AttemptStep.Ended)) { return; }
+                attempt.Turn = true;
+                stale = attempt.Next;
+                attempt.Next = null;
+            }
+            stale?.Cancel();
+            Finish(attempt: attempt, failure: failure, filled: false);
+        }
+        // Ends a restore no job will claim (its opening job discarded before it ran, or no pool to queue it on): lost, unless
+        // it already ran or a caller or another job claimed it; and gives back the slot the job held.
+        private void Unclaimed(RestoreQueue? queue) {
+            var lost = false;
+
+            lock (m_gate) {
+                if ((m_state == State.Restoring) && !m_running) {
+                    m_state = State.Lost;
+                    m_done?.Set();
+                    lost = true;
+                }
+            }
+            if (lost) { Missed(failure: Cancelled); }
+            queue?.Free();
+        }
+        // Ends the attempt a discarded fetching or decoding job was queued to run the next step of, lost, unless a caller
+        // took the step over or it ended; and lets go of the job's hold.
+        private void Dropped(Attempt attempt, RestoreJob job) {
+            var ends = false;
+
+            lock (m_gate) {
+                if (ReferenceEquals(objA: attempt.Next, objB: job) && !attempt.Turn && (attempt.Step is AttemptStep.Fetch or AttemptStep.Decode)) {
+                    attempt.Turn = true;
+                    attempt.Next = null;
+                    ends = true;
+                }
+            }
+            if (ends) { Finish(attempt: attempt, failure: Cancelled, filled: false); }
+            attempt.Unhold();
         }
 
         // The storage a restore decodes into: the blocks the storage let go that live payloads hold, each sized to the
@@ -476,15 +754,191 @@ public sealed partial record SdfMesh {
             };
         }
 
-        // The storage waiting for a restore, worked off by at most a quarter of the job pool's machine-sized workers at
-        // once (JobWorkers.MachineWorkers), so a rebuilt region's thousand restores never fill the host's pool with
-        // blocking reads and decodes, nor take more processors than the engine's workers leave. Run reports its own
-        // failures (the storage ends Lost).
-        private static readonly BoundedWorkQueue<Restorable> Waiting = new(concurrency: Math.Max(val1: 1, val2: (JobWorkers.MachineWorkers / 4)), run: static restorable => restorable.Run());
-
-        private static void Enqueue(Restorable restorable) => Waiting.Enqueue(item: restorable);
-
         private enum State { Resident, Released, Restoring, Lost }
+
+        // Where a job's attempt at a restore stands: opening its entry, waiting for a job the pool admits for the entry's
+        // bytes, fetching them off every thread, decoding them, or ended.
+        private enum AttemptStep : byte { Open, Fetch, Fetching, Decode, Ended }
+
+        // One restore a job claimed (Open), from its payload claims to its publication (Finish): the claims, the store read
+        // that decodes into their blocks, the step it stands at, whether a unit or a NeedResident caller holds its turn (the
+        // one thread that touches the read, but for the fetch, which no thread waits on), and the job queued to run its next
+        // step, all under its storage's gate; the queue whose slot it holds; and the holds on its read, its own and that of
+        // each job admitted under the read's owner, the last of which disposes the read, so no admission meets a disposed
+        // owner.
+        private sealed class Attempt(RestoreQueue queue) {
+            private int m_holds = 1;
+
+            public RestoreQueue Queue { get; } = queue;
+            public List<Payload> Claimed { get; } = [];
+            public SdfMeshStore.EntryRead? Read { get; set; }
+            public AttemptStep Step { get; set; }
+            public bool Turn { get; set; }
+            public RestoreJob? Next { get; set; }
+
+            // Takes a hold on the read for a job admitted under its owner.
+            public void Hold() => _ = Interlocked.Increment(location: ref m_holds);
+            // Lets go of a hold; the last disposes the read and the owner its scratch and admissions are charged to.
+            public void Unhold() {
+                if (Interlocked.Decrement(location: ref m_holds) == 0) { Read?.Dispose(); }
+            }
+        }
+
+        // One step of a restore as a background job of the restores' owner (RestoreQueue): the opening that claims it, a
+        // fetch the pool admits the entry's bytes for, or the decode the pool admits the decode's peak for, a bounded unit
+        // at a time. Each ends its claim on what it holds once (TryEnd): an opening job its slot, until it passes it to the
+        // attempt it claims for; a later step its hold on its attempt's read. A job the pool discards (cancelled, or faulted
+        // past its own handling) ends what it was queued for as lost (Discard).
+        private sealed class RestoreJob : BackgroundJob {
+            private readonly Restorable m_restorable;
+            private readonly Attempt? m_attempt;
+            private readonly AttemptStep m_step;
+            private int m_ended;
+
+            private RestoreJob(RestoreQueue queue, Restorable restorable, Attempt? attempt, AttemptStep step) {
+                Queue = queue;
+                m_restorable = restorable;
+                m_attempt = attempt;
+                m_step = step;
+            }
+
+            // The queue the job's restore holds a slot of.
+            public RestoreQueue Queue { get; }
+
+            public static RestoreJob Opening(RestoreQueue queue, Restorable restorable) => new(attempt: null, queue: queue, restorable: restorable, step: AttemptStep.Open);
+            public static RestoreJob Fetching(Attempt attempt, Restorable restorable) => new(attempt: attempt, queue: attempt.Queue, restorable: restorable, step: AttemptStep.Fetch);
+            public static RestoreJob Decoding(Attempt attempt, Restorable restorable) => new(attempt: attempt, queue: attempt.Queue, restorable: restorable, step: AttemptStep.Decode);
+
+            // Ends the job's claim on what it holds: true for the one call that ends it.
+            public bool TryEnd() => (Interlocked.Exchange(location1: ref m_ended, value: 1) == 0);
+            // Ends a job the pool will not run to its end: an opening job that never claimed its restore ends the restore
+            // lost (Unclaimed), and a later step ends the attempt it was queued for lost (Dropped); nothing for a job that
+            // ended in its unit.
+            public void Discard() {
+                if (!TryEnd()) { return; }
+                if (m_attempt is { } attempt) {
+                    m_restorable.Dropped(attempt: attempt, job: this);
+                } else {
+                    m_restorable.Unclaimed(queue: Queue);
+                }
+            }
+
+            /// <inheritdoc/>
+            protected override JobStep RunUnit(JobUnit unit) {
+                Queue.Drain();
+                try {
+                    return m_step switch {
+                        AttemptStep.Open => m_restorable.Open(job: this, unit: unit),
+                        AttemptStep.Fetch => m_restorable.Fetch(attempt: m_attempt!, job: this, unit: unit),
+                        _ => m_restorable.Decode(attempt: m_attempt!, job: this, unit: unit),
+                    };
+                } finally {
+                    // What the unit freed sits in this worker's heap until the worker returns it.
+                    MemoryAccount.Shared.ReturnThreadMemory();
+                }
+            }
+        }
+
+        // The restores of every library on one job pool (SdfMeshJobs.Of): one owner at JobClass.Bake, since a restore brings
+        // back planes the frame shows when they land (a region's landing, a renumbered variant's) and that builds and
+        // judges in the bake wait on, ranked with the bake's work by submission; and one channel, whose discard action ends
+        // what a cancelled job was queued for (RestoreJob.Discard), so a pool that settles, or an owner whose jobs are
+        // cancelled, ends every restore it holds lost rather than leave it restoring. Its completed jobs carry nothing, and
+        // each unit drains them (Drain). At most `m_bound` restores are in flight at once, from their opening job's
+        // submission to their attempt's end (the rest wait their turn here, in the order they came), so the reads at the
+        // disk keep it busy while decodes run, and what the byte account admits alone stays bounded.
+        private sealed class RestoreQueue {
+            // Completed restore jobs the channel holds before a job settling behind them parks with it.
+            private const int ResultCapacity = 64;
+
+            [SideTable(reason: "attaches each pool's owner and channel for restores, which hold jobs, not products of code")]
+            private static readonly ConditionalWeakTable<JobPool, RestoreQueue> ByPool = new();
+
+            private readonly JobPool m_pool;
+            private readonly JobOwner m_owner;
+            private readonly JobChannel<RestoreJob> m_results;
+            private readonly int m_bound;
+            private readonly Lock m_gate = new();
+            private readonly Lock m_draining = new();
+            // Under the gate: the restores waiting for a slot, the slots in flight, and the slots given back that the loop
+            // handing them on (Free) has yet to hand on; and the calls to that loop, the first of which runs it.
+            private readonly Queue<Restorable> m_waiting = new();
+            private int m_inFlight;
+            private int m_freed;
+            private int m_freeing;
+
+            private RestoreQueue(JobPool pool) {
+                m_pool = pool;
+                m_owner = pool.CreateOwner(jobClass: JobClass.Bake, name: "mesh restores");
+                m_results = pool.CreateChannel<RestoreJob>(capacity: ResultCapacity, discard: static job => job.Discard(), name: "mesh restores");
+                m_bound = Math.Max(val1: 1, val2: (pool.WorkerThreads / 2));
+            }
+
+            // The queue of the pool a library's restores run on, made at first use; null once the pool takes no owners.
+            public static RestoreQueue? Of(SdfMeshLibrary library) {
+                try {
+                    return ByPool.GetValue(createValueCallback: static pool => new RestoreQueue(pool: pool), key: SdfMeshJobs.Of(library: library));
+                } catch (ObjectDisposedException) {
+                    return null;
+                }
+            }
+
+            // Queues a restore: its opening job is submitted at once while a slot is free, or once one comes free.
+            public void Enqueue(Restorable restorable) {
+                lock (m_gate) {
+                    if (m_inFlight >= m_bound) {
+                        m_waiting.Enqueue(item: restorable);
+                        return;
+                    }
+                    m_inFlight++;
+                }
+                Submit(job: RestoreJob.Opening(queue: this, restorable: restorable));
+            }
+            // Submits a restore job under the restores' owner, into the channel; a pool that refuses it (disposed) discards
+            // it here, ending what it was queued for.
+            public void Submit(RestoreJob job, JobAdmission admission = default) {
+                try {
+                    m_pool.Submit(admission: admission, channel: m_results, job: job, owner: m_owner);
+                } catch (Exception exception) when ((exception is ObjectDisposedException or InvalidOperationException)) {
+                    job.Discard();
+                }
+            }
+            // Gives back a restore's slot: the restore waiting longest takes it, or it is freed. A submission to a settling
+            // pool is discarded at once, inside it, and gives its slot back there, so the slots are handed on by one loop
+            // rather than by recursion: a call while the loop runs leaves its slot to it.
+            public void Free() {
+                lock (m_gate) { m_freed++; }
+                if (Interlocked.Increment(location: ref m_freeing) != 1) { return; }
+                do {
+                    while (true) {
+                        Restorable? next;
+
+                        lock (m_gate) {
+                            if (m_freed == 0) { break; }
+                            m_freed--;
+                            if (!m_waiting.TryDequeue(result: out next)) {
+                                m_inFlight--;
+                                continue;
+                            }
+                        }
+                        Submit(job: RestoreJob.Opening(queue: this, restorable: next));
+                    }
+                } while (Interlocked.Decrement(location: ref m_freeing) != 0);
+            }
+            // Takes the completed jobs the channel holds, which carry nothing, and discards a faulted one; on whichever
+            // thread runs a restore's unit, one at a time, handing the channel's reading on as it ends.
+            public void Drain() {
+                if (!m_draining.TryEnter()) { return; }
+                try {
+                    while (m_results.TryRead(result: out var result)) {
+                        if (result.Faulted) { result.Job.Discard(); }
+                    }
+                } finally {
+                    m_results.ReleaseReader();
+                    m_draining.Exit();
+                }
+            }
+        }
     }
 
     // A plane a published mesh may let go and restore (Restorable).

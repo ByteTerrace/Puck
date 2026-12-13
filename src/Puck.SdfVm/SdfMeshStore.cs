@@ -586,6 +586,16 @@ public sealed class SdfMeshStore {
             }
             if (disposed) { Close(); }
         }
+        /// <summary>Ends a read cut short before its end as a disposal does (its storage abandoned as a failed decode
+        /// abandons it, its scratch and file released, the store left as it is), keeping the owner its scratch was charged
+        /// to, and any reservation the job pool admitted under it, until it is disposed. Nothing for a read that has ended
+        /// or whose bytes are being fetched.</summary>
+        internal void Abandon() {
+            lock (m_gate) {
+                if (m_phase is Phase.Fetching or Phase.Ended) { return; }
+            }
+            Release();
+        }
         /// <summary>Releases what the read holds and the owner its scratch is charged to. A read that has not ended
         /// abandons its storage as a failed decode does and leaves the store as it is; one whose bytes are being fetched is
         /// released once they are in.</summary>
