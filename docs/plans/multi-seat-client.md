@@ -125,7 +125,7 @@ world that several of its seats are in, and what each seat may be shown.
 
 1. *A stream per seat* (today). Four copies of one world on one client, four
    times the authority's egress for one screen, and four residencies for
-   [streaming and memory](streaming-and-memory.md) to unite after the fact.
+   [bake and residency](bake-and-residency.md#stream-4-residency) to unite after the fact.
 2. *One stream per client per world, carrying the union.* The authority
    composes one recipient view for the client's members in that world. The
    client holds one mirror, one residency and one mesh store for it, and its

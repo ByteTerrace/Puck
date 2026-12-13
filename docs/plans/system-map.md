@@ -513,7 +513,7 @@ Preparation and the frame's `LightingPending` ask whether work is in flight.
 `world.wait bakes` reads bakes only, and measurement reads lighting too. Step 9
 of streaming already records that the wait returns before the trace scene has
 rebuilt over swapped meshes
-([step 9](streaming-and-memory.md#step-9-lighting-on-the-same-demand)).
+([bake and residency](bake-and-residency.md#stream-4-residency)).
 
 Device readiness follows each table's geometry words, row changes and the
 upload that published them (`SdfWorldTables.MeshReadiness`). Far derivation
@@ -614,7 +614,7 @@ this map.
 - **The cold-bake leap** takes action 3 of the summary as its admission and
   estimates step, with field projections, lazy GPU packing and the fitted bake
   price already in place before the per-axis splits and the sparse slot index
-  ([field programs](field-programs.md)).
+  ([bake and residency](bake-and-residency.md#stream-3-bake-throughput)).
 - **The GPU frame leap** is outside this map. Nothing here blocks it.
 - **The sharing reshape** comes after action 1. Sharing compiled programs by
   digest builds on lazy GPU packing: a reader that never uploads holds no
@@ -690,4 +690,4 @@ Each item is a request to the lead.
 
 ---
 
-[Engine manual](../README.md) · [Change record](change-record.md) · [Construction](construction.md) · [Field programs](field-programs.md) · [Streaming and memory](streaming-and-memory.md)
+[Engine manual](../README.md) · [Change record](change-record.md) · [Construction](construction.md) · [Bake and residency](bake-and-residency.md)

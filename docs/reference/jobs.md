@@ -1,11 +1,11 @@
 # The job system
 
-One scheduler for frame-critical work, the deterministic parallel tick, background bake and GI, and bounded waits (`PresentationRate`, `JobPool`, `WorldStepThread`, `HostWaits`). What remains to build, measure and calibrate is in [the engine job system plan](../plans/engine-job-system.md).
+One scheduler for frame-critical work, the deterministic parallel tick, background bake and GI, and bounded waits (`PresentationRate`, `JobPool`, `WorldStepThread`, `HostWaits`). Remaining job-system work is tracked in [the bake and residency plan](../plans/bake-and-residency.md).
 
 ## What the job system holds
 
 - **Door swaps.** A door swap under the analytic contact set re-probes only the rigid bodies the changed rows' colliders can reach (`WorldPopulation.InstallResponseSolids`), with a solid or line-of-sight field beside the set and with a change the sleepers already owed settled first; a world with contact spaces whose placement moves, or a field contact provider, still wakes every body. A rigid body's surface slots name a static collider by its row and its ordinal among that row's colliders (`IContactField.SurfaceIdentity`, `WorldColliderSet`), so a swap that changes the door row's colliders leaves every other row's warm start standing. Per-session state delivery on a door swap follows only the changed rows (`WorldSessionSink.DeliverState`, `WorldDeliveryCursor.FrameMoved`): the frame check reads the rows the store names as moved since the audience's frame was proven; a run of holdings moves and value installs, however many since the audience was last asked and in any order, is adopted into the audience's definition row by row (`WorldDisclosureImages.TryReadSourceRun`, `AdoptHoldings`); the placements section is digested over a tree of its rows' digests that a holdings move takes over (`PlacementRoot`), folding only the swapped rows' paths; the scene identity takes the frame's new digest and re-reads only the moved rows; and the placement delivery compares only the ordinals the swaps replaced (`TryAdvancePlacements`).
-- **Bounded waits.** Fence, device, present and image-acquire waits pass the door (`HostWaits.OnDevice`, `PaceOn` over `IWaitSlices`, `GpuTeardown`, Vulkan's acquire as slices), and the live requests and the synchronous seams over asynchronous work settle through it (`HostWaits.Settle`, `SettleResult`). Dedicated threads (GPU fence watchers, audio, capture and camera threads, pollers) idle as consumers (`HostWaits.Idle` over a handle, an event, slices or a period, `IdleAny`), so a watchdog slice that passes records no expiry. A lost device's rebuild resumes across iterations: while the adapter is absent the host polls it after each control phase (`DeviceLossRecovery.Poll`), backing off within the iteration's allowance and rendering nothing, so the console and the control phase run on until the device returns or `ReacquireBudget` ends the run. `WAIT001` holds every project under `src` but the analyzer and the generators: a runtime project to every blocking member, and a tool (the `puck` verb assemblies and the Post batteries, `PuckWaitRule=tool`) to its native waits alone. Its proofs read a completion tested on the path, an earlier exit unless complete, and a continuation's antecedent. Beside the door, the bindings and the lock-file polls (`FileLockWait.Acquire`, `ConfinedDirectory.AcquireLock`, `FileLock.Acquire`), four sites that cannot see the door are exempt, each with its reason: `Puck.Confinement`'s two install lease waits and the linked `build/` sources' git reads and delete retry.
+- **Bounded waits.** Fence, device, present and image-acquire waits pass the door (`HostWaits.OnDevice`, `PaceOn` over `IWaitSlices`, `GpuTeardown`, Vulkan's acquire as slices), and the live requests and the synchronous seams over asynchronous work settle through it (`HostWaits.Settle`, `SettleResult`). Dedicated threads (GPU fence watchers, audio, capture and camera threads, pollers) idle as consumers (`HostWaits.Idle` over a handle, an event, slices or a period, `IdleAny`), so a watchdog slice that passes records no expiry. A lost device's rebuild resumes across iterations: while the adapter is absent the host polls it after each control phase (`DeviceLossRecovery.Poll`), backing off within the iteration's allowance and rendering nothing, so the console and the control phase run on until the device returns or `ReacquireBudget` ends the run. `WAIT001` holds every project under `src` but the analyzer and the generators: a runtime project to every blocking member, and a tool (the `puck` verb assemblies and the Post batteries, `PuckWaitRule=tool`) to its native waits alone. Its proofs read a completion tested on the path, an earlier exit unless complete, and a continuation's antecedent. Beside the door, the bindings and the lock-file polls (`FileLockWait.Acquire`, `ConfinedDirectory.AcquireLock`, `FileLock.Acquire`), four sites that cannot see the door are exempt, each with its reason: `Puck.Confinement`'s two install lease waits and the linked `build/` sources' git reads and delete retry. Calibrated wait budgets sit well above observed runs: `DirectXSurfaceCompositor.FrameLatencyWaitBudget` (100 ms), `VulkanFramePresenter.PresentWaitBudget` (50 ms), `GpuTeardown.Deadline` (10 s), and `DeviceLossRecovery.ReacquireBudget` (30 s). Three defaults have no exposing distribution because observed runs have not exercised them: `VulkanFramePresenter.ReplacementWait` (100 ms, acquire and fence), `HostWaits.SlicedWakeLatency` (1 ms, Vulkan present-wait slices), and `DeviceLossRecovery.ReacquireBackoff` (250 ms, first-attempt recovery).
 - **The pool.** `JobPool` (`Puck.Hosting.Jobs`, `max(2, ProcessorCount - 3)` workers) has strict class order (`Frame` > `Tick` > `Bake` > `Lighting`) with a weighted fair share among each class's owners by urgency (`JobUrgency`), resumable bounded background units (2 ms), run-after dependency edges, pump-owned pollable fork operations, the hysteresis background cap while the frame thread works, per-consumer bounded `System.Threading.Channels` result channels, admission from the byte account and clean shutdown settlement, with the host loop wired to it ([the concurrency design](#the-concurrency-design)). The mesh bake runs on it ([the bake on the pool](#the-bake-on-the-pool)), and so do `BackgroundBuild` and every build through it, the pass-pipeline cache's creations, `GpuImageLeases`' disposals, `ShaderCompiler`'s compiles (`ShaderCompileTurns` is gone), `SdfKernelTreeLoad`, `WorldServer.Reflow`'s preview, `NavigationRuntime`'s bakes and goal fields through `IBackgroundJobs`, and `ManagedFontAtlasGenerator`'s raster fork ([the host and runtime on the pool](#the-host-and-runtime-on-the-pool)), the presentation's CPU work ([the presentation on the pool](#the-presentation-on-the-pool)), `WorldDiagnostics`' witness reads (a `Lighting` fork through `PoolFork.For`) and `WorldPackageDocuments`' loads (a `Bake` job). The scheduler analyzer holds it ([the analyzers](#the-analyzers)): SCHED001 refuses CPU work started or sized beside the pool in every runtime project, LOCK001 a lock held across a wait reached at any depth of calls unless the lock is marked held across waits by design, and LOCK002 two locks taken in both orders.
 - **Crossing scan partitions.** The boundary scan's selection, seam sweep and portal observation run in fixed partitions of 32 seats (`WorldBoundaryScan`): a partition records its latch changes (`WorldPortalOccupancy.Changes`) and its arrival-border releases as views over state it only reads, and the join makes them face by face, seat by seat, the serial scan's order; the portal gates, the crossing narration, the winners and the transfers stay serial.
 - **Rigid advance partitions.** The rigid step's probes (with each body's surface manifold) and its commits (with each body's finish) run in fixed partitions of 32 entity indices with partition-owned scratch, and the `FixedRigidWorld` solve runs island by island (`FixedRigidIslands`: the bodies a chain of manifolds through dynamic bodies joins, numbered by lowest roster body, each island's manifolds in the one sweep's order filtered), the islands forked as `Tick` jobs (`WorldPopulation.RigidPartitions.cs`). Serial still: `PrepareRigidStep` (its action state writes the arena's register lanes), the body pairs' manifolds (they write the shared partner index), the solve's opening and close, and the contact store. A pile is one island, so one tall stack still solves on one thread.
@@ -48,9 +48,7 @@ itself (a lighting-converged frame's own GI work) forks through `ForkTarget`,
 and any other thread no pool runs forks across the runtime's pool. A worker never
 waits for the byte account's room. Threads are to run at normal OS priority;
 what protects the frame is the class order, the bounded unit, the dependency
-rules and the cap. The workers still stand at `HostThreadClass.Forked`, as the
-step thread's lane does through the same constant, until the bake's run on them
-is measured.
+rules and the cap. Workers run at `HostThreadClass.Forked` as the standing priority default, matching the step thread's lane.
 
 **Classes, in strict order**, each shared within among its owners by their
 urgency and ranked within an owner by its comparer (ties by submission order;
@@ -125,7 +123,7 @@ rather than allocate one per synchronous step).
 (`PresentationRate.Holds`, `SdfUpdateRateTiers.HeldHertz`,
 `PresentationPhases`) says whether an iteration carries a tick, which rated
 tier is due and which bodies pose; the `Frame` forks take their work from it,
-and the scheduler re-decides no rate.
+and the scheduler re-decides no rate. Rated items' phases are not balanced across frames (`PresentationPhases`), so a long frame can land two items half a period apart on one frame; a held body's motion no pack has posed yet lies outside its `MotionReach` bound, and rate-held views show a held body's pose for the single frame they lag a camera cut.
 
 ### The concurrency design
 
@@ -258,16 +256,7 @@ against.
   settles what is left, lets the workers take every fork partition still
   untaken, and joins them, reporting each synchronous budget it waits past.
 
-To calibrate (open question 3): `JobPool.UnitBoundMilliseconds` (2 ms),
-`JobPool.CapRiseIterations` (60), `JobPool.CapRiseMarginMilliseconds` (1 ms),
-`JobPool.LeastCap` (1), `JobPool.AwaitedShare` (4) and `JobPool.ShareLeadUnits`
-(8). `JobOwner.UnitsOverBound` and
-`JobOwner.LongestUnit` measure each owner's units against the bound, and
-`JobPool.ReadScheduler` reads the cap, the permits and the queues. A unit counts
-as over its bound only past `JobPool.UnitGraceMilliseconds` (0.5 ms) beyond it:
-a job returns at its first resume point past the bound, so a unit that splits
-its work as designed always runs a little over it (on a cold bake two thirds of
-the bake's units ran 2.0 to 2.25 ms).
+Standing pool defaults: `JobPool.UnitBoundMilliseconds` (2 ms), `JobPool.UnitGraceMilliseconds` (0.5 ms—a unit returns at its first resume point past the bound), `JobPool.LeastCap` (1), and the frame-cap hysteresis defaults `JobPool.CapRiseIterations` (60) and `JobPool.CapRiseMarginMilliseconds` (1 ms), retained as defaults because no measured workload exposes repeated cap oscillation. Fair-share weights are calibrated at `JobPool.AwaitedShare` (4) and `JobPool.ShareLeadUnits` (8), landing near bake groups roughly two minutes earlier on a cold bake for about 10% total bake overhead. `JobOwner.UnitsOverBound` and `JobOwner.LongestUnit` count each owner's overruns, and `JobPool.ReadScheduler` reads the cap, permits, and queues.
 
 ### The bake on the pool
 
@@ -282,7 +271,7 @@ bakes are one queue to the player: of their next jobs, readbacks and then
 answers in arrival order (the GPU budget already weighed the residencies'
 takes), then the stage whose group ranks first on the display, a group in
 view in a residency the display shows ahead of every other, each side by its
-priority times the residency's display weight (`SdfMeshPathBake.Weight`).
+priority times the residency's display weight (`SdfMeshPathBake.Weight`). Under this fair share, visible near groups bake and land ahead of unseen backlog groups.
 Each group stage is a `StageJob`; a completed batch's readback is a
 `ReadJob`, its one holder from the frame's completion, whose first unit copies
 the samples and releases the slot and whose later units decode the batch's
@@ -510,7 +499,9 @@ most for the unit a worker holds, after which the owner runs the rest itself.
   (`Lighting` for the source watch's stamp reads, `DependencyWatch`), with its
   contract kept: `TryTake`, `Cancel`, `CancelAndWait`, `Retire`, `Detach`,
   `WaitOut`. `WaitFinished` runs a build no worker has started on the waiting
-  thread. Each owner names its pool: the pass-pipeline cache's
+  thread; a pool worker waiting on an asynchronous build runs the pool's work
+  until it completes (`JobPool.HelpUntil`), giving up its unit's background
+  permit meanwhile, since the build's continuations resume on the pool. Each owner names its pool: the pass-pipeline cache's
   (`GpuPassPipelineCache.Jobs`) for render nodes' graph and preview builds and
   an SDF residency's pipeline sets, reloads and specializations
   (`SdfWorldPipelineCatalog.Jobs`); the server's for rebuild preparations,
@@ -614,7 +605,7 @@ reason:
   warmer, the fence watch, the GPU memory provisioner, the stack lane, and the
   machine tape's image and digest captures (`WorldMachineTape.Start`, `Seal`),
   which wait on the machines' own threads and then encode or hash on the
-  runtime's pool; and the machines' workers and their host contract probe's
+  runtime's pool; and the machines' workers (one dedicated thread per screen machine) and their host contract probe's
   stress threads, the gamepads' and the Xbox acquisition's loops, the lamp
   legend's driver, the WASAPI render and capture threads, the camera graph's
   worker, a recording's encode and write threads, mimalloc's owner thread, the
@@ -722,7 +713,7 @@ Kit bodies whose step is local already advance in fixed partitions
 invariant); a kit body whose step writes state stays serial, and partitioning
 it is a State and Server redesign (a journal per partition, foreign effects as
 proposals applied at the join, the selector barrier at the join) with its own
-review. Rule evaluation stays serial. Proof is by `puck test --reproduce` and
+review. Rule evaluation stays serial. Both transactional kit-body partitioning and compiled body motion (`CompiledBodyMotionProgram`, whereas rig drivers already resolve signals at compile time via `CreationRigDriver.Kind`) remain deferred on measured evidence: combined body motion takes roughly 0.2 ms of a 1 ms tick on the gallery route with rules leading, and no world currently has a creature crowd where kit steps dominate. Proof is by `puck test --reproduce` and
 a recorded oracle: the same document and input give the same state hash
 whatever the worker count.
 
@@ -780,4 +771,4 @@ need, and none of the consumers above has one. `Puck.Maths.BitSpan` and
 
 ---
 
-[Engine manual](../README.md) · [Reference](README.md) · [What remains](../plans/engine-job-system.md)
+[Engine manual](../README.md) · [Reference](README.md) · [What remains](../plans/bake-and-residency.md)

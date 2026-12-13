@@ -138,7 +138,7 @@ public static partial class SdfFieldBlends {
     public static string GenerateDualFormulasHlsl() => SdfFormula.EmitAllDual([.. FormulaUses().Select(static use => use.Formula).Distinct()]);
 
     // === Derived facets ===============================================================================================
-    // Each is read from the cell's profile and role alone (docs/plans/field-programs.md, step 1's design). A profile
+    // Each is read from the cell's profile and role alone (docs/rendering/sdf/lipschitz-and-field-correctness.md). A profile
     // declares its form's reach, envelopes, depth, halo, slope class and allowance in its polarity frame; the role maps
     // them to the composed field, x = σa·current, y = σb·candidate.
 

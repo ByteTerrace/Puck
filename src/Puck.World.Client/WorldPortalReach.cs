@@ -15,7 +15,7 @@ public readonly record struct WorldPortalLead(bool Leads, string Why, float Metr
 /// <summary>
 /// Whether a glass out of its viewer's sight stands near enough, by the way a body would come to it, that the world
 /// behind it should stay resident: prediction decides a world's arrival ahead of sight, and observation its retention
-/// once seen (<c>docs/plans/streaming-and-memory.md</c>, decision 7). The distance is the walk from the viewer's seat
+/// once seen (<c>docs/plans/bake-and-residency.md</c>, Stream 4). The distance is the walk from the viewer's seat
 /// (the body of the seat whose camera it is) to the glass's facing side, across the navigation domains the glass's
 /// world plans (<see cref="IWorldSeatNavigation.Reach"/>), so a painting behind a wall or on another storey does not
 /// keep its world while a straight line through the floor would. Where no domain covers the seat or the glass, or the
