@@ -642,8 +642,10 @@ public sealed class WorldSolidField : IContactField {
     /// along the direction, which is what makes a grip immune to the nearer geometry beside it (the floor under a
     /// wall's foot, the underside of the ledge above). A hit inside geometry cannot arise from a grip that never
     /// lets itself embed, so no inside-out case is invented here. The march meets a net's strands as drawn, so the
-    /// girth chooses nothing here.</remarks>
-    public bool TryHoldableSurfaceAlongDirection(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 maxDistance, FixedQ4816 girth, out FixedSurfaceAttachCandidate candidate, out bool grantedByOverride) {
+    /// girth chooses nothing here. The march keeps no candidate list, so it borrows nothing from the scratch.</remarks>
+    public bool TryHoldableSurfaceAlongDirection(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 maxDistance, FixedQ4816 girth, out FixedSurfaceAttachCandidate candidate, out bool grantedByOverride,
+        ScratchContext scratch) {
+        _ = scratch;
         candidate = default;
         grantedByOverride = false;
 
@@ -669,9 +671,12 @@ public sealed class WorldSolidField : IContactField {
     }
     /// <inheritdoc/>
     /// <remarks>The aim-assist cone is not honoured: a field has no candidate LIST to score bearings over, only the
-    /// one surface its own march reaches. A caller wanting assisted aim against a field has to widen its own sweep.</remarks>
-    public bool TryNearestSurfaceAlongDirection(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 maxDistance, FixedQ4816 assistHalfAngle, out FixedSurfaceAttachCandidate candidate) {
+    /// one surface its own march reaches. A caller wanting assisted aim against a field has to widen its own sweep.
+    /// The march keeps no candidate list, so it borrows nothing from the scratch.</remarks>
+    public bool TryNearestSurfaceAlongDirection(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 maxDistance, FixedQ4816 assistHalfAngle, out FixedSurfaceAttachCandidate candidate,
+        ScratchContext scratch) {
         _ = assistHalfAngle;
+        _ = scratch;
 
         return TryCast(
             candidate: out candidate,
