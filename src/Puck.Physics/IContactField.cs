@@ -3,13 +3,14 @@ using Puck.Maths;
 
 namespace Puck.Physics;
 
-/// <summary>A stamp of the colliders a contact field's holdable answers come from
-/// (<see cref="IContactField.TryHoldableStamp"/>): equal stamps from one field mean equal answers.</summary>
-/// <param name="Revision">The field's count of changes to the colliders a holdable probe can meet.</param>
-/// <param name="Mask">The pass bits of the body whose queries are in progress, whose rows a probe leaves out.</param>
+/// <summary>A stamp of the colliders a contact field's kept answers come from (its holdable answers,
+/// <see cref="IContactField.TryHoldableStamp"/>, or its support distances, <see cref="IContactField.TrySupportStamp"/>):
+/// equal stamps of one kind from one field mean equal answers to equal queries.</summary>
+/// <param name="Revision">The field's count of changes to the colliders the stamped query can meet.</param>
+/// <param name="Mask">The pass bits of the body whose queries are in progress, whose rows a query leaves out.</param>
 /// <param name="Sides">Names the rows met from one side that the body whose queries are in progress passes, which a
-/// probe leaves out too: zero while it passes none, and otherwise a value no other set of them shares.</param>
-public readonly record struct ContactHoldableStamp(ulong Revision, ulong Mask, ulong Sides = 0UL);
+/// query leaves out too: zero while it passes none, and otherwise a value no other set of them shares.</param>
+public readonly record struct ContactStamp(ulong Revision, ulong Mask, ulong Sides = 0UL);
 
 /// <summary>
 /// The seam a grounded body solves its swept position against. An analytic provider derives convex colliders; a field
@@ -142,7 +143,19 @@ public interface IContactField {
     /// give it again. The default declines, and a caller asks every probe afresh.</summary>
     /// <param name="stamp">The stamp, when the method returns <see langword="true"/>.</param>
     /// <returns><see langword="true"/> when the field can stamp its holdable answers now.</returns>
-    bool TryHoldableStamp(out ContactHoldableStamp stamp) {
+    bool TryHoldableStamp(out ContactStamp stamp) {
+        stamp = default;
+
+        return false;
+    }
+    /// <summary>Reports a stamp of everything <see cref="TrySupportDistance"/> answers from that a caller cannot see
+    /// itself: while two reads of this field return equal stamps, the same query (pose, volumes, up and reach) gets the
+    /// same descent, so a body at rest may keep its answer from step to step. A caller still keys a kept answer on the
+    /// query and on its population's contact-field version. The default declines, and a caller keeps an answer only
+    /// within the step that asked.</summary>
+    /// <param name="stamp">The stamp, when the method returns <see langword="true"/>.</param>
+    /// <returns><see langword="true"/> when the field can stamp its support answers now.</returns>
+    bool TrySupportStamp(out ContactStamp stamp) {
         stamp = default;
 
         return false;

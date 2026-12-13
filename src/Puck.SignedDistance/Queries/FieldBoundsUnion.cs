@@ -60,4 +60,34 @@ public sealed class FieldBoundsUnion : IFieldBounds {
 
         return true;
     }
+    /// <inheritdoc/>
+    /// <remarks>Each part answers its own clearance reading, and the union takes their lesser ends as it takes the
+    /// exact readings': the union is clear exactly where both parts are, and where it is not, a part that answered an
+    /// enclosing box's interval was clear, so the union's lower end and boundedness are the other part's exact ones,
+    /// as the exact union's are.</remarks>
+    public bool TryClearanceBounds(FixedPosition lower, FixedPosition upper, out FixedInterval distance) {
+        distance = FixedInterval.FromPoint(value: FixedQ4816.Zero);
+
+        if (
+            !m_a.TryClearanceBounds(
+                distance: out var a,
+                lower: lower,
+                upper: upper
+            ) ||
+            !m_b.TryClearanceBounds(
+                distance: out var b,
+                lower: lower,
+                upper: upper
+            )
+        ) {
+            return false;
+        }
+
+        distance = FixedInterval.Min(
+            first: a,
+            second: b
+        );
+
+        return true;
+    }
 }

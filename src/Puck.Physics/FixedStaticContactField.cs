@@ -261,6 +261,12 @@ public sealed class FixedStaticContactField : IRegionalContactField, IEquatable<
         return true;
     }
     /// <inheritdoc/>
+    /// <remarks>The field never changes once built, so one stamp names every answer it gives.</remarks>
+    public bool TrySupportStamp(out ContactStamp stamp) {
+        stamp = default;
+        return true;
+    }
+    /// <inheritdoc/>
     public bool TryDifference(IContactField other, out FixedAabb changed) {
         changed = FixedAabb.Empty;
         if ((other is not FixedStaticContactField field) || (field.m_solver != m_solver)) {

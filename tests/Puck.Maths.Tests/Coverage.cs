@@ -457,6 +457,10 @@ internal static class Coverage {
             Type: typeof(IFieldBounds)
         ), FieldSeamReason),
         (new CoverRef(
+            Name: "TryClearanceBounds",
+            Type: typeof(IFieldBounds)
+        ), FieldSeamReason),
+        (new CoverRef(
             Name: "TryCertifiedSweep",
             Type: typeof(ICertifiedSweepQuery)
         ), FieldSeamReason),

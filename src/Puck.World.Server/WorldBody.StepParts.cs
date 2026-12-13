@@ -116,6 +116,8 @@ public sealed partial class WorldBody {
         if (!TryBeginStep(entityIndex: entityIndex, outputs: outputs, scratch: scratch, start: out var start, stepTicks: stepTicks, tick: tick, transactional: transactional)) {
             return;
         }
+        // A support answer kept from an earlier step stands only under the contact-field version this step reads.
+        m_supportMemo.BeginStep(contactFieldVersion: contactFieldVersion);
         MoveStep(effectTargets: effectTargets, entityIndex: entityIndex, outputs: outputs, start: ref start, stepTicks: stepTicks);
         if (EndStep(contactFieldVersion: contactFieldVersion, outputs: outputs, scratch: scratch, sleepAfterTicks: sleepAfterTicks, start: in start, stepTicks: stepTicks, tick: tick)) {
             m_engagedTick = tick;

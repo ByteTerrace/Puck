@@ -92,7 +92,7 @@ public sealed class CertifiedFieldSweep(IFieldBounds field) : ICertifiedSweepQue
                 break;
             }
 
-            var here = SweepBounds(displacement: displacement, field: field, from: fraction, radius: radius, start: start, to: fraction);
+            var here = SweepBounds(clearance: false, displacement: displacement, field: field, from: fraction, radius: radius, start: start, to: fraction);
             var clearance = here.Lower;
 
             ++queries;
@@ -121,7 +121,9 @@ public sealed class CertifiedFieldSweep(IFieldBounds field) : ICertifiedSweepQue
             while (queries < boundsQueryBudget) {
                 ++queries;
 
-                var proof = SweepBounds(displacement: displacement, field: field, from: fraction, radius: radius, start: start, to: next);
+                // The proof reads only whether the segment's box is clear, and where it is not, whether it is bounded:
+                // the clearance reading, which a cache may answer from a clear box enclosing it.
+                var proof = SweepBounds(clearance: true, displacement: displacement, field: field, from: fraction, radius: radius, start: start, to: next);
 
                 if (!proof.IsUnbounded && (proof.Lower > FixedQ4816.Zero)) {
                     proved = true;
@@ -165,23 +167,26 @@ public sealed class CertifiedFieldSweep(IFieldBounds field) : ICertifiedSweepQue
 
     // The bounds over the box of start + displacement·t for t in [from, to], fractions at Q32 (read as Q16 values scaled
     // by 2¹⁶, then divided back out with outward rounding), expanded by the sphere's radius on every axis. A box whose
-    // ends left the carrier, or that the field refuses, is unbounded.
-    private static FixedInterval SweepBounds(IFieldBounds field, FixedVector3 start, FixedVector3 displacement, FixedQ4816 radius, long from, long to) {
+    // ends left the carrier, or that the field refuses, is unbounded. A clearance reading
+    // (IFieldBounds.TryClearanceBounds) serves a caller that reads only whether the box is clear and, where it is not,
+    // whether it is bounded.
+    private static FixedInterval SweepBounds(IFieldBounds field, FixedVector3 start, FixedVector3 displacement, FixedQ4816 radius, long from, long to, bool clearance) {
         var box = SweepBox(displacement: displacement, from: from, start: start, to: to);
         var extent = new FixedInterval(lower: -radius, upper: radius);
 
         box = ((box.X + extent), (box.Y + extent), (box.Z + extent));
 
         var outsideFrame = (box.X.IsUnbounded || box.Y.IsUnbounded || box.Z.IsUnbounded);
+        var lower = FixedPosition.FromLocal(local: new FixedVector3(X: box.X.Lower, Y: box.Y.Lower, Z: box.Z.Lower));
+        var upper = FixedPosition.FromLocal(local: new FixedVector3(X: box.X.Upper, Y: box.Y.Upper, Z: box.Z.Upper));
 
         // Charge one field walk even when the box's unbounded ends prevent certification.
-        return ((field.TryDistanceBounds(
-            distance: out var bounds,
-            lower: FixedPosition.FromLocal(local: new FixedVector3(X: box.X.Lower, Y: box.Y.Lower, Z: box.Z.Lower)),
-            upper: FixedPosition.FromLocal(local: new FixedVector3(X: box.X.Upper, Y: box.Y.Upper, Z: box.Z.Upper))
-        ) && !outsideFrame)
-            ? bounds
-            : FixedInterval.Entire);
+        FixedInterval bounds;
+        var answered = (clearance
+            ? field.TryClearanceBounds(distance: out bounds, lower: lower, upper: upper)
+            : field.TryDistanceBounds(distance: out bounds, lower: lower, upper: upper));
+
+        return ((answered && !outsideFrame) ? bounds : FixedInterval.Entire);
     }
     private static (FixedInterval X, FixedInterval Y, FixedInterval Z) SweepBox(FixedVector3 start, FixedVector3 displacement, long from, long to) {
         var t = new FixedInterval(lower: FixedQ4816.FromRawBits(value: from), upper: FixedQ4816.FromRawBits(value: to));

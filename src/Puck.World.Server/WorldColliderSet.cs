@@ -140,7 +140,7 @@ public sealed partial class WorldColliderSet : IContactField {
     private ulong[] m_passedSides;
     private readonly Stack<ulong[]> m_sideMasks = new();
     // Names the mask in m_passedSides among every mask this set has held, zero while it passes no row: equal names mean
-    // equal masks, so a holdable answer cast under one is given again only under the same one (TryHoldableStamp).
+    // equal masks, so an answer kept under one is given again only under the same one (TryHoldableStamp, TrySupportStamp).
     private ulong m_passedSidesName;
     private ulong m_sideMaskNames;
 
@@ -338,9 +338,11 @@ public sealed partial class WorldColliderSet : IContactField {
     private readonly List<int> m_movingHoldableRows = [];
     private readonly FixedStaticColliderSet m_movingHoldableSet = new();
 
-    // Advances wherever m_movingHoldableSet can change content: a refresh whose fold moved, and every restore. The static
-    // holdable set never changes, and what a probe leaves out is the stamp's mask (TryHoldableStamp).
-    private ulong m_holdableRevision;
+    // Advances wherever the attached and moving holdable sets can change content: a publish of new attached content
+    // (PublishAttached publishes both from one content generation, so the attached set changes content only where the
+    // holdable set does), a refresh whose fold moved, a scatter or space change, and every restore. The static sets never
+    // change, and what a query leaves out is the stamp's mask and sides (TryHoldableStamp, TrySupportStamp).
+    private ulong m_contentRevision;
     // The solid scatter placements, composed after the attached colliders by the queries that reach their cells.
     private WorldScatterContact? m_scatter;
     // Advances whenever the attached sets a query starts from may change content: every exclusion refresh, which follows
@@ -1185,7 +1187,7 @@ public sealed partial class WorldColliderSet : IContactField {
             if (changed.Any) {
                 m_attachedMoves.Fold(box: changed.Box);
                 AttachedRevision++;
-                m_holdableRevision++;
+                m_contentRevision++;
             }
         }
         RefreshSpaces(definition: definition);
@@ -1240,7 +1242,7 @@ public sealed partial class WorldColliderSet : IContactField {
             // The holdable set's content may differ even where no collider's geometry did (one row withdrawn and
             // another of the same pose resolved, with another grip), so every publish of it moves the holdable stamp:
             // a hold cached against the set before is never given against the set after.
-            m_holdableRevision++;
+            m_contentRevision++;
         }
     }
 
@@ -1516,7 +1518,7 @@ public sealed partial class WorldColliderSet : IContactField {
         if (m_refreshHash.Value != m_attachedHash) {
             m_attachedHash = m_refreshHash.Value;
             AttachedRevision++;
-            m_holdableRevision++;
+            m_contentRevision++;
         }
     }
 
@@ -1831,8 +1833,19 @@ public sealed partial class WorldColliderSet : IContactField {
     }
     /// <inheritdoc/>
     /// <remarks>Declines during a ride sweep, whose left-out support no stamp names.</remarks>
-    public bool TryHoldableStamp(out ContactHoldableStamp stamp) {
-        stamp = new ContactHoldableStamp(Mask: m_heldPasses, Revision: m_holdableRevision, Sides: m_passedSidesName);
+    public bool TryHoldableStamp(out ContactStamp stamp) {
+        stamp = new ContactStamp(Mask: m_heldPasses, Revision: m_contentRevision, Sides: m_passedSidesName);
+
+        return (m_rideExcludedRow < 0);
+    }
+    /// <inheritdoc/>
+    /// <remarks>A support distance reads the static field, which never changes, the attached set less the rows the body
+    /// in progress leaves out, and the scatter cells near the query: the content revision moves with every change to
+    /// the attached content, every restore and every scatter override change, and the mask and sides name what is left
+    /// out. A scatter cell's lattice inputs are the population's contact-field version's, which a caller keys on beside
+    /// this stamp. Declines during a ride sweep, whose left-out support no stamp names.</remarks>
+    public bool TrySupportStamp(out ContactStamp stamp) {
+        stamp = new ContactStamp(Mask: m_heldPasses, Revision: m_contentRevision, Sides: m_passedSidesName);
 
         return (m_rideExcludedRow < 0);
     }

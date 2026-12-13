@@ -55,4 +55,32 @@ public sealed class SdfBoundsCacheLawTests {
             }
         }));
     }
+    [Fact]
+    public void AClearanceReadingOfAMovingBoxDecidesAsItsOwnIntervalAndReusesItsEnclosure() {
+        var builder = new SdfProgramBuilder();
+        var material = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));
+
+        _ = builder.Plane(material: material, normal: Vector3.UnitY, offset: 0);
+        _ = builder.ResetPoint().Translate(offset: new Vector3(x: 6, y: 1, z: 0)).Sphere(material: material, radius: 1);
+        var evaluator = new SdfFieldEvaluator(program: builder.Build());
+        var cached = new SdfBoundsCache(field: evaluator);
+        var half = FixedQ4816.FromDouble(value: 0.4);
+
+        // A body-sized box drifting a centimetre a step past a sphere, high above the plane and then down against it:
+        // each reading decides clear exactly where the box's own interval does.
+        for (var step = 0; (step < 800); step++) {
+            var centre = new FixedVector3(X: FixedQ4816.FromDouble(value: (step * 0.01)), Y: FixedQ4816.FromDouble(value: ((step < 400) ? 3.0 : 0.3)), Z: FixedQ4816.Zero);
+            var lower = FixedPosition.FromLocal(local: (centre - new FixedVector3(X: half, Y: half, Z: half)));
+            var upper = FixedPosition.FromLocal(local: (centre + new FixedVector3(X: half, Y: half, Z: half)));
+            var exact = evaluator.TryDistanceBounds(distance: out var own, lower: lower, upper: upper);
+
+            Assert.Equal(expected: exact, actual: cached.TryClearanceBounds(distance: out var read, lower: lower, upper: upper));
+            Assert.Equal(expected: (!own.IsUnbounded && (own.Lower > FixedQ4816.Zero)), actual: (!read.IsUnbounded && (read.Lower > FixedQ4816.Zero)));
+            if (!(own.Lower > FixedQ4816.Zero)) {
+                Assert.Equal(expected: own, actual: read);
+            }
+        }
+
+        Assert.True(condition: (cached.EnclosureAnswers > 0L));
+    }
 }

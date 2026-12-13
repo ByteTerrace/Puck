@@ -475,13 +475,21 @@ public sealed partial class WorldBody {
         }
     }
 
-    // One body step's support-distance answer, so the step's two ground snaps (the support search before integration,
-    // when the body does not rest where it stands, and the crest snap after the move) ask their field once where the
-    // body has not moved between them. It is keyed by
-    // everything the query reads: the field, the volumes' derivation (BroadphaseRadiusComputations moves on every write
-    // of the scale or the collider, RescaleColliderVolumes), the start, the orientation, the up axis and the reach, and
-    // it lives in the step's BodyMotionScratch, so no answer outlives the step that asked. BodyContactStep reaches the
-    // field's support query only through Query, the one place the sharing is decided.
+    // The body's support-distance answer, kept from step to step while everything the query reads stands, so a body at
+    // rest on a field that has not changed asks it once, and a step's two ground snaps (the support search before
+    // integration, when the body does not rest where it stands, and the crest snap after the move) ask once where the
+    // body has not moved between them. It is keyed by the query itself (the start, the orientation, the up axis, the
+    // reach and the volumes' derivation: BroadphaseRadiusComputations moves on every write of the scale or the collider,
+    // RescaleColliderVolumes, and never goes back), by the field, and by what the field answers from: its support stamp
+    // (IContactField.TrySupportStamp) and the population's contact-field version the step began under (BeginStep). An
+    // answer is a function of those, so a kept one is given only for the exact query: a body that moved asks again. A
+    // field that cannot stamp its answers keeps them only for the step in progress, as every answer was kept before.
+    // BodyContactStep reaches the field's support query only through Query, the one place the sharing is decided. The
+    // memo never changes an answer, so it is no simulation state: checkpoints and replays ignore it, and a restore
+    // empties it.
+    [NotSection(NotSectionKind.Scratch)]
+    private BodySupportMemo m_supportMemo;
+
     private struct BodySupportMemo {
         private IContactField? m_field;
         private long m_volumes;
@@ -489,16 +497,36 @@ public sealed partial class WorldBody {
         private FixedQuaternion m_orientation;
         private FixedVector3 m_up;
         private FixedQ4816 m_reach;
+        private ContactStamp m_stamp;
+        private ulong m_fieldVersion;
+        private bool m_held;
+        private bool m_stamped;
         private bool m_met;
         private FixedQ4816 m_descent;
+        // The contact-field version of the step in progress.
+        private ulong m_stepVersion;
+
+        // Opens a step under the population's contact-field version: an answer kept from an earlier step stands only
+        // where its field stamped it and the version has not moved since.
+        public void BeginStep(ulong contactFieldVersion) {
+            if (!m_stamped || (m_fieldVersion != contactFieldVersion)) {
+                m_held = false;
+            }
+            m_stepVersion = contactFieldVersion;
+        }
+        public void Clear() => this = default;
 
         public bool Query(IContactField field, long volumesRevision, in FixedVector3 position, in FixedQuaternion orientation,
             ReadOnlySpan<FixedBodyColliderVolume> volumes, in FixedVector3 up, FixedQ4816 reach, ScratchContext scratch, out FixedQ4816 descent) {
-            if (!(ReferenceEquals(objA: m_field, objB: field) && (m_volumes == volumesRevision) && (m_position == position) &&
-                (m_orientation == orientation) && (m_up == up) && (m_reach == reach))) {
+            var stamped = field.TrySupportStamp(stamp: out var stamp);
+
+            if (!(m_held && ReferenceEquals(objA: m_field, objB: field) && (m_stamped == stamped) &&
+                (!stamped || ((m_stamp == stamp) && (m_fieldVersion == m_stepVersion))) &&
+                (m_volumes == volumesRevision) && (m_position == position) && (m_orientation == orientation) && (m_up == up) && (m_reach == reach))) {
                 m_met = field.TrySupportDistance(descent: out m_descent, orientation: in orientation, position: in position,
                     reach: reach, scratch: scratch, up: in up, volumes: volumes);
                 (m_field, m_volumes, m_position, m_orientation, m_up, m_reach) = (field, volumesRevision, position, orientation, up, reach);
+                (m_stamp, m_stamped, m_fieldVersion, m_held) = (stamp, stamped, m_stepVersion, true);
             }
             descent = m_descent;
             return m_met;
@@ -509,7 +537,7 @@ public sealed partial class WorldBody {
     private BodyContactStep ContactStep(IContactField field, ref BodyMotionScratch scratch) => new(
         body: this,
         field: field,
-        memo: ref scratch.SupportMemo,
+        memo: ref m_supportMemo,
         orientation: scratch.Orientation,
         up: scratch.Up,
         volumes: ScaledColliderVolumes(),

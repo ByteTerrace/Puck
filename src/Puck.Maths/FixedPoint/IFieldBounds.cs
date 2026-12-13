@@ -50,6 +50,20 @@ public interface IFieldBounds {
     /// <returns><see langword="false"/> when the field has nothing to answer against or a corner leaves its frame,
     /// as its point query refuses there; <see langword="true"/> otherwise.</returns>
     bool TryDistanceBounds(FixedPosition lower, FixedPosition upper, out FixedInterval distance);
+    /// <summary>Encloses the field over a box for a caller that reads from the answer only whether it proves the box
+    /// clear (bounded, with its lower end above zero) and, where it does not, whether it is bounded and its lower end.
+    /// Where the box is clear the answer may be, in place of the box's own interval, a clear interval over a box enclosing
+    /// it that the provider already holds or reads in one walk for the boxes near this one: a provider answers so only
+    /// where its intervals are isotonic (its interval over a box holds its interval over every box inside it), so the
+    /// box's own interval proves it clear as well, and such a caller decides exactly as from
+    /// <see cref="TryDistanceBounds"/>. Where the box is not clear, the refusal, the boundedness and the lower end are
+    /// <see cref="TryDistanceBounds"/>'s. The default answers <see cref="TryDistanceBounds"/>.</summary>
+    /// <param name="lower">The box's least corner.</param>
+    /// <param name="upper">The box's greatest corner, at or above <paramref name="lower"/> on every axis.</param>
+    /// <param name="distance">The interval on success.</param>
+    /// <returns>What <see cref="TryDistanceBounds"/> returns for the box.</returns>
+    bool TryClearanceBounds(FixedPosition lower, FixedPosition upper, out FixedInterval distance) =>
+        TryDistanceBounds(distance: out distance, lower: lower, upper: upper);
 }
 /// <summary>
 /// Moves a sphere along a displacement only as far as it is proved to stay clear of a field's surfaces.

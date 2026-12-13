@@ -62,7 +62,7 @@ public sealed partial class WorldColliderSet {
             if (image.Resolved) { RestoreAttachedRow(row, image.Origin, image.Rotation, image.Scale); m_refreshHash.Add(value: image.Scale.Value); }
         }
         m_attachedHash = m_refreshHash.Value;
-        m_holdableRevision++;
+        m_contentRevision++;
         m_attachedMoves = default;
         if (moved || m_reposed || (m_attachedContent == 0UL)) { m_attachedContent = ++m_attachedContentCount; }
         PublishAttached();

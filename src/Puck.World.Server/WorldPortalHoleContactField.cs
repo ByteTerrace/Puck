@@ -261,6 +261,9 @@ public sealed class WorldPortalHoleContactField : IContactField {
         in FixedVector3 up, FixedQ4816 reach, out FixedQ4816 descent, ScratchContext scratch) =>
         m_inner.TrySupportDistance(descent: out descent, orientation: in orientation, position: in position, reach: reach, scratch: scratch, up: in up, volumes: volumes);
     /// <inheritdoc/>
+    /// <remarks>The wrapped field's own: the support distance is its answer (<see cref="TrySupportDistance"/>).</remarks>
+    public bool TrySupportStamp(out ContactStamp stamp) => m_inner.TrySupportStamp(stamp: out stamp);
+    /// <inheritdoc/>
     public ContactSupportWitness? SupportWitness(ReadOnlySpan<FixedSurfaceContact> contacts, in FixedVector3 position, in FixedQuaternion orientation,
         in FixedBodyColliderVolume volume, in FixedVector3 up, ScratchContext scratch) =>
         m_inner.SupportWitness(contacts: contacts, orientation: in orientation, position: in position, scratch: scratch, up: in up, volume: in volume);
@@ -311,7 +314,7 @@ public sealed class WorldPortalHoleContactField : IContactField {
     /// <remarks>The holdable answers also read which doors stand open (<see cref="BehindOpenGlass"/>), so the stamp
     /// moves with the closures as well as with the wrapped field's colliders. Both counts only grow, so their sum
     /// stands still exactly while neither moves.</remarks>
-    public bool TryHoldableStamp(out ContactHoldableStamp stamp) {
+    public bool TryHoldableStamp(out ContactStamp stamp) {
         if (!m_inner.TryHoldableStamp(stamp: out stamp)) {
             return false;
         }

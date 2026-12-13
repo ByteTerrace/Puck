@@ -427,7 +427,19 @@ public sealed class WorldAdjacencyContactField : IEntityContactField {
         scratch: scratch
     );
     /// <inheritdoc/>
-    public bool TryHoldableStamp(out ContactHoldableStamp stamp) => m_inner.TryHoldableStamp(stamp: out stamp);
+    public bool TryHoldableStamp(out ContactStamp stamp) => m_inner.TryHoldableStamp(stamp: out stamp);
+    /// <inheritdoc/>
+    /// <remarks>This world's own field's stamp while no neighbour is projected; with one, the support distance reads
+    /// the neighbour's delivered solids, which no stamp names, and declines.</remarks>
+    public bool TrySupportStamp(out ContactStamp stamp) {
+        if (!m_population.AdjacencyProjections.IsEmpty) {
+            stamp = default;
+
+            return false;
+        }
+
+        return m_inner.TrySupportStamp(stamp: out stamp);
+    }
     /// <inheritdoc/>
     public bool TryNearestSurfaceAlongDirection(in FixedVector3 origin, in FixedVector3 direction, FixedQ4816 maxDistance, FixedQ4816 assistHalfAngle, out FixedSurfaceAttachCandidate candidate,
         ScratchContext scratch) => m_inner.TryNearestSurfaceAlongDirection(

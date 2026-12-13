@@ -440,9 +440,15 @@ padded by the remaining reach (`FixedSupportDistance`): the separation of two
 convex solids is convex along a straight descent, so a Newton step from below
 lands on a flat face in one step and closes on a rounded edge in a few, never
 passing the first touch. A field collider, which is not convex, is bracketed
-against its own push alone. A body step's two snaps share one answer where the
-body has not moved between them (`WorldBody`'s `BodySupportMemo`, keyed by the
-field, the volumes' derivation, the start, orientation, up and reach). A crest removes the climb's upward velocity; a
+against its own push alone. A body keeps its last support answer (`WorldBody`'s
+`BodySupportMemo`, keyed by the field, the volumes' derivation, the start,
+orientation, up and reach), so a step's two snaps share one answer where the body
+has not moved between them; while the field stamps its support answers
+(`IContactField.TrySupportStamp`: the analytic set's content revision and the
+body's pass mask) and the population's contact-field version stands, the answer
+holds across steps too, so a body at rest re-asks only when an input moves. A field
+that cannot stamp them (the solid field, a seam with a neighbour projected) keeps
+an answer for the step that asked. A crest removes the climb's upward velocity; a
 descent follows its surface. Down a stair the snap reaches as far again as the flight falls at its pitch over the step
 (`WorldBody`'s `PitchFall`), as a walk down a ramp follows its slope, so a sprint takes every riser on the ground.
 Jump and upward launch operations release grounding before integration, and a drop past the reach becomes a fall.
