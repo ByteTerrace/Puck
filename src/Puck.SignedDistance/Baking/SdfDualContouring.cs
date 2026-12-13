@@ -728,6 +728,7 @@ internal static class SdfDualContouring {
         // A piece whose merged vertex the settle had to return holds what one vertex cannot: the merge runs again with
         // those pieces split at their creases (SplitAtCreases).
         var surface = Merge(products: products, anchors: anchors, besides: besides, block: Block, patches: patches, cellVertex: CellVertex, features: features, grid: grid, handoffs: handoffs, normals: normals, owners: owners, positions: positions, quadAxes: quadAxes, quadCorners: quadCorners, quads: quads, solveds: solveds, planeData: planeData, planeStarts: planeStarts, planeEnds: planeEnds, returned: out var returned, unheld: null, helpersIdle: helpersIdle);
+        using var held = returned;
 
         if (returned is null) { return surface; }
 
@@ -1024,12 +1025,15 @@ internal static class SdfDualContouring {
     // mean normal, and drops the quads that collapse to fewer than three vertices. Two fine vertices of one block are one
     // piece when a quad joins them.
     // A vertex's planes are planeData[planeStarts[v]..planeEnds[v]], or none where planeStarts[v] is negative. The pieces
-    // `unheld` names by their roots (fine vertex indices) split at their creases first (SplitAtCreases), which gives
-    // their fine vertices new owners in `owners`; `returned` names, the same way, every piece whose merged vertex the
-    // settle returned, or is null where it returned none.
-    private static SdfSurface Merge<TLattice>(TLattice grid, RentedScope? products, OwnedBuffer<double> positions, OwnedBuffer<double> normals, OwnedBuffer<double> anchors, OwnedBuffer<double> patches, OwnedBuffer<bool> features, OwnedBuffer<bool> solveds, OwnedBuffer<int> owners, OwnedBuffer<int> quads, OwnedBuffer<long> quadCorners, OwnedBuffer<sbyte> quadAxes, OwnedBuffer<double> planeData, OwnedBuffer<int> planeStarts, OwnedBuffer<int> planeEnds, OwnedBuffer<sbyte> besides, OwnedBuffer<(int Vertex, double X, double Y, double Z)> handoffs, Func<double, double, double, int> cellVertex, Func<int, (int X, int Y, int Z, SdfLatticeAxes Size)> block, IReadOnlySet<int>? unheld, out HashSet<int>? returned, Func<bool>? helpersIdle) where TLattice : ISdfRefinedContourLattice {
+    // `unheld` flags by their roots (fine vertex indices) split at their creases first (SplitAtCreases), which gives
+    // their fine vertices new owners in `owners`; `returned` flags, the same way, every piece whose merged vertex the
+    // settle returned, or is null where it returned none. Both are native flags a fine vertex each, and the caller
+    // disposes `returned`.
+    private static SdfSurface Merge<TLattice>(TLattice grid, RentedScope? products, OwnedBuffer<double> positions, OwnedBuffer<double> normals, OwnedBuffer<double> anchors, OwnedBuffer<double> patches, OwnedBuffer<bool> features, OwnedBuffer<bool> solveds, OwnedBuffer<int> owners, OwnedBuffer<int> quads, OwnedBuffer<long> quadCorners, OwnedBuffer<sbyte> quadAxes, OwnedBuffer<double> planeData, OwnedBuffer<int> planeStarts, OwnedBuffer<int> planeEnds, OwnedBuffer<sbyte> besides, OwnedBuffer<(int Vertex, double X, double Y, double Z)> handoffs, Func<double, double, double, int> cellVertex, Func<int, (int X, int Y, int Z, SdfLatticeAxes Size)> block, OwnedBuffer<bool>? unheld, out OwnedBuffer<bool>? returned, Func<bool>? helpersIdle) where TLattice : ISdfRefinedContourLattice {
         var vertexCount = owners.Length;
-        var faces = SplitAtCreases(block: block, grid: grid, owners: owners, planeData: planeData, planeEnds: planeEnds, planeStarts: planeStarts, positions: positions, quads: quads, unheld: unheld);
+        using var faces = new CreaseFaces(allocator: grid.Allocator, owners: owners, workspace: grid.Workspace);
+
+        SplitAtCreases(block: block, faces: faces, grid: grid, owners: owners, planeData: planeData, planeEnds: planeEnds, planeStarts: planeStarts, positions: positions, quads: quads, unheld: unheld);
 
         if (faces.Count > 0) {
             var whole = block;
@@ -1284,7 +1288,7 @@ internal static class SdfDualContouring {
         Settle(allocator: grid.Allocator, anchors: mergedAnchors.GetSpan(), axes: mergedAxes, besides: mergedBesides.Span, features: mergedFeatures.Span, helpersIdle: helpersIdle, normals: null, patches: mergedPatches, positions: mergedPositions, quads: mergedQuads, returned: settled, solveds: mergedSolved.Span, workspace: grid.Workspace);
         returned = null;
         foreach (var vertex in settled.GetSpan()) {
-            if (pieces[vertex].Count > 1) { (returned ??= []).Add(item: pieces[vertex].Root); }
+            if (pieces[vertex].Count > 1) { (returned ??= OwnedBuffer<bool>.OfLength(allocator: grid.Allocator, clear: true, length: vertexCount, observer: grid.Workspace))[pieces[vertex].Root] = true; }
         }
 
         return new SdfSurface {
@@ -1329,15 +1333,10 @@ internal static class SdfDualContouring {
     // piece keeps its vertex on that face; the quads that joined the two faces' fine vertices join the two faces'
     // vertices across the block, short of the crease the cells holding it place their vertices on. A fine vertex belongs
     // to the face most of its crossings' planes face nearer, or, crossing neither, to the face whose plane passes nearer.
-    private static CreaseFaces SplitAtCreases<TLattice>(TLattice grid, OwnedBuffer<int> owners, OwnedBuffer<int> quads, OwnedBuffer<double> positions, OwnedBuffer<double> planeData, OwnedBuffer<int> planeStarts, OwnedBuffer<int> planeEnds, Func<int, (int X, int Y, int Z, SdfLatticeAxes Size)> block, IReadOnlySet<int>? unheld) where TLattice : ISdfRefinedContourLattice {
+    private static void SplitAtCreases<TLattice>(CreaseFaces faces, TLattice grid, OwnedBuffer<int> owners, OwnedBuffer<int> quads, OwnedBuffer<double> positions, OwnedBuffer<double> planeData, OwnedBuffer<int> planeStarts, OwnedBuffer<int> planeEnds, Func<int, (int X, int Y, int Z, SdfLatticeAxes Size)> block, OwnedBuffer<bool>? unheld) where TLattice : ISdfRefinedContourLattice {
         var vertexCount = owners.Length;
-        var first = 0;
 
-        for (var vertex = 0; (vertex < vertexCount); vertex++) { first = Math.Max(val1: first, val2: (owners[vertex] + 1)); }
-
-        var faces = new CreaseFaces(first: first);
-
-        if ((unheld is null) || !grid.CrossingNormals) { return faces; }
+        if ((unheld is null) || !grid.CrossingNormals) { return; }
 
         using var sets = Pieces(owners: owners, quads: quads, workspace: grid.Workspace);
         // Each piece's fine vertices back to back, pieces by their roots' order, each in vertex order.
@@ -1363,7 +1362,7 @@ internal static class SdfDualContouring {
         for (var root = 0; (root < vertexCount); root++) {
             var piece = members.GetSpan().Slice(start: starts[root], length: (starts[(root + 1)] - starts[root]));
 
-            if ((piece.Length < 2) || !unheld.Contains(item: root)) { continue; }
+            if ((piece.Length < 2) || !unheld[root]) { continue; }
 
             var (mx, my, mz) = (0.0, 0.0, 0.0);
 
@@ -1418,25 +1417,32 @@ internal static class SdfDualContouring {
 
             foreach (var vertex in piece) { owners[vertex] = ((fill[vertex] > 0) ? ownerA : ownerB); }
         }
-
-        return faces;
     }
     // The owners SplitAtCreases gives the faces it splits off their pieces, numbered from the first number past every
     // block's owner: per face, the block it stands in, its normal and the other face's, by which its fine vertices'
-    // crossings' planes are kept for its vertex (a plane facing nearer the other face is that face's).
-    private sealed class CreaseFaces(int first) {
-        private readonly List<(int Block, (double X, double Y, double Z) Face, (double X, double Y, double Z) Other)> m_faces = [];
+    // crossings' planes are kept for its vertex (a plane facing nearer the other face is that face's). The faces are
+    // native, charged to the lattice's workspace, and freed with the merge that holds them.
+    private sealed class CreaseFaces : IDisposable {
+        private readonly int m_first;
+        private readonly OwnedBuffer<(int Block, (double X, double Y, double Z) Face, (double X, double Y, double Z) Other)> m_faces;
 
-        public int Count => m_faces.Count;
+        // Numbers the faces from past every owner a block's fine vertices hold.
+        public CreaseFaces(OwnedBuffer<int> owners, IAllocator? allocator, IAllocationObserver? workspace) {
+            foreach (var owner in owners.GetSpan()) { m_first = Math.Max(val1: m_first, val2: (owner + 1)); }
+            m_faces = new(allocator: allocator, observer: workspace);
+        }
+
+        public int Count => m_faces.Length;
 
         public int Add(int block, (double X, double Y, double Z) face, (double X, double Y, double Z) other) {
             m_faces.Add(item: (block, face, other));
 
-            return (first + m_faces.Count - 1);
+            return (m_first + m_faces.Length - 1);
         }
+        public void Dispose() => m_faces.Dispose();
         // The block an owner stands in: its own, or for a face split off a piece, that piece's.
-        public int BlockOf(int owner) => (Splits(owner: owner) ? m_faces[(owner - first)].Block : owner);
-        public bool Splits(int owner) => (owner >= first);
+        public int BlockOf(int owner) => (Splits(owner: owner) ? m_faces[(owner - m_first)].Block : owner);
+        public bool Splits(int owner) => (owner >= m_first);
         // The crossings of `planes` (nx, ny, nz, wx, wy, wz each) a vertex of `owner` keeps, all of them or a split face's
         // own, copied to `destination` unless it is empty, and how many values they hold.
         public int Keep(int owner, ReadOnlySpan<double> planes, Span<double> destination) {
@@ -1451,7 +1457,7 @@ internal static class SdfDualContouring {
             return kept;
         }
         private bool Keeps(int owner, ReadOnlySpan<double> plane) {
-            var (_, face, other) = m_faces[(owner - first)];
+            var (_, face, other) = m_faces[(owner - m_first)];
 
             return ((((plane[0] * face.X) + (plane[1] * face.Y)) + (plane[2] * face.Z)) >= (((plane[0] * other.X) + (plane[1] * other.Y)) + (plane[2] * other.Z)));
         }
@@ -1492,30 +1498,41 @@ internal static class SdfDualContouring {
             return;
         }
 
-        var sources = new HashSet<int>();
+        // The vertices that hand a crease off, sorted for their membership test, and each point handed to a target with
+        // its place in the hand-offs: sorted by target and then that place, each target's points sum in the order the
+        // hand-offs list them. Both native, charged to the lattice's workspace.
+        using var sources = new OwnedBuffer<int>(allocator: grid.Allocator, capacity: handoffs.Length, observer: grid.Workspace);
+        using var moves = new OwnedBuffer<(int To, int Order, double X, double Y, double Z)>(allocator: grid.Allocator, capacity: handoffs.Length, observer: grid.Workspace);
 
         foreach (var handoff in handoffs) {
-            _ = sources.Add(item: handoff.Vertex);
+            sources.Add(item: handoff.Vertex);
         }
-
-        var sums = new Dictionary<int, (double X, double Y, double Z, int Count)>();
-
+        sources.GetSpan().Sort();
         foreach (var (vertex, x, y, z) in handoffs) {
             var to = target(x, y, z);
 
-            if ((to < 0) || (to == vertex) || (features[to] && !sources.Contains(item: to))) {
+            if ((to < 0) || (to == vertex) || (features[to] && (sources.GetSpan().BinarySearch(to) < 0))) {
                 continue;
             }
 
             var (wx, wy, wz) = grid.World(x: x, y: y, z: z);
-            var sum = sums.GetValueOrDefault(key: to);
 
-            sums[to] = ((sum.X + wx), (sum.Y + wy), (sum.Z + wz), (sum.Count + 1));
+            moves.Add(item: (to, moves.Length, wx, wy, wz));
         }
-        foreach (var (to, sum) in sums) {
-            positions[(3 * to)] = (sum.X / sum.Count);
-            positions[((3 * to) + 1)] = (sum.Y / sum.Count);
-            positions[((3 * to) + 2)] = (sum.Z / sum.Count);
+
+        var moved = moves.GetSpan();
+
+        moved.Sort();
+        for (var at = 0; (at < moved.Length);) {
+            var to = moved[at].To;
+            var (sumX, sumY, sumZ, count) = (0.0, 0.0, 0.0, 0);
+
+            for (; ((at < moved.Length) && (moved[at].To == to)); at++) {
+                (sumX, sumY, sumZ, count) = ((sumX + moved[at].X), (sumY + moved[at].Y), (sumZ + moved[at].Z), (count + 1));
+            }
+            positions[(3 * to)] = (sumX / count);
+            positions[((3 * to) + 1)] = (sumY / count);
+            positions[((3 * to) + 2)] = (sumZ / count);
             features[to] = true;
             solveds[to] = true;
             besides[to] = 0;
