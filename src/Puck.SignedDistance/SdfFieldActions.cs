@@ -68,7 +68,6 @@ internal enum SdfRenderWarpBoundsAction {
     Shear,
     GaussianPush,
     DomainWarp,
-    RepeatPolar,
     WallpaperFold,
     LogSphere,
     Unbounded,
@@ -141,7 +140,6 @@ internal enum SdfShapePointAction : byte {
 // where the formula reads a node the lowering has no rule for or where the lowering would enclose loosely.
 internal enum SdfShapeIntervalAction : byte {
     Lowered,
-    PolygonStar,
     Glyph,
     SampledRegion,
     LiftedWithCap,

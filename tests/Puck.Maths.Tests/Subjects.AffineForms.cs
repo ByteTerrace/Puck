@@ -90,6 +90,26 @@ internal static partial class Subjects {
                 }
             }
 
+            // A mirror's normal of at most one per component (the exact image) or past two (the step-by-step forms).
+            var normalBits = (((draw % 4) == 0) ? 18 : 16);
+            var normal = new FixedVector3(
+                X: FixedQ4816.FromRawBits(value: DrawSigned(bits: normalBits, generator: ref generator)),
+                Y: FixedQ4816.FromRawBits(value: DrawSigned(bits: normalBits, generator: ref generator)),
+                Z: FixedQ4816.FromRawBits(value: DrawSigned(bits: normalBits, generator: ref generator))
+            );
+            var two = FixedQ4816.FromInteger(value: 2L);
+            var mirrored = FixedAffineForms.Mirror(normal: normal, q: vector);
+            var mirroredPoint = (point - (normal * (two * FixedQ4816.Max(x: FixedVector3.Dot(left: point, right: normal), y: FixedQ4816.Zero))));
+            var plane = new FixedVector2(X: normal.X, Y: normal.Y);
+            var mirrored2 = FixedAffineForms.Mirror(normal: plane, q: new FixedAffineForm2(X: a, Y: b));
+            var mirroredPoint2 = (new FixedVector2(X: x, Y: y) - (plane * (two * FixedQ4816.Max(x: FixedVector2.Dot(left: new FixedVector2(X: x, Y: y), right: plane), y: FixedQ4816.Zero))));
+
+            foreach (var (name, form, answer) in ((string, FixedAffineForm, FixedQ4816?)[])[("mirror x", mirrored.X, mirroredPoint.X), ("mirror y", mirrored.Y, mirroredPoint.Y), ("mirror z", mirrored.Z, mirroredPoint.Z), ("mirror2 x", mirrored2.X, mirroredPoint2.X), ("mirror2 y", mirrored2.Y, mirroredPoint2.Y)]) {
+                if (AffineMiss(answer: answer, form: form, name: name, symbols: k) is { } miss) {
+                    return $"{miss}, folding ({x}, {y}, {z}) across the mirror {normal} as {vector}, ε = {k}/{AffineSymbolDenominator}";
+                }
+            }
+
             (string Name, FixedAffineTruth Truth, bool Point)[] truths = [
                 ("a < b", FixedAffineForms.Less(a: a, b: b), (x < y)),
                 ("a ≤ b", FixedAffineForms.LessEqual(a: a, b: b), (x <= y)),

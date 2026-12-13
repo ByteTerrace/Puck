@@ -85,6 +85,8 @@ internal partial class SdfFormula {
     private readonly List<Step> m_steps = [];
     // Whether the formula is a render-only op's, which has no wide form (Widens).
     private bool m_renderOnly;
+    // Whether the box readers call the evaluator's rule for this helper (MarkBoxRule).
+    private bool m_boxRule;
 
     private sealed record Parameter(SdfFormulaType Type, string Name, string? Fixed, string? Shader, bool Bound);
     private sealed record Step(string? Name, SdfFormulaNode Value, SdfFormulaNode? When = null);
@@ -229,6 +231,17 @@ internal partial class SdfFormula {
     // A render-only op's formula (a render fold, a lane erosion) has no wide form: the wide reader reads contact fields,
     // where no such op stands, and refuses the render reading's ops by name.
     internal void MarkRenderOnly() => m_renderOnly = true;
+
+    // A helper whose box readers (the interval and affine overloads) call a rule of the evaluator's own, the helper's
+    // name with Box appended, in place of its lowering: a mirror fold, which reads its point once in a dot and again in
+    // the difference and so widens every box carrier at each fold, where its rule takes the exact image the fold is; a
+    // value of the instruction alone, which its rule takes as the point reader's own wherever its operands hold one value.
+    // The rule falls back on the helper's own lowering, which both box readers still emit: the interval overload as for
+    // any helper, the affine one with every operand a form where the affine library lowers it. The point readers lower
+    // the helper as any other.
+    internal void MarkBoxRule() => m_boxRule = true;
+
+    private string BoxRuleName => NameIn(shader: false) + "Box";
 
     internal static string Widen(string text) => text
         .Replace("FixedQ4816", "Wide").Replace("FixedVector2", "Wide2").Replace("FixedVector3", "Wide3").Replace("FixedQuaternion", "WideRotation");
@@ -745,8 +758,16 @@ internal partial class SdfFormula {
     private static string AffineCall(SdfFormulaNode node, Dictionary<string, bool> names, HashSet<string> written, StringBuilder output) {
         var mask = node.Inputs.Select(input => AffineActive(input, names)).ToArray();
         var function = node.Function!;
-        function.EmitAffine(mask: mask, output: output, written: written);
-        return Call(function.NameIn(shader: false), node.Inputs.Select((input, index) =>
+        if (function.m_boxRule) {
+            // The rule takes every operand as a form, a plain one lifting to the form that holds it alone, and falls back
+            // on the lowering with every operand a form, where the library lowers it at all.
+            try {
+                function.EmitAffine(mask: function.Parameters(shader: false).Select(static parameter => Differentiable(parameter.Type)).ToArray(), output: output, written: written);
+            } catch (AffineUncovered) { }
+        } else {
+            function.EmitAffine(mask: mask, output: output, written: written);
+        }
+        return Call(function.m_boxRule ? function.BoxRuleName : function.NameIn(shader: false), node.Inputs.Select((input, index) =>
             mask[index] ? Affine(input, names, written, output) : AffineValue(input, names, written, output))
             .Concat(function.UsesPower ? ["ref powerWork"] : []));
     }
@@ -795,30 +816,30 @@ internal partial class SdfFormula {
             var parameters = Parameters(shader: false).ToArray();
             if (UsesPower) { throw new IntervalUncovered(SdfFormulaOp.Power); }
             var guarded = m_steps.Any(static step => step.When is not null);
-            // A guarded return joins values over the scalar carrier alone.
-            if (guarded && (Result != SdfFormulaType.Scalar)) { throw new IntervalUncovered(SdfFormulaOp.Select); }
             var compares = (guarded || m_steps.Any(static step => Descendants(step.Value).Any(static node => node.Op == SdfFormulaOp.Select)));
             var inputs = new HashSet<string>(parameters.Select(static parameter => parameter.Name));
             var result = IntervalTypeName(Result, SdfFormulaOp.Name);
             string Answer(string value) => compares ? $"IntervalAnswer(value: {value}, unbounded: intervalUnbounded)" : value;
+            // A guarded return joins its value into the answer on the result's own carrier, a vector component by component.
+            var joined = $"(intervalJoined ? {result}.Union(intervalPending, intervalValue) : intervalValue)";
             var body = new StringBuilder();
             body.Append("    private static ").Append(result).Append(' ')
                 .Append(Call(NameIn(shader: false), parameters.Select(static parameter => IntervalTypeName(parameter.Type, SdfFormulaOp.Name) + " " + parameter.Name))).Append(" {\n");
             if (compares) { body.Append("        var intervalUnbounded = false;\n"); }
-            if (guarded) { body.Append("        FixedInterval intervalPending = default;\n        var intervalJoined = false;\n"); }
+            if (guarded) { body.Append("        ").Append(result).Append(" intervalPending = default;\n        var intervalJoined = false;\n"); }
             foreach (var step in m_steps) {
                 body.Append("        ");
                 if (step.When is { } condition) {
                     body.Append("{ var intervalWhen = ").Append(IntervalTruth(condition, inputs, written, output))
                         .Append("; if (intervalWhen != FixedAffineTruth.False) { var intervalValue = ").Append(Interval(step.Value, inputs, written, output))
-                        .Append("; if (intervalWhen == FixedAffineTruth.True) { return ").Append(Answer("(intervalJoined ? FixedInterval.Union(intervalPending, intervalValue) : intervalValue)")).Append("; } ")
-                        .Append("intervalPending = (intervalJoined ? FixedInterval.Union(intervalPending, intervalValue) : intervalValue); intervalJoined = true; } }\n");
+                        .Append("; if (intervalWhen == FixedAffineTruth.True) { return ").Append(Answer(joined)).Append("; } ")
+                        .Append("intervalPending = ").Append(joined).Append("; intervalJoined = true; } }\n");
                     if (IntervalNarrowing(condition) is { } narrowing) { body.Append("        ").Append(narrowing).Append('\n'); }
                 } else if (step.Name is { } name) {
                     body.Append("var ").Append(name).Append(" = ").Append(Interval(step.Value, inputs, written, output)).Append(";\n");
                 } else if (guarded) {
                     body.Append("{ var intervalValue = ").Append(Interval(step.Value, inputs, written, output)).Append("; return ")
-                        .Append(Answer("(intervalJoined ? FixedInterval.Union(intervalPending, intervalValue) : intervalValue)")).Append("; }\n");
+                        .Append(Answer(joined)).Append("; }\n");
                 } else {
                     body.Append("return ").Append(Answer(Interval(step.Value, inputs, written, output))).Append(";\n");
                 }
@@ -956,7 +977,7 @@ internal partial class SdfFormula {
     private static string IntervalCall(SdfFormulaNode node, HashSet<string> inputs, HashSet<string> written, StringBuilder output) {
         var function = node.Function!;
         function.EmitInterval(output: output, written: written);
-        return Call(function.NameIn(shader: false), node.Inputs.Select(input => Interval(input, inputs, written, output)));
+        return Call(function.m_boxRule ? function.BoxRuleName : function.NameIn(shader: false), node.Inputs.Select(input => Interval(input, inputs, written, output)));
     }
 
     protected SdfFormulaNode Invoke(params ISdfFormulaValue[] arguments) {

@@ -19,6 +19,7 @@
       { "Type": "Puck.Maths.FixedAffineForms", "Name": "Dot" },
       { "Type": "Puck.Maths.FixedAffineForms", "Name": "SegmentParameter" },
       { "Type": "Puck.Maths.FixedAffineForms", "Name": "RotateInverse" },
+      { "Type": "Puck.Maths.FixedAffineForms", "Name": "Mirror" },
       { "Type": "Puck.Maths.FixedAffineForms", "Name": "Round" },
       { "Type": "Puck.Maths.FixedAffineForms", "Name": "Floor" },
       { "Type": "Puck.Maths.FixedAffineForms", "Name": "Smoothstep" },
@@ -42,7 +43,7 @@
         "Kind": "Classical",
         "Flavor": "None",
         "Subject": "every FixedAffineForms operation over forms drawn at magnitudes from a few raws to 2^39, some symbols and errors zero, at a drawn point of the symbol cube (each symbol a multiple of 1/1024): operands realized as raws their forms hold there, and the result form must hold the carrier's point answer there, decided exactly; a bounded result beside a point answer past the carrier fails, and a decided comparison must agree with the point comparison",
-        "Against": "FixedQ4816's own operators, FixedVector2/3.Length, Dot and SegmentParameter, FusedArithmetic.MultiplyDivide, FixedQ4816.Lerp, Smoothstep, Round and Floor, and FixedQuaternion.RotateInverse: the point evaluations a form must hold, never an affine computation. Membership is |answer·1024 − (centre·1024 + Σ symbolᵢ·kᵢ)| ≤ error·1024 in BigInteger, sharing nothing with the subject's Int128 coefficient arithmetic; a point answer the carrier wraps is outside every guarantee and is decided from the exact BigInteger result",
+        "Against": "FixedQ4816's own operators, FixedVector2/3.Length, Dot and SegmentParameter, FusedArithmetic.MultiplyDivide, FixedQ4816.Lerp, Smoothstep, Round and Floor, FixedQuaternion.RotateInverse, and the fold q − n·(2·max(q·n, 0)) in FixedVector2/3's own operators: the point evaluations a form must hold, never an affine computation. Membership is |answer·1024 − (centre·1024 + Σ symbolᵢ·kᵢ)| ≤ error·1024 in BigInteger, sharing nothing with the subject's Int128 coefficient arithmetic; a point answer the carrier wraps is outside every guarantee and is decided from the exact BigInteger result",
         "Shared": "",
         "Citation": "",
         "Absolute": ""

@@ -34,6 +34,10 @@ public static class FixedAffineForms {
     // The raws by which FixedQuaternion.RotateInverse can miss the exact linear image of its point: each of its two
     // fused stages rounds to the nearest raw, three raws at most for a unit quaternion, widened to four.
     private const long RotationSlackRaws = 4L;
+    // A point within 2^58 raws folds by a normal of at most two per component with every carrier step of the point fold
+    // inside the carrier (the dot within 2^61 raws, its double and each scaled component within 2^63), which its
+    // rounding budget assumes.
+    private const int MirrorBits = 58;
 
     // === Lifts and components ===========================================================================================
 
@@ -167,18 +171,25 @@ public static class FixedAffineForms {
     // === Products and quotients =========================================================================================
 
     /// <summary>Multiplies two forms as the carrier's rounded product: the bilinear part exact, the square terms
-    /// centred, the remainder and the rounding in the error.</summary>
+    /// centred, the remainder and the rounding in the error; two forms that each hold one value, the carrier's own
+    /// product of the two.</summary>
     /// <param name="a">The multiplicand.</param>
     /// <param name="b">The multiplier.</param>
     /// <returns>The product.</returns>
-    public static FixedAffineForm Multiply(FixedAffineForm a, FixedAffineForm b) => Product(a: a, b: b, pad: 1L);
-    /// <summary>Multiplies by a constant as the carrier's rounded product; an integer factor multiplies exactly.</summary>
+    public static FixedAffineForm Multiply(FixedAffineForm a, FixedAffineForm b) => ((IsPoint(form: a) && IsPoint(form: b))
+        ? PointProduct(x: a.Center, y: b.Center)
+        : Product(a: a, b: b, pad: 1L));
+    /// <summary>Multiplies by a constant as the carrier's rounded product; an integer factor multiplies exactly, and a
+    /// form that holds one value takes the carrier's own product, so a value of constants alone (a count halved and
+    /// floored) stays one value.</summary>
     /// <param name="a">The multiplicand.</param>
     /// <param name="b">The multiplier.</param>
     /// <returns>The product.</returns>
-    public static FixedAffineForm Multiply(FixedAffineForm a, FixedQ4816 b) => (((b.Value & (One - 1L)) == 0L)
-        ? Scale(a: a, denominator: 1, numerator: (b.Value >> FractionBitCount), pad: 0L)
-        : Scale(a: a, denominator: One, numerator: b.Value, pad: 1L));
+    public static FixedAffineForm Multiply(FixedAffineForm a, FixedQ4816 b) => (IsPoint(form: a)
+        ? PointProduct(x: a.Center, y: b)
+        : (((b.Value & (One - 1L)) == 0L)
+            ? Scale(a: a, denominator: 1, numerator: (b.Value >> FractionBitCount), pad: 0L)
+            : Scale(a: a, denominator: One, numerator: b.Value, pad: 1L)));
     /// <summary>Multiplies a constant by a form as the carrier's rounded product.</summary>
     /// <param name="a">The multiplicand.</param>
     /// <param name="b">The multiplier.</param>
@@ -563,6 +574,84 @@ public static class FixedAffineForms {
             Z: Linear(denominator: denominator, forms: point, pad: RotationSlackRaws, weights: [(2 * ((uz * ux) - (w * uy))), (2 * ((uz * uy) + (w * ux))), (diagonal + (2 * uz * uz))])
         );
     }
+    /// <summary>Folds a point across the mirror through the origin whose normal is a constant, as the carrier takes
+    /// <c>q − n·(2·max(q·n, 0))</c>: the point itself where every value the dot holds is at most zero, the exact linear
+    /// image <c>(I − 2·n·nᵀ)·q</c> applied to the centre and every symbol's coefficients where every value is at least
+    /// zero, and the join of the two where the dot holds both signs. A chain of folds so keeps its box's symbols, where
+    /// the step-by-step forms, which read the point once in the dot and again in the difference, would widen the error
+    /// at every step. The point fold rounds the dot and each scaled component to the nearest raw, so it lies within
+    /// <c>|nᵢ| + ½</c> raws of the exact image on each axis; a normal past two in a component, or a point past 2⁵⁸ raws,
+    /// takes the step-by-step forms instead.</summary>
+    /// <param name="q">The point.</param>
+    /// <param name="normal">The mirror's normal, pointing to the side folded away.</param>
+    /// <returns>The folded point.</returns>
+    public static FixedAffineForm3 Mirror(FixedAffineForm3 q, FixedVector3 normal) {
+        Span<FixedAffineForm> folded = stackalloc FixedAffineForm[3];
+
+        Mirror(folded: folded, normal: [normal.X.Value, normal.Y.Value, normal.Z.Value], q: [q.X, q.Y, q.Z]);
+        return new FixedAffineForm3(X: folded[0], Y: folded[1], Z: folded[2]);
+    }
+    /// <summary>Folds a point across the mirror through the origin whose normal is a constant (see
+    /// <see cref="Mirror(FixedAffineForm3, FixedVector3)"/>).</summary>
+    /// <param name="q">The point.</param>
+    /// <param name="normal">The mirror's normal, pointing to the side folded away.</param>
+    /// <returns>The folded point.</returns>
+    public static FixedAffineForm2 Mirror(FixedAffineForm2 q, FixedVector2 normal) {
+        Span<FixedAffineForm> folded = stackalloc FixedAffineForm[2];
+
+        Mirror(folded: folded, normal: [normal.X.Value, normal.Y.Value], q: [q.X, q.Y]);
+        return new FixedAffineForm2(X: folded[0], Y: folded[1]);
+    }
+    private static void Mirror(ReadOnlySpan<FixedAffineForm> q, ReadOnlySpan<long> normal, Span<FixedAffineForm> folded) {
+        Span<Int128> weights = stackalloc Int128[q.Length];
+        Int128 widest = 0;
+        var tame = true;
+
+        for (var axis = 0; (axis < q.Length); axis++) {
+            weights[axis] = normal[axis];
+            widest = Int128.Max(x: widest, y: q[axis].RawMagnitude);
+            tame &= ((normal[axis] >= (-2L * One)) && (normal[axis] <= (2L * One)));
+        }
+
+        // The dot as FixedVector3.Dot (and FixedVector2.Dot) takes it: exact products, one rounding.
+        var side = Linear(denominator: One, forms: q, pad: 1L, weights: weights);
+
+        if (side.IsUnbounded) {
+            folded.Fill(value: FixedAffineForm.Entire);
+            return;
+        }
+
+        if (side.RawHigh <= 0) {
+            q.CopyTo(destination: folded);
+            return;
+        }
+
+        if (!tame || (BitLength(value: widest) > MirrorBits)) {
+            // The step-by-step forms, as the formula reads: n times twice the dot's positive part, off the point.
+            var twice = Multiply(a: Max(a: side, b: FixedQ4816.Zero), b: FixedQ4816.FromInteger(value: 2L));
+
+            for (var axis = 0; (axis < q.Length); axis++) {
+                folded[axis] = Subtract(a: q[axis], b: Multiply(a: twice, b: FixedQ4816.FromRawBits(value: normal[axis])));
+            }
+
+            return;
+        }
+
+        // I − 2·n·nᵀ at raw² scale, every entry an exact integer over 2³². The point fold's dot rounds by at most half a
+        // raw, which the doubling and the scale by nᵢ carry as |nᵢ| raws, and the scaled component rounds by half a raw
+        // more: the pad is their ceiling.
+        var denominator = (((Int128)1) << (2 * FractionBitCount));
+
+        for (var row = 0; (row < q.Length); row++) {
+            for (var column = 0; (column < q.Length); column++) {
+                weights[column] = (((row == column) ? denominator : 0) - (2 * (((Int128)normal[row]) * normal[column])));
+            }
+
+            var image = Linear(denominator: denominator, forms: q, pad: (((Math.Abs(value: normal[row]) + (One >> 1)) + (One - 1L)) >> FractionBitCount), weights: weights);
+
+            folded[row] = ((side.RawLow >= 0) ? image : Join(a: q[row], b: image));
+        }
+    }
 
     // === Comparisons and selection ======================================================================================
 
@@ -676,6 +765,14 @@ public static class FixedAffineForms {
 
         return ((strict ? (low >= 0) : (low > 0)) ? FixedAffineTruth.False : FixedAffineTruth.Unknown);
     }
+    // Whether a form holds one value: no symbol and no noise.
+    private static bool IsPoint(FixedAffineForm form) => (!form.IsUnbounded && (form.RawRadius == 0));
+    // The carrier's rounded product of two values as the form holding it alone, Entire where the exact product reaches
+    // past half the carrier (the carrier wraps past all of it).
+    private static FixedAffineForm PointProduct(FixedQ4816 x, FixedQ4816 y) =>
+        ((BitLength(value: Int128.Abs(value: (((Int128)x.Value) * y.Value))) <= (62 + FractionBitCount))
+            ? FixedAffineForm.FromPoint(value: (x * y))
+            : FixedAffineForm.Entire);
     // a · numerator / denominator: each coefficient rounded to the nearest raw (half a raw each, counted), the error
     // scaled up, and `pad` raws for the carrier operation's own rounding.
     private static FixedAffineForm Scale(FixedAffineForm a, Int128 numerator, Int128 denominator, long pad) {

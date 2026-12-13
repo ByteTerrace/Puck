@@ -723,7 +723,8 @@ public sealed partial class SdfFieldEvaluator {
         switch (SdfFieldOps.IntervalFoldOf(value: instruction.Op)) {
             case SdfIntervalFoldAction.Lowered: {
                     // The fold's own formula over intervals (Repeat, RepeatLimited, SymmetryPlane), every operand read
-                    // once, so the lowering is the rule this switch held, step for step.
+                    // once, so the lowering is the rule this switch held, step for step; and RepeatPolar's, whose mirrors
+                    // the lowering takes through their box rules (SdfFormula.MarkBoxRule).
                     return MapPointInterval(instruction: in instruction, p: local);
                 }
             case SdfIntervalFoldAction.Elongate: {
@@ -1215,8 +1216,6 @@ public sealed partial class SdfFieldEvaluator {
             SdfShapeIntervalAction.Superellipsoid => SuperellipsoidBounds(p: p, radii: instruction.BoundsVector, exponent: instruction.Bounds0W),
             SdfShapeIntervalAction.Sweep => SweepBounds(p: p, curve: (instruction.SweepCurve ?? throw new UnreachableException(message: "Compile always attaches a SweepCurve to a Sweep instruction.")), strandOffset: instruction.Bounds0W, inexact: instruction.TableInexact),
             SdfShapeIntervalAction.Path => PathBounds(instruction: in instruction, p: p),
-            SdfShapeIntervalAction.PolygonStar => EscapeMagnitude(p.Length +
-                FixedInterval.Abs(instruction.Bounds0X) + FixedInterval.Abs(instruction.Bounds0W) + FixedInterval.Abs(instruction.Bounds1W)),
             SdfShapeIntervalAction.Glyph => EscapeMagnitude(p.Length + FixedInterval.Abs(instruction.Bounds0Z) +
                 FixedInterval.Abs(instruction.Bounds0W) + FixedInterval.Abs(instruction.Bounds1Y) + FixedInterval.Abs(instruction.Bounds1Z) +
                 Point(instruction.Glyph?.HalfDepth ?? FixedQ4816.Zero)),
@@ -1226,8 +1225,8 @@ public sealed partial class SdfFieldEvaluator {
             _ => throw new InvalidOperationException(message: "Invalid ShapeInterval action."),
         };
     }
-    // Both shapes measure a distance to their bounded profile. Double the triangle-inequality bound to cover
-    // carrier rounding in the sector fold or atlas lookup, including at the profile's origin.
+    // A glyph measures a distance to its bounded profile. Double the triangle-inequality bound to cover carrier rounding
+    // in the atlas lookup, including at the profile's origin.
     private static FixedInterval EscapeMagnitude(FixedInterval magnitude) =>
         (magnitude + magnitude + Point(FixedQ4816.Epsilon)).SymmetricHull();
     // SdfSuperellipsoid over a box. The point side scales each ratio q_i/m into [0, 1] (each q_i is at most the largest,
@@ -1537,6 +1536,144 @@ public sealed partial class SdfFieldEvaluator {
     private static IntervalVector2 IntervalAnswer(IntervalVector2 value, bool unbounded) => (unbounded ? new IntervalVector2(X: FixedInterval.Entire, Y: FixedInterval.Entire) : value);
     private static IntervalVector3 IntervalAnswer(IntervalVector3 value, bool unbounded) => (unbounded ? IntervalEntirePoint : value);
 
+    // === The box rules of the formulas' marked helpers (SdfFormula.MarkBoxRule) ===========================================
+    // The raws past which a mirror fold's box rule takes the helper's own lowering (see FixedAffineForms.Mirror).
+    private const int MirrorBits = 58;
+
+    // A mirror fold, q − n·(2·max(q·n, 0)) (SdfFieldFormulas.Mirror2D, Mirror3D), over a box and a normal of one value:
+    // the box itself where every dot the box holds is at most zero, the exact linear image (I − 2·n·nᵀ)·q where every dot
+    // is at least zero, and the hull of the two where the dot takes both signs. The image's extremes on each axis lie at
+    // the box's corners and are taken there in exact integers, then widened by the point fold's own rounding: its dot
+    // rounds to the nearest raw, which twice nᵢ carries as |nᵢ| raws, and its scaled component by half a raw more. The
+    // lowering reads q in the dot and again in the difference, so a box widens about threefold at each fold of a chain;
+    // the image only hulls the turned box. A normal off one value, or a box past 2⁵⁸ raws, takes the lowering.
+    private static IntervalVector2 SdfMirror2DBox(IntervalVector2 q, IntervalVector2 n) {
+        Span<FixedInterval> folded = stackalloc FixedInterval[2];
+
+        return (TryMirrorBox(folded: folded, normal: [n.X, n.Y], q: [q.X, q.Y])
+            ? new IntervalVector2(X: folded[0], Y: folded[1])
+            : SdfMirror2D(q: q, n: n));
+    }
+    private static IntervalVector3 SdfMirror3DBox(IntervalVector3 q, IntervalVector3 n) {
+        Span<FixedInterval> folded = stackalloc FixedInterval[3];
+
+        return (TryMirrorBox(folded: folded, normal: [n.X, n.Y, n.Z], q: [q.X, q.Y, q.Z])
+            ? new IntervalVector3(X: folded[0], Y: folded[1], Z: folded[2])
+            : SdfMirror3D(q: q, n: n));
+    }
+    private static IntervalVector2 SdfPolarMirror2DBox(IntervalVector2 q, IntervalVector2 n) {
+        Span<FixedInterval> folded = stackalloc FixedInterval[2];
+
+        return (TryMirrorBox(folded: folded, normal: [n.X, n.Y], q: [q.X, q.Y])
+            ? new IntervalVector2(X: folded[0], Y: folded[1])
+            : SdfPolarMirror2D(q: q, n: n));
+    }
+    // The same fold over forms: the affine library's exact image (FixedAffineForms.Mirror) for a constant normal.
+    private static FixedAffineForm2 SdfMirror2DBox(FixedAffineForm2 q, FixedAffineForm2 n) =>
+        ((IsConstant(form: n.X) && IsConstant(form: n.Y)) ? FixedAffineForms.Mirror(normal: new FixedVector2(X: n.X.Center, Y: n.Y.Center), q: q) : SdfMirror2D(q: q, n: n));
+    private static FixedAffineForm3 SdfMirror3DBox(FixedAffineForm3 q, FixedAffineForm3 n) =>
+        ((IsConstant(form: n.X) && IsConstant(form: n.Y) && IsConstant(form: n.Z)) ? FixedAffineForms.Mirror(normal: new FixedVector3(X: n.X.Center, Y: n.Y.Center, Z: n.Z.Center), q: q) : SdfMirror3D(q: q, n: n));
+    private static FixedAffineForm2 SdfPolarMirror2DBox(FixedAffineForm2 q, FixedAffineForm2 n) =>
+        ((IsConstant(form: n.X) && IsConstant(form: n.Y)) ? FixedAffineForms.Mirror(normal: new FixedVector2(X: n.X.Center, Y: n.Y.Center), q: q) : SdfPolarMirror2D(q: q, n: n));
+    private static bool TryMirrorBox(ReadOnlySpan<FixedInterval> q, ReadOnlySpan<FixedInterval> normal, Span<FixedInterval> folded) {
+        const long Unit = (1L << 16);
+        Span<long> n = stackalloc long[q.Length];
+        Int128 low = 0;
+        Int128 high = 0;
+
+        for (var axis = 0; (axis < q.Length); axis++) {
+            if (!IsPoint(interval: normal[axis]) || q[axis].IsUnbounded ||
+                (normal[axis].Lower.Value < (-2L * Unit)) || (normal[axis].Lower.Value > (2L * Unit)) ||
+                (q[axis].Lower.Value < -(1L << MirrorBits)) || (q[axis].Upper.Value > (1L << MirrorBits))) {
+                return false;
+            }
+
+            n[axis] = normal[axis].Lower.Value;
+            // The exact dot over the box at raw² scale: each term's extremes at the axis's ends.
+            low += Int128.Min(x: (((Int128)n[axis]) * q[axis].Lower.Value), y: (((Int128)n[axis]) * q[axis].Upper.Value));
+            high += Int128.Max(x: (((Int128)n[axis]) * q[axis].Lower.Value), y: (((Int128)n[axis]) * q[axis].Upper.Value));
+        }
+
+        // The point fold's dot is the nearest raw to the exact one: at most zero wherever the exact dot is, at least zero
+        // wherever it is.
+        if (high <= 0) {
+            q.CopyTo(destination: folded);
+            return true;
+        }
+
+        for (var row = 0; (row < q.Length); row++) {
+            Int128 least = 0;
+            Int128 most = 0;
+
+            for (var column = 0; (column < q.Length); column++) {
+                var weight = (((row == column) ? (((Int128)1) << 32) : 0) - (2 * (((Int128)n[row]) * n[column])));
+
+                least += Int128.Min(x: (weight * q[column].Lower.Value), y: (weight * q[column].Upper.Value));
+                most += Int128.Max(x: (weight * q[column].Lower.Value), y: (weight * q[column].Upper.Value));
+            }
+
+            var pad = (((Math.Abs(value: n[row]) + (Unit >> 1)) + (Unit - 1L)) >> 16);
+            var image = new FixedInterval(
+                lower: FixedQ4816.FromRawBits(value: (((long)(least >> 32)) - pad)),
+                upper: FixedQ4816.FromRawBits(value: (((long)((most + ((((Int128)1) << 32) - 1)) >> 32)) + pad))
+            );
+
+            folded[row] = ((low >= 0) ? image : FixedInterval.Union(first: q[row], second: image));
+        }
+
+        return true;
+    }
+    // (sin, cos) of k·π/count, a dihedral mirror's angle (SdfFieldFormulas.DihedralSinCos): a value of the instruction
+    // alone, so where k and count each hold one value every point of the box reads the one value the point reader
+    // computes from them, which the rule takes as a point; elsewhere the helper's own lowering, as fresh noise for the forms.
+    private static IntervalVector2 SdfDihedralSinCosBox(FixedInterval k, FixedInterval count) =>
+        (TakesPointAngle(count: count, k: k) ? IntervalVector2.FromPoint(value: SdfDihedralSinCos(k: k.Lower, count: count.Lower)) : SdfDihedralSinCos(k: k, count: count));
+    private static IntervalVector2 SdfPolarSinCosBox(FixedInterval k, FixedInterval count) =>
+        (TakesPointAngle(count: count, k: k) ? IntervalVector2.FromPoint(value: SdfPolarSinCos(k: k.Lower, count: count.Lower)) : SdfPolarSinCos(k: k, count: count));
+    private static FixedAffineForm2 SdfDihedralSinCosBox(FixedAffineForm k, FixedAffineForm count) =>
+        (TakesPointAngle(count: count.Range, k: k.Range) ? SdfDihedralSinCos(k: k.Center, count: count.Center) : Lift(box: SdfDihedralSinCos(k: k.Range, count: count.Range)));
+    private static FixedAffineForm2 SdfPolarSinCosBox(FixedAffineForm k, FixedAffineForm count) =>
+        (TakesPointAngle(count: count.Range, k: k.Range) ? SdfPolarSinCos(k: k.Center, count: count.Center) : Lift(box: SdfPolarSinCos(k: k.Range, count: count.Range)));
+    // A reflection-group fold over a box (SdfFieldFormulas' DihedralFold and IcosahedralFold): the fold's lowering over
+    // the intervals met, axis by axis, with its lowering over the box's own affine forms, each axis its own symbol. Each
+    // mirror turns the box over, which the intervals can only hull, so a chain of mirrors widens the hull by the mirror's
+    // row sum at each (the golden ratio for an icosahedral wall); the forms carry the chain as one turn. The forms are
+    // seeded here and read back to their ranges, so no symbol leaves the rule. Over forms the fold is its own lowering.
+    private static IntervalVector3 SdfIcosahedralFoldBox(IntervalVector3 p) {
+        var folded = SdfIcosahedralFold(p: p);
+
+        if (!p.X.IsUnbounded && !p.Y.IsUnbounded && !p.Z.IsUnbounded) {
+            _ = Meet(box: ref folded, point: SdfIcosahedralFold(p: FixedAffineForm3.FromBox(lower: new FixedVector3(X: p.X.Lower, Y: p.Y.Lower, Z: p.Z.Lower), upper: new FixedVector3(X: p.X.Upper, Y: p.Y.Upper, Z: p.Z.Upper))));
+        }
+
+        return folded;
+    }
+    private static FixedAffineForm3 SdfIcosahedralFoldBox(FixedAffineForm3 p) => SdfIcosahedralFold(p: p);
+    private static IntervalVector3 SdfDihedralFold2DBox(IntervalVector2 p, FixedInterval count) {
+        var folded = SdfDihedralFold2D(p: p, count: count);
+
+        if (PlaneForms(p: p) is { } plane) { _ = Meet(box: ref folded, point: SdfDihedralFold2D(count: FixedAffineForm.FromInterval(interval: count), p: plane)); }
+        return folded;
+    }
+    private static FixedAffineForm3 SdfDihedralFold2DBox(FixedAffineForm2 p, FixedAffineForm count) => SdfDihedralFold2D(p: p, count: count);
+    private static IntervalVector3 SdfPolarFold2DBox(IntervalVector2 p, FixedInterval count) {
+        var folded = SdfPolarFold2D(p: p, count: count);
+
+        if (PlaneForms(p: p) is { } plane) { _ = Meet(box: ref folded, point: SdfPolarFold2D(count: FixedAffineForm.FromInterval(interval: count), p: plane)); }
+        return folded;
+    }
+    private static FixedAffineForm3 SdfPolarFold2DBox(FixedAffineForm2 p, FixedAffineForm count) => SdfPolarFold2D(p: p, count: count);
+    // A plane's box as forms, each axis its own symbol; none for an unbounded box.
+    private static FixedAffineForm2? PlaneForms(IntervalVector2 p) => ((p.X.IsUnbounded || p.Y.IsUnbounded)
+        ? null
+        : new FixedAffineForm2(X: FixedAffineForm.Symbol(lower: p.X.Lower, symbol: 0, upper: p.X.Upper), Y: FixedAffineForm.Symbol(lower: p.Y.Lower, symbol: 1, upper: p.Y.Upper)));
+    // A zero count divides nothing the point reader reads (a fold of one chamber returns first).
+    private static bool TakesPointAngle(FixedInterval k, FixedInterval count) =>
+        (IsPoint(interval: k) && IsPoint(interval: count) && (count.Lower != FixedQ4816.Zero));
+    private static bool IsPoint(FixedInterval interval) => (!interval.IsUnbounded && (interval.Lower == interval.Upper));
+    private static bool IsConstant(FixedAffineForm form) => (!form.IsUnbounded && (form.Radius == FixedQ4816.Zero));
+    private static FixedAffineForm2 Lift(IntervalVector2 box) => new(X: FixedAffineForm.FromInterval(interval: box.X), Y: FixedAffineForm.FromInterval(interval: box.Y));
+
     // The point a box walk carries and its root frame restores: the box's interval and its affine forms together.
     private readonly record struct BoxPoint(IntervalVector3 Box, FixedAffineForm3 Affine);
     // A box of points: one interval per axis. Its operations are the fixed carrier's componentwise, each component's
@@ -1545,6 +1682,12 @@ public sealed partial class SdfFieldEvaluator {
         public FixedInterval Length => FixedInterval.Magnitude(x: X, y: Y, z: Z);
 
         public static IntervalVector3 FromPoint(FixedVector3 value) => new(X: FixedInterval.FromPoint(value: value.X), Y: FixedInterval.FromPoint(value: value.Y), Z: FixedInterval.FromPoint(value: value.Z));
+        // The hull of two boxes, component by component: what a guarded return the box cannot decide joins.
+        public static IntervalVector3 Union(IntervalVector3 first, IntervalVector3 second) => new(
+            X: FixedInterval.Union(first: first.X, second: second.X),
+            Y: FixedInterval.Union(first: first.Y, second: second.Y),
+            Z: FixedInterval.Union(first: first.Z, second: second.Z)
+        );
         public static FixedInterval Dot(IntervalVector3 left, IntervalVector3 right) => (((left.X * right.X) + (left.Y * right.Y)) + (left.Z * right.Z));
         // The carriers' widening projection onto the segment from the origin, its exact quotient held to [0, 1].
         public static FixedInterval SegmentParameter(IntervalVector3 point, IntervalVector3 segment) =>
@@ -1595,6 +1738,13 @@ public sealed partial class SdfFieldEvaluator {
     }
     private readonly record struct IntervalVector2(FixedInterval X, FixedInterval Y) {
         public FixedInterval Length => FixedInterval.Magnitude(x: X, y: Y);
+
+        public static IntervalVector2 FromPoint(FixedVector2 value) => new(X: FixedInterval.FromPoint(value: value.X), Y: FixedInterval.FromPoint(value: value.Y));
+        // The hull of two boxes, component by component: what a guarded return the box cannot decide joins.
+        public static IntervalVector2 Union(IntervalVector2 first, IntervalVector2 second) => new(
+            X: FixedInterval.Union(first: first.X, second: second.X),
+            Y: FixedInterval.Union(first: first.Y, second: second.Y)
+        );
 
         public static FixedInterval Dot(IntervalVector2 left, IntervalVector2 right) => ((left.X * right.X) + (left.Y * right.Y));
         // The carriers' widening projection onto the segment from the origin, its exact quotient held to [0, 1].

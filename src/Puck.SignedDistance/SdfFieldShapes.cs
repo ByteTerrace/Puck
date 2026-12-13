@@ -199,8 +199,8 @@ public static partial class SdfFieldShapes {
     }
 
     // Data0 = (circumRadius, π/n[baked], 0[ecs.x], lift), Data1.z = 1[ecs.y]; the exact star polygon with m = 2 over the
-    // dihedral reflection fold (SdfFieldFormulas.PolygonStar). The interval rule is the escape magnitude; the affine
-    // reading of the formula meets it wherever the lanes lie on the raw grid (the contact reading).
+    // dihedral reflection fold (SdfFieldFormulas.PolygonStar). The box rule is the formula's interval lowering, the fold's
+    // mirrors and the frame's turn each a value of the count alone, each mirror the exact image of its fold.
     [SdfFieldEntry(8)]
     private sealed class RegularPolygon : Entry {
         public override SdfFormula? Formula => SdfFieldFormulas.PolygonStar;
@@ -211,7 +211,7 @@ public static partial class SdfFieldShapes {
         public override SdfShaderAction ReliefShader => SdfShaderAction.Unavailable;
         public override SdfCertificateAction Certificate => SdfCertificateAction.Unavailable;
         public override SdfShapePointAction ShapePoint => SdfShapePointAction.Formula;
-        public override SdfShapeIntervalAction ShapeInterval => SdfShapeIntervalAction.PolygonStar;
+        public override SdfShapeIntervalAction ShapeInterval => SdfShapeIntervalAction.Lowered;
         public override SdfProfileIntervalAction ProfileInterval => SdfProfileIntervalAction.Unsupported;
         public override SdfShapeAdmissionAction ShapeAdmission => SdfShapeAdmissionAction.RegularPolygon;
         public override SdfShapeDistanceGainAction ShapeDistanceGain => SdfShapeDistanceGainAction.FromLocalBound;
@@ -232,7 +232,7 @@ public static partial class SdfFieldShapes {
         public override SdfShaderAction ReliefShader => SdfShaderAction.Unavailable;
         public override SdfCertificateAction Certificate => SdfCertificateAction.Unavailable;
         public override SdfShapePointAction ShapePoint => SdfShapePointAction.Formula;
-        public override SdfShapeIntervalAction ShapeInterval => SdfShapeIntervalAction.PolygonStar;
+        public override SdfShapeIntervalAction ShapeInterval => SdfShapeIntervalAction.Lowered;
         public override SdfProfileIntervalAction ProfileInterval => SdfProfileIntervalAction.Unsupported;
         public override SdfShapeAdmissionAction ShapeAdmission => SdfShapeAdmissionAction.Star;
         public override SdfShapeDistanceGainAction ShapeDistanceGain => SdfShapeDistanceGainAction.FromLocalBound;
@@ -534,9 +534,8 @@ public static partial class SdfFieldShapes {
     // of their groups) over the tetrahedral, octahedral or icosahedral reflection fold (SdfFieldFormulas.Polyhedron).
     // Data0 = (boundingRadius [|vertex| + rounding, host-derived], vertex.xyz [the solid's vertex in the group's
     // chamber, already eroded by the rounding]); Data1 = (smooth [ISA-wide], group [SdfReflectionGroup: 3, 4 or 5], 0,
-    // edge-rounding radius). Exact and 1-Lipschitz inside and out. Its bounding radius bounds the field by the escape
-    // magnitude rule the regular polygon reads, and the formula's affine reading meets that rule in both readings (no
-    // lane reaches a transcendental). Its local bound is the bounding sphere.
+    // edge-rounding radius). Exact and 1-Lipschitz inside and out. Its box rule is the formula's interval lowering, each
+    // icosahedral wall the exact image of its fold. Its local bound is the bounding sphere.
     [SdfFieldEntry(21)]
     private sealed class Polyhedron : Entry {
         public override SdfFormula? Formula => SdfFieldFormulas.Polyhedron;
@@ -547,7 +546,7 @@ public static partial class SdfFieldShapes {
         public override SdfShaderAction ReliefShader => SdfShaderAction.Unavailable;
         public override SdfCertificateAction Certificate => SdfCertificateAction.Unavailable;
         public override SdfShapePointAction ShapePoint => SdfShapePointAction.Formula;
-        public override SdfShapeIntervalAction ShapeInterval => SdfShapeIntervalAction.PolygonStar;
+        public override SdfShapeIntervalAction ShapeInterval => SdfShapeIntervalAction.Lowered;
         public override SdfProfileIntervalAction ProfileInterval => SdfProfileIntervalAction.Unsupported;
         public override SdfShapeAdmissionAction ShapeAdmission => SdfShapeAdmissionAction.Polyhedron;
         public override SdfShapeDistanceGainAction ShapeDistanceGain => SdfShapeDistanceGainAction.FromLocalBound;

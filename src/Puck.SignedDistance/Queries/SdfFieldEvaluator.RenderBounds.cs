@@ -34,14 +34,6 @@ public sealed partial class SdfFieldEvaluator {
 
                     return Widen(box: local, reach: new FixedVector3(X: amplitude, Y: amplitude, Z: amplitude));
                 }
-            case SdfRenderWarpBoundsAction.RepeatPolar: {
-                    // A turn and a reflection in the fold plane keep the radius: both folded coordinates lie within the
-                    // largest radius the box's (u, v) rectangle reaches.
-                    var (u, v) = PolarAxes(axis: instruction.Shape);
-                    var turned = Spread(magnitude: FixedInterval.Magnitude(x: local[u], y: local[v]));
-
-                    return local.With(axis: u, value: turned).With(axis: v, value: turned);
-                }
             case SdfRenderWarpBoundsAction.WallpaperFold: {
                     return WallpaperBounds(instruction: in instruction, local: local);
                 }

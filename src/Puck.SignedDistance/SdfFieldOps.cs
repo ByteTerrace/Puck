@@ -928,12 +928,13 @@ public static partial class SdfFieldOps {
         public override SdfShaderAction PartShader => SdfShaderAction.Unavailable;
         public override bool PartDomain => false;
         public override SdfPointAction Point => SdfPointAction.Fold;
-        // The box keeps the radius rule (RenderWarpBounds), which encloses every turn and reflection of the plane.
-        public override SdfIntervalAction Interval => SdfIntervalAction.RenderWarp;
-        public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.Unsupported;
+        // The box reads the fold's own formula over intervals: each mirror stands still over the box (its angle a value of
+        // the count alone) and folds the box to the exact image of its turn, met with the fold's forms over the box.
+        public override SdfIntervalAction Interval => SdfIntervalAction.Fold;
+        public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.Lowered;
         public override SdfIntervalFieldEditAction IntervalFieldEdit => SdfIntervalFieldEditAction.Unsupported;
         public override SdfRenderWarpAction RenderWarp => SdfRenderWarpAction.Unsupported;
-        public override SdfRenderWarpBoundsAction RenderWarpBounds => SdfRenderWarpBoundsAction.RepeatPolar;
+        public override SdfRenderWarpBoundsAction RenderWarpBounds => SdfRenderWarpBoundsAction.Unbounded;
         public override SdfFieldStructureAction FieldStructure => SdfFieldStructureAction.Other;
         public override SdfDeferredScopeAction DeferredScope => SdfDeferredScopeAction.Ignore;
         public override SdfCullChainAction CullChain => SdfCullChainAction.Disable;

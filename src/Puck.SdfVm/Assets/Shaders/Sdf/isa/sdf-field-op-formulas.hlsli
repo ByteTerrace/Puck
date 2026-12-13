@@ -164,78 +164,86 @@ precise float3 sdfCellJitterPoint(float3 p, float3 spacing, float3 inverseSpacin
     return rotatePointByInverseQuaternion(jittered, sdfCellJitterTumble(cell, seed, tumble));
 }
 
+precise float2 sdfPolarSinCos(float k, float count) {
+    return sdfSinCos(((SDF_PI * k) / count));
+}
+
+precise float2 sdfPolarMirror2D(float2 q, float2 n) {
+    return (q - (n * (2.0 * max(dot(q, n), 0.0))));
+}
+
 precise float3 sdfPolarFold2D(float2 p, float count) {
     precise float2 q0 = float2(abs(p.x), p.y);
     precise float turn0 = ((p.x < 0.0) ? (-0.25) : 0.25);
     if ((count <= 1.0)) { return float3(q0.x, q0.y, turn0); }
     precise float kept1 = floor(((count + 1.0) * 0.5));
-    precise float2 mirror1 = sdfSinCos(((SDF_PI * kept1) / count));
-    precise float2 normal1 = float2(mirror1.y, (-mirror1.x));
+    precise float2 angle1 = sdfPolarSinCos(kept1, count);
+    precise float2 normal1 = float2(angle1.y, (-angle1.x));
     precise float side1 = dot(q0, normal1);
-    precise float2 q1 = (q0 - (normal1 * (2.0 * max(side1, 0.0))));
+    precise float2 q1 = sdfPolarMirror2D(q0, normal1);
     precise float turn1 = ((side1 > 0.0) ? ((2.0 * kept1) - turn0) : turn0);
     if ((kept1 <= 1.0)) { return float3(q1.x, q1.y, turn1); }
     precise float kept2 = floor(((kept1 + 1.0) * 0.5));
-    precise float2 mirror2 = sdfSinCos(((SDF_PI * kept2) / count));
-    precise float2 normal2 = float2(mirror2.y, (-mirror2.x));
+    precise float2 angle2 = sdfPolarSinCos(kept2, count);
+    precise float2 normal2 = float2(angle2.y, (-angle2.x));
     precise float side2 = dot(q1, normal2);
-    precise float2 q2 = (q1 - (normal2 * (2.0 * max(side2, 0.0))));
+    precise float2 q2 = sdfPolarMirror2D(q1, normal2);
     precise float turn2 = ((side2 > 0.0) ? ((2.0 * kept2) - turn1) : turn1);
     if ((kept2 <= 1.0)) { return float3(q2.x, q2.y, turn2); }
     precise float kept3 = floor(((kept2 + 1.0) * 0.5));
-    precise float2 mirror3 = sdfSinCos(((SDF_PI * kept3) / count));
-    precise float2 normal3 = float2(mirror3.y, (-mirror3.x));
+    precise float2 angle3 = sdfPolarSinCos(kept3, count);
+    precise float2 normal3 = float2(angle3.y, (-angle3.x));
     precise float side3 = dot(q2, normal3);
-    precise float2 q3 = (q2 - (normal3 * (2.0 * max(side3, 0.0))));
+    precise float2 q3 = sdfPolarMirror2D(q2, normal3);
     precise float turn3 = ((side3 > 0.0) ? ((2.0 * kept3) - turn2) : turn2);
     if ((kept3 <= 1.0)) { return float3(q3.x, q3.y, turn3); }
     precise float kept4 = floor(((kept3 + 1.0) * 0.5));
-    precise float2 mirror4 = sdfSinCos(((SDF_PI * kept4) / count));
-    precise float2 normal4 = float2(mirror4.y, (-mirror4.x));
+    precise float2 angle4 = sdfPolarSinCos(kept4, count);
+    precise float2 normal4 = float2(angle4.y, (-angle4.x));
     precise float side4 = dot(q3, normal4);
-    precise float2 q4 = (q3 - (normal4 * (2.0 * max(side4, 0.0))));
+    precise float2 q4 = sdfPolarMirror2D(q3, normal4);
     precise float turn4 = ((side4 > 0.0) ? ((2.0 * kept4) - turn3) : turn3);
     if ((kept4 <= 1.0)) { return float3(q4.x, q4.y, turn4); }
     precise float kept5 = floor(((kept4 + 1.0) * 0.5));
-    precise float2 mirror5 = sdfSinCos(((SDF_PI * kept5) / count));
-    precise float2 normal5 = float2(mirror5.y, (-mirror5.x));
+    precise float2 angle5 = sdfPolarSinCos(kept5, count);
+    precise float2 normal5 = float2(angle5.y, (-angle5.x));
     precise float side5 = dot(q4, normal5);
-    precise float2 q5 = (q4 - (normal5 * (2.0 * max(side5, 0.0))));
+    precise float2 q5 = sdfPolarMirror2D(q4, normal5);
     precise float turn5 = ((side5 > 0.0) ? ((2.0 * kept5) - turn4) : turn4);
     if ((kept5 <= 1.0)) { return float3(q5.x, q5.y, turn5); }
     precise float kept6 = floor(((kept5 + 1.0) * 0.5));
-    precise float2 mirror6 = sdfSinCos(((SDF_PI * kept6) / count));
-    precise float2 normal6 = float2(mirror6.y, (-mirror6.x));
+    precise float2 angle6 = sdfPolarSinCos(kept6, count);
+    precise float2 normal6 = float2(angle6.y, (-angle6.x));
     precise float side6 = dot(q5, normal6);
-    precise float2 q6 = (q5 - (normal6 * (2.0 * max(side6, 0.0))));
+    precise float2 q6 = sdfPolarMirror2D(q5, normal6);
     precise float turn6 = ((side6 > 0.0) ? ((2.0 * kept6) - turn5) : turn5);
     if ((kept6 <= 1.0)) { return float3(q6.x, q6.y, turn6); }
     precise float kept7 = floor(((kept6 + 1.0) * 0.5));
-    precise float2 mirror7 = sdfSinCos(((SDF_PI * kept7) / count));
-    precise float2 normal7 = float2(mirror7.y, (-mirror7.x));
+    precise float2 angle7 = sdfPolarSinCos(kept7, count);
+    precise float2 normal7 = float2(angle7.y, (-angle7.x));
     precise float side7 = dot(q6, normal7);
-    precise float2 q7 = (q6 - (normal7 * (2.0 * max(side7, 0.0))));
+    precise float2 q7 = sdfPolarMirror2D(q6, normal7);
     precise float turn7 = ((side7 > 0.0) ? ((2.0 * kept7) - turn6) : turn6);
     if ((kept7 <= 1.0)) { return float3(q7.x, q7.y, turn7); }
     precise float kept8 = floor(((kept7 + 1.0) * 0.5));
-    precise float2 mirror8 = sdfSinCos(((SDF_PI * kept8) / count));
-    precise float2 normal8 = float2(mirror8.y, (-mirror8.x));
+    precise float2 angle8 = sdfPolarSinCos(kept8, count);
+    precise float2 normal8 = float2(angle8.y, (-angle8.x));
     precise float side8 = dot(q7, normal8);
-    precise float2 q8 = (q7 - (normal8 * (2.0 * max(side8, 0.0))));
+    precise float2 q8 = sdfPolarMirror2D(q7, normal8);
     precise float turn8 = ((side8 > 0.0) ? ((2.0 * kept8) - turn7) : turn7);
     if ((kept8 <= 1.0)) { return float3(q8.x, q8.y, turn8); }
     precise float kept9 = floor(((kept8 + 1.0) * 0.5));
-    precise float2 mirror9 = sdfSinCos(((SDF_PI * kept9) / count));
-    precise float2 normal9 = float2(mirror9.y, (-mirror9.x));
+    precise float2 angle9 = sdfPolarSinCos(kept9, count);
+    precise float2 normal9 = float2(angle9.y, (-angle9.x));
     precise float side9 = dot(q8, normal9);
-    precise float2 q9 = (q8 - (normal9 * (2.0 * max(side9, 0.0))));
+    precise float2 q9 = sdfPolarMirror2D(q8, normal9);
     precise float turn9 = ((side9 > 0.0) ? ((2.0 * kept9) - turn8) : turn8);
     if ((kept9 <= 1.0)) { return float3(q9.x, q9.y, turn9); }
     precise float kept10 = floor(((kept9 + 1.0) * 0.5));
-    precise float2 mirror10 = sdfSinCos(((SDF_PI * kept10) / count));
-    precise float2 normal10 = float2(mirror10.y, (-mirror10.x));
+    precise float2 angle10 = sdfPolarSinCos(kept10, count);
+    precise float2 normal10 = float2(angle10.y, (-angle10.x));
     precise float side10 = dot(q9, normal10);
-    precise float2 q10 = (q9 - (normal10 * (2.0 * max(side10, 0.0))));
+    precise float2 q10 = sdfPolarMirror2D(q9, normal10);
     precise float turn10 = ((side10 > 0.0) ? ((2.0 * kept10) - turn9) : turn9);
     return float3(q10.x, q10.y, turn10);
 }

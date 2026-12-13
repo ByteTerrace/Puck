@@ -32,7 +32,7 @@ public sealed class SdfFieldBoundsLawTests {
     // whose finest octave multiplies the rotation's few raws of slack by thousands of lattice cells a unit.
     private static readonly HashSet<string> EnclosingCases = [
         "shape Sweep", "shape Sweep bulged and twisted", "shape Sweep three strands", "shape Path stroke",
-        "op AxialProfile", "op RotatePlane", "op GaussianPush", "op DomainWarp", "op RepeatPolar", "op RepeatPolar mirrored",
+        "op AxialProfile", "op RotatePlane", "op GaussianPush", "op DomainWarp",
         "op WallpaperFold Pmm", "op WallpaperFold P4M", "op WallpaperFold P3M1", "op WallpaperFold P6M", "op LogSphere",
         "op CellJitter White", "op CellJitter Blue", "op CellJitter Gaussian", "op CellJitter tumbled", "op LaneErode", "op LaneErode skipped",
         "op Displace", "op NoiseDisplace terrain", "op NoiseDisplace rough", "op ReliefRow", "op ReliefRow plane",
