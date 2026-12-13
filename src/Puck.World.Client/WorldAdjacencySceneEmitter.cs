@@ -3,6 +3,7 @@ using Puck.Abstractions.Gpu;
 using Puck.Maths;
 using Puck.SdfVm;
 using Puck.SignedDistance;
+using Puck.World.Authoring;
 using Puck.World.Server;
 
 namespace Puck.World.Client;
@@ -51,6 +52,18 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
 
     // The neighbours' static placements' palettes, reused across rebuilds (WorldPlacementStamper.EmitStatic).
     private readonly WorldStaticPalettes m_palettes = new();
+    // The palette of the body EmitEntities is emitting, its builder and its scale, which the two material lookups below
+    // read: one array and one pair of delegates for every body an emission draws, rather than a palette and two
+    // closures a body.
+    private int[] m_bodyPalette = [];
+    private SdfProgramBuilder? m_bodyBuilder;
+    private float m_bodyScale;
+    private Func<ShapeDocument, int>? m_bodyShapeMaterial;
+    private Func<TextRunDocument, int>? m_bodyRunMaterial;
+
+    private int BodyShapeMaterial(ShapeDocument shape) =>
+        WorldPlacementStamper.MaterialForShape(m_bodyBuilder!, m_bodyPalette[Math.Clamp(shape.Material ?? 0, 0, m_bodyPalette.Length - 1)], shape, m_bodyScale, rigid: true);
+    private int BodyRunMaterial(TextRunDocument run) => m_bodyPalette[Math.Clamp(run.Material ?? 0, 0, m_bodyPalette.Length - 1)];
 
     // The band's own selected-body latch: which delivered entity slots THIS program's geometry was compiled for.
     // Emission and the per-frame transform pack must read the SAME set — packing a body the program never compiled
@@ -409,11 +422,18 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
             m_emittedScales[motion] = scale;
             var document = creation.EngineDocument;
             var colors = ColorsOf(projection, neighbour.Definition);
-            var palette = WorldPlacementStamper.RegisterPalette(builder, colors, document, null);
+            var length = WorldPlacementStamper.PaletteLength(document: document);
+
+            // One palette array and one pair of material lookups serve every body in turn: each body's palette is
+            // registered into the array and read only while its surfaces emit.
+            if (m_bodyPalette.Length != length) { m_bodyPalette = new int[length]; }
+            WorldPlacementStamper.FillPalette(builder, colors, document, null, m_bodyPalette);
+            m_bodyBuilder = builder;
+            m_bodyScale = scale;
             WorldPlacementStamper.EmitRootSurfaces(builder, document, slot, null, false, null,
-                shape => WorldPlacementStamper.MaterialForShape(builder, palette[Math.Clamp(shape.Material ?? 0, 0, palette.Length - 1)], shape, scale, rigid: true),
-                run => palette[Math.Clamp(run.Material ?? 0, 0, palette.Length - 1)]);
+                (m_bodyShapeMaterial ??= BodyShapeMaterial), (m_bodyRunMaterial ??= BodyRunMaterial));
         }
+        m_bodyBuilder = null;
 
         // A body no longer emitted lets go of the composition it wore.
         if (wornBefore > 0) {
