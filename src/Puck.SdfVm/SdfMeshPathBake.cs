@@ -3441,7 +3441,6 @@ public sealed partial class SdfMeshPathBake {
         if (!RefinementIsCurrent(group: group, final: final)) { return; }
         ReadOnlyMemory<Vector4> points = default;
         var refusal = final.PlanRefusal;
-        var surface = (Rows: 0, Bytes: 0L);
         var started = SdfMeshBakeReport.StageStart.Now();
 
         if (refusal is null) {
@@ -3450,15 +3449,25 @@ public sealed partial class SdfMeshPathBake {
                     points = final.Sampled!.RefinePlanned();
                     AccountFineCauses(before: default, after: final.Sampled.FineCauses);
                 }
-                if (points.Length == 0) {
-                    surface = final.Sampled!.PlanSurfaceRows(PoolFork.Idle);
-                } else {
-                    final.Stage = FinalStage.Refinement;
-                }
+                if (points.Length > 0) { final.Stage = FinalStage.Refinement; }
             } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
                 refusal = exception.Message;
             }
         }
+        if ((refusal is null) && (points.Length == 0)) {
+            // A lattice that refines nothing lists its surface rows now: resumable work (BeginSurfaceRowsPlan) run from
+            // resume points across the stage's units (Advance), whose refusal is the lattice's, as the one-shot call's was.
+            var listing = final.Sampled!.BeginSurfaceRowsPlan(helpersIdle: PoolFork.Idle);
+            var planning = new Refusable(work: listing);
+
+            Advance(dropped: listing.Dispose, work: planning, then: () => Prepared(final: final, group: group, points: default, refusal: planning.Refusal, started: started, surface: ((planning.Refusal is null) ? final.Sampled!.PlanSurfaceRows() : (0, 0L))));
+            return;
+        }
+        Prepared(final: final, group: group, points: points, refusal: refusal, started: started, surface: (0, 0L));
+    }
+    // Ends a final lattice's preparation once its refinement's points or its surface rows are chosen: accounts it and
+    // publishes the group's next step.
+    private void Prepared(Group group, FinalLattice final, ReadOnlyMemory<Vector4> points, string? refusal, SdfMeshBakeReport.StageStart started, (int Rows, long Bytes) surface) {
         Account(detail: new(Count: points.Length, Dims: final.Lattice.Dims, Factor: final.Sampled?.Refinement, Measured: final.Sampled?.MeasuredCells), group: group, since: started, stage: BakeStage.Prepare);
 
         if (refusal is null && surface.Rows > 0) {
@@ -3607,11 +3616,18 @@ public sealed partial class SdfMeshPathBake {
         }
 
         var started = SdfMeshBakeReport.StageStart.Now();
-        var (rows, bytes) = sampled.PlanSurfaceRows(PoolFork.Idle);
-        final.CrossingTicks = Account(detail: new(Count: rows, Dims: final.Lattice.Dims, Factor: sampled.Refinement, Measured: sampled.MeasuredCells),
-            group: group, since: started, stage: BakeStage.Crossings);
-        _ = Interlocked.Add(ref m_accounts.NearMissed, sampled.NearCells.Missed);
-        AwaitContourRoom(group, final, bytes);
+        // The rows' listing is resumable work (SdfSampledLattice.BeginSurfaceRowsPlan), run from resume points across the
+        // stage's units (Advance), the running stage owning the final lattice meanwhile.
+        var planning = sampled.BeginSurfaceRowsPlan(helpersIdle: PoolFork.Idle);
+
+        Advance(dropped: planning.Dispose, work: planning, then: () => {
+            var (rows, bytes) = sampled.PlanSurfaceRows();
+
+            final.CrossingTicks = Account(detail: new(Count: rows, Dims: final.Lattice.Dims, Factor: sampled.Refinement, Measured: sampled.MeasuredCells),
+                group: group, since: started, stage: BakeStage.Crossings);
+            _ = Interlocked.Add(ref m_accounts.NearMissed, sampled.NearCells.Missed);
+            AwaitContourRoom(group, final, bytes);
+        });
     }
 
     // Both paths know the row and crossing counts now. Resize the admission before building the rows.
@@ -3619,10 +3635,17 @@ public sealed partial class SdfMeshPathBake {
         Refinement.Enqueue(this, group, final, checked(group.Memory.Bytes + rowBytes + final.Sampled!.ContourWorkspaceBytes),
             static (bake, group, final) => bake.PublishSurface(group, final));
 
+    // The rows are resumable work (SdfSampledLattice.BeginSurfaceRows), run from resume points across the stage's units
+    // (Advance), the running stage owning the final lattice meanwhile.
     private void PublishSurface(Group group, FinalLattice final) {
         var started = SdfMeshBakeReport.StageStart.Now();
+        var listing = final.Sampled!.BeginSurfaceRows();
+
+        Advance(dropped: listing.Dispose, work: listing, then: () => SurfaceListed(final: final, group: group, started: started));
+    }
+    private void SurfaceListed(Group group, FinalLattice final, SdfMeshBakeReport.StageStart started) {
         var sampled = final.Sampled!;
-        (final.Points, final.Edges) = sampled.SurfaceRows();
+        (final.Points, final.Edges) = sampled.ListedSurfaceRows;
         final.Stage = FinalStage.Surface;
         var ticks = Account(detail: new(Count: final.Points.Length, Dims: final.Lattice.Dims, Factor: sampled.Refinement, Measured: sampled.MeasuredCells),
             group: group, since: started, stage: BakeStage.Crossings);

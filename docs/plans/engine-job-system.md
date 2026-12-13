@@ -277,7 +277,11 @@ To calibrate (open question 3): `JobPool.UnitBoundMilliseconds` (2 ms),
 `JobPool.LeastCap` (1), `JobPool.AwaitedShare` (4) and `JobPool.ShareLeadUnits`
 (8). `JobOwner.UnitsOverBound` and
 `JobOwner.LongestUnit` measure each owner's units against the bound, and
-`JobPool.ReadScheduler` reads the cap, the permits and the queues.
+`JobPool.ReadScheduler` reads the cap, the permits and the queues. A unit counts
+as over its bound only past `JobPool.UnitGraceMilliseconds` (0.5 ms) beyond it:
+a job returns at its first resume point past the bound, so a unit that splits
+its work as designed always runs a little over it (on a cold bake two thirds of
+the bake's units ran 2.0 to 2.25 ms).
 
 ### The bake on the pool
 
@@ -324,10 +328,24 @@ split and a level's collapse (`SdfMeshPlanarMerge.Merging`, `Flattening`,
 `SdfMeshChunks.Splitting`, `PieceLevelling`, `SdfMeshCollapse.Levelling`, run
 through `SdfMeshPathBake.SimplificationStage`), a store entry's read and
 decode (`SdfMeshLibrary.Load`, `SdfMeshStore.EntryRead`,
-`SdfMeshStoreDecoder.EntryDecode`) and a follower's renumbered take
-(`SdfMeshLibrary.Taking`, `SdfMesh.Renumbering`). The chained landing and a
-final lattice's refinement plan also take resume points between their actions
-(`Resume`).
+`SdfMeshStoreDecoder.EntryDecode`), a follower's renumbered take
+(`SdfMeshLibrary.Taking`, `SdfMesh.Renumbering`), the surface rows' listing
+and their rows (`SdfSampledLattice.BeginSurfaceRowsPlan`, `BeginSurfaceRows`,
+an `SdfLatticeSteps`: the crossings' preparation phase by phase, its cells'
+marks, sheets' closing, sign blocks, primed signs in forks of a few partitions
+and crossing edges with their stepped sort, then the gradient samples' list),
+which the contour's extraction runs through too, and a floor's trace judgement
+(`SdfMeshTraceJudge.Judging`, its grids built in steps by
+`SdfMeshTriangleGrid.Build`, run across a `FloorJudgement`'s units). A bound's
+descent walks one box a run where no other thread would help it. The chained
+landing and a final lattice's refinement plan also take resume points between
+their actions (`Resume`).
+
+A stage's report reads its span on its job's clock
+(`SdfMeshBakeReport.StageClock`): each unit of a bake job reads its worker's
+wall clock, CPU time and allocated bytes as it begins and ends, and the job sums
+its units, so a stage a resume point carries across units and workers is
+accounted as its units' own work and the done line's stages sum to true totals.
 
 No pool worker takes the bake's gate: only the threads that prepare, take,
 observe and describe the bake do. A stage's change to the bake's state is a
@@ -352,15 +370,46 @@ and publishes the planes resident or lost. A holder that needs the planes now
 (`NeedResident`) takes over a restore waiting on a queued job and finishes it
 itself; a cancelled or settled restore ends lost, never restoring for good.
 
-Left for the bake: read `[sdf.mesh-bake]`'s `bake-work` `over-bound` and
-`longest` on a cold bake, and calibrate the resumable work's check intervals
-and chunk sizes from it; the actions still one unit each (the split stage's
-`SdfContour.Finished` and material decision, a mesh's construction check in
-`new SdfMesh`, a cluster split's sort, a checkpoint's and a sample set's
-read); a load sharing another group's read, which re-queues its unit
-until the read's turn is free rather than waiting off the pool; and the locks
-still shared below the bake (the library's gate, a restore's and the restore
-queue's), each held briefly.
+Measured on the pair desktop (16 threads, RTX 4070, shared with other agents,
+so these are relative readings of a loaded machine): cold bakes of the
+official world with an empty `--cache-dir`, `bake-work`'s `pool` read by
+`world.residency` after `world.wait bakes`. Before the fixes, 163,452 and
+201,736 units ran, 82% and 84.5% of them past the bound, the longest 10.8 s
+and 16.4 s, both the crossings stage (`ChooseSurface` into the surface rows'
+listing, whose sheet closing alone ran to 14 s); the floor judgement, on its
+own owner, ran to 22.4 s. Two thirds of the units ran 2.0 to 2.25 ms (a unit
+returns at its first resume point past the bound), which the grace now leaves
+out; 14% ran past 2.5 ms and 126 past a second. After them (the surface rows,
+the floor judgement and the bound's descent resumable, the contour's and the
+crossings' steps calibrated to a few hundred microseconds), 289,978 units ran,
+6.1% past the bound and its grace, the longest 3.6 s, with the SdfVm suite
+sharing the GPU lease. An earlier after-run with coarser steps read the
+longest units' CPU beside their wall time: the multi-second ones that are
+work are a final lattice's refinement plan (`SdfSampledLattice.Plan`, to
+3.96 s) and the split stage (`SdfContour.Finished` with `DecideMaterials`, to
+1.95 s); the rest were waits of a few ms of CPU, the store's synchronous write
+of a finished mesh (`SdfMeshLibrary.Store` into `SdfMeshStore.Write`, to 52 s
+on that desktop's disk) and an inline checkpoint write once the store's
+writer is `SdfMeshStore.MostPendingWriteBytes` behind. The done line's
+stages, read on the jobs' clocks, sum to about a third of the process's CPU
+(500 s of 1,533 s), where they had summed to hundreds of thousands of
+seconds.
+
+Left for the bake: the actions still one unit each, measured above or below
+a second (the refinement plan, `RefineNear` to 2.8 s, `RefinePlanned` to
+0.95 s, the split stage's `SdfContour.Finished` and material decision, a
+contour's crease projection to 0.48 s, the sheets' second pass's `Revisit`
+list, a mesh's construction check in `new SdfMesh`, a cluster split's sort, a
+checkpoint's and a sample set's read); the finished mesh's store write,
+which should move to the store's writer as the checkpoints' did, with a
+restore that finds no entry yet ending lost; a load sharing another group's
+read, which re-queues its unit until the read's turn is free rather than
+waiting off the pool; and the locks still shared below the bake (the
+library's gate, a restore's and the restore queue's), each held briefly. A
+cancelled stage runs no further resumable work once its unit reaches its next
+`Advance` or `Resume`, and otherwise stops at its unit's bound, since a
+`WorkBudget` carries no cancellation. The clean figures are owed by the Steam
+Machine.
 
 ### The presentation on the pool
 

@@ -498,7 +498,6 @@ public sealed partial class SdfMeshPathBake {
     private void CountStarted(Started how) {
         if (how == Started.Joined) { m_accounts.Joined++; }
     }
-    internal static void Progressed() => BakeProgress.Advance();
 
     // A worker reports the failed stage and hands its outcome to the draw decision, published to the gate's holder.
     private void Fail(Group group, Exception exception) {

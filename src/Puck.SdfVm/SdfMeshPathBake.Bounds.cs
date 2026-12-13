@@ -640,7 +640,12 @@ public sealed partial class SdfMeshPathBake {
         private void RunOnce() {
             var level = m_level;
             var first = m_first;
+            // A run no other thread would help with walks one box, so the descent reads its budget between boxes, as a
+            // serial walk would decide (a walk of a large field runs to a millisecond); one forked across idle threads
+            // walks a whole run.
             var run = RunOf(left: (level.Count - first));
+
+            if ((run > 1) && !(m_helpersIdle ?? PoolFork.Idle)()) { run = 1; }
 
             m_stopped |= !Pays();
             // Every box not yet settled when the walks stop paying is sampled.
@@ -688,8 +693,9 @@ public sealed partial class SdfMeshPathBake {
             m_first = (first + run);
         }
     }
-    // The boxes one run of the descent walks at most between its decisions.
-    private const int DescentRun = 256;
+    // The boxes one run of the descent walks at most between its decisions, and so between its readings of its budget:
+    // forked across the idle threads, a few walks each.
+    private const int DescentRun = 64;
     // The fewest boxes a thread of the descent's fork takes: a cheap field's walk is a few microseconds, which a fork's
     // hand-off would outweigh.
     private const int DescentLeastRun = 4;

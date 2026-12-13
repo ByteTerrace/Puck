@@ -75,6 +75,57 @@ public sealed class SdfContourExtraction : IResumableWork, IDisposable {
 }
 
 /// <summary>
+/// A lattice's step that leaves its result in the lattice (<see cref="SdfSampledLattice.BeginSurfaceRowsPlan"/>), run as
+/// resumable work: each <see cref="Advance"/> runs it from where it stood until it ends or its budget is spent at a resume
+/// point, which lie between its phases and every few rows, cells or partitions of each long one, so a bake stage on a pool
+/// worker stops near its unit's bound and resumes in a later unit. The lattice holds the step's state between calls, which
+/// may run on different threads, and stays as the one-shot call leaves it, bit for bit, whatever budgets cut the run.
+/// </summary>
+public sealed class SdfLatticeSteps : IResumableWork, IDisposable {
+    // The steps still to run, or null once they ended, failed or the run was disposed.
+    private IEnumerator<bool>? m_steps;
+    private bool m_ended;
+
+    internal SdfLatticeSteps(IEnumerable<bool> steps) => m_steps = steps.GetEnumerator();
+
+    /// <summary>Runs the step until it ends, or until <paramref name="budget"/> is spent at a resume point; a call whose
+    /// budget is already spent still runs to the first resume point.</summary>
+    /// <param name="budget">The budget; under <see cref="WorkBudget.Unbounded"/> the step runs to its end.</param>
+    /// <returns><see langword="true"/> once the step has ended; <see langword="false"/> while more remains.</returns>
+    /// <exception cref="ObjectDisposedException">The run was disposed, or failed in an earlier call, before it
+    /// ended.</exception>
+    /// <remarks>Whatever the one-shot call throws, this throws from the call whose step meets it.</remarks>
+    public bool Advance(WorkBudget budget) {
+        if (m_steps is not { } steps) {
+            ObjectDisposedException.ThrowIf(condition: !m_ended, instance: this);
+            return true;
+        }
+
+        try {
+            while (steps.MoveNext()) {
+                if (budget.Spent) { return false; }
+            }
+        } catch {
+            Dispose();
+            throw;
+        }
+        steps.Dispose();
+        m_steps = null;
+        m_ended = true;
+
+        return true;
+    }
+    /// <summary>Stops a run that has not ended, releasing its workspace; the lattice is then left part way through the
+    /// step, and only disposing it is safe.</summary>
+    public void Dispose() {
+        var steps = m_steps;
+
+        m_steps = null;
+        steps?.Dispose();
+    }
+}
+
+/// <summary>
 /// A fork over a list of independent items run a chunk at a time (<see cref="Run"/>): each chunk is one fork whose
 /// partitions take contiguous runs of it (<see cref="PoolFork.Runs"/>), on other threads while the caller's helpersIdle
 /// allows, so resumable work forks one chunk a step and can stop between chunks, where one fork of the whole list run with

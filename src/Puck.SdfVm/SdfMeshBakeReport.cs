@@ -99,35 +99,112 @@ internal static class SdfMeshBakeReport {
     /// <param name="Mesh">The mesh it drew, or <see langword="null"/>.</param>
     /// <param name="Outcome">Why it holds no mesh, when it does not.</param>
     public readonly record struct Finished(int Selector, SdfMesh? Mesh, string? Outcome);
-    /// <summary>Where one stage began on its thread: the wall clock, the thread's CPU time (<see cref="ThreadCycles"/>) and
-    /// the managed bytes the thread had allocated, which <see cref="Accounts.Add"/> subtracts from the stage's end, and
-    /// what the stages accounted on the thread had taken so far (<see cref="Nested"/>), so a stage accounted inside
-    /// another (a final lattice's plan, which its last slab's answer runs) is counted once, in its own stage.</summary>
-    /// <param name="Wall">The <see cref="Stopwatch"/> timestamp.</param>
-    /// <param name="Cpu">The thread's CPU time so far, or null when unavailable.</param>
-    /// <param name="Allocated">The managed bytes the thread had allocated (<see cref="GC.GetAllocatedBytesForCurrentThread"/>).</param>
-    /// <param name="Nested">The thread's accounted stages' totals when the stage began.</param>
-    public readonly record struct StageStart(long Wall, TimeSpan? Cpu, long Allocated = 0L, StageTotals Nested = default) {
-        /// <summary>Returns where a stage beginning now on the calling thread begins.</summary>
+    /// <summary>Where one stage began on its clock (<see cref="StageClock"/>): the wall clock, the CPU time
+    /// (<see cref="ThreadCycles"/>) and the managed bytes allocated, which <see cref="Accounts.Add"/> subtracts from the
+    /// same clock's reading at the stage's end, and what the stages accounted on the clock had taken so far
+    /// (<see cref="Nested"/>), so a stage accounted inside another (a final lattice's plan, which its last slab's answer
+    /// runs) is counted once, in its own stage.</summary>
+    /// <param name="Wall">The clock's <see cref="Stopwatch"/> ticks.</param>
+    /// <param name="Cpu">The clock's CPU time, or null when unavailable.</param>
+    /// <param name="Allocated">The clock's managed bytes (<see cref="GC.GetAllocatedBytesForCurrentThread"/>).</param>
+    /// <param name="Nested">The clock's accounted stages' totals when the stage began.</param>
+    /// <param name="Clock">The job's clock the reading was taken on, or <see langword="null"/> for the calling thread's
+    /// own counters.</param>
+    public readonly record struct StageStart(long Wall, TimeSpan? Cpu, long Allocated = 0L, StageTotals Nested = default, StageClock? Clock = null) {
+        /// <summary>Returns where a stage beginning now on the calling thread begins: on the clock of the bake job whose
+        /// unit the thread runs, or on the thread's own counters.</summary>
         /// <returns>The start.</returns>
-        public static StageStart Now() => new(Wall: Stopwatch.GetTimestamp(), Cpu: ThreadCycles.CpuTime(), Allocated: GC.GetAllocatedBytesForCurrentThread(), Nested: StageTotals.Thread);
+        public static StageStart Now() => StageClock.Read();
     }
-    /// <summary>What the stages accounted on one thread took, summed: an enclosing stage subtracts the part of it that fell
+    /// <summary>What the stages accounted on one clock took, summed: an enclosing stage subtracts the part of it that fell
     /// within its own span (<see cref="Accounts.Add"/>).</summary>
     /// <param name="Wall">The Stopwatch ticks.</param>
-    /// <param name="Cpu">The thread's CPU time, in ticks of <see cref="TimeSpan"/>.</param>
+    /// <param name="Cpu">The CPU time, in ticks of <see cref="TimeSpan"/>.</param>
     /// <param name="Allocated">The managed bytes.</param>
     public readonly record struct StageTotals(long Wall, long Cpu, long Allocated) {
-        [ThreadStatic] private static StageTotals ThreadTotals;
-
-        /// <summary>Gets the calling thread's totals.</summary>
-        public static StageTotals Thread => ThreadTotals;
-
-        /// <summary>Adds a stage's measure to the calling thread's totals.</summary>
+        /// <summary>Returns these totals with a stage's measure added.</summary>
         /// <param name="wall">The stage's Stopwatch ticks.</param>
         /// <param name="cpu">The stage's CPU ticks.</param>
         /// <param name="allocated">The stage's managed bytes.</param>
-        public static void Add(long wall, long cpu, long allocated) => ThreadTotals = new(Wall: (ThreadTotals.Wall + wall), Cpu: (ThreadTotals.Cpu + cpu), Allocated: (ThreadTotals.Allocated + allocated));
+        /// <returns>The sum.</returns>
+        public StageTotals Plus(long wall, long cpu, long allocated) => new(Wall: (Wall + wall), Cpu: (Cpu + cpu), Allocated: (Allocated + allocated));
+    }
+    /// <summary>
+    /// The clock a bake job's stages read their spans on (<see cref="StageStart.Now"/>, <see cref="Accounts.Add"/>): the
+    /// job's units' own wall time, CPU time and managed allocation, each unit read on the worker that ran it from the
+    /// unit's start (<see cref="Begin"/>) to its end (<see cref="End"/>) and the units summed. A stage a resume point
+    /// carries to a later unit of its job begins on one worker and may end on another after waiting in its owner's queue;
+    /// on this clock its span is its units' own work, where a thread's counters read at its start and another thread's at
+    /// its end would differ by the two threads' whole lives, and the wall clock would count the wait between units. A
+    /// thread no job's unit runs (the frame's, a tool's running a stage to its end) reads its own counters. One unit of a
+    /// job runs at a time, so a clock is never read on two threads at once.
+    /// </summary>
+    public sealed class StageClock {
+        // The clock of the unit the calling thread runs, or null; and the stages accounted on the thread outside any unit.
+        [ThreadStatic] private static StageClock? Running;
+        [ThreadStatic] private static StageTotals ThreadTotals;
+
+        // The job's ended units, summed: wall ticks, CPU ticks and managed bytes, and whether a unit's CPU time could not
+        // be read.
+        private long m_wall;
+        private long m_cpu;
+        private long m_allocated;
+        private bool m_cpuUnavailable;
+        // The running unit's worker's readings at the unit's start.
+        private long m_unitWall;
+        private TimeSpan? m_unitCpu;
+        private long m_unitAllocated;
+        // What the stages accounted on the clock took, summed.
+        private StageTotals m_nested;
+
+        /// <summary>Starts one of the job's units on the calling thread: until <see cref="End"/>, the stages the thread
+        /// accounts read this clock.</summary>
+        /// <returns>The clock the thread read before, which <see cref="End"/> restores.</returns>
+        public StageClock? Begin() {
+            var outer = Running;
+
+            m_unitWall = Stopwatch.GetTimestamp();
+            m_unitCpu = ThreadCycles.CpuTime();
+            m_unitAllocated = GC.GetAllocatedBytesForCurrentThread();
+            Running = this;
+            return outer;
+        }
+        /// <summary>Ends the unit <see cref="Begin"/> started on the calling thread, adding what the thread did meanwhile
+        /// to the job's.</summary>
+        /// <param name="outer">The clock <see cref="Begin"/> returned.</param>
+        public void End(StageClock? outer) {
+            var cpu = ThreadCycles.CpuTime();
+
+            m_wall += (Stopwatch.GetTimestamp() - m_unitWall);
+            m_allocated += (GC.GetAllocatedBytesForCurrentThread() - m_unitAllocated);
+            if ((cpu is { } now) && (m_unitCpu is { } then)) {
+                m_cpu += (now - then).Ticks;
+            } else {
+                m_cpuUnavailable = true;
+            }
+            Running = outer;
+        }
+
+        // The calling thread's reading: its running unit's clock, or its own counters.
+        internal static StageStart Read() {
+            var wall = Stopwatch.GetTimestamp();
+            var cpu = ThreadCycles.CpuTime();
+            var allocated = GC.GetAllocatedBytesForCurrentThread();
+
+            if (Running is not { } clock) { return new(Allocated: allocated, Cpu: cpu, Nested: ThreadTotals, Wall: wall); }
+
+            var clockCpu = ((!clock.m_cpuUnavailable && (cpu is { } now) && (clock.m_unitCpu is { } then)) ? (TimeSpan.FromTicks(value: clock.m_cpu) + (now - then)) : (TimeSpan?)null);
+
+            return new(Allocated: (clock.m_allocated + (allocated - clock.m_unitAllocated)), Clock: clock, Cpu: clockCpu, Nested: clock.m_nested, Wall: (clock.m_wall + (wall - clock.m_unitWall)));
+        }
+        // Adds a stage's whole measure to the totals of the calling thread's clock.
+        internal static void AddNested(long wall, long cpu, long allocated) {
+            if (Running is { } clock) {
+                clock.m_nested = clock.m_nested.Plus(allocated: allocated, cpu: cpu, wall: wall);
+            } else {
+                ThreadTotals = ThreadTotals.Plus(allocated: allocated, cpu: cpu, wall: wall);
+            }
+        }
     }
     /// <summary>The counters the done line reports. A bake clears them as a new bake starts; the threads that count
     /// into them each own a field, or add through <see cref="Interlocked"/> (the stage ticks).</summary>
@@ -164,16 +241,20 @@ internal static class SdfMeshBakeReport {
         }
         /// <summary>The samples answered by the lattices of each <see cref="Kind"/>, indexed by it.</summary>
         public readonly long[] KindSamples = new long[Enum.GetValues<Kind>().Length];
-        /// <summary>Stopwatch ticks each stage spent, summed over the threads that ran it: its wall time, waits and
-        /// preemption included.</summary>
+        /// <summary>Stopwatch ticks each stage spent on its clock (<see cref="StageClock"/>), summed over its runs: the wall
+        /// time of the units it ran in, waits and preemption within them included, and the queue's wait between a carried
+        /// stage's units left out.</summary>
         public readonly long[] StageTicks = new long[Enum.GetValues<Stage>().Length];
+        // The CPU ticks each stage's units took on the workers that ran them, and whether a reading was unavailable.
         private readonly long[] m_stageCpuTicks = new long[Enum.GetValues<Stage>().Length];
         private readonly bool[] m_stageCpuUnavailable = new bool[Enum.GetValues<Stage>().Length];
-        // The managed bytes each stage allocated on the thread that ran it; work a stage forks to other threads (a
+        // The managed bytes each stage allocated on the workers that ran its units; work a stage forks to other threads (a
         // parallel loop's bodies) is not among them.
         private readonly long[] m_stageAllocated = new long[Enum.GetValues<Stage>().Length];
-        // The times each stage ran, so its allocation reads per run.
+        // The times each stage ran, so its allocation reads per run; and the runs whose start was read on another clock
+        // than their end, which add no measure (none should: a stage's start and end are one job's).
         private readonly long[] m_stageRuns = new long[Enum.GetValues<Stage>().Length];
+        private readonly long[] m_stageUnmatched = new long[Enum.GetValues<Stage>().Length];
         /// <summary>Each gate site's entries, the Stopwatch ticks it waited for the gate and held it, and its longest
         /// hold; written under the gate.</summary>
         public readonly long[] GateEntries = new long[GateSites];
@@ -348,6 +429,7 @@ internal static class SdfMeshBakeReport {
             Array.Clear(array: m_stageCpuUnavailable);
             Array.Clear(array: m_stageAllocated);
             Array.Clear(array: m_stageRuns);
+            Array.Clear(array: m_stageUnmatched);
             Array.Clear(array: KindSamples);
             Array.Clear(array: KernelMicroseconds);
             Array.Clear(array: KernelRows);
@@ -453,17 +535,28 @@ internal static class SdfMeshBakeReport {
                 return string.Create(provider: CultureInfo.InvariantCulture, handler: $"overrun=[stages:{m_overrunStages}{((m_worstOverrun.Bytes > 0L) ? $",worst:group-{m_worstOverrun.Selector}/{m_worstOverrun.Stage.ToString().ToLowerInvariant()}/{m_worstOverrun.Bytes}" : string.Empty)}] contour-held=[per-crossing:{perCrossing},estimate:{Puck.SignedDistance.Baking.SdfSampledLattice.ContourBytesPerCrossing}{((m_contourWorst.Past > 0L) ? $",most-past:{m_contourWorst.Past}/crossings:{m_contourWorst.Crossings}/held:{m_contourWorst.Held}/estimate:{m_contourWorst.Estimate}" : string.Empty)}]");
             }
         }
-        /// <summary>Adds a stage that began on the calling thread to its account: the wall time and the thread's work since
-        /// it began, less what the stages accounted on the thread within it took, which their own accounts hold.</summary>
+        /// <summary>Adds a stage to its account: the wall time, CPU time and managed bytes its clock read since it began
+        /// (<see cref="StageClock"/>: its job's units, or the calling thread), less what the stages accounted on the same
+        /// clock within it took, which their own accounts hold.</summary>
         /// <param name="stage">The stage.</param>
-        /// <param name="since">Where the stage began, on this thread.</param>
-        /// <returns>The Stopwatch ticks the stage took, its nested stages' included.</returns>
+        /// <param name="since">Where the stage began (<see cref="StageStart.Now"/>), on the clock the calling thread reads
+        /// now.</param>
+        /// <returns>The Stopwatch ticks the stage took on its clock, its nested stages' included.</returns>
         public long Add(Stage stage, StageStart since) {
-            var cpu = (ThreadCycles.CpuTime() - since.Cpu);
-            var ticks = (Stopwatch.GetTimestamp() - since.Wall);
-            var allocated = Math.Max(val1: 0L, val2: (GC.GetAllocatedBytesForCurrentThread() - since.Allocated));
-            var nested = StageTotals.Thread;
+            var now = StageClock.Read();
             var index = (int)stage;
+
+            _ = Interlocked.Increment(location: ref m_stageRuns[index]);
+            if (!ReferenceEquals(objA: now.Clock, objB: since.Clock)) {
+                // A start read on another job's clock or thread holds no span this clock can subtract it from.
+                _ = Interlocked.Increment(location: ref m_stageUnmatched[index]);
+                return 0L;
+            }
+
+            var cpu = (now.Cpu - since.Cpu);
+            var ticks = (now.Wall - since.Wall);
+            var allocated = Math.Max(val1: 0L, val2: (now.Allocated - since.Allocated));
+            var nested = now.Nested;
 
             if (cpu is { } elapsed) {
                 _ = Interlocked.Add(location1: ref m_stageCpuTicks[index], value: Math.Max(val1: 0L, val2: (elapsed.Ticks - (nested.Cpu - since.Nested.Cpu))));
@@ -472,9 +565,8 @@ internal static class SdfMeshBakeReport {
             }
             _ = Interlocked.Add(location1: ref StageTicks[index], value: Math.Max(val1: 0L, val2: (ticks - (nested.Wall - since.Nested.Wall))));
             _ = Interlocked.Add(location1: ref m_stageAllocated[index], value: Math.Max(val1: 0L, val2: (allocated - (nested.Allocated - since.Nested.Allocated))));
-            _ = Interlocked.Increment(location: ref m_stageRuns[index]);
-            // The thread's totals take the stage whole: an enclosing stage subtracts it, nested stages and all.
-            StageTotals.Add(allocated: allocated, cpu: ((cpu is { } whole) ? whole.Ticks : 0L), wall: ticks);
+            // The clock's totals take the stage whole: an enclosing stage subtracts it, nested stages and all.
+            StageClock.AddNested(allocated: allocated, cpu: ((cpu is { } whole) ? whole.Ticks : 0L), wall: ticks);
 
             return ticks;
         }
@@ -492,7 +584,9 @@ internal static class SdfMeshBakeReport {
                     ? "unavailable"
                     : string.Create(provider: CultureInfo.InvariantCulture, handler: $"{TimeSpan.FromTicks(value: Interlocked.Read(location: ref m_stageCpuTicks[index])).TotalSeconds:0.00}s"));
 
-                return string.Create(provider: CultureInfo.InvariantCulture, handler: $"{stage.ToString().ToLowerInvariant()}:wall={wall:0.00}s/cpu={cpu}/alloc={(Interlocked.Read(location: ref m_stageAllocated[index]) / 1.0e6):0.0}MB/runs={Interlocked.Read(location: ref m_stageRuns[index])}");
+                var unmatched = Interlocked.Read(location: ref m_stageUnmatched[index]);
+
+                return string.Create(provider: CultureInfo.InvariantCulture, handler: $"{stage.ToString().ToLowerInvariant()}:wall={wall:0.00}s/cpu={cpu}/alloc={(Interlocked.Read(location: ref m_stageAllocated[index]) / 1.0e6):0.0}MB/runs={Interlocked.Read(location: ref m_stageRuns[index])}{((unmatched > 0L) ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"/unmatched={unmatched}") : string.Empty)}");
             }));
             var takes = Math.Max(val1: 1L, val2: Takes);
             var kinds = string.Join(separator: ",", values: Enumerable.Range(start: 0, count: KindNames.Length).Select(selector: kind => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{KindNames[kind]}:{KindSamples[kind]}")));

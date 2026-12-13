@@ -174,17 +174,17 @@ internal static class SdfDualContouring {
     private const int SettleRounds = 4;
     // The quads one fork of Settle's facing tests holds, and the pieces one fork of Merge places, so the steps that fork
     // them (SdfContourExtraction) stop between forks: a chunk run on its caller alone, where no helper stands idle, takes
-    // about a millisecond or two. Their fewest a partition holds, so a chunk forks about sixteen partitions and a small
-    // contour runs as one.
-    private const int FacingChunk = 16384;
-    private const int LeastFacingRun = 1024;
-    private const int PieceChunk = 256;
-    private const int LeastPieceRun = 16;
+    // a few hundred microseconds, which a cold bake's units measured as up to tens of milliseconds at four times these.
+    // Their fewest a partition holds, so a chunk forks about sixteen partitions and a small contour runs as one.
+    private const int FacingChunk = 4096;
+    private const int LeastFacingRun = 256;
+    private const int PieceChunk = 64;
+    private const int LeastPieceRun = 4;
     // The cells a step places a vertex in (Place, a costly placement each) before it reaches a resume point, and the
     // items (vertices, edges, pieces, quads, each a few lookups) a step of a cheap serial pass takes before one, so a
-    // resume point lies at most a few hundred microseconds into a phase's outer loop.
-    private const int ResumeCells = 64;
-    private const int ResumeItems = 4096;
+    // resume point lies at most about a hundred microseconds into a phase's outer loop.
+    private const int ResumeCells = 16;
+    private const int ResumeItems = 1024;
     // How far, in cells, a vertex no feature pins keeps from a face of its cell its patch crosses (Clear): past the
     // rounding of a placed vertex, short of what a crease a cell's face cuts would show as a bevel.
     private const double CrossedClear = 0.05;
@@ -3794,7 +3794,8 @@ internal static class SdfDualContouring {
     // Sorts `values` ascending as steps: runs of SortRun values a step, each sorted whole, then merged pairwise, a pass a
     // run width, through a scratch list of their length, a few thousand values a step, until one run holds them all. A
     // sorted list of numbers is the one order of them whatever sorts it, so the list is the one sorting it at once makes.
-    private static IEnumerable<bool> Sort(OwnedBuffer<long> values, IAllocator? allocator, IAllocationObserver? observer) {
+    // A lattice's crossing edges sort their keys through it too (SdfSampledLattice.CrossingEdgesSteps).
+    internal static IEnumerable<bool> Sort(OwnedBuffer<long> values, IAllocator? allocator, IAllocationObserver? observer) {
         var count = values.Length;
 
         for (var start = 0; (start < count); start += SortRun) {

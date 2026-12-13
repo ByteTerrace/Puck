@@ -1,5 +1,6 @@
 using System.Numerics;
 
+using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
 
 namespace Puck.SdfVm;
@@ -25,11 +26,15 @@ internal static class SdfMeshTraceJudge {
     /// cannot finish admits nothing.</summary>
     public const long MostWitnesses = 4_000_000L;
 
-    // The identity of the judge's own code in the running build: every member Admits reaches, walked as the bake's
+    // The witnesses (or triangles counted) a check's step measures between readings of its budget: a witness is one grid
+    // query, which a cold bake measured at up to tens of microseconds where a floor's grid cells hold many triangles.
+    private const int WitnessesPerCheck = 32;
+
+    // The identity of the judge's own code in the running build: every member the check reaches, walked as the bake's
     // closure is. A verdict is kept under it, so a verdict an earlier judge gave is never read by a later one.
     private static readonly Lazy<UInt128> Code = new(valueFactory: static () => SdfMeshBakeClosure.Of(
         directory: AppContext.BaseDirectory,
-        roots: [("Puck.SdfVm", typeof(SdfMeshTraceJudge).FullName!, nameof(Admits))]).Hash);
+        roots: [("Puck.SdfVm", typeof(SdfMeshTraceJudge).FullName!, null)]).Hash);
 
     /// <summary>Gets the identity of the judge's own code in the running build. A verdict is a function of the two
     /// meshes and the judge alone, so the mesh store keeps it beside the meshes, under their bake's identity, keyed by
@@ -38,55 +43,200 @@ internal static class SdfMeshTraceJudge {
     public static UInt128 CodeIdentity => Code.Value;
 
     /// <summary>Returns whether a floor stands for a finer mesh of the same group within <see cref="Tolerance"/> both
-    /// ways. Reads both meshes' positions and level-zero indices, piece by piece; the caller holds a claim on each.</summary>
+    /// ways, the check (<see cref="Judging"/>) run to its end at once. Reads both meshes' positions and level-zero
+    /// indices, piece by piece; the caller holds a claim on each.</summary>
     /// <param name="floor">The group's mesh at its coarsest tier.</param>
     /// <param name="finer">A mesh of the same geometry at a finer tier, in the same frame.</param>
     /// <returns>Whether the floor is admitted; <see langword="false"/> also for a pair past <see cref="MostWitnesses"/>.</returns>
     public static bool Admits(SdfMesh floor, SdfMesh finer) {
-        // The holds keep both meshes' planes, which their pieces share, resident for the whole check.
-        using var floorHeld = floor.Hold();
-        using var finerHeld = finer.Hold();
+        using var judging = new Judging(finer: finer, floor: floor);
 
-        if (!floorHeld.Readable || !finerHeld.Readable) { return false; }
-
-        using var floorJoined = new Joined(held: in floorHeld);
-        using var finerJoined = new Joined(held: in finerHeld);
-        var floorMesh = (floorJoined.Positions, floorJoined.Indices);
-        var finerMesh = (finerJoined.Positions, finerJoined.Indices);
-
-        if ((floorMesh.Indices.Length == 0) != (finerMesh.Indices.Length == 0)) { return false; }
-        if (floorMesh.Indices.Length == 0) { return true; }
-        if ((Witnesses(indices: floorMesh.Indices.Span, positions: floorMesh.Positions.Span) + Witnesses(indices: finerMesh.Indices.Span, positions: finerMesh.Positions.Span)) > MostWitnesses) { return false; }
-
-        return Within(from: floorMesh, to: finerMesh) && Within(from: finerMesh, to: floorMesh);
+        while (!judging.Advance(budget: WorkBudget.Unbounded)) { }
+        return judging.Admitted;
     }
-    // Whether every witness of one mesh lies within the tolerance of a triangle of another.
-    private static bool Within((ReadOnlyMemory<Vector3> Positions, ReadOnlyMemory<uint> Indices) from, (ReadOnlyMemory<Vector3> Positions, ReadOnlyMemory<uint> Indices) to) {
-        var toPositions = to.Positions.Span;
-        var toIndices = to.Indices.Span;
-        var fromPositions = from.Positions.Span;
-        var fromIndices = from.Indices.Span;
-        using var grid = new SdfMeshTriangleGrid(cellSize: Tolerance, indices: toIndices, positions: toPositions);
 
-        for (var triangle = 0; (triangle < (fromIndices.Length / 3)); triangle++) {
-            var (a, b, c) = SdfMeshTriangle.Corners(indices: fromIndices, positions: fromPositions, triangle: triangle);
-            var steps = StepsOf(a: a, b: b, c: c);
+    /// <summary>
+    /// The check of one floor against a finer mesh as resumable work (<see cref="IResumableWork"/>), which the bake's
+    /// floor judgement runs across its units on a pool worker: the meshes' holds and joins, the witness count, then each
+    /// direction's grid of the other mesh (<see cref="SdfMeshTriangleGrid.Build"/>) and its witnesses, with a resume point
+    /// every <see cref="WitnessesPerCheck"/> witnesses (inside a triangle's grid of them too) and between a grid's
+    /// triangles. Its verdict is the one-shot check's whatever budgets cut it: the witnesses are measured in the same order
+    /// and the first one farther than the tolerance ends it. The meshes' planes stay resident under a need from the first
+    /// step to <see cref="Dispose"/>; the caller's claims on the meshes stay its own.
+    /// </summary>
+    /// <param name="floor">The group's mesh at its coarsest tier.</param>
+    /// <param name="finer">A mesh of the same geometry at a finer tier, in the same frame.</param>
+    internal sealed class Judging(SdfMesh floor, SdfMesh finer) : IResumableWork, IDisposable {
+        private Phase m_phase;
+        // Whether the first step took each mesh's need, which Release gives back; and their joined planes.
+        private bool m_floorNeed;
+        private bool m_finerNeed;
+        private Joined m_floor;
+        private Joined m_finer;
+        // The witnesses counted so far. The mesh a step reads (0: the floor; 1: the finer mesh): the one counted, or the
+        // one whose witnesses are measured against the other's grid; and where it stands: its triangle, and the row and
+        // column of a wide triangle's grid of witnesses.
+        private long m_witnesses;
+        private int m_direction;
+        private SdfMeshTriangleGrid? m_grid;
+        private int m_triangle;
+        private int m_row;
+        private int m_column;
 
-            // A triangle no wider than the tolerance is witnessed by its centroid, which every point of it lies within
-            // the tolerance of; a wider one by a grid of the tolerance over it, corners included.
-            if (steps == 0) {
-                if (grid.Nearest(indices: toIndices, point: ((a + b + c) / 3f), positions: toPositions, reach: Tolerance) >= Tolerance) { return false; }
-                continue;
-            }
-            for (var i = 0; (i <= steps); i++) {
-                for (var j = 0; (j <= (steps - i)); j++) {
-                    var witness = ((a + ((b - a) * (i / (float)steps))) + ((c - a) * (j / (float)steps)));
+        private enum Phase { Start, Count, Grid, Within, Ended }
 
-                    if (grid.Nearest(indices: toIndices, point: witness, positions: toPositions, reach: Tolerance) >= Tolerance) { return false; }
+        /// <summary>Gets the verdict, once <see cref="Advance"/> has answered <see langword="true"/>.</summary>
+        public bool Admitted { get; private set; }
+
+        /// <inheritdoc/>
+        public bool Advance(WorkBudget budget) {
+            var done = 0;
+
+            while (m_phase != Phase.Ended) {
+                switch (m_phase) {
+                    case Phase.Start:
+                        Start();
+                        break;
+                    case Phase.Count:
+                        if (!Count(budget: budget, done: ref done)) { return false; }
+                        if (m_witnesses > MostWitnesses) {
+                            End(admitted: false);
+                            break;
+                        }
+                        (m_phase, m_direction) = (Phase.Grid, 0);
+                        break;
+                    case Phase.Grid: {
+                        var (positions, indices) = Planes(mesh: (1 - m_direction));
+
+                        m_grid ??= new SdfMeshTriangleGrid(cellSize: Tolerance, triangleCount: (indices.Length / 3));
+                        if (!m_grid.Build(budget: budget, indices: indices.Span, positions: positions.Span)) { return false; }
+                        (m_phase, m_triangle, m_row, m_column) = (Phase.Within, 0, 0, 0);
+                        break;
+                    }
+                    case Phase.Within:
+                        if (Within(budget: budget, done: ref done) is not { } within) { return false; }
+                        m_grid!.Dispose();
+                        m_grid = null;
+                        if (!within || (m_direction == 1)) {
+                            End(admitted: within);
+                            break;
+                        }
+                        (m_phase, m_direction) = (Phase.Grid, 1);
+                        break;
                 }
             }
+            return true;
         }
-        return true;
+        /// <summary>Releases the check's needs on the meshes' planes and its workspace, whether it ended or not.</summary>
+        public void Dispose() {
+            m_phase = Phase.Ended;
+            Release();
+        }
+
+        // Holds both meshes' planes and joins their pieces, or ends the check here: a mesh whose planes are lost, or one
+        // empty and the other not, or both empty.
+        private void Start() {
+            // The holds' needs keep both meshes' planes, which their pieces share, resident until Release.
+            var floorHeld = floor.Hold();
+
+            m_floorNeed = true;
+
+            var finerHeld = finer.Hold();
+
+            m_finerNeed = true;
+            if (!floorHeld.Readable || !finerHeld.Readable) {
+                End(admitted: false);
+                return;
+            }
+            m_floor = new Joined(held: in floorHeld);
+            m_finer = new Joined(held: in finerHeld);
+            if ((m_floor.Indices.Length == 0) || (m_finer.Indices.Length == 0)) {
+                End(admitted: (m_floor.Indices.Length == m_finer.Indices.Length));
+                return;
+            }
+            (m_phase, m_direction, m_triangle) = (Phase.Count, 0, 0);
+        }
+        // Counts both meshes' witnesses on from where the last step stopped; false where the budget stopped it.
+        private bool Count(WorkBudget budget, ref int done) {
+            for (; (m_direction < 2); (m_direction, m_triangle) = ((m_direction + 1), 0)) {
+                var (positions, indices) = Planes(mesh: m_direction);
+
+                while (m_triangle < (indices.Length / 3)) {
+                    var (a, b, c) = SdfMeshTriangle.Corners(indices: indices.Span, positions: positions.Span, triangle: m_triangle);
+                    var steps = (long)StepsOf(a: a, b: b, c: c);
+
+                    m_witnesses += (((steps + 1) * (steps + 2)) / 2);
+                    m_triangle++;
+                    if (Stops(budget: budget, done: ref done)) { return false; }
+                }
+            }
+            return true;
+        }
+        // Whether every witness of the direction's mesh lies within the tolerance of a triangle of the other, measured on
+        // from where the last step stopped: true or false once answered, null where the budget stopped it.
+        private bool? Within(WorkBudget budget, ref int done) {
+            var fromPositions = Planes(mesh: m_direction).Positions.Span;
+            var fromIndices = Planes(mesh: m_direction).Indices.Span;
+            var toPositions = Planes(mesh: (1 - m_direction)).Positions.Span;
+            var toIndices = Planes(mesh: (1 - m_direction)).Indices.Span;
+            var grid = m_grid!;
+
+            while (m_triangle < (fromIndices.Length / 3)) {
+                var (a, b, c) = SdfMeshTriangle.Corners(indices: fromIndices, positions: fromPositions, triangle: m_triangle);
+                var steps = StepsOf(a: a, b: b, c: c);
+
+                // A triangle no wider than the tolerance is witnessed by its centroid, which every point of it lies within
+                // the tolerance of; a wider one by a grid of the tolerance over it, corners included.
+                if (steps == 0) {
+                    if (grid.Nearest(indices: toIndices, point: ((a + b + c) / 3f), positions: toPositions, reach: Tolerance) >= Tolerance) { return false; }
+                } else {
+                    while (m_row <= steps) {
+                        while (m_column <= (steps - m_row)) {
+                            var witness = ((a + ((b - a) * (m_row / (float)steps))) + ((c - a) * (m_column / (float)steps)));
+
+                            if (grid.Nearest(indices: toIndices, point: witness, positions: toPositions, reach: Tolerance) >= Tolerance) { return false; }
+                            m_column++;
+                            if ((m_column <= (steps - m_row)) && Stops(budget: budget, done: ref done)) { return null; }
+                        }
+                        (m_row, m_column) = ((m_row + 1), 0);
+                    }
+                }
+                (m_triangle, m_row, m_column) = ((m_triangle + 1), 0, 0);
+                if (Stops(budget: budget, done: ref done)) { return ((m_triangle < (fromIndices.Length / 3)) ? null : true); }
+            }
+            return true;
+        }
+        // A mesh's joined planes: 0, the floor's; 1, the finer mesh's.
+        private (ReadOnlyMemory<Vector3> Positions, ReadOnlyMemory<uint> Indices) Planes(int mesh) =>
+            ((mesh == 0) ? (m_floor.Positions, m_floor.Indices) : (m_finer.Positions, m_finer.Indices));
+        // Ends the check with its verdict, releasing what it holds.
+        private void End(bool admitted) {
+            Admitted = admitted;
+            m_phase = Phase.Ended;
+            Release();
+        }
+        private void Release() {
+            m_grid?.Dispose();
+            m_grid = null;
+            m_floor.Dispose();
+            m_finer.Dispose();
+            (m_floor, m_finer) = (default, default);
+            if (m_floorNeed) {
+                m_floorNeed = false;
+                floor.Unneed();
+            }
+            if (m_finerNeed) {
+                m_finerNeed = false;
+                finer.Unneed();
+            }
+        }
+    }
+    // Whether a step stops after an item: the budget is read once each WitnessesPerCheck items the step has measured, so
+    // never before its first.
+    private static bool Stops(WorkBudget budget, ref int done) {
+        if (++done < WitnessesPerCheck) { return false; }
+        done = 0;
+        return budget.Spent;
     }
     // The grid steps a triangle's witnesses take along its edges so that no two neighbours lie farther than the tolerance
     // apart: zero for a triangle no edge of which is longer than it.

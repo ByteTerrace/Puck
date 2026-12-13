@@ -179,62 +179,80 @@ public sealed partial class SdfMeshPathBake {
     // the judge's owner that runs after the one queued before it. Its own method, so a frame that queues none allocates no
     // closure.
     private void QueueJudgement(SdfMesh floor, SdfMesh finer, TraceVerdict verdict, (UInt128 Bake, SdfMeshGeometry Floor, SdfMeshGeometry Finer)? key) {
-        var judgement = new FloorJudgement(
-            drop: () => Unjudged(finer: finer, floor: floor, verdict: verdict),
-            judge: () => Judge(finer: finer, floor: floor, key: key, verdict: verdict),
-            verdict: verdict
-        );
+        var judgement = new FloorJudgement(judging: new FloorJudging(bake: this, finer: finer, floor: floor, key: key, verdict: verdict), verdict: verdict);
         var after = m_lastJudgement;
 
         m_lastJudgement = judgement;
         SubmitJob(admission: default, after: after, job: judgement, judge: true);
     }
-    // Judges one floor, on a worker. A pair the library or its store holds a verdict on is not judged again
-    // (SdfMeshLibrary.TraceVerdict): the verdict is a function of the two meshes and the judge, so one run's judging serves
-    // every residency and every later run.
-    private void Judge(SdfMesh floor, SdfMesh finer, TraceVerdict verdict, (UInt128 Bake, SdfMeshGeometry Floor, SdfMeshGeometry Finer)? key) {
-        try {
-            var kept = ((key is { } known) ? Library?.TraceVerdict(finer: known.Finer, floor: known.Floor, identity: known.Bake) : null);
-            var admitted = (kept ?? SdfMeshTraceJudge.Admits(finer: finer, floor: floor));
 
-            if (kept is not null) {
-                Interlocked.Increment(location: ref m_keptVerdicts);
-            } else if (key is { } judged) {
-                Library?.KeepTraceVerdict(admitted: admitted, finer: judged.Finer, floor: judged.Floor, identity: judged.Bake);
+    // One floor's judgement, on a worker, as resumable work run across its job's units: a pair the library or its store
+    // holds a verdict on is not judged again (SdfMeshLibrary.TraceVerdict), since the verdict is a function of the two
+    // meshes and the judge, so one run's judging serves every residency and every later run; any other pair is checked by
+    // the trace judge from its resume points (SdfMeshTraceJudge.Judging), and its verdict kept. Both meshes stay claimed
+    // until the judgement ends, or until the pool discards it (Dispose), which leaves the floor unjudged and traced.
+    private sealed class FloorJudging(SdfMeshPathBake bake, SdfMesh floor, SdfMesh finer, TraceVerdict verdict, (UInt128 Bake, SdfMeshGeometry Floor, SdfMeshGeometry Finer)? key) : Puck.Abstractions.Jobs.IResumableWork, IDisposable {
+        private SdfMeshTraceJudge.Judging? m_check;
+        private bool m_ended;
+
+        public bool Advance(Puck.Abstractions.Jobs.WorkBudget budget) {
+            if (m_ended) { return true; }
+            try {
+                if (m_check is null) {
+                    if ((key is { } known) && (bake.Library?.TraceVerdict(finer: known.Finer, floor: known.Floor, identity: known.Bake) is { } kept)) {
+                        Interlocked.Increment(location: ref bake.m_keptVerdicts);
+                        End(admitted: kept);
+                        return true;
+                    }
+                    m_check = new SdfMeshTraceJudge.Judging(finer: finer, floor: floor);
+                }
+                if (!m_check.Advance(budget: budget)) { return false; }
+
+                var admitted = m_check.Admitted;
+
+                if (key is { } judged) { bake.Library?.KeepTraceVerdict(admitted: admitted, finer: judged.Finer, floor: judged.Floor, identity: judged.Bake); }
+                End(admitted: admitted);
+            } catch (Exception exception) {
+                // A floor the judge cannot read stays unjudged and traced; the failure is reported, never thrown at a frame.
+                verdict.State = TraceVerdict.Unjudged;
+                Finish();
+                EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[sdf.mesh-bake] trace judge failed: {exception}");
             }
+            return true;
+        }
+        // Lets go of a floor the pool discarded before it was judged: it stays unjudged and traced.
+        public void Dispose() {
+            if (m_ended) { return; }
+            verdict.State = TraceVerdict.Unjudged;
+            Finish();
+        }
+
+        private void End(bool admitted) {
             verdict.State = (admitted ? TraceVerdict.Admitted : TraceVerdict.Refused);
             if (admitted) {
-                Interlocked.Increment(location: ref m_admittedFloors);
+                Interlocked.Increment(location: ref bake.m_admittedFloors);
             } else {
-                Interlocked.Increment(location: ref m_declinedFloors);
+                Interlocked.Increment(location: ref bake.m_declinedFloors);
             }
-        } catch (Exception exception) {
-            // A floor the judge cannot read stays unjudged and traced; the failure is reported, never thrown at a frame.
-            verdict.State = TraceVerdict.Unjudged;
-            EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[sdf.mesh-bake] trace judge failed: {exception}");
-        } finally {
+            Finish();
+        }
+        private void Finish() {
+            m_ended = true;
+            m_check?.Dispose();
+            m_check = null;
             floor.Release();
             finer.Release();
         }
     }
-    // Lets go of a floor the pool discarded before it was judged: it stays unjudged and traced.
-    private static void Unjudged(SdfMesh floor, SdfMesh finer, TraceVerdict verdict) {
-        verdict.State = TraceVerdict.Unjudged;
-        floor.Release();
-        finer.Release();
-    }
 
-    // One floor's judgement on the pool (QueueJudgement): its bake's judging callback, run in one unit, and the verdict
-    // whose refusal the bake's channel hands the frame (DrainJobs).
+    // One floor's judgement on the pool (QueueJudgement): its bake's resumable judging, run as far as each unit's bound
+    // allows, and the verdict whose refusal the bake's channel hands the frame (DrainJobs).
     [CodeIdentityBoundary]
-    private sealed class FloorJudgement(Action judge, Action drop, TraceVerdict verdict) : BakeJob(kind: BakeJob.Kind.Judge) {
+    private sealed class FloorJudgement(FloorJudging judging, TraceVerdict verdict) : BakeJob(kind: BakeJob.Kind.Judge) {
         public TraceVerdict Verdict { get; } = verdict;
 
-        protected override JobStep Run(JobUnit unit) {
-            judge();
-            return JobStep.Done;
-        }
-        protected override void Drop() => drop();
+        protected override JobStep Run(JobUnit unit) => (judging.Advance(budget: unit.Budget) ? JobStep.Done : JobStep.Continue);
+        protected override void Drop() => judging.Dispose();
     }
     // Whether a test holds of any piece of a mesh. A static test and its tables as an argument allocate no delegate or
     // closure per call, which a frame makes for every group it holds.
