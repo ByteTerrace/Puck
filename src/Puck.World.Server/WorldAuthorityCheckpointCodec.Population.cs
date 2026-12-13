@@ -56,15 +56,19 @@ public static partial class WorldAuthorityCheckpointCodec {
     internal static void FoldContinuationSegments(ref ProbeHash hash, ReadOnlySpan<ulong> digests, ReadOnlySpan<bool> present) {
         hash.Add(value: ((uint)digests.Length));
         for (var first = 0; (first < digests.Length); first += WorldPopulation.HashSegmentSlots) {
-            var segment = ProbeHash.Create();
-            var end = Math.Min(val1: (first + WorldPopulation.HashSegmentSlots), val2: digests.Length);
-
-            for (var index = first; (index < end); index++) {
-                segment.Add(value: (present[index] ? ((byte)1) : ((byte)0)));
-                if (present[index]) { segment.Add(value: digests[index]); }
-            }
-            hash.Add(value: segment.Value);
+            hash.Add(value: ContinuationSegment(digests: digests, first: first, present: present));
         }
+    }
+    // One segment's digest: its slots' presence and the present slots' digests, in slot order.
+    internal static ulong ContinuationSegment(ReadOnlySpan<ulong> digests, ReadOnlySpan<bool> present, int first) {
+        var segment = ProbeHash.Create();
+        var end = Math.Min(val1: (first + WorldPopulation.HashSegmentSlots), val2: digests.Length);
+
+        for (var index = first; (index < end); index++) {
+            segment.Add(value: (present[index] ? ((byte)1) : ((byte)0)));
+            if (present[index]) { segment.Add(value: digests[index]); }
+        }
+        return segment.Value;
     }
 
     /// <summary>The parts of a population's continuation that no slot digest folds, accumulated slot by slot in slot

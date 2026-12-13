@@ -10,15 +10,21 @@ public sealed partial class WorldPopulation {
     /// the search's last outcome and expansion count.</summary>
     // A slot's navigation state: every write notes the slot through the slot's binding, so a fold that finds the slot
     // unnoted reuses its digest.
+    // A body's route behind Puck.State holders on its slot's binding: the scalars in one section, the path in a table.
+    // Each setter writes only on change.
     internal sealed class BodyNavigationState(SlotBinding binding) {
-        public int DomainIndex { get; set { if (field != value) { field = value; binding.NoteWritten(); } } } = -1;
-        public int ExpandedLast { get; set { if (field != value) { field = value; binding.NoteWritten(); } } }
-        public int GoalCell { get; set { if (field != value) { field = value; binding.NoteWritten(); } } } = -1;
-        public int PathLength { get; set { if (field != value) { field = value; binding.NoteWritten(); } } }
-        public NavigationStatus Status { get; set { if (field != value) { field = value; binding.NoteWritten(); } } }
-        public int Waypoint { get; set { if (field != value) { field = value; binding.NoteWritten(); } } }
+        private readonly Versioned<NavigationRouteScalars> m_route = new(binding: binding, value: new NavigationRouteScalars { DomainIndex = -1, GoalCell = -1 });
+        private readonly VersionedArray<int> m_path = new(binding: binding);
 
-        public int[] Path { get; private set; } = [];
+        public int DomainIndex { get => m_route.Read.DomainIndex; set { if (m_route.Read.DomainIndex != value) { m_route.Write.DomainIndex = value; } } }
+        public int ExpandedLast { get => m_route.Read.ExpandedLast; set { if (m_route.Read.ExpandedLast != value) { m_route.Write.ExpandedLast = value; } } }
+        public int GoalCell { get => m_route.Read.GoalCell; set { if (m_route.Read.GoalCell != value) { m_route.Write.GoalCell = value; } } }
+        public int PathLength { get => m_route.Read.PathLength; set { if (m_route.Read.PathLength != value) { m_route.Write.PathLength = value; } } }
+        public NavigationStatus Status { get => m_route.Read.Status; set { if (m_route.Read.Status != value) { m_route.Write.Status = value; } } }
+        public int Waypoint { get => m_route.Read.Waypoint; set { if (m_route.Read.Waypoint != value) { m_route.Write.Waypoint = value; } } }
+
+        // The path for reading: the whole table, of which PathLength nodes are the route.
+        public ReadOnlySpan<int> Path => m_path.Read;
 
         public void Clear(NavigationStatus status = NavigationStatus.None) {
             DomainIndex = -1;
@@ -28,14 +34,20 @@ public sealed partial class WorldPopulation {
             Waypoint = 0;
             Status = status;
         }
-        // The path for writing: the slot is noted, since the caller writes into it.
-        public Span<int> WritablePath() {
-            if (Path.Length == 0) {
-                Path = new int[WorldNavigationCapacity.MaxPathNodes];
-            }
-            binding.NoteWritten();
-            return Path;
-        }
+        // The path for writing, sized to the route capacity on first use; its write side moves the table's version and
+        // notes the slot. The span is for the one call it is handed to.
+        public Span<int> WritablePath() => ((m_path.Count == 0)
+            ? m_path.Resize(count: WorldNavigationCapacity.MaxPathNodes)
+            : m_path.Write);
+    }
+    // The scalars of a body's route.
+    internal struct NavigationRouteScalars : IVersionedSection {
+        public int DomainIndex;
+        public int ExpandedLast;
+        public int GoalCell;
+        public int PathLength;
+        public NavigationStatus Status;
+        public int Waypoint;
     }
 
     // Bridges the server's own field-lattice representation to the kernel's narrow medium-field seam, so the

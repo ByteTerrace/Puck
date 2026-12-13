@@ -25,8 +25,11 @@ public sealed partial class WorldBody {
     internal ulong LastContactFieldVersion => m_lastContactFieldVersion;
 
     internal void BindPopulation(int index, WorldPopulation? population) {
+        // The profiled-slot set follows the body: the slot it leaves forgets it, the one it joins learns its profile.
+        m_population?.ProfileChanged(index: m_populationIndex, profiled: false);
         m_populationIndex = index;
         m_population = population;
+        population?.ProfileChanged(index: index, profiled: (Profile is not null));
         m_action.Binding.Bind(notes: population?.SlotNotes, slot: index);
         m_contacts.Binding.Bind(notes: population?.SlotNotes, slot: index);
     }

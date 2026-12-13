@@ -1191,8 +1191,18 @@ public sealed partial class WorldBody {
     /// <summary>Gets the profile this player is seated on — the live source of its move/turn speeds and look-invert (read
     /// every <see cref="Advance"/>, so an <c>identity.motion</c> edit is real-time) and the color the avatar renders. May be
     /// <see langword="null"/> before a profile is assigned, in which case the tuning's default rates apply.</summary>
-    [NotSection(NotSectionKind.Binding)]
-    public WorldIdentity? Profile { get; set; }
+    /// <remarks>A change notes the body's slot and keeps its population's profiled-slot set, the slots the continuation
+    /// fold reads a profile digest for.</remarks>
+    [NotSection(NotSectionKind.Door)]
+    public WorldIdentity? Profile {
+        get;
+        set {
+            if (ReferenceEquals(objA: field, objB: value)) { return; }
+            field = value;
+            m_action.Binding.NoteWritten();
+            m_population?.ProfileChanged(index: m_populationIndex, profiled: (value is not null));
+        }
+    }
     /// <summary>Gets what fills this entity's intent gaps between tape segments — the per-entity axis (the
     /// <c>body.control</c> verb's read/write). <see cref="IntentSource.Live"/> by default; see
     /// <see cref="IntentSource"/> for the merge rule.</summary>

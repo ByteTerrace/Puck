@@ -51,10 +51,23 @@ public sealed partial class WorldPopulation {
             m_foldSlotDigests = new ulong[Capacity];
         }
         WorldTickWork.Process.Add(amount: Capacity, kind: WorldTickWork.ContinuationSlots);
+
+        var segmentCount = ((Capacity + (HashSegmentSlots - 1)) / HashSegmentSlots);
+
+        if ((m_foldSegmentDigests.Length != segmentCount) || (m_foldPresentBefore.Length != Capacity)) {
+            m_foldSegmentDigests = new ulong[segmentCount];
+            m_foldSegmentEpochs = new long[segmentCount];
+            m_foldSegmentMoved = new bool[segmentCount];
+            m_foldPresentBefore = new bool[Capacity];
+        }
+        Array.Clear(array: m_foldSegmentMoved);
         for (var index = 0; (index < Capacity); index++) {
             var entry = m_entries[index];
 
             present[index] = (entry is { Active: true, Body: not null });
+            // A segment refolds when a slot in it changed presence or refolded its digest; otherwise its digest stands.
+            if (present[index] != m_foldPresentBefore[index]) { m_foldSegmentMoved[index / HashSegmentSlots] = true; }
+            m_foldPresentBefore[index] = present[index];
             digests[index] = 0UL;
             if (entry is { Active: true, Body: { } body }) {
                 // A slot nothing noted since its digest was taken, under the same cache epoch, folds that digest: every
@@ -67,6 +80,7 @@ public sealed partial class WorldPopulation {
                     work.CachedSlots++;
                 } else {
                     digests[index] = SlotDigest(body: body, entry: entry, index: index, recompute: recompute, work: work, writer: writer);
+                    m_foldSegmentMoved[index / HashSegmentSlots] = true;
                     work.Slots++;
                     if (!recompute) {
                         m_foldSlotDigests[index] = digests[index];
@@ -83,10 +97,49 @@ public sealed partial class WorldPopulation {
             }
         }
         if (m_slotNotes.Checked && !recompute) { CheckCachedSlotDigests(work: work, writer: writer); }
-        WorldAuthorityCheckpointCodec.FoldContinuationSegments(digests: digests, hash: ref hash, present: present);
+        FoldCachedSegments(digests: digests, hash: ref hash, present: present, recompute: recompute);
         beside.Fold(hash: ref hash);
         work.Publish();
     }
+    // The segments' fold (WorldAuthorityCheckpointCodec.FoldContinuationSegments) from cached segment digests: a segment
+    // none of whose slots refolded or changed presence since its digest was taken, under the same fold epoch, folds that
+    // digest. The rotating sample's middle level: a checked fold re-takes one cached segment a fold from its slots'
+    // digests (beside the slots' own sample below it and each holder's checked digest within a slot).
+    private void FoldCachedSegments(ref ProbeHash hash, ReadOnlySpan<ulong> digests, ReadOnlySpan<bool> present, bool recompute) {
+        hash.Add(value: ((uint)digests.Length));
+        for (var segment = 0; (segment < m_foldSegmentDigests.Length); segment++) {
+            var first = (segment * HashSegmentSlots);
+            ulong digest;
+
+            if (!recompute && (m_foldSegmentEpochs[segment] == m_foldEpoch) && !m_foldSegmentMoved[segment]) {
+                digest = m_foldSegmentDigests[segment];
+            } else {
+                digest = WorldAuthorityCheckpointCodec.ContinuationSegment(digests: digests, first: first, present: present);
+                if (!recompute) {
+                    m_foldSegmentDigests[segment] = digest;
+                    m_foldSegmentEpochs[segment] = m_foldEpoch;
+                }
+            }
+            hash.Add(value: digest);
+        }
+        if (m_slotNotes.Checked && !recompute && (m_foldSegmentDigests.Length > 0)) {
+            var segment = (int)(m_foldSegmentSampleCursor++ % (ulong)m_foldSegmentDigests.Length);
+
+            if ((m_foldSegmentEpochs[segment] == m_foldEpoch) && !m_foldSegmentMoved[segment]) {
+                var fresh = WorldAuthorityCheckpointCodec.ContinuationSegment(digests: digests, first: (segment * HashSegmentSlots), present: present);
+
+                if (fresh != m_foldSegmentDigests[segment]) {
+                    m_slotNotes.ReportStale(fault: $"segment {segment}: the cached segment digest {m_foldSegmentDigests[segment]:X16} differs from its slots' fold {fresh:X16}");
+                    m_foldSegmentDigests[segment] = fresh;
+                }
+            }
+        }
+    }
+    private ulong[] m_foldSegmentDigests = [];
+    private long[] m_foldSegmentEpochs = [];
+    private bool[] m_foldSegmentMoved = [];
+    private bool[] m_foldPresentBefore = [];
+    private ulong m_foldSegmentSampleCursor;
     // One slot's digest, encoded from its sections: the holders' digests, the memo's, and the rest afresh.
     private ulong SlotDigest(Entry entry, WorldBody body, int index, bool recompute, WorldContinuationFoldWork work, WireWriter writer) {
         var held = (recompute ? 0U : body.HeldDigests(digests: work.HeldDigests, work: work.Held, writer: writer));
@@ -119,6 +172,10 @@ public sealed partial class WorldPopulation {
     // (WorldIdentity.ProjectionRevision): a parked or idle profiled body encodes no profile that stands. A recompute, and
     // the checked fold's sample of one slot a fold, take it afresh.
     private ulong? ProfileDigest(WorldBody body, int index, bool recompute, WorldContinuationFoldWork work, WireWriter writer) {
+        if (m_slotNotes.Checked && ((body.Profile is not null) != m_profiledSlots.Contains(item: index))) {
+            m_slotNotes.ReportStale(fault: $"slot {index}: the profiled-slot set disagrees with the body's profile, so a profile changed without its door");
+        }
+        if (!recompute && !m_profiledSlots.Contains(item: index)) { return null; }
         if (body.Profile is not { } identity) { return null; }
         if (m_profileDigests.Length != Capacity) {
             m_profileDigests = new ulong[Capacity];
@@ -145,6 +202,12 @@ public sealed partial class WorldPopulation {
             m_profileDigestIdentities[index] = identity;
         }
         return digest;
+    }
+    // The slots whose body is seated on a profile, kept by WorldBody.Profile's door and the body's population binding:
+    // the continuation fold reads a profile digest for these slots alone.
+    private readonly HashSet<int> m_profiledSlots = [];
+    internal void ProfileChanged(int index, bool profiled) {
+        if (profiled) { _ = m_profiledSlots.Add(item: index); } else { _ = m_profiledSlots.Remove(item: index); }
     }
     private ulong[] m_profileDigests = [];
     private long[] m_profileDigestRevisions = [];
@@ -454,7 +517,7 @@ public sealed partial class WorldPopulation {
             Waypoint: entry.NavigationState.Waypoint
         );
 
-        var path = entry.NavigationState.Path.AsMemory(length: entry.NavigationState.PathLength, start: 0);
+        var path = new ReadOnlyMemory<int>(array: entry.NavigationState.Path[..entry.NavigationState.PathLength].ToArray());
 
         image.Route = new(Path: (alias ? path : path.ToArray()));
         // Only a parked rigid body or an asleep one compares its observation with the field, to decide whether to wake;
