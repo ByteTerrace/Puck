@@ -33,7 +33,7 @@ namespace Puck.Hosting.Jobs;
 /// channels (<see cref="Submit{TJob}"/>), and the frame loop caps how many workers it takes while the frame thread works
 /// (<see cref="BeginFrameWork"/>). At shutdown the host settles it (<see cref="Settle()"/>) before it disposes what the
 /// jobs' results reach.</para></remarks>
-public sealed partial class JobPool : IDisposable {
+public sealed partial class JobPool : IDisposable, IForkPool {
     /// <summary>The dependency of a pending fork.</summary>
     public static readonly WaitReason JoinWait = new("jobs", "fork partitions");
     private static readonly WaitReason IdleWait = new("jobs", "ready partitions");
@@ -145,6 +145,26 @@ public sealed partial class JobPool : IDisposable {
 
         if (Fork(jobClass, partitions, body, ref fork, WaitDeadline.Synchronous()) == WaitOutcome.DeadlinePassed) {
             JoinReporting(fork: ref fork);
+        }
+    }
+    /// <summary>Runs a fork for code below the host (<see cref="PoolFork"/>), as
+    /// <see cref="Fork(JobClass, int, IJobPartitions)"/> does at the class of the partition or background unit the calling
+    /// thread runs, and at <see cref="JobClass.Bake"/> on a thread that runs neither.</summary>
+    /// <param name="partitions">The partition count; zero or less runs nothing.</param>
+    /// <param name="body">The partitions' work.</param>
+    void IForkPool.Fork(int partitions, IJobPartitions body) => Fork(body: body, jobClass: JobClass.Bake, partitions: partitions);
+    /// <summary>Gets whether a worker waits for work with no wake on its way, so a fork the calling thread opened now
+    /// would have a helper: for a caller in a background unit or on no pool's work, only while the background cap leaves
+    /// a permit, which its partitions take.</summary>
+    public bool HelpersIdle {
+        get {
+            if ((Volatile.Read(location: ref m_idleWorkers) - Volatile.Read(location: ref m_pendingWakes)) <= 0) {
+                return false;
+            }
+
+            var running = (RunningRank - 1);
+
+            return (((running >= 0) && !((JobClass)running).IsBackground()) || (BackgroundRoom() > 0));
         }
     }
     /// <summary>Joins a fork <see cref="Open"/> or a sliced <see cref="Fork(JobClass, int, IJobPartitions, ref ForkOperation, WaitDeadline)"/>
@@ -528,10 +548,14 @@ public sealed partial class JobPool : IDisposable {
     // finds the work: no wake is lost. A signal sent to a worker that found work anyway stays pending and wakes it, or
     // another idle worker, once more. A worker waits through the account (MemoryAccount.WaitIdle), which gives back the
     // free pages its own native heap holds, which no other thread's collection reaches: the work it ran freed its
-    // workspace there.
+    // workspace there. A worker never waits for the account's room (MemoryAccount.NeverWaitOnThisThread): a job's
+    // storage is admitted before it runs (JobAdmission), and a unit waiting for room would hold a worker the work that
+    // gives room back needs. A fork the work opens below the host runs on this pool (PoolFork.WorkFor).
     private void Work(int workerIndex) {
         WorkerOf = this;
         WorkerIndex = workerIndex;
+        PoolFork.WorkFor(pool: this);
+        MemoryAccount.NeverWaitOnThisThread();
 
         var consumer = HostWaits.ClaimConsumer(IdleWait);
 
