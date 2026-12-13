@@ -1,4 +1,5 @@
 using Puck.Abstractions;
+using Puck.Abstractions.Waiting;
 using Puck.Hosting.Jobs;
 using Puck.Transpiler.Lowering;
 using System.Diagnostics;
@@ -6,6 +7,8 @@ using System.Diagnostics;
 namespace Puck.World.Transpiler;
 
 public sealed partial class WorldCompileSession {
+    private static readonly WaitReason KeptTurnWait = new(Subsystem: "compile", WaitsFor: "the kept pack writer's turn");
+    private static readonly WaitReason KeptDrainWait = new(Subsystem: "compile", WaitsFor: "the kept pack writes to drain");
     private static readonly object KeptGate = new();
     private static readonly AsyncLocal<bool> InsideKeptCompile = new();
     private static readonly Queue<KeptPublication> PendingKept = new();
@@ -33,7 +36,11 @@ public sealed partial class WorldCompileSession {
             try {
                 while (KeptWriting || KeptDraining || KeptAtCapacity) {
                     StartKeptWrite();
-                    Monitor.Wait(obj: KeptGate);
+                    // The compile cannot start until the writer's turn ends, which nothing abandons: each synchronous
+                    // round it outlasts is named, and it waits on.
+                    if (HostWaits.OnCondition(deadline: WaitDeadline.Synchronous(), monitor: KeptGate, reason: in KeptTurnWait) == WaitOutcome.DeadlinePassed) {
+                        NameStalledKeptWait(reason: in KeptTurnWait);
+                    }
                 }
                 ActiveKeptCompiles++;
             } finally {
@@ -118,11 +125,18 @@ public sealed partial class WorldCompileSession {
         }
     }
 
+    // Names a kept-write wait that has outlasted another synchronous budget; the wait goes on.
+    private static void NameStalledKeptWait(in WaitReason reason) =>
+        EngineDiagnostics.For(source: "Puck.World.Transpiler")?.WriteLine(value: $"[{reason.Subsystem}: a wait has stood {WaitDeadline.SynchronousBudget.TotalSeconds:0} s more for {reason.WaitsFor}; waiting on]");
     private static void DrainKeptWrites() {
         lock (KeptGate) {
             KeptDraining = true;
             StartKeptWrite();
-            while (KeptWriting || (PendingKept.Count != 0)) { Monitor.Wait(obj: KeptGate); }
+            while (KeptWriting || (PendingKept.Count != 0)) {
+                if (HostWaits.OnCondition(deadline: WaitDeadline.Synchronous(), monitor: KeptGate, reason: in KeptDrainWait) == WaitOutcome.DeadlinePassed) {
+                    NameStalledKeptWait(reason: in KeptDrainWait);
+                }
+            }
             KeptDraining = false;
             Monitor.PulseAll(obj: KeptGate);
         }

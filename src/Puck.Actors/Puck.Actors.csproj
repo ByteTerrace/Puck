@@ -6,6 +6,7 @@
         <Nullable>enable</Nullable>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Composition roots</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
         <PuckProvider>Azure</PuckProvider>
         <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
         <RootNamespace>Puck.Actors</RootNamespace>

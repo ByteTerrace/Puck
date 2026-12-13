@@ -277,8 +277,8 @@ public sealed class DefaultUserProvisioningService(
             ensureEcdsa
         );
 
-        var ecdhKey = ensureEcdh.Result;
-        var ecdsaKey = ensureEcdsa.Result;
+        var ecdhKey = await ensureEcdh;
+        var ecdsaKey = await ensureEcdsa;
 
         return new() {
             ["encryption"] = new JsonObject {
