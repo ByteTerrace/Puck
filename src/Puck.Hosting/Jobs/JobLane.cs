@@ -19,6 +19,9 @@ public interface IJobLaneUnit {
 /// runs it, and the owner collects it (<see cref="Collect(in WaitReason, WaitDeadline)"/>, or
 /// <see cref="Collect(in WaitReason)"/> when it cannot go on without it) before it posts the next. Nothing queues: a lane holds
 /// at most one unit, so what the unit reads and writes is the owner's to arrange around that one hand-off.
+/// <para>A lane is a dedicated thread's: the simulation step's (<c>WorldStepThread</c>), which works beside the pool rather
+/// than on it. Work the frame offloads and joins later runs on the pool instead, as a fork of one partition at the frame's
+/// class (<see cref="JobPool.Open"/>).</para>
 /// <para>
 /// The unit runs in the execution context its owner posted it from, so every ambient value that flows with a logical
 /// call (an <see cref="AsyncLocal{T}"/>) reads on the lane's thread as it did on the owner's. State bound to the

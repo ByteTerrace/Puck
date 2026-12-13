@@ -654,10 +654,10 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         // sight woke ahead of a window onto it) is staged only as the minimum, so its bake and lighting bind their work.
         if (m_host is { IsReleased: false, OwesPreparation: true } owed) { m_minimumServed.Add(item: owed); }
         // The host's pack needs nothing the readers' rounds resolve: its screens' sources were published before the frame
-        // and its views were filmed with its capture. So it begins here and runs on its lane beside the rounds, and the
-        // frame's pack (ReadsPrepared) joins it.
+        // and its views were filmed with its capture. So it begins here and runs as the frame's offload on a worker beside
+        // the rounds, and the frame's pack (ReadsPrepared) joins it.
         if ((jobs is { Serial: false }) && (m_host is { IsReleased: false } packed) && packed.BeginPack(context: in context, jobs: jobs)) {
-            _ = packed.PackAhead();
+            _ = packed.PackAhead(jobs: jobs);
         }
     }
 

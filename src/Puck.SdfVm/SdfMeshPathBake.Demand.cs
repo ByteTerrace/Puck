@@ -2,7 +2,6 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Memory;
-using Puck.Abstractions.Waiting;
 using Puck.Hosting;
 using Puck.Hosting.Jobs;
 using Puck.SignedDistance;
@@ -119,8 +118,9 @@ public sealed partial class SdfMeshPathBake {
 
     private readonly record struct CopyPose(Matrix4x4 Matrix, int FrameSlot);
 
-    // The measure's lane, which runs one measure beside the rest of the frame (DemandMeasure.Post), whether a measure is
-    // posted and not yet joined, and the gate both of those move under, which any thread may take to join.
+    // The measure's offload, which runs one measure beside the rest of the frame on a worker of the bake's pool, at the
+    // frame's class (DemandMeasure.Post), whether a measure is posted and not yet joined, and the gate both of those move
+    // under, which any thread may take to join.
     //
     // Invariant: while a measure is posted, nothing but the measure reads or writes the demand watch's state (the groups'
     // DemandPixel, Watch and demand marks, the attention list and the queues, and the
@@ -148,16 +148,17 @@ public sealed partial class SdfMeshPathBake {
     }
 
     [Puck.Abstractions.CodeIdentityBoundary]
-    private sealed class DemandMeasure(SdfMeshPathBake owner, Action<DemandMeasure> bind, Action<bool> freeze) : IJobLaneUnit {
+    private sealed class DemandMeasure(SdfMeshPathBake owner, Action<DemandMeasure> bind, Action<bool> freeze) : Puck.Abstractions.Jobs.IJobPartitions {
         private readonly Lock m_gate = new();
-        private JobLane? m_lane;
+        // The pool the posted measure runs on, and its offload: a fork of one partition at the frame's class, which a
+        // worker takes before any background unit and the join takes itself when no worker has (JobPool.Open).
+        private JobPool? m_pool;
+        private JobPool.ForkOperation m_fork;
         private bool m_posted;
         private bool m_retired;
         [ThreadStatic] private static bool ThreadMeasuring;
 
-        private static readonly WaitReason MeasureWait = new(Subsystem: "sdf.bake", WaitsFor: "the demand measure");
-
-        public void Run() {
+        public void Run(int partition) {
             ThreadMeasuring = true;
             try {
                 owner.MeasureDemands();
@@ -166,13 +167,14 @@ public sealed partial class SdfMeshPathBake {
 
         public bool Running {
             get {
-                lock (m_gate) { return m_posted && !m_lane!.Ready; }
+                lock (m_gate) { return m_posted && !m_pool!.HasRun(fork: in m_fork); }
             }
         }
 
-        // Hands the frame's demand measure to the measure lane once the frame's tier decision has read the one before; it
-        // runs while the frame is dressed, packed and recorded, and the next PrepareFrame joins it. A retired bake measures
-        // on the caller's thread. Under the gate, on the frame's thread.
+        // Hands the frame's demand measure to the bake's pool once the frame's tier decision has read the one before: an
+        // offload at the frame's class, which runs while the frame is dressed, packed and recorded, and which the next
+        // PrepareFrame joins. A serial pool, or one whose frame forks hold every slot, measures here. A retired bake
+        // measures on the caller's thread. Under the gate, on the frame's thread.
         public void Post() {
             lock (m_gate) {
                 if (m_posted) { throw new InvalidOperationException(message: "A demand measure is posted already; PrepareFrame joins it before posting the next."); }
@@ -181,20 +183,28 @@ public sealed partial class SdfMeshPathBake {
                     owner.MeasureDemands();
                     return;
                 }
-                m_lane ??= new JobLane(name: ("Puck demand measure: " + owner.Residency), threadClass: JobPool.WorkerClass);
-                m_lane.Post(unit: this);
+                m_pool = owner.Jobs;
                 m_posted = true;
                 freeze(true);
+                try {
+                    m_pool.Open(body: this, fork: ref m_fork, jobClass: JobClass.Frame, partitions: 1);
+                } catch {
+                    // A measure run here that threw is joined at once: the throw reaches the caller.
+                    m_posted = false;
+                    m_fork = default;
+                    freeze(false);
+                    throw;
+                }
             }
         }
-        // Waits for the posted demand measure, if any, and takes it: what it read may change and what it wrote may be read
-        // once this returns. Rethrows what the measure threw. Any thread.
+        // Joins the posted demand measure, if any, and takes it: what it read may change and what it wrote may be read
+        // once this returns. A measure no worker has started runs here. Rethrows what the measure threw. Any thread.
         public void JoinMeasure() {
             lock (m_gate) {
                 if (!m_posted) { return; }
 
-                var lane = m_lane!;
-                var waits = !lane.Ready;
+                var pool = m_pool!;
+                var waits = !pool.HasRun(fork: in m_fork);
 
                 if (waits) { SdfResidencyWork.ProcessWork.Count(kind: SdfResidencyWork.DemandJoinWaits); }
                 try {
@@ -202,35 +212,32 @@ public sealed partial class SdfMeshPathBake {
                     using var work = (waits ? HostFrameWork.Measure(HostFrameWorkPart.DemandWait) : default);
 
                     // The measure reads the frozen groups, so the door returns only once it has finished.
-                    lane.Collect(reason: in MeasureWait);
+                    pool.Join(fork: ref m_fork);
                 } finally {
-                    // A measure that threw is collected too: the lane is free, and the throw reaches the caller.
-                    if (!lane.InFlight) {
-                        m_posted = false;
-                        freeze(false);
-                    }
+                    // A measure that threw is joined too: the throw reaches the caller.
+                    m_posted = false;
+                    m_fork = default;
+                    freeze(false);
                 }
             }
         }
         // Whether no measure is posted, collecting a posted one that has finished; false, waiting for nothing, while one still
-        // runs. Any thread.
+        // runs or no worker has taken it. Any thread.
         public bool MeasureCollected() {
             lock (m_gate) {
                 if (!m_posted) { return true; }
-                if (!m_lane!.Ready) { return false; }
+                if (!m_pool!.HasRun(fork: in m_fork)) { return false; }
             }
             JoinMeasure();
             return true;
         }
-        // Joins the measure and stops its lane for a bake retired: a frame prepared after measures on its own thread, under
-        // the measure gate (Post), so the watch's native storage is freed under that gate too and a later measure
-        // takes it afresh.
+        // Joins the measure for a bake retired: a frame prepared after measures on its own thread, under the measure gate
+        // (Post), so the watch's native storage is freed under that gate too and a later measure takes it afresh.
         public void Retire() {
             JoinMeasure();
             lock (m_gate) {
                 m_retired = true;
-                m_lane?.Dispose();
-                m_lane = null;
+                m_pool = null;
                 owner.m_readings.Free();
                 owner.m_frustums.Clear();
             }
@@ -388,7 +395,7 @@ public sealed partial class SdfMeshPathBake {
     }
 
     // Measures again the groups whose demand may have moved since the frame before, as the header says, from the inputs
-    // the frame copied into the bake's own (CopyFrameInputs). On the measure's lane, outside the gate (DemandMeasure.Post).
+    // the frame copied into the bake's own (CopyFrameInputs). On the measure's offload, outside the gate (DemandMeasure.Post).
     private void MeasureDemands() {
         var clocks = Clocks();
         var bias = Volatile.Read(location: ref m_bias);
