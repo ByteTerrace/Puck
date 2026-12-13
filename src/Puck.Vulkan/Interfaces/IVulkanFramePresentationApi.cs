@@ -38,5 +38,8 @@ public interface IVulkanFramePresentationApi {
     /// <param name="presentId">The present id (from a prior present's <c>VkPresentIdKHR</c>) to wait for.</param>
     /// <param name="timeoutNanoseconds">A bound, in nanoseconds, so a missed present can never hang the caller.</param>
     /// <returns><see cref="VkResult.Success"/> when the present was confirmed; <see cref="VkResult.Timeout"/> or a swapchain status code otherwise.</returns>
+    /// <remarks>The binding of <c>vkWaitForPresentKHR</c>: only the wait door's slices call it with a timeout other than
+    /// zero.</remarks>
+    [WaitBinding]
     VkResult WaitForPresent(VulkanDeviceCommands device, nint swapchainHandle, ulong presentId, ulong timeoutNanoseconds);
 }

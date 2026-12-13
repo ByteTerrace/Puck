@@ -6,6 +6,7 @@
         <PackageTags>com;d3d12;directx;dxgi;gpu</PackageTags>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Backends</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
     </PropertyGroup>
     <PropertyGroup>
         <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>

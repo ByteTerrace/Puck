@@ -35,11 +35,15 @@ public interface IVulkanFramePresenter {
     bool TryGetPresentTiming(out uint presentCount, out long presentTimestampTicks);
     /// <summary>Blocks, through <c>vkWaitForPresentKHR</c>, until at most one present to <paramref name="swapchain"/>
     /// still waits for the display: until the present before the last is visible, or a bound a stalled display cannot
-    /// exceed has passed.</summary>
+    /// exceed has passed. The wait is the host's pacer wait, through the wait door
+    /// (<see cref="Abstractions.Waiting.HostWaits.PaceOn{TSlices}"/>): it services the calling thread's registered work
+    /// within <paramref name="serviceFor"/>.</summary>
     /// <param name="logicalDevice">The logical device the swapchain belongs to.</param>
     /// <param name="swapchain">The swapchain presented to.</param>
+    /// <param name="serviceFor">The time within which the wait may run the calling thread's registered work; zero or
+    /// less runs none.</param>
     /// <returns><see langword="true"/> when that present is visible; <see langword="false"/> when present wait is
     /// unsupported, fewer than two presents reached the swapchain, nothing was presented since the last wait, or the
     /// wait did not succeed.</returns>
-    bool TryWaitForPresentQueue(VulkanLogicalDevice logicalDevice, VulkanSwapchain swapchain);
+    bool TryWaitForPresentQueue(VulkanLogicalDevice logicalDevice, VulkanSwapchain swapchain, TimeSpan serviceFor);
 }

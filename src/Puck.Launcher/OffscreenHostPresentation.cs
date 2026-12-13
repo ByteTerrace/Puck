@@ -209,13 +209,10 @@ public sealed class OffscreenHostPresentation {
                     // Before the render root and the device go: every background job is cancelled, the job pool runs to
                     // quiescence, and every result channel is drained on this, the frame thread.
                     ("settle jobs", loop.SettleJobs),
-                    ("drain device", () => {
-                        if (m_rootHostContext.TryResolveCapability<IGpuDeviceContext>(capability: out var deviceContext)) {
-                            deviceContext.WaitIdle();
-                        }
-                    }
-                ),
-                    ("dispose render root", m_root.Dispose),
+                    // Bounded by the teardown's deadline (GpuTeardown): a device neither drained nor proven lost by then
+                    // keeps the root with it, unreleased, until the process exits.
+                    ("drain device", () => _ = LauncherHostRun.DrainDevice(rootHostContext: m_rootHostContext)),
+                    ("dispose render root", () => LauncherHostRun.ReleaseUnlessKept(closure: m_root, owner: "the render root", release: m_root.Dispose, rootHostContext: m_rootHostContext)),
                     ("drain device retirement", () => LauncherHostRun.DrainRetirement(rootHostContext: m_rootHostContext))
                 );
             } finally {

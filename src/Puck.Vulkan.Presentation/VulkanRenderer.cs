@@ -370,7 +370,15 @@ public sealed class VulkanRenderer(
             m_needsRecreate = false;
         }
     }
+    /// <inheritdoc/>
+    /// <remarks>The release follows a teardown drain (<see cref="GpuTeardown"/>): a device drained or proven lost is
+    /// destroyed with its chain; one neither by the teardown's deadline is kept, with everything on it, until the process
+    /// exits, since its queued work may still read it.</remarks>
     public void Dispose() {
+        if (GpuTeardown.Drain(device: this) == GpuTeardownOutcome.Kept) {
+            return;
+        }
+
         DisposePresentationResources();
         DisposeDeviceChain();
     }
@@ -531,15 +539,18 @@ public sealed class VulkanRenderer(
             presentTimestampTicks: out presentTimestampTicks
         );
     /// <summary>Blocks until at most one present still waits for the display, when the swapchain presents FIFO and the
-    /// device supports <c>VK_KHR_present_wait</c>: the wait the host paces off.</summary>
+    /// device supports <c>VK_KHR_present_wait</c>: the wait the host paces off, which services the calling thread's
+    /// registered work within <paramref name="serviceFor"/> (<see cref="Abstractions.Waiting.HostWaits.PaceOn{TSlices}"/>).</summary>
+    /// <param name="serviceFor">The time within which the wait may run the calling thread's registered work.</param>
     /// <returns><see langword="true"/> when the present before the last is visible; <see langword="false"/> when no
     /// swapchain exists, it does not present FIFO, present wait is unsupported, fewer than two presents reached it,
     /// nothing was presented since the last wait, or the bounded wait did not succeed.</returns>
-    public bool TryWaitForPresentQueue() =>
+    public bool TryWaitForPresentQueue(TimeSpan serviceFor) =>
         ((m_device is not null) &&
         (m_swapchain is { PresentMode: VulkanPresentMode.Fifo }) &&
         framePresenter.TryWaitForPresentQueue(
             logicalDevice: m_device,
+            serviceFor: serviceFor,
             swapchain: m_swapchain
         ));
     /// <summary>The frame-ring gate: blocks until the CURRENT presentation slot's in-flight fence signals — the fence

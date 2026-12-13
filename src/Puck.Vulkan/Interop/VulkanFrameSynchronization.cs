@@ -1,3 +1,4 @@
+using Puck.Abstractions.Waiting;
 using Puck.Vulkan.Bindings;
 using Puck.Vulkan.Interfaces;
 using Puck.Vulkan.Messages;
@@ -117,12 +118,51 @@ public sealed class VulkanFrameSynchronization : IDisposable {
         m_submission = result;
         return result;
     }
-    /// <summary>Waits for an accepted presentation or the initial signaled fence.</summary>
-    /// <param name="timeout">The poll bound in nanoseconds. Omit for the frame-ring wait through <see cref="VulkanFenceWait"/>.</param>
+    /// <summary>Waits for an accepted presentation or the initial signaled fence: the frame-ring wait, however long the
+    /// device takes (<see cref="VulkanFenceWait.Wait"/>).</summary>
     /// <returns><see cref="VkResult.Success"/> if the fence became signaled, <see cref="VkResult.ErrorDeviceLost"/> if the driver reported the device lost, or another error code.</returns>
     /// <exception cref="ObjectDisposedException">The synchronization object has been disposed.</exception>
     /// <exception cref="InvalidOperationException">The presentation has no signal on the queue.</exception>
-    public VkResult WaitForInFlightFence(ulong? timeout = null) {
+    public VkResult WaitForInFlightFence() {
+        ThrowUnlessQueued();
+        return VulkanFenceWait.Wait(
+            api: m_frameSynchronizationApi,
+            device: Device,
+            fenceHandle: m_inFlightFence
+        );
+    }
+    /// <summary>Waits for an accepted presentation or the initial signaled fence until <paramref name="deadline"/>,
+    /// through the wait door (<see cref="VulkanFenceWait.WaitBefore"/>).</summary>
+    /// <param name="deadline">When the wait gives up.</param>
+    /// <returns><see cref="VkResult.Success"/> if the fence became signaled, <see cref="VkResult.Timeout"/> if the
+    /// deadline passed first, <see cref="VkResult.ErrorDeviceLost"/> if the driver reported the device lost, or another
+    /// error code.</returns>
+    /// <exception cref="ObjectDisposedException">The synchronization object has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">The presentation has no signal on the queue.</exception>
+    public VkResult WaitForInFlightFence(WaitDeadline deadline) {
+        ThrowUnlessQueued();
+        return VulkanFenceWait.WaitBefore(
+            api: m_frameSynchronizationApi,
+            deadline: deadline,
+            device: Device,
+            fenceHandle: m_inFlightFence,
+            reason: in InFlightReason
+        );
+    }
+    /// <summary>Reads whether an accepted presentation or the initial signaled fence has signaled, without
+    /// waiting.</summary>
+    /// <returns><see cref="VkResult.Success"/> if the fence is signaled, <see cref="VkResult.Timeout"/> if it is not,
+    /// <see cref="VkResult.ErrorDeviceLost"/> if the driver reported the device lost, or another error code.</returns>
+    /// <exception cref="ObjectDisposedException">The synchronization object has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">The presentation has no signal on the queue.</exception>
+    public VkResult PollInFlightFence() {
+        ThrowUnlessQueued();
+        return m_frameSynchronizationApi.WaitForFence(device: Device, fenceHandle: m_inFlightFence, timeout: 0UL);
+    }
+
+    private static readonly WaitReason InFlightReason = new(Subsystem: "vulkan", WaitsFor: "the presentation frame's fence");
+
+    private void ThrowUnlessQueued() {
         ObjectDisposedException.ThrowIf(
             condition: m_disposed,
             instance: this
@@ -130,13 +170,5 @@ public sealed class VulkanFrameSynchronization : IDisposable {
         if (m_submission != VkResult.Success) {
             throw new InvalidOperationException($"No queued signal for Vulkan presentation fence 0x{m_inFlightFence:X} (submit {m_submission?.ToString() ?? "did not return"}).");
         }
-        if (timeout is { } bound) {
-            return m_frameSynchronizationApi.WaitForFence(device: Device, fenceHandle: m_inFlightFence, timeout: bound);
-        }
-        return VulkanFenceWait.Wait(
-            api: m_frameSynchronizationApi,
-            device: Device,
-            fenceHandle: m_inFlightFence
-        );
     }
 }

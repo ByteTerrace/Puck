@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using Puck.Abstractions.Gpu;
+using Puck.Abstractions.Waiting;
 
 namespace Puck.Hosting;
 
@@ -354,7 +354,8 @@ public sealed class HostFrameWork {
 
     private void SwitchPart(HostFrameWorkPart next) {
         var now = Stopwatch.GetTimestamp();
-        var blocked = GpuFenceBlocking.Blocked;
+        // The time the thread waited for the device (the door's device waits) is the device's, not the part's work.
+        var blocked = HostWaits.DeviceBlocked;
         // A part runs on the thread that switches to it, so this thread's own count is the part's.
         var allocated = GC.GetAllocatedBytesForCurrentThread();
         if (m_part != HostFrameWorkPart.Count) {

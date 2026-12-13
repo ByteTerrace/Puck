@@ -69,7 +69,7 @@ public sealed partial class SdfMeshBakeClosure {
         "Puck.Abstractions.Counting.WorkKind",
         "Puck.Abstractions.Counting.WorkKindRegistry",
         "Puck.Abstractions.Counting.RuntimeEvents",
-        "Puck.Abstractions.Gpu.GpuFenceBlocking",
+        "Puck.Abstractions.Gpu.GpuFenceWait",
         "Puck.Abstractions.Jobs.HostThreads",
         "Puck.Hosting.HostFrameWork",
         "Puck.Hosting.Jobs.IJobLaneUnit",

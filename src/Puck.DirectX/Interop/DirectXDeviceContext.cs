@@ -977,29 +977,49 @@ public sealed unsafe class DirectXDeviceContext : IDirectXDeviceContext, IGpuDev
             DisposeDevice();
         }
     }
+    // Signals the idle fence behind the queue's work and waits for it, a removal throwing DeviceLostException: the
+    // disposal's drain, which a teardown bounds (DisposeDevice).
+    private void SignalIdleAndWait() =>
+        DirectXCommandCalls.SignalAndWait(
+            calls: new DirectXDeviceCommandCalls(device: ((ID3D12Device*)m_device!.Handle)),
+            fence: ((ID3D12Fence*)m_idleFence),
+            fenceEvent: m_idleFenceEvent,
+            fenceValue: ref m_idleFenceValue,
+            queue: ((ID3D12CommandQueue*)m_commandQueue)
+        );
     // Disposal's work, under m_createGate.
     // The objects owners retired to the device are disposed once the queue is idle and before the device is released, so
-    // no owner's teardown order can leave a retired object holding the device's memory past it.
+    // no owner's teardown order can leave a retired object holding the device's memory past it. The drain is a teardown's
+    // (GpuTeardown): a queue drained, or a device proven removed, lets everything go; a device neither by the teardown's
+    // deadline (or one a host's teardown kept already) is kept, with every object on it, until the process exits, since
+    // its queued work may still read them.
     private void DisposeDevice() {
+        var kept = false;
+
         try {
             if (
                 (0 != m_commandQueue) &&
                 (0 != m_idleFence)
             ) {
-                _ = DirectXCommandCalls.Drain(
-                    calls: new DirectXDeviceCommandCalls(device: ((ID3D12Device*)m_device!.Handle)),
-                    fence: ((ID3D12Fence*)m_idleFence),
-                    fenceEvent: m_idleFenceEvent,
-                    fenceValue: ref m_idleFenceValue,
-                    queue: ((ID3D12CommandQueue*)m_commandQueue)
-                );
-                Services.Retirement.Drain();
-                DrainDebugMessages();
+                kept = (GpuTeardown.Drain(
+                    closure: this,
+                    deadline: WaitDeadline.Synchronous(budget: GpuTeardown.Deadline),
+                    drain: static context => context.SignalIdleAndWait(),
+                    owner: "the Direct3D 12 device"
+                ) == GpuTeardownOutcome.Kept);
+                if (!kept) {
+                    Services.Retirement.Drain();
+                    DrainDebugMessages();
+                }
             }
         } finally {
-            ReportRemoval();
+            if (!kept) {
+                ReportRemoval();
+            }
             m_disposed = true;
-            ReleaseDeviceObjects(reportLive: true);
+            if (!kept) {
+                ReleaseDeviceObjects(reportLive: true);
+            }
         }
     }
 }

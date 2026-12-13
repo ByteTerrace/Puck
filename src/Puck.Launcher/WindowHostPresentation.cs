@@ -783,19 +783,18 @@ public sealed class WindowHostPresentation {
                     // The loop's final Present submitted GPU work that the NEXT frame's BeginFrame would normally
                     // wait on — but there is no next frame. Drain the device here so node/presenter teardown below
                     // can't destroy resources still referenced by that last in-flight frame. A presenter that never
-                    // activated submitted nothing, so there is nothing to drain.
+                    // activated submitted nothing, so there is nothing to drain. The drain is bounded by the teardown's
+                    // deadline (GpuTeardown): a device neither drained nor proven lost by then keeps the root and the
+                    // presenter with it, unreleased, until the process exits.
                     ("drain device", () => {
-                        if (
-                            activated &&
-                            m_rootHostContext.TryResolveCapability<IGpuDeviceContext>(capability: out var deviceContext)
-                        ) {
-                            deviceContext.WaitIdle();
+                        if (activated) {
+                            _ = LauncherHostRun.DrainDevice(rootHostContext: m_rootHostContext);
                         }
                     }
                 ),
-                    ("dispose render root", m_root.Dispose),
+                    ("dispose render root", () => LauncherHostRun.ReleaseUnlessKept(closure: m_root, owner: "the render root", release: m_root.Dispose, rootHostContext: m_rootHostContext)),
                     ("drain device retirement", () => LauncherHostRun.DrainRetirement(rootHostContext: m_rootHostContext)),
-                    ("dispose presenter", m_presenter.Dispose)
+                    ("dispose presenter", () => LauncherHostRun.ReleaseUnlessKept(closure: m_presenter, owner: "the presenter", release: m_presenter.Dispose, rootHostContext: m_rootHostContext))
                 );
             }
         } finally {

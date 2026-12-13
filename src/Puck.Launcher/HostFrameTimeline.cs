@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
 using Puck.Abstractions.Counting;
-using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
 using Puck.Abstractions.Waiting;
 using Puck.Hosting;
@@ -66,7 +65,7 @@ public sealed class HostFrameTimeline {
     private readonly long[] m_produceBlocked = new long[Capacity];
     // Every fence wait outside the pacer's wait (HostFrameSample.Blocked), which an iteration's work leaves out.
     private readonly long[] m_blocked = new long[Capacity];
-    // Where the iteration's longest fence wait of 20 ms or more blocked (GpuFenceBlocking.TakeLongest), or null.
+    // Where the iteration's longest device wait of 20 ms or more blocked (HostWaits.TakeLongestDeviceWait), or null.
     private readonly string?[] m_fenceSites = new string?[Capacity];
     // The memory service's parts each iteration's start ran (NoteMemoryService), in the timeline's ticks.
     private readonly DeviceMemoryService[] m_memory = new DeviceMemoryService[Capacity];
@@ -149,11 +148,11 @@ public sealed class HostFrameTimeline {
     internal HostFrameWork FrameWork { get; } = new();
 
     // The render root's frame, measured as the frame's own part (HostFrameWorkPart.Frame) beneath which every named part
-    // of produce takes its share; the call's span, fence waits and bytes are kept so the produce phase's mark charges what
+    // of produce takes its share; the call's span, device waits and bytes are kept so the produce phase's mark charges what
     // the host did around it to HostFrameWorkPart.Host.
     internal RootFrame Produce(IRenderRoot root, in FrameContext context) {
         var entered = Time.GetTimestamp();
-        var blocked = GpuFenceBlocking.Blocked;
+        var blocked = HostWaits.DeviceBlocked;
         var allocated = GC.GetAllocatedBytesForCurrentThread();
 
         try {
@@ -163,7 +162,7 @@ public sealed class HostFrameTimeline {
             return root.ProduceFrame(context: in context);
         } finally {
             m_openRootTicks += (Time.GetTimestamp() - entered);
-            m_openRootBlocked += (GpuFenceBlocking.Blocked - blocked);
+            m_openRootBlocked += (HostWaits.DeviceBlocked - blocked);
             m_openRootBytes += (GC.GetAllocatedBytesForCurrentThread() - allocated);
         }
     }
@@ -235,7 +234,7 @@ public sealed class HostFrameTimeline {
             m_threadAllocated[slot] = (threadAllocated - m_threadAllocatedStart);
             m_produceBlocked[slot] = m_openProduceBlocked;
             m_blocked[slot] = m_openBlocked;
-            m_fenceSites[slot] = GpuFenceBlocking.TakeLongest().Site;
+            m_fenceSites[slot] = HostWaits.TakeLongestDeviceWait().Site;
             m_memory[slot] = m_openMemory;
             m_workParts[slot] = FrameWork.Times;
             m_captures[slot] = FrameWork.Captures;
@@ -308,19 +307,20 @@ public sealed class HostFrameTimeline {
         m_gen2 = gen2;
         m_allocatedStart = allocated;
         m_threadAllocatedStart = threadAllocated;
-        m_blockedAtMark = GpuFenceBlocking.Blocked;
-        _ = GpuFenceBlocking.TakeLongest();
+        m_blockedAtMark = HostWaits.DeviceBlocked;
+        _ = HostWaits.TakeLongestDeviceWait();
         m_servicedStart = HostWaits.ServicedTicks;
     }
     /// <summary>Charges the time since the previous mark to <paramref name="phase"/>, and the part of it the thread spent
-    /// blocked on submission fences (<see cref="GpuFenceBlocking"/>) to the iteration's blocked time, outside the pacer's
-    /// wait, and to <see cref="HostFramePhase.Produce"/>'s own. A produce phase's share outside the render root's frame
-    /// (the host's own work around it, less its fence waits) is charged to <see cref="HostFrameWorkPart.Host"/>, so the
-    /// produce parts sum to the phase less its fence waits. Marks run on the thread whose iteration this is.</summary>
+    /// blocked waiting for the device (the wait door's device waits, <see cref="HostWaits.DeviceBlocked"/>: every GPU
+    /// fence wait, the presentation ring's included) to the iteration's blocked time, outside the pacer's wait, and to
+    /// <see cref="HostFramePhase.Produce"/>'s own. A produce phase's share outside the render root's frame (the host's own
+    /// work around it, less its device waits) is charged to <see cref="HostFrameWorkPart.Host"/>, so the produce parts
+    /// sum to the phase less its device waits. Marks run on the thread whose iteration this is.</summary>
     /// <param name="phase">The phase that just ran.</param>
     public void Mark(HostFramePhase phase) {
         var now = Time.GetTimestamp();
-        var blocked = GpuFenceBlocking.Blocked;
+        var blocked = HostWaits.DeviceBlocked;
         var allocated = GC.GetAllocatedBytesForCurrentThread();
         var span = (now - m_phaseStart);
 

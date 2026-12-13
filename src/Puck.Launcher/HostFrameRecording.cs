@@ -27,10 +27,12 @@ public struct HostFrameSample {
     public long Present;
     /// <summary>The pacer's wait for the next slot.</summary>
     public long Wait;
-    /// <summary>The part of <see cref="Produce"/> the frame thread spent blocked on submission fences.</summary>
+    /// <summary>The part of <see cref="Produce"/> the frame thread spent blocked waiting for the device (GPU fence
+    /// waits).</summary>
     public long ProduceBlocked;
-    /// <summary>The part of the iteration outside the pacer's wait that the frame thread spent blocked on submission
-    /// fences, <see cref="ProduceBlocked"/> included: a GPU-bound frame's wait, whichever phase it lands in.</summary>
+    /// <summary>The part of the iteration outside the pacer's wait that the frame thread spent blocked waiting for the
+    /// device (every GPU fence wait through the wait door, the presentation ring's included), <see cref="ProduceBlocked"/>
+    /// included: a GPU-bound frame's wait, whichever phase it lands in.</summary>
     public long Blocked;
     /// <summary>Exclusive work at the named render and tick boundaries, in stopwatch ticks.</summary>
     public HostFrameWorkTimes Parts;
