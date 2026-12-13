@@ -44,7 +44,9 @@ public sealed class WorldSourceWatch {
     /// <param name="notified">Whether the watch reads its inputs when the host notifies a change in their
     /// directories, as a running World does, or on every poll interval, as a caller that polls right after it writes
     /// a file needs.</param>
-    public WorldSourceWatch(Func<IReadOnlyList<string>> sourcePaths, string catalogFingerprint = "", IMachineValidationCatalog? catalog = null, bool notified = false) {
+    /// <param name="jobs">The pool the watch's stamp reads run on: the host's, or <see langword="null"/> for the process's
+    /// offline pool.</param>
+    public WorldSourceWatch(Func<IReadOnlyList<string>> sourcePaths, string catalogFingerprint = "", IMachineValidationCatalog? catalog = null, bool notified = false, Puck.Hosting.Jobs.JobPool? jobs = null) {
         ArgumentNullException.ThrowIfNull(sourcePaths);
         m_sourcePaths = sourcePaths;
         m_catalogFingerprint = catalogFingerprint;
@@ -52,6 +54,7 @@ public sealed class WorldSourceWatch {
         m_watch = new CompileInputWatch(
             countContent: static () => WorldBootWork.Count(WorldBootWork.WatchContentReads),
             countStamp: static () => WorldBootWork.Count(WorldBootWork.WatchStampReads),
+            jobs: jobs,
             notified: notified
         );
     }

@@ -120,7 +120,7 @@ public static class ShadeCompileCommand {
                     async Task<(ShaderOutputPlan Plan, ShaderOutputResult Result)> Run(int index) {
                         var item = plans[index];
                         Console.WriteLine($"compile-start program={UnitOf(index)} kernel={SdfKernelSet.StemOf(item.Kernel)} key={item.Plan.Key}");
-                        var output = await ShaderCompileTurns.CompileAsync(compiler, item.Plan, cancellationToken);
+                        var output = await compiler.CompileOutputAsync(item.Plan, cancellationToken);
                         Console.WriteLine($"compile-end program={UnitOf(index)} kernel={SdfKernelSet.StemOf(item.Kernel)} seconds={output.Elapsed.TotalSeconds:F3} dxc={output.Compiled} bytes={output.Bytecode?.Length ?? 0}");
                         return (item.Plan, output);
                     }

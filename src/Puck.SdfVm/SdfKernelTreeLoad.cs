@@ -8,21 +8,26 @@ namespace Puck.SdfVm;
 /// A reload's read of a kernel tree, delivered kernel by kernel: each kernel the tree carries as bytecode
 /// (<c>{stem}.comp</c> plus the backend's extension) is ready at once, and each it carries as source
 /// (<c>{stem}.comp.hlsl</c>, named by <see cref="SdfKernelSet.StemOf"/>, which wins over bytecode beside it) compiles to
-/// the running backend's target alone. Compiles run at most one per processor, shortest recorded compile first, so the
-/// kernels that compile quickly are ready while the heavy ones still compile, and a reload installs each batch as it
-/// arrives (<see cref="TakeReady"/>). An unchanged source is a cache hit in the compiler's cache.
+/// the running backend's target alone. The load runs on its compiler's pool (<see cref="ShaderCompiler.Jobs"/>): one
+/// <see cref="Puck.Hosting.Jobs.JobClass.Bake"/> job reads and plans the carried sources, then submits each compile as a
+/// job of its own (<see cref="ShaderCompiler.CompileOutputAsync"/>), shortest recorded compile first, so the pool's
+/// workers bound how many compile at once, the kernels that compile quickly are ready while the heavy ones still
+/// compile, and a reload installs each batch as it arrives (<see cref="TakeReady"/>). An unchanged source is a cache hit
+/// in the compiler's cache.
 /// </summary>
 public sealed class SdfKernelTreeLoad : IDisposable {
     // The finished compile's result: the build's value is only that it finished.
     private static readonly object Finished = new();
 
-    private readonly BackgroundBuild<object> m_build = new();
+    private readonly BackgroundBuild<object> m_build;
     private readonly ConcurrentQueue<(SdfKernel Kernel, ReadOnlyMemory<byte> Bytecode, SdfKernelSource? Source)> m_ready = new();
     private readonly ConcurrentQueue<string> m_errors = new();
     private string? m_failure;
     private bool m_settled;
 
     private SdfKernelTreeLoad(ShaderTarget target, string directory, ShaderCompiler compiler) {
+        m_build = new BackgroundBuild<object>(jobs: compiler.Jobs);
+
         var bytecodeExtension = target.FileExtension();
         var sources = new List<(SdfKernel Kernel, string Path)>();
 
@@ -59,16 +64,12 @@ public sealed class SdfKernelTreeLoad : IDisposable {
         }
 
         SdfKernelSet.LoadWork.Count(kind: SdfKernelSet.Loads);
-        m_build.Start(build: new Func<CancellationToken, Task<object>>(async cancellationToken => {
-            await CompileAsync(
-                cancellationToken: cancellationToken,
-                compiler: compiler,
-                sources: sources,
-                target: target
-            ).ConfigureAwait(continueOnCapturedContext: false);
-
-            return Finished;
-        }));
+        m_build.Start(build: new Func<CancellationToken, Task<object>>(cancellationToken => CompileAsync(
+            cancellationToken: cancellationToken,
+            compiler: compiler,
+            sources: sources,
+            target: target
+        )));
     }
 
     /// <summary>Gets whether every carried kernel has been read or compiled, successfully or not; <see langword="false"/>
@@ -153,17 +154,21 @@ public sealed class SdfKernelTreeLoad : IDisposable {
         return true;
     }
 
-    private async Task CompileAsync(IReadOnlyList<(SdfKernel Kernel, string Path)> sources, ShaderTarget target, ShaderCompiler compiler, CancellationToken cancellationToken) {
+    // Reads and plans every carried source in the load's job, then submits each compile as a job of its own, shortest
+    // recorded compile first, and completes once all have: the kernels a compile delivers quickly install while the heavy
+    // ones still run. A plan with no recorded duration (a kernel this cache has never compiled) goes last, as the slowest.
+    private Task<object> CompileAsync(IReadOnlyList<(SdfKernel Kernel, string Path)> sources, ShaderTarget target, ShaderCompiler compiler, CancellationToken cancellationToken) {
         var plans = new List<(SdfKernel Kernel, ShaderOutputPlan Plan)>(capacity: sources.Count);
 
         foreach (var (kernel, path) in sources) {
+            cancellationToken.ThrowIfCancellationRequested();
             try {
                 plans.Add(item: (kernel, compiler.Plan(
                     stage: new ShaderStageSource(
                         EntryPoint: "CSMain",
                         IncludeDirectories: ShaderIncludeDirectories.Of(sourcePath: path),
                         Path: path,
-                        Source: await File.ReadAllTextAsync(path: path, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false),
+                        Source: File.ReadAllText(path: path),
                         Stage: ShaderStage.Compute
                     ),
                     target: target
@@ -173,32 +178,38 @@ public sealed class SdfKernelTreeLoad : IDisposable {
             }
         }
 
-        // Shortest first: the kernels a compile delivers quickly install while the heavy ones still run. A plan with no
-        // recorded duration (a kernel this cache has never compiled) goes last, as the slowest.
-        var compiles = plans.OrderBy(keySelector: static plan => (plan.Plan.RecordedDuration ?? TimeSpan.MaxValue)).Select(selector: async plan => {
-                var result = await ShaderCompileTurns.CompileAsync(
-                    compiler: compiler,
-                    cancellationToken: cancellationToken,
-                    plan: plan.Plan
-                ).ConfigureAwait(continueOnCapturedContext: false);
-
-                if (!result.IsSuccess) {
-                    var reported = result.Diagnostics.Where(predicate: static diagnostic => diagnostic.IsError).Select(selector: diagnostic => $"{(diagnostic.Path ?? plan.Plan.Stage.Path)}:{diagnostic.Line}:{diagnostic.Column}: {diagnostic.Message}").ToArray();
-
-                    foreach (var error in ((reported.Length != 0) ? reported : [$"{plan.Plan.Stage.Path}: the compile produced no bytecode"])) {
-                        m_errors.Enqueue(item: error);
-                    }
-
-                    return;
-                }
-
-                SdfKernelSet.LoadWork.Add(
-                    amount: result.Bytecode!.LongLength,
-                    kind: SdfKernelSet.BytecodeBytes
-                );
-                m_ready.Enqueue(item: (plan.Kernel, result.Bytecode, SdfKernelSource.Of(plan: plan.Plan)));
-        }).ToArray();
-
+        return Compiled(compiles: [.. plans.OrderBy(keySelector: static plan => (plan.Plan.RecordedDuration ?? TimeSpan.MaxValue)).Select(selector: plan => CompileOneAsync(
+            cancellationToken: cancellationToken,
+            compiler: compiler,
+            kernel: plan.Kernel,
+            plan: plan.Plan
+        ))]);
+    }
+    private static async Task<object> Compiled(Task[] compiles) {
         await Task.WhenAll(tasks: compiles).ConfigureAwait(continueOnCapturedContext: false);
+
+        return Finished;
+    }
+    private async Task CompileOneAsync(SdfKernel kernel, ShaderOutputPlan plan, ShaderCompiler compiler, CancellationToken cancellationToken) {
+        var result = await compiler.CompileOutputAsync(
+            cancellationToken: cancellationToken,
+            plan: plan
+        ).ConfigureAwait(continueOnCapturedContext: false);
+
+        if (!result.IsSuccess) {
+            var reported = result.Diagnostics.Where(predicate: static diagnostic => diagnostic.IsError).Select(selector: diagnostic => $"{(diagnostic.Path ?? plan.Stage.Path)}:{diagnostic.Line}:{diagnostic.Column}: {diagnostic.Message}").ToArray();
+
+            foreach (var error in ((reported.Length != 0) ? reported : [$"{plan.Stage.Path}: the compile produced no bytecode"])) {
+                m_errors.Enqueue(item: error);
+            }
+
+            return;
+        }
+
+        SdfKernelSet.LoadWork.Add(
+            amount: result.Bytecode!.LongLength,
+            kind: SdfKernelSet.BytecodeBytes
+        );
+        m_ready.Enqueue(item: (kernel, result.Bytecode, SdfKernelSource.Of(plan: plan)));
     }
 }

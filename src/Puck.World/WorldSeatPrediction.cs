@@ -55,13 +55,15 @@ namespace Puck.World;
 /// its render-error easer, or snaps past the world's smoothing bound; both are counted, with the distances by which the
 /// authority's continuation missed the presented body.</para>
 /// <para>Nothing a prediction does reaches an authority or the delivered mirror: its population and arena are its own.
-/// Every member runs on the host pump; a seat's private population alone is built on the thread pool and adopted on the
-/// pump.</para>
+/// Every member runs on the host pump; a seat's private population alone is built as a job on the host's pool and
+/// adopted on the pump.</para>
 /// </remarks>
 /// <param name="client">The presentation client whose seats are predicted.</param>
 /// <param name="packageDocument">Returns the client's own whole copy of the document a documentId names, from the package it
 /// shipped with, or <see langword="null"/> when it holds none; a prediction then builds from the document delivered.</param>
-public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldDefinition?> packageDocument) : IWorldSeatPrediction {
+/// <param name="jobs">The host's pool, which builds a seat's private population as a
+/// <see cref="Puck.Hosting.Jobs.JobClass.Bake"/> job, or <see langword="null"/> for the process's offline pool.</param>
+public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldDefinition?> packageDocument, Puck.Hosting.Jobs.JobPool? jobs = null) : IWorldSeatPrediction {
     /// <summary>The authority ticks a seat's predicted path keeps, oldest dropped first: a continuation further behind the
     /// path's tip than this is replayed from rather than checked against the path.</summary>
     public const int PathTicks = 512;
@@ -822,7 +824,7 @@ public sealed class WorldSeatPrediction(WorldClient client, Func<string?, WorldD
         if (!ReferenceEquals(objA: seat.Building?.For, objB: definition)) {
             seat.Building?.Build.Cancel();
 
-            var build = new BackgroundBuild<WorldPopulation>();
+            var build = new BackgroundBuild<WorldPopulation>(jobs: jobs);
 
             build.Start(build: _ => BuildPopulation(definition: definition));
             seat.Building = (definition, build);

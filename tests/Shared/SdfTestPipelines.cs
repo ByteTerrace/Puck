@@ -35,9 +35,9 @@ internal static class SdfTestPipelines {
     }
     // A composition's pipeline catalog whose region-copy pipelines are created from a one-byte kernel of the caller's
     // choosing (UploadModelGpu.RegionCopyBytecode for a GPU that runs the copies), and whose mesh pass pipelines from
-    // one-byte stages.
-    public static SdfWorldPipelineCatalog Cache(byte regionCopy = 1) {
-        var pipelines = new GpuPassPipelineCache();
+    // one-byte stages. Its builds run on `jobs`, or on the process's offline pool.
+    public static SdfWorldPipelineCatalog Cache(byte regionCopy = 1, Puck.Hosting.Jobs.JobPool? jobs = null) {
+        var pipelines = new GpuPassPipelineCache(jobs: jobs);
 
         return new(
             meshRaster: new SdfMeshRasterPass(

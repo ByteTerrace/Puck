@@ -7,7 +7,7 @@ namespace Puck.Shaders;
 
 // A candidate graph in two halves, the way SdfWorldPipelineSource builds the SDF engine's pipelines. Its pipelines —
 // every pass's compute or graphics pipeline with its shader modules and the render pass it is created for, and the float
-// preview's — are leased from the pass-pipeline cache on the thread pool through BackgroundBuild, which a pass another
+// preview's — are leased from the pass-pipeline cache as a job on the composition's pool through BackgroundBuild, which a pass another
 // node or an earlier install already leases joins without creating anything, so a cold driver cache delays the install
 // instead of freezing the pump. Its resources — images and buffers, the geometry buffer, framebuffers, descriptor pools,
 // sets and samplers, command pools and fences — are allocated on the frame thread when the finished set is taken, and
@@ -62,7 +62,7 @@ public sealed partial class ShaderPipelineRenderNode {
         );
     }
 
-    private readonly BackgroundBuild<GraphBuild> m_build = new();
+    private readonly BackgroundBuild<GraphBuild> m_build;
 
     // The refused candidate: its pipeline, or null for a refused resize of the installed one, and the revisions it was
     // refused under.
@@ -91,7 +91,7 @@ public sealed partial class ShaderPipelineRenderNode {
 
     private long m_buildAdvance = -1;
 
-    /// <summary>Gets whether a candidate's pipelines and shader modules are being built on the thread pool. Frames
+    /// <summary>Gets whether a candidate's pipelines and shader modules are being built on the job pool. Frames
     /// produced meanwhile present the installed graph; the build installs at the first frame boundary after it finishes,
     /// never in the frame that started it, paused or running.</summary>
     public bool IsBuildingCandidate => (m_build.IsPending && !m_build.IsCompleted);
@@ -198,7 +198,7 @@ public sealed partial class ShaderPipelineRenderNode {
     // started. A failed rebuild of the installed pipeline after a device loss rethrows here, on the frame thread, so the
     // loss reaches the host's recovery; the next frame starts a fresh build. A build is never taken in the advance that
     // started it, however fast it finished (a candidate whose every pipeline the pass-pipeline cache already holds
-    // finishes at once), so the frame an install lands in never depends on the thread pool's timing.
+    // finishes at once), so the frame an install lands in never depends on the job pool's timing.
     private void InstallPending() {
         if (m_buildAdvance == m_advances) {
             return;
@@ -543,7 +543,7 @@ public sealed partial class ShaderPipelineRenderNode {
     // Generation is the node's own (ShaderPipelineRenderNode.Generation), which every package context the build makes
     // carries, so what a recorder keeps and completes is the instance's for the generation it was recorded under.
     private sealed record BuildRequest(BuildKey Key, GpuDeviceServices Gpu, IGpuDeviceContext Device, GpuPassPipelineCache Pipelines, bool DirectX, uint InFlight, string Instance, RenderGraphPackageRecorders Packages, int[] Carried, RenderGraphGeneration Generation, int KernelCounterRows = 0, string[]? BoundPorts = null, bool SlotObjects = false, bool GivesWay = false);
-    // The pipeline and module set of one candidate, built on the thread pool. The install takes each object into the
+    // The pipeline and module set of one candidate, built on the job pool. The install takes each object into the
     // runtime graph and clears it here, so disposing a build releases exactly what was never taken.
     private sealed class GraphBuild : IDisposable {
         private GraphBuild(int passCount) =>

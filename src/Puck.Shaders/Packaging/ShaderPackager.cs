@@ -47,6 +47,10 @@ public sealed partial class ShaderPackager {
 
     private readonly ShaderCompiler m_compiler;
     private readonly ShaderSourceLimits m_limits;
+
+    /// <summary>Gets the compiler the packager compiles with, whose pool (<see cref="ShaderCompiler.Jobs"/>) a host that
+    /// loads sources through the packager in the background runs those loads on.</summary>
+    public ShaderCompiler Compiler { get; }
     private readonly ShaderPipelineLoader m_loader;
     private readonly bool m_reflectDxil;
     private readonly Action<string>? m_removingAbandoned;
@@ -68,6 +72,7 @@ public sealed partial class ShaderPackager {
         ArgumentNullException.ThrowIfNull(argument: compiler);
 
         m_compiler = compiler;
+        Compiler = compiler;
         m_limits = (limits ?? ShaderSourceLimits.Default);
         m_loader = new ShaderPipelineLoader(compiler: compiler);
         m_reflectDxil = reflectDxil;

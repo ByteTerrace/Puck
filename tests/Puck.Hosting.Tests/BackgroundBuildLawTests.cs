@@ -5,7 +5,7 @@ namespace Puck.Hosting.Tests;
 public sealed class BackgroundBuildLawTests {
     [Fact]
     public void CancelKeepsACompletedBuildUntilItsCallbacksFinish() {
-        var build = new BackgroundBuild<object>();
+        var build = new BackgroundBuild<object>(jobs: null);
         var candidate = new object();
         using var entered = new ManualResetEventSlim(initialState: false);
         using var release = new ManualResetEventSlim(initialState: false);
@@ -43,7 +43,7 @@ public sealed class BackgroundBuildLawTests {
     }
     [Fact]
     public void CancelAndWaitObservesThrowingCallbacksBeforeDiscarding() => OnOwnerThread(action: () => {
-        var build = new BackgroundBuild<object>();
+        var build = new BackgroundBuild<object>(jobs: null);
         var called = 0;
         var discarded = 0;
 
@@ -64,7 +64,7 @@ public sealed class BackgroundBuildLawTests {
     });
     [Fact]
     public void CancelAndWaitResumesAnAsyncBuildAwayFromTheOwner() => OnOwnerThread(action: () => {
-        var build = new BackgroundBuild<object>();
+        var build = new BackgroundBuild<object>(jobs: null);
         using var entered = new ManualResetEventSlim(initialState: false);
         var pending = new TaskCompletionSource(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
         var resumedOn = 0;

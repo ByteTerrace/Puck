@@ -11,15 +11,17 @@ namespace Puck.Shaders;
 /// <see cref="ShaderPipelineRenderNode"/> installs comes from here — its document passes, its preview, and each
 /// package pass its package builds — and so do each device's region-copy pipeline (<see cref="GpuRegionCopyPass"/>) and
 /// the SDF engine's kernel pipelines, one entry a kernel variant.
-/// It is a <see cref="GpuBuildCache{TKey, T}"/>: the first lease on a key builds the pipeline on the thread pool, a
-/// second node or a reinstall of the same graph joins it, and the pipeline is disposed when its last lease is released,
-/// so a reload of a changed shader makes a new entry while the replaced graph's lease keeps the old one until that graph
-/// retires after its submissions.
+/// It is a <see cref="GpuBuildCache{TKey, T}"/>: the first lease on a key builds the pipeline as a
+/// <see cref="Puck.Hosting.Jobs.JobClass.Bake"/> job on the composition's pool (<see cref="Jobs"/>), a second node or a
+/// reinstall of the same graph joins it, and the pipeline is disposed when its last lease is released, so a reload of a
+/// changed shader makes a new entry while the replaced graph's lease keeps the old one until that graph retires after its
+/// submissions.
 /// <para>
-/// At most <see cref="BuildConcurrency"/> of the cache's builds create at once, however many entries are building: a
-/// cold driver cache translating many kernels together keeps a processor for the thread that pumps frames. A build awaits
-/// its turn before its first creation, holding no thread meanwhile, and gives it back after its last, and a canceled
-/// build stops waiting, so a release waits only for the creations already in the driver.
+/// The pool's workers, behind the frame's and the tick's forks and under its cap while the frame works, bound how many of
+/// the cache's builds create at once, however many entries are building: a cold driver cache translating many kernels
+/// together never takes the frame thread's processor or the step thread's. A pipeline's creation is one driver call, so
+/// its job holds its worker for the translation. A build waiting for a worker holds no thread, and a canceled build no
+/// worker has started leaves the queue at once, so a release waits only for the creations already in the driver.
 /// </para>
 /// <para>
 /// The cache counts the shader modules, render passes and pipelines it creates into <see cref="Work"/>, named
@@ -36,27 +38,36 @@ public sealed class GpuPassPipelineCache {
     /// hit takes, shorter than any translation.</summary>
     public const double SlowCreationSeconds = 0.05;
 
-    private readonly GpuBuildCache<GpuPassPipelineKey, GpuPassPipeline> m_entries = new(
-        build: static (request, cancellationToken) => Build(
-            cancellationToken: cancellationToken,
-            device: request.Device,
-            key: request.Key,
-            ledger: request.Ledger
-        ),
-        concurrency: BuildConcurrency,
-        workSourceName: WorkSourceName
-    );
+    private readonly GpuBuildCache<GpuPassPipelineKey, GpuPassPipeline> m_entries;
 
-    /// <summary>Gets the most builds that create at once (<see cref="ShaderCompileTurns.Translations"/>), so the thread that
-    /// pumps frames keeps a processor while the driver translates kernels, and the compile turns leave the rest.</summary>
-    public static int BuildConcurrency => ShaderCompileTurns.Translations;
+    /// <summary>Initializes a new instance of the <see cref="GpuPassPipelineCache"/> class.</summary>
+    /// <param name="jobs">The pool the cache's builds run on: the host's, or <see langword="null"/> for the process's
+    /// offline pool (<see cref="Puck.Hosting.Jobs.JobPool.Offline"/>).</param>
+    public GpuPassPipelineCache(Puck.Hosting.Jobs.JobPool? jobs = null) {
+        Jobs = jobs;
+        m_entries = new(
+            build: static (request, cancellationToken) => Build(
+                cancellationToken: cancellationToken,
+                device: request.Device,
+                key: request.Key,
+                ledger: request.Ledger
+            ),
+            jobs: jobs,
+            workSourceName: WorkSourceName
+        );
+    }
+
+    /// <summary>Gets the pool the cache's builds run on, and the background builds of the composition that leases from it
+    /// (a render node's graph and preview, an SDF residency's pipeline sets), or <see langword="null"/> where the host
+    /// composed none and they run on the process's offline pool.</summary>
+    public Puck.Hosting.Jobs.JobPool? Jobs { get; }
     /// <summary>Gets the number of pipelines a new lease can join, built or building.</summary>
     public int SharedPipelines => m_entries.SharedEntries;
     /// <summary>Gets the shader modules, render passes and pipelines the cache has created, over its whole life.</summary>
     public IWorkCounterSource Work => m_entries.Work;
 
     /// <summary>Takes a lease on <paramref name="key"/>'s pipeline on <paramref name="device"/>, joining the entry
-    /// another holder already leases or starting its build on the thread pool. Safe on any thread.</summary>
+    /// another holder already leases or starting its build as a job on the cache's pool. Safe on any thread.</summary>
     /// <param name="device">The device the pipeline is created on.</param>
     /// <param name="key">The pipeline's key.</param>
     /// <returns>The lease, which the caller releases once nothing it recorded with the pipeline is in flight.</returns>
@@ -70,7 +81,7 @@ public sealed class GpuPassPipelineCache {
     /// <summary>Creates a key's pipeline on a device, on the calling thread: its shader modules, then for a graphics
     /// pipeline its render pass, then the pipeline, each counted into <paramref name="ledger"/>. A device that keeps a
     /// persistent pipeline cache writes it in the background (<see cref="GpuPipelineCacheFile"/>). The cache builds
-    /// through it on the thread pool; a harness that drives an owner directly calls it itself.</summary>
+    /// through it on a pool worker; a harness that drives an owner directly calls it itself.</summary>
     /// <param name="device">The device the pipeline is created on, through its services.</param>
     /// <param name="key">The pipeline's key.</param>
     /// <param name="ledger">The ledger that counts every object created.</param>

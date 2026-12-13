@@ -8,7 +8,7 @@ namespace Puck.Shaders;
 // The preview pass: publishes a selected external image through the display encode's SDR, into an RGBA8 image the node
 // owns.
 public sealed partial class ShaderPipelineRenderNode {
-    private readonly BackgroundBuild<PreviewObjects> m_previewBuild = new();
+    private readonly BackgroundBuild<PreviewObjects> m_previewBuild;
 
     private PreviewRequest? m_previewBuilding;
     private PreviewRequest? m_previewRequest;

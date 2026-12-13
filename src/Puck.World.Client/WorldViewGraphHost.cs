@@ -84,7 +84,9 @@ public sealed partial class WorldViewGraphHost : IRenderGraphPlacements, IDispos
         private double m_clockSeconds;
         private double m_presentedSeconds;
 
-        internal BackgroundBuild<CompileOutcome> Compilation { get; } = new();
+        // The row's compile, a job on the pool its host's compiler runs on, made with the first compile.
+        internal BackgroundBuild<CompileOutcome> Compilation => (m_compilation ??= new BackgroundBuild<CompileOutcome>(jobs: Owner?.Packager.Compiler.Jobs));
+        private BackgroundBuild<CompileOutcome>? m_compilation;
 
         // The graph the runtime was last given for the instance, its inputs as they were bound then.
         internal RenderGraphRuntimeGraph? Installed { get; set; }

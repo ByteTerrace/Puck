@@ -48,7 +48,8 @@ public sealed partial class SdfWorldResidency {
     // interprets while a unit that serves it stands.
     private sealed class ShadeBuild(SdfShadeKernels request, bool boot = false) {
         internal SdfShadeKernels Request = request;
-        internal readonly BackgroundBuild<SdfShadePipelines> Build = new();
+        // Never started until StartShadeBuild, the one door, gives it the build that runs on the composition's pool.
+        internal BackgroundBuild<SdfShadePipelines> Build = new(jobs: null);
         internal SdfShadePipelines? Ready;
         internal string? Error;
         internal bool Started;
@@ -587,6 +588,7 @@ public sealed partial class SdfWorldResidency {
             var request = entry.Request;
             var boot = entry.Boot;
             EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[world.shaders: compiling program={request.Name} target={target} boot={boot} automatic-fallback=interpreted]");
+            entry.Build = new BackgroundBuild<SdfShadePipelines>(jobs: catalog.Jobs);
             entry.Build.Start(async token => {
                 try {
                     return await SdfShadePipelines.BuildAsync(request, catalog.ShadeCompiler, target, catalog.Pipelines, device, boot, token).ConfigureAwait(false);

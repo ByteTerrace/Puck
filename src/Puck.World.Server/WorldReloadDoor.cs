@@ -112,7 +112,7 @@ public sealed class WorldReloadDoor(WorldServer server, IServerLink link, WorldD
             m_ahead = null;
 
             var revision = m_door.m_server.SourceRevision;
-            var build = new BackgroundBuild<WorldReloadCut>();
+            var build = new BackgroundBuild<WorldReloadCut>(jobs: m_door.m_server.Jobs);
 
             build.Start(build: token => m_cut(arg1: revision, arg2: token));
             m_build = build;

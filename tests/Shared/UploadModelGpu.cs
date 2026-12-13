@@ -18,8 +18,8 @@ namespace Puck.Testing;
 /// dispatch must carry exactly the groups the count needs, and nothing pushes constants to the copy. The copy runs when it
 /// is recorded, which is its execution order only when the command buffers are submitted in the order they were recorded,
 /// and does not model concurrent execution. A buffer clear zeroes its bytes, a copy copies them, and a readback reads them. A disposed buffer is forgotten. Everything else is <see cref="FakeGpuDevice"/>.
-/// <para>Shader modules and pipelines are created on the thread pool, several at once
-/// (<c>GpuPassPipelineCache.BuildConcurrency</c>), so handles come from an interlocked counter and the copy kernel is
+/// <para>Shader modules and pipelines are created on the job pool's workers, several at once
+/// (<c>GpuPassPipelineCache.Jobs</c>), so handles come from an interlocked counter and the copy kernel is
 /// identified by the handles of the modules built from its bytecode and the pipelines built from those modules, each a
 /// concurrent set, never by one shared field a concurrent build could overwrite.</para>
 /// </summary>

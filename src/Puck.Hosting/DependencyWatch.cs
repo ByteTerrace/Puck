@@ -1,3 +1,5 @@
+using Puck.Hosting.Jobs;
+
 namespace Puck.Hosting;
 
 /// <summary>Reads dependency stamps when they may have changed and emits one request after their last change has
@@ -6,19 +8,20 @@ namespace Puck.Hosting;
 /// <typeparam name="TStamp">The dependency's comparable observed value.</typeparam>
 /// <remarks>The caller supplies monotonic presentation timestamps; no clock enters simulation state.
 /// Refreshing dependencies preserves retained stamps and pending changes, including edits during a build.
-/// <para>A poll reads the stamps on the shared thread pool (<see cref="BackgroundBuild{T}"/>), never on the owner's
-/// thread, which is the host pump that also steps the simulation and produces frames: a read stats files, and a tree
-/// of a few hundred inputs read every poll interval cost that pump whole milliseconds. Every other member, and the
-/// adoption of a finished read, runs on the owner's thread, so the stamp table has one writer. A read sees the keys
-/// watched when it started; a read finishing after <see cref="Clear"/> is discarded, and its answer for a key since
-/// dropped is ignored. The read function must therefore be safe to call from a pool thread.</para>
+/// <para>A poll reads the stamps as a <see cref="JobClass.Lighting"/> job on the engine's job pool
+/// (<see cref="BackgroundBuild{T}"/>), never on the owner's thread, which is the host pump that also steps the simulation
+/// and produces frames: a read stats files, and a tree of a few hundred inputs read every poll interval cost that pump
+/// whole milliseconds. Every other member, and the adoption of a finished read, runs on the owner's thread, so the stamp
+/// table has one writer. A read sees the keys watched when it started; a read finishing after <see cref="Clear"/> is
+/// discarded, and its answer for a key since dropped is ignored. The read function must therefore be safe to call from a
+/// pool worker.</para>
 /// <para>A watch told which directory each dependency lives in reads when the host notifies a change there
 /// (<see cref="DirectoryChangeSignal"/>), and an unchanged tree costs no read at all. A watch told nothing, or one
 /// whose signal is blind to some directory, reads on every poll interval.</para></remarks>
 public sealed class DependencyWatch<TKey, TStamp> where TKey : notnull {
     private readonly Dictionary<TKey, TStamp> m_stamps;
     private readonly Func<TKey, TStamp> m_read;
-    private readonly BackgroundBuild<Reading> m_reading = new();
+    private readonly BackgroundBuild<Reading> m_reading;
     // The directory each dependency lives in and the host's notifications for them, or null for a watch that reads on
     // its interval.
     private readonly Func<TKey, string?>? m_directory;
@@ -43,14 +46,17 @@ public sealed class DependencyWatch<TKey, TStamp> where TKey : notnull {
 
     /// <summary>Creates a watch using the caller's dependency reader and identity comparer.</summary>
     /// <param name="read">Reads a stamp; inaccessible dependencies should have a stable refusal stamp. It runs on a
-    /// pool thread during a poll, and on the owner's thread for a newly watched dependency.</param>
+    /// pool worker during a poll, and on the owner's thread for a newly watched dependency.</param>
     /// <param name="comparer">The dependency identity comparer, or the type's default.</param>
     /// <param name="directory">Returns the directory whose entries' changes can move a dependency's stamp, or
     /// <see langword="null"/> for one no directory answers for. Given, the watch reads when the host notifies a
     /// change in one of them; absent, it reads on every poll interval.</param>
-    public DependencyWatch(Func<TKey, TStamp> read, IEqualityComparer<TKey>? comparer = null, Func<TKey, string?>? directory = null) {
+    /// <param name="jobs">The pool the reads run on: the host's, or <see langword="null"/> for the process's offline pool
+    /// (<see cref="JobPool.Offline"/>).</param>
+    public DependencyWatch(Func<TKey, TStamp> read, IEqualityComparer<TKey>? comparer = null, Func<TKey, string?>? directory = null, JobPool? jobs = null) {
         ArgumentNullException.ThrowIfNull(read);
         m_read = read;
+        m_reading = new BackgroundBuild<Reading>(jobClass: JobClass.Lighting, jobs: jobs);
         m_stamps = new Dictionary<TKey, TStamp>(comparer: comparer);
         m_directory = directory;
         m_signal = ((directory is null) ? null : new DirectoryChangeSignal());

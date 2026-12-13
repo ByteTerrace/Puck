@@ -9,7 +9,7 @@ namespace Puck.Hosting.Tests;
 public sealed class RetiredBuildsLawTests {
     [Fact]
     public void ARetiredBuildReturnsAtOnceAndIsDiscardedOnceItFinishes() {
-        var build = new BackgroundBuild<object>();
+        var build = new BackgroundBuild<object>(jobs: null);
         var retired = new RetiredBuilds();
         var candidate = new object();
         using var creating = new ManualResetEventSlim(initialState: false);
@@ -46,7 +46,7 @@ public sealed class RetiredBuildsLawTests {
     }
     [Fact]
     public async Task ADrainWaitsOutARunningBuildAndItsDiscard() {
-        var build = new BackgroundBuild<object>();
+        var build = new BackgroundBuild<object>(jobs: null);
         var retired = new RetiredBuilds();
         using var created = new ManualResetEventSlim(initialState: false);
         var discarded = 0;
@@ -69,7 +69,7 @@ public sealed class RetiredBuildsLawTests {
     }
     [Fact]
     public void ADrainReportsAFailedDiscardOnceAndAnEmptyHandleIsIgnored() {
-        var build = new BackgroundBuild<object>();
+        var build = new BackgroundBuild<object>(jobs: null);
         var retired = new RetiredBuilds();
 
         build.Start(build: static _ => new object());

@@ -8,8 +8,8 @@ namespace Puck.SdfVm;
 
 // One residency's leases on the pipelines its tables record with, from its composition's SdfWorldPipelineCatalog: the
 // kernel variants (SdfWorldPipelines), the region copy, the mesh pass and the shadow pass, every one an entry of the pass-pipeline cache.
-// A holder supplying kernels takes its leases on the frame thread; one loading deployed kernels takes them on the
-// thread pool. Every pipeline builds on the pool, so a cold driver cache delays the first frame instead of freezing
+// A holder supplying kernels takes its leases on the frame thread; one loading deployed kernels takes them in a job on
+// the catalog's pool. Every pipeline builds on the pool, so a cold driver cache delays the first frame instead of freezing
 // the pump that drains the console. The leases outlive the tables built from them (a capacity or
 // export rebuild reuses them) and are released on device loss and disposal. The holder builds its tables here
 // (TryBuild), which refuses a failed build by name instead of throwing it, and tries it again only when an input it was
@@ -18,7 +18,7 @@ namespace Puck.SdfVm;
 // pipelines among them, the frame waits for itself (SdfWorldTables.FrameWaiting), so a cold driver's compile of them
 // runs beside the bake rather than ahead of it.
 internal sealed class SdfWorldPipelineSource(SdfWorldPipelineCatalog catalog) {
-    private readonly BackgroundBuild<Leases> m_acquire = new();
+    private readonly BackgroundBuild<Leases> m_acquire = new(jobs: catalog.Jobs);
 
     private SdfWorldPipelines? m_lease;
     private GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline>? m_regionCopy;
@@ -299,7 +299,7 @@ internal sealed class SdfWorldPipelineSource(SdfWorldPipelineCatalog catalog) {
     private readonly record struct BuildKey(IGpuDeviceContext? Device, long FaultsRevision, SdfKernelSet? Kernels, bool HostsOnDirectX, IGpuComputePipeline? RegionCopy, SdfWorldPipelines? Set, SdfKernelSet? SetKernels);
 
     // Kept apart from Poll so the closure is allocated only when a lease is taken, never on a polled frame. Only loading
-    // the deployed kernels reads files, so only a holder with none of its own takes its leases on the thread pool.
+    // the deployed kernels reads files, so only a holder with none of its own takes its leases in a job on the pool.
     private void Start(IGpuDeviceContext device, SdfKernelSet? kernels, bool hostsOnDirectX) =>
         m_acquire.Start(build: _ => TakeLeases(
             device: device,

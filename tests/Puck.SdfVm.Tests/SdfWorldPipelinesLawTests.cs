@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Puck.Abstractions.Gpu;
+using Puck.Hosting.Jobs;
 using Puck.Shaders;
 using Puck.Testing;
 using Xunit;
@@ -9,7 +10,7 @@ namespace Puck.SdfVm.Tests;
 /// <summary>
 /// Laws for <see cref="SdfWorldPipelines"/> over <see cref="FakeGpuDevice"/>: a set leases one pass-pipeline cache entry
 /// per up-front kernel, which the cache creates and counts once; a reload leases only the pipelines whose bytecode changed; the cache holds at
-/// most <see cref="GpuPassPipelineCache.BuildConcurrency"/> creations in the driver however many entries build; a set
+/// most its pool's workers' creations in the driver however many entries build (<see cref="Puck.Hosting.Jobs.JobPool.WorkerThreads"/>); a set
 /// disposed while creations are in the driver waits for those alone and creates no more; and creations failing together
 /// are named in the set's order, with everything created released.
 /// </summary>
@@ -135,11 +136,13 @@ public sealed class SdfWorldPipelinesLawTests {
     }
     [Fact]
     public async Task TheCacheHoldsAtMostItsConcurrencyInTheDriverAndBuildsEveryPipeline() {
-        using var driver = new SteppedDriver();
+        // A pool of the law's own, whose workers are the cache's concurrency and no other law's work shares.
+        using var jobs = new JobPool(workers: new JobWorkers(requested: 3));
+        using var driver = new SteppedDriver(concurrency: jobs.WorkerThreads);
         var gpu = new FakeGpuDevice() {
             BeforeComputePipeline = driver.Enter,
         };
-        var cache = new GpuPassPipelineCache();
+        var cache = new GpuPassPipelineCache(jobs: jobs);
         using var pipelines = SdfWorldPipelines.Acquire(
             cache: cache,
             device: gpu,
@@ -150,7 +153,7 @@ public sealed class SdfWorldPipelinesLawTests {
         var count = SdfWorldPipelines.BuildOrder(pipelines.Kernels).Count(kernel => SdfWorldPipelines.Runs(device: gpu, kernel: kernel));
 
         // The first creations enter together; after that each creation let through lets exactly one more start.
-        for (var creation = 0; (creation < GpuPassPipelineCache.BuildConcurrency); creation++) {
+        for (var creation = 0; (creation < jobs.WorkerThreads); creation++) {
             started.Add(item: driver.Next());
         }
 
@@ -164,23 +167,24 @@ public sealed class SdfWorldPipelinesLawTests {
 
         Assert.Equal(
             actual: (driver.MostInDriver, started.Distinct().Count(), Created(cache: cache)),
-            expected: (GpuPassPipelineCache.BuildConcurrency, count, (long)count)
+            expected: (jobs.WorkerThreads, count, (long)count)
         );
     }
     [Fact]
     public async Task ASetDisposedWhilePipelinesAreInTheDriverWaitsOnlyForThoseAndCreatesNoMore() {
-        using var driver = new SteppedDriver();
+        using var jobs = new JobPool(workers: new JobWorkers(requested: 3));
+        using var driver = new SteppedDriver(concurrency: jobs.WorkerThreads);
         var gpu = new FakeGpuDevice() {
             BeforeComputePipeline = driver.Enter,
         };
-        var cache = new GpuPassPipelineCache();
+        var cache = new GpuPassPipelineCache(jobs: jobs);
         var pipelines = SdfWorldPipelines.Acquire(
             cache: cache,
             device: gpu,
             kernels: SdfTestPipelines.Kernels(mask: 1)
         );
 
-        for (var creation = 0; (creation < GpuPassPipelineCache.BuildConcurrency); creation++) {
+        for (var creation = 0; (creation < jobs.WorkerThreads); creation++) {
             _ = driver.Next();
         }
 
@@ -198,15 +202,13 @@ public sealed class SdfWorldPipelinesLawTests {
         await disposal;
         Assert.Equal(
             actual: (driver.Entered, Created(cache: cache)),
-            expected: (GpuPassPipelineCache.BuildConcurrency, ((long)GpuPassPipelineCache.BuildConcurrency))
+            expected: (jobs.WorkerThreads, ((long)jobs.WorkerThreads))
         );
     }
     [Fact]
     public async Task TwoCreationsFailingInTheDriverAtOnceAreBothNamedAndEverythingCreatedIsReleased() {
-        Assert.SkipWhen(
-            condition: (GpuPassPipelineCache.BuildConcurrency < 2),
-            reason: "Two creations are in the driver at once only when the cache's concurrency is at least two."
-        );
+        // Two workers, so two creations are in the driver at once.
+        using var jobs = new JobPool(workers: new JobWorkers(requested: 3));
 
         // Each failing creation waits in the driver for the other before it throws, so both fail while the set builds.
         using var bothInDriver = new Barrier(participantCount: 2);
@@ -226,7 +228,7 @@ public sealed class SdfWorldPipelinesLawTests {
                 throw new InvalidOperationException(message: $"injected failure creating {description.Name}");
             },
         };
-        var cache = new GpuPassPipelineCache();
+        var cache = new GpuPassPipelineCache(jobs: jobs);
         var pipelines = SdfWorldPipelines.Acquire(
             cache: cache,
             device: gpu,
@@ -262,7 +264,7 @@ public sealed class SdfWorldPipelinesLawTests {
     // A driver that holds every pipeline creation until the law lets one through (Step) or opens it, reporting each
     // creation's pipeline name as it enters and the most creations it held at once. Once open, a creation passes
     // straight through uncounted in the order but counted in Entered, so an extra creation after a cancel shows.
-    private sealed class SteppedDriver : IDisposable {
+    private sealed class SteppedDriver(int concurrency) : IDisposable {
         private readonly BlockingCollection<string> m_entered = [];
         private readonly ManualResetEventSlim m_open = new(initialState: false);
         private readonly SemaphoreSlim m_permits = new(initialCount: 0);
@@ -315,7 +317,7 @@ public sealed class SdfWorldPipelinesLawTests {
         // Lets every held creation through, and every later one pass without waiting.
         public void Open() {
             m_open.Set();
-            _ = m_permits.Release(releaseCount: GpuPassPipelineCache.BuildConcurrency);
+            _ = m_permits.Release(releaseCount: concurrency);
         }
         public void Step() => _ = m_permits.Release();
     }

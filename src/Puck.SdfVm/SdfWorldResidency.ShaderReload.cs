@@ -35,7 +35,7 @@ public sealed partial class SdfWorldResidency {
 
     // The batch whose pipelines are building, the tree load the request's kernels arrive from, the request they answer
     // and the pipelines its installed batches changed.
-    private readonly BackgroundBuild<SdfWorldPipelineReload> m_reloadBuild = new();
+    private readonly BackgroundBuild<SdfWorldPipelineReload> m_reloadBuild;
     private SdfKernelTreeLoad? m_reloadLoad;
     private SdfShaderReloadStatus? m_reloadRequest;
     private int m_reloadChanged;
