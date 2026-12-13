@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using Puck.Abstractions.Jobs;
 using Puck.Maths;
 
 namespace Puck.SignedDistance.Queries;
@@ -40,7 +41,7 @@ public sealed partial class SdfFieldEvaluator {
     private const long LinearRotationSlackRaws = 4L;
 
     // The frame's half-width in raws (see Frame), found once at construction.
-    private readonly long m_frameRaw;
+    private long m_frameRaw;
 
     // Per thread, the reach of every cullable instance from the box being walked, filled once per walk.
     [ThreadStatic]
@@ -126,6 +127,80 @@ public sealed partial class SdfFieldEvaluator {
     }
 
     private bool TryDistanceBounds(FixedPosition lower, FixedPosition upper, SdfBoundsReading reading, out FixedInterval distance, out int instructionsWalked, out int rotationsExpanded, int? end = null) {
+        RegionProgress progress = default;
+        return ReadBounds(lower, upper, reading, out distance, out instructionsWalked, out rotationsExpanded, end, ref progress, WorkBudget.Unbounded);
+    }
+
+    // A box intersects at most eight region tapes. No thread-local scratch survives a yield, only the completed
+    // regions' hull and visit counts. Reuse the walk for successive boxes in one descent.
+    public sealed class DistanceWalk(SdfFieldEvaluator evaluator) : IResumableWork {
+        private RegionProgress m_progress;
+        private readonly WalkCheckpoint m_cursor = new();
+        private FixedPosition m_lower;
+        private FixedPosition m_upper;
+        private SdfBoundsReading m_reading;
+        private int? m_end;
+        private bool m_running;
+
+        public FixedInterval Distance { get; private set; }
+        public int InstructionsWalked { get; private set; }
+        public int RotationsExpanded { get; private set; }
+        public bool Answered { get; private set; }
+
+        public void Begin(FixedPosition lower, FixedPosition upper, SdfBoundsReading reading) {
+            if (m_running) { throw new InvalidOperationException("The current bounds walk is still running."); }
+            m_end = null;
+            (m_lower, m_upper, m_reading) = (lower, upper, reading);
+            m_progress = new RegionProgress { Cursor = m_cursor };
+            m_running = true;
+            Answered = false;
+        }
+
+        public void BeginBeforeClosingBox(FixedPosition lower, FixedPosition upper) {
+            Begin(lower, upper, SdfBoundsReading.Interval);
+            m_end = evaluator.BeforeClosingBox();
+            if (!m_end.HasValue) {
+                m_running = false;
+                Distance = FixedInterval.Entire;
+                InstructionsWalked = RotationsExpanded = 0;
+            }
+        }
+
+        public bool Advance(WorkBudget budget) {
+            if (!m_running) { return true; }
+            m_cursor.Budget = budget;
+            var answered = evaluator.ReadBounds(m_lower, m_upper, m_reading, out var distance, out var walked, out var expanded, m_end, ref m_progress, budget);
+            if (m_progress.Pending || m_cursor.Paused) { return false; }
+            (Answered, Distance, InstructionsWalked, RotationsExpanded) = (answered, distance, walked, expanded);
+            m_running = false;
+            return true;
+        }
+    }
+
+    private sealed class WalkCheckpoint {
+        public WorkBudget Budget;
+        public bool Paused, Skip, MaySkip;
+        public int Index, End, TapeAt, Cull, Visited, Expanded, Depth;
+        public IntervalVector3 Local;
+        public FixedInterval Scale, Result, Amount;
+        public PointFrame<BoxPoint, FixedInterval> Root;
+        public BoxPrimer Primer;
+        public FixedAffineForm3 AffineLocal;
+        public FixedAffineForm AffineResult;
+        public PowerWork Power;
+        public readonly FixedInterval[] Scopes = new FixedInterval[SdfProgramBuilder.MaxFieldScopeDepth];
+        public readonly FixedAffineForm[] AffineScopes = new FixedAffineForm[SdfProgramBuilder.MaxFieldScopeDepth];
+    }
+
+    private struct RegionProgress {
+        public WalkCheckpoint? Cursor;
+        public int Parts, Walked, Expanded;
+        public FixedInterval Hull;
+        public bool Pending;
+    }
+
+    private bool ReadBounds(FixedPosition lower, FixedPosition upper, SdfBoundsReading reading, out FixedInterval distance,
+        out int instructionsWalked, out int rotationsExpanded, int? end, ref RegionProgress progress, WorkBudget budget) {
         distance = FixedInterval.FromPoint(value: FixedQ4816.Zero);
         instructionsWalked = 0;
         rotationsExpanded = 0;
@@ -155,8 +230,8 @@ public sealed partial class SdfFieldEvaluator {
 
         // A stream too short to divide a region has nothing an index could drop.
         distance = (((m_regions is null) || (m_instructions.Length <= RegionShortTape) || end.HasValue)
-            ? BoundsOver(affine: (reading == SdfBoundsReading.Affine), cull: !end.HasValue, end: end, instructionsWalked: out instructionsWalked, rotationsExpanded: out rotationsExpanded, world: world)
-            : BoundsOverRegions(instructionsWalked: out instructionsWalked, rotationsExpanded: out rotationsExpanded, world: world));
+            ? BoundsOver(cursor: progress.Cursor, affine: (reading == SdfBoundsReading.Affine), cull: !end.HasValue, end: end, instructionsWalked: out instructionsWalked, rotationsExpanded: out rotationsExpanded, world: world)
+            : BoundsOverRegions(world, out instructionsWalked, out rotationsExpanded, ref progress, budget));
 
         return true;
     }
@@ -180,42 +255,51 @@ public sealed partial class SdfFieldEvaluator {
     // centre stays inside the carrier; minus one raw when not even a one-raw cube is bounded. Every instruction joins the
     // proof: one whose bounds were ever missing would answer the unbounded interval, which shrinks the frame, and never
     // grants one.
-    private static long FindFrame(SdfFieldEvaluator evaluator) {
-        var centre = 0UL;
+    private struct FrameSearch {
+        private readonly long m_ceiling;
+        private WalkCheckpoint? m_cursor;
+        private int m_low;
+        private int m_high;
+        private long m_frame;
 
-        foreach (var bound in evaluator.m_cullBounds) {
-            centre = Math.Max(val1: centre, val2: CentreMagnitude(reach: in bound.Reach));
-        }
+        public FrameSearch(SdfFieldEvaluator evaluator) {
+            var centre = 0UL;
 
-        foreach (var bound in evaluator.m_segmentBounds) {
-            centre = Math.Max(val1: centre, val2: CentreMagnitude(reach: in bound.Reach));
-        }
-
-        foreach (var member in evaluator.m_members) {
-            centre = Math.Max(val1: centre, val2: CentreMagnitude(reach: in member));
-        }
-
-        var ceiling = ((centre >= ((ulong)long.MaxValue)) ? 0L : (long.MaxValue - ((long)centre)));
-        var frame = -1L;
-        var low = 0;
-        var high = 62;
-
-        // Bounded over a cube implies bounded over every cube inside it (the bounds are inclusion isotonic), so the
-        // bounded cubes are an initial run of the powers of two.
-        while (low <= high) {
-            var middle = ((low + high) / 2);
-            var radius = Math.Min(val1: (1L << middle), val2: ceiling);
-            var side = new FixedInterval(lower: FixedQ4816.FromRawBits(value: -radius), upper: FixedQ4816.FromRawBits(value: radius));
-
-            if (!evaluator.BoundsOver(cull: false, instructionsWalked: out _, rotationsExpanded: out _, world: new IntervalVector3(X: side, Y: side, Z: side)).IsUnbounded) {
-                frame = radius;
-                low = (middle + 1);
-            } else {
-                high = (middle - 1);
+            foreach (var bound in evaluator.m_cullBounds) {
+                centre = Math.Max(val1: centre, val2: CentreMagnitude(reach: in bound.Reach));
             }
+
+            foreach (var bound in evaluator.m_segmentBounds) {
+                centre = Math.Max(val1: centre, val2: CentreMagnitude(reach: in bound.Reach));
+            }
+
+            foreach (var member in evaluator.m_members) {
+                centre = Math.Max(val1: centre, val2: CentreMagnitude(reach: in member));
+            }
+
+            m_ceiling = centre >= (ulong)long.MaxValue ? 0L : long.MaxValue - (long)centre;
+            m_low = 0;
+            m_high = 62;
+            m_frame = -1;
         }
 
-        return frame;
+        public bool Advance(SdfFieldEvaluator evaluator, WorkBudget budget) {
+            // Inclusion isotonicity makes the bounded radii an initial run of the powers of two.
+            if (budget.Bounded || m_cursor is not null) { (m_cursor ??= new WalkCheckpoint()).Budget = budget; }
+            while (m_low <= m_high) {
+                var middle = (m_low + m_high) / 2;
+                var radius = Math.Min(1L << middle, m_ceiling);
+                var side = new FixedInterval(FixedQ4816.FromRawBits(-radius), FixedQ4816.FromRawBits(radius));
+                var bounds = evaluator.BoundsOver(cull: false, instructionsWalked: out _, rotationsExpanded: out _,
+                    world: new IntervalVector3(side, side, side), cursor: m_cursor);
+                if (m_cursor is { Paused: true }) { return false; }
+                if (bounds.IsUnbounded) { m_high = middle - 1; }
+                else { m_frame = radius; m_low = middle + 1; }
+                if (m_low <= m_high && budget.Spent) { return false; }
+            }
+            evaluator.m_frameRaw = m_frame;
+            return true;
+        }
     }
     // This thread's reach scratch, long enough to hold a reach for every cullable instance of this evaluator.
     private FixedQ4816[] BoxReaches() => (((BoxReachScratch is { } scratch) && (scratch.Length >= m_cullBounds.Length))
@@ -224,7 +308,7 @@ public sealed partial class SdfFieldEvaluator {
     // The bounds over a box whose every point the frame holds, and the instructions the walk visited. A culling walk
     // skips what the cull tables prove cannot change its interval (SdfFieldEvaluator.Cull.cs); the frame's own walks
     // skip nothing, so a frame rests on every instruction.
-    private FixedInterval BoundsOver(IntervalVector3 world, out int instructionsWalked, out int rotationsExpanded, bool cull = true, bool affine = false, int? end = null) {
+    private FixedInterval BoundsOver(IntervalVector3 world, out int instructionsWalked, out int rotationsExpanded, bool cull = true, bool affine = false, int? end = null, WalkCheckpoint? cursor = null) {
         var cullBounds = m_cullBounds;
         var reaches = BoxReaches();
         var primer = BoxPrimer.None;
@@ -241,7 +325,7 @@ public sealed partial class SdfFieldEvaluator {
         }
 
         var result = WalkBounds(
-            affine: affine,
+            cursor: cursor, affine: affine,
             cull: cull,
             end: (end ?? m_instructions.Length),
             first: 0,
@@ -285,7 +369,7 @@ public sealed partial class SdfFieldEvaluator {
     // the same point values, so each step meets the two (Meet) and both readings walk on from the tighter. A step the
     // affine reading has no rule for lifts its interval as fresh noise, and the culls and skips stay the interval's, read
     // from the met interval. The primer's walk and a regional walk read intervals alone.
-    private FixedInterval WalkBounds(int first, int end, IntervalVector3 world, in BoxQuery query, ReadOnlySpan<FixedQ4816> reaches, ref BoxPrimer primer, bool cull, ref int walked, ref int rotationsExpanded, ReadOnlySpan<int> tape = default, List<(int First, int End)>? record = null, bool nested = false, bool affine = false, DirectionalBounds? directional = null) {
+    private FixedInterval WalkBounds(int first, int end, IntervalVector3 world, in BoxQuery query, ReadOnlySpan<FixedQ4816> reaches, ref BoxPrimer primer, bool cull, ref int walked, ref int rotationsExpanded, ReadOnlySpan<int> tape = default, List<(int First, int End)>? record = null, bool nested = false, bool affine = false, DirectionalBounds? directional = null, WalkCheckpoint? cursor = null) {
         var visited = 0;
         var expanded = 0;
         var cullBounds = m_cullBounds;
@@ -330,8 +414,37 @@ public sealed partial class SdfFieldEvaluator {
         var chainLive = first;
         var chainMark = 0;
 
+        // A stepped walk never records a region. Its cursor holds only value state and the optional chart
+        // walk keeps its own derivative accumulator. Prepass reaches and the instruction spans are read again on the resuming worker.
+        if (cursor is { Paused: true }) {
+            (first, end, tapeAt, cullIndex) = (cursor.Index, cursor.End, cursor.TapeAt, cursor.Cull);
+            (visited, expanded, scopeDepth) = (cursor.Visited, cursor.Expanded, cursor.Depth);
+            (local, distanceScale, root, result) = (cursor.Local, cursor.Scale, cursor.Root, cursor.Result);
+            (affineLocal, affineResult, affinePower) = (cursor.AffineLocal, cursor.AffineResult, cursor.Power);
+            (laneErodeSkip, laneErodeMaySkip, laneErodeAmount) = (cursor.Skip, cursor.MaySkip, cursor.Amount);
+            primer = cursor.Primer;
+            cursor.Scopes.AsSpan(0, scopeDepth).CopyTo(scopes);
+            if (affine) { cursor.AffineScopes.AsSpan(0, scopeDepth).CopyTo(affineScopes); }
+            cursor.Paused = false;
+        }
+        var stride = 0;
         for (var index = first; NextLive(at: ref tapeAt, end: ref end, index: ref index, tape: tape); index++) {
             // A tape can open past an instance's first instruction, which then meets no instance test.
+            if (cursor is not null && ++stride > (affine ? 4 : 16)) {
+                stride = 1;
+                if (cursor.Budget.Spent) {
+                    (cursor.Index, cursor.End, cursor.TapeAt, cursor.Cull) = (index, end, tapeAt, cullIndex);
+                    (cursor.Visited, cursor.Expanded, cursor.Depth) = (visited, expanded, scopeDepth);
+                    (cursor.Local, cursor.Scale, cursor.Root, cursor.Result) = (local, distanceScale, root, result);
+                    (cursor.AffineLocal, cursor.AffineResult, cursor.Power) = (affineLocal, affineResult, affinePower);
+                    (cursor.Skip, cursor.MaySkip, cursor.Amount) = (laneErodeSkip, laneErodeMaySkip, laneErodeAmount);
+                    cursor.Primer = primer;
+                    scopes[..scopeDepth].CopyTo(cursor.Scopes);
+                    if (affine) { affineScopes[..scopeDepth].CopyTo(cursor.AffineScopes); }
+                    cursor.Paused = true;
+                    return default;
+                }
+            }
             while ((cullIndex < cullBounds.Length) && (cullBounds[cullIndex].First < index)) {
                 cullIndex++;
             }

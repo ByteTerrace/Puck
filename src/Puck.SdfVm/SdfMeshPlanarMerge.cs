@@ -640,6 +640,8 @@ public static class SdfMeshPlanarMerge {
 
             return Enter(phase: Phase.Turned);
         }
+        private SdfMesh.Construction? m_check;
+
         private bool Turned(WorkBudget budget) {
             var indices = m_indices.Span;
             var turned = m_turned.Span;
@@ -655,8 +657,10 @@ public static class SdfMeshPlanarMerge {
 
             var mesh = m_mesh;
 
-            return End(flattened: new SdfMesh(indices: (mesh.LetsGoPlanes ? m_indices.ToArray() : m_indices), members: mesh.Members, normals: m_turned, positions: m_moved,
-                triangleMaterials: (mesh.LetsGoPlanes ? m_materials.ToArray() : m_materials), vertexMembers: mesh.VertexMembers, influences: mesh.Influences) {
+            m_check ??= new SdfMesh.Construction(indices: (mesh.LetsGoPlanes ? m_indices.ToArray() : m_indices), members: mesh.Members, normals: m_turned, positions: m_moved,
+                triangleMaterials: (mesh.LetsGoPlanes ? m_materials.ToArray() : m_materials), vertexMembers: mesh.VertexMembers, influences: mesh.Influences);
+            if (!m_check.Advance(budget)) { return false; }
+            return End(flattened: new SdfMesh(m_check) {
                 BakeCell = mesh.BakeCell,
                 Encloses = mesh.Encloses,
                 Products = mesh.Products,
@@ -918,12 +922,13 @@ public static class SdfMeshPlanarMerge {
             return Enter(phase: Phase.Dropped);
         }
         private bool Dropped(WorkBudget budget) {
+            if (!Flip(budget)) { return false; }
             var sites = m_creaseOrder.GetSpan();
             var done = 0;
 
             while (true) {
                 while (m_cursor < sites.Length) {
-                    if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Large)) { return false; }
+                    if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: 1)) { return false; }
 
                     var (_, site) = sites[m_cursor++];
 
@@ -931,6 +936,7 @@ public static class SdfMeshPlanarMerge {
                     if (DropCrease(first: m_creaseFirst[site], second: m_creaseSecond[site])) {
                         m_creaseSecond[site] = -1;
                         m_dropped = true;
+                        if (!Flip(budget)) { return false; }
                     }
                 }
                 if (!m_dropped) { break; }
@@ -989,7 +995,6 @@ public static class SdfMeshPlanarMerge {
 
             Replace(ears: CollectionsMarshal.AsSpan(list: m_firstEars), outer: CollectionsMarshal.AsSpan(list: m_firstOuter), polygon: CollectionsMarshal.AsSpan(list: m_firstPolygon), ring: CollectionsMarshal.AsSpan(list: m_firstRing));
             Replace(ears: CollectionsMarshal.AsSpan(list: m_ears), outer: CollectionsMarshal.AsSpan(list: m_outer), polygon: CollectionsMarshal.AsSpan(list: m_polygon), ring: CollectionsMarshal.AsSpan(list: m_ring));
-            Flip();
             m_chordError[PackedIntPair.PackUnordered(a: sites[start], b: sites[end])] = error;
 
             return true;
@@ -1279,12 +1284,14 @@ public static class SdfMeshPlanarMerge {
             return Enter(phase: Phase.Removed);
         }
         private bool Removed(WorkBudget budget) {
+            if (!Flip(budget)) { return false; }
             var candidates = m_candidates.GetSpan();
             var done = 0;
 
             while (m_cursor < candidates.Length) {
-                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Large)) { return false; }
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: 1)) { return false; }
                 Remove(vertex: candidates[m_cursor++].Vertex);
+                if (!Flip(budget)) { return false; }
             }
             if (!(m_creaseTolerance > 0f)) { return Removals(); }
             m_creaseFirst = m_scope.Buffer<int>(length: m_vertices);
@@ -1320,7 +1327,6 @@ public static class SdfMeshPlanarMerge {
             }
             if (!Triangulate(polygon: CollectionsMarshal.AsSpan(list: m_polygon))) { return; }
             Replace(ears: CollectionsMarshal.AsSpan(list: m_ears), outer: CollectionsMarshal.AsSpan(list: m_outer), polygon: CollectionsMarshal.AsSpan(list: m_polygon), ring: CollectionsMarshal.AsSpan(list: m_ring));
-            Flip();
         }
         // Whether a ring's triangles turn once about its vertex in their plane: a ring that winds twice is no hole to fill.
         private bool Turns(List<int> ring, int vertex) {
@@ -1461,8 +1467,15 @@ public static class SdfMeshPlanarMerge {
         }
         // Flips the queued edges toward the region's Delaunay triangulation: an edge between two alive triangles of one region
         // whose far vertex lies certainly inside the near triangle's circumcircle, where the flipped pair winds as they did.
-        private void Flip() {
+        // A replacement can trigger a cascade of edge flips. Keep the same stack between steps and
+        // settle it before examining the next removal, including after the last candidate in a pass.
+        private bool Flip(WorkBudget budget) {
+            var done = 0;
             while (m_flips.TryPop(result: out var half)) {
+                if (++done == 32) {
+                    if (budget.Spent) { m_flips.Push(half); return false; }
+                    done = 0;
+                }
                 var twin = m_twins[half];
 
                 if ((twin < 0) || !m_alive[(half / 3)] || !m_alive[(twin / 3)] || (m_regionOf[(half / 3)] != m_regionOf[(twin / 3)])) { continue; }
@@ -1505,6 +1518,7 @@ public static class SdfMeshPlanarMerge {
                 m_flips.Push(item: q);
                 m_flips.Push(item: (q + 1));
             }
+            return true;
         }
         private void Link(int half, int twin) {
             m_twins[half] = twin;
@@ -1585,6 +1599,8 @@ public static class SdfMeshPlanarMerge {
 
             return Enter(phase: Phase.Remapped);
         }
+        private SdfMesh.Construction? m_check;
+
         private bool Remapped(WorkBudget budget) {
             var indices = m_builtIndices.Span;
             var done = 0;
@@ -1597,7 +1613,9 @@ public static class SdfMeshPlanarMerge {
                 indices[index] = ((uint)m_remap[((int)indices[index])]);
             }
 
-            return End(merged: new SdfMesh(indices: m_builtIndices, members: m_mesh.Members, normals: m_keptNormals, positions: m_keptPositions, triangleMaterials: m_builtMaterials, vertexMembers: m_keptMembers, influences: m_keptInfluences) { Products = m_mesh.Products, BakeCell = m_mesh.BakeCell, BakedSites = m_keptSites });
+            m_check ??= new SdfMesh.Construction(indices: m_builtIndices, members: m_mesh.Members, normals: m_keptNormals, positions: m_keptPositions, triangleMaterials: m_builtMaterials, vertexMembers: m_keptMembers, influences: m_keptInfluences);
+            if (!m_check.Advance(budget)) { return false; }
+            return End(merged: new SdfMesh(m_check) { Products = m_mesh.Products, BakeCell = m_mesh.BakeCell, BakedSites = m_keptSites });
         }
         private int Orient(int a, int b, int c) => SdfMeshPlanarMerge.Orient(ax: m_u[a], ay: m_w[a], bx: m_u[b], by: m_w[b], cx: m_u[c], cy: m_w[c]);
         private bool InCircle(int a, int b, int c, int d) => SdfMeshPlanarMerge.InCircle(ax: m_u[a], ay: m_w[a], bx: m_u[b], by: m_w[b], cx: m_u[c], cy: m_w[c], dx: m_u[d], dy: m_w[d]);

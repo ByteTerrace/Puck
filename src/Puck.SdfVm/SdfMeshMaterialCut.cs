@@ -524,6 +524,7 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
         private Memory<uint> m_materialPlane;
         private Memory<int> m_sitePlane;
         private SdfMesh? m_mesh;
+        private SdfMesh.Construction? m_check;
 
         // The phases in order; a build past them has ended, its mesh taken or not, and one failed or disposed unfinished
         // runs no more.
@@ -634,7 +635,9 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
                     m_phase = Phase.Mesh;
                     return true;
                 default:
-                    End(mesh: new SdfMesh(indices: m_indexPlane, normals: m_normalPlane, positions: m_positionPlane, triangleMaterials: m_materialPlane) { Products = m_products, BakedSites = m_sitePlane });
+                    m_check ??= new SdfMesh.Construction(indices: m_indexPlane, normals: m_normalPlane, positions: m_positionPlane, triangleMaterials: m_materialPlane);
+                    if (!m_check.Advance(budget)) { return false; }
+                    End(mesh: new SdfMesh(m_check) { Products = m_products, BakedSites = m_sitePlane });
                     worked = true;
                     return true;
             }

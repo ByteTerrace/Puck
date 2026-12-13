@@ -121,27 +121,41 @@ public sealed partial class SdfMeshPathBake {
     }
 
     // The latest checkpoint that survives is the earliest work the group still owes.
-    private bool ResumeCheckpoint(Group group) {
-        if (CurrentCheckpoints(group) is not { Samples.Store: var store } current) { return false; }
+    private void ResumeCheckpoint(Group group, Action<bool> complete) {
+        if (CurrentCheckpoints(group) is not { Samples.Store: var store } current) { complete(false); return; }
         var keys = current.Identity;
+        Read(keys.Simplification, simplified: true);
 
-        if (store.TryReadCheckpoint(keys.Simplification, current.Geometry, out var simplified)) {
-            _ = Interlocked.Increment(location: ref m_accounts.SimplifyHits);
-            if (simplified is not null) { group.DiagnosticCell = simplified.BakeCell; }
-            PublishMesh(group, simplified, merged: 0);
-            return true;
+        void Read(UInt128 identity, bool simplified) {
+            if (!store.MayHoldCheckpoint(identity, current.Geometry)) { LandRead(simplified, false, null); return; }
+            var read = store.OpenCheckpoint(identity, current.Geometry);
+            Advance(read, () => {
+                using (read) { LandRead(simplified, read.Found, read.Mesh); }
+            }, read.Dispose);
         }
-        var found = store.TryReadCheckpoint(keys.Contouring, current.Geometry, out var contour);
 
-        _ = Interlocked.Increment(location: ref m_accounts.SimplifyMisses);
-        if (found) { _ = Interlocked.Increment(location: ref m_accounts.ContourHits); } else { _ = Interlocked.Increment(location: ref m_accounts.ContourMisses); }
-        Publish(group: group, site: BakeGate.Checkpoint, apply: () => group.CheckedCheckpoints = true);
-        if (!found) { return false; }
-
-        if (contour is not null) { group.DiagnosticCell = contour.BakeCell; }
-        else { group.FoundNoSurface(how: ", as stored before simplification"); }
-        Land(group, contour);
-        return true;
+        void LandRead(bool simplified, bool found, SdfMesh? mesh) {
+            if (simplified) {
+                if (!found) {
+                    _ = Interlocked.Increment(ref m_accounts.SimplifyMisses);
+                    Resume(() => Read(keys.Contouring, simplified: false));
+                    return;
+                }
+                _ = Interlocked.Increment(ref m_accounts.SimplifyHits);
+                if (mesh is not null) { group.DiagnosticCell = mesh.BakeCell; }
+                PublishMesh(group, mesh, merged: 0);
+            } else {
+                if (found) { _ = Interlocked.Increment(ref m_accounts.ContourHits); }
+                else { _ = Interlocked.Increment(ref m_accounts.ContourMisses); }
+                Publish(group: group, site: BakeGate.Checkpoint, apply: () => group.CheckedCheckpoints = true);
+                if (found) {
+                    if (mesh is not null) { group.DiagnosticCell = mesh.BakeCell; }
+                    else { group.FoundNoSurface(how: ", as stored before simplification"); }
+                    Land(group, mesh);
+                }
+            }
+            complete(found);
+        }
     }
 
     private void KeepCheckpoint(Group group, SdfMesh? mesh, bool simplified) {
@@ -167,7 +181,7 @@ public sealed partial class SdfMeshPathBake {
         // A piece's levels, written in its slot.
         internal static SdfMeshChunks.PieceLevelling BeginLevel(SdfMeshChunks.Pieces pieces, int part, bool preserveFeatures, IAllocationObserver? owner, IAllocator? allocator) =>
             pieces.BeginLevel(allocator: allocator, owner: owner, part: part, preserveFeatures: preserveFeatures);
-        internal static SdfMesh Join(SdfMeshChunks.Pieces pieces) => pieces.Join();
+        internal static IEnumerable<bool> Join(SdfMeshChunks.Pieces pieces, Action<SdfMesh> complete) => pieces.JoinSteps(complete);
         // The merge of a mesh simplified whole, the first half of its simplification: a glass mesh's flattening, then the
         // merge (Merging).
         internal static Merging BeginMerge(SdfMesh mesh, bool glass, bool preserveFeatures, IAllocationObserver? owner, IAllocator? allocator) => new(allocator: allocator, glass: glass, mesh: mesh, owner: owner, preserveFeatures: preserveFeatures);
@@ -268,29 +282,34 @@ public sealed partial class SdfMeshPathBake {
         var granted = request.OutputBytes;
 
         GrantReadback(bytes: granted);
-        EnqueueStage(dropped: () => ReleaseReadback(bytes: granted), group: group, urgent: true, work: () => LoadSamples(group, pending, keys));
+        // The readback grant and the group's queued-work reference cover
+        // the fetch. Only decoding the answer needs a bake worker.
+        keys.Store.ReadSamples(() => {
+            AnsweredSamples? samples = null;
+            bool read;
+            try {
+                samples = new AnsweredSamples(bake: this, granted: granted);
+                var started = SdfMeshBakeReport.StageStart.Now();
+                var key = SampleInput(keys, in pending);
+                read = !group.Retired && keys.Store.MayHoldSamples(keys.Sampling, key) &&
+                    keys.Store.TryReadSamples(keys.Sampling, key, granted, samples.Storage);
+                Account(since: started, stage: BakeStage.Load);
+            } catch (Exception exception) {
+                if (samples is null) { ReleaseReadback(bytes: granted); } else { samples.Release(); }
+                EnqueueStage(group, () => Fail(exception: exception, group: group), urgent: true);
+                return;
+            }
+            EnqueueStage(group, () => LoadSamples(group, pending, samples, read), urgent: true, dropped: samples.Release);
+        });
     }
 
-    // Keys a probed lattice's samples, reads them and answers the group with them, or hands the lattice back to the next
-    // take, which dispatches it (ProbeMissed, which that take counts as the miss). On the pool, holding the group
-    // (ProbeSamples).
-    private void LoadSamples(Group group, SdfMeshBakeRequest request, SampleKeys keys) {
-        var length = request.OutputBytes;
-        // Charged to the bake's readback owner within the bytes QueueSampleLoad granted, which its release gives back.
-        var samples = new AnsweredSamples(bake: this, granted: length);
-
+    private void LoadSamples(Group group, SdfMeshBakeRequest request, AnsweredSamples samples, bool read) {
         try {
             if (group.Retired) { return; }
-
-            var started = SdfMeshBakeReport.StageStart.Now();
-            var key = SampleInput(keys, in request);
-            var read = (keys.Store.MayHoldSamples(keys.Sampling, key) && keys.Store.TryReadSamples(keys.Sampling, key, length, samples.Storage));
-
-            Account(since: started, stage: BakeStage.Load);
             if (read) {
                 // The read samples answer the group as a dispatch's would, the group in flight and holding no lattice
                 // from the moment its probe is published; the answer's own publication follows it.
-                using var answer = Decode(group, in request, samples, offset: 0);
+                using var answer = new Answer(samples, 0, in request);
 
                 Publish(group: group, site: BakeGate.Checkpoint, apply: () => {
                     if (!GroupList.Holds(group: group)) { return; }

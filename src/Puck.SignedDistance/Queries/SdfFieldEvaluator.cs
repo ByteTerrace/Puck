@@ -205,7 +205,7 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
         : this(source: (projection ?? throw new ArgumentNullException(paramName: nameof(projection))), reading: reading, regional: regional, recordsRegions: recordsRegions, glyphAtlas: glyphAtlas, glyphCell: glyphCell, keepsParts: false) { }
 
     private SdfFieldEvaluator(ISdfFieldSource source, SdfFieldReading reading, bool regional, bool recordsRegions, FontAtlasImageData? glyphAtlas, float glyphCell, bool keepsParts,
-        SdfFieldEvaluator? prior = null, SdfProgram? previous = null) {
+        SdfFieldEvaluator? prior = null, SdfProgram? previous = null, bool deferFrame = false) {
         if ((glyphAtlas is not null) && (source.GlyphAtlas != 0) && (glyphAtlas.ContentHash.Value != source.GlyphAtlas)) {
             throw new ArgumentException(message: "The glyph atlas differs from the atlas named by the program.", paramName: nameof(glyphAtlas));
         }
@@ -242,7 +242,32 @@ public sealed partial class SdfFieldEvaluator : IWorldQuery, IFieldEvaluator, IS
             }
         }
 
-        m_frameRaw = FindFrame(evaluator: this);
+        if (!deferFrame) {
+            var search = new FrameSearch(this);
+            while (!search.Advance(this, Puck.Abstractions.Jobs.WorkBudget.Unbounded)) { }
+        }
+    }
+
+    // Keep the partially initialized evaluator private until the frame encloses every instruction. The
+    // synchronous constructors use the very same search with no deadline.
+    public sealed class ProjectionBuild(SdfFieldProjection projection, SdfFieldReading reading, bool regional) : Puck.Abstractions.Jobs.IResumableWork {
+        private SdfFieldEvaluator? m_building;
+        private FrameSearch m_search;
+        public SdfFieldEvaluator? Result { get; private set; }
+
+        public bool Advance(Puck.Abstractions.Jobs.WorkBudget budget) {
+            if (Result is not null) { return true; }
+            if (m_building is null) {
+                m_building = new SdfFieldEvaluator(source: projection, reading: reading, regional: regional, recordsRegions: false,
+                    glyphAtlas: null, glyphCell: 0f, keepsParts: false, deferFrame: true);
+                m_search = new FrameSearch(m_building);
+                if (budget.Spent) { return false; }
+            }
+            if (!m_search.Advance(m_building, budget)) { return false; }
+            Result = m_building;
+            m_building = null;
+            return true;
+        }
     }
 
     // StepScale is a lower-bound multiplier: rounding it upward would make a later advance larger than the program's

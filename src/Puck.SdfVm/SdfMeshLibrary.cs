@@ -445,6 +445,8 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
         /// held the shared read's turn: a caller may resume it once that load's unit has ended.</summary>
         public bool Contended { get; private set; }
 
+        internal bool Park(Action available) => Contended && m_shared is { } shared && shared.Park(available);
+
         /// <inheritdoc/>
         public bool Advance(WorkBudget budget) {
             if (Ended) { return true; }
@@ -585,6 +587,15 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
         private System.Runtime.ExceptionServices.ExceptionDispatchInfo? m_fault;
         private bool m_turn;
         private ManualResetEventSlim? m_turnEnded;
+        private List<Action>? m_waiters;
+
+        public bool Park(Action available) {
+            lock (m_gate) {
+                if (!m_turn) { return false; }
+                (m_waiters ??= []).Add(available);
+                return true;
+            }
+        }
         private int m_loads;
         private bool m_closed;
 
@@ -637,11 +648,17 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
                 } catch (Exception exception) {
                     fault = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(source: exception);
                 }
+                List<Action>? waiters;
                 lock (m_gate) {
                     m_turn = false;
+                    waiters = m_waiters;
+                    m_waiters = null;
                     m_made = result;
                     m_fault = fault;
                     m_turnEnded?.Set();
+                }
+                if (waiters is not null) {
+                    foreach (var wake in waiters) { wake(); }
                 }
                 fault?.Throw();
                 return result;

@@ -1893,7 +1893,7 @@ public sealed partial class SdfMeshPathBake {
                 }
                 Answer answer;
                 try {
-                    answer = Receive(group, batch.Keeps[index], in lattice, samples, at);
+                    answer = Receive(batch.Keeps[index], in lattice, samples, at);
                 } catch {
                     // No next lattice is published until AnswerGroup. Return the claimed request for retry.
                     _ = MoveTicket(batch, index, SdfMeshBakeTicket.Returned, from: SdfMeshBakeTicket.Decoding, sampled: true);
@@ -1978,7 +1978,7 @@ public sealed partial class SdfMeshPathBake {
     // surface row's value and search answer (Gradients holds the words past the values either way), or, for a points
     // lattice without gradients, the slot that won at the point. A final lattice's slab answers nothing here: the reader
     // copied it into the lattice (Decode).
-    private sealed class Answer(AnsweredSamples samples, int offset, in SdfMeshBakeRequest request) : IDisposable {
+    internal sealed class Answer(AnsweredSamples samples, int offset, in SdfMeshBakeRequest request) : IDisposable {
         private readonly AnsweredSamples m_samples = samples.Share();
         private readonly int m_offset = offset;
         private readonly int m_length = request.OutputBytes;
@@ -1988,19 +1988,23 @@ public sealed partial class SdfMeshPathBake {
         private readonly bool m_withMaterial = request.WithMaterial;
         private readonly bool m_withGradient = request.WithGradient;
 
-        private ReadOnlySpan<int> Words => MemoryMarshal.Cast<byte, int>(m_samples.Span.Slice(length: m_length, start: m_offset));
+        public ReadOnlySpan<int> Words => MemoryMarshal.Cast<byte, int>(m_samples.Span.Slice(length: m_length, start: m_offset));
 
         public ReadOnlySpan<float> Values => ((m_slab || m_materialOnly) ? default : MemoryMarshal.Cast<int, float>(Words[..m_count]));
         public ReadOnlySpan<int> Materials => (m_slab ? default : (m_materialOnly ? Words : (m_withMaterial ? Words[m_count..] : default)));
         public ReadOnlySpan<float> Gradients => ((!m_slab && !m_materialOnly && m_withGradient) ? MemoryMarshal.Cast<int, float>(Words[m_count..]) : default);
 
+        public Answer Share() {
+            _ = m_samples.Share();
+            return this;
+        }
         public void Dispose() => m_samples.Release();
     }
 
     // Everything a reader does with a group's lattice while its ticket is Decoding (Complete's invariant): decodes its
     // samples and keeps them under the keys its take recorded, whose key reads the request's points.
-    private Answer Receive(Group group, SampleKeys? keys, in SdfMeshBakeRequest request, AnsweredSamples samples, int offset) {
-        var answer = Decode(group, in request, samples, offset);
+    private static Answer Receive(SampleKeys? keys, in SdfMeshBakeRequest request, AnsweredSamples samples, int offset) {
+        var answer = new Answer(samples, offset, in request);
 
         try {
             if (keys is not null) { KeepSamples(keys: keys, request: in request, samples: samples.Span.Slice(length: request.OutputBytes, start: offset)); }
@@ -2013,46 +2017,65 @@ public sealed partial class SdfMeshPathBake {
 
     // The ticket (or checkpoint worker) owns this group's slab until AnswerGroup publishes its successor. A slab is copied
     // into the group's final lattice, which its admission covers; every other answer reads the samples in place.
-    private static Answer Decode(Group group, in SdfMeshBakeRequest request, AnsweredSamples samples, int offset) {
-        if (!request.Blocks.IsEmpty && (request.Slab >= 0)) {
-            DecodeBlocks(final: group.Final!, request: in request, words: MemoryMarshal.Cast<byte, int>(samples.Span.Slice(length: request.OutputBytes, start: offset)));
-        } else if (request.Slab >= 0) {
-            var count = request.Samples;
-            var words = MemoryMarshal.Cast<byte, int>(samples.Span.Slice(length: request.OutputBytes, start: offset));
-            var stored = group.Final!.Samples!;
-            var (dx, dy, dz) = request.Dims;
-            var at = 0;
+    // The readback ticket owns the bytes until the last slice consumes them. Cancellation before the first
+    // MoveNext has no iterator finally to run, so explicitly return that one outstanding share on a drop.
+    private static void Consume(Answer answer, IEnumerable<bool> steps, Action complete) {
+        var started = false;
+        var reading = new SdfLatticeSteps(Read());
+        _ = answer.Share();
+        Advance(reading, complete, () => {
+            reading.Dispose();
+            if (!started) { answer.Dispose(); }
+        });
 
-            for (var z = request.Slab; (z < (request.Slab + dz)); z++) {
-                for (var y = 0; (y < dy); y++, at += dx) {
-                    stored.WriteRow(materials: words.Slice(length: dx, start: (count + at)), values: MemoryMarshal.Cast<int, float>(words.Slice(length: dx, start: at)), x: 0, y: y, z: z);
-                }
+        IEnumerable<bool> Read() {
+            started = true;
+            using (answer) {
+                foreach (var _ in steps) { yield return false; }
             }
         }
-        return new Answer(offset: offset, request: in request, samples: samples);
     }
-    // Answers one lattice of a group on a worker: a refining lattice narrows its group's box, a final slab fills its
-    // lattice, and a points lattice answers its stage. Each handler works on the group's own storage outside the gate,
-    // where only the group's one running job reads it, and takes the gate only to publish the group's next step.
+
+    private static IEnumerable<bool> DecodeSlab(FinalLattice final, SdfMeshBakeRequest request, Answer answer) {
+        var stored = final.Samples!;
+        if (!request.Blocks.IsEmpty) {
+            var blocks = request.BlockFill!;
+            var first = request.Slab / BoundBlock;
+            var end = Math.Min(blocks.Count.Z, (request.Slab + request.SlabPlanes + BoundBlock - 1) / BoundBlock);
+            foreach (var _ in blocks.Expand(request, answer, first, end, stored)) { yield return false; }
+            yield break;
+        }
+        var count = request.Samples;
+        var (dx, dy, dz) = request.Dims;
+        var at = 0;
+        for (var z = request.Slab; z < request.Slab + dz; z++) {
+            for (var y = 0; y < dy; y++, at += dx) {
+                if ((y & 15) == 15) { yield return false; }
+                var words = answer.Words;
+                stored.WriteRow(materials: words.Slice(count + at, dx), values: MemoryMarshal.Cast<int, float>(words.Slice(at, dx)), x: 0, y: y, z: z);
+            }
+        }
+    }
+
     private void AnswerGroup(Group group, in SdfMeshBakeRequest request, Answer answer) {
         var answered = SdfMeshBakeReport.StageStart.Now();
-        var values = answer.Values;
         var materials = answer.Materials;
 
         if (!request.Points.IsEmpty) {
             if (group.Final is { } final) {
-                AnswerFinal(answers: answer.Gradients, final: final, group: group, materials: materials, request: in request, values: values);
+                AnswerFinal(group, final, request.Samples, answer);
             } else if (group.Creases is not null) {
-                AnswerCreases(gradients: answer.Gradients, group: group, request: in request, values: values);
+                AnswerCreases(group, request.Samples, answer);
             } else {
                 AnswerPoints(group: group, materials: materials, request: in request);
             }
         } else if (request.Slab >= 0) {
-            AnswerSlab(group, in request);
+            var slab = request;
+            Consume(answer, DecodeSlab(group.Final!, slab, answer), () => AnswerSlab(group, in slab));
         } else if (!request.Blocks.IsEmpty) {
-            RefineBlocks(answered: values, group: group, request: in request);
+            Consume(answer, RefineBlocks(group, request, answer), static () => { });
         } else {
-            Refine(dispatched: request.Samples, group: group, request: in request, values: values);
+            Consume(answer, Refine(group, request, answer, request.Samples), static () => { });
         }
         Account(since: answered, stage: BakeStage.Answer);
     }
@@ -3005,13 +3028,16 @@ public sealed partial class SdfMeshPathBake {
     // "Within half the finest spacing" reads the field's local modulus at that distance about each sample
     // (AdmissionOf, SdfLatticeAdmission.Samples), as the final lattice's region cells do at half a cell's diagonal: a
     // sample whose value passes it has no surface within that distance.
-    private void Refine(Group group, in SdfMeshBakeRequest request, ReadOnlySpan<float> values, int dispatched) {
+    private IEnumerable<bool> Refine(Group group, SdfMeshBakeRequest request, Answer answer, int dispatched, float[]? expanded = null) {
+        ReadOnlySpan<float> Values() => expanded is null ? answer.Values : expanded.AsSpan(0, request.Samples);
         var (sx, sy, sz) = request.Dims;
         var near = (0.5f * VectorFunctions.MinComponent(value: request.Cell));
         var nearAt = AdmissionOf(group: group)?.Samples(cell: request.Cell, origin: request.Origin, radius: near, samples: request.Dims);
         var low = new Vector3(value: float.PositiveInfinity);
         var high = new Vector3(value: float.NegativeInfinity);
-        var between = SdfSampledLattice.SheetsBetween(cell: request.Cell, dims: request.Dims, near: near, nearAt: nearAt, values: values);
+        var scan = new SdfSampledLattice.SheetScan(request.Dims, request.Cell, near, nearAt);
+        while (!scan.Advance(Values(), StageJob.Budget)) { yield return false; }
+        var between = scan.Between;
         // A sample of a pair a sheet passes between joins the box with one cell about it: the sheet lies between the
         // pair along the line and within the line's reach of the sample across it, and the cell beyond the pair keeps
         // the sheet off the next lattice's edge, whose outermost pair no line can test. A sample near the surface or
@@ -3023,6 +3049,8 @@ public sealed partial class SdfMeshPathBake {
 
         for (var z = 0; (z < sz); z++) {
             for (var y = 0; (y < sy); y++) {
+                if ((y & 15) == 15) { yield return false; }
+                var values = Values();
                 for (var x = 0; (x < sx); x++) {
                     var value = values[Index(x: x, y: y, z: z)];
                     var point = (request.Origin + (new Vector3(x: x, y: y, z: z) * request.Cell));
@@ -3140,9 +3168,19 @@ public sealed partial class SdfMeshPathBake {
     // and publishes it (StartFinal) or the equal rung its ladder holds (TakesEqualRung).
     private void SizeFinal(Group group) {
         var final = FinalFor(group, tier: group.Tier);
-        // The box is settled, so which tiers of the group's ladder change its mesh is known now (TierRungs).
-        var rungs = (RungsKnowable(group: group) ? (KnownRungs(group: group) ?? TierRungs(group: group)) : 0u);
+        if ((RungsKnowable(group) ? KnownRungs(group) : 0u) is { } known) {
+            Sized(group, final, known);
+            return;
+        }
+        var rungs = 0u;
+        var sizing = new SdfLatticeSteps(TierRungs(group, mask => rungs = mask));
+        Advance(sizing, () => Sized(group, final, rungs), () => {
+            sizing.Dispose();
+            final.Dispose();
+        });
+    }
 
+    private void Sized(Group group, FinalLattice final, uint rungs) {
         Publish(group: group, site: BakeGate.Refine, apply: () => {
             group.InFlight = false;
             if (GroupList.Holds(group: group) && group.Generation == m_generation) {
@@ -3356,30 +3394,31 @@ public sealed partial class SdfMeshPathBake {
         var final = group.Final!;
         final.Planes += request.SlabPlanes;
 
-        var complete = (final.Planes >= final.Lattice.Dims.Z);
-        var empty = false;
-
-        // A lattice all of one sign whose field holds no sheet between its samples (SdfSampledLattice.SheetsBetween) and
-        // whose refinement measures nothing has no surface; it finishes here, once its last slab lands. One that does
-        // refines next, and its fine samples cross the sheet. Its regions' refinement is planned first, and is the judge:
-        // a stroke thinner than the lattice's spacing in a region whose field is a bound (a glyph's, at a tier finer
-        // than its spacing) leaves every sample outside it, and only the refinement the region asks reaches it.
-        var planned = false;
-
-        if (complete) {
-            var (inside, outside, _) = final.Samples!.Signs();
-
-            empty = (!(inside && outside) && !SdfSampledLattice.AnySheetBetween(cell: final.Lattice.Cell, samples: final.Samples));
-            if (empty && (final.Regions.Length > 0)) {
-                PlanRefinement(group: group, final: final);
-                planned = true;
-                empty = ((final.PlannedFine ?? 0L) == 0L);
-            }
-            if (empty) { StoreEmpty(group); }
-        }
-
         var samples = request.Samples;
+        if (final.Planes < final.Lattice.Dims.Z) {
+            PublishSlab(group, final, samples, false, false, false);
+            return;
+        }
+        var mixed = false;
+        var signs = final.Samples!.BeginSigns((inside, outside, _) => mixed = inside && outside);
+        Advance(signs, CheckSheets, signs.Dispose);
 
+        void CheckSheets() {
+            if (mixed) { PublishSlab(group, final, samples, true, false, false); return; }
+            var empty = true;
+            var search = SdfSampledLattice.BeginSheetSearch(final.Samples!, final.Lattice.Cell, found => empty = !found);
+            Advance(search, () => {
+                if (empty && final.Regions.Length > 0) {
+                    PlanRefinement(group, final, () => PublishSlab(group, final, samples, true, (final.PlannedFine ?? 0L) == 0L, true));
+                    return;
+                }
+                PublishSlab(group, final, samples, true, empty, false);
+            }, search.Dispose);
+        }
+    }
+
+    private void PublishSlab(Group group, FinalLattice final, int samples, bool complete, bool empty, bool planned) {
+        if (empty) { StoreEmpty(group); }
         Publish(group: group, site: BakeGate.Slab, apply: () => {
             group.InFlight = false;
             if (!GroupList.Holds(group: group)) { return; }
@@ -3405,69 +3444,67 @@ public sealed partial class SdfMeshPathBake {
     private void ScheduleRefinement(Group group, FinalLattice final, bool planned) {
         if (!group.QueueWork()) { return; }
         EnqueueStage(group: group, urgent: true, work: () => {
-            if (!planned) { PlanRefinement(group: group, final: final); }
-            Refinement.Enqueue(this, group, final, PeakOf(final),
-                static (bake, group, final) => bake.Prepare(group, final));
+            if (planned) { Admit(); } else { PlanRefinement(group, final, Admit); }
         });
-    }
-    // Builds a group's sampled lattice from its final lattice and chooses the cells it refines (SdfSampledLattice.Plan),
-    // recording how many fine samples the choice measures at most (FinalLattice.PlannedFine) or why the lattice was
-    // refused, and narrows the group's reservation to what it now holds: the trials of the choice are gone, and the
-    // refinement's door reserves the rest. On the worker that answered the last slab, off the gate.
-    private void PlanRefinement(Group group, FinalLattice final) {
-        var started = SdfMeshBakeReport.StageStart.Now();
 
+        void Admit() => Refinement.Enqueue(this, group, final, PeakOf(final),
+            static (bake, group, final) => bake.Prepare(group, final));
+    }
+
+    private void PlanRefinement(Group group, FinalLattice final, Action then) {
+        var started = SdfMeshBakeReport.StageStart.Now();
+        SdfLatticeSteps? steps = null;
         try {
             var lattice = final.Lattice;
-
-            final.Sampled = new SdfSampledLattice(
-                allocator: group.Allocator,
-                observer: group.Memory,
-                cell: lattice.Cell,
-                origin: lattice.Origin,
-                samples: final.Samples!
-            );
-
+            final.Sampled = new SdfSampledLattice(allocator: group.Allocator, observer: group.Memory,
+                cell: lattice.Cell, origin: lattice.Origin, samples: final.Samples!);
             var (factor, axis) = FactorOf(final: final);
-
-            final.PlannedFine = ((factor >= 2) ? final.Sampled.Plan(admission: AdmissionOf(group: group), factor: factor, referenceAxis: axis, regions: final.Regions, thinFactor: ThinSplit(final: final, factor: factor)) : 0L);
-        } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
+            if (factor >= 2) {
+                steps = final.Sampled.BeginPlan(factor, axis, final.Regions, ThinSplit(final: final, factor: factor), AdmissionOf(group));
+            }
+        } catch (Exception exception) when (exception is ArgumentException or InvalidOperationException) {
             final.PlanRefusal = exception.Message;
-            final.PlannedFine = 0L;
         }
-        Account(detail: new(Count: ((int)(final.PlannedFine ?? 0L)), Dims: final.Lattice.Dims, Factor: null, Measured: null), group: group, since: started, stage: BakeStage.Prepare);
-        group.Memory.Narrow(group.Memory.Bytes);
+        if (steps is null) { Planned(final.PlanRefusal); return; }
+        var planning = new Refusable(steps);
+        Advance(planning, () => Planned(planning.Refusal), steps.Dispose);
+
+        void Planned(string? refusal) {
+            final.PlanRefusal = refusal;
+            final.PlannedFine = refusal is null ? final.Sampled!.PlannedSamples : 0L;
+            Account(detail: new(Count: (int)final.PlannedFine.Value, Dims: final.Lattice.Dims, Factor: null, Measured: null),
+                group: group, since: started, stage: BakeStage.Prepare);
+            group.Memory.Narrow(group.Memory.Bytes);
+            Resume(then);
+        }
     }
+
     private void Prepare(Group group, FinalLattice final) {
         if (!RefinementIsCurrent(group: group, final: final)) { return; }
-        ReadOnlyMemory<Vector4> points = default;
-        var refusal = final.PlanRefusal;
         var started = SdfMeshBakeReport.StageStart.Now();
+        if (final.PlanRefusal is null && final.PlannedFine > 0L) {
+            var steps = final.Sampled!.BeginRefinePlanned();
+            var refining = new Refusable(steps);
+            Advance(refining, () => {
+                if (refining.Refusal is null) { AccountFineCauses(before: default, after: final.Sampled.FineCauses); }
+                List(refining.Refusal is null ? final.Sampled.RefinedPoints : default, refining.Refusal);
+            }, steps.Dispose);
+        } else {
+            List(default, final.PlanRefusal);
+        }
 
-        if (refusal is null) {
-            try {
-                if (final.PlannedFine > 0L) {
-                    points = final.Sampled!.RefinePlanned();
-                    AccountFineCauses(before: default, after: final.Sampled.FineCauses);
-                }
-                if (points.Length > 0) { final.Stage = FinalStage.Refinement; }
-            } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
-                refusal = exception.Message;
+        void List(ReadOnlyMemory<Vector4> points, string? refusal) {
+            if (refusal is null && points.IsEmpty) {
+                var listing = final.Sampled!.BeginSurfaceRowsPlan(helpersIdle: PoolFork.Idle);
+                var planning = new Refusable(listing);
+                Advance(dropped: listing.Dispose, work: planning, then: () => Prepared(final: final, group: group, points: default,
+                    refusal: planning.Refusal, started: started, surface: planning.Refusal is null ? final.Sampled.PlanSurfaceRows() : (0, 0L)));
+                return;
             }
+            if (!points.IsEmpty) { final.Stage = FinalStage.Refinement; }
+            Prepared(final: final, group: group, points: points, refusal: refusal, started: started, surface: (0, 0L));
         }
-        if ((refusal is null) && (points.Length == 0)) {
-            // A lattice that refines nothing lists its surface rows now: resumable work (BeginSurfaceRowsPlan) run from
-            // resume points across the stage's units (Advance), whose refusal is the lattice's, as the one-shot call's was.
-            var listing = final.Sampled!.BeginSurfaceRowsPlan(helpersIdle: PoolFork.Idle);
-            var planning = new Refusable(work: listing);
-
-            Advance(dropped: listing.Dispose, work: planning, then: () => Prepared(final: final, group: group, points: default, refusal: planning.Refusal, started: started, surface: ((planning.Refusal is null) ? final.Sampled!.PlanSurfaceRows() : (0, 0L))));
-            return;
-        }
-        Prepared(final: final, group: group, points: points, refusal: refusal, started: started, surface: (0, 0L));
     }
-    // Ends a final lattice's preparation once its refinement's points or its surface rows are chosen: accounts it and
-    // publishes the group's next step.
     private void Prepared(Group group, FinalLattice final, ReadOnlyMemory<Vector4> points, string? refusal, SdfMeshBakeReport.StageStart started, (int Rows, long Bytes) surface) {
         Account(detail: new(Count: points.Length, Dims: final.Lattice.Dims, Factor: final.Sampled?.Refinement, Measured: final.Sampled?.MeasuredCells), group: group, since: started, stage: BakeStage.Prepare);
 
@@ -3577,18 +3614,30 @@ public sealed partial class SdfMeshPathBake {
     }
     // Answers fine samples or surface rows. The surface rows are chosen on the thread pool once the fine samples are
     // answered; once every row is answered, the group contours there.
-    private void AnswerFinal(Group group, FinalLattice final, in SdfMeshBakeRequest request, ReadOnlySpan<float> values, ReadOnlySpan<int> materials, ReadOnlySpan<float> answers) {
+    private void AnswerFinal(Group group, FinalLattice final, int samples, Answer answer) {
         var sampled = final.Sampled!;
+        Consume(answer, Apply(), () => AppliedFinal(group, final, samples));
 
-        if (final.Stage == FinalStage.Refinement) {
-            sampled.AnswerRefinement(first: final.Answered, materials: materials, values: values);
-        } else {
-            sampled.AnswerSurface(answers: answers, first: final.Answered, values: values);
+        IEnumerable<bool> Apply() {
+            var fine = final.Stage == FinalStage.Refinement;
+            var stride = fine ? 8192 : 512;
+            for (var at = 0; at < samples; at += stride) {
+                var count = Math.Min(stride, samples - at);
+                var values = answer.Values.Slice(at, count);
+                if (fine) {
+                    sampled.AnswerRefinement(final.Answered + at, values, answer.Materials.Slice(at, count));
+                } else {
+                    var words = answer.Gradients.Length / samples;
+                    sampled.AnswerSurface(final.Answered + at, values, answer.Gradients.Slice(at * words, count * words));
+                }
+                yield return false;
+            }
         }
-        final.Answered += request.Samples;
+    }
 
-        var samples = request.Samples;
-
+    private void AppliedFinal(Group group, FinalLattice final, int samples) {
+        var sampled = final.Sampled!;
+        final.Answered += samples;
         Publish(group: group, site: BakeGate.Final, apply: () => {
             group.InFlight = false;
             if (!GroupList.Holds(group: group)) { return; }
@@ -3674,29 +3723,35 @@ public sealed partial class SdfMeshPathBake {
         var sampled = final.Sampled!;
         var started = SdfMeshBakeReport.StageStart.Now();
         var before = sampled.FineCauses;
-        var points = sampled.RefineNear();
-        var (measured, interpolated, _) = sampled.NearCells;
+        var steps = sampled.BeginRefineNear();
+        Advance(steps, Chosen, steps.Dispose);
 
-        AccountFineCauses(before: before, after: sampled.FineCauses);
-        _ = Interlocked.Add(location1: ref m_accounts.NearMeasured, value: measured);
-        _ = Interlocked.Add(location1: ref m_accounts.NearInterpolated, value: interpolated);
-        Account(detail: new(Count: points.Length, Dims: final.Lattice.Dims, Factor: sampled.Refinement, Measured: sampled.MeasuredCells), group: group, since: started, stage: BakeStage.Prepare);
-        group.Memory.Narrow(PeakOf(final, sampled.MostFineSamples));
-        if (points.Length == 0) {
-            ChooseSurface(final: final, group: group);
-            return;
+        void Chosen() {
+            var points = sampled.RefinedPoints;
+            var (measured, interpolated, _) = sampled.NearCells;
+
+            AccountFineCauses(before: before, after: sampled.FineCauses);
+            _ = Interlocked.Add(location1: ref m_accounts.NearMeasured, value: measured);
+            _ = Interlocked.Add(location1: ref m_accounts.NearInterpolated, value: interpolated);
+            Account(detail: new(Count: points.Length, Dims: final.Lattice.Dims, Factor: sampled.Refinement, Measured: sampled.MeasuredCells), group: group, since: started, stage: BakeStage.Prepare);
+            group.Memory.Narrow(PeakOf(final, sampled.MostFineSamples));
+            if (points.Length == 0) {
+                ChooseSurface(final: final, group: group);
+                return;
+            }
+
+            Publish(group: group, site: BakeGate.Prepare, apply: () => {
+                group.Contouring = false;
+                if (!GroupList.Holds(group: group)) { return; }
+                final.Points = points;
+                final.Answered = 0;
+                group.Next = FinalChunk(final: final, group: group);
+            });
         }
-
-        Publish(group: group, site: BakeGate.Prepare, apply: () => {
-            group.Contouring = false;
-            if (!GroupList.Holds(group: group)) { return; }
-            final.Points = points;
-            final.Answered = 0;
-            group.Next = FinalChunk(final: final, group: group);
-        });
+        // Adds the fine samples a refinement's round named to the bake's accounts, by why their cells were measured: the
+        // lattice's causes after the round less those before it (SdfSampledLattice.FineCauses counts every round's).
     }
-    // Adds the fine samples a refinement's round named to the bake's accounts, by why their cells were measured: the
-    // lattice's causes after the round less those before it (SdfSampledLattice.FineCauses counts every round's).
+
     private void AccountFineCauses((long Thin, long Patches, long Region, long Gap) before, (long Thin, long Patches, long Region, long Gap) after) {
         _ = Interlocked.Add(location1: ref m_accounts.FineThin, value: (after.Thin - before.Thin));
         _ = Interlocked.Add(location1: ref m_accounts.FinePatches, value: (after.Patches - before.Patches));
@@ -3750,26 +3805,39 @@ public sealed partial class SdfMeshPathBake {
         var empty = ((contour is null) || (contour.QuadCount == 0));
         ReadOnlyMemory<int> creases = default;
 
-        if (empty) {
-            if (contour is not null) { StoreEmpty(group); }
-        } else if (contour is not null) {
-            creases = CreaseVertices(products: group.ContourProducts, allocator: group.Allocator, contour: contour, workspace: group.Memory);
-            if (creases.Length > 0) {
-                group.Projection = new ContourProjection(allocator: group.Allocator, contour: contour, observer: group.Memory);
-                group.CreaseSpacing = lattice.ContourCell;
-                group.CreaseSlope = lattice.SurfaceSlope();
-                group.Points.Resize(creases.Length, clear: false, preserve: false);
-                group.CreaseTolerances.Resize(creases.Length, clear: false, preserve: false);
-                for (var index = 0; (index < creases.Length); index++) {
-                    var vertex = creases.Span[index];
-                    var position = new Vector3(x: contour.Positions.Span[(3 * vertex)], y: contour.Positions.Span[((3 * vertex) + 1)], z: contour.Positions.Span[((3 * vertex) + 2)]);
+        var preparing = new SdfLatticeSteps(Prepare());
+        Advance(preparing, () => PublishContour(group, final, contour, empty, creases), preparing.Dispose);
 
-                    group.Points[index] = new Vector4(value: position, w: 1f);
-                    group.CreaseTolerances[index] = (CreaseTolerance * lattice.CellAt(point: position));
+        IEnumerable<bool> Prepare() {
+            if (empty) {
+                if (contour is not null) { StoreEmpty(group); }
+            } else if (contour is not null) {
+                using var found = new OwnedBuffer<int>(allocator: group.Allocator, observer: group.Memory);
+                foreach (var _ in FindCreases(contour, found)) { yield return false; }
+                creases = RentedScope.Copy<int>(group.ContourProducts, found.GetSpan());
+                if (creases.Length > 0) {
+                    group.Projection = new ContourProjection(allocator: group.Allocator, observer: group.Memory);
+                    foreach (var _ in group.Projection.Prepare(contour, group.Allocator, group.Memory)) { yield return false; }
+                    group.CreaseSpacing = lattice.ContourCell;
+                    using var slope = lattice.BeginSurfaceSlope();
+                    while (!slope.Advance(StageJob.Budget)) { yield return false; }
+                    group.CreaseSlope = lattice.SurfaceSlope();
+                    group.Points.Resize(creases.Length, clear: false, preserve: false);
+                    group.CreaseTolerances.Resize(creases.Length, clear: false, preserve: false);
+                    for (var index = 0; (index < creases.Length); index++) {
+                        if ((index & 255) == 255) { yield return false; }
+                        var vertex = creases.Span[index];
+                        var position = new Vector3(x: contour.Positions.Span[(3 * vertex)], y: contour.Positions.Span[((3 * vertex) + 1)], z: contour.Positions.Span[((3 * vertex) + 2)]);
+
+                        group.Points[index] = new Vector4(value: position, w: 1f);
+                        group.CreaseTolerances[index] = (CreaseTolerance * lattice.CellAt(point: position));
+                    }
                 }
             }
         }
+    }
 
+    private void PublishContour(Group group, FinalLattice? final, SdfContour? contour, bool empty, ReadOnlyMemory<int> creases) {
         Publish(group: group, site: BakeGate.Contour, apply: () => {
             group.Contouring = false;
             group.Final = null;
@@ -3797,11 +3865,16 @@ public sealed partial class SdfMeshPathBake {
     private static ReadOnlyMemory<int> CreaseVertices(SdfContour contour, IAllocationObserver? workspace, IAllocator? allocator, RentedScope? products = null) {
         using var found = new OwnedBuffer<int>(allocator: allocator, observer: workspace);
 
+        foreach (var _ in FindCreases(contour, found)) { }
+        return RentedScope.Copy<int>(products, found.GetSpan());
+    }
+
+    private static IEnumerable<bool> FindCreases(SdfContour contour, OwnedBuffer<int> found) {
         for (var vertex = 0; (vertex < contour.VertexCount); vertex++) {
+            if ((vertex & 1023) == 1023) { yield return false; }
             if (((vertex < contour.Features.Length) && contour.Features.Span[vertex]) || ((vertex < contour.Solved.Length) && contour.Solved.Span[vertex])) { found.Add(item: vertex); }
         }
 
-        return RentedScope.Copy<int>(products, found.GetSpan());
     }
     // The next chunk of the vertices a group's field check measures (gradients at taps the crease spacing apart) or of its
     // material points (values alone), as many as a frame's share of field evaluations takes.
@@ -3830,21 +3903,28 @@ public sealed partial class SdfMeshPathBake {
     // gradient points at that seam, and the move would lift the vertex off the surface onto it. Once every vertex is answered, the
     // contour splits at the creases that remain on the thread pool. Every movement is clipped before an incident
     // triangle reverses its original facing; an incomplete projection keeps its original crease and shading normal.
-    private void AnswerCreases(Group group, in SdfMeshBakeRequest request, ReadOnlySpan<float> values, ReadOnlySpan<float> gradients) {
+    private void AnswerCreases(Group group, int samples, Answer answer) {
         var contour = group.Contour!;
         var fallbackTolerance = (CreaseTolerance * VectorFunctions.MinComponent(value: group.CreaseSpacing));
-        var tolerances = group.CreaseTolerances.GetSpan();
         var softened = 0;
+        Consume(answer, Project(), () => ProjectedCreases(group, samples, softened));
 
-        for (var index = 0; (index < request.Samples); index++) {
-            var at = (group.PointsAnswered + index);
-            var vertex = group.Creases!.Value.Span[at];
-            var tolerance = ((at < tolerances.Length) ? tolerances[at] : fallbackTolerance);
-            var gradient = new Vector3(x: gradients[(3 * index)], y: gradients[((3 * index) + 1)], z: gradients[((3 * index) + 2)]);
-
-            softened += (ProjectCrease(contour: contour, gradient: gradient, projection: group.Projection!, slope: group.CreaseSlope, tolerance: tolerance, value: values[index], vertex: vertex) ? 1 : 0);
+        IEnumerable<bool> Project() {
+            for (var index = 0; (index < samples); index++) {
+                if ((index & 63) == 63) { yield return false; }
+                var gradients = answer.Gradients;
+                var tolerances = group.CreaseTolerances.GetSpan();
+                var at = (group.PointsAnswered + index);
+                var vertex = group.Creases!.Value.Span[at];
+                var tolerance = ((at < tolerances.Length) ? tolerances[at] : fallbackTolerance);
+                var gradient = new Vector3(x: gradients[(3 * index)], y: gradients[((3 * index) + 1)], z: gradients[((3 * index) + 2)]);
+                softened += (ProjectCrease(contour: contour, gradient: gradient, projection: group.Projection!, slope: group.CreaseSlope, tolerance: tolerance, value: answer.Values[index], vertex: vertex) ? 1 : 0);
+            }
         }
-        group.PointsAnswered += request.Samples;
+    }
+
+    private void ProjectedCreases(Group group, int samples, int softened) {
+        group.PointsAnswered += samples;
 
         var more = (group.PointsAnswered < group.Points!.Length);
 
@@ -3855,7 +3935,6 @@ public sealed partial class SdfMeshPathBake {
             group.Points.Resize(0);
             group.CreaseTolerances.Resize(0);
         }
-        var samples = request.Samples;
 
         Publish(group: group, site: BakeGate.Creases, apply: () => {
             group.InFlight = false;
@@ -3912,46 +3991,48 @@ public sealed partial class SdfMeshPathBake {
     private void Split(Group group) {
         var started = SdfMeshBakeReport.StageStart.Now();
 
-        var contour = group.Contour!.Finished(allocator: group.Allocator, cell: group.DiagnosticCell, workspace: group.Memory);
-        // A group every point of whose field reads its one material samples none: its cut meshes every quad in it.
+        var finishing = group.Contour!.BeginFinish(group.DiagnosticCell, group.Memory, group.Allocator);
+        Advance(finishing, () => Materials(group, finishing.Take(), started), finishing.Dispose);
+    }
+
+    private void Materials(Group group, SdfContour contour, SdfMeshBakeReport.StageStart started) {
         var cut = new SdfMeshMaterialCut(allocator: group.Allocator, contour: contour, owner: group.Memory, uniform: (((group.MaterialOrder.Length == 1) && group.Geometry.MaterialsClosed) ? group.MaterialOrder[0] : null));
 
-        try {
-            var points = cut.Points(into: group.Points);
-            int decided;
-            int walks;
-
+        var remaining = 0;
+        group.Cut = cut;
+        var preparation = new SdfLatticeSteps(PrepareCut());
+        Advance(preparation, () => StartRound(gate: BakeGate.Split, group: group, points: remaining), preparation.Dispose);
+        IEnumerable<bool> PrepareCut() {
+            var writing = cut.BeginPoints(group.Points);
+            while (!writing.Advance(StageJob.Budget)) { yield return false; }
+            var points = writing.Count;
+            var decided = 0;
+            var walks = 0;
             try {
-                (decided, walks) = ((points > 0) ? DecideMaterials(group: group, points: points) : (0, 0));
-            } finally {
-                // DecideMaterials is the last CPU stage that reads the group's field projection; release it immediately
-                // so finished and post-split groups retain no compiled evaluator or regional index.
-                group.ReleaseProjectedField();
-            }
-
+                if (points > 0) {
+                    foreach (var _ in DecideMaterials(group, points, (count, visited) => (decided, walks) = (count, visited))) {
+                        yield return false;
+                    }
+                }
+            } finally { group.ReleaseProjectedField(); }
             points -= decided;
-            // A first round its CPU field decided whole is answered now, and the cut goes on to the round after it.
-            while ((points == 0) && (group.PointDecided.Length > 0)) {
-                cut.Answer(materials: group.PointDecided.GetSpan());
+            while (points == 0 && group.PointDecided.Length > 0) {
+                yield return false;
+                var answering = cut.BeginAnswer(group.PointDecided.Memory);
+                while (!answering.Advance(StageJob.Budget)) { yield return false; }
                 group.PointDecided.Resize(length: 0, clear: false, preserve: false);
-                points = cut.Points(into: group.Points);
+                writing = cut.BeginPoints(group.Points);
+                while (!writing.Advance(StageJob.Budget)) { yield return false; }
+                points = writing.Count;
             }
-
             Account(group: group, since: started, stage: BakeStage.Split);
-            _ = Interlocked.Add(location1: ref m_accounts.MaterialsDecided, value: decided);
-            _ = Interlocked.Add(location1: ref m_accounts.MaterialWalks, value: walks);
+            _ = Interlocked.Add(ref m_accounts.MaterialsDecided, decided);
+            _ = Interlocked.Add(ref m_accounts.MaterialWalks, walks);
             group.Contour = contour;
-            group.Cut = cut;
-            StartRound(gate: BakeGate.Split, group: group, points: points);
-        } catch {
-            cut.Dispose();
-            throw;
+            remaining = points;
         }
     }
-    // Starts a group's next round of material points, or meshes the group once its cut samples none (one material, no
-    // boundary left to place): a round of no points would be a lattice of no samples, whose dispatch copies nothing back.
-    // The round's storage is filled on the worker running the group's stage, since no request names the group's points
-    // until the gate publishes the round's first chunk.
+
     private void StartRound(Group group, int points, BakeGate gate) {
         if (points == 0) {
             ResumeBuild(group: group);
@@ -4004,15 +4085,15 @@ public sealed partial class SdfMeshPathBake {
     // the fully sampled one. Enforced by TryUniformMaterial alone, the only source of a decided material, whose walk keeps
     // every shape that can win at a point of the box. Where it stops: the CPU field is the render reading of the group's
     // admitted-subtree projection used by the bounds, so a group whose GPU field the CPU cannot see samples every point.
-    private (int Decided, int Walks) DecideMaterials(Group group, int points) {
-        if (!group.TryGetProjectedEvaluator(field: group.FieldCount, evaluator: out var evaluator) || (evaluator is null)) { return (0, 0); }
+    private IEnumerable<bool> DecideMaterials(Group group, int points, Action<int, int> completed) {
+        if (!group.TryGetProjectedEvaluator(field: group.FieldCount, evaluator: out var evaluator) || (evaluator is null)) { yield break; }
 
         var cell = group.DiagnosticCell;
         var side = (MaterialBoxCells * VectorFunctions.MinComponent(value: cell));
 
-        if (!(side > 0f)) { return (0, 0); }
+        if (!(side > 0f)) { yield break; }
 
-        var span = group.Points.GetSpan()[..points];
+
         var decided = group.PointDecided;
         using var xy = new OwnedLongMap<int>(group.Allocator, group.Memory);
         using var boxes = new OwnedLongMap<int>(group.Allocator, group.Memory);
@@ -4024,6 +4105,8 @@ public sealed partial class SdfMeshPathBake {
 
         decided.Resize(length: points, clear: false, preserve: false);
         for (var index = 0; (index < points); index++) {
+            if ((index & 31) == 0) { yield return false; }
+            var span = group.Points.GetSpan()[..points];
             var point = new Vector3(x: span[index].X, y: span[index].Y, z: span[index].Z);
             var key = (((int)MathF.Floor(x: (point.X / side))), ((int)MathF.Floor(x: (point.Y / side))), ((int)MathF.Floor(x: (point.Z / side))));
 
@@ -4051,7 +4134,7 @@ public sealed partial class SdfMeshPathBake {
             group.Points.Resize(length: kept, clear: false);
         }
 
-        return (count, walks);
+        completed(count, walks);
     }
     // A round's materials as the cut takes them: the decided points' with the sampled points' answers in their places.
     private static ReadOnlyMemory<int> RoundMaterials(Group group) {
@@ -4127,17 +4210,39 @@ public sealed partial class SdfMeshPathBake {
         // The CPU influence reading propagates owners through composition once per exact position. Copies at a
         // crease or material cut carry the same motion, independently of their normals. It reads the group's own
         // instructions (SdfMeshSkinSource), so the skin stays a function of the geometry the mesh is stored under.
-        if ((mesh is not null) && (group.Skin is { } skin)) {
-            mesh = SdfMeshSkin.Build(mesh: mesh, refusal: out var refusal, skin: skin);
-            if (mesh is null) {
-                SdfMeshBakeReport.SkinSplit(group.Selector, group.Sealed, refusal);
-                mesh = SdfMeshSkin.Split(skin: skin);
-            }
-        }
         _ = Interlocked.Add(location1: ref m_accounts.CutEdges, value: edges);
+        if (mesh is null || group.Skin is not { } skin) { CheckpointContour(group, mesh); return; }
+
+        SdfMesh? result = null;
+        string? refusal = null;
+        var binding = new SdfLatticeSteps(SdfMeshSkin.Bind(mesh, skin, (built, reason) => (result, refusal) = (built, reason)));
+        Advance(binding, () => {
+            if (result is null) {
+                SdfMeshBakeReport.SkinSplit(group.Selector, group.Sealed, refusal);
+                result = SdfMeshSkin.Split(skin: skin);
+            }
+            CheckpointContour(group, result);
+        }, binding.Dispose);
+    }
+
+    private void CheckpointContour(Group group, SdfMesh? mesh) {
         if (mesh is not null) {
             mesh = mesh with { BakeCell = group.DiagnosticCell };
-            KeepCheckpoint(group, mesh, simplified: false);
+            if (CurrentCheckpoints(group) is { } keys) {
+                // Checkpoint encoding reads all the original planes. Hold the group's products until the writer
+                // has captured them, before simplification can release or reuse their storage.
+                if (!group.QueueWork()) { return; }
+                keys.Samples.Store.FinishMesh(() => {
+                    try {
+                        if (!group.Retired) { KeepCheckpoint(group, mesh, simplified: false); }
+                    } catch (Exception exception) {
+                        EnqueueStage(group, () => Fail(exception: exception, group: group), urgent: true);
+                        return;
+                    }
+                    EnqueueStage(group, () => Land(group, mesh), urgent: true);
+                });
+                return;
+            }
         }
         ResumeLand(group: group, mesh: mesh);
     }
@@ -4172,7 +4277,7 @@ public sealed partial class SdfMeshPathBake {
 
         Advance(dropped: levelling.Dispose, work: levelling, then: () => {
             levelling.Dispose();
-            Landed(contoured: contoured, group: group, mesh: SimplificationStage.Join(pieces), started: started);
+            JoinPieces(group, pieces, contoured, started);
         });
     });
     private void ResumePublish(Group group, SdfMesh mesh, int merged) => Resume(next: () => PublishMesh(group: group, mesh: mesh, merged: merged));
@@ -4230,7 +4335,6 @@ public sealed partial class SdfMeshPathBake {
     // and, from a resume point, the mesh published.
     private void Landed(Group group, SdfMesh mesh, int contoured, SdfMeshBakeReport.StageStart started) {
         Account(detail: new(Count: contoured, Kept: mesh.TriangleCount), group: group, since: started, stage: BakeStage.Collapse);
-        KeepCheckpoint(group, mesh, simplified: true);
         ResumePublish(group: group, merged: (contoured - mesh.TriangleCount), mesh: mesh);
     }
 
@@ -4297,7 +4401,13 @@ public sealed partial class SdfMeshPathBake {
         if (!landing.Finish()) { return; }
         landing.Rethrow();
         started = SdfMeshBakeReport.StageStart.Now();
-        Landed(contoured: landing.Contoured, group: group, mesh: SimplificationStage.Join(landing.Pieces), started: started);
+        JoinPieces(group, landing.Pieces, landing.Contoured, started);
+    }
+
+    private void JoinPieces(Group group, SdfMeshChunks.Pieces pieces, int contoured, SdfMeshBakeReport.StageStart started) {
+        SdfMesh? joined = null;
+        var joining = new SdfLatticeSteps(SimplificationStage.Join(pieces, result => joined = result));
+        Advance(joining, () => Landed(group, joined!, contoured, started), joining.Dispose);
     }
     // A group's mesh being levelled piece by piece on the pool (LandPieces): the pieces, the contour's triangle count, the
     // pieces still to level, and the lowest-numbered piece that threw.
@@ -4324,25 +4434,59 @@ public sealed partial class SdfMeshPathBake {
     // the copy's own owners then charge. A copy the account still has no room for waits, parked with the bytes refused,
     // until the group can reserve them again (ResumeParked), and is published then: the group never fails for it.
     private void PublishMesh(Group group, SdfMesh? mesh, int merged) {
-        if (mesh is not null) {
+        if (Library.Disk is not { } disk || !StageCodeCurrent(group)) {
+            SdfMesh? stored;
+            try { stored = Store(); }
+            catch (HostMemoryRefusedException refused) { Handle(refused); return; }
+            LandStored(group, stored, merged);
+            return;
+        }
+        if (!group.QueueWork()) { return; }
+        disk.FinishMesh(() => {
+            SdfMesh? stored;
+            try {
+                if (group.Retired) { group.EndWork(); return; }
+                if (mesh is not null) { KeepCheckpoint(group, mesh, simplified: true); }
+                stored = Store();
+            } catch (Exception error) {
+                EnqueueStage(group, () => Handle(error), urgent: true);
+                return;
+            }
+            EnqueueStage(group, () => LandStored(group, stored, merged), urgent: true, dropped: () => stored?.Release());
+        });
+        return;
+
+        void Handle(Exception error) {
+            if (error is HostMemoryRefusedException refused && mesh is not null) {
+                Park(bytes: Math.Max(refused.Bytes, mesh.StorageBytes), group: group, refused: refused, work: () => PublishMesh(group, mesh, merged));
+                return;
+            }
+            Fail(exception: error, group: group);
+        }
+
+        SdfMesh? Store() {
+            if (mesh is null) {
+                if (group.Outcome is not null && StageCodeCurrent(group)) {
+                    Library.StoreEmpty(geometry: group.Sealed, identity: group.Identity, persist: true);
+                }
+                return null;
+            }
             var started = SdfMeshBakeReport.StageStart.Now();
             var baked = mesh;
 
             group.Memory.Narrow(group.Memory.Bytes + (Library.Disk is null ? 0L : SdfMeshStoreCodec.PayloadSize(baked, exact: false).Peak));
-            try {
-                mesh = StageCodeCurrent(group)
-                    ? Library.Store(form: (group.Dynamic ? group.Form : null), geometry: group.Sealed, identity: group.Identity, materials: group.MaterialOrder, mesh: baked, workspace: group.Memory)
-                    : Library.CopyUnstored(baked);
-            } catch (HostMemoryRefusedException refused) {
-                Park(bytes: Math.Max(val1: refused.Bytes, val2: baked.StorageBytes), group: group, refused: refused, work: () => PublishMesh(group: group, mesh: baked, merged: merged));
-                return;
-            }
+            var stored = StageCodeCurrent(group)
+                ? Library.Store(form: (group.Dynamic ? group.Form : null), geometry: group.Sealed, identity: group.Identity, materials: group.MaterialOrder, mesh: baked, workspace: group.Memory)
+                : Library.CopyUnstored(baked);
             Account(since: started, stage: BakeStage.Store);
-            m_accounts.SurfaceWork(column: 2, total: mesh.TriangleCount, counts: (group.Surface?.Triangles(mesh, group.DiagnosticCell.Length()) ?? default));
-        } else if ((group.Outcome is not null) && StageCodeCurrent(group)) {
-            Library.StoreEmpty(geometry: group.Sealed, identity: group.Identity, persist: true);
+            return stored;
         }
+    }
 
+    private void LandStored(Group group, SdfMesh? mesh, int merged) {
+        if (mesh is not null) {
+            m_accounts.SurfaceWork(column: 2, total: mesh.TriangleCount, counts: (group.Surface?.Triangles(mesh, group.DiagnosticCell.Length()) ?? default));
+        }
         group.ReleaseMeshProducts();
 
         var published = mesh;
@@ -4395,16 +4539,21 @@ public sealed partial class SdfMeshPathBake {
             ScheduleLoad(group: group);
             return;
         }
-        if (!loaded && (equal is null) && ResumeCheckpoint(group)) {
-            var ended = Stopwatch.GetTimestamp();
-
-            Publish(group: group, site: BakeGate.Load, apply: () => {
-                m_loadsDone++;
-                m_loadLast = ended;
+        if (!loaded && equal is null) {
+            ResumeCheckpoint(group, found => {
+                if (!found) { LoadResult(group, equal, false, mesh, refusal); return; }
+                var ended = Stopwatch.GetTimestamp();
+                Publish(group: group, site: BakeGate.Load, apply: () => {
+                    m_loadsDone++;
+                    m_loadLast = ended;
+                });
             });
             return;
         }
+        LoadResult(group, equal, loaded, mesh, refusal);
+    }
 
+    private void LoadResult(Group group, SdfMeshGeometry? equal, bool loaded, SdfMesh? mesh, string? refusal) {
         var read = Stopwatch.GetTimestamp();
 
         Publish(group: group, site: BakeGate.Load, apply: () => {
@@ -4520,10 +4669,17 @@ public sealed partial class SdfMeshPathBake {
         // (SdfContour.Patches), zero where it records none.
         private readonly record struct Triangle(int A, int B, int C, (double X, double Y, double Z) Reference, sbyte Axis, (double X, double Y, double Z) Patches);
 
-        public ContourProjection(SdfContour contour, IAllocator? allocator = null, IAllocationObserver? observer = null) {
+        public ContourProjection(SdfContour contour) : this(null, null) {
+            foreach (var _ in Prepare(contour, null, null)) { }
+        }
+
+        public ContourProjection(IAllocator? allocator, IAllocationObserver? observer) {
             m_triangles = new(allocator: allocator, observer: observer);
             m_starts = new(allocator: allocator, observer: observer);
             m_incident = new(allocator: allocator, observer: observer);
+        }
+
+        public IEnumerable<bool> Prepare(SdfContour contour, IAllocator? allocator, IAllocationObserver? observer) {
             m_triangles.Resize((2 * contour.QuadCount), clear: false, preserve: false);
             m_starts.Resize((contour.VertexCount + 1), clear: true, preserve: false);
 
@@ -4548,6 +4704,7 @@ public sealed partial class SdfMeshPathBake {
             }
 
             for (var quad = 0; (quad < contour.QuadCount); quad++) {
+                if ((quad & 127) == 127) { yield return false; }
                 var at = (4 * quad);
 
                 var (a, b, c, d) = (contour.Quads.Span[at], contour.Quads.Span[(at + 1)], contour.Quads.Span[(at + 2)], contour.Quads.Span[(at + 3)]);
@@ -4556,7 +4713,10 @@ public sealed partial class SdfMeshPathBake {
                 Add(a: a, axis: axis, b: b, c: c);
                 Add(a: a, axis: axis, b: c, c: d);
             }
-            for (var vertex = 0; (vertex < contour.VertexCount); vertex++) { m_starts[(vertex + 1)] += m_starts[vertex]; }
+            for (var vertex = 0; (vertex < contour.VertexCount); vertex++) {
+                if ((vertex & 2047) == 2047) { yield return false; }
+                m_starts[(vertex + 1)] += m_starts[vertex];
+            }
             m_incident.Resize(m_starts[contour.VertexCount], clear: false, preserve: false);
             using var filled = OwnedBuffer<int>.OfLength(allocator: allocator, clear: false, length: contour.VertexCount, observer: observer);
 
@@ -5026,7 +5186,7 @@ public sealed partial class SdfMeshPathBake {
 
         private SdfMeshBakeRequest? m_next;
         public int Refinements { get; set; }
-        // Stage-scoped evaluator compiled from the group's admitted-subtree projection (ProjectFieldEvaluator): reused
+        // Stage-scoped evaluator compiled from the group's admitted-subtree projection (Bound): reused
         // across Bound lattices and DecideMaterials for one field version, then released immediately after
         // DecideMaterials (and on empty bounds, readmission, completion or retirement).
         // Replaced whole (an evaluator and the field version it was compiled for), so a worker and the gate's holder read

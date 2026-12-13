@@ -9,6 +9,57 @@ namespace Puck.SignedDistance.Tests;
 /// <summary>A cache is an exact reading of its immutable field, including at eviction and frame boundaries.</summary>
 public sealed class SdfBoundsCacheLawTests {
     [Fact]
+    public void ABoxCrossingThreeRegionFacesResumesWithTheSameHullAndVisitCounts() {
+        var builder = new SdfProgramBuilder();
+        var material = builder.AddMaterial(new SdfMaterial(Albedo: Vector3.One));
+        for (var i = 0; i < 48; i++) { _ = builder.Box(Vector3.One, material: material, round: 0); }
+        var field = new SdfFieldEvaluator(builder.Build(), SdfFieldReading.Render, regional: true);
+        var walk = new SdfFieldEvaluator.DistanceWalk(field);
+        var half = new FixedVector3(FixedQ4816.One, FixedQ4816.One, FixedQ4816.One);
+        var lower = FixedPosition.FromLocal(-half);
+        var upper = FixedPosition.FromLocal(half);
+        foreach (var reading in new[] { SdfBoundsReading.Interval, SdfBoundsReading.Affine }) {
+            Assert.True(field.TryDistanceBounds(lower, upper, reading, out var expected, out var visits));
+            walk.Begin(lower, upper, reading);
+            var steps = 1;
+            while (!walk.Advance(Puck.Abstractions.Jobs.WorkBudget.Until(1))) { steps++; }
+            Assert.True(steps >= 8);
+            Assert.True(walk.Answered);
+            Assert.Equal(expected, walk.Distance);
+            Assert.Equal(visits, walk.InstructionsWalked);
+        }
+    }
+
+    [Fact]
+    public void AnInterruptedInstructionStreamKeepsItsAffineAndIntervalAccumulators() {
+        var builder = new SdfProgramBuilder();
+        var material = builder.AddMaterial(new SdfMaterial(Albedo: Vector3.One));
+        for (var i = 0; i < 48; i++) { _ = builder.Box(new Vector3(0.15f + i * 0.01f), material: material, round: 0); }
+        var projection = builder.Build().Project();
+        var direct = new SdfFieldEvaluator(projection, SdfFieldReading.Render);
+        var build = new SdfFieldEvaluator.ProjectionBuild(projection, SdfFieldReading.Render, regional: false);
+        Assert.False(build.Advance(Puck.Abstractions.Jobs.WorkBudget.Until(1)));
+        while (!build.Advance(Puck.Abstractions.Jobs.WorkBudget.Until(1))) { Assert.Null(build.Result); }
+        var field = Assert.IsType<SdfFieldEvaluator>(build.Result);
+        Assert.Equal(direct.Frame, field.Frame);
+        var walk = new SdfFieldEvaluator.DistanceWalk(field);
+        var lower = FixedPosition.Zero;
+        var upper = FixedPosition.FromLocal(new FixedVector3(FixedQ4816.One, FixedQ4816.One, FixedQ4816.One));
+        var slope = new SdfFieldEvaluator.ChartSlopeWalk(field, Vector3.Zero, Vector3.One, null, beforeClosingBox: false);
+        Assert.False(slope.Advance(Puck.Abstractions.Jobs.WorkBudget.Until(1)));
+        while (!slope.Advance(Puck.Abstractions.Jobs.WorkBudget.Until(1))) { }
+        Assert.Equal(field.ChartSlopeBounds(Vector3.Zero, Vector3.One, null, beforeClosingBox: false), slope.Slope);
+        foreach (var reading in new[] { SdfBoundsReading.Interval, SdfBoundsReading.Affine }) {
+            Assert.True(field.TryDistanceBounds(lower, upper, reading, out var expected, out var visits));
+            walk.Begin(lower, upper, reading);
+            Assert.False(walk.Advance(Puck.Abstractions.Jobs.WorkBudget.Until(1)));
+            while (!walk.Advance(Puck.Abstractions.Jobs.WorkBudget.Until(1))) { }
+            Assert.Equal(expected, walk.Distance);
+            Assert.Equal(visits, walk.InstructionsWalked);
+        }
+    }
+
+    [Fact]
     public void ReuseEvictionAndSeparateRevisionsKeepTheExactBoundsAndRefusals() {
         var builder = new SdfProgramBuilder();
         var material = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));

@@ -14,33 +14,61 @@ public sealed partial class SdfFieldEvaluator {
     /// <param name="beforeClosingBox">Whether to read the analytic surface inside a source tile's closing box.</param>
     /// <returns>The slope enclosure, or <see cref="FixedInterval.Entire"/> when the walk cannot certify it.</returns>
     public FixedInterval ChartSlopeBounds(Vector3 lower, Vector3 upper, Vector3? sphereCenter, bool beforeClosingBox) {
-        var end = beforeClosingBox ? BeforeClosingBox() : m_instructions.Length;
-        if (!m_hasShape || !end.HasValue || (lower.X > upper.X) || (lower.Y > upper.Y) || (lower.Z > upper.Z)) { return FixedInterval.Entire; }
+        var walk = new ChartSlopeWalk(this, lower, upper, sphereCenter, beforeClosingBox);
+        while (!walk.Advance(Puck.Abstractions.Jobs.WorkBudget.Unbounded)) { }
+        return walk.Slope;
+    }
 
-        var world = new IntervalVector3(Axis(lower.X, upper.X), Axis(lower.Y, upper.Y), Axis(lower.Z, upper.Z));
-        if (world.X.IsUnbounded || world.Y.IsUnbounded || world.Z.IsUnbounded ||
-            !IsInFrame(new(world.X.Lower, world.Y.Lower, world.Z.Lower)) ||
-            !IsInFrame(new(world.X.Upper, world.Y.Upper, world.Z.Upper))) { return FixedInterval.Entire; }
+    public sealed class ChartSlopeWalk : Puck.Abstractions.Jobs.IResumableWork {
+        private readonly SdfFieldEvaluator m_field;
+        private readonly WalkCheckpoint m_cursor = new();
+        private readonly IntervalVector3 m_world;
+        private readonly FixedInterval m_speed;
+        private readonly int m_end;
+        private DirectionalBounds? m_directional;
+        public FixedInterval Slope { get; private set; } = FixedInterval.Entire;
 
-        var direction = new IntervalVector3(default, FixedInterval.MultiplicativeIdentity, default);
-        var speed = FixedInterval.MultiplicativeIdentity;
-        if (sphereCenter is { } center) {
-            // Carry the radius vector through the walk, then divide by its length. Every column is a ray,
-            // and the positive normalization cannot change the sign of its slope.
-            direction = new(world.X - FixedInterval.Enclosing(center.X), world.Y - FixedInterval.Enclosing(center.Y), world.Z - FixedInterval.Enclosing(center.Z));
-            speed = direction.Length;
-            if (speed.Contains(FixedQ4816.Zero)) { return FixedInterval.Entire; }
+        public ChartSlopeWalk(SdfFieldEvaluator field, Vector3 lower, Vector3 upper, Vector3? sphereCenter, bool beforeClosingBox) {
+            m_field = field;
+            var end = beforeClosingBox ? field.BeforeClosingBox() : field.m_instructions.Length;
+            if (!field.m_hasShape || !end.HasValue || (lower.X > upper.X) || (lower.Y > upper.Y) || (lower.Z > upper.Z)) { return; }
+
+            var world = new IntervalVector3(Axis(lower.X, upper.X), Axis(lower.Y, upper.Y), Axis(lower.Z, upper.Z));
+            if (world.X.IsUnbounded || world.Y.IsUnbounded || world.Z.IsUnbounded ||
+                !field.IsInFrame(new(world.X.Lower, world.Y.Lower, world.Z.Lower)) ||
+                !field.IsInFrame(new(world.X.Upper, world.Y.Upper, world.Z.Upper))) { return; }
+
+            var direction = new IntervalVector3(default, FixedInterval.MultiplicativeIdentity, default);
+            var speed = FixedInterval.MultiplicativeIdentity;
+            if (sphereCenter is { } center) {
+                // Carry the radius vector through the walk, then divide by its length. Every column is a ray,
+                // and the positive normalization cannot change the sign of its slope.
+                direction = new(world.X - FixedInterval.Enclosing(center.X), world.Y - FixedInterval.Enclosing(center.Y), world.Z - FixedInterval.Enclosing(center.Z));
+                speed = direction.Length;
+                if (speed.Contains(FixedQ4816.Zero)) { return; }
+            }
+
+            m_directional = new DirectionalBounds(direction);
+            m_world = world;
+            m_end = end.Value;
+            m_speed = speed;
+
+            static FixedInterval Axis(float low, float high) => FixedInterval.Union(FixedInterval.Enclosing(low), FixedInterval.Enclosing(high));
         }
 
-        var directional = new DirectionalBounds(direction);
-        var primer = BoxPrimer.None;
-        var walked = 0;
-        var rotations = 0;
-        var distance = WalkBounds(first: 0, end: end.Value, world: world, query: new(box: world), reaches: [], primer: ref primer,
-            cull: false, walked: ref walked, rotationsExpanded: ref rotations, directional: directional);
-        return distance.IsUnbounded ? FixedInterval.Entire : directional.Slope / speed;
-
-        static FixedInterval Axis(float low, float high) => FixedInterval.Union(FixedInterval.Enclosing(low), FixedInterval.Enclosing(high));
+        public bool Advance(Puck.Abstractions.Jobs.WorkBudget budget) {
+            if (m_directional is null) { return true; }
+            m_cursor.Budget = budget;
+            var primer = BoxPrimer.None;
+            var walked = 0;
+            var rotations = 0;
+            var distance = m_field.WalkBounds(first: 0, end: m_end, world: m_world, query: new(box: m_world), reaches: [], primer: ref primer,
+                cull: false, walked: ref walked, rotationsExpanded: ref rotations, directional: m_directional, cursor: m_cursor);
+            if (m_cursor.Paused) { return false; }
+            Slope = distance.IsUnbounded ? FixedInterval.Entire : m_directional.Slope / m_speed;
+            m_directional = null;
+            return true;
+        }
     }
 
     private int? BeforeClosingBox() {

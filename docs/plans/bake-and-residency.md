@@ -32,17 +32,11 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 
 ## Stream 3: Bake throughput
 
-### 10. Resumable whole-run bake actions, over-bound resumable stretches, and async store writes
-- **Delivers:** Whole-run bake actions (`SdfSampledLattice.Plan`, `SdfSampledLattice.RefinePlanned`, `SdfSampledLattice.RefineNear`, `SdfMeshPathBake.ChooseSurface`, `SdfContour.Finished`, `SdfMeshPathBake.DecideMaterials`, crease projection, sheet revisit, `SdfMesh` construction check, cluster sort, and checkpoint/sample reads) and over-bound resumable stretches (`SdfContourExtraction` vertex-placement setup, `SdfLatticeSteps`, `SdfMeshPathBake.BoundsDescent`, and `SdfMeshPathBake.CompleteFrom` continuations) yield within the 2 ms unit bound, finished-mesh writes (`SdfMeshLibrary.Store`, `SdfMeshStore.Write`) move onto the store's async writer, and shared-load waiters re-queue off the pool.
-- **Done when:** On a cold `worlds/official/official.puck` bake on the RTX 4070, `bake-work` reports <= 1% units over bound (down from 8–9%) and `JobOwner.LongestUnit` <= 50 ms (down from 3.1 s), with the `Puck.SignedDistance.Tests` contour laws passing unchanged (the contour's meshes bit-identical).
-- **Touches:** `SdfMeshPathBake`, `SdfSampledLattice`, `SdfContourExtraction`, `SdfDualContouring`, `SdfMeshLibrary`, `SdfMeshStore`, `SdfMeshBakeReport`.
-- **After:** none.
-
 ### 11. Coarse-level skipping in the sparse final lattice
 - **Delivers:** `SdfSampledLattice.Plan` applies the sub-cell second-difference surface-crossing test at plan time to coarse region cells within half a diagonal so uncrossed cells skip refinement while thin, multi-patch, and glyph-bound cells stay dense.
 - **Done when:** Laws in `Puck.SignedDistance.Tests` prove 0 missed surface crossings against dense refinement, and a cold `worlds/debug/debug.puck` bake on the RTX 4070 cuts refined fine samples by >= 25% *(proposed)* with 0 `puck mesh audit` regressions.
 - **Touches:** `SdfSampledLattice`, `SdfMeshPathBake`.
-- **After:** 10.
+- **After:** none.
 
 ### 12. Graded lattice splits and surface-proportional gap transition rings
 - **Delivers:** `SdfSampledLattice.Plan` serves every region at the best shared split before spending remaining `SdfSampledLattice.MaxFineSamples` budget on finer regions (gaps first), and contours gap transition rings in work proportional to crossed surface instead of rejecting splits at the flat `SdfSampledLattice.MaxGapContourCells` cap.
@@ -60,7 +54,7 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 - **Delivers:** Moves surface-row crossing selection (`Crossings` stage) and dual contouring (`Contour` stage) onto GPU compute kernels, keeping CPU `SdfDualContouring` as the `puck mesh replay-bake` oracle. Condition holds today (`crossings` + `contour` exceed 50% of bake stage CPU seconds and `worlds/debug/debug.puck` cold bake stands at 71 s vs the 60 s bar on the RTX 4070); close without implementing GPU contouring only if items 10–13 bring `puck bench startup worlds/debug --bake` to <= 60 s on both backends and `crossings` + `contour` below 50% of stage CPU seconds.
 - **Done when:** `puck bench startup worlds/debug --bake` finishes in <= 60 s on the RTX 4070 on both Direct3D 12 and Vulkan, and `puck mesh audit` confirms 0 open or non-manifold edges matching the CPU oracle within 0.1 mm *(proposed)*.
 - **Touches:** `SdfMeshPathBake`, `SdfSampledLattice`, `SdfDualContouring`, `SdfKernelSet`, `src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-mesh-bake-surface.comp.hlsl`.
-- **After:** 10, 11, 12, 13.
+- **After:** 11, 12, 13.
 
 ## Stream 4: Residency
 

@@ -179,7 +179,7 @@ public sealed class SdfLatticeBand {
 
     /// <summary>The kept cells of a band, in the whole lattice's index order (<see cref="Cells"/>).</summary>
     /// <param name="band">The band.</param>
-    public ref struct KeptCells(SdfLatticeBand band) {
+    public struct KeptCells(SdfLatticeBand band) {
         private readonly int m_cellsX = (band.Samples.X - 1);
         private readonly int m_cellsY = (band.Samples.Y - 1);
         private readonly int m_cellsZ = (band.Samples.Z - 1);
@@ -434,13 +434,23 @@ public sealed unsafe class SdfLatticeSamples : IDisposable {
     /// sample of the lattice: a stored block's samples within the lattice and a skipped block's fill.</summary>
     /// <returns>Whether a sample lies inside, whether one lies outside, and whether all are finite.</returns>
     public (bool Inside, bool Outside, bool Finite) Signs() {
+        (bool, bool, bool) result = default;
+        foreach (var _ in ScanSigns((inside, outside, finite) => result = (inside, outside, finite))) { }
+        return result;
+    }
+
+    public SdfLatticeSteps BeginSigns(Action<bool, bool, bool> complete) => new(ScanSigns(complete));
+
+    private IEnumerable<bool> ScanSigns(Action<bool, bool, bool> complete) {
         var (inside, outside, finite) = (false, false, true);
         var (blocksX, blocksY, blocksZ) = Band.Blocks;
         var samples = Band.Samples;
 
+        var seen = 0;
         for (var bz = 0; (bz < blocksZ); bz++) {
             for (var by = 0; (by < blocksY); by++) {
                 for (var bx = 0; (bx < blocksX); bx++) {
+                    if ((++seen & 15) == 0) { yield return false; }
                     var block = Band.Block(bx: bx, by: by, bz: bz);
 
                     if (!Band.Stored(block: block)) {
@@ -469,7 +479,7 @@ public sealed unsafe class SdfLatticeSamples : IDisposable {
                 }
             }
         }
-        return (inside, outside, finite);
+        complete(inside, outside, finite);
     }
 
     /// <summary>Copies the samples into a whole lattice's values, x fastest: a diagnostic's or an offline reader's view.</summary>

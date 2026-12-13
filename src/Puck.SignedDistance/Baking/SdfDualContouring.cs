@@ -1,7 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Puck.Abstractions.Collections;
-using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
 using Puck.Maths;
 
@@ -187,7 +186,7 @@ internal static class SdfDualContouring {
     // items (vertices, edges, pieces, quads, each a few lookups) a step of a cheap serial pass takes before one, so a
     // resume point lies at most about a hundred microseconds into a phase's outer loop.
     private const int ResumeCells = 16;
-    private const int ResumeItems = 1024;
+    private const int ResumeItems = 128;
     // How far, in cells, a vertex no feature pins keeps from a face of its cell its patch crosses (Clear): past the
     // rounding of a placed vertex, short of what a crease a cell's face cuts would show as a bevel.
     private const double CrossedClear = 0.05;
@@ -532,13 +531,12 @@ internal static class SdfDualContouring {
         grid.Phase(phase: "refined-number");
         while (NumberCells(most: ResumeCells)) { yield return false; }
 
-        grid.Phase(phase: "refined-place");
-        // The vertices are placed a chunk of cells a fork, each chunk a step.
-        using (var placement = new VertexPlacement<TLattice>(anchors: anchors, besides: besides, cells: vertexCells, features: features, grid: grid, handoffs: handoffs, normals: normals, owners: owners, patches: patches, planeData: planeData, planeEnds: planeEnds, planeStarts: planeStarts, positions: positions, solveds: solveds, vertices: vertexCount)) {
-            for (var first = 0; (first < vertexCells.Length); first += VertexPlacement<TLattice>.Chunk) {
-                placement.Place(end: Math.Min(val1: vertexCells.Length, val2: (first + VertexPlacement<TLattice>.Chunk)), first: first, helpersIdle: helpersIdle);
-                yield return false;
-            }
+        grid.Phase(phase: "refined-place-setup");
+        {
+            var placement = new VertexPlacement<TLattice>(anchors: anchors, besides: besides, cells: vertexCells, features: features, grid: grid, handoffs: handoffs, normals: normals, owners: owners, patches: patches, planeData: planeData, planeEnds: planeEnds, planeStarts: planeStarts, positions: positions, solveds: solveds, vertices: vertexCount);
+            foreach (var _ in placement.Prepare()) { yield return false; }
+            grid.Phase(phase: "refined-place");
+            foreach (var _ in placement.Place()) { yield return false; }
         }
 
         // The block a fine vertex of refined coarse cell (cx, cy, cz) at fine cell (fx, fy, fz) merges into: none in a
@@ -922,23 +920,9 @@ internal static class SdfDualContouring {
     // -1, its low corner in fine lattice coordinates, its fine cells a side, and its first vertex; it holds one vertex a
     // patch of its topology.
     private readonly record struct VertexCell(ushort Topology, int Owner, int X, int Y, int Z, SdfLatticeAxes Stride, int First);
-    // Places the vertices ExtractRefined numbered, a chunk of cells a fork (Place), a run of the chunk's cells a partition,
-    // on as many threads as the caller's helpersIdle allows; the steps place one chunk each.
-    //
-    // Invariant: the lists are those placing every vertex one after another in vertex order makes, whichever thread places
-    // which run and wherever the chunks are cut. Each vertex's place reads only the lattice, which no partition writes,
-    // and its own cell. A partition writes only its own vertices' slots of the per-vertex lists, sized before the first
-    // fork, and keeps the tangent planes its merged vertices record and the creases its vertices hand off in lists of its
-    // own; the runs are contiguous in vertex order, and the chunks follow one another in it, so joining those lists after
-    // each fork in partition order, each vertex's plane offsets moved by the planes of the runs before it, gives the serial
-    // order. Place itself is the one door, so no caller writes the shared lists from a partition.
-    private sealed class VertexPlacement<TLattice> : IJobPartitions, IDisposable where TLattice : ISdfContourLattice {
-        // The cells one fork places, so the steps placing them stop between forks: about a millisecond or two of placing
-        // on the caller alone. The fewest cells a partition places, so a chunk forks about sixteen partitions and a small
-        // lattice runs as one.
-        public const int Chunk = 1024;
-        private const int LeastRun = 64;
-
+    // Placement appends directly to the group's ordered planes and handoffs. Each suspended cell cursor owns
+    // its offsets, so other groups can run without a nested fork, a barrier or a second copy of the planes.
+    private sealed class VertexPlacement<TLattice> where TLattice : ISdfContourLattice {
         private readonly TLattice m_grid;
         private readonly OwnedBuffer<VertexCell> m_cells;
         private readonly int m_vertices;
@@ -949,77 +933,44 @@ internal static class SdfDualContouring {
         private readonly OwnedBuffer<double> m_planeData;
         private readonly OwnedBuffer<(int Vertex, double X, double Y, double Z)> m_handoffList;
         // Per partition of a fork, its planes and hand-offs, emptied as each fork's are joined and kept for the next.
-        private readonly OwnedBuffer<double>?[] m_planes;
-        private readonly OwnedBuffer<(int Vertex, double X, double Y, double Z)>?[] m_handoffs;
-        // The fork running: its first cell, one past its last, and the cells a partition places.
-        private int m_first;
-        private int m_end;
-        private int m_run;
 
-        // Places `vertices` vertices of `cells`, a fork a chunk (Place), into the per-vertex lists, which it sizes here, and
-        // appends their tangent planes to planeData and their handoffs to handoffs, both empty before.
         public VertexPlacement(TLattice grid, OwnedBuffer<VertexCell> cells, int vertices, OwnedBuffer<double> positions, OwnedBuffer<double> normals, OwnedBuffer<double> anchors, OwnedBuffer<double> patches, OwnedBuffer<int> owners, OwnedBuffer<int> planeStarts, OwnedBuffer<int> planeEnds, OwnedBuffer<bool> features, OwnedBuffer<bool> solveds, OwnedBuffer<sbyte> besides, OwnedBuffer<double> planeData, OwnedBuffer<(int Vertex, double X, double Y, double Z)> handoffs) {
-            foreach (var list in (ReadOnlySpan<OwnedBuffer<double>>)[positions, normals, anchors, patches]) { list.Resize(clear: false, length: (3 * vertices), preserve: false); }
-            foreach (var list in (ReadOnlySpan<OwnedBuffer<int>>)[owners, planeStarts, planeEnds]) { list.Resize(clear: false, length: vertices, preserve: false); }
-            features.Resize(clear: false, length: vertices, preserve: false);
-            solveds.Resize(clear: false, length: vertices, preserve: false);
-            besides.Resize(clear: false, length: vertices, preserve: false);
-
             (m_grid, m_cells, m_vertices) = (grid, cells, vertices);
             (m_positions, m_normals, m_anchors, m_patches) = (positions, normals, anchors, patches);
             (m_owners, m_planeStarts, m_planeEnds, m_features, m_solveds, m_besides) = (owners, planeStarts, planeEnds, features, solveds, besides);
             (m_planeData, m_handoffList) = (planeData, handoffs);
 
             // A fork's partitions each hold at least LeastRun cells of at most Chunk.
-            var partitions = Chunk.CeilingDivide(divisor: LeastRun);
-
-            m_planes = new OwnedBuffer<double>?[partitions];
-            m_handoffs = new OwnedBuffer<(int Vertex, double X, double Y, double Z)>?[partitions];
         }
 
-        // Places the cells from `first` to `end`, at most Chunk of them, as one fork, and joins their planes and hand-offs
-        // to the lists, in vertex order.
-        public void Place(int first, int end, Func<bool>? helpersIdle) {
-            var (partitions, run) = PoolFork.Runs(count: (end - first), least: LeastRun);
+        public IEnumerable<bool> Prepare() {
+            foreach (var _ in Prepare(m_positions, 3 * m_vertices)) { yield return false; }
+            foreach (var _ in Prepare(m_normals, 3 * m_vertices)) { yield return false; }
+            foreach (var _ in Prepare(m_anchors, 3 * m_vertices)) { yield return false; }
+            foreach (var _ in Prepare(m_patches, 3 * m_vertices)) { yield return false; }
+            foreach (var _ in Prepare(m_owners, m_vertices)) { yield return false; }
+            foreach (var _ in Prepare(m_planeStarts, m_vertices)) { yield return false; }
+            foreach (var _ in Prepare(m_planeEnds, m_vertices)) { yield return false; }
+            foreach (var _ in Prepare(m_features, m_vertices)) { yield return false; }
+            foreach (var _ in Prepare(m_solveds, m_vertices)) { yield return false; }
+            foreach (var _ in Prepare(m_besides, m_vertices)) { yield return false; }
 
-            (m_first, m_end, m_run) = (first, end, run);
-            PoolFork.Run(body: this, helpers: PoolFork.Helpers(idle: helpersIdle, partitions: partitions), partitions: partitions);
-            for (var partition = 0; (partition < partitions); partition++) {
-                var shift = m_planeData.Length;
-                var (start, stop) = Vertices(partition: partition);
-                var (planes, handoffs) = (m_planes[partition]!, m_handoffs[partition]!);
-
-                for (var vertex = start; ((shift > 0) && (vertex < stop)); vertex++) {
-                    if (m_planeStarts[vertex] >= 0) { m_planeStarts[vertex] += shift; }
-                    m_planeEnds[vertex] += shift;
+            static IEnumerable<bool> Prepare<T>(OwnedBuffer<T> rows, int length) where T : unmanaged {
+                rows.Resize(clear: false, length: length, preserve: false);
+                var stride = Math.Max(1, 4096 / System.Runtime.CompilerServices.Unsafe.SizeOf<T>());
+                for (var first = 0; first < length; first += stride * 64) {
+                    for (var i = first; i < Math.Min(length, first + stride * 64); i += stride) { rows[i] = default; }
+                    yield return false;
                 }
-                m_planeData.AddRange(items: planes.GetSpan());
-                m_handoffList.AddRange(items: handoffs.GetSpan());
-                planes.Clear();
-                handoffs.Clear();
             }
         }
 
-        public void Dispose() {
-            foreach (var list in m_planes) { list?.Dispose(); }
-            foreach (var list in m_handoffs) { list?.Dispose(); }
-        }
-
-        // The vertices a partition of the running fork places, from its first cell's first vertex to the next partition's.
-        private (int Start, int End) Vertices(int partition) {
-            var first = (m_first + (partition * m_run));
-            var next = Math.Min(val1: m_end, val2: (first + m_run));
-
-            return (m_cells[first].First, ((next < m_cells.Length) ? m_cells[next].First : m_vertices));
-        }
-
-        public void Run(int partition) {
+        public IEnumerable<bool> Place() {
             var grid = m_grid;
-            var planes = (m_planes[partition] ??= new OwnedBuffer<double>(allocator: grid.Allocator, observer: grid.Workspace));
-            var handoffs = (m_handoffs[partition] ??= new OwnedBuffer<(int Vertex, double X, double Y, double Z)>(allocator: grid.Allocator, observer: grid.Workspace));
-            var end = Math.Min(val1: m_end, val2: (m_first + ((partition + 1) * m_run)));
-
-            for (var at = (m_first + (partition * m_run)); (at < end); at++) {
+            var planes = m_planeData;
+            var handoffs = m_handoffList;
+            for (var at = 0; at < m_cells.Length; at++) {
+                if ((at & 31) == 31) { yield return false; }
                 var (topology, owner, x, y, z, stride, first) = m_cells[at];
                 var mask = (topology & 0xFF);
                 var patchOfEdge = PatchOfEdge[topology];
@@ -3808,7 +3759,7 @@ internal static class SdfDualContouring {
     // run width, through a scratch list of their length, a few thousand values a step, until one run holds them all. A
     // sorted list of numbers is the one order of them whatever sorts it, so the list is the one sorting it at once makes.
     // A lattice's crossing edges sort their keys through it too (SdfSampledLattice.CrossingEdgesSteps).
-    internal static IEnumerable<bool> Sort(OwnedBuffer<long> values, IAllocator? allocator, IAllocationObserver? observer) {
+    internal static IEnumerable<bool> Sort<T>(OwnedBuffer<T> values, IAllocator? allocator, IAllocationObserver? observer) where T : unmanaged, IComparable<T> {
         var count = values.Length;
 
         for (var start = 0; (start < count); start += SortRun) {
@@ -3817,7 +3768,7 @@ internal static class SdfDualContouring {
         }
         if (count <= SortRun) { yield break; }
 
-        using var scratch = OwnedBuffer<long>.OfLength(allocator: allocator, clear: false, length: count, observer: observer);
+        using var scratch = OwnedBuffer<T>.OfLength(allocator: allocator, clear: false, length: count, observer: observer);
         var (from, to) = (values, scratch);
 
         for (var width = ((long)SortRun); (width < count); width *= 2L) {
@@ -3833,15 +3784,21 @@ internal static class SdfDualContouring {
             }
             (from, to) = (to, from);
         }
-        if (!ReferenceEquals(objA: from, objB: values)) { from.GetSpan().CopyTo(destination: values.GetSpan()); }
+        if (!ReferenceEquals(objA: from, objB: values)) {
+            for (var start = 0; start < count; start += 4096) {
+                var length = Math.Min(4096, count - start);
+                from.AsSpan(start, length).CopyTo(values.AsSpan(start, length));
+                yield return false;
+            }
+        }
     }
     // Merges up to `most` more values of the sorted runs from[left..middle) and from[right..high) into to[next..), and
     // returns where each run and the output then stand.
-    private static (int Left, int Right, int Next) MergeRuns(ReadOnlySpan<long> from, Span<long> to, int left, int middle, int right, int high, int next, int most) {
+    private static (int Left, int Right, int Next) MergeRuns<T>(ReadOnlySpan<T> from, Span<T> to, int left, int middle, int right, int high, int next, int most) where T : unmanaged, IComparable<T> {
         var stop = Math.Min(val1: high, val2: (next + most));
 
         for (; (next < stop); next++) {
-            to[next] = (((right >= high) || ((left < middle) && (from[left] <= from[right]))) ? from[left++] : from[right++]);
+            to[next] = (((right >= high) || ((left < middle) && (from[left].CompareTo(from[right]) <= 0))) ? from[left++] : from[right++]);
         }
 
         return (left, right, next);

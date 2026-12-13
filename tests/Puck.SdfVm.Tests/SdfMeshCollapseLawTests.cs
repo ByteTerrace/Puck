@@ -194,6 +194,30 @@ public sealed class SdfMeshCollapseLawTests {
         HoldsChain(levelled: SdfMeshCollapse.Levels(mesh: tetrahedron), mesh: tetrahedron);
     }
     [Fact]
+    public void MedianPartitionKeepsThePairedSortOrderAcrossTiedCentroids() {
+        // Exactly two clusters. A sheared grid puts a diagonal of equal keys on the median.
+        var plane = Plane(cells: 183);
+        var positions = plane.Positions.ToArray().Select(static p => new Vector3(MathF.Round(p.X * 183) / 64f + MathF.Round(p.Y * 183) / 64f, p.Y, p.Z)).ToArray();
+        var mesh = new SdfMesh(positions, plane.Indices, plane.Normals) { BakeCell = plane.BakeCell };
+        var indices = mesh.Indices.Span;
+        var order = Enumerable.Range(0, mesh.TriangleCount).ToArray();
+        var keys = new float[order.Length];
+        for (var i = 0; i < order.Length; i++) {
+            keys[i] = ((positions[indices[3 * i]] + positions[indices[(3 * i) + 1]] + positions[indices[(3 * i) + 2]]) / 3f).X;
+        }
+        keys.AsSpan().Sort(order.AsSpan());
+        var middle = order.Length / 2;
+        Assert.Equal(keys[middle - 1], keys[middle]);
+        order.AsSpan(0, middle).Sort();
+        order.AsSpan(middle).Sort();
+        var result = SdfMeshCollapse.Levels(mesh);
+        var actual = result.Indices.Span;
+        for (var i = 0; i < order.Length; i++) {
+            Assert.True(indices.Slice(3 * order[i], 3).SequenceEqual(actual.Slice(3 * i, 3)));
+        }
+    }
+
+    [Fact]
     public void ALargeMeshsClustersPartitionItsClusteredLevelsAndKeepTheirSeams() {
         var sphere = Sphere(cells: 80);
         var large = new SdfMesh(indices: sphere.Indices, normals: sphere.Normals, positions: sphere.Positions.ToArray().Select(selector: static point => (3f * point)).ToArray()) { BakeCell = (3f * sphere.BakeCell) };

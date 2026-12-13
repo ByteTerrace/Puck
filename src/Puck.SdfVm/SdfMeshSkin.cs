@@ -189,6 +189,14 @@ public static class SdfMeshSkin {
     /// <param name="refusal">Why the group cannot skin, or <see langword="null"/>.</param>
     /// <returns>The skin; <see langword="null"/> with <paramref name="refusal"/> set when the group cannot skin.</returns>
     public static SdfMesh? Build(SdfMesh mesh, SdfMeshSkinSource skin, out string? refusal) {
+        SdfMesh? result = null;
+        string? reason = null;
+        foreach (var _ in Bind(mesh, skin, (built, error) => (result, reason) = (built, error))) { }
+        refusal = reason;
+        return result;
+    }
+
+    internal static IEnumerable<bool> Bind(SdfMesh mesh, SdfMeshSkinSource skin, Action<SdfMesh?, string?> complete) {
         ArgumentNullException.ThrowIfNull(argument: mesh);
         ArgumentNullException.ThrowIfNull(argument: skin);
         var group = skin.Group;
@@ -202,48 +210,55 @@ public static class SdfMeshSkin {
 
         var rest = skin.Field();
 
-        if (!SdfMeshAudit.TryEvaluator(rest, out var field, out refusal)) { return null; }
+        if (!SdfMeshAudit.TryEvaluator(rest, out var field, out var refusal)) { complete(null, refusal); yield break; }
         var step = GradientStep(field: rest);
         // The contoured mesh is a managed mesh of the bake, whose planes the skin shares.
-        using var held = mesh.Hold();
-        var positions = held.Positions.Span;
-        var first = Puck.Abstractions.Memory.RentedScope.Allocate<byte>(mesh.Products, positions.Length);
-        var influences = Puck.Abstractions.Memory.RentedScope.Allocate<SdfMeshInfluence>(mesh.Products, first.Length);
-        using var places = new SdfMeshWeld(positions.Length, allocator: mesh.Products?.Allocator, owner: mesh.Products?.Owner);
-        var weights = new FixedQ4816[slots.Length];
-        byte Member(int index) => ((slots[index] == group.Slot) ? SdfMesh.NoMember : (byte)Array.IndexOf(array: others, value: slots[index]));
+        var held = mesh.Hold();
+        try {
+            var positions = held.Positions;
+            var indices = held.Indices;
+            var normals = held.Normals;
+            var materials = held.TriangleMaterials;
+            var first = Puck.Abstractions.Memory.RentedScope.Allocate<byte>(mesh.Products, positions.Length);
+            var influences = Puck.Abstractions.Memory.RentedScope.Allocate<SdfMeshInfluence>(mesh.Products, first.Length);
+            using var places = new SdfMeshWeld(positions.Length, allocator: mesh.Products?.Allocator, owner: mesh.Products?.Owner);
+            var weights = new FixedQ4816[slots.Length];
+            byte Member(int index) => ((slots[index] == group.Slot) ? SdfMesh.NoMember : (byte)Array.IndexOf(array: others, value: slots[index]));
 
-        for (var vertex = 0; (vertex < first.Length); vertex++) {
-            var point = positions[vertex];
+            for (var vertex = 0; (vertex < first.Length); vertex++) {
+                if ((vertex & 7) == 7) { yield return false; }
+                var point = positions.Span[vertex];
 
-            var site = places.Site(point, vertex);
-            var tuple = site == vertex ? default : new SdfMeshSkinTuple(First: first.Span[site], Influence: influences.Span[site]);
-            if (site == vertex) {
-                var fixedPoint = FixedPosition.FromLocal(local: FixedVector3.FromVector3(value: point));
+                var site = places.Site(point, vertex);
+                var tuple = site == vertex ? default : new SdfMeshSkinTuple(First: first.Span[site], Influence: influences.Span[site]);
+                if (site == vertex) {
+                    var fixedPoint = FixedPosition.FromLocal(local: FixedVector3.FromVector3(value: point));
 
-                if (!field.ReadInfluences(position: fixedPoint, shapeOwners: owners, shares: weights)) { refusal = "field influence reading refused"; return null; }
-                var (a, b, c) = Largest(slots: slots, weights: weights);
+                    if (!field.ReadInfluences(position: fixedPoint, shapeOwners: owners, shares: weights)) { complete(null, "field influence reading refused"); yield break; }
+                    var (a, b, c) = Largest(slots: slots, weights: weights);
 
-                if ((c >= 0) && (weights[c] > FixedQ4816.FromRawBits(value: 1024))) { refusal = "third owner share exceeds 1/64"; return null; }
-                if (b < 0) { b = a; }
-                // Slot order fixes which owner a blended tuple names first, independently of the changing share.
-                if (slots[a] > slots[b]) { (a, b) = (b, a); }
-                var total = (weights[a] + ((a == b) ? FixedQ4816.Zero : weights[b]));
-                var share = (((a == b) || (total == FixedQ4816.Zero)) ? FixedQ4816.Zero : (weights[b] / total));
-                var quantized = ((ushort)Math.Clamp((((share.Value * ushort.MaxValue) + 32768) / 65536), 0L, ushort.MaxValue));
-                var gradient = FixedVector3.Zero;
+                    if ((c >= 0) && (weights[c] > FixedQ4816.FromRawBits(value: 1024))) { complete(null, "third owner share exceeds 1/64"); yield break; }
+                    if (b < 0) { b = a; }
+                    // Slot order fixes which owner a blended tuple names first, independently of the changing share.
+                    if (slots[a] > slots[b]) { (a, b) = (b, a); }
+                    var total = (weights[a] + ((a == b) ? FixedQ4816.Zero : weights[b]));
+                    var share = (((a == b) || (total == FixedQ4816.Zero)) ? FixedQ4816.Zero : (weights[b] / total));
+                    var quantized = ((ushort)Math.Clamp((((share.Value * ushort.MaxValue) + 32768) / 65536), 0L, ushort.MaxValue));
+                    var gradient = FixedVector3.Zero;
 
-                if (quantized is > 0 and < ushort.MaxValue) {
-                    if (!field.ReadInfluenceGradient(fixedPoint, owners, slots.Length, a, b, step, out gradient)) { refusal = "share gradient left the field"; return null; }
+                    if (quantized is > 0 and < ushort.MaxValue) {
+                        if (!field.ReadInfluenceGradient(fixedPoint, owners, slots.Length, a, b, step, out gradient)) { complete(null, "share gradient left the field"); yield break; }
+                    }
+                    tuple = SdfMeshSkinTuple.Of(first: Member(index: a), gradient: gradient.ToVector3(), second: Member(index: b), share: quantized);
+
                 }
-                tuple = SdfMeshSkinTuple.Of(first: Member(index: a), gradient: gradient.ToVector3(), second: Member(index: b), share: quantized);
-
+                first.Span[vertex] = tuple.First;
+                influences.Span[vertex] = tuple.Influence;
             }
-            first.Span[vertex] = tuple.First;
-            influences.Span[vertex] = tuple.Influence;
-        }
-        refusal = null;
-        return new(held.Positions, held.Indices, held.Normals, held.TriangleMaterials, members, first, influences) { Products = mesh.Products, BakedSites = mesh.BakedSites };
+            var check = new SdfMesh.Construction(positions, indices, normals, materials, members, first, influences);
+            foreach (var _ in check.Check()) { yield return false; }
+            complete(new SdfMesh(check) { Products = mesh.Products, BakedSites = mesh.BakedSites }, null);
+        } finally { mesh.Unneed(); }
     }
 
     // The three largest owners by share, ties to the lower slot; -1 where fewer owners exist.

@@ -294,29 +294,32 @@ build as its observation (`ISdfBuildObservation`); the build's last step plans
 from it off the gate and publishes the plan (`Publish`), which the gate's next
 holder installs before the restart that adopts the program reads it.
 
-A stage's long actions are resumable work (`IResumableWork`), which the stage
-runs as far as its unit's `WorkBudget` allows and carries from a resume point
-to later units of its job (`SdfMeshPathBake.Advance`, `StageJob.Carry`), each
-with the one-shot call's output bit for bit: a bound's classification
-(`BoundsDescent`, between runs), the contour's extraction
-(`SdfContourExtraction`), a material round's answer and points and the cut's
-build (`SdfMeshMaterialCut.Answering`, `Writing`, `Building`), the merge, the
-split and a level's collapse (`SdfMeshPlanarMerge.Merging`, `Flattening`,
-`SdfMeshChunks.Splitting`, `PieceLevelling`, `SdfMeshCollapse.Levelling`, run
-through `SdfMeshPathBake.SimplificationStage`), a store entry's read and
-decode (`SdfMeshLibrary.Load`, `SdfMeshStore.EntryRead`,
-`SdfMeshStoreDecoder.EntryDecode`), a follower's renumbered take
-(`SdfMeshLibrary.Taking`, `SdfMesh.Renumbering`), the surface rows' listing
-and their rows (`SdfSampledLattice.BeginSurfaceRowsPlan`, `BeginSurfaceRows`,
-an `SdfLatticeSteps`: the crossings' preparation phase by phase, its cells'
-marks, sheets' closing, sign blocks, primed signs in forks of a few partitions
-and crossing edges with their stepped sort, then the gradient samples' list),
-which the contour's extraction runs through too, and a floor's trace judgement
-(`SdfMeshTraceJudge.Judging`, its grids built in steps by
-`SdfMeshTriangleGrid.Build`, run across a `FloorJudgement`'s units). A bound's
-descent walks one box a run where no other thread would help it. The chained
-landing and a final lattice's refinement plan also take resume points between
-their actions (`Resume`).
+A stage advances resumable work with the time left in the current unit
+(`SdfMeshPathBake.Advance`). It reserves one stride for the last step and
+the handoff. `StageJob.Carry` saves the remainder, including a continuation
+whose producer spent the budget. Cancellation releases the saved work. The
+pool measures the entire unit against the same 2 ms bound and 0.5 ms grace.
+
+- `BoundsDescent` retains its trial batch and the hull of the box regions it
+  has visited. Its decision about the next batch uses the same cost and
+  affine counters across a yield.
+- `SdfLatticeSteps` retains the refinement plan, sample positions and
+  crossing rows through the fine and near rounds. Readback processing
+  holds a share of the answer until its last slice or cancellation.
+- `SdfContourExtraction` numbers vertices, prepares the planes in pages,
+  places cells in order and resolves the diagonal claims. A contour's
+  finish runs its weld, diagonal and crease passes in that order. The
+  material cut issues and answers rounds, builds and checks the mesh.
+- `SdfMeshPlanarMerge`, `SdfMeshChunks` and `SdfMeshCollapse` carry
+  simplification across units. The floor's trace judgement also advances
+  across units with `SdfMeshTraceJudge.Judging`.
+- `SdfMeshStore.EntryRead` reads checkpoint and finished entries in
+  steps. A contending `SdfMeshLibrary.Load` registers a wake-up under the
+  reader's turn lock and releases its worker. The active turn schedules
+  those readers when it ends. Sample fetches run on the store's bounded
+  reader queue. The writer captures the contour checkpoint before its
+  planes can be reused and persists the finished mesh before publication.
+  The group's work reference covers each handoff and its owned storage.
 
 A stage's report reads its span on its job's clock
 (`SdfMeshBakeReport.StageClock`): each unit of a bake job reads its worker's
@@ -347,31 +350,6 @@ and publishes the planes resident or lost. A holder that needs the planes now
 (`NeedResident`) takes over a restore waiting on a queued job and finishes it
 itself; a cancelled or settled restore ends lost, never restoring for good.
 
-Measured on the pair desktop (16 threads, RTX 4070, shared with other agents,
-so these are relative readings of a loaded machine): cold bakes of the
-official world with an empty `--cache-dir`, `bake-work`'s `pool` read by
-`world.residency` after `world.wait bakes`. Before the fixes, 163,452 and
-201,736 units ran, 82% and 84.5% of them past the bound, the longest 10.8 s
-and 16.4 s, both the crossings stage (`ChooseSurface` into the surface rows'
-listing, whose sheet closing alone ran to 14 s); the floor judgement, on its
-own owner, ran to 22.4 s. Two thirds of the units ran 2.0 to 2.25 ms (a unit
-returns at its first resume point past the bound), which the grace now leaves
-out; 14% ran past 2.5 ms and 126 past a second. After them (the surface rows,
-the floor judgement and the bound's descent resumable, the contour's and the
-crossings' steps calibrated to a few hundred microseconds), 289,978 units ran,
-6.1% past the bound and its grace, the longest 3.6 s, with the SdfVm suite
-sharing the GPU lease. An earlier after-run with coarser steps read the
-longest units' CPU beside their wall time: the multi-second ones that are
-work are a final lattice's refinement plan (`SdfSampledLattice.Plan`, to
-3.96 s) and the split stage (`SdfContour.Finished` with `DecideMaterials`, to
-1.95 s); the rest were waits of a few ms of CPU, the store's synchronous write
-of a finished mesh (`SdfMeshLibrary.Store` into `SdfMeshStore.Write`, to 52 s
-on that desktop's disk) and an inline checkpoint write once the store's
-writer is `SdfMeshStore.MostPendingWriteBytes` behind. The done line's
-stages, read on the jobs' clocks, sum to about a third of the process's CPU
-(500 s of 1,533 s), where they had summed to hundreds of thousands of
-seconds.
-
 The done line names where units held their worker past the bound and its
 grace: a unit runs as segments (its step, each resumable work it advances,
 the continuation that runs once one ends), and an over-bound unit is counted
@@ -379,34 +357,9 @@ under its longest segment, a work by its type and, where it names its phases
 (`IResumableWorkPhases`), the phase of its longest stretch between resume
 points. `over-bound-steps` lists the five that held a unit longest and
 `over-bound-most` the five that ran most units over, each with its count and
-longest unit. On the 4070 a cold bake of the official world holds 8–9% of its
-units over the bound. The longest are the actions that run whole: the
-refinement's plan to 3.1 s, the split to 1.8–2.5 s, the surface's choice to
-1.3 s, a stage's `Run` to 0.6 s and the contour's continuation to 0.5 s. Most
-are resumable work overshooting by tens of milliseconds: the refined
-contour's extraction (about 11,000–12,000 units, to 46 ms), whose vertex
-placement holds about 9,400 of them to 33 ms, about one a refined contour,
-which forks sized by time down to a cell a partition left as they were, so
-the stretch is the placement's setup rather than its forks,
-`SdfLatticeSteps` (about 3,200, to 57 ms), `BoundsDescent` (about 2,500, to
-57 ms), `CompleteFrom`'s continuation (about 1,500, to 185 ms) and the
-diagonals (about 1,400, to 33 ms). The collapse reads its budget before
-every place it tries, since sixteen of its places could hold a unit for
-seconds.
-Its known limits: the actions still one unit each, measured above or below
-a second (the refinement plan, `RefineNear` to 2.8 s, `RefinePlanned` to
-0.95 s, the split stage's `SdfContour.Finished` and material decision, a
-contour's crease projection to 0.48 s, the sheets' second pass's `Revisit`
-list, a mesh's construction check in `new SdfMesh`, a cluster split's sort, a
-checkpoint's and a sample set's read); the finished mesh's store write,
-which should move to the store's writer as the checkpoints' did, with a
-restore that finds no entry yet ending lost; a load sharing another group's
-read, which re-queues its unit until the read's turn is free rather than
-waiting off the pool; and the locks still shared below the bake (the
-library's gate, a restore's and the restore queue's), each held briefly. A
-cancelled stage runs no further resumable work once its unit reaches its next
-`Advance` or `Resume`, and otherwise stops at its unit's bound, since a
-`WorkBudget` carries no cancellation.
+longest unit. The result includes time spent suspended by the collector or
+descheduled by the host. `world.wait bakes` followed by `world.residency`
+reports the settled totals.
 
 ### The presentation on the pool
 

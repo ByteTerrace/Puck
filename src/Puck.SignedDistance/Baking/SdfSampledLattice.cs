@@ -94,12 +94,28 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
     /// <returns>The finished contour.</returns>
     /// <param name="allocator">The native allocator the working lists come from, so a background bake's scratch never reaches the collector, or <see langword="null"/> for the process's.</param>
     public SdfContour Finished(Vector3 cell, IAllocationObserver? workspace = null, IAllocator? allocator = null) {
-        var welded = Weld(allocator: allocator, distance: (WeldCells * VectorFunctions.MinComponent(value: cell)), workspace: workspace);
-
-        SdfSampledLattice.SelectDiagonals(contour: welded, allocator: allocator, workspace: workspace, welded: !ReferenceEquals(this, welded));
-
-        return welded.SplitAtCreases(allocator: allocator, workspace: workspace);
+        using var finishing = BeginFinish(cell, workspace, allocator);
+        while (!finishing.Advance(WorkBudget.Unbounded)) { }
+        return finishing.Take();
     }
+
+    public SdfContourExtraction BeginFinish(Vector3 cell, IAllocationObserver? workspace = null, IAllocator? allocator = null) {
+        var result = new StrongBox<SdfContour?>();
+        var phase = "weld";
+        return new SdfContourExtraction(result, Steps(), () => phase);
+
+        IEnumerable<bool> Steps() {
+            var interim = new StrongBox<SdfContour?>();
+            foreach (var _ in WeldSteps(WeldCells * VectorFunctions.MinComponent(cell), workspace, allocator, interim)) { yield return false; }
+            var welded = interim.Value!;
+            phase = "diagonals";
+            foreach (var _ in SdfSampledLattice.DiagonalSteps(welded, workspace, allocator, null, !ReferenceEquals(this, welded))) { yield return false; }
+            phase = "creases";
+            foreach (var _ in welded.CreaseSteps(workspace, allocator, interim)) { yield return false; }
+            result.Value = interim.Value;
+        }
+    }
+
     /// <summary>Returns the contour with each pair of vertices a quad's edge joins nearer than
     /// <paramref name="distance"/> welded into one vertex, shortest first: the vertices of neighbouring cells that the
     /// lattice cannot tell apart, as where a row of cells beside a crease places its vertices a few hundredths of a cell
@@ -115,10 +131,16 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
     /// <returns>The welded contour with its unreferenced vertices dropped; this contour when nothing welds.</returns>
     /// <param name="allocator">The native allocator the working tables come from, so a background bake's scratch never reaches the collector, or <see langword="null"/> for the process's.</param>
     public SdfContour Weld(float distance, IAllocationObserver? workspace = null, IAllocator? allocator = null) {
+        var result = new StrongBox<SdfContour?>();
+        foreach (var _ in WeldSteps(distance, workspace, allocator, result)) { }
+        return result.Value!;
+    }
+
+    private IEnumerable<bool> WeldSteps(float distance, IAllocationObserver? workspace, IAllocator? allocator, StrongBox<SdfContour?> output) {
         var quadCount = QuadCount;
         var vertexCount = VertexCount;
 
-        if (!(distance > 0f) || (quadCount == 0)) { return this; }
+        if (!(distance > 0f) || (quadCount == 0)) { output.Value = this; yield break; }
 
         var limit = (distance * distance);
         // Every short edge as each quad meets it; sorted, an edge two quads share is one entry, as a set would keep it.
@@ -126,6 +148,7 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
         var raw = new int[4];
 
         for (var quad = 0; (quad < quadCount); quad++) {
+            if ((quad & 255) == 0) { yield return false; }
             var count = RawCorners(quad: quad, corners: raw);
 
             for (var corner = 0; (corner < count); corner++) {
@@ -137,12 +160,9 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
                 }
             }
         }
-        if (candidateList.Length == 0) { return this; }
-        candidateList.GetSpan().Sort();
+        if (candidateList.Length == 0) { output.Value = this; yield break; }
+        foreach (var _ in SdfDualContouring.Sort(candidateList, allocator, workspace)) { yield return false; }
 
-        var candidates = candidateList.GetSpan()[..SpanDistinct.Sorted(sorted: candidateList.GetSpan())];
-
-        // The welds work on native copies, which the welded contour's compacted arrays are copied out of.
         using var positions = OwnedBuffer<float>.OfLength(allocator: allocator, clear: false, length: Positions.Length, observer: workspace);
         using var normals = OwnedBuffer<float>.OfLength(allocator: allocator, clear: false, length: Normals.Length, observer: workspace);
         using var patches = OwnedBuffer<float>.OfLength(allocator: allocator, clear: false, length: ((Patches.Length == (3 * vertexCount)) ? Patches.Length : 0), observer: workspace);
@@ -155,18 +175,22 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
         Positions.Span.CopyTo(destination: positions.GetSpan());
         Normals.Span.CopyTo(destination: normals.GetSpan());
         if (patches.Length > 0) { Patches.Span.CopyTo(destination: patches.GetSpan()); }
-        for (var vertex = 0; (vertex < vertexCount); vertex++) { parent[vertex] = vertex; }
+        for (var vertex = 0; (vertex < vertexCount); vertex++) {
+            if ((vertex & 255) == 0) { yield return false; } parent[vertex] = vertex; }
         for (var quad = 0; (quad < quadCount); quad++) {
+            if ((quad & 255) == 0) { yield return false; }
             var count = RawCorners(quad: quad, corners: raw);
 
             for (var corner = 0; (corner < count); corner++) { starts[(raw[corner] + 1)]++; }
         }
-        for (var vertex = 0; (vertex < vertexCount); vertex++) { starts[(vertex + 1)] += starts[vertex]; }
+        for (var vertex = 0; (vertex < vertexCount); vertex++) {
+            if ((vertex & 255) == 0) { yield return false; } starts[(vertex + 1)] += starts[vertex]; }
 
         using var incident = OwnedBuffer<int>.OfLength(allocator: allocator, clear: false, length: starts[vertexCount], observer: workspace);
         using var filled = OwnedBuffer<int>.OfLength(allocator: allocator, clear: true, length: vertexCount, observer: workspace);
 
         for (var quad = 0; (quad < quadCount); quad++) {
+            if ((quad & 255) == 0) { yield return false; }
             var count = RawCorners(quad: quad, corners: raw);
 
             for (var corner = 0; (corner < count); corner++) { incident[(starts[raw[corner]] + filled[raw[corner]]++)] = quad; }
@@ -233,7 +257,10 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
             return sum;
         }
 
-        foreach (var (_, first, second) in candidates) {
+        for (var edge = 0; edge < candidateList.Length; edge++) {
+            if ((edge & 31) == 0) { yield return false; }
+            if (edge != 0 && candidateList[edge] == candidateList[edge - 1]) { continue; }
+            var (_, first, second) = candidateList[edge];
             var (a, b) = (Find(vertex: first), Find(vertex: second));
 
             if ((a == b) || !(Vector3.DistanceSquared(value1: At(values: positions, vertex: a), value2: At(values: positions, vertex: b)) < limit)) { continue; }
@@ -346,7 +373,7 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
                 (features[a], solved[a], beside[a]) = ((features[a] || features[b]), (solved[a] || solved[b]), ((beside[a] == beside[b]) ? beside[a] : ((sbyte)0)));
             }
         }
-        if (!any) { return this; }
+        if (!any) { output.Value = this; yield break; }
 
         // The quads as the welds name them, and the vertices they still reference, renumbered in their original order.
         using var quads = new OwnedBuffer<int>(allocator: allocator, capacity: Quads.Length, observer: workspace);
@@ -356,6 +383,7 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
 
         remap.AsSpan(start: 0, length: vertexCount).Fill(value: -1);
         for (var quad = 0; (quad < quadCount); quad++) {
+            if ((quad & 255) == 0) { yield return false; }
             var count = Corners(quad: quad, into: corners);
 
             if (count < 3) { continue; }
@@ -371,12 +399,14 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
         var kept = 0;
 
         for (var vertex = 0; (vertex < vertexCount); vertex++) {
+            if ((vertex & 255) == 0) { yield return false; }
             if (remap[vertex] == 0) { remap[vertex] = kept++; }
         }
 
         var quadArray = RentedScope.Copy<int>(Products, quads.GetSpan());
 
-        for (var corner = 0; (corner < quadArray.Length); corner++) { quadArray.Span[corner] = remap[quadArray.Span[corner]]; }
+        for (var corner = 0; (corner < quadArray.Length); corner++) {
+            if ((corner & 255) == 0) { yield return false; } quadArray.Span[corner] = remap[quadArray.Span[corner]]; }
 
         Memory<float> Compact(ReadOnlySpan<float> values) {
             var compact = RentedScope.Allocate<float>(Products, 3 * kept);
@@ -399,7 +429,7 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
             return compact;
         }
 
-        return this with {
+        output.Value = this with {
             Beside = CompactFlags(original: Beside, values: beside),
             Features = CompactFlags(original: Features, values: features),
             Normals = Compact(values: normals),
@@ -453,6 +483,12 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
     /// splits.</returns>
     /// <param name="allocator">The native allocator the working lists come from, so a background bake's scratch never reaches the collector, or <see langword="null"/> for the process's.</param>
     public SdfContour SplitAtCreases(IAllocationObserver? workspace = null, IAllocator? allocator = null) {
+        var result = new StrongBox<SdfContour?>();
+        foreach (var _ in CreaseSteps(workspace, allocator, result)) { }
+        return result.Value!;
+    }
+
+    private IEnumerable<bool> CreaseSteps(IAllocationObserver? workspace, IAllocator? allocator, StrongBox<SdfContour?> output) {
         var positions = Positions;
         var normals = Normals;
         var vertexCount = VertexCount;
@@ -461,41 +497,57 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
         // A quad at a crease vertex folded across the crease, its two triangles facing apart by more than the crease
         // angle (one on each face, as where a crease is shorter than a cell), shades as its two triangles: as one quad it
         // takes one side's normal at every corner, and its other triangle shades as a spike of that side on this one.
-        using var quadList = new OwnedBuffer<int>(allocator: allocator, capacity: Quads.Length, observer: workspace);
-        using var materialList = new OwnedBuffer<int>(allocator: allocator, capacity: QuadCount, observer: workspace);
-        using var axisList = new OwnedBuffer<sbyte>(allocator: allocator, capacity: QuadAxes.Length, observer: workspace);
-
+        // A folded quad produces two triangles. Count first so the destination planes are allocated once
+        // and can be filled in order without resizing and copying the whole contour at a fold.
+        using var folds = OwnedBuffer<bool>.OfLength(allocator: allocator, clear: false, length: QuadCount, observer: workspace);
+        var quadCount = QuadCount;
+        var axes = Math.Min(QuadAxes.Length, QuadCount);
         for (var quad = 0; (quad < QuadCount); quad++) {
+            if ((quad & 255) == 0) { yield return false; }
             var (ia, ib, ic, id) = (Quads.Span[(4 * quad)], Quads.Span[((4 * quad) + 1)], Quads.Span[((4 * quad) + 2)], Quads.Span[((4 * quad) + 3)]);
+            folds[quad] = false;
             if (ic != id) {
                 var a = At(values: positions.Span, vertex: ia);
                 var first = Vector3.Cross(vector1: (At(values: positions.Span, vertex: ib) - a), vector2: (At(values: positions.Span, vertex: ic) - a));
                 var second = Vector3.Cross(vector1: (At(values: positions.Span, vertex: ic) - a), vector2: (At(values: positions.Span, vertex: id) - a));
 
                 if ((first.LengthSquared() > 0f) && (second.LengthSquared() > 0f) && (Vector3.Dot(vector1: Vector3.Normalize(value: first), vector2: Vector3.Normalize(value: second)) < cosine)) {
-                    quadList.AddRange(items: [ia, ib, ic, ic, ia, ic, id, id]);
-                    materialList.Add(item: QuadMaterials.Span[quad]);
-                    materialList.Add(item: QuadMaterials.Span[quad]);
-                    if (quad < QuadAxes.Length) {
-                        axisList.Add(item: QuadAxes.Span[quad]);
-                        axisList.Add(item: QuadAxes.Span[quad]);
-                    }
-                    continue;
+                    folds[quad] = true;
+                    quadCount++;
+                    if (quad < QuadAxes.Length) { axes++; }
                 }
             }
-            quadList.AddRange(items: [ia, ib, ic, id]);
-            materialList.Add(item: QuadMaterials.Span[quad]);
-            if (quad < QuadAxes.Length) { axisList.Add(item: QuadAxes.Span[quad]); }
         }
 
-        var quads = RentedScope.Copy<int>(Products, quadList.GetSpan());
-        var quadCount = (quads.Length / 4);
-        var folded = (quadCount != QuadCount);
+        var folded = quadCount != QuadCount;
+        var quads = Plane<int>(4 * quadCount);
+        var materials = folded ? Plane<int>(quadCount) : QuadMaterials;
+        var writeAxes = folded || axes != QuadAxes.Length;
+        var axisList = writeAxes ? Plane<sbyte>(axes) : QuadAxes;
+        var next = 0;
+        for (var quad = 0; quad < QuadCount; quad++) {
+            if ((quad & 255) == 255) { yield return false; }
+            var source = Quads.Span.Slice(4 * quad, 4);
+            var offset = 4 * next;
+            source.CopyTo(quads.Span[offset..]);
+            if (folded) { materials.Span[next] = QuadMaterials.Span[quad]; }
+            if (writeAxes && quad < QuadAxes.Length) { axisList.Span[next] = QuadAxes.Span[quad]; }
+            next++;
+            if (!folds[quad]) { continue; }
+            quads.Span[offset + 3] = source[2];
+            quads.Span[offset + 4] = source[0];
+            quads.Span[offset + 5] = source[2];
+            quads.Span[offset + 6] = source[3];
+            quads.Span[offset + 7] = source[3];
+            materials.Span[next] = QuadMaterials.Span[quad];
+            if (quad < QuadAxes.Length) { axisList.Span[next] = QuadAxes.Span[quad]; }
+            next++;
+        }
 
-        // Each quad's area-weighted facing: its two triangles along its first diagonal.
         using var facings = OwnedBuffer<Vector3>.OfLength(allocator: allocator, clear: false, length: quadCount, observer: workspace);
 
         for (var quad = 0; (quad < quadCount); quad++) {
+            if ((quad & 255) == 0) { yield return false; }
             var a = At(values: positions.Span, vertex: quads.Span[(4 * quad)]);
             var b = At(values: positions.Span, vertex: quads.Span[((4 * quad) + 1)]);
             var c = At(values: positions.Span, vertex: quads.Span[((4 * quad) + 2)]);
@@ -515,7 +567,7 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
 
                     // A closing-line vertex represents both walls. Use the lattice orientation to decide whether
                     // a face that meets it can supply a shading normal for its side of the line.
-                    facesOut = SdfContourFacing.Splits(axis: axisList[quad], patches: Patches.Span, positions: positions.Span, quad: corners).First;
+                    facesOut = SdfContourFacing.Splits(axis: axisList.Span[quad], patches: Patches.Span, positions: positions.Span, quad: corners).First;
                     break;
                 }
             }
@@ -526,20 +578,29 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
         // The quads around each vertex, as compressed rows.
         using var starts = OwnedBuffer<int>.OfLength(allocator: allocator, clear: false, length: (vertexCount + 1), observer: workspace);
 
-        starts.AsSpan(start: 0, length: (vertexCount + 1)).Clear();
+        for (var at = 0; at <= vertexCount; at += 4096) {
+            starts.AsSpan(at, Math.Min(4096, vertexCount + 1 - at)).Clear();
+            yield return false;
+        }
         for (var corner = 0; (corner < quads.Length); corner++) {
+            if ((corner & 255) == 0) { yield return false; }
             if (((corner & 3) == 3) && (quads.Span[corner] == quads.Span[(corner - 1)])) { continue; }
             starts[(quads.Span[corner] + 1)]++;
         }
         for (var vertex = 0; (vertex < vertexCount); vertex++) {
+            if ((vertex & 255) == 0) { yield return false; }
             starts[(vertex + 1)] += starts[vertex];
         }
 
         using var around = OwnedBuffer<int>.OfLength(allocator: allocator, clear: false, length: starts[vertexCount], observer: workspace);
         using var filled = OwnedBuffer<int>.OfLength(allocator: allocator, clear: false, length: vertexCount, observer: workspace);
 
-        filled.AsSpan(start: 0, length: vertexCount).Clear();
+        for (var at = 0; at < vertexCount; at += 4096) {
+            filled.AsSpan(at, Math.Min(4096, vertexCount - at)).Clear();
+            yield return false;
+        }
         for (var corner = 0; (corner < quads.Length); corner++) {
+            if ((corner & 255) == 0) { yield return false; }
             if (((corner & 3) == 3) && (quads.Span[corner] == quads.Span[(corner - 1)])) { continue; }
             var vertex = quads.Span[corner];
 
@@ -550,14 +611,20 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
         // halfway between a chamfer's faces is less than the split angle from either face and cannot detect that crease.
         using var creased = OwnedBuffer<bool>.OfLength(allocator: allocator, clear: false, length: vertexCount, observer: workspace);
 
-        creased.AsSpan(start: 0, length: vertexCount).Clear();
+        var visits = 0;
 
         for (var vertex = 0; (vertex < vertexCount); vertex++) {
+            if ((vertex & 255) == 0) { yield return false; }
+            // The incidence offsets are complete. Reuse their fill counts as the heads of per-vertex
+            // split chains. An identical ordered list of incident faces necessarily has the same first face.
+            filled[vertex] = -1;
+            creased[vertex] = false;
             for (var first = starts[vertex]; ((first < starts[(vertex + 1)]) && !creased[vertex]); first++) {
                 if (!(facings[around[first]].LengthSquared() > 0f)) { continue; }
                 var one = Vector3.Normalize(value: facings[around[first]]);
 
                 for (var second = (first + 1); (second < starts[(vertex + 1)]); second++) {
+                    if ((++visits & 255) == 0) { yield return false; }
                     if ((facings[around[second]].LengthSquared() > 0f) && (Vector3.Dot(vector1: one, vector2: Vector3.Normalize(value: facings[around[second]])) < cosine)) {
                         creased[vertex] = true;
                         break;
@@ -571,12 +638,12 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
         // A lowest quad only narrows the search: overlapping normal neighborhoods can share that quad without sharing
         // their other members, so reuse a split only when its complete neighborhood agrees. Each (vertex, lowest quad)
         // names the first of its splits, each split its members' run in `splitMembers` and the next split of its key.
-        using var splits = new OwnedLongMap<int>(allocator: allocator, observer: workspace);
         using var splitList = new OwnedBuffer<(int Start, int Count, int Vertex, int Next)>(allocator: allocator, observer: workspace);
         using var splitMembers = new OwnedBuffer<int>(allocator: allocator, observer: workspace);
         using var members = new OwnedBuffer<int>(allocator: allocator, observer: workspace);
 
         for (var quad = 0; (quad < quadCount); quad++) {
+            if ((quad & 255) == 0) { yield return false; }
             var facing = facings[quad];
 
             if (!(facing.LengthSquared() > 0f)) { continue; }
@@ -601,26 +668,25 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
                 if (!creased[vertex] && (Feature(vertex: vertex) || (Vector3.Dot(vector1: facing, vector2: At(values: normals.Span, vertex: vertex)) >= cosine))) { continue; }
 
                 var sum = Vector3.Zero;
-                var group = int.MaxValue;
 
                 members.Clear();
 
                 for (var index = starts[vertex]; (index < starts[(vertex + 1)]); index++) {
+                    if ((++visits & 255) == 0) { yield return false; }
                     var other = around[index];
                     var otherFacing = facings[other];
 
                     if (!(otherFacing.LengthSquared() > 0f) || (Vector3.Dot(vector1: Vector3.Normalize(value: otherFacing), vector2: facing) < cosine)) { continue; }
                     sum += otherFacing;
-                    group = Math.Min(val1: group, val2: other);
                     members.Add(item: other);
                 }
 
-                var splitKey = PackedIntPair.Pack(high: vertex, low: group);
-                var head = (splits.TryGetValue(key: splitKey, value: out var first) ? first : -1);
+                var head = filled[vertex];
                 var split = -1;
                 var last = -1;
 
                 for (var candidate = head; (candidate >= 0); candidate = splitList[candidate].Next) {
+                    if ((++visits & 255) == 0) { yield return false; }
                     var (start, count, splitVertex, _) = splitList[candidate];
 
                     last = candidate;
@@ -634,7 +700,7 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
 
                     split = (vertexCount + (addedPositions.Length / 3));
                     // Appended at the end of its key's chain, so candidates are tried in the order they were made.
-                    if (last < 0) { splits.Add(key: splitKey, value: splitList.Length); } else { splitList[last].Next = splitList.Length; }
+                    if (last < 0) { filled[vertex] = splitList.Length; } else { splitList[last].Next = splitList.Length; }
                     splitList.Add(item: (splitMembers.Length, members.Length, split, -1));
                     splitMembers.AddRange(items: members.GetSpan());
                     addedPositions.Add(item: positions.Span[(3 * vertex)]);
@@ -648,26 +714,40 @@ public sealed record SdfContour(Memory<float> Positions, Memory<float> Normals, 
             }
         }
 
-        if ((addedPositions.Length == 0) && !folded) { return this; }
+        if ((addedPositions.Length == 0) && !folded) { output.Value = this; yield break; }
 
         // Only a fold changes the quads' own records and only a split adds vertices; an array neither touched stays this
         // contour's, as the flags and patches do.
-        return this with {
-            Normals = Append(normals, addedNormals),
-            Positions = Append(positions, addedPositions),
-            QuadAxes = ((!folded && (axisList.Length == QuadAxes.Length)) ? QuadAxes : RentedScope.Copy<sbyte>(Products, axisList.GetSpan())),
-            QuadMaterials = (folded ? RentedScope.Copy<int>(Products, materialList.GetSpan()) : QuadMaterials),
+        if (addedPositions.Length != 0) {
+            var extendedPositions = Plane<float>(positions.Length + addedPositions.Length);
+            var extendedNormals = Plane<float>(normals.Length + addedNormals.Length);
+            foreach (var _ in Append(positions, addedPositions, extendedPositions)) { yield return false; }
+            foreach (var _ in Append(normals, addedNormals, extendedNormals)) { yield return false; }
+            positions = extendedPositions;
+            normals = extendedNormals;
+        }
+        output.Value = this with {
+            Normals = normals,
+            Positions = positions,
+            QuadAxes = axisList,
+            QuadMaterials = materials,
             VertexCount = vertexCount + addedPositions.Length / 3,
             QuadCount = quadCount,
             Quads = quads,
         };
 
-        Memory<float> Append(Memory<float> original, OwnedBuffer<float> added) {
-            if (added.Length == 0) { return original; }
-            var result = RentedScope.Allocate<float>(Products, original.Length + added.Length);
-            original.Span.CopyTo(result.Span);
-            added.GetSpan().CopyTo(result.Span[original.Length..]);
-            return result;
+        Memory<T> Plane<T>(int count) where T : unmanaged =>
+            count == 0 ? default : Products is null ? new T[count] : Products.Buffer<T>(count, clear: false).Memory;
+
+        static IEnumerable<bool> Append(Memory<float> original, OwnedBuffer<float> added, Memory<float> result) {
+            for (var at = 0; at < original.Length; at += 4096) {
+                original.Span.Slice(at, Math.Min(4096, original.Length - at)).CopyTo(result.Span[at..]);
+                yield return false;
+            }
+            for (var at = 0; at < added.Length; at += 4096) {
+                added.AsSpan(at, Math.Min(4096, added.Length - at)).CopyTo(result.Span[(original.Length + at)..]);
+                yield return false;
+            }
         }
         bool Feature(int vertex) => ((vertex < Features.Length) && Features.Span[vertex]);
     }
@@ -813,12 +893,12 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     // which AnswerRefinement's runs count from.
     private bool m_nearPending;
     private int m_roundStart;
-    private readonly OwnedBuffer<long> m_fineKeys;
+    private readonly SampleKeys m_fineKeys;
     private readonly OwnedBuffer<float> m_fineValues;
     private readonly OwnedBuffer<int> m_fineMaterials;
     private readonly OwnedBuffer<Vector3> m_fineGradients;
     private readonly OwnedBuffer<ulong> m_gradientAnswered;
-    private readonly OwnedBuffer<long> m_gradientKeys;
+    private readonly SampleKeys m_gradientKeys;
     private readonly OwnedBuffer<long> m_crossingKeys;
     // The fine key of the low corner of each crossed fine cell of a refined cell, in the order CrossingEdges reads the
     // cells, which ListGradientSamples reads again rather than measuring every fine cell's corners a second time.
@@ -1144,6 +1224,19 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// <param name="referenceAxis">The axis whose coarse spacing gave the ordinary split, from X (0) through Z (2).</param>
     /// <param name="admission">The field's local modulus over each cell, as <see cref="Refine"/> takes it.</param>
     public long Plan(int factor, int referenceAxis, ReadOnlySpan<SdfLatticeRegion> regions = default, int? thinFactor = null, SdfLatticeAdmission? admission = null) {
+        foreach (var _ in PlanSteps(factor, referenceAxis, regions.ToArray(), thinFactor, admission)) { }
+        return m_planFine;
+    }
+
+    /// <summary>Begins the same ordered refinement planner as Plan.</summary>
+    public SdfLatticeSteps BeginPlan(int factor, int referenceAxis, ReadOnlyMemory<SdfLatticeRegion> regions,
+        int? thinFactor, SdfLatticeAdmission? admission) => new(PlanSteps(factor, referenceAxis, regions, thinFactor, admission));
+
+    public long PlannedSamples => m_planFine;
+
+    private IEnumerable<bool> PlanSteps(int factor, int referenceAxis, ReadOnlyMemory<SdfLatticeRegion> regions,
+        int? thinFactor, SdfLatticeAdmission? admission) {
+        var progress = 0;
         ArgumentOutOfRangeException.ThrowIfLessThan(value: factor, other: 2);
         ArgumentOutOfRangeException.ThrowIfGreaterThan((uint)referenceAxis, 2u);
         if (thinFactor is int finer && ((finer % factor != 0) || !BitOperations.IsPow2(finer / factor))) {
@@ -1168,11 +1261,11 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         var cellCount = m_band.CellCapacity;
         var measuredFlags = m_planEssential;
 
-        measuredFlags.Resize(length: cellCount, clear: true, preserve: false);
+        foreach (var _ in Initialize(measuredFlags, cellCount)) { yield return false; }
         // An alias, since the chosen split's flags take its place.
         var measured = measuredFlags;
 
-        m_thin.Resize(length: cellCount, clear: true, preserve: false);
+        foreach (var _ in Initialize(m_thin, cellCount)) { yield return false; }
         int[] samples = [m_samplesX, m_samplesY, m_samplesZ];
         int[] cells = [cellsX, cellsY, cellsZ];
         float[] spacing = [m_cell.X, m_cell.Y, m_cell.Z];
@@ -1303,7 +1396,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         }
 
         var held = m_planHeld;
-        held.Resize(length: cellCount, clear: true, preserve: false);
+        foreach (var _ in Initialize(held, cellCount)) { yield return false; }
 
         // Crossed cells holding more than one surface patch. A cell whose outside corners disagree on the material is not
         // refined for that: the material cut (SdfMeshMaterialCut) searches each boundary on the mesh's own edges, and fine
@@ -1312,6 +1405,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         var coarseSigns = new CoarseSigns(cellsX: cellsX, cellsY: cellsY, cellsZ: cellsZ, reads: m_reads);
 
         foreach (var (cell, x, y, z) in m_band.Cells()) {
+            if ((++progress & 63) == 0) { yield return false; }
             if (!m_band.SkippedAt(x: x, y: y, z: z) && (SdfDualContouring.PatchesAt(grid: coarseSigns, x: x, y: y, z: z) > 1)) {
                 measured[cell] = true;
                 held[cell] |= HeldByPatches;
@@ -1326,7 +1420,8 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         var gapFactor = factor;
         // Each region cell's requests by reference axis. A member region's curvature chooses its split once, before
         // the plan maps its spacing to the three axes. Gaps and bound regions supply their split directly.
-        using var wanted = OwnedBuffer<SdfLatticeAxes>.OfLength(length: cellCount, clear: true, allocator: m_allocator, observer: m_observer);
+        using var wanted = new OwnedBuffer<SdfLatticeAxes>(allocator: m_allocator, observer: m_observer);
+        foreach (var _ in Initialize(wanted, cellCount)) { yield return false; }
         using var curvature = OwnedBuffer<byte>.OfLength(length: regions.IsEmpty ? 0 : cellCount, clear: true, allocator: m_allocator, observer: m_observer);
         var detailAxis = VectorFunctions.ComponentAxis(m_cell, VectorFunctions.MaxComponent(m_cell));
 
@@ -1339,7 +1434,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             var admitted = admission?.Cells(cell: m_cell, cells: (cellsX, cellsY, cellsZ), origin: m_origin, radius: reach);
 
             for (var r = 0; (r < regions.Length); r++) {
-                var region = regions[r];
+                var region = regions.Span[r];
                 var cellsOf = new List<int>();
                 var gap = region.Gap;
                 var asked = gap.HasValue ? Math.Clamp(region.Factor, 2, MaxGapSplit)
@@ -1359,6 +1454,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                 for (var z = z0; (z <= z1); z++) {
                     for (var y = y0; (y <= y1); y++) {
                         for (var x = x0; (x <= x1); x++) {
+                            if ((++progress & 127) == 0) { yield return false; }
                             // Every corner of a cell whose lowest corner lies in a skipped block reads at least the band
                             // from zero, past the reach: the whole run of such cells along X is passed by. (Each test
                             // here only passes a cell by, so their order chooses nothing.)
@@ -1423,6 +1519,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
             for (var k = 0; (k < samples[v]); k++) {
                 for (var j = 0; (j < samples[u]); j++) {
+                    if ((++progress & 7) == 0) { yield return false; }
                     at[u] = j;
                     at[v] = k;
                     if (!m_samples.TryReadLine(axis: axis, values: line, x: at[0], y: at[1], z: at[2])) { continue; }
@@ -1505,7 +1602,8 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
         if (!any) {
             FreePlan();
-            return 0L;
+            m_planFine = 0L;
+            yield break;
         }
 
         // The split and the regions the fine-sample budget serves. The cells the samples cannot resolve (a sheet, a gap, two
@@ -1521,7 +1619,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
         for (var r = 0; (r < regionCells.Length); r++) {
             if (regionCells[r] is { Count: > 0 }) { order.Add(item: r); }
-            gaps[r] = regions[r].Gap.HasValue;
+            gaps[r] = regions.Span[r].Gap.HasValue;
         }
         System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: order).Sort(comparer: new RegionOrder(Cells: regionCells, Gaps: gaps));
 
@@ -1564,9 +1662,10 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         // inside the solid, and the stride cell's merged vertex takes the mean of the sheet's two faces.
         var thinSplit = m_planThinSplit;
 
-        thinSplit.Resize(length: cellCount, clear: true, preserve: false);
+        foreach (var _ in Initialize(thinSplit, cellCount)) { yield return false; }
         if (thinFinest > ordinary) {
             foreach (var (cell, x, y, z) in m_band.Cells()) {
+                if ((++progress & 63) == 0) { yield return false; }
                 var axes = m_thin[cell];
                 if (axes == 0) { continue; }
 
@@ -1582,6 +1681,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         }
         // Try the finer thin cells on a grid which still divides into the original cells. If this costs too much,
         // all candidates below it follow the ordinary budget and split rules.
+        var fits = false;
         for (var split = finest; split >= 2; split--) {
             if ((split > ordinary) && (split > gapFactor) && (split != finestGap) &&
                 ((thinFinest % split != 0) || !BitOperations.IsPow2(thinFinest / split))) { continue; }
@@ -1589,16 +1689,22 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             // slots, including the six crossing keys that can start at any fine sample.
             if (Math.Max(cellsX, Math.Max(cellsY, cellsZ)) > ((int.MaxValue - 1) / split) ||
                 (m_count > ((long.MaxValue / 6) / split / split / split))) { continue; }
-            essential.AsSpan(length: cellCount, start: 0).CopyTo(destination: trial);
+            for (var atCell = 0; atCell < cellCount; atCell += 16384) {
+                var count = Math.Min(16384, cellCount - atCell);
+                essential.AsSpan(atCell, count).CopyTo(trial.AsSpan(atCell, count));
+                yield return false;
+            }
 
             trialFactor = split;
             factors = new SdfLatticeAxes(split >> BitOperations.TrailingZeroCount((uint)split));
             expanded = (gapFactor > ordinary && split > ordinary);
             selected.Clear();
             foreach (var (cell, _, _, _) in m_band.Cells()) {
+                if ((++progress & 63) == 0) { yield return false; }
                 if (trial[cell]) { Include(cell); }
             }
-            if (!CountFrom(0)) { continue; }
+            foreach (var _ in CountFrom(0)) { yield return false; }
+            if (!fits) { continue; }
 
             var served = 0;
             var resolvedGaps = 0;
@@ -1607,17 +1713,21 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                 var first = selected.Length;
                 var before = factors;
                 foreach (var cell in regionCells[r]) {
+                    if ((++progress & 127) == 0) { yield return false; }
                     if (!trial[cell]) { Include(cell); }
                 }
 
                 var expands = factors != before;
-                if (CountFrom(expands ? 0 : first)) {
+                foreach (var _ in CountFrom(expands ? 0 : first)) { yield return false; }
+                if (fits) {
                     served++;
-                    if (regions[r].Gap is { Normal: var normal } && GapReaches(regionCells[r], normal, regions[r].Factor)) { resolvedGaps++; }
+                    if (regions.Span[r].Gap is { Normal: var normal } && GapReaches(regionCells[r], normal, regions.Span[r].Factor)) { resolvedGaps++; }
                     continue;
                 }
 
-                foreach (var cell in selected.GetSpan()[first..]) {
+                for (var read = first; read < selected.Length; read++) {
+                    var cell = selected[read];
+                    if ((++progress & 31) == 0) { yield return false; }
                     trial[cell] = false;
                     if (expands || !countedCells[cell]) { continue; }
                     countedCells[cell] = false;
@@ -1627,7 +1737,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                 selected.Resize(length: first, clear: false);
                 if (expands) {
                     factors = before;
-                    _ = CountFrom(0);
+                    foreach (var _ in CountFrom(0)) { yield return false; }
                 }
             }
             if ((resolvedGaps > chosenGaps) || ((resolvedGaps == chosenGaps) &&
@@ -1648,18 +1758,22 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             strides[cell] = stride;
             factors = SdfLatticeAxes.MaxOf(factors, minimum);
         }
-        bool CountFrom(int first) {
+        IEnumerable<bool> CountFrom(int first) {
             strideLimit = Math.Max(factors.X.LowestSetBit(), Math.Max(factors.Y.LowestSetBit(), factors.Z.LowestSetBit()));
             if (first == 0) {
-                countedCells.GetSpan().Clear();
+                foreach (var _ in Initialize(countedCells, cellCount)) { yield return false; }
                 counted = 0L;
                 virtualCells = 0;
-                if (expanded) { ring.GetSpan().Clear(); }
+                if (expanded) {
+                    foreach (var _ in Initialize(ring, cellCount)) { yield return false; }
+                }
             }
-            foreach (var cell in selected.GetSpan()[first..]) {
-                if (!Count(cell)) { return false; }
+            for (var read = first; read < selected.Length; read++) {
+                var cell = selected[read];
+                if ((++progress & 31) == 0) { yield return false; }
+                if (!Count(cell)) { fits = false; yield break; }
             }
-            return true;
+            fits = true;
         }
         SdfLatticeAxes CellSplit(int cell) => factors / CellStrides(factors, strides[cell]);
 
@@ -1738,7 +1852,8 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
         if (!hasChosen) {
             FreePlan();
-            return 0L;
+            m_planFine = 0L;
+            yield break;
         }
         trial.Free();
         m_planMeasured = chosen;
@@ -1748,6 +1863,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         // Every local grid starts as a subset of its admitted grid. Narrowing a face retains that bound.
         selected.Clear();
         foreach (var (cell, _, _, _) in m_band.Cells()) {
+            if ((++progress & 63) == 0) { yield return false; }
             if (!chosen[cell]) { continue; }
             selected.Add(cell);
             var needs = Needs(ReferenceRequests(cell), chosenSplit);
@@ -1755,12 +1871,12 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             var local = new SdfLatticeAxes(StrideReaching(chosenFactors.X, needs.X), StrideReaching(chosenFactors.Y, needs.Y), StrideReaching(chosenFactors.Z, needs.Z));
             strides[cell] = PackStride(local) | (BitOperations.Log2((uint)stride) << StrideOrderShift);
         }
-        NarrowFaceGrids(chosen, selected.GetSpan(), chosenFactors);
+        foreach (var _ in NarrowFaceGrids(chosen, selected, chosenFactors)) { yield return false; }
         m_planFine = chosenCounted;
         m_gapPlans = Math.Max(0, chosenGaps);
         m_planSignBytes = SignBytes(factors: chosenFactors, ordinary: ordinary, split: chosenSplit, fine: chosenCounted);
 
-        return chosenCounted;
+        yield break;
     }
     /// <summary>Carries out the choice <see cref="Plan"/> made and returns the fine samples that resolve the cells it
     /// chose, as <see cref="Refine"/> does; the plan's masks are freed once the samples are numbered.</summary>
@@ -1768,10 +1884,65 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// there is no plan.</returns>
     /// <exception cref="InvalidOperationException">The lattice is already refined.</exception>
     public ReadOnlyMemory<Vector4> RefinePlanned() {
+        foreach (var _ in RefinePlannedSteps()) { }
+        return RefinedPoints;
+    }
+
+    public SdfLatticeSteps BeginRefinePlanned() => new(RefinePlannedSteps());
+    public ReadOnlyMemory<Vector4> RefinedPoints { get; private set; }
+
+    // Fine and gradient samples are appended, then addressed by their stable ordinal. Pages never move,
+    // so crossing a growth boundary costs one page even for a lattice with millions of prior samples.
+    private sealed class SampleKeys(IAllocator? allocator, IAllocationObserver? observer) : IDisposable {
+        private const int Shift = 13;
+        private const int Count = 1 << Shift;
+        private readonly List<OwnedBuffer<long>> m_pages = [];
+
+        public int Length { get; private set; }
+        public long this[int index] => m_pages[index >> Shift][index & (Count - 1)];
+
+        public void Add(long item) {
+            var page = Length >> Shift;
+            if (page == m_pages.Count) {
+                m_pages.Add(new OwnedBuffer<long>(allocator: allocator, observer: observer, capacity: page == 0 ? 128 : Count));
+            }
+            m_pages[page].Add(item);
+            Length++;
+        }
+
+        public void Clear() {
+            foreach (var page in m_pages) { page.Clear(); }
+            Length = 0;
+        }
+
+        public void Dispose() {
+            foreach (var page in m_pages) { page.Dispose(); }
+            m_pages.Clear();
+            Length = 0;
+        }
+    }
+
+    // Reserving an uninitialized plane is cheap. Touching its pages is proportional to the lattice, so
+    // initialize only the fresh suffix in bounded runs. Earlier rounds keep their values and materials.
+    private static IEnumerable<bool> Initialize<T>(OwnedBuffer<T> plane, int length, T value = default, bool preserve = false) where T : unmanaged {
+        var first = preserve ? plane.Length : 0;
+        plane.Resize(length, clear: false, preserve: preserve);
+        var stride = Math.Max(1, 65536 / Unsafe.SizeOf<T>());
+        while (first < length) {
+            var count = Math.Min(length - first, stride);
+            plane.AsSpan(first, count).Fill(value);
+            first += count;
+            yield return false;
+        }
+    }
+
+    private IEnumerable<bool> RefinePlannedSteps() {
+        RefinedPoints = default;
+        var progress = 0;
         if (m_factors != SdfLatticeAxes.One) {
             throw new InvalidOperationException(message: "The lattice is already refined.");
         }
-        if (m_planMeasured is not { } measured) { return ReadOnlyMemory<Vector4>.Empty; }
+        if (m_planMeasured is not { } measured) { yield break; }
 
         var factor = m_planFactor;
         var ordinary = m_planOrdinary;
@@ -1784,7 +1955,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
         // Every cell touching a measured cell contours at the fine spacing too, from its coarse corners, so no cell that
         // contours whole meets a measured fine sample.
-        m_refined.Resize(length: cellCount, clear: true, preserve: false);
+        foreach (var _ in Initialize(m_refined, cellCount)) { yield return false; }
         var measuredCount = 0;
         var refinedCount = 0;
         // The fine samples first measured for a thin cell, a cell two patches cross, a region's cell and a gap region's
@@ -1793,6 +1964,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         long fineThin = 0, fineEssential = 0, fineRegion = 0, fineGap = 0;
 
         foreach (var (cell, x, y, z) in m_band.Cells()) {
+            if ((++progress & 63) == 0) { yield return false; }
             if (!measured[cell]) {
                 continue;
             }
@@ -1805,8 +1977,9 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                 }
             }
         }
-        foreach (var cell in m_refined.GetSpan()) {
-            refinedCount += (cell ? 1 : 0);
+        for (var index = 0; index < m_refined.Length; index++) {
+            if ((index & 4095) == 0) { yield return false; }
+            refinedCount += (m_refined[index] ? 1 : 0);
         }
 
         // Whether a measured cell is measured in two rounds (RefineNear): a cell a region alone asks to refine, a gap
@@ -1834,19 +2007,19 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
         m_factors = m_planFactors;
         Divide(factor: m_factors);
-        FineKeys(split: m_factors);
+        foreach (var _ in FineKeys(split: m_factors)) { yield return false; }
 
         // Number the first grid in each block in cell order, x fastest within each grid.
-        void FineKeys(SdfLatticeAxes split) {
+        IEnumerable<bool> FineKeys(SdfLatticeAxes split) {
             var blocks = 0;
             var nearWords = 0;
             var gridSlots = 0;
 
-            m_cellBlocks.Resize(length: cellCount, clear: false, preserve: false);
-            m_cellBlocks.GetSpan().Fill(value: -1);
+            foreach (var _ in Initialize(m_cellBlocks, cellCount, -1)) { yield return false; }
             m_blocks.Resize(clear: false, length: measuredCount, preserve: false);
-            m_blockGaps.Resize(clear: true, length: BitWords.WordsFor(members: measuredCount), preserve: false);
+            foreach (var _ in Initialize(m_blockGaps, BitWords.WordsFor(measuredCount))) { yield return false; }
             foreach (var (cell, _, _, _) in m_band.Cells()) {
+                if ((++progress & 63) == 0) { yield return false; }
                 if (!measured[cell]) { continue; }
 
                 var axes = UnpackStride(m_planStrides[cell]);
@@ -1863,18 +2036,19 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                 m_nearPending |= twoRound;
                 blocks++;
             }
-            m_nearWords.Resize(clear: true, length: nearWords, preserve: false);
-            m_blockSlots.Resize(clear: false, length: gridSlots, preserve: false);
-            m_blockSlots.GetSpan().Fill(-1);
+            foreach (var _ in Initialize(m_nearWords, nearWords)) { yield return false; }
+            foreach (var _ in Initialize(m_blockSlots, gridSlots, -1)) { yield return false; }
             m_fineKeys.Clear();
 
             foreach (var (cell, x, y, z) in m_band.Cells()) {
+                if ((++progress & 63) == 0) { yield return false; }
                 if (m_cellBlocks[cell] is not (var at and >= 0)) { continue; }
 
                 var stride = UnpackStride(m_blocks[at].GridShifts);
                 for (var lz = 0; lz <= split.Z; lz += stride.Z) {
                     for (var ly = 0; ly <= split.Y; ly += stride.Y) {
                         for (var lx = 0; lx <= split.X; lx += stride.X) {
+                            if ((++progress & 255) == 0) { yield return false; }
                             if (!NumberPlace(x, y, z, lx, ly, lz, at)) { continue; }
                             if (thinSplit[cell] != 0 || m_thin[cell] != 0) { fineThin++; } else if (essential[cell]) { fineEssential++; } else if ((m_planHeld[cell] & HeldByGap) != 0) { fineGap++; } else { fineRegion++; }
                         }
@@ -1884,7 +2058,12 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         }
 
         m_cacheFineSigns = CachesSigns(factors: m_factors, ordinary: ordinary, split: factor, fine: m_planFine);
-        m_measured.CopyFrom(source: measured.AsSpan(length: cellCount, start: 0));
+        m_measured.Resize(cellCount, clear: false, preserve: false);
+        for (var first = 0; first < cellCount; first += 16384) {
+            var count = Math.Min(cellCount - first, 16384);
+            measured.AsSpan(first, count).CopyTo(m_measured.AsSpan(first, count));
+            yield return false;
+        }
         // The plan's masks have done their work; they go before the fine samples' storage is made. The gap regions' supports
         // stay for a second round.
         FreePlan(thin: false);
@@ -1895,7 +2074,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
         System.Diagnostics.Debug.Assert(condition: (m_fineKeys.Length <= m_planFine), message: "The plan's count bounds the fine samples it measures.");
 
-        return Round(first: 0);
+        foreach (var _ in Round(first: 0)) { yield return false; }
     }
     /// <summary>Chooses the second round of the cells <see cref="RefinePlanned"/> measures in two rounds, once its first
     /// round is answered, and returns the round's fine samples. Such a cell is one a region alone asks to refine, a gap
@@ -1915,13 +2094,21 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// needs one. The memory is the lattice's, valid until the next round of points is asked for or the lattice is
     /// disposed.</returns>
     public ReadOnlyMemory<Vector4> RefineNear() {
-        if (!m_nearPending) { return ReadOnlyMemory<Vector4>.Empty; }
+        foreach (var _ in RefineNearSteps()) { }
+        return RefinedPoints;
+    }
+
+    public SdfLatticeSteps BeginRefineNear() => new(RefineNearSteps());
+
+    private IEnumerable<bool> RefineNearSteps() {
+        RefinedPoints = default;
+        var progress = 0;
+        if (!m_nearPending) { yield break; }
         m_nearPending = false;
 
         var factor = m_factors;
         var first = m_fineKeys.Length;
         var (measuredNear, interpolatedNear, gapNamed) = (0L, 0L, 0L);
-        var words = m_nearWords.GetSpan();
         // The test's workspace, sized for the finest two-round cell: one of stride one has factor / 2 sub-cells a side.
         using var scratch = new NearScratch(allocator: m_allocator, most: NearShape.Of(factor, SdfLatticeAxes.One).Count, observer: m_observer);
 
@@ -1929,26 +2116,29 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         // numbered, so no choice reads a slot whose value is still to come; a choice reads a neighbour's block only for its
         // first round's stride (CoarsestStride), which stays until every choice is made.
         foreach (var (cell, _, _, _) in m_band.Cells()) {
+            if ((++progress & 63) == 0) { yield return false; }
             if ((m_cellBlocks[cell] is var block and >= 0) && (m_blocks[block].NearWord is var at and >= 0)) {
                 var shape = NearShape.Of(factor: factor, stride: StrideOf(cell));
 
-                NearSubCells(cell: cell, near: words.Slice(length: shape.Words, start: at), scratch: scratch, shape: shape);
+                if ((++progress & 3) == 0) { yield return false; }
+                NearSubCells(cell: cell, near: m_nearWords.GetSpan().Slice(length: shape.Words, start: at), scratch: scratch, shape: shape);
             }
         }
-        GapSubCells(words: words);
-
-        SizeNearSlots(words);
+        foreach (var _ in GapSubCells()) { yield return false; }
+        foreach (var _ in SizeNearSlots()) { yield return false; }
 
         foreach (var (cell, cx, cy, cz) in m_band.Cells()) {
+            if ((++progress & 63) == 0) { yield return false; }
             if ((m_cellBlocks[cell] is not (var block and >= 0)) || (m_blocks[block].NearWord is not (var at and >= 0))) { continue; }
 
             var shape = NearShape.Of(factor: factor, stride: StrideOf(cell));
-            var near = words.Slice(length: shape.Words, start: at);
+
             var (chosen, before) = (0, m_fineKeys.Length);
 
-            for (var word = 0; word < near.Length; word++) {
+            for (var word = 0; word < shape.Words; word++) {
                 var table = m_nearPrefix[at + word];
-                for (var walk = near[word]; walk != 0UL; walk &= walk - 1UL) {
+                for (var walk = m_nearWords[at + word]; walk != 0UL; walk &= walk - 1UL) {
+                    if ((++progress & 63) == 0) { yield return false; }
                     var bit = (word << 6) + BitOperations.TrailingZeroCount(walk);
                     var (bx, by, bz) = shape.StartOf(bit);
                     var stride = shape.Stride;
@@ -1977,36 +2167,40 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         NearCells = (measuredNear, interpolatedNear, 0L);
         System.Diagnostics.Debug.Assert(condition: (m_fineKeys.Length <= m_planFine), message: "The plan's count bounds the fine samples both rounds measure.");
 
-        return ((named > 0) ? Round(first: first) : ReadOnlyMemory<Vector4>.Empty);
+        if (named > 0) { foreach (var _ in Round(first: first)) { yield return false; } }
     }
     // Prefix ranks address the tables in global mask order. Inside a table, only places owned by that sub-cell
     // need storage. The first measured sub-cell in bit order owns a shared place.
-    private void SizeNearSlots(ReadOnlySpan<ulong> words) {
+    private IEnumerable<bool> SizeNearSlots() {
+        var words = m_nearWords;
         var tables = 0;
         m_nearPrefix.Resize(length: words.Length, clear: false, preserve: false);
         for (var word = 0; word < words.Length; word++) {
+            if ((word & 2047) == 2047) { yield return false; }
             m_nearPrefix[word] = tables;
             tables += BitOperations.PopCount(words[word]);
         }
         m_nearTables.Resize(length: tables, clear: false, preserve: false);
 
         var total = 0;
-        foreach (var block in m_blocks.GetSpan()) {
+        var measured = 0;
+        for (var at = 0; at < m_blocks.Length; at++) {
+            if ((at & 31) == 0) { yield return false; }
+            var block = m_blocks[at];
             if (block.NearWord < 0) { continue; }
             var shape = NearShape.Of(m_factors, block.Stride);
-            var mask = words.Slice(block.NearWord, shape.Words);
-            for (var word = 0; word < mask.Length; word++) {
+            for (var word = 0; word < shape.Words; word++) {
                 var table = m_nearPrefix[block.NearWord + word];
-                for (var walk = mask[word]; walk != 0UL; walk &= walk - 1UL) {
+                for (var walk = m_nearWords[block.NearWord + word]; walk != 0UL; walk &= walk - 1UL) {
                     var bit = (word << 6) + BitOperations.TrailingZeroCount(walk);
-                    var places = shape.OffGridPlaces(bit, mask);
+                    if ((++measured & 127) == 0) { yield return false; }
+                    var places = shape.OffGridPlaces(bit, m_nearWords.GetSpan().Slice(block.NearWord, shape.Words));
                     m_nearTables[table++] = new SubCellSlots(total, places);
                     total += BitOperations.PopCount(places);
                 }
             }
         }
-        m_nearSlots.Resize(length: total, clear: false, preserve: false);
-        m_nearSlots.GetSpan().Fill(-1);
+        foreach (var _ in Initialize(m_nearSlots, total, -1)) { yield return false; }
     }
 
     // The sub-cells of a cell measured in two rounds (RefineNear). Along each axis Step is twice Stride when the split is
@@ -2209,25 +2403,26 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     // support meets. The support holds the air between the gap's two faces, which the first round's samples can step
     // over, and in a stack of solids each solid's field kinks the other way at its own middle, which can cancel the gap's
     // kink in a second difference (NearSubCells' test), so only the support says where the gap passes.
-    private void GapSubCells(Span<ulong> words) {
-        var gaps = m_blockGaps.GetSpan();
+    private IEnumerable<bool> GapSubCells() {
+        var progress = 0;
         var cellHalf = (0.5f * m_cell);
 
         foreach (var (support, low, high) in m_gapSupports) {
             var cellReach = support.Reach(half: cellHalf);
 
             foreach (var (x, y, z) in BoxCells3.Range(high: high, low: low)) {
+                if ((++progress & 63) == 0) { yield return false; }
                 // A cell the band keeps no state for is measured by no round.
                 var cell = CellIndex(x: x, y: y, z: z);
                 var corner = (m_origin + (new Vector3(x: x, y: y, z: z) * m_cell));
 
                 if ((cell < 0) || (m_cellBlocks[cell] is not (var block and >= 0)) || (m_blocks[block].NearWord is not (var at and >= 0)) ||
-                    !BitWords.Contains(index: block, words: gaps) || !support.Meets(center: (corner + cellHalf), reach: cellReach)) {
+                    !BitWords.Contains(index: block, words: m_blockGaps.GetSpan()) || !support.Meets(center: (corner + cellHalf), reach: cellReach)) {
                     continue;
                 }
 
                 var shape = NearShape.Of(factor: m_factors, stride: StrideOf(cell));
-                var near = words.Slice(length: shape.Words, start: at);
+                var near = m_nearWords.GetSpan().Slice(length: shape.Words, start: at);
                 // A sub-cell's extent along each axis, in the lattice's frame.
                 var extent = (new Vector3(x: shape.Step.X, y: shape.Step.Y, z: shape.Step.Z) * ContourCell);
                 var reach = support.Reach(half: (0.5f * extent));
@@ -2295,25 +2490,26 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     // Opens the round of fine samples numbered from slot `first` to the last: sizes the values and materials its answers
     // land in (AnswerRefinement counts its runs from `first`, keeping every earlier round's) and returns the round's
     // points, in the lattice's frame with weight one, in m_points.
-    private ReadOnlyMemory<Vector4> Round(int first) {
+    private IEnumerable<bool> Round(int first) {
         var fineSamples = m_fineKeys.Length;
         var count = (fineSamples - first);
 
         m_roundStart = first;
-        m_fineValues.Resize(length: fineSamples);
-        m_fineMaterials.Resize(length: fineSamples);
+        foreach (var _ in Initialize(m_fineValues, fineSamples, preserve: true)) { yield return false; }
+        foreach (var _ in Initialize(m_fineMaterials, fineSamples, preserve: true)) { yield return false; }
         m_points.Resize(clear: false, length: count, preserve: false);
 
-        var points = m_points.GetSpan();
+        yield return false;
         var fine = ContourCell;
 
         for (var at = 0; (at < count); at++) {
             var (fx, fy, fz) = FineCoordinates(key: m_fineKeys[(first + at)]);
 
-            points[at] = new Vector4(value: (m_origin + (new Vector3(x: fx, y: fy, z: fz) * fine)), w: 1f);
+            if ((at & 1023) == 0) { yield return false; }
+            m_points[at] = new Vector4(value: (m_origin + (new Vector3(x: fx, y: fy, z: fz) * fine)), w: 1f);
         }
 
-        return m_points.Memory;
+        RefinedPoints = m_points.Memory;
     }
     // The order Plan serves regions in: gap regions first, then by fewest cells, then by index.
     private readonly record struct RegionOrder(bool[] Gaps, List<int>[] Cells) : IComparer<int> {
@@ -2373,13 +2569,15 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     // strides share a tangential grid. Otherwise the finer cell's first grid is at least as fine as the
     // coarser cell's final grid. A reduction stays within the finer cell's admitted grid, even on an axis
     // that takes two rounds. Run in cell order until every face agrees.
-    private void NarrowFaceGrids(OwnedBuffer<bool> measured, ReadOnlySpan<int> cells, SdfLatticeAxes factors) {
-        var strides = m_planStrides.GetSpan();
+    private IEnumerable<bool> NarrowFaceGrids(OwnedBuffer<bool> measured, OwnedBuffer<int> cells, SdfLatticeAxes factors) {
         var (cellsX, cellsY, cellsZ) = ((m_samplesX - 1), (m_samplesY - 1), (m_samplesZ - 1));
         bool changed;
         do {
             changed = false;
-            foreach (var cell in cells) {
+            for (var index = 0; index < cells.Length; index++) {
+                if ((index & 127) == 0) { yield return false; }
+                var cell = cells[index];
+                var strides = m_planStrides.GetSpan();
                 var (x, y, z) = m_band.CellOf(index: cell);
 
                 // A measured cell's face neighbours lie within the band's reach (SdfLatticeBand.CellReach).
@@ -2543,72 +2741,94 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// <exception cref="ArgumentException"><paramref name="values"/> does not hold <paramref name="dims"/>'s
     /// samples.</exception>
     public static byte[] SheetsBetween(ReadOnlySpan<float> values, (int X, int Y, int Z) dims, Vector3 cell, float near = 0f, SdfAdmissionReach? nearAt = null) {
-        if (values.Length != ((dims.X * dims.Y) * dims.Z)) {
-            throw new ArgumentException(message: $"The lattice holds {values.Length} values for {dims.X}×{dims.Y}×{dims.Z} samples.", paramName: nameof(values));
-        }
+        var scan = new SheetScan(dims, cell, near, nearAt);
+        while (!scan.Advance(values, WorkBudget.Unbounded)) { }
+        return scan.Between;
+    }
 
-        var between = new byte[values.Length];
-        int[] counts = [dims.X, dims.Y, dims.Z];
-        int[] strides = [1, dims.X, (dims.X * dims.Y)];
-        float[] spacing = [cell.X, cell.Y, cell.Z];
+    // A line owns each pair on its axis. Only the next line and the accumulated direction mask survive a turn.
+    public sealed class SheetScan((int X, int Y, int Z) dims, Vector3 cell, float near, SdfAdmissionReach? nearAt) {
+        private readonly int[] m_counts = [dims.X, dims.Y, dims.Z];
+        private readonly int[] m_strides = [1, dims.X, dims.X * dims.Y];
+        private readonly float[] m_spacing = [cell.X, cell.Y, cell.Z];
+        private int m_axis;
+        private int m_start;
 
-        for (var axis = 0; (axis < 3); axis++) {
-            var (stride, n, h) = (strides[axis], counts[axis], spacing[axis]);
+        public byte[] Between { get; private set; } = [];
 
-            if (n < 4) { continue; }
-            for (var start = 0; (start < values.Length); start++) {
-                if (((start / stride) % n) != 0) { continue; }
-                for (var i = 1; ((i + 2) < n); i++) {
-                    var (before, value, after, further) = (values[(start + ((i - 1) * stride))], values[(start + (i * stride))], values[(start + ((i + 1) * stride))], values[(start + ((i + 2) * stride))]);
-                    var inside = (value < 0f);
-
-                    if (((before < 0f) != inside) || ((after < 0f) != inside) || ((further < 0f) != inside)) { continue; }
-                    if ((MathF.Abs(x: value) <= NearAt(sample: (start + (i * stride)))) || (MathF.Abs(x: after) <= NearAt(sample: (start + ((i + 1) * stride))))) { continue; }
-
-                    var slope = (MathF.Max(x: MathF.Abs(x: (value - before)), y: MathF.Max(x: MathF.Abs(x: (after - value)), y: MathF.Abs(x: (further - after)))) / h);
-
-                    if (!PassesBetween(after: MathF.Abs(x: after), before: MathF.Abs(x: before), further: MathF.Abs(x: further), reach: (h * slope), tolerance: 0f, value: MathF.Abs(x: value))) { continue; }
-
-                    // The field at a pair a sheet lies between falls toward the sheet along the line and changes little
-                    // across it; a pair that lies beside a solid (a line a step over a plate's top reads the plate's two
-                    // ends as falls either side of a flat floor) changes across the line by the step instead.
-                    var (first, second) = ((start + (i * stride)), (start + ((i + 1) * stride)));
-
-                    if (ChangesAcross(axis: axis, sample: first, slope: slope, values: values) || ChangesAcross(axis: axis, sample: second, slope: slope, values: values)) { continue; }
-                    between[first] |= ((byte)(1 << axis));
-                    between[second] |= ((byte)(1 << axis));
-                }
-            }
-        }
-
-        return between;
-
-        // Whether the field changes between a sample and a neighbour along an axis other than `axis` by more than
-        // AcrossChange of that step at the line's own slope, either way: a sheet between the pair changes the field
-        // across the line by its tilt alone, while a solid beside the line draws the field down toward it on one side
-        // and lets it rise on the other.
-        bool ChangesAcross(ReadOnlySpan<float> values, int axis, int sample, float slope) {
-            var magnitude = MathF.Abs(x: values[sample]);
-
-            for (var across = 0; (across < 3); across++) {
-                if (across == axis) { continue; }
-
-                var (strideAcross, countAcross, spacingAcross) = (strides[across], counts[across], spacing[across]);
-                var at = ((sample / strideAcross) % countAcross);
-                var limit = ((AcrossChange * spacingAcross) * slope);
-
-                if (((at > 0) && (MathF.Abs(x: (magnitude - MathF.Abs(x: values[(sample - strideAcross)]))) > limit)) ||
-                    (((at + 1) < countAcross) && (MathF.Abs(x: (magnitude - MathF.Abs(x: values[(sample + strideAcross)]))) > limit))) {
-                    return true;
-                }
+        public bool Advance(ReadOnlySpan<float> values, WorkBudget budget) {
+            if (values.Length != ((dims.X * dims.Y) * dims.Z)) {
+                throw new ArgumentException(message: $"The lattice holds {values.Length} values for {dims.X}×{dims.Y}×{dims.Z} samples.", paramName: nameof(values));
             }
 
-            return false;
+            if (Between.Length == 0) { Between = new byte[values.Length]; }
+            var between = Between;
+            var rows = 0;
+            for (; m_axis < 3; m_axis++, m_start = 0) {
+                var axis = m_axis;
+                var (stride, n, h) = (m_strides[axis], m_counts[axis], m_spacing[axis]);
+
+                if (n < 4) { continue; }
+                for (; m_start < values.Length; m_start++) {
+                    var start = m_start;
+                    if (rows == 16) {
+                        if (budget.Spent) { return false; }
+                        rows = 0;
+                    }
+                    if (((start / stride) % n) != 0) { m_start += (n - 1) * stride - 1; continue; }
+                    rows++;
+                    for (var i = 1; ((i + 2) < n); i++) {
+                        var (before, value, after, further) = (values[(start + ((i - 1) * stride))], values[(start + (i * stride))], values[(start + ((i + 1) * stride))], values[(start + ((i + 2) * stride))]);
+                        var inside = (value < 0f);
+
+                        if (((before < 0f) != inside) || ((after < 0f) != inside) || ((further < 0f) != inside)) { continue; }
+                        if ((MathF.Abs(x: value) <= NearAt(sample: (start + (i * stride)))) || (MathF.Abs(x: after) <= NearAt(sample: (start + ((i + 1) * stride))))) { continue; }
+
+                        var slope = (MathF.Max(x: MathF.Abs(x: (value - before)), y: MathF.Max(x: MathF.Abs(x: (after - value)), y: MathF.Abs(x: (further - after)))) / h);
+
+                        if (!PassesBetween(after: MathF.Abs(x: after), before: MathF.Abs(x: before), further: MathF.Abs(x: further), reach: (h * slope), tolerance: 0f, value: MathF.Abs(x: value))) { continue; }
+
+                        // The field at a pair a sheet lies between falls toward the sheet along the line and changes little
+                        // across it; a pair that lies beside a solid (a line a step over a plate's top reads the plate's two
+                        // ends as falls either side of a flat floor) changes across the line by the step instead.
+                        var (first, second) = ((start + (i * stride)), (start + ((i + 1) * stride)));
+
+                        if (ChangesAcross(axis: axis, sample: first, slope: slope, values: values) || ChangesAcross(axis: axis, sample: second, slope: slope, values: values)) { continue; }
+                        between[first] |= ((byte)(1 << axis));
+                        between[second] |= ((byte)(1 << axis));
+                    }
+                }
+            }
+
+            return true;
+
+            // Whether the field changes between a sample and a neighbour along an axis other than `axis` by more than
+            // AcrossChange of that step at the line's own slope, either way: a sheet between the pair changes the field
+            // across the line by its tilt alone, while a solid beside the line draws the field down toward it on one side
+            // and lets it rise on the other.
+            bool ChangesAcross(ReadOnlySpan<float> values, int axis, int sample, float slope) {
+                var magnitude = MathF.Abs(x: values[sample]);
+
+                for (var across = 0; (across < 3); across++) {
+                    if (across == axis) { continue; }
+
+                    var (strideAcross, countAcross, spacingAcross) = (m_strides[across], m_counts[across], m_spacing[across]);
+                    var at = ((sample / strideAcross) % countAcross);
+                    var limit = ((AcrossChange * spacingAcross) * slope);
+
+                    if (((at > 0) && (MathF.Abs(x: (magnitude - MathF.Abs(x: values[(sample - strideAcross)]))) > limit)) ||
+                        (((at + 1) < countAcross) && (MathF.Abs(x: (magnitude - MathF.Abs(x: values[(sample + strideAcross)]))) > limit))) {
+                        return true;
+                    }
+                }
+
+                return false;
+            }
+            // The magnitude within which a sample is kept on its own: its block's admission reach, or `near`.
+            float NearAt(int sample) => ((nearAt is null)
+                ? near
+                : nearAt.At(x: (sample % dims.X), y: ((sample / dims.X) % dims.Y), z: (sample / (dims.X * dims.Y))));
         }
-        // The magnitude within which a sample is kept on its own: its block's admission reach, or `near`.
-        float NearAt(int sample) => ((nearAt is null)
-            ? near
-            : nearAt.At(x: (sample % dims.X), y: ((sample / dims.X) % dims.Y), z: (sample / (dims.X * dims.Y))));
     }
 
     /// <summary>Returns whether a sheet or gap thinner than the spacing passes between any two samples of a band's lattice:
@@ -2621,12 +2841,22 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// <returns>Whether a sheet passes between some pair.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="samples"/> is <see langword="null"/>.</exception>
     public static bool AnySheetBetween(SdfLatticeSamples samples, Vector3 cell) {
+        var any = false;
+        foreach (var _ in ScanSheets(samples, cell, result => any = result)) { }
+        return any;
+    }
+
+    public static SdfLatticeSteps BeginSheetSearch(SdfLatticeSamples samples, Vector3 cell, Action<bool> complete) =>
+        new(ScanSheets(samples, cell, complete));
+
+    private static IEnumerable<bool> ScanSheets(SdfLatticeSamples samples, Vector3 cell, Action<bool> complete) {
         ArgumentNullException.ThrowIfNull(argument: samples);
 
         var band = samples.Band;
         int[] counts = [band.Samples.X, band.Samples.Y, band.Samples.Z];
         float[] spacing = [cell.X, cell.Y, cell.Z];
-        Span<int> at = stackalloc int[3];
+        var at = new int[3];
+        var rows = 0;
         var line = new float[Math.Max(val1: counts[0], val2: Math.Max(val1: counts[1], val2: counts[2]))];
 
         for (var axis = 0; (axis < 3); axis++) {
@@ -2636,6 +2866,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             if (n < 4) { continue; }
             for (var k = 0; (k < counts[v]); k++) {
                 for (var j = 0; (j < counts[u]); j++) {
+                    if ((++rows & 15) == 0) { yield return false; }
                     at[u] = j;
                     at[v] = k;
                     // A line no stored block crosses holds no pair.
@@ -2662,7 +2893,8 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                         if (ChangesAcross(at: at, slope: slope, value: value)) { continue; }
                         at[axis] = (i + 1);
                         if (ChangesAcross(at: at, slope: slope, value: after)) { continue; }
-                        return true;
+                        complete(true);
+                        yield break;
                     }
                 }
             }
@@ -2691,7 +2923,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                 return false;
             }
         }
-        return false;
+        complete(false);
     }
 
     // Whether a sheet passed between two samples of one sign, `value` and `after`, whose neighbours `before` and `further`
@@ -2807,20 +3039,28 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// edges that change sign, of the change along the edge over its length. A field that is no true distance changes by
     /// less, or more, than one.</summary>
     /// <returns>The median slope, in field units per world unit; one where no edge changes sign.</returns>
-    public float SurfaceSlope() => m_surfaceSlope ??= BandSurfaceSlope();
+    public float SurfaceSlope() {
+        foreach (var _ in BandSurfaceSlope()) { }
+        return m_surfaceSlope!.Value;
+    }
+
+    public SdfLatticeSteps BeginSurfaceSlope() => new(BandSurfaceSlope());
     private float? m_surfaceSlope;
 
     // SurfaceSlope over the band: a sign-changing edge lies in a cell holding a zero, whose corners all lie in blocks not
     // skipped (SdfLatticeBand), so only the samples of those blocks start one. The median reads the edges' slopes as a
     // multiset, so the order they are met in does not change it.
-    private float BandSurfaceSlope() {
-        var slopes = new List<float>();
+    private IEnumerable<bool> BandSurfaceSlope() {
+        if (m_surfaceSlope.HasValue) { yield break; }
+        using var slopes = new OwnedBuffer<float>(allocator: m_allocator, observer: m_observer);
         var (blocksX, blocksY, blocksZ) = m_band.Blocks;
 
         for (var bz = 0; (bz < blocksZ); bz++) {
             for (var by = 0; (by < blocksY); by++) {
                 for (var bx = 0; (bx < blocksX); bx++) {
+                    if ((bx & 15) == 15) { yield return false; }
                     if (m_band.Skipped(block: m_band.Block(bx: bx, by: by, bz: bz))) { continue; }
+                    yield return false;
                     for (var z = (bz * SdfLatticeBand.Edge); (z < Math.Min(val1: m_samplesZ, val2: ((bz + 1) * SdfLatticeBand.Edge))); z++) {
                         for (var y = (by * SdfLatticeBand.Edge); (y < Math.Min(val1: m_samplesY, val2: ((by + 1) * SdfLatticeBand.Edge))); y++) {
                             for (var x = (bx * SdfLatticeBand.Edge); (x < Math.Min(val1: m_samplesX, val2: ((bx + 1) * SdfLatticeBand.Edge))); x++) {
@@ -2836,7 +3076,10 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             }
         }
 
-        return ((slopes.Count > 0) ? OrderStatistics.SelectMedian(CollectionsMarshal.AsSpan(slopes)) : 1f);
+        foreach (var _ in SdfDualContouring.Sort(slopes, m_allocator, m_observer)) { yield return false; }
+        var middle = slopes.Length / 2;
+        m_surfaceSlope = slopes.Length == 0 ? 1f : (slopes.Length & 1) != 0 ? slopes[middle]
+            : slopes[middle - 1] + ((slopes[middle] - slopes[middle - 1]) * 0.5f);
 
         void Edge(float value, float next, float length) {
             if ((value < 0f) != (next < 0f)) { slopes.Add(item: (MathF.Abs(x: (value - next)) / length)); }
@@ -2974,7 +3217,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     // The work a step of the crossings' phases does between resume points: fine cells walked by the crossing edges'
     // listing (a coarse cell counts one), crossing keys given their data, words of the cell planes passed, cells listed,
     // fine samples read, or surface rows listed. A few hundred microseconds.
-    private const int CrossingWorkPerStep = 512;
+    private const int CrossingWorkPerStep = 128;
 
     // Marks a row of coarse samples along X in MarkCells' scratch: which lie inside, and which doubtfully; whether every
     // value of the row is finite. A row's run of samples in one block is read through the block's one address (a block
@@ -3343,23 +3586,9 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         return missed;
     }
 
-    // The fine samples of refined cells past which PrimeSigns reads their signs in parallel, and the refined cells one
-    // partition of it takes.
+    // Populate the shared signs before visiting edges on large lattices. Limit a step by the number of samples
+    // actually interpolated, as the number under one coarse cell varies with the split on all three axes.
     private const long PrimeSamples = 4_000_000;
-    private const int PrimeCells = 4;
-    // The partitions one step of PrimeSignsSteps forks where other threads would help, about one a worker; one where none
-    // would, which the calling thread runs alone.
-    private const int PrimeForkPartitions = 16;
-
-    // Reads the sign of every fine sample CrossingEdges reads (those of the sign blocks MarkSignBlocks marked) through
-    // FineInside, in partitions of the cells that other threads help with while helpersIdle (PoolFork.Idle where none is
-    // given) says they stand idle, for a lattice whose marked blocks hold more than PrimeSamples of them: CrossingEdges
-    // reads all of them one cell after another, and on the largest groups that read, each unmeasured sample interpolated
-    // from its stride cell, held one worker for most of their slowest stage while the rest of the pool stood idle. It runs
-    // once CloseSheets has fixed every value, so a sign read here is the one the serial scan would read. Two partitions,
-    // or two blocks, may read a sample on the face they share; FineInside publishes each bit atomically. As steps: one
-    // fork a step, of PrimeForkPartitions partitions where other threads would help and of one where none would, with a
-    // resume point between forks.
     private IEnumerable<bool> PrimeSignsSteps(Func<bool>? helpersIdle) {
         if ((m_factors == SdfLatticeAxes.One) || !m_cacheFineSigns) { yield break; }
 
@@ -3379,19 +3608,9 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         }
         if (samples < PrimeSamples) { yield break; }
 
-        var partitions = m_signBlocks.Length.CeilingDivide(divisor: PrimeCells);
-
-        for (var first = 0; (first < partitions);) {
-            var helpers = PoolFork.Helpers(idle: helpersIdle, partitions: (partitions - first));
-            var count = Math.Min(val1: (partitions - first), val2: ((helpers == 0) ? 1 : PrimeForkPartitions));
-            var from = first;
-
-            PoolFork.Run(helpers: helpers, partitions: count, body: partition => PrimePartition(partition: (from + partition)));
-            first += count;
-            yield return false;
-        }
+        foreach (var _ in PrimeSamplesSteps()) { yield return false; }
     }
-    // A marked block's closed box, less each low face the marked block below it along that axis also holds.
+
     private static (int X, int Y, int Z) SharedFaces(ulong mixed, int bit) {
         var (x, y, z) = ((bit % MostSignBlocks), ((bit / MostSignBlocks) % MostSignBlocks), (bit / (MostSignBlocks * MostSignBlocks)));
 
@@ -3400,15 +3619,14 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             (((z > 0) && (((mixed >> (bit - (MostSignBlocks * MostSignBlocks))) & 1UL) != 0UL)) ? 1 : 0));
     }
     // Reads the signs of one partition of PrimeSigns' cells.
-    private void PrimePartition(int partition) {
+    private IEnumerable<bool> PrimeSamplesSteps() {
         var factor = m_factors;
         var cellsX = (m_samplesX - 1);
         var cellsY = (m_samplesY - 1);
-        var listed = m_signBlocks.GetSpan();
-        var end = Math.Min(val1: listed.Length, val2: ((partition + 1) * PrimeCells));
-
-        for (var at = (partition * PrimeCells); (at < end); at++) {
-            var (cell, size, mixed) = (listed[at].Cell, (factor / listed[at].Side), listed[at].Mixed);
+        var done = 0;
+        for (var at = 0; at < m_signBlocks.Length; at++) {
+            var block = m_signBlocks[at];
+            var (cell, size, mixed) = (block.Cell, factor / block.Side, block.Mixed);
             var (cx, cy, cz) = ((cell % cellsX), ((cell / cellsX) % cellsY), (cell / (cellsX * cellsY)));
 
             for (var walk = mixed; (walk != 0UL); walk &= (walk - 1UL)) {
@@ -3419,6 +3637,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                 for (var lz = sz; (lz <= size.Z); lz++) {
                     for (var ly = sy; (ly <= size.Y); ly++) {
                         for (var lx = sx; (lx <= size.X); lx++) {
+                            if ((++done & 255) == 0) { yield return false; }
                             _ = FineInside(x: (bx + lx), y: (by + ly), z: (bz + lz));
                         }
                     }
@@ -3449,13 +3668,14 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     /// <returns>The listing.</returns>
     /// <exception cref="InvalidOperationException">A second round of fine samples is still to choose
     /// (<see cref="RefineNear"/>), thrown by the run's first step.</exception>
-    public SdfLatticeSteps BeginSurfaceRowsPlan(Func<bool>? helpersIdle = null) => new(steps: SurfaceRowsPlanSteps(helpersIdle: helpersIdle));
+    public SdfLatticeSteps BeginSurfaceRowsPlan(Func<bool>? helpersIdle = null) => new(steps: SurfaceRowsPlanSteps(helpersIdle: helpersIdle), phase: () => m_contourPhase);
     // The listing's steps: the crossings' preparation, the gradient samples' list and their blocks' numbering.
     private IEnumerable<bool> SurfaceRowsPlanSteps(Func<bool>? helpersIdle) {
         if (m_gradientBlockCount >= 0) { yield break; }
         foreach (var _ in PrepareCrossingsSteps(helpersIdle: helpersIdle)) { yield return false; }
+        m_contourPhase = "gradient-rows";
         foreach (var _ in ListGradientSamplesSteps()) { yield return false; }
-        m_gradientBlockCount = NumberGradientBlocks();
+        foreach (var _ in NumberGradientBlocks()) { yield return false; }
     }
     /// <summary>Lists the crossing edges and gradient samples once, before allocating their answers and rows.
     /// Call after the last fine answer. The next <see cref="SurfaceRows"/> consumes this same ordering.</summary>
@@ -3512,9 +3732,9 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
 
         var (rows, _) = PlanSurfaceRows(helpersIdle);
         var listed = m_gradientKeys.Length;
-        m_gradientBlocks.Resize(m_gradientBlockCount * SdfLatticeBand.BlockSamples, clear: true, preserve: false);
+        foreach (var _ in Initialize(m_gradientBlocks, m_gradientBlockCount * SdfLatticeBand.BlockSamples)) { yield return false; }
         m_fineGradients.Resize(m_fineValues.Length, clear: false, preserve: false);
-        m_gradientAnswered.Resize(m_fineValues.Length.CeilingDivide(64));
+        foreach (var _ in Initialize(m_gradientAnswered, m_fineValues.Length.CeilingDivide(64), preserve: true)) { yield return false; }
         m_points.Resize(length: rows, clear: false, preserve: false);
         m_surfaceEdges.Resize(length: rows, clear: false, preserve: false);
         yield return false;
@@ -3641,9 +3861,9 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         var seenWords = checked((int)((coarsePlaces + (long)m_fineValues.Length).CeilingDivide(divisor: 64L)));
         using var seen = OwnedBuffer<ulong>.OfLength(allocator: m_allocator, clear: false, length: seenWords, observer: m_observer);
 
-        seen.AsSpan(start: 0, length: seenWords).Clear();
+        foreach (var _ in Initialize(seen, seenWords)) { yield return false; }
         // The keys are listed where they stay, in the lattice's own buffer.
-        m_gradientKeys.Resize(length: 0, clear: false, preserve: false);
+        m_gradientKeys.Clear();
 
         var crossed = 0;
         var words = CellPlane(plane: CrossedPlane).Length;
@@ -3802,7 +4022,8 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         }
         var side = new int[3];
         var beside = new int[3];
-        var clear = ((0.1f * step) * SurfaceSlope());
+        foreach (var _ in BandSurfaceSlope()) { yield return false; }
+        var clear = ((0.1f * step) * m_surfaceSlope!.Value);
         // Whether a fine sample lies inside a sheet: inside, outside a step to either side along some axis by more than a
         // tenth of the field's typical change over a step, which a surface grazing the line within its samples' noise is
         // not, and no neighbour deeper inside than those two lie outside, as a solid's edge or corner, which a line near it
@@ -3996,7 +4217,9 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         using var revisit = new OwnedBuffer<int>(allocator: m_allocator, observer: m_observer);
 
         for (var pass = 0; (pass < 2); pass++) {
-            if (pass > 0) { Revisit(closed: closing, into: revisit); }
+            if (pass > 0) {
+                foreach (var _ in Revisit(closed: closing, into: revisit)) { yield return false; }
+            }
             closing.Clear();
 
             var visits = ((pass == 0) ? m_fineKeys.Length : revisit.Length);
@@ -4165,12 +4388,14 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     private const int CloseVisitsPerStep = 32;
     // Lists, ascending and once each, the slots of the measured fine samples within one fine step along every axis of a
     // sample closed: the samples CloseSheets' second slit pass visits.
-    private void Revisit(Dictionary<long, float> closed, OwnedBuffer<int> into) {
+    private IEnumerable<bool> Revisit(Dictionary<long, float> closed, OwnedBuffer<int> into) {
         var factor = m_factors;
         var (lastX, lastY, lastZ) = (((m_samplesX - 1) * factor.X), ((m_samplesY - 1) * factor.Y), ((m_samplesZ - 1) * factor.Z));
 
         into.Resize(length: 0, clear: false, preserve: false);
+        var visited = 0;
         foreach (var key in closed.Keys) {
+            if ((++visited % CloseVisitsPerStep) == 0) { yield return false; }
             var (x, y, z) = FineCoordinates(key: key);
 
             for (var nz = Math.Max(val1: 0, val2: (z - 1)); (nz <= Math.Min(val1: lastZ, val2: (z + 1))); nz++) {
@@ -4439,7 +4664,7 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     private string? m_contourPhase;
 
     // The quads the materials pass reads before a resume point, a lookup or two each.
-    private const int ResumeQuads = 1024;
+    private const int ResumeQuads = 256;
 
     // The contour's steps (BeginContour): the crossings' preparation where the surface rows have not already made it, the
     // extraction's (SdfDualContouring), the quads' materials, the specks' removal and the diagonals' choice, yielding at
@@ -4496,24 +4721,59 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         contour.Value = built;
     }
 
-    // The quads one fork of the diagonals' first pass holds, so the steps that fork them stop between forks, about a
-    // millisecond or two of splits on the caller alone, and the fewest a partition holds, so a chunk forks about sixteen
-    // partitions and a small contour runs as one. The claims pass reads ResumeQuads quads between resume points.
-    private const int DiagonalChunk = 8192;
-    private const int LeastDiagonalRun = 512;
+    // Edges are undirected and locally sparse. Keep one list at the lower endpoint and append at most
+    // one entry per offered edge. Each new claim visits only incident edges and never grows a hash table.
+    private sealed class DiagonalClaims : IDisposable {
+        private readonly OwnedBuffer<int> m_heads;
+        private readonly OwnedBuffer<(int Other, int Next, int Owner)> m_edges;
+
+        public DiagonalClaims(int vertices, int offers, IAllocator? allocator, IAllocationObserver? observer) {
+            m_heads = OwnedBuffer<int>.OfLength(allocator: allocator, clear: false, length: vertices, observer: observer);
+            try { m_edges = new(allocator: allocator, capacity: offers, observer: observer); }
+            catch { m_heads.Dispose(); throw; }
+        }
+
+        public IEnumerable<bool> Initialize() {
+            for (var at = 0; at < m_heads.Length; at += 4096) {
+                m_heads.AsSpan(at, Math.Min(m_heads.Length - at, 4096)).Fill(-1);
+                yield return false;
+            }
+        }
+
+        public bool Take(int a, int b, int owner, out int entry) {
+            if (b < a) { (a, b) = (b, a); }
+            var head = m_heads[a];
+            for (entry = head; entry >= 0; entry = m_edges[entry].Next) {
+                if (m_edges[entry].Other == b) { return false; }
+            }
+            entry = m_edges.Length;
+            m_edges.Add((b, head, owner));
+            m_heads[a] = entry;
+            return true;
+        }
+
+        public int Owner(int entry) => m_edges[entry].Owner;
+        public void Assign(int entry, int owner) => m_edges[entry].Owner = owner;
+
+        public void Dispose() {
+            m_heads.Dispose();
+            m_edges.Dispose();
+        }
+    }
+
+    // Diagonal decisions read only this quad and the immutable vertex attributes. Their order feeds the
+    // subsequent edge claims, which start only after the last decision is visible.
+    private const int DiagonalChunk = 128;
 
     internal static void SelectDiagonals(SdfContour contour, IAllocationObserver? workspace = null, IAllocator? allocator = null, Func<bool>? helpersIdle = null, bool welded = false) {
         foreach (var _ in DiagonalSteps(allocator: allocator, contour: contour, helpersIdle: helpersIdle, welded: welded, workspace: workspace)) { }
     }
-    // Selects each quad's diagonal (SelectDiagonals) as steps: a chunk of quads a fork, then the claims a few thousand
-    // quads a step. Neither pass's result depends on where its steps fall: a fork's quads each write their own slots, and
-    // the claims take the quads in order.
-    private static IEnumerable<bool> DiagonalSteps(SdfContour contour, IAllocationObserver? workspace, IAllocator? allocator, Func<bool>? helpersIdle, bool welded) {
+    internal static IEnumerable<bool> DiagonalSteps(SdfContour contour, IAllocationObserver? workspace, IAllocator? allocator, Func<bool>? helpersIdle, bool welded) {
         var quads = contour.Quads;
 
         // A quad's split reads only the vertices and writes only its own four slots, so the quads split in runs on other
         // threads (while helpersIdle allows) exactly as one after another would.
-        var splitting = new SdfChunkedFork(body: (_, start, end) => {
+        void Split(int start, int end) {
             var span = quads.Span;
             var axes = contour.QuadAxes.Span;
             var features = contour.Features.Span;
@@ -4528,10 +4788,10 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
                     (span[at], span[(at + 1)], span[(at + 2)], span[(at + 3)]) = (span[(at + 1)], span[(at + 2)], span[(at + 3)], span[at]);
                 }
             }
-        });
+        }
 
-        for (var start = 0; (start < contour.QuadCount); start += DiagonalChunk) {
-            _ = splitting.Run(end: Math.Min(val1: contour.QuadCount, val2: (start + DiagonalChunk)), helpersIdle: helpersIdle, least: LeastDiagonalRun, start: start);
+        for (var start = 0; start < contour.QuadCount; start += DiagonalChunk) {
+            Split(start, Math.Min(contour.QuadCount, start + DiagonalChunk));
             yield return false;
         }
 
@@ -4541,11 +4801,11 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
         // After welding either quad can yield its diagonal. The alternate must face out and take no edge reserved
         // by a side or another quad's preferred split, including a quad the pass has yet to visit.
         var solved = contour.Solved;
-        OwnedLongMap<int>? taken = null;
-        OwnedLongMap<byte>? reserved = null;
+        DiagonalClaims? taken = null;
+        DiagonalClaims? reserved = null;
         var claimants = 0;
 
-        static long Edge(int a, int b) => PackedIntPair.PackUnordered(a: a, b: b);
+
 
         // The set holds at most one entry per quad that can claim a diagonal, so it is sized once, not grown by doubling.
         for (var start = 0; (start < contour.QuadCount); start += ResumeQuads) {
@@ -4559,54 +4819,46 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
             }
             yield return false;
         }
-        bool Switch(int quad, OwnedLongMap<int> claims) {
+        bool Switch(int quad, DiagonalClaims claims) {
             var at = (4 * quad);
             var corners = quads.Span.Slice(start: at, length: 4);
-            var alternate = Edge(corners[1], corners[3]);
 
             if ((quad < contour.QuadAxes.Length) && !SdfContourFacing.Splits(axis: contour.QuadAxes.Span[quad], patches: contour.Patches.Span, positions: contour.Positions.Span, quad: corners).Second) { return false; }
-            if (welded ? !Reserve(alternate) : !claims.TryAdd(key: alternate, value: quad)) { return false; }
+            if (!(welded ? reserved! : claims).Take(corners[1], corners[3], quad, out _)) { return false; }
 
             (corners[0], corners[1], corners[2], corners[3]) = (corners[1], corners[2], corners[3], corners[0]);
             return true;
         }
-        bool Reserve(long edge) {
-            if (reserved is null) {
-                reserved = new OwnedLongMap<byte>(allocator: allocator, capacity: (3 * contour.QuadCount), observer: workspace);
-
-                for (var start = 0; (start < quads.Length); start += 4) {
-                    var polygon = quads.Span.Slice(start: start, length: 4);
-
-                    for (var corner = 0; (corner < 4); corner++) {
-                        _ = reserved.TryAdd(key: Edge(polygon[corner], polygon[((corner + 1) & 3)]), value: 0);
-                    }
-                    if (polygon[2] != polygon[3]) { _ = reserved.TryAdd(key: Edge(polygon[0], polygon[2]), value: 0); }
+        // The first competing welded diagonal needs the original edge census. No prior claimant can have
+        // switched yet. Pause this claim while the census is built and resume it before the next claim.
+        IEnumerable<bool> IndexEdges() {
+            // Four sides, the initial diagonal and at most one replacement per claim.
+            reserved = new DiagonalClaims(contour.VertexCount, checked(6 * contour.QuadCount), allocator, workspace);
+            foreach (var _ in reserved.Initialize()) { yield return false; }
+            for (var start = 0; start < quads.Length; start += 4) {
+                if ((start & 511) == 508) { yield return false; }
+                var polygon = quads.Span.Slice(start, 4);
+                for (var corner = 0; corner < 4; corner++) {
+                    _ = reserved.Take(polygon[corner], polygon[(corner + 1) & 3], 0, out _);
                 }
-            }
-
-            return reserved.TryAdd(key: edge, value: 0);
-        }
-        // Claims the diagonals of the quads from `start` to `end`, in order.
-        void Claim(int start, int end) {
-            for (var quad = start; (quad < end); quad++) {
-                var at = (4 * quad);
-                var (a, c, d) = (quads.Span[at], quads.Span[(at + 2)], quads.Span[(at + 3)]);
-
-                if ((c == d) || !(welded || ((a < solved.Length) && solved.Span[a]) || ((c < solved.Length) && solved.Span[c]))) { continue; }
-                taken ??= new OwnedLongMap<int>(allocator: allocator, capacity: (claimants + (claimants >> 2)), observer: workspace);
-                var edge = Edge(a, c);
-
-                if (!taken.TryGetValue(key: edge, value: out var prior)) {
-                    taken.Add(key: edge, value: quad);
-                } else if (!Switch(quad, taken) && welded && Switch(prior, taken)) {
-                    taken.Set(key: edge, value: quad);
-                }
+                if (polygon[2] != polygon[3]) { _ = reserved.Take(polygon[0], polygon[2], 0, out _); }
             }
         }
+
+        if (claimants == 0) { yield break; }
         try {
-            for (var start = 0; (start < contour.QuadCount); start += ResumeQuads) {
-                Claim(end: Math.Min(val1: contour.QuadCount, val2: (start + ResumeQuads)), start: start);
-                yield return false;
+            taken = new DiagonalClaims(contour.VertexCount, claimants, allocator, workspace);
+            foreach (var _ in taken.Initialize()) { yield return false; }
+            for (var quad = 0; quad < contour.QuadCount; quad++) {
+                if ((quad % ResumeQuads) == ResumeQuads - 1) { yield return false; }
+                var at = 4 * quad;
+                var (a, c, d) = (quads.Span[at], quads.Span[at + 2], quads.Span[at + 3]);
+                if (c == d || !(welded || (a < solved.Length && solved.Span[a]) || (c < solved.Length && solved.Span[c]))) { continue; }
+                if (taken.Take(a, c, quad, out var entry)) { continue; }
+                if (welded && reserved is null) {
+                    foreach (var _ in IndexEdges()) { yield return false; }
+                }
+                if (!Switch(quad, taken) && welded && Switch(taken.Owner(entry), taken)) { taken.Assign(entry, quad); }
             }
         } finally {
             taken?.Dispose();
@@ -4867,13 +5119,14 @@ public sealed unsafe class SdfSampledLattice : IDisposable {
     private void WantGradients(int block) {
         if (m_gradientSlots[block] == -1) { m_gradientSlots[block] = WantedGradients; }
     }
-    private int NumberGradientBlocks() {
+    private IEnumerable<bool> NumberGradientBlocks() {
         var slots = 0;
 
         for (var block = 0; (block < m_gradientSlots.Length); block++) {
+            if ((block & 2047) == 2047) { yield return false; }
             if (m_gradientSlots[block] == WantedGradients) { m_gradientSlots[block] = slots++; }
         }
-        return slots;
+        m_gradientBlockCount = slots;
     }
     // Whether a fine place lies at a coarse sample, every coordinate a multiple of the factor, and which: FineCell's cell
     // (its division by the reciprocal) and the place's near or far face along each axis.

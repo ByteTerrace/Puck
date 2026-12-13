@@ -5,6 +5,7 @@ using Puck.Abstractions.Counting;
 using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
 using Puck.Maths;
+using Puck.SignedDistance.Baking;
 
 namespace Puck.SdfVm;
 
@@ -224,6 +225,8 @@ public static class SdfMeshCollapse {
         private OwnedBuffer<int> m_places = null!;
         private OwnedBuffer<int> m_split = null!;
         private OwnedBuffer<int> m_starts = null!;
+        private SdfMesh.Construction? m_check;
+        private SdfLatticeSteps? m_splitting;
         private int m_clusterCount;
         private int m_cluster;
         private OwnedBuffer<int>? m_clusterOf;
@@ -316,6 +319,7 @@ public static class SdfMeshCollapse {
             return Enter(phase: Phase.Ended);
         }
         private void Release() {
+            m_splitting?.Dispose();
             if (m_collapser is { } collapser) {
                 m_collapser = null;
                 collapser.Release();
@@ -395,42 +399,36 @@ public static class SdfMeshCollapse {
         // One split a step of the loop: each is whole, since its sort orders keys that may tie (two centroids at one
         // coordinate), whose order a sort cut into steps could change.
         private bool Splits(WorkBudget budget) {
-            var done = 0;
-
             while (m_clusterCount < SdfMeshClusters.MostClusters) {
-                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: 1)) { return false; }
-                if (!SplitLargest()) { break; }
+                var previous = m_clusterCount;
+                m_splitting ??= new SdfLatticeSteps(SplitLargest());
+                if (!m_splitting.Advance(budget)) { return false; }
+                m_splitting = null;
+                if (previous == m_clusterCount) { break; }
+                if (budget.Spent) { return false; }
             }
             if (m_clusterCount < 2) { return Collapse(); }
             m_clusterOf = m_scope!.Buffer<int>(length: m_input.TriangleCount);
             m_cluster = 0;
-
             return Enter(phase: Phase.Clustered);
         }
-        // Splits the largest cluster that holds at least twice ClusterTriangles and is longer than ClusterSide, at the median
-        // of its triangles' centroids along its longest extent; false, splitting none, where no cluster may split.
-        private bool SplitLargest() {
-            var triangles = m_input.TriangleCount;
-            var centroids = m_centroids.GetSpan()[..triangles];
-            var sorted = m_order.GetSpan()[..triangles];
-            var keys = m_keys.GetSpan();
-            var places = m_places.GetSpan();
-            var split = m_split.GetSpan();
-            var starts = m_starts.GetSpan();
+
+        private IEnumerable<bool> SplitLargest() {
             var count = m_clusterCount;
             var largest = -1;
             var axis = 0;
 
             for (var cluster = 0; (cluster < count); cluster++) {
-                var holds = (starts[(cluster + 1)] - starts[cluster]);
+                var holds = (m_starts[(cluster + 1)] - m_starts[cluster]);
 
-                if ((holds < (2 * ClusterTriangles)) || ((largest >= 0) && (holds <= (starts[(largest + 1)] - starts[largest])))) { continue; }
+                if ((holds < (2 * ClusterTriangles)) || ((largest >= 0) && (holds <= (m_starts[(largest + 1)] - m_starts[largest])))) { continue; }
                 var low = new Vector3(value: float.PositiveInfinity);
                 var high = new Vector3(value: float.NegativeInfinity);
 
-                for (var at = starts[cluster]; (at < starts[(cluster + 1)]); at++) {
-                    low = Vector3.Min(value1: low, value2: centroids[sorted[at]]);
-                    high = Vector3.Max(value1: high, value2: centroids[sorted[at]]);
+                for (var at = m_starts[cluster]; (at < m_starts[(cluster + 1)]); at++) {
+                    if ((at & 1023) == 1023) { yield return false; }
+                    low = Vector3.Min(value1: low, value2: m_centroids[m_order[at]]);
+                    high = Vector3.Max(value1: high, value2: m_centroids[m_order[at]]);
                 }
                 var size = (high - low);
                 var longest = VectorFunctions.MaxComponent(value: size);
@@ -439,32 +437,101 @@ public static class SdfMeshCollapse {
                 largest = cluster;
                 axis = ((size.X == longest) ? 0 : ((size.Y == longest) ? 1 : 2));
             }
-            if (largest < 0) { return false; }
+            if (largest < 0) { yield break; }
 
-            var start = starts[largest];
-            var length = (starts[(largest + 1)] - start);
-            var run = sorted.Slice(start: start, length: length);
-
-            // The median by the axis (the sort draws on no randomness, so a run splits the same way every time); each half
-            // then keeps its triangles in their own order.
-            for (var at = 0; (at < length); at++) {
-                keys[at] = centroids[run[at]][axis];
-                places[at] = at;
+            var start = m_starts[largest];
+            var length = (m_starts[(largest + 1)] - start);
+            for (var at = 0; at < length; at++) {
+                if ((at & 1023) == 1023) { yield return false; }
+                m_keys[at] = m_centroids[m_order[start + at]][axis];
+                m_places[at] = at;
             }
-            keys[..length].Sort(items: places[..length]);
-            var middle = (length / 2);
+            var middle = length / 2;
+            foreach (var _ in Partition(length, middle)) { yield return false; }
 
-            places[..middle].Sort();
-            places[middle..length].Sort();
-            for (var at = 0; (at < length); at++) { split[at] = run[places[at]]; }
-            split[..length].CopyTo(destination: run);
-            for (var after = (count + 1); (after > (largest + 1)); after--) { starts[after] = starts[(after - 1)]; }
-            starts[(largest + 1)] = (start + middle);
-            m_clusterCount = (count + 1);
-
-            return true;
+            // Each half keeps its input order. Scatter its membership and traverse the original once to restore
+            // that order, avoiding the two secondary sorts of the original ordinals.
+            for (var at = 0; at < length; at++) {
+                if ((at & 1023) == 1023) { yield return false; }
+                m_split[m_places[at]] = at;
+            }
+            var lower = 0;
+            var upper = middle;
+            for (var at = 0; at < length; at++) {
+                if ((at & 1023) == 1023) { yield return false; }
+                m_places[m_split[at] < middle ? lower++ : upper++] = m_order[start + at];
+            }
+            for (var at = 0; at < length; at += 4096) {
+                var run = Math.Min(4096, length - at);
+                m_places.AsSpan(at, run).CopyTo(m_order.AsSpan(start + at, run));
+                yield return false;
+            }
+            for (var after = count + 1; after > largest + 1; after--) { m_starts[after] = m_starts[after - 1]; }
+            m_starts[largest + 1] = start + middle;
+            m_clusterCount = count + 1;
         }
-        // Names each triangle of the order its cluster.
+
+        // Only the partition straddling the median can change cluster membership. Preserve the median-of-three
+        // pivots and equal-key swaps of the paired span sort, including its fallback for an unbalanced tree.
+        private IEnumerable<bool> Partition(int length, int middle) {
+            var left = 0;
+            var right = length - 1;
+            var depth = 2 * (1 + BitOperations.Log2((uint)length));
+            var work = 0;
+            while (left < middle && right >= middle) {
+                var size = right - left + 1;
+                if (size <= 16) {
+                    m_keys.AsSpan(left, size).Sort(m_places.AsSpan(left, size));
+                    yield break;
+                }
+                if (depth-- == 0) {
+                    for (var i = size / 2; i >= 1; i--) {
+                        Down(i, size);
+                        if ((++work & 127) == 0) { yield return false; }
+                    }
+                    for (var i = size; i > 1; i--) {
+                        Swap(left, left + i - 1);
+                        Down(1, i - 1);
+                        if ((++work & 127) == 0) { yield return false; }
+                    }
+                    yield break;
+                }
+                var center = left + ((right - left) / 2);
+                if (m_keys[left] > m_keys[center]) { Swap(left, center); }
+                if (m_keys[left] > m_keys[right]) { Swap(left, right); }
+                if (m_keys[center] > m_keys[right]) { Swap(center, right); }
+                var pivot = m_keys[center];
+                Swap(center, right - 1);
+                var lo = left;
+                var hi = right - 1;
+                while (lo < hi) {
+                    while (m_keys[++lo] < pivot) { if ((++work & 1023) == 0) { yield return false; } }
+                    while (m_keys[--hi] > pivot) { if ((++work & 1023) == 0) { yield return false; } }
+                    if (lo >= hi) { break; }
+                    Swap(lo, hi);
+                    if ((++work & 1023) == 0) { yield return false; }
+                }
+                Swap(lo, right - 1);
+                if (lo < middle) { left = lo + 1; }
+                else { right = lo - 1; }
+            }
+
+            void Swap(int a, int b) {
+                (m_keys[a], m_keys[b]) = (m_keys[b], m_keys[a]);
+                (m_places[a], m_places[b]) = (m_places[b], m_places[a]);
+            }
+
+            void Down(int i, int size) {
+                while (i <= size / 2) {
+                    var child = 2 * i;
+                    if (child < size && m_keys[left + child - 1] < m_keys[left + child]) { child++; }
+                    if (m_keys[left + i - 1] >= m_keys[left + child - 1]) { break; }
+                    Swap(left + i - 1, left + child - 1);
+                    i = child;
+                }
+            }
+        }
+
         private bool Clustered(WorkBudget budget) {
             var clusterOf = m_clusterOf!;
             var triangles = m_input.TriangleCount;
@@ -514,7 +581,11 @@ public static class SdfMeshCollapse {
         }
         private bool ReorderedNormals(WorkBudget budget) {
             if (!SdfMeshSteps.Copy(budget: budget, copied: ref m_cursor, destination: m_reorderedNormals.Span, source: m_normals.Span)) { return false; }
-            m_mesh = new SdfMesh(positions: m_reorderedPositions, indices: m_reordered, normals: m_reorderedNormals, triangleMaterials: m_reorderedMaterials) {
+            m_check ??= new SdfMesh.Construction(positions: m_reorderedPositions, indices: m_reordered, normals: m_reorderedNormals, triangleMaterials: m_reorderedMaterials);
+            if (!m_check.Advance(budget)) { return false; }
+            var validated = m_check;
+            m_check = null;
+            m_mesh = new SdfMesh(validated) {
                 Products = m_input.Products,
                 BakeCell = m_input.BakeCell,
                 BakedSites = m_input.BakedSites,
@@ -617,7 +688,11 @@ public static class SdfMeshCollapse {
 
             if (!m_collapser!.WriteMade(budget: budget, normals: m_levelledNormals.Span[vertices..], positions: m_levelledPositions.Span[vertices..], written: ref m_cursor)) { return false; }
 
-            return End(levelled: new SdfMesh(positions: m_levelledPositions, indices: Carried(mesh: m_mesh, plane: m_indices), normals: m_levelledNormals, triangleMaterials: Carried(mesh: m_mesh, plane: m_materials)) {
+            m_check ??= new SdfMesh.Construction(positions: m_levelledPositions, indices: Carried(mesh: m_mesh, plane: m_indices), normals: m_levelledNormals, triangleMaterials: Carried(mesh: m_mesh, plane: m_materials));
+            if (!m_check.Advance(budget)) { return false; }
+            var validated = m_check;
+            m_check = null;
+            return End(levelled: new SdfMesh(validated) {
                 Products = m_mesh.Products,
                 BakeCell = m_mesh.BakeCell,
                 Clusters = m_clusters,
@@ -796,6 +871,7 @@ public static class SdfMeshCollapse {
         private readonly ReadOnlyMemory<uint> m_heldIndices;
         private readonly ReadOnlyMemory<uint> m_heldMaterials;
         private readonly ReadOnlyMemory<int> m_sites;
+        private SdfMeshWeld? m_siteWeld;
         private readonly RentedScope m_scope;
         // The setup's tables: the first cluster to hold each place; each vertex's first material and whether it has one,
         // the second materials sampled, and each sample's triangle and vertex.
@@ -847,7 +923,7 @@ public static class SdfMeshCollapse {
         // share, the samples listed and tracked, the fans, each place's kind and lines, each triangle's plane, and the
         // distances to sharp turns (FeatureDistances: each place's turns, the turn lines joined, the walk seeded at the
         // turns and along sharp edges, and walked).
-        private enum SetupPhase : byte { Places, Points, Normals, Corners, Triangles, Clusters, Seams, Samples, Tracked, Fans, Kinds, Faces, Turns, Joined, Seeded, Edges, Walked, Ended }
+        private enum SetupPhase : byte { Places, Points, Normals, Corners, Triangles, Clusters, Seams, Initialize, Samples, Tracked, Fans, Kinds, Faces, Features, Turns, Joined, Seeded, Edges, Walked, Ended }
         // A level run's phases, in order: a pass's start, the fans and kinds a pass after the first refreshes, the places
         // listed and priced, their order, the candidates tried, the woken places left taken, and the level's triangles laid
         // out and its error measured.
@@ -867,8 +943,10 @@ public static class SdfMeshCollapse {
         private List<int> m_seams = null!;
         // Sorted targets in independent runs. A commit invalidates the old source fan and
         // the old target fan: every edge whose topology or endpoint quadric changed touches one of them.
-        private OwnedBuffer<(double Cost, int Place)> m_prices = null!;
-        private OwnedBuffer<(int Start, int Capacity, int Count, bool Ready)> m_priceRuns = null!;
+        // Price lists are contiguous within a page. Repricing one growing fan never relocates the other
+        // vertices' lists, and the merge scope releases the pages together.
+        private readonly List<OwnedBuffer<(double Cost, int Place)>> m_prices = [];
+        private OwnedBuffer<(int Page, int Start, int Capacity, int Count, bool Ready)> m_priceRuns = null!;
         private List<int> m_samples = null!;
         private List<(int Triangle, double Distance)> m_choices = null!;
         private List<int> m_lineNeighbours = null!;
@@ -982,6 +1060,8 @@ public static class SdfMeshCollapse {
         }
         // Gives this collapser's workspace back to the pool once the collapse is over.
         public void Release() {
+            m_siteWeld?.Dispose();
+            m_siteWeld = null;
             var work = m_work;
 
             m_work = null!;
@@ -1071,7 +1151,7 @@ public static class SdfMeshCollapse {
             m_heldIndices = held.Indices;
             m_heldMaterials = held.TriangleMaterials;
             m_heldNormals = held.Normals;
-            m_sites = mesh.Sites();
+            m_sites = mesh.BakedSites ?? default;
             m_placeOf = scope.Buffer<int>(length: m_heldPositions.Length);
             m_ownVertices = m_heldNormals.Length;
             // Lettering's strokes are as narrow as the levels it makes, so its normals keep their bound everywhere.
@@ -1104,11 +1184,13 @@ public static class SdfMeshCollapse {
             SetupPhase.Triangles => SetTriangles(budget: budget),
             SetupPhase.Clusters => SetClusters(budget: budget),
             SetupPhase.Seams => SetSeams(budget: budget),
+            SetupPhase.Initialize => Initialize(budget),
             SetupPhase.Samples => SetSamples(budget: budget),
             SetupPhase.Tracked => SetTracked(budget: budget),
             SetupPhase.Fans => SetFans(budget: budget),
             SetupPhase.Kinds => SetKinds(budget: budget),
             SetupPhase.Faces => SetFaces(budget: budget),
+            SetupPhase.Features => InitializeFeatures(budget),
             SetupPhase.Turns => SetTurns(budget: budget),
             SetupPhase.Joined => SetJoined(budget: budget),
             SetupPhase.Seeded => SetSeeded(budget: budget),
@@ -1126,6 +1208,7 @@ public static class SdfMeshCollapse {
         private bool SetPlaces(WorkBudget budget) {
             var sites = m_sites.Span;
             var vertices = m_heldPositions.Length;
+            if (sites.IsEmpty) { m_siteWeld ??= new SdfMeshWeld(vertices, m_scope.Allocator, m_scope.Owner); }
             var done = 0;
 
             while (m_cursor < vertices) {
@@ -1133,8 +1216,11 @@ public static class SdfMeshCollapse {
 
                 var vertex = m_cursor++;
 
-                m_placeOf[vertex] = ((sites[vertex] == vertex) ? m_places++ : m_placeOf[sites[vertex]]);
+                var site = sites.IsEmpty ? m_siteWeld!.Site(m_heldPositions.Span[vertex], vertex) : sites[vertex];
+                m_placeOf[vertex] = site == vertex ? m_places++ : m_placeOf[site];
             }
+            m_siteWeld?.Dispose();
+            m_siteWeld = null;
             m_point = m_scope.Buffer<Point>(length: m_places);
 
             return Enter(phase: SetupPhase.Points);
@@ -1237,31 +1323,29 @@ public static class SdfMeshCollapse {
             m_rejected = scope.LongMap<long>(capacity: m_places);
             m_copiedRejected = scope.LongMap<long>();
             m_triangleRejected = scope.LongMap<TriangleKeep>();
-            m_triangleStamps = scope.Buffer<int>(length: m_triangles, clear: true);
+            m_triangleStamps = scope.Buffer<int>(length: m_triangles);
             m_fanStart = scope.Buffer<int>(length: (m_places + 1));
             m_fan = scope.Buffer<int>(length: (3 * m_triangles));
             m_filled = scope.Buffer<int>(length: m_places);
-            m_touched = scope.Buffer<int>(length: m_places, clear: true);
-            m_changed = scope.Buffer<int>(length: m_places, clear: true);
-            m_revisions = scope.Buffer<int>(length: m_places, clear: true);
+            m_touched = scope.Buffer<int>(length: m_places);
+            m_changed = scope.Buffer<int>(length: m_places);
+            m_revisions = scope.Buffer<int>(length: m_places);
             m_fanEdges = scope.Buffer<(int, int)>(length: m_places);
-            m_quiet = scope.Buffer<bool>(length: m_places, clear: true);
+            m_quiet = scope.Buffer<bool>(length: m_places);
             m_quietRevision = scope.Buffer<int>(length: m_places);
             m_quietThrough = scope.Buffer<int>(length: m_places);
             m_quietCost = scope.Buffer<double>(length: m_places);
-            m_leftOut = scope.Buffer<int>(length: m_places, clear: true);
+            m_leftOut = scope.Buffer<int>(length: m_places);
             m_woken = scope.Buffer<(double, int)>(length: m_places);
-            m_kind = scope.Buffer<byte>(length: m_places, clear: true);
-            m_slideTargets = scope.Buffer<int>(length: (SlideTargets * m_places), clear: true);
-            m_slideCounts = scope.Buffer<int>(length: m_places, clear: true);
-            m_prices = scope.RentList<(double Cost, int Place)>(capacity: (3 * m_triangles));
-            m_priceRuns = scope.Buffer<(int, int, int, bool)>(length: m_places, clear: true);
+            m_kind = scope.Buffer<byte>(length: m_places);
+            m_slideTargets = scope.Buffer<int>(length: (SlideTargets * m_places));
+            m_slideCounts = scope.Buffer<int>(length: m_places);
+            m_priceRuns = scope.Buffer<(int, int, int, int, bool)>(length: m_places);
             m_candidateKeys = scope.Buffer<(double, int)>(length: m_places);
             m_candidateScratch = scope.Buffer<(double, int)>(length: m_places);
-            m_quadrics = scope.Buffer<double>(length: (10 * m_places), clear: true);
+            m_quadrics = scope.Buffer<double>(length: (10 * m_places));
             m_tracked = scope.Buffer<int>(length: m_triangles);
-            m_stray = scope.Buffer<double>(length: m_triangles, clear: true);
-            m_tracked.GetSpan().Fill(value: -1);
+            m_stray = scope.Buffer<double>(length: m_triangles);
             m_lineX = scope.RentList<double>(capacity: ((m_places / 4) + 16));
             m_lineY = scope.RentList<double>(capacity: ((m_places / 4) + 16));
             m_lineZ = scope.RentList<double>(capacity: ((m_places / 4) + 16));
@@ -1271,11 +1355,45 @@ public static class SdfMeshCollapse {
             // A vertex's first material is a sample at once; only a vertex whose triangles carry a second material asks the
             // set, so the samples keep their first-corner order.
             m_firstMaterial = scope.Buffer<uint>(length: vertices);
-            m_hasMaterial = scope.Buffer<bool>(length: vertices, clear: true);
+            m_hasMaterial = scope.Buffer<bool>(length: vertices);
             m_sampleOf = [];
             m_sampleTriangles = scope.RentList<int>(capacity: vertices);
             m_sampleVertices = scope.RentList<int>(capacity: vertices);
 
+            return Enter(phase: SetupPhase.Initialize);
+        }
+
+        // Initialize the wide per-place tables in pages. A single large level can otherwise fault in the
+        // complete quadrics, fan and revision planes before the first candidate even reaches a resume point.
+        private bool Initialize(WorkBudget budget) {
+            var length = Math.Max(m_heldPositions.Length, m_triangles);
+            while (m_cursor < length) {
+                var end = Math.Min(length, m_cursor + 1024);
+                var places = Math.Min(end, m_places) - m_cursor;
+                if (places > 0) {
+                    m_touched.AsSpan(m_cursor, places).Clear();
+                    m_changed.AsSpan(m_cursor, places).Clear();
+                    m_revisions.AsSpan(m_cursor, places).Clear();
+                    m_quiet.AsSpan(m_cursor, places).Clear();
+                    m_leftOut.AsSpan(m_cursor, places).Clear();
+                    m_kind.AsSpan(m_cursor, places).Clear();
+                    m_slideTargets.AsSpan(m_cursor * SlideTargets, places * SlideTargets).Clear();
+                    m_slideCounts.AsSpan(m_cursor, places).Clear();
+                    m_priceRuns.AsSpan(m_cursor, places).Clear();
+                    m_quadrics.AsSpan(m_cursor * 10, places * 10).Clear();
+                }
+                if (m_cursor < m_triangles) {
+                    var triangles = Math.Min(end, m_triangles) - m_cursor;
+                    m_triangleStamps.AsSpan(m_cursor, triangles).Clear();
+                    m_tracked.AsSpan(m_cursor, triangles).Fill(-1);
+                    m_stray.AsSpan(m_cursor, triangles).Clear();
+                }
+                if (m_cursor < m_hasMaterial.Length) {
+                    m_hasMaterial.AsSpan(m_cursor, Math.Min(end, m_hasMaterial.Length) - m_cursor).Clear();
+                }
+                m_cursor = end;
+                if (m_cursor < length && budget.Spent) { return false; }
+            }
             return Enter(phase: SetupPhase.Samples);
         }
         private bool SetSamples(WorkBudget budget) {
@@ -1367,8 +1485,7 @@ public static class SdfMeshCollapse {
             m_feature = m_scope.Buffer<double>(length: m_places);
             if (!m_waivesNormals) { return Enter(phase: SetupPhase.Ended); }
             FeatureTables();
-
-            return Enter(phase: SetupPhase.Turns);
+            return Enter(phase: SetupPhase.Features);
         }
         /// <summary>Gets the vertices the collapses made past the mesh's own.</summary>
         public int MadeVertices => m_madeVertices.Count;
@@ -1414,17 +1531,30 @@ public static class SdfMeshCollapse {
             m_parent = scope.Buffer<int>(length: m_places);
             m_n0 = scope.Buffer<int>(length: m_places);
             m_n1 = scope.Buffer<int>(length: m_places);
-            m_sharpDegree = scope.Buffer<int>(length: m_places, clear: true);
-            m_splitSharp = scope.Buffer<bool>(length: m_places, clear: true);
-            m_isCorner = scope.Buffer<bool>(length: m_places, clear: true);
+            m_sharpDegree = scope.Buffer<int>(length: m_places);
+            m_splitSharp = scope.Buffer<bool>(length: m_places);
+            m_isCorner = scope.Buffer<bool>(length: m_places);
             m_heap = scope.Buffer<(double Distance, int Place, int Label)>(length: ((18 * m_triangles) + (3 * m_places)));
             m_heapCount = 0;
-            m_d1.GetSpan().Fill(value: double.PositiveInfinity);
-            m_feature.GetSpan()[..m_places].Fill(value: double.PositiveInfinity);
-            m_label1.GetSpan().Fill(value: -2);
-            m_n0.GetSpan().Fill(value: -1);
-            m_n1.GetSpan().Fill(value: -1);
         }
+
+        private bool InitializeFeatures(WorkBudget budget) {
+            while (m_cursor < m_places) {
+                var count = Math.Min(m_places - m_cursor, 2048);
+                m_sharpDegree.AsSpan(m_cursor, count).Clear();
+                m_splitSharp.AsSpan(m_cursor, count).Clear();
+                m_isCorner.AsSpan(m_cursor, count).Clear();
+                m_d1.AsSpan(m_cursor, count).Fill(double.PositiveInfinity);
+                m_feature.AsSpan(m_cursor, count).Fill(double.PositiveInfinity);
+                m_label1.AsSpan(m_cursor, count).Fill(-2);
+                m_n0.AsSpan(m_cursor, count).Fill(-1);
+                m_n1.AsSpan(m_cursor, count).Fill(-1);
+                m_cursor += count;
+                if (m_cursor < m_places && budget.Spent) { return false; }
+            }
+            return Enter(phase: SetupPhase.Turns);
+        }
+
         private static int Root(Span<int> roots, int at) {
             while (roots[at] != at) {
                 at = roots[at] = roots[roots[at]];
@@ -2056,20 +2186,26 @@ public static class SdfMeshCollapse {
                 Targets(place);
                 var count = m_targetPlaces.Count;
                 if (count > run.Capacity) {
-                    run.Start = m_prices.Length;
                     run.Capacity = Math.Max(count, 2 * run.Capacity);
-                    _ = m_prices.Extend(count: run.Capacity);
+                    if (m_prices.Count == 0 || m_prices[^1].Capacity - m_prices[^1].Length < run.Capacity) {
+                        var capacity = Math.Max(run.Capacity, Math.Min(4096, 3 * m_triangles));
+                        m_prices.Add(m_scope.RentList<(double Cost, int Place)>(capacity));
+                    }
+                    run.Page = m_prices.Count - 1;
+                    run.Start = m_prices[run.Page].Length;
+                    _ = m_prices[run.Page].Extend(count: run.Capacity);
                 }
-                var prices = m_prices.GetSpan().Slice(run.Start, count);
+                run.Count = count;
+                run.Ready = true;
+                if (count == 0) { return []; }
+                var prices = m_prices[run.Page].GetSpan().Slice(run.Start, count);
                 for (var index = 0; index < count; index++) {
                     var target = m_targetPlaces[index];
                     prices[index] = (Cost(place, target), target);
                 }
                 prices.Sort(comparer: default(ItemThenIndexOrder<double>));
-                run.Count = count;
-                run.Ready = true;
             }
-            return m_prices.GetSpan().Slice(run.Start, run.Count);
+            return run.Count == 0 ? [] : m_prices[run.Page].GetSpan().Slice(run.Start, run.Count);
         }
 
         // Whether a kept refusal of the edge still stands, with the word it was kept by.
@@ -2203,7 +2339,12 @@ public static class SdfMeshCollapse {
             var done = 0;
 
             if (m_fansStep == 0) {
-                m_fanStart.GetSpan().Clear();
+                while (m_fansAt < m_fanStart.Length) {
+                    var count = Math.Min(m_fanStart.Length - m_fansAt, 8192);
+                    m_fanStart.AsSpan(m_fansAt, count).Clear();
+                    m_fansAt += count;
+                    if (m_fansAt < m_fanStart.Length && budget.Spent) { return false; }
+                }
                 (m_fansStep, m_fansAt) = (1, 0);
             }
             if (m_fansStep == 1) {
@@ -2227,8 +2368,8 @@ public static class SdfMeshCollapse {
                     var place = m_fansAt++;
 
                     m_fanStart[(place + 1)] += m_fanStart[place];
+                    m_filled[place] = 0;
                 }
-                m_filled.GetSpan().Clear();
                 (m_fansStep, m_fansAt) = (3, 0);
             }
             while (m_fansAt < m_triangles) {
@@ -2244,7 +2385,7 @@ public static class SdfMeshCollapse {
                     m_fan[(m_fanStart[place] + m_filled[place]++)] = triangle;
                 }
             }
-            m_fansStep = 0;
+            (m_fansStep, m_fansAt) = (0, 0);
 
             return true;
         }

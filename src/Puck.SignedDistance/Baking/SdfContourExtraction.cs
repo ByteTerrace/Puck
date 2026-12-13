@@ -94,12 +94,19 @@ public sealed class SdfContourExtraction : IResumableWorkPhases, IDisposable {
 /// worker stops near its unit's bound and resumes in a later unit. The lattice holds the step's state between calls, which
 /// may run on different threads, and stays as the one-shot call leaves it, bit for bit, whatever budgets cut the run.
 /// </summary>
-public sealed class SdfLatticeSteps : IResumableWork, IDisposable {
+public sealed class SdfLatticeSteps : IResumableWorkPhases, IDisposable {
     // The steps still to run, or null once they ended, failed or the run was disposed.
     private IEnumerator<bool>? m_steps;
     private bool m_ended;
 
-    internal SdfLatticeSteps(IEnumerable<bool> steps) => m_steps = steps.GetEnumerator();
+    private readonly Func<string?>? m_phase;
+    public string? LongestPhase { get; private set; }
+
+    public SdfLatticeSteps(IEnumerable<bool> steps, Func<string?>? phase = null, [CallerMemberName] string stage = "") {
+        m_steps = steps.GetEnumerator();
+        m_phase = phase;
+        LongestPhase = stage;
+    }
 
     /// <summary>Runs the step until it ends, or until <paramref name="budget"/> is spent at a resume point; a call whose
     /// budget is already spent still runs to the first resume point.</summary>
@@ -115,7 +122,17 @@ public sealed class SdfLatticeSteps : IResumableWork, IDisposable {
         }
 
         try {
+            var start = System.Diagnostics.Stopwatch.GetTimestamp();
+            var longest = 0L;
             while (steps.MoveNext()) {
+                if (m_phase is not null) {
+                    var now = System.Diagnostics.Stopwatch.GetTimestamp();
+                    if (now - start > longest) {
+                        longest = now - start;
+                        LongestPhase = m_phase();
+                    }
+                    start = now;
+                }
                 if (budget.Spent) { return false; }
             }
         } catch {

@@ -29,21 +29,22 @@ public sealed partial class SdfMeshPathBake {
     // search settled: bit t set where tier t's lattice refines otherwise than tier t + 1's, and the floor's bit always,
     // since past the floor every tier coarsens the lattice itself. A tier then means the mesh of the lowest set bit at or
     // above it. Off the gate, on the worker that settled the box.
-    private static uint TierRungs(Group group) {
-        var floor = Math.Min(val1: group.FloorTier, val2: SdfMeshTier.Last);
-        var rungs = (1u << floor);
-        var coarser = FinalFor(group: group, tier: floor);
-
-        for (var tier = (floor - 1); (tier >= group.FinestTier); tier--) {
-            var here = FinalFor(group: group, tier: tier);
-
-            if (!SameRefinement(here: here, other: coarser)) { rungs |= (1u << tier); }
-            coarser.Dispose();
-            coarser = here;
-        }
-        coarser.Dispose();
-        return rungs;
+    private static IEnumerable<bool> TierRungs(Group group, Action<uint> ready) {
+        var floor = Math.Min(group.FloorTier, SdfMeshTier.Last);
+        var rungs = 1u << floor;
+        var coarser = FinalFor(group, floor);
+        try {
+            for (var tier = floor - 1; tier >= group.FinestTier; tier--) {
+                yield return false;
+                var here = FinalFor(group, tier);
+                if (!SameRefinement(here, coarser)) { rungs |= 1u << tier; }
+                coarser.Dispose();
+                coarser = here;
+            }
+            ready(rungs);
+        } finally { coarser.Dispose(); }
     }
+
     // The rungs a group's geometry is known by, or null where no final lattice of it has been read. Any thread.
     private static uint? KnownRungs(Group group) =>
         ((group.Generation.Rungs.TryGetValue(key: group.Shape, value: out var known) && (group.LadderKey == known.Key)) ? known.Rungs : null);

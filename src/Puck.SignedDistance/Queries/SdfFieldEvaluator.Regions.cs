@@ -247,11 +247,11 @@ public sealed partial class SdfFieldEvaluator {
     //
     // The parts are taken at the least region edge that is at least twice the box's widest side, so a box meets at most
     // two regions an axis and seldom more than one; a box wider than half a root region is walked over the whole stream.
-    private FixedInterval BoundsOverRegions(IntervalVector3 world, out int instructionsWalked, out int rotationsExpanded) {
+    private FixedInterval BoundsOverRegions(IntervalVector3 world, out int instructionsWalked, out int rotationsExpanded, ref RegionProgress progress, Puck.Abstractions.Jobs.WorkBudget budget) {
         var widest = Math.Max(val1: Side(side: world.X), val2: Math.Max(val1: Side(side: world.Y), val2: Side(side: world.Z)));
 
         if (widest > (1UL << (RegionRootShift - 1))) {
-            return BoundsOver(instructionsWalked: out instructionsWalked, rotationsExpanded: out rotationsExpanded, world: world);
+            return BoundsOver(cursor: progress.Cursor, instructionsWalked: out instructionsWalked, rotationsExpanded: out rotationsExpanded, world: world);
         }
 
         var shift = RegionLeafShift;
@@ -260,14 +260,25 @@ public sealed partial class SdfFieldEvaluator {
             shift++;
         }
 
-        var result = FixedInterval.Entire;
-        var walked = 0;
-        var expanded = 0;
-        var first = true;
+        var result = progress.Hull;
+        var walked = progress.Walked;
+        var expanded = progress.Expanded;
+        var first = progress.Parts == 0;
+        var ordinal = 0;
+        progress.Pending = false;
 
         for (var x = (world.X.Lower.Value >> shift); (x <= (world.X.Upper.Value >> shift)); x++) {
             for (var y = (world.Y.Lower.Value >> shift); (y <= (world.Y.Upper.Value >> shift)); y++) {
                 for (var z = (world.Z.Lower.Value >> shift); (z <= (world.Z.Upper.Value >> shift)); z++) {
+                    if (ordinal++ < progress.Parts) { continue; }
+                    if (ordinal > progress.Parts + 1 && budget.Spent) {
+                        progress.Parts = ordinal - 1;
+                        progress.Hull = result;
+                        instructionsWalked = progress.Walked = walked;
+                        rotationsExpanded = progress.Expanded = expanded;
+                        progress.Pending = true;
+                        return result;
+                    }
                     var part = new IntervalVector3(
                         X: CellSide(cell: x, least: world.X.Lower.Value, most: world.X.Upper.Value, pad: 0L, shift: shift),
                         Y: CellSide(cell: y, least: world.Y.Lower.Value, most: world.Y.Upper.Value, pad: 0L, shift: shift),
@@ -288,6 +299,7 @@ public sealed partial class SdfFieldEvaluator {
                     }
 
                     var bounds = WalkBounds(
+                        cursor: progress.Cursor,
                         cull: true,
                         end: m_instructions.Length,
                         first: 0,
@@ -300,6 +312,14 @@ public sealed partial class SdfFieldEvaluator {
                         world: part
                     );
 
+                    if (progress.Cursor is { Paused: true }) {
+                        progress.Parts = ordinal - 1;
+                        progress.Hull = result;
+                        instructionsWalked = progress.Walked = walked;
+                        rotationsExpanded = progress.Expanded = expanded;
+                        progress.Pending = true;
+                        return result;
+                    }
                     result = (first ? bounds : FixedInterval.Union(first: result, second: bounds));
                     first = false;
                 }

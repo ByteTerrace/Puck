@@ -140,6 +140,7 @@ public static class SdfMeshChunks {
         private Memory<int> m_localSites;
         private int m_count;
         private bool m_open;
+        private SdfMesh.Construction? m_check;
         private Pieces? m_pieces;
 
         internal Splitting(SdfMesh mesh, IAllocationObserver? owner, IAllocator? allocator) {
@@ -401,19 +402,24 @@ public static class SdfMeshChunks {
                         joinedIndices[3 * (m_triangleBase + at) + corner] = (uint)(m_vertexBase + m_localOf[source]);
                     }
                 }
-                m_chunks[part] = new SdfMesh(
+                m_check ??= new SdfMesh.Construction(
                     m_joinedPositions.Slice(m_vertexBase, m_count), m_localIndices,
                     m_joinedNormals.Length == 0 ? default : m_joinedNormals.Slice(m_vertexBase, m_count),
-                    m_joinedMaterials.Length == 0 ? default : m_joinedMaterials.Slice(m_triangleBase, binTriangles)) {
+                    m_joinedMaterials.Length == 0 ? default : m_joinedMaterials.Slice(m_triangleBase, binTriangles));
+                if (!m_check.Advance(budget)) { return false; }
+                m_chunks[part] = new SdfMesh(m_check) {
                     Products = mesh.Products?.Child(), BakeCell = mesh.BakeCell, BakedSites = m_localSites,
                 };
+                m_check = null;
                 m_vertexBase += m_count;
                 m_triangleBase += binTriangles;
                 m_part++;
                 m_open = false;
             }
 
-            return End(pieces: new Pieces(chunks: m_chunks, joined: new SdfMesh(m_joinedPositions, m_joinedIndices, m_joinedNormals, m_joinedMaterials) { Products = mesh.Products, BakeCell = mesh.BakeCell }));
+            m_check ??= new SdfMesh.Construction(m_joinedPositions, m_joinedIndices, m_joinedNormals, m_joinedMaterials);
+            if (!m_check.Advance(budget)) { return false; }
+            return End(pieces: new Pieces(chunks: m_chunks, joined: new SdfMesh(m_check) { Products = mesh.Products, BakeCell = mesh.BakeCell }));
         }
     }
 
@@ -512,14 +518,23 @@ public static class SdfMeshChunks {
         /// <see cref="SdfMesh.Chunks"/> are the pieces in order. Called once every piece is levelled.</summary>
         /// <returns>The levelled mesh.</returns>
         public SdfMesh Join() {
-            if (m_joined is not { } joined) { return m_pieces[0]; }
+            SdfMesh? result = null;
+            foreach (var _ in JoinSteps(mesh => result = mesh)) { }
+            return result!;
+        }
+
+        internal IEnumerable<bool> JoinSteps(Action<SdfMesh> complete) {
+            if (m_joined is not { } joined) { complete(m_pieces[0]); yield break; }
             // A chunk whose levels made vertices holds them past its own, and a clustered chunk holds its own triangles in
             // its clusters' order (SdfMeshCollapse), so the joined mesh is joined again from the chunks, keeping them views
             // of its attributes in order.
             for (var part = 0; (part < m_pieces.Length); part++) {
-                if ((m_pieces[part].VertexCount != m_vertexCounts[part]) || (m_pieces[part].Clusters is not null)) { return SdfMeshChunks.Join(chunks: m_pieces, products: joined.Products); }
+                if ((m_pieces[part].VertexCount != m_vertexCounts[part]) || (m_pieces[part].Clusters is not null)) {
+                    foreach (var _ in SdfMeshChunks.JoinSteps(m_pieces, joined.Products, null, complete)) { yield return false; }
+                    yield break;
+                }
             }
-            return (joined with { Chunks = m_pieces });
+            complete(joined with { Chunks = m_pieces });
         }
     }
 
@@ -534,6 +549,12 @@ public static class SdfMeshChunks {
     /// carry; or <see langword="null"/> for chunks not yet coded, whose joined mesh takes its own box.</param>
     /// <returns>The whole-group mesh.</returns>
     public static SdfMesh Join(IReadOnlyList<SdfMesh> chunks, RentedScope? products = null, SdfMeshVertexGrid? grid = null) {
+        SdfMesh? result = null;
+        foreach (var _ in JoinSteps(chunks, products, grid, mesh => result = mesh)) { }
+        return result!;
+    }
+
+    private static IEnumerable<bool> JoinSteps(IReadOnlyList<SdfMesh> chunks, RentedScope? products, SdfMeshVertexGrid? grid, Action<SdfMesh> complete) {
         ArgumentNullException.ThrowIfNull(chunks);
         if (chunks.Count == 0) { throw new ArgumentException(message: "A chunked mesh needs chunks.", paramName: nameof(chunks)); }
         var vertices = chunks.Sum(selector: static chunk => chunk.VertexCount);
@@ -548,15 +569,25 @@ public static class SdfMeshChunks {
 
         for (var at = 0; (at < chunks.Count); at++) {
             var chunk = chunks[at];
-            using var held = chunk.Hold();
-            var own = held.Indices.Span;
-
-            held.Positions.Span.CopyTo(destination: positions.Span.Slice(start: vertex));
-            if (normals.Length != 0) { held.Normals.Span.CopyTo(destination: normals.Span.Slice(start: vertex)); }
-            if (materials.Length != 0) { held.TriangleMaterials.Span.CopyTo(destination: materials.Span.Slice(start: triangle)); }
-            for (var index = 0; (index < own.Length); index++) { indices.Span[((3 * triangle) + index)] = (own[index] + ((uint)vertex)); }
-            // A joined chunk keeps its own index array; a managed chunk's planes are arrays its hold never lets go.
-            chunkIndices[at] = held.Indices;
+            var held = chunk.Hold();
+            try {
+                var own = held.Indices;
+                var points = held.Positions;
+                var directions = held.Normals;
+                var colors = held.TriangleMaterials;
+                for (var start = 0; start < points.Length; start += 4096) {
+                    var count = Math.Min(points.Length - start, 4096);
+                    points.Span.Slice(start, count).CopyTo(positions.Span[(vertex + start)..]);
+                    if (!normals.IsEmpty) { directions.Span.Slice(start, count).CopyTo(normals.Span[(vertex + start)..]); }
+                    yield return false;
+                }
+                for (var index = 0; index < own.Length; index++) {
+                    if ((index & 4095) == 4095) { yield return false; }
+                    indices.Span[3 * triangle + index] = own.Span[index] + (uint)vertex;
+                }
+                if (!materials.IsEmpty) { colors.Span.CopyTo(materials.Span[triangle..]); }
+                chunkIndices[at] = own;
+            } finally { chunk.Unneed(); }
             vertex += chunk.VertexCount;
             triangle += chunk.TriangleCount;
         }
@@ -567,11 +598,13 @@ public static class SdfMeshChunks {
         for (var index = 0; (index < views.Length); index++) {
             var chunk = chunks[index];
 
-            views[index] = new SdfMesh(
+            var check = new SdfMesh.Construction(
                 positions: positions.Slice(start: vertex, length: chunk.VertexCount),
                 indices: chunkIndices[index],
                 normals: ((normals.Length == 0) ? default : normals.Slice(start: vertex, length: chunk.VertexCount)),
-                triangleMaterials: ((materials.Length == 0) ? default : materials.Slice(start: triangle, length: chunk.TriangleCount))) {
+                triangleMaterials: ((materials.Length == 0) ? default : materials.Slice(start: triangle, length: chunk.TriangleCount)));
+            foreach (var _ in check.Check()) { yield return false; }
+            views[index] = new SdfMesh(check) {
                 Products = products,
                 BakeCell = chunk.BakeCell,
                 Clusters = chunk.Clusters,
@@ -582,8 +615,10 @@ public static class SdfMeshChunks {
             triangle += chunk.TriangleCount;
         }
 
-        var joined = new SdfMesh(positions: positions, indices: indices, normals: normals, triangleMaterials: materials) { Products = products, BakeCell = chunks[0].BakeCell, Chunks = views };
+        var full = new SdfMesh.Construction(positions, indices, normals, materials);
+        foreach (var _ in full.Check()) { yield return false; }
+        var joined = new SdfMesh(full) { Products = products, BakeCell = chunks[0].BakeCell, Chunks = views };
 
-        return ((grid is { } coded) ? (joined with { VertexGrid = coded }) : joined);
+        complete((grid is { } coded) ? (joined with { VertexGrid = coded }) : joined);
     }
 }

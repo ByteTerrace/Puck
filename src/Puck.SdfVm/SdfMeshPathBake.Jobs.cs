@@ -150,11 +150,13 @@ public sealed partial class SdfMeshPathBake {
     private static void Advance(IResumableWork work, Action then, Action? dropped = null) {
         StageJob.Advancing(work: ((work is Refusable refusable) ? refusable.Work : work));
         if (StageJob.Cancelled || !work.Advance(budget: StageJob.Budget)) {
+            if (work is SdfMeshLibrary.Load { Contended: true } load &&
+                StageJob.WaitForRead(load, () => Advance(work, then, dropped), dropped)) { return; }
             if (StageJob.Carry(dropped: dropped, next: () => Advance(dropped: dropped, then: then, work: work))) { return; }
             while (!work.Advance(budget: WorkBudget.Unbounded)) { }
         }
         StageJob.Continuing(then: then);
-        then();
+        Resume(then, dropped);
     }
 
     // Resumable work whose argument and operation exceptions are the bake's refusals (a contour or a material cut the
@@ -358,6 +360,7 @@ public sealed partial class SdfMeshPathBake {
         // The stage the calling worker runs, which a resume point carries the rest of its work in.
         [ThreadStatic] private static StageJob? Running;
         // A unit's length past which the pool counts it over its bound (JobPool.UnitBound and its grace).
+        private static readonly long StageTicks = (long)(System.Diagnostics.Stopwatch.Frequency * (JobPool.UnitBoundMilliseconds - JobPool.UnitGraceMilliseconds) / 1000.0);
         private static readonly long OverBoundTicks = (long)((System.Diagnostics.Stopwatch.Frequency * (JobPool.UnitBoundMilliseconds + JobPool.UnitGraceMilliseconds)) / 1000.0);
 
         // A step's name, the method that does its work (a closure's names its enclosing method), held once a method.
@@ -446,6 +449,15 @@ public sealed partial class SdfMeshPathBake {
         public static bool Defer(Action next, Action? dropped) => ((Running is { } stage) && (stage.m_budget.Spent || stage.CancellationRequested) && Carry(dropped: dropped, next: next));
         // Carries `next` to a later unit of the stage the calling worker runs, whatever time its unit has left: the rest of
         // resumable work whose budget ran out (Advance); false, carrying nothing, on a thread that runs no stage.
+        // A contended load gives its slot back. The current reader owns
+        // exactly one wake-up for it, registered under the turn lock.
+        public static bool WaitForRead(SdfMeshLibrary.Load load, Action next, Action? dropped) {
+            if (Running is not { } stage || !stage.m_group.QueueWork()) { return false; }
+            if (load.Park(() => stage.m_bake.EnqueueStage(stage.m_group, next, urgent: true, dropped: dropped))) { return true; }
+            stage.m_group.EndWork();
+            return false;
+        }
+
         public static bool Carry(Action next, Action? dropped) {
             if ((Running is not { } stage) || (stage.m_resumed is not null)) { return false; }
             stage.m_resumed = next;
@@ -460,7 +472,9 @@ public sealed partial class SdfMeshPathBake {
 
             m_step = null;
             m_stepDropped = null;
-            m_budget = unit.Budget;
+            // A budget is checked after a stride. Leave the cost of the final stride and the handback inside the
+            // pool's bound. The pool still accounts for the complete unit, including the continuation and cleanup.
+            m_budget = WorkBudget.After(started: unit.Started, ticks: StageTicks);
             Running = this;
             BeginSegments(started: unit.Started, step: step);
             try {

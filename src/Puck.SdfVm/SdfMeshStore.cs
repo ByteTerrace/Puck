@@ -510,6 +510,11 @@ public sealed class SdfMeshStore {
                     if (budget.Spent) { return false; }
                 }
                 return true;
+            } catch (OutOfMemoryException) when (m_extension == CheckpointExtension) {
+                // The optional intermediate can always be regenerated from the earlier stage.
+                Release();
+                Found = false;
+                return true;
             } catch {
                 Release();
                 throw;
@@ -810,6 +815,16 @@ public sealed class SdfMeshStore {
     // at most two pool items, in the order they came, for every store of the process.
     private static readonly BoundedWorkQueue<Action> Writes = BoundedWorkQueue<Action>.DrainedAtExit(concurrency: 2, exitDrain: ExitDrain, run: static write => write());
 
+    // Completed groups already hold admission for the mesh and its encode
+    // workspace. Keep that lease through the asynchronous write, even when
+    // the discretionary checkpoint queue has spent its allowance.
+    internal void FinishMesh(Action write) => Writes.Enqueue(write);
+
+    private static readonly BoundedWorkQueue<Action> Reads = BoundedWorkQueue<Action>.DrainedAtExit(
+        concurrency: 2, exitDrain: ExitDrain, run: static fetch => fetch());
+
+    internal void ReadSamples(Action fetch) => Reads.Enqueue(fetch);
+
     private enum Behind { Inline, Drop }
 
     private long m_pendingWriteBytes;
@@ -934,16 +949,9 @@ public sealed class SdfMeshStore {
 
     internal bool MayHoldCheckpoint(UInt128 identity, SdfMeshGeometry geometry) => EntrySetOf(identity, CheckpointExtension).MayHold(KeyOf(identity, geometry));
 
-    internal bool TryReadCheckpoint(UInt128 identity, SdfMeshGeometry geometry, out SdfMesh? mesh) {
-        try {
-            return TryReadInto(identity, geometry, new SdfMeshManagedStorage(), null, out mesh, out _, out _, out _, CheckpointExtension);
-        } catch (OutOfMemoryException) {
-            mesh = null;
-            return false;
-        }
-    }
+    internal EntryRead OpenCheckpoint(UInt128 identity, SdfMeshGeometry geometry) =>
+        BeginRead(identity, geometry, new SdfMeshManagedStorage(), null, CheckpointExtension);
 
-    // The worker copies the planes while it owns them. Compression and file I/O can then overlap the next stage.
     internal void WriteCheckpoint(UInt128 identity, SdfMeshGeometry geometry, SdfMesh? mesh) {
         var (capacity, peak) = SdfMeshStoreCodec.PayloadSize(mesh, exact: true);
         KeepPayload(identity, KeyOf(identity, geometry), CheckpointExtension, capacity, peak, Behind.Inline, mesh,

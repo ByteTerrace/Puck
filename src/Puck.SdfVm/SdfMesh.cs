@@ -1,6 +1,8 @@
+using Puck.Abstractions.Jobs;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Puck.SignedDistance;
+using Puck.SignedDistance.Baking;
 using Puck.Maths;
 
 namespace Puck.SdfVm;
@@ -76,113 +78,157 @@ public sealed partial record SdfMesh {
     /// canonical.</exception>
     /// <param name="influences">One second-owner tuple per skinned vertex, each canonical
     /// (<see cref="SdfMeshInfluence.Canonical"/>), or empty for rigid members.</param>
-    public SdfMesh(ReadOnlyMemory<Vector3> positions, ReadOnlyMemory<uint> indices, ReadOnlyMemory<Vector3> normals = default, ReadOnlyMemory<uint> triangleMaterials = default, ReadOnlyMemory<SdfMeshMember> members = default, ReadOnlyMemory<byte> vertexMembers = default, ReadOnlyMemory<SdfMeshInfluence> influences = default) {
-        if (!influences.IsEmpty && ((influences.Length != positions.Length) || (vertexMembers.Length != positions.Length))) { throw new ArgumentException(message: "Influences require one complete member tuple per vertex.", paramName: nameof(influences)); }
-        foreach (var influence in influences.Span) {
-            if (!influence.Canonical) { throw new ArgumentException(message: "A vertex whose share leaves one owner rides that owner first, with the rigid influence (SdfMeshSkinTuple.Of).", paramName: nameof(influences)); }
-            if ((influence.Second != NoMember) && (influence.Second >= members.Length)) { throw new ArgumentException(message: "An influence names no member.", paramName: nameof(influences)); }
-            if (!float.IsFinite(f: influence.Gradient.LengthSquared())) { throw new ArgumentException(message: "An influence gradient must be finite.", paramName: nameof(influences)); }
+    public SdfMesh(ReadOnlyMemory<Vector3> positions, ReadOnlyMemory<uint> indices, ReadOnlyMemory<Vector3> normals = default, ReadOnlyMemory<uint> triangleMaterials = default, ReadOnlyMemory<SdfMeshMember> members = default, ReadOnlyMemory<byte> vertexMembers = default, ReadOnlyMemory<SdfMeshInfluence> influences = default) : this(new Construction(positions, indices, normals, triangleMaterials, members, vertexMembers, influences).Complete()) { }
+
+    internal SdfMesh(Construction check) {
+        if (!check.Finished) { throw new InvalidOperationException("Mesh validation has not finished."); }
+        Influences = check.Influences;
+        m_positions = check.Positions;
+        PositionLow = check.Low;
+        PositionHigh = check.High;
+        m_indices = check.Indices;
+        m_triangleCount = (m_indices.Length / 3);
+        m_normals = check.Normals;
+        m_triangleMaterials = check.TriangleMaterials;
+        Members = check.Members;
+        VertexMembers = check.VertexMembers;
+    }
+
+    // Both entry points validate the very same immutable planes in the same order. The bake can stop between
+    // blocks, retaining the exact running extrema until every referenced vertex and attribute has been checked.
+    internal sealed class Construction(ReadOnlyMemory<Vector3> positions, ReadOnlyMemory<uint> indices, ReadOnlyMemory<Vector3> normals = default, ReadOnlyMemory<uint> triangleMaterials = default, ReadOnlyMemory<SdfMeshMember> members = default, ReadOnlyMemory<byte> vertexMembers = default, ReadOnlyMemory<SdfMeshInfluence> influences = default) : IResumableWork {
+        private SdfLatticeSteps? m_check;
+        internal bool Finished { get; private set; }
+        internal Vector3 Low { get; private set; }
+        internal Vector3 High { get; private set; }
+        internal ReadOnlyMemory<Vector3> Positions { get; } = positions;
+        internal ReadOnlyMemory<uint> Indices { get; } = indices;
+        internal ReadOnlyMemory<Vector3> Normals { get; } = normals;
+        internal ReadOnlyMemory<uint> TriangleMaterials { get; } = triangleMaterials;
+        internal ReadOnlyMemory<SdfMeshMember> Members { get; } = members;
+        internal ReadOnlyMemory<byte> VertexMembers { get; } = vertexMembers;
+        internal ReadOnlyMemory<SdfMeshInfluence> Influences { get; } = influences;
+
+        internal Construction Complete() {
+            while (!Advance(WorkBudget.Unbounded)) { }
+            return this;
         }
-        Influences = influences;
-        if (
-            indices.IsEmpty ||
-            ((indices.Length % 3) != 0)
-        ) {
-            throw new ArgumentException(
-                message: "A mesh needs at least one triangle and three indices per triangle.",
-                paramName: nameof(indices)
+
+        public bool Advance(WorkBudget budget) => (m_check ??= new SdfLatticeSteps(Check())).Advance(budget);
+
+        internal IEnumerable<bool> Check() {
+            if (!Influences.IsEmpty && ((Influences.Length != Positions.Length) || (VertexMembers.Length != Positions.Length))) { throw new ArgumentException(message: "Influences require one complete member tuple per vertex.", paramName: "influences"); }
+            for (var i = 0; i < Influences.Length; i++) {
+                if ((i & 2047) == 2047) { yield return false; }
+                var influence = Influences.Span[i];
+                if (!influence.Canonical) { throw new ArgumentException(message: "A vertex whose share leaves one owner rides that owner first, with the rigid influence (SdfMeshSkinTuple.Of).", paramName: "influences"); }
+                if ((influence.Second != NoMember) && (influence.Second >= Members.Length)) { throw new ArgumentException(message: "An influence names no member.", paramName: "influences"); }
+                if (!float.IsFinite(f: influence.Gradient.LengthSquared())) { throw new ArgumentException(message: "An influence gradient must be finite.", paramName: "influences"); }
+            }
+            if (
+                Indices.IsEmpty ||
+                ((Indices.Length % 3) != 0)
+            ) {
+                throw new ArgumentException(
+                    message: "A mesh needs at least one triangle and three indices per triangle.",
+                    paramName: "indices"
+                );
+            }
+            if ((Indices.Length / 3) > MaxTriangles) {
+                throw new ArgumentException(
+                    message: $"A mesh holds at most {MaxTriangles} triangles, each numbered by a value the mesh target's float holds exactly; this one has {(Indices.Length / 3)}.",
+                    paramName: "indices"
+                );
+            }
+
+            var low = new Vector3(value: float.PositiveInfinity);
+            var high = new Vector3(value: float.NegativeInfinity);
+
+            for (var i = 0; i < Positions.Length; i++) {
+                if ((i & 2047) == 2047) { yield return false; }
+                var position = Positions.Span[i];
+                if (!VectorFunctions.IsFinite(vector: position)) {
+                    throw new ArgumentException(
+                        message: "Every mesh position must be finite.",
+                        paramName: "positions"
+                    );
+                }
+
+                low = Vector3.Min(value1: low, value2: position);
+                high = Vector3.Max(value1: high, value2: position);
+            }
+            for (var i = 0; i < Indices.Length; i++) {
+                if ((i & 2047) == 2047) { yield return false; }
+                var index = Indices.Span[i];
+                if (index >= ((uint)Positions.Length)) {
+                    throw new ArgumentException(
+                        message: $"Index {index} names no vertex of the {Positions.Length} the mesh has.",
+                        paramName: "indices"
+                    );
+                }
+            }
+
+            RequireAttribute(
+                count: Normals.Length,
+                expected: Positions.Length,
+                name: "normals",
+                per: "vertex"
             );
-        }
-        if ((indices.Length / 3) > MaxTriangles) {
-            throw new ArgumentException(
-                message: $"A mesh holds at most {MaxTriangles} triangles, each numbered by a value the mesh target's float holds exactly; this one has {(indices.Length / 3)}.",
-                paramName: nameof(indices)
+            RequireAttribute(
+                count: TriangleMaterials.Length,
+                expected: (Indices.Length / 3),
+                name: "triangleMaterials",
+                per: "triangle"
             );
-        }
 
-        var low = new Vector3(value: float.PositiveInfinity);
-        var high = new Vector3(value: float.NegativeInfinity);
-
-        foreach (var position in positions.Span) {
-            if (!VectorFunctions.IsFinite(vector: position)) {
-                throw new ArgumentException(
-                    message: "Every mesh position must be finite.",
-                    paramName: nameof(positions)
-                );
+            for (var i = 0; i < Normals.Length; i++) {
+                if ((i & 2047) == 2047) { yield return false; }
+                var normal = Normals.Span[i];
+                if (!VectorFunctions.IsFinite(vector: normal)) {
+                    throw new ArgumentException(
+                        message: "Every mesh normal must be finite.",
+                        paramName: "normals"
+                    );
+                }
             }
 
-            low = Vector3.Min(value1: low, value2: position);
-            high = Vector3.Max(value1: high, value2: position);
-        }
-        foreach (var index in indices.Span) {
-            if (index >= ((uint)positions.Length)) {
-                throw new ArgumentException(
-                    message: $"Index {index} names no vertex of the {positions.Length} the mesh has.",
-                    paramName: nameof(indices)
-                );
-            }
-        }
-
-        RequireAttribute(
-            count: normals.Length,
-            expected: positions.Length,
-            name: nameof(normals),
-            per: "vertex"
-        );
-        RequireAttribute(
-            count: triangleMaterials.Length,
-            expected: (indices.Length / 3),
-            name: nameof(triangleMaterials),
-            per: "triangle"
-        );
-
-        foreach (var normal in normals.Span) {
-            if (!VectorFunctions.IsFinite(vector: normal)) {
-                throw new ArgumentException(
-                    message: "Every mesh normal must be finite.",
-                    paramName: nameof(normals)
-                );
-            }
-        }
-
-        RequireAttribute(
-            count: vertexMembers.Length,
-            expected: positions.Length,
-            name: nameof(vertexMembers),
-            per: "vertex"
-        );
-        if (members.Length > MaxMembers) {
-            throw new ArgumentException(
-                message: $"A mesh's vertices ride at most {MaxMembers} members; this one has {members.Length}.",
-                paramName: nameof(members)
+            RequireAttribute(
+                count: VertexMembers.Length,
+                expected: Positions.Length,
+                name: "vertexMembers",
+                per: "vertex"
             );
-        }
-        foreach (var member in members.Span) {
-            if (!VectorFunctions.IsFinite(vector: member.Position) || !VectorFunctions.IsFinite(rotation: member.Orientation)) {
+            if (Members.Length > MaxMembers) {
                 throw new ArgumentException(
-                    message: "Every member's pose must be finite.",
-                    paramName: nameof(members)
+                    message: $"A mesh's vertices ride at most {MaxMembers} members; this one has {Members.Length}.",
+                    paramName: "members"
                 );
             }
-        }
-        foreach (var member in vertexMembers.Span) {
-            if ((member != NoMember) && (member >= members.Length)) {
-                throw new ArgumentException(
-                    message: $"Vertex member {member} names none of the {members.Length} the mesh has.",
-                    paramName: nameof(vertexMembers)
-                );
+            for (var i = 0; i < Members.Length; i++) {
+                if ((i & 2047) == 2047) { yield return false; }
+                var member = Members.Span[i];
+                if (!VectorFunctions.IsFinite(vector: member.Position) || !VectorFunctions.IsFinite(rotation: member.Orientation)) {
+                    throw new ArgumentException(
+                        message: "Every member's pose must be finite.",
+                        paramName: "members"
+                    );
+                }
             }
-        }
+            for (var i = 0; i < VertexMembers.Length; i++) {
+                if ((i & 2047) == 2047) { yield return false; }
+                var member = VertexMembers.Span[i];
+                if ((member != NoMember) && (member >= Members.Length)) {
+                    throw new ArgumentException(
+                        message: $"Vertex member {member} names none of the {Members.Length} the mesh has.",
+                        paramName: "vertexMembers"
+                    );
+                }
+            }
 
-        m_positions = positions;
-        PositionLow = low;
-        PositionHigh = high;
-        m_indices = indices;
-        m_triangleCount = (indices.Length / 3);
-        m_normals = normals;
-        m_triangleMaterials = triangleMaterials;
-        Members = members;
-        VertexMembers = vertexMembers;
+            Low = low;
+            High = high;
+            Finished = true;
+        }
     }
 
     /// <summary>The most triangles a mesh holds: the mesh pass writes a covered pixel's triangle as a float, which holds
