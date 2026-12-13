@@ -142,13 +142,20 @@ against.
   wait on a queue. A job is a `BackgroundJob` whose `RunUnit` does about
   `JobPool.UnitBound` of work and answers `JobStep.Continue` (queued again at
   its rank) or `JobStep.Done`; `JobUnit.Spent` says when the bound has passed,
-  and `JobUnit.Fork` opens nested work at the job's class. `JobPool.Submit`
-  queues a job under its owner with its channel, its run-after predecessors and
-  its `JobAdmission`. Within a class a worker takes the owner whose best
+  `JobUnit.Budget` hands the bound to code below the host as a `WorkBudget`
+  (`Puck.Abstractions.Jobs`), which resumable work (`IResumableWork`) reads at
+  its resume points, and `JobUnit.Fork` opens nested work at the job's class.
+  `JobPool.Submit` queues a job under its owner with its channel, its run-after
+  predecessors and its `JobAdmission`. Within a class a worker takes the owner whose best
   runnable job was submitted first, and within an owner the job its comparer
-  ranks first, ties by submission order. The comparer is read live, under the
-  scheduler's gate; `JobOwner.Rerank` reorders the queue once its inputs move.
-  Disposing an owner cancels its jobs and retires it.
+  ranks first, ties by submission order. Owners that share a `JobPeers` (several
+  instances of one subsystem, one residency's bake beside another's) offer only
+  the first of their best jobs by the peers' order, and compete with the class's
+  other owners as one; a peers' order that reads inconsistently for a moment
+  names no first, and the class then takes by submission. Comparers and peers'
+  orders are read live, under the scheduler's gate; `JobOwner.Rerank` reorders
+  an owner's queue once its inputs move. Disposing an owner cancels its jobs
+  and retires it.
 - **Gates.** One `System.Threading.Lock` guards the background scheduler: each
   owner's two heaps (runnable jobs that hold or need no admission, and those
   still to admit), its deferred job, its waiting and running sets, and the
@@ -230,33 +237,77 @@ and `JobPool.LeastCap` (1). `JobOwner.UnitsOverBound` and
 the composed pool in a World; a lazily made offline pool for a tool's or a
 law's bake) under one `Bake` owner per bake, ranked by `JobOrder`: readbacks,
 then answers and other urgent work in arrival order, then stages by
-`SdfMeshPathBake.RankOf` and size, reranked after each priority sweep. Each
-group stage is a `StageJob`; a completed batch's readback is a `ReadJob`, its
-one holder from the frame's completion, whose first unit copies the samples
-and releases the slot and whose later units decode the batch's lattices a few
-a unit (`CompleteFrom`); each floor judgement is a job of a second owner,
-run after the one before. A refinement that finds no room is submitted with
-its group's admission (`JobAdmission` over the group's owner, the slot kept).
-Every job settles into the bake's channel, drained where the frame prepares
-(`JudgeFloors`), which installs declined verdicts and runs a faulted or
-cancelled job's cleanup (`BakeJob.Discard`). The chained landing (material cut
-build, merge, levels, publication) and a final lattice's refinement plan take
-resume points (`Resume`). Retiring the bake disposes its owners and channel;
-the host's settlement discards the rest, and a stopped client cancels its
-unread readbacks.
+`SdfMeshPathBake.RankOf` and size, reranked after each priority sweep. Every
+bake's owner shares one `JobPeers` (`DisplayOrder`), so the residencies'
+bakes are one queue to the player: of their next jobs, readbacks and then
+answers in arrival order (the GPU budget already weighed the residencies'
+takes), then the stage whose group ranks first on the display, a group in
+view in a residency the display shows ahead of every other, each side by its
+priority times the residency's display weight (`SdfMeshPathBake.Weight`).
+Each group stage is a `StageJob`; a completed batch's readback is a
+`ReadJob`, its one holder from the frame's completion, whose first unit copies
+the samples and releases the slot and whose later units decode the batch's
+lattices a few a unit (`CompleteFrom`); each floor judgement is a job of a
+second owner, run after the one before. A refinement that finds no room is
+submitted with its group's admission (`JobAdmission` over the group's owner,
+the slot kept). Every job settles into the bake's channel, drained where the
+frame prepares (`JudgeFloors`), which installs declined verdicts and runs a
+faulted or cancelled job's cleanup (`BakeJob.Discard`). Retiring the bake
+disposes its owners and channel; the host's settlement discards the rest,
+and a stopped client cancels its unread readbacks.
+
+A stage's long actions are resumable work (`IResumableWork`), which the stage
+runs as far as its unit's `WorkBudget` allows and carries from a resume point
+to later units of its job (`SdfMeshPathBake.Advance`, `StageJob.Carry`), each
+with the one-shot call's output bit for bit: a bound's classification
+(`BoundsDescent`, between runs), the contour's extraction
+(`SdfContourExtraction`), a material round's answer and points and the cut's
+build (`SdfMeshMaterialCut.Answering`, `Writing`, `Building`), the merge, the
+split and a level's collapse (`SdfMeshPlanarMerge.Merging`, `Flattening`,
+`SdfMeshChunks.Splitting`, `PieceLevelling`, `SdfMeshCollapse.Levelling`, run
+through `SdfMeshPathBake.SimplificationStage`), a store entry's read and
+decode (`SdfMeshLibrary.Load`, `SdfMeshStore.EntryRead`,
+`SdfMeshStoreDecoder.EntryDecode`) and a follower's renumbered take
+(`SdfMeshLibrary.Taking`, `SdfMesh.Renumbering`). The chained landing and a
+final lattice's refinement plan also take resume points between their actions
+(`Resume`).
+
+No pool worker takes the bake's gate: only the threads that prepare, take,
+observe and describe the bake do. A stage's change to the bake's state is a
+publication (`SdfMeshPathBake.Publish`), queued without a lock and applied
+under the gate by its next holder at the outermost entry and release
+(`ApplyPublications`, from `GateScope`), before the release settles the bake's
+completion and publishes what it owes; a publication schedules its group's
+next stage and never runs it, and after the bake retires whichever thread
+finds the gate free applies what is left. What stays shared is lock-free: a
+batch's tickets move by compare-and-exchange (`TryMoveTicket`), the program is
+claimed as a sequence-lock reader (`ClaimProgram`, a restart holding the claim
+epoch odd), a group's work count and releases are interlocked, the group
+tally's lock is taken under the gate alone, and the bake's owners and channel
+are opened and closed by interlocked exchanges.
+
+A published mesh's restore (`SdfMesh.Restore`) runs on the library's pool
+under one `Bake` owner per pool (`mesh restores`), a few in flight at once: a
+job opens the entry and reserves its bytes, the read is asynchronous I/O
+outside the pool (`SdfMeshStore.EntryRead.FetchAsync`) whose completion
+submits the decode job, admitted for its peak, which decodes across its units
+and publishes the planes resident or lost. A holder that needs the planes now
+(`NeedResident`) takes over a restore waiting on a queued job and finishes it
+itself; a cancelled or settled restore ends lost, never restoring for good.
 
 Left for the bake: read `[sdf.mesh-bake]`'s `bake-work` `over-bound` and
-`longest` on a cold bake, and bound the actions still one unit each past 2 ms
-(the contour extraction, the material cut's build, the merge, a level's
-collapse, a store decode, a bound's classification), which needs resume
-points inside `Puck.SignedDistance`; move the demand measure's lane
-(`JobLane`), a frame's offload joined the next frame, once the pool has a
-one-partition frame operation; plan ahead (`SdfMeshPathBake.PlanAhead`) on
-the pool once the composition build that calls it moves; read a mesh
-restore's entry off the runtime's pool as I/O completing into its owner;
-stop the workers and the frame sharing the bake's gate; and decide whether
-a residency's display weight should order its bake against another's, which
-a per-bake owner no longer does.
+`longest` on a cold bake, and calibrate the resumable work's check intervals
+and chunk sizes from it; the actions still one unit each (the split stage's
+`SdfContour.Finished` and material decision, a mesh's construction check in
+`new SdfMesh`, a cluster split's sort, a checkpoint's and a sample set's
+read); move the demand measure's lane (`JobLane`), a frame's offload joined
+the next frame, once the pool has a one-partition frame operation; plan ahead
+(`SdfMeshPathBake.PlanAhead`) on the pool once the composition build that
+calls it moves, its two gate entries then a snapshot the frame hands over and
+a publication; a load sharing another group's read, which re-queues its unit
+until the read's turn is free rather than waiting off the pool; and the locks
+still shared below the bake (the library's gate, a restore's and the restore
+queue's), each held briefly.
 
 ## The parallel tick's contract
 

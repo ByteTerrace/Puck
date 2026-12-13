@@ -60,7 +60,7 @@ An **LOD collapse chain** then simplifies each mesh across doubling error budget
 Every finished group is keyed by a 128-bit geometry hash covering its instructions, side tables, canonical material order, bounds, and relative poses, then cached in two tiers:
 
 - **In-memory library (`SdfMeshLibrary`):** Shared across every residency in the process so portal worlds and returning bodies reuse meshes instantly, remapping only triangle materials when palette IDs differ.
-- **Persistent disk store (`SdfMeshStore`):** An 8 GiB LRU cache keyed by geometry hash plus the build's bake identity (shader bytecode and IL/type-layout closure of the baking code). Unchanged worlds reboot straight from disk on the thread pool with zero baking, and corrupt entries are deleted and re-baked automatically.
+- **Persistent disk store (`SdfMeshStore`):** An 8 GiB LRU cache keyed by geometry hash plus the build's bake identity (shader bytecode and IL/type-layout closure of the baking code). Unchanged worlds reboot straight from disk on the engine's job pool with zero baking, each entry read and decoded in bounded units, and corrupt entries are deleted and re-baked automatically.
 
 ### Which cells the surface can enter
 
