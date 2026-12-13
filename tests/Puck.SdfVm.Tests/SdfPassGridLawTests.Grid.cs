@@ -103,16 +103,16 @@ public sealed partial class SdfPassGridLawTests : SdfWorldPassesTestBase {
                 kernels: (kernels ?? SdfTestPipelines.Kernels()), name: SdfTestView.Instance, pipelines: pipelines, width: Extent));
     private static FrameContext GridContext(UploadModelGpu gpu) => SdfTestFrames.Context(device: gpu, extent: Extent);
     // The distinct render grids the frame's passes of the plan recorded: each pass block's imageExtent, read through the
-    // interface its pass binds (the sky's for the sky and the composite, the resolve's for the resolve, the world's for the
-    // rest). The display pass's optical interface is the output's, not a render grid, and what the residency records
-    // outside the plan (its shadow solution, its GPU work) binds blocks of its own.
+    // interface its pass binds (the sky's for the sky, the composite's survey and the composite, the resolve's for the
+    // resolve, the world's for the rest). The display pass's optical interface is the output's, not a render grid, and what
+    // the residency records outside the plan (its shadow solution, its GPU work) binds blocks of its own.
     private static uint[] Grids(UploadModelGpu gpu, ShaderPipelinePlan plan) => [.. gpu.SetBinds!
         .Where(predicate: bind => ((bind.Group == ((uint)ShaderInterfaceGroup.Pass)) && (bind.Part is { } part) && (part != SdfWorldPackage.Display) &&
             plan.Passes.Any(predicate: pass => pass.Name.EndsWith(comparisonType: StringComparison.Ordinal, value: $"${part}"))))
         .DistinctBy(keySelector: static bind => bind.Set)
         .Select(selector: bind => {
             var layout = bind.Part switch {
-                SdfWorldPackage.Parts.Sky or SdfWorldPackage.Parts.Composite => SdfWorldInterfaces.SkyParameters,
+                SdfWorldPackage.Parts.Sky or SdfWorldPackage.Parts.CompositeSurvey or SdfWorldPackage.Parts.Composite => SdfWorldInterfaces.SkyParameters,
                 SdfWorldPackage.Resolve => SdfWorldInterfaces.ResolveParameters,
                 _ => SdfWorldInterfaces.WorldParameters,
             };

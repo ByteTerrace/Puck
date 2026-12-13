@@ -18,6 +18,10 @@ public sealed class SdfPassBindingLawTests {
     // nothing and read no light or sky table.
     private static readonly SdfKernel[] ViewsKernels = [SdfKernel.Views, SdfKernel.ViewsPlain, SdfKernel.ViewsShade, SdfKernel.ViewsShadePlain];
     private static readonly SdfKernel[] GlassKernels = [SdfKernel.Glass, SdfKernel.GlassPlain];
+    // The composite's kernels: the full grid a diagnostic view composes, and the ordinary and deferred output tiles of a
+    // final one, each reading what the composite reads. The survey before them classifies each output tile against the
+    // sky's layers, so it reads the sky block and its layers alone.
+    private static readonly SdfKernel[] CompositeKernels = [SdfKernel.Composite, SdfKernel.CompositeOrdinary, SdfKernel.CompositeDeferred];
     // The kernels each light and sky table is bound by, and no other.
     // The glass shading pass lights its highlights from the lights table, reflects the environment map and reads the
     // atmosphere's lanes of the sky block.
@@ -33,10 +37,10 @@ public sealed class SdfPassBindingLawTests {
         // way to the eye (sdf-particles.comp.hlsl).
         // The probe lookup's gathers resolve each miss's slot, which walks the lights as the lookup's own resolve does.
         (SdfKernelInterfaces.Lights, [SdfKernel.ViewsProbes, SdfKernel.GlassProbes, SdfKernel.ViewsProbeGathers, SdfKernel.GlassProbeGathers, SdfKernel.ViewsFilter, SdfKernel.Particles, SdfKernel.ParticlesPlain, .. GlassKernels, .. ViewsKernels]),
-        (SdfKernelInterfaces.Sky, [SdfKernel.Sky, SdfKernel.Composite, SdfKernel.SkyEnvironment, SdfKernel.Particles, SdfKernel.ParticlesPlain, .. ReflectionKernels, .. GlassKernels, .. ViewsKernels]),
-        (SdfKernelInterfaces.SkyLayers, [SdfKernel.Sky, SdfKernel.Composite, SdfKernel.SkyEnvironment, .. GlassKernels, .. ViewsKernels]),
+        (SdfKernelInterfaces.Sky, [SdfKernel.Sky, SdfKernel.CompositeSurvey, .. CompositeKernels, SdfKernel.SkyEnvironment, SdfKernel.Particles, SdfKernel.ParticlesPlain, .. ReflectionKernels, .. GlassKernels, .. ViewsKernels]),
+        (SdfKernelInterfaces.SkyLayers, [SdfKernel.Sky, SdfKernel.CompositeSurvey, .. CompositeKernels, SdfKernel.SkyEnvironment, .. GlassKernels, .. ViewsKernels]),
         (SdfKernelInterfaces.SkyCoefficients, [.. GlassKernels, .. ViewsKernels]),
-        (SdfKernelInterfaces.SkyEnvironment, [SdfKernel.Composite, SdfKernel.SkyEnvironmentReduce, SdfKernel.SkyEnvironmentPublish, SdfKernel.Particles, SdfKernel.ParticlesPlain, .. ReflectionKernels, .. GlassKernels, .. ViewsKernels]),
+        (SdfKernelInterfaces.SkyEnvironment, [.. CompositeKernels, SdfKernel.SkyEnvironmentReduce, SdfKernel.SkyEnvironmentPublish, SdfKernel.Particles, SdfKernel.ParticlesPlain, .. ReflectionKernels, .. GlassKernels, .. ViewsKernels]),
     ];
 
     private static ShaderInterfaceGroupLayout Group(ShaderInterfaceLayout layout, ShaderInterfaceGroup group) =>
@@ -158,6 +162,7 @@ public sealed class SdfPassBindingLawTests {
 
         var kernels = SdfKernelSet.Load(target: target);
         using var reflector = SdfTestPipelines.Reflector();
+        var mismatches = new List<string>();
 
         foreach (var kernel in SdfKernelSet.Kernels) {
             var reflected = reflector.Read(bytecode: kernels[kernel].Span);
@@ -170,8 +175,10 @@ public sealed class SdfPassBindingLawTests {
                     group.Resources.Any(predicate: resource => ((resource.Member.Name == table) &&
                         reflected.Any(predicate: candidate => ((candidate.Set == group.Set) && (candidate.Binding == resource.Binding))))));
 
-                Assert.True(condition: (binds == readers.Contains(value: kernel)), userMessage: $"{kernel} {(binds ? "binds" : "does not bind")} {table}");
+                if (binds != readers.Contains(value: kernel)) { mismatches.Add(item: $"{kernel} {(binds ? "binds" : "does not bind")} {table}"); }
             }
         }
+        // Every kernel that disagrees with its pass, named at once.
+        Assert.True(condition: (mismatches.Count == 0), userMessage: string.Join(separator: "; ", values: mismatches));
     }
 }

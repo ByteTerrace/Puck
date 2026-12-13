@@ -55,10 +55,11 @@ public sealed partial class SdfPassGridLawTests : SdfWorldPassesTestBase {
             var row = view.Runtime.Latest!.Instances[0];
 
             // Every pass of the reconstructing graph renders: the mesh, depth pyramid, surface, probe lookup, views and sky
-            // at the active grid, and the resolve, the composite and the display at the output.
+            // at the active grid, and the resolve, the composite's output-tile survey, the composite and the display at the
+            // output.
             Assert.True(condition: Reconstructs(plan: node.Plan!));
             Assert.Equal(expected: node.Plan!.Passes.Count, actual: row.Passes);
-            Assert.Equal(expected: (((6L * pixels) * pixels) + (3 * (Extent * Extent))), actual: row.PassPixels);
+            Assert.Equal(expected: (((6L * pixels) * pixels) + (4 * (Extent * Extent))), actual: row.PassPixels);
             var block = gpu.Memory(bufferHandle: gpu.BufferAt(binding: 0, set: gpu.BoundSetOf(group: ((uint)ShaderInterfaceGroup.Pass), part: SdfWorldPackage.Resolve)));
             var parameters = SdfWorldInterfaces.ResolveParameters;
 
