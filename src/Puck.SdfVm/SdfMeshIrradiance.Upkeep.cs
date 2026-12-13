@@ -1,33 +1,42 @@
+using System.Runtime.ExceptionServices;
 using Puck.Abstractions.Memory;
+using Puck.Hosting.Jobs;
 
 namespace Puck.SdfVm;
 
-// The volume's upkeep, two tasks of the thread pool: the refill of the windows a move left holding other cells'
-// probes (Refill), which a lighting-converged frame waits for, and the probe caches' retention, growth and release
-// (Upkeep), which no frame waits for.
+// The volume's upkeep, two kinds of job of the volume's (UpkeepJob): the refill of the windows a move left holding
+// other cells' probes (Refill), which a lighting-converged frame runs itself where no job of it runs (AwaitRefill), and
+// the probe caches' retention, growth and release (Upkeep), which no frame waits for. Each job runs rounds, a unit
+// ending at the first round's end past the pool's unit bound, until none is owed.
 //
-// Invariant: no hold of the gate either task takes spans a scan of a window or a table, so a frame's staging, which
-// takes the same gate, never waits on one. Enforced here and in ProbeCache: a refill lists its cells outside the gate,
+// Invariant: no hold of the gate either takes spans a scan of a window or a table, so a frame's staging, which takes
+// the same gate, never waits on one. Enforced here and in ProbeCache: a refill lists its cells outside the gate,
 // reading the volume's words under a hold of the reader epochs as the worker's listing does (List), and writes what
 // it composed RefillStepCells cells a hold; a cache's upkeep visits ProbeCache.StepSlots slots a hold and allocates its
 // tables outside the gate (ProbeCache.Upkeep).
 public sealed partial class SdfMeshIrradiance {
     // The cells one hold of the gate writes at most as a refill commits.
     private const int RefillStepCells = 1024;
-    // The tasks' delegates, made once so a window move allocates none, and the caches' upkeep in flight.
-    private Action? m_refillLoop;
-    private Action? m_upkeep;
+    // The refill and the caches' upkeep in flight as jobs of the volume's, until a staging lands them or the channel
+    // drops them, and the caches' upkeep's completion, which a drain that stopped for room waits for (AwaitRoom). Under
+    // the gate.
+    private UpkeepJob? m_refillJob;
+    private UpkeepJob? m_upkeepJob;
     private Task? m_cacheUpkeep;
 
-    // Owes the refill of the windows the volume just moved, and starts it unless it runs. A lighting-converged frame
-    // waits for it (AwaitRefill). Under the gate.
+    // Owes the refill of the windows the volume just moved, and starts it unless it runs. A lighting-converged frame runs
+    // it itself where no job of it runs (AwaitRefill). Under the gate.
     private void OweRefill() {
         m_windowVersion++;
         m_refillOwed = true;
         foreach (var level in m_levels) { level.Unwritten = (m_layout.Measures(level: level.Index) ? m_layout.CountOf(level: level.Index) : 0); }
         if (m_refillRunning || m_disposed) { return; }
         m_refillRunning = true;
-        m_refill = Task.Run(action: (m_refillLoop ??= Refill));
+
+        var job = (m_refillJob = new UpkeepJob(refill: true, volume: this));
+
+        m_refill = job.Ended.Task;
+        Submit(job: job);
     }
     // The window slots' unwritten count (Level.Unwritten) has one door each way. A refill round's scan reads the slots
     // outside the gate and sets the count at its commit; a landing that writes a slot its cell lacked (NoteLanded) takes one
@@ -45,7 +54,11 @@ public sealed partial class SdfMeshIrradiance {
     private void OweUpkeep() {
         if (m_upkeepRunning || m_disposed || !CachesOwe()) { return; }
         m_upkeepRunning = true;
-        m_cacheUpkeep = Task.Run(action: (m_upkeep ??= Upkeep));
+
+        var job = (m_upkeepJob = new UpkeepJob(refill: false, volume: this));
+
+        m_cacheUpkeep = job.Ended.Task;
+        Submit(job: job);
     }
     // Whether any level's probe cache owes the upkeep work. Under the gate.
     private bool CachesOwe() {
@@ -54,40 +67,78 @@ public sealed partial class SdfMeshIrradiance {
         }
         return false;
     }
-    // Refills until no refill is owed. A refill that faults leaves its refill owed, so Settling holds a converging frame,
-    // which reports the fault (AwaitRefill); the next window move starts it again.
-    private void Refill() {
+    // Refills until no refill is owed or, `bounded`, until the first round's end past the unit's bound; answers whether a
+    // refill is still owed. A refill that faults leaves its refill owed, so Settling holds a converging frame, which
+    // reports the fault (AwaitRefill); the next window move starts it again. Outside the gate.
+    private bool Refill(JobUnit unit, bool bounded) {
         try {
             while (true) {
                 lock (m_gate) {
                     if (!m_refillOwed || m_disposed) {
                         m_refillRunning = false;
-                        return;
+                        return false;
                     }
                 }
                 RefillRound();
+                if (bounded && unit.Spent) { return true; }
             }
         } catch {
             lock (m_gate) { m_refillRunning = false; }
             throw;
         }
     }
-    // Runs the caches' rounds until none owes work. A round that faults ends the upkeep, which the next window move or
-    // landing starts again.
-    private void Upkeep() {
+    // Runs the caches' rounds until none owes work or the unit's bound has passed; answers whether a cache still owes
+    // work. A round that faults ends the upkeep, which the next window move or landing starts again. Outside the gate.
+    private bool Upkeep(JobUnit unit) {
         try {
             while (true) {
                 lock (m_gate) {
                     if (m_disposed || !CachesOwe()) {
                         m_upkeepRunning = false;
-                        return;
+                        return false;
                     }
                 }
                 foreach (var level in m_levels) { level.Cache.Upkeep(gate: m_gate); }
+                if (unit.Spent) { return true; }
             }
         } catch {
             lock (m_gate) { m_upkeepRunning = false; }
             throw;
+        }
+    }
+
+    // A refill (Refill) or a run of the caches' upkeep (Upkeep), as a job of the volume's. Ended completes as the job ends
+    // its work (a fault with it), or as it is dropped unrun, so whoever waits on it (a disposal, a drain that stopped for
+    // room, a converging frame that reports a refill's fault) never waits on a job that will not run.
+    private sealed class UpkeepJob(SdfMeshIrradiance volume, bool refill) : VolumeJob(rank: (refill ? RefillRank : UpkeepRank), volume: volume) {
+        public TaskCompletionSource Ended { get; } = new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override JobStep RunUnit(JobUnit unit) {
+            try {
+                if (!CancellationRequested && (refill ? Volume.Refill(bounded: true, unit: unit) : Volume.Upkeep(unit: unit))) { return JobStep.Continue; }
+            } catch (Exception exception) {
+                _ = Ended.TrySetException(exception: exception);
+                return JobStep.Done;
+            }
+            _ = Ended.TrySetResult();
+            return JobStep.Done;
+        }
+        public override void Land(ExceptionDispatchInfo? fault) => Drop();
+        // Under the gate: a job that ran its work to its end has nothing to give back; one dropped unrun no longer runs,
+        // so the next owing starts another.
+        public override void Drop() {
+            var volume = Volume;
+
+            if (refill) {
+                if (ReferenceEquals(objA: volume.m_refillJob, objB: this)) {
+                    volume.m_refillJob = null;
+                    volume.m_refillRunning = false;
+                }
+            } else if (ReferenceEquals(objA: volume.m_upkeepJob, objB: this)) {
+                volume.m_upkeepJob = null;
+                volume.m_upkeepRunning = false;
+            }
+            _ = Ended.TrySetResult();
         }
     }
     // One refill of the moved windows. It lists, outside the gate, each window's cells whose slots hold another cell's

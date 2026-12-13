@@ -1338,7 +1338,7 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         // waited for takes to land.
         var stage = SdfMeshConvergenceStage.None;
 
-        if (converging && !AwaitRefill(deadline: deadline)) { stage = SdfMeshConvergenceStage.Refill; }
+        if (converging && !AwaitRefill()) { stage = SdfMeshConvergenceStage.Refill; }
         if (converging && skyOwed && (stage == SdfMeshConvergenceStage.None)) { stage = SdfMeshConvergenceStage.SkyReading; }
         if (drain && (stage == SdfMeshConvergenceStage.None) && !AwaitYield(deadline: deadline)) { stage = SdfMeshConvergenceStage.Yield; }
 
@@ -1605,7 +1605,6 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
         try { if (drain) { Drain(); } else { Work(); } } catch (OperationCanceledException) when ((GpuTrace is not null)) { m_listed = false; }
     });
 
-    private static readonly WaitReason RefillWait = new(Subsystem: SourceName, WaitsFor: "a converging frame's window refill");
     private static readonly WaitReason YieldWait = new(Subsystem: SourceName, WaitsFor: "the background trace yielding to a converging frame");
     private static readonly WaitReason DrainWait = new(Subsystem: SourceName, WaitsFor: "a converging frame's drain");
     // How long a lighting-converged frame's waits may take in all, counted from its convergence's first wait and never
@@ -1686,16 +1685,26 @@ public sealed partial class SdfMeshIrradiance : IDisposable {
             return (!SceneBuilding && !WaitingForMemory(m_sceneRefusedAt) && !OmittedStands(landing: true));
         }
     }
-    // Whether the windows' refill has landed, waiting for the one in flight. A refill that faulted leaves its refill
-    // owed, so Settling holds the frame and every converging frame fails with it here.
-    private bool AwaitRefill(WaitDeadline deadline) {
-        Task? refill;
-
-        lock (m_gate) { refill = (m_refillOwed ? m_refill : null); }
-        if (refill is null) { return true; }
-        if (HostWaits.Wait(deadline: deadline, reason: in RefillWait, task: refill) == WaitOutcome.DeadlinePassed) { return false; }
-        if (refill.IsFaulted) { throw new InvalidOperationException(message: "The irradiance volume's window refill failed.", innerException: refill.Exception); }
-        return true;
+    // Whether the windows' refill has landed. A lighting-converged frame waits on no background job: where no job of the
+    // refill runs it refills on its own thread, after one no worker has taken is cancelled, and one a worker runs leaves
+    // the frame answering waiting. A refill that faulted leaves its refill owed, so Settling holds the frame and every
+    // converging frame fails with it here.
+    private bool AwaitRefill() {
+        using (EnterStaging()) {
+            if (!m_refillOwed) { return true; }
+            if (m_refill is { IsFaulted: true } faulted) { throw new InvalidOperationException(message: "The irradiance volume's window refill failed.", innerException: faulted.Exception); }
+            // A queued job settles at once as it is cancelled, and is dropped here (UpkeepJob.Drop); one a worker runs ends
+            // its round.
+            if (m_refillJob is { Status: JobStatus.Queued } queued) { queued.Cancel(); }
+            if (m_refillRunning) { return false; }
+            m_refillRunning = true;
+        }
+        try {
+            _ = Refill(bounded: false, unit: default);
+        } catch (Exception exception) {
+            throw new InvalidOperationException(message: "The irradiance volume's window refill failed.", innerException: exception);
+        }
+        using (EnterStaging()) { return !m_refillOwed; }
     }
     // Whether no background trace runs, asking the one in flight to return at its next batch and waiting for it, so the
     // drain takes over whatever budgeted work it had left. A faulted worker is reported as any frame reports it.

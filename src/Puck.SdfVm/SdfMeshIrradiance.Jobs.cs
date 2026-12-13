@@ -37,8 +37,9 @@ public sealed partial class SdfMeshIrradiance {
     // release waits for, set as the last of them goes (JobGone).
     private int m_jobsInFlight;
     private TaskCompletionSource? m_jobsGone;
-    // The most results the channel holds: one of each kind of job, of which the volume keeps at most one in flight.
-    private const int LandingCapacity = 4;
+    // The most results the channel holds: one of each kind of job (the scene, the refill, the words, the upkeep, a
+    // diagnostic's scene), of which the volume keeps at most one in flight, and room to spare.
+    private const int LandingCapacity = 8;
 
     // Submits one of the volume's jobs: a job the pool cancels at once (one submitted as the pool settles) goes to the
     // channel's discard action on this thread, which a staging holding the gate re-enters. Under the gate.
@@ -127,8 +128,9 @@ public sealed partial class SdfMeshIrradiance {
         public abstract void Drop();
     }
     // The volume's order for its jobs: the scene the probes trace first, then the cut of its upload, which the probe
-    // service's queries wait on, then the words the volume publishes into, then a diagnostic's scene. It reads only each
-    // job's fixed rank, so it is cheap and never throws.
+    // service's queries wait on, then the windows' refill, which a converging frame needs, then the words the volume
+    // publishes into, then the probe caches' upkeep, which no frame waits for, then a diagnostic's scene. It reads only
+    // each job's fixed rank, so it is cheap and never throws.
     private sealed class VolumeJobOrder : IComparer<BackgroundJob> {
         public static VolumeJobOrder Instance { get; } = new();
 
@@ -138,8 +140,10 @@ public sealed partial class SdfMeshIrradiance {
     private const int SceneRank = 0;
     /// <summary>The rank of a probe client's scene upload's cut among the volume's jobs.</summary>
     internal const int UploadRank = 1;
-    private const int VolumeRank = 2;
-    private const int DiagnosticRank = 3;
+    private const int RefillRank = 2;
+    private const int VolumeRank = 3;
+    private const int UpkeepRank = 4;
+    private const int DiagnosticRank = 5;
 }
 
 /// <summary>A background job of an irradiance volume's owner, ranked in the volume's order (the lower first).</summary>
