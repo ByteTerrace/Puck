@@ -125,6 +125,19 @@ public sealed class JobChannel<TJob> : JobChannel where TJob : BackgroundJob {
         result.Job.InChannel = false;
         return true;
     }
+    /// <summary>Hands the channel's reading on: the next thread that reads it becomes its one reader. For a consumer whose
+    /// install point runs on one thread at a time but not always the same one (a residency's preparation, which runs on the
+    /// frame thread or on its own lane beside it while the frame thread touches none of its state): it releases the reader
+    /// as each drain ends, so a read on two threads at once is still refused.</summary>
+    /// <exception cref="InvalidOperationException">A thread other than the channel's reader releases it.</exception>
+    public void ReleaseReader() {
+        var thread = Environment.CurrentManagedThreadId;
+        var reader = Interlocked.CompareExchange(location1: ref m_reader, value: 0, comparand: thread);
+
+        if ((reader != 0) && (reader != thread)) {
+            throw new InvalidOperationException(message: $"The job channel '{Name}' is read by another thread, which alone may hand its reading on.");
+        }
+    }
 
     internal override void Publish(BackgroundJob job, ExceptionDispatchInfo? fault) {
         var result = new JobResult<TJob>(fault: fault, job: (TJob)job);
