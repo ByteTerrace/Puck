@@ -504,7 +504,7 @@ public static partial class WorldPlacementStamper {
         );
     }
 
-    internal static void EmitPlacement(SdfProgramBuilder builder, CreationDocument creation, WorldDefinition definition, int[] paletteIds, WorldPlacement placement, PackedFontAtlasCatalog? textCatalog, ulong worldSeed, ICollection<SdfVolume>? volumes, SdfMesh? mesh, int meshMaterial, ICollection<SdfMeshDraw>? meshDraws, string? meshScope, int firstMesh, bool[]? hidden, CompiledPlacementFrame? frameOverride = null) {
+    internal static void EmitPlacement(SdfProgramBuilder builder, CreationDocument creation, WorldDefinition definition, int[] paletteIds, WorldPlacement placement, PackedFontAtlasCatalog? textCatalog, ulong worldSeed, ICollection<SdfVolume>? volumes, SdfMesh? mesh, int meshMaterial, ICollection<SdfMeshDraw>? meshDraws, string? meshScope, int firstMesh, bool[]? hidden, CompiledPlacementFrame? frameOverride = null, Puck.Hosting.Jobs.JobPool? jobs = null) {
         // An isolation that hides every shape leaves the placement nothing to draw.
         if ((hidden is not null) && (Array.IndexOf(array: hidden, value: false) < 0)) {
             return;
@@ -570,6 +570,7 @@ public static partial class WorldPlacementStamper {
             hasText: hasText,
             hidden: hidden,
             hiddenOpaque: hiddenOpaque,
+            jobs: jobs,
             mesh: ((hidden is null) ? mesh : null),
             meshDraws: meshDraws,
             meshMaterial: meshMaterial,
@@ -654,7 +655,7 @@ public static partial class WorldPlacementStamper {
     // One static placement's instances: its volumes and mesh draws, then either one tight instance per shape or one
     // instance holding the whole creation. A struct the lattice walk calls by reference, so a placement allocates no
     // closure and the walk advances its copy count.
-    private struct StaticInstanceVisitor(SdfProgramBuilder builder, CreationDocument creation, bool hasText, bool[]? hidden, bool[]? hiddenOpaque, bool[]? glassHidden, SdfMesh? mesh, ICollection<SdfMeshDraw>? meshDraws, string? meshScope, int firstMesh, int meshMaterial, int[] paletteIds, bool perShape, WorldPlacement placement, float reach, Quaternion rotation, float scale, bool scoped, PackedFontAtlasCatalog? textCatalog, TextLayoutResult[]? textLayouts, ICollection<SdfVolume>? volumes) : ICreationStampVisitor {
+    private struct StaticInstanceVisitor(SdfProgramBuilder builder, CreationDocument creation, bool hasText, bool[]? hidden, bool[]? hiddenOpaque, bool[]? glassHidden, SdfMesh? mesh, ICollection<SdfMeshDraw>? meshDraws, string? meshScope, int firstMesh, int meshMaterial, int[] paletteIds, bool perShape, WorldPlacement placement, float reach, Quaternion rotation, float scale, bool scoped, PackedFontAtlasCatalog? textCatalog, TextLayoutResult[]? textLayouts, ICollection<SdfVolume>? volumes, Puck.Hosting.Jobs.JobPool? jobs) : ICreationStampVisitor {
         // The copies of the placement visited so far, which names each copy's object (ObjectKey) by its place in the
         // placement's lattice rather than by where it stands, so a moved placement keeps its objects.
         private int m_copies;
@@ -879,7 +880,7 @@ public static partial class WorldPlacementStamper {
                 // A relieved creation larger than one tile, with no text among its shapes, bakes as source tiles
                 // (SourceTilesOf), each its own group with its own tiers.
                 if (scoped && !(hasText && !textApart) && (creation.Noise is { } relief) &&
-                    (SourceTilesOf(document: creation, hidden: hiddenOpaque, transform: stampTransform) is { } tiling)) {
+                    (SourceTilesOf(document: creation, hidden: hiddenOpaque, jobs: jobs, transform: stampTransform) is { } tiling)) {
                     for (var index = 0; (index < tiling.Tiles.Count); index++) {
                         EmitSourceTile(core: ((index == 0) ? tiling.Core : null), relief: relief, stampTransform: stampTransform, tile: tiling.Tiles[index]);
                     }
@@ -987,7 +988,10 @@ public static partial class WorldPlacementStamper {
     /// <param name="displacementFor">Resolves the displacement a placement's world-space instances are drawn through (a
     /// net's node sheet, <see cref="WorldNetPresentation"/>), or <see langword="null"/> when no placement is displaced; a
     /// displaced placement's emission is never retained, since it names its displacement.</param>
-    public static void EmitStatic(SdfProgramBuilder builder, WorldDefinition definition, IReadOnlyList<WorldPrototype> creations, IReadOnlyList<WorldPlacement> placements, PackedFontAtlasCatalog? textCatalog = null, Func<string, (Vector3 Color, float Blend)?>? tintFor = null, ICollection<SdfVolume>? volumes = null, ICollection<SdfMeshDraw>? meshDraws = null, WorldBakedColors? colors = null, WorldStaticPalettes? palettes = null, WorldPickMapBuilder? picks = null, string? meshScope = null, WorldShapeIsolation? isolation = null, WorldRigidAssets? sharedAssets = null, Func<WorldPlacement, SdfDisplacement?>? displacementFor = null, List<object?>? volumeOwners = null) {
+    /// <param name="jobs">The pool the emitting frame forks its derivations across (a relieved creation's source tiles,
+    /// <see cref="SourceTilesOf"/>) at the frame's class, or <see langword="null"/> for none: an emission on a pool's
+    /// worker forks on that pool at its work's class, and one on a thread no pool runs across the runtime's pool.</param>
+    public static void EmitStatic(SdfProgramBuilder builder, WorldDefinition definition, IReadOnlyList<WorldPrototype> creations, IReadOnlyList<WorldPlacement> placements, PackedFontAtlasCatalog? textCatalog = null, Func<string, (Vector3 Color, float Blend)?>? tintFor = null, ICollection<SdfVolume>? volumes = null, ICollection<SdfMeshDraw>? meshDraws = null, WorldBakedColors? colors = null, WorldStaticPalettes? palettes = null, WorldPickMapBuilder? picks = null, string? meshScope = null, WorldShapeIsolation? isolation = null, WorldRigidAssets? sharedAssets = null, Func<WorldPlacement, SdfDisplacement?>? displacementFor = null, List<object?>? volumeOwners = null, Puck.Hosting.Jobs.JobPool? jobs = null) {
         var worldSeed = (definition.Generation?.WorldSeed ?? 0UL);
         var baked = (colors ?? WorldBakedColors.Of(definition: definition));
         var registered = (palettes ?? new WorldStaticPalettes());
@@ -1084,7 +1088,8 @@ public static partial class WorldPlacementStamper {
                     meshDraws: (retain ? emittedDraws : meshDraws),
                     meshScope: meshScope,
                     firstMesh: (retain ? 0 : firstMesh),
-                    hidden: hidden
+                    hidden: hidden,
+                    jobs: jobs
                 );
                 if ((volumes is not null) && (emittedVolumes is not null)) {
                     foreach (var volume in emittedVolumes) { volumes.Add(item: volume); }
@@ -1118,34 +1123,62 @@ public static partial class WorldPlacementStamper {
     /// <returns>How many row-and-creation pairs were emitted.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
     public static int PrepareResponses(WorldDefinition definition) {
-        ArgumentNullException.ThrowIfNull(argument: definition);
+        var preparation = new ResponsePreparation(definition: definition);
 
-        var shows = new List<WorldPlacement>();
+        while (preparation.EmitNext()) { }
+        return preparation.Count;
+    }
+    /// <summary>One preparation of a definition's static responding rows (<see cref="PrepareResponses"/>), emitted one
+    /// row-and-creation pair at a time into the preparation's own builder, so a background job emits a few a unit and
+    /// returns to its pool between them.</summary>
+    public sealed class ResponsePreparation {
+        private readonly WorldDefinition m_definition;
+        private readonly List<WorldPlacement> m_shows = [];
+        private readonly SdfProgramBuilder m_builder = new();
+        private readonly List<SdfMeshDraw> m_meshDraws = [];
+        private readonly List<SdfVolume> m_volumes = [];
+        private int m_next;
 
-        foreach (var placement in definition.Placements) {
-            if (placement.Respond is not { Count: > 0 } responses) {
-                continue;
-            }
+        /// <summary>Initializes a new instance of the <see cref="ResponsePreparation"/> class: each static responding row
+        /// of <paramref name="definition"/> as its unheld creation and as each entry it can hold.</summary>
+        /// <param name="definition">The definition whose responding rows are emitted.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
+        public ResponsePreparation(WorldDefinition definition) {
+            ArgumentNullException.ThrowIfNull(argument: definition);
 
-            shows.Add(item: (placement with { Holding = WorldResponseHolding.None }));
+            m_definition = definition;
+            foreach (var placement in definition.Placements) {
+                if (placement.Respond is not { Count: > 0 } responses) {
+                    continue;
+                }
 
-            for (var index = 0; (index < Math.Min(val1: responses.Count, val2: WorldResponseCapacity.MaxEntries)); index++) {
-                shows.Add(item: (placement with { Holding = WorldResponseHolding.Single(entry: index) }));
+                m_shows.Add(item: (placement with { Holding = WorldResponseHolding.None }));
+
+                for (var index = 0; (index < Math.Min(val1: responses.Count, val2: WorldResponseCapacity.MaxEntries)); index++) {
+                    m_shows.Add(item: (placement with { Holding = WorldResponseHolding.Single(entry: index) }));
+                }
             }
         }
 
-        if (shows.Count > 0) {
+        /// <summary>Gets how many row-and-creation pairs the preparation emits.</summary>
+        public int Count => m_shows.Count;
+
+        /// <summary>Emits the next row-and-creation pair, if any.</summary>
+        /// <returns>Whether a pair is left to emit.</returns>
+        /// <exception cref="ArgumentException">The emission refused the pair's document.</exception>
+        /// <exception cref="InvalidOperationException">The emission met a state it cannot emit.</exception>
+        public bool EmitNext() {
+            if (m_next >= m_shows.Count) { return false; }
             EmitStatic(
-                builder: new SdfProgramBuilder(),
-                creations: definition.Creations,
-                definition: definition,
-                meshDraws: new List<SdfMeshDraw>(),
-                placements: shows,
-                volumes: new List<SdfVolume>()
+                builder: m_builder,
+                creations: m_definition.Creations,
+                definition: m_definition,
+                meshDraws: m_meshDraws,
+                placements: [m_shows[m_next++]],
+                volumes: m_volumes
             );
+            return (m_next < m_shows.Count);
         }
-
-        return shows.Count;
     }
     /// <summary>Whether a creation row animates — the static/animated fork every consumer shares. A driver or an
     /// inverse-kinematics effector animates; a timeline frame animates only where one of its transforms differs from its

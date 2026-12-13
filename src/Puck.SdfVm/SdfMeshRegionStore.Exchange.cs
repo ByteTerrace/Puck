@@ -22,15 +22,18 @@ public sealed partial class SdfMeshRegionStore {
     // The frame thread calls this after the client's frame passed pipeline admission and before it packs new rows.
     // The trial can reclaim only that client's replaced rows. The one frame queue orders all earlier reads before the
     // copy, and the client's row publication fence comes after it. Nothing publishes the replacement on a partial fit.
+    // The install point of a replacement's pack: the store's packs are drained first, so one that settled before the
+    // trial is taken by it.
     internal bool TryExchange(SdfWorldTables client, object previous, object next,
         IReadOnlyList<ExchangeRelease> releases, IReadOnlyList<SdfMesh> successors, List<(SdfMesh Mesh, bool Product)> ahead) {
         lock (m_gate) {
             if (m_disposed || m_unsubmitted != 0 || m_region.OwesMoves || m_region.OwesCarry || m_region.OwesGathers) { return false; }
+            LandPacks();
             var key = new ExchangeKey(client, previous, next);
             m_exchanges.TryGetValue(key, out var upload);
-            if (upload?.Pack is { IsCompleted: false }) { return false; }
+            if (upload is { Settled: false }) { return false; }
             if (upload is null && ExchangePacksOf(client) >= UploadSlots) { return false; }
-            if (upload is not null && (upload.Pack is not { IsCompletedSuccessfully: true } || upload.Failures is { Count: > 0 })) {
+            if (upload is not null && (!upload.Packed || (upload.PackFault is not null) || upload.Failures is { Count: > 0 })) {
                 AbandonExchange(key);
                 return false;
             }
@@ -67,7 +70,7 @@ public sealed partial class SdfMeshRegionStore {
                 return false;
             }
             if (upload is null) {
-                BeginExchange(key);
+                BeginExchange(key: key, jobs: client.Jobs);
                 return false;
             }
             // The arena could have placed some pieces while the worker packed. Only copy the pieces that still need it.
@@ -148,7 +151,7 @@ public sealed partial class SdfMeshRegionStore {
         }
     }
 
-    private void BeginExchange(ExchangeKey key) {
+    private void BeginExchange(ExchangeKey key, Puck.Hosting.Jobs.JobPool? jobs) {
         var upload = new LandingJob(this) { Packer = new MeshWords() };
         try {
             foreach (var mesh in m_exchangeArriving) {
@@ -161,21 +164,24 @@ public sealed partial class SdfMeshRegionStore {
             upload.Buffer = TakeLandingBuffer((ulong)upload.Words * sizeof(uint));
             upload.PackedSlices = new bool[upload.Slices.Count];
             Array.Fill(upload.PackedSlices, true);
-            upload.Pack = Task.Run(upload.PackWords);
             m_exchanges.Add(key, upload);
+            SubmitPack(job: upload, jobs: jobs);
         } catch (Exception error) when (error is GpuMemoryRefusedException or HostMemoryRefusedException) {
             // The group will accept its coarser tier if storage remains tight.
         } finally {
-            if (upload.Pack is null) {
+            if (!upload.Submitted) {
+                _ = m_exchanges.Remove(key);
                 ReleasePackClaims(upload);
                 ReturnLandingBuffer(upload.Buffer, used: false);
             }
         }
     }
 
+    // Whether a replacement's words are being packed: its pack has not settled. Reads the pool's status alone, so it
+    // installs nothing and may be asked from any thread.
     internal bool PacksExchange(SdfWorldTables client, object previous, object next) {
         lock (m_gate) {
-            return m_exchanges.TryGetValue(new(client, previous, next), out var upload) && upload.Pack is { IsCompleted: false };
+            return m_exchanges.TryGetValue(new(client, previous, next), out var upload) && !upload.IsSettled;
         }
     }
 
@@ -196,10 +202,15 @@ public sealed partial class SdfMeshRegionStore {
         }
     }
 
+    // Lets go of a replacement: one whose pack has settled is released now; one still packing is cancelled and released
+    // once its pack settles (ReapExchanges), since a unit may still write its buffer.
     private void AbandonExchange(ExchangeKey key) {
         if (!m_exchanges.Remove(key, out var upload)) { return; }
-        if (upload.Pack is { IsCompleted: true }) { ReleaseExchange(upload); }
-        else { m_abandonedExchanges.Add((key.Client, upload)); }
+        if (upload.Settled) { ReleaseExchange(upload); }
+        else {
+            upload.Cancel();
+            m_abandonedExchanges.Add((key.Client, upload));
+        }
     }
 
     private int ExchangePacksOf(SdfWorldTables client) {
@@ -225,9 +236,11 @@ public sealed partial class SdfMeshRegionStore {
     }
 
     private void ReapExchanges() {
+        if (m_abandonedExchanges.Count == 0) { return; }
+        LandPacks();
         for (var index = m_abandonedExchanges.Count - 1; index >= 0; index--) {
             var (_, upload) = m_abandonedExchanges[index];
-            if (upload.Pack is not { IsCompleted: true }) { continue; }
+            if (!upload.Settled) { continue; }
             m_abandonedExchanges.RemoveAt(index);
             ReleaseExchange(upload);
         }
@@ -240,14 +253,14 @@ public sealed partial class SdfMeshRegionStore {
         m_abandonedExchanges.Clear();
     }
 
+    // Releases a replacement's claims and buffer once its pack has settled, or stops a pack that has not, waiting for the
+    // unit writing it at most (LandingJob.Stop), as the store goes.
     private void ReleaseExchange(LandingJob upload) {
-        try {
-            upload.Pack?.GetAwaiter().GetResult();
-        } catch (Exception error) {
-            EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[sdf.mesh-region] replacement packing failed: {error.Message}");
-        } finally {
-            ReleasePackClaims(upload);
-            ReturnLandingBuffer(upload.Buffer, used: false);
+        if (!upload.Settled) { upload.Stop(); }
+        if (upload.PackFault is { } fault) {
+            EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine($"[sdf.mesh-region] replacement packing failed: {fault.SourceException.Message}");
         }
+        ReleasePackClaims(upload);
+        ReturnLandingBuffer(upload.Buffer, used: false);
     }
 }

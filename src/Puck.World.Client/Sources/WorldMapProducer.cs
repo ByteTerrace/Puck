@@ -11,8 +11,8 @@ namespace Puck.World.Client;
 /// The <c>worldMap</c> producer: a player's minimap over the one map product (<see cref="WorldMap"/>). It derives only
 /// the ground round the map's centre (<see cref="WorldGroundHeights"/>): a window of the world's ground lattice that
 /// holds what the map shows and a tile's margin on every side, at the column edge its settings ask
-/// (<see cref="WorldMapSettings.CellOf"/>), on a few workers beside the frame, nearest the centre first, drawn again as
-/// tiles land. When the centre moves near the window's edge, a window round it takes its place, reading every tile it
+/// (<see cref="WorldMapSettings.CellOf"/>), as a background job on the presentation's pool, nearest the centre first,
+/// drawn again as tiles land. When the centre moves near the window's edge, a window round it takes its place, reading every tile it
 /// shares with the last from the process's own tiles; when the solid field changes, only the tiles whose part of it
 /// changed are derived again. A tile a player's package carries prewarmed, or an earlier run derived, is read back.
 /// Feeds that ask for the same ground drawn alike share one window, which goes with the last of them. The feed's image
@@ -25,7 +25,9 @@ namespace Puck.World.Client;
 /// window the field filled, so moving does not shift its colours.
 /// </summary>
 /// <param name="client">The presentation client whose definition, query field and bodies the map reads.</param>
-public sealed class WorldMapProducer(WorldClient client) : IWorldImageProducer {
+/// <param name="jobs">The pool the windows' ground is derived and drawn on (<see cref="WorldGroundWindow"/>), or
+/// <see langword="null"/> for the process's offline pool.</param>
+public sealed class WorldMapProducer(WorldClient client, Puck.Hosting.Jobs.JobPool? jobs = null) : IWorldImageProducer {
     // The places a player package prewarms each map's ground over: the spawn points with room to walk out.
     private const float PreparedMargin = 120f;
     // The height below which no column's search looks for ground.
@@ -117,9 +119,10 @@ public sealed class WorldMapProducer(WorldClient client) : IWorldImageProducer {
 
         lock (m_gate) {
             if (!m_windows.TryGetValue(key: key, value: out var window)) {
-                var made = new Window(key: key);
+                var made = new Window(key: key, jobs: jobs);
 
-                made.Landed = (heights, cancel) => Landed(cancel: cancel, heights: heights, window: made);
+                // Asked under the gate as a window starts: the definition and the colours' heights as they stand then.
+                made.Drawer = () => Drawer(definition: client.Definition, key: made.Key, ramp: made.Ramp);
                 window = made;
                 m_windows.Add(key: key, value: window);
             }
@@ -133,61 +136,50 @@ public sealed class WorldMapProducer(WorldClient client) : IWorldImageProducer {
         lock (m_gate) {
             if (--window.Feeds > 0) { return; }
             _ = m_windows.Remove(key: window.Key);
-            window.Map = null;
             window.Ground.Dispose();
         }
     }
     // A window's drawing round a focus; null while the client holds no field yet or before the window's first tiles
-    // land. A new field, or a focus near the window's edge, starts a window round the focus and stops the derivation of
-    // the one before (WorldGroundWindow); the map already drawn stands until the new window's first drawing. A
-    // derivation that failed is kept as the feeds' fault until the next window.
+    // land. The install point of the window's drawings: following the focus lands what its derivation drew since
+    // (WorldGroundWindow.Follow). A new field, or a focus near the window's edge, starts a window round the focus and
+    // cancels the derivation of the one before; the map already drawn stands until the new window's first drawing. A
+    // derivation that failed is kept as the feeds' fault until the next window. The first window a field fills fixes
+    // the colours' heights, once its last tile has landed and been drawn.
     private WorldMap? MapNow(Window window, Vector3 focus, out string? fault) {
         lock (m_gate) {
             if (client.StaticField is { } field) {
                 var key = window.Key;
                 // A window round the focus takes this one's place once the focus has walked half a tile.
                 var reach = new WorldGroundReach(Bottom: Bottom, Cell: key.Cell, Top: key.Top, Reach: key.Reach, Slack: ((WorldGroundHeights.TileColumns * key.Cell) / 2f));
-                var fresh = !ReferenceEquals(objA: field, objB: window.Ground.Field);
-
-                window.Definition = client.Definition;
-                if (window.Ground.Follow(field: field, focus: focus, landed: window.Landed!, reach: reach)) {
-                    window.Drawn = Stopwatch.GetTimestamp();
-                    // A new field draws its colours afresh.
-                    if (fresh) { window.Ramp = null; }
+                // A new field, which starts a window, draws its colours afresh.
+                if (!ReferenceEquals(objA: field, objB: window.Ground.Field)) { window.Ramp = null; }
+                _ = window.Ground.Follow(drawer: window.Drawer!, field: field, focus: focus, reach: reach);
+                if ((window.Ramp is null) && (window.Ground is { Drawing: not null, Heights: { Complete: true } heights })) {
+                    window.Ramp = WorldMap.RampOf(heights: heights.Heights);
                 }
             }
             fault = ((window.Ground.Fault is { } failure) ? $"the world map could not be drawn: {failure}" : null);
 
-            return window.Map;
+            return window.Ground.Drawing;
         }
     }
-    // Draws a window's ground as its tiles land, at most every RedrawInterval, and once when the last has. The first
-    // window a field fills fixes the colours' heights.
-    private void Landed(Window window, WorldGroundHeights heights, CancellationToken cancel) {
-        var grid = heights.Grid;
-        var key = window.Key;
-        var request = new WorldMapRequest(Marks: key.Marks, MaxX: (grid.MinX + (grid.Width * grid.Cell)), MaxZ: (grid.MinZ + (grid.Height * grid.Cell)), MinX: grid.MinX, MinZ: grid.MinZ, Paint: key.Paint, Scatter: false, Top: key.Top);
-        (float Low, float High)? ramp;
-        WorldDefinition? definition;
+    // What a new window's derivation draws its ground with, on the pool's worker as its tiles land: at most every
+    // RedrawInterval, and once when the last has, with the colours' heights the field fixed, or for a field's first
+    // window the heights it filled. It reads only what it was handed, never the producer's state.
+    private static Func<WorldGroundHeights, WorldMap?> Drawer(WorldDefinition definition, WindowKey key, (float Low, float High)? ramp) {
+        var drawn = Stopwatch.GetTimestamp();
 
-        if (!heights.Complete) {
-            var last = Interlocked.Read(location: ref window.Drawn);
+        return heights => {
+            if (!heights.Complete) {
+                if (Stopwatch.GetElapsedTime(startingTimestamp: drawn) < RedrawInterval) { return null; }
+                drawn = Stopwatch.GetTimestamp();
+            }
 
-            if ((Stopwatch.GetElapsedTime(startingTimestamp: last) < RedrawInterval) || (Interlocked.CompareExchange(comparand: last, location1: ref window.Drawn, value: Stopwatch.GetTimestamp()) != last)) { return; }
-        }
-        lock (m_gate) {
-            if (cancel.IsCancellationRequested) { return; }
-            if (heights.Complete) { window.Ramp ??= WorldMap.RampOf(heights: heights.Heights); }
-            ramp = window.Ramp;
-            definition = window.Definition;
-        }
-        if (definition is null) { return; }
+            var grid = heights.Grid;
+            var request = new WorldMapRequest(Marks: key.Marks, MaxX: (grid.MinX + (grid.Width * grid.Cell)), MaxZ: (grid.MinZ + (grid.Height * grid.Cell)), MinX: grid.MinX, MinZ: grid.MinZ, Paint: key.Paint, Scatter: false, Top: key.Top);
 
-        var map = WorldMap.Draw(cameras: [], definition: definition, ground: heights, ramp: ramp, request: request);
-
-        lock (m_gate) {
-            if (!cancel.IsCancellationRequested) { window.Map = map; }
-        }
+            return WorldMap.Draw(cameras: [], definition: definition, ground: heights, ramp: (heights.Complete ? (ramp ?? WorldMap.RampOf(heights: heights.Heights)) : ramp), request: request);
+        };
     }
     private static WorldMapMarks MarksOf(WorldMapSettings settings) {
         var marks = WorldMapMarks.None;
@@ -208,17 +200,13 @@ public sealed class WorldMapProducer(WorldClient client) : IWorldImageProducer {
     // and what it follows, a body (by index) or, when Body is -1, a fixed centre. And how it is drawn: its marks and
     // its paint, which compares by value, so a document installed again finds the window it had.
     private readonly record struct WindowKey(float Cell, float Top, float Reach, int Body, Vector2 Center, WorldMapMarks Marks, WorldMapPaint? Paint);
-    // One window's state: the ground window it follows and what its landings call, when its drawing was last started
-    // (a Stopwatch timestamp, exchanged between the derivation's threads), and, guarded by the producer's gate, how many
-    // feeds hold it, the definition its marks are drawn from, its latest drawing and the heights its colours run across.
-    private sealed class Window(WindowKey key) {
-        public readonly WorldGroundWindow Ground = new();
+    // One window's state: the ground window it follows, which holds its latest drawing, and what makes a new window's
+    // drawer, and, guarded by the producer's gate, how many feeds hold it and the heights its colours run across.
+    private sealed class Window(WindowKey key, Puck.Hosting.Jobs.JobPool? jobs) {
+        public readonly WorldGroundWindow Ground = new(jobs: jobs);
         public readonly WindowKey Key = key;
-        public Action<WorldGroundHeights, CancellationToken>? Landed;
-        public long Drawn;
+        public Func<Func<WorldGroundHeights, WorldMap?>>? Drawer;
         public int Feeds;
-        public WorldDefinition? Definition;
-        public WorldMap? Map;
         public (float Low, float High)? Ramp;
     }
     // One minimap: its pixels, written for every tick its source instance converts.

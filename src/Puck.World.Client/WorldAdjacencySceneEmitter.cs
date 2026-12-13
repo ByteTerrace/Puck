@@ -97,8 +97,10 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
     // so its plan's weak hold keeps it; the compositions the neighbours' delivered cases pick, made off the frame thread;
     // and the cases scratch a read fills.
     private readonly Dictionary<int, WorldPrototype>?[] m_emittedWorn;
-    private readonly WorldLookCompositions m_compositions = new();
+    private readonly WorldLookCompositions m_compositions;
     private readonly int[] m_cases = new int[WorldLookAttachments.MaxChoices];
+    // The pool the emission's derivations fork across at the frame's class, or null.
+    private readonly Puck.Hosting.Jobs.JobPool? m_jobs;
     // The motion indices that hold a seat (m_liveSlots), and the ones this frame's preparation selected, marked in
     // m_selectedMarks with the preparation's serial.
     private readonly List<int> m_liveSet = [];
@@ -158,12 +160,16 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
     /// <c>WorldAdjacencyContactField</c> reads for collision.</param>
     /// <param name="seats">The seat space the emitter takes its slots from (<see cref="Seats"/>): the one the other emitters
     /// of its composition take theirs from, or <see langword="null"/> for a space of its own.</param>
+    /// <param name="jobs">The pool the neighbours' compositions are made on (<see cref="WorldLookCompositions"/>), or
+    /// <see langword="null"/> for the process's offline pool.</param>
     /// <exception cref="ArgumentNullException"><paramref name="client"/> or <paramref name="source"/> is
     /// <see langword="null"/>.</exception>
-    public WorldAdjacencySceneEmitter(WorldClient client, IWorldAdjacencySource source, SdfSlotSeats? seats = null) {
+    public WorldAdjacencySceneEmitter(WorldClient client, IWorldAdjacencySource source, SdfSlotSeats? seats = null, Puck.Hosting.Jobs.JobPool? jobs = null) {
         ArgumentNullException.ThrowIfNull(argument: client);
         ArgumentNullException.ThrowIfNull(argument: source);
 
+        m_jobs = jobs;
+        m_compositions = new WorldLookCompositions(jobs: jobs);
         m_definition = () => client.Definition;
         m_source = source;
         m_seats = (seats ?? new SdfSlotSeats());
@@ -640,7 +646,8 @@ public sealed partial class WorldAdjacencySceneEmitter : ISdfSceneEmitter, IDisp
                     palettes: m_palettes,
                     meshDraws: meshDraws,
                     meshScope: projection.Name,
-                    sharedAssets: prepared?.Assets
+                    sharedAssets: prepared?.Assets,
+                    jobs: m_jobs
                 );
                 if (prepared is not null) {
                     prepared.Assets.Emit(builder, colors, null, prepared.Picks);

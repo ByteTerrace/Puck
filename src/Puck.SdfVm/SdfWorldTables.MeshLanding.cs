@@ -12,7 +12,7 @@ public sealed partial class SdfWorldTables {
     internal const GpuStage RegionReaders = (GpuStage.ComputeShader | GpuStage.VertexShader | GpuStage.FragmentShader);
 
     // The background GPU work's client that lands the store's owed words. Every call runs on the frame thread; the
-    // jobs' words are packed on a worker ahead of the take (SdfMeshRegionStore.TryTakePackedLanding).
+    // jobs' words are packed by background jobs of the frame's pool ahead of the take (SdfMeshRegionStore.TryTakePackedLanding).
     private sealed class MeshLanding(SdfWorldTables tables) : ISdfGpuWorkClient {
         public GpuQueueCategory Category => GpuQueueCategory.Upload;
         public GpuMemoryBytes OwnedBytes => default;
@@ -32,7 +32,7 @@ public sealed partial class SdfWorldTables {
                 }
                 uploadBytes = ((int)Math.Max(val1: SdfGpuWork.UploadChunkBytes, val2: Math.Min(val1: (allowance.Seconds * SdfGpuWork.UploadCopyBytesPerSecond), val2: uploadBytes)));
             }
-            return store.TryTakePackedLanding(allowance: allowance, estimatedSeconds: out estimatedSeconds, job: out job, uploadBytes: uploadBytes, wake: current.m_gpuWork);
+            return store.TryTakePackedLanding(allowance: allowance, estimatedSeconds: out estimatedSeconds, job: out job, jobs: current.Jobs, uploadBytes: uploadBytes, wake: current.m_gpuWork);
         }
         // While a staged draw waits for its mesh (DrawsAwaitMeshes) the landing fills a hole the frame shows, so it is
         // taken under the owed allowance as the bake's lattice of a hole is.

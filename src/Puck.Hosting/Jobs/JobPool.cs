@@ -19,10 +19,11 @@ namespace Puck.Hosting.Jobs;
 /// class holds up to <see cref="ForksPerClass"/> forks across the workers at once, so the frame thread's fork and a tick
 /// thread's fork run side by side, and so does a fork opened inside another's partition (a parallel wave's tick forking its
 /// population): within a class a worker takes from the fork opened last, which is the deepest a running partition waits
-/// on. A fork whose class has every slot in flight, a fork of one partition, and every fork of a serial pool run on the
-/// calling thread in partition order. Every fork, wherever it runs, runs every partition and then rethrows the
-/// lowest-numbered failing partition's exception, so what a fork completes never depends on the worker count or on which
-/// path it took.
+/// on. A fork whose class has every slot in flight, a fork of one partition its caller drains, and every fork of a serial
+/// pool run on the calling thread in partition order; a fork of one partition its caller opens and goes on from
+/// (<see cref="Open"/>) is an offload a worker runs while the caller does other work, and a later join or poll takes it.
+/// Every fork, wherever it runs, runs every partition and then rethrows the lowest-numbered failing partition's
+/// exception, so what a fork completes never depends on the worker count or on which path it took.
 /// <para>A fork's owner waits only once every partition of its fork is taken, so every partition it waits for is
 /// running on some thread, and every partition not yet taken belongs to a fork whose owner is still taking them: a
 /// nested fork can never leave the pool waiting with work no thread will take. A fork opened inside background work runs
@@ -104,6 +105,14 @@ public sealed partial class JobPool : IDisposable, IForkPool {
         }
     }
 
+    private static readonly Lazy<JobPool> OfflinePool = new(valueFactory: static () => new JobPool(workers: new JobWorkers(requested: 0)), mode: LazyThreadSafetyMode.ExecutionAndPublication);
+
+    /// <summary>Gets the pool work runs on where no host composed one: a tool's presentation, a test's scene, a law's
+    /// build. It is sized from the machine (<see cref="JobWorkers.MachineWorkers"/>), made the first time it is asked for
+    /// and kept for the process's life; its workers are background threads that wait on its semaphore while it is idle,
+    /// so the process ends whatever they hold. A host that composes a pool hands it to its work, which then never asks
+    /// for this one.</summary>
+    public static JobPool Offline => OfflinePool.Value;
     /// <summary>Gets the worker-count setting the pool was sized from.</summary>
     public JobWorkers Workers { get; }
     /// <summary>Gets the worker threads: the most workers background work can hold at once.</summary>
@@ -219,9 +228,16 @@ public sealed partial class JobPool : IDisposable, IForkPool {
     }
 
     /// <summary>Opens a fork across the workers and returns at once, the calling thread running none of its partitions;
-    /// <see cref="Join(ref ForkOperation)"/> settles it. A fork the workers cannot take (a serial pool, one partition, every slot of its
+    /// <see cref="Join(ref ForkOperation)"/> settles it. A fork the workers cannot take (a serial pool, every slot of its
     /// class held) runs on the calling thread here, and its operation stays default, which a join answers at once. Keep
     /// the operation and all partition inputs until the join settles.</summary>
+    /// <remarks>A fork of one partition is the frame's offload: work the frame thread opens at
+    /// <see cref="JobClass.Frame"/> and joins later, a frame or more on (a bake's demand measure, a residency's pack beside
+    /// the frame's other captures). A worker takes it as it takes any foreground partition, before every background unit;
+    /// the opener goes on with work that touches nothing the partition does, asks <see cref="HasRun"/> or
+    /// <see cref="TryJoinFinished"/> without waiting, and its join takes the partition itself when no worker has, so the
+    /// frame never waits on a worker that has not started it. Its slot stays held until the join, one of its class's
+    /// <see cref="ForksPerClass"/>.</remarks>
     /// <param name="jobClass">The class the fork runs at.</param>
     /// <param name="partitions">The partition count; zero or less runs nothing.</param>
     /// <param name="body">The partitions' work.</param>
@@ -267,6 +283,12 @@ public sealed partial class JobPool : IDisposable, IForkPool {
         // own last decrement, so Done is the whole answer.
         return (slot.Done.WaitOne(millisecondsTimeout: 0) && (SettleFork(slot, ref fork) == WaitOutcome.Completed));
     }
+    /// <summary>Gets whether every partition of a fork has run, without joining it, taking a partition or waiting: a
+    /// reading of a moment, after which a join returns at once.</summary>
+    /// <param name="fork">The operation; default answers <see langword="true"/>.</param>
+    /// <returns><see langword="true"/> once no partition of the fork is untaken or running.</returns>
+    /// <exception cref="InvalidOperationException"><paramref name="fork"/> no longer owns its partitions.</exception>
+    public bool HasRun(in ForkOperation fork) => ((fork.Pool is null) || (Volatile.Read(location: ref Owned(fork: in fork).Slot.Remaining) == 0));
 
     // The class a fork opened on the calling thread runs at: inside background work, that work's class whatever is named,
     // and inside a foreground partition, the partition's class where a background class is named; as named otherwise.
@@ -292,14 +314,15 @@ public sealed partial class JobPool : IDisposable, IForkPool {
     }
 
     // Opens a fork in a slot of its class and answers the slot, or runs it inline and answers null. A fork whose owner
-    // drains it at once wakes a worker fewer, the owner taking a partition itself.
+    // drains it at once wakes a worker fewer, the owner taking a partition itself, and one of one partition it would take
+    // alone runs inline; an opened fork of one partition is an offload, which a worker takes.
     private ForkSlot? Start(JobClass jobClass, int partitions, IJobPartitions body, bool drains, ref ForkOperation fork) {
         if (partitions <= 0) {
             return null;
         }
 
         var rank = (int)jobClass;
-        var index = (Serial || (partitions == 1)) ? -1 : TryHoldSlot(rank: rank);
+        var index = (Serial || (drains && (partitions == 1))) ? -1 : TryHoldSlot(rank: rank);
 
         if (index < 0) {
             // The inline path's fault is local to this call, so a fork on a thread that found its class's slots all

@@ -144,10 +144,10 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     private DynamicTransform[]? m_repackedTransforms;
     private bool m_transformsPacked;
 
-    // The background build in flight, if any, and the components it was emitted from.
+    // The background build in flight, or landed and not yet adopted, if any, and the components it was emitted from.
     private readonly int[] m_buildingRevisions;
 
-    private Task<(SdfProgram Program, SdfProgramDelta? Delta)>? m_building;
+    private ProgramBuild? m_building;
     // Whether the build in flight was emitted with other template ranges than the held program's: the copies the packs
     // seat name their templates by the emitters' latest ranges, which the held program does not hold, so no frame is
     // filmed until the build lands (LayoutWaiting).
@@ -245,21 +245,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
 
         m_program = null;
         m_programDelta = null;
-        if (m_building is not { } building) {
-            held?.Release();
-            return;
-        }
-        m_building = null;
-        _ = building.ContinueWith(
-            continuationAction: static (finished, state) => {
-                if (finished.IsCompletedSuccessfully) { finished.Result.Program.Release(); }
-                ((SdfProgram?)state)?.Release();
-            },
-            cancellationToken: CancellationToken.None,
-            continuationOptions: TaskContinuationOptions.ExecuteSynchronously,
-            scheduler: TaskScheduler.Default,
-            state: held
-        );
+        RetireBuilds(held: held);
     }
     // Counts an adopted build against the program it replaced.
     private void CountBuild(SdfProgram built, SdfProgram? held) {
@@ -327,15 +313,18 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     /// <param name="storage">Where the programs it builds hold their words and instructions: native blocks the composition
     /// and every frame that carries one claim (<see cref="SdfProgram.Exchange"/>), freed by the last claim, which
     /// <see cref="Dispose"/> lets go of; managed arrays when <see langword="null"/>.</param>
+    /// <param name="jobs">The pool its program builds run on as background jobs of the bake's class, the host's, or
+    /// <see langword="null"/> for the process's offline pool (<see cref="Puck.Hosting.Jobs.JobPool.Offline"/>).</param>
     /// <exception cref="ArgumentNullException"><paramref name="emitters"/> or <paramref name="dresser"/> is
     /// <see langword="null"/>, or <paramref name="emitters"/> contains a <see langword="null"/> entry.</exception>
     /// <exception cref="ArgumentException">Two of <paramref name="emitters"/> take their slots from different seat
     /// spaces.</exception>
-    public SdfCompositionFrameSource(IReadOnlyList<ISdfSceneEmitter> emitters, ISdfFrameDresser dresser, SdfProgramStorage? storage = null) {
+    public SdfCompositionFrameSource(IReadOnlyList<ISdfSceneEmitter> emitters, ISdfFrameDresser dresser, SdfProgramStorage? storage = null, Puck.Hosting.Jobs.JobPool? jobs = null) {
         ArgumentNullException.ThrowIfNull(emitters);
         ArgumentNullException.ThrowIfNull(dresser);
 
         m_storage = storage;
+        m_jobs = jobs;
 
         m_emitters = [.. emitters];
         m_emitterNames = [.. m_emitters.Select(selector: static emitter => emitter.GetType().Name)];
@@ -440,20 +429,29 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     /// validating and analysing the emitted builder.</summary>
     public double BuildMilliseconds => Volatile.Read(location: ref m_buildMilliseconds);
 
-    // Takes the completed build's claim and records the inputs it was emitted from. A failed build leaves the
-    // record of the held program in place so the next capture retries. Only offline captures can wait here.
+    // Takes the landed build's claim and records the inputs it was emitted from: the install point of the composition's
+    // builds, which drains their channel first, so a build that settled before the capture is adopted by it. A failed
+    // build leaves the record of the held program in place so the next capture retries, and so does one the pool dropped
+    // as it settled. Only offline captures wait here, finishing on their own thread what no unit has run of the build.
     private bool AdoptBuild(bool waitForBuild) {
-        if ((m_building is { } building) && (waitForBuild || building.IsCompleted)) {
+        LandBuilds();
+        if ((m_building is { } dropped) && !dropped.Landed && dropped.WasDropped) {
+            m_building = null;
+            dropped.Orphan(held: null);
+            return false;
+        }
+        if (waitForBuild && (m_building is { Landed: false } unfinished)) { unfinished.Finish(); }
+        if ((m_building is { } building) && building.Landed) {
             // A reader still making room for the program leaves the build standing: the frames go on carrying the held
             // program, live, until the reader takes the new one. An offline capture and the first program do not wait.
-            if (!waitForBuild && (m_program is not null) && building.IsCompletedSuccessfully &&
-                (Volatile.Read(location: ref m_admits) is { } admits) && !admits(arg: building.Result.Program)) {
+            if (!waitForBuild && (m_program is not null) && (building.Program is { } candidate) &&
+                (Volatile.Read(location: ref m_admits) is { } admits) && !admits(arg: candidate)) {
                 AdoptionWaits++;
                 return false;
             }
             m_building = null;
             var held = m_program;
-            var (built, delta) = building.GetAwaiter().GetResult();
+            var (built, delta) = building.Take();
 
             Adopt(built: built);
             ProgramEmission = m_buildingEmission;
@@ -1135,7 +1133,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     private long[] m_copyRevisions = [];
 
     // Apart from CaptureFrame, whose closure scope would otherwise cover every frame: a steady frame starts no build.
-    private void StartBuild(SdfProgramSegments.Composition composition) {
+    private void StartBuild(SdfProgramSegments.Composition composition, bool finishHere) {
         var builder = m_builder;
         var held = m_program;
         // The delta that led to the held program, which the build's delta follows (SdfProgramDelta.TryRunsFrom).
@@ -1158,35 +1156,18 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
             m_transforms.AsSpan().CopyTo(destination: emittedUnder);
         }
 
-        // Only this worker packs a composition's program. Captures adopt completed builds and read published words.
-        // The worker holds the maker's claim until packing, delta creation and the observer all succeed. The builder is
-        // cleared once the build ends, as it is again before the next links into it: a built program owns its snapshot,
-        // and a builder the composition keeps for its whole life would otherwise hold the last emission's materials,
-        // paths and side tables between builds, keeping them alive into the oldest generation.
-        m_building = Task.Run(function: () => {
-            var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        // Only this build packs a composition's program, as a job of the bake's class on the composition's pool, its
+        // observer's plan ahead of the residency's bake among its steps (ProgramBuild). Captures adopt landed builds and
+        // read published words. The build holds the maker's claim until packing, delta creation and the observer all
+        // succeed. An offline capture builds on its own thread rather than wait for a worker.
+        var build = new ProgramBuild(after: after, builder: builder, composition: composition, emittedUnder: emittedUnder, held: held, heldComposition: heldComposition, observer: observer, source: this);
 
-            try {
-                composition.Link(builder: builder);
-                var built = builder.Build(replaces: held, storage: m_storage);
-
-                try {
-                    built.Pack();
-                    built.ValidateIsa();
-                    Volatile.Write(location: ref m_buildMilliseconds, value: System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: started).TotalMilliseconds);
-                    var delta = (((held is null) || ReferenceEquals(objA: held, objB: built)) ? null : ((SdfProgramDelta?)SdfProgramDelta.Between(after: after, changes: ((heldComposition is null) ? null : composition.ChangesFrom(from: heldComposition, fromProgram: held, program: built)), from: held, to: built)));
-
-                    // A program sharing the held field already has the plans the observer made for it.
-                    if (!built.SharesField(other: held)) { observer?.Invoke(arg1: built, arg2: emittedUnder, arg3: delta); }
-                    return (built, delta);
-                } catch {
-                    built.Release();
-                    throw;
-                }
-            } finally {
-                builder.Clear();
-            }
-        });
+        m_building = build;
+        if (finishHere) {
+            build.Finish();
+        } else {
+            Submit(build: build);
+        }
     }
 
     /// <inheritdoc/>
@@ -1324,7 +1305,7 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
                 m_buildingEmission = ++Emissions;
                 m_buildingComposition = composition;
                 m_emittedIncidental = IncidentalOf(composition: composition);
-                StartBuild(composition: composition);
+                StartBuild(composition: composition, finishHere: waitForBuild);
                 if (waitForBuild) {
                     rebuilt |= AdoptBuild(waitForBuild: true);
                     fits = true;

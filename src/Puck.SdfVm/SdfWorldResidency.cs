@@ -3,8 +3,8 @@ using Puck.Abstractions;
 using Puck.Abstractions.Collections;
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
+using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Presentation;
-using Puck.Abstractions.Waiting;
 using Puck.Assets;
 using Puck.Hosting;
 using Puck.Hosting.Jobs;
@@ -612,7 +612,6 @@ public sealed partial class SdfWorldResidency : IDisposable {
             m_deviceContext = null;
         } else {
             m_meshDresser.Dispose();
-            m_packLane?.Dispose();
             MeshPathBake.Retire();
             m_ownedLibrary?.Dispose();
             // Its frames' claims on their programs go last, after every holder that reads them through a frame.
@@ -878,57 +877,69 @@ public sealed partial class SdfWorldResidency : IDisposable {
         RunPackHeld();
     }
 
-    // The pack run beside the frame thread (PackAhead), on the residency's own lane, until a door joins it (JoinPack).
+    // The pack run beside the frame thread (PackAhead), as an offload of the pool at the frame's class (a fork of one
+    // partition, JobPool.Open), until a door joins it (JoinPack).
     //
-    // Invariant: while the pack runs on the lane, the frame thread changes nothing the pack reads or writes of this
+    // Invariant: while the pack runs on its offload, the frame thread changes nothing the pack reads or writes of this
     // residency. The pack keeps to the residency (the RunPack invariant above), so the frame thread can go on with other
     // residencies' captures; every member of this residency that steps its frame or reads what the pack writes joins
-    // the lane first: BeginFrame, Upkeep, Prepare (and through it Stage, BeginStage and SdfWorldPasses.IsUnchanged), RunPack, EndPack,
+    // the offload first: BeginFrame, Upkeep, Prepare (and through it Stage, BeginStage and SdfWorldPasses.IsUnchanged), RunPack, EndPack,
     // Park and the release of the device objects. Frame and Tables stand while the pack runs: BeginPack set both, and
     // the pack replaces neither. Nothing checks a new member that reads pack state without joining; review holds that.
-    private JobLane? m_packLane;
+    private JobPool? m_packPool;
+    private JobPool.ForkOperation m_packFork;
     private PackAheadUnit? m_packAheadUnit;
     private bool m_packPosted;
-    // Whether the calling thread runs a residency's pack on its lane, where the frame's submission is refused as it is in
-    // a partition (SubmitOnce).
+    // Whether the calling thread runs a residency's pack ahead, where the frame's submission is refused as it is in any
+    // partition (SubmitOnce) and the pack's own doors join nothing.
     [ThreadStatic] private static bool PackingAhead;
 
-    private static readonly WaitReason PackWait = new(Subsystem: "sdf.residency", WaitsFor: "the pack run beside the frame");
-
-    private sealed class PackAheadUnit(SdfWorldResidency owner) : IJobLaneUnit {
-        public void Run() {
+    private sealed class PackAheadUnit(SdfWorldResidency owner) : Puck.Abstractions.Jobs.IJobPartitions {
+        public void Run(int partition) {
             PackingAhead = true;
             try { owner.RunPackHeld(); } finally { PackingAhead = false; }
         }
     }
 
-    /// <summary>Hands the frame's pack, once <see cref="BeginPack"/> left it, to the residency's own lane, where it runs
-    /// beside the frame thread until a door of the residency joins it; the frame thread goes on meanwhile with work that
-    /// touches no state of this residency (other residencies' captures). A frame whose pack keeps to the frame thread
-    /// (<see cref="PacksBeside"/>) is left to <see cref="RunPack"/>.</summary>
-    /// <returns><see langword="true"/> when the pack was handed to the lane.</returns>
-    internal bool PackAhead() {
-        if (m_packPosted || !PacksBeside) { return false; }
-        m_packLane ??= new JobLane(name: ("Puck pack: " + Name), threadClass: JobPool.WorkerClass);
-        m_packLane.Post(unit: (m_packAheadUnit ??= new PackAheadUnit(owner: this)));
+    /// <summary>Hands the frame's pack, once <see cref="BeginPack"/> left it, to a worker of the frame's pool as an
+    /// offload at the frame's class, where it runs beside the frame thread until a door of the residency joins it; the
+    /// frame thread goes on meanwhile with work that touches no state of this residency (other residencies' captures). A
+    /// frame whose pack keeps to the frame thread (<see cref="PacksBeside"/>) is left to <see cref="RunPack"/>, and so is
+    /// every pack where the pool is serial.</summary>
+    /// <param name="jobs">The frame's pool, the one <see cref="BeginPack"/> was given.</param>
+    /// <returns><see langword="true"/> when the pack was handed to the pool.</returns>
+    internal bool PackAhead(JobPool jobs) {
+        ArgumentNullException.ThrowIfNull(argument: jobs);
+        if (m_packPosted || !PacksBeside || jobs.Serial) { return false; }
+        m_packPool = jobs;
         m_packPosted = true;
+        try {
+            jobs.Open(body: (m_packAheadUnit ??= new PackAheadUnit(owner: this)), fork: ref m_packFork, jobClass: JobClass.Frame, partitions: 1);
+        } catch {
+            // A pack run here (every frame fork's slot held) that threw is joined at once: the throw reaches the caller.
+            m_packPosted = false;
+            m_packFork = default;
+            throw;
+        }
         SdfCaptureWork.ProcessWork.Count(kind: SdfCaptureWork.PackedAhead);
         return true;
     }
-    // Waits for the pack PackAhead posted, if any, and takes it: what it wrote may be read, and what it read may change,
-    // once this returns. Rethrows what the pack threw. The frame thread's door; the lane's own thread never joins itself.
+    // Joins the pack PackAhead posted, if any, and takes it: what it wrote may be read, and what it read may change, once
+    // this returns; a pack no worker has started runs here. Rethrows what the pack threw. The frame thread's door; the
+    // pack's own partition never joins itself.
     private void JoinPack() {
         if (!m_packPosted || PackingAhead) { return; }
 
-        var lane = m_packLane!;
+        var pool = m_packPool!;
 
-        if (!lane.Ready) { SdfCaptureWork.ProcessWork.Count(kind: SdfCaptureWork.PackAheadWaits); }
+        if (!pool.HasRun(fork: in m_packFork)) { SdfCaptureWork.ProcessWork.Count(kind: SdfCaptureWork.PackAheadWaits); }
         // The pack works on this residency's state, so the door returns only once it has finished. A pack that threw is
-        // collected too: the lane is free, and the throw reaches the caller.
+        // joined too, and the throw reaches the caller.
         try {
-            lane.Collect(reason: in PackWait);
+            pool.Join(fork: ref m_packFork);
         } finally {
-            if (!lane.InFlight) { m_packPosted = false; }
+            m_packPosted = false;
+            m_packFork = default;
         }
     }
     private bool m_packExchanged;

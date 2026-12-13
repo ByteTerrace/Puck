@@ -355,6 +355,7 @@ public sealed partial class WorldScreenBinder {
         entry.Scene = scene;
         entry.Source = new SdfCompositionFrameSource(dresser: scene,
             emitters: entry.Far is { } far ? [new WorldFarProductEmitter(product: far)] : [emitter],
+            jobs: m_stamps.Jobs,
             storage: SdfCompositionFrameSource.ProcessStorage);
     }
 

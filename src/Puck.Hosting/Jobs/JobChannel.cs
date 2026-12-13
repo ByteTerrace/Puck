@@ -127,7 +127,7 @@ public sealed class JobChannel<TJob> : JobChannel where TJob : BackgroundJob {
     }
     /// <summary>Hands the channel's reading on: the next thread that reads it becomes its one reader. For a consumer whose
     /// install point runs on one thread at a time but not always the same one (a residency's preparation, which runs on the
-    /// frame thread or on its own lane beside it while the frame thread touches none of its state): it releases the reader
+    /// frame thread or as the frame's offload on a worker beside it while the frame thread touches none of its state): it releases the reader
     /// as each drain ends, so a read on two threads at once is still refused.</summary>
     /// <exception cref="InvalidOperationException">A thread other than the channel's reader releases it.</exception>
     public void ReleaseReader() {

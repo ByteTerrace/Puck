@@ -459,7 +459,7 @@ subset for a different reader. All of them share the emitters.
 |---|---|
 | The authority's contact field (`WorldSolidField`) | Solid placements with their margin and field-backed jitter fields, screens widened by the margin, gated solids included; scatter, dealt templates and moving rows left out |
 | The placement ground (`WorldPlacementStamp.GroundOf`) | The contact shapes of one row's targets, with their margin |
-| The query field (`WorldPresentationField.BuildParts`) | What the frame draws (`WorldPlacementStamper.EmitStatic`), ungated solids only, screens without door glass, no margin |
+| The query field (`WorldPresentationField.Rebuild`) | What the frame draws (`WorldPlacementStamper.EmitStatic`), ungated solids only, screens without door glass, no margin |
 | Relief colliders (`WorldColliderSet`) | One relieved creation's own field |
 
 A camera stops at what is drawn and a body at contact shapes, so neither field

@@ -6,11 +6,9 @@ namespace Puck.SdfVm;
 
 public sealed partial class SdfMeshIrradiance {
     // The pool the volume's CPU work runs on: the host's (Jobs, which a residency hands over with its tables, SdfWorldTables.Jobs),
-    // or, for an offline caller that hands none, one pool for every such volume of the process, made the first time one is
-    // needed and sized from the machine (JobWorkers.MachineWorkers). A World host always hands its own, so it never makes
-    // the offline one.
+    // or, for an offline caller that hands none, the process's one offline pool (JobPool.Offline), which the bake and the
+    // presentation share. A World host always hands its own, so it never makes the offline one.
     private JobPool? m_jobs;
-    private static readonly Lazy<JobPool> OfflinePool = new(valueFactory: static () => new JobPool(workers: new JobWorkers(requested: 0)), mode: LazyThreadSafetyMode.ExecutionAndPublication);
 
     /// <summary>Gets or sets the job pool the volume's CPU work runs on: its scene builds, its volume's preparation, its
     /// trace run, and the parallel parts of its placement, selection and relight (<see cref="JobClass.Lighting"/>, or
@@ -22,7 +20,7 @@ public sealed partial class SdfMeshIrradiance {
     }
 
     // The pool the volume's work runs on now.
-    private JobPool Pool => (Jobs ?? OfflinePool.Value);
+    private JobPool Pool => (Jobs ?? JobPool.Offline);
     // The fork of the volume's parallel parts at a class: a pool unit's at Lighting, a lighting-converged frame's own work
     // at Frame.
     private ForkTarget ForkAt(JobClass jobClass) => new(Class: jobClass, Pool: Pool);

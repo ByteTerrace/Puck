@@ -145,8 +145,10 @@ public sealed partial class SdfWorldTables {
     private int m_judgementCount;
     private SlotJudges? m_slotJudges;
 
-    /// <summary>Gets or sets the pool the tables' pack forks its slot judgements across, or <see langword="null"/> to
-    /// judge them on the packing thread. The residency sets it as it begins a pack (<see cref="SdfWorldResidency"/>).</summary>
+    /// <summary>Gets or sets the frame's pool: the one the tables' pack forks its slot judgements across, and the one the
+    /// mesh region's packs run on once the tables start one (<see cref="SdfMeshRegionStore"/>); <see langword="null"/> to
+    /// judge on the packing thread and pack on the process's offline pool. The residency sets it as it begins a pack
+    /// (<see cref="SdfWorldResidency"/>).</summary>
     internal Puck.Hosting.Jobs.JobPool? Jobs { get; set; }
 
     // The moved slots a partition decides: enough that a fork pays for its wake, few enough that a staging of a few

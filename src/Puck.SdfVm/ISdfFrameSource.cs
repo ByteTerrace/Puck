@@ -39,7 +39,8 @@ public interface ISdfFrameSource {
     void PresentHeldFrame() { }
     /// <summary>Hands the source what to call with each program a background build of its finishes, the dynamic
     /// transforms it was emitted under and the delta from the program built before it (<see cref="SdfFrame.ProgramDelta"/>,
-    /// <see langword="null"/> for none), on the build's thread, before any frame carries it: a residency plans its mesh
+    /// <see langword="null"/> for none), as the build's last step (a unit of its job on the pool, or an offline capture's
+    /// own thread), before any frame carries it: a residency plans its mesh
     /// bake there (<see cref="SdfMeshPathBake.PlanAhead"/>). A later call replaces the earlier. The default
     /// implementation, for a source that builds nothing in the background, ignores it.</summary>
     /// <param name="built">The callback; the transforms it is handed are the source's to write again once it returns.</param>

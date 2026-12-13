@@ -2,7 +2,6 @@ using System.CommandLine;
 using System.Globalization;
 using System.Numerics;
 
-using Puck.Abstractions.Waiting;
 using Puck.Cli.Motion;
 using Puck.SignedDistance.Queries;
 using Puck.World;
@@ -70,7 +69,7 @@ public static class MapCommand {
             extent = (values[0], values[1], values[2], values[3]);
         }
 
-        if (WorldPresentationField.Of(definition: definition, wait: WaitDeadline.In(budget: TimeSpan.FromMinutes(minutes: 10))) is not { } queryField) {
+        if (WorldPresentationField.Of(definition: definition) is not { } queryField) {
             Console.Error.WriteLine(value: $"map: '{fullPath}' built no presentation query field.");
             return 1;
         }

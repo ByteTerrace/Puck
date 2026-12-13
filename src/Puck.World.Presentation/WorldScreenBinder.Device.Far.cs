@@ -61,9 +61,15 @@ public sealed partial class WorldScreenBinder {
 
     private readonly Dictionary<string, FarProductState> m_farProducts = new(comparer: StringComparer.Ordinal);
     private readonly List<SdfFarProduct> m_retiredFarProducts = [];
-    // Count detached work until it exits, so rapid changes of destination cannot queue a history of jobs.
+    // Count detached work until it exits, so rapid changes of destination cannot queue a history of jobs: the store's
+    // reads, I/O on the runtime's pool, and the builds, background jobs of the bake's class on the presentation's pool
+    // whose channel the reconcile drains (PublishFarProducts).
     private const int FarOperations = 2;
     private readonly List<Task> m_farOperations = new(capacity: FarOperations);
+    private WorldClientJobs<FarBuild>? m_farBuildJobs;
+    private WorldClientJobs<FarBuild> FarBuildJobs => (m_farBuildJobs ??= new(discard: static build => build.Drop(), jobClass: Puck.Abstractions.Jobs.JobClass.Bake, kind: "world-far-product", pool: m_stamps.Jobs));
+    // The reads and builds in flight, which FarOperations bounds.
+    private int FarOperationsInFlight => (m_farOperations.Count + (m_farBuildJobs?.InFlight ?? 0));
     // Moves whenever any product installs or the store misses one, so a root planned before it replans once
     // (InfinityInputsMoved).
     private long m_farVersion;
@@ -158,6 +164,8 @@ public sealed partial class WorldScreenBinder {
         if ((m_renderProbe is { } probe) && (probe.FarProducts is null)) { probe.FarProducts = DescribeFarProducts; }
         ReleaseRetiredFarProducts();
         _ = m_farOperations.RemoveAll(static task => task.IsCompleted);
+        // The builds' install point: a build that settled before the reconcile installs in it (InstallBuild).
+        m_farBuildJobs?.Drain(land: static result => result.Job.Land(fault: result.Fault));
         m_farWanted.Clear();
         m_farSkyFitted.Clear();
         foreach (var root in m_infinityRoots.Values) {
@@ -235,7 +243,7 @@ public sealed partial class WorldScreenBinder {
         // The product reads the residency until it is taken: one the sight judges, or one parked, is wanted meanwhile, so it
         // neither parks with its far tier unbaked nor stays parked while the product is owed.
         if (residency.Sighted || residency.IsParked) { residency.Want(consumer: instance, why: "far-product"); }
-        if (m_farOperations.Count >= FarOperations || residency.Frame is not { } frame) { return; }
+        if ((FarOperationsInFlight >= FarOperations) || residency.Frame is not { } frame) { return; }
         var bake = residency.MeshPathBake;
         if (currentIdentity is { } current && bake.Identity.Value != current) { return; }
         var readiness = bake.FarReadiness();
@@ -255,15 +263,15 @@ public sealed partial class WorldScreenBinder {
         var identity = bake.Identity.Value;
 
         state.BuildingRevision = sourceMirror.Document.Version;
-        state.Building = Task.Run(function: () => SdfFarProduct.Build(identity: identity, inputs: inputs, library: library));
-        m_farOperations.Add(item: state.Building);
+        state.Building = new FarBuild(identity: identity, inputs: inputs, library: library);
+        FarBuildJobs.Submit(job: state.Building);
         m_farBuilds++;
     }
     // Names a world's product from a frame of it and reads it from the store, on a worker: the frame of the residency the
     // product would be taken from, or, for a world no residency holds, of the state's probe, which composes the world on
     // the CPU and makes no residency. A world observed through a session that may show it nothing is not probed.
     private void ReadFarProduct(string instance, WorldObservedSession? hosted, WorldSessionMirror mirror, SdfFarProductOptions options, SdfWorldResidency? source, FarProductState state) {
-        if (m_farOperations.Count >= FarOperations) { return; }
+        if (FarOperationsInFlight >= FarOperations) { return; }
         if ((MeshLibrary is not { } library) || (m_viewPipelines is null)) {
             // Nothing could be read: the version is derived, as a miss is.
             Missed(instance: instance, key: null, state: state, version: mirror.Document.Version);
@@ -280,7 +288,7 @@ public sealed partial class WorldScreenBinder {
             state.Probe ??= new FarProbe(emitter: new WorldSessionSceneEmitter(mirror: mirror, effectiveCameraName: null, domains: m_domains, jobs: m_stamps.Jobs) {
                 SkyLayers = SkyLayers,
                 Session = Settings,
-            });
+            }, jobs: m_stamps.Jobs);
             frame = state.Probe.Capture();
         }
         if ((frame is null) || (SdfFarProduct.Take(frame: frame, options: options) is not { } inputs)) { return; }
@@ -328,20 +336,21 @@ public sealed partial class WorldScreenBinder {
         Missed(instance: instance, key: null, state: state, version: state.ReadingRevision);
         return true;
     }
-    // Installs a build once it finished. Returns whether the state may go on to its next step, as InstallRead does.
+    // Installs a build once it landed (the reconcile's drain, PublishFarProducts). Returns whether the state may go on to
+    // its next step, as InstallRead does.
     private bool InstallBuild(string instance, FarProductState state) {
         if (state.Building is not { } building) { return true; }
-        if (!building.IsCompleted) { return false; }
+        if (!building.Landed) { return false; }
         state.Building = null;
-        if (building.IsCompletedSuccessfully) {
+        if (building.Failure is null) {
             state.RetrySeconds = 0;
             // The product of the version before is let go whether or not this version kept one.
             Retire(state: state);
-            if (building.Result is { } built) { Install(instance: instance, product: built, revision: state.BuildingRevision, state: state); }
-        } else if (Refused(fault: building.Exception, instance: instance, state: state)) {
+            if (building.Take() is { } built) { Install(instance: instance, product: built, revision: state.BuildingRevision, state: state); }
+        } else if (Refused(fault: building.Failure, instance: instance, state: state)) {
             return false;
-        } else if (building.Exception is { } fault) {
-            state.Fault = fault.GetBaseException().Message;
+        } else {
+            state.Fault = building.Failure.Message;
             EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.far: {instance} build failed: {state.Fault}]");
         }
         state.BuiltFor = state.BuildingRevision;
@@ -365,7 +374,7 @@ public sealed partial class WorldScreenBinder {
     }
     // Whether a read or build failed because the account had no room for it: nothing was kept, and it is asked again after
     // a wait, rather than marked answered with nothing to show.
-    private static bool Refused(AggregateException? fault, string instance, FarProductState state) {
+    private static bool Refused(Exception? fault, string instance, FarProductState state) {
         if ((fault is null) || (HostMemoryRefusedException.Of(exception: fault) is not { } refused)) { return false; }
         state.RetrySeconds = ExponentialBackoff.Next(ceiling: FarRetryCeilingSeconds, current: state.RetrySeconds, first: FarRetrySeconds);
         state.RetryAt = (Stopwatch.GetTimestamp() + (state.RetrySeconds * Stopwatch.Frequency));
@@ -401,6 +410,7 @@ public sealed partial class WorldScreenBinder {
         m_retiredFarProducts.Clear();
         m_farProducts.Clear();
         m_farOperations.Clear();
+        m_farBuildJobs?.Close();
     }
     private void ReleaseFarState(FarProductState state) {
         HoldFarTier(options: null, residency: null, state: state);
@@ -412,9 +422,7 @@ public sealed partial class WorldScreenBinder {
         _ = state.Reading?.ContinueWith(continuationAction: static read => {
             if (read.IsCompletedSuccessfully) { read.Result.Product?.Dispose(); } else { _ = read.Exception; }
         }, continuationOptions: TaskContinuationOptions.ExecuteSynchronously);
-        _ = state.Building?.ContinueWith(continuationAction: static build => {
-            if (build.IsCompletedSuccessfully) { build.Result?.Dispose(); } else { _ = build.Exception; }
-        }, continuationOptions: TaskContinuationOptions.ExecuteSynchronously);
+        state.Building?.Orphan();
         state.Reading = null;
         state.Building = null;
     }
@@ -439,10 +447,63 @@ public sealed partial class WorldScreenBinder {
     }
     // The store's answer for a version: whether it holds the product, and the product when it holds one with triangles.
     private readonly record struct FarRead(UInt128 Key, bool Held, SdfFarProduct? Product);
+    // One product's build (SdfFarProduct.Build), a background job of the bake's class: one unit, its derivation's parts
+    // forking on the pool. What it built is the job's until the reconcile installs it (Take); one the binder let go of
+    // (Orphan) disposes what it built once it lands or the pool drops it, and one the pool drops before it ran releases its
+    // inputs' claims, which a build releases whatever happens.
+    private sealed class FarBuild(SdfFarProduct.Inputs inputs, SdfMeshLibrary? library, UInt128 identity) : Puck.Hosting.Jobs.BackgroundJob {
+        private SdfFarProduct? m_result;
+        private bool m_ran;
+        private bool m_taken;
+        private bool m_orphaned;
+
+        // On the frame thread: whether the build landed, and the exception it settled with.
+        public bool Landed { get; private set; }
+        public Exception? Failure { get; private set; }
+
+        protected override Puck.Hosting.Jobs.JobStep RunUnit(Puck.Hosting.Jobs.JobUnit unit) {
+            m_ran = true;
+            m_result = SdfFarProduct.Build(identity: identity, inputs: inputs, library: library);
+            return Puck.Hosting.Jobs.JobStep.Done;
+        }
+        // The reconcile's drain: lands the build, or disposes what an orphan built.
+        public void Land(System.Runtime.ExceptionServices.ExceptionDispatchInfo? fault) {
+            if (m_orphaned) {
+                m_result?.Dispose();
+                m_result = null;
+                return;
+            }
+            Failure = fault?.SourceException;
+            Landed = true;
+        }
+        // Takes what a landed build made.
+        public SdfFarProduct? Take() {
+            m_taken = true;
+            return m_result;
+        }
+        // Lets go of the build: a landed one's product is disposed now; one in flight is cancelled and disposes what it
+        // built as it lands or is dropped.
+        public void Orphan() {
+            m_orphaned = true;
+            if (Landed) {
+                if (!m_taken) { m_result?.Dispose(); }
+                m_result = null;
+                return;
+            }
+            Cancel();
+        }
+        // The channel's discard action, every unit returned: a build that never ran releases its inputs' claims, and what
+        // one built is disposed.
+        public void Drop() {
+            if (!m_ran) { inputs.Dispose(); }
+            m_result?.Dispose();
+            m_result = null;
+        }
+    }
     // A composition of a world no residency holds, made only to name its far product: its frames are composed on the CPU
     // and drawn by nothing, so it bakes and uploads nothing.
-    private sealed class FarProbe(WorldSessionSceneEmitter emitter) : IDisposable {
-        private readonly SdfCompositionFrameSource m_source = new(dresser: emitter, emitters: [emitter], storage: SdfCompositionFrameSource.ProcessStorage);
+    private sealed class FarProbe(WorldSessionSceneEmitter emitter, Puck.Hosting.Jobs.JobPool? jobs) : IDisposable {
+        private readonly SdfCompositionFrameSource m_source = new(dresser: emitter, emitters: [emitter], jobs: jobs, storage: SdfCompositionFrameSource.ProcessStorage);
 
         // The world's frame once its program is built for its content, or null while it builds.
         public SdfFrame? Capture() {
@@ -474,7 +535,7 @@ public sealed partial class WorldScreenBinder {
         public WorldDocumentVersion BuiltFor { get; set; }
         public WorldDocumentVersion? MissedFor { get; set; }
         public Task<FarRead>? Reading { get; set; }
-        public Task<SdfFarProduct?>? Building { get; set; }
+        public FarBuild? Building { get; set; }
         public string? Fault { get; set; }
         // The wait after the account last refused a read or build, and the timestamp it ends at.
         public long RetrySeconds { get; set; }

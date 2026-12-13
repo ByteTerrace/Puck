@@ -30,6 +30,7 @@ public sealed partial class WorldScreenBinder {
         var frameSource = new SdfCompositionFrameSource(
             dresser: emitter,
             emitters: ((far is null) ? [emitter] : [new WorldFarProductEmitter(product: far)]),
+            jobs: m_stamps.Jobs,
             storage: SdfCompositionFrameSource.ProcessStorage
         );
 

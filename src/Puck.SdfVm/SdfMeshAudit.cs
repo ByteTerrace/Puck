@@ -1,5 +1,6 @@
 using System.Numerics;
 using Puck.Abstractions.Collections;
+using Puck.Abstractions.Jobs;
 using Puck.Maths;
 using Puck.SignedDistance;
 using Puck.SignedDistance.Baking;
@@ -197,6 +198,16 @@ public sealed record SdfMeshDefectTally(SdfMeshDefectClass Class, int Count, int
 /// the mesh, the fields and the options, so a later run over the same inputs prints the same report.</para>
 /// </summary>
 public static class SdfMeshAudit {
+    // The fewest items a run of the audit's parallel loops holds: each item is a few field evaluations, so a run of these
+    // pays for its partition.
+    private const int AuditRun = 32;
+
+    // Runs `body` for every index below `count`, in contiguous runs of at least `least` that fork on the job pool whose
+    // worker asks, at that work's class, or across the runtime's pool for a tool's thread (PoolFork). Each index writes only
+    // its own slot, so the result is the same however the runs fall.
+    private static void ForEach(int count, int least, Action<int> body) => _ = PoolFork.RunRanges(count: count, idle: null, least: least, body: (_, start, end) => {
+        for (var index = start; (index < end); index++) { body(obj: index); }
+    });
     /// <summary>Returns the surface a forced level draws, with only its referenced vertices: level zero names none of
     /// the vertices the coarser levels made (<see cref="SdfMeshCollapse"/>). Chunk boundaries keep their coincident
     /// positions, which the audit welds before measuring topology.</summary>
@@ -545,7 +556,7 @@ public static class SdfMeshAudit {
 
         var centroids = new Vector3[triangles];
         var sliver = new bool[triangles];
-        _ = Parallel.For(fromInclusive: 0, toExclusive: triangles, body: triangle => {
+        ForEach(count: triangles, least: AuditRun, body: triangle => {
             var (a, b, c) = SdfMeshTriangle.Corners(indices: indexMemory.Span, positions: positionMemory.Span, triangle: triangle);
             var cross = Vector3.Cross(vector1: (b - a), vector2: (c - a));
             var longest = MathF.Max(x: Vector3.DistanceSquared(value1: a, value2: b), y: MathF.Max(x: Vector3.DistanceSquared(value1: b, value2: c), y: Vector3.DistanceSquared(value1: c, value2: a)));
@@ -775,7 +786,7 @@ public static class SdfMeshAudit {
     private static float[] Distances(int count, SdfFieldEvaluator field, Func<int, Vector3> point) {
         var errors = new float[count];
 
-        _ = Parallel.For(fromInclusive: 0, toExclusive: count, body: at => errors[at] = MathF.Abs(x: Distance(field: field, point: point(arg: at))));
+        ForEach(count: count, least: AuditRun, body: at => errors[at] = MathF.Abs(x: Distance(field: field, point: point(arg: at))));
         return errors;
     }
 
@@ -826,7 +837,7 @@ public static class SdfMeshAudit {
         for (var vertex = 0; (vertex < positions.Length); vertex++) {
             smooth[vertex] = ((welded.Span[vertex] == vertex) && !creased[vertex] && (Unit(normal: normals[vertex]) != Vector3.Zero));
         }
-        _ = Parallel.For(fromInclusive: 0, toExclusive: positions.Length, body: vertex => {
+        ForEach(count: positions.Length, least: AuditRun, body: vertex => {
             if (smooth[vertex]) { slopes[vertex] = Slope(field: field, point: positionMemory.Span[vertex], step: step); }
         });
         for (var vertex = 0; (vertex < positions.Length); vertex++) {
@@ -955,7 +966,7 @@ public static class SdfMeshAudit {
         Vector3 PointAt(int x, int y, int z) => (low + (new Vector3(x: x, y: y, z: z) * spacing));
         int At(int x, int y, int z) => ((((z * dims.Y) + y) * dims.X) + x);
 
-        _ = Parallel.For(fromInclusive: 0, toExclusive: dims.Z, body: z => {
+        ForEach(count: dims.Z, least: 1, body: z => {
             for (var y = 0; (y < dims.Y); y++) {
                 for (var x = 0; (x < dims.X); x++) {
                     values[At(x: x, y: y, z: z)] = Distance(field: field, point: PointAt(x: x, y: y, z: z));
@@ -1134,7 +1145,7 @@ public static class SdfMeshAudit {
         // and then the points' run in parallel, each into its own slot, and the tally is taken after in point order.
         var candidatesOf = new int[occupied.Count][];
 
-        _ = Parallel.For(0, occupied.Count, at => {
+        ForEach(count: occupied.Count, least: 1, body: at => {
             var key = occupied[at];
             var low = new Vector3(key.X, key.Y, key.Z) * side;
             // Pad the bucket for float indexing and the evaluator's point quantization.
@@ -1148,7 +1159,7 @@ public static class SdfMeshAudit {
 
         var loosest = new int[points.Count];
 
-        _ = Parallel.For(0, points.Count, at => {
+        ForEach(count: points.Count, least: 1, body: at => {
             var point = points[at];
             var best = -1;
             var slope = float.PositiveInfinity;
