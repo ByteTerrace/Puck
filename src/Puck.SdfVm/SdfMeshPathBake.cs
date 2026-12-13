@@ -3339,11 +3339,17 @@ public sealed partial class SdfMeshPathBake {
         }
         emptied?.Dispose();
         if (!refines) { return; }
-        // Count the fine samples inside the first reservation before requesting their storage.
+        ResumeRefinement(final: final, group: group, planned: planned);
+    }
+    // A resume point after a final lattice's last slab is answered: its refinement's plan, a sampled lattice over the
+    // whole band and the cells it refines, runs in a unit of its own once the answer's unit has held its worker for the
+    // pool's bound. The fine samples are counted inside the first reservation before their storage is asked for. What it
+    // carries is the group's own final lattice, which the group's release lets go of.
+    private void ResumeRefinement(Group group, FinalLattice final, bool planned) => Resume(next: () => {
         if (!planned) { PlanRefinement(group: group, final: final); }
         Refinement.Enqueue(this, group, final, PeakOf(final),
             static (bake, group, final) => bake.Prepare(group, final));
-    }
+    });
     // Builds a group's sampled lattice from its final lattice and chooses the cells it refines (SdfSampledLattice.Plan),
     // recording how many fine samples the choice measures at most (FinalLattice.PlannedFine) or why the lattice was
     // refused, and narrows the group's reservation to what it now holds: the trials of the choice are gone, and the
@@ -3851,7 +3857,7 @@ public sealed partial class SdfMeshPathBake {
     // until the gate publishes the round's first chunk.
     private void StartRound(Group group, int points, BakeGate gate) {
         if (points == 0) {
-            Build(group: group);
+            ResumeBuild(group: group);
             return;
         }
         group.PointMaterials.Resize(points, clear: false, preserve: false);
@@ -4007,12 +4013,34 @@ public sealed partial class SdfMeshPathBake {
             mesh = mesh with { BakeCell = group.DiagnosticCell };
             KeepCheckpoint(group, mesh, simplified: false);
         }
-        Land(group: group, mesh: mesh);
+        ResumeLand(group: group, mesh: mesh);
     }
+
+    // The resume points of a group's landing (Resume), each its own method so a stage passing it allocates the closure
+    // only there: a split stage that meshes the group at once, or an advance past its last round, runs the material cut's
+    // build, the merge of the cut mesh, its levels and its publication into the library one after another, each tens of
+    // milliseconds on a large mesh, so each starts a unit of its own once the stage's unit has held its worker for the
+    // pool's bound. What each carries is the group's state or a mesh no claim holds yet, which the group's release lets go
+    // of as it does a stage's, so none releases anything should the pool drop it.
+    private void ResumeBuild(Group group) => Resume(next: () => Build(group: group));
+    private void ResumeLand(Group group, SdfMesh? mesh) => Resume(next: () => Land(group: group, mesh: mesh));
+    private void ResumeCollapse(Group group, SdfMesh whole, int contoured) => Resume(next: () => {
+        var started = SdfMeshBakeReport.StageStart.Now();
+
+        Landed(contoured: contoured, group: group, mesh: SimplificationStage.Collapse(whole, group.Glass, group.Geometry.ContainsGlyph, group.Memory, group.Allocator, Library.SurfaceOnly), started: started);
+    });
+    private void ResumeLevel(Group group, SdfMeshChunks.Pieces pieces, int contoured) => Resume(next: () => {
+        var started = SdfMeshBakeReport.StageStart.Now();
+
+        SimplificationStage.Level(pieces, part: 0, group.Geometry.ContainsGlyph, group.Memory, group.Allocator);
+        Landed(contoured: contoured, group: group, mesh: SimplificationStage.Join(pieces), started: started);
+    });
+    private void ResumePublish(Group group, SdfMesh mesh, int merged) => Resume(next: () => PublishMesh(group: group, mesh: mesh, merged: merged));
     // Lands a group's finished mesh, its coplanar triangles merged into the polygons they tile (SdfMeshPlanarMerge) and its
     // coarser levels collapsed from those (SdfMeshCollapse): in the library, which keeps it for another program or
     // residency and its store, and as the group's drawn mesh. A mesh cut into several pieces (SdfMeshChunks.Split) levels
-    // each piece as a pool stage of its own (LandPieces); any other is simplified here, on this worker.
+    // each piece as a pool stage of its own (LandPieces); any other is simplified here, on this worker, its levels from a
+    // resume point after the merge (ResumeCollapse, ResumeLevel).
     private void Land(Group group, SdfMesh? mesh) {
         if (mesh is null) {
             PublishMesh(group: group, mesh: null, merged: 0);
@@ -4028,8 +4056,7 @@ public sealed partial class SdfMeshPathBake {
             var whole = SimplificationStage.Merge(mesh, group.Glass, group.Geometry.ContainsGlyph, group.Memory, group.Allocator);
 
             Account(detail: new(Count: contoured, Kept: whole.TriangleCount), group: group, since: started, stage: BakeStage.Merge);
-            started = SdfMeshBakeReport.StageStart.Now();
-            Landed(contoured: contoured, group: group, mesh: SimplificationStage.Collapse(whole, group.Glass, group.Geometry.ContainsGlyph, group.Memory, group.Allocator, Library.SurfaceOnly), started: started);
+            ResumeCollapse(contoured: contoured, group: group, whole: whole);
             return;
         }
         var merged = 0;
@@ -4037,19 +4064,17 @@ public sealed partial class SdfMeshPathBake {
         for (var part = 0; (part < pieces.Count); part++) { merged += pieces.TriangleCount(part: part); }
         Account(detail: new(Count: contoured, Kept: merged), group: group, since: started, stage: BakeStage.Merge);
         if (pieces.Count == 1) {
-            started = SdfMeshBakeReport.StageStart.Now();
-            SimplificationStage.Level(pieces, part: 0, group.Geometry.ContainsGlyph, group.Memory, group.Allocator);
-            Landed(contoured: contoured, group: group, mesh: SimplificationStage.Join(pieces), started: started);
+            ResumeLevel(contoured: contoured, group: group, pieces: pieces);
             return;
         }
         LandPieces(contoured: contoured, group: group, pieces: pieces);
     }
     // Finishes a group's landing with its simplified mesh: the collapse stage's last account, the simplified checkpoint,
-    // and the mesh published.
+    // and, from a resume point, the mesh published.
     private void Landed(Group group, SdfMesh mesh, int contoured, SdfMeshBakeReport.StageStart started) {
         Account(detail: new(Count: contoured, Kept: mesh.TriangleCount), group: group, since: started, stage: BakeStage.Collapse);
         KeepCheckpoint(group, mesh, simplified: true);
-        PublishMesh(group: group, mesh: mesh, merged: (contoured - mesh.TriangleCount));
+        ResumePublish(group: group, merged: (contoured - mesh.TriangleCount), mesh: mesh);
     }
 
     // Queues each piece of a group's mesh as a pool stage that levels it (LandPiece), largest first, which the workers take
