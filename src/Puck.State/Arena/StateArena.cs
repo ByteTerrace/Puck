@@ -23,9 +23,15 @@ namespace Puck.State;
 /// symbolic domain. Construction is a load of the section's own rows, so a value the document could not write is
 /// refused by row and cell name rather than stored where nothing can reach or re-import it. Stored values then
 /// reach the derived boards a row feeds through one internal recompute, so no path can skip either.</para>
+/// <para>Reference-free storage is native and charged to the arena account (<see cref="ArenaMemory.Account"/>): the
+/// numeric columns, the journal's record (<see cref="ArenaJournal"/>) and the scratch's unmanaged leases
+/// (<see cref="Scratch"/>). Text, audience and observation columns and the journal's overwritten references stay
+/// managed. <see cref="Dispose"/> frees the native storage at once; an arena its holder drops without disposing frees it
+/// once the collector finds the arena unreachable (<see cref="NativeStorage"/>), so a holder whose arena outlives any
+/// call it can name need not dispose it.</para>
 /// </remarks>
 [Replaceable]
-public sealed partial class StateArena {
+public sealed partial class StateArena : IDisposable {
     private StateCatalog m_catalog;
     private CellKeyTable m_keys;
 
@@ -393,10 +399,7 @@ public sealed partial class StateArena {
             time: in time
         );
 
-        arena = ((reason.Length == 0)
-            ? built
-            : null
-        );
+        arena = Built(built: built, reason: reason);
 
         return (arena is not null);
     }
@@ -436,12 +439,15 @@ public sealed partial class StateArena {
             time: in time
         );
 
-        arena = ((reason.Length == 0)
-            ? built
-            : null
-        );
+        arena = Built(built: built, reason: reason);
 
         return (arena is not null);
+    }
+    // A build the section refused is dropped here, so its native storage is freed here too.
+    private static StateArena? Built(StateArena built, string reason) {
+        if (reason.Length == 0) { return built; }
+        built.Dispose();
+        return null;
     }
     /// <summary>Measures the bounded visibility payload an arena seeded from a section retains in its immutable
     /// declaration snapshot and live cell columns, without constructing the arena.</summary>
@@ -497,8 +503,8 @@ public sealed partial class StateArena {
     public CellKeyTable Keys => m_keys;
 
     /// <summary>Gets the working storage an evaluation over this arena borrows instead of sizing a buffer from the
-    /// document on the stack.</summary>
-    public ArenaScratch Scratch { get; } = new();
+    /// document on the stack: native for every element type that holds no reference, freed with the arena.</summary>
+    public ArenaScratch Scratch { get; } = new(observer: ArenaMemory.Account);
 
     /// <summary>Gets the undo journal this arena's scopes record through.</summary>
     public ArenaJournal Journal => m_journal;
@@ -507,6 +513,14 @@ public sealed partial class StateArena {
     /// <summary>Gets the bytes reserved by the layout plus the bounded visibility and key storage the arena
     /// currently retains.</summary>
     public long Bytes => (((m_layout.Bytes + m_declarationVisibilityBytes) + m_visibilityBytes) + m_keys.Bytes);
+
+    /// <summary>Frees the arena's native storage now: its journal's record and its scratch's unmanaged leases. The arena
+    /// is unusable afterwards, and a read or write that reaches the freed storage throws; repeated calls do nothing. An
+    /// arena never disposed frees the same storage once the collector finds it unreachable.</summary>
+    public void Dispose() {
+        m_journal.Dispose();
+        Scratch.Dispose();
+    }
 
     private long KeyByteBudget() => (((ArenaCapacity.MaxBytes - m_layout.Bytes) - m_declarationVisibilityBytes) - ((m_importVisibilityBytes >= 0L) ? m_importVisibilityBytes : m_visibilityBytes));
 

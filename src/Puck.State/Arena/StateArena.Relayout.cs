@@ -64,26 +64,30 @@ public sealed partial class StateArena {
             return false;
         }
 
-        rebuilt.m_poolMutationDepth++;
-        var loaded = rebuilt.TryLoad(
-            reason: out reason,
-            rows: carried,
-            time: in time
-        );
+        // The rebuilt arena is a carrier: its columns move here (Adopt) and what is left of it, this arena's replaced
+        // columns, its journal and its scratch, is freed with it whether the relayout lands or not.
+        using (rebuilt) {
+            rebuilt.m_poolMutationDepth++;
+            var loaded = rebuilt.TryLoad(
+                reason: out reason,
+                rows: carried,
+                time: in time
+            );
 
-        rebuilt.m_poolMutationDepth--;
-        if (!loaded) {
-            return false;
-        }
-        if (!rebuilt.TryRestoreKeys(
-            names: m_keys.Names,
-            reason: out reason
-        )) {
-            return false;
-        }
+            rebuilt.m_poolMutationDepth--;
+            if (!loaded) {
+                return false;
+            }
+            if (!rebuilt.TryRestoreKeys(
+                names: m_keys.Names,
+                reason: out reason
+            )) {
+                return false;
+            }
 
-        CarryLanes(target: rebuilt);
-        Adopt(source: rebuilt);
+            CarryLanes(target: rebuilt);
+            Adopt(source: rebuilt);
+        }
         ClearUndo();
 
         reason = string.Empty;
