@@ -722,8 +722,8 @@ ordinary work.
     `WorldMachineHost.State`'s strings;
   - cold bake: stage outputs not backed by native `Products`
     (`SdfContour.SplitAtCreases`, `SdfMeshMaterialCut.Build`,
-    `SdfDualContouring.ExtractRefined`), `Merge`'s bookkeeping, and stage
-    tables still leased via `RentedScope.Rent`. Read the `done` line's
+    `SdfDualContouring.ExtractRefined`) and `Merge`'s bookkeeping; a
+    stage's `RentedScope` tables are native storage. Read the `done` line's
     `allocated:` on the next cold bake;
   - young collections: fewer young objects referenced from old containers
     (`StateCell`, `WorldStateRow`, `UpsertStateRow`, the state journal).
