@@ -143,22 +143,22 @@ template sweptVisorShapes(wearerHead) {
   for (side, isRight) in ["left", "right"] {
     shape Cylinder $"earBezel-{side}" {
       id: 410 + isRight
+      group: grpHoodShell
+      parent: "helmetShell"
+      material: matCharcoal
       position: mirrorX(isRight, [-0.204, 1.702, -0.022])
       rotation: compose(suitHalfTurn, [0, 0, suitDiagonal, suitDiagonal])
       scale [0.058, 0.018, 0.058]
       rounding: 0.005
-      material: matCharcoal
-      group: grpHoodShell
-      parent: "helmetShell"
     }
 
     shape Superellipsoid $"earCap-{side}" {
       id: 412 + isRight
-      position: mirrorX(isRight, [-0.214, 1.702, -0.022])
-      scale [0.022, 0.048, 0.048]
-      material: matPrimary
       group: grpHoodShell
       parent: "helmetShell"
+      material: matPrimary
+      position: mirrorX(isRight, [-0.214, 1.702, -0.022])
+      scale [0.022, 0.048, 0.048]
       exponent: 2.1
     }
   }
@@ -166,12 +166,12 @@ template sweptVisorShapes(wearerHead) {
   // ---- Group: grpHelmetBrow (SLEEK faired brow visor exposing bangs below & sweeping back cleanly in Side!) ----
   shape Superellipsoid "helmetBrowShell" {
     id: 440
+    group: grpHelmetBrow
+    parent: "helmetShell"
+    material: matPlainSecondary
     position: suitHeadDomeAt
     rotation: suitHalfTurn
     scale [0.203, 0.216, 0.22]
-    material: matPlainSecondary
-    group: grpHelmetBrow
-    parent: "helmetShell"
     exponent: 2.15
     piece {
       layer: 2
@@ -182,25 +182,28 @@ template sweptVisorShapes(wearerHead) {
 
   shape Prism "helmetBrowMask" {
     id: 441
+    group: grpHelmetBrow
+    parent: "helmetBrowShell"
+    material: matPlainSecondary
     position [0, 1.842, -0.118]
     rotation: rotate([0, 1, 0], 90)
     scale [0.118, 0.038, 0.222]
-    material: matPlainSecondary
-    blend: "CubicSmoothIntersection"
-    smooth: 0.01
-    group: grpHelmetBrow
-    parent: "helmetBrowShell"
     profile {
       kind: "Convex"
       cornerRadius: 0.3
       vertices [[-1, -0.35], [-0.65, 0.9], [0.15, 1], [1, 0.25], [0.65, -0.95], [-0.7, -0.95]]
     }
+    blend: "CubicSmoothIntersection"
+    smooth: 0.01
   }
 
   // ---- Group: grpHelmetCheeks (jaw-hugging downward-angled cheek guards with centered vent slot!) ----
   for (side, isRight) in ["left", "right"] {
     shape Prism $"cheekGuard-{side}" {
       id: 450 + isRight
+      group: grpHelmetCheeks
+      parent: "helmetShell"
+      material: matPlainSecondary
       position: mirrorX(isRight, [-0.142, 1.648, -0.094])
       rotation: compose(
         suitHalfTurn,
@@ -209,20 +212,17 @@ template sweptVisorShapes(wearerHead) {
         rotate([1, 0, 0], 8)
       )
       scale [0.088, 0.044, 0.032]
-      material: matPlainSecondary
-      group: grpHelmetCheeks
-      parent: "helmetShell"
-      piece {
-        layer: 2
-        lane: suitDamageLane
-        at: 4
-      }
       profile {
         kind: "Convex"
         vertices [[-1, -0.75], [-0.95, 0.82], [0.88, 1], [1, -0.65]]
         cornerRadius: 0.25
       }
       rounding: 0.012
+      piece {
+        layer: 2
+        lane: suitDamageLane
+        at: 4
+      }
     }
   }
 }

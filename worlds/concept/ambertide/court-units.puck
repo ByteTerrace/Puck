@@ -402,8 +402,8 @@ let tideUnitSides = [
 // it in the air. A filled ring, not a torus: a round tube asks the bake for samples a few millimetres apart.
 template tideUnitPickRing(radius, rest = 0.9, rise = 1.04) {
   shape Prism "pick-ring" {
-    material: tideUnitMark
     group: 9
+    material: tideUnitMark
     position [0, 0 - rest, 0]
     rotation: tideUnitUpright
     scale [(1.15 * radius) / 0.98, (1.15 * radius) / 0.98, 0.03]
@@ -428,26 +428,26 @@ template tideUnitPickRing(radius, rest = 0.9, rise = 1.04) {
 template tideUnitLens(name, parent, group, at, turn, radius, lamp, core = true) {
   if core {
     shape Cylinder $"{name}-core" {
-      material: tideUnitGlint
       group: group
       parent: parent
+      material: tideUnitGlint
       position: at
       rotation: turn
       scale [radius * 0.5, 0.052, radius * 0.5]
     }
   }
   shape Cylinder $"{name}-rim" {
-    material: tideUnitRecess
     group: group
     parent: parent
+    material: tideUnitRecess
     position: at
     rotation: turn
     scale [radius * 1.4, 0.03, radius * 1.4]
   }
   shape Cylinder $"{name}" {
-    material: lamp
     group: group
     parent: parent
+    material: lamp
     position: at
     rotation: turn
     scale [radius, 0.045, radius]
@@ -457,9 +457,9 @@ template tideUnitLens(name, parent, group, at, turn, radius, lamp, core = true) 
 // three swept blades.
 template tideUnitRotor(name, parent, group, at, radius, spin) {
   shape Cylinder $"{name}" {
-    material: tideUnitFrame
     group: group
     parent: parent
+    material: tideUnitFrame
     position: at
     scale [radius * 0.26, 0.03, radius * 0.26]
     swings [
@@ -468,9 +468,9 @@ template tideUnitRotor(name, parent, group, at, radius, spin) {
   }
   for (turn, i) in [0, 120, 240] {
     shape Box $"{name}-blade-{i}" {
-      material: tideUnitAccent
       group: group
       parent: $"{name}"
+      material: tideUnitAccent
       position: (at + [radius * 0.56 * cosine(turn * 1deg), 0, 0 - (radius * 0.56 * sine(turn * 1deg))])
       // Turned along its arm and a little past it, so the blades sweep.
       rotation: rotate([0, 1, 0], turn + 18)
@@ -484,9 +484,9 @@ template tideUnitRotor(name, parent, group, at, radius, spin) {
 template tideUnitSlots(name, parent, group, at, half) {
   for (lift, i) in [-1.7, 1.7] {
     shape Box $"{name}-{i}" {
-      material: tideUnitRecess
       group: group
       parent: parent
+      material: tideUnitRecess
       position: (at + [0, lift * half[1], 0])
       scale: half
       rounding: 0.008
@@ -503,8 +503,8 @@ template tideUnitLeg(side, hip, reach, size) {
   let ankle = [x + (0.02 * out), 0.24 * size, hip[2]]
   let foot = side.group + 5
   shape Sphere $"hip-{side.key}" {
-    material: tideUnitFrame
     group: side.group
+    material: tideUnitFrame
     position: hip
     scale [0.12 * size, 0.12 * size, 0.12 * size]
     swings [
@@ -512,33 +512,33 @@ template tideUnitLeg(side, hip, reach, size) {
     ]
   }
   shape Box $"piston-{side.key}" {
-    material: tideUnitSteel
     group: side.group
     parent: $"hip-{side.key}"
+    material: tideUnitSteel
     position [x, hip[1] * 0.74, hip[2]]
     scale [0.045 * size, hip[1] * 0.2, 0.045 * size]
     rounding: 0.015
   }
   shape Box $"shin-{side.key}" {
-    material: tideUnitHull
     group: side.group
     parent: $"hip-{side.key}"
+    material: tideUnitHull
     position [x + (0.02 * out), hip[1] * 0.42, hip[2]]
     scale [0.14 * size, hip[1] * 0.26, 0.16 * size]
     rounding: 0.06 * size
   }
   shape Box $"knee-{side.key}" {
-    material: tideUnitAccent
     group: side.group
     parent: $"hip-{side.key}"
+    material: tideUnitAccent
     position [x + (0.02 * out), hip[1] * 0.6, hip[2] - (0.15 * size)]
     scale [0.1 * size, hip[1] * 0.1, 0.045 * size]
     rounding: 0.03 * size
   }
   shape Box $"boot-{side.key}" {
-    material: tideUnitHull
     group: foot
     parent: $"hip-{side.key}"
+    material: tideUnitHull
     position [x + (0.02 * out), 0.13 * size, hip[2] - (0.08 * size)]
     scale [0.16 * size, 0.1 * size, 0.26 * size]
     rounding: 0.07 * size
@@ -547,17 +547,17 @@ template tideUnitLeg(side, hip, reach, size) {
     ]
   }
   shape Box $"toe-{side.key}" {
-    material: tideUnitAccent
     group: foot
     parent: $"boot-{side.key}"
+    material: tideUnitAccent
     position [x + (0.02 * out), 0.1 * size, hip[2] - (0.31 * size)]
     scale [0.13 * size, 0.07 * size, 0.07 * size]
     rounding: 0.035 * size
   }
   shape Box $"sole-{side.key}" {
-    material: tideUnitFrame
     group: foot
     parent: $"boot-{side.key}"
+    material: tideUnitFrame
     position [x + (0.02 * out), 0.03 * size, hip[2] - (0.08 * size)]
     scale [0.17 * size, 0.03 * size, 0.28 * size]
     rounding: 0.02 * size
@@ -576,8 +576,8 @@ template tideUnitLeg(side, hip, reach, size) {
 // hub, so the turning shows.
 template tideUnitAxle(key, group, z, track, radius, width) {
   shape Cylinder $"axle-{key}" {
-    material: tideUnitGunmetal
     group: group
+    material: tideUnitGunmetal
     position [0, radius, z]
     rotation: tideUnitAlongX
     scale [0.05, track, 0.05]
@@ -587,17 +587,17 @@ template tideUnitAxle(key, group, z, track, radius, width) {
   }
   for side in tideUnitSides {
     shape Cylinder $"tyre-{key}-{side.key}" {
-      material: tideUnitFrame
       group: group
       parent: $"axle-{key}"
+      material: tideUnitFrame
       position [side.sx * track, radius, z]
       rotation: tideUnitAlongX
       scale [radius, width, radius]
     }
     shape Box $"hub-{key}-{side.key}" {
-      material: tideUnitHull
       group: group
       parent: $"axle-{key}"
+      material: tideUnitHull
       position [side.sx * (track + width), radius, z]
       scale [0.02, radius * 0.62, radius * 0.2]
       rounding: 0.01
@@ -618,15 +618,15 @@ template tideUnitLancerShapes() {
     tideUnitLeg(side, [side.sx * 0.23, 0.78, 0], 0.5, 1)
   }
   shape Box "pelvis" {
-    material: tideUnitFrame
     group: 1
+    material: tideUnitFrame
     position [0, 0.84, 0]
     scale [0.2, 0.09, 0.13]
     rounding: 0.04
   }
   shape Box "torso" {
-    material: tideUnitHull
     group: 4
+    material: tideUnitHull
     position [0, 1.17, 0.01]
     scale [0.27, 0.22, 0.2]
     rounding: 0.09
@@ -638,49 +638,49 @@ template tideUnitLancerShapes() {
     ]
   }
   shape Box "waist" {
-    material: tideUnitFitting
     group: 4
     parent: "torso"
+    material: tideUnitFitting
     position [0, 0.96, 0]
     scale [0.2, 0.03, 0.15]
     rounding: 0.02
   }
   shape Box "chest" {
-    material: tideUnitAccent
     group: 4
     parent: "torso"
+    material: tideUnitAccent
     position [0, 1.2, -0.2]
     scale [0.17, 0.12, 0.035]
     rounding: 0.03
   }
   shape Box "badge" {
-    material: tideUnitMark
     group: 4
     parent: "torso"
+    material: tideUnitMark
     position [-0.07, 1.25, -0.235]
     scale [0.05, 0.035, 0.015]
     rounding: 0.01
   }
   shape Superellipsoid "head" {
-    material: tideUnitHull
     group: 4
     parent: "torso"
+    material: tideUnitHull
     position [0, 1.52, 0]
     scale [0.2, 0.16, 0.2]
     exponent: 3
   }
   shape Box "brow" {
-    material: tideUnitAccent
     group: 4
     parent: "torso"
+    material: tideUnitAccent
     position [0, 1.6, -0.1]
     scale [0.2, 0.04, 0.12]
     rounding: 0.03
   }
   shape Box "visor" {
-    material: tideUnitVisor
     group: 4
     parent: "torso"
+    material: tideUnitVisor
     position [0, 1.5, -0.18]
     scale [0.14, 0.045, 0.03]
     rounding: 0.02
@@ -688,49 +688,49 @@ template tideUnitLancerShapes() {
   for side in tideUnitSides {
     tideUnitLens($"ear-{side.key}", "torso", 4, [side.sx * 0.21, 1.51, 0.02], tideUnitAlongX, 0.065, tideUnitLamp)
     shape Box $"shoulder-{side.key}" {
-      material: tideUnitHull
       group: 4
       parent: "torso"
+      material: tideUnitHull
       position [side.sx * 0.41, 1.33, 0]
       scale [0.13, 0.1, 0.16]
       rounding: 0.06
     }
     shape Box $"shoulder-band-{side.key}" {
-      material: tideUnitAccent
       group: 4
       parent: "torso"
+      material: tideUnitAccent
       position [side.sx * 0.42, 1.26, 0]
       scale [0.135, 0.025, 0.165]
       rounding: 0.015
     }
     shape Sphere $"elbow-{side.key}" {
-      material: tideUnitFrame
       group: 4
       parent: "torso"
+      material: tideUnitFrame
       position [side.sx * 0.43, 1.12, 0]
       scale [0.075, 0.075, 0.075]
     }
     // The arm: a dark upper arm from the shoulder to the elbow, and a forearm shell from it to what the hand holds.
     shape Box $"upper-arm-{side.key}" {
-      material: tideUnitFrame
       group: 4
       parent: "torso"
+      material: tideUnitFrame
       position [side.sx * 0.43, 1.2, 0]
       scale [0.05, 0.07, 0.05]
       rounding: 0.02
     }
     shape Box $"forearm-{side.key}" {
-      material: tideUnitHull
       group: 4
       parent: "torso"
+      material: tideUnitHull
       position [side.sx * 0.455, 1.04, -0.05]
       scale [0.075, 0.065, 0.11]
       rounding: 0.035
     }
     shape Box $"pack-{side.key}" {
-      material: tideUnitArmour
       group: 4
       parent: "torso"
+      material: tideUnitArmour
       position [side.sx * 0.12, 1.2, 0.25]
       scale [0.1, 0.15, 0.07]
       rounding: 0.04
@@ -738,18 +738,18 @@ template tideUnitLancerShapes() {
     tideUnitLens($"jet-{side.key}", "torso", 4, [side.sx * 0.12, 1.03, 0.26], tideUnitLevel, 0.055, tideUnitAccentLamp)
   }
   shape Box "shield" {
-    material: tideUnitAccent
     group: 4
     parent: "torso"
+    material: tideUnitAccent
     position [-0.52, 0.98, -0.06]
     scale [0.035, 0.18, 0.15]
     rounding: 0.03
   }
   tideUnitSlots("shield-vent", "torso", 4, [-0.555, 0.98, -0.06], [0.01, 0.02, 0.08])
   shape Box "lance" {
-    material: tideUnitArmour
     group: 5
     parent: "torso"
+    material: tideUnitArmour
     position: tideUnitLancerGunAt
     scale [0.09, 0.09, 0.2]
     rounding: 0.04
@@ -758,25 +758,25 @@ template tideUnitLancerShapes() {
     ]
   }
   shape Cylinder "lance-barrel" {
-    material: tideUnitGunmetal
     group: 5
     parent: "lance"
+    material: tideUnitGunmetal
     position: (tideUnitLancerGunAt + [0, 0, -0.36])
     rotation: tideUnitAlongZ
     scale [0.045, 0.2, 0.045]
   }
   shape Cylinder "lance-muzzle" {
-    material: tideUnitMuzzle
     group: 5
     parent: "lance"
+    material: tideUnitMuzzle
     position: (tideUnitLancerGunAt + [0, 0, -0.57])
     rotation: tideUnitAlongZ
     scale [0.062, 0.03, 0.062]
   }
   shape Box "lance-sight" {
-    material: tideUnitAccent
     group: 5
     parent: "lance"
+    material: tideUnitAccent
     position: (tideUnitLancerGunAt + [0, 0.11, 0.02])
     scale [0.03, 0.025, 0.1]
     rounding: 0.01
@@ -803,8 +803,8 @@ template tideUnitFoeLancerShapes() {
     let hip = [side.sx * 0.4, 0.8, 0.06]
     let ankle = [side.sx * 0.42, 0.16, 0.1]
     shape Sphere $"hip-{side.key}" {
-      material: tideUnitFrame
       group: side.group
+      material: tideUnitFrame
       position: hip
       scale [0.1, 0.1, 0.1]
       swings [
@@ -812,31 +812,31 @@ template tideUnitFoeLancerShapes() {
       ]
     }
     shape Box $"thigh-{side.key}" {
-      material: tideUnitArmour
       group: side.group
       parent: $"hip-{side.key}"
+      material: tideUnitArmour
       position [side.sx * 0.42, 0.63, 0.14]
       rotation: rotate([1, 0, 0], 28)
       scale [0.055, 0.2, 0.07]
       rounding: 0.025
     }
     shape Prism $"greave-{side.key}" {
-      material: tideUnitHull
       group: side.group
       parent: $"hip-{side.key}"
+      material: tideUnitHull
+      position [side.sx * 0.42, 0.3, 0.1]
+      rotation: tideUnitUpright
+      scale [0.1, 0.11, 0.22]
       profile {
         kind: "Polygon"
         sides: 6
       }
       rounding: 0.02
-      position [side.sx * 0.42, 0.3, 0.1]
-      rotation: tideUnitUpright
-      scale [0.1, 0.11, 0.22]
     }
     shape Box $"foot-{side.key}" {
-      material: tideUnitAccent
       group: side.group + 5
       parent: $"hip-{side.key}"
+      material: tideUnitAccent
       position [side.sx * 0.42, 0.06, -0.02]
       scale [0.1, 0.06, 0.22]
       rounding: 0.03
@@ -855,16 +855,16 @@ template tideUnitFoeLancerShapes() {
     )
   }
   shape Prism "torso" {
-    material: tideUnitHull
     group: 4
+    material: tideUnitHull
+    position [0, 1, 0]
+    rotation: tideUnitFlatFront
+    scale [0.5, 0.5, 0.17]
     profile {
       kind: "Polygon"
       sides: 6
     }
     rounding: 0.03
-    position [0, 1, 0]
-    rotation: tideUnitFlatFront
-    scale [0.5, 0.5, 0.17]
     swings [
       swing("aim", [0, 1, 0], 1, [0, 0.9, 0]) with { wave: "linear" }
     ]
@@ -873,31 +873,31 @@ template tideUnitFoeLancerShapes() {
     ]
   }
   shape Prism "cap" {
-    material: tideUnitAccent
     group: 4
     parent: "torso"
+    material: tideUnitAccent
+    position [0, 1.19, 0]
+    rotation: tideUnitFlatFront
+    scale [0.37, 0.37, 0.035]
     profile {
       kind: "Polygon"
       sides: 6
     }
     rounding: 0.015
-    position [0, 1.19, 0]
-    rotation: tideUnitFlatFront
-    scale [0.37, 0.37, 0.035]
   }
   tideUnitLens("eye", "torso", 4, [0, 1, -0.435], tideUnitAlongZ, 0.14, tideUnitLamp)
   shape Prism "mast" {
-    material: tideUnitAccent
     group: 4
     parent: "torso"
+    material: tideUnitAccent
+    position [0.17, 1.35, 0.18]
+    rotation: tideUnitUpright
+    scale [0.05, 0.05, 0.14]
     profile {
       kind: "Polygon"
       sides: 6
     }
     rounding: 0.01
-    position [0.17, 1.35, 0.18]
-    rotation: tideUnitUpright
-    scale [0.05, 0.05, 0.14]
   }
   tideUnitLens("mast-lamp", "torso", 4, [0.17, 1.5, 0.18], tideUnitLevel, 0.04, tideUnitAccentLamp)
   for side in tideUnitSides {
@@ -905,9 +905,9 @@ template tideUnitFoeLancerShapes() {
   }
   tideUnitLens("jet", "torso", 4, [0, 1, 0.435], tideUnitAlongZ, 0.09, tideUnitAccentLamp)
   shape Box "lance" {
-    material: tideUnitArmour
     group: 5
     parent: "torso"
+    material: tideUnitArmour
     position: tideUnitFoeLancerGunAt
     scale [0.6, 0.055, 0.1]
     rounding: 0.03
@@ -917,17 +917,17 @@ template tideUnitFoeLancerShapes() {
   }
   for side in tideUnitSides {
     shape Cylinder $"barrel-{side.key}" {
-      material: tideUnitGunmetal
       group: 5
       parent: "lance"
+      material: tideUnitGunmetal
       position: (tideUnitFoeLancerGunAt + [side.sx * 0.56, 0, -0.34])
       rotation: tideUnitAlongZ
       scale [0.045, 0.32, 0.045]
     }
     shape Cylinder $"muzzle-{side.key}" {
-      material: tideUnitMuzzle
       group: 5
       parent: "lance"
+      material: tideUnitMuzzle
       position: (tideUnitFoeLancerGunAt + [side.sx * 0.56, 0, -0.68])
       rotation: tideUnitAlongZ
       scale [0.055, 0.03, 0.055]
@@ -954,15 +954,15 @@ template tideUnitBulwarkShapes() {
     tideUnitLeg(side, [side.sx * 0.5, 0.98, 0.05], 0.32, 1.45)
   }
   shape Box "pelvis" {
-    material: tideUnitFrame
     group: 1
+    material: tideUnitFrame
     position [0, 1.02, 0.05]
     scale [0.34, 0.12, 0.22]
     rounding: 0.05
   }
   shape Box "hull" {
-    material: tideUnitArmour
     group: 1
+    material: tideUnitArmour
     position [0, 1.3, 0.06]
     scale [0.5, 0.2, 0.36]
     rounding: 0.1
@@ -975,9 +975,9 @@ template tideUnitBulwarkShapes() {
   // The piles it braces on: one through each shoulder, stowed standing proud of it and driven down into the pan.
   for side in tideUnitSides {
     shape Cylinder $"pile-{side.key}" {
-      material: tideUnitSteel
       group: side.group + 8
       parent: "hull"
+      material: tideUnitSteel
       position [side.sx * 0.63, 1.52, 0.06]
       scale [0.07, 0.58, 0.07]
       slides [
@@ -985,50 +985,50 @@ template tideUnitBulwarkShapes() {
       ]
     }
     shape Cylinder $"pile-cap-{side.key}" {
-      material: tideUnitFrame
       group: side.group + 8
       parent: $"pile-{side.key}"
+      material: tideUnitFrame
       position [side.sx * 0.63, 2.12, 0.06]
       scale [0.1, 0.04, 0.1]
     }
     shape Cylinder $"pile-foot-{side.key}" {
-      material: tideUnitFrame
       group: side.group + 8
       parent: $"pile-{side.key}"
+      material: tideUnitFrame
       position [side.sx * 0.63, 0.98, 0.06]
       scale [0.11, 0.05, 0.11]
     }
   }
   shape Box "glacis" {
-    material: tideUnitHull
     group: 1
     parent: "hull"
+    material: tideUnitHull
     position [0, 1.3, -0.31]
     rotation: rotate([1, 0, 0], -14)
     scale [0.44, 0.17, 0.06]
     rounding: 0.05
   }
   shape Box "glacis-band" {
-    material: tideUnitAccent
     group: 1
     parent: "hull"
+    material: tideUnitAccent
     position [0, 1.2, -0.37]
     scale [0.36, 0.035, 0.03]
     rounding: 0.015
   }
   shape Box "slit-housing" {
-    material: tideUnitRecess
     group: 1
     parent: "hull"
+    material: tideUnitRecess
     position [0, 1.38, -0.385]
     rotation: rotate([1, 0, 0], -14)
     scale [0.29, 0.05, 0.02]
     rounding: 0.015
   }
   shape Box "slit" {
-    material: tideUnitVisor
     group: 1
     parent: "hull"
+    material: tideUnitVisor
     position [0, 1.38, -0.398]
     rotation: rotate([1, 0, 0], -14)
     scale [0.25, 0.024, 0.02]
@@ -1037,26 +1037,26 @@ template tideUnitBulwarkShapes() {
   tideUnitLens("hull-lamp", "hull", 1, [0.31, 1.275, -0.372], tideUnitAlongZ, 0.045, tideUnitAccentLamp)
   for side in tideUnitSides {
     shape Box $"shoulder-{side.key}" {
-      material: tideUnitHull
       group: 1
       parent: "hull"
+      material: tideUnitHull
       position [side.sx * 0.63, 1.44, 0.06]
       scale [0.16, 0.17, 0.3]
       rounding: 0.08
     }
     shape Box $"shoulder-plate-{side.key}" {
-      material: tideUnitAccent
       group: 1
       parent: "hull"
+      material: tideUnitAccent
       position [side.sx * 0.66, 1.56, 0.06]
       scale [0.13, 0.06, 0.24]
       rounding: 0.035
     }
     tideUnitSlots($"shoulder-vent-{side.key}", "hull", 1, [side.sx * 0.795, 1.4, 0.06], [0.01, 0.024, 0.12])
     shape Box $"pack-{side.key}" {
-      material: tideUnitArmour
       group: 1
       parent: "hull"
+      material: tideUnitArmour
       position [side.sx * 0.2, 1.38, 0.46]
       scale [0.16, 0.17, 0.08]
       rounding: 0.05
@@ -1064,9 +1064,9 @@ template tideUnitBulwarkShapes() {
     tideUnitLens($"jet-{side.key}", "hull", 1, [side.sx * 0.2, 1.38, 0.55], tideUnitAlongZ, 0.075, tideUnitAccentLamp)
   }
   shape Cylinder "turret" {
-    material: tideUnitFrame
     group: 4
     parent: "hull"
+    material: tideUnitFrame
     position: tideUnitBulwarkTurretAt
     scale [0.3, 0.05, 0.3]
     swings [
@@ -1074,34 +1074,34 @@ template tideUnitBulwarkShapes() {
     ]
   }
   shape Box "turret-shell" {
-    material: tideUnitHull
     group: 4
     parent: "turret"
+    material: tideUnitHull
     position [0, 1.76, 0.1]
     scale [0.3, 0.15, 0.34]
     rounding: 0.09
   }
   shape Box "turret-top" {
-    material: tideUnitAccent
     group: 4
     parent: "turret"
+    material: tideUnitAccent
     position [0.05, 1.91, 0.14]
     scale [0.2, 0.035, 0.22]
     rounding: 0.03
   }
   tideUnitLens("cupola", "turret", 4, [-0.19, 1.93, 0.02], tideUnitLevel, 0.07, tideUnitLamp)
   shape Box "mantlet" {
-    material: tideUnitAccent
     group: 4
     parent: "turret"
+    material: tideUnitAccent
     position [0, 1.76, -0.25]
     scale [0.22, 0.1, 0.04]
     rounding: 0.03
   }
   shape Box "guns" {
-    material: tideUnitArmour
     group: 5
     parent: "turret"
+    material: tideUnitArmour
     position: tideUnitBulwarkGunAt
     scale [0.2, 0.075, 0.08]
     rounding: 0.03
@@ -1113,17 +1113,17 @@ template tideUnitBulwarkShapes() {
   }
   for side in tideUnitSides {
     shape Cylinder $"barrel-{side.key}" {
-      material: tideUnitGunmetal
       group: 5
       parent: "guns"
+      material: tideUnitGunmetal
       position: (tideUnitBulwarkGunAt + [side.sx * 0.1, 0, -0.36])
       rotation: tideUnitAlongZ
       scale [0.055, 0.3, 0.055]
     }
     shape Cylinder $"muzzle-{side.key}" {
-      material: tideUnitMuzzle
       group: 5
       parent: "guns"
+      material: tideUnitMuzzle
       position: (tideUnitBulwarkGunAt + [side.sx * 0.1, 0, -0.67])
       rotation: tideUnitAlongZ
       scale [0.075, 0.035, 0.075]
@@ -1149,16 +1149,16 @@ let tideUnitFoeBulwarkGunAt = [0, 1.18, -0.36]
 template tideUnitFoeBulwarkShapes() {
   tideUnitPickRing(1.2)
   shape Prism "hull" {
-    material: tideUnitArmour
     group: 1
+    material: tideUnitArmour
+    position [0, 0.6, 0]
+    rotation: tideUnitUpright
+    scale [0.86, 0.86, 0.085]
     profile {
       kind: "Polygon"
       sides: 6
     }
     rounding: 0.04
-    position [0, 0.6, 0]
-    rotation: tideUnitUpright
-    scale [0.86, 0.86, 0.085]
     slides [
       { driver: "idle", axis [0, 1, 0], amplitude: 0.035, wave: "sine" }
       // Braced, it settles onto the pan.
@@ -1177,91 +1177,91 @@ template tideUnitFoeBulwarkShapes() {
     )
   }
   shape Prism "lift-rim" {
-    material: tideUnitMark
     group: 1
     parent: "hull"
-    profile {
-      kind: "Polygon"
-      sides: 6
-    }
+    material: tideUnitMark
     position [0, 0.5, 0]
     rotation: tideUnitUpright
     scale [0.9, 0.9, 0.014]
-  }
-  // The light its lift throws on the pan: it stays on the ground while the hull rides over it.
-  shape Prism "lift-pool" {
-    material: tideUnitMark
-    group: 10
     profile {
       kind: "Polygon"
       sides: 6
     }
+  }
+  // The light its lift throws on the pan: it stays on the ground while the hull rides over it.
+  shape Prism "lift-pool" {
+    group: 10
+    material: tideUnitMark
     position [0, 0.02, 0]
     rotation: tideUnitUpright
     scale [0.9, 0.9, 0.012]
+    profile {
+      kind: "Polygon"
+      sides: 6
+    }
   }
   shape Prism "casemate" {
-    material: tideUnitHull
     group: 1
     parent: "hull"
+    material: tideUnitHull
+    position [0, 0.82, 0]
+    rotation: tideUnitUpright
+    scale [0.68, 0.68, 0.16]
     profile {
       kind: "Polygon"
       sides: 6
     }
     rounding: 0.04
-    position [0, 0.82, 0]
-    rotation: tideUnitUpright
-    scale [0.68, 0.68, 0.16]
   }
   shape Prism "deck" {
-    material: tideUnitAccent
     group: 1
     parent: "hull"
+    material: tideUnitAccent
+    position [0, 1, 0]
+    rotation: tideUnitUpright
+    scale [0.54, 0.54, 0.03]
     profile {
       kind: "Polygon"
       sides: 6
     }
     rounding: 0.015
-    position [0, 1, 0]
-    rotation: tideUnitUpright
-    scale [0.54, 0.54, 0.03]
   }
   for side in tideUnitSides {
     shape Box $"seam-{side.key}" {
-      material: tideUnitMark
       group: 1
       parent: "hull"
+      material: tideUnitMark
       position [side.sx * 0.3, 0.82, -0.6]
       rotation: rotate([0, 1, 0], side.sx * -30)
       scale [0.2, 0.02, 0.012]
     }
   }
   shape Prism "mast" {
-    material: tideUnitAccent
     group: 1
     parent: "hull"
+    material: tideUnitAccent
+    position [-0.3, 1.2, 0.42]
+    rotation: tideUnitUpright
+    scale [0.055, 0.055, 0.18]
     profile {
       kind: "Polygon"
       sides: 6
     }
     rounding: 0.01
-    position [-0.3, 1.2, 0.42]
-    rotation: tideUnitUpright
-    scale [0.055, 0.055, 0.18]
   }
   tideUnitLens("mast-lamp", "hull", 1, [-0.3, 1.39, 0.42], tideUnitLevel, 0.045, tideUnitAccentLamp)
   shape Prism "turret" {
-    material: tideUnitHull
     group: 4
     parent: "hull"
+    material: tideUnitHull
+    position: tideUnitFoeBulwarkTurretAt
+    rotation: tideUnitFlatFront
+    scale [0.38, 0.38, 0.13]
     profile {
       kind: "Polygon"
       sides: 6
     }
     rounding: 0.03
-    position: tideUnitFoeBulwarkTurretAt
-    rotation: tideUnitFlatFront
-    scale [0.38, 0.38, 0.13]
     swings [
       swing("aim", [0, 1, 0], 1, tideUnitFoeBulwarkTurretAt) with { wave: "linear" }
     ]
@@ -1272,30 +1272,30 @@ template tideUnitFoeBulwarkShapes() {
   }
   // The neck the risen turret stands on.
   shape Cylinder "turret-neck" {
-    material: tideUnitFrame
     group: 4
     parent: "turret"
+    material: tideUnitFrame
     position [0, 0.98, 0.06]
     scale [0.2, 0.12, 0.2]
   }
   shape Prism "turret-cap" {
-    material: tideUnitAccent
     group: 4
     parent: "turret"
+    material: tideUnitAccent
+    position [0, 1.29, 0.06]
+    rotation: tideUnitFlatFront
+    scale [0.25, 0.25, 0.03]
     profile {
       kind: "Polygon"
       sides: 6
     }
     rounding: 0.012
-    position [0, 1.29, 0.06]
-    rotation: tideUnitFlatFront
-    scale [0.25, 0.25, 0.03]
   }
   tideUnitLens("eye", "turret", 4, [0.17, 1.33, 0.1], tideUnitLevel, 0.07, tideUnitLamp)
   shape Box "guns" {
-    material: tideUnitArmour
     group: 5
     parent: "turret"
+    material: tideUnitArmour
     position: tideUnitFoeBulwarkGunAt
     scale [0.12, 0.1, 0.12]
     rounding: 0.03
@@ -1306,17 +1306,17 @@ template tideUnitFoeBulwarkShapes() {
     ]
   }
   shape Cylinder "barrel" {
-    material: tideUnitGunmetal
     group: 5
     parent: "guns"
+    material: tideUnitGunmetal
     position: (tideUnitFoeBulwarkGunAt + [0, 0, -0.38])
     rotation: tideUnitAlongZ
     scale [0.08, 0.3, 0.08]
   }
   shape Cylinder "muzzle" {
-    material: tideUnitMuzzle
     group: 5
     parent: "guns"
+    material: tideUnitMuzzle
     position: (tideUnitFoeBulwarkGunAt + [0, 0, -0.69])
     rotation: tideUnitAlongZ
     scale [0.11, 0.04, 0.11]
@@ -1346,8 +1346,8 @@ template tideUnitGleanerShapes() {
   tideUnitAxle("front", 2, -0.46, 0.62, tideUnitGleanerWheel, 0.15)
   tideUnitAxle("back", 3, 0.56, 0.62, tideUnitGleanerWheel, 0.15)
   shape Box "hull" {
-    material: tideUnitFrame
     group: 1
+    material: tideUnitFrame
     position [0, 0.42, 0.04]
     scale [0.46, 0.1, 0.82]
     rounding: 0.04
@@ -1355,72 +1355,72 @@ template tideUnitGleanerShapes() {
   for side in tideUnitSides {
     // The sill the fenders stand on, along each side of the chassis.
     shape Box $"sill-{side.key}" {
-      material: tideUnitArmour
       group: 1
       parent: "hull"
+      material: tideUnitArmour
       position [side.sx * 0.5, 0.57, 0.05]
       scale [0.07, 0.08, 0.84]
       rounding: 0.03
     }
     shape Box $"fender-front-{side.key}" {
-      material: tideUnitHull
       group: 1
       parent: "hull"
+      material: tideUnitHull
       position [side.sx * 0.64, 0.71, -0.46]
       scale [0.21, 0.075, 0.37]
       rounding: 0.07
     }
     shape Cylinder $"stack-{side.key}" {
-      material: tideUnitSteel
       group: 1
       parent: "hull"
+      material: tideUnitSteel
       position [side.sx * 0.3, 1.1, -0.2]
       scale [0.04, 0.16, 0.04]
     }
     shape Cylinder $"stack-cap-{side.key}" {
-      material: tideUnitFrame
       group: 1
       parent: "hull"
+      material: tideUnitFrame
       position [side.sx * 0.3, 1.25, -0.2]
       scale [0.056, 0.035, 0.056]
     }
     shape Box $"rake-arm-{side.key}" {
-      material: tideUnitHull
       group: 1
       parent: "hull"
+      material: tideUnitHull
       position [side.sx * 0.55, 0.31, -0.85]
       rotation: rotate([1, 0, 0], 20)
       scale [0.04, 0.055, 0.2]
       rounding: 0.02
     }
     shape Box $"bed-rail-{side.key}" {
-      material: tideUnitHull
       group: 1
       parent: "hull"
+      material: tideUnitHull
       position [side.sx * 0.42, 0.915, 0.32]
       scale [0.065, 0.03, 0.48]
       rounding: 0.02
     }
     shape Box $"fender-back-{side.key}" {
-      material: tideUnitHull
       group: 1
       parent: "hull"
+      material: tideUnitHull
       position [side.sx * 0.64, 0.71, 0.56]
       scale [0.21, 0.075, 0.37]
       rounding: 0.07
     }
     shape Box $"bed-wall-{side.key}" {
-      material: tideUnitArmour
       group: 1
       parent: "hull"
+      material: tideUnitArmour
       position [side.sx * 0.42, 0.72, 0.32]
       scale [0.045, 0.18, 0.44]
       rounding: 0.03
     }
     shape Box $"bed-plate-{side.key}" {
-      material: tideUnitAccent
       group: 1
       parent: "hull"
+      material: tideUnitAccent
       position [side.sx * 0.475, 0.74, 0.32]
       scale [0.02, 0.1, 0.3]
       rounding: 0.015
@@ -1430,50 +1430,50 @@ template tideUnitGleanerShapes() {
     tideUnitLens($"tail-{side.key}", "hull", 1, [side.sx * 0.3, 0.62, 0.86], tideUnitAlongZ, 0.05, tideUnitAccentLamp)
   }
   shape Box "bed-back" {
-    material: tideUnitArmour
     group: 1
     parent: "hull"
+    material: tideUnitArmour
     position [0, 0.72, 0.78]
     scale [0.46, 0.18, 0.045]
     rounding: 0.03
   }
   shape Box "bed-front" {
-    material: tideUnitArmour
     group: 1
     parent: "hull"
+    material: tideUnitArmour
     position [0, 0.72, -0.14]
     scale [0.46, 0.18, 0.045]
     rounding: 0.03
   }
   shape Box "cab" {
-    material: tideUnitHull
     group: 1
     parent: "hull"
+    material: tideUnitHull
     position [0, 0.78, -0.48]
     scale [0.36, 0.22, 0.28]
     rounding: 0.11
   }
   shape Box "brow" {
-    material: tideUnitAccent
     group: 1
     parent: "hull"
+    material: tideUnitAccent
     position [0, 0.98, -0.56]
     scale [0.37, 0.045, 0.16]
     rounding: 0.035
   }
   shape Box "visor" {
-    material: tideUnitVisor
     group: 1
     parent: "hull"
+    material: tideUnitVisor
     position [0, 0.82, -0.75]
     scale [0.26, 0.07, 0.03]
     rounding: 0.025
   }
   tideUnitLens("beacon", "hull", 1, [0.2, 1.03, -0.42], tideUnitLevel, 0.06, tideUnitMark)
   shape Box "scoop" {
-    material: tideUnitArmour
     group: 1
     parent: "hull"
+    material: tideUnitArmour
     position [0, 0.36, -0.9]
     rotation: rotate([1, 0, 0], 24)
     scale [0.52, 0.045, 0.14]
@@ -1493,8 +1493,8 @@ template tideUnitGleanerShapes() {
     )
   }
   shape Cylinder "rake" {
-    material: tideUnitSteel
     group: 5
+    material: tideUnitSteel
     position [0, 0.2, -0.98]
     rotation: tideUnitAlongX
     scale [0.09, 0.5, 0.09]
@@ -1505,21 +1505,21 @@ template tideUnitGleanerShapes() {
   // The drum's teeth: six-sided discs along it, whose corners show it turning.
   for i in range(0, 6) {
     shape Prism $"tooth-{i}" {
-      material: tideUnitFitting
       group: 5
       parent: "rake"
+      material: tideUnitFitting
+      position [(i - 2.5) * 0.17, 0.2, -0.98]
+      rotation: compose(rotate([1, 0, 0], i * 30), rotate([0, 1, 0], 90))
+      scale [0.18, 0.18, 0.022]
       profile {
         kind: "Polygon"
         sides: 6
       }
-      position [(i - 2.5) * 0.17, 0.2, -0.98]
-      rotation: compose(rotate([1, 0, 0], i * 30), rotate([0, 1, 0], 90))
-      scale [0.18, 0.18, 0.022]
     }
   }
   shape Superellipsoid "amber" {
-    material: tideUnitAmber
     group: 6
+    material: tideUnitAmber
     position: tideUnitGleanerBedAt
     scale [0.36, 0.13, 0.4]
     exponent: 2.6
@@ -1529,17 +1529,17 @@ template tideUnitGleanerShapes() {
   }
   for (shard, i) in [[-0.16, 0.2, 0.07, 0.16, 12], [0.14, 0.42, 0.06, 0.13, -15], [0.02, 0.3, 0.08, 0.2, 6]] {
     shape Prism $"shard-{i}" {
-      material: tideUnitAmber
       group: 6
       parent: "amber"
+      material: tideUnitAmber
+      position [shard[0], 0.6, shard[1]]
+      rotation: compose(rotate([0, 0, 1], shard[4]), tideUnitUpright)
+      scale [shard[2], shard[2], shard[3]]
       profile {
         kind: "Polygon"
         sides: 6
       }
       rounding: 0.01
-      position [shard[0], 0.6, shard[1]]
-      rotation: compose(rotate([0, 0, 1], shard[4]), tideUnitUpright)
-      scale [shard[2], shard[2], shard[3]]
     }
   }
 }
@@ -1575,65 +1575,65 @@ let tideUnitFoeGleanerWheel = 0.17
 template tideUnitFoeGleanerShapes() {
   tideUnitPickRing(1.2)
   shape Prism "hull" {
-    material: tideUnitHull
     group: 1
+    material: tideUnitHull
+    position [0, 0.62, 0.12]
+    // A twelfth of a turn about its length lays a flat face on top.
+    rotation: rotate([0, 0, 1], 30)
+    scale [0.42, 0.42, 0.64]
     profile {
       kind: "Polygon"
       sides: 6
     }
     rounding: 0.04
-    position [0, 0.62, 0.12]
-    // A twelfth of a turn about its length lays a flat face on top.
-    rotation: rotate([0, 0, 1], 30)
-    scale [0.42, 0.42, 0.64]
   }
   shape Prism "hatch" {
-    material: tideUnitAccent
     group: 1
     parent: "hull"
+    material: tideUnitAccent
+    position [0, 0.985, 0.2]
+    rotation: tideUnitUpright
+    scale [0.27, 0.36, 0.035]
     profile {
       kind: "Polygon"
       sides: 6
     }
     rounding: 0.012
-    position [0, 0.985, 0.2]
-    rotation: tideUnitUpright
-    scale [0.27, 0.36, 0.035]
   }
   shape Prism "hatch-well" {
-    material: tideUnitRecess
     group: 1
     parent: "hull"
+    material: tideUnitRecess
+    position [0, 0.99, 0.2]
+    rotation: tideUnitUpright
+    scale [0.2, 0.29, 0.036]
     profile {
       kind: "Polygon"
       sides: 6
     }
-    position [0, 0.99, 0.2]
-    rotation: tideUnitUpright
-    scale [0.2, 0.29, 0.036]
   }
   for side in tideUnitSides {
     // A tread pod: its track belt, cleated by its paint, with a housing plate along its flank.
     shape Box $"pod-{side.key}" {
-      material: tideUnitArmour
       group: 1
       parent: "hull"
+      material: tideUnitArmour
       position [side.sx * 0.6, 0.2, 0.04]
       scale [0.16, 0.2, 0.86]
       rounding: 0.1
     }
     shape Box $"pod-flank-{side.key}" {
-      material: tideUnitHull
       group: 1
       parent: "hull"
+      material: tideUnitHull
       position [side.sx * 0.745, 0.22, 0.04]
       scale [0.03, 0.1, 0.62]
       rounding: 0.02
     }
     shape Box $"pod-cap-{side.key}" {
-      material: tideUnitAccent
       group: 1
       parent: "hull"
+      material: tideUnitAccent
       position [side.sx * 0.6, 0.41, 0.04]
       scale [0.165, 0.035, 0.6]
       rounding: 0.02
@@ -1644,9 +1644,9 @@ template tideUnitFoeGleanerShapes() {
   tideUnitLens("eye", "hull", 1, [0, 0.76, -0.53], tideUnitAlongZ, 0.1, tideUnitLamp)
   // The keel between the pods, which carries the wheels' axles under the drum.
   shape Box "keel" {
-    material: tideUnitFrame
     group: 1
     parent: "hull"
+    material: tideUnitFrame
     position [0, 0.22, 0.04]
     scale [0.46, 0.1, 0.74]
     rounding: 0.03
@@ -1665,17 +1665,17 @@ template tideUnitFoeGleanerShapes() {
     )
   }
   shape Box "maw" {
-    material: tideUnitRecess
     group: 1
     parent: "hull"
+    material: tideUnitRecess
     position [0, 0.5, -0.525]
     scale [0.26, 0.1, 0.03]
     rounding: 0.02
   }
   shape Box "jaw" {
-    material: tideUnitAccent
     group: 1
     parent: "hull"
+    material: tideUnitAccent
     position [0, 0.38, -0.72]
     rotation: rotate([1, 0, 0], 22)
     scale [0.46, 0.035, 0.16]
@@ -1683,8 +1683,8 @@ template tideUnitFoeGleanerShapes() {
   }
   for (z, i) in [-0.52, 0.04, 0.6] {
     shape Cylinder $"axle-{i}" {
-      material: tideUnitSteel
       group: 2 + i
+      material: tideUnitSteel
       position [0, tideUnitFoeGleanerWheel, z]
       rotation: tideUnitAlongX
       scale [0.04, 0.78, 0.04]
@@ -1694,23 +1694,23 @@ template tideUnitFoeGleanerShapes() {
     }
     for side in tideUnitSides {
       shape Prism $"wheel-{i}-{side.key}" {
-        material: tideUnitFitting
         group: 2 + i
         parent: $"axle-{i}"
+        material: tideUnitFitting
+        position [side.sx * 0.78, tideUnitFoeGleanerWheel, z]
+        rotation: rotate([0, 1, 0], 90)
+        scale [tideUnitFoeGleanerWheel, tideUnitFoeGleanerWheel, 0.03]
         profile {
           kind: "Polygon"
           sides: 6
         }
         rounding: 0.012
-        position [side.sx * 0.78, tideUnitFoeGleanerWheel, z]
-        rotation: rotate([0, 1, 0], 90)
-        scale [tideUnitFoeGleanerWheel, tideUnitFoeGleanerWheel, 0.03]
       }
     }
   }
   shape Cylinder "rake" {
-    material: tideUnitSteel
     group: 5
+    material: tideUnitSteel
     position [0, 0.2, -0.86]
     rotation: tideUnitAlongX
     scale [0.07, 0.44, 0.07]
@@ -1720,9 +1720,9 @@ template tideUnitFoeGleanerShapes() {
   }
   for (turn, i) in [0, 60, 120] {
     shape Box $"tooth-{i}" {
-      material: tideUnitFitting
       group: 5
       parent: "rake"
+      material: tideUnitFitting
       position [0, 0.2, -0.86]
       rotation: rotate([1, 0, 0], turn)
       scale [0.42, 0.13, 0.016]
@@ -1730,8 +1730,8 @@ template tideUnitFoeGleanerShapes() {
     }
   }
   shape Superellipsoid "amber" {
-    material: tideUnitAmber
     group: 6
+    material: tideUnitAmber
     position: tideUnitFoeGleanerBedAt
     scale [0.17, 0.12, 0.26]
     exponent: 2.6
@@ -1741,17 +1741,17 @@ template tideUnitFoeGleanerShapes() {
   }
   for (shard, i) in [[-0.06, 0.1, 0.06, 0.14, 10], [0.06, 0.3, 0.055, 0.12, -12]] {
     shape Prism $"shard-{i}" {
-      material: tideUnitAmber
       group: 6
       parent: "amber"
+      material: tideUnitAmber
+      position [shard[0], 0.74, shard[1]]
+      rotation: compose(rotate([0, 0, 1], shard[4]), tideUnitUpright)
+      scale [shard[2], shard[2], shard[3]]
       profile {
         kind: "Polygon"
         sides: 6
       }
       rounding: 0.01
-      position [shard[0], 0.74, shard[1]]
-      rotation: compose(rotate([0, 0, 1], shard[4]), tideUnitUpright)
-      scale [shard[2], shard[2], shard[3]]
     }
   }
 }
@@ -1782,8 +1782,8 @@ template tideUnitKiteShapes() {
   // A slide moves a shape four metres at most, which is what lies between the pan under a kite and its belly.
   tideUnitPickRing(1.1, rest: 4.4, rise: 4)
   shape Superellipsoid "hull" {
-    material: tideUnitHull
     group: 1
+    material: tideUnitHull
     position [0, 0.24, -0.06]
     scale [0.25, 0.18, 0.52]
     exponent: 3
@@ -1792,26 +1792,26 @@ template tideUnitKiteShapes() {
     ]
   }
   shape Box "canopy" {
-    material: tideUnitVisor
     group: 1
     parent: "hull"
+    material: tideUnitVisor
     position [0, 0.34, -0.38]
     rotation: rotate([1, 0, 0], 20)
     scale [0.15, 0.05, 0.14]
     rounding: 0.04
   }
   shape Box "spine" {
-    material: tideUnitAccent
     group: 1
     parent: "hull"
+    material: tideUnitAccent
     position [0, 0.41, 0.06]
     scale [0.1, 0.03, 0.3]
     rounding: 0.025
   }
   shape Box "boom" {
-    material: tideUnitArmour
     group: 1
     parent: "hull"
+    material: tideUnitArmour
     position [0, 0.26, 0.62]
     scale [0.06, 0.06, 0.3]
     rounding: 0.03
@@ -1819,49 +1819,49 @@ template tideUnitKiteShapes() {
   tideUnitLens("jet", "hull", 1, [0, 0.26, 0.93], tideUnitAlongZ, 0.055, tideUnitAccentLamp)
   for side in tideUnitSides {
     shape Box $"fin-{side.key}" {
-      material: tideUnitAccent
       group: 1
       parent: "hull"
+      material: tideUnitAccent
       position [side.sx * 0.12, 0.42, 0.8]
       rotation: rotate([0, 0, 1], side.sx * -28)
       scale [0.02, 0.15, 0.12]
       rounding: 0.01
     }
     shape Box $"wing-{side.key}" {
-      material: tideUnitAccent
       group: 1
       parent: "hull"
+      material: tideUnitAccent
       position [side.sx * 0.4, 0.25, 0.02]
       scale [0.2, 0.035, 0.2]
       rounding: 0.025
     }
     shape Cylinder $"duct-{side.key}" {
-      material: tideUnitHull
       group: 1
       parent: "hull"
+      material: tideUnitHull
       position [side.sx * 0.78, 0.25, 0.02]
       scale [0.31, 0.075, 0.31]
     }
     shape Cylinder $"well-{side.key}" {
-      material: tideUnitRecess
       group: 1
       parent: "hull"
+      material: tideUnitRecess
       position [side.sx * 0.78, 0.26, 0.02]
       scale [0.24, 0.08, 0.24]
     }
     shape Cylinder $"lift-{side.key}" {
-      material: tideUnitAccentLamp
       group: 1
       parent: "hull"
+      material: tideUnitAccentLamp
       position [side.sx * 0.78, 0.17, 0.02]
       scale [0.2, 0.02, 0.2]
     }
     tideUnitRotor($"fan-{side.key}", "hull", side.group, [side.sx * 0.78, 0.35, 0.02], 0.23, side.sx)
   }
   shape Box "guns" {
-    material: tideUnitArmour
     group: 5
     parent: "hull"
+    material: tideUnitArmour
     position: tideUnitKiteGunAt
     scale [0.07, 0.05, 0.14]
     rounding: 0.025
@@ -1870,17 +1870,17 @@ template tideUnitKiteShapes() {
     ]
   }
   shape Cylinder "barrel" {
-    material: tideUnitGunmetal
     group: 5
     parent: "guns"
+    material: tideUnitGunmetal
     position: (tideUnitKiteGunAt + [0, 0, -0.22])
     rotation: tideUnitAlongZ
     scale [0.032, 0.12, 0.032]
   }
   shape Cylinder "muzzle" {
-    material: tideUnitMuzzle
     group: 5
     parent: "guns"
+    material: tideUnitMuzzle
     position: (tideUnitKiteGunAt + [0, 0, -0.35])
     rotation: tideUnitAlongZ
     scale [0.045, 0.022, 0.045]
@@ -1913,8 +1913,11 @@ let tideUnitFoeKiteFanAt = [0, 0.41, 0.42]
 template tideUnitFoeKiteShapes() {
   tideUnitPickRing(1.1, rest: 4.4, rise: 4)
   shape Prism "hull" {
-    material: tideUnitHull
     group: 1
+    material: tideUnitHull
+    position [0, 0.24, 0.02]
+    rotation: tideUnitUpright
+    scale [0.95, 0.84, 0.1]
     profile {
       kind: "Path"
       cornerRadius: 0
@@ -1925,37 +1928,34 @@ template tideUnitFoeKiteShapes() {
         ]
       }
     }
-    position [0, 0.24, 0.02]
-    rotation: tideUnitUpright
-    scale [0.95, 0.84, 0.1]
     slides [
       { driver: "idle", axis [0, 1, 0], amplitude: 0.05, wave: "sine" }
     ]
   }
   shape Prism "ridge" {
-    material: tideUnitHull
     group: 1
     parent: "hull"
+    material: tideUnitHull
+    position [0, 0.37, -0.27]
+    scale [0.16, 0.11, 0.37]
     profile {
       kind: "Polygon"
       sides: 6
     }
     rounding: 0.02
-    position [0, 0.37, -0.27]
-    scale [0.16, 0.11, 0.37]
   }
   shape Box "ridge-cap" {
-    material: tideUnitAccent
     group: 1
     parent: "hull"
+    material: tideUnitAccent
     position [0, 0.48, -0.2]
     scale [0.05, 0.02, 0.22]
     rounding: 0.015
   }
   shape Box "canopy" {
-    material: tideUnitVisor
     group: 1
     parent: "hull"
+    material: tideUnitVisor
     position [0, 0.45, -0.52]
     rotation: rotate([1, 0, 0], 16)
     scale [0.08, 0.03, 0.12]
@@ -1964,9 +1964,9 @@ template tideUnitFoeKiteShapes() {
   tideUnitLens("eye", "hull", 1, [0, 0.36, -0.65], tideUnitAlongZ, 0.07, tideUnitLamp)
   for side in tideUnitSides {
     shape Box $"edge-{side.key}" {
-      material: tideUnitAccent
       group: 1
       parent: "hull"
+      material: tideUnitAccent
       position [side.sx * 0.5, 0.24, 0.043]
       rotation: rotate([0, 1, 0], side.sx * tideUnitFoeKiteSweep)
       // Proud of the plate by more than a bake cell above and below, so its lip bakes clean.
@@ -1974,49 +1974,49 @@ template tideUnitFoeKiteShapes() {
       rounding: 0.035
     }
     shape Box $"tip-{side.key}" {
-      material: tideUnitAccent
       group: 1
       parent: "hull"
+      material: tideUnitAccent
       position [side.sx * 0.87, 0.37, 0.56]
       rotation: rotate([0, 1, 0], side.sx * tideUnitFoeKiteSweep)
       scale [0.022, 0.13, 0.13]
       rounding: 0.01
     }
     shape Box $"seam-{side.key}" {
-      material: tideUnitMark
       group: 1
       parent: "hull"
+      material: tideUnitMark
       position [side.sx * 0.3, 0.343, 0.2]
       rotation: rotate([0, 1, 0], side.sx * tideUnitFoeKiteSweep)
       scale [0.012, 0.008, 0.3]
     }
   }
   shape Cylinder "duct" {
-    material: tideUnitArmour
     group: 1
     parent: "hull"
+    material: tideUnitArmour
     position [0, 0.26, 0.42]
     scale [0.27, 0.14, 0.27]
   }
   shape Cylinder "well" {
-    material: tideUnitRecess
     group: 1
     parent: "hull"
+    material: tideUnitRecess
     position [0, 0.29, 0.42]
     scale [0.21, 0.115, 0.21]
   }
   shape Cylinder "lift" {
-    material: tideUnitAccentLamp
     group: 1
     parent: "hull"
+    material: tideUnitAccentLamp
     position [0, 0.115, 0.42]
     scale [0.18, 0.02, 0.18]
   }
   tideUnitRotor("fan", "hull", 2, tideUnitFoeKiteFanAt, 0.2, 1)
   shape Box "guns" {
-    material: tideUnitArmour
     group: 5
     parent: "hull"
+    material: tideUnitArmour
     position: tideUnitFoeKiteGunAt
     scale [0.24, 0.035, 0.09]
     rounding: 0.02
@@ -2026,17 +2026,17 @@ template tideUnitFoeKiteShapes() {
   }
   for side in tideUnitSides {
     shape Cylinder $"barrel-{side.key}" {
-      material: tideUnitGunmetal
       group: 5
       parent: "guns"
+      material: tideUnitGunmetal
       position: (tideUnitFoeKiteGunAt + [side.sx * 0.2, 0, -0.2])
       rotation: tideUnitAlongZ
       scale [0.03, 0.12, 0.03]
     }
     shape Cylinder $"muzzle-{side.key}" {
-      material: tideUnitMuzzle
       group: 5
       parent: "guns"
+      material: tideUnitMuzzle
       position: (tideUnitFoeKiteGunAt + [side.sx * 0.2, 0, -0.33])
       rotation: tideUnitAlongZ
       scale [0.042, 0.02, 0.042]
@@ -2107,40 +2107,40 @@ template tideUnitArkShapes() {
   tideUnitAxle("mid", 3, 0.02, 0.56, tideUnitArkWheel, 0.14)
   tideUnitAxle("back", 4, 0.7, 0.56, tideUnitArkWheel, 0.14)
   shape Box "hull" {
-    material: tideUnitFrame
     group: 1
+    material: tideUnitFrame
     position [0, 0.4, 0.02]
     scale [0.42, 0.1, 0.98]
     rounding: 0.04
   }
   shape Box "deck" {
-    material: tideUnitArmour
     group: 1
     parent: "hull"
+    material: tideUnitArmour
     position [0, 0.55, 0.16]
     scale [0.56, 0.06, 0.8]
     rounding: 0.03
   }
   shape Box "cab" {
-    material: tideUnitHull
     group: 1
     parent: "hull"
+    material: tideUnitHull
     position [0, 0.74, -0.78]
     scale [0.34, 0.2, 0.2]
     rounding: 0.09
   }
   shape Box "brow" {
-    material: tideUnitAccent
     group: 1
     parent: "hull"
+    material: tideUnitAccent
     position [0, 0.93, -0.82]
     scale [0.35, 0.04, 0.14]
     rounding: 0.03
   }
   shape Box "visor" {
-    material: tideUnitVisor
     group: 1
     parent: "hull"
+    material: tideUnitVisor
     position [0, 0.77, -0.975]
     scale [0.25, 0.06, 0.025]
     rounding: 0.02
@@ -2149,18 +2149,18 @@ template tideUnitArkShapes() {
   // The folded keep: three roof panels stacked, each a little shorter than the one under it.
   for (panel, i) in [0, 1, 2] {
     shape Box $"panel-{i}" {
-      material: (i == 1) ? tideUnitArmour : tideUnitHull
       group: 1
       parent: "hull"
+      material: (i == 1) ? tideUnitArmour : tideUnitHull
       position [0, 0.69 + (0.14 * panel), 0.2 + (0.03 * panel)]
       scale [0.5 - (0.04 * panel), 0.065, 0.7 - (0.06 * panel)]
       rounding: 0.03
     }
   }
   shape Cylinder "roll" {
-    material: tideUnitAccent
     group: 1
     parent: "hull"
+    material: tideUnitAccent
     position [0, 1.16, 0.26]
     rotation: tideUnitAlongZ
     scale [0.13, 0.56, 0.13]
@@ -2168,24 +2168,24 @@ template tideUnitArkShapes() {
   for side in tideUnitSides {
     for (z, i) in [-0.46, 0.88] {
       shape Cylinder $"pile-{side.key}-{i}" {
-        material: tideUnitSteel
         group: 1
         parent: "hull"
+        material: tideUnitSteel
         position [side.sx * 0.56, 0.98, z]
         scale [0.055, 0.44, 0.055]
       }
       shape Cylinder $"pile-foot-{side.key}-{i}" {
-        material: tideUnitFrame
         group: 1
         parent: "hull"
+        material: tideUnitFrame
         position [side.sx * 0.56, 0.56, z]
         scale [0.09, 0.04, 0.09]
       }
     }
     shape Box $"mast-{side.key}" {
-      material: tideUnitFrame
       group: 1
       parent: "hull"
+      material: tideUnitFrame
       position [side.sx * 0.24, 1.3, 0.22]
       scale [0.03, 0.03, 0.74]
     }
@@ -2195,9 +2195,9 @@ template tideUnitArkShapes() {
   // The mast's rungs, between its two rails.
   for i in range(0, 5) {
     shape Box $"rung-{i}" {
-      material: tideUnitFrame
       group: 1
       parent: "hull"
+      material: tideUnitFrame
       position [0, 1.3, -0.4 + (0.3 * i)]
       scale [0.24, 0.025, 0.025]
     }
@@ -2213,31 +2213,31 @@ let tideUnitArkVolumes = [
 template tideUnitFoeArkShapes() {
   tideUnitPickRing(1.25)
   shape Prism "hull" {
-    material: tideUnitArmour
     group: 1
+    material: tideUnitArmour
+    position [0, 0.56, 0]
+    rotation: tideUnitUpright
+    scale [1, 1, 0.12]
     profile {
       kind: "Polygon"
       sides: 6
     }
     rounding: 0.04
-    position [0, 0.56, 0]
-    rotation: tideUnitUpright
-    scale [1, 1, 0.12]
     slides [
       { driver: "idle", axis [0, 1, 0], amplitude: 0.035, wave: "sine" }
     ]
   }
   shape Prism "lift-rim" {
-    material: tideUnitMark
     group: 1
     parent: "hull"
+    material: tideUnitMark
+    position [0, 0.452, 0]
+    rotation: tideUnitUpright
+    scale [1.04, 1.04, 0.014]
     profile {
       kind: "Polygon"
       sides: 6
     }
-    position [0, 0.452, 0]
-    rotation: tideUnitUpright
-    scale [1.04, 1.04, 0.014]
   }
   for (turn, i) in [0, 120, 240] {
     tideUnitLens(
@@ -2251,46 +2251,46 @@ template tideUnitFoeArkShapes() {
     )
   }
   shape Prism "body" {
-    material: tideUnitHull
     group: 1
     parent: "hull"
+    material: tideUnitHull
+    position [0, 0.84, 0]
+    rotation: tideUnitUpright
+    scale [0.8, 0.8, 0.18]
     profile {
       kind: "Polygon"
       sides: 6
     }
     rounding: 0.04
-    position [0, 0.84, 0]
-    rotation: tideUnitUpright
-    scale [0.8, 0.8, 0.18]
   }
   shape Prism "core" {
-    material: tideUnitAccent
     group: 1
     parent: "hull"
+    material: tideUnitAccent
+    position [0, 1.26, 0]
+    rotation: tideUnitFlatFront
+    scale [0.5, 0.5, 0.26]
     profile {
       kind: "Polygon"
       sides: 6
     }
     rounding: 0.03
-    position [0, 1.26, 0]
-    rotation: tideUnitFlatFront
-    scale [0.5, 0.5, 0.26]
   }
   // The petals shut round the core: one on every other face, leaning in.
   for (turn, i) in [0, 120, 240] {
     shape Box $"petal-{i}" {
-      material: tideUnitHull
       group: 1
       parent: "hull"
+      material: tideUnitHull
       position [0.46 * sine(turn * 1deg), 1.3, 0.46 * cosine(turn * 1deg)]
       rotation: compose(rotate([0, 1, 0], turn), rotate([1, 0, 0], -14))
       scale [0.26, 0.3, 0.05]
       rounding: 0.03
     }
     shape Box $"petal-seam-{i}" {
-      material: tideUnitMark
       group: 1
       parent: "hull"
+      material: tideUnitMark
       position [0.52 * sine(turn * 1deg), 1.3, 0.52 * cosine(turn * 1deg)]
       rotation: compose(rotate([0, 1, 0], turn), rotate([1, 0, 0], -14))
       scale [0.012, 0.22, 0.012]

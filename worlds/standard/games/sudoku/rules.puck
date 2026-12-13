@@ -189,6 +189,7 @@ template sudokuAutoplay() {
       boardDoorClear(sudokuNames, $each) and
       next >= 0 and
       sudokuCellOf[$each][next] != sudokuSolutionOf[$each][next])
+    mode: Level
     sudokuAction[$each] = sudokuActions.digit
     sudokuCell[$each] = next
     sudokuDigit[$each] = sudokuSolutionOf[$each][next]
@@ -204,6 +205,7 @@ template sudokuGame(refusesClashes = false, answers = false) {
   rule "sudoku-deal-draw" {
     forEach: sudokuTable
     when sudokuStage[$each] == 1
+    mode: Level
     for draw in sudokuDrawNames {
       generate(row: $"sudokuDraw{draw}")
     }
@@ -224,6 +226,7 @@ template sudokuGame(refusesClashes = false, answers = false) {
     local pick = floorModulo(floorDivide(sudokuDrawLabels, sudokuPick.place), sudokuPick.base)
     local puzzle = (sudokuLevel[$each] * sudokuLevelSize) + (scrambled ? pick : 0)
     when sudokuStage[$each] == 2
+    mode: Level
     for rank in sudokuRanks {
       $"sudokuUse{rank.name}"[$each] = (
         scrambled ? floorModulo(floorDivide($"sudokuDraw{rank.draw}", rank.place), rank.base) : 0
@@ -268,11 +271,13 @@ template sudokuGame(refusesClashes = false, answers = false) {
   rule "sudoku-deal-next" {
     forEach: sudokuTable
     when sudokuStage[$each] >= sudokuLayFirst and sudokuStage[$each] <= sudokuLayLast
+    mode: Level
     sudokuStage[$each] += 1
   }
   rule "sudoku-deal-done" {
     forEach: sudokuTable
     when sudokuStage[$each] == sudokuLaid
+    mode: Level
     sudokuStatus[$each] = sudokuStatuses.playing
     sudokuDeals[$each] += 1
     sudokuStage[$each] = 0
@@ -315,6 +320,7 @@ template sudokuGame(refusesClashes = false, answers = false) {
     local marks = open and action == sudokuActions.mark and old == 0 and mark >= 1 and mark <= 9
     local deals = action == sudokuActions.deal and sudokuStage[$each] == 0
     when boardDoorAsked(sudokuNames, $each)
+    mode: Level
     boardDoorAnswer(game: sudokuNames, t: $each, result: (writes or marks or deals) ? 1 : -1)
     if deals {
       sudokuStage[$each] = 1

@@ -18,12 +18,12 @@ checkersGame()
 checkersComputer()
 
 grants [
-  { budget: 64, capability: Mutate, grantee: "seat1", subject: "section:State", kindMask: "UpsertStateCell" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:checkersMark" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:checkersFrom" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:checkersTo" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:checkersRequest" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:checkersAsk" }
+  { grantee: "seat1", capability: Mutate, subject: "section:State", kindMask: "UpsertStateCell", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:checkersMark", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:checkersFrom", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:checkersTo", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:checkersRequest", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:checkersAsk", budget: 64 }
 ]
 
 test "the board sets out twelve men a side" {

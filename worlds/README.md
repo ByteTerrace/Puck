@@ -1,6 +1,6 @@
 # Writing `.puck` files
 
-**Draft for review.** Use these defaults for new code. When conventions conflict, preserve behaviour
+Use these defaults for new code. When conventions conflict, preserve behaviour
 and public names first. Then match the surrounding family of declarations. Use this guide to settle
 the choices that remain. The [language reference](../docs/reference/dsl.md) defines what Puck accepts.
 The [formatter](../docs/reference/cli.md) handles spacing and wrapping.
@@ -36,9 +36,10 @@ Both use the same package, but only one includes game stations.
 | Rule, prototype or placement ID | Lowercase words separated by hyphens | `lift-accept-call`, `lift-car-north` |
 | Console command | Dotted path with hyphenated words inside each part | `gallery.lift`, `crazy-eights.play` |
 
-Use the same subject across a feature's names. A list is plural (`liftCars`), its element singular
-(`car`), and a lookup says what identifies it (`liftCarById`). A template that builds the lifts
-could be `galleryLifts`. Use short names like `i` for a nearby index. Distinguish `seatIndex` from
+Use the same subject across a feature's names. The [gallery plan](gallery/building/layout.puck)
+names the list `galleryLiftCars`, one element `car`, its count `liftCarCount` and a lookup
+`liftCarById`. The [template that builds the lifts](gallery/building/lifts.puck) is `galleryLifts`.
+Use short names like `i` for a nearby index. Distinguish `seatIndex` from
 `bodyIndex` when both occur in the same calculation.
 
 Use the vocabulary's spelling for fields, enum members and builtins. In a new public name,
@@ -50,7 +51,8 @@ Avoid making capitalization or call parentheses carry that distinction. Follow a
 where one applies, such as the board games' [Request, Applied and Result](standard/games/board-door.puck)
 rows. Preserve names that commands, saved state, bindings or other worlds already use until their
 consumers can change together. Check strings too. The [Wonder command](gallery/building/wonder.puck)
-forms the row name `wonderpass` from `wonder{setting}`.
+forms the row name `wonderpass` from `wonder{setting}`. The plan calls this row `wonderPassRequest`
+so it reads differently from the body's `wonderPass` register.
 
 ## Put information where the reader needs it
 
@@ -62,6 +64,8 @@ the differences are easy to spot.
 | Function or template | Required inputs first, then options with defaults. Keep related inputs together. |
 | Call | Follow the declaration. Name arguments that a reader could swap, particularly coordinates, flags and counts. |
 | Record | Identity, description, then the data that varies. |
+| Input binding | `id`, then `channel` or `command`, options, then `sources`. See the [walking controls](standard/contexts/on-foot.puck). |
+| Grant | `grantee, capability, subject`, then any `kindMask` and `budget`. Read it as who can do what to which resource. |
 | Dynamics | `name, f, r, zeta`. Keep the name first so the reader can find a response by name. |
 | Box | `x0, x1, y0, y1, z0, z1`, as in [boundsBox](standard/bounds.puck). A ground footprint uses `x0, x1, z0, z1`. |
 | Placement | Prototype, parent or attachment, presentation frame, position, rotation, scale, then behaviour. |
@@ -177,7 +181,7 @@ for rule steps and runtime `repeat`.
 The [lift rules](gallery/building/lifts.puck) collect calls before choosing the next stop. The
 [exhibit catalogue](gallery/shapes.puck) uses list position as identity. Imports can contribute
 ordered rows, and the order of shapes can change a blend. Keep those sequences intact and explain
-the dependency beside them.
+the dependency beside them. Move an `allow` directive with the exact member it describes.
 
 For a readability change, check the formatted source, validate the world that imports it and
 run the relevant scenarios. For a configurable feature, include a world with it disabled.
@@ -186,7 +190,7 @@ run the relevant scenarios. For a configurable feature, include a world with it 
 puck format worlds/gallery --check --only puck
 puck compile worlds/gallery/gallery.puck --validate
 puck compile worlds/gallery/gallery-shell.puck --validate
-puck test worlds/gallery/gallery-tests.puck --reproduce
+puck test worlds/gallery --reproduce
 ```
 
 Casing and field order help readers. The number of generated rules and the work each one does

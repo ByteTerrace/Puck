@@ -160,23 +160,23 @@ template heartsGame() {
   // the trick, and the tricks taken.
   cardTableGather(
     game: heartsNames,
-    stock: "sealed",
     sources: concat(
       map(heartsSeatRange, s => { pile: $"heartsHand{s}Of", also [$"heartsHeld{s}Of"] }),
       map(heartsSeatRange, s => { pile: $"heartsTray{s}Of", also [$"heartsPass{s}Of"] }),
       [{ pile: "heartsTrickOf", also [] }],
       map(heartsSeatRange, s => { pile: $"heartsWon{s}Of", also [] })
-    )
+    ),
+    stock: "sealed"
   )
   cardTableShuffle(game: heartsNames, seats: 4, onShuffle: heartsDealReset)
 
   // The deal: a card to each seat in turn off the top of the stock, four a tick.
   cardTableDeal(
     game: heartsNames,
-    stock: "sealed",
     destinations: map(heartsSeatRange, s => [$"heartsHeld{s}Of", $"heartsHand{s}Of"]),
     total: t => 52,
-    to: (t, dealt) => (heartsDealer[t] + dealt) % 4
+    to: (t, dealt) => (heartsDealer[t] + dealt) % 4,
+    stock: "sealed"
   )
 
   // Dealt: the seats pass, the way the hand's number says, or on a kept hand play at once, as if every pick were made.
@@ -184,6 +184,7 @@ template heartsGame() {
     forEach: heartsTable
     local by = heartsPassFor(heartsHandNo[$each] - 1)
     when heartsTable[$each] == 1 and heartsStage[$each] == 2 and heartsDealt[$each] == 52
+    mode: Level
     heartsStage[$each] = 3
     heartsPassBy[$each] = by
     heartsPicked[$each] = (by == 0) ? 12 : 0
@@ -201,6 +202,7 @@ template heartsGame() {
       local pick = held == 1 and open and $"heartsPicks{s}"[$each] < 3
       local back = picked == 1 and open
       when heartsTable[$each] == 1 and heartsStage[$each] == 3 and card >= 0
+      mode: Level
       if pick {
         $"heartsPass{s}Of"[$each][card] = true
         $"heartsTray{s}Of"[$each][card] = true
@@ -231,6 +233,7 @@ template heartsGame() {
       when heartsTable[$each] == 1 and heartsStage[$each] == 3 and heartsPicked[$each] == 12 and count(
           $"heartsPass{s}Of"[$each]
         ) == 3
+      mode: Level
       transform sort(row: $"heartsPass{s}Of"[$each], by: [{ row: cardSuit }, { row: cardRank }])
     }
 
@@ -242,6 +245,7 @@ template heartsGame() {
           heartsPicked[$each] == 12 and
           heartsPassBy[$each] == by and
           count($"heartsPass{s}Of"[$each]) > 0)
+        mode: Level
         $"heartsHeld{heartsSeatAfter(s, by)}Of"[$each][zone($"heartsPass{s}Of"[$each], first)] = true
         $"heartsHand{heartsSeatAfter(s, by)}Of"[$each][zone($"heartsPass{s}Of"[$each], first)] = true
         remove $"heartsTray{s}Of"[$each][zone($"heartsPass{s}Of"[$each], first)]
@@ -258,6 +262,7 @@ template heartsGame() {
           heartsSeatRange,
           g -> count($"heartsPass{g}Of"[$each])
         ) == 0 and ($"heartsHeld{s}Of"[$each][heartsTwoOfClubs] ?? 0) == 1
+      mode: Level
       heartsStage[$each] = 4
       heartsTurn[$each] = s
       heartsLeader[$each] = s
@@ -276,6 +281,7 @@ template heartsGame() {
       local high = heartsHigh(card)
       local takes = heartsInTrick[$each] == 0 or (suit == heartsLedSuit[$each] and high > heartsBestRank[$each])
       when heartsTable[$each] == 1 and heartsStage[$each] == 4 and card >= 0
+      mode: Level
       if legal {
         heartsTrickOf[$each][card] = true
         remove $"heartsHeld{s}Of"[$each][$"heartsAct{s}Of"[$each].play]
@@ -310,6 +316,7 @@ template heartsGame() {
         heartsInTrick[$each] == 4 and
         heartsBestSeat[$each] == w and
         cardTablePaced(heartsNames, $each))
+      mode: Level
       transaction {
         transform transfer(from: heartsTrickOf[$each], to: $"heartsWon{w}Of"[$each], selector: First, count: 4)
         $"heartsRound{w}"[$each] += heartsTrickPoints[$each]
@@ -332,6 +339,7 @@ template heartsGame() {
     forEach: heartsTable
     local moon = sum(heartsSeatRange, s => ($"heartsRound{s}"[$each] == 26) * s)
     when heartsTable[$each] == 1 and heartsStage[$each] == 4 and heartsTrickNo[$each] == 13
+    mode: Level
     for s in heartsSeatRange {
       $"heartsScore{s}"[$each] += (moon == 0) ? $"heartsRound{s}"[$each] : ((moon == s) ? 0 : 26)
     }
@@ -346,6 +354,7 @@ template heartsGame() {
     when (heartsTable[$each] == 1 and
       heartsStage[$each] == 5 and
       maximum(heartsSeatRange, s -> $"heartsScore{s}"[$each]) >= heartsTarget[$each])
+    mode: Level
     heartsStage[$each] = 6
     heartsWinners[$each] = sum(heartsSeatRange, s => ($"heartsScore{s}"[$each] == low) * (1 << (s - 1)))
   }

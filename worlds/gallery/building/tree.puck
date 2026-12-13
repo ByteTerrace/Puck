@@ -309,8 +309,8 @@ function treeBarkRow(
   mossHeight: mossHeight,
   mossCover: treeBarkStyle.moss,
   lichenCover: treeBarkStyle.lichen,
-  ageHeight: ageHeight,
   youngCurvature: youngCurvature,
+  ageHeight: ageHeight,
   flareHeight: flareHeight,
   splits: treeBarkStyle.splits,
   hollows: hollows,
@@ -414,10 +414,8 @@ template treeBoughInto(label, into, radius) {
   let out = vectorUnit((into * [1, 0, 1]))
   let reach = treeBoughCurve(into)
   shape Sweep $"{label}-cross" {
-    rotation: rotate([0, 1, 0], 180)
     material: treeTwig
-    blend: SmoothUnion
-    smooth: 0.2
+    rotation: rotate([0, 1, 0], 180)
     curve {
       a: ((out * 0.3) + [0, level, 0])
       b: ((out * ((0.3 + treeBoughCross) / 2)) + [0, level, 0])
@@ -425,12 +423,12 @@ template treeBoughInto(label, into, radius) {
       radiusStart: radius[0]
       radiusEnd: radius[1]
     }
+    blend: SmoothUnion
+    smooth: 0.2
   }
   shape Sweep $"{label}-reach" {
-    rotation: rotate([0, 1, 0], 180)
     material: treeTwig
-    blend: SmoothUnion
-    smooth: 0.15
+    rotation: rotate([0, 1, 0], 180)
     curve {
       a: reach[0]
       b: reach[1]
@@ -438,6 +436,8 @@ template treeBoughInto(label, into, radius) {
       radiusStart: radius[1]
       radiusEnd: radius[2]
     }
+    blend: SmoothUnion
+    smooth: 0.15
   }
 }
 
@@ -457,10 +457,8 @@ function treeNearest(points, p) = (let d = map(points, q => vectorLength((q - p)
 template treeTwigInto(label, from, into, size) {
   let span = vectorLength((into - from))
   shape Sweep $"{label}" {
-    rotation: rotate([0, 1, 0], 180)
     material: treeTwig
-    blend: SmoothUnion
-    smooth: 0.08
+    rotation: rotate([0, 1, 0], 180)
     curve {
       a: from
       b: (((from + into) / 2) + [0, (0.12 * span), 0])
@@ -468,6 +466,8 @@ template treeTwigInto(label, from, into, size) {
       radiusStart: (0.05 + (0.04 * size[0]))
       radiusEnd: (0.02 + (0.02 * size[0]))
     }
+    blend: SmoothUnion
+    smooth: 0.08
   }
 }
 
@@ -516,7 +516,7 @@ template galleryTree(frame) {
             // the iron that pins the boards and carries the lamps.
             treeTimberSurface(lookTree.handrail, 6150, mode: 2, polish: 1, roughness: 0.45)
             treeTimberSurface(lookTree.post, 6151, frame: barkUpright, wear: 0.2)
-            galleryCel({ color: lookTree.iron, roughness: 0.55, metal: 0.7, specular: 0.2 })
+            galleryCel({ color: lookTree.iron, roughness: 0.55, specular: 0.2, metal: 0.7 })
           ]
         )
         // No creation relief and no blend but the unions: a relief can carry the surface inside the shapes, so it would
@@ -541,15 +541,15 @@ template galleryTree(frame) {
         shape Prism "taper" {
           detail: true
           material: treeBark
-          lift: Revolve
+          position [0, (treeTrunk.top / 2), 0]
+          scale [treeTaper.half, (treeTrunk.top / 2), treeTaper.offset]
           taper: treeTaper.taper
+          lift: Revolve
           displace {
             noise: true
             frequency: treeCarve.frequency
             amplitude: treeCarve.amplitude
           }
-          position [0, (treeTrunk.top / 2), 0]
-          scale [treeTaper.half, (treeTrunk.top / 2), treeTaper.offset]
         }
         braidedTrunk(
           label: "stem",
@@ -598,9 +598,9 @@ template galleryTree(frame) {
         // The flare: the trunk swelling into the floor all round, so the roots rise out of one spreading foot.
         shape Superellipsoid "flare" {
           material: treeBark
-          exponent: 2
           position [0, 0, 0]
           scale [(treeTrunk.base + treeFlare.out), treeFlare.height, (treeTrunk.base + treeFlare.out)]
+          exponent: 2
           blend: SmoothUnion
           smooth: 0.6
         }
@@ -611,7 +611,6 @@ template galleryTree(frame) {
           shape Superellipsoid $"burl-{n}" {
             detail: true
             material: treeBark
-            exponent: 2.1
             position: (polarPoint(
               trunkRadius(treeTrunk.base, treeTrunk.apex, (treeTreadTop(k) - 2)),
               (treeTreadAngle(k) + treeAuthorTurn),
@@ -622,6 +621,7 @@ template galleryTree(frame) {
               (0.55 + (0.2 * weylShare(n))),
               (0.42 + (0.2 * weylShare(n, 0.7548776662)))
             ]
+            exponent: 2.1
             blend: SmoothUnion
             smooth: 0.35
           }
@@ -690,9 +690,9 @@ template galleryTree(frame) {
           let bark = trunkRadius(treeTrunk.base, treeTrunk.apex, y)
           let angle = (treeTreadAngle(k) + treeAuthorTurn)
           shape Sweep $"lantern-arm-{k}" {
-            rotation: rotate([0, 1, 0], 180)
             detail: true
             material: treeBrass
+            rotation: rotate([0, 1, 0], 180)
             curve {
               a: polarPoint((bark - 0.1), angle, (y + 0.05))
               b: polarPoint((bark + 0.3), angle, (y + 0.45))
@@ -728,10 +728,8 @@ template galleryTree(frame) {
             }
           }
           shape Sweep $"bough-{i}" {
-            rotation: rotate([0, 1, 0], 180)
             material: treeBranchBark(i)
-            blend: SmoothUnion
-            smooth: 0.3
+            rotation: rotate([0, 1, 0], 180)
             curve {
               a: polarPoint((treeBarkAt(b.tread) - 0.5), angle, (top - 1.5))
               b: polarPoint(((treeBarkAt(b.tread) + treePadReach) / 2), angle, (top - 1.1))
@@ -739,6 +737,8 @@ template galleryTree(frame) {
               radiusStart: 0.75
               radiusEnd: 0.5
             }
+            blend: SmoothUnion
+            smooth: 0.3
           }
           limb(
             label: $"branch-{i}",
@@ -797,9 +797,9 @@ template galleryTree(frame) {
           let lamp = treePadPoint(b, (treePadReach - 0.12), ((treePadWidth / 2) + 0.05))
           let reach = polarPoint(0.55, angle, 0)
           shape Sweep $"lamp-crook-{i}" {
-            rotation: rotate([0, 1, 0], 180)
             detail: true
             material: treeIron
+            rotation: rotate([0, 1, 0], 180)
             curve {
               a: (lamp - [0, 0.3, 0])
               b: ((lamp + [0, (treeLampHeight + 0.5), 0]) - (reach * 0.2))
@@ -883,9 +883,9 @@ template galleryTree(frame) {
         ]
         shape Superellipsoid "crown-core" {
           material: treeLeaf
-          exponent: landscapeExponent
           position: (treeCrownCore.at * [-1, 1, -1])
           scale: treeCrownCore.r
+          exponent: landscapeExponent
         }
         // Boughs from the trunk into every `every`-th clump that stands of each ring: a few boughs a ring, as a tree
         // carries, with the clumps between them massed on them, each crossing the walkway between two of its turns
@@ -929,8 +929,8 @@ template galleryTree(frame) {
         // Dense, shingled leaves over a smaller core, so a clump reads as leaves all the way in and its core only as
         // the shade between them.
         count: 220,
-        core: 0.78,
-        lift: [1.1, 1.65]
+        lift: [1.1, 1.65],
+        core: 0.78
       )
     }
   }
@@ -958,15 +958,15 @@ template galleryTree(frame) {
         label: $"gallery-tree-{ring.name}",
         prototype: treeClump(ring.family),
         origin: [treeX, galleryFloor[0], treeZ],
-        parent: "gallery",
         centre: ring.centre,
         radius: ring.radius,
         height: ring.height,
         count: ring.count,
         size: ring.size,
+        parent: "gallery",
         turn: ring.turn,
-        wander: ring.wander,
-        only: treeRingsKept[r]
+        only: treeRingsKept[r],
+        wander: ring.wander
       )
     }
     for (b, i) in treeLimbs {
@@ -975,15 +975,15 @@ template galleryTree(frame) {
         label: $"gallery-tree-fork-{i}",
         prototype: treeClump(treeForkFamily(i)),
         origin: [treeX, galleryFloor[0], treeZ],
-        parent: "gallery",
         centre: ring.centre,
         radius: ring.radius,
         height: ring.height,
         count: ring.count,
         size: ring.size,
+        parent: "gallery",
         turn: ring.turn,
-        wander: ring.wander,
-        only: treeForksKept[i]
+        only: treeForksKept[i],
+        wander: ring.wander
       )
     }
   }

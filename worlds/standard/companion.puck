@@ -62,10 +62,10 @@ template companionDesign(population, interests = [], threatSeconds = 0.6s) {
           { color: "#744080", roughness: 0.5, specular: 0.15 }
         ]
         shape Sweep "husk-left" {
-          position [0, 0, 0]
-          rotation: rotate([0, 1, 0], 180)
           group: 1
           material: 0
+          position [0, 0, 0]
+          rotation: rotate([0, 1, 0], 180)
           curve {
             a [-0.025, 0.025, 0]
             b [0.185, 0.125, 0]
@@ -80,11 +80,11 @@ template companionDesign(population, interests = [], threatSeconds = 0.6s) {
           ]
         }
         shape Sweep "husk-right" {
+          group: 1
+          parent: "husk-left"
+          material: 0
           position [0, 0, 0]
           rotation: rotate([0, 1, 0], 180)
-          group: 1
-          material: 0
-          parent: "husk-left"
           curve {
             a [-0.025, 0.025, 0]
             b [-0.135, 0.135, -0.005]
@@ -94,11 +94,11 @@ template companionDesign(population, interests = [], threatSeconds = 0.6s) {
           }
         }
         shape Sweep "seed" {
+          group: 1
+          parent: "husk-left"
+          material: 1
           position [0, 0, 0]
           rotation: rotate([0, 1, 0], 180)
-          group: 1
-          material: 1
-          parent: "husk-left"
           curve {
             a [-0.025, 0.027, 0]
             b [-0.005, 0.12, 0.012]
@@ -109,11 +109,11 @@ template companionDesign(population, interests = [], threatSeconds = 0.6s) {
           }
         }
         shape Sweep "lavender-cuff" {
+          group: 1
+          parent: "husk-left"
+          material: 2
           position [0, 0, 0]
           rotation: rotate([0, 1, 0], 180)
-          group: 1
-          material: 2
-          parent: "husk-left"
           curve {
             a [-0.025, 0.025, -0.003]
             b [0.021, 0.05, -0.003]
@@ -611,12 +611,12 @@ template companionTorch(owner, carry = [0, -0.05, -0.1], ahead = 4) {
   placements {
     placement $"companion{owner}-torch" {
       prototype: "flashlight-none"
-      position [0, 0, 0]
       attach {
         placement: $"companion{owner}"
         localOffset: carry
         localYawDegrees: 0
       }
+      position [0, 0, 0]
       respond [
         { when: state(state: $"companionTorch{owner}", comparison: Equal, value: 1), prototypeId: "flashlight-lit" }
       ]

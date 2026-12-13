@@ -224,16 +224,16 @@ prototypes {
       // grates cover; the runoff's channels follow it (rainfallRunoff above).
       shape Box "gutter" {
         material: 1
-        blend: "Subtraction"
         position [0, 0, waystationGutterZ]
         scale [18.6, 0.06, 0.15]
+        blend: "Subtraction"
       }
       for drain in waystationDrains {
         shape Box $"drain-pit-{drain}" {
           material: 1
-          blend: "Subtraction"
           position [drain, 0, waystationGutterZ]
           scale [0.3, 0.2, 0.3]
+          blend: "Subtraction"
         }
         for bar in range(0, 5) {
           shape Box $"drain-bar-{drain}-{bar}" {
@@ -246,15 +246,15 @@ prototypes {
       // The parapet along the yard's downhill edge, capped a hand's width proud.
       shape Box "parapet" {
         material: 2
-        rounding: 0.04
         position [0, 0.4, 10.3]
         scale [19, 0.5, 0.28]
+        rounding: 0.04
       }
       shape Box "parapet-cap" {
         material: 2
-        rounding: 0.03
         position [0, 0.95, 10.3]
         scale [19.1, 0.07, 0.36]
+        rounding: 0.03
       }
     }
   }
@@ -369,28 +369,28 @@ prototypes {
         }
       }
       shape Box "room" {
-        blend: Subtraction
         material: 0
         position [0, ((hutWall / 2) + 0.1), 0]
         scale [(hutHalf[0] - 0.3), (hutWall / 2), (hutHalf[1] - 0.3)]
+        blend: Subtraction
       }
       shape Box "window-opening" {
-        blend: Subtraction
         material: 0
         position [hutWindow.centre[0], hutWindow.centre[1], hutHalf[1]]
         scale [hutWindow.half[0], hutWindow.half[1], 0.6]
+        blend: Subtraction
       }
       shape Box "door-opening" {
-        blend: Subtraction
         material: 0
         position [hutDoor.centre[0], hutDoor.centre[1], hutHalf[1]]
         scale [hutDoor.half[0], hutDoor.half[1], 0.6]
+        blend: Subtraction
       }
       shape Box "door" {
         material: 2
-        rounding: 0.02
         position [hutDoor.centre[0], hutDoor.centre[1], (hutHalf[1] - 0.2)]
         scale [hutDoor.half[0], hutDoor.half[1], 0.04]
+        rounding: 0.02
       }
       shape Box "window-pane" {
         material: 6
@@ -404,17 +404,17 @@ prototypes {
       }
       shape Box "sill" {
         material: 0
-        rounding: 0.02
         position [hutWindow.centre[0], (hutWindow.centre[1] - hutWindow.half[1] - 0.05), (hutHalf[1] + 0.06)]
         scale [(hutWindow.half[0] + 0.12), 0.05, 0.12]
+        rounding: 0.02
       }
       // The lamp inside, a warm shade on the back wall the window looks at: the face of the room's light, so it sends
       // nothing into the indirect light.
       shape Box "lamp-shade" {
         material: 4
-        rounding: 0.05
         position [1.2, 1.9, (0.3 - hutHalf[1] + 0.25)]
         scale [0.18, 0.14, 0.1]
+        rounding: 0.05
       }
       for side in [-1, 1] {
         shape Box $"roof-{side}" {
@@ -426,15 +426,15 @@ prototypes {
       }
       shape Box "ridge" {
         material: 1
-        rounding: 0.04
         position [0, (hutRidge + 0.12), 0]
         scale [(hutHalf[0] + 0.62), 0.07, 0.14]
+        rounding: 0.04
       }
       shape Box "chimney" {
         material: 0
-        rounding: 0.03
         position [-2.1, (hutRidge + 0.25), -0.7]
         scale [0.32, 0.75, 0.32]
+        rounding: 0.03
       }
     }
     lights [
@@ -450,9 +450,9 @@ prototypes {
       for (x, i) in [-3, -1, 1, 3] {
         shape Box $"post-{i}" {
           material: 2
-          rounding: 0.02
           position [x, ((porchHigh - (porchDepth * slopeOf(porchTurn))) / 2), (porchDepth - 0.1)]
           scale [0.07, ((porchHigh - (porchDepth * slopeOf(porchTurn))) / 2), 0.07]
+          rounding: 0.02
         }
         shape Box $"rafter-{i}" {
           material: 2
@@ -463,9 +463,9 @@ prototypes {
       }
       shape Box "beam" {
         material: 2
-        rounding: 0.02
         position [0, (porchHigh - (porchDepth * slopeOf(porchTurn)) - 0.02), (porchDepth - 0.1)]
         scale [3.2, 0.07, 0.07]
+        rounding: 0.02
       }
       shape Box "glass-roof" {
         material: 3
@@ -476,9 +476,9 @@ prototypes {
       // The bench against the wall and two crates beside the door, dry under the glass.
       shape Box "bench-seat" {
         material: 2
-        rounding: 0.02
         position [1.4, 0.45, 0.3]
         scale [0.9, 0.04, 0.2]
+        rounding: 0.02
       }
       for side in [-1, 1] {
         shape Box $"bench-leg-{side}" {
@@ -489,16 +489,16 @@ prototypes {
       }
       shape Box "crate-low" {
         material: 2
-        rounding: 0.02
         position [-2.6, 0.3, 0.45]
         scale [0.35, 0.3, 0.3]
+        rounding: 0.02
       }
       shape Box "crate-high" {
         material: 2
-        rounding: 0.02
         position [-2.55, 0.8, 0.42]
         rotation [0, 0.131, 0, 0.991]
         scale [0.25, 0.2, 0.25]
+        rounding: 0.02
       }
     }
   }
@@ -514,9 +514,9 @@ prototypes {
       ]
       shape Cylinder "foot" {
         material: 0
-        rounding: 0.03
         position [0, 0.15, 0]
         scale [0.16, 0.15, 0.16]
+        rounding: 0.03
       }
       shape Cylinder "post" {
         material: 0
@@ -525,27 +525,27 @@ prototypes {
       }
       shape Box "arm" {
         material: 0
-        rounding: 0.01
         position [0.25, 3.15, 0]
         scale [0.3, 0.03, 0.03]
+        rounding: 0.01
       }
       shape Box "cap" {
         material: 0
-        rounding: 0.02
         position [0.5, 3.04, 0]
         scale [0.15, 0.03, 0.15]
+        rounding: 0.02
       }
       shape Box "lamp" {
         material: 1
-        rounding: 0.03
         position [0.5, 2.86, 0]
         scale [0.09, 0.13, 0.09]
+        rounding: 0.03
       }
       shape Box "base" {
         material: 0
-        rounding: 0.01
         position [0.5, 2.71, 0]
         scale [0.11, 0.02, 0.11]
+        rounding: 0.01
       }
     }
     lights [
@@ -563,15 +563,15 @@ prototypes {
       ]
       shape Box "basin" {
         material: 0
-        rounding: 0.05
         position [0, 0.3, 0]
         scale [1.1, 0.3, 0.5]
+        rounding: 0.05
       }
       shape Box "hollow" {
-        blend: Subtraction
         material: 0
         position [0, 0.45, 0]
         scale [0.95, 0.3, 0.36]
+        blend: Subtraction
       }
       shape Box "water" {
         material: 1
@@ -599,10 +599,10 @@ placements {
   placement "waystation-ground" {
     prototype: "waystation-ground"
     position [0, 0, 0]
-    solid
     grip {
       holdable: true
     }
+    solid
   }
   placement "waystation-crest" {
     prototype: "waystation-crest"

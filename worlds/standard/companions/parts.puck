@@ -26,22 +26,22 @@ function degreesCosine(degrees) = cosine(degrees * pi / 180)
 // millimetre past both faces, in a bake group of its own so the cut reaches nothing else. Lengths in centimetres.
 template companionAnnulus(name, at, radius, bore, halfDepth, edge, material, group, parentName) {
   shape Cylinder name {
+    group: group
+    parent: parentName
+    material: material
     position: at
     rotation: rotate([1, 0, 0], 90)
     scale: [radius, halfDepth, radius] * companionCm
     rounding: edge * companionCm
-    material: material
-    group: group
-    parent: parentName
   }
   shape Cylinder $"{name}Bore" {
+    group: group
+    parent: name
+    material: material
     position: at
     rotation: rotate([1, 0, 0], 90)
     scale: [bore, halfDepth + 0.1, bore] * companionCm
-    material: material
     blend: Subtraction
-    group: group
-    parent: name
   }
 }
 
@@ -70,11 +70,11 @@ template companionEyeShapes(
 ) {
   let open = rotate([1, 0, 0], lidOpen)
   shape Sphere "eye" {
-    position: at
-    scale [radius, radius, radius]
-    material: eyeMaterial
     group: eyeGroup
     parent: parentName
+    material: eyeMaterial
+    position: at
+    scale [radius, radius, radius]
     // Elevation turns first, so the yaw that follows carries it: a look up and to one side.
     swings: concat(
       [swing("gazePitch", [1, 0, 0], 1, at) with { wave: "linear" }],
@@ -84,12 +84,12 @@ template companionEyeShapes(
     )
   }
   shape Sphere "lid" {
+    group: lidGroup
+    parent: parentName
+    material: lidMaterial
     position: at
     rotation: open
     scale [lidRadius, lidRadius, lidRadius]
-    material: lidMaterial
-    group: lidGroup
-    parent: parentName
     swings: concat(
       companionMoodSwings(lidCurve, [-1, 0, 0], at),
       [swing("blink", [-1, 0, 0], lidTravel, at) with { wave: "constant" }]
@@ -97,13 +97,13 @@ template companionEyeShapes(
   }
   // The cap keeps the part of the sphere above its closing edge.
   shape Box "lidCap" {
+    group: lidGroup
+    parent: "lid"
+    material: lidMaterial
     position: at + rotatePoint(open, [0, lidRadius * (2 - lidDrop), 0])
     rotation: open
     scale [lidRadius * 2, lidRadius * 2, lidRadius * 2]
-    material: lidMaterial
     blend: Intersection
-    group: lidGroup
-    parent: "lid"
   }
 }
 

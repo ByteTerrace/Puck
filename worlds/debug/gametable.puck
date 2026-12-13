@@ -38,11 +38,11 @@ template gameTablePrototype(id, cloth, top = [0.6, 0.04, 0.6], feltAt = [0, 1.29
   prototype id {
     document {
       name: id
+      schema: "puck.creation.v2"
       palette [
         { color: "#6B4A2E", roughness: 0.6, specular: 0.15 }
         { color: cloth, roughness: 0.9, specular: 0.03 }
       ]
-      schema: "puck.creation.v2"
       shape Box "top" {
         material: 0
         position [0, gameTableTop, 0]

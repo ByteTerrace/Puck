@@ -154,11 +154,11 @@ let companionExpressionCurves = [
 // The followers a companion's rig eases through: its eye onto a new target, its lean into its own acceleration and
 // its pace between a hover and a glide.
 let companionExpressionDynamics = [
-  { name: "companion-gaze", f: 5, zeta: 0.85, r: 0 }
-  { name: "companion-lean", f: 2.4, zeta: 0.6, r: 0 }
-  { name: "companion-pace", f: 1.6, zeta: 1, r: 0 }
+  { name: "companion-gaze", f: 5, r: 0, zeta: 0.85 }
+  { name: "companion-lean", f: 2.4, r: 0, zeta: 0.6 }
+  { name: "companion-pace", f: 1.6, r: 0, zeta: 1 }
   // A light part on a stalk: it trails its body's acceleration and rings as it settles.
-  { name: "companion-spring", f: 3.2, zeta: 0.22, r: 0 }
+  { name: "companion-spring", f: 3.2, r: 0, zeta: 0.22 }
 ]
 
 // The drivers that carry the expression into a rig, for a creation's `drivers` ahead of its own:
@@ -178,26 +178,26 @@ let companionExpressionDrivers = [
   {
     name: "moodBlend"
     signal: "state.bodyState.companionAge"
-    range [companionAgeSpan, companionAgeSpan - companionPoseFade]
     cadence: 1
+    range [companionAgeSpan, companionAgeSpan - companionPoseFade]
     when ["always"]
   }
   {
     name: "moodTo"
     signal: "state.bodyState.companionMood"
     cadence: companionMoodTurn
+    weightBy { driver: "moodBlend", curve: "companion-rise" }
     blendInSeconds: 0.04
     blendOutSeconds: 0.04
-    weightBy { driver: "moodBlend", curve: "companion-rise" }
     when ["always"]
   }
   {
     name: "moodFrom"
     signal: "state.bodyState.companionMoodFrom"
     cadence: companionMoodTurn
+    weightBy { driver: "moodBlend", curve: "companion-fall" }
     blendInSeconds: 0.04
     blendOutSeconds: 0.04
-    weightBy { driver: "moodBlend", curve: "companion-fall" }
     when ["always"]
   }
   {
@@ -233,8 +233,8 @@ let companionExpressionDrivers = [
   {
     name: "blinkRun"
     signal: "state.bodyState.companionBlink"
-    range [companionBlinkSeconds, 0]
     cadence: companionRunSpan
+    range [companionBlinkSeconds, 0]
     when ["always"]
   }
   {
@@ -242,41 +242,41 @@ let companionExpressionDrivers = [
     signal: "time"
     cadence: 0
     mode: "replace"
+    weightBy { driver: "blinkRun", curve: "companion-blink" }
     blendInSeconds: 0.02
     blendOutSeconds: 0.03
-    weightBy { driver: "blinkRun", curve: "companion-blink" }
     when ["always"]
   }
   {
     name: "startleRun"
     signal: "state.bodyState.companionStartle"
-    range [companionStartleSeconds, 0]
     cadence: companionRunSpan
+    range [companionStartleSeconds, 0]
     when ["always"]
   }
   {
     name: "startle"
     signal: "time"
     cadence: 0
+    weightBy { driver: "startleRun", curve: "companion-startle" }
     blendInSeconds: 0.03
     blendOutSeconds: 0.06
-    weightBy { driver: "startleRun", curve: "companion-startle" }
     when ["always"]
   }
   {
     name: "accentRun"
     signal: "state.bodyState.companionAge"
-    range [companionAgeSpan, companionAgeSpan - companionAccentSeconds]
     cadence: companionRunSpan
+    range [companionAgeSpan, companionAgeSpan - companionAccentSeconds]
     when ["always"]
   }
   {
     name: "accent"
     signal: "state.bodyState.companionMood"
     cadence: companionMoodTurn
+    weightBy { driver: "accentRun", curve: "companion-accent" }
     blendInSeconds: 0.02
     blendOutSeconds: 0.04
-    weightBy { driver: "accentRun", curve: "companion-accent" }
     when ["always"]
   }
   {
@@ -599,12 +599,12 @@ template companionExpression(owner, blinkRest = [70, 190], glowAt = [0, 0.06, -0
   placements {
     placement $"companion{owner}-glow" {
       prototype: $"companion{owner}-glow"
-      position [0, 0, 0]
       attach {
         placement: $"companion{owner}"
         localOffset: glowAt
         localYawDegrees: 0
       }
+      position [0, 0, 0]
     }
   }
 

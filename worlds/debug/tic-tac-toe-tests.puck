@@ -16,11 +16,11 @@ ticTacToeGame()
 ticTacToeComputer()
 
 grants [
-  { budget: 64, capability: Mutate, grantee: "seat1", subject: "section:State", kindMask: "UpsertStateCell" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:ticTacToeMark" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:ticTacToeCell" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:ticTacToeRequest" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:ticTacToeAsk" }
+  { grantee: "seat1", capability: Mutate, subject: "section:State", kindMask: "UpsertStateCell", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:ticTacToeMark", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:ticTacToeCell", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:ticTacToeRequest", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:ticTacToeAsk", budget: 64 }
 ]
 
 // The classic box has eight lines, the centre lying on four of them and a corner on three.

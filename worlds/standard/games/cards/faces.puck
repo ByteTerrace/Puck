@@ -105,18 +105,18 @@ let cardVariants = map(
   variant => {
     name: variant["name"]
     palette [
-      { color: variant["theme"]["face"], metal: 0.04, roughness: 0.40, specular: 0.04 }
-      { color: variant["theme"]["border"], metal: 0.8, roughness: 0.38, specular: 0.3 }
-      { color: variant["theme"]["backAccent"], metal: 0.8, roughness: 0.38, specular: 0.3 }
-      { color: variant["theme"]["courtField"], metal: 0.10, roughness: 0.55, specular: 0.04 }
-      { color: variant["theme"]["suitRed"], metal: 0, roughness: 0.6, specular: 0.04 }
-      { color: "#F2CFA8", roughness: 0.5, metal: 0, specular: 0.04 }
-      { color: "#F5F0E6", roughness: 0.22, metal: 0.08, specular: 0.04 }
-      { color: "#9E66C7", roughness: 0.22, metal: 0.15, specular: 0.04 }
-      { color: "#7A421F", roughness: 0.45, metal: 0.05, specular: 0.04 }
-      { color: "#2ED6ED", roughness: 0.04, metal: 0.5, specular: 0.04, emissive: 1.5 }
-      { color: variant["theme"]["suitBlack"], metal: 0, roughness: 0.6, specular: 0.04 }
-      { color: variant["theme"]["back"], metal: 0.05, roughness: 0.28, specular: 0.12 }
+      { color: variant["theme"]["face"], roughness: 0.40, specular: 0.04, metal: 0.04 }
+      { color: variant["theme"]["border"], roughness: 0.38, specular: 0.3, metal: 0.8 }
+      { color: variant["theme"]["backAccent"], roughness: 0.38, specular: 0.3, metal: 0.8 }
+      { color: variant["theme"]["courtField"], roughness: 0.55, specular: 0.04, metal: 0.10 }
+      { color: variant["theme"]["suitRed"], roughness: 0.6, specular: 0.04, metal: 0 }
+      { color: "#F2CFA8", roughness: 0.5, specular: 0.04, metal: 0 }
+      { color: "#F5F0E6", roughness: 0.22, specular: 0.04, metal: 0.08 }
+      { color: "#9E66C7", roughness: 0.22, specular: 0.04, metal: 0.15 }
+      { color: "#7A421F", roughness: 0.45, specular: 0.04, metal: 0.05 }
+      { color: "#2ED6ED", roughness: 0.04, specular: 0.04, metal: 0.5, emissive: 1.5 }
+      { color: variant["theme"]["suitBlack"], roughness: 0.6, specular: 0.04, metal: 0 }
+      { color: variant["theme"]["back"], roughness: 0.28, specular: 0.12, metal: 0.05 }
     ]
   }
 )
@@ -726,10 +726,10 @@ template frameRing(name, outer, inner, z, depth, material) {
     { tag: "right", x: (outer["w"] + inner["w"]) / 2, y: 0, hw: (outer["w"] - inner["w"]) / 2, hh: y0 }
   ] {
     shape Prism $"""{name}-{strip["tag"]}""" {
+      material: material
       position [(0 - (strip["x"] * frameScale)), strip["y"] * frameScale, -z]
       rotation: rotate([0, 1, 0], 180)
       scale [strip["hw"] * frameScale, strip["hh"] * frameScale, depth]
-      material: material
       profile {
         kind: "RoundedRectangle"
         cornerRadius: 0
@@ -745,10 +745,10 @@ template frameRing(name, outer, inner, z, depth, material) {
     { tag: "bl", qx: -1, qy: -1, outerClockwise: true, innerClockwise: false }
   ] {
     shape Prism $"""{name}-{corner["tag"]}""" {
+      material: material
       position [(0 - (corner["qx"] * cx * frameScale)), corner["qy"] * cy * frameScale, -z]
       rotation: rotate([0, 1, 0], 180)
       scale [half * frameScale, half * frameScale, depth]
-      material: material
       profile {
         kind: "Path"
         cornerRadius: 0
@@ -817,20 +817,20 @@ let ornamentBead = { radius: 0.0048, spacing: 0.048, inset: 0.063, z: -0.0232, d
 
 template cardFaceOrnaments() {
   shape Cylinder "front-bead-rail-horizontal" {
-    position [0, cardHalfHeight - ornamentBead["inset"], (0 - ornamentBead["z"])]
-    scale [ornamentBead["radius"], ornamentBead["depth"], ornamentBead["radius"]]
-    rotation [0, 0.70710678, -0.70710678, 0]
     material: 2
+    position [0, cardHalfHeight - ornamentBead["inset"], (0 - ornamentBead["z"])]
+    rotation [0, 0.70710678, -0.70710678, 0]
+    scale [ornamentBead["radius"], ornamentBead["depth"], ornamentBead["radius"]]
     domain [
       symmetry(normal: [0, 1, 0])
       repeat(spacing: [ornamentBead["spacing"], 1, 1], start: [-15, 0, 0], stop: [15, 0, 0])
     ]
   }
   shape Cylinder "front-bead-rail-vertical" {
-    position [ornamentBead["inset"] - cardHalfWidth, 0, (0 - ornamentBead["z"])]
-    scale [ornamentBead["radius"], ornamentBead["depth"], ornamentBead["radius"]]
-    rotation [0, 0.70710678, -0.70710678, 0]
     material: 2
+    position [ornamentBead["inset"] - cardHalfWidth, 0, (0 - ornamentBead["z"])]
+    rotation [0, 0.70710678, -0.70710678, 0]
+    scale [ornamentBead["radius"], ornamentBead["depth"], ornamentBead["radius"]]
     domain [
       symmetry(normal: [-1, 0, 0])
       repeat(spacing: [1, ornamentBead["spacing"], 1], start: [0, -23, 0], stop: [0, 23, 0])
@@ -841,9 +841,9 @@ template cardFaceOrnaments() {
 // The court field: the plate each court figure's layers stand on.
 template courtField() {
   shape Prism "court-field" {
+    material: 3
     position [0, 0, 0.022]
     scale [0.59, 0.925, 0.002]
-    material: 3
     profile {
       kind: "RoundedRectangle"
       cornerRadius: 0.057
@@ -865,9 +865,9 @@ template courtFaceBorder() {
 
 template cardBase(backMat) {
   shape Prism "body" {
+    material: 0
     position [0, 0, 0]
     scale [cardHalfWidth, cardHalfHeight, cardHalfThickness]
-    material: 0
     profile {
       kind: "RoundedRectangle"
       cornerRadius: 0.08
@@ -876,79 +876,79 @@ template cardBase(backMat) {
   cardFaceBorder()
   cardFaceOrnaments()
   shape Prism "back-plate" {
+    material: backMat
     position [0, 0, -0.021]
     scale [0.79, 1.15, 0.002]
-    material: backMat
     profile {
       kind: "RoundedRectangle"
       cornerRadius: 0.06
     }
   }
   shape Prism "back-hairline" {
+    material: 2
     position [0, 0, -0.022]
     scale [0.73, 1.09, 0.002]
-    material: 2
     profile {
       kind: "RoundedRectangle"
       cornerRadius: 0.04
     }
   }
   shape Prism "back-inner-field" {
+    material: backMat
     position [0, 0, -0.023]
     scale [0.71, 1.07, 0.002]
-    material: backMat
     profile {
       kind: "RoundedRectangle"
       cornerRadius: 0.035
     }
   }
   shape Prism "back-medallion" {
+    material: 2
     position [0, 0, -0.024]
     scale [0.24, 0.32, 0.002]
-    material: 2
     profile {
       kind: "RoundedRectangle"
       cornerRadius: 0.10
     }
   }
   shape Prism "back-medallion-inner" {
+    material: backMat
     position [0, 0, -0.025]
     scale [0.18, 0.24, 0.002]
-    material: backMat
     profile {
       kind: "RoundedRectangle"
       cornerRadius: 0.08
     }
   }
   shape Box "back-diamond" {
-    position [0, 0, -0.026]
-    scale [0.08, 0.08, 0.002]
-    rotation [0, 0, -0.38268343, 0.92387953]
     material: 2
+    position [0, 0, -0.026]
+    rotation [0, 0, -0.38268343, 0.92387953]
+    scale [0.08, 0.08, 0.002]
   }
   shape Box "back-rosette-tl" {
-    position [0.24, 0.42, -0.024]
-    scale [0.06, 0.06, 0.002]
-    rotation [0, 0, -0.38268343, 0.92387953]
     material: 2
+    position [0.24, 0.42, -0.024]
+    rotation [0, 0, -0.38268343, 0.92387953]
+    scale [0.06, 0.06, 0.002]
   }
   shape Box "back-rosette-tr" {
-    position [-0.24, 0.42, -0.024]
-    scale [0.06, 0.06, 0.002]
-    rotation [0, 0, -0.38268343, 0.92387953]
     material: 2
+    position [-0.24, 0.42, -0.024]
+    rotation [0, 0, -0.38268343, 0.92387953]
+    scale [0.06, 0.06, 0.002]
   }
   shape Box "back-rosette-bl" {
-    position [0.24, -0.42, -0.024]
-    scale [0.06, 0.06, 0.002]
-    rotation [0, 0, -0.38268343, 0.92387953]
     material: 2
+    position [0.24, -0.42, -0.024]
+    rotation [0, 0, -0.38268343, 0.92387953]
+    scale [0.06, 0.06, 0.002]
   }
   shape Box "back-rosette-br" {
-    position [-0.24, -0.42, -0.024]
-    scale [0.06, 0.06, 0.002]
-    rotation [0, 0, -0.38268343, 0.92387953]
     material: 2
+    position [-0.24, -0.42, -0.024]
+    rotation [0, 0, -0.38268343, 0.92387953]
+    scale [0.06, 0.06, 0.002]
   }
 }
 
@@ -1054,10 +1054,10 @@ let spadeStemContour = {
 // The rim of a mark drawn from a closed path: its outline stroked by the rim width, whose inner half the core covers.
 template pathRim(name, contour, x, y, frame, flipped, z, depth, material) {
   shape Prism name {
-    position [-x, y, -z]
-    scale [frame, frame, depth]
-    rotation: compose(rotate([0, 1, 0], 180), flipped ? [1, 0, 0, 0] : [0, 1, 0, 0])
     material: material
+    position [-x, y, -z]
+    rotation: compose(rotate([0, 1, 0], 180), flipped ? [1, 0, 0, 0] : [0, 1, 0, 0])
+    scale [frame, frame, depth]
     profile {
       kind: "Path"
       cornerRadius: 0
@@ -1081,10 +1081,10 @@ template pathRim(name, contour, x, y, frame, flipped, z, depth, material) {
 
 template pathCore(name, contour, x, y, frame, flipped, z, depth, material) {
   shape Prism name {
-    position [-x, y, -z]
-    scale [frame, frame, depth]
-    rotation: compose(rotate([0, 1, 0], 180), flipped ? [1, 0, 0, 0] : [0, 1, 0, 0])
     material: material
+    position [-x, y, -z]
+    rotation: compose(rotate([0, 1, 0], 180), flipped ? [1, 0, 0, 0] : [0, 1, 0, 0])
+    scale [frame, frame, depth]
     profile {
       kind: "Path"
       cornerRadius: 0
@@ -1107,10 +1107,10 @@ template clubMark(name, x, y, size, flipped, rimZ, coreZ, rimDepth, coreDepth, r
   ] {
     for (lobe, i) in clubLobes {
       shape Cylinder $"""{name}-{layer["tag"]}-{lobe["tag"]}""" {
-        position [(0 - (x + side * size * lobe["cx"])), y + facing * size * lobe["cy"], (0 - layer["z"])]
-        scale [size * (lobe["r"] + layer["grow"]), layer["depth"], size * (lobe["r"] + layer["grow"])]
-        rotation [0, 0.70710678, -0.70710678, 0]
         material: layer["material"]
+        position [(0 - (x + side * size * lobe["cx"])), y + facing * size * lobe["cy"], (0 - layer["z"])]
+        rotation [0, 0.70710678, -0.70710678, 0]
+        scale [size * (lobe["r"] + layer["grow"]), layer["depth"], size * (lobe["r"] + layer["grow"])]
       }
     }
   }
@@ -1273,9 +1273,9 @@ template suitMark(
 
 template cardIndices(rankPath, suit) {
   shape Prism "rank-tl" {
+    material: suit["mat"]
     position [-0.69, 1.0, 0.0225]
     scale [0.17, 0.125, 0.0055]
-    material: suit["mat"]
     profile {
       kind: "Path"
       cornerRadius: 0
@@ -1283,10 +1283,10 @@ template cardIndices(rankPath, suit) {
     }
   }
   shape Prism "rank-br" {
-    position [0.69, -1.0, 0.0225]
-    scale [0.17, 0.125, 0.0055]
-    rotation [0, 0, -1, 0]
     material: suit["mat"]
+    position [0.69, -1.0, 0.0225]
+    rotation [0, 0, -1, 0]
+    scale [0.17, 0.125, 0.0055]
     profile {
       kind: "Path"
       cornerRadius: 0
@@ -1320,10 +1320,10 @@ function courtRowRound(row) = minimum(courtFraction(row) * (courtRelief + row[5]
 template courtLayers(half, isLower, turned, rows) {
   for row in rows {
     shape Prism $"{half}-{row[0]}" {
+      material: row[6]
       position: (signed(isLower, [row[1], row[2], courtZ], turned ? [-1, -1, 1] : [1, -1, 1]) * [-1, 1, -1])
       rotation: compose(rotate([0, 1, 0], 180), courtRowRotation(isLower, row))
       scale [row[3], row[4], courtRelief + row[5] * courtStep]
-      material: row[6]
       blend: courtBlend(row)
       smooth: courtSmooth(row)
       profile: row[7]
@@ -1699,47 +1699,45 @@ template courtQueen(suit) {
     )
   }
   shape Prism "sash-inlay" {
+    material: 7
     position [0, 0, -courtZ]
     rotation [0, 1, 0, 0]
     scale [0.59, 0.022, courtRelief + 0 * courtStep]
-    material: 7
-    blend: "Union"
-    smooth: 0
     profile {
       kind: "RoundedRectangle"
       cornerRadius: 2 / 11
     }
+    blend: "Union"
+    smooth: 0
   }
   shape Prism "sash-edge-upper" {
+    material: 1
     position [0, 0.0285, -courtZ]
     rotation [0, 1, 0, 0]
     scale [0.582, 0.0065, courtRelief + 1 * courtStep]
-    material: 1
-    blend: "Union"
-    smooth: 0
     profile {
       kind: "RoundedRectangle"
       cornerRadius: 6 / 13
     }
+    blend: "Union"
+    smooth: 0
   }
   shape Prism "sash-edge-lower" {
+    material: 1
     position [0, -0.0285, -courtZ]
     rotation [0, 1, 0, 0]
     scale [0.582, 0.0065, courtRelief + 1 * courtStep]
-    material: 1
-    blend: "Union"
-    smooth: 0
     profile {
       kind: "RoundedRectangle"
       cornerRadius: 6 / 13
     }
-  }
-  shape Prism "sash-medallion" {
-    position [0, 0, -courtZ]
-    scale [0.04, 0.04, courtRelief + 2 * courtStep]
-    material: 1
     blend: "Union"
     smooth: 0
+  }
+  shape Prism "sash-medallion" {
+    material: 1
+    position [0, 0, -courtZ]
+    scale [0.04, 0.04, courtRelief + 2 * courtStep]
     profile {
       kind: "Path"
       cornerRadius: 0
@@ -1766,18 +1764,20 @@ template courtQueen(suit) {
         ]
       }
     }
+    blend: "Union"
+    smooth: 0
   }
   shape Prism "sash-gem" {
+    material: 9
     position [0, 0, -courtZ]
     rotation [0, 1, 0, 0]
     scale [0.022, 0.022, courtRelief + 3 * courtStep]
-    material: 9
-    blend: "Union"
-    smooth: 0
     profile {
       kind: "Ellipse"
     }
     rounding: courtRound(3, 0.0198)
+    blend: "Union"
+    smooth: 0
   }
 }
 
@@ -1946,8 +1946,8 @@ template courtKing() {
 template makeAce(id, pal, backMat, suit) {
   prototype id {
     document {
-      schema: "puck.creation.v2"
       name: id
+      schema: "puck.creation.v2"
       palette: pal
       cardBase(backMat: backMat)
       cardIndices(rankPath: glyphA, suit: suit)
@@ -1959,8 +1959,8 @@ template makeAce(id, pal, backMat, suit) {
 template makePipCard(id, pal, backMat, rankGlyph, suit, pips) {
   prototype id {
     document {
-      schema: "puck.creation.v2"
       name: id
+      schema: "puck.creation.v2"
       palette: pal
       cardBase(backMat: backMat)
       cardIndices(rankPath: rankGlyph, suit: suit)
@@ -1974,8 +1974,8 @@ template makePipCard(id, pal, backMat, rankGlyph, suit, pips) {
 template makeJack(id, pal, backMat, suit) {
   prototype id {
     document {
-      schema: "puck.creation.v2"
       name: id
+      schema: "puck.creation.v2"
       palette: pal
       cardBase(backMat: backMat)
       cardIndices(rankPath: glyphJ, suit: suit)
@@ -1989,8 +1989,8 @@ template makeJack(id, pal, backMat, suit) {
 template makeQueen(id, pal, backMat, suit) {
   prototype id {
     document {
-      schema: "puck.creation.v2"
       name: id
+      schema: "puck.creation.v2"
       palette: pal
       cardBase(backMat: backMat)
       cardIndices(rankPath: glyphQ, suit: suit)
@@ -2004,8 +2004,8 @@ template makeQueen(id, pal, backMat, suit) {
 template makeKing(id, pal, backMat, suit) {
   prototype id {
     document {
-      schema: "puck.creation.v2"
       name: id
+      schema: "puck.creation.v2"
       palette: pal
       cardBase(backMat: backMat)
       cardIndices(rankPath: glyphK, suit: suit)
@@ -2019,8 +2019,8 @@ template makeKing(id, pal, backMat, suit) {
 template makeBack(id, pal, backMat) {
   prototype id {
     document {
-      schema: "puck.creation.v2"
       name: id
+      schema: "puck.creation.v2"
       palette: pal
       cardBase(backMat: backMat)
     }

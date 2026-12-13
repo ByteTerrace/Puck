@@ -18,8 +18,8 @@ template dominoTestTables(boneyards = []) {
         maxPip: 6,
         handSize: 5,
         target: 100,
-        players: [["seat1", "seat2", "seat3", "seat4"]],
         pace: 0,
+        players: [["seat1", "seat2", "seat3", "seat4"]],
         boneyards: boneyards
       )
     }

@@ -817,12 +817,12 @@ template backgammonStationRules(game, count) {
   let board = backgammonOnStation with { row: game }
   gameStationFollow(game: board, row: game)
   rule "backgammon-station-computers" {
+    forEach: gameStationOf
     local computers = (
       ((gameStationChairOf[$member].near == 0) ? 1 : 0) + ((gameStationChairOf[$member].far == 0) ? 2 : 0)
     )
     when backgammonComputers[$member] != computers
     mode: Level
-    forEach: gameStationOf
     backgammonComputers[$member] = computers
   }
   boardStationNew(board: board)
@@ -837,6 +837,7 @@ template backgammonStationRules(game, count) {
   // The selected checker's landings, read from the survey whenever the side to move's chair selects another checker or
   // the board or dice change under it: the place each die it has left takes it to, where the door would take the step.
   rule "backgammon-station-hint" {
+    forEach: gameStationOf
     local side = backgammonTurn[$member]
     local picked = (side == 1) ? backgammonPickedOf[$member].near : ((side == 2) ? backgammonPickedOf[$member].far : -1)
     local p = (picked == backgammonBar) ? 25 : ((picked >= 0) ? backgammonDistance(side, picked) : 0)
@@ -855,7 +856,6 @@ template backgammonStationRules(game, count) {
       backgammonSurveyed[$member] == backgammonVersion[$member] and
       (backgammonHinted[$member] != picked or backgammonHintVersion[$member] != backgammonVersion[$member]))
     mode: Level
-    forEach: gameStationOf
     backgammonHinted[$member] = picked
     backgammonHintVersion[$member] = backgammonVersion[$member]
     backgammonHintA[$member] = byFirst ? ((p - first >= 1) ? backgammonPointAt(side, p - first) : backgammonOff) : -1
@@ -865,6 +865,7 @@ template backgammonStationRules(game, count) {
   // Each place's outline, written when what it shows changes: the checker selected, then a seated chair's cursor (near,
   // then far), then a place the selected checker can reach, then the last turn's places, and otherwise at rest.
   rule "backgammon-station-ring" {
+    forEach: backgammonRingCodeOf
     local k = backgammonRingNo[$each]
     local side = backgammonTurn[$member]
     local mover = (backgammonRolled[$member] == 1) ? side : (3 - side)
@@ -905,7 +906,6 @@ template backgammonStationRules(game, count) {
     )
     when gameStationGame[$member] == game and backgammonRingCodeOf[$member][$each] != code
     mode: Level
-    forEach: backgammonRingCodeOf
     backgammonRingCodeOf[$member][$each] = code
   }
 
@@ -913,23 +913,24 @@ template backgammonStationRules(game, count) {
   // die's body of the face it shows and the cube's of the stake, posed in its spot whenever that is not the one it was
   // last posed in this showing. A checker borne off stands on its edge in its tray.
   rule "backgammon-station-shown" {
+    forEach: gameStationOf
     local shown = gameStationGame[$member] == game
     when backgammonHoloShown[$member] != shown
     mode: Level
-    forEach: gameStationOf
     holodeckShow(pool: $member, shown: shown, shownRow: backgammonHoloShown, since: backgammonHoloSince)
   }
   rule "backgammon-station-live" {
+    forEach: backgammonStationBodyOf
     local n = backgammonStationBodyOf[$member][$each]
     local face = (backgammonCube[$member] == 1) ? 64 : backgammonCube[$member]
     local die = (n < 36) ? backgammonDie1[$member] : backgammonDie2[$member]
     local want = (n < 30) ? 1 : ((n < 42) ? ((die == ((n - 30) % 6) + 1) ? 1 : 0) : ((face == (1 << (n - 41))) ? 1 : 0))
     when backgammonHoloLive[$each] != want
     mode: Level
-    forEach: backgammonStationBodyOf
     holodeckSet(live: want, liveRow: backgammonHoloLive, at: backgammonHoloAt)
   }
   rule "backgammon-station-place" {
+    forEach: backgammonStationBodyOf
     local n = backgammonStationBodyOf[$member][$each]
     local spot = (n < 30) ? (backgammonSpotOf[$member][n] ?? 0) : 0
     local roller = (backgammonRolled[$member] == 1) ? backgammonTurn[$member] : (3 - backgammonTurn[$member])
@@ -950,7 +951,6 @@ template backgammonStationRules(game, count) {
         backgammonHoloSince
       )
     mode: Level
-    forEach: backgammonStationBodyOf
     poseCell(
       key: `placement:$each`,
       topology: backgammonSpots,
@@ -961,6 +961,7 @@ template backgammonStationRules(game, count) {
     backgammonHoloAt[$each] = posed
   }
   rule "backgammon-station-place-off" {
+    forEach: backgammonStationBodyOf
     local n = backgammonStationBodyOf[$member][$each]
     local spot = (n < 30) ? (backgammonSpotOf[$member][n] ?? 0) : 0
     local edgewise = n < 30 and (floor(spot / 16) == 25 or floor(spot / 16) == 27)
@@ -973,7 +974,6 @@ template backgammonStationRules(game, count) {
         backgammonHoloSince
       )
     mode: Level
-    forEach: backgammonStationBodyOf
     poseCell(
       key: `placement:$each`,
       topology: backgammonSpots,

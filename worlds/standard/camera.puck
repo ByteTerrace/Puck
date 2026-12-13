@@ -47,12 +47,12 @@ function lookCamera(name, eye, target, fov, focusDistance = 6, width = 1280, hei
   renderWidth: width
   rig {
     name: name
+    version: "puck.camera.program.v1"
     operations [
       anchor(subject: worldPoint(point: eye))
       lookAt(focusDistance: focusDistance, subject: worldPoint(point: target), worldAxes: false)
       fieldOfView(fieldOfViewRadians: fov)
     ]
-    version: "puck.camera.program.v1"
   }
 }
 
@@ -167,7 +167,7 @@ function groupCamera(
     version: "puck.camera.program.v1"
     clock: clock
     operations [
-      orbit(distance: nearest, pitch: pitch, yaw: yaw, pivotOffset: [0, 0, 0])
+      orbit(distance: nearest, pitch: pitch, pivotOffset: [0, 0, 0], yaw: yaw)
       lookAt(subject: reference(), targetOffset: aim, worldAxes: true)
       fitGroup(
         margin: margin,

@@ -12,8 +12,8 @@ dayCycle(
   start: systemDayStart,
   noonElevation: systemNoonElevation,
   heading: systemSunHeading,
-  daystar: sunStar,
   cloudiness: 0.15,
+  daystar: sunStar,
   bodies: [moonView(destination: "moon")]
 )
 

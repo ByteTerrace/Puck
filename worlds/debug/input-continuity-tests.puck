@@ -34,7 +34,7 @@ inputModes {
   global ["section"]
   families [{
       name: "section"
-      selector { kind: BodyState, name: "section" }
+      selector { name: "section", kind: BodyState }
       default: "first"
       states [
         { name: "first", values ["0"], channels ["note", "charge"] }

@@ -112,9 +112,9 @@ rule "rules-order-b" {
 // The capped sweep: four marks a tick, the rest carried; the counter after it sees each tick's firings.
 rule "rules-contend" {
   forEach: contendMarks
+  maxFirings: 4
   when rulesGo.contend == 1 and contendMarks[$each] == 0
   mode: Level
-  maxFirings: 4
   contendMarks[$each] = 1
   contendFired += 1
 }
@@ -135,15 +135,18 @@ stabilize rulesCascade maxPasses(16) {
   for k in reverse(range(1, rulesCascadeCells)) {
     rule $"spread-{k}" {
       when cascade[k - 1] == 1 and cascade[k] == 0
+      mode: Level
       cascade[k] = 1
     }
   }
   rule "seed" {
     when rulesGo.cascade == 1 and cascade[0] == 0
+    mode: Level
     cascade[0] = 1
   }
   rule "count" {
     when rulesGo.cascade == 1 and cascade[rulesCascadeCells - 1] == 0
+    mode: Level
     cascadePasses += 1
   }
 }

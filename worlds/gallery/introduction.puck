@@ -223,8 +223,8 @@ template galleryIntroduction(
   ]
 
   dynamics [
-    { name: $"intro{owner}-gaze", f: gaze.f, zeta: gaze.zeta, r: 0 }
-    { name: $"intro{owner}-catch", f: catch.f, zeta: catch.zeta, r: 0 }
+    { name: $"intro{owner}-gaze", f: gaze.f, r: 0, zeta: gaze.zeta }
+    { name: $"intro{owner}-catch", f: catch.f, r: 0, zeta: catch.zeta }
   ]
 
   state {

@@ -31,49 +31,49 @@ function onFootControls() = {
           id: "base"
           label: "Move"
           entries [
-            { channel: "forward", id: "forward", scale: 1, sources ["keyboard.w", "gamepad.dpadUp"] }
-            { channel: "forward", id: "back", scale: -1, sources ["keyboard.s", "gamepad.dpadDown"] }
-            { channel: "strafe", id: "left", scale: -1, sources ["keyboard.a", "gamepad.dpadLeft"] }
-            { channel: "strafe", id: "right", scale: 1, sources ["keyboard.d", "gamepad.dpadRight"] }
+            { id: "forward", channel: "forward", scale: 1, sources ["keyboard.w", "gamepad.dpadUp"] }
+            { id: "back", channel: "forward", scale: -1, sources ["keyboard.s", "gamepad.dpadDown"] }
+            { id: "left", channel: "strafe", scale: -1, sources ["keyboard.a", "gamepad.dpadLeft"] }
+            { id: "right", channel: "strafe", scale: 1, sources ["keyboard.d", "gamepad.dpadRight"] }
             // The left stick pushes the way the camera looks and the body turns to its push; the right stick turns the
             // camera alone, except in first person, where the look is the body's aim.
-            { command: "player.move", id: "move", sources ["gamepad.leftStick"] }
-            { command: "player.profile.step", id: "profileStep", sources ["gamepad.leftStick.x"] }
-            { command: "player.look", id: "look", sources ["gamepad.rightStick"] }
-            { command: "player.orbit", id: "orbit", sources ["mouse.button1"] }
-            { command: "player.steer", id: "steer", label: "Steer", sources ["mouse.button2"] }
+            { id: "move", command: "player.move", sources ["gamepad.leftStick"] }
+            { id: "profileStep", command: "player.profile.step", sources ["gamepad.leftStick.x"] }
+            { id: "look", command: "player.look", sources ["gamepad.rightStick"] }
+            { id: "orbit", command: "player.orbit", sources ["mouse.button1"] }
+            { id: "steer", command: "player.steer", label: "Steer", sources ["mouse.button2"] }
             // The chase camera's boom: the mouse wheel changes the requested distance, and the middle button resets the
             // distance and the angles.
-            { command: "player.camera.boom", id: "zoom", sources ["mouse.wheel"] }
-            { command: "player.camera.reset", id: "cameraReset", activateOn: Started, sources ["mouse.button3"] }
+            { id: "zoom", command: "player.camera.boom", sources ["mouse.wheel"] }
+            { id: "cameraReset", command: "player.camera.reset", activateOn: Started, sources ["mouse.button3"] }
             // Run while held (Left Shift), or switched on and off (the left stick's press).
-            { channel: "run", id: "run", label: "Run", scale: 1, sources ["keyboard.shiftLeft"] }
-            { channel: "dash", id: "dash", label: "Dash", scale: 1, sources ["gamepad.buttonWest"] }
+            { id: "run", channel: "run", label: "Run", scale: 1, sources ["keyboard.shiftLeft"] }
+            { id: "dash", channel: "dash", label: "Dash", scale: 1, sources ["gamepad.buttonWest"] }
             {
-              channel: "run"
               id: "runToggle"
+              channel: "run"
               label: "Run on/off"
               mode: Toggle
               scale: 1
               sources ["gamepad.leftStickPress"]
             }
-            { channel: "flight", id: "flight", label: "Flight", scale: 1, sources ["gamepad.buttonNorth"] }
+            { id: "flight", channel: "flight", label: "Flight", scale: 1, sources ["gamepad.buttonNorth"] }
             // Fly while held (the right stick's press): rise without jump, which a jetpack reads as switching flight mode
             // on, so the body takes off and climbs, and letting go hovers.
-            { channel: "rise", id: "fly", label: "Fly", scale: 1, sources ["gamepad.rightStickPress"] }
-            { channel: "rise", id: "rise", scale: 1, sources ["keyboard.space", "gamepad.buttonSouth"] }
-            { channel: "jump", id: "jump", scale: 1, sources ["keyboard.space", "gamepad.buttonSouth"] }
+            { id: "fly", channel: "rise", label: "Fly", scale: 1, sources ["gamepad.rightStickPress"] }
+            { id: "rise", channel: "rise", scale: 1, sources ["keyboard.space", "gamepad.buttonSouth"] }
+            { id: "jump", channel: "jump", scale: 1, sources ["keyboard.space", "gamepad.buttonSouth"] }
             {
-              channel: "rise"
               id: "descend"
+              channel: "rise"
               label: "Descend"
               scale: -1
               sources ["keyboard.controlLeft", "gamepad.buttonEast"]
             }
-            { channel: "start", id: "start", scale: 1, sources ["gamepad.start"] }
-            { channel: "select", id: "select", scale: 1, sources ["gamepad.back"] }
+            { id: "start", channel: "start", scale: 1, sources ["gamepad.start"] }
+            { id: "select", channel: "select", scale: 1, sources ["gamepad.back"] }
             // The context button: engage what is in reach (a terminal, a screen, a table, a craft), and leave it again.
-            { channel: "interact", id: "interact", label: "Interact", scale: 1, sources ["gamepad.rightShoulder"] }
+            { id: "interact", channel: "interact", label: "Interact", scale: 1, sources ["gamepad.rightShoulder"] }
           ]
         }
       }

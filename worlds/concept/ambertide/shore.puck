@@ -696,95 +696,95 @@ template shorePrototypes(gauge = "tideWater") {
       }
       // The sand falls away under the sea to the west and the north.
       shape Superellipsoid "west-sea" {
-        blend: Subtraction
-        smooth: 0.6
         material: 0
-        exponent: 2
         position [(0 - shoreHalf - 44), 0.4, 0]
         scale [48, 2.6, 160]
-      }
-      shape Superellipsoid "north-sea" {
+        exponent: 2
         blend: Subtraction
         smooth: 0.6
+      }
+      shape Superellipsoid "north-sea" {
         material: 0
-        exponent: 2
         position [0, 0.4, (0 - shoreHalf - 44)]
         scale [160, 2.6, 48]
+        exponent: 2
+        blend: Subtraction
+        smooth: 0.6
       }
       // Each headland's apron of saltmarsh, then the headland on it.
       for land in concat(shoreHeadlands, [shoreBar]) {
         shape Superellipsoid $"{land.label}-apron" {
           material: 0
+          position [land.at[0], (shoreMarsh - 0.9), land.at[1]]
+          rotation: rotate([0, 1, 0], land.turn)
+          scale [(land.half[0] + shoreApron), 0.9, (land.half[1] + shoreApron)]
+          exponent: 4
           blend: SmoothUnion
           smooth: 0.6
-          exponent: 4
-          position [land.at[0], (shoreMarsh - 0.9), land.at[1]]
-          scale [(land.half[0] + shoreApron), 0.9, (land.half[1] + shoreApron)]
-          rotation: rotate([0, 1, 0], land.turn)
         }
       }
       for land in shoreHeadlands {
         shape Superellipsoid $"{land.label}" {
           material: 0
+          position [land.at[0], (land.top - 3), land.at[1]]
+          rotation: rotate([0, 1, 0], land.turn)
+          scale [land.half[0], 3, land.half[1]]
+          exponent: 8
           blend: SmoothUnion
           smooth: 0.5
-          exponent: 8
-          position [land.at[0], (land.top - 3), land.at[1]]
-          scale [land.half[0], 3, land.half[1]]
-          rotation: rotate([0, 1, 0], land.turn)
         }
       }
       shape Superellipsoid "bar" {
         material: 0
+        position [shoreBar.at[0], (shoreBar.top - 3), shoreBar.at[1]]
+        rotation: rotate([0, 1, 0], shoreBar.turn)
+        scale [shoreBar.half[0], 3, shoreBar.half[1]]
+        exponent: 2.3
         blend: SmoothUnion
         smooth: 0.6
-        exponent: 2.3
-        position [shoreBar.at[0], (shoreBar.top - 3), shoreBar.at[1]]
-        scale [shoreBar.half[0], 3, shoreBar.half[1]]
-        rotation: rotate([0, 1, 0], shoreBar.turn)
       }
       for shoal in shoreShoals {
         shape Superellipsoid $"{shoal.label}" {
           material: 0
+          position [shoal.at[0], (shoal.top - shoreShoalDeep), shoal.at[1]]
+          rotation: rotate([0, 1, 0], shoal.turn)
+          scale [shoal.half[0], shoreShoalDeep, shoal.half[1]]
+          exponent: 2
           blend: SmoothUnion
           smooth: 0.4
-          exponent: 2
-          position [shoal.at[0], (shoal.top - shoreShoalDeep), shoal.at[1]]
-          scale [shoal.half[0], shoreShoalDeep, shoal.half[1]]
-          rotation: rotate([0, 1, 0], shoal.turn)
         }
       }
       for slab in shoreRampSlabs {
         shape Superellipsoid $"{slab.label}" {
           material: 0
+          position: slab.position
+          rotation: slab.rotation
+          scale: slab.half
+          exponent: 4
           blend: SmoothUnion
           smooth: 1
-          exponent: 4
-          position: slab.position
-          scale: slab.half
-          rotation: slab.rotation
         }
       }
       for cut in shoreChannel {
         shape Superellipsoid $"{cut.label}" {
+          material: 0
+          position: cut.position
+          rotation: cut.rotation
+          scale: cut.half
+          exponent: 2
           blend: Subtraction
           smooth: 0.5
-          material: 0
-          exponent: 2
-          position: cut.position
-          scale: cut.half
-          rotation: cut.rotation
         }
       }
       for pool in shorePools {
         shape Superellipsoid $"{pool.label}" {
-          blend: Subtraction
-          smooth: 0.7
           material: 0
-          exponent: 2
           // A bowl, not a hole: the cut's middle stands over the pan and only its lower cap bites, 0.8 m deep.
           position [pool.at[0], 1.6, pool.at[1]]
           scale [pool.radii[0] * 1.25, 2.4, pool.radii[1] * 1.25]
+          exponent: 2
+          blend: Subtraction
+          smooth: 0.7
         }
       }
     }
@@ -806,31 +806,31 @@ template shorePrototypes(gauge = "tideWater") {
       // quarter turn and its half-extents take the block's plan for their section and its height for their length.
       for rock in shoreRocks {
         shape Prism $"{rock.label}" {
-          material: 0
           // A headland's rock bakes as one group, not a group a column.
           group: rock.group
+          material: 0
+          position: rock.position
+          rotation: compose(rock.rotation, rotate([1, 0, 0], -90))
+          scale [rock.half[0], rock.half[2], rock.half[1]]
           profile {
             kind: "Polygon"
             sides: 6
           }
           rounding: 0.08
-          position: rock.position
-          scale [rock.half[0], rock.half[2], rock.half[1]]
-          rotation: compose(rock.rotation, rotate([1, 0, 0], -90))
         }
       }
       for stage in shoreStackStages {
         shape Prism $"{stage.label}" {
-          material: 0
           group: 9
+          material: 0
+          position: stage.position
+          rotation: compose(stage.rotation, rotate([1, 0, 0], -90))
+          scale [stage.half[0], stage.half[2], stage.half[1]]
           profile {
             kind: "Polygon"
             sides: 6
           }
           rounding: 0.08
-          position: stage.position
-          scale [stage.half[0], stage.half[2], stage.half[1]]
-          rotation: compose(stage.rotation, rotate([1, 0, 0], -90))
         }
       }
     }
@@ -850,17 +850,17 @@ template shorePrototypes(gauge = "tideWater") {
       }
       shape Superellipsoid "south-rise" {
         material: 0
-        exponent: 3
         position [10, -6, (shoreHalf + 38)]
         scale [150, 14, 34]
+        exponent: 3
       }
       shape Superellipsoid "east-rise" {
         material: 0
-        blend: SmoothUnion
-        smooth: 2
-        exponent: 3
         position [(shoreHalf + 38), -6, 10]
         scale [34, 13, 150]
+        exponent: 3
+        blend: SmoothUnion
+        smooth: 2
       }
     }
   }
@@ -881,41 +881,41 @@ template shorePrototypes(gauge = "tideWater") {
       ]
       for n in range(0, length(shoreFordMarks)) {
         shape Prism $"{shoreFordMarks[n].label}" {
-          material: 0
           group: (n + 1)
+          material: 0
+          position [shoreFordMarks[n].at[0], ((shoreFordMarks[n].top + shoreBed) / 2), shoreFordMarks[n].at[1]]
+          rotation: compose(rotate([0, 1, 0], shoreFordMarks[n].turn), rotate([1, 0, 0], -90))
+          scale [0.13, 0.13, ((shoreFordMarks[n].top - shoreBed) / 2)]
           profile {
             kind: "Polygon"
             sides: 6
           }
           rounding: 0.02
-          position [shoreFordMarks[n].at[0], ((shoreFordMarks[n].top + shoreBed) / 2), shoreFordMarks[n].at[1]]
-          scale [0.13, 0.13, ((shoreFordMarks[n].top - shoreBed) / 2)]
-          rotation: compose(rotate([0, 1, 0], shoreFordMarks[n].turn), rotate([1, 0, 0], -90))
         }
         shape Cylinder $"{shoreFordMarks[n].label}-salt" {
-          material: 1
           group: (n + 1)
+          material: 1
           position [shoreFordMarks[n].at[0], (shoreHighWater - 0.05), shoreFordMarks[n].at[1]]
           scale [0.24, 0.2, 0.24]
           rounding: 0.08
         }
         shape Cylinder $"{shoreFordMarks[n].label}-band" {
-          material: 1
           group: (n + 1)
+          material: 1
           position [shoreFordMarks[n].at[0], (shoreFordMarks[n].top - 0.5), shoreFordMarks[n].at[1]]
           scale [0.16, 0.1, 0.16]
         }
         shape Prism $"{shoreFordMarks[n].label}-cap" {
-          material: shoreFordMarks[n].lamp ? 2 : 0
           group: (n + 1)
+          material: shoreFordMarks[n].lamp ? 2 : 0
+          position [shoreFordMarks[n].at[0], (shoreFordMarks[n].top + 0.1), shoreFordMarks[n].at[1]]
+          rotation: compose(rotate([0, 1, 0], shoreFordMarks[n].turn), rotate([1, 0, 0], -90))
+          scale [0.2, 0.2, 0.12]
           profile {
             kind: "Polygon"
             sides: 6
           }
           rounding: 0.03
-          position [shoreFordMarks[n].at[0], (shoreFordMarks[n].top + 0.1), shoreFordMarks[n].at[1]]
-          scale [0.2, 0.2, 0.12]
-          rotation: compose(rotate([0, 1, 0], shoreFordMarks[n].turn), rotate([1, 0, 0], -90))
         }
       }
     }
@@ -996,7 +996,6 @@ template shoreGlasswort(id, colors, height, spread, girth) {
       for (finger, i) in shoreFingers {
         shape Superellipsoid $"finger-{i}" {
           material: floorModulo(i, 2)
-          exponent: 3
           position [
             finger[3] * spread * cosine(finger[0] * pi / 180 * 1rad),
             finger[2] * height * 0.42,
@@ -1004,6 +1003,7 @@ template shoreGlasswort(id, colors, height, spread, girth) {
           ]
           rotation: compose(rotate([0, 1, 0], 0 - finger[0]), rotate([0, 0, 1], 0 - finger[1]))
           scale [girth, finger[2] * height / 2, girth]
+          exponent: 3
         }
       }
     }
@@ -1031,10 +1031,10 @@ template shoreHalite(id, colors) {
       for (cube, i) in shoreCubes {
         shape Box $"cube-{i}" {
           material: floorModulo(i, 2)
-          rounding: 0.012
           position [cube[0], cube[2] * 0.7, cube[1]]
           rotation: compose(rotate([0, 1, 0], cube[3]), rotate([0, 0, 1], cube[4]))
           scale [cube[2], cube[2], cube[2]]
+          rounding: 0.012
         }
       }
     }
@@ -1057,14 +1057,14 @@ template shoreBasaltPiece(id, columns) {
       for (column, i) in columns {
         shape Prism $"column-{i}" {
           material: floorModulo(i, 2)
+          position [column[0], column[3] * 0.4, column[1]]
+          rotation: compose(rotate([0, 1, 0], column[4]), rotate([0, 0, 1], column[5]), rotate([1, 0, 0], -90))
+          scale [column[2], column[2], column[3] / 2]
           profile {
             kind: "Polygon"
             sides: 6
           }
           rounding: 0.02
-          position [column[0], column[3] * 0.4, column[1]]
-          rotation: compose(rotate([0, 1, 0], column[4]), rotate([0, 0, 1], column[5]), rotate([1, 0, 0], -90))
-          scale [column[2], column[2], column[3] / 2]
         }
       }
     }
@@ -1176,14 +1176,14 @@ template shoreCover(cover, program) {
       bounds: scatterBounds([0 - shoreHalf - 8, -3, 0 - shoreHalf - 8], [shoreHalf + 8, 12, shoreHalf + 8]),
       minSpacing: cover.spacing,
       cellSize: cover.cell,
+      program: program,
+      variants: cover.variants,
+      alignToSurface: cover.align,
+      maxTiltDegrees: cover.tilt,
       thinFrom: cover.thinFrom,
       thinTo: cover.radius,
       thinShrink: 0.6,
-      alignToSurface: cover.align,
-      maxTiltDegrees: cover.tilt,
-      maxPerCell: 360,
-      variants: cover.variants,
-      program: program
+      maxPerCell: 360
     )
   }
 }

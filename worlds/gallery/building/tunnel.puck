@@ -1,4 +1,4 @@
-// The escape tunnel (gallery.md, ruling 9): two mouse holes, one on level 0 and one on level 1, whose bores meet at a
+// The escape tunnel (../README.md, ruling 9): two mouse holes, one on level 0 and one on level 1, whose bores meet at a
 // junction a walker plainly sees (a round chamber under a lantern, its signpost's arms pointing down each bore), and a
 // single exit beyond it, a false wall disguised as the wall it stands in. A walker's size follows their place along
 // the tunnel, eased at both ends: Alice's size at either hatch (look.puck's `lookWonderSize`, level 1's size),

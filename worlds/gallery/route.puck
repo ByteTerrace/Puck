@@ -21,8 +21,6 @@ let cabinetBays = map(filter(toyboxPlan, station => (station.kind == "cabinet"))
 let arcadeStart = bayX(cabinetBays[0])
 let arcadeEnd = bayX(cabinetBays[(length(cabinetBays) - 1)])
 let barrierX = treeLanding(toyboxLevel, "north")
-let northLift = galleryLifts[0]
-let southLift = galleryLifts[1]
 let firstPerson = { $type: "line", text: "player.camera.view first" }
 
 function walkTo(x, level, z, pace = "walk", within = 0.35) = goTo(
@@ -97,10 +95,10 @@ cinematicShot(
 // Seat 1 can set the gallery's existing sky clock for the quick route's night leg, play the net-button shot and take the
 // full-size pass the shot's walk needs.
 grants [
-  { capability: Edit, grantee: "seat1", subject: "state:day" }
-  { capability: Edit, grantee: "seat1", subject: "state:netShotTime" }
-  { capability: Edit, grantee: "seat1", subject: "state:netShotShown" }
-  { capability: Edit, grantee: "seat1", subject: "state:wonderpass" }
+  { grantee: "seat1", capability: Edit, subject: "state:day" }
+  { grantee: "seat1", capability: Edit, subject: "state:netShotTime" }
+  { grantee: "seat1", capability: Edit, subject: "state:netShotShown" }
+  { grantee: "seat1", capability: Edit, subject: $"state:{wonderPassRequest}" }
 ]
 
 routes [

@@ -48,7 +48,7 @@ let typingSpan = 16
 // `suspendedBy [{ family: "typing", states ["seated"] }]` on them.
 function typingFamily(suspendedBy = []) = {
   name: "typing"
-  selector { kind: BodyState, name: "typing" }
+  selector { name: "typing", kind: BodyState }
   default: "standing"
   states [
     { name: "standing", values ["0"], channels [] }
@@ -194,7 +194,7 @@ template typingPlay(
               id: "typing"
               label: "Typing"
               entries [
-                { channel: "interact", id: "typingLeave", label: "Stand", scale: 1, sources: leaveSources }
+                { id: "typingLeave", channel: "interact", label: "Stand", scale: 1, sources: leaveSources }
               ]
             }
           }

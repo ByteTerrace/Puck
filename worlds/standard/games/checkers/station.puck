@@ -442,13 +442,14 @@ template checkersStationRules(game) {
   // piece is on the board and each crown while its piece is a king, posed on the piece's square (a crown on its man)
   // whenever that square is not the one it was last posed on in this showing.
   rule "checkers-station-shown" {
+    forEach: gameStationOf
     local shown = gameStationGame[$member] == game
     when checkersShown[$member] != shown
     mode: Level
-    forEach: gameStationOf
     holodeckShow(pool: $member, shown: shown, shownRow: checkersShown, since: checkersSince)
   }
   rule "checkers-station-holodeck" {
+    forEach: checkersStationBodyOf
     local body = checkersStationBodyOf[$member][$each]
     local piece = body % 24
     local want = (
@@ -456,10 +457,10 @@ template checkersStationRules(game) {
     )
     when checkersLive[$each] != want
     mode: Level
-    forEach: checkersStationBodyOf
     holodeckSet(live: want, liveRow: checkersLive, at: checkersAt)
   }
   rule "checkers-station-place" {
+    forEach: checkersStationBodyOf
     local body = checkersStationBodyOf[$member][$each]
     local cell = checkersPieceCellOf[$member][body % 24] ?? -1
     local posed = holodeckMark($member, cell, checkersSince)
@@ -471,7 +472,6 @@ template checkersStationRules(game) {
         checkersSince
       )
     mode: Level
-    forEach: checkersStationBodyOf
     if body < 24 {
       poseCell(
         key: `placement:$each`,
@@ -493,6 +493,7 @@ template checkersStationRules(game) {
   // Each dark square's ring, written when what it shows changes: a selected man, then a seated chair's cursor (the near
   // chair's first), then the last move's squares, and otherwise the bare glass.
   rule "checkers-station-rings" {
+    forEach: checkersStationRingCodeOf
     local cell = checkersStationCellNo[$each]
     local near = gameStationChairOf[$member].near != 0
     local far = gameStationChairOf[$member].far != 0
@@ -514,7 +515,6 @@ template checkersStationRules(game) {
     )
     when checkersStationRingCodeOf[$member][$each] != code
     mode: Level
-    forEach: checkersStationRingCodeOf
     checkersStationRingCodeOf[$member][$each] = code
   }
 

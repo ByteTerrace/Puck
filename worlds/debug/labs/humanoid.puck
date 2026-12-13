@@ -109,7 +109,10 @@ let humanoidFrames = [
   { id: "suits", eye [27, 4.5, 47], target [20, 1.2, 32], fov: 0.9 }
 ]
 
-spawnPoints: map(concat([{ id: "hero", at [0, 0, 0] }], humanoidStations), s => { id: s.id, position: s.at, yawDegrees: 0 })
+spawnPoints: map(
+  concat([{ id: "hero", at [0, 0, 0] }], humanoidStations),
+  s => { id: s.id, position: s.at, yawDegrees: 0 }
+)
 
 // The look stage's cameras, each 3.9 m from the body on the turntable's axis, at its chest height and looking at its
 // middle: its 2.06 m fills four fifths of a frame at 0.65 radians tall. The front is -Z (the way it faces), the
@@ -625,7 +628,12 @@ prototypes {
         half: humanoidLaneHalf,
         runs: map(
           range(0, 11),
-          k => floorText($"{(k * 10)} m", [(0 - (humanoidLaneHalf + 2.4)), 0.012, (humanoidLaneFrom - (k * 10))], 0.9, 3.2)
+          k => floorText(
+            $"{(k * 10)} m",
+            [(0 - (humanoidLaneHalf + 2.4)), 0.012, (humanoidLaneFrom - (k * 10))],
+            0.9,
+            3.2
+          )
         )
       )
     }
@@ -859,7 +867,8 @@ function humanoidPlatformStart(i) = ((i == 0) ? humanoidStairsRun : (humanoidSta
   humanoidRunUp +
   scan(humanoidGapWidths)[i] +
   (humanoidPlatformLength * (i - 1))))
-function humanoidPlatformSpan(i) = (((i == 0) or (i == length(humanoidGapWidths))) ? humanoidRunUp : humanoidPlatformLength)
+function humanoidPlatformSpan(i) = (((i == 0) or (i == length(humanoidGapWidths))) ? humanoidRunUp :
+  humanoidPlatformLength)
 
 prototypes {
   prototype "humanoid-gaps" {
@@ -914,7 +923,14 @@ prototypes {
             )
           ),
           // In the run-up's first half, clear of the first gap's lettering a metre short of its far end.
-          [floorText("RUN-UP", [0, (humanoidPlatformHeight + 0.012), (0 - (humanoidStairsRun + (humanoidRunUp / 3)))], 0.8, 2.8)],
+          [
+            floorText(
+              "RUN-UP",
+              [0, (humanoidPlatformHeight + 0.012), (0 - (humanoidStairsRun + (humanoidRunUp / 3)))],
+              0.8,
+              2.8
+            )
+          ],
           map(humanoidLedgeHeights, (h, k) => floorText($"{h} m", [(8 + (3.2 * k)), 0.012, 1.8], 0.7, 2.4))
         )
       )
@@ -1077,7 +1093,10 @@ prototypes {
         line: [0, 0.0075, humanoidPylonHalf],
         half: 3,
         runs: concat(
-          map(humanoidDeckHeights, h => floorText($"{h} m", [0, (h + 0.212), (0 - (humanoidPylonHalf + 0.6))], 1.1, 4.5)),
+          map(
+            humanoidDeckHeights,
+            h => floorText($"{h} m", [0, (h + 0.212), (0 - (humanoidPylonHalf + 0.6))], 1.1, 4.5)
+          ),
           // Behind the start line, clear of where the body stands, so the overview camera reads it past the body.
           [floorText("F: JETPACK\nON AND OFF", [0, 0.012, (humanoidPylonHalf + 2.2)], 0.7, 8)]
         )

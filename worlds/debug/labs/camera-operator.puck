@@ -133,12 +133,12 @@ placements {
   // Over her right shoulder and a little behind her head, turned to face behind her: a body faces -Z.
   placement "lab-rear-pod" {
     prototype: "lab-camera-pod"
-    position [0, 0, 0]
     attach {
       bodyIndex: 0
       localOffset [0.25, 1.95, 0.2]
       localYawDegrees: 180
     }
+    position [0, 0, 0]
   }
   placement "lab-lift" {
     prototype: "lab-lift"

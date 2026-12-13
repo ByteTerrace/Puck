@@ -27,13 +27,13 @@ freecellGame()
 // The seat asks for deals and plays through its inbox, as a player's seat would be granted to: writing cells, and only
 // in those rows.
 grants [
-  { budget: 64, capability: Mutate, grantee: "seat1", subject: "section:State", kindMask: "UpsertStateCell" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:klondikeAct1Of0" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:klondikeAsk" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:klondikeOption" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:klondikeTable" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:freecellAct1Of0" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:freecellAsk" }
+  { grantee: "seat1", capability: Mutate, subject: "section:State", kindMask: "UpsertStateCell", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:klondikeAct1Of0", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:klondikeAsk", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:klondikeOption", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:klondikeTable", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:freecellAct1Of0", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:freecellAsk", budget: 64 }
 ]
 
 // A deal gathers, shuffles and deals the tableau's 28 cards face down but the seven it turns over; the stock keeps 24.

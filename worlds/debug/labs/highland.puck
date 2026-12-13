@@ -408,56 +408,56 @@ prototypes {
       // floor at scree and turf slopes rather than standing sheer (a creation's smooth blend reaches only half a metre).
       shape Superellipsoid "terrace-mound" {
         material: 0
-        exponent: 2.5
         // Its crown 10 cm under the pad's top, so the pad is what the outpost stands on.
         position: (highlandTerrace.position + [0, -17.5, 0])
         scale [32, 18, 22]
+        exponent: 2.5
       }
       // The pad: level where the outpost stands and rolling off at its shoulders into the mound, as graded fill does (a
       // high-exponent superellipsoid is flat across its middle and round at its edge), never a table with corners.
       shape Superellipsoid "terrace" {
         material: 0
-        blend: SmoothUnion
-        smooth: 0.5
-        exponent: 6
         position: (highlandTerrace.position + [0, -1.4, 0])
         scale: (highlandTerrace.half + [2, 1.4, 2])
+        exponent: 6
+        blend: SmoothUnion
+        smooth: 0.5
       }
       // The drill rig's excavation: a shallow dished pit cut into the terrace under the rig, its sloped walls catching
       // the light, and the spoil heaped beside it.
       shape Superellipsoid "excavation" {
-        blend: Subtraction
-        smooth: 0.3
         material: 0
-        exponent: 2.4
         position: (highlandRigAt + [0, 0.6, 0])
         scale [3.4, 1.8, 3.4]
+        exponent: 2.4
+        blend: Subtraction
+        smooth: 0.3
       }
       shape Superellipsoid "spoil" {
         material: 0
-        exponent: 2
         position: (highlandRigAt + [-4.6, -0.5, 2.2])
         scale [2.2, 1.3, 1.7]
+        exponent: 2
       }
       shape Superellipsoid "hollow" {
-        blend: Subtraction
-        smooth: 0.45
-        exponent: 2
         material: 0
         position: highlandHollow.centre
         scale: highlandHollow.radii
+        exponent: 2
+        blend: Subtraction
+        smooth: 0.45
       }
       // The stream bed: a chain of shallow elliptical troughs, each overlapping the next, so the bed reads as one worn
       // channel with sloping banks.
       for cut in highlandStream {
         shape Superellipsoid $"{cut.label}" {
+          material: 0
+          position: cut.position
+          rotation: cut.rotation
+          scale: cut.half
+          exponent: 2
           blend: Subtraction
           smooth: 0.45
-          material: 0
-          exponent: 2
-          position: cut.position
-          scale: cut.half
-          rotation: cut.rotation
         }
       }
       // The track's embankment; its gravel is a creation of its own (highland-track), so the gravel's edge is where two
@@ -467,12 +467,12 @@ prototypes {
         // in a crease the bake steps along.
         shape Prism $"{segment.label}-bank" {
           material: 0
+          position: segment.bankPosition
+          rotation: segment.rotation
+          scale: segment.bankHalf
+          taper: segment.bankTaper
           blend: SmoothUnion
           smooth: 0.4
-          position: segment.bankPosition
-          scale: segment.bankHalf
-          rotation: segment.rotation
-          taper: segment.bankTaper
         }
       }
     }
@@ -496,18 +496,18 @@ prototypes {
       for block in highlandCliff {
         shape Box $"{block.label}" {
           material: 0
-          rounding: 0.3
           position: block.position
-          scale: block.half
           rotation: block.rotation
+          scale: block.half
+          rounding: 0.3
         }
       }
       for stage in highlandPinnacles {
         shape Prism $"{stage.label}" {
           material: 0
           position: stage.position
-          scale: stage.half
           rotation: stage.rotation
+          scale: stage.half
           taper: stage.taper
         }
       }
@@ -528,25 +528,25 @@ prototypes {
       for segment in highlandTrackSegments {
         shape Box $"{segment.label}" {
           material: 0
-          rounding: 0.04
           position: segment.position
-          scale: segment.half
           rotation: segment.rotation
+          scale: segment.half
+          rounding: 0.04
         }
         shape Cylinder $"{segment.label}-joint" {
           material: 0
-          rounding: 0.04
           position: segment.joint
-          scale [(highlandTrackWidth / 2), 0.15, (highlandTrackWidth / 2)]
           rotation: segment.rotation
+          scale [(highlandTrackWidth / 2), 0.15, (highlandTrackWidth / 2)]
+          rounding: 0.04
         }
       }
       shape Cylinder "track-end" {
         material: 0
-        rounding: 0.04
         position: highlandTrackSegments[(length(highlandTrackSegments) - 1)].jointEnd
-        scale [(highlandTrackWidth / 2), 0.15, (highlandTrackWidth / 2)]
         rotation: highlandTrackSegments[(length(highlandTrackSegments) - 1)].rotation
+        scale [(highlandTrackWidth / 2), 0.15, (highlandTrackWidth / 2)]
+        rounding: 0.04
       }
     }
   }
@@ -582,16 +582,16 @@ prototypes {
       palette [highlandWaterRow]
       shape Superellipsoid "pool" {
         material: 0
-        exponent: 2
         position [highlandHollow.centre[0], (highlandWaterLevel - 0.3), highlandHollow.centre[2]]
         scale [10.5, 0.3, 9]
+        exponent: 2
       }
       for cut in highlandStream {
         shape Box $"{cut.label}-water" {
           material: 0
           position [cut.position[0], (highlandWaterLevel - 0.3), cut.position[2]]
-          scale [(0.95 * cut.half[0]), 0.3, cut.half[2]]
           rotation: cut.rotation
+          scale [(0.95 * cut.half[0]), 0.3, cut.half[2]]
         }
       }
     }
@@ -794,15 +794,15 @@ template highlandCoverPlacement(
       minSpacing: cover.spacing,
       cellSize: cover.cell,
       streamRadius: ((cover.thinFrom > 0) ? 0 : cover.radius),
+      program: program,
+      variants: cover.variants,
+      alignToSurface: cover.align,
+      maxTiltDegrees: cover.tilt,
       thinFrom: cover.thinFrom,
       thinTo: ((cover.thinFrom > 0) ? cover.radius : 0),
       thinShrink: highlandShrink,
-      alignToSurface: cover.align,
-      maxTiltDegrees: cover.tilt,
-      maxPerCell: 360,
       stateTable: cover.table,
-      variants: cover.variants,
-      program: program
+      maxPerCell: 360
     )
   }
 }
@@ -860,8 +860,8 @@ prototypes {
       // spacing, or the packed program refuses the creation.
       shape Box "stone" {
         material: 0
-        rounding: 0.12
         scale [0.5, 0.35, 0.45]
+        rounding: 0.12
         domain [
           {
             $type: "jitter"
@@ -901,8 +901,8 @@ template outpostRods(rods) {
     shape Cylinder $"{rod.label}" {
       material: rod.material
       position: rod.position
-      scale: rod.scale
       rotation: rod.rotation
+      scale: rod.scale
     }
   }
 }
@@ -951,9 +951,9 @@ prototypes {
       palette: outpostPalette
       shape Box "foot" {
         material: kitTeal
-        rounding: 0.05
         position [0, 0.2, 0]
         scale [0.75, 0.2, 0.75]
+        rounding: 0.05
       }
       shape Cylinder "pole" {
         material: kitTeal
@@ -963,16 +963,16 @@ prototypes {
       for (height, i) in [3.2, 6.2, 8.6] {
         shape Cylinder $"collar-{i}" {
           material: kitCream
-          rounding: 0.03
           position [0, height, 0]
           scale [0.3, 0.09, 0.3]
+          rounding: 0.03
         }
       }
       shape Box "case" {
         material: kitCream
-        rounding: 0.08
         position [0, 1.7, -0.38]
         scale [0.55, 0.5, 0.32]
+        rounding: 0.08
       }
       shape Box "case-band" {
         material: kitOchre
@@ -999,22 +999,22 @@ prototypes {
       for (foot, i) in outpostLegFeet {
         shape Box $"pad-{i}" {
           material: kitTeal
-          rounding: 0.06
           position: (foot + [0, 0.12, 0])
           scale [0.6, 0.14, 0.6]
+          rounding: 0.06
         }
       }
       shape Box "crown" {
         material: kitCream
-        rounding: 0.12
         position: (outpostApex + [0, 0.3, 0])
         scale [0.95, 0.5, 0.95]
+        rounding: 0.12
       }
       shape Cylinder "drum" {
         material: kitCream
-        rounding: 0.2
         position [0, 4.6, 0]
         scale [1.15, 1.25, 1.15]
+        rounding: 0.2
       }
       shape Cylinder "drum-band" {
         material: kitOchre
@@ -1023,9 +1023,9 @@ prototypes {
       }
       shape Cylinder "drum-collar" {
         material: kitTeal
-        rounding: 0.05
         position [0, 3.2, 0]
         scale [0.8, 0.22, 0.8]
+        rounding: 0.05
       }
       shape Cylinder "sheave" {
         material: kitBrass
@@ -1041,21 +1041,21 @@ prototypes {
       }
       shape Cylinder "clamp" {
         material: kitTerracotta
-        rounding: 0.06
         position [0, -0.95, 0]
         scale [0.7, 0.2, 0.7]
+        rounding: 0.06
       }
       shape Box "skid" {
         material: kitTeal
-        rounding: 0.04
         position [4.6, 0.15, 0.6]
         scale [1.5, 0.15, 1.1]
+        rounding: 0.04
       }
       shape Box "engine" {
         material: kitCream
-        rounding: 0.3
         position [4.6, 1.15, 0.6]
         scale [1.35, 0.85, 0.95]
+        rounding: 0.3
       }
       shape Box "engine-band" {
         material: kitOchre
@@ -1065,9 +1065,9 @@ prototypes {
       for k in range(0, 3) {
         shape Box $"vent-{k}" {
           material: (((k % 2) == 0) ? kitShade : kitShadeDeep)
-          rounding: 0.02
           position [(4.1 + (0.45 * k)), 1.55, -0.38]
           scale [0.16, 0.22, 0.04]
+          rounding: 0.02
         }
       }
     }
@@ -1086,9 +1086,9 @@ prototypes {
       }
       shape Box "shell" {
         material: kitCream
-        rounding: 0.38
         position [0, 1.5, 0]
         scale [2.6, 1.28, 1.25]
+        rounding: 0.38
       }
       shape Box "band" {
         material: kitOchre
@@ -1097,9 +1097,9 @@ prototypes {
       }
       shape Box "door" {
         material: kitTeal
-        rounding: 0.04
         position [-1.45, 1.2, 1.25]
         scale [0.48, 0.92, 0.05]
+        rounding: 0.04
       }
       shape Cylinder "window" {
         material: kitGlass
@@ -1146,12 +1146,12 @@ let ruinShell = celPaint(
     deposit: "#7F9A4A",
     seed: 9917,
     scale: 0.35,
+    settle: 1,
     edge: 0.8,
     reach: 0.6,
-    noise: 0.5,
     threshold: 0.58,
+    noise: 0.5,
     softness: 0.3,
-    settle: 1,
     settleThreshold: 0.4,
     settleWidth: 0.24
   ),
@@ -1189,17 +1189,17 @@ prototypes {
       // a bite is gone from its crown where plates fell.
       shape Cylinder "ring" {
         material: 0
-        rounding: 0.3
         position: ruinRingAt
         rotation: ruinRingTurn
         scale [8, 1.2, 8]
+        rounding: 0.3
       }
       shape Cylinder "ring-band" {
         material: 3
-        rounding: 0.08
         position: ruinRingAt
         rotation: ruinRingTurn
         scale [8.14, 0.32, 8.14]
+        rounding: 0.08
       }
       shape Cylinder "ring-liner" {
         material: 2
@@ -1208,79 +1208,79 @@ prototypes {
         scale [6.8, 0.8, 6.8]
       }
       shape Cylinder "ring-bore" {
-        blend: Subtraction
-        smooth: 0.2
         material: 0
         position: ruinRingAt
         rotation: ruinRingTurn
         scale [6.3, 2, 6.3]
+        blend: Subtraction
+        smooth: 0.2
       }
       for k in range(0, 6) {
         shape Box $"ring-seam-{k}" {
-          blend: Subtraction
           material: 0
           position: ruinRingAt
           rotation: compose(ruinRingTurn, rotate([0, 1, 0], ((30 * k) + 11)))
           scale [8.6, 1.6, 0.07]
+          blend: Subtraction
         }
       }
       shape Box "ring-break" {
-        blend: Subtraction
-        smooth: 0.15
         material: 0
         position [1.2, 10.6, 0.4]
         rotation: compose(rotate([0, 1, 0], 15), rotate([0, 0, 1], 24))
         scale [2.4, 1.7, 2.6]
+        blend: Subtraction
+        smooth: 0.15
       }
       for (plate, i) in ruinPlates {
         shape Box $"plate-{i}" {
           material: 0
-          rounding: 0.1
           position: plate.position
-          scale: plate.half
           rotation: plate.rotation
+          scale: plate.half
+          rounding: 0.1
         }
       }
       for (rib, i) in ruinRibs {
         shape Box $"rib-{i}" {
           material: 0
-          rounding: 0.35
           position: rib.position
-          scale: rib.half
           rotation: rib.rotation
+          scale: rib.half
+          rounding: 0.35
         }
       }
       // The dome: a shell split open to the south-west, half sunk, the core inside it.
       shape Superellipsoid "dome" {
         material: 0
-        exponent: 2
-        onion: 0.35
         position [-11, -0.5, 9]
         scale [5.5, 4.2, 5.5]
+        exponent: 2
+        onion: 0.35
       }
       shape Box "dome-split" {
-        blend: Subtraction
-        smooth: 0.25
         material: 0
         position [-14.5, 2.5, 12.5]
         rotation: rotate([0, 1, 0], 45)
         scale [3.2, 3.5, 3.2]
+        blend: Subtraction
+        smooth: 0.25
       }
       // The dome's plates: two seams crossing at its crown, and a teal collar where it meets the ground.
       for k in range(0, 2) {
         shape Box $"dome-seam-{k}" {
-          blend: Subtraction
           material: 0
           position [-11, 1.5, 9]
           rotation: rotate([0, 1, 0], ((90 * k) + 20))
           scale [6, 4, 0.06]
+          blend: Subtraction
         }
       }
       shape Cylinder "dome-collar" {
         material: 2
-        rounding: 0.08
         position [-11, 0.25, 9]
         scale [5.75, 0.3, 5.75]
+        rounding: 0.08
       }
       shape Sphere "core" {
         material: 1
@@ -1375,18 +1375,18 @@ placements {
   placement "highland-ground" {
     prototype: "highland-ground"
     position [0, 0, 0]
-    solid
     grip {
       holdable: true
     }
+    solid
   }
   placement "highland-cliff" {
     prototype: "highland-cliff"
     position [0, 0, 0]
-    solid
     grip {
       holdable: true
     }
+    solid
   }
   placement "highland-water" {
     prototype: "highland-water"
@@ -1448,19 +1448,19 @@ placements {
   placement "highland-ruins" {
     prototype: "highland-ruins"
     position: highlandRuinsAt
-    solid
     grip {
       holdable: true
     }
+    solid
   }
   // Stepping stones across the stream bed's middle reach: one solid stone a hashed jitter repeats.
   placement "highland-stepping-stones" {
     prototype: "highland-stepping-stone"
     position [-55, -0.7, 24]
-    solid
     grip {
       holdable: true
     }
+    solid
   }
 }
 
@@ -1528,8 +1528,8 @@ screens [
       ((highlandMapScreenLocal[2] * cosine(highlandCabinTurn)) - (highlandMapScreenLocal[0] * sine(highlandCabinTurn)))
     ]),
     half: [0.44, 0.33],
-    right: [cosine(highlandCabinTurn), 0, (0 - sine(highlandCabinTurn))],
     source: mapSource(height: 192),
+    right: [cosine(highlandCabinTurn), 0, (0 - sine(highlandCabinTurn))],
     luminance: 150nit,
     adaptation: displayAdaptation
   )

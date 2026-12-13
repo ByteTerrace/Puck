@@ -18,7 +18,7 @@
 // Walk up to a station and press the context button (E, or RB on a pad) to play: the first seat to engage a station
 // plays the deck's first port, and a second seat that engages it while the first still plays takes the second. The
 // same press leaves. Every deck can swap to the shipped deck programs and the owner's local deck folder
-// (`machine.content toybox-cabinet-south-3`, `machine.swap …`, gallery.md's "The toybox").
+// (`machine.content toybox-cabinet-south-3`, `machine.swap …`, ../README.md's "The toybox").
 //
 // The stations' places are layout.puck's (`toyboxStations`), the kit pieces the standard's (architecture.puck's
 // arcadeCabinet, televisionSet and lounge), and their colours and the screens' luminance look.puck's.
@@ -39,7 +39,7 @@ import "../../standard/frame"
 function toyboxLibrary(home) = [$"{home}../cartridges/deck", $"{home}../../../roms/hgd"]
 
 // A deck for each station, booting its shipped program until a cartridge is inserted (`contentBy`); it can also swap to
-// any title of the library by hand (`machine.content toybox-cabinet-south-3`, `machine.swap …`, gallery.md's "The
+// any title of the library by hand (`machine.content toybox-cabinet-south-3`, `machine.swap …`, ../README.md's "The
 // toybox").
 //
 // Who attends a deck. Only a body inside the building's walls (regions.puck's `galleryInteriorPlace`, on any storey,
@@ -99,12 +99,12 @@ template galleryToybox(frame, home = "") {
   // console rule writes all three and shows the inserted cartridge from `toyboxCartridge`.
   state {
     world {
-      table toyboxCartridge: Int capacity(length(toyboxStations)) {
+      table toyboxCartridge: Int capacity(auto) {
         for s in toyboxStations {
           [s.id] = 0
         }
       }
-      table toyboxTitle: Int capacity(length(toyboxStations)) {
+      table toyboxTitle: Int capacity(auto) {
         for s in toyboxStations {
           [s.id] = 0
         }
@@ -124,7 +124,7 @@ template galleryToybox(frame, home = "") {
           [s.id] = 0
         }
       }
-      table toyboxSwap: Int capacity(length(toyboxStations)) {
+      table toyboxSwap: Int capacity(auto) {
         for s in toyboxStations {
           [s.id] = 0
         }
@@ -190,6 +190,7 @@ template galleryToybox(frame, home = "") {
   for s in toyboxStations {
     rule $"toybox-deal-{s.id}" {
       when toyboxCartridge[s.id] == 0 and toyboxTitle[s.id] == 0
+      mode: Level
       toyboxTitle[s.id] = toyboxPick[s.id]
     }
   }

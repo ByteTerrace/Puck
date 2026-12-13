@@ -88,6 +88,81 @@ Every template, function and value the standard library declares, by source, wit
 
 Values: `plinthCream`, `plinthOchre`, `plinthTeal`, `plinthScreen`, `plinthBrass`, `plinthGlow`, `plinthPalette`, `plinthTiltSin`, `plinthTiltCos`, `plinthFace`, `plinthConsole`, `plinthConsoleDepth`, `plinthConsoleHalf`, `plinthGlassHalf`, `plinthGlassDepth`, `consoleGlass`, `consoleLook`, `faceFontLine`, `plinthCapTop`, `plinthCapHalf`, `structureTeal`, `structureBrass`, `structurePalette`, `structureAcross`, `pierPlinthHeight`, `kitCream`, `kitOchre`, `kitTeal`, `kitTerracotta`, `kitBrass`, `kitGlass`, `kitShade`, `kitShadeDeep`, `kitHub`, `kitSoil`, `kitLeaf`, `kitLeafPale`, `kitLeafDeep`, `kitTimber`, `kitPalette`, `kitAlong`, `windowSillProud`, `balustradeBay`, `balustradeCap`, `cabinetBody`, `cabinetTrim`, `cabinetBezel`, `cabinetShelf`, `cabinetButton`, `cabinetButtonAlt`, `cabinetGlow`, `cabinetInk`, `cabinetNeon`, `cabinetMetal`, `cabinetGlassRot`, `cabinetPicture`, `cabinetPictureHalf`, `cabinetDeckRot`, `cabinetPanelMid`, `cabinetPanelHalf`, `cabinetMarkMargin`, `cabinetButtonLayout`, `setCase`, `setTrim`, `setDark`, `setStand`, `setConsole`, `setPad`, `setButton`, `setLamp`, `televisionPicture`, `televisionPictureHalf`, `padCableEnd`, `setStandHeight`, `setTelevisionAt`, `setConsoleAt`, `televisionSetPicture`, `setPads`, `loungeRug`, `loungeRugBorder`, `loungeBeanbag`, `loungeBeanbagAlt`, `latticeFrame`, `latticeBar`, `latticeRail`, `latticeKnot`, `ropeNet`, `pendantShade`, `pendantCord`, `pendantGlow`, `pendantShadeHeight`.
 
+## avatar/default/character.puck
+
+| Declaration | What it does |
+|---|---|
+| `defaultCharacterCreations(companions)` | Its creations, given the kinds of companion the player's menu offers. |
+
+Values: `defaultCharacter`, `defaultAvatar`.
+
+## avatar/default/contract.puck
+
+Values: `defaultMantleSeconds`, `defaultTurnSkid`, `defaultTurnSpin`, `defaultTurnSeconds`, `defaultTurnAround`, `defaultUnsuitedForm`, `defaultMechSuit`, `defaultScoutSuit`, `defaultBellSuit`.
+
+## avatar/humanoid/appearance.puck
+
+| Declaration | What it does |
+|---|---|
+| `humanoidAppearanceColours(appearance)` | An appearance as a creation's named colours, one for each role. |
+
+Values: `humanoidAppearanceRoles`, `defaultAppearance`.
+
+## avatar/humanoid/head.puck
+
+| Declaration | What it does |
+|---|---|
+| `humanoidHeadPoint(at, s, v)` | Where the head point 'v' stands on a creation whose head stands at 'at', scaled by 's' about humanoidHeadPivot. |
+| `humanoidBlinkFrame(at, s)` | The blink frame of a creation whose head stands at 'at' scaled by 's': each closed lid seated over its eye and the open eye's pieces parked behind the face. |
+| `humanoidLidPaints(s)` | The paints on an eye white where each eye's upper lid and lash meet it, in the eye's own frame and scaled by 's': their curves are half a millimetre wider than the tubes, so the white under a tube's edge reads as the tube rather than two meshes trading pixels. |
+| `humanoidHairLock(name, id, a, b, c, radiusStart, radiusEnd, s, at, parentName, hair)` | One lock of hair: a tapering sweep from its root on the crown or temple, laid over the scalp and face and smoothly joined to the scalp's group, so the hair reads as one swept mass. |
+| `humanoidEye(name, side, baseId, eyeGroup, s, at, parentName, skin, white, iris, pupil, glint, hair)` | One eye: a carved socket in the face, a white clipped to an almond opening, iris, pupil, two catchlights, the lids, a lash flick and the brow. |
+| `humanoidBlinkLid(name, side, baseId, s, at, parentName, skin)` | The closed lid the blink frame seats over each eye: a skin cover parked behind the face at rest, its lash line a paint ('humanoidBlinkPaints'). |
+| `humanoidSkinPaints(s)` | The paints of a creation's skin slot: the mouth, a line where the face crosses a thin quadratic sweep laid on it in the face's frame, and the closed lids' lash lines. |
+| `humanoidBlinkPaints(s)` | The closed lids' lash lines, for a creation's skin slot: a dark curve across each blink cover's front, in the cover's own frame and scaled by 's', lying on its surface (its ends where the cover thins toward its rim, its middle at its crown a little low), so the line rides the cover wherever the blink seats it. |
+| `humanoidHead(s, at, parentName, skin, lip, white, iris, pupil, glint, hair)` | The whole head. |
+
+Values: `humanoidHeadPivot`, `humanoidHeadSoftness`, `humanoidHairSurface`, `humanoidEyeWhiteSurface`, `humanoidBlinkPose`.
+
+## avatar/humanoid/humanoid.puck
+
+| Declaration | What it does |
+|---|---|
+| `humanoidAvatar(character, creations)` | The character as the avatar the player module seats: its unsuited form, its suits' forms and the one it is born in, with 'creations' the template that writes its creations (one that expands 'humanoidCreations' for the character). |
+| `humanoidSuitColourwayId(suit, worn)` | The id of the attachment wearing the colourway 'worn' over the suit creation 'suit'. |
+| `humanoidColourwayChoice(character, suit)` | A suit look's colourway choice: each of the character's colourways, worn over the suit creation 'suit'. |
+| `wearsJetpack(character, body)` | Whether the body wears a suit of the character's that grants flight. |
+| `humanoidCreations(character, companions)` | Every creation, look, row and rule of 'character', its worn screens listing 'companions' (null for forms with no worn screens). |
+
+## avatar/humanoid/rig.puck
+
+| Declaration | What it does |
+|---|---|
+| `humanoidRig()` |  |
+
+## avatar/humanoid/unsuited.puck
+
+| Declaration | What it does |
+|---|---|
+| `upperArmGroup(side)` | Bake groups: torso, breathing waist and harness 40, pelvis and belt 43, collar and braid 39. |
+| `forearmGroup(side)` |  |
+| `shinGroup(side)` |  |
+| `unsuitedArm(name, side, baseId, hasScreen)` | One arm: sleeve, shoulder patch, elbow pad, cuff, the worn screen and the bare hand with its four fingers and thumb. |
+| `unsuitedLeg(name, side, baseId)` | One leg: the trouser thigh and shin, the knee pad and the flat ankle boot. |
+| `humanoidUnsuitedCreation(id, appearance, moves, companions)` | The unsuited form's creation, the prototype 'id', in 'appearance''s colours. |
+
+Values: `unsuitedHeadScale`, `unsuitedHeadAt`, `unsuitedHeight`, `unsuitedRadius`, `unsuitedWristMount`, `unsuitedScreenShape`, `unsuitedWornScreen`, `unsuitedSoftness`, `diagonal`, `unsuitedStridePaces`, `undersuit`, `trousers`, `skin`, `hair`, `eyeWhite`, `lip`, `iris`, `pupil`, `glint`, `pad`, `leather`, `sole`, `belt`, `ochre`, `collarKnit`, `strap`, `brickGlass`, `sleeve`, `brickLens`, `brickKeys`, `brickButtons`, `brickRubber`, `brickBoard`, `brickChip`, `brickCartridge`, `brickCell`, `brickLed`, `wornScreenGlassLeft`, `wornScreenGlassRight`, `wornScreenCover`, `unsuitedOutfitColours`.
+
+## avatar/humanoid/wearer.puck
+
+| Declaration | What it does |
+|---|---|
+| `humanoidWearerHead(parentName, slots)` | The head, as the power suit's hood carries it: the hood's bone and the palette slots its wearer's roles stand at. |
+| `wearerSkin(styles)` | The skin inside the hood: a softer cel look than the plates', its wrap and warm fill raised so the face reads lit inside the hood, and the mouth and lash lines painted on it. |
+| `humanoidWearer(appearance, styleState, screenKinds, moves)` | The wearer a power suit takes: the head, the blink and the surfaces of the skin, hair and eyes in 'appearance''s colours, shaded plain or with the cel look by the row 'styleState' names ('"state.<row>"'), with the kinds its worn screen lists ('screenKinds', null for a suit with no worn screens) and the moves its rig plays ('moves': 'mantleSeconds', 'turnSeconds', 'footLift'). |
+
+Values: `wearerHeadScale`, `wearerHeadAt`, `humanoidSuitCamera`, `humanoidSuitWornScreen`.
+
 ## bounds.puck
 
 | Declaration | What it does |
@@ -378,7 +453,7 @@ Values: `firNeedles`, `firBulbs`, `firFibers`, `firFiberLaneNames`.
 | Declaration | What it does |
 |---|---|
 | `socket(name, position = [0, 0, 0], yaw = 0, kind = null, accepts = null, turns = null, cells = null, clear = false)` | A socket. |
-| `lattice(columns, rows, pitch)` | A flat lattice of 'columns' by 'rows' mounting points 'pitch' apart, along the socket's x and z, the first at the socket's own position. |
+| `mountLattice(columns, rows, pitch)` | A flat lattice of 'columns' by 'rows' mounting points 'pitch' apart, along the socket's x and z, the first at the socket's own position. |
 | `buildPlate(id, columns, rows, pitch = 1, accepts = blockKinds, position = [0, 0, 0], yaw = 0, palette = constructionPalette)` | A build plate: a slab 10 cm thick on the floor, 'columns' by 'rows' cells of 'pitch' metres, whose top is a lattice socket taking 'accepts' at four turns. |
 | `blockModule(id, kind, half, takes, turns = 4, material = 1, palette = constructionPalette)` | One block module's creation row: a box 'half' metres either way standing on its plug at the creation's origin, with a socket on its top taking 'takes', each at 'turns' headings. |
 | `blockKit(prefix = "block", palette = constructionPalette)` | The block kit for a plate of 1 m cells: a floor tile that takes a post or a panel on top, a post that takes a tile or another post, and a wall panel that takes another panel, half turns only. |
@@ -2053,7 +2128,7 @@ Values: `sudokuNames`, `sudokuActions`, `sudokuStatuses`, `sudokuFields`, `sudok
 | `sudokuStationWorld(stations, row, game, options)` | Sudoku in a room of stations (../../game-station-set.puck): each station's board and its creation, the boards' shared prototypes, each station's game, and the station's rules after the stations'. |
 | `sudokuStationGamePlay(stations, row, game, options)` |  |
 
-Values: `sudokuStationCell`, `sudokuStationBoard`, `sudokuStationPad`, `sudokuStationPadWide`, `sudokuStationPadRow`, `sudokuStationSkin`, `sudokuStationLift`, `sudokuStationTop`, `sudokuStationButtons`, `sudokuStationGap`, `sudokuStationLook`, `sudokuStationFills`, `sudokuStationDigitInks`, `sudokuStationButtonInks`, `sudokuStationBits`, `sudokuStationLineTexts`, `sudokuStationGrid`, `sudokuOnStation`, `sudokuStationGame`.
+Values: `sudokuStationCell`, `sudokuStationBoardBounds`, `sudokuStationPad`, `sudokuStationPadWide`, `sudokuStationPadRow`, `sudokuStationSkin`, `sudokuStationLift`, `sudokuStationTop`, `sudokuStationButtons`, `sudokuStationGap`, `sudokuStationLook`, `sudokuStationFills`, `sudokuStationDigitInks`, `sudokuStationButtonInks`, `sudokuStationBits`, `sudokuStationLineTexts`, `sudokuStationGrid`, `sudokuOnStation`, `sudokuStationGame`.
 
 ## games/table-world.puck
 
@@ -2099,7 +2174,7 @@ Values: `ticTacToeNames`, `ticTacToeDirections`, `ticTacToeFields`.
 | `ticTacToeStationWorld(stations, row, game, options)` | Tic-tac-toe in a room of stations (../../game-station-set.puck): each station's board and its creation, the boards' shared prototypes, each station's game, and the station's rules after the stations'. |
 | `ticTacToeStationGamePlay(stations, row, game, options)` |  |
 
-Values: `ticTacToeStationCell`, `ticTacToeStationBoard`, `ticTacToeStationSkin`, `ticTacToeStationLift`, `ticTacToeStationTop`, `ticTacToeStationNearScore`, `ticTacToeStationFarScore`, `ticTacToeStationLook`, `ticTacToeStationFills`, `ticTacToeStationGlyphTexts`, `ticTacToeStationLineTexts`, `ticTacToeStationGrid`, `ticTacToeOnStation`, `ticTacToeStationGame`.
+Values: `ticTacToeStationCell`, `ticTacToeStationBoardBounds`, `ticTacToeStationSkin`, `ticTacToeStationLift`, `ticTacToeStationTop`, `ticTacToeStationNearScore`, `ticTacToeStationFarScore`, `ticTacToeStationLook`, `ticTacToeStationFills`, `ticTacToeStationGlyphTexts`, `ticTacToeStationLineTexts`, `ticTacToeStationGrid`, `ticTacToeOnStation`, `ticTacToeStationGame`.
 
 ## gravity.puck
 
@@ -2609,7 +2684,7 @@ Values: `portalCanvasHalf`, `portalCanvasCentre`, `portalCanvasRim`, `portalGilt
 
 ## quality.puck
 
-Values: `nestedCadence`, `standardParking`, `qualityTiers`.
+Values: `nestedCadence`, `standardParking`, `standardViewsRate`, `standardTolerance`, `qualityTiers`.
 
 ## quests.puck
 

@@ -60,7 +60,7 @@ let conversationLimit = 64
 // takes the conversation's channels away; `channels` what the talking seat may press beyond the world's globals.
 function conversationFamily(suspendedBy = [], channels = ["conversationStep", "confirm", "cancel"]) = {
   name: "conversation"
-  selector { kind: BodyState, name: "conversation" }
+  selector { name: "conversation", kind: BodyState }
   default: "free"
   states [
     { name: "free", ranges [{ minimum: 0, maximum: 0 }], channels [] }
@@ -253,11 +253,11 @@ template conversationPlay(
               id: "conversation"
               label: "Talk"
               entries [
-                { channel: "conversationStep", id: "earlier", label: "Up", scale: 1, sources: stepUpSources }
-                { channel: "conversationStep", id: "later", label: "Down", scale: -1, sources: stepDownSources }
-                { channel: "confirm", id: "say", label: "Say", scale: 1, sources: pickSources }
-                { channel: "interact", id: "interact", label: "Leave", scale: 1, sources: leaveSources }
-                { channel: "cancel", id: "cancel", label: "Back", scale: 1, sources: backSources }
+                { id: "earlier", channel: "conversationStep", label: "Up", scale: 1, sources: stepUpSources }
+                { id: "later", channel: "conversationStep", label: "Down", scale: -1, sources: stepDownSources }
+                { id: "say", channel: "confirm", label: "Say", scale: 1, sources: pickSources }
+                { id: "interact", channel: "interact", label: "Leave", scale: 1, sources: leaveSources }
+                { id: "cancel", channel: "cancel", label: "Back", scale: 1, sources: backSources }
               ]
             }
           }

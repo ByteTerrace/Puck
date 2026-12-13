@@ -36,7 +36,7 @@
 // (WorldTick.CheckScreenEngagePolicy), so at Alice's size a cabinet's picture, 1.62 m up, stands far above her 0.45 m
 // reach. A terminal (standard/contexts/terminal.puck) names the size it needs in its `needs`.
 //
-// The author's shortcuts are `gallery.wonder` and `gallery.go toybox` (gallery.md, "The size of level 1").
+// The author's shortcuts are `gallery.wonder` and `gallery.go toybox` (../README.md, "The size of level 1").
 import "../../standard/size-field"
 import "layout"
 import "look"
@@ -76,7 +76,7 @@ let wonderFloorHigh = (galleryCeiling[toyboxLevel] - 0.5)
 let wonderZones = concat(
   flatMap(galleryStairs, stair => wonderShaft(stair.well.x0, stair.well.x1, stair.well.z0, stair.well.z1)),
   flatMap(
-    galleryLifts,
+    galleryLiftCars,
     car => wonderShaft(liftShaftBox(car).x0, liftShaftBox(car).x1, liftShaftBox(car).z0, liftShaftBox(car).z1)
   ),
   [
@@ -108,8 +108,8 @@ function wonderAskBodies(seats) = map(range(0, seats), body => $"{body}")
 // without level 1's floor (the tree's lab) leaves it out. `seats` and `players` are the world's: its local seats, and
 // every body its players hold at once.
 template galleryWonder(frame, seats, players, aisle = true) {
-  // The pass's mailbox (`wonderpass`) is the door every grant of the pass goes through: the shortcut writes it, and so
-  // does a puzzle that grants the pass (mouse-house.puck's cake).
+  // Each request starts idle for the local seats. Visitors get a cell on their first request.
+  let bodies = wonderAskBodies(seats)
   state {
     enum WonderSwitch {
       idle
@@ -118,18 +118,18 @@ template galleryWonder(frame, seats, players, aisle = true) {
     }
 
     world {
-      table wonderpass: WonderSwitch capacity(players) {
-        for body in wonderAskBodies(seats) {
+      table $"{wonderPassRequest}": WonderSwitch capacity(players) {
+        for body in bodies {
           [body] = 0
         }
       }
-      table wondersize: Fixed capacity(players) {
-        for body in wonderAskBodies(seats) {
+      table $"{wonderSizeRequest}": Fixed capacity(players) {
+        for body in bodies {
           [body] = 0
         }
       }
-      table wondersmall: Fixed capacity(players) {
-        for body in wonderAskBodies(seats) {
+      table $"{wonderSmallRequest}": Fixed capacity(players) {
+        for body in bodies {
           [body] = 0
         }
       }
@@ -138,24 +138,24 @@ template galleryWonder(frame, seats, players, aisle = true) {
 
   rule "wonder-pass-ask" {
     forEach: $players
-    when wonderpass[$each]
+    when wonderPassRequest[$each]
     mode: Level
-    setBodyState(key: $each, state: "wonderPass", expression: (wonderpass[$each] == 2) ? 1.0 : 0.0)
-    wonderpass[$each] = 0
+    setBodyState(key: $each, state: "wonderPass", expression: (wonderPassRequest[$each] == wonderPassOn) ? 1.0 : 0.0)
+    wonderPassRequest[$each] = 0
   }
   rule "wonder-size-ask" {
     forEach: $players
-    when wondersize[$each] > 0
+    when wonderSizeRequest[$each] > 0
     mode: Level
-    setBodyState(key: $each, state: "size", expression: wondersize[$each])
-    wondersize[$each] = 0
+    setBodyState(key: $each, state: "size", expression: wonderSizeRequest[$each])
+    wonderSizeRequest[$each] = 0
   }
   rule "wonder-small-ask" {
     forEach: $players
-    when wondersmall[$each] > 0
+    when wonderSmallRequest[$each] > 0
     mode: Level
-    $"sizeField-gallery".small = wondersmall[$each]
-    wondersmall[$each] = 0
+    $"sizeField-gallery".small = wonderSmallRequest[$each]
+    wonderSmallRequest[$each] = 0
   }
 
   commands [

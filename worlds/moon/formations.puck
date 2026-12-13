@@ -67,11 +67,11 @@ template moonArch(site, size = 1) {
   }
   // The opening's crown, raised by a sphere that cuts only above the feet.
   shape Sphere "opening" {
-    blend: SmoothSubtraction
-    smooth: 0.5
     material: 0
     position: moonArchPoint(site, size, [0, 4, 0])
     scale [(6.5 * size), (6.5 * size), (6.5 * size)]
+    blend: SmoothSubtraction
+    smooth: 0.5
   }
   shape Cone "spur" {
     material: 0
@@ -86,11 +86,11 @@ template moonArch(site, size = 1) {
     { at [11, 0, 4.5], half [0.9, 0.7, 0.8] }
   ] {
     shape Superellipsoid $"rubble-{i}" {
-      exponent: 2.6
       material: 0
       position: moonSitePoint(site, (rock.at * size))
       rotation: moonSiteRotation(site, rotate([0, 1, 0], (i * 47)))
       scale: (rock.half * size)
+      exponent: 2.6
     }
   }
 }
@@ -136,11 +136,6 @@ template moonColumnCluster(site) {
   for (column, i) in moonColumns {
     shape Prism $"column-{i}" {
       material: 0
-      profile {
-        kind: "Polygon"
-        sides: 6
-      }
-      rounding: 0.05
       position: moonSitePoint(
         site,
         [
@@ -154,6 +149,11 @@ template moonColumnCluster(site) {
         compose(rotate([0, 1, 0], (30 + (9 * roundUnit(91, i)))), rotate([1, 0, 0], -90))
       )
       scale [moonColumnRadius, moonColumnRadius, ((column.height + moonFootSink) / 2)]
+      profile {
+        kind: "Polygon"
+        sides: 6
+      }
+      rounding: 0.05
     }
   }
 }
@@ -191,10 +191,10 @@ template moonBoulder(name, half, exponent, seed) {
   schema: "puck.creation.v2"
   palette: moonBoulderPalette
   shape Superellipsoid "rock" {
-    exponent: exponent
     material: 0
     position [0, (half[1] * 0.55), 0]
     scale: half
+    exponent: exponent
     cells: moonJoints(0.7, 0.05, seed)
   }
 }

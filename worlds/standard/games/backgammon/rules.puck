@@ -267,22 +267,26 @@ template backgammonGame(count) {
   rule "backgammon-new" {
     forEach: backgammonGameOf
     when backgammonTable[$member] == 1 and backgammonAsk[$member] != backgammonAnswered[$member]
+    mode: Level
     backgammonAnswered[$member] = backgammonAsk[$member]
     backgammonClearing[$member] = 1
   }
   rule "backgammon-set-points" {
     forEach: backgammonPointOf
     when backgammonClearing[$member] == 1 and backgammonPointOf[$member][$each] != backgammonStartOf[$each]
+    mode: Level
     backgammonPointOf[$member][$each] = backgammonStartOf[$each]
   }
   rule "backgammon-set-spots" {
     forEach: backgammonSpotOf
     when backgammonClearing[$member] == 1 and backgammonSpotOf[$member][$each] != backgammonStartSpotOf[$each]
+    mode: Level
     backgammonSpotOf[$member][$each] = backgammonStartSpotOf[$each]
   }
   rule "backgammon-set" {
     forEach: backgammonGameOf
     when backgammonClearing[$member] == 1
+    mode: Level
     backgammonClearing[$member] = 0
     for field in ["Bar1", "Bar2", "Off1", "Off2", "Owner", "Offer", "Winner", "Points", "Steps", "Carried", "LastHit", "Trail",
       "Turn", "Rolled", "Die1", "Die2", "Left1", "Left2"
@@ -305,6 +309,7 @@ template backgammonGame(count) {
   for t in range(0, count) {
     rule $"backgammon-roll-{t}" {
       when backgammonTable[t] == 1 and backgammonRolling[t] == 1
+      mode: Level
       generate(row: $"backgammonRoll{t}")
       backgammonRolling[t] = 2
     }
@@ -314,6 +319,7 @@ template backgammonGame(count) {
       local second = (roll % 6) + 1
       local tie = backgammonOpening[t] == 1 and first == second
       when backgammonRolling[t] == 2
+      mode: Level
       backgammonDie1[t] = first
       backgammonDie2[t] = second
       backgammonRolling[t] = tie ? 1 : 0
@@ -362,6 +368,7 @@ template backgammonGame(count) {
       side > 0 and
       backgammonRolling[$member] == 0 and
       backgammonSurveyed[$member] != backgammonVersion[$member])
+    mode: Level
     backgammonSurveyed[$member] = backgammonVersion[$member]
     backgammonSBar[$member] = bar
     backgammonSOut[$member] = outside
@@ -412,6 +419,7 @@ template backgammonGame(count) {
         p >= 1 and
         backgammonLegal(side, p, x, here, there) and
         backgammonKeeps(side, p, x, y, here, there, (which == 1) ? backgammonSN2[$member] : backgammonSN1[$member]))
+      mode: Level
       backgammonSBoth[$member] = 1
     }
   }
@@ -470,6 +478,7 @@ template backgammonGame(count) {
     when (backgammonTable[$member] == 1 and
       boardDoorAsked(backgammonNames, $member) and
       (action != backgammonActions.step or surveyed))
+    mode: Level
     if legal and action == backgammonActions.roll {
       backgammonRolling[$member] = 1
     }
@@ -557,6 +566,7 @@ template backgammonGame(count) {
     local moved = side == mark and spot == left * 16 + leftHolds
     local struck = side == 3 - mark and backgammonLastHit[$member] == 1 and spot == reached * 16
     when backgammonCarried[$member] != backgammonSteps[$member] and from >= 0 and (moved or struck)
+    mode: Level
     backgammonSpotOf[$member][$each] = (
       moved ? (reached * 16 + reachedHolds - 1) : (((mark == 1) ? 26 : 24) * 16 + backgammonBarOf(3 - mark) - 1)
     )
@@ -564,6 +574,7 @@ template backgammonGame(count) {
   rule "backgammon-carried" {
     forEach: backgammonGameOf
     when backgammonCarried[$member] != backgammonSteps[$member]
+    mode: Level
     backgammonCarried[$member] = backgammonSteps[$member]
   }
 
@@ -576,6 +587,7 @@ template backgammonGame(count) {
     local back = backgammonBarOf(loser) > 0 or sum(range(19, 25), d =>backgammonOwn(loser, d)) > 0
     local times = (backgammonOffOf(loser) > 0) ? 1 : (back ? 3 : 2)
     when backgammonPlaying() and winner > 0
+    mode: Level
     backgammonWinner[$member] = winner
     backgammonPoints[$member] = backgammonCube[$member] * times
     if winner == 1 {
@@ -592,6 +604,7 @@ template backgammonGame(count) {
       backgammonRolled[$member] == 1 and
       backgammonSurveyed[$member] == backgammonVersion[$member] and
       not backgammonCanPlay())
+    mode: Level
     backgammonTurn[$member] = 3 - backgammonTurn[$member]
     backgammonRolled[$member] = 0
     backgammonLeft1[$member] = 0
@@ -655,12 +668,14 @@ template backgammonComputer() {
       backgammonThreatened[$member] != backgammonVersion[$member] and
       (backgammonComputers[$member] & side) != 0 and
       backgammonThreatOf[$member][$each] != threat)
+    mode: Level
     backgammonThreatOf[$member][$each] = threat
   }
   rule "backgammon-computer-threatened" {
     forEach: backgammonGameOf
     when (backgammonSurveyed[$member] == backgammonVersion[$member] and
       backgammonThreatened[$member] != backgammonVersion[$member])
+    mode: Level
     backgammonThreatened[$member] = backgammonVersion[$member]
   }
 
@@ -681,6 +696,7 @@ template backgammonComputer() {
         backgammonSurveyed[$member] == backgammonVersion[$member] and
         $tick >= (backgammonPaceFrom[$member] + backgammonPace[$member]) and
         boardDoorClear(backgammonNames, $member))
+      mode: Level
       backgammonMark[$member] = side
       backgammonAction[$member] = double ? backgammonActions.double : backgammonActions.roll
       boardDoorSend(game: backgammonNames, t: $member)
@@ -692,6 +708,7 @@ template backgammonComputer() {
         backgammonOffer[$member] == (3 - side) and
         $tick >= (backgammonPaceFrom[$member] + backgammonPace[$member]) and
         boardDoorClear(backgammonNames, $member))
+      mode: Level
       backgammonMark[$member] = side
       backgammonAction[$member] = backgammonWouldTake(side) ? backgammonActions.take : backgammonActions.drop
       boardDoorSend(game: backgammonNames, t: $member)
@@ -709,6 +726,7 @@ template backgammonComputer() {
         backgammonCanPlay() and
         $tick >= (backgammonPaceFrom[$member] + backgammonStepPace[$member]) and
         boardDoorClear(backgammonNames, $member))
+      mode: Level
       backgammonPhase[$member] = 1
       backgammonBest[$member] = -100000
       backgammonChoiceFrom[$member] = -1
@@ -730,6 +748,7 @@ template backgammonComputer() {
         (backgammonPhase[$member] == 1 or backgammonPhase[$member] == 2) and
         weighed and
         worth > backgammonBest[$member])
+      mode: Level
       backgammonBest[$member] = worth
       backgammonChoiceFrom[$member] = (p == 25) ? backgammonBar : backgammonPointAt(side, p)
       backgammonChoiceDie[$member] = x
@@ -739,6 +758,7 @@ template backgammonComputer() {
       when ((backgammonComputers[$member] & side) != 0 and
         backgammonTurn[$member] == side and
         (backgammonPhase[$member] == 1 or backgammonPhase[$member] == 2))
+      mode: Level
       backgammonPhase[$member] += 1
     }
     rule $"backgammon-computer-move-{side}" {
@@ -747,6 +767,7 @@ template backgammonComputer() {
         backgammonTurn[$member] == side and
         backgammonPhase[$member] == 3 and
         boardDoorClear(backgammonNames, $member))
+      mode: Level
       backgammonMark[$member] = side
       backgammonAction[$member] = backgammonActions.step
       backgammonFrom[$member] = backgammonChoiceFrom[$member]

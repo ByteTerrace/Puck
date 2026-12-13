@@ -241,10 +241,10 @@ prototypes {
             scale [0.32, 0.32, 0.32]
           }
           shape Sphere "tool" {
-            blend: cell.blend
             material: 1
             position: blendTools[cell.column].position
             scale: blendTools[cell.column].scale
+            blend: cell.blend
             smooth: row.radius
             steps: row.steps
           }

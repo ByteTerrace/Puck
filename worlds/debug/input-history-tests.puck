@@ -27,7 +27,7 @@ state {
 }
 // Seat 2 may drive seat 1's body, so its presses there are another actor's on the seat's channels.
 grants [
-  { budget: 64, capability: Drive, grantee: "seat2", subject: "body:0" }
+  { grantee: "seat2", capability: Drive, subject: "body:0", budget: 64 }
 ]
 inputHistory {
   eventCapacity: 32
@@ -39,7 +39,7 @@ inputModes {
   global []
   families [{
       name: "focus"
-      selector { kind: SeatState, name: "focus" }
+      selector { name: "focus", kind: SeatState }
       default: "play"
       states [
         { name: "play", values ["play"], channels ["forward", "strafe", "tapA", "tapB"] }

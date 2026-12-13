@@ -118,6 +118,7 @@ sudokuStationRules(game: 0, answers: true)
 // The 4x4 solve and its count.
 rule "shidoku-solve" {
   when shidokuRequest == 1
+  mode: Level
   transform solveFinite(
     budget: 512,
     variables: [for k in range(0, 16) { { into: $"shidokuCell{k}", domain: 15, from: $"shidokuAllow{k}" } }],

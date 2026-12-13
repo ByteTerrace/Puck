@@ -119,9 +119,9 @@ template seeThroughLens(
   let levels = length(steps)
 
   channels [
-    { composition: true, name: "lens", shape: Binary }
-    { composition: true, name: "lensIn", shape: Binary }
-    { composition: true, name: "lensOut", shape: Binary }
+    { name: "lens", shape: Binary, composition: true }
+    { name: "lensIn", shape: Binary, composition: true }
+    { name: "lensOut", shape: Binary, composition: true }
   ]
 
   dynamics [
@@ -140,9 +140,9 @@ template seeThroughLens(
   // A press of the lens channel turns the presser's lens on or off; it comes back on at the step it was left on. A
   // body's first press also gives it the first step's field of view, so its framing starts there.
   rule "lens-toggle" {
+    forEach: $players
     when channel(each, lens) >= 1
     mode: Edge
-    forEach: $players
     if isAbsent(lensFov[$each]) {
       lensFov[$each] = steps[0].fov
     }
@@ -151,24 +151,24 @@ template seeThroughLens(
 
   // While the lens is on, a press of a step channel moves one wall deeper or one wall back, within the steps.
   rule "lens-in" {
+    forEach: $players
     when channel(each, lensIn) >= 1 and (lens[$each] ?? 0) == 1 and (lensLevel[$each] ?? 1) < levels
     mode: Edge
-    forEach: $players
     lensLevel[$each] = (lensLevel[$each] ?? 1) + 1
   }
   rule "lens-out" {
+    forEach: $players
     when channel(each, lensOut) >= 1 and (lens[$each] ?? 0) == 1 and (lensLevel[$each] ?? 1) > 1
     mode: Edge
-    forEach: $players
     lensLevel[$each] = (lensLevel[$each] ?? 1) - 1
   }
 
   // Each step's field of view, written once when the step changes; the row's dynamics ease the view onto it.
   for (step, index) in steps {
     rule $"lens-zoom-{index + 1}" {
+      forEach: $players
       when (lensLevel[$each] ?? 1) == (index + 1) and (lensFov[$each] ?? 0) != step.fov
       mode: Level
-      forEach: $players
       lensFov[$each] = step.fov
     }
   }
@@ -192,9 +192,9 @@ template seeThroughLens(
               inherits: "base"
               label: "Lens"
               entries [
-                { channel: "lensIn", id: "lensIn", label: "Deeper", scale: 1, sources: inKeys }
-                { channel: "lensOut", id: "lensOut", label: "Shallower", scale: 1, sources: outKeys }
-                { channel: "lens", id: "lens", label: "Lens off", scale: 1, sources: toggleKeys }
+                { id: "lensIn", channel: "lensIn", label: "Deeper", scale: 1, sources: inKeys }
+                { id: "lensOut", channel: "lensOut", label: "Shallower", scale: 1, sources: outKeys }
+                { id: "lens", channel: "lens", label: "Lens off", scale: 1, sources: toggleKeys }
               ]
             }
           }

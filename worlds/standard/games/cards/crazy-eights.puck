@@ -178,21 +178,21 @@ template crazyEightsGame(seats = 4) {
   // gathered before it was shown (a new match asked for mid-hand) leaves its owner's private pile as it goes.
   cardTableGather(
     game: crazyEightsNames,
-    stock: "counted",
     sources: concat(
       [{ pile: "crazyEightsDiscardOf", also [] }],
       map(range(1, seats + 1), s => { pile: $"crazyEightsHand{s}Of", also [$"crazyEightsHeld{s}Of"] })
-    )
+    ),
+    stock: "counted"
   )
   cardTableShuffle(game: crazyEightsNames, seats: seats, onShuffle: crazyEightsShuffleReset)
 
   // The deal: a card to each seat in turn from the dealer's left, off the top of the stock.
   cardTableDeal(
     game: crazyEightsNames,
-    stock: "counted",
     destinations: map(range(1, seats + 1), s => [$"crazyEightsHeld{s}Of", $"crazyEightsHand{s}Of"]),
     total: t => seats * crazyEightsHandSize[t],
-    to: (t, dealt) => (crazyEightsDealer[t] + dealt) % seats
+    to: (t, dealt) => (crazyEightsDealer[t] + dealt) % seats,
+    stock: "counted"
   )
 
   // Dealt: the next card turns up to start the discard pile and play opens at the dealer's left; an eight turned up
@@ -204,6 +204,7 @@ template crazyEightsGame(seats = 4) {
     when crazyEightsTable[$each] == 1 and crazyEightsStage[$each] == 2 and crazyEightsDealt[$each] == (
         seats * crazyEightsHandSize[$each]
       ) and card >= 0
+    mode: Level
     if eight {
       remove crazyEightsStockOf[$each][zone(crazyEightsStockOf[$each], first)]
       crazyEightsStockOf[$each][card] = true
@@ -228,6 +229,7 @@ template crazyEightsGame(seats = 4) {
       when (crazyEightsTable[$each] == 1 and
         crazyEightsCounted[$each] == 1 and
         $"crazyEightsSortedShown{s}"[$each] != shown)
+      mode: Level
       transform sort(row: $"crazyEightsHand{s}Of"[$each], by: [{ row: cardSuit }, { row: cardRank }])
       $"crazyEightsSortedShown{s}"[$each] = shown
     }
@@ -240,12 +242,14 @@ template crazyEightsGame(seats = 4) {
     when crazyEightsTable[$each] == 1 and crazyEightsStage[$each] == 3 and crazyEightsReshuffling[$each] == 0 and count(
         crazyEightsStockOf[$each]
       ) == 0 and count(crazyEightsDiscardOf[$each]) > 1
+    mode: Level
     crazyEightsReshuffling[$each] = 1
   }
 
   rule "crazy-eights-reshuffle-gather" {
     forEach: crazyEightsTable
     when crazyEightsTable[$each] == 1 and crazyEightsReshuffling[$each] == 1 and count(crazyEightsDiscardOf[$each]) > 1
+    mode: Level
     for i in range(0, 4) {
       if count(crazyEightsDiscardOf[$each]) > 1 {
         crazyEightsStockOf[$each][zone(crazyEightsDiscardOf[$each], first)] = true
@@ -258,6 +262,7 @@ template crazyEightsGame(seats = 4) {
   rule "crazy-eights-reshuffle" {
     forEach: crazyEightsTable
     when crazyEightsTable[$each] == 1 and crazyEightsReshuffling[$each] == 1 and count(crazyEightsDiscardOf[$each]) <= 1
+    mode: Level
     transaction {
       shuffle crazyEightsStockOf[$each] with crazyEightsStream
       crazyEightsReshuffling[$each] = 0
@@ -277,6 +282,7 @@ template crazyEightsGame(seats = 4) {
       local naming = eight and (named < 0 or named > 3)
       local last = count($"crazyEightsHeld{s}Of"[$each]) == 1
       when crazyEightsTable[$each] == 1 and crazyEightsStage[$each] == 3 and card >= 0
+      mode: Level
       if legal {
         crazyEightsDiscardOf[$each][card] = true
         remove $"crazyEightsHeld{s}Of"[$each][$"crazyEightsAct{s}Of"[$each].play]
@@ -310,6 +316,7 @@ template crazyEightsGame(seats = 4) {
         crazyEightsStage[$each] == 3 and
         named >= 0 and
         $"crazyEightsAct{s}Of"[$each].play < 0)
+      mode: Level
       if legal {
         crazyEightsSuit[$each] = named
         crazyEightsNaming[$each] = 0
@@ -336,6 +343,7 @@ template crazyEightsGame(seats = 4) {
         crazyEightsReshuffling[$each] == 0 and
         $"crazyEightsAct{s}Of"[$each].draw >= 0 and
         $"crazyEightsAct{s}Of"[$each].play < 0)
+      mode: Level
       if legal {
         $"crazyEightsHeld{s}Of"[$each][zone(crazyEightsStockOf[$each], first)] = true
         $"crazyEightsHand{s}Of"[$each][zone(crazyEightsStockOf[$each], first)] = true
@@ -365,6 +373,7 @@ template crazyEightsGame(seats = 4) {
         $"crazyEightsAct{s}Of"[$each].pass >= 0 and
         $"crazyEightsAct{s}Of"[$each].play < 0 and
         $"crazyEightsAct{s}Of"[$each].draw < 0)
+      mode: Level
       if legal {
         crazyEightsTurn[$each] = (s % seats) + 1
         crazyEightsDrawn[$each] = 0
@@ -387,6 +396,7 @@ template crazyEightsGame(seats = 4) {
     rule $"crazy-eights-show-{s}" {
       forEach: crazyEightsTable
       when crazyEightsTable[$each] == 1 and crazyEightsStage[$each] == 4 and count($"crazyEightsHeld{s}Of"[$each]) > 0
+      mode: Level
       for i in range(0, 16) {
         if count($"crazyEightsHeld{s}Of"[$each]) > 0 {
           remove $"crazyEightsHeld{s}Of"[$each][zone($"crazyEightsHeld{s}Of"[$each], first)]
@@ -398,11 +408,11 @@ template crazyEightsGame(seats = 4) {
   for s in range(1, seats + 1) {
     rule $"crazy-eights-count-{s}" {
       forEach: $"crazyEightsHand{s}Of"
-      mode: Edge
       when (crazyEightsTable[$member] == 1 and
         crazyEightsStage[$member] == 4 and
         crazyEightsCounted[$member] == 0 and
         sum(range(1, seats + 1), g -> count($"crazyEightsHeld{g}Of"[$member])) == 0)
+      mode: Edge
       $"crazyEightsCount{s}"[$member] += crazyEightsValue[$each]
     }
   }
@@ -427,6 +437,7 @@ template crazyEightsGame(seats = 4) {
         range(1, seats + 1),
         g -> count($"crazyEightsHeld{g}Of"[$each])
       ) == 0
+    mode: Level
     for s in range(1, seats + 1) {
       if winner == s {
         $"crazyEightsScore{s}"[$each] += points

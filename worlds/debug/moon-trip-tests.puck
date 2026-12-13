@@ -13,7 +13,7 @@ import "../standard/kits"
 
 // The ship takes the population's highest slot (the studio's capacity of eight, less one).
 grants [
-  { budget: 64, capability: Drive, grantee: "seat1", subject: "body:7" }
+  { grantee: "seat1", capability: Drive, subject: "body:7", budget: 64 }
 ]
 
 placements {

@@ -73,9 +73,9 @@ cameras [
     name: "group-frame",
     yaw: 0.4,
     pitch: 0.85,
+    margin: 0.5,
     nearest: 6,
     farthest: 80,
-    margin: 0.5,
     width: 1280,
     height: 720
   )
@@ -83,10 +83,10 @@ cameras [
     name: "group-frame-lens",
     yaw: 0.4,
     pitch: 0.85,
+    margin: 0.5,
     nearest: 6,
     farthest: 18,
     widest: 1.7,
-    margin: 0.5,
     width: 1280,
     height: 720
   )

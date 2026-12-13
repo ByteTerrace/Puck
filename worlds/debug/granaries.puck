@@ -49,16 +49,17 @@ let granaryCursorColor = "#3FA9F5"
 
 looks [
   {
-    motion { cues [], replayFrames: false, secondsPerFrame: 0 }
     name: "granaryCursor"
     scale: 1
     source: creation(prototypeId: granaryCursor)
+    motion { cues [], replayFrames: false, secondsPerFrame: 0 }
   }
 ]
 
 placements {
   placement "granaryTable" {
     prototype: "granaryTable"
+    position: granaryTable
     board {
       occupancy: "granaryBoard"
       topology: "granaryGrid"
@@ -73,16 +74,15 @@ placements {
         seats [{ yawDegrees: 180 }]
       }
     }
-    position: granaryTable
     solid
   }
 
   // The cell cursor a seated player moves.
   placement "granaryCursor" {
     prototype: "granaryCursor"
-    inhabit: pointInhabit(kit: "boardCursor", look: "granaryCursor", source: "Idle")
     parent: "granaryTable"
     position [0, 1.33, 0]
+    inhabit: pointInhabit(kit: "boardCursor", look: "granaryCursor", source: "Idle")
   }
 
   // The pieces: one child per account, dealt over the 4 by 4 lattice of cell centres, cell = 4 * row + column (rows run
@@ -110,10 +110,10 @@ placements {
         step: 0
       }
       region: lattice(
-        countA: granarySize,
-        countB: granarySize,
         stepA: [0, 0, granaryCellSize],
-        stepB: [granaryCellSize, 0, 0]
+        countA: granarySize,
+        stepB: [granaryCellSize, 0, 0],
+        countB: granarySize
       )
     }
     "deal" {
@@ -237,13 +237,13 @@ prototypes {
   prototype "granaryTable" {
     document {
       name: "granaryTable"
+      schema: "puck.creation.v2"
       palette [
         { color: "#8A6A45" }
         { color: "#141816", roughness: 0.7 }
         { color: "#3E2B1D", roughness: 0.75, specular: 0.08 }
-        { color: "#D6A13E", metal: 0.85, roughness: 0.3, specular: 0.4 }
+        { color: "#D6A13E", roughness: 0.3, specular: 0.4, metal: 0.85 }
       ]
-      schema: "puck.creation.v2"
       twoPedestalTable(0)
       // The board: a dark base the tiles' seams show, inside a dark rim flush with the tiles' faces.
       shape Box "base" {
@@ -300,8 +300,8 @@ prototypes {
   prototype "granaryTile" {
     document {
       name: "granaryTile"
-      palette [{ color: "#6E7A52", roughness: 0.85, specular: 0.04 }]
       schema: "puck.creation.v2"
+      palette [{ color: "#6E7A52", roughness: 0.85, specular: 0.04 }]
       shape Box "tile" {
         material: 0
         position [0, 0, 0]
@@ -313,8 +313,8 @@ prototypes {
   prototype "granaryCursor" {
     document {
       name: "granaryCursor"
-      palette [{ color: granaryCursorColor, roughness: 0.4, specular: 0.3 }]
       schema: "puck.creation.v2"
+      palette [{ color: granaryCursorColor, roughness: 0.4, specular: 0.3 }]
       shape Box "near" {
         material: 0
         position [0, 0.0025, 0.0715]
@@ -349,25 +349,25 @@ prototypes {
   prototype "granaryIrrigation" {
     document {
       name: "granaryIrrigation"
+      schema: "puck.creation.v2"
       palette [
         { color: "#2E9FD0", roughness: 0.3, specular: 0.3 }
         { color: "#174E6A" }
       ]
-      schema: "puck.creation.v2"
       shape Box "water-marker" {
+        material: 0
         position [0, 0.05, 0]
         scale [0.02, 0.05, 0.02]
-        material: 0
       }
       shape Cylinder "water-cap" {
+        material: 1
         position [0, 0.108, 0]
         scale [0.035, 0.008, 0.035]
-        material: 1
       }
       shape Box "water-coverage-patch" {
+        material: 0
         position [(0 - (0.55 + granaryFirst)), 0.0125, 0]
         scale: "state.granaryIrrigationPatch"
-        material: 0
       }
     }
   }
@@ -375,25 +375,25 @@ prototypes {
   prototype "granaryPower" {
     document {
       name: "granaryPower"
+      schema: "puck.creation.v2"
       palette [
         { color: "#E0B84C", roughness: 0.3, specular: 0.3 }
         { color: "#76551B" }
       ]
-      schema: "puck.creation.v2"
       shape Box "power-marker" {
+        material: 0
         position [0, 0.06, 0]
         scale [0.02, 0.06, 0.02]
-        material: 0
       }
       shape Box "power-cap" {
+        material: 1
         position [0, 0.126, 0]
         scale [0.035, 0.006, 0.035]
-        material: 1
       }
       shape Box "power-coverage-patch" {
+        material: 0
         position [(0.55 - (0 - granaryFirst)), 0.0125, 0]
         scale: "state.granaryPowerPatch"
-        material: 0
       }
     }
   }
@@ -405,13 +405,13 @@ template granaryStore(name, body, roof) {
   prototype name {
     document {
       name: name
+      schema: "puck.creation.v2"
       palette [
         { color: body, roughness: 0.7, specular: 0.08 }
         { color: roof, roughness: 0.6, specular: 0.1 }
         { color: "#513F33", roughness: 0.8 }
         { color: "#B4A283", roughness: 0.9 }
       ]
-      schema: "puck.creation.v2"
       shape Box "stone-foot" {
         material: 3
         position [0, 0.006, 0]
@@ -458,6 +458,7 @@ rule "granary-phase" {
 // removes leaves the row; its cell and coverage cells are cleaned on the tick after, once the influence no longer reads.
 
 rule "granary-locate" {
+  forEach: granaryNames
   local at = (
     1 +
     (influence(bit0, granaryStores)[$each] ?? 0) +
@@ -467,7 +468,6 @@ rule "granary-locate" {
   )
   when granaryPhase == 3 and influence(tile, granaryStores)[$each] >= 1 and granaryCellOf[$each] != at
   mode: Level
-  forEach: granaryNames
   granaryCellOf[$each] = at
 }
 
@@ -485,43 +485,43 @@ for c in range(0, granaryCells) {
 }
 
 rule "granary-cell-cleanup" {
+  forEach: granaryCellOf
   when granaryPhase == 0 and isAbsent(influence(water, granaryStores)[$each])
   mode: Level
-  forEach: granaryCellOf
   remove granaryCellOf[$each]
 }
 
 rule "granary-water-coverage-cleanup" {
+  forEach: granaryWaterCoverage
   when granaryPhase == 1 and isAbsent(influence(water, granaryStores)[$each])
   mode: Level
-  forEach: granaryWaterCoverage
   remove granaryWaterCoverage[$each]
 }
 
 rule "granary-power-coverage-cleanup" {
+  forEach: granaryPowerCoverage
   when granaryPhase == 2 and isAbsent(influence(power, granaryStores)[$each])
   mode: Level
-  forEach: granaryPowerCoverage
   remove granaryPowerCoverage[$each]
 }
 
 rule "granary-water-coverage" {
+  forEach: granaryNames
   when granaryPhase == 5 and influence(water, granaryStores)[$each] >= 0 and granaryWaterCoverage[$each] != influence(
       water,
       granaryStores
     )[$each]
   mode: Level
-  forEach: granaryNames
   setState(state: granaryWaterCoverage, key: $each, fromState: influence(water, granaryStores), fromKey: $each)
 }
 
 rule "granary-power-coverage" {
+  forEach: granaryNames
   when granaryPhase == 6 and influence(power, granaryStores)[$each] >= 0 and granaryPowerCoverage[$each] != influence(
       power,
       granaryStores
     )[$each]
   mode: Level
-  forEach: granaryNames
   setState(state: granaryPowerCoverage, key: $each, fromState: influence(power, granaryStores), fromKey: $each)
 }
 
@@ -586,30 +586,30 @@ rule "granary-feed-live" {
 
 // What the lectern shows for the piece under the cursor, and nothing for an empty cell.
 rule "granary-inspect-name" {
+  forEach: granaryNames
   when granaryPhase == 8 and granaryCellOf[$each] == (granarySeat.cursor + 1)
   mode: Level
-  forEach: granaryNames
   setState(state: granarySel, key: name, fromState: granaryNames, fromKey: $each)
 }
 
 rule "granary-inspect-region" {
+  forEach: granaryNames
   when granaryPhase == 9 and granaryCellOf[$each] == (granarySeat.cursor + 1)
   mode: Level
-  forEach: granaryNames
   setState(state: granarySel, key: region, fromState: granaryRegions, fromKey: $each)
 }
 
 rule "granary-inspect-kind" {
+  forEach: granaryNames
   when granaryPhase == 10 and granaryCellOf[$each] == (granarySeat.cursor + 1)
   mode: Level
-  forEach: granaryNames
   setState(state: granarySel, key: kind, fromState: granaryKinds, fromKey: $each)
 }
 
 rule "granary-inspect-sku" {
+  forEach: granaryNames
   when granaryPhase == 11 and granaryCellOf[$each] == (granarySeat.cursor + 1)
   mode: Level
-  forEach: granaryNames
   setState(state: granarySel, key: sku, fromState: granarySkus, fromKey: $each)
 }
 
@@ -711,12 +711,12 @@ commands [
 state {
   lattices [
     grid(
-      band: 0.12,
-      cellSize: granaryCellSize,
-      depth: granarySize,
-      width: granarySize,
-      origin: [granaryCorner, granarySurface, granaryCorner],
       name: "granaryGrid",
+      origin: [granaryCorner, granarySurface, granaryCorner],
+      cellSize: granaryCellSize,
+      width: granarySize,
+      depth: granarySize,
+      band: 0.12,
       wrap: None
     )
   ]

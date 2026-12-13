@@ -93,13 +93,6 @@ let runner = playerForm(
   height: 1.7,
   radius: 0.3,
   speed: 8,
-  gravity: runnerGravity,
-  sink: { sinkSpeed: 24 },
-  motion: {
-    facing { halfLife: 0.01, atOnceBelow: 100 }
-    shaping [{ along { engage: 120, release: 160 }, turnScale: 1 }]
-    plane: sideOnPlane()
-  },
   actions: [
     jumpAction(
       speed: 18,
@@ -111,7 +104,14 @@ let runner = playerForm(
     )
     wallSlideAction(speed: 3, fall: 30, rise: runnerGravity.rise)
     glideAction(speed: 2.5, fall: 12, rise: runnerGravity.rise)
-  ]
+  ],
+  gravity: runnerGravity,
+  sink: { sinkSpeed: 24 },
+  motion: {
+    facing { halfLife: 0.01, atOnceBelow: 100 }
+    shaping [{ along { engage: 120, release: 160 }, turnScale: 1 }]
+    plane: sideOnPlane()
+  }
 )
 
 player(avatar: playerAvatar(name: "runner", body: runner), chase: false)

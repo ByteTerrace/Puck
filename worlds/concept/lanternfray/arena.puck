@@ -433,21 +433,21 @@ kits [
 
 looks [
   {
-    motion { cues [], replayFrames: false, secondsPerFrame: 0 }
     name: "lantern-car"
     scale: 1
     source: creation(prototypeId: `lantern-car`)
+    motion { cues [], replayFrames: false, secondsPerFrame: 0 }
   }
   {
+    name: "lantern-shutter"
+    scale: 1
+    source: creation(prototypeId: `lantern-shutter`)
     motion {
       cues []
       replayFrames: false
       secondsPerFrame: 0
       lanes [maximum(shutterLamp, 0), maximum(0 - shutterLamp, 0)]
     }
-    name: "lantern-shutter"
-    scale: 1
-    source: creation(prototypeId: `lantern-shutter`)
   }
 ]
 
@@ -459,11 +459,11 @@ placements {
   }
   placement "lantern-shutter" {
     prototype: "lantern-shutter"
-    position [0, 0, 0]
     attach {
       placement: "lantern-car"
       localOffset [0, 0, 0]
     }
+    position [0, 0, 0]
     solid
   }
 }

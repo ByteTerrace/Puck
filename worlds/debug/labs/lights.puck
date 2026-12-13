@@ -136,16 +136,16 @@ prototypes {
           { color: band.color, roughness: 0.3, emissive: 1800 }
         ]
         shape Box "stem" {
+          detail: true
           material: 0
           position [0, (lightsPostHeight / 2), 0]
           scale [0.035, (lightsPostHeight / 2), 0.035]
-          detail: true
         }
         shape Sphere "bulb" {
+          detail: true
           material: 1
           position [0, (lightsPostHeight + lightsLampRadius), 0]
           scale [lightsLampRadius, lightsLampRadius, lightsLampRadius]
-          detail: true
         }
       }
       lights [

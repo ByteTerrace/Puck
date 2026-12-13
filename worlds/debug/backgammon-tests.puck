@@ -20,13 +20,13 @@ backgammonGame(count: 2)
 backgammonComputer()
 
 grants [
-  { budget: 64, capability: Mutate, grantee: "seat1", subject: "section:State", kindMask: "UpsertStateCell" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:backgammonMark" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:backgammonAction" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:backgammonFrom" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:backgammonDie" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:backgammonRequest" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:backgammonAsk" }
+  { grantee: "seat1", capability: Mutate, subject: "section:State", kindMask: "UpsertStateCell", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:backgammonMark", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:backgammonAction", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:backgammonFrom", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:backgammonDie", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:backgammonRequest", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:backgammonAsk", budget: 64 }
 ]
 
 // The first game opens at once: the checkers at the start and a roll of two different dice, the higher's side to move.

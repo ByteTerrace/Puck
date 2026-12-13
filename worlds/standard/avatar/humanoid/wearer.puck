@@ -77,6 +77,6 @@ function humanoidWearer(appearance, styleState, screenKinds, moves) = let styles
     lip { color: "@lip", styleSelect: styles, roughness: 0.6, specular: 0.04, emissive: 0, coat: 0 }
     iris { color: "@iris", styleSelect: styles, roughness: 0.25, specular: 0.04, emissive: 0, coat: 0 }
     pupil { color: "@pupil", styleSelect: styles, roughness: 0.28, specular: 0.03, emissive: 0, coat: 0 }
-    catchlight { color: "@catchlight", roughness: 0.2, specular: 0.04, emissive: 1200, coat: 0 }
+    catchlight { color: "@catchlight", roughness: 0.2, specular: 0.04, coat: 0, emissive: 1200 }
   }
 }

@@ -15,53 +15,53 @@ template humanoidRig() {
   dynamics [
     // The pace, the speed the gait curves read, settles without overshoot so a stick sweep eases the stride open.
     {
-      f: 3
       name: "gait-pace"
+      f: 3
       r: 0
       zeta: 1
     }
     // The turn the hips trail and settle from, and the lean the planar acceleration builds.
     {
-      f: 2.2
       name: "body-turn"
+      f: 2.2
       r: 0
       zeta: 0.55
     }
     {
-      f: 1.8
       name: "body-lean"
+      f: 1.8
       r: 0
       zeta: 0.75
     }
     // The vertical speed for the air pose: quick and critically damped, so the tuck follows the arc closely.
     {
-      f: 5
       name: "body-air"
+      f: 5
       r: 0
       zeta: 1
     }
     // The vertical speed for the landing give: slow enough to still read the fall a beat after touchdown, and
     // underdamped so the crouch springs back up past rest.
     {
-      f: 2.2
       name: "body-land"
+      f: 2.2
       r: 0
       zeta: 0.5
     }
   ]
 
   rule "blink-close" {
+    forEach: blink
     when blink[$each] == 0 and $tick >= blinkAt[$each]
     mode: Level
-    forEach: blink
     blink[$each] = 1
     schedule blinkAt[$each] in 0.12s
   }
 
   rule "blink-open" {
+    forEach: blink
     when blink[$each] == 1 and $tick >= blinkAt[$each]
     mode: Level
-    forEach: blink
     blink[$each] = 0
     generate(row: blinkRest)
     blinkAt[$each] = $tick + blinkRest

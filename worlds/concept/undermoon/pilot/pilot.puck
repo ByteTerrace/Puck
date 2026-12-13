@@ -80,22 +80,22 @@ state {
 dynamics [
   // The flight pose: quick and a little underdamped, so she lays forward into the air at once and settles.
   {
-    f: 4
     name: "pack-pose"
+    f: 4
     r: 0
     zeta: 0.8
   }
   // The pods opening: as quick, overshooting a little as they lock open.
   {
-    f: 4
     name: "pack-open"
+    f: 4
     r: 0
     zeta: 0.6
   }
   // The burn: lit and out within a few frames, never past full.
   {
-    f: 8
     name: "pack-burn"
+    f: 8
     r: 0
     zeta: 1
   }
@@ -103,9 +103,9 @@ dynamics [
 
 // The glide opens: she lays into the air, the pods open and the thrusters light.
 rule "pack-glide-on" {
+  forEach: airPose
   when bodyState(each, gliding) == 1
   mode: Edge
-  forEach: airPose
   airPose[$each] = 1
   airWings[$each] = 1
   packBurn[$each] = 1
@@ -113,9 +113,9 @@ rule "pack-glide-on" {
 
 // The glide closes, on landing or on letting go: the pose lets go, the pods close and the thrusters go out.
 rule "pack-glide-off" {
+  forEach: airPose
   when bodyState(each, gliding) == 0
   mode: Edge
-  forEach: airPose
   airPose[$each] = 0
   airWings[$each] = 0
   packBurn[$each] = 0
@@ -146,12 +146,12 @@ placements {
   for row in range(0, pilotRows) {
     placement $"pilot-lamp-{row}" {
       prototype: "pilot-lamp-dark"
-      position [0, 0, 0]
       attach {
         state: pilotLamp
         key: $"{row}"
         localOffset: pilotLampAt
       }
+      position [0, 0, 0]
       respond [
         {
           when: state(state: pilotLamp, key: $"{row}", comparison: GreaterOrEqual, value: 0)
@@ -163,9 +163,10 @@ placements {
 }
 
 rule "pilot-lamp-carried" {
+  forEach: $players
   local self = bodyIndex(each)
   when self < pilotRows and pilotLamp[self] != self
-  forEach: $players
+  mode: Level
   pilotLamp[self] = self
 }
 
@@ -174,6 +175,9 @@ rule "pilot-lamp-carried" {
 // exhaust and lane 2 the thrusters' lenses and cores; lane 3, the heel jets, stays dark.
 looks [
   {
+    name: "undermoon-pilot"
+    scale: 1
+    source: creation(prototypeId: `undermoon-pilot`)
     motion {
       replayFrames: false
       secondsPerFrame: 0
@@ -182,11 +186,11 @@ looks [
         blink: "state.blink.$body"
       }
     }
-    name: "undermoon-pilot"
-    scale: 1
-    source: creation(prototypeId: `undermoon-pilot`)
   }
   {
+    name: "undermoon-pilot-pack"
+    scale: 1
+    source: creation(prototypeId: `undermoon-pilot-pack`)
     motion {
       replayFrames: false
       secondsPerFrame: 0
@@ -195,9 +199,6 @@ looks [
         blink: "state.blink.$body"
       }
     }
-    name: "undermoon-pilot-pack"
-    scale: 1
-    source: creation(prototypeId: `undermoon-pilot-pack`)
   }
 ]
 

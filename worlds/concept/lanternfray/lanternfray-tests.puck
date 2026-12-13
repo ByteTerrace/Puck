@@ -21,7 +21,7 @@ state {
     slot thrownBy = -1
     slot thrownBody = -1
     slot thrownMet = -1
-    table knockOut capacity(4) = [0, 0, 0, 0]
+    table knockOut capacity(auto) = [0, 0, 0, 0]
   }
 }
 rule "lanternfray-knock-out" {

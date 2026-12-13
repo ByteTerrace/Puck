@@ -135,11 +135,11 @@ template unsuitedArm(name, side, baseId, hasScreen) {
 
   shape Sweep $"upperArm-{name}" {
     id: baseId
-    position [side * -0.172, 1.355, 0.015]
-    rotation: rotate([0, 1, 0], 180)
-    material: sleeve
     group: upperArmGroup(side)
     parent: "torso"
+    material: sleeve
+    position [side * -0.172, 1.355, 0.015]
+    rotation: rotate([0, 1, 0], 180)
     curve {
       a [0, 0, 0]
       b [side * 0.02, -0.14, -0.01]
@@ -172,21 +172,21 @@ template unsuitedArm(name, side, baseId, hasScreen) {
   // The deltoid under the sleeve; the lavender patch over it is paint.
   shape Superellipsoid $"deltoid-{name}" {
     id: baseId + 1
+    group: upperArmGroup(side)
+    parent: $"upperArm-{name}"
+    material: sleeve
     position [side * -0.182, 1.325, 0.016]
     rotation: rotate([0, 1, 0], 180)
     scale [0.05, 0.066, 0.056]
-    material: sleeve
-    group: upperArmGroup(side)
-    parent: $"upperArm-{name}"
     exponent: unsuitedSoftness
   }
 
   shape Sweep $"forearm-{name}" {
     id: baseId + 2
+    parent: $"upperArm-{name}"
+    material: sleeve
     position [side * -0.212, 1.068, 0.032]
     rotation: rotate([0, 1, 0], 180)
-    material: sleeve
-    parent: $"upperArm-{name}"
     curve {
       a [0, 0, 0]
       b [side * 0.005, -0.115, 0.008]
@@ -222,19 +222,19 @@ template unsuitedArm(name, side, baseId, hasScreen) {
 
   shape Superellipsoid $"elbowPad-{name}" {
     id: baseId + 3
+    parent: $"forearm-{name}"
+    material: pad
     position [side * -0.218, 1.062, 0.066]
     scale [0.04, 0.05, 0.022]
-    material: pad
-    parent: $"forearm-{name}"
     exponent: 2.6
   }
 
   shape Superellipsoid $"cuff-{name}" {
     id: baseId + 4
+    parent: $"forearm-{name}"
+    material: collarKnit
     position [side * -0.222, 0.846, 0.01]
     scale [0.033, 0.013, 0.033]
-    material: collarKnit
-    parent: $"forearm-{name}"
     exponent: 2.4
   }
 
@@ -257,11 +257,11 @@ template unsuitedArm(name, side, baseId, hasScreen) {
   // The bare hand hangs palm in, its fingers curling a little toward the palm.
   shape Sweep $"wrist-{name}" {
     id: baseId + 5
-    position [side * -0.222, 0.845, 0.01]
-    rotation: rotate([0, 1, 0], 180)
-    material: skin
     group: forearmGroup(side)
     parent: $"forearm-{name}"
+    material: skin
+    position [side * -0.222, 0.845, 0.01]
+    rotation: rotate([0, 1, 0], 180)
     curve {
       a [0, 0, 0]
       b [side * 0.001, -0.02, 0.002]
@@ -273,26 +273,24 @@ template unsuitedArm(name, side, baseId, hasScreen) {
 
   shape Superellipsoid $"palm-{name}" {
     id: baseId + 6
+    group: forearmGroup(side)
+    parent: $"forearm-{name}"
+    material: skin
     position [side * -0.224, 0.777, 0.006]
     rotation: rotate([0, 1, 0], 180)
     scale [0.017, 0.05, 0.041]
-    material: skin
+    exponent: 2.6
     blend: "SmoothUnion"
     smooth: 0.01
-    group: forearmGroup(side)
-    parent: $"forearm-{name}"
-    exponent: 2.6
   }
 
   shape Sweep $"thumb-{name}" {
     id: baseId + 7
-    position [side * -0.214, 0.79, -0.022]
-    rotation: rotate([0, 1, 0], 180)
-    material: skin
-    blend: "SmoothUnion"
-    smooth: 0.006
     group: forearmGroup(side)
     parent: $"forearm-{name}"
+    material: skin
+    position [side * -0.214, 0.79, -0.022]
+    rotation: rotate([0, 1, 0], 180)
     curve {
       a [0, 0, 0]
       b [side * -0.014, -0.024, 0.016]
@@ -300,6 +298,8 @@ template unsuitedArm(name, side, baseId, hasScreen) {
       radiusStart: 0.0105
       radiusEnd: 0.0085
     }
+    blend: "SmoothUnion"
+    smooth: 0.006
   }
 
   for (finger, i) in [
@@ -310,10 +310,10 @@ template unsuitedArm(name, side, baseId, hasScreen) {
   ] {
     shape Sweep $"finger-{name}-{i}" {
       id: baseId + 8 + i
+      parent: $"forearm-{name}"
+      material: skin
       position [side * finger.at[0], finger.at[1], finger.at[2]]
       rotation: rotate([0, 1, 0], 180)
-      material: skin
-      parent: $"forearm-{name}"
       curve {
         a [0, 0, 0]
         b [side * finger.b[0], finger.b[1], finger.b[2]]
@@ -340,10 +340,10 @@ template unsuitedLeg(name, side, baseId) {
   let clingBoot = -1.77
   shape Sweep $"thigh-{name}" {
     id: baseId
+    parent: "pelvis"
+    material: trousers
     position [side * -0.088, 0.92, 0]
     rotation: rotate([0, 1, 0], 180)
-    material: trousers
-    parent: "pelvis"
     curve {
       a [0, 0, 0]
       b [side * 0.008, -0.222, 0.018]
@@ -372,11 +372,11 @@ template unsuitedLeg(name, side, baseId) {
 
   shape Sweep $"shin-{name}" {
     id: baseId + 1
-    position [side * -0.1, 0.475, -0.012]
-    rotation: rotate([0, 1, 0], 180)
-    material: trousers
     group: shinGroup(side)
     parent: $"thigh-{name}"
+    material: trousers
+    position [side * -0.1, 0.475, -0.012]
+    rotation: rotate([0, 1, 0], 180)
     curve {
       a [0, 0, 0]
       b [side * 0.003, -0.13, -0.008]
@@ -399,11 +399,11 @@ template unsuitedLeg(name, side, baseId) {
 
   shape Prism $"kneePad-{name}" {
     id: baseId + 2
-    position [side * -0.1, 0.468, -0.07]
-    scale [0.054, 0.07, 0.017]
-    material: pad
     group: shinGroup(side)
     parent: $"shin-{name}"
+    material: pad
+    position [side * -0.1, 0.468, -0.07]
+    scale [0.054, 0.07, 0.017]
     profile {
       kind: "RoundedRectangle"
       cornerRadius: 0.65
@@ -413,10 +413,10 @@ template unsuitedLeg(name, side, baseId) {
 
   shape Superellipsoid $"boot-{name}" {
     id: baseId + 3
+    parent: $"shin-{name}"
+    material: leather
     position [side * -0.105, 0.07, -0.05]
     scale [0.055, 0.053, 0.119]
-    material: leather
-    parent: $"shin-{name}"
     exponent: 2.5
     swings [
       swing("gait", [-1, 0, 0], 0.2, [side * -0.105, 0.085, 0.005]) with {
@@ -436,20 +436,20 @@ template unsuitedLeg(name, side, baseId) {
 
   shape Superellipsoid $"bootShaft-{name}" {
     id: baseId + 4
+    parent: $"boot-{name}"
+    material: leather
     position [side * -0.105, 0.12, 0.008]
     scale [0.058, 0.09, 0.066]
-    material: leather
-    parent: $"boot-{name}"
     exponent: 2.45
   }
 
   shape Prism $"sole-{name}" {
     id: baseId + 5
+    parent: $"boot-{name}"
+    material: sole
     position [side * -0.105, 0.0125, -0.04]
     rotation [-diagonal, 0, 0, diagonal]
     scale [0.054, 0.135, 0.0125]
-    material: sole
-    parent: $"boot-{name}"
     profile {
       kind: "RoundedRectangle"
       cornerRadius: 0.7
@@ -473,8 +473,8 @@ template humanoidUnsuitedCreation(id, appearance, moves, companions) {
   prototypes {
     prototype $"{id}" {
       document {
-        schema: "puck.creation.v2"
         name: $"{id}"
+        schema: "puck.creation.v2"
         colors: concat(humanoidAppearanceColours(appearance), unsuitedOutfitColours)
         // At rest the breath re-poses the form ten times a second: a breath's few millimetres stay smooth at it, and
         // the views that show it stand between poses. A stride poses it on the frame it starts.
@@ -737,7 +737,7 @@ template humanoidUnsuitedCreation(id, appearance, moves, companions) {
           }
           // The brick's opaque parts, after its device: the lens, the keys, buttons, rubber, board, processor,
           // cartridge, cells and power light.
-          { color: "#17181C", specular: 0.05, roughness: 0.08, coat: 0.6 }
+          { color: "#17181C", roughness: 0.08, specular: 0.05, coat: 0.6 }
           { color: "#2A2624", roughness: 0.4, specular: 0.04 }
           { color: "#2E2522", roughness: 0.25, specular: 0.05, coat: 0.4 }
           { color: "#5E5E64", roughness: 0.75 }
@@ -745,7 +745,7 @@ template humanoidUnsuitedCreation(id, appearance, moves, companions) {
           { color: "#151617", roughness: 0.6, specular: 0.04 }
           { color: "#4A4D54", roughness: 0.5, specular: 0.04 }
           { color: "#2C5E8C", roughness: 0.35, specular: 0.05, coat: 0.3 }
-          { color: "#FF3A2A", emissive: 400, roughness: 0.3 }
+          { color: "#FF3A2A", roughness: 0.3, emissive: 400 }
           // The worn screens' glass, lettered with the menu's interface, and their covers.
           for side in ["left", "right"] {
             hasScreen ? wornScreenGlass(side, companions, unsuitedScreenShape) : { color: "#24252F" }
@@ -757,11 +757,11 @@ template humanoidUnsuitedCreation(id, appearance, moves, companions) {
         // acceleration and drops into a landing, as a power suit's does at its own height.
         shape Superellipsoid "pelvis" {
           id: 120
+          group: 43
+          material: trousers
           position [0, 0.93, 0.008]
           rotation: rotate([0, 1, 0], 180)
           scale [0.155, 0.105, 0.108]
-          material: trousers
-          group: 43
           exponent: 2.4
           swings [
             swing("gait", [0, 1, 0], 0.08, [0, 0.96, 0]) with { wave: "sine", phase: 0 }
@@ -791,79 +791,79 @@ template humanoidUnsuitedCreation(id, appearance, moves, companions) {
         // swings out of its own below them.
         shape Superellipsoid "hip-left" {
           id: 135
+          group: 43
+          parent: "pelvis"
+          material: trousers
           position [-0.088, 0.845, 0.006]
           rotation: rotate([0, 1, 0], 180)
           scale [0.088, 0.1, 0.097]
-          material: trousers
+          exponent: 2.2
           blend: "SmoothUnion"
           smooth: 0.05
-          group: 43
-          parent: "pelvis"
-          exponent: 2.2
         }
 
         shape Superellipsoid "hip-right" {
           id: 136
+          group: 43
+          parent: "pelvis"
+          material: trousers
           position [0.088, 0.845, 0.006]
           rotation: rotate([0, 1, 0], 180)
           scale [0.088, 0.1, 0.097]
-          material: trousers
+          exponent: 2.2
           blend: "SmoothUnion"
           smooth: 0.05
-          group: 43
-          parent: "pelvis"
-          exponent: 2.2
         }
 
         shape Superellipsoid "belt" {
           id: 121
-          position [0, 1.0, 0.004]
-          scale [0.142, 0.022, 0.104]
-          material: belt
           group: 43
           parent: "pelvis"
+          material: belt
+          position [0, 1.0, 0.004]
+          scale [0.142, 0.022, 0.104]
           exponent: 3
         }
 
         shape Box "beltBuckle" {
           id: 122
-          position [0, 1.0, -0.1]
-          scale [0.026, 0.018, 0.008]
-          material: ochre
           group: 43
           parent: "pelvis"
+          material: ochre
+          position [0, 1.0, -0.1]
+          scale [0.026, 0.018, 0.008]
         }
 
         shape Box "beltTab-left" {
           id: 123
+          group: 43
+          parent: "pelvis"
+          material: ochre
           position [-0.105, 1.0, -0.068]
           rotation [0, 0.4226, 0, 0.9063]
           scale [0.013, 0.016, 0.006]
-          material: ochre
-          group: 43
-          parent: "pelvis"
         }
 
         shape Box "beltTab-right" {
           id: 124
+          group: 43
+          parent: "pelvis"
+          material: ochre
           position [0.105, 1.0, -0.068]
           rotation [0, -0.4226, 0, 0.9063]
           scale [0.013, 0.016, 0.006]
-          material: ochre
-          group: 43
-          parent: "pelvis"
         }
 
         // The chest turns most of the way back from the hips toward the facing and leads a turn the hips trail; the
         // waist, chest, shoulders and upper back blend into one torso that rides it.
         shape Superellipsoid "torso" {
           id: 125
+          group: 40
+          parent: "pelvis"
+          material: undersuit
           position [0, 1.205, 0.008]
           rotation: rotate([0, 1, 0], 180)
           scale [0.148, 0.165, 0.112]
-          material: undersuit
-          group: 40
-          parent: "pelvis"
           exponent: 2.3
           swings [
             swing("gait", [0, 1, 0], -0.16, [0, 0.96, 0]) with { wave: "sine", phase: 0 }
@@ -883,107 +883,107 @@ template humanoidUnsuitedCreation(id, appearance, moves, companions) {
 
         shape Superellipsoid "waist" {
           id: 126
+          group: 40
+          parent: "torso"
+          material: undersuit
           position [0, 1.05, 0.004]
           rotation: rotate([0, 1, 0], 180)
           scale [0.122, 0.11, 0.092]
-          material: undersuit
-          blend: "SmoothUnion"
-          smooth: 0.05
-          group: 40
-          parent: "torso"
           exponent: 2.2
           // The waist flexes about the beltline while the torso breathes. Only this relative turn crosses the blend.
           swings [
             swing("breath", [-1, 0, 0], 0.04, [0, 1.0, 0.004])
           ]
+          blend: "SmoothUnion"
+          smooth: 0.05
         }
 
         shape Superellipsoid "chest" {
           id: 127
+          group: 40
+          parent: "torso"
+          material: undersuit
           position [0, 1.218, -0.045]
           rotation: rotate([0, 1, 0], 180)
           scale [0.118, 0.062, 0.07]
-          material: undersuit
+          exponent: 2.2
           blend: "SmoothUnion"
           smooth: 0.035
-          group: 40
-          parent: "torso"
-          exponent: 2.2
         }
 
         shape Superellipsoid "trapezius" {
           id: 128
+          group: 40
+          parent: "torso"
+          material: undersuit
           position [0, 1.335, 0.022]
           rotation: rotate([0, 1, 0], 180)
           scale [0.168, 0.058, 0.082]
-          material: undersuit
+          exponent: 2.3
           blend: "SmoothUnion"
           smooth: 0.045
-          group: 40
-          parent: "torso"
-          exponent: 2.3
         }
 
         // The harness: two flat front straps from the shoulders to the belt, each in two runs that bridge the chest.
         shape Box "strapUpper-left" {
           id: 129
+          group: 40
+          parent: "torso"
+          material: strap
           position [-0.068, 1.312, -0.075]
           rotation [0, 0.9772, 0.2124, 0]
           scale [0.016, 0.076, 0.003]
-          material: strap
-          group: 40
-          parent: "torso"
         }
 
         shape Box "strapUpper-right" {
           id: 130
+          group: 40
+          parent: "torso"
+          material: strap
           position [0.068, 1.312, -0.075]
           rotation [0, 0.9772, 0.2124, 0]
           scale [0.016, 0.076, 0.003]
-          material: strap
-          group: 40
-          parent: "torso"
         }
 
         shape Box "strapLower-left" {
           id: 131
+          group: 40
+          parent: "torso"
+          material: strap
           position [-0.068, 1.127, -0.103]
           rotation [0, 0.9992, -0.0399, 0]
           scale [0.016, 0.113, 0.003]
-          material: strap
-          group: 40
-          parent: "torso"
         }
 
         shape Box "strapLower-right" {
           id: 132
+          group: 40
+          parent: "torso"
+          material: strap
           position [0.068, 1.127, -0.103]
           rotation [0, 0.9992, -0.0399, 0]
           scale [0.016, 0.113, 0.003]
-          material: strap
-          group: 40
-          parent: "torso"
         }
 
         // The harness's ochre plate between the shoulder blades, where the painted back straps cross.
         shape Box "harnessPlate" {
           id: 134
-          position [0, 1.245, 0.12]
-          scale [0.03, 0.028, 0.006]
-          material: ochre
           group: 40
           parent: "torso"
+          material: ochre
+          position [0, 1.245, 0.12]
+          scale [0.03, 0.028, 0.006]
         }
 
         // The undersuit's high collar carries the head: it keeps to the facing whatever the hips do and looks ahead
         // into a turn.
         shape Superellipsoid "collar" {
           id: 133
-          position [0, 1.37, 0.004]
-          scale [0.06, 0.04, 0.056]
-          material: collarKnit
           group: 39
           parent: "torso"
+          material: collarKnit
+          position [0, 1.37, 0.004]
+          scale [0.06, 0.04, 0.056]
           exponent: 2.6
           swings [
             swing("gait", [0, 1, 0], 0.08, [0, 1.36, 0.005]) with { wave: "sine", phase: 0.3 }
@@ -1007,11 +1007,11 @@ template humanoidUnsuitedCreation(id, appearance, moves, companions) {
         // head with the collar, in one bake group, so it sways a little with the walk.
         shape Sweep "braid-0" {
           id: 220
-          position [0.12, 1.478, -0.03]
-          rotation: rotate([0, 1, 0], 180)
-          material: hair
           group: 39
           parent: "collar"
+          material: hair
+          position [0.12, 1.478, -0.03]
+          rotation: rotate([0, 1, 0], 180)
           curve {
             a [0, 0, 0]
             b [-0.03, -0.068, 0.03]
@@ -1027,11 +1027,11 @@ template humanoidUnsuitedCreation(id, appearance, moves, companions) {
         ] {
           shape Sweep $"braid-{k + 1}" {
             id: plait.id
-            position: plait.at
-            rotation: rotate([0, 1, 0], 180)
-            material: hair
             group: 39
             parent: "collar"
+            material: hair
+            position: plait.at
+            rotation: rotate([0, 1, 0], 180)
             curve {
               a [0, 0, 0]
               b: plait.b
@@ -1047,21 +1047,21 @@ template humanoidUnsuitedCreation(id, appearance, moves, companions) {
 
         shape Cylinder "braidTie" {
           id: 223
-          position [0.098, 1.082, -0.108]
-          scale [0.017, 0.008, 0.017]
-          material: ochre
           group: 39
           parent: "collar"
+          material: ochre
+          position [0.098, 1.082, -0.108]
+          scale [0.017, 0.008, 0.017]
           rounding: 0.003
         }
 
         shape Superellipsoid "braidTassel" {
           id: 224
-          position [0.098, 1.05, -0.107]
-          scale [0.014, 0.03, 0.013]
-          material: hair
           group: 39
           parent: "collar"
+          material: hair
+          position [0.098, 1.05, -0.107]
+          scale [0.014, 0.03, 0.013]
           exponent: unsuitedSoftness
         }
 
@@ -1077,11 +1077,11 @@ template humanoidUnsuitedCreation(id, appearance, moves, companions) {
         // the holder looks at it, lies at +X.
         shape Prism "handheld" {
           id: 230
+          parent: "torso"
+          material: brickGlass
           position [0, 1.17, 0.00725]
           rotation: rotate([0, 1, 0], 180)
           scale [0.0375, 0.0665, 0.0115]
-          material: brickGlass
-          parent: "torso"
           profile {
             kind: "RoundedRectangle"
             cornerRadius: 0.24
@@ -1091,11 +1091,11 @@ template humanoidUnsuitedCreation(id, appearance, moves, companions) {
 
         shape Prism "brickBay" {
           id: 243
+          parent: "handheld"
+          material: brickGlass
           position [0, 1.1345, -0.0065]
           rotation: rotate([0, 1, 0], 180)
           scale [0.029, 0.021, 0.00225]
-          material: brickGlass
-          parent: "handheld"
           profile {
             kind: "RoundedRectangle"
             cornerRadius: 0.3
@@ -1105,58 +1105,58 @@ template humanoidUnsuitedCreation(id, appearance, moves, companions) {
 
         shape Box "brickBoard" {
           id: 244
+          parent: "handheld"
+          material: brickBoard
           position [0, 1.163, 0.01125]
           rotation: rotate([0, 1, 0], 180)
           scale [0.034, 0.054, 0.0006]
-          material: brickBoard
-          parent: "handheld"
         }
 
         shape Box "brickChip" {
           id: 245
+          parent: "handheld"
+          material: brickChip
           position [-0.002, 1.15, 0.01245]
           rotation: rotate([0, 1, 0], 180)
           scale [0.0075, 0.0075, 0.0006]
-          material: brickChip
-          parent: "handheld"
         }
 
         shape Box "brickCartridge" {
           id: 246
+          parent: "handheld"
+          material: brickCartridge
           position [0, 1.222, 0.002]
           rotation: rotate([0, 1, 0], 180)
           scale [0.0285, 0.023, 0.0038]
-          material: brickCartridge
-          parent: "handheld"
         }
 
         shape Cylinder "brickCell-upper" {
           id: 247
+          parent: "handheld"
+          material: brickCell
           position [0, 1.146, 0.0005]
           rotation: compose(rotate([0, 1, 0], 180), [0, 0, diagonal, diagonal])
           scale [0.00725, 0.02525, 0.00725]
-          material: brickCell
-          parent: "handheld"
           rounding: 0.001
         }
 
         shape Cylinder "brickCell-lower" {
           id: 248
+          parent: "handheld"
+          material: brickCell
           position [0, 1.13, 0.0005]
           rotation: compose(rotate([0, 1, 0], 180), [0, 0, diagonal, diagonal])
           scale [0.00725, 0.02525, 0.00725]
-          material: brickCell
-          parent: "handheld"
           rounding: 0.001
         }
 
         shape Prism "brickLens" {
           id: 249
+          parent: "handheld"
+          material: brickLens
           position [0, 1.201, 0.0189]
           rotation: rotate([0, 1, 0], 180)
           scale [0.0285, 0.0245, 0.0006]
-          material: brickLens
-          parent: "handheld"
           profile {
             kind: "RoundedRectangle"
             cornerRadius: 0.16
@@ -1168,49 +1168,49 @@ template humanoidUnsuitedCreation(id, appearance, moves, companions) {
         // brick is held (as the prior-art debug world's devices.puck did).
         shape Box "brickPicture" {
           id: 257
+          parent: "handheld"
+          material: brickLens
           position [0, 1.201, 0.0195]
           rotation: rotate([0, 1, 0], 180)
           scale [0.022, 0.0198, 0.001]
-          material: brickLens
-          parent: "handheld"
         }
 
         shape Sphere "brickLed" {
           id: 250
+          parent: "handheld"
+          material: brickLed
           position [-0.0335, 1.215, 0.0189]
           rotation: rotate([0, 1, 0], 180)
           scale [0.0011, 0.0011, 0.0011]
-          material: brickLed
-          parent: "handheld"
         }
 
         shape Box "brickDpad-across" {
           id: 251
+          parent: "handheld"
+          material: brickKeys
           position [-0.0215, 1.1445, 0.0193]
           rotation: rotate([0, 1, 0], 180)
           scale [0.0105, 0.0036, 0.0016]
-          material: brickKeys
-          parent: "handheld"
           chamfer: 0.0007
         }
 
         shape Box "brickDpad-down" {
           id: 252
+          parent: "handheld"
+          material: brickKeys
           position [-0.0215, 1.1445, 0.0193]
           rotation: rotate([0, 1, 0], 180)
           scale [0.0036, 0.0105, 0.0016]
-          material: brickKeys
-          parent: "handheld"
           chamfer: 0.0007
         }
 
         shape Prism "brickButton-a" {
           id: 253
+          parent: "handheld"
+          material: brickButtons
           position [0.0262, 1.1495, 0.019]
           rotation: rotate([0, 1, 0], 180)
           scale [0.0048, 0.0048, 0.0014]
-          material: brickButtons
-          parent: "handheld"
           profile {
             kind: "RoundedRectangle"
             cornerRadius: 1
@@ -1220,11 +1220,11 @@ template humanoidUnsuitedCreation(id, appearance, moves, companions) {
 
         shape Prism "brickButton-b" {
           id: 254
+          parent: "handheld"
+          material: brickButtons
           position [0.0132, 1.1417, 0.019]
           rotation: rotate([0, 1, 0], 180)
           scale [0.0048, 0.0048, 0.0014]
-          material: brickButtons
-          parent: "handheld"
           profile {
             kind: "RoundedRectangle"
             cornerRadius: 1
@@ -1234,11 +1234,11 @@ template humanoidUnsuitedCreation(id, appearance, moves, companions) {
 
         shape Prism "brickSelect" {
           id: 255
+          parent: "handheld"
+          material: brickRubber
           position [-0.0085, 1.1235, 0.0189]
           rotation [0.2164, 0.9763, 0, 0]
           scale [0.0052, 0.0017, 0.0009]
-          material: brickRubber
-          parent: "handheld"
           profile {
             kind: "RoundedRectangle"
             cornerRadius: 1
@@ -1248,11 +1248,11 @@ template humanoidUnsuitedCreation(id, appearance, moves, companions) {
 
         shape Prism "brickStart" {
           id: 256
+          parent: "handheld"
+          material: brickRubber
           position [0.0085, 1.1235, 0.0189]
           rotation [0.2164, 0.9763, 0, 0]
           scale [0.0052, 0.0017, 0.0009]
-          material: brickRubber
-          parent: "handheld"
           profile {
             kind: "RoundedRectangle"
             cornerRadius: 1
@@ -1262,59 +1262,59 @@ template humanoidUnsuitedCreation(id, appearance, moves, companions) {
 
         drivers [
           // The pace in metres per second, the X every gait curve reads.
-          { name: "pace", cadence: 1, signal: "speed", dynamics: "gait-pace", when ["always"] }
+          { name: "pace", signal: "speed", cadence: 1, dynamics: "gait-pace", when ["always"] }
           // The one stride cycle the feet plant on and every gait driver rides, its length opening with the pace.
           {
             name: "stride"
-            cadence: 1
             signal: "planarTravel"
+            cadence: 1
             cadenceBy { driver: "pace", curve: "unsuited-stride" }
             when ["Grounded", "moving"]
           }
           // The stride swings, half their amplitude at a walk and whole at a run.
           {
             name: "gait"
-            cadence: 1
             signal: "driver.stride"
+            cadence: 1
             weightBy { driver: "pace", curve: "gait-swing" }
             when ["Grounded", "moving"]
           }
           // What only a run has: the forward lean and the bent elbows, and at twice the stride's rate, the bob.
           {
             name: "run"
-            cadence: 1
             signal: "driver.stride"
+            cadence: 1
             weightBy { driver: "pace", curve: "gait-run" }
             when ["Grounded", "moving"]
           }
           {
             name: "bob"
-            cadence: 2
             signal: "driver.stride"
+            cadence: 2
             weightBy { driver: "pace", curve: "gait-run" }
             when ["Grounded", "moving"]
           }
-          { name: "breath", cadence: 1.7, signal: "time", when ["still"] }
+          { name: "breath", signal: "time", cadence: 1.7, when ["still"] }
           // Twice the travel direction off the facing: a sine of it peaks on the diagonals and vanishes on a pure
           // strafe or backpedal, and half of it, linear, is the direction itself.
           {
             name: "heading"
-            cadence: 2
             signal: "travelDirection"
+            cadence: 2
             blendInSeconds: 0.12
             blendOutSeconds: 0.3
             when ["Grounded", "moving"]
           }
           // The hips trail the form's turns up to 6 rad/s of them: a turn-around's 30 rad/s spin would otherwise wind
           // them a third of a turn behind the facing.
-          { name: "trail", cadence: 1, signal: "turnRate", dynamics: "body-turn", limit: 6, when ["always"] }
-          { name: "lean", cadence: 1, signal: "lateralAcceleration", dynamics: "body-lean", when ["Grounded"] }
-          { name: "surge", cadence: 1, signal: "forwardAcceleration", dynamics: "body-lean", when ["Grounded"] }
+          { name: "trail", signal: "turnRate", cadence: 1, dynamics: "body-turn", limit: 6, when ["always"] }
+          { name: "lean", signal: "lateralAcceleration", cadence: 1, dynamics: "body-lean", when ["Grounded"] }
+          { name: "surge", signal: "forwardAcceleration", cadence: 1, dynamics: "body-lean", when ["Grounded"] }
           // The vertical speed, eased: it poses the form in the air, tucked rising and reaching for the ground falling.
           {
             name: "air"
-            cadence: 1
             signal: "verticalSpeed"
+            cadence: 1
             dynamics: "body-air"
             blendInSeconds: 0.06
             blendOutSeconds: 0.04
@@ -1323,8 +1323,8 @@ template humanoidUnsuitedCreation(id, appearance, moves, companions) {
           // The same speed through an underdamped response that lags it: the landing's crouch and spring back up.
           {
             name: "land"
-            cadence: 1
             signal: "verticalSpeed"
+            cadence: 1
             dynamics: "body-land"
             blendInSeconds: 0
             blendOutSeconds: 0.08
@@ -1333,8 +1333,8 @@ template humanoidUnsuitedCreation(id, appearance, moves, companions) {
           // The arms come up to hold the handheld while the body's holdingHandheld cell is set.
           {
             name: "hold"
-            cadence: 1
             signal: "time"
+            cadence: 1
             blendInSeconds: 0.2
             blendOutSeconds: 0.2
             when ["state.holdingHandheld.$body"]
@@ -1346,8 +1346,8 @@ template humanoidUnsuitedCreation(id, appearance, moves, companions) {
           // out over a fifth.
           {
             name: "cling"
-            cadence: 1
             signal: "time"
+            cadence: 1
             mode: "replace"
             blendInSeconds: 0.1
             blendOutSeconds: 0.2

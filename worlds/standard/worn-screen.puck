@@ -55,28 +55,28 @@ let wornScreenPose = { lift: 0.8, roll: -2.25, bend: 0.6, turn: -0.2 }
 template wornScreen(mount, side, isRight, ids, materials, shape = wornScreenShape) {
   shape Box $"wornScreenBezel-{side}" {
     id: ids[0]
+    parent: $"{mount.part}-{side}"
+    material: materials.bezel
     position: mirrorX(isRight, mount.at)
     scale: shape.bezel.half
-    material: materials.bezel
-    parent: $"{mount.part}-{side}"
     rounding: shape.bezel.rounding
   }
 
   shape Box $"wornScreenGlass-{side}" {
     id: ids[1]
+    parent: $"{mount.part}-{side}"
+    material: materials.screen
     position: mirrorX(isRight, (mount.at + [(0 - shape.screen.out), 0, 0]))
     rotation: mirrorRotation(isRight, wornScreenGlassTurn)
     scale [shape.screen.half[0], shape.screen.half[1], shape.screen.depth]
-    material: materials.screen
-    parent: $"{mount.part}-{side}"
   }
 
   shape Box $"wornScreenCover-{side}" {
     id: ids[2]
+    parent: $"{mount.part}-{side}"
+    material: materials.cover
     position: mirrorX(isRight, (mount.at + [(0 - shape.cover.out), 0, 0]))
     scale: shape.cover.half
-    material: materials.cover
-    parent: $"{mount.part}-{side}"
     rounding: shape.cover.rounding
     swings [
       swing(

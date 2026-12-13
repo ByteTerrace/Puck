@@ -23,7 +23,7 @@ let galleryPortalLibrary = []
 // The entry each portal starts on, `{ portal, route }` by its id; a portal it leaves out starts as a mirror.
 let galleryPortalWiring = []
 
-// Level 3's portals stand at gallery/layout.puck's `galleryPortalBays`, one a row, `portalStandOff` in from the wall the
+// Level 3's portals stand at building/layout.puck's `galleryPortalBays`, one a row, `portalStandOff` in from the wall the
 // row names, toward the gallery its glass faces, in a freestanding frame of the canyon workshop's teal over a brass lip.
 // A portal's id names its gallery and bay.
 let portalStandOff = 0.5
@@ -40,12 +40,12 @@ function galleryPortalsIn(frame, library = galleryPortalLibrary, wiring = galler
   place => portalOf(
     id: $"portal-{place.side}-{place.bay}",
     x: place.at[0],
-    y: place.at[1],
     z: (place.wall + (((place.yaw == 180) ? 1 : -1) * portalStandOff)),
     yaw: place.yaw,
+    look: galleryPortalLook,
+    y: place.at[1],
     site: frame,
     parent: "gallery",
-    look: galleryPortalLook,
     library: library,
     route: first(wiring, wired => (wired.portal == $"portal-{place.side}-{place.bay}"), wired => wired.route, null)
   )

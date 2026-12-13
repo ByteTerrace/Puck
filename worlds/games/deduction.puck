@@ -140,6 +140,7 @@ template deductionRules(seats, moles) {
   // A new game: clear the last one's roles, votes and reveal, then draw.
   rule "deduction-clear" {
     when deduction.phase == 1 and deduction.drawn == 0
+    mode: Level
     for s in range(1, seats + 1) {
       deductionReveal[$"{s}"] = ""
       deductionVotes[$"{s}"] = 0
@@ -160,6 +161,7 @@ template deductionRules(seats, moles) {
   rule "deduction-draw" {
     local second = (deductionPickA - 1 + deductionPickB) % seats + 1
     when deduction.phase == 1 and deduction.drawn == 1
+    mode: Level
     deductionSecret.mole1 = deductionPickA
     deductionSecret.mole2 = moles > 1 ? second : 0
     deductionSecret.mask = (1 << deductionPickA) | (moles > 1 ? 1 << second : 0)
@@ -170,6 +172,7 @@ template deductionRules(seats, moles) {
     rule $"deduction-role-{s}" {
       local mole = deductionSecret.mole1 == s or deductionSecret.mole2 == s
       when deduction.phase == 1 and deduction.drawn == 2
+      mode: Level
       deductionRole[$"{s}"] = mole ? 2 : 1
       deductionPartners[$"{s}"] = mole ? deductionSecret.mask : 0
     }
@@ -177,6 +180,7 @@ template deductionRules(seats, moles) {
 
   rule "deduction-day" {
     when deduction.phase == 1 and deduction.drawn == 2
+    mode: Level
     deduction.phase = 2
     deduction.drawn = 0
     schedule deduction.closeAt in 30s
@@ -186,6 +190,7 @@ template deductionRules(seats, moles) {
     // Talk at the table: the line and its speaker into the next of the eight public slots.
     rule $"deduction-say-{s}" {
       when deduction.phase == 2 and $"deductionMail{s}".to == 0
+      mode: Level
       setState(state: deductionTalk, key: expr(deduction.said % 8), fromState: $"deductionMailText{s}", fromKey: text)
       deductionTalkFrom[deduction.said % 8] = s
       deduction.said += 1
@@ -198,6 +203,7 @@ template deductionRules(seats, moles) {
     for t in filter(range(1, seats + 1), t => t != s) {
       rule $"deduction-whisper-{s}-{t}" {
         when deduction.phase == 2 and $"deductionMail{s}".to == t
+        mode: Level
         setState(
           state: $"deductionHeard{t}",
           key: expr(deductionLines[$"{t}"] % 4),
@@ -220,6 +226,7 @@ template deductionRules(seats, moles) {
           $"deductionMail{s}".to == deductionDenSeat and
           deductionRole[$"{s}"] == 2 and
           deductionRole[$"{t}"] == 2)
+        mode: Level
         setState(
           state: $"deductionDen{t}",
           key: expr(deductionDenLines[$"{t}"] % 4),
@@ -234,6 +241,7 @@ template deductionRules(seats, moles) {
     rule $"deduction-den-{s}" {
       local mole = deductionRole[$"{s}"] == 2
       when deduction.phase == 2 and $"deductionMail{s}".to == deductionDenSeat
+      mode: Level
       $"deductionMail{s}".to = -1
       $"deductionMail{s}".result = mole ? 1 : -1
       $"deductionMail{s}".taken += 1
@@ -243,6 +251,7 @@ template deductionRules(seats, moles) {
     rule $"deduction-misaddressed-{s}" {
       local to = $"deductionMail{s}".to
       when deduction.phase == 2 and to > 0 and to != deductionDenSeat and (to == s or to > seats)
+      mode: Level
       $"deductionMail{s}".to = -1
       $"deductionMail{s}".result = -1
       $"deductionMail{s}".taken += 1
@@ -253,6 +262,7 @@ template deductionRules(seats, moles) {
       local vote = $"deductionMail{s}".vote
       local valid = deduction.phase == 2 and vote >= 1 and vote <= seats
       when vote >= 0
+      mode: Level
       if valid {
         deductionVotes[$"{s}"] = vote
       }
@@ -265,6 +275,7 @@ template deductionRules(seats, moles) {
   // The close: count the votes, then turn out the most voted and reveal every role and vote.
   rule "deduction-close" {
     when deduction.phase == 2 and (deduction.close == 1 or $tick >= deduction.closeAt)
+    mode: Level
     deduction.phase = 3
     deduction.counting = 1
     deduction.most = 0
@@ -274,6 +285,7 @@ template deductionRules(seats, moles) {
     rule $"deduction-count-{s}" {
       local vote = deductionVotes[$"{s}"]
       when deduction.counting == 1 and vote > 0
+      mode: Level
       deductionTally[vote] += 1
     }
   }
@@ -281,6 +293,7 @@ template deductionRules(seats, moles) {
   for t in range(1, seats + 1) {
     rule $"deduction-most-{t}" {
       when deduction.counting == 1 and deductionTally[$"{t}"] > deduction.most
+      mode: Level
       deduction.most = deductionTally[$"{t}"]
       deduction.out = t
     }
@@ -288,6 +301,7 @@ template deductionRules(seats, moles) {
 
   rule "deduction-over" {
     when deduction.counting == 1
+    mode: Level
     deduction.counting = 0
     deduction.phase = 4
     deduction.outRole = deduction.out > 0 ? deductionRole[deduction.out] : 0

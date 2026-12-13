@@ -1328,6 +1328,7 @@ template tideRules(player = 1) {
   // command gave, or else a fresh draw, and everything the match draws after this is drawn from it.
   rule "tide-reset" {
     when tidePhase == 0 and $tick >= 4
+    mode: Level
     tideWinner = 0
     tideBegan = $tick
     tideStandAt = $tick + 3
@@ -1436,6 +1437,7 @@ template tideRules(player = 1) {
   // fields are laid fully grown.
   rule "tide-reset-boards" {
     when tidePhase == 1 and tideBoardsCleared != tideBegan
+    mode: Level
     tideBoardsCleared = tideBegan
     transform boardCombine(row: tideUnitAt, operation: Clear)
     transform boardCombine(row: tideAirAt, operation: Clear)
@@ -1462,6 +1464,7 @@ template tideRules(player = 1) {
   // first shot body, so a match's fights fly the same shots however many matches came before.
   rule "tide-reset-shots" {
     when tidePhase == 1 and tideShotsCleared != tideBegan
+    mode: Level
     tideShotsCleared = tideBegan
     tideShot.next = tideEntities + 1
     for s in range(0, tideShots) {
@@ -1471,6 +1474,7 @@ template tideRules(player = 1) {
   }
   rule "tide-reset-goals" {
     when tidePhase == 1 and tideGoalsCleared != tideBegan
+    mode: Level
     tideGoalsCleared = tideBegan
     for k in range(1, tideFieldCount) {
       transform boardCombine(row: tideGoals[k], operation: Clear)
@@ -1484,6 +1488,7 @@ template tideRules(player = 1) {
     forEach: $bodies
     local e = bodyIndex(each)
     when tidePhase == 1 and e >= 1 and e <= tideEntities and tideCleared[$each] != tideBegan
+    mode: Level
     tideCleared[$each] = tideBegan
     tideAlive[$each] = 0
     tideHealth[$each] = 0
@@ -1551,6 +1556,7 @@ template tideRules(player = 1) {
   for f in tideCourts {
     rule $"tide-reset-plan-{f}" {
       when tidePhase == 1 and count($"tidePlayed{f}") > 0
+      mode: Level
       transform transfer(
         from: $"tidePlayed{f}",
         to: $"tidePlan{f}",
@@ -1561,6 +1567,7 @@ template tideRules(player = 1) {
     rule $"tide-rank-{f}" {
       local rank = floorModulo(hash(tideSeed, 7907 * f), tideOpeningOrders)
       when tidePhase == 1 and $"tideMind{f}".rank != rank
+      mode: Level
       $"tideMind{f}".rank = rank
     }
   }
@@ -1568,6 +1575,7 @@ template tideRules(player = 1) {
   // put in the order its seed draws, and play begins.
   rule "tide-setup" {
     when tidePhase == 1 and $tick >= tideStandAt
+    mode: Level
     for c in shoreOutcropCells {
       tideBlock[c] = 1
     }
@@ -1617,6 +1625,7 @@ template tideRules(player = 1) {
     rule $"tide-rally-{f}" {
       local cell = tideRally[f]
       when tidePhase == 3 and cell >= 0 and tideRallied[f] != cell
+      mode: Level
       transform boardCombine(row: tideGoals[tideMusterField + f], operation: Clear)
       for step in tideGatherSteps {
         if maximum(absolute(step[0]), absolute(step[1])) <= 1 and (tideX(cell) + step[0]) >= 0 and (
@@ -1637,6 +1646,7 @@ template tideRules(player = 1) {
     local foe = (tideFoeAsk.hard == 1) ? 3 : (tideFoeAsk.easy == 1) ? 1 : 2
     local own = (tideOwnAsk.hard == 1) ? 3 : (tideOwnAsk.normal == 1) ? 2 : (tideOwnAsk.easy == 1) ? 1 : 0
     when tideMatchPending == 1
+    mode: Level
     if tideMatchSeed > 0 {
       tideSeed = tideMatchSeed
       tideSeedGiven = 1
@@ -1657,6 +1667,7 @@ template tideRules(player = 1) {
     local graced = $tick - tideBegan >= tideGraceTicks
     local want = (tidePhase == 9) ? 9 : graced ? 3 : 1
     when tidePhase >= 3 and tidePhaseShown != want
+    mode: Level
     tidePhaseShown = want
     if want == 9 and tideWinner == 1 {
       tidePhaseText = $"{tideCourtNames[1]} won"
@@ -1672,6 +1683,7 @@ template tideRules(player = 1) {
   rule "tide-alert-text" {
     local at = $"tideAlert{player}".at
     when tidePhase == 3 and tideAlertShown != at
+    mode: Level
     tideAlertShown = at
     for (name, place) in tidePlaceNames {
       if $"tideAlert{player}".place == place {
@@ -1681,22 +1693,26 @@ template tideRules(player = 1) {
   }
   rule "tide-alert-quiet" {
     when tidePhase == 3 and tideAlertText != "" and $tick >= ($"tideAlert{player}".at + 300)
+    mode: Level
     tideAlertText = ""
   }
   // A pick from the console: the one unit of the seat's named, or none.
   rule "tide-pick-one" {
     forEach: tideAt
     when tidePickOne >= 0 and tideCourt[$each] == player and tideIs[$each] >= 11
+    mode: Level
     tidePicked[$each] = ((tideNumber[$each] == tidePickOne) and (tideAlive[$each] == 1)) ? 1 : 0
   }
   rule "tide-pick-one-done" {
     when tidePickOne >= 0
+    mode: Level
     tidePickOne = -1
   }
   // A standing keep yields a trickle of amber, a piece a second, so a court whose gleaners are all lost can make
   // another.
   rule "tide-keep-yield" {
     when tidePhase == 3 and $tick >= tideYieldAt
+    mode: Level
     tideYieldAt = $tick + tideKeepYieldTicks
     for f in tideCourts {
       tideStock[f] += tideStanding(f, 1)
@@ -1731,6 +1747,7 @@ template tideRules(player = 1) {
         tideStanding(f, 11) == 0 and
         (tideStanding(f, 4) == 0 or tideStock[f] < tideCostOf[11]) and
         tideRoll.pending == 0)
+      mode: Level
       tideKeepFieldAt[f] = $tick + tideKeepFieldTicks
       if door >= 0 and tideFree(f, 11) > 0 {
         tideRoll.entity = tideFree(f, 11)
@@ -1744,6 +1761,7 @@ template tideRules(player = 1) {
   // and each court's way back, set off again while it has a gleaner, with the seat's in words.
   rule "tide-read" {
     when tidePhase == 3 and $tick >= tideReadAt
+    mode: Level
     tideReadAt = $tick + 15
     tideClock = floorDivide($tick - tideBegan, 30)
     for f in tideCourts {
@@ -1775,6 +1793,7 @@ template tideRules(player = 1) {
   // The tide's clock: slack water, the turn called, the flood, the stand, the ebb, and round again.
   rule "tide-turns" {
     when tidePhase == 3 and tideStage == tideEbb and $tick >= tideStageUntil
+    mode: Level
     tideStage = tideTurning
     tideStageUntil = $tick + tideTurningTicks
     tideKing = (tideKingIn <= 0) ? 1 : 0
@@ -1786,17 +1805,20 @@ template tideRules(player = 1) {
   }
   rule "tide-floods" {
     when tidePhase == 3 and tideStage == tideTurning and $tick >= tideStageUntil
+    mode: Level
     tideStage = tideRising
     tideTarget = (tideKing == 1) ? shoreKingWater : shoreHighWater
     tideCall = "The flood is running"
   }
   rule "tide-rises" {
     when tidePhase == 3 and tideStage == tideRising and tideWater < tideTarget
+    mode: Level
     tideWater = minimum(tideTarget, tideWater + tideStep)
     tideWaterCm = round(minimum(tideTarget, tideWater + tideStep) * 100)
   }
   rule "tide-stands" {
     when tidePhase == 3 and tideStage == tideRising and tideWater >= tideTarget
+    mode: Level
     tideStage = tideHigh
     tideStageUntil = $tick + tideHighTicks
     if tideKing == 1 {
@@ -1807,17 +1829,20 @@ template tideRules(player = 1) {
   }
   rule "tide-ebbs" {
     when tidePhase == 3 and tideStage == tideHigh and $tick >= tideStageUntil
+    mode: Level
     tideStage = tideFalling
     tideTarget = shoreLowWater
     tideCall = "The ebb is running"
   }
   rule "tide-falls" {
     when tidePhase == 3 and tideStage == tideFalling and tideWater > tideTarget
+    mode: Level
     tideWater = maximum(tideTarget, tideWater - tideStep)
     tideWaterCm = round(maximum(tideTarget, tideWater - tideStep) * 100)
   }
   rule "tide-slack" {
     when tidePhase == 3 and tideStage == tideFalling and tideWater <= tideTarget
+    mode: Level
     tideStage = tideEbb
     tideStageUntil = $tick + tideEbbTicks
     tideCount += 1
@@ -1830,11 +1855,12 @@ template tideRules(player = 1) {
   // The ground follows the sea and what is built on it: a cell can be walked unless it is blocked, built on, or awash.
   rule "tide-cost" {
     forEach: tideCell
+    maxFirings: 128
     local want = (
       ((tideBlock[$each] == 1) or (tideBuilt[$each] > 0) or (tideGround[$each] + tideAwash < tideWaterCm)) ? -1 : 1
     )
     when tideCost[$each] != want
-    maxFirings: 128
+    mode: Level
     tideCost[$each] = want
     tideFieldsStale = 1
     tideReachDirty = 1
@@ -1843,6 +1869,7 @@ template tideRules(player = 1) {
   // can be walked now, finished in one firing.
   rule "tide-reach" {
     when tidePhase == 3 and tideReachDirty == 1
+    mode: Level
     for f in tideCourts {
       transform boardCombine(
         row: $"tideReach{f}",
@@ -1856,6 +1883,7 @@ template tideRules(player = 1) {
   // Once the ground has changed, every field in use is made again, one a tick.
   rule "tide-stale" {
     when tideFieldsStale == 1
+    mode: Level
     for k in range(1, tideFieldCount) {
       tideFieldDirty[k] = tideFieldUsed[k]
     }
@@ -1863,8 +1891,9 @@ template tideRules(player = 1) {
   }
   rule "tide-fields" {
     forEach: tideFieldDirty
-    when tideFieldDirty[$each] == 1
     maxFirings: 1
+    when tideFieldDirty[$each] == 1
+    mode: Level
     transform boardDistance(
       row: tideField[$each],
       cost: tideCost,
@@ -1881,6 +1910,7 @@ template tideRules(player = 1) {
     local under = board(cellOf, tidePick, body, 0)
     local hover = (pointed >= 0) ? pointed : under
     when tideSeat.hover != hover
+    mode: Level
     tideSeat.hover = hover
     if hover >= 0 {
       tideCursorX = tideCentreX(hover)
@@ -1895,6 +1925,7 @@ template tideRules(player = 1) {
     local hover = tideSeat.hover
     local from = tideSeat.dragFrom
     when held != tideSeat.pickDown
+    mode: Level
     tideSeat.pickDown = held
     if held and tideSeat.placing > 0 {
       // While a structure is being placed the press places it, and begins no drag.
@@ -1936,10 +1967,12 @@ template tideRules(player = 1) {
       (tideZ(left) <= tideSeat.z1)
     )
     when tideSeat.box == 1 and tideCourt[$each] == player and tideIs[$each] >= 11
+    mode: Level
     tidePicked[$each] = ((tideAlive[$each] == 1) and (inside or leaving)) ? 1 : 0
   }
   rule "tide-box-done" {
     when tideSeat.box == 1
+    mode: Level
     tideSeat.box = 0
   }
   // The order button: a press sends everything the seat has picked to the cell under the pointer. One unit is sent to
@@ -1949,6 +1982,7 @@ template tideRules(player = 1) {
     local hover = tideSeat.hover
     local picked = reduce(tideCrew(player), 0, (n, e) => n + tidePicked[e])
     when held != tideSeat.orderDown
+    mode: Level
     tideSeat.orderDown = held
     if held and tideSeat.placing > 0 {
       // While a structure is being placed the press lets it go.
@@ -1968,6 +2002,7 @@ template tideRules(player = 1) {
   rule "tide-advance-button" {
     local held = channel(1, "tideAdvance") >= 0.5
     when held != tideSeat.advanceDown
+    mode: Level
     tideSeat.advanceDown = held
     if held {
       tideSeat.advance = 1 - tideSeat.advance
@@ -1976,6 +2011,7 @@ template tideRules(player = 1) {
   rule "tide-rally-button" {
     local held = channel(1, "tideRally") >= 0.5
     when held != tideSeat.rallyDown
+    mode: Level
     tideSeat.rallyDown = held
     if held {
       tideSeat.rally = 1 - tideSeat.rally
@@ -1984,6 +2020,7 @@ template tideRules(player = 1) {
   rule "tide-stop-button" {
     local held = channel(1, "tideStop") >= 0.5
     when held != tideSeat.stopDown
+    mode: Level
     tideSeat.stopDown = held
     if held {
       tideHalt = 1
@@ -1992,6 +2029,7 @@ template tideRules(player = 1) {
   rule "tide-hold-button" {
     local held = channel(1, "tideHold") >= 0.5
     when held != tideSeat.holdDown
+    mode: Level
     tideSeat.holdDown = held
     if held {
       tideHalt = 3
@@ -2002,6 +2040,7 @@ template tideRules(player = 1) {
   rule "tide-halt" {
     forEach: tideFoot
     when tideHalt > 0 and tidePicked[$each] == 1 and tideAlive[$each] == 1
+    mode: Level
     tideGoal[$each] = 0
     tideClose[$each] = 0
     tideChase[$each] = 0
@@ -2014,6 +2053,7 @@ template tideRules(player = 1) {
   rule "tide-halt-wing" {
     forEach: tideWing
     when tideHalt > 0 and tidePicked[$each] == 1 and tideAlive[$each] == 1
+    mode: Level
     tideGoal[$each] = 0
     tideDest[$each] = -1
     tideResume[$each] = 0
@@ -2022,6 +2062,7 @@ template tideRules(player = 1) {
   }
   rule "tide-halt-done" {
     when tideHalt > 0
+    mode: Level
     tideHalt = 0
   }
 
@@ -2031,6 +2072,7 @@ template tideRules(player = 1) {
   rule "tide-brace-button" {
     local held = channel(1, "tideBrace") >= 0.5
     when held != tideSeat.braceDown
+    mode: Level
     tideSeat.braceDown = held
     if held {
       tideBraceAsk = 1
@@ -2040,6 +2082,7 @@ template tideRules(player = 1) {
   rule "tide-deploy-button" {
     local held = channel(1, "tideDeploy") >= 0.5
     when held != tideSeat.deployDown
+    mode: Level
     tideSeat.deployDown = held
     if held and tidePicked[tideMembers(player, 15)[0]] == 1 {
       tideDeployAsk[player] = 1
@@ -2048,6 +2091,7 @@ template tideRules(player = 1) {
   rule "tide-brace-ask" {
     forEach: tideFoot
     when tideBraceAsk == 1 and tidePicked[$each] == 1 and tideAlive[$each] == 1 and tideIs[$each] == tideBracer
+    mode: Level
     if tideAnchor[$each] == 0 {
       tideAnchorTo(e: $each, state: 1)
     } else if tideAnchor[$each] == 2 {
@@ -2056,6 +2100,7 @@ template tideRules(player = 1) {
   }
   rule "tide-brace-ask-done" {
     when tideBraceAsk == 1
+    mode: Level
     tideBraceAsk = 0
   }
   // Bracing done, a bulwark stands braced, unless an order came meanwhile, when it lifts at once; lifting done, it is
@@ -2063,6 +2108,7 @@ template tideRules(player = 1) {
   rule "tide-braced" {
     forEach: tideFoot
     when (tideAnchor[$each] == 1 or tideAnchor[$each] == 3) and $tick >= tideAnchorAt[$each]
+    mode: Level
     if tideAnchor[$each] == 3 {
       tideAnchor[$each] = 0
       if tideGoal[$each] == 0 {
@@ -2085,6 +2131,7 @@ template tideRules(player = 1) {
     rule $"tide-place-button-{kind.name}" {
       local held = channel(1, $"tidePlace{kind.code}") >= 0.5
       when held != tideSeat[$"place{kind.code}"]
+      mode: Level
       tideSeat[$"place{kind.code}"] = held
       if held {
         tideSeat.placing = (tideSeat.placing == kind.code) ? 0 : kind.code
@@ -2100,6 +2147,7 @@ template tideRules(player = 1) {
         (tideFree(player, kind.code) > 0)
       )
       when tidePhase == 3 and tideSeat.placing == kind.code
+      mode: Level
       if tideSeat.place == 1 and ok {
         $"tideRaising{player}".entity = tideFree(player, kind.code)
         $"tideRaising{player}".cell = c
@@ -2123,6 +2171,7 @@ template tideRules(player = 1) {
         (tideFree(player, kind.code) > 0)
       )
       when tidePhase == 3 and tidePlaceAsk.kind == kind.code
+      mode: Level
       if ok and $"tideRaising{player}".pending == 0 {
         $"tideRaising{player}".entity = tideFree(player, kind.code)
         $"tideRaising{player}".cell = c
@@ -2137,9 +2186,10 @@ template tideRules(player = 1) {
       rule $"tide-raised-{f}-{kind.name}" {
         // A sweep of the bodies, since it poses one: an entity's number is its body's index.
         forEach: $bodies
+        maxFirings: 1
         local cell = $"tideRaising{f}".cell
         when $"tideRaising{f}".pending == kind.code and tideNumber[$each] == $"tideRaising{f}".entity
-        maxFirings: 1
+        mode: Level
         tideAlive[$each] = 1
         tideHealth[$each] = tideHealthMax[$each]
         tideAt[$each] = cell
@@ -2182,6 +2232,7 @@ template tideRules(player = 1) {
   }
   rule "tide-place-done" {
     when tideSeat.place == 1
+    mode: Level
     tideSeat.place = 0
   }
 
@@ -2190,6 +2241,7 @@ template tideRules(player = 1) {
     rule $"tide-make-button-{kind.name}" {
       local held = channel(1, $"tideMake{kind.code}") >= 0.5
       when held != tideSeat[$"make{kind.code}"]
+      mode: Level
       tideSeat[$"make{kind.code}"] = held
       if held {
         tideSeat.want = kind.code
@@ -2198,6 +2250,7 @@ template tideRules(player = 1) {
     rule $"tide-want-{kind.name}" {
       local tail = floorModulo($"tideLine{player}".head + $"tideLine{player}".count, tideLineLength)
       when tideSeat.want == kind.code
+      mode: Level
       if $"tideLine{player}".count < tideLineLength {
         $"tideLine{player}"[tail] = kind.code
         $"tideLine{player}".count += 1
@@ -2215,6 +2268,7 @@ template tideRules(player = 1) {
       0
     )
     when tidePhase == 3 and (tidePicks != picks or tideCountdown != seconds)
+    mode: Level
     tidePicks = picks
     tideCountdown = seconds
   }
@@ -2228,6 +2282,7 @@ template tideRules(player = 1) {
       // past the middle of a three-cell structure.
       local spread = maximum(tideAsk.spread, tideWalkable(cell) ? 0 : 2)
       when tideAsk.pending == 1 and ((tideNextSlot % length(tideOrderSlots)) + 1) == k
+      mode: Level
       transform boardCombine(row: tideGoals[k], operation: Clear)
       for step in tideGatherSteps {
         if maximum(absolute(step[0]), absolute(step[1])) <= spread and (tideX(cell) + step[0]) >= 0 and (
@@ -2254,6 +2309,7 @@ template tideRules(player = 1) {
     local reaches = (tideAir[$each] == 1) or (at < 0) or tideReachedNear("tideOrderReach", at)
     when tideAssign > 0 and tideAlive[$each] == 1 and tideIs[$each] >= 11 and (tideAsk.entity == tideNumber[$each] or
         (tideAsk.entity == 0 and tidePicked[$each] == 1))
+    mode: Level
     if reaches {
       if tideAnchor[$each] == 2 {
         tideAnchorTo(e: $each, state: 3)
@@ -2273,6 +2329,7 @@ template tideRules(player = 1) {
   }
   rule "tide-assign-done" {
     when tideAssign > 0
+    mode: Level
     tideAssign = 0
   }
 
@@ -2282,6 +2339,7 @@ template tideRules(player = 1) {
   // lets the order go; so does one that stands on a cell the order names.
   rule "tide-step" {
     forEach: tideFoot
+    maxFirings: 12
     local k = tideGoal[$each]
     local at = tideAt[$each]
     local here = board(cellOf, tidePick, each)
@@ -2330,7 +2388,7 @@ template tideRules(player = 1) {
       tideFieldDirty[k] == 0 and
       tideAnchor[$each] == 0 and
       $tick >= tideCalm[$each])
-    maxFirings: 12
+    mode: Level
     if level == 0 {
       tideGoal[$each] = 0
       tideResume[$each] = 0
@@ -2393,6 +2451,7 @@ template tideRules(player = 1) {
   // settles in a cluster about it. A kite with no nearer cell open, or over its goal, has arrived and lets the order go.
   rule "tide-fly" {
     forEach: tideWing
+    maxFirings: 6
     local at = tideAt[$each]
     local goal = tideDest[$each]
     local here = board(cellOf, tidePick, each)
@@ -2422,7 +2481,7 @@ template tideRules(player = 1) {
       at >= 0 and
       here == at and
       $tick >= tideCalm[$each])
-    maxFirings: 6
+    mode: Level
     if nearer {
       tideAirAt[at] = 0
       tideAirAt[next] = tideNumber[$each]
@@ -2453,6 +2512,7 @@ template tideRules(player = 1) {
     local free = (tideGoal[$each] == 0) or (tideStance[$each] == 2)
     local home = (tideClose[$each] == 2) ? tideHome[$each] : tideAt[$each]
     when tidePhase == 3 and tideAlive[$each] == 1 and tideHurtAt[$each] > tideAnswered[$each] and tideDamage[$each] > 0
+    mode: Level
     tideAnswered[$each] = tideHurtAt[$each]
     if free and tideStance[$each] != 3 and tideAnchor[$each] == 0 and tideClose[$each] != 1 and by > 0 and $tick > (
         tideStruck[$each] + tideReload[$each]
@@ -2468,6 +2528,7 @@ template tideRules(player = 1) {
   // has strayed past its leash, it walks back to where it stood, and an advance takes up its order again from there.
   rule "tide-close" {
     forEach: tideFoot
+    maxFirings: 8
     local at = tideAt[$each]
     local here = board(cellOf, tidePick, each)
     local foe = tideChase[$each]
@@ -2501,7 +2562,7 @@ template tideRules(player = 1) {
       here == at and
       tideAnchor[$each] == 0 and
       $tick >= tideCalm[$each])
-    maxFirings: 8
+    mode: Level
     if lost {
       tideClose[$each] = 2
       tideChase[$each] = 0
@@ -2534,6 +2595,7 @@ template tideRules(player = 1) {
     forEach: tideAt
     local to = tideYield[$each]
     when to >= 0
+    mode: Level
     tideYield[$each] = -1
     designate(
       key: $each,
@@ -2550,6 +2612,7 @@ template tideRules(player = 1) {
   // began (`tideAmberWas`), so a field grows one step an ebb and a stripped field comes back from its lode outward.
   rule "tide-regrow" {
     when tidePhase == 3 and tideDriftDue == 1
+    mode: Level
     transform boardCombine(row: tideAmberWas, operation: Copy, left: tideAmber)
     for c in tideFieldCells {
       if tideTouchesLode(c) or reduce(
@@ -2569,6 +2632,7 @@ template tideRules(player = 1) {
   // The field to the nearest amber makes for every cell that holds some.
   rule "tide-amber-goals" {
     when tideAmberDirty == 1
+    mode: Level
     transform boardCombine(row: tideGoals[tideAmberField], operation: Copy, left: tideAmberCells)
     tideFieldUsed[tideAmberField] = 1
     tideFieldDirty[tideAmberField] = 1
@@ -2579,6 +2643,7 @@ template tideRules(player = 1) {
   for (site, i) in tideAmberSites {
     rule $"tide-site-goals-{i}" {
       when tideSiteDirty[$"{i}"] == 1
+      mode: Level
       transform boardCombine(
         row: tideGoals[tideSiteField + i],
         operation: And,
@@ -2609,6 +2674,7 @@ template tideRules(player = 1) {
       tideAmber[maximum(at, 0)] == 0 and
       tideAmber[maximum(rake, 0)] > 0 and
       tideChebyshev(at, rake) <= 6)
+    mode: Level
     tideClose[$each] = 2
     tideHome[$each] = rake
     tideResume[$each] = 0
@@ -2637,6 +2703,7 @@ template tideRules(player = 1) {
       tideStage == tideEbb and
       (threat < 0 or threat > tideFlee) and
       (own or (tideFieldDirty[tideAmberField] == 0 and tideField[tideAmberField][at] > 0)))
+    mode: Level
     tideJob[$each] = 1
     tideWork[$each] = 0
     tideGoal[$each] = own ? tideSiteField + site : tideAmberField
@@ -2656,6 +2723,7 @@ template tideRules(player = 1) {
       at >= 0 and
       threat >= 0 and
       threat <= tideFlee)
+    mode: Level
     tideJob[$each] = 3
     tideGoal[$each] = tideHomeField + tideCourt[$each]
     tideWork[$each] = 0
@@ -2679,6 +2747,7 @@ template tideRules(player = 1) {
       tideCarry[$each] < tideHaul and
       tideStage == tideEbb and
       $tick >= tideReady[$each])
+    mode: Level
     if tideWork[$each] < 0.5 {
       // It begins to rake: the first piece is taken once the rake is done.
       tideWork[$each] = 1
@@ -2708,6 +2777,7 @@ template tideRules(player = 1) {
       tideIs[$each] == 11 and
       tideJob[$each] == 1 and
       (tideCarry[$each] >= tideHaul or tideStage != tideEbb))
+    mode: Level
     tideJob[$each] = 3
     tideGoal[$each] = tideHomeField + tideCourt[$each]
     tideWork[$each] = 0
@@ -2733,6 +2803,7 @@ template tideRules(player = 1) {
       at >= 0 and
       $tick >= tideReady[$each] and
       tideFieldDirty[tideHomeField + court] == 0)
+    mode: Level
     if tideField[tideHomeField + court][at] == 0 and tideCarry[$each] > 0 {
       tideStock[court] += tideAmberWorth
       if court == 1 {
@@ -2758,12 +2829,13 @@ template tideRules(player = 1) {
   // A unit the sea stands over is hurt for as long as it stays.
   rule "tide-soak" {
     forEach: tideAt
+    maxFirings: 8
     local at = tideAt[$each]
     local left = maximum(0, tideHealth[$each] - 9)
     when tidePhase == 3 and tideAlive[$each] == 1 and tideIs[$each] >= 11 and tideIs[$each] <= 13 and at >= 0 and (
         tideGround[at] + tideAwash + 8
       ) < tideWaterCm and $tick >= tideSoak[$each]
-    maxFirings: 8
+    mode: Level
     tideHealth[$each] = left
     tideHurt[$each] = 1 - (left * 1.0) / tideHealthMax[$each]
     tideSoak[$each] = $tick + 15
@@ -2785,6 +2857,7 @@ template tideRules(player = 1) {
           tideMaking[works] == 0 and
           tideStock[f] >= kind.cost and
           tideSupply[f] < tideCapOf(tideMills[f]))
+        mode: Level
         if tideFree(f, kind.code) > 0 {
           tideStock[f] += 0 - kind.cost
           tideMaking[works] = kind.code
@@ -2806,6 +2879,7 @@ template tideRules(player = 1) {
           tideFree(f, kind.code) > 0 and
           $"{tideHeldRows[kind.flies]}"[door] == 0 and
           tideRoll.pending == 0)
+        mode: Level
         tideRoll.entity = tideFree(f, kind.code)
         tideRoll.cell = door
         tideRoll.pending = 1
@@ -2817,10 +2891,11 @@ template tideRules(player = 1) {
   rule "tide-rolled" {
     // A sweep of the bodies, since it poses one: an entity's number is its body's index.
     forEach: $bodies
+    maxFirings: 1
     local cell = tideRoll.cell
     local court = tideCourt[$each]
     when tideRoll.pending == 1 and tideNumber[$each] == tideRoll.entity
-    maxFirings: 1
+    mode: Level
     tideAlive[$each] = 1
     tideHealth[$each] = tideHealthMax[$each]
     tideAt[$each] = cell
@@ -2872,6 +2947,7 @@ template tideRules(player = 1) {
       let row = $"tide{tideLayerNames[strike.layer]}Of{f}"
       rule $"tide-strike-{f}-{strike.name}" {
         forEach: $"tideArms{f}x{kind.code}"
+        maxFirings: 2
         local at = tideAt[$each]
         local old = maximum(tideFoe[$each], 1)
         local held = (
@@ -2904,7 +2980,7 @@ template tideRules(player = 1) {
           tideAnchor[$each] == (2 * strike.braced) and
           $tick >= tideReady[$each] and
           foe >= 0)
-        maxFirings: 2
+        mode: Level
         tideHealth[foe] = left
         tideHurt[foe] = 1 - (left * 1.0) / tideHealthMax[foe]
         tideHurtBy[foe] = tideNumber[$each]
@@ -2936,11 +3012,12 @@ template tideRules(player = 1) {
   // stands, and each is put away when its flight is up.
   rule "tide-shoot" {
     forEach: tideAt
+    maxFirings: 1
     local at = tideAt[$each]
     when tideShot.pending == 0 and tideAlive[$each] == 1 and tideDamage[$each] > 0 and tideFoe[$each] >= 0 and (
         tideStruck[$each] + 1
       ) == $tick and at >= 0
-    maxFirings: 1
+    mode: Level
     tideShot.from = at
     tideShot.high = (tideAir[$each] == 1) ? 2 : (tideGround[at] > 90) ? 1 : 0
     tideShotTo.x = bodyPosition(cell, tideFoe, $each, x)
@@ -2952,6 +3029,7 @@ template tideRules(player = 1) {
     rule $"tide-shot-off-{high}" {
       forEach: $bodies
       when tideShot.pending == 1 and tideShot.high == high and bodyIndex(each) == tideShot.next
+      mode: Level
       poseCell(key: `each`, topology: tideGrid, expression: tideShot.from, offset: [0, height, 0])
       designate(
         key: $each,
@@ -2969,6 +3047,7 @@ template tideRules(player = 1) {
   rule "tide-shot-home" {
     forEach: $bodies
     when tideShotUntil[$each] > 0 and $tick >= tideShotUntil[$each]
+    mode: Level
     tideShotUntil[$each] = 0
     designate(key: $each, kind: Clear, register: "shot")
     poseCell(key: `each`, topology: tideGrid, expression: 0, offset: [0, shoreReserve + 3, 0])
@@ -2977,16 +3056,18 @@ template tideRules(player = 1) {
   // A striker's turret follows the body it last struck, and its fire shows for a few ticks.
   rule "tide-track" {
     forEach: tideAt
+    maxFirings: 16
     local dx = bodyPosition(cell, tideFoe, $each, x) - bodyPosition(each, x)
     local dz = bodyPosition(cell, tideFoe, $each, z) - bodyPosition(each, z)
     local turn = arcTangent2(0 - dx, 0 - dz) - arcTangent2(0 - bodyForward(each, x), 0 - bodyForward(each, z))
     when tideAlive[$each] == 1 and tideFoe[$each] >= 0 and $tick <= (tideStruck[$each] + 60)
-    maxFirings: 16
+    mode: Level
     tideAim[$each] = turn - 6.2831853 * round(turn / 6.2831853)
   }
   rule "tide-fired" {
     forEach: tideAt
     when tideWork[$each] > 0 and tideDamage[$each] > 0 and $tick >= (tideStruck[$each] + 5)
+    mode: Level
     tideWork[$each] = 0
   }
 
@@ -2995,9 +3076,10 @@ template tideRules(player = 1) {
   for kind in tideKinds {
     rule $"tide-fall-{kind.name}" {
       forEach: $bodies
+      maxFirings: 4
       local at = tideAt[$each]
       when tideAlive[$each] == 1 and tideHealth[$each] <= 0 and tideIs[$each] == kind.code and at >= 0
-      maxFirings: 4
+      mode: Level
       tideAlive[$each] = 0
       tidePicked[$each] = 0
       tideGoal[$each] = 0
@@ -3063,8 +3145,9 @@ template tideRules(player = 1) {
   }
   rule "tide-gone" {
     forEach: $bodies
-    when tideGoneAt[$each] > 0 and $tick >= tideGoneAt[$each]
     maxFirings: 4
+    when tideGoneAt[$each] > 0 and $tick >= tideGoneAt[$each]
+    mode: Level
     tideGoneAt[$each] = 0
     setBodyState(key: $each, state: "tideUnitWrecked", expression: 0)
     setBodyState(key: $each, state: "tideStructureDown", expression: 0)
@@ -3073,8 +3156,9 @@ template tideRules(player = 1) {
   // A structure stood down takes its own look when its time to rise comes.
   rule "tide-rise" {
     forEach: $bodies
-    when tideRiseAt[$each] > 0 and $tick >= tideRiseAt[$each]
     maxFirings: 4
+    when tideRiseAt[$each] > 0 and $tick >= tideRiseAt[$each]
+    mode: Level
     tideRiseAt[$each] = 0
     setBodyState(key: $each, state: "tideStructureDown", expression: 0)
   }
@@ -3085,6 +3169,7 @@ template tideRules(player = 1) {
         tideAlive[tideMembers(f, 1)[0]] == 0 and
         tideAlive[tideMembers(f, 1)[1]] == 0 and
         tideAlive[tideMembers(f, 15)[0]] == 0)
+      mode: Level
       tideWinner = 3 - f
       tidePhase = 9
     }
@@ -3116,6 +3201,7 @@ template tideRules(player = 1) {
         )
       )
       when tidePhase == 3 and tideDeployAsk[f] == 1
+      mode: Level
       tideDeployAsk[f] = 0
       if fits and tideAlive[ark] == 1 and tideAlive[keep] == 0 and tideGoneAt[keep] == 0 and tideAnchor[ark] == 0 {
         // The ark leaves the shore, put away whole (it becomes the keep, not a wreck).
@@ -3236,12 +3322,13 @@ template tideCourtPlans() {
     // lifts to go on once none is, and one of the guard braces where it has stood its ground.
     rule $"tide-plan-brace-{f}" {
       forEach: $"tideArms{f}x{tideBracer}"
+      maxFirings: 2
       local near = target(each, $"tideBuiltOf{f}", tideBracedReach, 180)
       local push = tideSquad[$each] == 2
       local guard = (tideSquad[$each] == 1) and (tideGoal[$each] == 0) and (tideClose[$each] == 0)
       when tidePhase == 3 and tidePilot[f] > 0 and tideAlive[$each] == 1 and ((tideAnchor[$each] == 0 and ((push and
                 near >= 0) or guard)) or (tideAnchor[$each] == 2 and push and near < 0))
-      maxFirings: 2
+      mode: Level
       if tideAnchor[$each] == 0 {
         tideAnchorTo(e: $each, state: 1)
       } else {
@@ -4053,48 +4140,48 @@ let tideOrderChannels = ["tideAdvance", "tideRally", "tideStop", "tideHold", "ti
 // The seat's buttons and the console's verbs.
 let tideActions = [
   {
-    channel: "confirm"
     id: "confirm"
+    channel: "confirm"
     label: "Pick"
     scale: 1
     sources ["mouse.button1", "gamepad.buttonSouth"]
   }
-  { channel: "cancel", id: "cancel", label: "Send", scale: 1, sources ["mouse.button2", "gamepad.buttonEast"] }
+  { id: "cancel", channel: "cancel", label: "Send", scale: 1, sources ["mouse.button2", "gamepad.buttonEast"] }
   {
-    channel: "tideMake11"
     id: "make-gleaner"
+    channel: "tideMake11"
     label: "Gleaner"
     scale: 1
     sources ["keyboard.z", "gamepad.buttonWest"]
   }
-  { channel: "tideMake12", id: "make-lancer", label: "Lancer", scale: 1, sources ["keyboard.x", "gamepad.buttonNorth"] }
+  { id: "make-lancer", channel: "tideMake12", label: "Lancer", scale: 1, sources ["keyboard.x", "gamepad.buttonNorth"] }
   {
-    channel: "tideMake13"
     id: "make-bulwark"
+    channel: "tideMake13"
     label: "Bulwark"
     scale: 1
     sources ["keyboard.c", "gamepad.rightShoulder"]
   }
   {
-    channel: "tideMake14"
     id: "make-kite"
+    channel: "tideMake14"
     label: "Kite"
     scale: 1
     sources ["keyboard.f", "gamepad.rightTrigger"]
   }
-  { channel: "tideMake15", id: "make-ark", label: "Ark", scale: 1, sources ["keyboard.r"] }
-  { channel: "tideDeploy", id: "deploy", label: "Deploy", scale: 1, sources ["keyboard.j", "gamepad.dpadUp"] }
-  { channel: "tidePlace2", id: "place-mill", label: "Mill", scale: 1, sources ["keyboard.b"] }
-  { channel: "tidePlace3", id: "place-depot", label: "Depot", scale: 1, sources ["keyboard.n"] }
-  { channel: "tidePlace4", id: "place-works", label: "Works", scale: 1, sources ["keyboard.m"] }
-  { channel: "tideAdvance", id: "advance", label: "Advance", scale: 1, sources ["keyboard.q", "gamepad.leftTrigger"] }
-  { channel: "tideRally", id: "rally", label: "Rally", scale: 1, sources ["keyboard.t"] }
-  { channel: "tideStop", id: "stop", label: "Stop", scale: 1, sources ["keyboard.g"] }
-  { channel: "tideHold", id: "hold", label: "Hold", scale: 1, sources ["keyboard.h"] }
-  { channel: "tideBrace", id: "brace", label: "Brace", scale: 1, sources ["keyboard.e", "gamepad.dpadDown"] }
+  { id: "make-ark", channel: "tideMake15", label: "Ark", scale: 1, sources ["keyboard.r"] }
+  { id: "deploy", channel: "tideDeploy", label: "Deploy", scale: 1, sources ["keyboard.j", "gamepad.dpadUp"] }
+  { id: "place-mill", channel: "tidePlace2", label: "Mill", scale: 1, sources ["keyboard.b"] }
+  { id: "place-depot", channel: "tidePlace3", label: "Depot", scale: 1, sources ["keyboard.n"] }
+  { id: "place-works", channel: "tidePlace4", label: "Works", scale: 1, sources ["keyboard.m"] }
+  { id: "advance", channel: "tideAdvance", label: "Advance", scale: 1, sources ["keyboard.q", "gamepad.leftTrigger"] }
+  { id: "rally", channel: "tideRally", label: "Rally", scale: 1, sources ["keyboard.t"] }
+  { id: "stop", channel: "tideStop", label: "Stop", scale: 1, sources ["keyboard.g"] }
+  { id: "hold", channel: "tideHold", label: "Hold", scale: 1, sources ["keyboard.h"] }
+  { id: "brace", channel: "tideBrace", label: "Brace", scale: 1, sources ["keyboard.e", "gamepad.dpadDown"] }
   {
-    channel: "tidePlace5"
     id: "place-sentinel"
+    channel: "tidePlace5"
     label: "Sentinel"
     scale: 1
     sources ["keyboard.v", "gamepad.leftShoulder"]
@@ -4104,9 +4191,9 @@ template tidePlay() {
   bindingOverlays [overheadControls(actions: tideActions)]
 
   channels: concat(
-    map(tideMade, kind => { composition: true, name: $"tideMake{kind.code}", shape: Binary }),
-    map(tidePlaced, kind => { composition: true, name: $"tidePlace{kind.code}", shape: Binary }),
-    map(tideOrderChannels, name => { composition: true, name: name, shape: Binary })
+    map(tideMade, kind => { name: $"tideMake{kind.code}", shape: Binary, composition: true }),
+    map(tidePlaced, kind => { name: $"tidePlace{kind.code}", shape: Binary, composition: true }),
+    map(tideOrderChannels, name => { name: name, shape: Binary, composition: true })
   )
 
   commands [
@@ -4215,8 +4302,8 @@ template tidePlay() {
       help: "Starts a fresh match from a seed (0 draws one), with the second court played at a level, and the seat's court played by the seat or, for a match between two plans, at a level of its own."
       parameters [
         { name: "seed", kind: Integer }
-        { name: "level", kind: Choice, default: "normal", values ["easy", "normal", "hard"] }
-        { name: "seat", kind: Choice, default: "seat", values ["seat", "easy", "normal", "hard"] }
+        { name: "level", kind: Choice, values ["easy", "normal", "hard"], default: "normal" }
+        { name: "seat", kind: Choice, values ["seat", "easy", "normal", "hard"], default: "seat" }
       ]
       lines [
         "world.state.cell.set tideMatchSeed $value {seed}"

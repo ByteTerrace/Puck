@@ -86,6 +86,7 @@ let seatUnknowns = [
 
 // Each guest's mask takes `tableCount` bits of the key, guest 0 lowest.
 rule "seating-allow" {
+  mode: Level
   for g in range(0, guestCount) {
     $"seatingAllow{g}" = $"seatingPin{guests[g]}" & seatingTables
   }
@@ -100,6 +101,7 @@ rule "seating-solve" {
   when seatingRequest == 1 or (seatingRequest == 0 and
       seatingKey != seatingSolvedKey and
       seatingKey != seatingRefusedKey)
+  mode: Level
   transform solveFinite(
     budget: 256,
     variables: seatUnknowns,
@@ -126,6 +128,7 @@ rule "seating-solve" {
 // seating exists.
 rule "seating-starved" {
   when seatingRequest == 2
+  mode: Level
   transform solveFinite(budget: 1, variables: seatUnknowns, relations: rules, refusal: seatingVerdict)
   seatingRefusedKey = seatingKey
   seatingStatusText = "UNKNOWN WORK BUDGET EXHAUSTED, NOT PROVEN INFEASIBLE, PREVIOUS SEATING STANDS"
@@ -136,12 +139,14 @@ rule "seating-starved" {
 // The pins came back to what the standing seating was solved for, so that seating is current again.
 rule "seating-current" {
   when seatingKey == seatingSolvedKey and seatingKey != seatingRefusedKey and seatingStatusText != "SOLVED"
+  mode: Level
   seatingStatusText = "SOLVED"
   seatingEpoch += 1
 }
 
 rule "seating-report" {
   when seatingEpoch != seatingShown
+  mode: Level
   seatingReport = seatingStatusText
   reportText(row: seatingReport, text: " ")
   for g in range(0, guestCount) {

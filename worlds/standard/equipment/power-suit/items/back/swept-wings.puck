@@ -187,17 +187,12 @@ template sweptWingsShapes(mount = "torso") {
     // ---- Group: grpPod (PARALLEL 11.0 cm spine gap + clean waist tuck + sweeping lower blade + tapered Side tip) ----
     shape Prism $"pod-{side}" {
       id: base
+      group: grpPod(isRight)
+      parent: mount
+      material: bySide(isRight, matPodLeft, matPodRight)
       position: sweptWingsPodAt(isRight)
       rotation: sweptWingsPodTurn(isRight)
       scale [0.218, 0.335, 0.062]
-      material: bySide(isRight, matPodLeft, matPodRight)
-      group: grpPod(isRight)
-      parent: mount
-      piece {
-        layer: 0
-        lane: suitDamageLane
-        at: 4
-      }
       profile {
         kind: "Path"
         cornerRadius: 0
@@ -206,100 +201,105 @@ template sweptWingsShapes(mount = "torso") {
           contours [mirrorContour(isRight, sweptWingsPodOutline)]
         }
       }
+      piece {
+        layer: 0
+        lane: suitDamageLane
+        at: 4
+      }
       swings: suitPodSwings(isRight)
     }
 
     shape Superellipsoid $"podDome-{side}" {
       id: base + 1
+      group: grpPod(isRight)
+      parent: $"pod-{side}"
+      material: bySide(isRight, matPodLeft, matPodRight)
       position: mirrorX(isRight, [-0.164, 1.235, 0.168])
       rotation: sweptWingsPodTurn(isRight)
       scale [0.28, 0.345, 0.125]
-      material: bySide(isRight, matPodLeft, matPodRight)
+      exponent: 2.15
       blend: "CubicSmoothIntersection"
       smooth: 0.024
-      group: grpPod(isRight)
-      parent: $"pod-{side}"
-      exponent: 2.15
     }
 
     shape Superellipsoid $"podHanger-{side}" {
       id: base + 5
-      position: mirrorX(isRight, [-0.062, 1.44, 0.172])
-      scale [0.022, 0.048, 0.022]
-      material: matCharcoal
       group: grpPod(isRight)
       parent: $"pod-{side}"
+      material: matCharcoal
+      position: mirrorX(isRight, [-0.062, 1.44, 0.172])
+      scale [0.022, 0.048, 0.022]
       exponent: 4
     }
 
     // ---- Group: grpNozzle (UNCLIPPED flared metallic steel rocket bell under arched wing bay) ----
     shape Prism $"nozzle-{side}" {
       id: base + 10
-      lift: "Revolve"
+      group: grpNozzle(isRight)
+      parent: $"pod-{side}"
+      material: matSteel
       position: mirrorX(isRight, [-0.152, 0.985, 0.212])
       rotation: compose(suitHalfTurn, rotate([1, 0, 0], 6))
       scale [0.06, 0.072, 0]
-      material: matSteel
-      group: grpNozzle(isRight)
-      parent: $"pod-{side}"
       profile {
         kind: "Convex"
         cornerRadius: 0.06
         vertices: nozzleBellLathe
       }
+      lift: "Revolve"
     }
 
     shape Cylinder $"nozzleCollar-{side}" {
       id: base + 11
+      group: grpNozzle(isRight)
+      parent: $"pod-{side}"
+      material: matGunmetal
       position: mirrorX(isRight, [-0.152, 1.048, 0.206])
       rotation: compose(suitHalfTurn, rotate([1, 0, 0], 6))
       scale [0.046, 0.02, 0.046]
-      material: matGunmetal
-      group: grpNozzle(isRight)
-      parent: $"pod-{side}"
       rounding: 0.006
     }
 
     shape Cylinder $"nozzleBore-{side}" {
       id: base + 12
+      group: grpNozzle(isRight)
+      parent: $"pod-{side}"
+      material: matPupil
       position: mirrorX(isRight, [-0.152, 0.935, 0.217])
       rotation: compose(suitHalfTurn, rotate([1, 0, 0], 6))
       scale [0.045, 0.05, 0.045]
-      material: matPupil
       blend: "CubicSmoothSubtraction"
       smooth: 0.006
-      group: grpNozzle(isRight)
-      parent: $"pod-{side}"
     }
 
     shape Cylinder $"nozzleGlow-{side}" {
       id: base + 13
+      group: grpNozzle(isRight)
+      parent: $"pod-{side}"
+      material: matThrusterLens
       position: mirrorX(isRight, [-0.152, 0.965, 0.214])
       rotation: compose(suitHalfTurn, rotate([1, 0, 0], 6))
       scale [0.036, 0.009, 0.036]
-      material: matThrusterLens
-      group: grpNozzle(isRight)
-      parent: $"pod-{side}"
     }
 
     shape Cylinder $"nozzleCore-{side}" {
       id: base + 14
+      group: grpNozzle(isRight)
+      parent: $"pod-{side}"
+      material: matThrusterCore
       position: mirrorX(isRight, [-0.152, 0.958, 0.215])
       rotation: compose(suitHalfTurn, rotate([1, 0, 0], 6))
       scale [0.019, 0.007, 0.019]
-      material: matThrusterCore
-      group: grpNozzle(isRight)
-      parent: $"pod-{side}"
     }
 
     shape Cylinder $"podHinge-{side}" {
       id: base + 15
+      group: grpTorso
+      parent: mount
+      material: matCharcoal
       position: mirrorX(isRight, [-0.06, 1.46, 0.172])
       rotation [-suitDiagonal, 0, 0, suitDiagonal]
       scale [0.016, 0.012, 0.016]
-      material: matCharcoal
-      group: grpTorso
-      parent: mount
     }
   }
 }

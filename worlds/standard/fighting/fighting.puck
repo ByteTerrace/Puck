@@ -50,12 +50,12 @@ function fightingBlows(light = 6, heavy = 14) = [
 // meeting carries.
 template fighting(blows = fightingBlows()) {
   channels [
-    { composition: true, name: "strikeLight", shape: Binary }
-    { composition: true, name: "strikeHeavy", shape: Binary }
-    { composition: true, name: "evade", shape: Binary }
-    { composition: true, name: "grab", shape: Binary }
-    { composition: true, name: "throw", shape: Binary }
-    { composition: true, name: "guard", shape: Binary }
+    { name: "strikeLight", shape: Binary, composition: true }
+    { name: "strikeHeavy", shape: Binary, composition: true }
+    { name: "evade", shape: Binary, composition: true }
+    { name: "grab", shape: Binary, composition: true }
+    { name: "throw", shape: Binary, composition: true }
+    { name: "guard", shape: Binary, composition: true }
   ]
 
   bodies {

@@ -279,10 +279,10 @@ template rockPieces() {
       }
       shape Superellipsoid "tail" {
         material: 0
-        blend: SmoothUnion
-        smooth: 0.3
         position [1.6, 0, 0.5]
         scale [1.4, 0.12, 1.1]
+        blend: SmoothUnion
+        smooth: 0.3
       }
     }
   }

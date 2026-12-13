@@ -1,4 +1,4 @@
-// The gallery's two viewing lifts (gallery.md, "The lifts"): a glass shaft in the east facade at each balcony edge,
+// The gallery's two viewing lifts (../README.md, "The lifts"): a glass shaft in the east facade at each balcony edge,
 // a car in it that rides between the four levels, the landings' CALL plates, doors and displays, and the
 // rules that run both cars. A module library: `galleryLifts(frame)` stands them in the frame the building stands in, and
 // building.puck expands it on a floor that enables `lifts`.
@@ -58,7 +58,7 @@ template liftButtonFace() {
   }
 }
 
-// The lifts (layout.puck's galleryLifts): two glass cars, one at each balcony edge of the nave's east end, run by one
+// The lifts (layout.puck's galleryLiftCars): two glass cars, one at each balcony edge of the nave's east end, run by one
 // set of rules over the cars, every row keyed by a car's `key` (0 the north car, 1 the south) and every per-level row a
 // family with a member a car. Each car is a population body (`lift-car-<id>`, kit `lift`) carrying attached solid
 // platform, cab and door placements, each riding the body its own placement spawns. A car moves only by the rules
@@ -82,7 +82,8 @@ template liftButtonFace() {
 // same cells.
 let liftRoot = 2.25
 let liftCells = 72
-let liftCars = length(galleryLifts)
+let liftNoCall = -1
+function liftCarValues(initial) = map(galleryLiftCars, car => initial)
 // Button reach boxes in each car, six side by side before its back rail: floors 0 to 3, door open and door close, each
 // button drawn at its cell's centre. A cell is given in the car's own frame (x across the cab, z toward its back), where
 // the default character's body can stand between -0.93 and 0.93; the outer two reach to the walls. Each landing's CALL plate reach is
@@ -125,32 +126,32 @@ template galleryLiftCar(frame, car) {
   }
   placement $"lift-platform-{car.id}" {
     prototype: "lift-platform"
-    position [0, 0, 0]
-    scale: frame.scale
     attach {
       placement: $"lift-car-{car.id}"
       localOffset: frameLength(frame, [0, (0 - liftRoot), 0])
     }
+    position [0, 0, 0]
+    scale: frame.scale
     solid
   }
   placement $"lift-cab-{car.id}" {
     prototype: "lift-car"
-    position [0, 0, 0]
-    scale: frame.scale
     attach {
       placement: $"lift-car-{car.id}"
       localOffset: frameLength(frame, [0, (0 - liftRoot), 0])
     }
+    position [0, 0, 0]
+    scale: frame.scale
     solid
   }
   placement $"lift-car-door-{car.id}" {
     prototype: "lift-door-0"
-    position [0, 0, 0]
-    scale: frame.scale
     attach {
       placement: $"lift-car-{car.id}"
       localOffset: frameLength(frame, [0, (0 - liftRoot), -1.56])
     }
+    position [0, 0, 0]
+    scale: frame.scale
     solid
     respond [
       { when: state(state: liftCarDoor, key: $"{car.key}", comparison: Equal, value: 1), prototypeId: "lift-door-1" }
@@ -158,12 +159,12 @@ template galleryLiftCar(frame, car) {
   }
   placement $"lift-car-indicator-{car.id}" {
     prototype: "lift-display-0"
-    position [0, 0, 0]
-    scale: frame.scale
     attach {
       placement: $"lift-car-{car.id}"
       localOffset: frameLength(frame, [0, (1.85 - liftRoot), carPanelZ])
     }
+    position [0, 0, 0]
+    scale: frame.scale
     respond: map(
       range(1, 4),
       v => {
@@ -174,12 +175,12 @@ template galleryLiftCar(frame, car) {
   }
   placement $"lift-car-arrow-{car.id}" {
     prototype: "lift-arrows-0"
-    position [0, 0, 0]
-    scale: frame.scale
     attach {
       placement: $"lift-car-{car.id}"
       localOffset: frameLength(frame, [0, (1.85 - liftRoot), carPanelZ])
     }
+    position [0, 0, 0]
+    scale: frame.scale
     respond: map(
       range(1, 3),
       v => {
@@ -193,12 +194,12 @@ template galleryLiftCar(frame, car) {
   for pad in carPads {
     placement $"lift-car-btn-{car.id}-{pad.slot}" {
       prototype: $"lift-btn-{pad.key}-0"
-      position [0, 0, 0]
-      scale: frame.scale
       attach {
         placement: $"lift-car-{car.id}"
         localOffset: frameLength(frame, [pad.x, (carPanelY - liftRoot), carPanelZ])
       }
+      position [0, 0, 0]
+      scale: frame.scale
       respond [
         {
           when: ((pad.slot < 4) ? state(
@@ -218,12 +219,12 @@ template galleryLiftCar(frame, car) {
     }
     placement $"lift-{car.id}-car-reach-{pad.slot}" {
       prototype: "place"
-      position [0, 0, 0]
-      scale: frame.scale
       attach {
         placement: $"lift-car-{car.id}"
         localOffset: frameLength(frame, [((pad.x0 + pad.x1) / 2), (0.15 - liftRoot), 0.95])
       }
+      position [0, 0, 0]
+      scale: frame.scale
       region {
         halfExtents: frameLength(frame, [((pad.x1 - pad.x0) / 2), 0.35, 0.55])
         capacity: reachCapacity
@@ -446,16 +447,16 @@ template galleryLifts(frame) {
           palette: concat(liftBase, [liftLamps[arrow == 1], liftLamps[arrow == 2]])
           shape Prism "up" {
             material: 4
-            taper: 0
             position [0.22, 0.05, -0.04]
             scale [0.035, 0.03, 0.005]
+            taper: 0
           }
           shape Prism "down" {
             material: 5
-            taper: 0
             position [0.22, -0.05, -0.04]
             rotation [0, 0, -1, 0]
             scale [0.035, 0.03, 0.005]
+            taper: 0
           }
         }
       }
@@ -502,10 +503,10 @@ template galleryLifts(frame) {
             for side in [-1, 1] {
               shape Prism $"arrow-{side}" {
                 material: liftInk
-                taper: 0
                 position [(side * -0.047), 0, -0.034]
                 rotation: (((side * glyph.dir) == 1) ? [0, 0, 0.707107, 0.707107] : [0, 0, -0.707107, 0.707107])
                 scale [0.032, 0.036, 0.004]
+                taper: 0
               }
             }
           }
@@ -581,7 +582,7 @@ template galleryLifts(frame) {
 
   placements {
     // Each shaft turns with its car so its front meets the landings and its facade glazing meets the east wall.
-    for car in galleryLifts {
+    for car in galleryLiftCars {
       placement $"gallery-lift-shaft-{car.id}" {
         prototype: $"gallery-lift-shaft-{car.id}"
         parent: "gallery"
@@ -592,13 +593,13 @@ template galleryLifts(frame) {
     }
     // Each lift's car: one body, posed every tick by its `lift-ride-<id>`, starting on level 0. Everything the car carries
     // rides the body its placement spawns.
-    for car in galleryLifts {
+    for car in galleryLiftCars {
       galleryLiftCar(frame: frame, car: car)
     }
     // Each landing's fixtures stand on its shaft's front, turned to face the landing: the CALL plate and the level display
     // beside the door, the door's leaves in the front, and a board over the door naming the level.
     for landing in galleryLiftLandings {
-      galleryLiftLanding(car: filter(galleryLifts, c => (c.id == landing.car))[0], landing: landing)
+      galleryLiftLanding(car: liftCarById(landing.car), landing: landing)
     }
     // The reaches a press acts in: each landing's CALL plate.
     for landing in galleryLiftLandings {
@@ -613,7 +614,7 @@ template galleryLifts(frame) {
   render {
     lighting {
       lights: map(
-        galleryLifts,
+        galleryLiftCars,
         car => spot(
           name: $"hall-lift-{car.id}",
           anchor: placement(placementId: $"lift-car-{car.id}"),
@@ -637,22 +638,22 @@ template galleryLifts(frame) {
       level => {
         id: $"gallery-level-{level.level}"
         parent: gallery
-        position: liftLandingStand(galleryLifts[0], level.level)
-        yawDegrees: liftLandingYaw(galleryLifts[0])
+        position: liftLandingStand(northLift, level.level)
+        yawDegrees: liftLandingYaw(northLift)
       }
     ),
     [
       {
         id: "lift"
         parent: gallery
-        position [galleryLifts[0].x, 0.1, galleryLifts[0].z]
-        yawDegrees: galleryLifts[0].yaw
+        position [northLift.x, 0.1, northLift.z]
+        yawDegrees: northLift.yaw
       }
       {
         id: "lift-south"
         parent: gallery
-        position [galleryLifts[1].x, 0.1, galleryLifts[1].z]
-        yawDegrees: galleryLifts[1].yaw
+        position [southLift.x, 0.1, southLift.z]
+        yawDegrees: southLift.yaw
       }
     ]
   )
@@ -669,10 +670,10 @@ template galleryLifts(frame) {
 
   looks [
     {
-      motion { cues [], replayFrames: false, secondsPerFrame: 0 }
       name: "lift-car"
       scale: 1
       source: creation(prototypeId: `lift-hidden`)
+      motion { cues [], replayFrames: false, secondsPerFrame: 0 }
     }
   ]
 
@@ -680,7 +681,7 @@ template galleryLifts(frame) {
     // Each shaft: one 3 m column of 1/16 m layers from the ground to level 3, its car's root riding liftRoot over each. Its
     // origin is in the building's frame, which the car's `lift-ride-<id>` reads its cells in.
     lattices [
-      for car in galleryLifts {
+      for car in galleryLiftCars {
         box(
           name: $"liftShaft-{car.id}",
           origin: [(car.x - 1.5), 0, (car.z - 1.5)],
@@ -695,27 +696,27 @@ template galleryLifts(frame) {
 
     world {
       // Each car's state, keyed by its `key`.
-      table liftAt capacity(liftCars) bounds(0..(3 * liftCells)) = map(galleryLifts, car => 0)
-      table liftTarget capacity(liftCars) bounds(0..(3 * liftCells)) = map(galleryLifts, car => 0)
-      // The mailbox gallery.lift and the traversal addon write a level to; -1 while empty.
-      table liftCall capacity(liftCars) bounds(-1..3) = map(galleryLifts, car => -1)
-      table liftLevel capacity(liftCars) bounds(0..3) = map(galleryLifts, car => 0)
-      table liftDir capacity(liftCars) bounds(-1..1) = map(galleryLifts, car => 0)
-      table liftFloor capacity(liftCars) bounds(0..3) = map(galleryLifts, car => 0)
-      table liftArrow capacity(liftCars) bounds(0..2) = map(galleryLifts, car => 0)
-      table liftOpenReq capacity(liftCars) bounds(0..1) = map(galleryLifts, car => 0)
-      table liftCloseReq capacity(liftCars) bounds(0..1) = map(galleryLifts, car => 0)
+      table liftAt capacity(auto) bounds(0..(3 * liftCells)) = liftCarValues(0)
+      table liftTarget capacity(auto) bounds(0..(3 * liftCells)) = liftCarValues(0)
+      // Level zero is a valid call, so an empty mailbox needs a distinct value.
+      table liftCall capacity(auto) bounds(liftNoCall..3) = liftCarValues(liftNoCall)
+      table liftLevel capacity(auto) bounds(0..3) = liftCarValues(0)
+      table liftDir capacity(auto) bounds(-1..1) = liftCarValues(0)
+      table liftFloor capacity(auto) bounds(0..3) = liftCarValues(0)
+      table liftArrow capacity(auto) bounds(0..2) = liftCarValues(0)
+      table liftOpenReq capacity(auto) bounds(0..1) = liftCarValues(0)
+      table liftCloseReq capacity(auto) bounds(0..1) = liftCarValues(0)
       // Each car's landing calls and floor calls pending, a member a car keyed by level.
-      table liftHallOf[liftCars] capacity(4) = [0, 0, 0, 0]
-      table liftCarCallOf[liftCars] capacity(4) = [0, 0, 0, 0]
+      table liftHallOf[liftCarCount] capacity(auto) = [0, 0, 0, 0]
+      table liftCarCallOf[liftCarCount] capacity(auto) = [0, 0, 0, 0]
       // Each car's door buttons' lamps, and the ticks its dwell and its lamps are due to end.
-      table liftLampOpen capacity(liftCars) = map(galleryLifts, car => 0)
-      table liftLampClose capacity(liftCars) = map(galleryLifts, car => 0)
-      table liftDwell capacity(liftCars) = map(galleryLifts, car => 0)
-      table liftPulse capacity(liftCars) = map(galleryLifts, car => 0)
+      table liftLampOpen capacity(auto) = liftCarValues(0)
+      table liftLampClose capacity(auto) = liftCarValues(0)
+      table liftDwell capacity(auto) = liftCarValues(0)
+      table liftPulse capacity(auto) = liftCarValues(0)
       // Each car's own door, and its landings' doors, a member a car keyed by level: every car starts open on level 0.
-      table liftCarDoor capacity(liftCars) = map(galleryLifts, car => 1)
-      table liftDoorsOf[liftCars] capacity(4) = [1, 0, 0, 0]
+      table liftCarDoor capacity(auto) = liftCarValues(1)
+      table liftDoorsOf[liftCarCount] capacity(auto) = [1, 0, 0, 0]
     }
   }
 
@@ -729,43 +730,43 @@ template galleryLifts(frame) {
     when liftCall[$each] >= 0
     mode: Level
     liftHallOf[$each][liftCall[$each]] = 1
-    liftCall[$each] = -1
+    liftCall[$each] = liftNoCall
   }
 
   // The context button on a landing's CALL plate calls its car there: one rule a landing over whoever stands in its
   // reach, any seated or visiting human.
   for landing in galleryLiftLandings {
     rule $"lift-pad-{landing.car}-{landing.level}" {
+      forEach: region($"lift-pad-{landing.car}-{landing.level}-reach")
       when pressing()
       mode: Edge
-      forEach: region($"lift-pad-{landing.car}-{landing.level}-reach")
       $"liftHallOf{landing.key}"[landing.level] = 1
     }
   }
 
   // The same press in a car, at the button the body stands before: each button's reach rides the car's floor, so only a
   // body on it counts.
-  for car in galleryLifts {
+  for car in galleryLiftCars {
     for pad in filter(carPads, p => p.slot < 4) {
       rule $"lift-car-pad-{car.id}-{pad.slot}" {
+        forEach: region($"lift-{car.id}-car-reach-{pad.slot}")
         when pressing()
         mode: Edge
-        forEach: region($"lift-{car.id}-car-reach-{pad.slot}")
         $"liftCarCallOf{car.key}"[pad.slot] = 1
       }
     }
     rule $"lift-car-pad-{car.id}-open" {
+      forEach: region($"lift-{car.id}-car-reach-4")
       when pressing()
       mode: Edge
-      forEach: region($"lift-{car.id}-car-reach-4")
       liftLampOpen[car.key] = 1
       schedule liftPulse[car.key] in 0.4s
       liftOpenReq[car.key] = 1
     }
     rule $"lift-car-pad-{car.id}-close" {
+      forEach: region($"lift-{car.id}-car-reach-5")
       when pressing()
       mode: Edge
-      forEach: region($"lift-{car.id}-car-reach-5")
       liftLampClose[car.key] = 1
       schedule liftPulse[car.key] in 0.4s
       liftCloseReq[car.key] = 1
@@ -897,7 +898,7 @@ template galleryLifts(frame) {
     liftAt[$each] = liftAt[$each] - 1
   }
 
-  for car in galleryLifts {
+  for car in galleryLiftCars {
     rule $"lift-ride-{car.id}" {
       when liftAt[car.key] >= 0
       mode: Level
@@ -965,7 +966,7 @@ template galleryLifts(frame) {
       help: "Calls one of the gallery hall's glass lifts to a level (0 to 3), as its landing's CALL button does: the level, then the car (0 the north lift, the default, 1 the south). Ride it by standing in the car."
       parameters [
         { name: "level", kind: Choice, values ["0", "1", "2", "3"] }
-        { name: "car", kind: Choice, values: map(galleryLifts, car => $"{car.key}"), default: "0" }
+        { name: "car", kind: Choice, values: map(galleryLiftCars, car => $"{car.key}"), default: $"{northLift.key}" }
       ]
       lines [
         "world.state.cell.set liftCall {car} {level}"

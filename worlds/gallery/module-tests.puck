@@ -1,0 +1,66 @@
+// Check the same switch list as galleryHall without building the gallery or starting its machines.
+schema: "puck.world.definition.v1"
+documentId: "gallery-module-tests"
+
+import "building/layout"
+
+let playFloor = [galleryFloorOf(1, ["timePuzzles"])]
+let house = [galleryFloorOf(1, ["mouseHouse"])]
+
+// Count switches by name so a module on several floors still has to appear exactly once.
+function switches(floors, name) = length(
+  filter(galleryModuleFrames(galleryModulesOf(floors)), item => (item.name == name))
+)
+
+state {
+  world {
+    table shell capacity(auto) {
+      ["total"] = length(galleryModuleFrames(galleryModulesOf(galleryFloorsShell)))
+      ["stainedGlass"] = switches(galleryFloorsShell, "stainedGlass")
+    }
+    for variant in [{ name: "full", floors: galleryFloorsAll }, { name: "scaled", floors: galleryFloorsScalable }] {
+      table $"{variant.name}" capacity(auto) {
+        for name in ["lifts", "gameStations"] {
+          [name] = switches(variant.floors, name)
+        }
+      }
+    }
+    table play capacity(auto) {
+      for name in ["timePuzzles", "nets", "rentals", "toybox"] {
+        [name] = switches(playFloor, name)
+      }
+    }
+    table wonder capacity(auto) {
+      ["active"] = (galleryModulesOf(house).wonder ? 1 : 0)
+      ["switches"] = switches(house, "wonder")
+    }
+  }
+}
+
+test "the shell has only stained glass and the scaled galleries omit the game stations" {
+  when {
+    ticks 1
+  }
+  expect {
+    shell.total == 1
+    shell.stainedGlass == 1
+    full.lifts == 1
+    full.gameStations == 1
+    scaled.lifts == 1
+    scaled.gameStations == 0
+  }
+}
+
+test "puzzles bring visible equipment and the mouse house enables Wonder without a switch" {
+  when {
+    ticks 1
+  }
+  expect {
+    play.timePuzzles == 1
+    play.nets == 1
+    play.rentals == 1
+    play.toybox == 1
+    wonder.active == 1
+    wonder.switches == 0
+  }
+}

@@ -15,7 +15,7 @@ template chanceTablePrototype(id, cloth, top = [0.75, 0.04, 0.55], felt = [0.68,
       palette [
         { color: chanceTableWood, roughness: 0.58, specular: 0.14 }
         { color: cloth, roughness: 0.88, specular: 0.03 }
-        { color: chanceTableBrass, roughness: 0.35, metal: 0.72, specular: 0.25 }
+        { color: chanceTableBrass, roughness: 0.35, specular: 0.25, metal: 0.72 }
       ]
       shape Box "top" {
         material: 0

@@ -85,6 +85,7 @@ template auctionRules(seats, lots) {
       local offer = $"auctionIn{s}".bid
       local covered = offer <= auctionPurse[$"{s}"]
       when auction.open == 1 and auction.closeAt > 0 and offer > 0
+      mode: Level
       if covered {
         collectSealed(inbox: $"auctionIn{s}", destination: "auctionBids", key: $"{s}")
       } else {
@@ -97,6 +98,7 @@ template auctionRules(seats, lots) {
   // The close: the audience widens to every seat, so the bids reveal; then the highest bid, in seat order, leads.
   rule "auction-close" {
     when auction.open == 1 and auction.closeAt > 0 and $tick >= auction.closeAt
+    mode: Level
     auction.open = 0
     auction.revealed = 1
     for s in range(1, seats + 1) {
@@ -110,6 +112,7 @@ template auctionRules(seats, lots) {
   for s in range(1, seats + 1) {
     rule $"auction-lead-{s}" {
       when auction.revealed == 1 and auction.tallied == 0 and auctionBids[$"{s}"] > auction.price
+      mode: Level
       auction.price = auctionBids[$"{s}"]
       auction.winner = s
     }
@@ -117,6 +120,7 @@ template auctionRules(seats, lots) {
 
   rule "auction-settle" {
     when auction.revealed == 1 and auction.tallied == 0
+    mode: Level
     auction.tallied = 1
     auctionWinner[auction.lot] = auction.winner
     auctionPrice[auction.lot] = auction.price
@@ -129,6 +133,7 @@ template auctionRules(seats, lots) {
   // After the reveal the bids go back to 0 and hide again, and the next lot opens.
   rule "auction-next" {
     when auction.tallied == 1 and $tick >= auction.nextAt
+    mode: Level
     for s in range(1, seats + 1) {
       auctionBids[$"{s}"] = 0
       auctionAudience[$"{s}"] = ""

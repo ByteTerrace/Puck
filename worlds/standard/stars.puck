@@ -47,10 +47,10 @@ function sunlight(
 
 // A neutral-colour key with a point-hard shadow.
 function whiteDaylight(name = "key") = sunlight(
-  name: name,
   direction: [0.51343602, 0.79349202, 0.32673201],
   color: "#FFFFFF",
-  softness: 0
+  softness: 0,
+  name: name
 )
 
 // A star: a ball `radius` metres in radius that gives `illuminance` lux at `distance` metres, in `color`. `light` names
@@ -257,13 +257,13 @@ template starHeat(of, rider, lethal, warning, spawn, name = "star") {
   }
 
   rule $"{name}-burn" {
+    forEach: $bodies
     local dx = bodyPosition(each, x) - bodyPosition(body, rider, x)
     local dy = bodyPosition(each, y) - bodyPosition(body, rider, y)
     local dz = bodyPosition(each, z) - bodyPosition(body, rider, z)
     local reach = (dx * dx) + (dy * dy) + (dz * dz)
     when reach < (lethal * lethal) and reach > 1
     mode: Level
-    forEach: $bodies
     pose(key: $each, spawnPoint: spawn)
     $"{name}Burned" = $"{name}Burned" + 1
   }

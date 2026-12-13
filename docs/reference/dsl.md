@@ -98,7 +98,7 @@ headed by one of the document's own import aliases, and the decompiler prints th
 
 The instance token `$instance` is the one generated spelling an author writes, and only in a `placements`
 section's names and in a prototype's paints: it stands where an instance's ordinal reads in one definition a
-world stands many times ([the decision](../decisions/engine-design.md#a-repeated-place-is-instanced-not-stamped)).
+world stands many times.
 A placement carrying `instances` (one frame each: `position`, `yawDegrees`, `parent`) is an instanced row, and a
 row whose id spells `$instance` and whose `parent` or `attach` placement names one, or another such row, is its
 member; the load writes one row an instance, every `$instance` any string or map key of the row spells (a literal
@@ -994,8 +994,7 @@ exposure {
 
 Each input is a `timeline.clocks` row (a tick clock, a state row, or the viewer's distance from a point or along an
 axis), so a new axis is an authored row. A rate and an ordered value (a gradient's stop elevations) take one clock,
-and a member that keys a field itself keeps its keys over a section's keys on that field
-([decision](../decisions/state-and-language.md#a-value-follows-its-clocks-by-nesting-keys)).
+and a member that keys a field itself keeps its keys over a section's keys on that field.
 
 ## Render lanes are named
 
@@ -1420,7 +1419,7 @@ leave a parameter or a loop variable alone where it hides a library constant.
 
 ## Verification
 
-The [runtime and delivery plan](../plans/runtime-and-delivery.md) and [its decisions](../decisions/runtime-and-delivery.md#release-evidence) hold the semantic-consistency decisions, regression combinations, and combined World release evidence required before further language growth.
+The runtime and delivery plan and its decisions hold the semantic-consistency decisions, regression combinations, and combined World release evidence required before further language growth.
 
 Lowering keeps compile-time values immutable and borrows cached arrays for reads. Indexing one element does not
 copy its containing array; a copy is made when a value enters output. `distinct` uses structural hashing and
@@ -1456,5 +1455,5 @@ whichever of the two vocabularies it reaches.
 ## Documentation
 
 - [Engine manual](../README.md)
-- [Development](../development/README.md)
+- [Development](../contributing.md)
 - [API reference](../api/index.md)

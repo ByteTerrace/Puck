@@ -604,8 +604,8 @@ rule "empty-choice-effect-fault" {
 // W11, a neighbour whose score faults: the decision holds, so it neither picks another nor runs onNoChoice, and picks
 // the neighbour once its score stops faulting.
 rule "neighbour-score-fault" {
-  mode: Level
   forEach: observer
+  mode: Level
   decision {
     periodSeconds: 1s
     mode: HighestScore
@@ -630,8 +630,8 @@ rule "neighbour-score-fault" {
 
 // W11, a neighbour whose option effect faults: the pair's firing rewinds with its choice, and lands once.
 rule "neighbour-effect-fault" {
-  mode: Level
   forEach: observer
+  mode: Level
   decision {
     periodSeconds: 1s
     mode: HighestScore
@@ -655,8 +655,8 @@ rule "neighbour-effect-fault" {
 // W11, liveness read against the proposed population: a removal under a branch the common effects do not take leaves
 // the neighbour in the population the firing installs, so the option runs.
 rule "liveness-untaken-removal" {
-  mode: Level
   forEach: observer
+  mode: Level
   if b == 0 {
     removePlacement(id: `rule-faults-kept`)
   }
@@ -681,8 +681,8 @@ rule "liveness-untaken-removal" {
 
 // W11, a common effect that removes the chosen neighbour: the option is not proposed and the common effects stand.
 rule "liveness-removal" {
-  mode: Level
   forEach: observer
+  mode: Level
   decided.removedCommon += 1
   removePlacement(id: `rule-faults-removed`)
   decision {
@@ -707,9 +707,9 @@ rule "liveness-removal" {
 // W11, a common effect that zeroes the chosen neighbour's count cell with no document row: the counts settle from the
 // firing's writes, which retire the neighbour, so the option is not proposed and the common effects stand.
 rule "liveness-count-alone" {
+  forEach: observer
   when $tick == 2
   mode: Level
-  forEach: observer
   decided.aloneCommon += 1
   aloneSize = 0
   decision {
@@ -734,9 +734,9 @@ rule "liveness-count-alone" {
 // W11, a common effect that zeroes the chosen neighbour's count cell and removes another placement: the install
 // rebuilds the population and its cell-driven reconcile retires the neighbour, so the option is not proposed.
 rule "liveness-count-install" {
+  forEach: observer
   when $tick == 2
   mode: Level
-  forEach: observer
   decided.countedCommon += 1
   countedSize = 0
   removePlacement(id: `rule-faults-unrelated`)

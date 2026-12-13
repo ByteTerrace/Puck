@@ -133,9 +133,9 @@ state {
 // A command may call only what a binding may name, and `body.register` is an operator verb, so the sheet's commands write
 // a world cell and this rule carries it to every player's `pack` register, the register Undermoon's own rules write.
 rule "sheet-pack" {
+  forEach: $players
   when bodyState(each, pack) != sheetPack[0]
   mode: Level
-  forEach: $players
   setBodyState(key: $each, state: "pack", expression: sheetPack[0])
 }
 

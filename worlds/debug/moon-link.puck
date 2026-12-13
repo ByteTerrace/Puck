@@ -69,9 +69,9 @@ state {
 
 // A press in the reach flips the switch, a seat's or a visitor's: one rule over whoever stands there.
 rule "moon-beacon-switch" {
+  forEach: region("moon-beacon-reach")
   when pressing()
   mode: Edge
-  forEach: region("moon-beacon-reach")
   moonBeacon = 1 - moonBeacon
 }
 

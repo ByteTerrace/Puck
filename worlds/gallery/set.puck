@@ -94,20 +94,20 @@ render {
         visibility: camera,
         stops: [
           {
-            color: "#8E8AA3"
             elevation: -1
+            color: "#8E8AA3"
           }
           {
-            color: "#BDB8C9"
             elevation: -0.05
+            color: "#BDB8C9"
           }
           {
-            color: "#E8E3EC"
             elevation: 0.35
+            color: "#E8E3EC"
           }
           {
-            color: "#F4EFF2"
             elevation: 1
+            color: "#F4EFF2"
           }
         ]
       )

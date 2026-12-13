@@ -129,12 +129,12 @@ template tieredPauldronsShapes(wornScreens) {
 
   shape Prism "collarFrontTab" {
     id: 706
+    group: grpTorso
+    parent: "torso"
+    material: matPrimary
     position [0, 1.495, -0.136]
     rotation: compose(suitHalfTurn, rotate([1, 0, 0], 12))
     scale [0.056, 0.018, 0.026]
-    material: matPrimary
-    group: grpTorso
-    parent: "torso"
     profile {
       kind: "Convex"
       vertices [[-1, 0.85], [1, 0.85], [0.74, -1], [-0.74, -1]]
@@ -146,66 +146,66 @@ template tieredPauldronsShapes(wornScreens) {
   // ---- Group: grpChestArmor (beveled Convex chest yoke + smooth U-neck cut + SmoothUnion clavicle straps) ----
   shape Prism "chestYoke" {
     id: 710
+    group: grpChestArmor
+    parent: "torso"
+    material: matChest
     position [0, 1.43, -0.094]
     rotation: suitHalfTurn
     scale [0.196, 0.084, 0.09]
-    material: matChest
-    group: grpChestArmor
-    parent: "torso"
-    piece {
-      layer: 1
-      lane: suitDamageLane
-      at: 3
-    }
     profile {
       kind: "Convex"
       vertices [[-0.82, 1], [0.82, 1], [1, 0.24], [0.76, -0.92], [0.38, -1], [-0.38, -1], [-0.76, -0.92], [-1, 0.24]]
       cornerRadius: 0.18
     }
     rounding: 0.016
+    piece {
+      layer: 1
+      lane: suitDamageLane
+      at: 3
+    }
   }
 
   shape Superellipsoid "chestYokeCurve" {
     id: 711
-    position [0, 1.425, -0.018]
-    scale [0.214, 0.124, 0.178]
-    material: matChest
-    blend: "CubicSmoothIntersection"
-    smooth: 0.018
     group: grpChestArmor
     parent: "chestYoke"
+    material: matChest
+    position [0, 1.425, -0.018]
+    scale [0.214, 0.124, 0.178]
     exponent: 2.6
+    blend: "CubicSmoothIntersection"
+    smooth: 0.018
   }
 
   shape Cylinder "chestNeckCut" {
     id: 708
+    group: grpChestArmor
+    parent: "chestYoke"
+    material: matChest
     position [0, 1.51, -0.115]
     rotation: compose(suitHalfTurn, rotate([1, 0, 0], 10))
     scale [0.086, 0.048, 0.092]
-    material: matChest
     blend: "CubicSmoothSubtraction"
     smooth: 0.014
-    group: grpChestArmor
-    parent: "chestYoke"
   }
 
   for (side, isRight) in ["left", "right"] {
     shape Prism $"clavicleBridge-{side}" {
       id: 714 + isRight
+      group: grpChestArmor
+      parent: "chestYoke"
+      material: matChest
       position: mirrorX(isRight, [-0.142, 1.522, -0.006])
       rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], -8)), rotate([1, 0, 0], 86))
       scale [0.058, 0.106, 0.03]
-      material: matChest
-      blend: "SmoothUnion"
-      smooth: 0.012
-      group: grpChestArmor
-      parent: "chestYoke"
       profile {
         kind: "Convex"
         vertices [[-0.86, 1], [0.86, 1], [1, 0.2], [0.84, -1], [-0.84, -1], [-1, 0.2]]
         cornerRadius: 0.24
       }
       rounding: 0.015
+      blend: "SmoothUnion"
+      smooth: 0.012
     }
   }
 
@@ -213,17 +213,12 @@ template tieredPauldronsShapes(wornScreens) {
   // It rides the yoke off and parts from it, and comes off alone at the step before.
   shape Prism "chestShield" {
     id: 712
+    group: grpChestShield
+    parent: "chestYoke"
+    material: matPrimary
     position [0, 1.294, -0.082]
     rotation: compose(suitHalfTurn, rotate([1, 0, 0], 10))
     scale [0.126, 0.1, 0.072]
-    material: matPrimary
-    group: grpChestShield
-    parent: "chestYoke"
-    piece {
-      layer: 2
-      lane: suitDamageLane
-      at: 2
-    }
     profile {
       kind: "Convex"
       vertices [
@@ -237,18 +232,23 @@ template tieredPauldronsShapes(wornScreens) {
       cornerRadius: 0.14
     }
     rounding: 0.014
+    piece {
+      layer: 2
+      lane: suitDamageLane
+      at: 2
+    }
   }
 
   shape Superellipsoid "chestShieldCurve" {
     id: 713
-    position [0, 1.298, -0.008]
-    scale [0.176, 0.19, 0.168]
-    material: matPrimary
-    blend: "CubicSmoothIntersection"
-    smooth: 0.014
     group: grpChestShield
     parent: "chestShield"
+    material: matPrimary
+    position [0, 1.298, -0.008]
+    scale [0.176, 0.19, 0.168]
     exponent: 3
+    blend: "CubicSmoothIntersection"
+    smooth: 0.014
   }
 
   suitBackPlates()
@@ -261,12 +261,12 @@ template tieredPauldronsShapes(wornScreens) {
     // The cap carries the two tiers under it, the hollow, the cut and the pins; they come off with it.
     shape Superellipsoid $"pauldronCap-{side}" {
       id: base + 10
+      group: grpPauldron(isRight)
+      parent: $"upperArm-{side}"
+      material: bySide(isRight, matPauldronLeft, matPauldronRight)
       position: mirrorX(isRight, [-0.238, 1.505, 0])
       rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], -12)))
       scale [0.104, 0.064, 0.108]
-      material: bySide(isRight, matPauldronLeft, matPauldronRight)
-      group: grpPauldron(isRight)
-      parent: $"upperArm-{side}"
       exponent: 2.05
       piece {
         layer: 0
@@ -277,48 +277,48 @@ template tieredPauldronsShapes(wornScreens) {
 
     shape Superellipsoid $"pauldronMid-{side}" {
       id: base + 11
+      group: grpPauldron(isRight)
+      parent: $"pauldronCap-{side}"
+      material: bySide(isRight, matPauldronLeft, matPauldronRight)
       position: mirrorX(isRight, [-0.258, 1.452, 0])
       rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], -18)))
       scale [0.108, 0.054, 0.112]
-      material: bySide(isRight, matPauldronLeft, matPauldronRight)
-      group: grpPauldron(isRight)
-      parent: $"pauldronCap-{side}"
       exponent: 2.15
     }
 
     shape Superellipsoid $"pauldronLow-{side}" {
       id: base + 12
+      group: grpPauldron(isRight)
+      parent: $"pauldronCap-{side}"
+      material: bySide(isRight, matPauldronLeft, matPauldronRight)
       position: mirrorX(isRight, [-0.274, 1.404, 0])
       rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], -22)))
       scale [0.104, 0.046, 0.106]
-      material: bySide(isRight, matPauldronLeft, matPauldronRight)
-      group: grpPauldron(isRight)
-      parent: $"pauldronCap-{side}"
       exponent: 2.25
     }
 
     shape Superellipsoid $"pauldronHollow-{side}" {
       id: base + 13
-      position: mirrorX(isRight, [-0.252, 1.388, 0])
-      scale [0.068, 0.072, 0.072]
-      material: matCharcoal
-      blend: "CubicSmoothSubtraction"
-      smooth: 0.012
       group: grpPauldron(isRight)
       parent: $"pauldronCap-{side}"
+      material: matCharcoal
+      position: mirrorX(isRight, [-0.252, 1.388, 0])
+      scale [0.068, 0.072, 0.072]
       exponent: 2.2
+      blend: "CubicSmoothSubtraction"
+      smooth: 0.012
     }
 
     shape Box $"pauldronBottomCut-{side}" {
       id: base + 14
+      group: grpPauldron(isRight)
+      parent: $"pauldronCap-{side}"
+      material: matCharcoal
       position: mirrorX(isRight, [-0.286, 1.33, 0])
       rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], -20)))
       scale [0.21, 0.048, 0.21]
-      material: matCharcoal
       blend: "CubicSmoothSubtraction"
       smooth: 0.008
-      group: grpPauldron(isRight)
-      parent: $"pauldronCap-{side}"
     }
 
     // Equator-centered symmetric amber buttons seated flush into pauldron tiers.
@@ -330,11 +330,11 @@ template tieredPauldronsShapes(wornScreens) {
     ] {
       shape Sphere $"pauldronRivet{rivet.name}-{side}" {
         id: base + 15 + r
-        position: mirrorX(isRight, rivet.at)
-        scale [0.01, 0.01, 0.01]
-        material: matBrass
         group: grpPauldron(isRight)
         parent: $"pauldronCap-{side}"
+        material: matBrass
+        position: mirrorX(isRight, rivet.at)
+        scale [0.01, 0.01, 0.01]
       }
     }
 
@@ -344,6 +344,9 @@ template tieredPauldronsShapes(wornScreens) {
 
     shape Prism $"gauntletShield-{side}" {
       id: base + 48
+      group: grpGauntlet(isRight)
+      parent: $"bracer-{side}"
+      material: matPrimary
       position: mirrorX(isRight, [-0.348, 1.126, -0.01])
       rotation: compose(
         suitHalfTurn,
@@ -351,9 +354,6 @@ template tieredPauldronsShapes(wornScreens) {
         mirrorRotation(isRight, rotate([0, 1, 0], 78))
       )
       scale [0.06, 0.07, 0.032]
-      material: matPrimary
-      group: grpGauntlet(isRight)
-      parent: $"bracer-{side}"
       profile {
         kind: "Convex"
         vertices [[-0.78, 1], [0.78, 1], [1, 0.2], [0.72, -1], [-0.72, -1], [-1, 0.2]]
@@ -370,11 +370,11 @@ template tieredPauldronsShapes(wornScreens) {
     ] {
       shape Sphere $"gauntletPin{pin.name}-{side}" {
         id: base + 49 + p
-        position: mirrorX(isRight, pin.at)
-        scale [0.008, 0.008, 0.008]
-        material: matBrass
         group: grpGauntlet(isRight)
         parent: $"bracer-{side}"
+        material: matBrass
+        position: mirrorX(isRight, pin.at)
+        scale [0.008, 0.008, 0.008]
       }
     }
   }

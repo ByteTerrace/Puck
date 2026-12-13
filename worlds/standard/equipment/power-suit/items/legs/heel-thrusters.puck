@@ -213,64 +213,67 @@ template heelThrustersShapes(hasHeelJets = true) {
     // The thigh shell carries its curves and its knee cut, and the vent pod; they come off with it.
     shape Prism $"thighArmor-{side}" {
       id: base + 10
-      lift: "Revolve"
+      group: grpThighArmor(isRight)
+      parent: $"thigh-{side}"
+      material: matPlainSecondary
       position: mirrorX(isRight, [(suitThighAt(0.91) + 0.011), 0.91, 0.002])
       rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], (suitThighLean - 1.6))))
       scale [0.12, 0.226, 0]
-      material: matPlainSecondary
-      group: grpThighArmor(isRight)
-      parent: $"thigh-{side}"
-      piece {
-        layer: 2
-        lane: suitDamageLane
-        at: 4
-      }
       profile {
         kind: "Convex"
         cornerRadius: 0.18
         vertices: thighLathe
       }
+      piece {
+        layer: 2
+        lane: suitDamageLane
+        at: 4
+      }
+      lift: "Revolve"
     }
 
     shape Superellipsoid $"thighBackCurve-{side}" {
       id: base + 16
-      position: mirrorX(isRight, [suitThighAt(0.918), 0.918, 0.05])
-      scale [0.09, 0.17, 0.088]
-      material: matPlainSecondary
-      blend: "SmoothUnion"
-      smooth: 0.03
       group: grpThighArmor(isRight)
       parent: $"thighArmor-{side}"
+      material: matPlainSecondary
+      position: mirrorX(isRight, [suitThighAt(0.918), 0.918, 0.05])
+      scale [0.09, 0.17, 0.088]
       exponent: 2.1
+      blend: "SmoothUnion"
+      smooth: 0.03
     }
 
     shape Superellipsoid $"thighFrontCurve-{side}" {
       id: base + 17
-      position: mirrorX(isRight, [suitThighAt(0.91), 0.91, -0.044])
-      scale [0.09, 0.162, 0.084]
-      material: matPlainSecondary
-      blend: "SmoothUnion"
-      smooth: 0.03
       group: grpThighArmor(isRight)
       parent: $"thighArmor-{side}"
+      material: matPlainSecondary
+      position: mirrorX(isRight, [suitThighAt(0.91), 0.91, -0.044])
+      scale [0.09, 0.162, 0.084]
       exponent: 2.1
+      blend: "SmoothUnion"
+      smooth: 0.03
     }
 
     shape Superellipsoid $"thighKneeNotch-{side}" {
       id: base + 11
-      position: mirrorX(isRight, [suitThighAt(0.686), 0.686, -0.062])
-      scale [0.08, 0.074, 0.09]
-      material: matCharcoal
-      blend: "CubicSmoothSubtraction"
-      smooth: 0.012
       group: grpThighArmor(isRight)
       parent: $"thighArmor-{side}"
+      material: matCharcoal
+      position: mirrorX(isRight, [suitThighAt(0.686), 0.686, -0.062])
+      scale [0.08, 0.074, 0.09]
       exponent: 2.2
+      blend: "CubicSmoothSubtraction"
+      smooth: 0.012
     }
 
     // ---- Group: grpThighVent (blind louver pockets — NEVER punch through to reveal cream thigh!) ----
     shape Prism $"thighVent-{side}" {
       id: base + 12
+      group: grpThighVent(isRight)
+      parent: $"thighArmor-{side}"
+      material: matAccent
       position: mirrorX(isRight, [(suitThighAt(0.895) - 0.079), 0.895, -0.026])
       rotation: compose(
         suitHalfTurn,
@@ -278,23 +281,23 @@ template heelThrustersShapes(hasHeelJets = true) {
         mirrorRotation(isRight, rotate([1, 0, 0], -4))
       )
       scale [0.084, 0.104, 0.036]
-      material: matAccent
-      group: grpThighVent(isRight)
-      parent: $"thighArmor-{side}"
-      piece {
-        layer: 3
-      }
       profile {
         kind: "Convex"
         vertices [[-0.72, 1], [0.72, 1], [1, 0.18], [0.66, -1], [-0.56, -1], [-1, -0.14]]
         cornerRadius: 0.24
       }
       rounding: 0.013
+      piece {
+        layer: 3
+      }
     }
 
     for (slot, k) in [{ name: "Top", y: 0.916 }, { name: "Bot", y: 0.874 }] {
       shape Box $"thighVentSlot{slot.name}-{side}" {
         id: base + 13 + k
+        group: grpThighVent(isRight)
+        parent: $"thighVent-{side}"
+        material: matCharcoal
         position: mirrorX(isRight, [(suitThighAt(0.895) - 0.113), slot.y, -0.051])
         rotation: compose(
           suitHalfTurn,
@@ -303,11 +306,8 @@ template heelThrustersShapes(hasHeelJets = true) {
         )
         scale [0.036, 0.0085, 0.011]
         rounding: 0.002
-        material: matCharcoal
         blend: "CubicSmoothSubtraction"
         smooth: 0.002
-        group: grpThighVent(isRight)
-        parent: $"thighVent-{side}"
       }
     }
 
@@ -315,28 +315,28 @@ template heelThrustersShapes(hasHeelJets = true) {
     if hasHeelJets {
       shape Prism $"bootJetClearance-{side}" {
         id: base + 60
+        group: grpBoot(isRight)
+        parent: $"boot-{side}"
+        material: matCharcoal
         position: mirrorX(isRight, [suitLegLine, 0.1, 0.122])
         rotation: heelThrustersNozzleTurn
         scale [0.096, 0.048, 0.09]
-        material: matCharcoal
-        blend: "CubicSmoothSubtraction"
-        smooth: 0.005
-        group: grpBoot(isRight)
-        parent: $"boot-{side}"
         profile {
           kind: "RoundedRectangle"
           cornerRadius: 1
         }
+        blend: "CubicSmoothSubtraction"
+        smooth: 0.005
       }
 
       shape Prism $"heelHousing-{side}" {
         id: base + 61
+        group: grpBoot(isRight)
+        parent: $"boot-{side}"
+        material: matSteel
         position: mirrorX(isRight, [suitLegLine, 0.1, 0.11])
         rotation: heelThrustersNozzleTurn
         scale [0.092, 0.046, 0.048]
-        material: matSteel
-        group: grpBoot(isRight)
-        parent: $"boot-{side}"
         profile {
           kind: "RoundedRectangle"
           cornerRadius: 1
@@ -346,29 +346,29 @@ template heelThrustersShapes(hasHeelJets = true) {
 
       shape Prism $"heelBore-{side}" {
         id: base + 62
+        group: grpBoot(isRight)
+        parent: $"boot-{side}"
+        material: matPupil
         position: mirrorX(isRight, [suitLegLine, 0.096, 0.13])
         rotation: heelThrustersNozzleTurn
         scale [0.072, 0.028, 0.04]
-        material: matPupil
-        blend: "CubicSmoothSubtraction"
-        smooth: 0.004
-        group: grpBoot(isRight)
-        parent: $"boot-{side}"
         profile {
           kind: "RoundedRectangle"
           cornerRadius: 1
         }
+        blend: "CubicSmoothSubtraction"
+        smooth: 0.004
       }
 
       // Centre both plates on the tilted bore. The light seats through the floor and the core seats into the light.
       shape Prism $"heelLight-{side}" {
         id: base + 63
+        group: grpBoot(isRight)
+        parent: $"boot-{side}"
+        material: matBootCyan
         position: mirrorX(isRight, [suitLegLine, 0.0863, 0.0912])
         rotation: heelThrustersNozzleTurn
         scale [0.052, 0.016, 0.011]
-        material: matBootCyan
-        group: grpBoot(isRight)
-        parent: $"boot-{side}"
         profile {
           kind: "RoundedRectangle"
           cornerRadius: 1
@@ -377,12 +377,12 @@ template heelThrustersShapes(hasHeelJets = true) {
 
       shape Prism $"heelCore-{side}" {
         id: base + 64
+        group: grpBoot(isRight)
+        parent: $"boot-{side}"
+        material: matBootGlow
         position: mirrorX(isRight, [suitLegLine, 0.0888, 0.101])
         rotation: heelThrustersNozzleTurn
         scale [0.036, 0.0085, 0.008]
-        material: matBootGlow
-        group: grpBoot(isRight)
-        parent: $"boot-{side}"
         profile {
           kind: "RoundedRectangle"
           cornerRadius: 1

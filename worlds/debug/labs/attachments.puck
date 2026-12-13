@@ -176,10 +176,10 @@ prototypes {
       }
       shape Capsule "forearm-left" {
         id: 5
+        parent: "arm-left"
         material: 0
         position [-0.3, 0.7, 0]
         scale [0.05, 0.6, 0.05]
-        parent: "arm-left"
       }
       shape Capsule "arm-right" {
         id: 6
@@ -190,10 +190,10 @@ prototypes {
       }
       shape Capsule "forearm-right" {
         id: 7
+        parent: "arm-right"
         material: 0
         position [0.3, 0.7, 0]
         scale [0.05, 0.6, 0.05]
-        parent: "arm-right"
       }
       shape Capsule "leg-left" {
         id: 8
@@ -220,18 +220,18 @@ prototypes {
       schema: "puck.creation.v2"
       shape Cylinder "blaster" {
         id: 20
+        parent: "forearm-right"
         material: 2
         position [0.3, 0.72, -0.08]
         rotation: rotate([1, 0, 0], 90)
         scale [0.07, 0.16, 0.07]
-        parent: "forearm-right"
       }
       shape Sphere "blaster-muzzle" {
         id: 21
+        parent: "blaster"
         material: 0
         position [0.3, 0.72, -0.25]
         scale [0.045, 0.045, 0.045]
-        parent: "blaster"
       }
       volumes [
         {
@@ -258,19 +258,19 @@ prototypes {
       schema: "puck.creation.v2"
       shape Box "shield" {
         id: 20
+        parent: "forearm-left"
         material: 0
         position [-0.38, 0.75, -0.02]
         scale [0.02, 0.2, 0.15]
         rounding: 0.015
-        parent: "forearm-left"
         swings [swing("wobble", [0, 0, 1], 0.12, [-0.32, 0.75, -0.02])]
       }
       shape Sphere "shield-boss" {
         id: 21
+        parent: "shield"
         material: 2
         position [-0.405, 0.75, -0.02]
         scale [0.035, 0.035, 0.035]
-        parent: "shield"
       }
       drivers [{ name: "wobble", signal: "time", cadence: 1.7, when ["always"] }]
     }
@@ -283,15 +283,15 @@ prototypes {
       name: "attach-helm-visor"
       schema: "puck.creation.v2"
       paletteAttach [
-        { slot: 1, define { color: visorGlow, emissive: 60, roughness: 0.2, specular: 0.3 } }
+        { slot: 1, define { color: visorGlow, roughness: 0.2, specular: 0.3, emissive: 60 } }
       ]
       shape Box "visor" {
         id: 40
+        parent: "head"
         material: 2
         position [0, 1.66, -0.1]
         scale [0.13, 0.05, 0.05]
         rounding: 0.02
-        parent: "head"
       }
     }
   }
@@ -306,16 +306,16 @@ prototypes {
       paletteAttach [
         {
           slot: 0
-          paints [{ type: Box, color: "@accent", parent: "torso", position [0, 0, -0.13], scale [0.035, 0.3, 0.05] }]
+          paints [{ parent: "torso", type: Box, position [0, 0, -0.13], scale [0.035, 0.3, 0.05], color: "@accent" }]
         }
       ]
       shape Box "crest" {
         id: 40
+        parent: "head"
         material: 2
         position [0, 1.8, 0.02]
         scale [0.02, 0.06, 0.14]
         rounding: 0.015
-        parent: "head"
       }
     }
   }

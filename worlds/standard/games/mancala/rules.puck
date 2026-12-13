@@ -50,9 +50,9 @@ rule template mancalaAsk(side, pit) {
 // station confirms the bodies in the planned cups. A rules-only table has no physical delay.
 template mancalaRules(seedsPerPit = 4, capture = mancalaCaptureOpposite, physical = false) {
   rule "mancala-reset" {
+    forEach: mancalaTableOf
     when mancalaPlaying[$member] and mancalaMoveOf[$member].reset
     mode: Level
-    forEach: mancalaTableOf
     for p in mancalaPits {
       mancalaBoardOf[$member][p] = mancalaOpening(p, seedsPerPit)
     }
@@ -69,12 +69,12 @@ template mancalaRules(seedsPerPit = 4, capture = mancalaCaptureOpposite, physica
   }
 
   rule "mancala-plan-sowing" {
+    forEach: mancalaTableOf
     local pit = mancalaMoveOf[$member].pit
     local side = mancalaMoveOf[$member].turn
     local seeds = mancalaBoardOf[$member][pit] ?? 0
     when mancalaPlaying[$member] and mancalaMoveOf[$member].phase == 0 and pit >= 0
     mode: Level
-    forEach: mancalaTableOf
     if (pit < 14 and
       (pit % 7) < 6 and
       mancalaOwner(pit) == side and
@@ -95,13 +95,13 @@ template mancalaRules(seedsPerPit = 4, capture = mancalaCaptureOpposite, physica
   }
 
   rule "mancala-plan-capture" {
+    forEach: mancalaTableOf
     local last = mancalaMoveOf[$member].last
     local side = mancalaMoveOf[$member].turn
     local own = mancalaPlanOf[$member][last] ?? 0
     local opposite = mancalaPlanOf[$member][12 - last] ?? 0
     when mancalaPlaying[$member] and mancalaMoveOf[$member].phase == 1
     mode: Level
-    forEach: mancalaTableOf
     mancalaMoveOf[$member].captureAt = -1
     if mancalaCaptures(last, side, own, opposite, capture) {
       mancalaMoveOf[$member].captureAt = last
@@ -112,13 +112,13 @@ template mancalaRules(seedsPerPit = 4, capture = mancalaCaptureOpposite, physica
   }
 
   rule "mancala-plan-finish" {
+    forEach: mancalaTableOf
     local near = sum(range(0, 6), p => mancalaPlanOf[$member][p])
     local far = sum(range(7, 13), p => mancalaPlanOf[$member][p])
     local nearScore = mancalaPlanOf[$member][6] + near
     local farScore = mancalaPlanOf[$member][13] + far
     when mancalaPlaying[$member] and mancalaMoveOf[$member].phase == 1
     mode: Level
-    forEach: mancalaTableOf
     mancalaMoveOf[$member].nextWinner = 0
     if near == 0 or far == 0 {
       mancalaPlanOf[$member][6] = nearScore
@@ -132,11 +132,11 @@ template mancalaRules(seedsPerPit = 4, capture = mancalaCaptureOpposite, physica
   }
 
   rule "mancala-accept" {
+    forEach: mancalaTableOf
     local side = mancalaMoveOf[$member].turn
     when mancalaPlaying[$member] and mancalaMoveOf[$member].phase == 2 and (not physical or
         mancalaMoveOf[$member].placed)
     mode: Level
-    forEach: mancalaTableOf
     for p in mancalaPits {
       mancalaBoardOf[$member][p] = mancalaPlanOf[$member][p]
     }
@@ -155,6 +155,7 @@ template mancalaRules(seedsPerPit = 4, capture = mancalaCaptureOpposite, physica
 template mancalaComputer(capture = mancalaCaptureOpposite) {
   for i in range(0, 6) {
     rule $"mancala-weigh-{i}" {
+      forEach: mancalaTableOf
       local side = mancalaMoveOf[$member].turn
       local pit = 7 * side + i
       local seeds = mancalaBoardOf[$member][pit]
@@ -167,16 +168,15 @@ template mancalaComputer(capture = mancalaCaptureOpposite) {
       local score = 8 * (mancalaSown(0, pit, store, seeds, side) + captured) + (last == store ? 12 : 0)
       when mancalaComputerReady[$member] and mancalaMoveOf[$member].pit < 0
       mode: Level
-      forEach: mancalaTableOf
       mancalaChoiceOf[$member][i] = seeds > 0 ? 8 * score + 6 - i : 0
     }
   }
   rule "mancala-computer-request" {
+    forEach: mancalaTableOf
     local side = mancalaMoveOf[$member].turn
     local pick = max(mancalaChoiceOf[$member])
     when mancalaComputerReady[$member] and mancalaMoveOf[$member].pit < 0 and pick > 0
     mode: Level
-    forEach: mancalaTableOf
     mancalaAsk(side: side, pit: 7 * side + 6 - pick % 8)
   }
 }

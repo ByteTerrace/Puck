@@ -10,13 +10,13 @@ import "../gallery/set-controls"
 prototypes {
   prototype "burst-wall" {
     document {
-      schema: "puck.creation.v2"
       name: "burst-wall"
+      schema: "puck.creation.v2"
       palette [{ color: "#888888" }]
       shape Box {
+        material: 0
         position [0, 0, 0]
         scale [0.15, 2, 3]
-        material: 0
       }
     }
   }

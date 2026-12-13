@@ -16,73 +16,73 @@ import "../gallery/set-controls"
 prototypes {
   prototype "climb-face" {
     document {
-      schema: "puck.creation.v2"
       name: "climb-face"
+      schema: "puck.creation.v2"
       palette [{ color: "#8A7F72" }]
       shape Box {
+        material: 0
         position [0, 0, 0]
         scale [0.2, 3, 4]
-        material: 0
       }
     }
   }
   prototype "climb-block" {
     document {
-      schema: "puck.creation.v2"
       name: "climb-block"
+      schema: "puck.creation.v2"
       palette [{ color: "#B9B2A6" }]
       shape Box {
+        material: 0
         position [0, 0, 0]
         scale [2, 3, 4]
-        material: 0
       }
     }
   }
   prototype "climb-tower" {
     document {
-      schema: "puck.creation.v2"
       name: "climb-tower"
+      schema: "puck.creation.v2"
       palette [{ color: "#8A7F72" }]
       shape Box {
+        material: 0
         position [0, 0, 0]
         scale [0.2, 15, 4]
-        material: 0
       }
     }
   }
   prototype "climb-pillar" {
     document {
-      schema: "puck.creation.v2"
       name: "climb-pillar"
+      schema: "puck.creation.v2"
       palette [{ color: "#8A7F72" }]
       shape Box {
+        material: 0
         position [0, 0, 0]
         scale [1, 4, 1]
-        material: 0
       }
     }
   }
   prototype "climb-fin" {
     document {
-      schema: "puck.creation.v2"
       name: "climb-fin"
+      schema: "puck.creation.v2"
       palette [{ color: "#8A7F72" }]
       shape Box {
+        material: 0
         position [0, 0, 0]
         scale [0.2, 2, 2]
-        material: 0
       }
     }
   }
   prototype "climb-ledge" {
     document {
-      schema: "puck.creation.v2"
       name: "climb-ledge"
+      schema: "puck.creation.v2"
       palette [{ color: "#8A7F72" }]
       shape Box {
+        material: 0
         position [0, 0, 0]
         scale [1.5, 2, 2]
-        material: 0
       }
     }
   }

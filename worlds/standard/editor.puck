@@ -62,7 +62,7 @@ channels: map(
     "editNudgeLeft", "editNudgeRight", "editNudgeBack", "editNudgeForward", "editNudgeUp", "editNudgeDown",
     "editTurnLeft", "editTurnRight", "editScaleDown", "editScaleUp"
   ],
-  name => { composition: true, name: name, shape: Binary }
+  name => { name: name, shape: Binary, composition: true }
 )
 
 state {
@@ -204,9 +204,9 @@ function radians(degrees) = degrees / 57.29577951308232
 
 // Build on and off: starting, the seat's grid and snapping take their defaults where it set none.
 rule "build-toggle" {
+  forEach: $players
   when channel(each, build) >= 1
   mode: Edge
-  forEach: $players
   building[$each] = 1 - (building[$each] ?? 0)
   buildGridShown[$each] = buildGridShown[$each] ?? 1
   buildGridMode[$each] = buildGridMode[$each] ?? 0
@@ -225,31 +225,31 @@ rule "build-toggle" {
 }
 
 rule "build-grid" {
+  forEach: $players
   when building[$each] >= 1 and channel(each, editGrid) >= 1
   mode: Edge
-  forEach: $players
   buildGridShown[$each] = 1 - buildGridShown[$each]
 }
 rule "build-grid-mode" {
+  forEach: $players
   when building[$each] >= 1 and channel(each, editGridMode) >= 1
   mode: Edge
-  forEach: $players
   buildGridMode[$each] = (buildGridMode[$each] + 1) % 3
 }
 // Halve or double the grid's pitch, within 1/16 m and 64 m.
 rule "build-grid-pitch" {
+  forEach: $players
   local factor = (channel(each, editGridCoarser) >= 1) ? 2 : 0.5
   when building[$each] >= 1 and (channel(each, editGridFiner) + channel(each, editGridCoarser)) >= 1
   mode: Edge
-  forEach: $players
   buildPitch[$each] = clamp(buildPitch[$each] * factor, 0.0625, 64)
   buildPitchY[$each] = clamp(buildPitchY[$each] * factor, 0.0625, 64)
 }
 // Snapping on and off, and the other way while the modifier is held.
 rule "build-snap" {
+  forEach: $players
   when building[$each] >= 1 and channel(each, editSnap) >= 1
   mode: Edge
-  forEach: $players
   buildSnap[$each] = 1 - buildSnap[$each]
   buildSnapNow[$each] = 1 - buildSnap[$each]
   if buildSnap[$each] >= 1 {
@@ -259,22 +259,22 @@ rule "build-snap" {
   }
 }
 rule "build-snap-free" {
+  forEach: $players
   when building[$each] >= 1 and channel(each, editSnapFree) >= 1
   mode: Edge
-  forEach: $players
   buildSnapNow[$each] = 1 - buildSnap[$each]
 }
 rule "build-snap-held" {
+  forEach: $players
   when building[$each] >= 1 and channel(each, editSnapFree) < 1
   mode: Edge
-  forEach: $players
   buildSnapNow[$each] = buildSnap[$each]
 }
 // Align the grid to the current placement, or stop aligning.
 rule "build-align" {
+  forEach: $players
   when building[$each] >= 1 and channel(each, editSnapReference) >= 1
   mode: Edge
-  forEach: $players
   if aim(build, each, reference) >= 1 {
     buildReference[$each] = ""
   } else {
@@ -283,9 +283,9 @@ rule "build-align" {
 }
 // Step through the creations the world places, holding each unturned at its own scale.
 rule "build-hold-step" {
+  forEach: $players
   when building[$each] >= 1 and (channel(each, editHoldNext) + channel(each, editHoldPrevious)) >= 1
   mode: Edge
-  forEach: $players
   if channel(each, editHoldNext) >= 1 {
     buildHeld[$each] = aimName(build, each, next)
   } else {
@@ -301,9 +301,9 @@ rule "build-hold-step" {
 // aimed at nothing does nothing.
 // Pick the aimed placement's creation as it stands: its turn and scale, standing like it.
 rule "build-pick" {
+  forEach: $players
   when building[$each] >= 1 and channel(each, editPick) >= 1
   mode: Edge
-  forEach: $players
   if aim(build, each, aimed) >= 1 {
     buildHeld[$each] = aimName(build, each, creation)
     buildLike[$each] = aimName(build, each, aimed)
@@ -314,30 +314,30 @@ rule "build-pick" {
 }
 // Put down what the seat holds where its ghost stands; it becomes the current placement.
 rule "build-place" {
-  when building[$each] >= 1 and channel(each, editPlace) >= 1
-  mode: Edge
   forEach: $players
   maxFirings: buildEditsPerTick
+  when building[$each] >= 1 and channel(each, editPlace) >= 1
+  mode: Edge
   if aim(build, each, placeable) >= 1 {
     buildSelected[$each] = aimName(build, each, mint)
     aimPlace(aim: "build", key: $each)
   }
 }
 rule "build-remove" {
-  when building[$each] >= 1 and channel(each, editRemove) >= 1
-  mode: Edge
   forEach: $players
   maxFirings: buildEditsPerTick
+  when building[$each] >= 1 and channel(each, editRemove) >= 1
+  mode: Edge
   if aim(build, each, aimed) >= 1 {
     aimRemove(aim: "build", key: $each, target: Aimed)
   }
 }
 // Take the aimed placement: hold it as it stands, and remove it, so placing it moves it.
 rule "build-take" {
-  when building[$each] >= 1 and channel(each, editTake) >= 1
-  mode: Edge
   forEach: $players
   maxFirings: buildEditsPerTick
+  when building[$each] >= 1 and channel(each, editTake) >= 1
+  mode: Edge
   if aim(build, each, aimed) >= 1 {
     buildHeld[$each] = aimName(build, each, creation)
     buildLike[$each] = ""
@@ -348,15 +348,17 @@ rule "build-take" {
   }
 }
 rule "build-select" {
+  forEach: $players
   when building[$each] >= 1 and channel(each, editSelect) >= 1
   mode: Edge
-  forEach: $players
   buildSelected[$each] = aimName(build, each, aimed)
 }
 
 // Nudge the current placement by whole grid steps: across the world's axes, or the reference's own while aligned, each
 // moved axis landing on the lattice while the seat snaps.
 rule "build-nudge" {
+  forEach: $players
+  maxFirings: buildEditsPerTick
   local dx = channel(each, editNudgeRight) - channel(each, editNudgeLeft)
   local dz = channel(each, editNudgeBack) - channel(each, editNudgeForward)
   local dy = channel(each, editNudgeUp) - channel(each, editNudgeDown)
@@ -385,8 +387,6 @@ rule "build-nudge" {
       channel(each, editNudgeDown)
     ) >= 1
   mode: Edge
-  forEach: $players
-  maxFirings: buildEditsPerTick
   if aim(build, each, current) >= 1 {
     aimMove(
       aim: "build",
@@ -402,13 +402,13 @@ rule "build-nudge" {
 // Turn what the seat holds, else its current placement, by whole angle steps, the turn landing on a whole step while it
 // snaps.
 rule "build-turn" {
+  forEach: $players
+  maxFirings: buildEditsPerTick
   local steps = channel(each, editTurnRight) - channel(each, editTurnLeft)
   local a = buildAngle[$each]
   local yaw = aim(build, each, currentYaw) + steps * a
   when building[$each] >= 1 and (channel(each, editTurnLeft) + channel(each, editTurnRight)) >= 1
   mode: Edge
-  forEach: $players
-  maxFirings: buildEditsPerTick
   if aim(build, each, landed) >= 1 {
     buildYaw[$each] = buildYaw[$each] + steps * a
   } else if aim(build, each, current) >= 1 {
@@ -424,6 +424,8 @@ rule "build-turn" {
 // Scale what the seat holds, else its current placement, by whole grid steps, never below one step; the current
 // placement scales about the base of its material, so what rests on a surface stays on it.
 rule "build-scale" {
+  forEach: $players
+  maxFirings: buildEditsPerTick
   local steps = channel(each, editScaleUp) - channel(each, editScaleDown)
   local snaps = buildSnapNow[$each]
   local p = buildPitch[$each]
@@ -434,8 +436,6 @@ rule "build-scale" {
   local y = aim(build, each, currentY)
   when building[$each] >= 1 and (channel(each, editScaleDown) + channel(each, editScaleUp)) >= 1
   mode: Edge
-  forEach: $players
-  maxFirings: buildEditsPerTick
   if aim(build, each, landed) >= 1 {
     buildScale[$each] = maximum(p, (snaps >= 1) ? round(held / p) * p : held)
   } else if aim(build, each, current) >= 1 {
@@ -465,7 +465,7 @@ bindingOverlays [
           group: "*"
           page {
             id: "build-toggle"
-            entries [{ channel: "build", id: "build", label: "Build", scale: 1, sources: toggleSources }]
+            entries [{ id: "build", channel: "build", label: "Build", scale: 1, sources: toggleSources }]
           }
         }
         {
@@ -475,129 +475,129 @@ bindingOverlays [
             id: "build"
             label: "Build {state.buildHeld.$body} | grid {state.buildPitch.$body} | snap {state.buildSnapWord.$body} | {state.buildSelected.$body}"
             entries [
-              { channel: "build", id: "build", label: "Play", scale: 1, sources: toggleSources }
+              { id: "build", channel: "build", label: "Play", scale: 1, sources: toggleSources }
               {
-                channel: "editGrid"
                 id: "editGrid"
+                channel: "editGrid"
                 label: "Grid"
                 scale: 1
                 sources ["keyboard.g", "gamepad.buttonNorth"]
               }
-              { channel: "editGridMode", id: "editGridMode", label: "Grid mode", scale: 1, sources ["keyboard.h"] }
-              { channel: "editGridFiner", id: "editGridFiner", label: "Finer", scale: 1, sources ["keyboard.minus"] }
+              { id: "editGridMode", channel: "editGridMode", label: "Grid mode", scale: 1, sources ["keyboard.h"] }
+              { id: "editGridFiner", channel: "editGridFiner", label: "Finer", scale: 1, sources ["keyboard.minus"] }
               {
-                channel: "editGridCoarser"
                 id: "editGridCoarser"
+                channel: "editGridCoarser"
                 label: "Coarser"
                 scale: 1
                 sources ["keyboard.equals"]
               }
               {
-                channel: "editSnapReference"
                 id: "editSnapReference"
+                channel: "editSnapReference"
                 label: "Align"
                 scale: 1
                 sources ["keyboard.c"]
               }
-              { channel: "editNudgeUp", id: "editNudgeUp", label: "Up", scale: 1, sources ["keyboard.r"] }
-              { channel: "editNudgeDown", id: "editNudgeDown", label: "Down", scale: 1, sources ["keyboard.f"] }
+              { id: "editNudgeUp", channel: "editNudgeUp", label: "Up", scale: 1, sources ["keyboard.r"] }
+              { id: "editNudgeDown", channel: "editNudgeDown", label: "Down", scale: 1, sources ["keyboard.f"] }
               {
-                channel: "editSnap"
                 id: "editSnap"
+                channel: "editSnap"
                 label: "Snap"
                 scale: 1
                 sources ["keyboard.n", "gamepad.buttonWest"]
               }
               {
-                channel: "editSnapFree"
                 id: "editSnapFree"
+                channel: "editSnapFree"
                 label: "Free"
                 scale: 1
                 sources ["keyboard.altLeft", "gamepad.leftStickPress"]
               }
               {
-                channel: "editHoldNext"
                 id: "editHoldNext"
+                channel: "editHoldNext"
                 label: "Next"
                 scale: 1
                 sources ["keyboard.x", "gamepad.buttonEast"]
               }
               {
-                channel: "editHoldPrevious"
                 id: "editHoldPrevious"
+                channel: "editHoldPrevious"
                 label: "Previous"
                 scale: 1
                 sources ["keyboard.v"]
               }
               {
-                channel: "editPlace"
                 id: "editPlace"
+                channel: "editPlace"
                 label: "Place"
                 scale: 1
                 sources ["keyboard.enter", "gamepad.buttonSouth"]
               }
-              { channel: "editPick", id: "editPick", label: "Pick", scale: 1, sources ["keyboard.b"] }
+              { id: "editPick", channel: "editPick", label: "Pick", scale: 1, sources ["keyboard.b"] }
               {
-                channel: "editRemove"
                 id: "editRemove"
+                channel: "editRemove"
                 label: "Remove"
                 scale: 1
                 sources ["keyboard.backspace", "gamepad.start"]
               }
-              { channel: "editTake", id: "editTake", label: "Take", scale: 1, sources ["keyboard.t"] }
-              { channel: "editSelect", id: "editSelect", label: "Select", scale: 1, sources ["keyboard.tab"] }
+              { id: "editTake", channel: "editTake", label: "Take", scale: 1, sources ["keyboard.t"] }
+              { id: "editSelect", channel: "editSelect", label: "Select", scale: 1, sources ["keyboard.tab"] }
               {
-                command: "world.undo"
                 id: "editUndo"
+                command: "world.undo"
                 label: "Undo"
                 sources ["keyboard.z", "gamepad.rightStickPress"]
               }
-              { command: "world.redo", id: "editRedo", label: "Redo", sources ["keyboard.y"] }
+              { id: "editRedo", command: "world.redo", label: "Redo", sources ["keyboard.y"] }
               {
-                channel: "editNudgeLeft"
                 id: "editNudgeLeft"
+                channel: "editNudgeLeft"
                 label: "Left"
                 scale: 1
                 sources ["keyboard.a", "gamepad.dpadLeft"]
               }
               {
-                channel: "editNudgeRight"
                 id: "editNudgeRight"
+                channel: "editNudgeRight"
                 label: "Right"
                 scale: 1
                 sources ["keyboard.d", "gamepad.dpadRight"]
               }
               {
-                channel: "editNudgeBack"
                 id: "editNudgeBack"
+                channel: "editNudgeBack"
                 label: "Back"
                 scale: 1
                 sources ["keyboard.s", "gamepad.dpadDown"]
               }
               {
-                channel: "editNudgeForward"
                 id: "editNudgeForward"
+                channel: "editNudgeForward"
                 label: "Forward"
                 scale: 1
                 sources ["keyboard.w", "gamepad.dpadUp"]
               }
               {
-                channel: "editTurnLeft"
                 id: "editTurnLeft"
+                channel: "editTurnLeft"
                 label: "Turn left"
                 scale: 1
                 sources ["keyboard.q", "gamepad.leftShoulder"]
               }
               {
-                channel: "editTurnRight"
                 id: "editTurnRight"
+                channel: "editTurnRight"
                 label: "Turn right"
                 scale: 1
                 sources ["keyboard.e", "gamepad.rightShoulder"]
               }
-              { channel: "editScaleDown", id: "editScaleDown", label: "Smaller", scale: 1, sources ["keyboard.k"] }
-              { channel: "editScaleUp", id: "editScaleUp", label: "Larger", scale: 1, sources ["keyboard.l"] }
-              { command: "world.history.drag", id: "editHistoryDrag", label: "Scrub", sources ["mouse.button1"] }
+              { id: "editScaleDown", channel: "editScaleDown", label: "Smaller", scale: 1, sources ["keyboard.k"] }
+              { id: "editScaleUp", channel: "editScaleUp", label: "Larger", scale: 1, sources ["keyboard.l"] }
+              { id: "editHistoryDrag", command: "world.history.drag", label: "Scrub", sources ["mouse.button1"] }
             ]
           }
         }

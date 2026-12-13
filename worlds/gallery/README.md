@@ -98,7 +98,7 @@ The owner walked the gallery and ruled its shape:
 
 ## The plan
 
-[`gallery/layout.puck`](building/layout.puck) holds every dimension below, and
+[`building/layout.puck`](building/layout.puck) holds every dimension below, and
 the documents place by its names. Positions are in the building's own frame,
 in metres: x runs east from the hall's old west face, z north from the south
 wall's outer face, y up from the ground. The debug world stands the building
@@ -133,7 +133,7 @@ either side.
 | Arcades | piers every 5 m, 0.4 m behind each balcony edge | a branched pier on every level, 4.2 m tall, one wide bay between each pair |
 | Balcony edges | round the nave's void on levels 1 to 3 | level 1: a toy lattice from floor to fascia ([the lattice](#the-lattice)); levels 2 and 3: glass balustrade, brass rail 1.1 m up, one run a bay from pier foot to pier foot and one across the bridge ([the balustrades](#the-balustrades)). A doorway opens each bay where [the central tree](#the-central-tree)'s branches land on levels 2 and 3; the lifts' shafts close the last bay of each edge |
 | Stairs | one in each corner of the aisles, in the end bays (0 and 14), every one serving every storey: switchbacks south-west and north-east, spirals south-east and north-west, so the plan reads the same turned half round | eighteen 0.25 m risers a storey, but for the two storeys either side of level 1, whose risers grow finer toward it (see "The size of level 1"). Both forms fill 4 by 4 tiles (5 by 5 m) and arrive on the aisle's tile row in front of the arcade, clear of its end pier. A switchback has two 2.4 m flights of eight 0.47 m treads either side of a spine and a 1.25 m half landing against the long wall. A spiral climbs one turn a storey round a 0.5 m newel, its treads 0.52 m deep 1.5 m out; each floor rails its well but where the stair arrives |
-| Lifts | two glazed shafts (`galleryLifts`), one at each balcony edge where the last arcade bay meets the east facade | the shaft fills the east wall opening and the car boards through a landing door at every level |
+| Lifts | two glazed shafts (`galleryLiftCars`), one at each balcony edge where the last arcade bay meets the east facade | the shaft fills the east wall opening and the car boards through a landing door at every level |
 | Entrance | x -3.75 in the west wall, across the nave's middle five tiles | 6.25 m wide, 3.4 m high under the bridge, a teal portal and a lettered canopy on two columns over the west forecourt |
 | Projecting wing | x 12.8 to 73.1, levels 2 and 3, 4 m south of the wall | on eight arches 7.5 m apart over the south forecourt |
 | Terrace | x -3.75 to 12.8, z 0 to 7.5, off level 3 | the roof of the west wing's south aisle; the south-west stair arrives on it inside a guarded well. Its north wall stands on the south arcade's line, a doorway to the bridge in the middle of each of the arcade's first two bays, and its east wall holds one to the south gallery |
@@ -997,40 +997,43 @@ holds this as open work.
 
 ## The modules
 
-The owner's rulings 7 and 8 shape how the building is put together. Every part
-beside its shell and theme is a module, and a floor enables the modules it
-holds. [`gallery/building.puck`](building/building.puck)'s
-`galleryBuilding(frame, floors, home)` stands the shell and every module some
-floor enables. A module no floor enables expands to nothing: no rows, rules,
-bodies or bakes. Each module is a library with one template that takes the frame
-the building stands in:
+The floor plan chooses which modules the building includes. The
+[`galleryBuilding` template](building/building.puck) takes the building's frame,
+floor plan, seat count and player capacity. The shell and the stained glass
+are present in every variant.
+
+`gallery.module <name> off` hides one visible feature locally. Use `on` to
+restore it. The frame placements and the command's choices come from the same
+list after resolving dependencies. The shell offers only `stainedGlass`.
+The half-size and double-size buildings omit `gameStations`. Wonder changes
+simulation state, so it has no visibility switch. The [module tests](module-tests.puck)
+check these choices and the features that the mouse house and time puzzles bring with them.
 
 | Module | Template | Floor |
 |---|---|---|
-| `lifts` | [`gallery/lifts.puck`](building/lifts.puck)'s `galleryLifts` | every level |
-| `displays` | [`gallery/displays.puck`](building/displays.puck)'s `galleryDisplayModule` | 0 |
-| `tree` | [`gallery/tree.puck`](building/tree.puck)'s `galleryTree` | 0 (it rises through every level) |
-| `climbingWall` | [`gallery/climbing-wall.puck`](building/climbing-wall.puck)'s `galleryClimbingWall` | 0 |
-| `stewards` | [`gallery/stewards.puck`](building/stewards.puck)'s `galleryStewards` | 0 |
-| `holiday` | [`gallery/holiday.puck`](building/holiday.puck)'s `galleryHoliday` | 0 |
-| `toybox` | [`gallery/toybox.puck`](building/toybox.puck)'s `galleryToybox` | 1 |
-| `rentals` | [`gallery/rentals.puck`](building/rentals.puck)'s `galleryRentals` | 1 |
-| `wonder` | [`gallery/wonder.puck`](building/wonder.puck)'s `galleryWonder` and its zones | 1 |
-| `mouseHouse` | [`gallery/mouse-house.puck`](building/mouse-house.puck)'s `galleryMouseHouse` | 1 |
-| `nets` | level 1's lattice in [`gallery/shell.puck`](building/shell.puck) | 1 |
-| `timePuzzles` | [`gallery/time-puzzles.puck`](building/time-puzzles.puck)'s `galleryTimePuzzles` | 1 |
-| `gameStations` | [`gallery/games.puck`](building/games.puck)'s `galleryGames` | 2 |
-| `portals` | [`gallery/portals.puck`](building/portals.puck)'s `galleryPortals` | 3 |
-| `flaw` | [`gallery/flaw.puck`](building/flaw.puck) | none while the owner has it tabled |
+| `lifts` | [`building/lifts.puck`](building/lifts.puck)'s `galleryLifts` | every level |
+| `displays` | [`building/displays.puck`](building/displays.puck)'s `galleryExhibits` | 0 |
+| `tree` | [`building/tree.puck`](building/tree.puck)'s `galleryTree` | 0 (it rises through every level) |
+| `climbingWall` | [`building/climbing-wall.puck`](building/climbing-wall.puck)'s `galleryClimbingWall` | 0 |
+| `stewards` | [`building/stewards.puck`](building/stewards.puck)'s `galleryStewards` | 0 |
+| `holiday` | [`building/holiday.puck`](building/holiday.puck)'s `galleryHoliday` | 0 |
+| `toybox` | [`building/toybox.puck`](building/toybox.puck)'s `galleryToybox` | 1 |
+| `rentals` | [`building/rentals.puck`](building/rentals.puck)'s `galleryRentals` | 1 |
+| `wonder` | [`building/wonder.puck`](building/wonder.puck)'s `galleryWonder` and its zones | 1 |
+| `mouseHouse` | [`building/mouse-house.puck`](building/mouse-house.puck)'s `galleryMouseHouse` | 1 |
+| `nets` | level 1's lattice in [`building/shell.puck`](building/shell.puck) | 1 |
+| `timePuzzles` | [`building/time-puzzles.puck`](building/time-puzzles.puck)'s `galleryTimePuzzles` | 1 |
+| `gameStations` | [`building/games.puck`](building/games.puck)'s `galleryGames` | 2 |
+| `portals` | [`building/portals.puck`](building/portals.puck)'s `galleryPortals` | 3 |
+| `flaw` | [`building/flaw.puck`](building/flaw.puck) | none while the owner has it tabled |
 
-[`gallery/layout.puck`](building/layout.puck) holds the floor sets: `galleryFloorsAll`
-(everything, as the owner laid it out), `galleryFloorsScalable` (everything but the
-game stations, for scaled gallery roots) and
-`galleryFloorsShell` (four empty floors). `galleryModulesOf` reads a floor set
-into one flag a module, and brings with a module what it rests on: the toybox's
-decks with the rentals or the time puzzles, the size field with the little house,
-and the rentals and the nets with the time puzzles. The shell itself follows the
-flags where a module changes it. A level-1 edge with no nets is railed, a lift
+[`building/layout.puck`](building/layout.puck) defines `galleryFloorsAll` for the full
+gallery, `galleryFloorsScalable` for the scaled galleries and `galleryFloorsShell`
+for four empty floors. `galleryModulesOf` resolves dependencies before the
+building reads those choices. Time puzzles need rentals and nets. Rentals need
+the toybox's decks. The mouse house needs Wonder's size field.
+
+The shell also adapts to the plan. A level-1 edge with no nets is railed, a lift
 shaft fills its opening in the east wall and guards its landing, and a branch
 landing with no tree is netted or railed.
 
@@ -1182,11 +1185,11 @@ exhibits compare at one exposure. It adds no light.
 
 ### Tuning it
 
-[`gallery/look.puck`](building/look.puck) names every value a look pass tunes,
+[`building/look.puck`](building/look.puck) names every value a look pass tunes,
 once: the paints, the tile's size, joint and glaze, the pads, the kit's
 colours, the brush amounts, the fan shades' proportions, the times of day and
 the bookmarked viewpoints. The plan's sizes and spacings are
-[`gallery/layout.puck`](building/layout.puck)'s, the kit pieces' forms
+[`building/layout.puck`](building/layout.puck)'s, the kit pieces' forms
 [`architecture.puck`](../standard/architecture.puck)'s, and the primitives'
 own materials `exhibitSubjects` in [`shapes.puck`](shapes.puck). Edit a value,
 `world.reload`, and look again from the same shot.
@@ -1215,10 +1218,10 @@ document compiles, as the other world-space pieces are.
 The owner's ruling: a body reaches level 1 by the stairs or the lifts, but too
 small to use its devices or rental stalls; a puzzle grants the pass that lets
 it in at full size. The level stays its normal size, so it is giant to a small body.
-[`gallery/wonder.puck`](building/wonder.puck) holds it: its zones and sizes join
+[`building/wonder.puck`](building/wonder.puck) holds it: its zones and sizes join
 the building's one size field (the standard's
 [`size-field.puck`](../standard/size-field.puck), `gallerySizeField` in
-[`gallery/building.puck`](building/building.puck)), standing in the building's
+[`building/building.puck`](building/building.puck)), standing in the building's
 frame, whose zones are, first match winning:
 
 - **Each corner stair's well**, two storeys of it: from level 0's floor up to

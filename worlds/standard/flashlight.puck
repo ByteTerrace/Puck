@@ -21,7 +21,7 @@ let flashlightRadius = 0.02
 
 template flashlight(torches = 0) {
   channels [
-    { composition: true, name: "flashlight", shape: Binary }
+    { name: "flashlight", shape: Binary, composition: true }
   ]
 
   prototypes {
@@ -41,19 +41,19 @@ template flashlight(torches = 0) {
           { color: "#FFF4E0", roughness: 0.2, emissive: 4000 }
         ]
         shape Cylinder "flashlight-barrel" {
+          detail: true
           material: 0
           position [0, 0, 0]
           rotation [-0.7071068, 0, 0, 0.7071068]
           scale [flashlightRadius, (flashlightLength / 2), flashlightRadius]
           rounding: 0.004
-          detail: true
         }
         shape Cylinder "flashlight-lens" {
+          detail: true
           material: 1
           position [0, 0, (0 - (flashlightLength / 2))]
           rotation [-0.7071068, 0, 0, 0.7071068]
           scale [(flashlightRadius * 0.8), 0.003, (flashlightRadius * 0.8)]
-          detail: true
         }
       }
       // The beam: a narrow cone with a soft edge, slightly below the body's level gaze, from a white LED of about 400
@@ -91,12 +91,12 @@ template flashlight(torches = 0) {
       for t in stock {
         placement $"flashlight-{t}" {
           prototype: "flashlight-none"
-          position [0, 0, 0]
           attach {
             state: flashlightHolder
             key: $"{t}"
             localOffset: flashlightCarry
           }
+          position [0, 0, 0]
           respond [
             {
               when: state(state: flashlightHolder, key: $"{t}", comparison: GreaterOrEqual, value: 0)
@@ -109,12 +109,12 @@ template flashlight(torches = 0) {
 
     // A press puts back the torch the presser holds, or takes the first free one.
     rule "flashlight-toggle" {
+      forEach: $players
       local self = bodyIndex(each)
       local held = first(stock, t => (flashlightHolder[t] == self), t => t, -1)
       local free = first(stock, t => (flashlightHolder[t] < 0), t => t, -1)
       when channel(each, flashlight) >= 1 and (held >= 0 or free >= 0)
       mode: Edge
-      forEach: $players
       if held >= 0 {
         flashlightHolder[held] = -1
       }

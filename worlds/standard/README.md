@@ -73,7 +73,7 @@ shares, whatever machine or world draws it: one alphabet with its glyphs and the
 compile-time functions that lay text out in a device's box. It is a library of
 `let`s and functions a cartridge imports by relative path; a world's own
 questions, clues, critters and places stand beside its games (the debug world's
-are `../debug/learning/`). The [Field Notes design](../../docs/game/edutainment/README.md)
+are `../debug/learning/`). The Field Notes design
 holds the contract.
 
 [timers.puck](timers.puck) is state that runs out or comes round on its own:
@@ -169,7 +169,7 @@ names (the camera program's `cut` op), narrowing the view a step at a time, with
 every surface it shows wearing the lens's own look (`lensSight`, the program's
 `shade`). Its lab is `../debug/labs/lens.puck`.
 [construction.puck](construction.puck) is building in play: `socket(...)` and
-`lattice(...)` author where a creation takes another, a creation with a plug
+`mountLattice(...)` author where a creation takes another, a creation with a plug
 socket is a module a seat can hold, `buildPlate(...)` lays a lattice plate,
 `blockKit()` adds a tile, a post and a panel that stack by their sockets,
 `diggable(...)` with `digBrushes` lets a creation take cut and fill strokes on a
@@ -184,8 +184,7 @@ group sees and a placed mark kept in the character's `marks` crossing pool
 group reads (`audience: "public"` lets everyone), and `companionMarks(owner)`
 flies the companion to the group's pings. The debug world expands both in
 `../debug/targeting.puck`.
-[time-field.puck](time-field.puck) is the time dilation field
-([the rulings](../../docs/decisions/play.md#time-dilation-fields)): `timeFields(casters, targets)`
+[time-field.puck](time-field.puck) is the time dilation field: `timeFields(casters, targets)`
 gives each caster a personal field cast with T (or the pad's West under the left
 trigger) that stands where it was cast and slows the local time of every target it
 covers, and `timeFieldShells(casters)` draws each field as a glass shell under a
@@ -265,7 +264,7 @@ each posting an action to that terminal's mailbox for the world's rules, which
 treat it as a press on the screen. Its state is the terminal's, so the screen
 shows it to everyone looking, and the world's screen creation draws it with a
 terminal mode its placement responds with
-([in-world consoles](../../docs/decisions/play.md#in-world-consoles)). The debug world's gallery displays are the worked desk view ([`../debug/gallery.md`](../gallery/README.md#display-consoles)),
+(in-world consoles). The debug world's gallery displays are the worked desk view ([`../debug/gallery.md`](../gallery/README.md#display-consoles)),
 and its toybox cabinets and television sets, its rental handhelds and its
 desktop monitor the worked full views.
 
@@ -307,7 +306,7 @@ World settings (light, air, floor, gravity, bodies, spawn points) are never a pl
 - `climbAction` takes a holdable wall by walking or falling into it, spends `stamina` while moving on the face, leaps
   on the jump channel, lets go on the context button (`interact`, which also leaves a terminal), climbs faster while
   `run` is held, as it walks and flies faster, swings round outside corners and mantles over the top; it restores
-  stamina on the ground and fall rows through `restore` ([play decisions](../../docs/decisions/play.md)).
+  stamina on the ground and fall rows through `restore`.
 - `jetpackAction` is flight mode on the `flight` press: thrust, hover and boost, spending `flightFuel`.
 - `lockAction` and `strafeAction` name what the lock-on context (`lockon.puck`'s `lockOn`) runs: its rules keep the
   `lockOn` row, and the walk program faces a locked body at its target through the `faceAt` counters (`motion.puck`).
@@ -835,7 +834,7 @@ the camera never changes which push climbs.
 in a kit action to specify its travel, signed yaw and duration with a smooth
 start and end. [Timed moves](../../docs/reference/physics.md#the-motion-program-core-motion)
 
-The standard's controls are a minimal base ([the decision](../../docs/decisions/input-channels.md#the-standards-controls-are-a-minimal-base)):
+The standard's controls are a minimal base:
 the keyboard binds the console key, WASD, Left Shift and Space, the pad binds its neutral page, and every page held on a
 trigger or shoulder is defined and empty. Its pages' plates are therefore empty beyond the resting page's.
 
@@ -868,8 +867,7 @@ Without a seat preference, the authored `LayoutCell` and `ModelCell` still
 select the world design, with `single` displaying one bank and any other
 model displaying every bank placed by the selected layout.
 
-A context overlay replaces only what it declares
-([decision](../../docs/decisions/input-channels.md#an-overlay-replaces-only-what-it-declares)).
+A context overlay replaces only what it declares.
 Sitting at a board (the `tabletop` overlay, `contexts/tabletop.puck`)
 makes its Board page replace page 1, the resting page. Every page and chord
 command the overlay does not declare stays the player's: the triggers still open
@@ -904,4 +902,4 @@ To replace a keyed list, begin it with `{ $replace: true }`; to remove a row,
 declare its id with `$drop: true`. Imports that disagree on the same field need
 an explicit override in the importing document. An author can also import only
 `controls` or `skin`, or omit this package and author a complete replacement.
-See [document composition](../../docs/authoring/README.md#using-a-module-more-than-once).
+See document composition.

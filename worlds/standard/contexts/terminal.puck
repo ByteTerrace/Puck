@@ -75,7 +75,7 @@ let terminalLimit = 64
 // takes the terminal away; `channels` what the engaged seat may press beyond the world's globals.
 function terminalFamily(suspendedBy = [], channels = ["cancel"]) = {
   name: "terminal"
-  selector { kind: BodyState, name: "terminal" }
+  selector { name: "terminal", kind: BodyState }
   default: "free"
   states [
     { name: "free", ranges [{ minimum: 0, maximum: 0 }], channels [] }
@@ -170,8 +170,8 @@ function pointerCapture(tapSources = ["mouse.button1"], restingPage = "base", sc
           inherits: restingPage
           label: "Pointer"
           entries [
-            { channel: "tap", id: "tap", label: "Tap", scale: 1, sources: tapSources }
-            { channel: "scroll", id: "scroll", label: "Scroll", scale: 1, sources: scrollSources }
+            { id: "tap", channel: "tap", label: "Tap", scale: 1, sources: tapSources }
+            { id: "scroll", channel: "scroll", label: "Scroll", scale: 1, sources: scrollSources }
           ]
         }
       }
@@ -420,15 +420,15 @@ template terminalPlay(
               label: "Terminal"
               entries: concat(
                 [
-                  { channel: "tap", id: "tap", label: "Tap", scale: 1, sources: tapSources }
-                  { channel: "scroll", id: "scroll", label: "Scroll", scale: 1, sources: scrollSources }
-                  { channel: "interact", id: "interact", label: "Leave", scale: 1, sources: leaveSources }
-                  { channel: "cancel", id: "cancel", label: "Back", scale: 1, sources: backSources }
+                  { id: "tap", channel: "tap", label: "Tap", scale: 1, sources: tapSources }
+                  { id: "scroll", channel: "scroll", label: "Scroll", scale: 1, sources: scrollSources }
+                  { id: "interact", channel: "interact", label: "Leave", scale: 1, sources: leaveSources }
+                  { id: "cancel", channel: "cancel", label: "Back", scale: 1, sources: backSources }
                 ],
                 ((console != null) ? [
                   {
-                    channel: "terminalConsole"
                     id: "terminalConsole"
+                    channel: "terminalConsole"
                     label: "Console"
                     scale: 1
                     sources: consoleSources

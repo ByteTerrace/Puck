@@ -55,10 +55,10 @@ pieceKit(name: "marble", collider: sphere(radius: 0.4), mass: 4)
 
 looks [
   {
-    motion { cues [], replayFrames: false, secondsPerFrame: 0 }
     name: "marble"
     scale: 1
     source: creation(prototypeId: marble)
+    motion { cues [], replayFrames: false, secondsPerFrame: 0 }
   }
 ]
 
@@ -84,8 +84,8 @@ prototypes {
   prototype "marble" {
     document {
       name: "marble"
-      palette [{ color: "#E9E2D0", roughness: 0.25, specular: 0.5 }]
       schema: "puck.creation.v2"
+      palette [{ color: "#E9E2D0", roughness: 0.25, specular: 0.5 }]
       shape Sphere "ball" {
         material: 0
         position [0, 0, 0]

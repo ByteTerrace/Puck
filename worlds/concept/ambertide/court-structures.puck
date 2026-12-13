@@ -231,12 +231,12 @@ let span = squareRoot(dot(run, run)) in
 template tideStructureRods(label, runs, r, material, group, parent) {
   for (run, i) in runs {
     shape Box $"{label}-{i}" {
+      group: group
+      parent: parent
       material: material
       position: run.position
       rotation: run.rotation
       scale [r, run.half, r]
-      group: group
-      parent: parent
     }
   }
 }
@@ -244,6 +244,8 @@ template tideStructureRods(label, runs, r, material, group, parent) {
 let tideStructureUpright = compose(rotate([0, 1, 0], 22.5), rotate([1, 0, 0], -90))
 template tideStructurePost(label, foot, radius, height, material, group, parent, domain = []) {
   shape Prism label {
+    group: group
+    parent: parent
     material: material
     position: foot + [0, height / 2, 0]
     rotation: tideStructureUpright
@@ -253,8 +255,6 @@ template tideStructurePost(label, foot, radius, height, material, group, parent,
       sides: 8
     }
     domain: domain
-    group: group
-    parent: parent
   }
 }
 // A flat ring `outer` and `inner` metres in radius, as a Path profile fitted to a square `outer` metres half wide: a
@@ -356,24 +356,24 @@ template tideStructureMast(label, foot, height, bottom, top, bays, bar, material
   let reach = (bottom + top) / 2
   let mastFace = tideStructureMastFace(slant, bottom, top, bays, bar, fit)
   shape Prism $"{label}-face-z" {
+    group: group
+    parent: parent
     material: material
     position: foot + [0, height / 2, reach]
     rotation: rotate([1, 0, 0], (0 - tilt) * 1rad)
     scale [fit, fit, bar * 0.8]
     profile: mastFace
     domain [tideStructureMirrorZ(foot[2])]
-    group: group
-    parent: parent
   }
   shape Prism $"{label}-face-x" {
+    group: group
+    parent: parent
     material: material
     position: foot + [reach, height / 2, 0]
     rotation: compose(rotate([0, 1, 0], 90), rotate([1, 0, 0], (0 - tilt) * 1rad))
     scale [fit, fit, bar * 0.8]
     profile: tideStructureMastFace(slant, bottom, top, bays, bar, fit)
     domain [tideStructureMirrorX(foot[0])]
-    group: group
-    parent: parent
   }
 }
 
@@ -421,25 +421,25 @@ let fit = (maximum(map(flat, p => maximum(abs(p[0]), abs(p[1])))) * 1.04) + 0.02
 template tideStructureCanvasSheet(label, corners, sag, material, group, parent, domain = []) {
   let sail = tideStructureSail(corners, sag, 0.05)
   shape Prism label {
+    group: group
+    parent: parent
     material: material
     position: sail.position
     rotation: sail.rotation
     scale: sail.scale
     profile: sail.profile
     domain: domain
-    group: group
-    parent: parent
   }
 }
 
 // A sodium lamp at `at`: a glowing bulb under a copper hood.
 template tideStructureLampAt(label, at, size, group, parent) {
   shape Sphere $"{label}-bulb" {
+    group: group
+    parent: parent
     material: tideStructureLamp
     position: at
     scale [size, size, size]
-    group: group
-    parent: parent
   }
   tideStructurePost(
     $"{label}-hood",
@@ -567,48 +567,48 @@ template tideStructureKeep() {
   )
   tideStructurePost("keep-crust", [0, 0, 0], 0.25, 0.24, tideStructureCrust, 10, null, domain: [tideStructureKeepPiles])
   shape Prism "keep-truss-z" {
+    group: 10
     material: tideStructureTar
     position [0, 1.05, 2.2]
     scale [2.32, 2.32, 0.06]
     profile: tideStructureBrace(4.4, 1.2, 4, 0.06)
     domain [tideStructureMirrorZ()]
-    group: 10
   }
   shape Prism "keep-truss-x" {
+    group: 10
     material: tideStructureTar
     position [2.2, 1.05, 0]
     rotation: rotate([0, 1, 0], 90)
     scale [2.32, 2.32, 0.06]
     profile: tideStructureBrace(4.4, 1.2, 4, 0.06)
     domain [tideStructureMirrorX()]
-    group: 10
   }
   shape Box "keep-deck" {
+    group: 10
     material: tideStructureTarDeep
     position [0, 2.05, 0]
     scale [2.75, 0.1, 2.75]
-    group: 10
   }
   shape Box "keep-deck-edge" {
+    group: 10
     material: tideStructureSaffron
     position [0, 2.03, 0]
     scale [2.8, 0.05, 2.8]
-    group: 10
   }
   // The ladder bakes on its own: its thin folded rails and rungs would ask the whole base's bake for their spacing.
   shape Box "keep-ladder-rail" {
+    group: 11
     material: tideStructureTar
     position [-0.92, 1.1, -2.9]
     scale [0.05, 1.1, 0.05]
     domain [tideStructureMirrorX(-1.2)]
-    group: 11
   }
   shape Box "keep-ladder-rung" {
+    group: 11
     material: tideStructureSaffron
     position [-1.2, 0.35, -2.9]
     scale [0.26, 0.045, 0.045]
     domain [repeat(spacing: [1, 0.36, 1], start: [0, 0, 0], stop: [0, 4, 0], origin: [-1.2, 0.35, -2.9])]
-    group: 11
   }
   // The lamp, like every small fitting here, bakes in its own small group, so it asks only its own bake for its fine
   // spacing rather than the whole base's.
@@ -617,53 +617,53 @@ template tideStructureKeep() {
 
   // The chart house: tarred walls on corner posts, a band of lit windows round it and a saffron shed roof.
   shape Box "keep-house" {
+    group: 1
     material: tideStructureTar
     position [-0.85, 3.35, -0.7]
     scale [1.55, 1.2, 1.4]
-    group: 1
     piece {
       layer: 3
     }
   }
   shape Box "keep-house-band" {
+    group: 1
+    parent: "keep-house"
     material: tideStructureWindow
     position [-0.85, 3.8, -0.7]
     scale [1.6, 0.2, 1.45]
-    group: 1
-    parent: "keep-house"
   }
   shape Box "keep-house-post" {
+    group: 1
+    parent: "keep-house"
     material: tideStructureTarDeep
     position [0.72, 3.35, 0.72]
     scale [0.1, 1.2, 0.1]
     domain [tideStructureMirrorX(-0.85), tideStructureMirrorZ(-0.7)]
-    group: 1
-    parent: "keep-house"
   }
   shape Box "keep-house-door" {
+    group: 1
+    parent: "keep-house"
     material: tideStructureSaffron
     position [0.72, 2.85, -1.1]
     scale [0.06, 0.68, 0.38]
-    group: 1
-    parent: "keep-house"
   }
   shape Box "keep-roof" {
+    group: 1
+    parent: "keep-house"
     material: tideStructureSaffron
     position [-0.85, 4.55, -0.7]
     rotation: rotate([1, 0, 0], 6)
     scale [1.8, 0.08, 1.67]
-    group: 1
-    parent: "keep-house"
   }
   tideStructurePost("keep-stack", [-1.9, 4.45, 0.2], 0.11, 1.1, tideStructureCopper, 13, "keep-house")
   tideStructurePost("keep-stack-cap", [-1.9, 5.55, 0.2], 0.21, 0.1, tideStructureVerdigris, 13, "keep-house")
 
   // The survey mast, its crow's nest and its guy lines.
   shape Box "keep-mast-foot" {
+    group: 2
     material: tideStructureTar
     position: tideStructureKeepMastFoot + [0, 0.06, 0]
     scale [0.75, 0.06, 0.75]
-    group: 2
     piece {
       layer: 2
     }
@@ -683,7 +683,8 @@ template tideStructureKeep() {
   tideStructurePost("keep-nest", [1.35, 8.3, 1.35], 0.75, 0.14, tideStructureTarDeep, 2, "keep-mast-foot")
   tideStructurePost("keep-nest-wall", [1.35, 8.44, 1.35], 0.75, 0.4, tideStructureSaffron, 2, "keep-mast-foot")
   shape Prism "keep-nest-well" {
-    blend: Subtraction
+    group: 2
+    parent: "keep-mast-foot"
     material: tideStructureRecess
     position [1.35, 8.75, 1.35]
     rotation: tideStructureUpright
@@ -692,18 +693,17 @@ template tideStructureKeep() {
       kind: "Polygon"
       sides: 8
     }
-    group: 2
-    parent: "keep-mast-foot"
+    blend: Subtraction
   }
   // The guy lines bake on their own: thin and long, they would ask the mast's whole bake for their fine spacing.
   tideStructureRods("keep-guy", tideStructureKeepGuys, 0.04, tideStructureTar, 6, "keep-mast-foot")
 
   // The sail, from its pole at the deck's front corner up to the mast.
   shape Box "keep-sail-pole" {
+    group: 3
     material: tideStructureTar
     position [2.45, 2.95, -2.45]
     scale [0.07, 0.8, 0.07]
-    group: 3
     piece {
       layer: 1
     }
@@ -719,6 +719,8 @@ template tideStructureKeep() {
 
   // The daymarks: two saffron diamonds crossed through the mast, each with a tar heart.
   shape Prism "keep-daymark" {
+    group: 4
+    parent: "keep-mast-foot"
     material: tideStructureSaffron
     position [1.35, 6.4, 1.35]
     scale [0.75, 0.95, 0.06]
@@ -726,8 +728,6 @@ template tideStructureKeep() {
       kind: "Polygon"
       sides: 4
     }
-    group: 4
-    parent: "keep-mast-foot"
     piece {
       layer: 0
       lane: tideStructureHurtLane
@@ -735,6 +735,8 @@ template tideStructureKeep() {
     }
   }
   shape Prism "keep-daymark-cross" {
+    group: 4
+    parent: "keep-daymark"
     material: tideStructureSaffron
     position [1.35, 6.4, 1.35]
     rotation: rotate([0, 1, 0], 90)
@@ -743,10 +745,10 @@ template tideStructureKeep() {
       kind: "Polygon"
       sides: 4
     }
-    group: 4
-    parent: "keep-daymark"
   }
   shape Prism "keep-daymark-heart" {
+    group: 4
+    parent: "keep-daymark"
     material: tideStructureTar
     position [1.35, 6.4, 1.35]
     scale [0.32, 0.4, 0.1]
@@ -754,10 +756,10 @@ template tideStructureKeep() {
       kind: "Polygon"
       sides: 4
     }
-    group: 4
-    parent: "keep-daymark"
   }
   shape Prism "keep-daymark-heart-cross" {
+    group: 4
+    parent: "keep-daymark"
     material: tideStructureTar
     position [1.35, 6.4, 1.35]
     rotation: rotate([0, 1, 0], 90)
@@ -766,12 +768,12 @@ template tideStructureKeep() {
       kind: "Polygon"
       sides: 4
     }
-    group: 4
-    parent: "keep-daymark"
   }
 
   // The sighting arm at the mast's tip, turning on the clock, and the lamp above it.
   shape Prism "keep-sight-hub" {
+    group: 5
+    parent: "keep-mast-foot"
     material: tideStructureVerdigris
     position: tideStructureKeepTop + [0, 0.1, 0]
     rotation: tideStructureUpright
@@ -780,8 +782,6 @@ template tideStructureKeep() {
       kind: "Polygon"
       sides: 8
     }
-    group: 5
-    parent: "keep-mast-foot"
     piece {
       layer: 0
       lane: tideStructureHurtLane
@@ -790,13 +790,15 @@ template tideStructureKeep() {
     swings [swing("sight", [0, 1, 0], 1, tideStructureKeepTop) with { wave: "linear" }]
   }
   shape Box "keep-sight-arm" {
+    group: 5
+    parent: "keep-sight-hub"
     material: tideStructureSaffron
     position: tideStructureKeepTop + [0, 0.12, 0]
     scale [1.3, 0.07, 0.08]
-    group: 5
-    parent: "keep-sight-hub"
   }
   shape Prism "keep-sight-disc" {
+    group: 5
+    parent: "keep-sight-hub"
     material: tideStructureCopper
     position: tideStructureKeepTop + [1.3, 0.12, 0]
     rotation: compose(rotate([0, 1, 0], 90), rotate([0, 0, 1], 22.5))
@@ -806,8 +808,6 @@ template tideStructureKeep() {
       sides: 8
     }
     domain [tideStructureMirrorX(tideStructureKeepTop[0])]
-    group: 5
-    parent: "keep-sight-hub"
   }
   tideStructureLampAt("keep-beacon", tideStructureKeepTop + [0, 0.42, 0], 0.15, 5, "keep-sight-hub")
 
@@ -832,49 +832,49 @@ let tideStructureMillTowerFoot = [1.15, 0.12, 1.25]
 template tideStructureMill() {
   drivers [
     { name: "wheel", signal: "time", cadence: 0.6 }
-    { name: "charge", signal: "state.tideLoad.$body", cadence: pi / 2, when ["always"], range [0, 1] }
+    { name: "charge", signal: "state.tideLoad.$body", cadence: pi / 2, range [0, 1], when ["always"] }
   ]
 
   // The trough, the trestles and the shaft, which stay where they are.
   shape Box "mill-trough" {
+    group: 10
     material: tideStructureTarDeep
     position [-0.55, 0.05, 0]
     scale [0.62, 0.05, 1.95]
-    group: 10
   }
   shape Box "mill-brine" {
+    group: 10
     material: tideStructureBrine
     position [-0.55, 0.13, 0]
     scale [0.5, 0.06, 1.95]
-    group: 10
   }
   shape Box "mill-trough-wall" {
+    group: 10
     material: tideStructureTar
     position [0.0, 0.2, 0]
     scale [0.07, 0.2, 1.95]
     domain [tideStructureMirrorX(-0.55)]
-    group: 10
   }
   shape Box "mill-trestle" {
+    group: 10
     material: tideStructureTar
     position: tideStructureRun([0.07, 0, 0.92], [0.07, 1.6, 0.02]).position
     rotation: tideStructureRun([0.07, 0, 0.92], [0.07, 1.6, 0.02]).rotation
     scale [0.08, tideStructureRun([0.07, 0, 0.92], [0.07, 1.6, 0.02]).half, 0.08]
     domain [tideStructureMirrorX(-0.55), tideStructureMirrorZ()]
-    group: 10
   }
   shape Box "mill-bearing" {
+    group: 10
     material: tideStructureCopper
     position [0.07, 1.55, 0]
     scale [0.1, 0.14, 0.14]
     domain [tideStructureMirrorX(-0.55)]
-    group: 10
   }
   shape Box "mill-shaft" {
+    group: 10
     material: tideStructureIron
     position [0.1, 1.55, 0]
     scale [0.65, 0.07, 0.07]
-    group: 10
   }
   tideStructurePost(
     "mill-hood-post",
@@ -892,43 +892,43 @@ template tideStructureMill() {
 
   // The gearhouse.
   shape Box "mill-house" {
+    group: 1
     material: tideStructureTar
     position [1.05, 1.1, -0.35]
     scale [0.75, 1.1, 0.85]
-    group: 1
     piece {
       layer: 2
     }
   }
   shape Box "mill-house-roof" {
+    group: 1
+    parent: "mill-house"
     material: tideStructureSaffron
     position [1.05, 2.25, -0.35]
     rotation: rotate([1, 0, 0], 8)
     scale [0.86, 0.06, 0.96]
-    group: 1
-    parent: "mill-house"
   }
   shape Box "mill-house-door" {
+    group: 1
+    parent: "mill-house"
     material: tideStructureSaffron
     position [1.05, 0.65, -1.21]
     scale [0.32, 0.62, 0.03]
-    group: 1
-    parent: "mill-house"
   }
   shape Box "mill-house-slit" {
+    group: 1
+    parent: "mill-house"
     material: tideStructureWindow
     position [1.05, 1.62, -1.205]
     scale [0.5, 0.06, 0.02]
-    group: 1
-    parent: "mill-house"
   }
 
   // The store tower, its sheave, its rope and its lamp.
   shape Box "mill-tower-foot" {
+    group: 2
     material: tideStructureTar
     position: tideStructureMillTowerFoot + [0, -0.06, 0]
     scale [0.56, 0.06, 0.56]
-    group: 2
     piece {
       layer: 2
     }
@@ -946,13 +946,15 @@ template tideStructureMill() {
     parent: "mill-tower-foot"
   )
   shape Box "mill-tower-head" {
+    group: 2
+    parent: "mill-tower-foot"
     material: tideStructureTar
     position: tideStructureMillTowerFoot + [0, 5.24, 0]
     scale [0.42, 0.06, 0.42]
-    group: 2
-    parent: "mill-tower-foot"
   }
   shape Prism "mill-sheave" {
+    group: 2
+    parent: "mill-tower-foot"
     material: tideStructureCopper
     position: tideStructureMillTowerFoot + [0, 5.6, 0]
     rotation: compose(rotate([0, 1, 0], 90), rotate([0, 0, 1], 22.5))
@@ -961,16 +963,14 @@ template tideStructureMill() {
       kind: "Polygon"
       sides: 8
     }
-    group: 2
-    parent: "mill-tower-foot"
   }
   // The ropes bake on their own, as the keep's guy lines do.
   shape Box "mill-rope" {
+    group: 6
+    parent: "mill-tower-foot"
     material: tideStructureTar
     position: tideStructureMillTowerFoot + [0, 2.95, 0.32]
     scale [0.035, 2.65, 0.035]
-    group: 6
-    parent: "mill-tower-foot"
   }
   tideStructureRods(
     "mill-drive-rope",
@@ -981,11 +981,11 @@ template tideStructureMill() {
     "mill-tower-foot"
   )
   shape Sphere "mill-charge-lamp" {
+    group: 2
+    parent: "mill-tower-foot"
     material: tideStructureCharge
     position: tideStructureMillTowerFoot + [0, 6.05, 0]
     scale [0.17, 0.17, 0.17]
-    group: 2
-    parent: "mill-tower-foot"
   }
   tideStructurePost(
     "mill-charge-hood",
@@ -998,24 +998,25 @@ template tideStructureMill() {
   )
   // The counterweight, at the top of its travel when the store is full.
   shape Box "mill-weight" {
+    group: 3
+    parent: "mill-tower-foot"
     material: tideStructureSaffron
     position: tideStructureMillTowerFoot + [0, 4.5, 0]
     scale [0.25, 0.4, 0.25]
     chamfer: 0.03
-    group: 3
-    parent: "mill-tower-foot"
     slides [{ driver: "charge", axis [0, 1, 0], amplitude: 3.6, phase: 0 - (pi / 2) }]
   }
   shape Box "mill-weight-band" {
+    group: 3
+    parent: "mill-weight"
     material: tideStructureTar
     position: tideStructureMillTowerFoot + [0, 4.5, 0]
     scale [0.26, 0.06, 0.26]
-    group: 3
-    parent: "mill-weight"
   }
 
   // The wheel.
   shape Prism "mill-hub" {
+    group: 4
     material: tideStructureVerdigris
     position: tideStructureMillAxle
     rotation: compose(rotate([0, 1, 0], 90), rotate([0, 0, 1], 22.5))
@@ -1024,49 +1025,45 @@ template tideStructureMill() {
       kind: "Polygon"
       sides: 8
     }
-    group: 4
     piece {
       layer: 1
     }
     swings [swing("wheel", [-1, 0, 0], 1, tideStructureMillAxle) with { wave: "linear" }]
   }
   shape Prism "mill-rim" {
+    group: 4
+    parent: "mill-hub"
     material: tideStructureTar
     position: tideStructureMillAxle + [0.45, 0, 0]
     rotation: rotate([0, 1, 0], 90)
     scale [1.45 / 0.98, 1.45 / 0.98, 0.07]
     profile: tideStructureRing(1.45, 1.28)
     domain [tideStructureMirrorX(-0.55)]
-    group: 4
-    parent: "mill-hub"
   }
   shape Box "mill-spoke" {
+    group: 4
+    parent: "mill-hub"
     material: tideStructureTar
     position: tideStructureMillAxle + [0.45, 0.7, 0]
     scale [0.06, 0.62, 0.07]
     domain [tideStructureMirrorX(-0.55), polar(count: 6, axis: X, origin: tideStructureMillAxle)]
-    group: 4
-    parent: "mill-hub"
   }
   shape Box "mill-paddle" {
+    group: 4
+    parent: "mill-hub"
     material: tideStructureSaffron
     position: tideStructureMillAxle + [0, 1.18, 0]
     scale [0.5, 0.26, 0.05]
     domain [polar(count: 12, axis: X, origin: tideStructureMillAxle)]
-    group: 4
-    parent: "mill-hub"
   }
 
   // The canvas hood over the wheel: an arc of canvas from post to post.
   shape Prism "mill-hood" {
+    group: 5
     material: tideStructureCanvas
     position: tideStructureMillAxle
     rotation: rotate([0, 1, 0], 90)
     scale [1.85, 1.85, 0.66]
-    group: 5
-    piece {
-      layer: 0
-    }
     profile {
       kind: "Path"
       cornerRadius: 0
@@ -1083,6 +1080,9 @@ template tideStructureMill() {
           }
         ]
       }
+    }
+    piece {
+      layer: 0
     }
   }
 
@@ -1116,34 +1116,34 @@ template tideStructureDepotPan(k) {
   let pan = tideStructureDepotPans[k]
   let at = [pan.x, pan.top - 0.16, tideStructureDepotPanZ]
   shape Box $"depot-pan-{k}" {
+    group: (k == 0) ? 1 : 2
+    parent: (k == 0) ? "depot-kiln" : "depot-rack-0"
     material: tideStructureTar
     position: at
     scale [0.85, 0.16, 0.8]
-    group: (k == 0) ? 1 : 2
-    parent: (k == 0) ? "depot-kiln" : "depot-rack-0"
   }
   shape Box $"depot-pan-well-{k}" {
-    blend: Subtraction
+    group: (k == 0) ? 1 : 2
+    parent: $"depot-pan-{k}"
     material: tideStructureRecess
     position: at + [0, 0.12, 0]
     scale [0.74, 0.12, 0.69]
-    group: (k == 0) ? 1 : 2
-    parent: $"depot-pan-{k}"
+    blend: Subtraction
   }
   shape Box $"depot-pan-rim-{k}" {
+    group: (k == 0) ? 1 : 2
+    parent: $"depot-pan-{k}"
     material: tideStructureSaffron
     position: at + [0, 0.1, -0.82]
     scale [0.87, 0.06, 0.05]
-    group: (k == 0) ? 1 : 2
-    parent: $"depot-pan-{k}"
   }
   // The molten amber, at its full height; the stock's third for this pan lifts it out of the pan's floor.
   shape Box $"depot-molten-{k}" {
+    group: 9 + k
+    parent: $"depot-pan-{k}"
     material: tideStructureMolten
     position: at + [0, 0.08, 0]
     scale [0.74, 0.04, 0.69]
-    group: 9 + k
-    parent: $"depot-pan-{k}"
     slides [{ driver: $"stock-{k}", axis [0, 1, 0], amplitude: 0.3, phase: 0 - (pi / 2) }]
   }
 }
@@ -1154,17 +1154,17 @@ template tideStructureDepot() {
       name: "belt"
       signal: "time"
       cadence: 2.2
-      when ["state.tideWork.$body"]
       blendInSeconds: 0.5
       blendOutSeconds: 1.0
+      when ["state.tideWork.$body"]
     }
     for k in range(0, 3) {
       {
         name: $"stock-{k}"
         signal: "state.tideLoad.$body"
         cadence: pi / 2
-        when ["always"]
         range [k / 3, (k + 1) / 3]
+        when ["always"]
       }
     }
   ]
@@ -1175,27 +1175,27 @@ template tideStructureDepot() {
 
   // The kiln, its fire mouth and the first pan on it.
   shape Box "depot-kiln" {
+    group: 1
     material: tideStructureTar
     position [1.9, 1.43, tideStructureDepotPanZ]
     scale [0.8, 1.43, 0.78]
-    group: 1
     piece {
       layer: 3
     }
   }
   shape Box "depot-kiln-mouth" {
+    group: 1
+    parent: "depot-kiln"
     material: tideStructureMolten
     position [1.9, 0.6, tideStructureDepotPanZ - 0.78]
     scale [0.36, 0.26, 0.02]
-    group: 1
-    parent: "depot-kiln"
   }
   shape Box "depot-kiln-band" {
+    group: 1
+    parent: "depot-kiln"
     material: tideStructureSaffron
     position [1.9, 1.25, tideStructureDepotPanZ]
     scale [0.82, 0.08, 0.8]
-    group: 1
-    parent: "depot-kiln"
   }
   tideStructureDepotPan(0)
 
@@ -1204,6 +1204,8 @@ template tideStructureDepot() {
     let rackAt = [rack.x - 0.65, 0, tideStructureDepotPanZ - 0.6]
     let rackRepeat = repeat(spacing: [1.3, 1, 1.2], start: [0, 0, 0], stop: [1, 0, 1], origin: rackAt)
     shape Prism $"depot-rack-{r}" {
+      group: 2
+      parent: (r == 0) ? null : "depot-rack-0"
       material: tideStructureTar
       position: rackAt + [0, rack.height / 2, 0]
       rotation: tideStructureUpright
@@ -1212,10 +1214,8 @@ template tideStructureDepot() {
         kind: "Polygon"
         sides: 8
       }
-      domain [rackRepeat]
-      group: 2
-      parent: (r == 0) ? null : "depot-rack-0"
       piece: (r == 0) ? { layer: 2 } : null
+      domain [rackRepeat]
     }
     tideStructurePost(
       $"depot-rack-crust-{r}",
@@ -1233,39 +1233,39 @@ template tideStructureDepot() {
   // The chutes the molten amber runs down from pan to pan.
   for k in range(0, 2) {
     shape Box $"depot-chute-{k}" {
+      group: 2
+      parent: "depot-rack-0"
       material: tideStructureCopper
       position [tideStructureDepotPans[k].x - 0.95, tideStructureDepotPans[k].top - 0.32, tideStructureDepotPanZ + 0.3]
       rotation: rotate([0, 0, 1], 0 - 28)
       scale [0.28, 0.035, 0.09]
-      group: 2
-      parent: "depot-rack-0"
     }
   }
 
   // The intake hopper and the amber heaped in it.
   shape Box "depot-hopper" {
+    group: 3
     material: tideStructureSaffron
     position [-2.2, 0.75, -1.25]
     scale [0.62, 0.32, 0.55]
-    group: 3
     piece {
       layer: 2
     }
   }
   shape Box "depot-hopper-well" {
-    blend: Subtraction
+    group: 3
+    parent: "depot-hopper"
     material: tideStructureRecess
     position [-2.2, 0.98, -1.25]
     scale [0.52, 0.22, 0.45]
-    group: 3
-    parent: "depot-hopper"
+    blend: Subtraction
   }
   shape Ellipsoid "depot-hopper-heap" {
+    group: 3
+    parent: "depot-hopper"
     material: tideStructureIngot
     position [-2.2, 0.82, -1.25]
     scale [0.45, 0.16, 0.4]
-    group: 3
-    parent: "depot-hopper"
   }
   tideStructurePost(
     "depot-hopper-legs",
@@ -1283,22 +1283,22 @@ template tideStructureDepot() {
 
   // The bucket boom: its tar beam on two legs, its belt and the buckets that ride it.
   shape Box "depot-boom" {
+    group: 4
     material: tideStructureTar
     position: tideStructureDepotBoom.position
     rotation: tideStructureLay(tideStructureDepotBoom.d)
     scale [0.24, tideStructureDepotBoom.half, 0.07]
-    group: 4
     piece {
       layer: 1
     }
   }
   shape Box "depot-belt" {
+    group: 4
+    parent: "depot-boom"
     material: tideStructureIron
     position: tideStructureDepotBoom.position + rotatePoint(tideStructureLay(tideStructureDepotBoom.d), [0, 0, 0.08])
     rotation: tideStructureLay(tideStructureDepotBoom.d)
     scale [0.18, tideStructureDepotBoom.half, 0.03]
-    group: 4
-    parent: "depot-boom"
   }
   tideStructureRods(
     "depot-boom-leg",
@@ -1315,6 +1315,8 @@ template tideStructureDepot() {
   // runs up the boom while the depot works.
   for b in range(0, tideStructureDepotBuckets) {
     shape Box $"depot-bucket-{b}" {
+      group: 12
+      parent: (b == 0) ? "depot-boom" : "depot-bucket-0"
       material: tideStructureIngot
       position: tideStructureDepotBoom.position + rotatePoint(
         tideStructureLay(tideStructureDepotBoom.d),
@@ -1322,8 +1324,6 @@ template tideStructureDepot() {
       )
       rotation: tideStructureLay(tideStructureDepotBoom.d)
       scale [0.13, 0.08, 0.06]
-      group: 12
-      parent: (b == 0) ? "depot-boom" : "depot-bucket-0"
       slides: (b == 0) ? [
         {
           driver: "belt"
@@ -1337,6 +1337,8 @@ template tideStructureDepot() {
 
   // The flue.
   shape Prism "depot-flue" {
+    group: 5
+    parent: "depot-kiln"
     material: tideStructureCopper
     position [2.5, 4.0, tideStructureDepotPanZ + 0.55]
     rotation: tideStructureUpright
@@ -1345,8 +1347,6 @@ template tideStructureDepot() {
       kind: "Polygon"
       sides: 8
     }
-    group: 5
-    parent: "depot-kiln"
     piece {
       layer: 0
       lane: tideStructureHurtLane
@@ -1400,122 +1400,122 @@ let tideStructureWorksCraneY = 4.2
 
 template tideStructureWorks() {
   drivers [
-    { name: "gate", signal: "state.tideWork.$body", cadence: pi / 2, when ["always"], range [0, 1] }
+    { name: "gate", signal: "state.tideWork.$body", cadence: pi / 2, range [0, 1], when ["always"] }
     {
       name: "crane"
       signal: "time"
       cadence: 0.5
-      when ["state.tideWork.$body"]
       blendInSeconds: 0.8
       blendOutSeconds: 1.5
+      when ["state.tideWork.$body"]
     }
   ]
 
   // The slip deck and its arrows, which stay where they are.
   shape Box "works-deck" {
+    group: 10
     material: tideStructureTarDeep
     position [0, 0.08, 0]
     scale [2.9, 0.08, 2.9]
-    group: 10
   }
   shape Prism "works-arrow" {
+    group: 10
     material: tideStructureSaffron
     position [0, 0.16, -1.0]
     rotation: rotate([1, 0, 0], -90)
     scale [0.55, 0.35, 0.04]
     taper: 0
     domain [repeat(spacing: [1, 1, 1.1], start: [0, 0, -1], stop: [0, 0, 1], origin: [0, 0, -1.0])]
-    group: 10
   }
 
   // The walls.
   shape Box "works-wall" {
+    group: 1
     material: tideStructureTar
     position [2.3, 1.46, 0.05]
     scale [0.08, 1.3, 2.3]
-    domain [tideStructureMirrorX()]
-    group: 1
     piece {
       layer: 3
     }
+    domain [tideStructureMirrorX()]
   }
   shape Box "works-wall-panel" {
+    group: 1
+    parent: "works-wall"
     material: tideStructureSaffron
     position [2.34, 1.65, 0.05]
     scale [0.06, 0.62, 2.0]
     domain [tideStructureMirrorX()]
-    group: 1
-    parent: "works-wall"
   }
   shape Box "works-back" {
+    group: 1
+    parent: "works-wall"
     material: tideStructureTar
     position [0, 1.96, 2.3]
     scale [2.25, 1.8, 0.08]
-    group: 1
-    parent: "works-wall"
   }
   shape Box "works-post" {
+    group: 1
+    parent: "works-wall"
     material: tideStructureTar
     position [2.3, 2.46, -2.3]
     scale [0.14, 2.3, 0.14]
     domain [tideStructureMirrorX()]
-    group: 1
-    parent: "works-wall"
   }
   shape Box "works-front-beam" {
+    group: 1
+    parent: "works-wall"
     material: tideStructureTar
     position [0, tideStructureWorksFrontY, -2.3]
     scale [2.45, 0.1, 0.1]
-    group: 1
-    parent: "works-wall"
   }
   shape Box "works-gate-guide" {
+    group: 1
+    parent: "works-wall"
     material: tideStructureTar
     position [2.05, 1.9, -2.3]
     scale [0.1, 1.75, 0.13]
     domain [tideStructureMirrorX()]
-    group: 1
-    parent: "works-wall"
   }
   shape Box "works-lintel" {
+    group: 1
+    parent: "works-wall"
     material: tideStructureTar
     position [0, 3.62, -2.3]
     scale [2.15, 0.18, 0.13]
-    group: 1
-    parent: "works-wall"
   }
   // The cradle and the hull half built in it.
   shape Box "works-cradle" {
+    group: 1
+    parent: "works-wall"
     material: tideStructureTar
     position [0, 0.4, 0.4]
     scale [0.12, 0.25, 0.9]
     domain [tideStructureMirrorX(-0.5)]
-    group: 1
-    parent: "works-wall"
   }
   shape Superellipsoid "works-hull" {
+    group: 1
+    parent: "works-wall"
     material: tideStructureSaffron
     position [0, 1.0, 0.4]
     scale [0.75, 0.42, 1.15]
     exponent: 3
-    group: 1
-    parent: "works-wall"
   }
   shape Box "works-hull-open" {
-    blend: Subtraction
+    group: 1
+    parent: "works-wall"
     material: tideStructureRecess
     position [0, 1.38, 0.55]
     scale [0.6, 0.2, 0.85]
-    group: 1
-    parent: "works-wall"
+    blend: Subtraction
   }
 
   // The masts and the stays from their heads to the front posts.
   shape Box "works-mast-feet" {
+    group: 2
     material: tideStructureTar
     position [0, 0.22, 2.3]
     scale [2.85, 0.06, 0.55]
-    group: 2
     piece {
       layer: 2
     }
@@ -1545,11 +1545,11 @@ template tideStructureWorks() {
     parent: "works-mast-feet"
   )
   shape Box "works-back-beam" {
+    group: 2
+    parent: "works-mast-feet"
     material: tideStructureTar
     position [0, tideStructureWorksBeamY, 2.3]
     scale [2.45, 0.14, 0.12]
-    group: 2
-    parent: "works-mast-feet"
   }
   tideStructureLampAt("works-mast-lamp", [-2.3, 8.45, 2.3], 0.16, 2, "works-mast-feet")
   tideStructureRods(
@@ -1566,12 +1566,12 @@ template tideStructureWorks() {
 
   // The roof: two canvas sails, folded into a butterfly about the valley pole between them.
   shape Box "works-roof-pole" {
-    material: tideStructureTar
-    position [0, 5.03, 0]
-    scale [0.07, 0.07, 2.38]
-    rotation: rotate([1, 0, 0], 0 - 15.2)
     group: 3
     parent: "works-wall"
+    material: tideStructureTar
+    position [0, 5.03, 0]
+    rotation: rotate([1, 0, 0], 0 - 15.2)
+    scale [0.07, 0.07, 2.38]
     piece {
       layer: 1
     }
@@ -1588,32 +1588,32 @@ template tideStructureWorks() {
 
   // The gate: shut at rest, sinking into the slip as the works work.
   shape Box "works-gate" {
+    group: 4
+    parent: "works-wall"
     material: tideStructureSaffron
     position [0, 1.86, -2.3]
     scale [1.95, 1.7, 0.06]
-    group: 4
-    parent: "works-wall"
     piece {
       layer: 1
     }
     slides [{ driver: "gate", axis [0, -1, 0], amplitude: 3.5 }]
   }
   shape Box "works-gate-rib" {
+    group: 4
+    parent: "works-gate"
     material: tideStructureTar
     position [0, 1.86, -2.37]
     scale [1.96, 0.05, 0.02]
     domain [repeat(spacing: [1, 0.55, 1], start: [0, -2, 0], stop: [0, 2, 0], origin: [0, 1.86, 0])]
-    group: 4
-    parent: "works-gate"
   }
 
   // The crane: its rail across the bay under the roof, and the trolley, hook and block that run along it.
   shape Box "works-crane-rail" {
+    group: 5
+    parent: "works-wall"
     material: tideStructureTar
     position [0, tideStructureWorksCraneY, 0.4]
     scale [2.2, 0.08, 0.08]
-    group: 5
-    parent: "works-wall"
     piece {
       layer: 0
       lane: tideStructureHurtLane
@@ -1621,26 +1621,26 @@ template tideStructureWorks() {
     }
   }
   shape Box "works-trolley" {
+    group: 6
+    parent: "works-crane-rail"
     material: tideStructureSaffron
     position [0, tideStructureWorksCraneY - 0.16, 0.4]
     scale [0.22, 0.09, 0.16]
-    group: 6
-    parent: "works-crane-rail"
     slides [{ driver: "crane", axis [1, 0, 0], amplitude: 1.4 }]
   }
   shape Box "works-hook-line" {
+    group: 6
+    parent: "works-trolley"
     material: tideStructureTar
     position [0, tideStructureWorksCraneY - 0.75, 0.4]
     scale [0.035, 0.55, 0.035]
-    group: 6
-    parent: "works-trolley"
   }
   shape Box "works-hook" {
+    group: 6
+    parent: "works-trolley"
     material: tideStructureCopper
     position [0, tideStructureWorksCraneY - 1.36, 0.4]
     scale [0.1, 0.07, 0.08]
-    group: 6
-    parent: "works-trolley"
   }
 
   volumes [
@@ -1663,18 +1663,18 @@ let tideStructureSentinelGunY = 2.8
 
 template tideStructureSentinel() {
   drivers [
-    { name: "aim", signal: "state.tideAim.$body", cadence: 1, when ["always"], limit: pi }
-    { name: "recoil", signal: "state.tideWork.$body", cadence: pi / 2, when ["always"], range [0, 1] }
+    { name: "aim", signal: "state.tideAim.$body", cadence: 1, limit: pi, when ["always"] }
+    { name: "recoil", signal: "state.tideWork.$body", cadence: pi / 2, range [0, 1], when ["always"] }
   ]
 
   // The legs, their feet and the braces between them, which stay where they are.
   shape Box "sentinel-leg" {
+    group: 10
     material: tideStructureTar
     position: tideStructureSentinelLeg.position
     rotation: tideStructureSentinelLeg.rotation
     scale [0.085, tideStructureSentinelLeg.half, 0.085]
     domain [polar(count: 3, axis: Y, origin: [0, 0, 0])]
-    group: 10
   }
   tideStructurePost(
     "sentinel-foot",
@@ -1703,6 +1703,7 @@ template tideStructureSentinel() {
 
   // The deck and its saffron rim.
   shape Prism "sentinel-deck" {
+    group: 1
     material: tideStructureTarDeep
     position [0, tideStructureSentinelDeck, 0]
     rotation: tideStructureUpright
@@ -1711,7 +1712,6 @@ template tideStructureSentinel() {
       kind: "Polygon"
       sides: 8
     }
-    group: 1
     piece {
       layer: 2
     }
@@ -1728,6 +1728,8 @@ template tideStructureSentinel() {
 
   // The head on its turntable.
   shape Prism "sentinel-turntable" {
+    group: 2
+    parent: "sentinel-deck"
     material: tideStructureIron
     position [0, tideStructureSentinelDeck + 0.13, 0]
     rotation: tideStructureUpright
@@ -1736,51 +1738,51 @@ template tideStructureSentinel() {
       kind: "Polygon"
       sides: 8
     }
-    group: 2
-    parent: "sentinel-deck"
     piece {
       layer: 1
     }
     swings [swing("aim", [0, 1, 0], 1, [0, 0, 0]) with { wave: "linear" }]
   }
   shape Box "sentinel-housing" {
+    group: 2
+    parent: "sentinel-turntable"
     material: tideStructureTar
     position [0, 2.75, 0.05]
     scale [0.24, 0.22, 0.34]
-    group: 2
-    parent: "sentinel-turntable"
   }
   shape Box "sentinel-shield" {
+    group: 2
+    parent: "sentinel-turntable"
     material: tideStructureSaffron
     position [0, 2.86, -0.36]
     rotation: rotate([1, 0, 0], 0 - 14)
     scale [0.5, 0.34, 0.05]
-    group: 2
-    parent: "sentinel-turntable"
   }
   shape Box "sentinel-ammo" {
+    group: 2
+    parent: "sentinel-turntable"
     material: tideStructureSaffronDeep
     position [0.32, 2.7, 0.22]
     scale [0.1, 0.13, 0.17]
-    group: 2
-    parent: "sentinel-turntable"
   }
   shape Box "sentinel-whip" {
+    group: 2
+    parent: "sentinel-turntable"
     material: tideStructureTar
     position [-0.18, 3.5, 0.3]
     scale [0.03, 0.6, 0.03]
-    group: 2
-    parent: "sentinel-turntable"
   }
   shape Sphere "sentinel-whip-tip" {
+    group: 2
+    parent: "sentinel-turntable"
     material: tideStructureLamp
     position [-0.18, 4.12, 0.3]
     scale [0.06, 0.06, 0.06]
-    group: 2
-    parent: "sentinel-turntable"
   }
   // The gun, recoiling with the work.
   shape Prism "sentinel-gun" {
+    group: 3
+    parent: "sentinel-turntable"
     material: tideStructureIron
     position [0, tideStructureSentinelGunY, -0.55]
     rotation: rotate([0, 0, 1], 22.5)
@@ -1789,11 +1791,11 @@ template tideStructureSentinel() {
       kind: "Polygon"
       sides: 8
     }
-    group: 3
-    parent: "sentinel-turntable"
     slides [{ driver: "recoil", axis [0, 0, 1], amplitude: 0.16 }]
   }
   shape Prism "sentinel-muzzle" {
+    group: 3
+    parent: "sentinel-gun"
     material: tideStructureCopper
     position [0, tideStructureSentinelGunY, -1.18]
     rotation: rotate([0, 0, 1], 22.5)
@@ -1802,18 +1804,18 @@ template tideStructureSentinel() {
       kind: "Polygon"
       sides: 8
     }
-    group: 3
-    parent: "sentinel-gun"
   }
   shape Sphere "sentinel-flash" {
+    group: 3
+    parent: "sentinel-gun"
     material: tideStructureFlash
     position [0, tideStructureSentinelGunY, -1.27]
     scale [0.08, 0.08, 0.08]
-    group: 3
-    parent: "sentinel-gun"
   }
   // The searchlight.
   shape Prism "sentinel-searchlight" {
+    group: 4
+    parent: "sentinel-turntable"
     material: tideStructureCopper
     position [-0.34, 2.95, -0.1]
     rotation: rotate([0, 0, 1], 22.5)
@@ -1822,8 +1824,6 @@ template tideStructureSentinel() {
       kind: "Polygon"
       sides: 8
     }
-    group: 4
-    parent: "sentinel-turntable"
     piece {
       layer: 0
       lane: tideStructureHurtLane
@@ -1831,6 +1831,8 @@ template tideStructureSentinel() {
     }
   }
   shape Prism "sentinel-searchlight-lens" {
+    group: 4
+    parent: "sentinel-searchlight"
     material: tideStructureLamp
     position [-0.34, 2.95, -0.2]
     rotation: rotate([0, 0, 1], 22.5)
@@ -1839,8 +1841,6 @@ template tideStructureSentinel() {
       kind: "Polygon"
       sides: 8
     }
-    group: 4
-    parent: "sentinel-searchlight"
   }
 
   volumes [
@@ -1861,6 +1861,8 @@ template tideStructureSentinel() {
 function tideStructureHexTurn(turn) = compose(rotate([0, 1, 0], 30 + turn), rotate([1, 0, 0], -90))
 template tideStructureHex(label, foot, radius, height, material, group, parent, turn = 0, domain = []) {
   shape Prism label {
+    group: group
+    parent: parent
     material: material
     position: foot + [0, height / 2, 0]
     rotation: tideStructureHexTurn(turn)
@@ -1870,8 +1872,6 @@ template tideStructureHex(label, foot, radius, height, material, group, parent, 
       sides: 6
     }
     domain: domain
-    group: group
-    parent: parent
   }
 }
 // A casemate: a solid hexagonal frustum of cobalt glaze on `foot`, `bottom` and `top` out to its corners at its foot
@@ -1888,7 +1888,8 @@ template tideStructureCasemate(label, foot, bottom, top, height, thick, group, p
   // One cut a face: a polar fold on an intersecting shape cuts nothing, so the six are written out.
   for k in range(0, 6) {
     shape Box $"{label}-cut-{k}" {
-      blend: Intersection
+      group: group
+      parent: parent
       material: plate
       position: foot + rotatePoint(
         rotate([0, 1, 0], turn + (60 * k)),
@@ -1896,8 +1897,7 @@ template tideStructureCasemate(label, foot, bottom, top, height, thick, group, p
       )
       rotation: compose(rotate([0, 1, 0], turn + (60 * k)), rotate([1, 0, 0], tilt * 1rad))
       scale [reach, reach, reach]
-      group: group
-      parent: parent
+      blend: Intersection
     }
   }
   tideStructureHex($"{label}-brow", foot + [0, height, 0], top * 0.92, thick, core, group, parent, turn: turn)
@@ -1937,23 +1937,23 @@ template tideStructureFoeKeep() {
     )
   }
   shape Box "foe-keep-gate" {
+    group: 10
     material: tideStructureSlate
     position [0, 0.6, -2.45]
     scale [0.85, 0.6, 0.35]
-    group: 10
   }
   shape Box "foe-keep-gate-slit" {
+    group: 10
     material: tideStructureSeam
     position [0, 0.72, -2.78]
     scale [0.6, 0.07, 0.04]
-    group: 10
   }
 
   shape Box "foe-keep-root" {
+    group: 1
     material: tideStructureSlateDeep
     position [0, 0.75, 0]
     scale [1.5, 0.5, 1.4]
-    group: 1
     piece {
       layer: 3
     }
@@ -1961,11 +1961,11 @@ template tideStructureFoeKeep() {
   tideStructureCasemate("foe-keep-tier", [0, 0.2, 0], 2.85, 2.2, 1.35, 0.16, 1, "foe-keep-root")
 
   shape Box "foe-keep-upper-root" {
+    group: 2
+    parent: "foe-keep-root"
     material: tideStructureSlateDeep
     position [0, 2.15, 0]
     scale [1.1, 0.4, 1.0]
-    group: 2
-    parent: "foe-keep-root"
     piece {
       layer: 2
     }
@@ -1976,6 +1976,8 @@ template tideStructureFoeKeep() {
   // The crown: its pale steel core with the cyan seam behind the shutters, and the shutters that lift on the clock.
   tideStructureHex("foe-keep-crown", [0, 2.77, 0], 1.05, 0.9, tideStructureIvory, 3, "foe-keep-upper-root")
   shape Prism "foe-keep-crown-seam" {
+    group: 3
+    parent: "foe-keep-crown"
     material: tideStructureSeam
     position [0, 3.2, 0]
     rotation: tideStructureHexTurn(0)
@@ -1984,8 +1986,6 @@ template tideStructureFoeKeep() {
       kind: "Polygon"
       sides: 6
     }
-    group: 3
-    parent: "foe-keep-crown"
     piece {
       layer: 1
     }
@@ -1993,29 +1993,29 @@ template tideStructureFoeKeep() {
   // A fold rides its parent's frame, so the shutters' slide is carried by a plate under the crown's top that they hang
   // from.
   shape Box "foe-keep-shutter-drive" {
+    group: 4
+    parent: "foe-keep-crown-seam"
     material: tideStructureIvory
     position [0, 3.6, 0]
     scale [0.5, 0.06, 0.5]
-    group: 4
-    parent: "foe-keep-crown-seam"
     slides [{ driver: "breathe", axis [0, 1, 0], amplitude: 0.16 }]
   }
   shape Box "foe-keep-shutter" {
+    group: 4
+    parent: "foe-keep-shutter-drive"
     material: tideStructureCobalt
     position [0, 3.2, -0.97]
     scale [0.55, 0.32, 0.1]
     domain [polar(count: 6, axis: Y, origin: [0, 0, 0])]
-    group: 4
-    parent: "foe-keep-shutter-drive"
   }
 
   // The cap and its lens.
   shape Box "foe-keep-cap-root" {
+    group: 5
+    parent: "foe-keep-crown-seam"
     material: tideStructureSlateDeep
     position [0, 3.95, 0]
     scale [0.5, 0.2, 0.5]
-    group: 5
-    parent: "foe-keep-crown-seam"
     piece {
       layer: 0
       lane: tideStructureHurtLane
@@ -2052,38 +2052,38 @@ template tideStructureFoeMill() {
         name: $"charge-{k}"
         signal: "state.tideLoad.$body"
         cadence: pi / 2
-        when ["always"]
         range [k / 3, (k + 1) / 3]
+        when ["always"]
       }
     }
   ]
 
   shape Box "foe-mill-culvert" {
+    group: 10
     material: tideStructureSlateDeep
     position [0, 0.05, 0]
     scale [0.6, 0.05, 1.98]
-    group: 10
   }
   shape Box "foe-mill-brine" {
+    group: 10
     material: tideStructureBrine
     position [0, 0.13, 0]
     scale [0.5, 0.06, 1.98]
-    group: 10
   }
   shape Box "foe-mill-culvert-wall" {
+    group: 10
     material: tideStructureSlate
     position [0.6, 0.22, 0]
     scale [0.1, 0.22, 1.98]
     domain [tideStructureMirrorX()]
-    group: 10
   }
 
   tideStructureHex("foe-mill-plinth", [0, 0, 0], 1.98, 0.14, tideStructureSlate, 10, null)
   shape Box "foe-mill-root" {
+    group: 1
     material: tideStructureSlateDeep
     position [0, 0.97, 0]
     scale [1.0, 0.13, 1.0]
-    group: 1
     piece {
       layer: 3
     }
@@ -2091,21 +2091,21 @@ template tideStructureFoeMill() {
   tideStructureCasemate("foe-mill-body", [0, 0.14, 0], 1.9, 1.5, 1.0, 0.15, 1, "foe-mill-root")
   // The culvert's mouth through the casemate, front and back, cut after the casemate so it cuts only that.
   shape Box "foe-mill-mouth" {
-    blend: Subtraction
+    group: 1
+    parent: "foe-mill-root"
     material: tideStructureRecess
     position [0, 0.36, 0]
     scale [0.5, 0.36, 2.1]
-    group: 1
-    parent: "foe-mill-root"
+    blend: Subtraction
   }
   tideStructureHex("foe-mill-brow", [0, 1.14, 0], 1.55, 0.1, tideStructureSlate, 1, "foe-mill-root")
 
   shape Box "foe-mill-cap-root" {
+    group: 2
+    parent: "foe-mill-root"
     material: tideStructureSlateDeep
     position [0, 1.45, 0]
     scale [0.6, 0.15, 0.6]
-    group: 2
-    parent: "foe-mill-root"
     piece {
       layer: 2
     }
@@ -2113,7 +2113,8 @@ template tideStructureFoeMill() {
   tideStructureCasemate("foe-mill-cap", [0, 1.24, 0], 1.2, 0.62, 0.9, 0.13, 2, "foe-mill-cap-root", turn: 30)
   // The well at the cap's peak, its cyan floor, and the rotor turning over it.
   shape Prism "foe-mill-well" {
-    blend: Subtraction
+    group: 2
+    parent: "foe-mill-cap-root"
     material: tideStructureRecess
     position [0, 2.0, 0]
     rotation: tideStructureHexTurn(30)
@@ -2122,8 +2123,7 @@ template tideStructureFoeMill() {
       kind: "Polygon"
       sides: 6
     }
-    group: 2
-    parent: "foe-mill-cap-root"
+    blend: Subtraction
   }
   tideStructureHex(
     "foe-mill-well-floor",
@@ -2136,6 +2136,8 @@ template tideStructureFoeMill() {
     turn: 30
   )
   shape Prism "foe-mill-rotor" {
+    group: 3
+    parent: "foe-mill-cap-root"
     material: tideStructureGlazeTeal
     position [0, 1.98, 0]
     rotation: tideStructureHexTurn(0)
@@ -2144,35 +2146,35 @@ template tideStructureFoeMill() {
       kind: "Polygon"
       sides: 6
     }
-    group: 3
-    parent: "foe-mill-cap-root"
     piece {
       layer: 1
     }
     swings [swing("rotor", [0, 1, 0], 1, [0, 0, 0]) with { wave: "linear" }]
   }
   shape Box "foe-mill-blade" {
+    group: 3
+    parent: "foe-mill-rotor"
     material: tideStructureIvory
     position [0, 1.98, -0.25]
     rotation: rotate([0, 0, 1], 25)
     scale [0.07, 0.06, 0.2]
     domain [polar(count: 3, axis: Y, origin: [0, 0, 0])]
-    group: 3
-    parent: "foe-mill-rotor"
   }
 
   // The charge rods: a pair, mirrored across the culvert, at each third of the charge; each stands proud of the brow when
   // its third is full and sinks into the casemate as it empties.
   for (rod, k) in tideStructureFoeMillRods {
     shape Box $"foe-mill-rod-drive-{k}" {
+      group: 4 + k
+      parent: "foe-mill-root"
       material: tideStructureSlateDeep
       position [0, rod[1] - 0.2, rod[2] * 0.5]
       scale [0.1, 0.05, 0.1]
-      group: 4 + k
-      parent: "foe-mill-root"
       slides [{ driver: $"charge-{k}", axis [0, 1, 0], amplitude: 0.6, phase: 0 - (pi / 2) }]
     }
     shape Prism $"foe-mill-rod-{k}" {
+      group: 4 + k
+      parent: $"foe-mill-rod-drive-{k}"
       material: tideStructureCharge
       position: rod + [0, 0.27, 0]
       rotation: tideStructureHexTurn(0)
@@ -2182,8 +2184,6 @@ template tideStructureFoeMill() {
         sides: 6
       }
       domain [tideStructureMirrorX()]
-      group: 4 + k
-      parent: $"foe-mill-rod-drive-{k}"
     }
   }
 
@@ -2207,25 +2207,26 @@ let tideStructureFoeDepotCrucibles = [-1.75, 0.0, 1.75]
 
 template tideStructureFoeDepot() {
   drivers [
-    { name: "shutter", signal: "state.tideWork.$body", cadence: pi / 2, when ["always"], range [0, 1] }
+    { name: "shutter", signal: "state.tideWork.$body", cadence: pi / 2, range [0, 1], when ["always"] }
     for k in range(0, 3) {
       {
         name: $"stock-{k}"
         signal: "state.tideLoad.$body"
         cadence: pi / 2
-        when ["always"]
         range [k / 3, (k + 1) / 3]
+        when ["always"]
       }
     }
   ]
 
   shape Box "foe-depot-apron" {
+    group: 10
     material: tideStructureSlate
     position [0, 0.07, 0]
     scale [2.95, 0.07, 1.9]
-    group: 10
   }
   shape Prism "foe-depot-ramp" {
+    group: 10
     material: tideStructureSlate
     position [0, 0.2, -1.6]
     rotation: rotate([0, 1, 0], 90)
@@ -2235,11 +2236,11 @@ template tideStructureFoeDepot() {
       cornerRadius: 0
       vertices [[-1, -1], [-1, 1], [-0.8, 1], [1, -1]]
     }
-    group: 10
   }
 
   // The body: the fallen column, its slate end bands, and the crucibles and the intake cut into it.
   shape Prism "foe-depot-body" {
+    group: 1
     material: tideStructureIvory
     position [0, tideStructureFoeDepotAxis + 0.14, 0.15]
     rotation: compose(rotate([0, 1, 0], 90), rotate([0, 0, 1], 30))
@@ -2248,12 +2249,13 @@ template tideStructureFoeDepot() {
       kind: "Polygon"
       sides: 6
     }
-    group: 1
     piece {
       layer: 3
     }
   }
   shape Prism "foe-depot-band" {
+    group: 1
+    parent: "foe-depot-body"
     material: tideStructureSlate
     position [2.6, tideStructureFoeDepotAxis + 0.14, 0.15]
     rotation: compose(rotate([0, 1, 0], 90), rotate([0, 0, 1], 30))
@@ -2263,19 +2265,18 @@ template tideStructureFoeDepot() {
       sides: 6
     }
     domain [tideStructureMirrorX()]
-    group: 1
-    parent: "foe-depot-body"
   }
   shape Box "foe-depot-roof" {
+    group: 1
+    parent: "foe-depot-body"
     material: tideStructureCobalt
     position [0, tideStructureFoeDepotTop + 0.16, 0.15]
     scale [2.45, 0.06, 0.56]
-    group: 1
-    parent: "foe-depot-body"
   }
   for (x, k) in tideStructureFoeDepotCrucibles {
     shape Prism $"foe-depot-crucible-{k}" {
-      blend: Subtraction
+      group: 1
+      parent: "foe-depot-body"
       material: tideStructureRecess
       position [x, tideStructureFoeDepotTop + 0.14, 0.15]
       rotation: tideStructureHexTurn(0)
@@ -2284,28 +2285,29 @@ template tideStructureFoeDepot() {
         kind: "Polygon"
         sides: 6
       }
-      group: 1
-      parent: "foe-depot-body"
+      blend: Subtraction
     }
   }
   shape Box "foe-depot-intake" {
-    blend: Subtraction
+    group: 1
+    parent: "foe-depot-body"
     material: tideStructureRecess
     position [0, 0.85, -0.95]
     scale [0.9, 0.42, 0.4]
-    group: 1
-    parent: "foe-depot-body"
+    blend: Subtraction
   }
   shape Box "foe-depot-intake-glow" {
+    group: 1
+    parent: "foe-depot-body"
     material: tideStructureSeam
     position [0, 0.85, -0.5]
     scale [0.9, 0.42, 0.06]
-    group: 1
-    parent: "foe-depot-body"
   }
   // The molten amber in each crucible, at its full height; the stock's third for this crucible lifts it into view.
   for (x, k) in tideStructureFoeDepotCrucibles {
     shape Prism $"foe-depot-molten-{k}" {
+      group: 6 + k
+      parent: "foe-depot-body"
       material: tideStructureMolten
       position [x, tideStructureFoeDepotTop - 0.02, 0.15]
       rotation: tideStructureHexTurn(0)
@@ -2314,50 +2316,48 @@ template tideStructureFoeDepot() {
         kind: "Polygon"
         sides: 6
       }
-      group: 6 + k
-      parent: "foe-depot-body"
       slides [{ driver: $"stock-{k}", axis [0, 1, 0], amplitude: 0.32, phase: 0 - (pi / 2) }]
     }
   }
 
   // The plates on the upper flanks, front and back.
   shape Box "foe-depot-plates-root" {
+    group: 2
+    parent: "foe-depot-body"
     material: tideStructureSlateDeep
     position [0, 1.3, 0.15]
     scale [2.0, 0.3, 0.4]
-    group: 2
-    parent: "foe-depot-body"
     piece {
       layer: 2
     }
   }
   shape Box "foe-depot-plate" {
+    group: 2
+    parent: "foe-depot-plates-root"
     material: tideStructureCobalt
     position [0, 1.79, 1.14]
     rotation: rotate([1, 0, 0], -30)
     scale [2.35, 0.6, 0.08]
     domain [tideStructureMirrorZ(0.15)]
-    group: 2
-    parent: "foe-depot-plates-root"
   }
 
   // The shutter over the intake, shut at rest, sliding up into the body as the depot works.
   shape Box "foe-depot-shutter" {
+    group: 3
+    parent: "foe-depot-body"
     material: tideStructureSlate
     position [0, 0.85, -1.0]
     scale [0.92, 0.44, 0.07]
-    group: 3
-    parent: "foe-depot-body"
     slides [{ driver: "shutter", axis [0, 1, 0], amplitude: 0.85 }]
   }
 
   // The vents on the back flank.
   shape Box "foe-depot-vents-root" {
+    group: 4
+    parent: "foe-depot-body"
     material: tideStructureSlateDeep
     position [0, 1.5, 0.5]
     scale [0.8, 0.2, 0.3]
-    group: 4
-    parent: "foe-depot-body"
     piece {
       layer: 1
     }
@@ -2403,18 +2403,19 @@ let tideStructureFoeWorksHinge = [0, 0.12, -2.6]
 
 template tideStructureFoeWorks() {
   drivers [
-    { name: "gate", signal: "state.tideWork.$body", cadence: pi / 2, when ["always"], range [0, 1] }
+    { name: "gate", signal: "state.tideWork.$body", cadence: pi / 2, range [0, 1], when ["always"] }
   ]
 
   shape Box "foe-works-apron" {
+    group: 10
     material: tideStructureSlate
     position [0, 0.06, 0]
     scale [2.95, 0.06, 2.95]
-    group: 10
   }
 
   // The wedge, the bay cut into it and the bay's lit back wall.
   shape Prism "foe-works-body" {
+    group: 1
     material: tideStructureSlate
     position [0, 1.7, 0]
     rotation: rotate([0, 1, 0], 90)
@@ -2424,66 +2425,65 @@ template tideStructureFoeWorks() {
       cornerRadius: 0
       vertices [[0.95, -0.93], [-0.96, -0.93], [-0.96, 1], [0.284, 1]]
     }
-    group: 1
     piece {
       layer: 3
     }
   }
   shape Box "foe-works-bay" {
-    blend: Subtraction
+    group: 1
+    parent: "foe-works-body"
     material: tideStructureRecess
     position [0, 1.2, -1.6]
     scale [1.25, 1.1, 1.3]
-    group: 1
-    parent: "foe-works-body"
+    blend: Subtraction
   }
   shape Box "foe-works-bay-light" {
+    group: 1
+    parent: "foe-works-body"
     material: tideStructureSeam
     position [0, 1.2, -0.25]
     scale [1.25, 1.1, 0.06]
-    group: 1
-    parent: "foe-works-body"
   }
   // The glacis plates either side of the gate and over it, the cobalt roof, and the pale steel brow between them.
   shape Box "foe-works-glacis" {
+    group: 1
+    parent: "foe-works-body"
     material: tideStructureCobalt
     position [1.72, 1.82, -1.82]
     rotation: rotate([1, 0, 0], 90 - tideStructureFoeWorksSlope)
     scale [0.42, 1.95, 0.12]
     domain [tideStructureMirrorX()]
-    group: 1
-    parent: "foe-works-body"
   }
   shape Box "foe-works-lintel" {
+    group: 1
+    parent: "foe-works-body"
     material: tideStructureCobalt
     position [0, 2.96, -1.12]
     rotation: rotate([1, 0, 0], 90 - tideStructureFoeWorksSlope)
     scale [1.3, 0.6, 0.1]
-    group: 1
-    parent: "foe-works-body"
   }
   shape Box "foe-works-roof" {
+    group: 1
+    parent: "foe-works-body"
     material: tideStructureCobalt
     position [0, 3.43, 0.96]
     scale [2.12, 0.07, 1.8]
-    group: 1
-    parent: "foe-works-body"
   }
   shape Box "foe-works-brow" {
+    group: 1
+    parent: "foe-works-body"
     material: tideStructureIvory
     position [0, 3.45, -0.8]
     scale [2.18, 0.09, 0.13]
-    group: 1
-    parent: "foe-works-body"
   }
 
   // The buttresses.
   shape Box "foe-works-buttress-root" {
+    group: 2
+    parent: "foe-works-body"
     material: tideStructureSlateDeep
     position [0, 1.5, 1.2]
     scale [1.5, 0.5, 1.0]
-    group: 2
-    parent: "foe-works-body"
     piece {
       layer: 2
     }
@@ -2522,45 +2522,45 @@ template tideStructureFoeWorks() {
     "foe-works-buttress-root"
   )
   shape Box "foe-works-buttress-slit" {
+    group: 2
+    parent: "foe-works-buttress-root"
     material: tideStructureSeam
     position [2.42, 2.1, -0.11]
     scale [0.06, 0.6, 0.04]
     domain [tideStructureMirrorX()]
-    group: 2
-    parent: "foe-works-buttress-root"
   }
 
   // The gate: shut along the glacis at rest, lowering forward about its foot into a ramp as the works work.
   shape Box "foe-works-gate" {
+    group: 3
+    parent: "foe-works-body"
     material: tideStructureCobalt
     position: tideStructureFoeWorksHinge +
       rotatePoint(rotate([1, 0, 0], 90 - tideStructureFoeWorksSlope), [0, 1.3, 0.1])
     rotation: rotate([1, 0, 0], 90 - tideStructureFoeWorksSlope)
     scale [1.27, 1.3, 0.1]
-    group: 3
-    parent: "foe-works-body"
     piece {
       layer: 1
     }
     swings [swing("gate", [-1, 0, 0], (tideStructureFoeWorksSlope * pi) / 180, tideStructureFoeWorksHinge)]
   }
   shape Box "foe-works-gate-seam" {
+    group: 3
+    parent: "foe-works-gate"
     material: tideStructureSeam
     position: tideStructureFoeWorksHinge +
       rotatePoint(rotate([1, 0, 0], 90 - tideStructureFoeWorksSlope), [0, 1.3, 0.21])
     rotation: rotate([1, 0, 0], 90 - tideStructureFoeWorksSlope)
     scale [0.07, 1.2, 0.03]
-    group: 3
-    parent: "foe-works-gate"
   }
 
   // The skylights along the roof.
   shape Box "foe-works-skylights-root" {
+    group: 4
+    parent: "foe-works-body"
     material: tideStructureSlateDeep
     position [0, 2.9, 1.2]
     scale [1.2, 0.3, 0.8]
-    group: 4
-    parent: "foe-works-body"
     piece {
       layer: 0
       lane: tideStructureHurtLane
@@ -2569,6 +2569,8 @@ template tideStructureFoeWorks() {
   }
   tideStructureCasemate("foe-works-skylight", [0, 3.4, 1.0], 0.62, 0.3, 0.42, 0.1, 4, "foe-works-skylights-root")
   shape Prism "foe-works-skylight-row" {
+    group: 4
+    parent: "foe-works-skylights-root"
     material: tideStructureCobalt
     position [1.5, 3.61, 1.0]
     rotation: tideStructureHexTurn(0)
@@ -2578,8 +2580,6 @@ template tideStructureFoeWorks() {
       sides: 6
     }
     domain [tideStructureMirrorX()]
-    group: 4
-    parent: "foe-works-skylights-root"
   }
 
   volumes [
@@ -2598,16 +2598,16 @@ let tideStructureFoeSentinelGunY = 1.05
 
 template tideStructureFoeSentinel() {
   drivers [
-    { name: "aim", signal: "state.tideAim.$body", cadence: 1, when ["always"], limit: pi }
-    { name: "recoil", signal: "state.tideWork.$body", cadence: pi / 2, when ["always"], range [0, 1] }
+    { name: "aim", signal: "state.tideAim.$body", cadence: 1, limit: pi, when ["always"] }
+    { name: "recoil", signal: "state.tideWork.$body", cadence: pi / 2, range [0, 1], when ["always"] }
   ]
 
   tideStructureHex("foe-sentinel-plinth", [0, 0, 0], 1.0, 0.1, tideStructureSlate, 10, null)
   shape Box "foe-sentinel-root" {
+    group: 1
     material: tideStructureSlateDeep
     position [0, 0.4, 0]
     scale [0.5, 0.2, 0.5]
-    group: 1
     piece {
       layer: 2
     }
@@ -2616,6 +2616,8 @@ template tideStructureFoeSentinel() {
 
   // The turret.
   shape Prism "foe-sentinel-turret" {
+    group: 2
+    parent: "foe-sentinel-root"
     material: tideStructureIvory
     position [0, 0.97, 0]
     rotation: tideStructureHexTurn(0)
@@ -2624,14 +2626,14 @@ template tideStructureFoeSentinel() {
       kind: "Polygon"
       sides: 6
     }
-    group: 2
-    parent: "foe-sentinel-root"
     piece {
       layer: 1
     }
     swings [swing("aim", [0, 1, 0], 1, [0, 0, 0]) with { wave: "linear" }]
   }
   shape Prism "foe-sentinel-slit" {
+    group: 2
+    parent: "foe-sentinel-turret"
     material: tideStructureSeam
     position [0, 1.05, 0]
     rotation: tideStructureHexTurn(0)
@@ -2640,46 +2642,44 @@ template tideStructureFoeSentinel() {
       kind: "Polygon"
       sides: 6
     }
-    group: 2
-    parent: "foe-sentinel-turret"
   }
   shape Box "foe-sentinel-mantlet" {
+    group: 2
+    parent: "foe-sentinel-turret"
     material: tideStructureSlate
     position [0, tideStructureFoeSentinelGunY, -0.5]
     scale [0.3, 0.13, 0.08]
-    group: 2
-    parent: "foe-sentinel-turret"
   }
   shape Box "foe-sentinel-breech" {
+    group: 3
+    parent: "foe-sentinel-turret"
     material: tideStructureSlateDeep
     position [0, tideStructureFoeSentinelGunY, -0.45]
     scale [0.2, 0.07, 0.1]
-    group: 3
-    parent: "foe-sentinel-turret"
     slides [{ driver: "recoil", axis [0, 0, 1], amplitude: 0.12 }]
   }
   shape Box "foe-sentinel-guns" {
+    group: 3
+    parent: "foe-sentinel-breech"
     material: tideStructureSlateDeep
     position [0.12, tideStructureFoeSentinelGunY, -0.82]
     scale [0.05, 0.05, 0.3]
     domain [tideStructureMirrorX()]
-    group: 3
-    parent: "foe-sentinel-breech"
   }
   shape Box "foe-sentinel-flash" {
+    group: 3
+    parent: "foe-sentinel-guns"
     material: tideStructureFlash
     position [0.12, tideStructureFoeSentinelGunY, -1.14]
     scale [0.045, 0.045, 0.03]
     domain [tideStructureMirrorX()]
-    group: 3
-    parent: "foe-sentinel-guns"
   }
   shape Box "foe-sentinel-cap-root" {
+    group: 4
+    parent: "foe-sentinel-turret"
     material: tideStructureSlateDeep
     position [0, 1.32, 0]
     scale [0.3, 0.1, 0.3]
-    group: 4
-    parent: "foe-sentinel-turret"
     piece {
       layer: 0
       lane: tideStructureHurtLane

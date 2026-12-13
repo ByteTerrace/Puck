@@ -680,9 +680,9 @@ template staminaGauge(staminaMax = 10, x = 0.44, y = 0.86, width = 0.12, height 
   }
 
   rule "stamina-shown" {
+    forEach: $players
     when bodyState(each, stamina) != staminaShown
     mode: Level
-    forEach: $players
     staminaShown = bodyState(each, stamina)
   }
 

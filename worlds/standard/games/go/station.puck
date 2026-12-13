@@ -379,11 +379,11 @@ template goStationRules(game, count) {
   // stone rule below reads nothing a whole station shares.
   boardStationCursorMarks(board: board, going: goStationGoing, shown: false)
   rule "go-station-mark-last" {
+    forEach: gameStationOf
     local point = goLast[$member]
     local was = goMarkedLast[$member]
     when point != was
     mode: Level
-    forEach: gameStationOf
     boardStationMove(board: board, bit: goStationMarks.last, was: was, point: point)
     goMarkedLast[$member] = point
   }
@@ -392,6 +392,7 @@ template goStationRules(game, count) {
   // cursor dimmer), a seated chair's cursor on an empty point, the side owning an empty point once the count has run,
   // and the bare wood.
   rule "go-station-stone" {
+    forEach: goStoneCodeOf
     local stone = goBoard[$member][$each] ?? 0
     local marks = goMarkOf[$member][$each] ?? 0
     local last = (marks & goStationMarks.last) != 0
@@ -417,7 +418,6 @@ template goStationRules(game, count) {
     )
     when goStoneCodeOf[$member][$each] != code
     mode: Level
-    forEach: goStoneCodeOf
     goStoneCodeOf[$member][$each] = code
   }
 

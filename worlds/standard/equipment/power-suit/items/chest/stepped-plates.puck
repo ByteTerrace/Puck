@@ -61,47 +61,47 @@ template steppedPlatesShapes(wornScreens) {
   // ---- The chest plate, its neck cut and the three waist plates riding it ----
   shape Prism "chestPlate" {
     id: 1710
+    group: grpChestArmor
+    parent: "torso"
+    material: matChest
     position [0, 1.405, -0.1]
     rotation: suitHalfTurn
     scale [0.2, 0.105, 0.075]
-    material: matChest
-    group: grpChestArmor
-    parent: "torso"
-    piece {
-      layer: 1
-      lane: suitDamageLane
-      at: 3
-    }
     profile {
       kind: "Convex"
       vertices [[-0.75, 1], [0.75, 1], [1, 0.45], [0.8, -0.55], [0.35, -1], [-0.35, -1], [-0.8, -0.55], [-1, 0.45]]
       cornerRadius: 0.12
     }
     rounding: 0.015
+    piece {
+      layer: 1
+      lane: suitDamageLane
+      at: 3
+    }
   }
 
   shape Superellipsoid "chestPlateCurve" {
     id: 1711
-    position [0, 1.4, -0.018]
-    scale [0.216, 0.13, 0.18]
-    material: matChest
-    blend: "CubicSmoothIntersection"
-    smooth: 0.018
     group: grpChestArmor
     parent: "chestPlate"
+    material: matChest
+    position [0, 1.4, -0.018]
+    scale [0.216, 0.13, 0.18]
     exponent: 2.6
+    blend: "CubicSmoothIntersection"
+    smooth: 0.018
   }
 
   shape Cylinder "chestNeckCut" {
     id: 1712
+    group: grpChestArmor
+    parent: "chestPlate"
+    material: matChest
     position [0, 1.51, -0.115]
     rotation: compose(suitHalfTurn, rotate([1, 0, 0], 10))
     scale [0.086, 0.048, 0.092]
-    material: matChest
     blend: "CubicSmoothSubtraction"
     smooth: 0.014
-    group: grpChestArmor
-    parent: "chestPlate"
   }
 
   // The first damage knocks the waist plates off the chest plate; a form change sheds them after it.
@@ -112,23 +112,23 @@ template steppedPlatesShapes(wornScreens) {
   ] {
     shape Prism $"abPlate-{k}" {
       id: 1720 + k
+      group: grpAbPlates
+      parent: "chestPlate"
+      material: matPlainSecondary
       position [0, ab.y, ab.z]
       rotation: suitHalfTurn
       scale: ab.half
-      material: matPlainSecondary
-      group: grpAbPlates
-      parent: "chestPlate"
-      piece {
-        layer: 2
-        lane: suitDamageLane
-        at: 1
-      }
       profile {
         kind: "Convex"
         vertices [[-1, 1], [1, 1], [0.85, -1], [-0.85, -1]]
         cornerRadius: 0.2
       }
       rounding: 0.01
+      piece {
+        layer: 2
+        lane: suitDamageLane
+        at: 1
+      }
     }
   }
 
@@ -141,12 +141,12 @@ template steppedPlatesShapes(wornScreens) {
     // A lavender dome over a rounded ivory rim standing out round its foot, with a cyan running light under the front.
     shape Superellipsoid $"pauldronDome-{side}" {
       id: base + 10
+      group: grpPauldron(isRight)
+      parent: $"upperArm-{side}"
+      material: bySide(isRight, matPauldronLeft, matPauldronRight)
       position: mirrorX(isRight, [-0.244, 1.512, 0])
       rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], -12)))
       scale [0.112, 0.084, 0.116]
-      material: bySide(isRight, matPauldronLeft, matPauldronRight)
-      group: grpPauldron(isRight)
-      parent: $"upperArm-{side}"
       exponent: 2.4
       piece {
         layer: 0
@@ -157,24 +157,24 @@ template steppedPlatesShapes(wornScreens) {
 
     shape Superellipsoid $"pauldronRim-{side}" {
       id: base + 11
+      group: grpPauldron(isRight)
+      parent: $"pauldronDome-{side}"
+      material: matPlainSecondary
       position: mirrorX(isRight, [-0.266, 1.446, 0])
       rotation: compose(suitHalfTurn, mirrorRotation(isRight, rotate([0, 0, 1], -18)))
       scale [0.116, 0.05, 0.12]
-      material: matPlainSecondary
-      group: grpPauldron(isRight)
-      parent: $"pauldronDome-{side}"
       exponent: 3
     }
 
     shape Box $"pauldronLight-{side}" {
       id: base + 12
+      group: grpPauldron(isRight)
+      parent: $"pauldronDome-{side}"
+      material: matAccent
       position: mirrorX(isRight, [-0.262, 1.4, -0.106])
       rotation: mirrorRotation(isRight, rotate([0, 1, 0], 30))
       scale [0.045, 0.008, 0.008]
       rounding: 0.006
-      material: matAccent
-      group: grpPauldron(isRight)
-      parent: $"pauldronDome-{side}"
     }
 
     suitBracer(side: side, isRight: isRight, material: matPrimary)

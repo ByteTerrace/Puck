@@ -1,4 +1,4 @@
-// Level 3's portals: twelve doors against the galleries' outer walls, standing where gallery/layout.puck's
+// Level 3's portals: twelve doors against the galleries' outer walls, standing where layout.puck's
 // `galleryPortalBays` puts them and wired as ../portal-library.puck wires them. Each is the standard's portal module
 // (../../standard/portal.puck). The gallery wires none, so each is a mirror: its glass shows the gallery reflected, and
 // walking in steps you back out, turned about. Once an artist wires the gallery's library, each portal with a library

@@ -16,11 +16,11 @@ state {
     pokerState(
       count: 1,
       seats: 4,
+      stack: 200,
       players: [["seat1", "", "", ""]],
       computers: [1, 2, 3, 4],
       pace: 1,
-      auto: 1,
-      stack: 200
+      auto: 1
     )
   }
 }
@@ -28,8 +28,8 @@ pokerGame(seats: 4)
 pokerComputer(seats: 4)
 
 grants [
-  { budget: 64, capability: Mutate, grantee: "seat1", subject: "section:State", kindMask: "UpsertStateCell" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:pokerAsk" }
+  { grantee: "seat1", capability: Mutate, subject: "section:State", kindMask: "UpsertStateCell", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:pokerAsk", budget: 64 }
 ]
 
 // Four computers play hand after hand: each ends, the chips are always the 800 the seats started with (those in the pot or

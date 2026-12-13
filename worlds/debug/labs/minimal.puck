@@ -52,7 +52,7 @@ spawnPoints [
 
 gravity: uniformGravity()
 
-floorSlab("floor", 18, 18, material: { color: "#ADA69F", emissive: 0, specular: 0.02, roughness: 0.85 })
+floorSlab("floor", 18, 18, material: { color: "#ADA69F", roughness: 0.85, specular: 0.02, emissive: 0 })
 
 // A benchmark route an author copies: one chapter the standard's `walker` seat program plays through seat 1's own
 // controls, across the floor at a walk and back at a run. Each step steers directly to its point, so the route needs no

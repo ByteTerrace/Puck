@@ -304,12 +304,12 @@ function timberSurface(
     worn,
     seed,
     scale: scale,
-    mode: mode,
     frame: frame,
     seam: seam,
     wear: wear,
     path: path,
     edges: edges,
-    polish: polish
+    polish: polish,
+    mode: mode
   )
 }

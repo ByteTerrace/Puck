@@ -19,16 +19,16 @@ hiddenRanksGame(count: 2)
 hiddenRanksComputer()
 
 grants [
-  { budget: 64, capability: Mutate, grantee: "seat1", subject: "section:State", kindMask: "UpsertStateCell" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:hiddenRanksMark" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:hiddenRanksFrom" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:hiddenRanksTo" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:hiddenRanksRequest" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:hiddenRanksAsk" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:hiddenRanksShuffleAsk1" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:hiddenRanksReady1" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:hiddenRanksReady2" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:hiddenRanksSwap1Of0" }
+  { grantee: "seat1", capability: Mutate, subject: "section:State", kindMask: "UpsertStateCell", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:hiddenRanksMark", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:hiddenRanksFrom", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:hiddenRanksTo", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:hiddenRanksRequest", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:hiddenRanksAsk", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:hiddenRanksShuffleAsk1", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:hiddenRanksReady1", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:hiddenRanksReady2", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:hiddenRanksSwap1Of0", budget: 64 }
 ]
 
 test "a table opens in the setup with every piece at home" {

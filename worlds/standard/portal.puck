@@ -289,10 +289,10 @@ template portalCreation(label, look, plaque = null, title = null) {
     scale [portalCanvasHalf[0], portalCanvasHalf[1], 0.04]
   }
   shape Box "opening" {
-    blend: Subtraction
     material: 0
     position [0, portalCanvasCentre, (0 - look.proud)]
     scale [(portalCanvasHalf[0] - portalCanvasRim), (portalCanvasHalf[1] - portalCanvasRim), 0.3]
+    blend: Subtraction
   }
   for (ring, k) in look.rings {
     portalRing(label: $"ring-{k}", inset: portalRingInset(look, k), ring: ring, slot: (k + 1))

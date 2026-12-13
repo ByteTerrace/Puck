@@ -1,7 +1,7 @@
 // The gallery's shape displays (../shapes.md): the plinths, consoles and turntables on level 0 (../shapes.puck), their
 // station views and terminals (../shape-station.puck), the exhibit tour that walks them in order, and the spawn points
 // and gallery.* commands that reach every exhibit by name. A module library:
-// `galleryDisplayModule(frame, terminals)` stands them in the frame the building stands in, and building.puck expands it
+// `galleryExhibits(frame, terminals)` stands them in the frame the building stands in, and building.puck expands it
 // on a floor that enables `displays`. `terminals` are the building's other terminals (the portals' panels), which the
 // displays' one `terminalPlay` numbers after theirs.
 
@@ -14,7 +14,7 @@ import "layout"
 // `galleryStop` is the exhibit the tour last showed (-1 before the first step); gallery.next and gallery.prev write
 // `galleryStep`, a rule moves the stop, and the stop's own rule stands body 0 before the exhibit's display, facing it,
 // and shows the exhibit on its turntable.
-template galleryDisplayModule(frame, terminals = []) {
+template galleryExhibits(frame, terminals = []) {
   let displays = galleryDisplaysIn(frame)
 
   prototypes {

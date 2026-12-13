@@ -85,6 +85,7 @@ rule "loadout-solve" {
   when loadoutRequest == 1 or (loadoutRequest == 0 and
       loadoutCapacity != loadoutSolvedCapacity and
       loadoutCapacity != loadoutRefusedCapacity)
+  mode: Level
   transform solveFinite(
     budget: solveBudget,
     variables: pickUnknowns,
@@ -117,6 +118,7 @@ rule "loadout-solve" {
 // A manual check records LEGAL or ILLEGAL through the same slot: it answers 0 for a legal choice and 1 for an illegal one.
 rule "loadout-check-manual" {
   when loadoutRequest == 2
+  mode: Level
   transform solveFinite(
     variables: manualUnknowns,
     relations: [],
@@ -135,6 +137,7 @@ rule "loadout-check-manual" {
 // A budget of one counted operation cannot fill the table, so the solver records unknown before it starts.
 rule "loadout-starved" {
   when loadoutRequest == 3
+  mode: Level
   transform solveFinite(
     budget: 1,
     variables: pickUnknowns,
@@ -153,6 +156,7 @@ rule "loadout-current" {
   when (loadoutCapacity == loadoutSolvedCapacity and
     loadoutCapacity != loadoutRefusedCapacity and
     loadoutStatusText != "SOLVED")
+  mode: Level
   loadoutStatusText = "SOLVED"
   loadoutEpoch += 1
 }
@@ -165,6 +169,7 @@ rule "loadout-report" {
     g => first(range(0, length(weights[g])), k => $"loadoutPick{g}" == k, k => weights[g][k], 0)
   )
   when loadoutEpoch != loadoutShown
+  mode: Level
   loadoutReport = loadoutStatusText
   reportText(row: loadoutReport, text: " ")
   for g in range(0, groupCount) {

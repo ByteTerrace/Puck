@@ -273,13 +273,13 @@ template heartsStationRules(game) {
   for place in gameStationPlaces {
     let s = place.side + 1
     rule $"hearts-pass-lift-at-{place.name}" {
+      forEach: gameStationOf
       local middle = heartsPlacesOf[$member][$"{place.name}Middle"]
       local lift = (
         (gameStationChairOf[$member][place.name] == 1 and heartsStage[$member] == 3 and middle > 0) ? (middle - 1) : -1
       )
       when heartsPassRackOf[$member][$"lift{s}"] != lift
       mode: Level
-      forEach: gameStationOf
       heartsPassRackOf[$member][$"lift{s}"] = lift
     }
   }
@@ -297,6 +297,7 @@ template heartsStationRules(game) {
   // (the trick's cards stand in the order played from the seat that led), each card a seat has taken lies face down at
   // its layer of that seat's stack, and every other card lies inside the cap, whichever pile holds it.
   rule "hearts-pose" {
+    forEach: cardStationCardOf
     local card = cardStationCardOf[$member][$each]
     local tricked = (heartsTrickOf[$member][card] ?? 0) == 1
     local playedBy = ((heartsLeader[$member] + 3 + (reduce(position, heartsTrickOf[$member])[card] ?? 0)) % 4) + 1
@@ -313,7 +314,6 @@ template heartsStationRules(game) {
     local posed = cardStationMark($member, slot * 2 + down)
     when heartsTable[$member] == 1 and holodeckAt[$each] != posed and holodeckStands($member)
     mode: Level
-    forEach: cardStationCardOf
     if down {
       poseCell(
         key: `placement:$each`,
@@ -350,13 +350,13 @@ template heartsStationRules(game) {
   for place in gameStationPlaces {
     let s = place.side + 1
     rule $"hearts-take-back-{place.name}" {
+      forEach: $"heartsPass{s}Of"
       when heartsTable[$member] == 1 and heartsStage[$member] == 3 and (
           gameStationEdgesOf[$member][place.name] & gameStationBits.pick
         ) != 0 and heartsPlacesOf[$member][$"{place.name}Middle"] > 0 and reduce(position, $"heartsPass{s}Of"[$member])[$each] == (
           heartsPlacesOf[$member][$"{place.name}Middle"] - 1
         )
       mode: Level
-      forEach: $"heartsPass{s}Of"
       $"heartsAct{s}Of"[$member].pass = cardDeck[$each]
     }
   }

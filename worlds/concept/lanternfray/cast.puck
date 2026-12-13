@@ -48,15 +48,15 @@ function lanternMoves(jump, airJumps = 0) = [
 // The powered form's own move, on the heavy strike's button: a wide burst of light at the body's front, the radius of a
 // lantern's glow, the kit's heavy swing under its own name (lantern.puck's `lanternBlows` wounds with it).
 function lanternNova(tell = "fightWindup") = heavyStrike(
-  name: "nova",
+  startup: 0.15,
+  active: 0.25,
+  recovery: 0.45,
   radius: 1.1,
   reach: [0, 1.0, -0.2],
   reachTo: [0, 1.0, -0.9],
   turnDegrees: 0,
-  startup: 0.15,
-  active: 0.25,
-  recovery: 0.45,
-  tell: tell
+  tell: tell,
+  name: "nova"
 )
 
 // The lead's two forms, from the default character's: its unsuited form as a fighter, and the mech suit worn as the form
@@ -156,10 +156,10 @@ prototypes {
       }
       shape Cylinder "skirt" {
         id: 2
+        parent: "hem"
         material: 0
         position [0, 0.66, 0]
         scale [0.25, 0.22, 0.25]
-        parent: "hem"
       }
       shape Cylinder "waist" {
         id: 3
@@ -509,7 +509,7 @@ companionKindCreations()
 // A fighter wears its own form from the first tick: seat k takes the k-th of the cast, once.
 state {
   world {
-    table lanternSeated capacity(4) = [0, 0, 0, 0]
+    table lanternSeated capacity(auto) = [0, 0, 0, 0]
   }
 }
 rule "lantern-seat" {

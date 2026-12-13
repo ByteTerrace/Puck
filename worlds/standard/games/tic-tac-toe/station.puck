@@ -21,7 +21,7 @@ import "rules"
 
 // The board's cells and its rectangle in the station's frame, centred on the board area.
 let ticTacToeStationCell = 0.3
-let ticTacToeStationBoard = {
+let ticTacToeStationBoardBounds = {
   x0: (gameStationBoardMid[0] - (1.5 * ticTacToeStationCell))
   x1: (gameStationBoardMid[0] + (1.5 * ticTacToeStationCell))
   z0: (gameStationBoardMid[1] - (1.5 * ticTacToeStationCell))
@@ -37,8 +37,8 @@ let ticTacToeStationFarScore = gameStationFarLine
 
 // A cell's centre in the station's frame, [x, z]: column 0 at the near player's left, row 0 farthest from them.
 function ticTacToeStationCellAt(k) = [
-  (ticTacToeStationBoard.x1 - (ticTacToeStationCell * ((k % 3) + 0.5))),
-  (ticTacToeStationBoard.z1 - (ticTacToeStationCell * (floor(k / 3) + 0.5)))
+  (ticTacToeStationBoardBounds.x1 - (ticTacToeStationCell * ((k % 3) + 0.5))),
+  (ticTacToeStationBoardBounds.z1 - (ticTacToeStationCell * (floor(k / 3) + 0.5)))
 ]
 
 // The board's look, in the station's family (gameStationLook): a cell's fill at rest, under each chair's cursor and on a
@@ -85,9 +85,9 @@ function ticTacToeStationScore(index) = $"X  {{state.ticTacToeXWins.{index}}}   
 // Station `index`'s board, `<id>-ticTacToe`, in the station's own frame: a panel a row of cells and one a score strip,
 // all a millimetre over the glass, and the grid standing over them.
 template ticTacToeStationPrototype(station, index, look = ticTacToeStationLook) {
-  let wide = ((ticTacToeStationBoard.x1 - ticTacToeStationBoard.x0) / 2)
-  let midX = ((ticTacToeStationBoard.x0 + ticTacToeStationBoard.x1) / 2)
-  let midZ = ((ticTacToeStationBoard.z0 + ticTacToeStationBoard.z1) / 2)
+  let wide = ((ticTacToeStationBoardBounds.x1 - ticTacToeStationBoardBounds.x0) / 2)
+  let midX = ((ticTacToeStationBoardBounds.x0 + ticTacToeStationBoardBounds.x1) / 2)
+  let midZ = ((ticTacToeStationBoardBounds.z0 + ticTacToeStationBoardBounds.z1) / 2)
   prototype "ticTacToeStationBoard" {
     localMaterials: true
     document {
@@ -139,13 +139,13 @@ template ticTacToeStationPrototype(station, index, look = ticTacToeStationLook) 
       for r in range(0, 3) {
         shape Box $"row-{r}" {
           material: r
-          position [midX, ticTacToeStationLift, (ticTacToeStationBoard.z1 - (ticTacToeStationCell * (r + 0.5)))]
+          position [midX, ticTacToeStationLift, (ticTacToeStationBoardBounds.z1 - (ticTacToeStationCell * (r + 0.5)))]
           scale [wide, ticTacToeStationSkin, (ticTacToeStationCell / 2)]
         }
       }
       for (strip, s) in [
-        gameStationLineSpan(ticTacToeStationNearScore, ticTacToeStationBoard.z0)
-        gameStationLineSpan(ticTacToeStationFarScore, ticTacToeStationBoard.z1)
+        gameStationLineSpan(ticTacToeStationNearScore, ticTacToeStationBoardBounds.z0)
+        gameStationLineSpan(ticTacToeStationFarScore, ticTacToeStationBoardBounds.z1)
       ] {
         shape Box $"score-{s}" {
           material: 3 + s
@@ -156,13 +156,21 @@ template ticTacToeStationPrototype(station, index, look = ticTacToeStationLook) 
       for line in [1, 2] {
         shape Box $"across-{line}" {
           material: 5
-          position [midX, (ticTacToeStationTop + 0.002), (ticTacToeStationBoard.z1 - (ticTacToeStationCell * line))]
+          position [
+            midX
+            (ticTacToeStationTop + 0.002)
+            (ticTacToeStationBoardBounds.z1 - (ticTacToeStationCell * line))
+          ]
           scale [(wide - 0.02), 0.002, 0.005]
         }
         shape Box $"down-{line}" {
           material: 5
-          position [(ticTacToeStationBoard.x1 - (ticTacToeStationCell * line)), (ticTacToeStationTop + 0.002), midZ]
-          scale [0.005, 0.002, ((ticTacToeStationBoard.z1 - ticTacToeStationBoard.z0) / 2 - 0.02)]
+          position [
+            (ticTacToeStationBoardBounds.x1 - (ticTacToeStationCell * line))
+            (ticTacToeStationTop + 0.002)
+            midZ
+          ]
+          scale [0.005, 0.002, ((ticTacToeStationBoardBounds.z1 - ticTacToeStationBoardBounds.z0) / 2 - 0.02)]
         }
       }
     }
@@ -228,8 +236,8 @@ let ticTacToeStationGrid = {
   columns: 3
   rows: 3
   size: ticTacToeStationCell
-  x0: ticTacToeStationBoard.x1
-  z0: ticTacToeStationBoard.z1
+  x0: ticTacToeStationBoardBounds.x1
+  z0: ticTacToeStationBoardBounds.z1
   across: -1
   away: -1
   turn: "both"
@@ -300,6 +308,7 @@ template ticTacToeStationRules(game) {
 
   // Each cell's fill, written when what it shows changes: a won line, then a seated chair's cursor, then the rest.
   rule "tic-tac-toe-station-fill" {
+    forEach: ticTacToeFillCodeOf
     local at = ticTacToeCellNo[$each]
     local line = ticTacToeWonLine[$member]
     local onLine = line >= 0 and sum(range(0, 3), j -> ($"ticTacToeLineCell{j}"[line] ?? -1) == at) > 0
@@ -323,16 +332,15 @@ template ticTacToeStationRules(game) {
     )
     when ticTacToeFillCodeOf[$member][$each] != fill
     mode: Level
-    forEach: ticTacToeFillCodeOf
     ticTacToeFillCodeOf[$member][$each] = fill
   }
 
   // Each cell's mark, which numbers its ink, and its glyph, written when the cell's mark changes.
   rule "tic-tac-toe-station-mark" {
+    forEach: ticTacToeMarkCodeOf
     local mark = ticTacToeBoardOf[$member][$each]
     when ticTacToeMarkCodeOf[$member][$each] != mark
     mode: Level
-    forEach: ticTacToeMarkCodeOf
     ticTacToeMarkCodeOf[$member][$each] = mark
     setState(
       state: ticTacToeGlyphOf[$member],

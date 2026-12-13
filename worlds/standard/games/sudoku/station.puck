@@ -26,7 +26,7 @@ import "rules"
 // centred away), and the pad's beside it at the near player's right: five rows, digits in three, then ERASE and PENCIL,
 // then the levels.
 let sudokuStationCell = 0.115
-let sudokuStationBoard = {
+let sudokuStationBoardBounds = {
   x0: (0.82 - (9 * sudokuStationCell))
   x1: 0.82
   z0: (gameStationBoardMid[1] - (4.5 * sudokuStationCell))
@@ -34,9 +34,9 @@ let sudokuStationBoard = {
 }
 let sudokuStationPad = {
   x0: -0.82
-  x1: (sudokuStationBoard.x0 - 0.06)
-  z0: sudokuStationBoard.z0
-  z1: sudokuStationBoard.z1
+  x1: (sudokuStationBoardBounds.x0 - 0.06)
+  z0: sudokuStationBoardBounds.z0
+  z1: sudokuStationBoardBounds.z1
 }
 let sudokuStationPadWide = (sudokuStationPad.x1 - sudokuStationPad.x0)
 let sudokuStationPadRow = ((sudokuStationPad.z1 - sudokuStationPad.z0) / 5)
@@ -47,8 +47,8 @@ let sudokuStationTop = (sudokuStationLift + sudokuStationSkin)
 
 // A cell's centre in the station's frame, [x, z]: column 0 at the near player's left, row 0 farthest from them.
 function sudokuStationCellAt(k) = [
-  (sudokuStationBoard.x1 - (sudokuStationCell * ((k % 9) + 0.5))),
-  (sudokuStationBoard.z1 - (sudokuStationCell * (floor(k / 9) + 0.5)))
+  (sudokuStationBoardBounds.x1 - (sudokuStationCell * ((k % 9) + 0.5))),
+  (sudokuStationBoardBounds.z1 - (sudokuStationCell * (floor(k / 9) + 0.5)))
 ]
 
 // The pad's buttons by code: 0 to 8 the digits 1 to 9, 9 ERASE, 10 PENCIL, 11 to 13 the levels. Each spans `of` equal
@@ -173,9 +173,9 @@ function sudokuStationPadPaints(index, look) = flatMap(
 // its 27 paints, and the pad's panel, all a millimetre over the glass, and the box lines standing over them; its paints
 // read the rows of station `index` (`gameStationInstance`, the station wearing it).
 template sudokuStationPrototype(station, index, look = sudokuStationLook) {
-  let wide = ((sudokuStationBoard.x1 - sudokuStationBoard.x0) / 2)
-  let midX = ((sudokuStationBoard.x0 + sudokuStationBoard.x1) / 2)
-  let midZ = ((sudokuStationBoard.z0 + sudokuStationBoard.z1) / 2)
+  let wide = ((sudokuStationBoardBounds.x1 - sudokuStationBoardBounds.x0) / 2)
+  let midX = ((sudokuStationBoardBounds.x0 + sudokuStationBoardBounds.x1) / 2)
+  let midZ = ((sudokuStationBoardBounds.z0 + sudokuStationBoardBounds.z1) / 2)
   prototype "sudokuStationBoard" {
     localMaterials: true
     document {
@@ -196,7 +196,7 @@ template sudokuStationPrototype(station, index, look = sudokuStationLook) {
       for r in range(0, 9) {
         shape Box $"row-{r}" {
           material: r
-          position [midX, sudokuStationLift, (sudokuStationBoard.z1 - (sudokuStationCell * (r + 0.5)))]
+          position [midX, sudokuStationLift, (sudokuStationBoardBounds.z1 - (sudokuStationCell * (r + 0.5)))]
           scale [wide, sudokuStationSkin, (sudokuStationCell / 2)]
         }
       }
@@ -208,13 +208,13 @@ template sudokuStationPrototype(station, index, look = sudokuStationLook) {
       for (line, i) in [0, 3, 6, 9] {
         shape Box $"across-{i}" {
           material: 10
-          position [midX, (sudokuStationTop + 0.0015), (sudokuStationBoard.z1 - (sudokuStationCell * line))]
+          position [midX, (sudokuStationTop + 0.0015), (sudokuStationBoardBounds.z1 - (sudokuStationCell * line))]
           scale [(wide + 0.004), 0.0015, 0.004]
         }
         shape Box $"down-{i}" {
           material: 10
-          position [(sudokuStationBoard.x1 - (sudokuStationCell * line)), (sudokuStationTop + 0.0015), midZ]
-          scale [0.004, 0.0015, ((sudokuStationBoard.z1 - sudokuStationBoard.z0) / 2 + 0.004)]
+          position [(sudokuStationBoardBounds.x1 - (sudokuStationCell * line)), (sudokuStationTop + 0.0015), midZ]
+          scale [0.004, 0.0015, ((sudokuStationBoardBounds.z1 - sudokuStationBoardBounds.z0) / 2 + 0.004)]
         }
       }
     }
@@ -277,8 +277,8 @@ let sudokuStationGrid = {
   columns: 9
   rows: 9
   size: sudokuStationCell
-  x0: sudokuStationBoard.x1
-  z0: sudokuStationBoard.z1
+  x0: sudokuStationBoardBounds.x1
+  z0: sudokuStationBoardBounds.z1
   across: -1
   away: -1
   turn: "both"
@@ -387,12 +387,12 @@ template sudokuStationRules(game, refusesClashes = false, answers = false) {
   let board = sudokuOnStation with { row: game }
   // The first time a station shows Sudoku it deals; NEW GAME deals another of the same level.
   rule "sudoku-station-first" {
+    forEach: gameStationOf
     when (gameStationGame[$member] == game and
       sudokuDeals[$member] == 0 and
       sudokuStage[$member] == 0 and
       boardDoorClear(sudokuNames, $member))
     mode: Level
-    forEach: gameStationOf
     sudokuStationAsk(m: $member, action: sudokuActions.deal)
   }
   boardStationNew(board: board, ask: sudokuStationDeal)
@@ -405,6 +405,7 @@ template sudokuStationRules(game, refusesClashes = false, answers = false) {
   // Each cell's fill, written when what it shows changes: a seated chair's cursor, then (while the near chair is seated)
   // the near cursor's digit, then the box's rest.
   rule "sudoku-station-fill" {
+    forEach: sudokuFillCodeOf
     local at = sudokuIndex[$each]
     local near = sudokuCursorOf[$member].near
     local digit = sudokuCellOf[$member][$each]
@@ -419,28 +420,27 @@ template sudokuStationRules(game, refusesClashes = false, answers = false) {
     )
     when sudokuFillCodeOf[$member][$each] != fill
     mode: Level
-    forEach: sudokuFillCodeOf
     sudokuFillCodeOf[$member][$each] = fill
   }
 
   // Each cell's digit ink, written when it changes: a clash, then given, then entered.
   rule "sudoku-station-ink" {
+    forEach: sudokuDigitCodeOf
     local ink = (
       (sudokuClashOf[$member][$each] == 1) ? sudokuStationDigitInks.clash :
       ((sudokuGivenOf[$member][$each] == 1) ? sudokuStationDigitInks.given : sudokuStationDigitInks.entered)
     )
     when sudokuDigitCodeOf[$member][$each] != ink
     mode: Level
-    forEach: sudokuDigitCodeOf
     sudokuDigitCodeOf[$member][$each] = ink
   }
 
   // Each cell's digit and pencil marks, written when either changes.
   rule "sudoku-station-text" {
+    forEach: sudokuDrawnOf
     local want = 512 * sudokuCellOf[$member][$each] + sudokuMarksOf[$member][$each]
     when sudokuDrawnOf[$member][$each] != want
     mode: Level
-    forEach: sudokuDrawnOf
     sudokuDrawnOf[$member][$each] = want
     setState(
       state: sudokuGlyphOf[$member],
@@ -459,6 +459,7 @@ template sudokuStationRules(game, refusesClashes = false, answers = false) {
   // Each button's ink: a digit lit while the near cursor's cell holds it (while PENCIL is lit, while it is marked there),
   // PENCIL while it is lit, the level dealt next, and ERASE always in the action's ink.
   rule "sudoku-station-pad" {
+    forEach: sudokuPadCodeOf
     local code = sudokuButtonNo[$each]
     local cell = sudokuCursorOf[$member].near
     local pencil = sudokuPencil[$member] == 1
@@ -475,7 +476,6 @@ template sudokuStationRules(game, refusesClashes = false, answers = false) {
     )
     when sudokuPadCodeOf[$member][$each] != want
     mode: Level
-    forEach: sudokuPadCodeOf
     sudokuPadCodeOf[$member][$each] = want
   }
 

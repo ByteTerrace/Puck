@@ -448,17 +448,17 @@ bindingOverlays [
               }
               {
                 command: "player.wheel.ring"
-                activateOn: Started
                 label: "Next ring"
-                sources ["gamepad.dpadUp"]
+                activateOn: Started
                 value { kind: "Axis1D", raw [1, 0, 0, 0] }
+                sources ["gamepad.dpadUp"]
               }
               {
                 command: "player.wheel.ring"
-                activateOn: Started
                 label: "Previous ring"
-                sources ["gamepad.dpadDown"]
+                activateOn: Started
                 value { kind: "Axis1D", raw [-1, 0, 0, 0] }
+                sources ["gamepad.dpadDown"]
               }
             ]
           }

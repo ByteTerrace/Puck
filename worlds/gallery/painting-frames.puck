@@ -10,7 +10,7 @@
 import "../standard/portal"
 import "building/layout"
 
-// The wing's floor and the slab above it (gallery/layout.puck).
+// The wing's floor and the slab above it (building/layout.puck).
 let wingFloor = galleryFloor[0]
 let wingTop = galleryCeiling[0]
 // The faces paintings hang on: the south wall's inner face, the first two fins' east faces, the last fin's west face
@@ -55,12 +55,12 @@ function paintingPortals(paintings) = map(
   painting => portalOf(
     id: $"painting-{painting.name}",
     x: painting.x,
-    y: wingFloor,
     z: painting.z,
     yaw: painting.yaw,
+    look: painting.look,
+    y: wingFloor,
     site: galleryFrame,
     parent: "gallery",
-    look: painting.look,
     to: painting.to,
     plaque: ({ title: painting.to.title, note: painting.to.note } with painting)
   )

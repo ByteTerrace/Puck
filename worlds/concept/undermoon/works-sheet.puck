@@ -45,15 +45,15 @@ let sheetBody = playerForm(
   height: 1.68,
   radius: 0.25,
   speed: 7.5,
+  actions: [
+    jumpAction(speed: 16.5, capacity: 1, buffer: 0.1, coyote: 0.1)
+  ],
   gravity: sheetGravity,
   sink: { sinkSpeed: 22 },
   motion: {
     facing { halfLife: 0.01, atOnceBelow: 100 }
     shaping [{ along { engage: 110, release: 150 }, turnScale: 1 }]
-  },
-  actions: [
-    jumpAction(speed: 16.5, capacity: 1, buffer: 0.1, coyote: 0.1)
-  ]
+  }
 )
 player(avatar: playerAvatar(name: "stand-in", body: sheetBody), chase: false)
 markerBody(name: "stand-in", color: "#B186B6")

@@ -31,16 +31,16 @@ function swimControls(restingPage = "base") = {
           label: "Swim"
           entries [
             {
-              channel: "rise"
               id: "rise"
+              channel: "rise"
               label: "Surface"
               scale: 1
               sources ["keyboard.space", "gamepad.buttonSouth"]
             }
-            { channel: "jump", id: "jump", scale: 1, sources ["keyboard.space", "gamepad.buttonSouth"] }
+            { id: "jump", channel: "jump", scale: 1, sources ["keyboard.space", "gamepad.buttonSouth"] }
             {
-              channel: "rise"
               id: "descend"
+              channel: "rise"
               label: "Dive"
               scale: -1
               sources ["keyboard.controlLeft", "gamepad.buttonEast"]

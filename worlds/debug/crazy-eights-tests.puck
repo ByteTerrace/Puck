@@ -21,10 +21,10 @@ crazyEightsComputer(seats: 4)
 // The seat asks for hands and acts through its own inbox at the first table, as a player's seat would be granted to:
 // writing cells, and only in those rows.
 grants [
-  { budget: 64, capability: Mutate, grantee: "seat1", subject: "section:State", kindMask: "UpsertStateCell" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:crazyEightsAct1Of0" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:crazyEightsAsk" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:crazyEightsMatchAsk" }
+  { grantee: "seat1", capability: Mutate, subject: "section:State", kindMask: "UpsertStateCell", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:crazyEightsAct1Of0", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:crazyEightsAsk", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:crazyEightsMatchAsk", budget: 64 }
 ]
 
 // Five cards a seat, one turned up, the rest left to draw; play opens at the dealer's left, and the other table stays

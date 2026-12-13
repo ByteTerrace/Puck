@@ -72,21 +72,9 @@ dayCycle(
   start: galleryDayStart,
   noonElevation: galleryNoonElevation,
   heading: gallerySunHeading,
+  cloudiness: 0.3,
   daystar: sunStar,
   illuminance: sunByHeight,
-  airOpacity: airFade,
-  cloudOpacity: cloudFade,
-  space: [
-    gradient(
-      name: "void",
-      luminance: spaceLuminance,
-      stops: [
-        { elevation: -1, color: spaceColor }
-        { elevation: 1, color: spaceColor }
-      ]
-    )
-  ],
-  cloudiness: 0.3,
   moonPeak: 6,
   moonColor: "#7088E8",
   nightLuminance: 1,
@@ -102,6 +90,18 @@ dayCycle(
     // the sun's disc where the two meet.
     starDisc(of: companionStar, name: "companion", color: companionStar.color)
   ],
+  space: [
+    gradient(
+      name: "void",
+      luminance: spaceLuminance,
+      stops: [
+        { elevation: -1, color: spaceColor }
+        { elevation: 1, color: spaceColor }
+      ]
+    )
+  ],
+  airOpacity: airFade,
+  cloudOpacity: cloudFade,
   // The companion's light: a second, redder light and a second shadow, risen and set with the sun and dimmed by the
   // same horizon.
   otherLights: [

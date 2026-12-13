@@ -139,17 +139,20 @@ template ticTacToeGame(size = 3, layers = 1) {
   rule "tic-tac-toe-new" {
     forEach: ticTacToeTable
     when ticTacToeTable[$each] == 1 and ticTacToeAsk[$each] != ticTacToeAnswered[$each]
+    mode: Level
     ticTacToeAnswered[$each] = ticTacToeAsk[$each]
     ticTacToeClearing[$each] = 1
   }
   rule "tic-tac-toe-clear" {
     forEach: ticTacToeBoardOf
     when ticTacToeClearing[$member] == 1 and ticTacToeBoardOf[$member][$each]
+    mode: Level
     ticTacToeBoardOf[$member][$each] = 0
   }
   rule "tic-tac-toe-cleared" {
     forEach: ticTacToeTable
     when ticTacToeClearing[$each] == 1
+    mode: Level
     ticTacToeClearing[$each] = 0
     ticTacToeStarter[$each] = 3 - ticTacToeStarter[$each]
     ticTacToeTurn[$each] = ticTacToeStarter[$each]
@@ -172,6 +175,7 @@ template ticTacToeGame(size = 3, layers = 1) {
       (ticTacToeBoardOf[$each][cell] ?? 1) == 0
     )
     when ticTacToeTable[$each] == 1 and boardDoorAsked(ticTacToeNames, $each)
+    mode: Level
     if legal {
       ticTacToeBoardOf[$each][cell] = ticTacToeMark[$each]
       ticTacToeMoves[$each] += 1
@@ -187,6 +191,7 @@ template ticTacToeGame(size = 3, layers = 1) {
     local x = sum(range(0, size), k -> (ticTacToeBoardOf[$member][$"ticTacToeLineCell{k}"[$each]] == 1))
     local o = sum(range(0, size), k -> (ticTacToeBoardOf[$member][$"ticTacToeLineCell{k}"[$each]] == 2))
     when ticTacToeXOf[$member][$each] != x or ticTacToeOOf[$member][$each] != o
+    mode: Level
     ticTacToeXOf[$member][$each] = x
     ticTacToeOOf[$member][$each] = o
   }
@@ -196,6 +201,7 @@ template ticTacToeGame(size = 3, layers = 1) {
     forEach: ticTacToeLineOf
     local mark = (ticTacToeXOf[$member][$each] == size) ? 1 : ((ticTacToeOOf[$member][$each] == size) ? 2 : 0)
     when ticTacToeTable[$member] == 1 and ticTacToeWinner[$member] == 0 and mark > 0
+    mode: Level
     ticTacToeWinner[$member] = mark
     ticTacToeWonLine[$member] = ticTacToeLineOf[$member][$each]
     ticTacToeXWins[$member] += (mark == 1)
@@ -204,6 +210,7 @@ template ticTacToeGame(size = 3, layers = 1) {
   rule "tic-tac-toe-drawn" {
     forEach: ticTacToeTable
     when ticTacToeTable[$each] == 1 and ticTacToeWinner[$each] == 0 and ticTacToeMoves[$each] >= cells
+    mode: Level
     ticTacToeWinner[$each] = 3
     ticTacToeDraws[$each] += 1
   }
@@ -236,6 +243,7 @@ template ticTacToeComputer(size = 3, layers = 1) {
         ticTacToeTurn[$each] == mark and
         $tick >= (ticTacToePaceFrom[$each] + ticTacToePace[$each]) and
         boardDoorClear(ticTacToeNames, $each))
+      mode: Level
       ticTacToeBest[$each] = -1
       ticTacToeChoice[$each] = -1
     }
@@ -260,6 +268,7 @@ template ticTacToeComputer(size = 3, layers = 1) {
         boardDoorClear(ticTacToeNames, $member) and
         ticTacToeBoardOf[$member][$each] == 0 and
         worth > ticTacToeBest[$member])
+      mode: Level
       ticTacToeBest[$member] = worth
       ticTacToeChoice[$member] = ticTacToeCellNo[$each]
     }
@@ -272,6 +281,7 @@ template ticTacToeComputer(size = 3, layers = 1) {
         $tick >= (ticTacToePaceFrom[$each] + ticTacToePace[$each]) and
         boardDoorClear(ticTacToeNames, $each) and
         ticTacToeChoice[$each] >= 0)
+      mode: Level
       ticTacToeMark[$each] = mark
       ticTacToeCell[$each] = ticTacToeChoice[$each]
       boardDoorSend(game: ticTacToeNames, t: $each)

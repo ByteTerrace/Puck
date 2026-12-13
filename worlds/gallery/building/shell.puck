@@ -294,9 +294,9 @@ template shellWalls(level, has) {
     )
     let eastOpenings = concat(
       map(filter(shellFaceBays(level, "east"), at => (at < naveSouth)), at => bayOpening(at)),
-      (has.lifts ? [shaftOpening(galleryLifts[1], level)] : []),
+      (has.lifts ? [shaftOpening(southLift, level)] : []),
       map(tallBayZs, at => tallOpening(level, at)),
-      (has.lifts ? [shaftOpening(galleryLifts[0], level)] : []),
+      (has.lifts ? [shaftOpening(northLift, level)] : []),
       map(filter(shellFaceBays(level, "east"), at => (at > naveNorth)), at => bayOpening(at))
     )
     // The hall's stretch of the east wall; on the wing's storeys its stretch along the wing stands with the wing's walls
@@ -472,7 +472,7 @@ function shellStairPiece(stair, k) = $"gallery-{stair.form}-{k}"
 function shellWellBackOpen(stair, k) = ((stair.yaw == 180) and
   ((stair.well.x0 < shellSouthWall(k).x0) or (stair.well.x1 > shellSouthWall(k).x1)))
 
-// A lift's glass shaft (layout.puck's galleryLifts), in its car's own frame: x across, z from the landing side (-z, the
+// A lift's glass shaft (layout.puck's galleryLiftCars), in its car's own frame: x across, z from the landing side (-z, the
 // shaft's front on the balcony edge) to its back, y up from the hall's floor to level 3's ceiling. Teal posts stand at
 // its four corners and a ring beam at each floor and at its head. Glass fills the back and both sides between the
 // beams. The facade side replaces the east wall across the shaft's footprint. The front holds each landing's door,
@@ -889,7 +889,7 @@ let shellBand = 0.13
 template shellBands(has) {
   // The shaft beams cross the facade at the storeys. Stop the cream bands at the posts so they never cover a pane.
   let liftCuts = map(
-    (has.lifts ? galleryLifts : []),
+    (has.lifts ? galleryLiftCars : []),
     car => (liftShaftBox(car) with { x0: galleryEast, x1: (galleryWidth + shellBand) })
   )
   for strip in filter(shellRings, ring => (ring.axis == "x")) {
@@ -1601,7 +1601,7 @@ template shellPrototypes(frame, has) {
     }
   }
   // Each shaft takes its facade side from its car's frame.
-  for car in (has.lifts ? galleryLifts : []) {
+  for car in (has.lifts ? galleryLiftCars : []) {
     prototype $"gallery-lift-shaft-{car.id}" {
       document {
         name: $"gallery-lift-shaft-{car.id}"
@@ -1901,8 +1901,8 @@ template shellPlacements(has) {
     for k in shellStairStoreys {
       placement $"gallery-stair-{stair.id}-{k}" {
         prototype: shellStairPiece(stair, k)
-        presentationFrame: $"gallery-floor-{k}"
         parent: "gallery"
+        presentationFrame: $"gallery-floor-{k}"
         position [stairCentreX(stair), galleryFloor[k], stairCentreZ(stair)]
         yawDegrees: stair.yaw
         solid
@@ -1956,8 +1956,8 @@ template shellPlacements(has) {
   for (bay, n) in shellBays {
     placement $"gallery-bay-{n}" {
       prototype: "gallery-bay"
-      presentationFrame: $"gallery-floor-{bay.level}"
       parent: "gallery"
+      presentationFrame: $"gallery-floor-{bay.level}"
       position [shellBayAt(bay.face, bay.at, 0)[0], galleryFloor[bay.level], shellBayAt(bay.face, bay.at, 0)[1]]
       yawDegrees: shellBayYaw(bay.face)
       solid
@@ -1966,8 +1966,8 @@ template shellPlacements(has) {
   for (bay, n) in shellShaded {
     placement $"gallery-fan-{n}" {
       prototype: $"gallery-fan-{bay.level}"
-      presentationFrame: $"gallery-floor-{bay.level}"
       parent: "gallery"
+      presentationFrame: $"gallery-floor-{bay.level}"
       position [
         shellBayAt(bay.face, bay.at, 0.26)[0],
         (galleryFloor[bay.level] + windowHubHeight(bayHeight, baySill)),
@@ -1980,8 +1980,8 @@ template shellPlacements(has) {
     for (z, n) in tallBayZs {
       placement $"gallery-bay-tall-{tier.level}-{n}" {
         prototype: (tier.stained ? "gallery-bay-stained" : "gallery-bay-tall")
-        presentationFrame: (tier.stained ? "gallery-module-stainedGlass" : $"gallery-floor-{tier.level}")
         parent: "gallery"
+        presentationFrame: (tier.stained ? "gallery-module-stainedGlass" : $"gallery-floor-{tier.level}")
         position [(galleryWidth - (galleryWall / 2)), galleryFloor[tier.level], z]
         yawDegrees: 270
         solid
@@ -2012,21 +2012,21 @@ template shellPlacements(has) {
       solid
     }
   }
-  // Level 1's rope nets (gallery.md "The lattice"): every panel is a lattice frame whose opening the standard's rope net
+  // Level 1's rope nets (../README.md "The lattice"): every panel is a lattice frame whose opening the standard's rope net
   // fills, holdable, so a full-size body is held and climbs it, bellying it by its weight, a body leaning on it bulges
   // it, a body at Alice's size slips through its mesh, brushing the strands aside, and it settles and sleeps when no one
   // touches it.
   for panel in (has.nets ? shellLattices(has) : []) {
     placement $"gallery-lattice-{panel.id}" {
       prototype: shellLatticePrototype(panel)
-      presentationFrame: "gallery-module-nets"
       parent: "gallery"
+      presentationFrame: "gallery-module-nets"
       position [panel.x, galleryFloor[1], panel.z]
       yawDegrees: panel.yaw
-      solid
       grip {
         holdable: true
       }
+      solid
       net: (latticeNet(
         cells: panel.cells,
         pitch: toyLatticePitch,
@@ -2039,8 +2039,8 @@ template shellPlacements(has) {
   for (planter, n) in shellPlanters {
     placement $"gallery-planter-{n}" {
       prototype: "gallery-planter"
-      presentationFrame: $"gallery-floor-{planter.y}"
       parent: "gallery"
+      presentationFrame: $"gallery-floor-{planter.y}"
       position [galleryTileX(planter.x), galleryFloor[planter.y], galleryTileZ(planter.z)]
       yawDegrees: planter.yaw
       solid

@@ -147,13 +147,13 @@ let galleryDisplayRows = [
     x: bayX(showcaseBays[1]), z: tileZ(showcaseRowNorth), yaw: 0
   }
   {
-    id: "styles", title: "Shading styles", level: 0, names: styleRow, default: "shape-cel"
-    what: "Cartoon and smooth shading, a test card and tiles"
+    id: "styles", title: "Shading styles", level: 0, names: styleRow, what: "Cartoon and smooth shading, a test card and tiles"
+    default: "shape-cel"
     x: bayX(showcaseBays[1]), z: tileZ(showcaseRowSouth), yaw: 180
   }
   {
-    id: "glass", title: "Glass", level: 0, names: glassRow, default: "shape-glass"
-    what: "Glass: tint, depth, bending light and frost"
+    id: "glass", title: "Glass", level: 0, names: glassRow, what: "Glass: tint, depth, bending light and frost"
+    default: "shape-glass"
     x: bayX(showcaseBays[0]), z: tileZ(showcaseRowSouth), yaw: 180
   }
 ]
@@ -976,7 +976,7 @@ let galleryCopy = {
   }
 }
 
-// A display's console is one interactive screen (gallery.md, "Display consoles"): a glass a little proud of the
+// A display's console is one interactive screen (README.md, "Display consoles"): a glass a little proud of the
 // plinth's own (architecture.puck's plinth glass) on which the interface glows, laid out in the LCARS manner in the
 // kit's palette (consoleLook). An ochre elbow frames the top left and turns into the top bar, whose cap names the
 // catalog; Previous and Next buttons stack down the left column beside a list of every exhibit in the catalog, the chosen one
@@ -1715,24 +1715,24 @@ template displayState(displays = galleryDisplays) {
   displayCells(
     displays: displays,
     name: "galleryTurnRate",
-    kind: "Fixed",
-    values: map(displays, display => turntableSpeed / turntableSecondsPerTurn)
+    values: map(displays, display => turntableSpeed / turntableSecondsPerTurn),
+    kind: "Fixed"
   )
-  displayCells(displays: displays, name: "galleryTurnPhase", kind: "Fixed", values: map(displays, display => 0))
-  displayCells(displays: displays, name: "galleryTurnNext", kind: "Fixed", values: map(displays, display => 0))
+  displayCells(displays: displays, name: "galleryTurnPhase", values: map(displays, display => 0), kind: "Fixed")
+  displayCells(displays: displays, name: "galleryTurnNext", values: map(displays, display => 0), kind: "Fixed")
   displayCells(displays: displays, name: "galleryTurnAt", values: map(displays, display => 0))
   displayCells(displays: displays, name: "galleryTurnTo", values: map(displays, display => 0))
   displayCells(
     displays: displays,
     name: "galleryTurnHold",
-    kind: "Text",
-    values: map(displays, display => turntableHolds[1])
+    values: map(displays, display => turntableHolds[1]),
+    kind: "Text"
   )
   displayCells(
     displays: displays,
     name: "galleryTurnPace",
-    kind: "Text",
-    values: map(displays, display => turntablePace(turntableSpeed))
+    values: map(displays, display => turntablePace(turntableSpeed)),
+    kind: "Text"
   )
   table galleryTurnHolds: Text capacity(2) {
     for play in range(0, 2) {
@@ -1751,22 +1751,22 @@ template displayState(displays = galleryDisplays) {
     }
   }
   // One cell a row of every console's list, keyed `<display>-<row>`, seeded from each row's boot slot.
-  table galleryRowIndex: Int capacity(length(consoleSlots)) {
+  table galleryRowIndex: Int capacity(auto) {
     for slot in consoleSlots {
       [slot.key] = slot.entry.index
     }
   }
-  table galleryRowName: Text capacity(length(consoleSlots)) {
+  table galleryRowName: Text capacity(auto) {
     for slot in consoleSlots {
       [slot.key] = galleryCopy[slot.entry.name].title
     }
   }
-  table galleryRowGroup: Text capacity(length(consoleSlots)) {
+  table galleryRowGroup: Text capacity(auto) {
     for slot in consoleSlots {
       [slot.key] = galleryGroupOf(slot.entry).title
     }
   }
-  table galleryRowInk: Text capacity(length(consoleSlots)) {
+  table galleryRowInk: Text capacity(auto) {
     for slot in consoleSlots {
       [slot.key] = slot.chosen ? consoleLook.lit : consoleLook.dim
     }
@@ -1776,32 +1776,32 @@ template displayState(displays = galleryDisplays) {
     lit = consoleLook.lit
     dim = consoleLook.dim
   }
-  table galleryTitles: Text capacity(length(galleryCatalog)) {
+  table galleryTitles: Text capacity(auto) {
     for entry in galleryCatalog {
       $"{entry.index}" = galleryCopy[entry.name].title
     }
   }
-  table galleryNotes: Text capacity(length(galleryCatalog)) {
+  table galleryNotes: Text capacity(auto) {
     for entry in galleryCatalog {
       $"{entry.index}" = galleryCopy[entry.name].note
     }
   }
-  table galleryGroups: Text capacity(length(galleryCatalog)) {
+  table galleryGroups: Text capacity(auto) {
     for entry in galleryCatalog {
       $"{entry.index}" = galleryGroupOf(entry).title
     }
   }
-  table galleryScreenTitle: Text capacity(length(displays)) {
+  table galleryScreenTitle: Text capacity(auto) {
     for display in displays {
       [display.id] = galleryCopy[galleryCatalog[displayDefault(display)].name].title
     }
   }
-  table galleryScreenNote: Text capacity(length(displays)) {
+  table galleryScreenNote: Text capacity(auto) {
     for display in displays {
       [display.id] = galleryCopy[galleryCatalog[displayDefault(display)].name].note
     }
   }
-  table galleryScreenGroup: Text capacity(length(displays)) {
+  table galleryScreenGroup: Text capacity(auto) {
     for display in displays {
       [display.id] = galleryGroupOf(galleryCatalog[displayDefault(display)]).title
     }
@@ -2023,25 +2023,25 @@ template stretchPrototype(id, label, blend, smooth) {
         scale [0.56, 0.3, 0.12]
       }
       shape Capsule "capsule" {
-        blend: blend
         material: accentMaterial
         position [0.37, 1.16, -0.12]
         scale [0.12, 0.16, 0.05]
+        blend: blend
         smooth: smooth
       }
       shape Cone "cone" {
-        blend: blend
         material: accentMaterial
         position [0, 1.2, -0.12]
         scale [0.13, 0.2, 0.05]
+        blend: blend
         smooth: smooth
       }
       shape Torus "torus" {
-        blend: blend
         material: accentMaterial
         position [-0.37, 1.2, -0.12]
         rotation [-0.7071068, 0, 0, 0.7071068]
         scale [0.08, 0.1, 0.17]
+        blend: blend
         smooth: smooth
       }
       exhibit(label: label, extra: [accent])
@@ -2059,10 +2059,10 @@ template blendPrototypes() {
           scale [0.32, 0.32, 0.32]
         }
         shape Sphere "tool" {
-          blend: entry.blend
           material: accentMaterial
           position: (entry.tool * [-1, 1, -1])
           scale: entry.radius
+          blend: entry.blend
           smooth: learnSoftness(entry)
         }
         exhibit(label: entry.label, extra: [accent])
@@ -2143,19 +2143,19 @@ template foldPrototypes() {
   prototype "shape-repeat-clipped" {
     document {
       shape Sphere "lattice" {
-        domain [
-          repeat(spacing: [0.18, 0.18, 0.18])
-        ]
         material: exhibitMaterial
         position [0, 0, 0]
         rotation: rotate([0, 1, 0], 180)
         scale [0.06, 0.06, 0.06]
+        domain [
+          repeat(spacing: [0.18, 0.18, 0.18])
+        ]
       }
       shape Box "clip" {
-        blend: Intersection
         material: exhibitMaterial
         position [0, 1.26, 0]
         scale [0.45, 0.45, 0.45]
+        blend: Intersection
       }
       exhibit(label: "REPEAT CLIPPED")
     }
@@ -2189,13 +2189,13 @@ template foldPrototypes() {
   prototype "shape-polar-stride" {
     document {
       shape Sphere "subject" {
-        domain [
-          polar(count: 6, axis: Y, materialStride: 1)
-        ]
         material: accentMaterial
         position [0, 1.2, -0.32]
         rotation: rotate([0, 1, 0], 180)
         scale [0.12, 0.12, 0.12]
+        domain [
+          polar(count: 6, axis: Y, materialStride: 1)
+        ]
       }
       exhibit(
         label: "POLAR STRIDE",
@@ -2245,24 +2245,24 @@ template foldPrototypes() {
   prototype "shape-wallpaper-p3m1" {
     document {
       shape Box "subject" {
-        domain [
-          wallpaper(cell: [0.3, 0.3], group: P3M1)
-        ]
         material: exhibitMaterial
         position [0.03, 1.2, 0.08]
         rotation [0, 0.965926, 0, -0.258819]
         scale [0.06, 0.03, 0.02]
+        domain [
+          wallpaper(cell: [0.3, 0.3], group: P3M1)
+        ]
       }
       shape Prism "clip" {
-        blend: Intersection
         material: exhibitMaterial
         position [0, 1.2, 0]
         rotation [0, 0.707107, -0.707107, 0]
+        scale [1, 1, 0.1]
         profile {
           kind: "Convex"
           vertices: galleryHexClip
         }
-        scale [1, 1, 0.1]
+        blend: Intersection
       }
       exhibit(label: "WALLPAPER P3M1")
     }
@@ -2270,24 +2270,24 @@ template foldPrototypes() {
   prototype "shape-wallpaper-p6m" {
     document {
       shape Box "subject" {
-        domain [
-          wallpaper(cell: [0.3, 0.3], group: P6M)
-        ]
         material: exhibitMaterial
         position [0.06, 1.2, 0.06]
         rotation [0, 0.965926, 0, -0.258819]
         scale [0.06, 0.03, 0.02]
+        domain [
+          wallpaper(cell: [0.3, 0.3], group: P6M)
+        ]
       }
       shape Prism "clip" {
-        blend: Intersection
         material: exhibitMaterial
         position [0, 1.2, 0]
         rotation [0, 0.707107, -0.707107, 0]
+        scale [1, 1, 0.1]
         profile {
           kind: "Convex"
           vertices: galleryHexClip
         }
-        scale [1, 1, 0.1]
+        blend: Intersection
       }
       exhibit(label: "WALLPAPER P6M")
     }
@@ -2368,10 +2368,10 @@ template foldPrototypes() {
         scale [0.4, 0.1, 0.4]
       }
       shape Sphere "bowl" {
-        blend: Subtraction
         material: exhibitMaterial
         position [0, 1.27, 0]
         scale [0.22, 0.22, 0.22]
+        blend: Subtraction
       }
     }
   }
@@ -2680,7 +2680,7 @@ template surfacePrototypes(displays = galleryDisplays) {
       material: accentMaterial
       scale [0.45, 0.45, 0.45]
     },
-    extra: [{ color: "#D4AF37", metal: 1, roughness: 0.25, specular: 0.5 }]
+    extra: [{ color: "#D4AF37", roughness: 0.25, specular: 0.5, metal: 1 }]
   )
   subjectExhibit(
     "shape-coat",
@@ -2690,7 +2690,7 @@ template surfacePrototypes(displays = galleryDisplays) {
       material: accentMaterial
       scale [0.45, 0.45, 0.45]
     },
-    extra: [{ color: "#B3261E", specular: 0.35, roughness: 0.4, coat: 0.5 }]
+    extra: [{ color: "#B3261E", roughness: 0.4, specular: 0.35, coat: 0.5 }]
   )
   subjectExhibit(
     "shape-sheen",
@@ -2901,11 +2901,11 @@ template surfacePrototypes(displays = galleryDisplays) {
   prototype "shape-weathering-edge" {
     document {
       shape Cylinder "subject" {
-        rounding: 0.1
         material: accentMaterial
         position [0, 1.2, 0]
         rotation: rotate([0, 1, 0], 180)
         scale [0.38, 0.38, 0.38]
+        rounding: 0.1
       }
       exhibit(
         label: "WEAR EDGE",
@@ -3300,8 +3300,8 @@ template motionPrototypes() {
         ]
       }
       shape Sphere "bob" {
-        material: accentMaterial
         parent: "subject"
+        material: accentMaterial
         position [0, 1.05, 0]
         scale [0.12, 0.12, 0.12]
       }
@@ -3338,8 +3338,8 @@ template motionPrototypes() {
         ]
       }
       shape Box "lower" {
-        material: exhibitMaterial
         parent: "upper"
+        material: exhibitMaterial
         position [0, 1.07, 0]
         scale [0.04, 0.18, 0.04]
         swings [
@@ -3347,8 +3347,8 @@ template motionPrototypes() {
         ]
       }
       shape Sphere "bob" {
-        material: accentMaterial
         parent: "lower"
+        material: accentMaterial
         position [0, 0.85, 0]
         scale [0.07, 0.07, 0.07]
       }
@@ -3368,12 +3368,10 @@ template motionPrototypes() {
         scale [0.25, 0.25, 0.25]
       }
       shape Sphere "visitor" {
-        blend: SmoothUnion
         group: 1
         material: accentMaterial
         position [-0.35, 1.2, 0]
         scale [0.18, 0.18, 0.18]
-        smooth: 0.15
         slides [
           {
             driver: "clock"
@@ -3381,6 +3379,8 @@ template motionPrototypes() {
             amplitude: 0.06
           }
         ]
+        blend: SmoothUnion
+        smooth: 0.15
       }
       exhibit(label: "MOVING BLEND", extra: [accent])
     }
@@ -3395,10 +3395,10 @@ template motionPrototypes() {
         scale [0.25, 0.25, 0.25]
       }
       shape Sphere "visitor" {
-        blend: SmoothUnion
         material: accentMaterial
         position: "state.galleryInputs.probe"
         scale [0.18, 0.18, 0.18]
+        blend: SmoothUnion
         smooth: 0.15
       }
       exhibit(label: "STATE BLEND", extra: [accent])
@@ -3416,12 +3416,12 @@ template motionPrototypes() {
         scale [0.3, 0.3, 0.3]
       }
       shape Sphere "cutter" {
-        allow PUCK122 "The moving cutter intentionally rebuilds the box's smooth subtraction as it slides."
-        blend: SmoothSubtraction
         group: 1
         material: accentMaterial
         position [0, 1.25, -0.3]
         scale [0.2, 0.2, 0.2]
+        allow PUCK122 "The moving cutter intentionally rebuilds the box's smooth subtraction as it slides."
+        blend: SmoothSubtraction
         smooth: 0.1
         slides [
           {
@@ -3446,15 +3446,15 @@ template motionPrototypes() {
         scale [0.05, 0.2, 0.05]
       }
       shape Sphere "head" {
-        blend: SmoothUnion
         group: 1
         material: accentMaterial
         position [0, 1.42, -0.02]
         scale [0.13, 0.13, 0.13]
-        smooth: 0.08
         swings [
           swing("clock", [-1, 0, 0], 0.16, [0, 1.3, 0])
         ]
+        blend: SmoothUnion
+        smooth: 0.08
       }
       exhibit(label: "NODDING BLEND", extra: [accent])
     }
@@ -3471,26 +3471,26 @@ template motionPrototypes() {
         scale [0.14, 0.14, 0.14]
       }
       shape Sphere "left" {
-        blend: SmoothUnion
         group: 1
         material: accentMaterial
         position [0.1, 1.36, 0]
         scale [0.09, 0.09, 0.09]
-        smooth: 0.1
         swings [
           swing("clock", [0, 0, -1], 0.06, [0, 1.3, 0])
         ]
+        blend: SmoothUnion
+        smooth: 0.1
       }
       shape Sphere "right" {
-        blend: SmoothUnion
         group: 1
         material: accentMaterial
         position [-0.1, 1.36, 0]
         scale [0.09, 0.09, 0.09]
-        smooth: 0.1
         swings [
           swing("clock", [0, 0, -1], 0.06, [0, 1.3, 0]) with { phase: 3.14159 }
         ]
+        blend: SmoothUnion
+        smooth: 0.1
       }
       exhibit(label: "THREE OWNERS", extra: [accent])
     }
@@ -3508,14 +3508,14 @@ template motionPrototypes() {
         ]
       }
       shape Capsule "wing" {
-        domain [
-          symmetry(normal: [-1, 0, 0])
-        ]
-        material: accentMaterial
         parent: "hinge"
+        material: accentMaterial
         position [-0.28, 1.25, 0]
         rotation [0.5, 0.866025, 0, 0]
         scale [0.06, 0.16, 0.06]
+        domain [
+          symmetry(normal: [-1, 0, 0])
+        ]
       }
       exhibit(label: "MOVING MIRROR", extra: [accent])
     }
@@ -3534,14 +3534,14 @@ template motionPrototypes() {
         ]
       }
       shape Box "blade" {
-        domain [
-          polar(count: 8, axis: Z, origin: [0, 1.2, 0])
-        ]
-        material: accentMaterial
         parent: "hub"
+        material: accentMaterial
         position [0, 1.45, 0]
         rotation: rotate([0, 1, 0], 180)
         scale [0.035, 0.14, 0.02]
+        domain [
+          polar(count: 8, axis: Z, origin: [0, 1.2, 0])
+        ]
       }
       exhibit(label: "MOVING POLAR", extra: [accent])
     }
@@ -3620,13 +3620,11 @@ template motionPrototypesB() {
         scale [0.25, 0.25, 0.25]
       }
       shape Sphere "visitor" {
-        blend: SmoothUnion
         group: 1
         material: accentMaterial
         position [-0.35, 1.2, 0]
         rotation: rotate([0, 1, 0], 180)
         scale [0.18, 0.18, 0.18]
-        smooth: 0.15
         slides [
           {
             driver: "clock"
@@ -3634,6 +3632,8 @@ template motionPrototypesB() {
             amplitude: 0.06
           }
         ]
+        blend: SmoothUnion
+        smooth: 0.15
       }
       exhibit(
         label: "PAINT ACROSS A SEAM",
@@ -3735,11 +3735,11 @@ template motionPrototypesB() {
     document {
       clockDriver(key: "bend", cadence: 0.8)
       shape Box "subject" {
-        bend: 1.2
         material: accentMaterial
         position [0, 1.2, 0]
         rotation: rotate([0, 1, 0], 180)
         scale [0.08, 0.4, 0.08]
+        bend: 1.2
         swings [
           swing("clock", [0, 1, 0], 0.5, [0, 1.2, 0])
         ]
@@ -3781,6 +3781,10 @@ template motionPrototypesB() {
     document {
       clockDriver(key: "cells", cadence: 1)
       shape Sphere "subject" {
+        material: accentMaterial
+        position [0, 1.2, 0]
+        rotation: rotate([0, 1, 0], 180)
+        scale [0.35, 0.35, 0.35]
         cells {
           amplitude: 0.12
           frequency: 4
@@ -3788,10 +3792,6 @@ template motionPrototypesB() {
           randomness: 0.46
           seed: 3751
         }
-        material: accentMaterial
-        position [0, 1.2, 0]
-        rotation: rotate([0, 1, 0], 180)
-        scale [0.35, 0.35, 0.35]
         swings [
           swing("clock", [-1, 0, 0], 0.5, [0, 1.2, 0])
         ]
@@ -3858,23 +3858,23 @@ template motionPrototypesB() {
         scale [0.07, 0.05, 0.07]
       }
       shape Cylinder "upper" {
-        joint [0, 1.0, 0]
         material: exhibitMaterial
         position [0, 1.2, 0]
         rotation: rotate([0, 1, 0], 180)
         scale [0.035, 0.2, 0.035]
+        joint [0, 1.0, 0]
       }
       shape Cylinder "lower" {
-        joint [0, 1.4, 0]
-        material: exhibitMaterial
         parent: "upper"
+        material: exhibitMaterial
         position [0, 1.58, 0]
         rotation: rotate([0, 1, 0], 180)
         scale [0.03, 0.18, 0.03]
+        joint [0, 1.4, 0]
       }
       shape Sphere "hand" {
-        material: accentMaterial
         parent: "lower"
+        material: accentMaterial
         position [0, 1.76, 0]
         rotation: rotate([0, 1, 0], 180)
         scale [0.06, 0.06, 0.06]
@@ -4075,10 +4075,10 @@ template galleryPrototypes(displays = galleryDisplays) {
         scale [0.5, 0.5, 0.5]
       }
       shape Plane "cut" {
-        blend: Intersection
         material: exhibitMaterial
         position [0, 1.2, 0]
         rotation [-0.258819, 0, 0, 0.965926]
+        blend: Intersection
       }
       exhibit(label: "PLANE CUT")
     }
@@ -4520,8 +4520,8 @@ template galleryPrototypes(displays = galleryDisplays) {
       shape Cylinder "subject" {
         material: exhibitMaterial
         position [0, 1.2, 0]
-        rounding: 0.12
         scale [0.4, 0.4, 0.4]
+        rounding: 0.12
       }
       exhibit(label: "ROUNDING")
       sizeBy: learnSizeBy("shape-rounding")
@@ -4541,15 +4541,15 @@ template galleryPrototypes(displays = galleryDisplays) {
     document {
       shape Sphere "subject" {
         material: exhibitMaterial
-        onion: 0.04
         position [0, 1.2, 0]
         scale [0.5, 0.5, 0.5]
+        onion: 0.04
       }
       shape Box "window" {
-        blend: Subtraction
         material: exhibitMaterial
         position [0, 1.45, -0.35]
         scale [0.35, 0.3, 0.35]
+        blend: Subtraction
       }
       exhibit(label: "ONION")
     }
@@ -4721,19 +4721,19 @@ template warpPrototypes() {
   prototype "shape-jitter" {
     document {
       shape Sphere "lattice" {
-        domain [
-          jitter(spacing: [0.18, 0.18, 0.18], amount: 0.06, seed: 7, materialVariants: 3)
-        ]
         material: accentMaterial
         position [0, 0, 0]
         rotation: rotate([0, 1, 0], 180)
         scale [0.045, 0.045, 0.045]
+        domain [
+          jitter(spacing: [0.18, 0.18, 0.18], amount: 0.06, seed: 7, materialVariants: 3)
+        ]
       }
       shape Box "clip" {
-        blend: Intersection
         material: exhibitMaterial
         position [0, 1.26, 0]
         scale [0.45, 0.45, 0.45]
+        blend: Intersection
       }
       exhibit(
         label: "JITTER",
@@ -4744,19 +4744,19 @@ template warpPrototypes() {
   prototype "shape-jitter-tumble" {
     document {
       shape Box "lattice" {
-        domain [
-          jitter(spacing: [0.2, 0.2, 0.2], amount: 0.05, seed: 19, tumble: 1, flavor: Blue, materialVariants: 2)
-        ]
         material: accentMaterial
         position [0, 0, 0]
         rotation: rotate([0, 1, 0], 180)
         scale [0.035, 0.035, 0.035]
+        domain [
+          jitter(spacing: [0.2, 0.2, 0.2], amount: 0.05, seed: 19, tumble: 1, flavor: Blue, materialVariants: 2)
+        ]
       }
       shape Box "clip" {
-        blend: Intersection
         material: exhibitMaterial
         position [0, 1.2, 0]
         scale [0.5, 0.5, 0.5]
+        blend: Intersection
       }
       exhibit(label: "JITTER TUMBLE", extra: [accent, { color: "#2B7BD9", roughness: 0.45 }])
     }
@@ -4766,19 +4766,19 @@ template warpPrototypes() {
   prototype "shape-log-sphere" {
     document {
       shape Sphere "shell" {
-        domain [
-          logSphere(shellRatio: 2, twist: 0.6, origin: [0, 1.2, 0])
-        ]
         material: accentMaterial
         position [-0.9, 1.2, 0]
         rotation: rotate([0, 1, 0], 180)
         scale [0.07, 0.07, 0.07]
+        domain [
+          logSphere(shellRatio: 2, twist: 0.6, origin: [0, 1.2, 0])
+        ]
       }
       shape Sphere "clip" {
-        blend: Intersection
         material: exhibitMaterial
         position [0, 1.2, 0]
         scale [0.5, 0.5, 0.5]
+        blend: Intersection
       }
       exhibit(label: "LOG SPHERE", extra: [accent])
     }
@@ -4791,10 +4791,10 @@ template warpPrototypes() {
         scale [0.32, 0.32, 0.32]
       }
       shape Sphere "tool" {
-        blend: StairsUnion
         material: accentMaterial
         position [-0.22, 1.42, -0.16]
         scale [0.28, 0.28, 0.28]
+        blend: StairsUnion
         smooth: 0.2
         steps: 4
       }
@@ -4809,10 +4809,10 @@ template warpPrototypes() {
         scale [0.32, 0.32, 0.32]
       }
       shape Sphere "tool" {
-        blend: StairsSubtraction
         material: accentMaterial
         position [-0.22, 1.42, -0.16]
         scale [0.28, 0.28, 0.28]
+        blend: StairsSubtraction
         smooth: 0.15
         steps: 3
       }
@@ -4828,7 +4828,6 @@ template warpPrototypes() {
         scale [0.34, 0.34, 0.34]
       }
       shape Sphere "tool" {
-        blend: Morph
         material: accentMaterial
         position [0, 1.2, 0]
         scale [0.42, 0.42, 0.42]
@@ -4837,6 +4836,7 @@ template warpPrototypes() {
           from: -1
           to: 1
         }
+        blend: Morph
       }
       exhibit(label: "MORPH", extra: [accent])
     }

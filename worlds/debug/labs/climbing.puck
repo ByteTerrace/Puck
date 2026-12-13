@@ -222,10 +222,10 @@ placements {
   placement $"{climbNetPanel}" {
     prototype: "climb-net-frame"
     position [climbBayX[1], 0, climbFaceZ]
-    solid
     grip {
       holdable: true
     }
+    solid
     net: latticeNet(cells: climbNetCells, pitch: toyLatticePitch, height: climbNetHeight, net: toyLatticeNet, sill: 0)
   }
   // The wall as the gallery places it: the face holds a climber and nothing else of the wall does; the pad reaches under

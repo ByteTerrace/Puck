@@ -21,7 +21,7 @@ module lookTuning(tunables) {
 
   channels: map(
     ["tune", "tuneNext", "tunePrevious", "tuneUp", "tuneDown"],
-    name => { composition: true, name: name, shape: Binary }
+    name => { name: name, shape: Binary, composition: true }
   )
 
   state {
@@ -36,17 +36,17 @@ module lookTuning(tunables) {
   }
 
   rule "tune-toggle" {
+    forEach: $players
     when channel(each, tune) >= 1
     mode: Edge
-    forEach: $players
     tuning[$each] = 1 - (tuning[$each] ?? 0)
     tuneSelected[$each] = tuneSelected[$each] ?? 0
   }
   // Step through the tunables round the list.
   rule "tune-step" {
+    forEach: $players
     when tuning[$each] >= 1 and (channel(each, tuneNext) + channel(each, tunePrevious)) >= 1
     mode: Edge
-    forEach: $players
     if channel(each, tuneNext) >= 1 {
       tuneSelected[$each] = (tuneSelected[$each] + 1) % length(tunables)
     } else {
@@ -57,18 +57,18 @@ module lookTuning(tunables) {
   for (t, i) in tunables {
     // The page reads the shown tunable's name and its live value, whoever last changed it.
     rule $"tune-show-{t.row}" {
+      forEach: $players
       when tuning[$each] >= 1 and tuneSelected[$each] == i
       mode: Level
-      forEach: $players
       tuneLabel[$each] = t.label
       tuneValue[$each] = ($"{t.row}")
     }
     // A nudge by the tunable's step, within its range, as the seat's own edit.
     rule $"tune-nudge-{t.row}" {
+      forEach: $players
       local nudged = clamp($"{t.row}" + t.step * (channel(each, tuneUp) - channel(each, tuneDown)), t.min, t.max)
       when tuning[$each] >= 1 and tuneSelected[$each] == i and (channel(each, tuneUp) + channel(each, tuneDown)) >= 1
       mode: Edge
-      forEach: $players
       editState(key: $each, state: t.row, value: nudged)
     }
   }
@@ -89,7 +89,7 @@ module lookTuning(tunables) {
             group: "*"
             page {
               id: "tune-toggle"
-              entries [{ channel: "tune", id: "tune", label: "Tune", scale: 1, sources ["keyboard.o"] }]
+              entries [{ id: "tune", channel: "tune", label: "Tune", scale: 1, sources ["keyboard.o"] }]
             }
           }
           {
@@ -99,19 +99,19 @@ module lookTuning(tunables) {
               id: "tune"
               label: "Tune {state.tuneLabel.$body} {state.tuneValue.$body}"
               entries [
-                { channel: "tune", id: "tune", label: "Done", scale: 1, sources ["keyboard.o"] }
+                { id: "tune", channel: "tune", label: "Done", scale: 1, sources ["keyboard.o"] }
                 {
-                  channel: "tunePrevious"
                   id: "tunePrevious"
+                  channel: "tunePrevious"
                   label: "Previous"
                   scale: 1
                   sources ["keyboard.arrowLeft"]
                 }
-                { channel: "tuneNext", id: "tuneNext", label: "Next", scale: 1, sources ["keyboard.arrowRight"] }
-                { channel: "tuneDown", id: "tuneDown", label: "Less", scale: 1, sources ["keyboard.arrowDown"] }
-                { channel: "tuneUp", id: "tuneUp", label: "More", scale: 1, sources ["keyboard.arrowUp"] }
-                { command: "world.undo", id: "tuneUndo", label: "Undo", sources ["keyboard.z"] }
-                { command: "world.redo", id: "tuneRedo", label: "Redo", sources ["keyboard.y"] }
+                { id: "tuneNext", channel: "tuneNext", label: "Next", scale: 1, sources ["keyboard.arrowRight"] }
+                { id: "tuneDown", channel: "tuneDown", label: "Less", scale: 1, sources ["keyboard.arrowDown"] }
+                { id: "tuneUp", channel: "tuneUp", label: "More", scale: 1, sources ["keyboard.arrowUp"] }
+                { id: "tuneUndo", command: "world.undo", label: "Undo", sources ["keyboard.z"] }
+                { id: "tuneRedo", command: "world.redo", label: "Redo", sources ["keyboard.y"] }
               ]
             }
           }

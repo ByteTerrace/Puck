@@ -60,7 +60,7 @@ function constructionControls(
         group: "play"
         page {
           id: restingPage
-          entries [{ channel: "construct", id: "construct", label: "Build", scale: 1, sources: pickupKeys }]
+          entries [{ id: "construct", channel: "construct", label: "Build", scale: 1, sources: pickupKeys }]
         }
       }
       {
@@ -71,20 +71,20 @@ function constructionControls(
           inherits: restingPage
           label: "Place"
           entries [
-            { channel: "construct", id: "construct", label: "Dig", scale: 1, sources: stepKeys }
-            { command: "build.place", id: "build.place", label: "Place", sources: useKeys }
-            { command: "build.turn", id: "build.turn.left", label: "Turn left", text: "-1", sources: turnLeftKeys }
-            { command: "build.turn", id: "build.turn.right", label: "Turn right", text: "1", sources: turnRightKeys }
-            { command: "build.module", id: "build.module.next", label: "Next module", text: "next", sources: nextKeys }
+            { id: "construct", channel: "construct", label: "Dig", scale: 1, sources: stepKeys }
+            { id: "build.place", command: "build.place", label: "Place", sources: useKeys }
+            { id: "build.turn.left", command: "build.turn", label: "Turn left", text: "-1", sources: turnLeftKeys }
+            { id: "build.turn.right", command: "build.turn", label: "Turn right", text: "1", sources: turnRightKeys }
+            { id: "build.module.next", command: "build.module", label: "Next module", text: "next", sources: nextKeys }
             {
-              command: "build.module"
               id: "build.module.previous"
+              command: "build.module"
               label: "Previous module"
               text: "prev"
               sources: previousKeys
             }
-            { command: "world.undo", id: "build.undo", label: "Undo", sources: undoKeys }
-            { command: "world.redo", id: "build.redo", label: "Redo", sources: redoKeys }
+            { id: "build.undo", command: "world.undo", label: "Undo", sources: undoKeys }
+            { id: "build.redo", command: "world.redo", label: "Redo", sources: redoKeys }
           ]
         }
       }
@@ -96,19 +96,19 @@ function constructionControls(
           inherits: restingPage
           label: "Dig"
           entries [
-            { channel: "construct", id: "construct", label: "Put away", scale: 1, sources: stepKeys }
-            { command: "build.cut", id: "build.cut", label: "Cut", sources: useKeys }
-            { command: "build.fill", id: "build.fill", label: "Fill", sources: fillKeys }
-            { command: "build.brush", id: "build.brush.next", label: "Next brush", text: "next", sources: nextKeys }
+            { id: "construct", channel: "construct", label: "Put away", scale: 1, sources: stepKeys }
+            { id: "build.cut", command: "build.cut", label: "Cut", sources: useKeys }
+            { id: "build.fill", command: "build.fill", label: "Fill", sources: fillKeys }
+            { id: "build.brush.next", command: "build.brush", label: "Next brush", text: "next", sources: nextKeys }
             {
-              command: "build.brush"
               id: "build.brush.previous"
+              command: "build.brush"
               label: "Previous brush"
               text: "prev"
               sources: previousKeys
             }
-            { command: "world.undo", id: "build.undo", label: "Undo", sources: undoKeys }
-            { command: "world.redo", id: "build.redo", label: "Redo", sources: redoKeys }
+            { id: "build.undo", command: "world.undo", label: "Undo", sources: undoKeys }
+            { id: "build.redo", command: "world.redo", label: "Redo", sources: redoKeys }
           ]
         }
       }
@@ -117,7 +117,7 @@ function constructionControls(
 }
 
 template constructionPlay(restingPage = "base", pickupKeys = ["keyboard.b"]) {
-  channels [{ composition: true, name: "construct", shape: Binary }]
+  channels [{ name: "construct", shape: Binary, composition: true }]
   state {
     world {
       table construct
@@ -126,9 +126,9 @@ template constructionPlay(restingPage = "base", pickupKeys = ["keyboard.b"]) {
 
   // A press of the tool's channel steps the presser's tool: off, placing, digging, off.
   rule "construct-step" {
+    forEach: $players
     when channel(each, construct) >= 1
     mode: Edge
-    forEach: $players
     construct[$each] = ((construct[$each] ?? 0) + 1) % 3
   }
 

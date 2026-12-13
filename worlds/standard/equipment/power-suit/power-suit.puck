@@ -35,8 +35,8 @@ template powerSuit(id, set, colourway, wearer) {
     prototype $"{id}" {
       occlusion: bodyOcclusion
       document {
-        schema: "puck.creation.v2"
         name: $"{id}"
+        schema: "puck.creation.v2"
         behavior {
           restRate: 10
         }
@@ -78,8 +78,8 @@ template powerSuitColourway(id, suit, colourway) {
     prototype $"{id}" {
       attachesTo: $"{suit}"
       document {
-        schema: "puck.creation.v2"
         name: $"{id}"
+        schema: "puck.creation.v2"
         colors: suitColours(colourway)
       }
     }

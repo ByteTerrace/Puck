@@ -144,6 +144,7 @@ template klondikeReveal(z) {
       klondikeStage[$each] == klondikePlaying and
       count($"klondikePile{z}Of"[$each]) == 0 and
       count($"klondikeDown{z}Of"[$each]) > 0)
+    mode: Level
     transform transfer(from: $"klondikeDown{z}Of"[$each], to: $"klondikePile{z}Of"[$each], selector: Last)
   }
 }
@@ -173,12 +174,14 @@ template klondikeGame() {
   rule "klondike-dealt" {
     forEach: klondikeTable
     when klondikeTable[$each] == 1 and klondikeStage[$each] == 2 and klondikeDealt[$each] == 28
+    mode: Level
     klondikeStage[$each] = klondikePlaying
   }
 
   rule "klondike-prepare-move" {
     forEach: klondikeTable
     when klondikeMoving()
+    mode: Level
     klondikeSourceOk[$each] = 0
     klondikeTargetOk[$each] = 0
     klondikeRunLength[$each] = 0
@@ -188,20 +191,22 @@ template klondikeGame() {
   // and a foundation give up only their last card.
   rule "klondike-source" {
     forEach: klondikeTable
+    zones: klondikeZonesOf(klondikeColumns)
     local source = klondikeAct1Of[$each].from
     local card = klondikeAct1Of[$each].card
     when klondikeMoving() and source >= 2 and source <= 8 and $zones[source][card] == 1
-    zones: klondikeZonesOf(klondikeColumns)
+    mode: Level
     klondikeSourceOk[$each] = match(cardRun, $zones[source])[card]
     klondikeRunLength[$each] = match(cardLength, $zones[source], prefix)[card]
   }
 
   rule "klondike-source-last" {
     forEach: klondikeTable
+    zones: klondikeZonesOf(concat([1], klondikeFoundations))
     local source = klondikeAct1Of[$each].from
     local card = klondikeAct1Of[$each].card
     when klondikeMoving() and (source == 1 or (source >= 10 and source <= 13)) and count($zones[source]) > 0
-    zones: klondikeZonesOf(concat([1], klondikeFoundations))
+    mode: Level
     klondikeSourceOk[$each] = match(cardLength, $zones[source], prefix)[card] == 1
     klondikeRunLength[$each] = 1
   }
@@ -209,10 +214,11 @@ template klondikeGame() {
   // A column takes a run on the card one rank above its leading card in the other colour, or a king's run when empty.
   rule "klondike-target" {
     forEach: klondikeTable
+    zones: klondikeZonesOf(klondikeColumns)
     local target = klondikeAct1Of[$each].to
     local card = klondikeAct1Of[$each].card
     when klondikeMoving() and klondikeSourceOk[$each] == 1 and target >= 2 and target <= 8
-    zones: klondikeZonesOf(klondikeColumns)
+    mode: Level
     klondikeTargetOk[$each] = (
       count($zones[target]) == 0 ? (cardRank[card] == 13) :
       (
@@ -225,10 +231,11 @@ template klondikeGame() {
   // A foundation takes the next rank of its own suit, one card at a time.
   rule "klondike-target-foundation" {
     forEach: klondikeTable
+    zones: klondikeZonesOf(klondikeFoundations)
     local target = klondikeAct1Of[$each].to
     local card = klondikeAct1Of[$each].card
     when klondikeMoving() and klondikeSourceOk[$each] == 1 and target >= 10 and target <= 13
-    zones: klondikeZonesOf(klondikeFoundations)
+    mode: Level
     klondikeTargetOk[$each] = (
       (klondikeRunLength[$each] == 1) * (cardSuit[card] == target - 10) * (cardRank[card] == count($zones[target]) + 1)
     )
@@ -251,11 +258,12 @@ template klondikeGame() {
   // score rises 10 for a card to a foundation, falls 15 for one taken from it and rises 5 for one from the waste.
   rule "klondike-move" {
     forEach: klondikeTable
+    zones: klondikeZonesOf(concat([1], klondikeColumns, klondikeFoundations))
     local source = klondikeAct1Of[$each].from
     local target = klondikeAct1Of[$each].to
     local card = klondikeAct1Of[$each].card
-    zones: klondikeZonesOf(concat([1], klondikeColumns, klondikeFoundations))
     when klondikeMoveReady[$each] == 1 and klondikeMoving()
+    mode: Level
     transaction {
       transform transfer(from: $zones[source], to: $zones[target], selector: Slice, key: card)
       klondikeMoves[$each] += 1
@@ -275,6 +283,7 @@ template klondikeGame() {
   rule "klondike-move-refused" {
     forEach: klondikeTable
     when klondikeMoving()
+    mode: Level
     klondikeAct1Of[$each].card = -1
     klondikeAct1Of[$each].from = -1
     klondikeAct1Of[$each].to = -1
@@ -286,6 +295,7 @@ template klondikeGame() {
   rule "klondike-draw" {
     forEach: klondikeTable
     when klondikeDrawing() and count(klondikeStockOf[$each]) > 0
+    mode: Level
     for i in range(0, 3) {
       if i < klondikeActiveOption[$each] and count(klondikeStockOf[$each]) > 0 {
         klondikeWasteOf[$each][zone(klondikeStockOf[$each], first)] = true
@@ -302,6 +312,7 @@ template klondikeGame() {
   rule "klondike-recycle" {
     forEach: klondikeTable
     when klondikeDrawing() and count(klondikeStockOf[$each]) == 0 and count(klondikeWasteOf[$each]) > 0
+    mode: Level
     transaction {
       transform transfer(
         from: klondikeWasteOf[$each],
@@ -321,6 +332,7 @@ template klondikeGame() {
   rule "klondike-draw-refused" {
     forEach: klondikeTable
     when klondikeDrawing()
+    mode: Level
     klondikeAct1Of[$each].draw = -1
     klondikeAct1Of[$each].result = -1
     klondikeAct1Of[$each].taken += 1
@@ -336,6 +348,7 @@ template klondikeGame() {
         klondikeFoundations,
         z -> count($"klondikePile{z}Of"[$each])
       ) == 52
+    mode: Level
     klondikeStage[$each] = klondikeWon
     klondikeWinners[$each] = 1
   }

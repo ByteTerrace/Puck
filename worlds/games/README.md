@@ -14,7 +14,7 @@ and its station is the disclosure harness's card fixture
 ([`../debug/crazy-eights-disclosure.puck`](../debug/crazy-eights-disclosure.puck)).
 
 Three hidden-information games, each the debug world's table and a fixture of
-the [disclosure plan](../../docs/plans/disclosure.md)'s noninterference
+the disclosure plan's noninterference
 harness. Each header names what a table expands, who reads which rows, and the
 fixture's principals and hidden cells; each seat acts through its own sealed
 inbox ([`../standard/sealed.puck`](../standard/sealed.puck)).

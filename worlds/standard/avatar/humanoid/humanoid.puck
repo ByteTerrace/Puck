@@ -199,21 +199,21 @@ template humanoidCreations(character, companions) {
 
   dynamics [
     {
-      f: 3
       name: "flight-pose"
+      f: 3
       r: 0.5
       zeta: 0.9
     }
     {
-      f: 1.2
       name: "wing-deploy"
+      f: 1.2
       r: 0.2
       zeta: 0.8
     }
     // The boot jets' flame: lit within a few frames of the air jump and out within a quarter second of its cut.
     {
-      f: 6
       name: "boot-boost"
+      f: 6
       r: 0
       zeta: 1
     }
@@ -223,53 +223,53 @@ template humanoidCreations(character, companions) {
   // mode on, so the body takes off and climbs. Only a suit with a jetpack flies. One rule over every player's body, a
   // seat's or a visitor's.
   rule "fly" {
+    forEach: $players
     when channel(each, rise) >= 1 and channel(each, jump) == 0 and bodyState(each, flightFuel) == 0 and wearsJetpack(
         character,
         each
       )
     mode: Level
-    forEach: $players
     setBodyState(key: $each, state: "flightFuel", expression: 1000)
   }
 
   // Out of a jetpack suit a body cannot fly, so flight mode worn when it came off ends.
   rule "suit-off-flight" {
+    forEach: $players
     when not wearsJetpack(character, each) and bodyState(each, flightFuel) > 0
     mode: Level
-    forEach: $players
     setBodyState(key: $each, state: "flightFuel", expression: 0)
   }
 
   // The flight pose and wings deploy only in flight mode, in a jetpack suit; an ordinary jump keeps the body upright.
   rule "airborne-on" {
+    forEach: airPose
     when fact(each, Airborne) == 1 and bodyState(each, flightFuel) > 0 and wearsJetpack(character, each)
     mode: Edge
-    forEach: airPose
     airPose[$each] = 1
     airWings[$each] = 1
   }
 
   rule "airborne-off" {
+    forEach: airPose
     when fact(each, Airborne) == 0 or bodyState(each, flightFuel) == 0
     mode: Edge
-    forEach: airPose
     airPose[$each] = 0
     airWings[$each] = 0
   }
 
   // The air jump spends the last jump: the heel jets fire for a quarter second, then ease out.
   rule "boot-boost-on" {
+    forEach: bootBoost
     when bodyState(each, jumps) == 0 and fact(each, Airborne) == 1 and bodyState(each, flightFuel) == 0
     mode: Edge
-    forEach: bootBoost
     bootBoost[$each] = 1
     schedule bootBoostEnd[$each] in 0.25s
   }
 
   rule "boot-boost-off" {
+    forEach: bootBoost
     when bootBoost[$each] == 1 and $tick >= bootBoostEnd[$each]
     mode: Level
-    forEach: bootBoost
     bootBoost[$each] = 0
   }
 
@@ -357,15 +357,15 @@ template humanoidCreations(character, companions) {
 
   // The simulation timer drives one eased presentation cell for the torso lean and back-pod burn.
   rule "dash-pose-on" {
+    forEach: dashPose
     when bodyState(each, dashActive) > 0
     mode: Edge
-    forEach: dashPose
     dashPose[$each] = 1
   }
   rule "dash-pose-off" {
+    forEach: dashPose
     when bodyState(each, dashActive) == 0
     mode: Edge
-    forEach: dashPose
     dashPose[$each] = 0
   }
 }

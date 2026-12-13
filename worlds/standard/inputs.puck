@@ -13,116 +13,116 @@ inputHistory {
 }
 
 channels [
-  { composition: true, name: "dash", shape: Binary }
+  { name: "dash", shape: Binary, composition: true }
   // The keys the player module's climb and mantle actions author their programs under (player/actions.puck): both fire
   // on the body's state, so nothing binds them.
-  { composition: true, name: "climb", shape: Binary }
-  { composition: true, name: "mantle", shape: Binary }
+  { name: "climb", shape: Binary, composition: true }
+  { name: "mantle", shape: Binary, composition: true }
   // Pressed in the air and held, it glides (player/actions.puck's `glideAction`); a seat binds it beside its jump.
-  { composition: true, name: "glide", shape: Binary }
+  { name: "glide", shape: Binary, composition: true }
   // Pressed, it steps a player to the next suit their avatar owns (player/player.puck).
-  { composition: true, name: "suit", shape: Binary }
+  { name: "suit", shape: Binary, composition: true }
   // The move pair is camera-framed: a push is the way the camera looks, and a walker that faces its travel turns to it
   // (kits.puck's walkerMotion); while it aims or holds a lock it strafes instead.
   {
-    composition: false
-    frame: Camera
     name: "forward"
-    role: MoveAdvance
     shape: Bipolar
-  }
-  {
+    role: MoveAdvance
     composition: false
     frame: Camera
+  }
+  {
     name: "strafe"
+    shape: Bipolar
     role: MoveStrafe
-    shape: Bipolar
+    composition: false
+    frame: Camera
   }
   {
-    composition: false
     name: "turn"
+    shape: Bipolar
     role: Turn
-    shape: Bipolar
+    composition: false
   }
   {
-    composition: false
     name: "faceX"
+    shape: Bipolar
     role: FaceX
-    shape: Bipolar
+    composition: false
   }
   {
-    composition: false
     name: "faceZ"
+    shape: Bipolar
     role: FaceZ
-    shape: Bipolar
-  }
-  {
     composition: false
-    name: "faceY"
-    role: FaceY
-    shape: Bipolar
   }
   {
-    composition: true
+    name: "faceY"
+    shape: Bipolar
+    role: FaceY
+    composition: false
+  }
+  {
     name: "jump"
     shape: Binary
+    composition: true
   }
   {
-    composition: true
     name: "flight"
     shape: Binary
+    composition: true
   }
   // Held, it multiplies the body's speed (the kits' `speed.held`).
   {
-    composition: true
     name: "run"
     shape: Binary
+    composition: true
   }
   {
-    composition: false
     name: "rise"
-    role: MoveUp
     shape: Bipolar
+    role: MoveUp
+    composition: false
   }
   // The pad's start button, which an avatar may ignore: an engaged machine reads it as its own start.
   {
-    composition: true
     name: "start"
     shape: Binary
+    composition: true
   }
   // The pad's select button, which an avatar may ignore: an engaged machine reads it as its own select.
   {
-    composition: true
     name: "select"
     shape: Binary
+    composition: true
   }
   // The context button: beside an engageable screen naming it as its engage channel, a press engages that screen and
   // the next press leaves it.
   {
-    composition: true
     name: "interact"
     shape: Binary
+    composition: true
   }
   {
-    composition: true
     name: "confirm"
     shape: Binary
+    composition: true
   }
-  { composition: true, name: "cancel", shape: Binary }
+  { name: "cancel", shape: Binary, composition: true }
   // A tap or a click on a pointer surface (a placement's pointer facet, a Simulation screen): the press a surface's rules
   // read beside where the pointer lands, pointer(<seat>|any, <surface>, press, tap). A touchscreen's contact presses it.
-  { composition: true, name: "tap", shape: Binary }
+  { name: "tap", shape: Binary, composition: true }
   // The wheel over a pointer surface: wheel notches, positive away from the player, which a surface's rules read as
   // channel(<seat>, scroll) to scroll what the surface shows (pointer capture binds it while the pointer rests there).
   {
-    composition: true
     name: "scroll"
     shape: Relative
+    composition: true
     relative { unit: "notches", sensitivity: 1, maximumPerStep: 8 }
   }
   // The menu (menu.puck): a press opens it and the next closes it; while it is open the step
   // keys move the mark on its page and the page keys turn its pages.
-  { composition: true, name: "menu", shape: Binary }
-  { composition: true, name: "menuStep", shape: Bipolar }
-  { composition: true, name: "menuPage", shape: Bipolar }
+  { name: "menu", shape: Binary, composition: true }
+  { name: "menuStep", shape: Bipolar, composition: true }
+  { name: "menuPage", shape: Bipolar, composition: true }
 ]

@@ -23,29 +23,33 @@ state {
 }
 
 grants [
-  { budget: 64, capability: Mutate, grantee: "seat1", subject: "section:State", kindMask: "UpsertStateCell" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:worth" }
+  { grantee: "seat1", capability: Mutate, subject: "section:State", kindMask: "UpsertStateCell", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:worth", budget: 64 }
 ]
 
 rule "one-tick" {
   local best = argmax(points, i -> worth[i]) ?? -1
   local least = argmin(points, i -> worth[i]) ?? -1
   when best != oneTickBest or least != oneTickLeast
+  mode: Level
   oneTickBest = best
   oneTickLeast = least
 }
 
 rule "paced-best" {
+  mode: Level
   pacedBest["0"] = argmax(points, i -> worth[i], perTick: 3) ?? -1
 }
 
 rule "paced-least" {
+  mode: Level
   pacedLeast["0"] = argmin(points, i -> worth[i], perTick: 3) ?? -1
 }
 
 // Read after the walk's own rule: absent from the firing a walk begins until the firing it lands.
 rule "in-flight" {
   when isAbsent(pacedBest["0"])
+  mode: Level
   inFlight += 1
 }
 
@@ -53,11 +57,13 @@ rule "one-tick-per-table" {
   forEach: tables
   local best = argmax(points, i -> worth[(i + offset[$each]) % 10]) ?? -1
   when best != oneTickOf[$each]
+  mode: Level
   oneTickOf[$each] = best
 }
 
 rule "paced-per-table" {
   forEach: tables
+  mode: Level
   pacedOf[$each] = argmax(points, i -> worth[(i + offset[$each]) % 10], perTick: 3) ?? -1
 }
 

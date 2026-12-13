@@ -52,7 +52,7 @@ import "../../standard/frame"
 // The stalls, each by its L's corner in the plan and its turn: 0 for the south-east, whose arms run south and east
 // from the corner, 180 for the north-west, turned half round. `sign` turns the stall's own frame into the plan's. Each
 // stall stands in the bay (`bay`, between piers `bay` and `bay + 1`) beside its stair's: the south-east in the one west
-// of the stair's, since the south lift's landing (layout.puck's galleryLifts) opens onto the strip before that stair,
+// of the stair's, since the south lift's landing (layout.puck's southLift) opens onto the strip before that stair,
 // and the north-west in the one east of the stair's, which mirrors it about the hall's middle. A customer stands before
 // the advanced-brick arm in the pier row, between the piers' feet (a tile wide) and the balcony edge, so the arm's
 // devices all lie in the span a visitor's body (layout.puck's `galleryVisitorRadius`) clears both piers over, with
@@ -172,10 +172,10 @@ function rentalDeviceAt(d) = rentalPlan(
 function rentalReachBox(stall, lx0, lz0, lx1, lz1) = {
   x0: minimum(rentalPlan(stall, lx0, lz0)[0], rentalPlan(stall, lx1, lz1)[0])
   x1: maximum(rentalPlan(stall, lx0, lz0)[0], rentalPlan(stall, lx1, lz1)[0])
-  z0: minimum(rentalPlan(stall, lx0, lz0)[1], rentalPlan(stall, lx1, lz1)[1])
-  z1: maximum(rentalPlan(stall, lx0, lz0)[1], rentalPlan(stall, lx1, lz1)[1])
   y0: (galleryFloor[toyboxLevel] - 0.5)
   y1: (galleryFloor[toyboxLevel] + 1)
+  z0: minimum(rentalPlan(stall, lx0, lz0)[1], rentalPlan(stall, lx1, lz1)[1])
+  z1: maximum(rentalPlan(stall, lx0, lz0)[1], rentalPlan(stall, lx1, lz1)[1])
 }
 // The floor before a device: its 0.19 m along the arm, the 0.95 m before the counter.
 function rentalDeviceReach(d) = ((rentalModels[d.model].arm == 0) ? rentalReachBox(
@@ -253,10 +253,10 @@ function rentalRackX(n) = ((rentalRackAt[0] - rentalRackHalfWidth) + (0.14 * (n 
 function rentalRackReach(x0, x1) = {
   x0: x0
   x1: x1
-  z0: (rentalRackAt[1] + rentalRackDepth)
-  z1: (rentalRackAt[1] + 1.4)
   y0: (galleryFloor[toyboxLevel] - 0.5)
   y1: (galleryFloor[toyboxLevel] + 1)
+  z0: (rentalRackAt[1] + rentalRackDepth)
+  z1: (rentalRackAt[1] + 1.4)
 }
 function rentalCartridgePrototype(slot) = $"rental-cartridge-{slot}"
 
@@ -280,10 +280,10 @@ function rentalKeyX(n) = ((rentalKeyAt[0] - 0.45) + (rentalKeyPitch * n))
 function rentalKeyReach(x0, x1) = {
   x0: x0
   x1: x1
-  z0: (rentalKeyAt[1] + 0.25)
-  z1: (rentalKeyAt[1] + 1.2)
   y0: (galleryFloor[3] - 0.5)
   y1: (galleryFloor[3] + 1)
+  z0: (rentalKeyAt[1] + 0.25)
+  z1: (rentalKeyAt[1] + 1.2)
 }
 // Where a lent key may go, in the building's plan: the gallery's whole box, its projecting wing and the canopy over its
 // roof included. A holder outside it in the world (frameBox carries it there), or absent from the world (standing at the
@@ -291,10 +291,10 @@ function rentalKeyReach(x0, x1) = {
 let rentalKeyBounds = {
   x0: (galleryWestOut - 1)
   x1: (galleryWidth + 1)
-  z0: (wingSouth - 1)
-  z1: (galleryDepth + 1)
   y0: (galleryFloor[0] - 1)
   y1: (galleryRoof + 4)
+  z0: (wingSouth - 1)
+  z1: (galleryDepth + 1)
 }
 
 // A device's creation, standing on its base with its face toward +Z (the side its placement's yaw turns to its customer,
@@ -487,11 +487,11 @@ function rentalCubbyHeight(arm) = ((arm == 0) ? 0.22 : 0.15)
 // player's contact reads.
 template rentalKioskBox(label, arm, material, u, y, v, hu, hy, hv, rounding = 0, detail = true) {
   shape Box $"{label}" {
+    detail: detail
     material: material
     position: rentalArmPoint(arm, u, y, v)
     scale: rentalArmScale(arm, hu, hy, hv)
     rounding: rounding
-    detail: detail
   }
 }
 
@@ -664,12 +664,12 @@ template rentalKioskArm(arm) {
     rounding: 0.015
   )
   shape Box $"header-sign-{arm}" {
+    detail: true
     material: rentalKiosk.sign
     position: rentalArmPoint(arm, 1.45, 2.12, 0.104)
     rotation: rotate([0, 1, 0], 180)
     scale: rentalArmScale(arm, 1.08, 0.15, 0.012)
     lightsAs: Face
-    detail: true
   }
   rentalKioskBox(
     label: $"canopy-{arm}",
@@ -736,10 +736,10 @@ let toyboxConsoleOffset = 0.9
 function toyboxConsoleReach(s) = {
   x0: (toyboxAt(s)[0] + toyboxConsoleOffset - 0.4)
   x1: (toyboxAt(s)[0] + toyboxConsoleOffset + 0.4)
-  z0: minimum(toyboxAt(s)[2], (toyboxAt(s)[2] + s.facing))
-  z1: maximum(toyboxAt(s)[2], (toyboxAt(s)[2] + s.facing))
   y0: (galleryFloor[toyboxLevel] - 0.5)
   y1: (galleryFloor[toyboxLevel] + 1)
+  z0: minimum(toyboxAt(s)[2], (toyboxAt(s)[2] + s.facing))
+  z1: maximum(toyboxAt(s)[2], (toyboxAt(s)[2] + s.facing))
 }
 // Where an inserted cartridge stands out of its deck: the console's top beside the station.
 function toyboxSlotAt(s) = [
@@ -762,52 +762,52 @@ template galleryRentals(frame, home = "") {
       // The loan rows: each device's, cartridge's and key's holder by body index, keyed by its ordinal; -1 while it stands
       // on its stall, rack or stand, and -2 while a cartridge sits in a station's deck. Each thing's carried rows ride the
       // body its cell names.
-      table rentalLoan: Int capacity(length(rentalDevices)) {
+      table rentalLoan: Int capacity(auto) {
         for d in rentalDevices {
           $"{d.ordinal}" = rentalShelved
         }
       }
-      table rentalCartridgeLoan: Int capacity(length(rentalCartridgeItems)) {
+      table rentalCartridgeLoan: Int capacity(auto) {
         for c in rentalCartridgeItems {
           $"{c.ordinal}" = rentalShelved
         }
       }
-      table rentalKeyLoan: Int capacity(length(rentalKeyItems)) {
+      table rentalKeyLoan: Int capacity(auto) {
         for k in rentalKeyItems {
           $"{k.ordinal}" = rentalShelved
         }
       }
       // Whether each key is switched on: 1 on, 0 off. A key leaves its stand switched on.
-      table rentalKeyLit: Int capacity(length(rentalKeyItems)) {
+      table rentalKeyLit: Int capacity(auto) {
         for k in rentalKeyItems {
           $"{k.ordinal}" = 1
         }
       }
       // The library title each cartridge carries, which the play floor's unlock (time-puzzles.puck) puts back in a
       // station's deck when its tease ends over an inserted cartridge.
-      table rentalCartridgeTitle: Int capacity(length(rentalCartridgeItems)) {
+      table rentalCartridgeTitle: Int capacity(auto) {
         for c in rentalCartridgeItems {
           $"{c.ordinal}" = rentalCartridgeSlots[c.slot].title
         }
       }
-      table rentalDevice: Text capacity(length(rentalDevices)) {
+      table rentalDevice: Text capacity(auto) {
         for d in rentalDevices {
           $"{d.ordinal}" = d.id
         }
       }
-      table rentalDeviceModel: Int capacity(length(rentalDevices)) {
+      table rentalDeviceModel: Int capacity(auto) {
         for d in rentalDevices {
           $"{d.ordinal}" = rentalModels[d.model].model
         }
       }
-      table rentalDeviceColour: Text capacity(length(rentalDevices)) {
+      table rentalDeviceColour: Text capacity(auto) {
         for d in rentalDevices {
           $"{d.ordinal}" = rentalColours[d.model][d.colour].name
         }
       }
       // Where each device shows: 0 in its cubby, `rentalAtHip` at its holder's hip, `rentalInHands` while its holder plays
       // it (engaged on its screen).
-      table rentalShown: Int capacity(length(rentalDevices)) {
+      table rentalShown: Int capacity(auto) {
         for d in rentalDevices {
           $"{d.ordinal}" = 0
         }
@@ -828,17 +828,17 @@ template galleryRentals(frame, home = "") {
         // The corner: the returns tray, lit round its slot, the post both headers meet at, and the blade sign on its own
         // post over the canopy.
         shape Box "tray-light" {
+          detail: true
           material: rentalKiosk.neon
           position [0, (rentalCounterTop + 0.002), 0]
           scale [0.2, 0.004, 0.2]
-          detail: true
         }
         shape Box "tray" {
+          detail: true
           material: rentalKiosk.bezel
           position [0, (rentalCounterTop + 0.008), 0]
           scale [0.17, 0.008, 0.17]
           rounding: 0.006
-          detail: true
         }
         rentalKioskBox(
           label: "mast-corner",
@@ -865,20 +865,20 @@ template galleryRentals(frame, home = "") {
           rounding: 0.012
         )
         shape Box "blade" {
+          detail: true
           material: rentalKiosk.trim
           position: rentalBladePoint(0, rentalBladeAt[1])
           rotation: rotate([0, 1, 0], rentalBladeTurn)
           scale [0.74, 0.17, 0.03]
           rounding: 0.02
-          detail: true
         }
         shape Box "blade-sign" {
+          detail: true
           material: rentalKiosk.sign
           position: rentalBladePoint(0.016, rentalBladeAt[1])
           rotation: rotate([0, 1, 0], rentalBladeTurn)
           scale [0.7, 0.13, 0.03]
           lightsAs: Face
-          detail: true
         }
         textRuns [
           for arm in [0, 1] {
@@ -1045,7 +1045,7 @@ template galleryRentals(frame, home = "") {
         yawDegrees: stall.yaw
         solid
       }
-      reach(parent: "gallery", id: $"rental-return-{stall.id}", box: rentalReturnReach(stall))
+      reach(id: $"rental-return-{stall.id}", box: rentalReturnReach(stall), parent: "gallery")
     }
     // Each device in its cubby, until it is on loan.
     for d in rentalDevices {
@@ -1061,7 +1061,7 @@ template galleryRentals(frame, home = "") {
           }
         ]
       }
-      reach(parent: "gallery", id: $"rental-reach-{d.ordinal}", box: rentalDeviceReach(d))
+      reach(id: $"rental-reach-{d.ordinal}", box: rentalDeviceReach(d), parent: "gallery")
     }
     // The cartridge rack, each cartridge on it until it is on loan, the floor before each, and the returns tray's floor.
     placement "rental-cartridge-rack" {
@@ -1072,9 +1072,9 @@ template galleryRentals(frame, home = "") {
       solid
     }
     reach(
-      parent: "gallery",
       id: "rental-cartridge-return",
-      box: rentalRackReach((rentalRackAt[0] + rentalRackHalfWidth - 0.2), (rentalRackAt[0] + rentalRackHalfWidth))
+      box: rentalRackReach((rentalRackAt[0] + rentalRackHalfWidth - 0.2), (rentalRackAt[0] + rentalRackHalfWidth)),
+      parent: "gallery"
     )
     for c in rentalCartridgeItems {
       placement $"rental-cartridge-{c.ordinal}" {
@@ -1090,9 +1090,9 @@ template galleryRentals(frame, home = "") {
         ]
       }
       reach(
-        parent: "gallery",
         id: $"rental-cartridge-reach-{c.ordinal}",
-        box: rentalRackReach((rentalRackX(c.place) - 0.07), (rentalRackX(c.place) + 0.07))
+        box: rentalRackReach((rentalRackX(c.place) - 0.07), (rentalRackX(c.place) + 0.07)),
+        parent: "gallery"
       )
     }
     // A held cartridge rides its holder at hip height, 0.3 m right of its centre line (a body faces -Z, so +X is its right)
@@ -1101,12 +1101,12 @@ template galleryRentals(frame, home = "") {
     for c in rentalCartridgeItems {
       placement $"rental-cartridge-carried-{c.ordinal}" {
         prototype: rentalCartridgePrototype(c.slot)
-        position [0, 0, 0]
         attach {
           state: rentalCartridgeLoan
           key: $"{c.ordinal}"
           localOffset [0.3, 0.92, -0.38]
         }
+        position [0, 0, 0]
       }
     }
     // The key stand on level 3, each key on it until it is on loan, the floor before each, and the returns tray's floor.
@@ -1117,9 +1117,9 @@ template galleryRentals(frame, home = "") {
       solid
     }
     reach(
-      parent: "gallery",
       id: "rental-key-return",
-      box: rentalKeyReach(((rentalKeyAt[0] + rentalKeyHalfWidth) - 0.25), (rentalKeyAt[0] + rentalKeyHalfWidth))
+      box: rentalKeyReach(((rentalKeyAt[0] + rentalKeyHalfWidth) - 0.25), (rentalKeyAt[0] + rentalKeyHalfWidth)),
+      parent: "gallery"
     )
     for k in rentalKeyItems {
       placement $"rental-key-{k.ordinal}" {
@@ -1134,9 +1134,9 @@ template galleryRentals(frame, home = "") {
         ]
       }
       reach(
-        parent: "gallery",
         id: $"rental-key-reach-{k.ordinal}",
-        box: rentalKeyReach((rentalKeyX(k.place) - (rentalKeyPitch / 2)), (rentalKeyX(k.place) + (rentalKeyPitch / 2)))
+        box: rentalKeyReach((rentalKeyX(k.place) - (rentalKeyPitch / 2)), (rentalKeyX(k.place) + (rentalKeyPitch / 2))),
+        parent: "gallery"
       )
     }
     // A key a body holds is not drawn on the body; it still passes while switched on.
@@ -1147,13 +1147,13 @@ template galleryRentals(frame, home = "") {
     for d in rentalDevices {
       placement $"rental-carried-{d.ordinal}" {
         prototype: "rental-device-empty"
-        position [0, 0, 0]
         attach {
           state: rentalLoan
           key: $"{d.ordinal}"
           localOffset [-0.3, 0.92, -0.38]
           localYawDegrees: 180
         }
+        position [0, 0, 0]
         respond [
           {
             when: state(state: rentalShown, key: $"{d.ordinal}", comparison: Equal, value: rentalAtHip)
@@ -1163,12 +1163,12 @@ template galleryRentals(frame, home = "") {
       }
       placement $"rental-played-{d.ordinal}" {
         prototype: "rental-device-empty"
-        position [0, 0, 0]
         attach {
           state: rentalLoan
           key: $"{d.ordinal}"
           localOffset [0, 1.3, -0.5]
         }
+        position [0, 0, 0]
         respond [
           {
             when: state(state: rentalShown, key: $"{d.ordinal}", comparison: Equal, value: rentalInHands)
@@ -1205,10 +1205,10 @@ template galleryRentals(frame, home = "") {
   // Renting: a body before a device in its cubby, holding none, presses the context button.
   for d in rentalDevices {
     rule $"rental-rent-{d.ordinal}" {
+      forEach: region($"rental-reach-{d.ordinal}")
       local self = bodyIndex(each)
       when pressing() and rentalLoan[$"{d.ordinal}"] == rentalShelved and rentalDeviceHeld(self) == 0
       mode: Edge
-      forEach: region($"rental-reach-{d.ordinal}")
       rentalLoan[$"{d.ordinal}"] = self
     }
   }
@@ -1218,10 +1218,10 @@ template galleryRentals(frame, home = "") {
   // releases the engagement on the device nobody holds.
   for stall in rentalStalls {
     rule $"rental-return-{stall.id}" {
+      forEach: region($"rental-return-{stall.id}")
       local held = rentalDeviceHeld(bodyIndex(each))
       when held > 0 and (pressing() or rentalShown[held] == rentalInHands)
       mode: Edge
-      forEach: region($"rental-return-{stall.id}")
       rentalLoan[held] = rentalShelved
     }
   }
@@ -1229,30 +1229,30 @@ template galleryRentals(frame, home = "") {
   // Renting a cartridge: a body before a cartridge on the rack, holding none, presses the context button.
   for c in rentalCartridgeItems {
     rule $"rental-cartridge-rent-{c.ordinal}" {
+      forEach: region($"rental-cartridge-reach-{c.ordinal}")
       local self = bodyIndex(each)
       when pressing() and rentalCartridgeLoan[$"{c.ordinal}"] == rentalShelved and rentalCartridgeHeld(self) == 0
       mode: Edge
-      forEach: region($"rental-cartridge-reach-{c.ordinal}")
       rentalCartridgeLoan[$"{c.ordinal}"] = self
     }
   }
 
   // Returning a cartridge at the rack's tray: it goes back to its place on the rack.
   rule "rental-cartridge-return" {
+    forEach: region("rental-cartridge-return")
     local held = rentalCartridgeHeld(bodyIndex(each))
     when pressing() and held > 0
     mode: Edge
-    forEach: region("rental-cartridge-return")
     rentalCartridgeLoan[held] = rentalShelved
   }
 
   // Taking a key: a body before a key on the stand, holding none, presses the context button. It leaves switched on.
   for k in rentalKeyItems {
     rule $"rental-key-take-{k.ordinal}" {
+      forEach: region($"rental-key-reach-{k.ordinal}")
       local self = bodyIndex(each)
       when pressing() and rentalKeyLoan[$"{k.ordinal}"] == rentalShelved and rentalKeyHeld(self) == 0
       mode: Edge
-      forEach: region($"rental-key-reach-{k.ordinal}")
       rentalKeyLoan[$"{k.ordinal}"] = self
       rentalKeyLit[$"{k.ordinal}"] = 1
     }
@@ -1260,25 +1260,26 @@ template galleryRentals(frame, home = "") {
 
   // Returning a key at the stand's tray.
   rule "rental-key-return" {
+    forEach: region("rental-key-return")
     local held = rentalKeyHeld(bodyIndex(each))
     when pressing() and held > 0
     mode: Edge
-    forEach: region("rental-key-return")
     rentalKeyLoan[held] = rentalShelved
   }
 
   // The key toggle: a player's keyToggle channel switches the key that player's own body carries off and on, wherever
   // it is.
   rule "rental-key-toggle" {
+    forEach: $players
     local held = rentalKeyHeld(bodyIndex(each))
     when channel(each, keyToggle) >= 1 and held > 0
     mode: Edge
-    forEach: $players
     rentalKeyLit[held] = 1 - rentalKeyLit[held]
   }
 
   // A key whose holder leaves the gallery, or the world, goes back to its stand.
   rule "rental-key-leave" {
+    forEach: rentalKeyLoan
     when rentalKeyLoan[$each] >= 0 and (bodyPosition(`cell:rentalKeyLoan:$each`, x) < rentalKeyBoundsWorld.x0 or
         bodyPosition(`cell:rentalKeyLoan:$each`, x) > rentalKeyBoundsWorld.x1 or
         bodyPosition(`cell:rentalKeyLoan:$each`, y) < rentalKeyBoundsWorld.y0 or
@@ -1286,28 +1287,27 @@ template galleryRentals(frame, home = "") {
         bodyPosition(`cell:rentalKeyLoan:$each`, z) < rentalKeyBoundsWorld.z0 or
         bodyPosition(`cell:rentalKeyLoan:$each`, z) > rentalKeyBoundsWorld.z1)
     mode: Level
-    forEach: rentalKeyLoan
     rentalKeyLoan[$each] = rentalShelved
   }
 
   // The pass a carried key gives: each player's `wonderKey` register (wonder.puck) is 1 while it holds a key switched
   // on, the one fact every key rule above moves. The gate and the write read one local, so a firing closes its own gate.
   rule "rental-key-pass" {
+    forEach: $players
     local self = bodyIndex(each)
     local target = any(rentalKeyOrdinals, k => (rentalKeyLoan[k] == self and rentalKeyLit[k] == 1)) ? 1.0 : 0.0
     when bodyState(each, wonderKey) != target
     mode: Level
-    forEach: $players
     setBodyState(key: $each, state: "wonderKey", expression: target)
   }
 
   channels [
-    { composition: true, name: "keyToggle", shape: Binary }
+    { name: "keyToggle", shape: Binary, composition: true }
   ]
 
   placements {
     for s in toyboxStations {
-      reach(parent: "gallery", id: $"toybox-console-{s.id}", box: toyboxConsoleReach(s))
+      reach(id: $"toybox-console-{s.id}", box: toyboxConsoleReach(s), parent: "gallery")
       placement $"toybox-slot-{s.id}" {
         prototype: "rental-device-empty"
         parent: "gallery"
@@ -1326,11 +1326,11 @@ template galleryRentals(frame, home = "") {
 
   for (s, i) in toyboxStations {
     rule $"toybox-cartridge-{s.id}" {
+      forEach: region($"toybox-console-{s.id}")
       local self = bodyIndex(each)
       local held = rentalCartridgeHeld(self)
       when engaged(each, $"{(toyboxScreen + i)}") == 1
       mode: Edge
-      forEach: region($"toybox-console-{s.id}")
       toyboxSwap[s.id] = toyboxCartridge[s.id]
       toyboxCartridge[s.id] = held
       toyboxTitle[s.id] = 0
@@ -1346,18 +1346,18 @@ template galleryRentals(frame, home = "") {
 
   // Leaving level 1, or the world (an absent body stands at the origin), returns a device or a cartridge.
   rule "rental-leave" {
+    forEach: rentalLoan
     when rentalLoan[$each] >= 0 and (bodyPosition(`cell:rentalLoan:$each`, y) < (galleryFloor[toyboxLevel] - 1) or
         bodyPosition(`cell:rentalLoan:$each`, y) > (galleryFloor[toyboxLevel] + 3))
     mode: Level
-    forEach: rentalLoan
     rentalLoan[$each] = rentalShelved
   }
   rule "rental-cartridge-leave" {
+    forEach: rentalCartridgeLoan
     when rentalCartridgeLoan[$each] >= 0 and (bodyPosition(`cell:rentalCartridgeLoan:$each`, y) < (
           galleryFloor[toyboxLevel] - 1
         ) or bodyPosition(`cell:rentalCartridgeLoan:$each`, y) > (galleryFloor[toyboxLevel] + 3))
     mode: Level
-    forEach: rentalCartridgeLoan
     rentalCartridgeLoan[$each] = rentalShelved
   }
   for d in rentalDevices {

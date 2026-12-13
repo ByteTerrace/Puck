@@ -35,7 +35,7 @@ inputModes {
   global []
   families [{
       name: "activity"
-      selector { kind: SeatState, name: "activity" }
+      selector { name: "activity", kind: SeatState }
       default: "shooter"
       states [
         { name: "shooter", values ["shooter"], channels ["moveX", "moveY", "aimX", "aimY", "fire"] }

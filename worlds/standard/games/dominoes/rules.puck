@@ -124,10 +124,10 @@ function dominoHandPips(s, t, tiles) = sum(
 function dominoesGrants(players, t = 0, budget = 1024) = flatMap(
   filter(range(0, length(players)), s => (players[s] != "")),
   s => [
-    { budget: budget, capability: Mutate, grantee: players[s], subject: "section:State", kindMask: "UpsertStateCell" }
-    { budget: budget, capability: Edit, grantee: players[s], subject: $"state:dominoAct{s + 1}Of{t}" }
-    { budget: budget, capability: Edit, grantee: players[s], subject: "state:dominoAsk" }
-    { budget: budget, capability: Edit, grantee: players[s], subject: "state:dominoMatchAsk" }
+    { grantee: players[s], capability: Mutate, subject: "section:State", kindMask: "UpsertStateCell", budget: budget }
+    { grantee: players[s], capability: Edit, subject: $"state:dominoAct{s + 1}Of{t}", budget: budget }
+    { grantee: players[s], capability: Edit, subject: "state:dominoAsk", budget: budget }
+    { grantee: players[s], capability: Edit, subject: "state:dominoMatchAsk", budget: budget }
   ]
 )
 
@@ -267,6 +267,7 @@ template dominoesGame(seats = 4, maxPip = 6) {
     when dominoPlaying($each) and (fresh or (asked and (waiting or ended)) or (waiting and
           dominoAuto[$each] == 1 and
           dominoPaced($each)))
+    mode: Level
     if ended or fresh {
       for s in range(1, seats + 1) {
         $"dominoScore{s}"[$each] = 0
@@ -304,6 +305,7 @@ template dominoesGame(seats = 4, maxPip = 6) {
   rule "domino-ask-refused" {
     forEach: dominoTable
     when dominoPlaying($each) and dominoAsk[$each] != dominoAnswered[$each]
+    mode: Level
     dominoAnswered[$each] = dominoAsk[$each]
     dominoAskResult[$each] = -1
   }
@@ -312,6 +314,7 @@ template dominoesGame(seats = 4, maxPip = 6) {
   rule "domino-gather-board" {
     forEach: dominoTable
     when dominoPlaying($each) and dominoStage[$each] == 1 and count(dominoBoardOf[$each]) > 0
+    mode: Level
     for i in range(0, 4) {
       if count(dominoBoardOf[$each]) > 0 {
         dominoStockOf[$each][zone(dominoBoardOf[$each], first)] = true
@@ -326,6 +329,7 @@ template dominoesGame(seats = 4, maxPip = 6) {
     rule $"domino-gather-hand-{s}" {
       forEach: dominoTable
       when dominoPlaying($each) and dominoStage[$each] == 1 and count($"dominoHand{s}Of"[$each]) > 0
+      mode: Level
       for i in range(0, 4) {
         if count($"dominoHand{s}Of"[$each]) > 0 {
           dominoStockOf[$each][zone($"dominoHand{s}Of"[$each], first)] = true
@@ -343,6 +347,7 @@ template dominoesGame(seats = 4, maxPip = 6) {
   rule "domino-shuffle" {
     forEach: dominoTable
     when dominoPlaying($each) and dominoStage[$each] == 1 and count(dominoStockOf[$each]) == tiles
+    mode: Level
     transaction {
       shuffle dominoStockOf[$each] with dominoStream
       dominoStage[$each] = 2
@@ -364,6 +369,7 @@ template dominoesGame(seats = 4, maxPip = 6) {
         dominoStage[$each] == 2 and
         dominoDealt[$each] < (seats * dominoHandSize[$each]) and
         ((dominoDealer[$each] - 1 + dominoDealt[$each]) % seats) == (s - 1))
+      mode: Level
       $"dominoHeld{s}Of"[$each][zone(dominoStockOf[$each], first)] = true
       $"dominoHand{s}Of"[$each][zone(dominoStockOf[$each], first)] = true
       remove dominoStockShownOf[$each][zone(dominoStockOf[$each], first)]
@@ -376,6 +382,7 @@ template dominoesGame(seats = 4, maxPip = 6) {
   rule "domino-open" {
     forEach: dominoTable
     when dominoPlaying($each) and dominoStage[$each] == 2 and dominoDealt[$each] >= (seats * dominoHandSize[$each])
+    mode: Level
     dominoTurn[$each] = dominoDealer[$each]
     dominoStage[$each] = 3
     dominoPaceFrom[$each] = $tick
@@ -387,6 +394,7 @@ template dominoesGame(seats = 4, maxPip = 6) {
       forEach: dominoTable
       local held = count($"dominoHeld{s}Of"[$each])
       when dominoPlaying($each) and dominoStage[$each] == 3 and $"dominoSorted{s}"[$each] != held
+      mode: Level
       transform sort(row: $"dominoHeld{s}Of"[$each], by: [{ row: dominoHigh }, { row: dominoLow }])
       $"dominoSorted{s}"[$each] = held
     }
@@ -394,6 +402,7 @@ template dominoesGame(seats = 4, maxPip = 6) {
       forEach: dominoTable
       local shown = count($"dominoHand{s}Of"[$each])
       when dominoPlaying($each) and dominoCounted[$each] == 1 and $"dominoSortedShown{s}"[$each] != shown
+      mode: Level
       transform sort(row: $"dominoHand{s}Of"[$each], by: [{ row: dominoHigh }, { row: dominoLow }])
       $"dominoSortedShown{s}"[$each] = shown
     }
@@ -448,6 +457,7 @@ template dominoesGame(seats = 4, maxPip = 6) {
       )
       local nextPasses = dominoPasses[$each] + 1
       when dominoPlaying($each) and dominoStage[$each] == 3 and (hasPlay or reqDraw >= 0 or reqPass >= 0)
+      mode: Level
       if playOk {
         dominoCommitPlay(
           t: $each,
@@ -499,6 +509,7 @@ template dominoesGame(seats = 4, maxPip = 6) {
     rule $"domino-show-{s}" {
       forEach: dominoTable
       when dominoPlaying($each) and dominoStage[$each] == 4 and count($"dominoHeld{s}Of"[$each]) > 0
+      mode: Level
       for i in range(0, 16) {
         if count($"dominoHeld{s}Of"[$each]) > 0 {
           remove $"dominoHeld{s}Of"[$each][zone($"dominoHeld{s}Of"[$each], first)]
@@ -524,6 +535,7 @@ template dominoesGame(seats = 4, maxPip = 6) {
         range(1, seats + 1),
         g -> count($"dominoHeld{g}Of"[$each])
       ) == 0
+    mode: Level
     for s in range(1, seats + 1) {
       if winner == s and points > 0 {
         $"dominoScore{s}"[$each] += points
@@ -546,6 +558,7 @@ template dominoesGame(seats = 4, maxPip = 6) {
           $"dominoAct{s}Of"[$each].playRight >= 0 or
           $"dominoAct{s}Of"[$each].draw >= 0 or
           $"dominoAct{s}Of"[$each].pass >= 0)
+      mode: Level
       $"dominoAct{s}Of"[$each].play = -1
       $"dominoAct{s}Of"[$each].playLeft = -1
       $"dominoAct{s}Of"[$each].playRight = -1
@@ -585,6 +598,7 @@ template dominoesComputer(seats = 4, maxPip = 6) {
     rule $"domino-computer-reset-{s}" {
       forEach: dominoTable
       when dominoPlaying($each) and dominoComputerActs(s, $each)
+      mode: Level
       $"dominoBest{s}"[$each] = 0
       $"dominoChoice{s}"[$each] = -1
     }
@@ -598,6 +612,7 @@ template dominoesComputer(seats = 4, maxPip = 6) {
       local bestHere = maximum(scoreL, scoreR)
       local pickEnd = (scoreR > scoreL) ? 1 : 0
       when dominoPlaying($member) and dominoComputerActs(s, $member) and bestHere > $"dominoBest{s}"[$member]
+      mode: Level
       $"dominoBest{s}"[$member] = bestHere
       $"dominoChoice{s}"[$member] = (tile * 2) + pickEnd
     }
@@ -605,6 +620,7 @@ template dominoesComputer(seats = 4, maxPip = 6) {
       forEach: dominoTable
       local choice = $"dominoChoice{s}"[$each]
       when dominoPlaying($each) and dominoComputerActs(s, $each)
+      mode: Level
       if choice >= 0 {
         if (choice % 2) == 1 {
           $"dominoAct{s}Of"[$each].playRight = floor(choice / 2)

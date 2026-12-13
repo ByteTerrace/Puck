@@ -61,11 +61,11 @@ template limb(
     let th = limbTaper(thickness, collar, s)
     let turn = turnAlong((p1 - p0))
     shape Superellipsoid $"{label}-{i}" {
-      exponent: exponent
+      material: material
       position: ((((p0 + p1) / 2) - rotatePoint(turn, [0, (th / 2), 0])) * [-1, 1, -1])
       rotation: (turn * [-1, 1, -1, 1])
       scale [((overlap * vectorLength((p1 - p0))) / 2), (th / 2), (w / 2)]
-      material: material
+      exponent: exponent
       blend: SmoothUnion
       smooth: smooth
     }
@@ -88,10 +88,8 @@ template limbFork(label, a, b, c, at, side, reach, rise, radius, material, drop 
   let tip = limbForkTip(a, b, c, at, side, reach, rise, drop)
   let left = (limbLeft(a, b, c, at) * side)
   shape Sweep $"{label}" {
-    rotation: rotate([0, 1, 0], 180)
     material: material
-    blend: SmoothUnion
-    smooth: smooth
+    rotation: rotate([0, 1, 0], 180)
     curve {
       a: base
       b: ((base + (left * (0.6 * reach))) + [0, (0.25 * rise), 0])
@@ -99,6 +97,8 @@ template limbFork(label, a, b, c, at, side, reach, rise, radius, material, drop 
       radiusStart: radius[0]
       radiusEnd: radius[1]
     }
+    blend: SmoothUnion
+    smooth: smooth
   }
 }
 
@@ -108,12 +108,12 @@ template limbFork(label, a, b, c, at, side, reach, rise, radius, material, drop 
 template limbKnot(label, a, b, c, at, side, width, size, material, depth = 0.35) {
   shape Superellipsoid $"{label}" {
     detail: true
-    exponent: 2.2
+    material: material
     position: (((quadraticPoint(a, b, c, at) - [0, depth, 0]) +
       (limbLeft(a, b, c, at) * (side * ((width / 2) - (0.25 * size))))) *
       [-1, 1, -1])
     scale [(0.5 * size), (0.42 * size), (0.5 * size)]
-    material: material
+    exponent: 2.2
     blend: SmoothUnion
     smooth: (0.3 * size)
   }
@@ -142,9 +142,9 @@ template trunkCore(label, base, apex, top, count, material, inset = 0.02) {
     let y0 = ((top * i) / count)
     let y1 = ((top * (i + 1)) / count)
     shape Cylinder $"{label}-{i}" {
+      material: material
       position [0, ((y0 + y1) / 2), 0]
       scale [(trunkRadius(base, apex, y1) - inset), ((y1 - y0) / 2), (trunkRadius(base, apex, y1) - inset)]
-      material: material
     }
   }
 }
@@ -216,11 +216,11 @@ template spiralTreads(
     }
     shape Superellipsoid $"{label}-bracket-{k}" {
       detail: true
-      exponent: 2.4
       material: (((accentEvery > 0) and ((k % accentEvery) == (accentEvery - 1))) ? accent : bracket)
       position: (polarPoint((bark + ((shelf - 0.25) / 2)), angle, ((top - thickness) - 0.12)) * [-1, 1, -1])
       rotation: rotate([0, 1, 0], (0 - angle))
       scale [((shelf + 0.25) / 2), 0.2, ((rim * 0.13) + 0.05)]
+      exponent: 2.4
       blend: SmoothUnion
       smooth: 0.12
     }
@@ -281,10 +281,8 @@ template guardRun(
   }
   if (post and (postMaterial < 0)) {
     shape Sweep $"{label}-post" {
-      rotation: rotate([0, 1, 0], 180)
       material: material
-      blend: SmoothUnion
-      smooth: 0.05
+      rotation: rotate([0, 1, 0], 180)
       curve {
         a: (from - [0, 0.06, 0])
         b: ((from + (out * 0.1)) + [0, (height * 0.45), 0])
@@ -292,6 +290,8 @@ template guardRun(
         radiusStart: (radius * 1.5)
         radiusEnd: radius
       }
+      blend: SmoothUnion
+      smooth: 0.05
     }
   }
 }
@@ -498,11 +498,9 @@ template braidedTrunk(
       let t1 = ((s + 1) / segments)
       let mid = braidPoint(k, count, ((t0 + t1) / 2), foot, top, out, turn, wander)
       shape Sweep $"{label}-{k}-{s}" {
-        rotation: rotate([0, 1, 0], 180)
         detail: true
         material: material
-        blend: SmoothUnion
-        smooth: smooth
+        rotation: rotate([0, 1, 0], 180)
         curve {
           a: braidPoint(k, count, t0, foot, top, out, turn, wander)
           b: (mid + (vectorUnit((mid * [1, 0, 1])) * bow))
@@ -510,6 +508,8 @@ template braidedTrunk(
           radiusStart: (((radius[0] * (1 - t0)) + (radius[1] * t0)) * braidThickness(k, vary))
           radiusEnd: (((radius[0] * (1 - t1)) + (radius[1] * t1)) * braidThickness(k, vary))
         }
+        blend: SmoothUnion
+        smooth: smooth
       }
     }
   }

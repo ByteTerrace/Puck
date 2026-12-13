@@ -65,11 +65,11 @@ prototypes {
   prototype "skirmishBoard" {
     document {
       name: "skirmishBoard"
+      schema: "puck.creation.v2"
       palette [
         { color: "#7D8A5C", roughness: 0.85, specular: 0.05 }
         { color: "#4B4038", roughness: 0.7, specular: 0.1 }
       ]
-      schema: "puck.creation.v2"
       shape Box "board" {
         material: 0
         position [0, 0.004, 0]

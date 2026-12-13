@@ -40,9 +40,9 @@ template playerMarks(place, members = null, audience = "group", slots = 8, pingS
   let slotList = range(0, slots)
 
   channels [
-    { composition: true, name: "ping", shape: Binary }
-    { composition: true, name: "mark", shape: Binary }
-    { composition: true, name: "markClear", shape: Binary }
+    { name: "ping", shape: Binary, composition: true }
+    { name: "mark", shape: Binary, composition: true }
+    { name: "markClear", shape: Binary, composition: true }
   ]
 
   state {
@@ -67,12 +67,12 @@ template playerMarks(place, members = null, audience = "group", slots = 8, pingS
   // A press pings where the body faces; the ping lapses `pingSeconds` later. With no named group the pinging body joins
   // it, so its companion's group follows the ping.
   rule "ping-press" {
+    forEach: $players
     local px = bodyPosition(each, x) + bodyForward(each, x) * reach
     local py = bodyPosition(each, y) + height
     local pz = bodyPosition(each, z) + bodyForward(each, z) * reach
     when channel(each, ping) >= 1
     mode: Edge
-    forEach: $players
     if members == null {
       pingGroup[$each] = 1
     }
@@ -89,12 +89,12 @@ template playerMarks(place, members = null, audience = "group", slots = 8, pingS
   // A press of the mark key leaves a mark on the player's character where a ping would land, and pings it for the
   // group.
   rule "mark-press" {
+    forEach: $players
     local px = bodyPosition(each, x) + bodyForward(each, x) * reach
     local py = bodyPosition(each, y) + height
     local pz = bodyPosition(each, z) + bodyForward(each, z) * reach
     when channel(each, mark) >= 1
     mode: Edge
-    forEach: $players
     claimIdentityRecord(
       key: $each,
       pool: "marks",
@@ -119,6 +119,7 @@ template playerMarks(place, members = null, audience = "group", slots = 8, pingS
   // Each body's marks in this world, one rule a slot, read from its character's records into rows the group reads.
   for i in slotList {
     rule $"marks-{i}" {
+      forEach: $players
       local here = toInt(record(each, marks, i, world, place) ?? 0)
       local mx = record(each, marks, i, x) ?? 0
       local my = record(each, marks, i, y) ?? 0
@@ -128,7 +129,6 @@ template playerMarks(place, members = null, audience = "group", slots = 8, pingS
       )
       when ($"markOn{i}"[$each] ?? 0) != here or (here == 1 and moved)
       mode: Level
-      forEach: $players
       $"markOn{i}"[$each] = here
       $"markX{i}"[$each] = mx
       $"markY{i}"[$each] = my
@@ -138,9 +138,9 @@ template playerMarks(place, members = null, audience = "group", slots = 8, pingS
 
   // A body's clear key releases every mark it left in this world.
   rule "marks-clear" {
+    forEach: $players
     when channel(each, markClear) >= 1
     mode: Edge
-    forEach: $players
     for i in slotList {
       if ($"markOn{i}"[$each] ?? 0) == 1 {
         releaseIdentityRecord(key: $each, pool: "marks", slot: i)
@@ -160,11 +160,11 @@ template companionMarks(owner) {
   }
 
   rule $"companion{owner}-pings" {
+    forEach: $players
     when (pingOn[$each] == 1 and
       (pingGroup[$each] ?? 0) == 1 and
       ($"companionPingSeen{owner}"[$each] ?? -1) != pingUntil[$each])
     mode: Level
-    forEach: $players
     $"companionPingSeen{owner}"[$each] = pingUntil[$each]
     $"companionGuide{owner}"["x"] = pingX[$each]
     $"companionGuide{owner}"["y"] = pingY[$each]

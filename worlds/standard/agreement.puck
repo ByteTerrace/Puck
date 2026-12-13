@@ -51,8 +51,9 @@ template agreementOffers(name, partner, admits = 16) {
   }
   // With the offer gone, nobody holds a pass.
   rule $"{name}-pass-lapse" {
-    when $"{name}Offer" == 0 and $"{name}Pass"[$each] == 1
     forEach: $"{name}Pass"
+    when $"{name}Offer" == 0 and $"{name}Pass"[$each] == 1
+    mode: Level
     remove $"{name}Pass"[$each]
   }
   // The agreement stands while this world offers and the partner grants.

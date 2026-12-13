@@ -34,8 +34,8 @@ function sideOnPlane(plane = 0) = { normal [0, 0, 1], offset: plane }
 // and actions read beside `jump` and `interact` (a look up, a drop through a platform, a door).
 template sideOnInputs() {
   channels [
-    { composition: true, name: "up", shape: Binary }
-    { composition: true, name: "down", shape: Binary }
+    { name: "up", shape: Binary, composition: true }
+    { name: "down", shape: Binary, composition: true }
   ]
 }
 
@@ -138,23 +138,23 @@ function sideOnControls(actions = []) = {
           label: "Move"
           entries: concat(
             [
-              { channel: "strafe", id: "left", scale: -1, sources ["keyboard.a", "gamepad.dpadLeft"] }
-              { channel: "strafe", id: "right", scale: 1, sources ["keyboard.d", "gamepad.dpadRight"] }
-              { channel: "strafe", id: "run", scale: 1, sources ["gamepad.leftStick.x"] }
-              { channel: "up", id: "up", scale: 1, sources ["keyboard.w", "gamepad.dpadUp"] }
-              { channel: "down", id: "down", scale: 1, sources ["keyboard.s", "gamepad.dpadDown"] }
-              { channel: "jump", id: "jump", scale: 1, sources ["keyboard.space", "gamepad.buttonSouth"] }
+              { id: "left", channel: "strafe", scale: -1, sources ["keyboard.a", "gamepad.dpadLeft"] }
+              { id: "right", channel: "strafe", scale: 1, sources ["keyboard.d", "gamepad.dpadRight"] }
+              { id: "run", channel: "strafe", scale: 1, sources ["gamepad.leftStick.x"] }
+              { id: "up", channel: "up", scale: 1, sources ["keyboard.w", "gamepad.dpadUp"] }
+              { id: "down", channel: "down", scale: 1, sources ["keyboard.s", "gamepad.dpadDown"] }
+              { id: "jump", channel: "jump", scale: 1, sources ["keyboard.space", "gamepad.buttonSouth"] }
               // The key that jumps also opens a glide, which answers only to a press in the air (player/actions.puck).
               {
-                channel: "glide"
                 id: "glide"
+                channel: "glide"
                 label: "Glide"
                 scale: 1
                 sources ["keyboard.space", "gamepad.buttonSouth"]
               }
               {
-                channel: "interact"
                 id: "interact"
+                channel: "interact"
                 label: "Interact"
                 scale: 1
                 sources ["keyboard.e", "gamepad.buttonNorth"]

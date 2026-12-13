@@ -355,6 +355,7 @@ template snakeStationRules(stations, game) {
   // Table follows station game; seats mask mirrors held chairs.
   gameStationFollow(game: board, row: game)
   rule "snake-station-seats" {
+    forEach: gameStationOf
     local mask = (
       gameStationChairOf[$member].near +
       2 * gameStationChairOf[$member].left +
@@ -363,18 +364,17 @@ template snakeStationRules(stations, game) {
     )
     when snakeSeatsMask[$member] != mask
     mode: Level
-    forEach: gameStationOf
     snakeSeatsMask[$member] = mask
   }
 
   // Auto-start when a station shows Snake and at least one player sits down while waiting (stage 0).
   rule "snake-station-auto-start" {
+    forEach: gameStationOf
     when (snakeTable[$member] == 1 and
       snakeStage[$member] == 0 and
       snakeSeatsMask[$member] > 0 and
       snakeAsk[$member] == snakeAnswered[$member])
     mode: Level
-    forEach: gameStationOf
     snakeAsk[$member] += 1
   }
 
@@ -470,18 +470,19 @@ template snakeStationRules(stations, game) {
     let s = place.side + 1
 
     rule $"snake-axis-clear-{place.name}" {
+      forEach: gameStationOf
       when ((snakeTable[$member] == 0 or gameStationChairOf[$member][place.name] == 0) and
         (snakeAxisOf[$member][$"{place.name}Fwd"] or
           snakeAxisOf[$member][$"{place.name}Str"] or
           snakeAxisOf[$member][$"{place.name}Swipe"] != -1))
       mode: Level
-      forEach: gameStationOf
       snakeAxisOf[$member][$"{place.name}Fwd"] = 0
       snakeAxisOf[$member][$"{place.name}Str"] = 0
       snakeAxisOf[$member][$"{place.name}Swipe"] = -1
     }
 
     rule $"snake-pick-{place.name}" {
+      forEach: gameStationOf
       local pressCell = gameStationPressOf[$member][place.name]
       local pointed = gameStationPointerOf[$member][place.name]
       local swipeFrom = snakeAxisOf[$member][$"{place.name}Swipe"]
@@ -490,7 +491,6 @@ template snakeStationRules(stations, game) {
       local req = (absolute(dx) >= absolute(dz)) ? ((dx > 0) ? 0 : 2) : ((dz > 0) ? 1 : 3)
       when snakeTable[$member] == 1 and (gameStationEdgesOf[$member][place.name] & pick) != 0
       mode: Level
-      forEach: gameStationOf
       if snakeStage[$member] != 1 {
         snakeAsk[$member] += 1
       } else if $"snakeAlive{s}"[$member] == 1 {

@@ -660,17 +660,17 @@ template worksPieces() {
       colors: suitColours(undermoonColourway)
       palette: packPalette
       shape Box "pack-yoke" {
+        material: matCharcoal
         position: packYoke
         scale [0.1, 0.03, 0.02]
         rounding: 0.01
-        material: matCharcoal
       }
       packShapes(mount: "pack-yoke")
       // The pods open and bank on the suit's `wings` and `bank` drivers. Resting on the cradle the pack stands still, so
       // both read its speed, which holds them shut.
       drivers [
-        { name: "wings", cadence: 1, signal: "speed", when ["always"] }
-        { name: "bank", cadence: 1, signal: "speed", when ["always"] }
+        { name: "wings", signal: "speed", cadence: 1, when ["always"] }
+        { name: "bank", signal: "speed", cadence: 1, when ["always"] }
       ]
     }
     // The pack is the roost's one warm light: a glow from under its thrusters on the stone about it, until it is taken.

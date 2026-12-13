@@ -338,9 +338,9 @@ template player(
     // the air fires only if it is still held when the body lands. One rule over every player's body, a seat's or a
     // visitor's.
     rule "suit-cycle" {
+      forEach: $players
       when channel(each, suit) >= 1 and fact(each, Airborne) == 0
       mode: Edge
-      forEach: $players
       setBodyState(
         key: $each,
         state: "suit",
@@ -370,10 +370,10 @@ template player(
       seatCount: 0
       slots [
         {
-          height: 1
-          width: 1
           x: 0
           y: 0
+          width: 1
+          height: 1
         }
       ]
     }

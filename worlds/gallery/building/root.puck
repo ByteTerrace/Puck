@@ -57,18 +57,19 @@ function galleryForecourtSpawn(frame) = {
 
 // The bodies a building standing `floors` stands on its own: each lift's car (lifts.puck's `galleryLiftCar`) when
 // `lifts` is enabled and, while level 2 holds the game stations, room for each station's largest game.
-function galleryStandBodies(floors) = ((galleryModulesOf(floors).lifts ? length(galleryLifts) : 0) +
-  (galleryModulesOf(floors).gameStations ? gameStationRoomBodies(galleryRoomStood) : 0))
+function galleryStandBodies(floors) = let has = galleryModulesOf(floors) in
+(has.lifts ? liftCarCount : 0) + (has.gameStations ? gameStationRoomBodies(galleryRoomStood) : 0)
 
 // The subjects a world's visitors need Control over to work what a local seat works in a building standing `floors`
 // (the standard's visitors.puck, `visitorAdmissionRow`'s `controls`): each toybox deck's screen, by the name it carries (toybox.puck), each rental
 // device's handheld screen (rentals.puck's `rentalHandhelds`, which only the device's holder engages), each shape
 // display's console (shapes.puck's `display-<id>-screen`, which its contact sweeps read) and each game station's table.
-function galleryVisitorControls(floors) = concat(
-  (galleryModulesOf(floors).toybox ? screenControls(toyboxMachines) : []),
-  (galleryModulesOf(floors).rentals ? screenControls(rentalHandhelds) : []),
-  (galleryModulesOf(floors).displays ? map(galleryDisplays, display => $"placement:display-{display.id}-screen") : []),
-  (galleryModulesOf(floors).gameStations ? gameStationControls(galleryRoomStations) : [])
+function galleryVisitorControls(floors) = let has = galleryModulesOf(floors) in
+concat(
+  (has.toybox ? screenControls(toyboxMachines) : []),
+  (has.rentals ? screenControls(rentalHandhelds) : []),
+  (has.displays ? map(galleryDisplays, display => $"placement:display-{display.id}-screen") : []),
+  (has.gameStations ? gameStationControls(galleryRoomStations) : [])
 )
 
 // The building in `frame` with the modules `floors` enable, for a world seating `seats` local players and holding
@@ -98,8 +99,8 @@ template galleryStand(frame, floors, seats, players, home, portalLibrary = [], p
         initial: 1
         envelope {
           $type: "range"
-          maximum: galleryScaleMax
           minimum: (0.5 * lookWonderSize * galleryScaleMin)
+          maximum: galleryScaleMax
         }
       }
     ]

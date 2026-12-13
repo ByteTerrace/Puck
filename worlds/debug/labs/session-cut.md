@@ -7,7 +7,7 @@ world,
 three coloured columns under a held midday), admits the screen's session and
 decides what it may see. The lab proves what a viewer loses when that world
 stops letting the session see: the
-[withdrawal chokepoint](../../../docs/plans/disclosure/withdrawal-chokepoint.md#the-build-order)'s
+withdrawal chokepoint's
 three offscreen checks.
 
 Everything that shows the session carries the session's right to be seen, and

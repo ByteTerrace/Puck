@@ -326,7 +326,7 @@ template strategyState(radius, player = 1) {
   slot strategyNight = 0 bounds(0..1)
   slot strategyDay = 1 bounds(1..1000)
   // The sky clock's time for each hour, as a fraction of the day.
-  table strategyHourTimes: Fixed capacity(8) = [0.28, 0.38, 0.5, 0.6, 0.71, 0.8, 0.0, 0.14]
+  table strategyHourTimes: Fixed capacity(auto) = [0.28, 0.38, 0.5, 0.6, 0.71, 0.8, 0.0, 0.14]
   table strategyHourNames: Text capacity(8) = [
     "dawn", "morning", "noon", "afternoon", "dusk", "nightfall", "midnight", "the small hours"
   ]
@@ -613,20 +613,23 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
 
   // Generation: the terrain a batch a tick from the seed drawn when the game began.
   rule "strategy-terrain" {
-    when strategyPhase == 1 and strategyMadeIn[$each] != strategySeed
     forEach: strategyCell
     maxFirings: 6
+    when strategyPhase == 1 and strategyMadeIn[$each] != strategySeed
+    mode: Level
     strategyTerrain[$each] = strategyTerrainOf(radius, strategySeed, strategyCell[$each])
     strategyMadeIn[$each] = strategySeed
     strategyMade += 1
   }
   rule "strategy-generated" {
     when strategyPhase == 1 and strategyMade >= cells
+    mode: Level
     strategyPhase = 2
   }
   // The seed is drawn after the terrain rule has read this tick, so the first batch reads it on the next.
   rule "strategy-new" {
     when strategyPhase == 0
+    mode: Level
     generate(row: strategySeed)
     strategyMade = 0
     strategyWinner = 0
@@ -636,6 +639,7 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
   // Each faction's capital, its warrior, worker and settler beside it, and its first stores.
   rule "strategy-setup" {
     when strategyPhase == 2
+    mode: Level
     for f in strategyFactions {
       strategyCityCell[f] = strategyStart(radius, f)
       strategyCityHealth[f] = strategyCityHealthMax
@@ -687,6 +691,7 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
     local cityLeft = strategyCityHealth[k] - hit
     local attackerLeft = strategyUnitHealth[u] - back
     when strategyBattle.state == 1
+    mode: Level
     if v > 0 {
       if defenderLeft <= 0 {
         strategyClearUnit(u: v)
@@ -725,6 +730,7 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
       local focus = board(cellOf, strategyPick, body, 0)
       local hover = (pointed >= 0) ? pointed : focus
       when $"strategySeat{f}".hover != hover
+      mode: Level
       $"strategySeat{f}".hover = hover
       if focus >= 0 {
         $"strategySeat{f}".focus = focus
@@ -733,6 +739,7 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
     // The view stays over the island: a focus pushed past its edge glides back onto the last cell it stood over.
     rule $"strategy-focus-{f}" {
       when strategyPhase >= 3 and board(cellOf, strategyPick, body, 0) < 0
+      mode: Level
       poseCell(
         key: `body:0`,
         topology: strategyBoard,
@@ -748,6 +755,7 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
       local own = h >= 0 and strategyOwnerAt[h] == f
       local city = (h >= 0) ? strategyCityAt[h] : 0
       when held != $"strategySeat{f}".pickDown
+      mode: Level
       $"strategySeat{f}".pickDown = held
       if held and strategyPhase == 3 and not strategyComputer(f) {
         if own {
@@ -770,6 +778,7 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
     rule $"strategy-cancel-{f}" {
       local held = strategyPressed("cancel")
       when held != $"strategySeat{f}".cancelDown
+      mode: Level
       $"strategySeat{f}".cancelDown = held
       if held {
         $"strategySeat{f}".selected = 0
@@ -779,6 +788,7 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
       local held = strategyPressed("strategyAct")
       local sel = $"strategySeat{f}".selected
       when held != $"strategySeat{f}".actDown
+      mode: Level
       $"strategySeat{f}".actDown = held
       if held and sel > 0 and not strategyComputer(f) {
         $"strategyOrder{f}".unit = sel
@@ -799,6 +809,7 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
         (acc, u) => (strategyUnitOwner[u] == f and strategyUnitMoves[u] > 0) ? u : acc
       )
       when held != $"strategySeat{f}".nextDown
+      mode: Level
       $"strategySeat{f}".nextDown = held
       if held {
         $"strategySeat{f}".selected = (later > 0) ? later : first
@@ -817,6 +828,7 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
     rule $"strategy-end-{f}" {
       local held = strategyPressed("strategyEnd")
       when held != $"strategySeat{f}".endDown
+      mode: Level
       $"strategySeat{f}".endDown = held
       if held and not strategyComputer(f) {
         $"strategyOrder{f}".kind = 4
@@ -867,6 +879,7 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
         $tick >= strategyComputerAt and
         strategyBattle.state == 0 and
         $"strategyOrder{f}".kind == 0)
+      mode: Level
       if u > strategyUnitCount {
         $"strategyOrder{f}".kind = 4
       } else if not mine {
@@ -926,6 +939,7 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
       local k = strategyFreeCity()
       local tower = strategyFreeTower()
       when kind > 0
+      mode: Level
       if attack {
         strategyBattle.attacker = u
         strategyBattle.cell = to
@@ -974,13 +988,14 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
 
   // Sight: each unit, city and tower stamps its faction's sight where it stands, and takes it back when it moves on.
   rule "strategy-unit-sight" {
+    forEach: strategyUnitNumber
+    maxFirings: 8
     local cell = strategyUnitCell[$each]
     local owner = strategyUnitOwner[$each]
     local was = strategyUnitStampCell[$each]
     local wasOwner = strategyUnitStampOwner[$each]
     when cell != was or owner != wasOwner
-    forEach: strategyUnitNumber
-    maxFirings: 8
+    mode: Level
     for f in strategyFactions {
       if wasOwner == f and was >= 0 {
         strategyStamp(f: f, centre: was, delta: -1, steps: strategyDiskTwo, cells: cells)
@@ -993,13 +1008,14 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
     strategyUnitStampOwner[$each] = owner
   }
   rule "strategy-city-sight" {
+    forEach: strategyCityNumber
+    maxFirings: 4
     local cell = strategyCityCell[$each]
     local owner = strategyCityOwner[$each]
     local was = strategyCityStampCell[$each]
     local wasOwner = strategyCityStampOwner[$each]
     when cell != was or owner != wasOwner
-    forEach: strategyCityNumber
-    maxFirings: 4
+    mode: Level
     for f in strategyFactions {
       if wasOwner == f and was >= 0 {
         strategyStamp(f: f, centre: was, delta: -1, steps: strategyDiskTwo, cells: cells)
@@ -1012,13 +1028,14 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
     strategyCityStampOwner[$each] = owner
   }
   rule "strategy-tower-sight" {
+    forEach: strategyTowerOwner
+    maxFirings: 2
     local cell = strategyTowerCell[$each]
     local owner = strategyTowerOwner[$each]
     local was = strategyTowerStampCell[$each]
     local wasOwner = strategyTowerStampOwner[$each]
     when cell != was or owner != wasOwner
-    forEach: strategyTowerOwner
-    maxFirings: 2
+    mode: Level
     for f in strategyFactions {
       if wasOwner == f and was >= 0 {
         strategyStamp(f: f, centre: was, delta: -1, steps: strategyDiskThree, cells: cells)
@@ -1034,13 +1051,14 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
   // Light: each hearth and beacon lights its court's ground two cells round it, and darkens it again when it falls or
   // changes hands.
   rule "strategy-city-light" {
+    forEach: strategyCityNumber
+    maxFirings: 2
     local cell = strategyCityCell[$each]
     local owner = strategyCityOwner[$each]
     local was = strategyCityLightCell[$each]
     local wasOwner = strategyCityLightOwner[$each]
     when cell != was or owner != wasOwner
-    forEach: strategyCityNumber
-    maxFirings: 2
+    mode: Level
     for f in strategyFactions {
       if wasOwner == f and was >= 0 {
         strategyLight(f: f, centre: was, on: 0, steps: strategyDiskTwo, cells: cells)
@@ -1053,13 +1071,14 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
     strategyCityLightOwner[$each] = owner
   }
   rule "strategy-tower-light" {
+    forEach: strategyTowerOwner
+    maxFirings: 1
     local cell = strategyTowerCell[$each]
     local owner = strategyTowerOwner[$each]
     local was = strategyTowerLightCell[$each]
     local wasOwner = strategyTowerLightOwner[$each]
     when cell != was or owner != wasOwner
-    forEach: strategyTowerOwner
-    maxFirings: 1
+    mode: Level
     for f in strategyFactions {
       if wasOwner == f and was >= 0 {
         strategyLight(f: f, centre: was, on: 0, steps: strategyDiskTwo, cells: cells)
@@ -1075,17 +1094,19 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
   // Each faction's views: the ground and what stands on it where it sees now, and what it remembers elsewhere.
   for f in strategyFactions {
     rule $"strategy-see-terrain-{f}" {
-      when ($"strategySight{f}"[$each] ?? 0) > 0 and ($"strategySeenTerrain{f}"[$each] ?? -1) != strategyTerrain[$each]
       forEach: strategyCell
       maxFirings: 48
+      when ($"strategySight{f}"[$each] ?? 0) > 0 and ($"strategySeenTerrain{f}"[$each] ?? -1) != strategyTerrain[$each]
+      mode: Level
       $"strategySeenTerrain{f}"[$each] = strategyTerrain[$each]
     }
     rule $"strategy-see-units-{f}" {
+      forEach: strategyCell
+      maxFirings: 48
       local look = strategyLookAt[$each]
       local want = ((($"strategySight{f}"[$each] ?? 0) > 0) and look > 0) ? look : -1
       when ($"strategySeenUnits{f}"[$each] ?? -1) != want
-      forEach: strategyCell
-      maxFirings: 48
+      mode: Level
       if want < 0 {
         remove $"strategySeenUnits{f}"[$each]
       } else {
@@ -1093,11 +1114,12 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
       }
     }
     rule $"strategy-see-cities-{f}" {
+      forEach: strategyCell
+      maxFirings: 16
       local here = strategyCityAt[$each]
       local want = (here > 0) ? strategyCityOwner[here] : -1
       when ($"strategySight{f}"[$each] ?? 0) > 0 and ($"strategySeenCities{f}"[$each] ?? -1) != want
-      forEach: strategyCell
-      maxFirings: 16
+      mode: Level
       if want < 0 {
         remove $"strategySeenCities{f}"[$each]
       } else {
@@ -1105,10 +1127,11 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
       }
     }
     rule $"strategy-see-improvements-{f}" {
-      local want = strategyImprovement[$each] ?? 0
-      when ($"strategySight{f}"[$each] ?? 0) > 0 and ($"strategySeenImprovements{f}"[$each] ?? 0) != want
       forEach: strategyCell
       maxFirings: 16
+      local want = strategyImprovement[$each] ?? 0
+      when ($"strategySight{f}"[$each] ?? 0) > 0 and ($"strategySeenImprovements{f}"[$each] ?? 0) != want
+      mode: Level
       if want == 0 {
         remove $"strategySeenImprovements{f}"[$each]
       } else {
@@ -1132,6 +1155,7 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
                 ((live and strategyMarkCode(f, cells, at, d) > 0) ? strategyNext(at, d) : -1)
             )
         )
+      mode: Level
       for i in range(0, 8) {
         if $"strategyMarkCells{f}"[i] >= 0 and not isAbsent($"strategyMarks{f}"[$"strategyMarkCells{f}"[i] + 0]) {
           remove $"strategyMarks{f}"[$"strategyMarkCells{f}"[i] + 0]
@@ -1175,6 +1199,7 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
       strategySelectedMoves != strategyUnitMoves[sel] or
       strategySelectedName != strategyUnitNames[type] or
       strategyHoverName != strategyTerrainNames[ground])
+    mode: Level
     strategyHudCodes.type = type
     strategyHudCodes.ground = ground
     setState(state: strategySelectedName, fromState: strategyUnitNames, fromKey: strategyHudCodes.type)
@@ -1191,11 +1216,14 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
       strategyEnded[2] == 1 and
       strategyEnded[3] == 1 and
       strategyEnded[4] == 1)
+    mode: Level
     strategyPhase = 4
   }
 
   // The harvest: each city works its cell and its six neighbours, mends, and its faction pools the yield.
   rule "strategy-harvest" {
+    forEach: strategyCityNumber
+    maxFirings: 4
     local owner = strategyCityOwner[$each]
     local c = strategyCityCell[$each]
     local food = (
@@ -1226,8 +1254,7 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
       )
     )
     when strategyPhase == 4 and owner > 0 and strategyCityRound[$each] != strategyRound
-    forEach: strategyCityNumber
-    maxFirings: 4
+    mode: Level
     // A hearth's own stores add one of each to what its ground yields, so no court starves of a thing its land lacks.
     strategyFood[owner] += food + 1
     strategyWood[owner] += wood + 1
@@ -1242,6 +1269,7 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
         0,
         (acc, k) => acc or (strategyCityOwner[k] > 0 and strategyCityRound[k] != strategyRound)
       ) == 0
+    mode: Level
     for f in strategyFactions {
       strategyFood[f] = maximum(
         0,
@@ -1254,6 +1282,8 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
   // Training: each city trains its unit on its own cell, or beside it, once its faction can pay; a computer faction's
   // city chooses what it trains.
   rule "strategy-train" {
+    forEach: strategyCityNumber
+    maxFirings: 4
     local owner = strategyCityOwner[$each]
     local c = strategyCityCell[$each]
     local type = strategyComputer(owner) ? strategyTrainFor(owner) : strategyCityBuild[$each]
@@ -1277,8 +1307,7 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
       )
     )
     when strategyPhase == 5 and owner > 0 and strategyCityTrained[$each] != strategyRound
-    forEach: strategyCityNumber
-    maxFirings: 4
+    mode: Level
     if type > 0 and pay and u > 0 and spot >= 0 {
       strategyFood[owner] -= strategyStat(strategyCostFood, type)
       strategyWood[owner] -= strategyStat(strategyCostWood, type)
@@ -1294,6 +1323,7 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
         0,
         (acc, k) => acc or (strategyCityOwner[k] > 0 and strategyCityTrained[k] != strategyRound)
       ) == 0
+    mode: Level
     strategyPhase = 6
   }
 
@@ -1325,6 +1355,7 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
       0
     )
     when strategyPhase == 7
+    mode: Level
     if e == 1 {
       strategyFood[f] += 8
     }
@@ -1354,13 +1385,15 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
     strategyPhase = 8
   }
   rule "strategy-fever" {
-    when strategyPhase == 7 and strategyEvent == 5 and strategyUnitOwner[$each] == strategyEventFaction
     forEach: strategyUnitNumber
     maxFirings: 12
+    when strategyPhase == 7 and strategyEvent == 5 and strategyUnitOwner[$each] == strategyEventFaction
+    mode: Level
     strategyUnitHealth[$each] = maximum(1, strategyUnitHealth[$each] - 2)
   }
   rule "strategy-draw-event" {
     when strategyPhase == 6
+    mode: Level
     generate(row: strategyEvent)
     generate(row: strategyEventCell)
     generate(row: strategyEventFaction)
@@ -1371,6 +1404,8 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
   // light, a unit mends a point of health; at night outside it the dark takes a point, down to its last. The gloom
   // mends in the dark, and the dawn that ends a night burns 4 health from each gloomling, which few survive.
   rule "strategy-refresh" {
+    forEach: strategyUnitNumber
+    maxFirings: 41
     local type = strategyUnitType[$each]
     local owner = strategyUnitOwner[$each]
     local cell = maximum(strategyUnitCell[$each], 0)
@@ -1381,8 +1416,7 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
       strategyUnitHealth[$each] + 1
     )
     when strategyPhase == 8 and strategyUnitRound[$each] != strategyRound
-    forEach: strategyUnitNumber
-    maxFirings: 41
+    mode: Level
     if type > 0 and left <= 0 {
       strategyClearUnit(u: $each)
     } else {
@@ -1411,6 +1445,7 @@ template strategyRules(radius, player = 1, days = 5, clock = "day") {
         0,
         (acc, u) => acc or (strategyUnitRound[u] != strategyRound)
       ) == 0
+    mode: Level
     strategyAlive[1] = alive1
     strategyAlive[2] = alive2
     strategyAlive[3] = alive3
@@ -1460,36 +1495,36 @@ function strategyMarkCode(f, cells, at, d) = strategyFoeAt(f, strategyNext(at, d
 // shoulder steps to the next unit with moves; Enter or north ends the turn.
 let strategyActions = [
   {
-    channel: "confirm"
     id: "confirm"
+    channel: "confirm"
     label: "Pick or order"
     scale: 1
     sources ["mouse.button1", "keyboard.space", "gamepad.buttonSouth"]
   }
-  { channel: "cancel", id: "cancel", label: "Let go", scale: 1, sources ["mouse.button2", "gamepad.buttonEast"] }
+  { id: "cancel", channel: "cancel", label: "Let go", scale: 1, sources ["mouse.button2", "gamepad.buttonEast"] }
   {
-    channel: "strategyAct"
     id: "act"
+    channel: "strategyAct"
     label: "Kindle or build"
     scale: 1
     sources ["keyboard.f", "gamepad.buttonWest"]
   }
   {
-    channel: "strategyNext"
     id: "next"
+    channel: "strategyNext"
     label: "Next unit"
     scale: 1
     sources ["keyboard.tab", "gamepad.rightShoulder"]
   }
-  { channel: "strategyEnd", id: "end", label: "End turn", scale: 1, sources ["keyboard.enter", "gamepad.buttonNorth"] }
+  { id: "end", channel: "strategyEnd", label: "End turn", scale: 1, sources ["keyboard.enter", "gamepad.buttonNorth"] }
 ]
 
 // The game's buttons, its console verbs and the screen court's HUD, at the document's top level.
 template strategyPlay(radius, player = 1, days = 5) {
   channels [
-    { composition: true, name: "strategyAct", shape: Binary }
-    { composition: true, name: "strategyNext", shape: Binary }
-    { composition: true, name: "strategyEnd", shape: Binary }
+    { name: "strategyAct", shape: Binary, composition: true }
+    { name: "strategyNext", shape: Binary, composition: true }
+    { name: "strategyEnd", shape: Binary, composition: true }
   ]
 
   bindingOverlays [overheadControls(actions: strategyActions)]

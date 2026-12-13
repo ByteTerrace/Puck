@@ -6,7 +6,7 @@
 //
 //   a socket    `socket(...)`: a frame on a creation where another attaches. `kind` is the kind the socket plugs in as,
 //               which makes the creation a module a seat can hold; `accepts` the kinds it takes; `turns` the headings
-//               a module may face round its up axis; `cells` a lattice of mounting points (`lattice(...)`); and `clear`
+//               a module may face round its up axis; `cells` a lattice of mounting points (`mountLattice(...)`); and `clear`
 //               whether a module that would close onto a body is refused. The engine's defaults take nothing, turn
 //               once, mount at one point and refuse no body.
 //   a module    a creation with a plug. `build.place` sends which socket, cell, plug and turn the seat chose; the
@@ -50,7 +50,7 @@ function socket(
 
 // A flat lattice of `columns` by `rows` mounting points `pitch` apart, along the socket's x and z, the first at the
 // socket's own position.
-function lattice(columns, rows, pitch) = {
+function mountLattice(columns, rows, pitch) = {
   count [columns, 1, rows]
   step [pitch, 1, pitch]
 }
@@ -95,7 +95,7 @@ template buildPlate(
           position: [((0.5 * pitch) - halfX), 0.1, ((0.5 * pitch) - halfZ)],
           accepts: accepts,
           turns: 4,
-          cells: lattice(columns: columns, rows: rows, pitch: pitch),
+          cells: mountLattice(columns: columns, rows: rows, pitch: pitch),
           clear: true
         )
       ]

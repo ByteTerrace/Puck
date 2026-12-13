@@ -25,8 +25,8 @@ let walkerBody = playerForm(
   height: 1.7,
   radius: 0.3,
   speed: 4,
-  camera: { pivot [0, 0.9, 0], fadeClose [0, 1.5, 0], cutawayClose [0, 1.35, 0], eye [0, 1.6, 0.2] },
-  actions: [sprintAction(), jumpAction(speed: 5)]
+  actions: [sprintAction(), jumpAction(speed: 5)],
+  camera: { pivot [0, 0.9, 0], fadeClose [0, 1.5, 0], cutawayClose [0, 1.35, 0], eye [0, 1.6, 0.2] }
 )
 
 player(avatar: playerAvatar(name: "walker", body: walkerBody), rig: "walker-camera", wall: null)

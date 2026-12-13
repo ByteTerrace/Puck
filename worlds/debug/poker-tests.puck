@@ -23,16 +23,16 @@ state {
 pokerGame(seats: 4)
 
 grants [
-  { budget: 64, capability: Mutate, grantee: "seat1", subject: "section:State", kindMask: "UpsertStateCell" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:pokerAsk" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:pokerMatchAsk" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:pokerAct1Of0" }
-  { budget: 64, capability: Mutate, grantee: "seat2", subject: "section:State", kindMask: "UpsertStateCell" }
-  { budget: 64, capability: Edit, grantee: "seat2", subject: "state:pokerAct2Of0" }
-  { budget: 64, capability: Mutate, grantee: "seat3", subject: "section:State", kindMask: "UpsertStateCell" }
-  { budget: 64, capability: Edit, grantee: "seat3", subject: "state:pokerAct3Of0" }
-  { budget: 64, capability: Mutate, grantee: "seat4", subject: "section:State", kindMask: "UpsertStateCell" }
-  { budget: 64, capability: Edit, grantee: "seat4", subject: "state:pokerAct4Of0" }
+  { grantee: "seat1", capability: Mutate, subject: "section:State", kindMask: "UpsertStateCell", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:pokerAsk", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:pokerMatchAsk", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:pokerAct1Of0", budget: 64 }
+  { grantee: "seat2", capability: Mutate, subject: "section:State", kindMask: "UpsertStateCell", budget: 64 }
+  { grantee: "seat2", capability: Edit, subject: "state:pokerAct2Of0", budget: 64 }
+  { grantee: "seat3", capability: Mutate, subject: "section:State", kindMask: "UpsertStateCell", budget: 64 }
+  { grantee: "seat3", capability: Edit, subject: "state:pokerAct3Of0", budget: 64 }
+  { grantee: "seat4", capability: Mutate, subject: "section:State", kindMask: "UpsertStateCell", budget: 64 }
+  { grantee: "seat4", capability: Edit, subject: "state:pokerAct4Of0", budget: 64 }
 ]
 
 // ---- The deal ------------------------------------------------------------------------------------------------------

@@ -22,12 +22,12 @@ sternhalmaGame()
 sternhalmaComputer()
 
 grants [
-  { budget: 64, capability: Mutate, grantee: "seat1", subject: "section:State", kindMask: "UpsertStateCell" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:sternhalmaMark" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:sternhalmaFrom" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:sternhalmaTo" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:sternhalmaRequest" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:sternhalmaAsk" }
+  { grantee: "seat1", capability: Mutate, subject: "section:State", kindMask: "UpsertStateCell", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:sternhalmaMark", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:sternhalmaFrom", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:sternhalmaTo", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:sternhalmaRequest", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:sternhalmaAsk", budget: 64 }
 ]
 
 test "the near and far points are set out with the near side to move" {

@@ -18,14 +18,14 @@ function mantleLedgeX(k) = ((4 * k) - 10)
 prototypes {
   prototype "mantle-ledges" {
     document {
-      schema: "puck.creation.v2"
       name: "mantle-ledges"
+      schema: "puck.creation.v2"
       palette [{ color: "#9A938A" }]
       for (h, k) in mantleLedges {
         shape Box $"ledge-{k}" {
+          material: 0
           position [mantleLedgeX(k), (h / 2), -16]
           scale [1.2, (h / 2), 10]
-          material: 0
         }
       }
     }

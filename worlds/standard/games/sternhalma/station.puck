@@ -520,6 +520,7 @@ template sternhalmaStationRules(game) {
   // Two sides, or four once someone sits at the left or right place: set before the first move of a game, so the game
   // is dealt again for the sides that will play it.
   rule "sternhalma-station-sides" {
+    forEach: gameStationOf
     local sides = (
       (gameStationChairOf[$member].left != 0 or gameStationChairOf[$member].right != 0) ? sternhalmaFourSides :
       sternhalmaTwoSides
@@ -530,11 +531,11 @@ template sternhalmaStationRules(game) {
       sternhalmaSidesOf[$member] != sides and
       boardDoorClear(sternhalmaNames, $member))
     mode: Level
-    forEach: gameStationOf
     sternhalmaSidesOf[$member] = sides
     sternhalmaAsk[$member] += 1
   }
   rule "sternhalma-station-computers" {
+    forEach: gameStationOf
     local computers = (
       ((gameStationChairOf[$member].near == 0) ? 1 : 0) +
       ((gameStationChairOf[$member].left == 0) ? 2 : 0) +
@@ -543,7 +544,6 @@ template sternhalmaStationRules(game) {
     )
     when sternhalmaComputers[$member] != computers
     mode: Level
-    forEach: gameStationOf
     sternhalmaComputers[$member] = computers
   }
   boardStationNew(board: board)
@@ -558,6 +558,7 @@ template sternhalmaStationRules(game) {
   // The selected marble's reach, read off the board whenever the side to move's chair selects another marble or the
   // board changes under it: every hole a chain of hops reaches, and the empty holes a step away, which the rings light.
   rule "sternhalma-station-hint" {
+    forEach: gameStationOf
     local picked = (
       (sternhalmaTurn[$member] == 0) ? sternhalmaPickedOf[$member].near :
       (
@@ -570,7 +571,6 @@ template sternhalmaStationRules(game) {
     )
     when gameStationGame[$member] == game and sternhalmaHinted[$member] != picked
     mode: Level
-    forEach: gameStationOf
     sternhalmaHinted[$member] = picked
     if picked >= 0 {
       transform boardHops(
@@ -599,11 +599,11 @@ template sternhalmaStationRules(game) {
     { name: "LastTo", rule: "LastTo", from: "sternhalmaLastTo", bit: sternhalmaStationMarks.last }
   ] {
     rule $"sternhalma-station-mark-{kind.rule}" {
+      forEach: gameStationOf
       local point = $"{kind.from}"[$member]
       local was = $"sternhalmaMarked{kind.name}"[$member]
       when gameStationGame[$member] == game and point != was
       mode: Level
-      forEach: gameStationOf
       boardStationMove(board: board, bit: kind.bit, was: was, point: point)
       $"sternhalmaMarked{kind.name}"[$member] = point
     }
@@ -612,21 +612,22 @@ template sternhalmaStationRules(game) {
   // The holodeck: the station's pool stands while it shows Sternhalma, one write; within it each marble stands while
   // its side plays, posed in its hole whenever that hole is not the one it was last posed in this showing.
   rule "sternhalma-station-shown" {
+    forEach: gameStationOf
     local shown = gameStationGame[$member] == game
     when sternhalmaShown[$member] != shown
     mode: Level
-    forEach: gameStationOf
     holodeckShow(pool: $member, shown: shown, shownRow: sternhalmaShown, since: sternhalmaSince)
   }
   rule "sternhalma-station-holodeck" {
+    forEach: sternhalmaStationBodyOf
     local marble = sternhalmaStationBodyOf[$member][$each]
     local want = (sternhalmaMarbleOf[$member][marble] ?? -1) >= 0
     when sternhalmaLive[$each] != want
     mode: Level
-    forEach: sternhalmaStationBodyOf
     holodeckSet(live: want, liveRow: sternhalmaLive, at: sternhalmaAt)
   }
   rule "sternhalma-station-place" {
+    forEach: sternhalmaStationBodyOf
     local marble = sternhalmaStationBodyOf[$member][$each]
     local hole = sternhalmaMarbleOf[$member][marble] ?? -1
     local posed = holodeckMark($member, hole, sternhalmaSince)
@@ -638,7 +639,6 @@ template sternhalmaStationRules(game) {
         sternhalmaSince
       )
     mode: Level
-    forEach: sternhalmaStationBodyOf
     poseCell(key: `placement:$each`, topology: sternhalmaBoard[$member], expression: hole, offset: [0, 0.001, 0])
     sternhalmaAt[$each] = posed
   }
@@ -646,6 +646,7 @@ template sternhalmaStationRules(game) {
   // Each hole's ring, written when what it shows changes: the selected marble, then a seated chair's cursor (near, left,
   // far, right), then a hole the selected marble reaches, then the last move's holes, and otherwise at rest.
   rule "sternhalma-station-ring" {
+    forEach: sternhalmaRingCodeOf
     local marks = sternhalmaMarkOf[$member][$each] ?? 0
     local reach = (sternhalmaHint[$member][$each] ?? -1) >= 1
     local code = (
@@ -672,7 +673,6 @@ template sternhalmaStationRules(game) {
     )
     when sternhalmaRingCodeOf[$member][$each] != code
     mode: Level
-    forEach: sternhalmaRingCodeOf
     sternhalmaRingCodeOf[$member][$each] = code
   }
 

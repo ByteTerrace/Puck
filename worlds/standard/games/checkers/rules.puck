@@ -142,24 +142,28 @@ template checkersGame() {
   rule "checkers-new" {
     forEach: checkersTable
     when checkersTable[$each] == 1 and checkersAsk[$each] != checkersAnswered[$each]
+    mode: Level
     checkersAnswered[$each] = checkersAsk[$each]
     checkersClearing[$each] = 1
   }
   rule "checkers-set-squares" {
     forEach: checkersCellOf
     when checkersClearing[$member] == 1 and checkersCellOf[$member][$each] != checkersStartAt[$each]
+    mode: Level
     checkersCellOf[$member][$each] = checkersStartAt[$each]
   }
   rule "checkers-set-pieces" {
     forEach: checkersPieceCellOf
     when checkersClearing[$member] == 1 and (checkersPieceCellOf[$member][$each] != checkersStartCell[$each] or
         checkersKingOf[$member][$each])
+    mode: Level
     checkersPieceCellOf[$member][$each] = checkersStartCell[$each]
     checkersKingOf[$member][$each] = 0
   }
   rule "checkers-set" {
     forEach: checkersTable
     when checkersClearing[$each] == 1
+    mode: Level
     checkersClearing[$each] = 0
     checkersTurn[$each] = 1
     checkersChain[$each] = -1
@@ -204,6 +208,7 @@ template checkersGame() {
       (capture or (jumped < 0 and checkersChain[$each] < 0 and checkersJumpers($each, side) == 0))
     )
     when checkersTable[$each] == 1 and boardDoorAsked(checkersNames, $each)
+    mode: Level
     if legal {
       checkersCellOf[$each][from] = -1
       checkersCellOf[$each][to] = piece
@@ -244,6 +249,7 @@ template checkersGame() {
       (at < 0) ? 0 : count(range(0, 4), d => (checkersMayGo(d, side, king) and checkersCanStep($member, at, d)))
     )
     when checkersJumpsOf[$member][$each] != jumps or checkersStepsOf[$member][$each] != steps
+    mode: Level
     checkersJumpsOf[$member][$each] = jumps
     checkersStepsOf[$member][$each] = steps
   }
@@ -255,6 +261,7 @@ template checkersGame() {
     local one = count(range(0, 12), p => (checkersJumpsOf[$each][p] > 0))
     local two = count(range(12, 24), p => (checkersJumpsOf[$each][p] > 0))
     when checkersJumpers1[$each] != one or checkersJumpers2[$each] != two
+    mode: Level
     checkersJumpers1[$each] = one
     checkersJumpers2[$each] = two
   }
@@ -264,6 +271,7 @@ template checkersGame() {
     forEach: checkersTable
     local piece = checkersPending[$each]
     when piece >= 0
+    mode: Level
     if (checkersJumpsOf[$each][piece] ?? 0) > 0 {
       checkersChain[$each] = piece
     } else {
@@ -282,6 +290,7 @@ template checkersGame() {
       checkersPending[$each] < 0 and
       checkersClearing[$each] == 0 and
       (stuck or checkersQuiet[$each] >= checkersQuietDraw))
+    mode: Level
     if stuck {
       checkersWinner[$each] = 3 - checkersTurn[$each]
       checkersWins1[$each] += (checkersTurn[$each] == 2)
@@ -358,6 +367,7 @@ template checkersComputer() {
     rule $"checkers-computer-reset-{side}" {
       forEach: checkersTable
       when $"checkersComputer{side}"[$each] == 1 and checkersThinks($each, side) and checkersPhase[$each] == 5
+      mode: Level
       checkersPhase[$each] = 0
       checkersBest[$each] = -1
       checkersChoice[$each] = -1
@@ -376,12 +386,14 @@ template checkersComputer() {
         checkersThinks($each, side) and
         d < 4 and
         worth > checkersBest[$each])
+      mode: Level
       checkersBest[$each] = worth
       checkersChoice[$each] = ((31 - floorModulo(packed, 32)) * 8) + floorModulo(worth, 8)
     }
     rule $"checkers-computer-turn-{side}" {
       forEach: checkersTable
       when $"checkersComputer{side}"[$each] == 1 and checkersThinks($each, side) and checkersPhase[$each] < 4
+      mode: Level
       checkersPhase[$each] += 1
     }
     rule $"checkers-computer-move-{side}" {
@@ -390,6 +402,7 @@ template checkersComputer() {
       local way = ((checkersChoice[$each] % 8) - (checkersChoice[$each] % 2)) / 2
       local from = checkersPieceCellOf[$each][piece] ?? -1
       when $"checkersComputer{side}"[$each] == 1 and checkersThinks($each, side) and checkersPhase[$each] == 4
+      mode: Level
       if checkersChoice[$each] >= 0 {
         checkersMark[$each] = side
         checkersFrom[$each] = from

@@ -81,12 +81,12 @@ function landscapeSurface(
     settleThreshold: settleThreshold,
     settleWidth: settleWidth,
     settleScale: settleScale,
-    settleOwn: settleOwn,
-    octaves: octaves,
-    grain: grain,
     frame: frame,
     origin: origin,
-    twist: twist
+    twist: twist,
+    octaves: octaves,
+    settleOwn: settleOwn,
+    grain: grain
   )
   // The weathering block draws its reveal in the layer's axes on top of the shade's, and has no grain frame, so a
   // grained surface keeps the block inert (no noise reveal, no deposit) and lets the shade draw both.
@@ -120,10 +120,10 @@ function groundSurface(color) = landscapeSurface(
   deposit: "#A3A651",
   seed: 4187,
   scale: 0.11,
-  noise: 1,
-  threshold: 0.68,
-  softness: 0.12,
   settle: 0.6,
+  threshold: 0.68,
+  noise: 1,
+  softness: 0.12,
   settleThreshold: 0.52,
   settleWidth: 0.3,
   settleScale: 0.8,
@@ -170,8 +170,8 @@ template mossyRock(
 ) {
   prototype $"{id}" {
     document {
-      schema: "puck.creation.v2"
       name: id
+      schema: "puck.creation.v2"
       palette [
         landscapeSurface(
           { color: colors[0], roughness: 0.96, specular: 0.025 },
@@ -179,12 +179,12 @@ template mossyRock(
           deposit: colors[2],
           seed: 7341,
           scale: 1.6,
+          settle: 1,
           edge: 0.9,
           reach: 0.7,
-          noise: mottling,
           threshold: 0.62,
+          noise: mottling,
           softness: 0.3,
-          settle: 1,
           settleThreshold: mossFrom,
           settleWidth: mossEdge
         )
@@ -197,29 +197,29 @@ template mossyRock(
         seed: 7341
       }
       shape Box "stone" {
+        material: 0
         position [0, rockCentre, 0]
         scale: stone
         rounding: 0.05
-        material: 0
       }
       shape Box "shoulder" {
-        position [-0.66, 0.16, -0.24]
-        scale [0.52, 0.4, 0.5]
-        rotation [0, 0.258819, -0.0436194, 0.965]
-        rounding: 0.04
         material: 0
+        position [-0.66, 0.16, -0.24]
+        rotation [0, 0.258819, -0.0436194, 0.965]
+        scale [0.52, 0.4, 0.5]
+        rounding: 0.04
         blend: SmoothUnion
         smooth: 0.07
       }
       for (cut, i) in rockCuts {
         shape Box $"cut-{i}" {
+          material: 0
           position [(0 - (rockCutNormal(cut)[0] * (cut.d + rockCutHalf)))
             rockCentre + rockCutNormal(cut)[1] * (cut.d + rockCutHalf), (0 -
               (rockCutNormal(cut)[2] * (cut.d + rockCutHalf)))
           ]
-          scale [rockCutHalf, rockCutHalf, rockCutHalf]
           rotation: (rockCutRotation(cut) * [-1, 1, -1, 1])
-          material: 0
+          scale [rockCutHalf, rockCutHalf, rockCutHalf]
           blend: SmoothSubtraction
           smooth: 0.035
         }
@@ -341,14 +341,14 @@ template leafyClump(
 ) {
   prototype $"{id}" {
     document {
-      schema: "puck.creation.v2"
       name: "leafy-clump"
+      schema: "puck.creation.v2"
       palette: concat(tones, [inner])
       shape Superellipsoid "core" {
-        exponent: landscapeExponent
+        material: length(tones)
         position [0, 0, 0]
         scale: (radii * core)
-        material: length(tones)
+        exponent: landscapeExponent
       }
       for i in range(0, count) {
         // The spacing between leaves on a unit sphere, as an angle: the spiral gives each an equal share of its area.
@@ -360,15 +360,15 @@ template leafyClump(
         let droop = (polar + tilt[0] + ((tilt[1] - tilt[0]) * weylShare((i + 1), weylRatios.plasticSquared)))
         let grow = (0.75 + (0.5 * weylShare((i + 1), weylRatios.goldenSquared)))
         shape Prism $"leaf-{i}" {
+          material: floor((weylShare((i + 1), weylRatios.goldenCubed) * length(tones)))
+          position: ((leafRoot(radii, polar, place) + (leafRun(bearing, droop) * (leaf[1] * grow * 0.55))) *
+            [-1, 1, -1])
+          rotation: compose(rotate([0, 1, 0], 180), leafTurn(bearing, droop))
+          scale: (leaf * grow)
           profile {
             kind: "Convex"
             vertices: leafOutline
           }
-          position: ((leafRoot(radii, polar, place) + (leafRun(bearing, droop) * (leaf[1] * grow * 0.55))) *
-            [-1, 1, -1])
-          scale: (leaf * grow)
-          rotation: compose(rotate([0, 1, 0], 180), leafTurn(bearing, droop))
-          material: floor((weylShare((i + 1), weylRatios.goldenCubed) * length(tones)))
         }
       }
     }
@@ -402,8 +402,8 @@ template leafyClumps(
       prototype: prototype
       parent: parent
       position [(origin[0] - at[0]), (origin[1] + at[1]), (origin[2] - at[2])]
-      scale: ((size[0] / unit) * ((1.15 - (0.4 * t)) * (0.8 + (0.4 * weylShare((i + 1), weylRatios.plastic)))))
       yawDegrees: (360 * weylShare((i + 1), weylRatios.silver))
+      scale: ((size[0] / unit) * ((1.15 - (0.4 * t)) * (0.8 + (0.4 * weylShare((i + 1), weylRatios.plastic)))))
     }
   }
 }
@@ -436,8 +436,8 @@ template groupedTree(
 ) {
   prototype $"{id}" {
     document {
-      schema: "puck.creation.v2"
       name: name
+      schema: "puck.creation.v2"
       palette: concat(
         map(
           [bark, branchBark],
@@ -449,9 +449,9 @@ template groupedTree(
             scale: 1,
             lines: 0,
             settle: 0.08,
+            threshold: 0.65,
             noise: 1,
             patternScale: [16, 0.6, 16],
-            threshold: 0.65,
             softness: 0.25
           )
         ),
@@ -467,8 +467,8 @@ template groupedTree(
         seed: 1731
       }
       shape Sweep "trunk" {
-        position [0, 0, 0]
         material: 0
+        position [0, 0, 0]
         curve {
           a: treePoint([0, -0.15, 0], lean)
           b: treePoint([trunk.bow, trunk.height * 0.45, 0.4 * trunk.bow], lean)
@@ -479,10 +479,8 @@ template groupedTree(
       }
       for (root, i) in roots {
         shape Sweep $"root-{i}" {
-          position [0, 0, 0]
           material: 0
-          blend: SmoothUnion
-          smooth: 0.3
+          position [0, 0, 0]
           curve {
             a [0, root.reach * 0.5, 0]
             b: polarPoint(0.55 * root.reach, root.yaw * 1rad, 0.12)
@@ -490,14 +488,14 @@ template groupedTree(
             radiusStart: root.r
             radiusEnd: root.r * 0.5
           }
+          blend: SmoothUnion
+          smooth: 0.3
         }
       }
       for (branch, i) in branches {
         shape Sweep $"branch-{i}" {
-          position [0, 0, 0]
           material: 1
-          blend: SmoothUnion
-          smooth: 0.2
+          position [0, 0, 0]
           curve {
             a: treePoint(branch.a, lean)
             b: treePoint((branch.a + branch.c) / 2 + [0, 0.25 * (branch.c[1] - branch.a[1]), 0], lean)
@@ -505,14 +503,16 @@ template groupedTree(
             radiusStart: branch.r
             radiusEnd: branch.r * 0.45
           }
+          blend: SmoothUnion
+          smooth: 0.2
         }
       }
       for (crown, i) in crowns {
         shape Superellipsoid $"crown-{i}" {
-          exponent: landscapeExponent
+          material: 2
           position: treePoint(crown.position, lean)
           scale: crown.r
-          material: 2
+          exponent: landscapeExponent
           blend: SmoothUnion
           smooth: smooth
         }
@@ -559,14 +559,13 @@ template broadleafTree(id, height = 1, spread = 1, lean = 0, leaves = broadleafL
   groupedTree(
     id: id,
     name: "courtyard-oak",
-    lean: lean,
-    leaves: leaves,
     bark: {
       color: "#624A33",
       roughness: 0.96,
       specular: 0.025,
     },
     branchBark: { color: "#735738", roughness: 0.94, specular: 0.03 },
+    leaves: leaves,
     trunk: { base: 0.5, top: 0.3, height: 3.9 * height, bow: 0.18 * spread },
     roots: treeRoots(4, 1.15, 0.34, 0.4),
     branches: treeBranches(
@@ -590,7 +589,8 @@ template broadleafTree(id, height = 1, spread = 1, lean = 0, leaves = broadleafL
       ],
       height,
       spread
-    )
+    ),
+    lean: lean
   )
 }
 
@@ -599,13 +599,9 @@ template flatCrownTree(id, height = 1, spread = 1, lean = 0, leaves = flatCrownL
   groupedTree(
     id: id,
     name: "flat-crown",
-    lean: lean,
-    leaves: leaves,
-    smooth: 0.5,
-    clump: 0.08,
-    barkUnder: ["#534131", "#654F3B"],
     bark: { color: "#5A4634", roughness: 0.96, specular: 0.025 },
     branchBark: { color: "#634D39", roughness: 0.95, specular: 0.025 },
+    leaves: leaves,
     trunk: { base: 0.24, top: 0.13, height: 3.6 * height, bow: 0.12 * spread },
     roots: treeRoots(3, 0.65, 0.17),
     branches: map(
@@ -627,7 +623,11 @@ template flatCrownTree(id, height = 1, spread = 1, lean = 0, leaves = flatCrownL
       ],
       height,
       spread
-    )
+    ),
+    lean: lean,
+    smooth: 0.5,
+    clump: 0.08,
+    barkUnder: ["#534131", "#654F3B"]
   )
 }
 
@@ -637,13 +637,9 @@ template columnTree(id, height = 1, spread = 1, lean = 0, leaves = columnLeaves)
   groupedTree(
     id: id,
     name: "column-tree",
-    lean: lean,
-    leaves: leaves,
-    smooth: 0.7,
-    clump: 0.1,
-    barkUnder: ["#49392C", "#49392C"],
     bark: { color: "#4E3D2E", roughness: 0.96, specular: 0.025 },
     branchBark: { color: "#4E3D2E", roughness: 0.96, specular: 0.025 },
+    leaves: leaves,
     trunk: { base: 0.2, top: 0.11, height: 2.6 * height, bow: 0.06 * spread },
     roots: treeRoots(3, 0.45, 0.13, 0.7),
     branches: [],
@@ -656,7 +652,11 @@ template columnTree(id, height = 1, spread = 1, lean = 0, leaves = columnLeaves)
       ],
       height,
       spread
-    )
+    ),
+    lean: lean,
+    smooth: 0.7,
+    clump: 0.1,
+    barkUnder: ["#49392C", "#49392C"]
   )
 }
 
@@ -665,13 +665,9 @@ template weepingTree(id, height = 1, spread = 1, lean = 0, leaves = weepingLeave
   groupedTree(
     id: id,
     name: "weeping-tree",
-    lean: lean,
-    leaves: leaves,
-    smooth: 0.5,
-    clump: 0.1,
-    barkUnder: ["#625440", "#71614C"],
     bark: { color: "#6A5A46", roughness: 0.96, specular: 0.025 },
     branchBark: { color: "#746350", roughness: 0.95, specular: 0.025 },
+    leaves: leaves,
     trunk: { base: 0.32, top: 0.18, height: 3.7 * height, bow: 0.15 * spread },
     roots: treeRoots(3, 0.85, 0.24, 0.5),
     branches: map(
@@ -695,7 +691,11 @@ template weepingTree(id, height = 1, spread = 1, lean = 0, leaves = weepingLeave
           r [0.6 * spread, 1.45 * height, 0.6 * spread]
         }
       )
-    )
+    ),
+    lean: lean,
+    smooth: 0.5,
+    clump: 0.1,
+    barkUnder: ["#625440", "#71614C"]
   )
 }
 
@@ -709,8 +709,8 @@ let scrubCrowns = [
 template scrubClump(id, size = 1, crowns = 3, colors = ["#2D4A3B", "#3A5D47", "#4B7050"]) {
   prototype $"{id}" {
     document {
-      schema: "puck.creation.v2"
       name: "scrub-clump"
+      schema: "puck.creation.v2"
       palette: map(
         colors,
         (color, i) => landscapeSurface(
@@ -724,10 +724,10 @@ template scrubClump(id, size = 1, crowns = 3, colors = ["#2D4A3B", "#3A5D47", "#
       )
       for (crown, i) in map(range(0, crowns), i => scrubCrowns[i]) {
         shape Superellipsoid $"crown-{i}" {
-          exponent: landscapeExponent
+          material: i % length(colors)
           position [(0 - (crown.position[0] * size)), crown.position[1] * size, (0 - (crown.position[2] * size))]
           scale [crown.r[0] * size, crown.r[1] * size, crown.r[2] * size]
-          material: i % length(colors)
+          exponent: landscapeExponent
           blend: SmoothUnion
           smooth: 0.15 * size
         }
@@ -749,8 +749,8 @@ template flowerCluster(
 ) {
   prototype $"{id}" {
     document {
-      schema: "puck.creation.v2"
       name: "flower-cluster"
+      schema: "puck.creation.v2"
       if wind != null {
         behavior {
           flowBend {
@@ -766,27 +766,27 @@ template flowerCluster(
         { color: accent, roughness: 0.9, specular: 0.02, wrap: 0.4 }
       ]
       shape Superellipsoid "mound" {
-        exponent: landscapeExponent
+        material: 0
         position [0, 0.02, 0]
         scale [0.2, 0.11, 0.18]
-        material: 0
+        exponent: landscapeExponent
       }
       shape Superellipsoid "mound-side" {
-        exponent: landscapeExponent
+        material: 0
         position [-0.12, 0.01, -0.06]
         scale [0.12, 0.08, 0.11]
-        material: 0
+        exponent: landscapeExponent
         blend: SmoothUnion
         smooth: 0.04
       }
       for k in range(0, count) {
         shape Superellipsoid $"head-{k}" {
-          exponent: landscapeExponent
+          material: 1 + floor(k % 3 / 2)
           position [(0 - ((0.03 + 0.025 * k) * cosine(k * 2.39996323)))
             0.12 + 0.03 * (k % 3), (0 - ((0.03 + 0.025 * k) * sine(k * 2.39996323)))
           ]
           scale [0.055, 0.035, 0.055]
-          material: 1 + floor(k % 3 / 2)
+          exponent: landscapeExponent
         }
       }
     }
@@ -810,8 +810,8 @@ template grassTuft(
 ) {
   prototype $"{id}" {
     document {
-      schema: "puck.creation.v2"
       name: id
+      schema: "puck.creation.v2"
       if wind != null {
         behavior {
           flowBend {
@@ -834,18 +834,18 @@ template grassTuft(
       for i in range(0, blades) {
         let tilt = (0.15 + i % 3 * 0.12) * lean
         shape Prism $"blade-{i}" {
+          material: i % length(colors)
           position [
             -0.08 * spread * cosine(i * 2.39996323)
             (0.12 + i % 3 * 0.03) * height
             -0.08 * spread * sine(i * 2.39996323)
           ]
-          scale [0.024, (0.14 + i % 3 * 0.035) * height, 0.009]
-          taper: 0
           rotation [(0 - (cosine(i * 2.39996323 / 2) * sine(tilt / 2)))
             sine(i * 2.39996323 / 2) * cosine(tilt / 2), (0 - (-sine(i * 2.39996323 / 2) * sine(tilt / 2)))
             cosine(i * 2.39996323 / 2) * cosine(tilt / 2),
           ]
-          material: i % length(colors)
+          scale [0.024, (0.14 + i % 3 * 0.035) * height, 0.009]
+          taper: 0
         }
       }
     }
@@ -887,8 +887,8 @@ template windMeadowTile(
 ) {
   prototype $"{id}" {
     document {
-      schema: "puck.creation.v2"
       name: $"{id}"
+      schema: "puck.creation.v2"
       behavior {
         reducedRateAtDistance: reducedRateAtDistance
       }
@@ -935,11 +935,11 @@ template windMeadowTile(
           clearing[2]
       ) {
         shape Prism $"""stem-{blade["id"]}""" {
-          position [blade["x"], -0.1 + blade["h"] * 0.3, blade["z"]]
-          scale [meadowWidth, blade["h"] * 0.3, 0.002]
-          rotation: rotate([0, 1, 0], ((blade["yaw"] * 1rad) + 180))
-          taper: 0.55
           material: blade["id"] % 3
+          position [blade["x"], -0.1 + blade["h"] * 0.3, blade["z"]]
+          rotation: rotate([0, 1, 0], ((blade["yaw"] * 1rad) + 180))
+          scale [meadowWidth, blade["h"] * 0.3, 0.002]
+          taper: 0.55
           swings [
             swing("pose", [-0.94, 0, -0.342], 0.3, [blade["x"], -0.1, blade["z"]]) with { wave: "linear" }
             swing("pose", [-cosine(blade["yaw"]), 0, -sine(blade["yaw"])], 0.16, [blade["x"], -0.1, blade["z"]]) with {
@@ -953,11 +953,11 @@ template windMeadowTile(
         }
         shape Prism $"""tip-{blade["id"]}""" {
           parent: $"""stem-{blade["id"]}"""
-          position [blade["x"], -0.1 + blade["h"] * 0.8, blade["z"]]
-          scale [meadowWidth * 0.55, blade["h"] * 0.2, 0.0015]
-          rotation: rotate([0, 1, 0], ((blade["yaw"] * 1rad) + 180))
-          taper: 0
           material: 3 + blade["id"] % 3
+          position [blade["x"], -0.1 + blade["h"] * 0.8, blade["z"]]
+          rotation: rotate([0, 1, 0], ((blade["yaw"] * 1rad) + 180))
+          scale [meadowWidth * 0.55, blade["h"] * 0.2, 0.0015]
+          taper: 0
           swings [
             swing(
               "pose",
@@ -989,8 +989,8 @@ template windMeadowTile(
 template sceneryPatch(id, radii, color, seed = 2461, amplitude = 0.01, frequency = 2.4, surface = null) {
   prototype $"{id}" {
     document {
-      schema: "puck.creation.v2"
       name: id
+      schema: "puck.creation.v2"
       palette [surface ?? { color: color, roughness: 0.97, specular: 0.025 }]
       noise {
         frequency: frequency
@@ -1000,10 +1000,10 @@ template sceneryPatch(id, radii, color, seed = 2461, amplitude = 0.01, frequency
         seed: seed
       }
       shape Superellipsoid "mass" {
-        exponent: landscapeExponent
+        material: 0
         position [0, 0, 0]
         scale: radii
-        material: 0
+        exponent: landscapeExponent
       }
     }
   }
@@ -1015,8 +1015,8 @@ template sceneryScatter(id, prototype, rows, origin = [0, 0, 0], contact = null)
     placement $"{id}-{i}" {
       prototype: prototype
       position [origin[0] + row.position[0], origin[1] + row.position[1], origin[2] + row.position[2]]
-      scale: row.scale
       yawDegrees: row.yaw
+      scale: row.scale
       solid: contact
     }
   }
@@ -1054,8 +1054,8 @@ function groundSlabs(extent, holes) = filter(
 template paintedGround(id, radius, turf, paving, paths = [], pathWidth = 2.4, depth = 0.2, holes = [], pathSoftness = 0) {
   prototype $"{id}" {
     document {
-      schema: "puck.creation.v2"
       name: id
+      schema: "puck.creation.v2"
       palette [
         groundSurface(turf) with {
           paints: map(
@@ -1099,8 +1099,8 @@ template paintedGround(id, radius, turf, paving, paths = [], pathWidth = 2.4, de
 template fernClump(id, size = 1, colors = ["#365C43", "#547647", "#779153"]) {
   prototype $"{id}" {
     document {
-      schema: "puck.creation.v2"
       name: "woodland-fern"
+      schema: "puck.creation.v2"
       palette: map(
         colors,
         (color, i) => landscapeSurface(
@@ -1124,27 +1124,27 @@ template fernClump(id, size = 1, colors = ["#365C43", "#547647", "#779153"]) {
         }
       ) {
         shape Prism $"frond-{f.i}" {
-          profile {
-            kind: "Ellipse"
-          }
+          material: f.i % 3
           position [(0 - (leafRun(f.phi, f.rise)[0] * f.inner))
             0.03 * size + leafRun(f.phi, f.rise)[1] * f.inner, (0 - (leafRun(f.phi, f.rise)[2] * f.inner))
           ]
-          scale [0.032 * size, f.inner, 0.008 * size]
           rotation: (leafTurn(f.phi, f.rise) * [-1, 1, -1, 1])
-          material: f.i % 3
-        }
-        shape Prism $"frond-tip-{f.i}" {
+          scale [0.032 * size, f.inner, 0.008 * size]
           profile {
             kind: "Ellipse"
           }
+        }
+        shape Prism $"frond-tip-{f.i}" {
+          material: (f.i + 1) % 3
           position [(0 - (leafRun(f.phi, f.rise)[0] * f.inner * 1.8 + leafRun(f.phi, f.arch)[0] * f.outer * 0.95))
             0.03 * size + leafRun(f.phi, f.rise)[1] * f.inner * 1.8 + leafRun(f.phi, f.arch)[1] * f.outer * 0.95, (0 -
               (leafRun(f.phi, f.rise)[2] * f.inner * 1.8 + leafRun(f.phi, f.arch)[2] * f.outer * 0.95))
           ]
-          scale [0.05 * size, f.outer, 0.008 * size]
           rotation: (leafTurn(f.phi, f.arch) * [-1, 1, -1, 1])
-          material: (f.i + 1) % 3
+          scale [0.05 * size, f.outer, 0.008 * size]
+          profile {
+            kind: "Ellipse"
+          }
         }
       }
     }
@@ -1155,8 +1155,8 @@ template fernClump(id, size = 1, colors = ["#365C43", "#547647", "#779153"]) {
 template fallenLog(id, length = 3.8, radius = 0.25) {
   prototype $"{id}" {
     document {
-      schema: "puck.creation.v2"
       name: "fallen-mossy-log"
+      schema: "puck.creation.v2"
       palette [
         landscapeSurface(
           { color: "#594631", roughness: 0.98, specular: 0.015 },
@@ -1172,30 +1172,30 @@ template fallenLog(id, length = 3.8, radius = 0.25) {
         { color: "#506B3B", roughness: 0.98, specular: 0.01 }
       ]
       shape Cylinder "wood" {
-        position [0, radius, 0]
-        scale [radius, length / 2, radius]
-        rotation [0, 0, -0.70710678, 0.70710678]
         material: 0
+        position [0, radius, 0]
+        rotation [0, 0, -0.70710678, 0.70710678]
+        scale [radius, length / 2, radius]
       }
       for end in [-1, 1] {
         shape Cylinder $"end-{end}" {
-          position [(0 - (end * length / 2)), radius, 0]
-          scale [radius * 0.88, 0.025, radius * 0.88]
-          rotation [0, 0, -0.70710678, 0.70710678]
           material: 1
+          position [(0 - (end * length / 2)), radius, 0]
+          rotation [0, 0, -0.70710678, 0.70710678]
+          scale [radius * 0.88, 0.025, radius * 0.88]
         }
       }
       shape Capsule "broken-branch" {
-        position [length * -0.18, radius * 1.5, 0]
-        scale [radius * 0.3, radius * 1.2, radius * 0.3]
-        rotation [0, 0, 0.258819, 0.965926]
         material: 0
+        position [length * -0.18, radius * 1.5, 0]
+        rotation [0, 0, 0.258819, 0.965926]
+        scale [radius * 0.3, radius * 1.2, radius * 0.3]
       }
       shape Superellipsoid "moss" {
-        exponent: landscapeExponent
+        material: 2
         position [-0.12, radius * 1.95, 0.035]
         scale [length * 0.32, radius * 0.24, radius * 0.72]
-        material: 2
+        exponent: landscapeExponent
       }
     }
   }
@@ -1205,18 +1205,18 @@ template fallenLog(id, length = 3.8, radius = 0.25) {
 template leafLitter(id, colors = ["#796341", "#8D7749", "#5E6840"]) {
   prototype $"{id}" {
     document {
-      schema: "puck.creation.v2"
       name: "fallen-leaves"
+      schema: "puck.creation.v2"
       palette: map(colors, color => { color: color, roughness: 0.98, specular: 0.01 })
       for i in range(0, 16) {
         shape Superellipsoid $"leaf-{i}" {
-          exponent: 2.2
+          material: i % 3
           position [(0 - (1.7 * squareRoot((i + 0.5) / 16) * cosine(i * 2.39996323)))
             0.025 + i % 3 * 0.006, (0 - (1.15 * squareRoot((i + 0.5) / 16) * sine(i * 2.39996323)))
           ]
-          scale [0.13 + i % 3 * 0.025, 0.035, 0.24 + i % 4 * 0.025]
           rotation [0, sine(i * 1.73 / 2), 0, cosine(i * 1.73 / 2)]
-          material: i % 3
+          scale [0.13 + i % 3 * 0.025, 0.035, 0.24 + i % 4 * 0.025]
+          exponent: 2.2
         }
       }
     }

@@ -1,6 +1,6 @@
 // The gallery: the building the shape gallery (../shapes.puck) stands in, as modules a world composes floor by floor
-// (gallery.md, "The modules"). Four storeys round a nave that runs the building's length under skylights, its plan in
-// layout.puck and gallery.md:
+// (../README.md, "The modules"). Four storeys round a nave that runs the building's length under skylights, its plan in
+// layout.puck and ../README.md:
 //
 //   the nave            21 m wide, a void from level 0's floor to the roof, the climbing wall rising up the middle
 //                       of its east wall between tall bays of clear and stained glass, a glass lift either side of
@@ -10,7 +10,7 @@
 //   the stairs          one in each corner of the aisles: switchbacks south-west and north-east, spirals south-east
 //                       and north-west, each serving every storey
 //   the entrance        a wide doorway in the west wall on the nave's axis, under a canopy over the west forecourt
-//   the painting wing   level 0's south aisle east of x 30 (../paintings.puck)
+//   the painting wing   level 0's south aisle east of x 30 (../painting-room.puck)
 //   the board game room level 2's south gallery and the wing that projects over the forecourt, twelve game
 //                       stations in two rows (games.puck)
 //   the terrace         the roof of the west wing's south aisle, off level 3
@@ -114,9 +114,7 @@ template galleryBuilding(frame, floors, seats, players, home = "", portalLibrary
   }
   gallerySizeField(frame: frame, has: has, liveScale: { row: "galleryScale", key: "factor" })
   if has.wonder {
-    presenting "gallery-module-wonder" {
-      galleryWonder(frame: frame, seats: seats, players: players)
-    }
+    galleryWonder(frame: frame, seats: seats, players: players)
   }
   if has.mouseHouse {
     presenting "gallery-module-mouseHouse" {
@@ -155,16 +153,8 @@ template galleryBuilding(frame, floors, seats, players, home = "", portalLibrary
           shape { kind: Box, center: ((zone.lo + zone.hi) * 0.5), halfExtents: ((zone.hi - zone.lo) * 0.5) }
         }
       ),
-      detailEffect: formMaterialize(delay: 0, seconds: 0.4, motes: 160)
+      detailEffect: formMaterialize(seconds: 0.4, delay: 0, motes: 160)
     )
-    for item in galleryModuleFrames {
-      placement $"gallery-module-{item.name}" {
-        prototype: "place"
-        position [0, 0, 0]
-        parent: "gallery"
-        presentationFrame: ((item.floor < 0) ? "gallery" : $"gallery-floor-{item.floor}")
-      }
-    }
   }
   galleryHall(frame: frame, has: has)
   if has.lifts {
@@ -174,7 +164,7 @@ template galleryBuilding(frame, floors, seats, players, home = "", portalLibrary
   }
   if has.displays {
     presenting "gallery-module-displays" {
-      galleryDisplayModule(frame: frame, terminals: panels)
+      galleryExhibits(frame: frame, terminals: panels)
     }
   } else if length(panels) > 0 {
     terminalPlay(terminals: panels)
@@ -197,10 +187,10 @@ let switchReach = map(
     level: k
     x0: (galleryEast - 1)
     x1: galleryEast
-    z0: (switchZ - 0.5)
-    z1: (switchZ + 0.5)
     y0: (galleryFloor[k] - 0.5)
     y1: (galleryFloor[k] + 1)
+    z0: (switchZ - 0.5)
+    z1: (switchZ + 0.5)
   }
 )
 // On and off differ only in the indicator's colour, so the two switches are one geometry and a flip bakes nothing.
@@ -270,13 +260,13 @@ template gallerySizeField(frame, has, liveScale = null) {
       (((liveScale != null) or (frame.scale != 1)) ? [galleryEntranceZone] : []),
       (has.wonder ? wonderZones : [])
     ),
-    keep: map(galleryInterior, z => { x0: z.lo[0], x1: z.hi[0], y0: z.lo[1], y1: z.hi[1], z0: z.lo[2], z1: z.hi[2] }),
     sizes: concat(wonderSizes, [{ key: "world", value: (1 / frame.scale) }]),
     passes: (has.wonder ? wonderPasses : []),
     passSize: "full",
     frame: frame,
     liveScale: liveScale,
-    outside: "world"
+    outside: "world",
+    keep: map(galleryInterior, z => { x0: z.lo[0], x1: z.hi[0], y0: z.lo[1], y1: z.hi[1], z0: z.lo[2], z1: z.hi[2] })
   )
 }
 
@@ -284,6 +274,8 @@ template gallerySizeField(frame, has, liveScale = null) {
 // level's light switch and the south-west stair's pendant, the fan shades, the inspection lever, the bookmarked shots and
 // the spawn points the shell gives. `has` is the building's modules (layout.puck's `galleryModulesOf`).
 template galleryHall(frame, has) {
+  // The same list creates the frame placements and the choices accepted by gallery.module.
+  let moduleFrames = galleryModuleFrames(has)
   // The fan shades ease open and shut over a few seconds and settle without a bounce.
   dynamics [
     { name: "gallery-shade", f: 0.35, r: 0, zeta: 1 }
@@ -360,6 +352,14 @@ template galleryHall(frame, has) {
   }
 
   placements {
+    for item in moduleFrames {
+      placement $"gallery-module-{item.name}" {
+        prototype: "place"
+        parent: "gallery"
+        presentationFrame: ((item.floor < 0) ? "gallery" : $"gallery-floor-{item.floor}")
+        position [0, 0, 0]
+      }
+    }
     shellPlacements(has: has)
     if has.flaw {
       flawPlacement()
@@ -412,7 +412,7 @@ template galleryHall(frame, has) {
   if has.flaw {
     render {
       lighting {
-        lights: flawLights(placement(placementId: gallery))
+        lights: flawLights(placement(placementId: $"gallery-module-flaw"))
       }
     }
   }
@@ -493,9 +493,9 @@ template galleryHall(frame, has) {
   // standing there puts the plate ahead of the body. The edge fires once a press.
   for reach in switchReach {
     rule $"{reach.rule}" {
+      forEach: region($"{reach.rule}-reach")
       when pressing()
       mode: Edge
-      forEach: region($"{reach.rule}-reach")
       hallLights[$"level{reach.level}"] = 1 - hallLights[$"level{reach.level}"]
     }
   }
@@ -558,7 +558,7 @@ template galleryHall(frame, has) {
       name: "gallery.module"
       help: "Show or hide an exhibit module locally while the gallery runs."
       parameters [
-        { name: "module", kind: Choice, values: map(galleryModuleFrames, item => item.name) }
+        { name: "module", kind: Choice, values: map(moduleFrames, item => item.name) }
         { name: "state", kind: Choice, values ["on", "off"] }
       ]
       lines ["view.frame gallery-module-{module} {state}"]

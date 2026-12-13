@@ -8,11 +8,11 @@ hydrology(
   origin: [0, -90, 0],
   meltSeconds: 10800,
   meltExponent: 3,
-  poolBase: 1.5,
-  poolLevelMax: 2.35,
   waterPerCell: 10,
   rate: 0.01,
-  fullHead: 1.6
+  fullHead: 1.6,
+  poolBase: 1.5,
+  poolLevelMax: 2.35
 )
 
 bodies {

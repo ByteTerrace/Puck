@@ -23,6 +23,7 @@ state {
 
 rule "chair-holders" {
   forEach: gameStationOf
+  mode: Level
   chairHolders.near = chairPrincipal(gameStationCells[$member], 0)
   chairHolders.far = chairPrincipal(gameStationCells[$member], 2)
 }

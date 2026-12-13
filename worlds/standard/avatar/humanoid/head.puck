@@ -101,12 +101,10 @@ function humanoidLidPaints(s) = flatMap(
 template humanoidHairLock(name, id, a, b, c, radiusStart, radiusEnd, s, at, parentName, hair) {
   shape Sweep $"{name}" {
     id: id
-    position: humanoidHeadPoint(at, s, a)
-    material: hair
-    blend: "SmoothUnion"
-    smooth: 0.018 * s
     group: 9
     parent: parentName
+    material: hair
+    position: humanoidHeadPoint(at, s, a)
     curve {
       a [0, 0, 0]
       b: map(b, v => v * s)
@@ -114,6 +112,8 @@ template humanoidHairLock(name, id, a, b, c, radiusStart, radiusEnd, s, at, pare
       radiusStart: radiusStart * s
       radiusEnd: radiusEnd * s
     }
+    blend: "SmoothUnion"
+    smooth: 0.018 * s
   }
 }
 
@@ -122,89 +122,89 @@ template humanoidHairLock(name, id, a, b, c, radiusStart, radiusEnd, s, at, pare
 template humanoidEye(name, side, baseId, eyeGroup, s, at, parentName, skin, white, iris, pupil, glint, hair) {
   shape Prism $"socket-{name}" {
     id: baseId
+    group: 6
+    parent: parentName
+    material: skin
     position: humanoidHeadPoint(at, s, [side * 0.07656, 1.74842, -0.20745])
     rotation: rotate([0, 1, 0], 180)
     scale: [0.049, 0.034, 0.06] * s
-    material: skin
-    blend: "SmoothSubtraction"
-    smooth: 0.012 * s
-    group: 6
-    parent: parentName
     profile {
       kind: "Ellipse"
     }
+    blend: "SmoothSubtraction"
+    smooth: 0.012 * s
   }
 
   shape Superellipsoid $"eye-{name}" {
     id: baseId + 1
+    group: eyeGroup
+    parent: parentName
+    material: white
     position: humanoidHeadPoint(at, s, [side * 0.07656, 1.74842, -0.18945])
     rotation: rotate([0, 1, 0], 180)
     scale: [0.06, 0.058, 0.044] * s
-    material: white
-    group: eyeGroup
-    parent: parentName
     exponent: humanoidHeadSoftness
   }
 
   shape Prism $"eyeOpening-{name}" {
     id: baseId + 2
+    group: eyeGroup
+    parent: parentName
+    material: white
     position: humanoidHeadPoint(at, s, [side * 0.07656, 1.74842, -0.18945])
     rotation: rotate([0, 1, 0], 180)
     scale: [0.048, 0.033, 0.065] * s
-    material: white
-    blend: "Intersection"
-    group: eyeGroup
-    parent: parentName
     profile {
       kind: "Ellipse"
     }
+    blend: "Intersection"
   }
 
   shape Superellipsoid $"iris-{name}" {
     id: baseId + 3
+    parent: parentName
+    material: iris
     position: humanoidHeadPoint(at, s, [side * 0.07456, 1.74842, -0.2285])
     rotation: rotate([0, 1, 0], 180)
     scale: [0.0245, 0.029, 0.009] * s
-    material: iris
-    parent: parentName
     exponent: humanoidHeadSoftness
   }
 
   shape Superellipsoid $"pupil-{name}" {
     id: baseId + 4
+    parent: parentName
+    material: pupil
     position: humanoidHeadPoint(at, s, [side * 0.07456, 1.74842, -0.23545])
     rotation: rotate([0, 1, 0], 180)
     scale: [0.0105, 0.016, 0.004] * s
-    material: pupil
-    parent: parentName
     exponent: humanoidHeadSoftness
   }
 
   shape Superellipsoid $"catchlight-{name}" {
     id: baseId + 5
+    parent: parentName
+    material: glint
     position: humanoidHeadPoint(at, s, [side * 0.06856, 1.76042, -0.23945])
     rotation: rotate([0, 1, 0], 180)
     scale: [0.0044, 0.0052, 0.002] * s
-    material: glint
-    parent: parentName
     exponent: humanoidHeadSoftness
   }
 
   shape Superellipsoid $"catchlightSmall-{name}" {
     id: baseId + 6
+    parent: parentName
+    material: glint
     position: humanoidHeadPoint(at, s, [side * 0.08556, 1.73642, -0.23745])
     rotation: rotate([0, 1, 0], 180)
     scale: [0.0018, 0.0022, 0.0015] * s
-    material: glint
-    parent: parentName
     exponent: humanoidHeadSoftness
   }
 
   shape Sweep $"upperLid-{name}" {
     id: baseId + 7
-    position: humanoidHeadPoint(at, s, [side * 0.02956, 1.74842, -0.21645])
-    material: hair
     parent: parentName
+    material: hair
+    position: humanoidHeadPoint(at, s, [side * 0.02956, 1.74842, -0.21645])
     curve {
       a [0, 0, 0]
       b: [side * 0.047, 0.066, -0.025] * s
@@ -216,9 +216,9 @@ template humanoidEye(name, side, baseId, eyeGroup, s, at, parentName, skin, whit
 
   shape Sweep $"lowerLid-{name}" {
     id: baseId + 8
-    position: humanoidHeadPoint(at, s, [side * 0.02956, 1.74842, -0.21645])
-    material: skin
     parent: parentName
+    material: skin
+    position: humanoidHeadPoint(at, s, [side * 0.02956, 1.74842, -0.21645])
     curve {
       a [0, 0, 0]
       b: [side * 0.047, -0.064, -0.025] * s
@@ -230,9 +230,9 @@ template humanoidEye(name, side, baseId, eyeGroup, s, at, parentName, skin, whit
 
   shape Sweep $"lash-{name}" {
     id: baseId + 9
-    position: humanoidHeadPoint(at, s, [side * 0.11656, 1.76542, -0.21945])
-    material: hair
     parent: parentName
+    material: hair
+    position: humanoidHeadPoint(at, s, [side * 0.11656, 1.76542, -0.21945])
     curve {
       a [0, 0, 0]
       b: [side * 0.01, 0.006, 0.007] * s
@@ -245,10 +245,10 @@ template humanoidEye(name, side, baseId, eyeGroup, s, at, parentName, skin, whit
   // Seat the inner cap into the skin while keeping the brow's arch and outer tip in place.
   shape Sweep $"brow-{name}" {
     id: baseId + 10
-    position: humanoidHeadPoint(at, s, [side * 0.02992, 1.8241, -0.21205])
-    material: hair
     group: 6
     parent: parentName
+    material: hair
+    position: humanoidHeadPoint(at, s, [side * 0.02992, 1.8241, -0.21205])
     curve {
       a [0, 0, 0]
       b: [side * 0.04048, 0.02332, -0.0152] * s
@@ -264,11 +264,11 @@ template humanoidEye(name, side, baseId, eyeGroup, s, at, parentName, skin, whit
 template humanoidBlinkLid(name, side, baseId, s, at, parentName, skin) {
   shape Superellipsoid $"blinkCover-{name}" {
     id: baseId
+    parent: parentName
+    material: skin
     position: humanoidHeadPoint(at, s, [side * 0.07656, 1.74842, -0.09945])
     rotation: rotate([0, 1, 0], 180)
     scale: [0.056, 0.04, 0.021] * s
-    material: skin
-    parent: parentName
     exponent: humanoidHeadSoftness
   }
 }
@@ -317,50 +317,50 @@ function humanoidBlinkPaints(s) = map(
 template humanoidHead(s, at, parentName, skin, lip, white, iris, pupil, glint, hair) {
   shape Superellipsoid "face" {
     id: 32
+    group: 6
+    parent: parentName
+    material: skin
     position: humanoidHeadPoint(at, s, [0, 1.7405, -0.10575])
     rotation: rotate([0, 1, 0], 180)
     scale: [0.176, 0.165, 0.13275] * s
-    material: skin
-    group: 6
-    parent: parentName
     exponent: humanoidHeadSoftness
   }
 
   shape Superellipsoid "neck" {
     id: 33
+    group: 6
+    parent: parentName
+    material: skin
     position: humanoidHeadPoint(at, s, [0, 1.5579, -0.05625])
     rotation: rotate([0, 1, 0], 180)
     scale: [0.07, 0.075, 0.055] * s
-    material: skin
+    exponent: humanoidHeadSoftness
     blend: "SmoothUnion"
     smooth: 0.006 * s
-    group: 6
-    parent: parentName
-    exponent: humanoidHeadSoftness
   }
 
   shape Box "jaw-1" {
     id: 34
+    group: 6
+    parent: parentName
+    material: skin
     position: humanoidHeadPoint(at, s, [0.227, 1.526, -0.1])
     rotation [-0.2955202, 0.9553365, 0, 0]
     scale: [0.18, 0.11, 0.3] * s
-    material: skin
     blend: "SmoothSubtraction"
     smooth: 0.012 * s
-    group: 6
-    parent: parentName
   }
 
   shape Box "jaw1" {
     id: 35
+    group: 6
+    parent: parentName
+    material: skin
     position: humanoidHeadPoint(at, s, [-0.227, 1.526, -0.1])
     rotation [0.2955202, 0.9553365, 0, 0]
     scale: [0.18, 0.11, 0.3] * s
-    material: skin
     blend: "SmoothSubtraction"
     smooth: 0.012 * s
-    group: 6
-    parent: parentName
   }
 
   // A soft bridge, a small rounded tip with its two wings and the nostrils, all in the face's group: each refines only
@@ -368,12 +368,10 @@ template humanoidHead(s, at, parentName, skin, lip, white, iris, pupil, glint, h
   // size, far finer than any view resolves.
   shape Sweep "noseBridge" {
     id: 36
-    position: humanoidHeadPoint(at, s, [0, 1.7295, -0.2275])
-    material: skin
-    blend: "SmoothUnion"
-    smooth: 0.02 * s
     group: 6
     parent: parentName
+    material: skin
+    position: humanoidHeadPoint(at, s, [0, 1.7295, -0.2275])
     curve {
       a [0, 0, 0]
       b: [0, -0.0176, -0.0065] * s
@@ -381,64 +379,66 @@ template humanoidHead(s, at, parentName, skin, lip, white, iris, pupil, glint, h
       radiusStart: 0.005 * s
       radiusEnd: 0.007 * s
     }
+    blend: "SmoothUnion"
+    smooth: 0.02 * s
   }
 
   shape Superellipsoid "nose" {
     id: 37
+    group: 6
+    parent: parentName
+    material: skin
     position: humanoidHeadPoint(at, s, [0, 1.6915, -0.2415])
     rotation: rotate([0, 1, 0], 180)
     scale: [0.015, 0.0115, 0.013] * s
-    material: skin
+    exponent: 2
     blend: "SmoothUnion"
     smooth: 0.006 * s
-    group: 6
-    parent: parentName
-    exponent: 2
   }
 
   shape Superellipsoid "noseWing-left" {
     id: 79
+    group: 6
+    parent: parentName
+    material: skin
     position: humanoidHeadPoint(at, s, [-0.0115, 1.6855, -0.2355])
     rotation: rotate([0, 1, 0], 180)
     scale: [0.0075, 0.007, 0.0075] * s
-    material: skin
+    exponent: 2
     blend: "SmoothUnion"
     smooth: 0.007 * s
-    group: 6
-    parent: parentName
-    exponent: 2
   }
 
   shape Superellipsoid "noseWing-right" {
     id: 80
+    group: 6
+    parent: parentName
+    material: skin
     position: humanoidHeadPoint(at, s, [0.0115, 1.6855, -0.2355])
     rotation: rotate([0, 1, 0], 180)
     scale: [0.0075, 0.007, 0.0075] * s
-    material: skin
+    exponent: 2
     blend: "SmoothUnion"
     smooth: 0.007 * s
-    group: 6
-    parent: parentName
-    exponent: 2
   }
 
   shape Superellipsoid "nostril-1" {
     id: 38
-    position: humanoidHeadPoint(at, s, [0.0085, 1.6805, -0.2425])
-    scale: [0.0035, 0.0016, 0.0025] * s
-    material: lip
     group: 6
     parent: parentName
+    material: lip
+    position: humanoidHeadPoint(at, s, [0.0085, 1.6805, -0.2425])
+    scale: [0.0035, 0.0016, 0.0025] * s
     exponent: humanoidHeadSoftness
   }
 
   shape Superellipsoid "nostril1" {
     id: 39
-    position: humanoidHeadPoint(at, s, [-0.0085, 1.6805, -0.2425])
-    scale: [0.0035, 0.0016, 0.0025] * s
-    material: lip
     group: 6
     parent: parentName
+    material: lip
+    position: humanoidHeadPoint(at, s, [-0.0085, 1.6805, -0.2425])
+    scale: [0.0035, 0.0016, 0.0025] * s
     exponent: humanoidHeadSoftness
   }
 
@@ -447,11 +447,11 @@ template humanoidHead(s, at, parentName, skin, lip, white, iris, pupil, glint, h
 
   shape Superellipsoid "scalp" {
     id: 76
-    position: humanoidHeadPoint(at, s, [0, 1.7735, -0.0855])
-    scale: [0.1958, 0.1892, 0.1575] * s
-    material: hair
     group: 9
     parent: parentName
+    material: hair
+    position: humanoidHeadPoint(at, s, [0, 1.7735, -0.0855])
+    scale: [0.1958, 0.1892, 0.1575] * s
     exponent: humanoidHeadSoftness
   }
 
@@ -459,24 +459,24 @@ template humanoidHead(s, at, parentName, skin, lip, white, iris, pupil, glint, h
   // as hair lying on the head rather than a sawn shell.
   shape Box "scalpBottom" {
     id: 77
-    position: humanoidHeadPoint(at, s, [0, 1.68, -0.25])
-    scale: [0.4, 0.141, 0.22] * s
-    material: hair
-    blend: "SmoothSubtraction"
-    smooth: 0.02 * s
     group: 9
     parent: parentName
+    material: hair
+    position: humanoidHeadPoint(at, s, [0, 1.68, -0.25])
+    scale: [0.4, 0.141, 0.22] * s
+    blend: "SmoothSubtraction"
+    smooth: 0.02 * s
   }
 
   shape Box "scalpFront" {
     id: 78
-    position: humanoidHeadPoint(at, s, [0, 1.88, -0.435])
-    scale: [0.4, 0.4, 0.24925] * s
-    material: hair
-    blend: "SmoothSubtraction"
-    smooth: 0.02 * s
     group: 9
     parent: parentName
+    material: hair
+    position: humanoidHeadPoint(at, s, [0, 1.88, -0.435])
+    scale: [0.4, 0.4, 0.24925] * s
+    blend: "SmoothSubtraction"
+    smooth: 0.02 * s
   }
 
   // The swept fringe: a thick lock from the parting on the left across the forehead to the right temple, a shorter one

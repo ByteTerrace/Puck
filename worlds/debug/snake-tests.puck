@@ -16,12 +16,12 @@ state {
 snakeGame(count: 2, size: 16)
 
 grants [
-  { budget: 128, capability: Mutate, grantee: "seat1", subject: "section:State", kindMask: "UpsertStateCell" }
-  { budget: 128, capability: Edit, grantee: "seat1", subject: "state:snakeAsk" }
-  { budget: 128, capability: Edit, grantee: "seat1", subject: "state:snakeTurnReq1" }
-  { budget: 128, capability: Edit, grantee: "seat1", subject: "state:snakeTurnSer1" }
-  { budget: 128, capability: Edit, grantee: "seat1", subject: "state:snakeTurnReq2" }
-  { budget: 128, capability: Edit, grantee: "seat1", subject: "state:snakeTurnSer2" }
+  { grantee: "seat1", capability: Mutate, subject: "section:State", kindMask: "UpsertStateCell", budget: 128 }
+  { grantee: "seat1", capability: Edit, subject: "state:snakeAsk", budget: 128 }
+  { grantee: "seat1", capability: Edit, subject: "state:snakeTurnReq1", budget: 128 }
+  { grantee: "seat1", capability: Edit, subject: "state:snakeTurnSer1", budget: 128 }
+  { grantee: "seat1", capability: Edit, subject: "state:snakeTurnReq2", budget: 128 }
+  { grantee: "seat1", capability: Edit, subject: "state:snakeTurnSer2", budget: 128 }
 ]
 
 // Starting a solo game spawns snake 1 at row 3 cols 10,9,8 heading -X (2), places food from table 0's seeded stream,
@@ -113,7 +113,7 @@ test "snake grows past 6 segments with no cap, raises best score and speeds up" 
     snakeScore1[0] == 70
     snakeBest[0] == 70
     snakeMeals[0] == 7
-    snakeHead1[0] - snakeTail1[0] == 9
+    (snakeHead1[0] - snakeTail1[0]) == 9
   }
 }
 

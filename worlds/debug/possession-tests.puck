@@ -24,8 +24,8 @@ walkerPad(capacity: 5, start: [0, 0, 30])
 
 // The seat may drive both inhabitants, so a route to either possesses it.
 grants [
-  { budget: 64, capability: Drive, grantee: "seat1", subject: "body:3" }
-  { budget: 64, capability: Drive, grantee: "seat1", subject: "body:4" }
+  { grantee: "seat1", capability: Drive, subject: "body:3", budget: 64 }
+  { grantee: "seat1", capability: Drive, subject: "body:4", budget: 64 }
 ]
 
 // The loop's centreline: x -12 .. 12, z -8 .. 8, corners of radius 4. It drives along z -8 toward +X.
@@ -72,7 +72,7 @@ let possessionPeople = [
   }
 ]
 let possessionPhases = [{ from: 0, to: 12, anchor: "home" }, { from: 12, to: 24, anchor: "work" }]
-citizenSchedule(people: possessionPeople, clock: day, phases: possessionPhases, groups: 1)
+citizenSchedule(people: possessionPeople, phases: possessionPhases, clock: day, groups: 1)
 
 floorSlab("floor", 50, 50)
 

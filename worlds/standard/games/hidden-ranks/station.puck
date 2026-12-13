@@ -422,12 +422,12 @@ template hiddenRanksStationFaces(station, index, p) {
   let toward = (side == 1) ? -1 : 1
   placement $"{station.id}-rank{p}-face" {
     prototype: "hiddenRanksStationFace0"
-    position [0, 0, 0]
     attach {
       placement: $"{station.id}-rank{p}"
       localOffset [0, (0.004 + (hiddenRanksStationTile[1] / 2)), (toward * hiddenRanksStationFaceOut)]
       localYawDegrees: (side == 1) ? 0 : 180
     }
+    position [0, 0, 0]
     respond: map(
       range(1, 13),
       rank => {
@@ -438,12 +438,12 @@ template hiddenRanksStationFaces(station, index, p) {
   }
   placement $"{station.id}-rank{p}-back" {
     prototype: $"hiddenRanksStationBack{side}"
-    position [0, 0, 0]
     attach {
       placement: $"{station.id}-rank{p}"
       localOffset [0, (0.004 + (hiddenRanksStationTile[1] / 2)), (0 - (toward * hiddenRanksStationFaceOut))]
       localYawDegrees: (side == 1) ? 180 : 0
     }
+    position [0, 0, 0]
     respond: map(
       range(1, 13),
       rank => {
@@ -652,6 +652,7 @@ template hiddenRanksStationRules(game, count) {
     // down to another game is never handed the ranks a game here left behind.
     rule $"hidden-ranks-station-seat-{seat.side}" {
       forEach: gameStationOf
+      mode: Level
       if gameStationGame[$member] == game {
         $"hiddenRanksSeat{seat.side}Of"[$member].principal = chairPrincipal(gameStationCells[$member], seat.place.side)
       }
@@ -670,6 +671,7 @@ template hiddenRanksStationRules(game, count) {
 
     // A step moves the chair's cursor a square in its own frame, onto the line behind its back row while it arranges.
     rule $"hidden-ranks-station-step-{chair.name}" {
+      forEach: gameStationOf
       audience: $"hiddenRanksSeat{side}Of"
       local edges = gameStationEdgesOf[$member][chair.name]
       local ahead = ((edges & gameStationBits.ahead) != 0) - ((edges & gameStationBits.behind) != 0)
@@ -677,7 +679,6 @@ template hiddenRanksStationRules(game, count) {
       local cursor = $"hiddenRanksPicked{side}Of"[$member].cursor
       when gameStationGame[$member] == game and (ahead or right)
       mode: Level
-      forEach: gameStationOf
       $"hiddenRanksPicked{side}Of"[$member].cursor = hiddenRanksStationStepped(
         chair.side,
         cursor,
@@ -692,6 +693,7 @@ template hiddenRanksStationRules(game, count) {
     // the side's turn it selects one of its pieces, or moves the selected one to a square it can reach; once the game
     // is decided it starts the next.
     rule $"hidden-ranks-station-pick-{chair.name}" {
+      forEach: gameStationOf
       audience: $"hiddenRanksSeat{side}Of"
       local pointed = gameStationPointerOf[$member][chair.name]
       local px = gameStationCellX(pointed)
@@ -720,7 +722,6 @@ template hiddenRanksStationRules(game, count) {
         (gameStationEdgesOf[$member][chair.name] & gameStationBits.pick) != 0 and
         boardDoorClear(hiddenRanksNames, $member))
       mode: Edge
-      forEach: gameStationOf
       $"hiddenRanksPicked{side}Of"[$member].cursor = (
         (setup or cell < 100) ? cell : $"hiddenRanksPicked{side}Of"[$member].cursor
       )
@@ -762,28 +763,29 @@ template hiddenRanksStationRules(game, count) {
     // armies are arranged it stays the seat's own (its marker, below), so the other side cannot follow which pieces it
     // swaps. The one place the seat's cursor is published.
     rule $"hidden-ranks-station-show-{chair.name}" {
+      forEach: gameStationOf
       local cursor = $"hiddenRanksPicked{side}Of"[$member].cursor
       local shown = (gameStationGame[$member] == game and hiddenRanksPhase[$member] != 0 and cursor < 100) ? cursor : -1
       when hiddenRanksStationCursorOf[$member][chair.name] != shown
       mode: Level
-      forEach: gameStationOf
       hiddenRanksStationCursorOf[$member][chair.name] = shown
     }
 
     // The cancel button lets a selection go.
     rule $"hidden-ranks-station-cancel-{chair.name}" {
+      forEach: gameStationOf
       audience: $"hiddenRanksSeat{side}Of"
       when (gameStationGame[$member] == game and
         (gameStationEdgesOf[$member][chair.name] & gameStationBits.cancel) != 0 and
         $"hiddenRanksPicked{side}Of"[$member].at >= 0)
       mode: Edge
-      forEach: gameStationOf
       $"hiddenRanksPicked{side}Of"[$member].at = -1
     }
 
     // A selection the board no longer holds as the side's (the piece moved, was taken, the turn passed in play, or the
     // game was set out again) is let go.
     rule $"hidden-ranks-station-keep-{chair.name}" {
+      forEach: gameStationOf
       audience: $"hiddenRanksSeat{side}Of"
       local picked = $"hiddenRanksPicked{side}Of"[$member].at
       local held = (picked >= 0) ? ((hiddenRanksBoard[$member][picked] ?? 0) - 1) : -1
@@ -797,7 +799,6 @@ template hiddenRanksStationRules(game, count) {
       )
       when gameStationGame[$member] == game and picked >= 0 and not keeps
       mode: Level
-      forEach: gameStationOf
       $"hiddenRanksPicked{side}Of"[$member].at = -1
     }
   }
@@ -814,6 +815,7 @@ template hiddenRanksStationRules(game, count) {
   for seat in hiddenRanksStationSeats {
     let side = seat.side
     rule $"hidden-ranks-station-reach-{side}" {
+      forEach: gameStationOf
       audience: $"hiddenRanksSeat{side}Of"
       local picked = $"hiddenRanksPicked{side}Of"[$member].at
       local held = (picked >= 0) ? ((hiddenRanksBoard[$member][picked] ?? 0) - 1) : -1
@@ -828,7 +830,6 @@ template hiddenRanksStationRules(game, count) {
           $"hiddenRanksReach{side}Of"[$member].from != picked or
           $"hiddenRanksReach{side}Of"[$member].board != hiddenRanksMoves[$member])
       mode: Level
-      forEach: gameStationOf
       $"hiddenRanksReach{side}Of"[$member].moving = moves ? 1 : 0
       $"hiddenRanksReach{side}Of"[$member].from = picked
       $"hiddenRanksReach{side}Of"[$member].board = hiddenRanksMoves[$member]
@@ -855,23 +856,23 @@ template hiddenRanksStationRules(game, count) {
       }
     }
     rule $"hidden-ranks-station-unmark-{side}" {
+      forEach: hiddenRanksStationMarksOf
       audience: $"hiddenRanksSeat{side}Of"
       local j = hiddenRanksStationMarkNo[$each]
       local target = hiddenRanksStationMarkTarget(side, game, j)
       local was = $"hiddenRanksMarkAt{side}Of"[$member][$each]
       when was >= 0 and was != target
       mode: Level
-      forEach: hiddenRanksStationMarksOf
       remove $"hiddenRanksLit{side}Of"[$member][was]
       $"hiddenRanksMarkAt{side}Of"[$member][$each] = -1
     }
     rule $"hidden-ranks-station-mark-{side}" {
+      forEach: hiddenRanksStationMarksOf
       audience: $"hiddenRanksSeat{side}Of"
       local j = hiddenRanksStationMarkNo[$each]
       local target = hiddenRanksStationMarkTarget(side, game, j)
       when target >= 0 and $"hiddenRanksMarkAt{side}Of"[$member][$each] != target
       mode: Level
-      forEach: hiddenRanksStationMarksOf
       $"hiddenRanksLit{side}Of"[$member][target] = (j == 37) ? 3 : ((j == 36) ? 1 : 2)
       $"hiddenRanksMarkAt{side}Of"[$member][$each] = target
     }
@@ -880,21 +881,22 @@ template hiddenRanksStationRules(game, count) {
   // The holodeck: the station's pool stands while it shows the game, one write; within it each piece stands while it is
   // on the board, posed on its square whenever that square is not the one it was last posed on in this showing.
   rule "hidden-ranks-station-shown" {
+    forEach: gameStationOf
     local shown = gameStationGame[$member] == game
     when hiddenRanksBodyShown[$member] != shown
     mode: Level
-    forEach: gameStationOf
     holodeckShow(pool: $member, shown: shown, shownRow: hiddenRanksBodyShown, since: hiddenRanksBodySince)
   }
   rule "hidden-ranks-station-holodeck" {
+    forEach: hiddenRanksStationBodyOf
     local piece = hiddenRanksStationBodyOf[$member][$each]
     local want = (hiddenRanksCellOf[$member][piece] ?? -1) >= 0
     when hiddenRanksBodyLive[$each] != want
     mode: Level
-    forEach: hiddenRanksStationBodyOf
     holodeckSet(live: want, liveRow: hiddenRanksBodyLive, at: hiddenRanksBodyAt)
   }
   rule "hidden-ranks-station-place" {
+    forEach: hiddenRanksStationBodyOf
     local piece = hiddenRanksStationBodyOf[$member][$each]
     local cell = hiddenRanksCellOf[$member][piece] ?? -1
     local posed = holodeckMark($member, cell, hiddenRanksBodySince)
@@ -906,7 +908,6 @@ template hiddenRanksStationRules(game, count) {
         hiddenRanksBodySince
       )
     mode: Level
-    forEach: hiddenRanksStationBodyOf
     poseCell(key: `placement:$each`, topology: hiddenRanksBoard[$member], expression: cell, offset: [0, 0.001, 0])
     hiddenRanksBodyAt[$each] = posed
   }
@@ -914,6 +915,7 @@ template hiddenRanksStationRules(game, count) {
   // Each square's ring, written when what it shows changes: a seated chair's cursor (the near chair's first), then the
   // last move's squares, and otherwise the bare glass.
   rule "hidden-ranks-station-rings" {
+    forEach: hiddenRanksStationSquaresOf
     local cell = hiddenRanksStationSquareNo[$each]
     local near = gameStationChairOf[$member].near != 0
     local far = gameStationChairOf[$member].far != 0
@@ -932,7 +934,6 @@ template hiddenRanksStationRules(game, count) {
     )
     when hiddenRanksStationRingCodeOf[$member][$each] != code
     mode: Level
-    forEach: hiddenRanksStationSquaresOf
     hiddenRanksStationRingCodeOf[$member][$each] = code
   }
 
@@ -942,6 +943,7 @@ template hiddenRanksStationRules(game, count) {
     let chair = seat.place
     let side = seat.side
     rule $"hidden-ranks-station-line-{chair.name}" {
+      forEach: gameStationOf
       local seated = gameStationGame[$member] == game and gameStationChairOf[$member][chair.name] != 0
       local setup = hiddenRanksPhase[$member] == 0
       local ready = $"hiddenRanksReady{side}"[$member] == 1
@@ -965,7 +967,6 @@ template hiddenRanksStationRules(game, count) {
         hiddenRanksStationInkOf[$member][$"{chair.name}Shuffle"] != shuffle or
         hiddenRanksStationInkOf[$member][$"{chair.name}Ready"] != readyInk)
       mode: Level
-      forEach: gameStationOf
       hiddenRanksStationInkOf[$member][$"{chair.name}Score"] = score
       hiddenRanksStationInkOf[$member][$"{chair.name}Shuffle"] = shuffle
       hiddenRanksStationInkOf[$member][$"{chair.name}Ready"] = readyInk

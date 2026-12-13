@@ -182,10 +182,10 @@ function flyingStrike(name, speed = 4) = { name: name, speed: speed }
 
 // A look that plays no motion: `source` (a creation) shown at `scale`, under `name`.
 function stillLook(name, source, scale = 1) = {
-  motion { cues [], replayFrames: false, secondsPerFrame: 0 }
   name: name
   scale: scale
   source: source
+  motion { cues [], replayFrames: false, secondsPerFrame: 0 }
 }
 // The still looks of creations, one row per prototype name: each creation itself at `scale`, under its own name, as a
 // piece, a token or a cursor wears it.

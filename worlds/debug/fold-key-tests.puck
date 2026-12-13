@@ -34,12 +34,14 @@ state {
 rule "bare" {
   local best = argmax(points, i -> worth[i]) ?? -1
   when best != bareBest
+  mode: Level
   bareBest = best
 }
 
 rule "through-a-cell" {
   local best = argmax(points, i -> worth[next[i]]) ?? -1
   when best != nextBest
+  mode: Level
   nextBest = best
 }
 
@@ -47,6 +49,7 @@ rule "computed" {
   local best = argmax(points, i -> worth[(i + 2) % 4]) ?? -1
   local total = sum(points, i -> worth[(i + 1) % 4] * i)
   when best != computedBest or total != computedSum
+  mode: Level
   computedBest = best
   computedSum = total
 }

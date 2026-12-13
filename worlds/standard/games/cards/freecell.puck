@@ -122,6 +122,7 @@ template freecellGame() {
   rule "freecell-dealt" {
     forEach: freecellTable
     when freecellTable[$each] == 1 and freecellStage[$each] == 2 and freecellDealt[$each] == 52
+    mode: Level
     freecellStage[$each] = freecellPlaying
   }
 
@@ -136,6 +137,7 @@ template freecellGame() {
   rule "freecell-prepare-move" {
     forEach: freecellTable
     when freecellMoving()
+    mode: Level
     freecellSourceOk[$each] = 0
     freecellTargetOk[$each] = 0
     freecellRunLength[$each] = 0
@@ -145,20 +147,22 @@ template freecellGame() {
   // card; a foundation gives up nothing.
   rule "freecell-source" {
     forEach: freecellTable
+    zones: freecellZonesOf(range(8, 16))
     local source = freecellAct1Of[$each].from
     local card = freecellAct1Of[$each].card
     when freecellMoving() and $zones[source][card] == 1
-    zones: freecellZonesOf(range(8, 16))
+    mode: Level
     freecellSourceOk[$each] = match(cardRun, $zones[source])[card]
     freecellRunLength[$each] = match(cardLength, $zones[source], prefix)[card]
   }
 
   rule "freecell-source-cell" {
     forEach: freecellTable
+    zones: freecellZonesOf(range(0, 4))
     local source = freecellAct1Of[$each].from
     local card = freecellAct1Of[$each].card
     when freecellMoving() and $zones[source][card] == 1
-    zones: freecellZonesOf(range(0, 4))
+    mode: Level
     freecellSourceOk[$each] = 1
     freecellRunLength[$each] = 1
   }
@@ -167,10 +171,11 @@ template freecellGame() {
   // free cells and the other empty columns could carry it a card at a time and the column has room.
   rule "freecell-target-column" {
     forEach: freecellTable
+    zones: freecellZonesOf(range(8, 16))
     local target = freecellAct1Of[$each].to
     local card = freecellAct1Of[$each].card
     when freecellMoving() and freecellSourceOk[$each] == 1
-    zones: freecellZonesOf(range(8, 16))
+    mode: Level
     freecellTargetOk[$each] = (
       (
         freecellRunLength[$each] <=
@@ -190,19 +195,21 @@ template freecellGame() {
   // A free cell takes one card while it is empty.
   rule "freecell-target-cell" {
     forEach: freecellTable
+    zones: freecellZonesOf(range(0, 4))
     local target = freecellAct1Of[$each].to
     when freecellMoving() and freecellSourceOk[$each] == 1
-    zones: freecellZonesOf(range(0, 4))
+    mode: Level
     freecellTargetOk[$each] = (freecellRunLength[$each] == 1) * (count($zones[target]) == 0)
   }
 
   // A foundation takes the next rank of its own suit, one card at a time.
   rule "freecell-target-foundation" {
     forEach: freecellTable
+    zones: freecellZonesOf(range(4, 8))
     local target = freecellAct1Of[$each].to
     local card = freecellAct1Of[$each].card
     when freecellMoving() and freecellSourceOk[$each] == 1
-    zones: freecellZonesOf(range(4, 8))
+    mode: Level
     freecellTargetOk[$each] = (
       (freecellRunLength[$each] == 1) * (cardSuit[card] == target - 4) * (cardRank[card] == count($zones[target]) + 1)
     )
@@ -224,11 +231,12 @@ template freecellGame() {
   // The move: the run from its leading card goes from the source pile to the target pile, whichever two they are.
   rule "freecell-move" {
     forEach: freecellTable
+    zones: freecellZones
     local source = freecellAct1Of[$each].from
     local target = freecellAct1Of[$each].to
     local card = freecellAct1Of[$each].card
-    zones: freecellZones
     when freecellMoveReady[$each] == 1 and freecellMoving()
+    mode: Level
     transaction {
       transform transfer(from: $zones[source], to: $zones[target], selector: Slice, key: card)
       freecellMoves[$each] += 1
@@ -244,6 +252,7 @@ template freecellGame() {
   rule "freecell-move-refused" {
     forEach: freecellTable
     when freecellMoving()
+    mode: Level
     freecellAct1Of[$each].card = -1
     freecellAct1Of[$each].from = -1
     freecellAct1Of[$each].to = -1
@@ -257,6 +266,7 @@ template freecellGame() {
         range(4, 8),
         k -> count($"freecellPile{k}Of"[$each])
       ) == 52
+    mode: Level
     freecellStage[$each] = freecellWon
     freecellWinners[$each] = 1
   }

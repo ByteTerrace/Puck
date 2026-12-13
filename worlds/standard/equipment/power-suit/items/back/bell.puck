@@ -85,11 +85,11 @@ template bellShapes(mount = "torso") {
   // with a banking turn, about the yoke.
   shape Superellipsoid "bellShell" {
     id: 1900
-    position: bellAt
-    scale [0.25, 0.31, 0.21]
-    material: matPodLeft
     group: grpBell
     parent: mount
+    material: matPodLeft
+    position: bellAt
+    scale [0.25, 0.31, 0.21]
     exponent: 2.3
     piece {
       layer: 0
@@ -105,104 +105,104 @@ template bellShapes(mount = "torso") {
   // The narrower dome above, smoothly joined, so the shell reads as an egg wider at its foot.
   shape Superellipsoid "bellDome" {
     id: 1901
-    position [0, 1.31, 0.43]
-    scale [0.2, 0.27, 0.19]
-    material: matPodLeft
-    blend: "SmoothUnion"
-    smooth: 0.12
     group: grpBell
     parent: "bellShell"
+    material: matPodLeft
+    position [0, 1.31, 0.43]
+    scale [0.2, 0.27, 0.19]
     exponent: 2.1
+    blend: "SmoothUnion"
+    smooth: 0.12
   }
 
   // The collar bulges round the foot, the widest part of the pack.
   shape Superellipsoid "bellCollar" {
     id: 1902
-    position [0, 0.95, 0.46]
-    scale [0.26, 0.15, 0.2]
-    material: matPlainSecondary
     group: grpBell
     parent: "bellShell"
+    material: matPlainSecondary
+    position [0, 0.95, 0.46]
+    scale [0.26, 0.15, 0.2]
     exponent: 2.3
   }
 
   // The flat foot under the collar.
   shape Box "bellFoot" {
     id: 1903
-    position [0, 0.68, 0.45]
-    scale [0.4, 0.15, 0.37]
-    material: matCharcoal
-    blend: "Subtraction"
     group: grpBell
     parent: "bellShell"
+    material: matCharcoal
+    position [0, 0.68, 0.45]
+    scale [0.4, 0.15, 0.37]
+    blend: "Subtraction"
   }
 
   shape Cylinder "bellNozzle" {
     id: 1904
-    position: bellNozzleAt
-    scale [0.2, 0.03, 0.2]
-    material: matSteel
     group: grpBell
     parent: "bellShell"
+    material: matSteel
+    position: bellNozzleAt
+    scale [0.2, 0.03, 0.2]
     rounding: 0.012
   }
 
   shape Cylinder "bellBore" {
     id: 1905
-    position [0, 0.88, 0.46]
-    scale [0.17, 0.14, 0.17]
-    material: matPupil
-    blend: "Subtraction"
     group: grpBell
     parent: "bellShell"
+    material: matPupil
+    position [0, 0.88, 0.46]
+    scale [0.17, 0.14, 0.17]
+    blend: "Subtraction"
   }
 
   shape Cylinder "bellGlow" {
     id: 1906
-    position [0, 1.014, 0.46]
-    scale [0.16, 0.006, 0.16]
-    material: matThrusterLens
     group: grpBell
     parent: "bellShell"
+    material: matThrusterLens
+    position [0, 1.014, 0.46]
+    scale [0.16, 0.006, 0.16]
   }
 
   shape Cylinder "bellCore" {
     id: 1907
-    position [0, 1.008, 0.46]
-    scale [0.07, 0.006, 0.07]
-    material: matThrusterCore
     group: grpBell
     parent: "bellShell"
+    material: matThrusterCore
+    position [0, 1.008, 0.46]
+    scale [0.07, 0.006, 0.07]
   }
 
   for (vent, k) in [{ side: "left", x: -1 }, { side: "right", x: 1 }] {
     shape Box $"bellVent-{vent.side}" {
       id: 1910 + k * 10
-      position [vent.x * 0.245, 1.09, 0.46]
-      scale [0.075, 0.1, 0.135]
-      material: matCharcoal
-      blend: "Subtraction"
       group: grpBell
       parent: "bellShell"
+      material: matCharcoal
+      position [vent.x * 0.245, 1.09, 0.46]
+      scale [0.075, 0.1, 0.135]
+      blend: "Subtraction"
     }
 
     shape Box $"bellVentGlow-{vent.side}" {
       id: 1911 + k * 10
-      position [vent.x * 0.17, 1.09, 0.46]
-      scale [0.006, 0.098, 0.13]
-      material: matAccent
       group: grpBell
       parent: "bellShell"
+      material: matAccent
+      position [vent.x * 0.17, 1.09, 0.46]
+      scale [0.006, 0.098, 0.13]
     }
 
     for (fin, f) in [1.025, 1.09, 1.155] {
       shape Box $"bellFin-{vent.side}-{f}" {
         id: 1912 + f + k * 10
-        position [vent.x * 0.21, fin, 0.46]
-        scale [0.05, 0.019, 0.13]
-        material: matSteel
         group: grpBell
         parent: "bellShell"
+        material: matSteel
+        position [vent.x * 0.21, fin, 0.46]
+        scale [0.05, 0.019, 0.13]
         rounding: 0.018
       }
     }
@@ -213,10 +213,10 @@ template bellShapes(mount = "torso") {
   for (strap, k) in [{ side: "left", x: -1 }, { side: "right", x: 1 }] {
     shape Sweep $"bellYoke-{strap.side}" {
       id: 1930 + k * 5
-      position [strap.x * 0.2, 1.5, 0.185]
-      material: matCharcoal
       group: grpBell
       parent: "bellShell"
+      material: matCharcoal
+      position [strap.x * 0.2, 1.5, 0.185]
       curve {
         a [0, 0, 0]
         b [strap.x * -0.1, 0.01, 0.045]
@@ -228,32 +228,32 @@ template bellShapes(mount = "torso") {
 
     shape Cylinder $"bellFitting-{strap.side}" {
       id: 1931 + k * 5
+      group: grpBell
+      parent: "bellShell"
+      material: matGunmetal
       position [strap.x * 0.2, 1.5, 0.185]
       rotation [suitDiagonal, 0, 0, suitDiagonal]
       scale [0.042, 0.02, 0.042]
-      material: matGunmetal
-      group: grpBell
-      parent: "bellShell"
       rounding: 0.006
     }
   }
 
   shape Superellipsoid "bellHub" {
     id: 1940
-    position [0, 1.52, 0.27]
-    scale [0.05, 0.045, 0.035]
-    material: matCharcoal
     group: grpBell
     parent: "bellShell"
+    material: matCharcoal
+    position [0, 1.52, 0.27]
+    scale [0.05, 0.045, 0.035]
     exponent: 3
   }
 
   shape Sweep "bellStrut" {
     id: 1941
-    position [0, 1.52, 0.26]
-    material: matCharcoal
     group: grpBell
     parent: "bellShell"
+    material: matCharcoal
+    position [0, 1.52, 0.26]
     curve {
       a [0, 0, 0]
       b [0, 0.005, 0.04]
@@ -265,11 +265,11 @@ template bellShapes(mount = "torso") {
 
   shape Box "bellHubLight" {
     id: 1942
-    position [0, 1.525, 0.303]
-    scale [0.009, 0.025, 0.006]
-    material: matAccent
     group: grpBell
     parent: "bellShell"
+    material: matAccent
+    position [0, 1.525, 0.303]
+    scale [0.009, 0.025, 0.006]
     rounding: 0.005
   }
 }

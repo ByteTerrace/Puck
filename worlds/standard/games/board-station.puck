@@ -82,12 +82,12 @@ template boardStationState(board, count, lines = [], picks = false, pointers = f
 // down or stands up.
 template boardStationComputers(board) {
   rule $"{board.rules}-station-computers" {
+    forEach: gameStationOf
     when any(
       board.chairs,
       chair -> $"{board.rows}Computer{chair.seat}"[$member] != 1 - gameStationChairOf[$member][chair.place]
     )
     mode: Level
-    forEach: gameStationOf
     for chair in board.chairs {
       $"{board.rows}Computer{chair.seat}"[$member] = 1 - gameStationChairOf[$member][chair.place]
     }
@@ -101,12 +101,12 @@ rule template boardStationAskNew(board, m) {
 }
 template boardStationNew(board, ask = boardStationAskNew) {
   rule $"{board.rules}-station-new" {
+    forEach: gameStationOf
     if (board.searched ?? false) {
       when search(ply) == 0
     }
     when boardStationLive(board, $member) and gameStationFresh($member)
     mode: Level
-    forEach: gameStationOf
     ask(board: board, m: $member)
   }
 }
@@ -115,6 +115,7 @@ template boardStationNew(board, ask = boardStationAskNew) {
 template boardStationStep(board) {
   let step = board.step
   rule $"{board.rules}-station-step" {
+    forEach: $"{board.rows}CursorOf"
     local edges = gameStationEdgesOf[$member][$each]
     local ahead = ((edges & gameStationBits.ahead) != 0) - ((edges & gameStationBits.behind) != 0)
     local right = ((edges & gameStationBits.right) != 0) - ((edges & gameStationBits.left) != 0)
@@ -125,11 +126,10 @@ template boardStationStep(board) {
       when search(ply) == 0
     }
     when boardStationLive(board, $member) and (ahead or right)
+    mode: Level
     if (board.stops ?? false) {
       when next >= 0
     }
-    mode: Level
-    forEach: $"{board.rows}CursorOf"
     $"{board.rows}CursorOf"[$member][$each] = next
   }
 }
@@ -139,6 +139,7 @@ template boardStationStep(board) {
 template boardStationPoint(board) {
   let aim = board.aim
   rule $"{board.rules}-station-point" {
+    forEach: $"{board.rows}PointerOf"
     local pointed = gameStationPointerOf[$member][$each]
     local aimed = (
       (pointed >= 0) ? aim(gameStationCellX(pointed), gameStationCellZ(pointed), $"{board.rows}SeatAt"[$each]) : -1
@@ -148,7 +149,6 @@ template boardStationPoint(board) {
     }
     when boardStationLive(board, $member) and pointed != $"{board.rows}PointerOf"[$member][$each]
     mode: Level
-    forEach: $"{board.rows}PointerOf"
     if aimed >= 0 {
       $"{board.rows}CursorOf"[$member][$each] = aimed
     }
@@ -166,6 +166,7 @@ function boardStationAlways(m, chair, seat) = 1 == 1
 template boardStationPick(board, picked, may = boardStationAlways) {
   let aim = board.aim
   rule $"{board.rules}-station-pick" {
+    forEach: $"{board.rows}CursorOf"
     local pointed = gameStationPointerOf[$member][$each]
     local px = gameStationCellX(pointed)
     local pz = gameStationCellZ(pointed)
@@ -180,14 +181,13 @@ template boardStationPick(board, picked, may = boardStationAlways) {
         $each,
         seat
       )
+    mode: Edge
     if (board.door ?? true) {
       when boardDoorClear(board, $member)
     }
     if (board.strict ?? false) {
       when pointed < 0 or aimed >= 0
     }
-    mode: Edge
-    forEach: $"{board.rows}CursorOf"
     picked(m: $member, chair: $each, seat: seat, cell: cell, aimed: aimed, pointed: pointed, px: px, pz: pz)
   }
 }
@@ -196,6 +196,7 @@ template boardStationPick(board, picked, may = boardStationAlways) {
 // game is shown, the board door is clear (with `door`) and `may` holds, as boardStationPick's.
 template boardStationCancel(board, cancelled, may = boardStationAlways) {
   rule $"{board.rules}-station-cancel" {
+    forEach: $"{board.rows}CursorOf"
     local seat = $"{board.rows}SeatAt"[$each]
     if (board.searched ?? false) {
       when search(ply) == 0
@@ -203,11 +204,10 @@ template boardStationCancel(board, cancelled, may = boardStationAlways) {
     when (boardStationLive(board, $member) and
       (gameStationEdgesOf[$member][$each] & gameStationBits.cancel) != 0 and
       may($member, $each, seat))
+    mode: Edge
     if (board.door ?? true) {
       when boardDoorClear(board, $member)
     }
-    mode: Edge
-    forEach: $"{board.rows}CursorOf"
     cancelled(m: $member, chair: $each, seat: seat)
   }
 }
@@ -216,6 +216,7 @@ template boardStationCancel(board, cancelled, may = boardStationAlways) {
 // (-1 to let it go), and the rule writes it whenever it differs while the game is shown.
 template boardStationKeep(board, kept) {
   rule $"{board.rules}-station-keep" {
+    forEach: $"{board.rows}PickedOf"
     local picked = $"{board.rows}PickedOf"[$member][$each]
     local seat = $"{board.rows}SeatAt"[$each]
     local want = kept($member, $each, seat, picked)
@@ -224,7 +225,6 @@ template boardStationKeep(board, kept) {
     }
     when boardStationLive(board, $member) and picked != want
     mode: Level
-    forEach: $"{board.rows}PickedOf"
     $"{board.rows}PickedOf"[$member][$each] = want
   }
 }
@@ -245,6 +245,7 @@ rule template boardStationMove(board, bit, was, point) {
 // boardStationState); with `shown`, only while the station shows the game.
 template boardStationCursorMarks(board, going, shown = true) {
   rule $"{board.rules}-station-mark" {
+    forEach: $"{board.rows}MarkedOf"
     local point = (
       (going($member) and gameStationChairOf[$member][$each] != 0) ? $"{board.rows}CursorOf"[$member][$each] : -1
     )
@@ -254,7 +255,6 @@ template boardStationCursorMarks(board, going, shown = true) {
     }
     when point != was
     mode: Level
-    forEach: $"{board.rows}MarkedOf"
     boardStationMove(board: board, bit: 1 << gameStationSideOf[$each], was: was, point: point)
     $"{board.rows}MarkedOf"[$member][$each] = point
   }
@@ -263,13 +263,13 @@ template boardStationCursorMarks(board, going, shown = true) {
 // The status line while the station shows the game: `code(m)` names its line, written once each time it changes.
 template boardStationStatus(board, code) {
   rule $"{board.rules}-station-status" {
+    forEach: gameStationOf
     local now = boardStationLive(board, $member) ? code($member) : -1
     if (board.searched ?? false) {
       when search(ply) == 0
     }
     when $"{board.rows}StationStatus"[$member] != now
     mode: Level
-    forEach: gameStationOf
     $"{board.rows}StationStatus"[$member] = now
     if now >= 0 {
       setState(

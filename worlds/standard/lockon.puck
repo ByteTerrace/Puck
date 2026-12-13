@@ -54,8 +54,8 @@ template lockOn(
   fieldOfView = 0.96
 ) {
   channels [
-    { composition: true, name: "lock", shape: Binary }
-    { composition: true, name: "lockCycle", shape: Binary }
+    { name: "lock", shape: Binary, composition: true }
+    { name: "lockCycle", shape: Binary, composition: true }
   ]
 
   state {
@@ -76,10 +76,10 @@ template lockOn(
   // A press takes the target the query picks when the body holds no lock. Toggled, a press while locked lets go;
   // held, letting go of the key does (`lock-release`).
   rule "lock-press" {
+    forEach: $players
     local picked = target(each, lockable, reach, halfAngle)
     when channel(each, lock) >= 1
     mode: Edge
-    forEach: $players
     if (lockOn[$each] ?? 0) == 0 {
       if picked >= 0 {
         lockTarget[$each] = picked
@@ -94,9 +94,9 @@ template lockOn(
 
   if hold {
     rule "lock-release" {
+      forEach: $players
       when lockOn[$each] == 1 and channel(each, lock) == 0
       mode: Level
-      forEach: $players
       lockOn[$each] = 0
       lockTarget[$each] = -1
       setBodyState(key: $each, state: "faceAt", expression: 0)
@@ -105,10 +105,10 @@ template lockOn(
 
   // A press of the cycle key steps to the next target to the body's right, wrapping to the leftmost.
   rule "lock-cycle" {
+    forEach: $players
     local next = target(each, lockable, reach, halfAngle, cell, lockTarget, $each)
     when channel(each, lockCycle) >= 1 and lockOn[$each] == 1
     mode: Edge
-    forEach: $players
     if next >= 0 {
       lockTarget[$each] = next
     }
@@ -117,6 +117,7 @@ template lockOn(
   // While locked: the lock lapses once its target is gone or past `keep`; otherwise the body faces it, and the camera's
   // yaw and aim follow both bodies.
   rule "lock-follow" {
+    forEach: $players
     local tx = bodyPosition(cell, lockTarget, $each, x)
     local ty = bodyPosition(cell, lockTarget, $each, y)
     local tz = bodyPosition(cell, lockTarget, $each, z)
@@ -126,7 +127,6 @@ template lockOn(
     local far = distance(each, cell, lockTarget, $each)
     when lockOn[$each] == 1
     mode: Level
-    forEach: $players
     if far > keep {
       lockOn[$each] = 0
       lockTarget[$each] = -1

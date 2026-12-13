@@ -15,7 +15,7 @@ import "kits"
 import "size-hold"
 
 channels [
-  { composition: true, name: "noclip", shape: Binary }
+  { name: "noclip", shape: Binary, composition: true }
 ]
 
 state {
@@ -104,9 +104,9 @@ kits {
 // The toggle: a player's noclip channel flips the register of that player's own body, wherever it is. One rule over
 // every player's body, a seat's or a visitor's.
 rule "noclip-toggle" {
+  forEach: $players
   when channel(each, noclip) >= 1
   mode: Edge
-  forEach: $players
   setBodyState(key: $each, state: "noclip", expression: 1 - bodyState(each, noclip))
 }
 
@@ -114,10 +114,10 @@ rule "noclip-toggle" {
 // speed wherever it flies; when it goes off the hold drops to 1, so a body that switches it off inside a small place
 // keeps its size until it walks out of the field's zones.
 rule "noclip-size-hold" {
+  forEach: $players
   local hold = bodyState(each, sizeHold)
   local target = (bodyState(each, noclip) == 1) ? 2.0 : ((hold == 2) ? 1.0 : hold)
   when hold != target
   mode: Level
-  forEach: $players
   setBodyState(key: $each, state: "sizeHold", expression: target)
 }

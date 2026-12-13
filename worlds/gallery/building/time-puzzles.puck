@@ -1,4 +1,4 @@
-// The play floor's time puzzles (gallery.md "The time puzzles", docs/decisions/play.md "Time dilation fields"): a floor
+// The play floor's time puzzles (../README.md "The time puzzles", the standard's time-field.puck): a floor
 // button whose rise a time field slows, and five tiles that unlock Moth Valley on half the toybox's stations. A module
 // library: `galleryTimePuzzles(frame, players)` holds them, and with them the standard's time field (time-field.puck)
 // for every player of the world's `players`, seats and visitors alike, in the frame the building stands in;
@@ -83,12 +83,12 @@ template galleryTimePuzzles(frame, players) {
           [t.id] = 0
         }
       }
-      table timeUnlocked capacity(length(timeUnlockStations)) {
+      table timeUnlocked capacity(auto) {
         for s in timeUnlockStations {
           [s.id] = 0
         }
       }
-      table timeUnlockDue: Fixed capacity(length(timeUnlockStations)) {
+      table timeUnlockDue: Fixed capacity(auto) {
         for s in timeUnlockStations {
           [s.id] = 0
         }
@@ -149,8 +149,6 @@ template galleryTimePuzzles(frame, players) {
     // The button's reach: the box over the tile a body's root stands in, under the building's root.
     reach(
       id: "time-button-reach",
-      capacity: 4,
-      parent: "gallery",
       box: {
         x0: timeButtonWell.x0
         x1: timeButtonWell.x1
@@ -158,7 +156,9 @@ template galleryTimePuzzles(frame, players) {
         y1: (timeButtonAt[1] + 0.6)
         z0: timeButtonWell.z0
         z1: timeButtonWell.z1
-      }
+      },
+      capacity: 4,
+      parent: "gallery"
     )
     for t in timeTiles {
       let at = t.at
@@ -175,8 +175,6 @@ template galleryTimePuzzles(frame, players) {
       }
       reach(
         id: $"{t.id}-reach",
-        capacity: 2,
-        parent: "gallery",
         box: {
           x0: (at[0] - timeTileRadius)
           x1: (at[0] + timeTileRadius)
@@ -184,7 +182,9 @@ template galleryTimePuzzles(frame, players) {
           y1: (at[1] + 0.6)
           z0: (at[2] - timeTileRadius)
           z1: (at[2] + timeTileRadius)
-        }
+        },
+        capacity: 2,
+        parent: "gallery"
       )
     }
   }

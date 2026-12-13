@@ -193,9 +193,9 @@ function suitPlateSlot(styles, color, roughness = 0.54, specular = 0.02, coat = 
 // The suit's fittings, alike in every colourway: the charcoal of the undersuit and joints, the brushed gunmetal of the
 // housings and the bright steel of the rocket bells and heel rims. A creation showing an item off its wearer dresses
 // the item's slots in these.
-let suitCharcoalSurface = { color: "#24252F", roughness: 0.72, specular: 0.015, sheen: 0.04, emissive: 0, coat: 0 }
-let suitGunmetalSurface = { color: "#3E424C", roughness: 0.32, specular: 0.35, metal: 0.72, emissive: 0, coat: 0.18 }
-let suitSteelSurface = { color: "#7B8292", roughness: 0.24, specular: 0.48, metal: 0.9, emissive: 0, coat: 0.24 }
+let suitCharcoalSurface = { color: "#24252F", roughness: 0.72, specular: 0.015, coat: 0, sheen: 0.04, emissive: 0 }
+let suitGunmetalSurface = { color: "#3E424C", roughness: 0.32, specular: 0.35, metal: 0.72, coat: 0.18, emissive: 0 }
+let suitSteelSurface = { color: "#7B8292", roughness: 0.24, specular: 0.48, metal: 0.9, coat: 0.24, emissive: 0 }
 
 // A back item's thruster core in a colourway's `lightCore`, lit by render lane 2.
 function suitThrusterCoreSlot(colourway) = {
@@ -218,7 +218,7 @@ function suitThrusterLensSlot(colourway) = {
 
 // A suit's running lights in a colourway's `light`: lit at all times, in the accent slot of a suit whose parts ask for
 // it (`lights`).
-function suitLightSlot(colourway) = { color: colourway.light, roughness: 0.25, specular: 0.04, emissive: 1050, coat: 0 }
+function suitLightSlot(colourway) = { color: colourway.light, roughness: 0.25, specular: 0.04, coat: 0, emissive: 1050 }
 
 // What an equipment item adds to the palette's slots: the paints on each plate slot, by the slot's role, and whether the
 // item wants the accent slot as running lights. An item writes `suitNoPaints with { ... }` for the roles it paints; every
@@ -618,14 +618,14 @@ function suitDrivers(moves, screens) = concat(
   ],
   screens ? wornScreenDrivers : [],
   [
-    { name: "pace", cadence: 1, signal: "speed", dynamics: "gait-pace", when ["always"] }
+    { name: "pace", signal: "speed", cadence: 1, dynamics: "gait-pace", when ["always"] }
     // The travel's angle from the wearer's facing, positive to its left, which shortens the stride for a sidestep and weights
     // the directional strides below.
-    { name: "heading", cadence: 1, signal: "travelDirection", when ["Grounded", "moving"] }
+    { name: "heading", signal: "travelDirection", cadence: 1, when ["Grounded", "moving"] }
     {
       name: "stride"
-      cadence: 1
       signal: "planarTravel"
+      cadence: 1
       cadenceBy [
         { driver: "pace", curve: "power-suit-stride" }
         { driver: "heading", curve: "gait-sidestep" }
@@ -635,8 +635,8 @@ function suitDrivers(moves, screens) = concat(
     // What every stride shares whichever way the wearer travels: the knee's lift, the ankle's roll, the hips' drop and sway.
     {
       name: "gait"
-      cadence: 1
       signal: "driver.stride"
+      cadence: 1
       weightBy { driver: "pace", curve: "gait-swing" }
       when ["Grounded", "moving"]
     }
@@ -645,8 +645,8 @@ function suitDrivers(moves, screens) = concat(
     for direction in ["forward", "back", "left", "right"] {
       {
         name: $"gait-{direction}"
-        cadence: 1
         signal: "driver.stride"
+        cadence: 1
         weightBy [
           { driver: "pace", curve: "gait-swing" }
           { driver: "heading", curve: $"travel-{direction}" }
@@ -656,32 +656,32 @@ function suitDrivers(moves, screens) = concat(
     }
     {
       name: "run"
-      cadence: 1
       signal: "driver.stride"
+      cadence: 1
       weightBy { driver: "pace", curve: "gait-run" }
       when ["Grounded", "moving"]
     }
     {
       name: "bob"
-      cadence: 2
       signal: "driver.stride"
+      cadence: 2
       weightBy { driver: "pace", curve: "gait-run" }
       when ["Grounded", "moving"]
     }
-    { name: "breath", cadence: 1.7, signal: "time", when ["still"] }
-    { name: "flight", cadence: 1, signal: "state.airPose.$body", when ["always"] }
-    { name: "wings", cadence: 1, signal: "state.airWings.$body", when ["always"] }
-    { name: "bank", cadence: 0.26, signal: "turnRate", when ["state.airPose.$body", "Airborne"] }
-    { name: "cruise", cadence: 0.18, signal: "speed", when ["state.airPose.$body", "Airborne", "moving"] }
+    { name: "breath", signal: "time", cadence: 1.7, when ["still"] }
+    { name: "flight", signal: "state.airPose.$body", cadence: 1, when ["always"] }
+    { name: "wings", signal: "state.airWings.$body", cadence: 1, when ["always"] }
+    { name: "bank", signal: "turnRate", cadence: 0.26, when ["state.airPose.$body", "Airborne"] }
+    { name: "cruise", signal: "speed", cadence: 0.18, when ["state.airPose.$body", "Airborne", "moving"] }
     // The hips trail the wearer's turns up to 6 rad/s of them: a turn-around's 30 rad/s spin would otherwise wind them a third of
     // a turn behind the wearer.
-    { name: "trail", cadence: 1, signal: "turnRate", dynamics: "body-turn", limit: 6, when ["always"] }
-    { name: "lean", cadence: 1, signal: "lateralAcceleration", dynamics: "body-lean", when ["Grounded"] }
-    { name: "surge", cadence: 1, signal: "forwardAcceleration", dynamics: "body-lean", when ["Grounded"] }
+    { name: "trail", signal: "turnRate", cadence: 1, dynamics: "body-turn", limit: 6, when ["always"] }
+    { name: "lean", signal: "lateralAcceleration", cadence: 1, dynamics: "body-lean", when ["Grounded"] }
+    { name: "surge", signal: "forwardAcceleration", cadence: 1, dynamics: "body-lean", when ["Grounded"] }
     {
       name: "air"
-      cadence: 1
       signal: "verticalSpeed"
+      cadence: 1
       dynamics: "body-air"
       blendInSeconds: 0.06
       blendOutSeconds: 0.04
@@ -689,8 +689,8 @@ function suitDrivers(moves, screens) = concat(
     }
     {
       name: "land"
-      cadence: 1
       signal: "verticalSpeed"
+      cadence: 1
       dynamics: "body-land"
       blendInSeconds: 0
       blendOutSeconds: 0.08

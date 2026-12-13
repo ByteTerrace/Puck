@@ -26,7 +26,7 @@ let klondikeLayout = {
       solitairePile(zone: 0, pile: "klondikeStockOf", cap: 24, read: false)
       solitairePile(zone: 1, pile: "klondikeWasteOf", cap: 24)
     ],
-    map(klondikeColumns, z => solitairePile(zone: z, pile: $"klondikePile{z}Of", under: $"klondikeDown{z}Of", cap: 19)),
+    map(klondikeColumns, z => solitairePile(zone: z, pile: $"klondikePile{z}Of", cap: 19, under: $"klondikeDown{z}Of")),
     map(klondikeFoundations, z => solitairePile(zone: z, pile: $"klondikePile{z}Of", cap: 13))
   )
   stock: 0

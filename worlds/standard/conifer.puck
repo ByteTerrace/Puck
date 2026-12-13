@@ -74,8 +74,8 @@ template firTree(
 ) {
   prototype $"{id}" {
     document {
-      schema: "puck.creation.v2"
       name: id
+      schema: "puck.creation.v2"
       palette: concat(
         [{ color: bark, roughness: 0.95, specular: 0.02 }],
         map(needles, c => { color: c, roughness: 0.92, specular: 0.02, wrap: 0.45 }),
@@ -91,24 +91,24 @@ template firTree(
         ) : []
       )
       shape Cylinder "trunk" {
+        material: 0
         position [0, 0.55 * height, 0]
         scale [0.16 * spread, 0.55 * height, 0.16 * spread]
-        material: 0
       }
       shape Cylinder "flare" {
+        material: 0
         position [0, 0.08 * height, 0]
         scale [0.26 * spread, 0.08 * height, 0.26 * spread]
         rounding: 0.05
-        material: 0
         blend: SmoothUnion
         smooth: 0.12
       }
       // The next tier's skirt hides this one's apex, so the silhouette steps the way a cartoon fir does.
       for t in range(0, tiers) {
         shape Cone $"tier-{t}" {
+          material: 1 + t % length(needles)
           position [0, (firBase(t, tiers) + firHalf(t, tiers)) * height, 0]
           scale [firRim(t, tiers) * spread, firHalf(t, tiers) * height, firRim(t, tiers) * spread]
-          material: 1 + t % length(needles)
           blend: SmoothUnion
           smooth: 0.14
         }
@@ -116,10 +116,10 @@ template firTree(
       // A puffed lip under each tier rounds its hem, so the tiers read as soft boughs rather than paper cones.
       for t in range(0, tiers) {
         shape Superellipsoid $"hem-{t}" {
-          exponent: 2.6
+          material: 1 + t % length(needles)
           position [0, firHem(t, tiers) * height, 0]
           scale [(firRim(t, tiers) - 0.05) * spread, 0.16 * height, (firRim(t, tiers) - 0.05) * spread]
-          material: 1 + t % length(needles)
+          exponent: 2.6
           blend: SmoothUnion
           smooth: 0.18
         }
@@ -131,14 +131,14 @@ template firTree(
           let t = firTier(k, tiers)
           let s = firSlope(k, tiers)
           shape Superellipsoid $"bulb-{k}" {
-            exponent: 2
+            material: 1 + length(needles) + k % length(bulbs)
             position: polarPoint(
               firRim(t, tiers) * spread * (1 - s) + 0.07,
               360 * firSpreadU(k),
               (firBase(t, tiers) + 2 * firHalf(t, tiers) * s) * height
             )
             scale [0.055, 0.085, 0.055]
-            material: 1 + length(needles) + k % length(bulbs)
+            exponent: 2
           }
         }
       }
@@ -148,13 +148,13 @@ template firTree(
           let t = firTier(k, tiers)
           let s = firSlope(k, tiers) - 0.12
           shape Sphere $"fiber-{k}" {
+            material: 1 + length(needles) + (lights ? length(bulbs) : 0) + k % length(fibers)
             position: polarPoint(
               (firRim(t, tiers) - 0.04) * spread * (1 - 0.6 * s) + 0.02,
               360 * firSpreadU(k),
               (firHem(t, tiers) + 2.2 * firHalf(t, tiers) * s) * height
             )
             scale [0.03, 0.03, 0.03]
-            material: 1 + length(needles) + (lights ? length(bulbs) : 0) + k % length(fibers)
           }
         }
       }

@@ -48,7 +48,7 @@ function spiderLayout(suits = 4, tables = null) = {
     [solitairePile(zone: 0, pile: "spiderStockOf", cap: 5, read: false)],
     map(
       spiderColumns,
-      z => solitairePile(zone: z, pile: $"spiderPile{z}Of", under: $"spiderDown{z}Of", cap: spiderColumnCap)
+      z => solitairePile(zone: z, pile: $"spiderPile{z}Of", cap: spiderColumnCap, under: $"spiderDown{z}Of")
     ),
     [solitairePile(zone: spiderFoundation, pile: "spiderFoundationOf", cap: 13 * spiderRuns, wrap: 13)]
   )

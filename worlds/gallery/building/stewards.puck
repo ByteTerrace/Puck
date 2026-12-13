@@ -1,7 +1,7 @@
 // The gallery's stewards: four of the Arcade Flight Crew (docs/game/art/moth-concept-pack, the owner's Arcade Flight
 // Crew sheet: Vector, Skylark, Bulwark and Forge) who stand on level 0 and, asked, give a visitor its normal size back. The
 // owner's ruling: a visitor who leaves the toybox small has several ways back to its size, and any steward is one. Where
-// each stands is layout.puck's `stewardPlan`; why there, gallery.md's "Ways back to normal size".
+// each stands is layout.puck's `stewardPlan`; why there, ../README.md's "Ways back to normal size".
 //
 // Talking to a steward is the standard's conversation (standard/contexts/conversation.puck): walk up to its slate,
 // press the context button (E, the pad's RB), and it greets you and lists what you can ask, the first marked. W and S
@@ -114,22 +114,22 @@ template stewardFigure(c) {
     }
     shape Superellipsoid $"shin-{side}" {
       material: stewardPlate
-      exponent: 2.6
       position [leg, 0.38, 0]
       scale [0.085, 0.2, 0.095]
+      exponent: 2.6
     }
     shape Superellipsoid $"knee-{side}" {
       detail: true
       material: stewardTrim
-      exponent: 2.4
       position [leg, 0.58, -0.05]
       scale [0.07, 0.06, 0.05]
+      exponent: 2.4
     }
     shape Superellipsoid $"thigh-{side}" {
       material: stewardUnder
-      exponent: 2.2
       position [leg, 0.78, 0]
       scale [0.085, 0.17, 0.09]
+      exponent: 2.2
     }
     shape Box $"thigh-plate-{side}" {
       detail: true
@@ -140,9 +140,9 @@ template stewardFigure(c) {
     }
     shape Superellipsoid $"shoulder-{side}" {
       material: stewardPlate
-      exponent: 2.2
       position [arm, 1.42, 0]
       scale [(0.12 * b), 0.1, (0.13 * b)]
+      exponent: 2.2
     }
     shape Box $"shoulder-band-{side}" {
       detail: true
@@ -153,15 +153,15 @@ template stewardFigure(c) {
     }
     shape Superellipsoid $"upper-arm-{side}" {
       material: stewardUnder
-      exponent: 2.2
       position [arm, 1.22, 0]
       scale [0.06, 0.13, 0.06]
+      exponent: 2.2
     }
     shape Superellipsoid $"gauntlet-{side}" {
       material: stewardPlate
-      exponent: 2.6
       position [(arm + (side * 0.01)), 0.98, -0.01]
       scale [(0.075 * b), 0.12, (0.08 * b)]
+      exponent: 2.6
     }
     shape Box $"gauntlet-band-{side}" {
       detail: true
@@ -211,9 +211,9 @@ template stewardFigure(c) {
   }
   shape Superellipsoid "torso" {
     material: stewardUnder
-    exponent: 2.4
     position [0, 1.25, 0]
     scale [(0.2 * b), 0.22, (0.13 * b)]
+    exponent: 2.4
   }
   shape Box "chest-border" {
     detail: true
@@ -264,16 +264,16 @@ template stewardFigure(c) {
   // The hood covers the crown and the back of the head and leaves the face open; its rim is the trim.
   shape Superellipsoid "hood" {
     material: stewardPlate
-    exponent: 2.2
     position [0, 1.75, 0.035]
     scale [0.128, 0.1, 0.122]
+    exponent: 2.2
   }
   shape Superellipsoid "hood-rim" {
     detail: true
     material: stewardTrim
-    exponent: 2.2
     position [0, 1.745, 0.03]
     scale [0.133, 0.028, 0.127]
+    exponent: 2.2
   }
   shape Box "fringe" {
     detail: true
@@ -286,18 +286,18 @@ template stewardFigure(c) {
     shape Superellipsoid "bob" {
       detail: true
       material: stewardHair
-      exponent: 2.2
       position [0, 1.62, 0.04]
       scale [0.125, 0.085, 0.085]
+      exponent: 2.2
     }
   }
   if c.beard {
     shape Superellipsoid "beard" {
       detail: true
       material: stewardHair
-      exponent: 2.2
       position [0, 1.6, -0.07]
       scale [0.092, 0.065, 0.055]
+      exponent: 2.2
     }
   }
 }

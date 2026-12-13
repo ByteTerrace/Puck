@@ -286,8 +286,8 @@ template riverChannel(
 
   prototype $"{id}" {
     document {
-      schema: "puck.creation.v2"
       name: id
+      schema: "puck.creation.v2"
       palette: concat([ground], palette)
       shape Box "ground" {
         material: 0
@@ -300,22 +300,22 @@ template riverChannel(
         let legLength = squareRoot((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]))
         let legCosine = ((b[0] < a[0]) ? -1 : 1) * (b[1] - a[1]) / legLength
         shape Prism $"cut-{i}" {
-          blend: Subtraction
           material: 2
           position [(a[0] + b[0]) / 2,
             (bed + top + reach) / 2, (a[1] + b[1]) / 2
           ]
+          rotation [-halfTurnSine(legCosine), 0, -halfTurnCosine(legCosine), 0]
           scale [topHalf, (top + reach - bed) / 2, legLength / 2 + join]
           taper: bedHalf / topHalf
-          rotation [-halfTurnSine(legCosine), 0, -halfTurnCosine(legCosine), 0]
+          blend: Subtraction
         }
       }
       for (stone, i) in stones {
         shape Ellipsoid $"stone-{i}" {
           material: 1
           position: stone.position
-          scale: stone.radii
           rotation: rotate([0, 1, 0], stone.yaw)
+          scale: stone.radii
         }
       }
     }
@@ -343,8 +343,8 @@ template fallsRibbon(
 ) {
   prototype $"{id}" {
     document {
-      schema: "puck.creation.v2"
       name: id
+      schema: "puck.creation.v2"
       palette [flowed(palette[0] with { glass: glass }, flow, coverageLane: coverageLane, glass: 1)]
       sizeBy: $"state.{visible}"
       drivers [
@@ -354,15 +354,15 @@ template fallsRibbon(
         shape Box $"sheet-{j}" {
           material: 0
           position [0, (profile[j][1] + profile[j + 1][1]) / 2, standoff - (profile[j][0] + profile[j + 1][0]) / 2]
+          rotation: compose(
+            rotate([0, 1, 0], 180),
+            [0 - halfTurnSine(fallsSlope(profile, j)), 0, 0, halfTurnCosine(fallsSlope(profile, j))]
+          )
           scale [width / 2, thickness / 2, squareRoot(
               (profile[j + 1][1] - profile[j][1]) * (profile[j + 1][1] - profile[j][1]) +
                 (profile[j + 1][0] - profile[j][0]) * (profile[j + 1][0] - profile[j][0])
             ) / 2
           ]
-          rotation: compose(
-            rotate([0, 1, 0], 180),
-            [0 - halfTurnSine(fallsSlope(profile, j)), 0, 0, halfTurnCosine(fallsSlope(profile, j))]
-          )
           swings [
             swing(
               "fold",
@@ -390,8 +390,8 @@ function onSlope(c, yaw) = compose(turnByCosine([1, 0, 0], c, -1), rotate([0, 1,
 template glacierMass(id, shapes, gauge = "glacierLength", origin = [0, 0, 0], palette = glacierPalette, relief = null) {
   prototype $"{id}" {
     document {
-      schema: "puck.creation.v2"
       name: id
+      schema: "puck.creation.v2"
       palette: palette
       sizeBy: $"state.{gauge}"
       noise: relief
@@ -430,8 +430,8 @@ template lakeStones(
 ) {
   prototype $"{id}" {
     document {
-      schema: "puck.creation.v2"
       name: id
+      schema: "puck.creation.v2"
       palette: palette
       noise {
         frequency: relief.frequency
@@ -444,31 +444,31 @@ template lakeStones(
       for (bed, i) in beds {
         shape Superellipsoid $"bed-{i}" {
           material: bed.material
-          exponent: 2
           position [0, bed.y, 0]
           scale: bed.radii
+          exponent: 2
         }
         shape Superellipsoid $"bed-hollow-{i}" {
-          blend: Subtraction
           material: bed.material
-          exponent: 2
           position [0, bed.y + bed.thickness, 0]
           scale: bed.radii
+          exponent: 2
+          blend: Subtraction
         }
         shape Box $"bed-top-{i}" {
-          blend: Intersection
           material: bed.material
           position [0, bed.cut - 50, 0]
           scale [200, 50, 200]
+          blend: Intersection
         }
       }
       for (stone, i) in stones {
         shape Superellipsoid $"stone-{i}" {
           material: stone.material
-          exponent: exponent
           position: sectorPoint(stone.position)
-          scale: stone.radii
           rotation: sectorTurn(compose(rotate([0, 1, 0], stone.yaw), rotate([1, 0, 0], stone.tilt)))
+          scale: stone.radii
+          exponent: exponent
         }
       }
     }
@@ -505,15 +505,15 @@ template lakeSurface(
 ) {
   prototype $"{id}" {
     document {
-      schema: "puck.creation.v2"
       name: id
+      schema: "puck.creation.v2"
       palette [lakeMaterial(palette[0] with { glass: glass }, flow, outlet)]
       drivers [
         { name: "level", signal: $"state.{gauge}", cadence: 1, blendInSeconds: 0 }
       ]
       shape Cylinder "water" {
-        material: 0
         group: 1
+        material: 0
         position [0, 0 - depth / 2, 0]
         rotation: rotate([0, 1, 0], 180)
         scale [radius, depth / 2, radius]
@@ -522,14 +522,14 @@ template lakeSurface(
         ]
       }
       shape Superellipsoid "bowl" {
-        blend: Intersection
-        exponent: 2
-        material: 0
         group: 1
         parent: "water"
+        material: 0
         position [0, bowl.y, 0]
         rotation: rotate([0, 1, 0], 180)
         scale [bowl.radii[0] + reach, bowl.radii[1] + reach, bowl.radii[2] + reach]
+        exponent: 2
+        blend: Intersection
       }
     }
   }
@@ -541,8 +541,8 @@ template lakeSurface(
 template floatGauge(id, height = 3, tick = 0.5, gauge = "aquiferFill", palette = gaugePalette) {
   prototype $"{id}" {
     document {
-      schema: "puck.creation.v2"
       name: id
+      schema: "puck.creation.v2"
       palette: palette
       drivers [
         { name: "fill", signal: $"state.{gauge}", cadence: 1, blendInSeconds: 0 }
@@ -581,8 +581,8 @@ let gaugePalette = [
 template impactSpray(id, gauge = "fallsFlow", extent = [7, 4, 5]) {
   prototype $"{id}" {
     document {
-      schema: "puck.creation.v2"
       name: id
+      schema: "puck.creation.v2"
       sizeBy: $"state.{gauge}"
       volumes [
         {
@@ -612,8 +612,8 @@ template impactSpray(id, gauge = "fallsFlow", extent = [7, 4, 5]) {
 template reservoirPavilion(id, half = [5, 6], palette = gaugePalette) {
   prototype $"{id}" {
     document {
-      schema: "puck.creation.v2"
       name: id
+      schema: "puck.creation.v2"
       palette: concat(palette, [{ color: "#E9F5F4", roughness: 0.04, specular: 0.5, glass { depth: 8, ior: 1.5 } }])
       shape Box "observation-window" {
         material: length(palette)
@@ -679,8 +679,8 @@ template reservoirPavilion(id, half = [5, 6], palette = gaugePalette) {
 template stoneBridge(id, length = 9, width = 3, rise = 1.1, ramp = 3, palette = stonePalette) {
   prototype $"{id}" {
     document {
-      schema: "puck.creation.v2"
       name: id
+      schema: "puck.creation.v2"
       palette: palette
       shape Box "deck" {
         material: 0
@@ -696,11 +696,11 @@ template stoneBridge(id, length = 9, width = 3, rise = 1.1, ramp = 3, palette = 
         shape Box $"ramp-{end}" {
           material: 0
           position [0, rise / 2 - 0.1, (0 - (end * (length / 2 + ramp / 2 - 0.05)))]
-          scale [width / 2, 0.15, squareRoot(ramp * ramp + rise * rise) / 2]
           rotation [(0 - (end * halfTurnSine(ramp / squareRoot(ramp * ramp + rise * rise))))
             0, 0
             halfTurnCosine(ramp / squareRoot(ramp * ramp + rise * rise))
           ]
+          scale [width / 2, 0.15, squareRoot(ramp * ramp + rise * rise) / 2]
         }
       }
       for side in [-1, 1] {
@@ -750,9 +750,9 @@ template waterBasin(id, half, floorY = -2.4, rimY = -0.4, stepTops = [-1.2, -0.9
       for (opening, i) in openings {
         shape Box $"passage-{i}" {
           material: 1
-          blend: "Subtraction"
           position: (opening.position * [-1, 1, -1])
           scale: opening.half
+          blend: "Subtraction"
         }
       }
       for (top, i) in stepTops {

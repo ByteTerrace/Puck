@@ -105,9 +105,9 @@ function roomPull(placement, halfExtents, vector, scale = null, blend = 0, prior
 // path, and it ends at rest for the pull at the landing to take.
 template launchPad(name, pad, landing, seconds = 2.5, arc = 6, offset = [0, 0, 0]) {
   rule $"launch-{name}" {
+    forEach: region(pad)
     when fact(each, Grounded) == 1
     mode: Level
-    forEach: region(pad)
     timedMove(
       key: $each,
       toward: landing,

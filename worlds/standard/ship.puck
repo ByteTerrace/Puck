@@ -371,19 +371,19 @@ template shipLook(
           { color: trim, roughness: 0.6, specular: 0.15 }
           { color: metal, roughness: 0.5, specular: 0.3 }
           { color: glass, roughness: 0.15, specular: 0.7 }
-          { color: glow, emissive: 6000, roughness: 0.4 }
+          { color: glow, roughness: 0.4, emissive: 6000 }
         ]
         shape Superellipsoid "hull" {
-          exponent: 2.6
           material: 0
           position [0, 1.45, -0.2]
           scale [1.35, 1.0, 2.6]
+          exponent: 2.6
         }
         shape Superellipsoid "belly" {
-          exponent: 2.2
           material: 1
           position [0, 0.95, -0.3]
           scale [1.2, 0.6, 2.3]
+          exponent: 2.2
         }
         shape Sphere "canopy" {
           material: 3

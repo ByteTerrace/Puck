@@ -8,7 +8,7 @@ function reversiOpening(p) = p == 27 or p == 36 ? 2 : (p == 28 or p == 35 ? 1 : 
 template reversiGrids(count, pitch = 1, origin = [0, 0, 0], band = 0) {
   lattices [
     for s in range(0, count) {
-      grid(name: $"reversiBoard{s}", width: 8, depth: 8, cellSize: pitch, origin: origin, band: band, wrap: None)
+      grid(name: $"reversiBoard{s}", origin: origin, cellSize: pitch, width: 8, depth: 8, band: band, wrap: None)
     }
   ]
   families [{ name: "reversiBoard", size: count }]
@@ -132,6 +132,7 @@ template reversiMoveRules(count) {
 template reversiMobility() {
   for d in reversiDirections {
     rule $"reversi-mobility-{d}" {
+      forEach: reversiTableOf
       local black = board(mask, reversiBoard[$member], 1, 1)
       local white = board(mask, reversiBoard[$member], 2, 2)
       local own = reversiTurn[$member] == 1 ? black : white
@@ -145,7 +146,6 @@ template reversiMobility() {
       local moves = boardShift(six, reversiBoard0, d) & ~(black | white)
       when reversiPlaying[$member] and reversiMobilityOf[$member][d] != moves and search(ply) == 0
       mode: Level
-      forEach: reversiTableOf
       reversiMobilityOf[$member][d] = moves
     }
   }
@@ -154,9 +154,9 @@ template reversiMobility() {
 template reversiRules(count, physical = false) {
   reversiPatterns()
   rule "reversi-reset" {
+    forEach: reversiTableOf
     when reversiPlaying[$member] and reversiPositionOf[$member].reset and search(ply) == 0
     mode: Level
-    forEach: reversiTableOf
     for p in reversiCells {
       reversiBoard[$member][p] = reversiOpening(p)
     }
@@ -172,16 +172,16 @@ template reversiRules(count, physical = false) {
   }
 
   rule "reversi-request-verdict" {
+    forEach: reversiTableOf
     when reversiPlaying[$member] and reversiMoveOf[$member].play >= 0
     mode: Level
-    forEach: reversiTableOf
     reversiVerdict[$member] = 0
   }
   reversiMoveRules(count: count)
   rule "reversi-answer" {
+    forEach: reversiTableOf
     when reversiPlaying[$member] and reversiMoveOf[$member].play >= 0 and search(ply) == 0
     mode: Level
-    forEach: reversiTableOf
     if reversiVerdict[$member] == 0 {
       reversiPositionOf[$member].rejected += 1
     }
@@ -190,6 +190,7 @@ template reversiRules(count, physical = false) {
 
   reversiMobility()
   rule "reversi-forced-pass" {
+    forEach: reversiTableOf
     when (reversiPlaying[$member] and
       reversiPositionOf[$member].winner == 0 and
       reversiPositionOf[$member].passes < 2 and
@@ -197,13 +198,13 @@ template reversiRules(count, physical = false) {
       (not physical or reversiGlassOf[$member].ready) and
       count(reversiMobilityOf[$member], atLeast: 0, atMost: 0) == 8)
     mode: Level
-    forEach: reversiTableOf
     reversiTurn[$member] = 3 - reversiTurn[$member]
     reversiPositionOf[$member].passes += 1
     reversiRevision[$member] += 1
   }
 
   rule "reversi-score" {
+    forEach: reversiTableOf
     local black = setBitCount(board(mask, reversiBoard[$member], 1, 1))
     local white = setBitCount(board(mask, reversiBoard[$member], 2, 2))
     local winner = (
@@ -213,7 +214,6 @@ template reversiRules(count, physical = false) {
         white != reversiPositionOf[$member].white or
         winner != reversiPositionOf[$member].winner)
     mode: Level
-    forEach: reversiTableOf
     reversiPositionOf[$member].black = black
     reversiPositionOf[$member].white = white
     reversiPositionOf[$member].winner = winner

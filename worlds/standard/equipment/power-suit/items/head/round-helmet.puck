@@ -55,55 +55,55 @@ template roundHelmetShapes(wearerHead) {
   for (side, isRight) in ["left", "right"] {
     shape Cylinder $"earCup-{side}" {
       id: 1410 + isRight
+      group: grpHoodShell
+      parent: "helmetShell"
+      material: matPrimary
       position: mirrorX(isRight, [-0.206, 1.702, -0.022])
       rotation: compose(suitHalfTurn, [0, 0, suitDiagonal, suitDiagonal])
       scale [0.062, 0.03, 0.062]
       rounding: 0.012
-      material: matPrimary
-      group: grpHoodShell
-      parent: "helmetShell"
     }
 
     shape Superellipsoid $"earCap-{side}" {
       id: 1412 + isRight
-      position: mirrorX(isRight, [-0.232, 1.702, -0.022])
-      scale [0.024, 0.04, 0.04]
-      material: matPrimary
       group: grpHoodShell
       parent: "helmetShell"
+      material: matPrimary
+      position: mirrorX(isRight, [-0.232, 1.702, -0.022])
+      scale [0.024, 0.04, 0.04]
       exponent: 2.1
     }
 
     // The cheek guard and its light are one piece, in a group of their own.
     shape Prism $"cheekGuard-{side}" {
       id: 1450 + isRight
+      group: grpHelmetCheeks
+      parent: "helmetShell"
+      material: matPlainSecondary
       position: roundHelmetCheekAt(isRight)
       rotation: roundHelmetCheekTurn(isRight)
       scale [0.06, 0.062, 0.03]
-      material: matPlainSecondary
-      group: grpHelmetCheeks
-      parent: "helmetShell"
-      piece {
-        layer: 2
-        lane: suitDamageLane
-        at: 4
-      }
       profile {
         kind: "Convex"
         vertices [[-1, 1], [1, 1], [0.9, -0.4], [0, -1], [-0.9, -0.4]]
         cornerRadius: 0.2
       }
       rounding: 0.008
+      piece {
+        layer: 2
+        lane: suitDamageLane
+        at: 4
+      }
     }
 
     shape Prism $"cheekLight-{side}" {
       id: 1452 + isRight
+      group: grpHelmetCheeks
+      parent: $"cheekGuard-{side}"
+      material: matAccent
       position: roundHelmetCheekAt(isRight) + rotatePoint(roundHelmetCheekTurn(isRight), [0, -0.006, 0.03])
       rotation: roundHelmetCheekTurn(isRight)
       scale [0.016, 0.026, 0.008]
-      material: matAccent
-      group: grpHelmetCheeks
-      parent: $"cheekGuard-{side}"
       profile {
         kind: "Polygon"
         sides: 4

@@ -193,6 +193,7 @@ template skirmishRules() {
           $"skirmishOrder{s}".unit == i and
           $"skirmishOrder{s}".to >= 0 and
           $"skirmishOrder{s}".to < skirmishCells)
+        mode: Level
         skirmishPos[$"{(s - 1) * 3 + i}"] = $"skirmishOrder{s}".to
         skirmish.ordered = s
       }
@@ -203,6 +204,7 @@ template skirmishRules() {
   for u in range(1, 7) {
     rule $"skirmish-taken-{u}" {
       when skirmishPos[$"{u}"] < 0 and skirmishLast[$"{u}"] >= 0
+      mode: Level
       skirmishLast[$"{u}"] = -1
     }
   }
@@ -223,6 +225,7 @@ template skirmishRules() {
         skirmish.winner
       )
       when to != from and to >= 0
+      mode: Level
       skirmishVerdict = legal
       if legal {
         skirmishLast[$"{u}"] = to
@@ -244,6 +247,7 @@ template skirmishRules() {
     rule $"skirmish-receipt-{s}" {
       local moved = skirmish.ordered == s and skirmishTurn != s
       when search(ply) == 0 and $"skirmishOrder{s}".unit >= 0
+      mode: Level
       $"skirmishOrder{s}".result = moved ? 1 : -1
       $"skirmishOrder{s}".unit = -1
       $"skirmishOrder{s}".to = -1
@@ -261,6 +265,7 @@ template skirmishRules() {
       local second = skirmishPos[$"{(s - 1) * 3 + 2}"]
       local third = skirmishPos[$"{(s - 1) * 3 + 3}"]
       when search(ply) == 0 and skirmish.sighted <= skirmish.moves
+      mode: Level
       skirmishView[$"{s}"] = (
         (first >= 0 ? skirmishSight[first] : 0) |
         (second >= 0 ? skirmishSight[second] : 0) |
@@ -275,6 +280,7 @@ template skirmishRules() {
 
   rule "skirmish-sighted" {
     when search(ply) == 0 and skirmish.sighted <= skirmish.moves
+    mode: Level
     skirmish.sighted = skirmish.moves + 1
   }
 
@@ -285,6 +291,7 @@ template skirmishRules() {
         skirmishPos[$"{(s - 1) * 3 + 1}"] < 0 and
         skirmishPos[$"{(s - 1) * 3 + 2}"] < 0 and
         skirmishPos[$"{(s - 1) * 3 + 3}"] < 0)
+      mode: Level
       skirmish.winner = 3 - s
     }
   }
@@ -297,6 +304,7 @@ template skirmishRules() {
 template skirmishSearch() {
   rule "skirmish-fair-memory" {
     when search(ply) == 0
+    mode: Level
     for u in range(1, 7) {
       skirmishFairPos[$"{u}"] = skirmishKnows2[$"{u}"]
       skirmishFairLast[$"{u}"] = skirmishKnows2[$"{u}"]
@@ -317,6 +325,7 @@ template skirmishSearch() {
         0
       )
       when search(ply) > 0 and to != from and to >= 0
+      mode: Level
       skirmishFairVerdict = legal
       if legal {
         skirmishFairLast[$"{u}"] = to

@@ -44,8 +44,7 @@ that anchors them), and the pieces and cards its games stand on it.
   Players pick pieces up, set them down and knock them over, and the game is
   judged from where they settle. The station is where the worlds play chess;
   the old physical chess table is retired, and the single-purpose game displays
-  retire as the owner migrates them
-  ([the decision](../../docs/decisions/play.md#tabletop)).
+  retire as the owner migrates them.
 - **Two seats for chess.** A player in the far chair plays the other side; with
   no one there the computer plays it. Anyone else watches. Klondike and FreeCell stay one
   player's.
@@ -99,8 +98,7 @@ the console), so a change at one station wakes and costs that station's bindings
 alone ([analysis](../../docs/reference/state/analysis.md)), and twelve stations
 cost at most twelve times one station's costliest change ([Cost](#cost)).
 
-- **Each station's own things** are one definition every station stands
-  ([the decision](../../docs/decisions/engine-design.md#a-repeated-place-is-instanced-not-stamped)):
+- **Each station's own things** are one definition every station stands:
   the table is an instanced placement standing at each station's frame, and
   every other row of a station is written once against the standard's
   `gameStationTemplate`, its id spelling the instance token, so station `i`'s

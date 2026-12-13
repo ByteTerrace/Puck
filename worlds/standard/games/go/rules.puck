@@ -75,18 +75,18 @@ template goGrids(count, size = 19, cellSize = 1, origin = [0, 0, 0]) {
   lattices [
     for index in range(0, count) {
       grid(
+        name: $"goBoard{index}",
+        origin: origin,
         cellSize: cellSize,
+        width: size,
         depth: size,
+        wrap: None,
         directions: [
           { name: "N", x: 0, y: 1, z: 0 }
           { name: "E", x: 1, y: 0, z: 0 }
           { name: "S", x: 0, y: -1, z: 0 }
           { name: "W", x: -1, y: 0, z: 0 }
-        ],
-        name: $"goBoard{index}",
-        origin: origin,
-        width: size,
-        wrap: None
+        ]
       )
     }
   ]
@@ -186,12 +186,14 @@ template goGame(count, size = 19, komi = 7.5) {
   rule "go-new" {
     forEach: goGameOf
     when goTable[$member] == 1 and goAsk[$member] != goAnswered[$member]
+    mode: Level
     goAnswered[$member] = goAsk[$member]
     goClearing[$member] = 1
   }
   rule "go-set" {
     forEach: goGameOf
     when goClearing[$member] == 1
+    mode: Level
     transform boardCombine(row: goBoard[$member], operation: Clear)
     transform boardCombine(row: goOwner[$member], operation: Clear)
     goClearing[$member] = 0
@@ -252,6 +254,7 @@ template goGame(count, size = 19, komi = 7.5) {
     )
     local legal = refusal == goRefusals.none
     when goTable[$member] == 1 and boardDoorAsked(goNames, $member)
+    mode: Level
     if legal and placing {
       goBoard[$member][point] = mark
       if taken > 0 {
@@ -321,6 +324,7 @@ template goGame(count, size = 19, komi = 7.5) {
 template goCount(t, komiHalves) {
   rule $"go-count-{t}" {
     when goScoring[t] == 0
+    mode: Level
     transform boardCombine(row: goCountBoard, operation: Copy, left: $"goBoard{t}")
     transform boardCombine(row: goCountBlackReach, operation: Reach, left: goCountBlacks, right: goCountOpen, value: 1)
     transform boardCombine(row: goCountWhiteReach, operation: Reach, left: goCountWhites, right: goCountOpen, value: 1)
@@ -393,6 +397,7 @@ template goComputer(size = 19) {
     forEach: goGameOf
     local side = goTurn[$member]
     when goPlays(side) and goThinks(side) and goPhase[$member] < 0
+    mode: Level
     goPhase[$member] = 0
     goBest[$member] = -1
     goChoice[$member] = -1
@@ -425,6 +430,7 @@ template goComputer(size = 19) {
     local eye = open and goOpenSides(vn, ve, vs, vw, side) == 0
     local worth = goWorthOf(point, size, goLast[$member], goMoves[$member], open, taken, breath, rescue, eye)
     when goPlays(side) and goThinks(side) and worth > goBest[$member]
+    mode: Level
     goBest[$member] = worth
     goChoice[$member] = point
   }
@@ -432,6 +438,7 @@ template goComputer(size = 19) {
     forEach: goGameOf
     local side = goTurn[$member]
     when goPlays(side) and goThinks(side) and goPhase[$member] >= 0 and goPhase[$member] < spans
+    mode: Level
     goPhase[$member] += 1
   }
   rule "go-computer-move" {
@@ -443,6 +450,7 @@ template goComputer(size = 19) {
       (goBest[$member] < 3000 and goPasses[$member] == 1) or (goResult[$member] == -1 and goMark[$member] == side)
     )
     when goPlays(side) and goThinks(side) and goPhase[$member] == spans
+    mode: Level
     goMark[$member] = side
     goPoint[$member] = (goBest[$member] <= 0 or quiet) ? -1 : goChoice[$member]
     boardDoorSend(game: goNames, t: $member)

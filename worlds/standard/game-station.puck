@@ -1140,6 +1140,7 @@ template gameStationPlacements(stations, catalog) {
   let index = gameStationInstance
   placement $"{station.id}-table" {
     prototype: "gameStationTable"
+    position [0, 0, 0]
     board {
       occupancy: $"gameStationCells{index}"
       topology: $"gameStationCells{index}"
@@ -1150,7 +1151,6 @@ template gameStationPlacements(stations, catalog) {
         seats: map(gameStationPlaces, place => { yawDegrees: (place.yaw + 180), setback: gameStationChairSetback })
       )
     }
-    position [0, 0, 0]
     instances: map(
       stations,
       stood => (isAbsent(stood.parent) ? { position: stood.at, yawDegrees: gameStationYaw(stood) } : {
@@ -1300,12 +1300,12 @@ template gameStationRules(stations, catalog) {
   let pips = gameStationPips(games)
 
   rule "game-station-chairs" {
+    forEach: gameStationOf
     when any(
       gameStationPlaces,
       place -> gameStationChairOf[$member][place.name] != chairHeld(gameStationCells[$member], place.side)
     )
     mode: Level
-    forEach: gameStationOf
     for place in gameStationPlaces {
       gameStationChairOf[$member][place.name] = chairHeld(gameStationCells[$member], place.side)
     }
@@ -1313,13 +1313,13 @@ template gameStationRules(stations, catalog) {
   // Each place shows a console while its chair is held: the chooser's while the station is choosing, the game's while it
   // shows one.
   rule "game-station-consoles" {
+    forEach: gameStationOf
     local mode = (gameStationGame[$member] < 0) ? 1 : 2
     when any(
       gameStationPlaces,
       place -> gameStationConsoleOf[$member][place.name] != (gameStationChairOf[$member][place.name] * mode)
     )
     mode: Level
-    forEach: gameStationOf
     for place in gameStationPlaces {
       gameStationConsoleOf[$member][place.name] = gameStationChairOf[$member][place.name] * mode
     }
@@ -1331,13 +1331,14 @@ template gameStationRules(stations, catalog) {
   // the press it made.
   for chair in gameStationPlaces {
     rule $"game-station-pointer-{chair.name}" {
+      forEach: gameStationOf
       local pointed = chairPointer(gameStationCells[$member], chair.side)
       when gameStationPointerOf[$member][chair.name] != pointed
       mode: Level
-      forEach: gameStationOf
       gameStationPointerOf[$member][chair.name] = pointed
     }
     rule $"game-station-{chair.name}" {
+      forEach: gameStationOf
       local seat = gameStationChairOf[$member][chair.name]
       local pointed = gameStationPointerOf[$member][chair.name]
       local now = gameStationWord(gameStationCells[$member], chair.side)
@@ -1347,7 +1348,6 @@ template gameStationRules(stations, catalog) {
       when (seat or gameStationDownOf[$member][chair.name]) and (gameStationDownOf[$member][chair.name] != now or
           gameStationEdgesOf[$member][chair.name] != edges)
       mode: Level
-      forEach: gameStationOf
       gameStationDownOf[$member][chair.name] = now
       gameStationEdgesOf[$member][chair.name] = edges
       if (rose & gameStationBits.pick) != 0 and gameStationPressByOf[$member][chair.name] == 0 {
@@ -1391,6 +1391,7 @@ template gameStationRules(stations, catalog) {
   // lifted. A cancelled press does nothing, and neither does one on another place's console.
   for chair in gameStationPlaces {
     rule $"game-station-press-{chair.name}" {
+      forEach: gameStationOf
       local down = gameStationDownAtOf[$member][chair.name]
       local up = gameStationUpAtOf[$member][chair.name]
       local choosing = gameStationGame[$member] < 0
@@ -1443,7 +1444,6 @@ template gameStationRules(stations, catalog) {
       local step = (gameStationRightward(from, up, chair.side) < 0) ? 1 : (games - 1)
       when down != gameStationNoCell or up != gameStationNoCell
       mode: Level
-      forEach: gameStationOf
       if down != gameStationNoCell {
         gameStationPressOf[$member][chair.name] = down
         if choosing and down < 0 {
@@ -1491,11 +1491,11 @@ template gameStationRules(stations, catalog) {
 
     // While choosing, a chair's left and right keys browse, toward the player's left and right.
     rule $"game-station-browse-{chair.name}" {
+      forEach: gameStationOf
       local edges = gameStationEdgesOf[$member][chair.name]
       local stepped = ((edges & gameStationBits.right) != 0) - ((edges & gameStationBits.left) != 0)
       when gameStationGame[$member] < 0 and stepped
       mode: Level
-      forEach: gameStationOf
       gameStationBrowse[$member] = (gameStationBrowse[$member] + games + stepped) % games
     }
   }
@@ -1503,27 +1503,27 @@ template gameStationRules(stations, catalog) {
   // The mailboxes: `station.game` plays a game, `station.games` goes back to choosing.
   for (game, row) in catalog {
     rule $"game-station-pick-{game.id}" {
+      forEach: gameStationOf
       when gameStationPickOf[$member][game.id] == 1
       mode: Level
-      forEach: gameStationOf
       gameStationBrowse[$member] = row
       gameStationGame[$member] = row
       gameStationPickOf[$member][game.id] = 0
     }
   }
   rule "game-station-menu" {
+    forEach: gameStationOf
     when gameStationMenuAsk[$member] == 1
     mode: Level
-    forEach: gameStationOf
     gameStationGame[$member] = -1
     gameStationMenuAsk[$member] = 0
   }
 
   // The chooser follows the game browsed: its title and its description, written once each time it changes.
   rule "game-station-browsed" {
+    forEach: gameStationOf
     when gameStationBrowsed[$member] != gameStationBrowse[$member]
     mode: Level
-    forEach: gameStationOf
     setState(state: gameStationTitle, key: $member, fromState: gameStationTitles, fromKey: gameStationBrowse[$member])
     setState(
       state: gameStationDescription,
@@ -1535,17 +1535,17 @@ template gameStationRules(stations, catalog) {
   }
   // The hologram shows the game browsed while the station is choosing, and nothing while a game is shown.
   rule "game-station-holo" {
+    forEach: gameStationOf
     local holo = (gameStationGame[$member] < 0) ? gameStationBrowse[$member] : -1
     when gameStationHolo[$member] != holo
     mode: Level
-    forEach: gameStationOf
     gameStationHolo[$member] = holo
   }
   // A game shown puts its title on the status line until its rules write their own.
   rule "game-station-shown" {
+    forEach: gameStationOf
     when gameStationShown[$member] != gameStationGame[$member]
     mode: Level
-    forEach: gameStationOf
     if gameStationGame[$member] >= 0 {
       setState(state: gameStationStatus, key: $member, fromState: gameStationTitles, fromKey: gameStationGame[$member])
     }
@@ -1558,10 +1558,10 @@ template gameStationRules(stations, catalog) {
 // the game plays while it is shown and keeps everything while it is not.
 template gameStationFollow(game, row) {
   rule $"{game.rules}-station-follow" {
+    forEach: gameStationOf
     local shown = gameStationGame[$member] == row
     when $"{game.rows}Table"[$member] != shown
     mode: Level
-    forEach: gameStationOf
     $"{game.rows}Table"[$member] = shown
   }
 }

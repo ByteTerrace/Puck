@@ -21,9 +21,9 @@ function swing(driver, axis, amplitude, pivot) = {
 function moveLayer(name, timer, seconds, blendIn = 0.03, blendOut = 0.12, mode = "replace") = {
   name: name
   signal: $"state.bodyState.{timer}"
-  range [seconds, 0]
   cadence: 2 * pi
   mode: mode
+  range [seconds, 0]
   blendInSeconds: blendIn
   blendOutSeconds: blendOut
   when [$"state.bodyState.{timer}"]

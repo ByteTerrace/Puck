@@ -11,12 +11,12 @@ motion, skinning and motion vectors can be inspected, paused and scrubbed.
 state and placements, and [`shape-station.puck`](shape-station.puck) a station's
 rules and terminal; both take the list of displays a world stands, which is the
 gallery's twelve unless a world gives its own. The gallery's `displays` module
-([`gallery/displays.puck`](building/displays.puck)'s `galleryDisplayModule`)
+([`building/displays.puck`](building/displays.puck)'s `galleryExhibits`)
 expands `galleryPrototypes`, `displayPlacements`, `galleryState`,
 `displayState` and `shapeStation` for the displays standing in the building's
 frame, with the spawn points (`stationSpawns`), the gallery.* commands
 (`galleryCommands`), the tour and its keys; the building
-([`gallery/building.puck`](building/building.puck), [gallery.md](README.md#the-modules))
+([`building/building.puck`](building/building.puck), [gallery.md](README.md#the-modules))
 stands it on a floor that enables `displays`, and `debug.puck` declares the font
 its lettering embosses in.
 [gallery.md](README.md) draws its plan and says what stands where.
@@ -48,7 +48,7 @@ inside the rooms.
 
 The building has no sun of its own: the world that stands it lights it
 ([`day.puck`](day.puck) in the debug world). Its own light is in real units,
-and almost all of it is the flaw ([`gallery/flaw.puck`](building/flaw.puck)):
+and almost all of it is the flaw ([`building/flaw.puck`](building/flaw.puck)):
 one continuous glowing tube, a neon core in a frosted sleeve whose tint drifts
 along its length, that runs through every floor like a finely made neon
 conduit. It is one loop: from its source at the tree's foot it runs straight
@@ -57,10 +57,10 @@ across each storey's ceiling bay by bay, rising a storey through a brass collar
 at each end; on level 3 it weaves through the tree's canopy, comes out at that
 level's north branch doorway, runs back along the branch and spirals down the
 tree's walkway, inlaid in its treads, to its source. The route is `flawRoute`
-in [`gallery/layout.puck`](building/layout.puck), with the slabs' openings
+in [`building/layout.puck`](building/layout.puck), with the slabs' openings
 (`flawCrossings`); its look, corner radius, collar and light per metre are
 `lookFlaw`, `lookFlawTint` and `lookFlawCollar` in
-[`gallery/look.puck`](building/look.puck).
+[`building/look.puck`](building/look.puck).
 It lights like a fluorescent tube: a chain of tube lights along the same
 route, cut at each slab so every one lies in one storey, anchored to the
 building's root and standing still, so the irradiance volume traces each: its
@@ -133,7 +133,7 @@ judge it. The card table's cards are posed by the rules, which judge each reques
 | Step the debug view | `gallery.view [view]`, or `V`: `world.debug-view next` cycles off, depth, normals, raydir, material-id, visibility, motion, sky-cost, ao, shadow and indirect (the irradiance volume's light alone, exposed); a view's name selects it |
 | Slice an exhibit's field | `gallery.slice [display] [axis] [offset]`, or `B` for the display at hand: `world.slice.save` cuts the field through the turntable's placement (`display-<id>`), by default on the level plane through the exhibit's middle (an x or z cut wants offset 0), and writes `worlds/debug/slices/display-<id>-<axis>.png` (git-ignored); the statistics land on stderr as `world.slice`'s do |
 
-The two glass lifts at the nave's east end (layout.puck's `galleryLifts`, the
+The two glass lifts at the nave's east end (layout.puck's `galleryLiftCars`, the
 north car key 0 and the south car key 1) each run a car that is a population
 body its `lift-car-<car>` placement spawns, carrying the attached solid
 platform, cab and car doors, each of which names that placement as its

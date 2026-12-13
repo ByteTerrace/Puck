@@ -13,8 +13,8 @@ import "../gallery/game-stations"
 
 gameStationRoom(
   stations: [rootStation],
-  start: 0,
   activation: [Eager, Eager, OnDemand, OnDemand],
+  start: 0,
   games: gameStationGames(["sternhalma"])
 )
 

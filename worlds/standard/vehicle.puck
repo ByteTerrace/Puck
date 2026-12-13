@@ -244,9 +244,9 @@ template vehicleRoutes(vehicles) {
 
   for s in range(0, 4) {
     rule $"vehicle-start-{s}" {
+      forEach: vehicleStop
       when $tick >= 2 and vehicleStop[$each] == s
       mode: Edge
-      forEach: vehicleStop
       designate(
         key: $each,
         kind: Point,
@@ -312,19 +312,19 @@ template vehicleCrossings(vehicles, crossings) {
 
   for (crossing, i) in crossings {
     rule $"vehicle-crossing-{crossing.region}" {
+      forEach: region(crossing.approach)
       when vehicleHeld[$each] == 0 and region(crossing.region) >= 1 and $"vehicleGroup-{crossing.group}"[$each] == 1
       mode: Level
-      forEach: region(crossing.approach)
       holdProducer(key: $each)
       vehicleHeld[$each] = i + 1
     }
     rule $"vehicle-crossing-clear-{crossing.region}" {
+      forEach: $"vehicleGroup-{crossing.group}"
       local px = bodyPosition(each, x)
       local pz = bodyPosition(each, z)
       local inside = px > crossing.cx0 and px < crossing.cx1 and pz > crossing.cz0 and pz < crossing.cz1
       when vehicleHeld[$each] == (i + 1) and (region(crossing.region) == 0 or inside)
       mode: Level
-      forEach: $"vehicleGroup-{crossing.group}"
       releaseProducer(key: $each)
       vehicleHeld[$each] = 0
     }

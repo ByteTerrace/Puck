@@ -173,8 +173,8 @@ template solitaireSpot(name, depth) {
   prototype name {
     document {
       name: name
-      palette [{ color: "#1F4A50", roughness: 0.3, specular: 0.2, emissive: 120 }]
       schema: "puck.creation.v2"
+      palette [{ color: "#1F4A50", roughness: 0.3, specular: 0.2, emissive: 120 }]
       shape Box "spot" {
         material: 0
         position [0, depth, 0]
@@ -394,19 +394,19 @@ template solitaireRead(game, turn, base, pile, under, down, deck = "cardDeck") {
   let scan = $"{game.rows}StationSyncScan"
   if under == "" {
     rule $"{game.rules}-glass-read-{turn}" {
+      forEach: pile
       local slot = base + reduce(position, pile[$member])[$each]
       when shown[$member] == 1 and left[$member] > 0 and scan[$member] == turn
       mode: Level
-      forEach: pile
       slotOf[$member][$each] = slot * 2 + down
       cardAt[$member][slot] = deck[$each]
     }
   } else {
     rule $"{game.rules}-glass-read-{turn}" {
+      forEach: pile
       local slot = base + count(under[$member]) + reduce(position, pile[$member])[$each]
       when shown[$member] == 1 and left[$member] > 0 and scan[$member] == turn
       mode: Level
-      forEach: pile
       slotOf[$member][$each] = slot * 2 + down
       cardAt[$member][slot] = deck[$each]
     }
@@ -486,9 +486,9 @@ template solitaireStationRules(layout, row, count = 0) {
   // ---- The cards follow the piles ----------------------------------------------------------------------------------
   // A game switched to is read afresh, and the cursor starts on the layout's first pile with nothing lifted.
   rule $"{game.rules}-glass-switch" {
+    forEach: $"{rows}Table"
     when seen[$each] != shown[$each]
     mode: Level
-    forEach: $"{rows}Table"
     seen[$each] = shown[$each]
     left[$each] = window
     seatCol[$each] = startCol
@@ -501,24 +501,24 @@ template solitaireStationRules(layout, row, count = 0) {
   // Any change in the game (a deal in progress, or an answered request) keeps the glass reading for a pass over the
   // piles and three ticks more.
   rule $"{game.rules}-glass-arm" {
+    forEach: $"{rows}Table"
     when shown[$each] == 1 and (stage[$each] == 1 or stage[$each] == 2 or $"{rows}Act1Of"[$each].taken != synced[$each])
     mode: Level
-    forEach: $"{rows}Table"
     left[$each] = window
     synced[$each] = $"{rows}Act1Of"[$each].taken
   }
   rule $"{game.rules}-glass-run" {
+    forEach: $"{rows}Table"
     when left[$each] > 0 and stage[$each] != 1 and stage[$each] != 2
     mode: Level
-    forEach: $"{rows}Table"
     left[$each] -= 1
   }
 
   // The reading visits one pile a tick at each station: its rules are alternatives on the station's `SyncScan`.
   rule $"{game.rules}-glass-scan" {
+    forEach: $"{rows}Table"
     when left[$each] > 0 and shown[$each] == 1
     mode: Level
-    forEach: $"{rows}Table"
     scan[$each] = (scan[$each] + 1) % readCount
   }
   for (read, turn) in reads {
@@ -537,10 +537,10 @@ template solitaireStationRules(layout, row, count = 0) {
   // shared cards stand by card-station.puck's `cardStationRules`).
   if bodies.own {
     rule $"{game.rules}-cards-shown" {
+      forEach: gameStationOf
       local standing = shown[$member] == 1
       when bodyShown[$member] != standing
       mode: Level
-      forEach: gameStationOf
       holodeckShow(pool: $member, shown: standing, shownRow: bodyShown, since: bodySince)
     }
   }
@@ -548,6 +548,7 @@ template solitaireStationRules(layout, row, count = 0) {
   // Then, while the game is shown, each of the station's cards (card-station.puck) lies at its slot, face up or face
   // down: posed once it stands, and again whenever the slot or face it should show is not the one it was last posed at.
   rule $"{game.rules}-pose" {
+    forEach: bodyOf
     local card = bodyOf[$member][$each]
     local stocked = (stock[$member][card] ?? 0) == 1
     local layer = minimum((reduce(position, stock[$member])[card] ?? 0) / stockPerLayer, stockLayers - 1)
@@ -561,7 +562,6 @@ template solitaireStationRules(layout, row, count = 0) {
         bodySince
       )
     mode: Level
-    forEach: bodyOf
     if (key & 1) == 1 {
       poseCell(
         key: `placement:$each`,
@@ -588,36 +588,37 @@ template solitaireStationRules(layout, row, count = 0) {
   // The cursor's depth stays inside its pile (the face-down part under it counted), and the card under the cursor is the
   // one whose slot is the cursor's.
   rule $"{game.rules}-depth" {
+    forEach: $"{rows}Table"
+    zones: pileNames
     local zone = seatZone[$each]
     local under = (hasUnder[zone] == 1) ? count($zones[zone + zoneCount]) : 0
     local top = maximum(0, minimum(count($zones[zone]) + under - 1, topSlot[zone]))
     when shown[$each] == 1 and seatDepth[$each] != clamp(seatWant[$each], 0, top)
-    zones: pileNames
     mode: Level
-    forEach: $"{rows}Table"
     seatDepth[$each] = clamp(seatWant[$each], 0, top)
   }
   rule $"{game.rules}-card" {
+    forEach: $"{rows}Table"
     local slot = slotBase[seatZone[$each]] + seatDepth[$each]
     local card = cardAt[$each][slot]
     local here = (shown[$each] == 1) and (card >= 0) and ((slotOf[$each][card] >> 1) == slot)
     local now = here ? card : -1
     when seatCard[$each] != now
     mode: Level
-    forEach: $"{rows}Table"
     seatCard[$each] = now
   }
 
   // The markers stand while the station shows the game: the cursor's outline over the card it stands on while someone
   // sits in the near chair, and the held marker over the lifted run; each rests inside the cap otherwise.
   rule $"{game.rules}-markers-shown" {
+    forEach: gameStationOf
     local standing = shown[$member] == 1
     when markerShown[$member] != standing
     mode: Level
-    forEach: gameStationOf
     holodeckShow(pool: $member, shown: standing, shownRow: markerShown, since: markerSince)
   }
   rule $"{game.rules}-markers" {
+    forEach: markerOf
     local seated = gameStationChairOf[$member].near == 1
     local held = heldZone[$member] >= 0
     local slot = (
@@ -633,7 +634,6 @@ template solitaireStationRules(layout, row, count = 0) {
         markerSince
       )
     mode: Level
-    forEach: markerOf
     if markerOf[$member][$each] == 0 {
       poseCell(
         key: `placement:$each`,
@@ -658,6 +658,7 @@ template solitaireStationRules(layout, row, count = 0) {
   // The pointer puts the cursor on a pile whenever it moves onto another pick cell of the board area: the column under it
   // across, the top row or the tableau by how far away it points, and a column's depth by how far down its fan.
   rule $"{game.rules}-point" {
+    forEach: $"{rows}Table"
     local pointed = gameStationPointerOf[$each].near
     local x = gameStationCellX(pointed)
     local z = gameStationCellZ(pointed)
@@ -668,7 +669,6 @@ template solitaireStationRules(layout, row, count = 0) {
     local onBoard = (pointed >= 0) and (z >= gameStationBoard.z0) and (z <= gameStationBoard.z1)
     when shown[$each] == 1 and pointed != seatPointer[$each]
     mode: Level
-    forEach: $"{rows}Table"
     if onBoard and col >= 0 and col < columns and zone >= 0 {
       seatZone[$each] = zone
       seatCol[$each] = col
@@ -681,6 +681,7 @@ template solitaireStationRules(layout, row, count = 0) {
   // A step moves the cursor one pile across, or between the top row and the tableau, onto a pile's last card. Ahead is
   // toward the top row and right is the next pile to the player's right; a gap in the top row is stepped over.
   rule $"{game.rules}-step" {
+    forEach: $"{rows}Table"
     local edges = gameStationEdgesOf[$each].near
     local across = ((edges & gameStationBits.right) != 0) - ((edges & gameStationBits.left) != 0)
     local toward = ((edges & gameStationBits.ahead) != 0) - ((edges & gameStationBits.behind) != 0)
@@ -689,7 +690,6 @@ template solitaireStationRules(layout, row, count = 0) {
     local colNow = (bandNow == 0 and topZone[moved] < 0) ? (moved + ((across > 0) ? 1 : -1)) : moved
     when shown[$each] == 1 and (across or toward)
     mode: Level
-    forEach: $"{rows}Table"
     seatCol[$each] = colNow
     seatBand[$each] = bandNow
     seatZone[$each] = (bandNow == 0) ? topZone[colNow] : tableauZone[colNow]
@@ -701,6 +701,7 @@ template solitaireStationRules(layout, row, count = 0) {
   // pile (the game refuses an illegal move and says so in `result`) or put back on its own. The game answers a request
   // by the start of the next tick, so the inbox is empty whenever a pick comes.
   rule $"{game.rules}-pick" {
+    forEach: $"{rows}Table"
     local edges = gameStationEdgesOf[$each].near
     local card = seatCard[$each]
     local zone = seatZone[$each]
@@ -709,7 +710,6 @@ template solitaireStationRules(layout, row, count = 0) {
     local lifts = card >= 0 and mode == 1 and (slotOf[$each][card] & 1) == 0
     when shown[$each] == 1 and (edges & pick) != 0
     mode: Level
-    forEach: $"{rows}Table"
     if stage[$each] == 0 or stage[$each] == won {
       $"{rows}Ask"[$each] += 1
       heldZone[$each] = -1
@@ -733,12 +733,12 @@ template solitaireStationRules(layout, row, count = 0) {
 
   // Putting the run back: the cancel button, standing up, or the game no longer in play.
   rule $"{game.rules}-cancel" {
+    forEach: $"{rows}Table"
     when heldZone[$each] >= 0 and ((gameStationEdgesOf[$each].near & gameStationBits.cancel) != 0 or
         gameStationChairOf[$each].near == 0 or
         shown[$each] == 0 or
         stage[$each] != playing)
     mode: Level
-    forEach: $"{rows}Table"
     heldZone[$each] = -1
   }
 

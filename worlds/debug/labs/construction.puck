@@ -159,7 +159,7 @@ prototypes {
       schema: "puck.creation.v2"
       palette [
         { color: "#D8D2C6", roughness: 0.6, specular: 0.04 }
-        { color: "#FFD58A", emissive: 4, roughness: 0.4, specular: 0.04 }
+        { color: "#FFD58A", roughness: 0.4, specular: 0.04, emissive: 4 }
       ]
       shape Box "body" {
         material: 0

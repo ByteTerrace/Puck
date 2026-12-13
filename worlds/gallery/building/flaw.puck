@@ -50,9 +50,9 @@ template flawPrototype() {
       // Each sweep stands at its piece's start, its curve relative to that point.
       for q in flawPieces {
         shape Sweep $"core-{q.index}" {
+          material: flawStep(q.at)
           position: (flawAuthor(q.a) * [-1, 1, -1])
           rotation: rotate([0, 1, 0], 180)
-          material: flawStep(q.at)
           curve {
             a [0, 0, 0]
             b: (flawAuthor(q.b) - flawAuthor(q.a))
@@ -62,9 +62,9 @@ template flawPrototype() {
           }
         }
         shape Sweep $"sleeve-{q.index}" {
+          material: flawSteps
           position: (flawAuthor(q.a) * [-1, 1, -1])
           rotation: rotate([0, 1, 0], 180)
-          material: flawSteps
           curve {
             a [0, 0, 0]
             b: (flawAuthor(q.b) - flawAuthor(q.a))
@@ -82,8 +82,8 @@ template flawPrototype() {
       schema: "puck.creation.v2"
       palette [{ color: lookFlawCollar.color, roughness: lookFlawCollar.roughness, metal: 1 }]
       shape Cylinder "sleeve" {
-        rotation: rotate([0, 1, 0], 180)
         material: 0
+        rotation: rotate([0, 1, 0], 180)
         scale [flawCollarSleeve, (flawSlab / 2), flawCollarSleeve]
       }
       for side in [-1, 1] {
@@ -96,10 +96,10 @@ template flawPrototype() {
         }
       }
       shape Cylinder "bore" {
-        rotation: rotate([0, 1, 0], 180)
-        blend: Subtraction
         material: 0
+        rotation: rotate([0, 1, 0], 180)
         scale [lookFlawCollar.bore, (flawSlab + lookFlawCollar.lip), lookFlawCollar.bore]
+        blend: Subtraction
       }
     }
   }
@@ -110,21 +110,21 @@ template flawPlacement() {
   placement "gallery-flaw" {
     prototype: "gallery-flaw"
     parent: "gallery"
+    presentationFrame: "gallery-module-flaw"
     position [0, 0, 0]
   }
   for (c, n) in flawCrossings {
     placement $"gallery-flaw-collar-{n}" {
       prototype: "gallery-flaw-collar"
       parent: "gallery"
+      presentationFrame: "gallery-module-flaw"
       position [c.point[0], flawCuts[c.height], c.point[2]]
       solid
     }
   }
 }
 // The flaw's light: a tube light along each stretch, in the tint of where it stands, its intensity per metre the
-// storey's `hallLamps` cell, so a level's switch quiets the stretches that storey holds. Each is anchored to the
-// building's root, so it stands still and the irradiance volume traces it: its light bounces about its storey and stops
-// at the slabs.
+// storey's `hallLamps` cell. Each light follows the tube's frame so hiding the tube hides its light too.
 function flawLights(anchor) = map(
   flawStretches,
   s => tube(

@@ -34,14 +34,14 @@ dayCycle(
   noonElevation: 50,
   heading: 200,
   cloudiness: 0.96,
+  moonPeak: 10,
+  nightLuminance: waystationDeckLuminance,
+  starLuminance: 0,
+  bodies: [waystationGlow],
   cloudScale: 5,
   cloudSoftness: 0.55,
   cloudColor: waystationDeck,
-  cloudVisibility: both,
-  bodies: [waystationGlow],
-  nightLuminance: waystationDeckLuminance,
-  moonPeak: 10,
-  starLuminance: 0
+  cloudVisibility: both
 )
 
 // The lab's sky mode (lab-time.puck) holds this clock.

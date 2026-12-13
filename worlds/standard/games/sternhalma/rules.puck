@@ -281,6 +281,7 @@ template sternhalmaGame() {
   rule "sternhalma-new" {
     forEach: sternhalmaGameOf
     when sternhalmaTable[$member] == 1 and sternhalmaAsk[$member] != sternhalmaAnswered[$member]
+    mode: Level
     sternhalmaAnswered[$member] = sternhalmaAsk[$member]
     sternhalmaClearing[$member] = 1
   }
@@ -289,11 +290,13 @@ template sternhalmaGame() {
     local marble = sternhalmaMarbleNo[$each]
     local home = sternhalmaPlays(floor(marble / 10)) ? sternhalmaHome[$each] : -1
     when sternhalmaClearing[$member] == 1 and sternhalmaMarbleOf[$member][$each] != home
+    mode: Level
     sternhalmaMarbleOf[$member][$each] = home
   }
   rule "sternhalma-set" {
     forEach: sternhalmaGameOf
     when sternhalmaClearing[$member] == 1
+    mode: Level
     sternhalmaClearing[$member] = 0
     sternhalmaTurn[$member] = sternhalmaFirst()
     sternhalmaWinner[$member] = -1
@@ -315,6 +318,7 @@ template sternhalmaGame() {
       boardDoorAsked(sternhalmaNames, $member) and
       from >= 0 and
       from < sternhalmaHoleCount)
+    mode: Level
     transform boardHops(row: sternhalmaReach[$member], board: sternhalmaBoard[$member], from: sternhalmaFrom[$member])
   }
   rule "sternhalma-move" {
@@ -348,6 +352,7 @@ template sternhalmaGame() {
     )
     local legal = refusal == sternhalmaRefusals.none
     when sternhalmaTable[$member] == 1 and boardDoorAsked(sternhalmaNames, $member)
+    mode: Level
     if legal and not passing {
       sternhalmaMarbleOf[$member][held] = to
       sternhalmaLastFrom[$member] = from
@@ -373,6 +378,7 @@ template sternhalmaGame() {
     )
     when sternhalmaPlaying() and sternhalmaResult[$member] == 1 and (home == 10 or
         sternhalmaMoves[$member] >= sternhalmaMoveLimit)
+    mode: Level
     sternhalmaWinner[$member] = (home == 10) ? mover : 6
     for side in range(0, 6) {
       if home == 10 and mover == side {
@@ -442,6 +448,7 @@ template sternhalmaComputer() {
       when ((floor(sternhalmaComputers[$member] / bit) % 2) == 1 and
         sternhalmaThinks(side) and
         sternhalmaPhase[$member] < 0)
+      mode: Level
       sternhalmaPhase[$member] = 0
       sternhalmaBest[$member] = -1
       sternhalmaChoice[$member] = -1
@@ -457,6 +464,7 @@ template sternhalmaComputer() {
         sternhalmaPhase[$member] >= 0 and
         sternhalmaPhase[$member] < (10 * sternhalmaWeighSteps) and
         (sternhalmaPhase[$member] % sternhalmaWeighSteps) == 0)
+      mode: Level
       sternhalmaWeighing[$member] = sternhalmaMarbleOf[$member][marble] ?? -1
     }
     rule $"sternhalma-computer-hops-{side}" {
@@ -468,6 +476,7 @@ template sternhalmaComputer() {
         sternhalmaPhase[$member] < (10 * sternhalmaWeighSteps) and
         (sternhalmaPhase[$member] % sternhalmaWeighSteps) == 1 and
         from >= 0)
+      mode: Level
       transform boardHops(
         row: sternhalmaReach[$member],
         board: sternhalmaBoard[$member],
@@ -495,6 +504,7 @@ template sternhalmaComputer() {
         sternhalmaThinks(side) and
         sternhalmaPhase[$member] < (10 * sternhalmaWeighSteps) and
         worth > sternhalmaBest[$member])
+      mode: Level
       sternhalmaBest[$member] = worth
       sternhalmaChoice[$member] = (worth * 65536) + ((marble % 10) * 256) + to
     }
@@ -504,6 +514,7 @@ template sternhalmaComputer() {
         sternhalmaThinks(side) and
         sternhalmaPhase[$member] >= 0 and
         sternhalmaPhase[$member] < (10 * sternhalmaWeighSteps))
+      mode: Level
       sternhalmaPhase[$member] += 1
     }
     rule $"sternhalma-computer-move-{side}" {
@@ -514,6 +525,7 @@ template sternhalmaComputer() {
       when ((floor(sternhalmaComputers[$member] / bit) % 2) == 1 and
         sternhalmaThinks(side) and
         sternhalmaPhase[$member] == (10 * sternhalmaWeighSteps))
+      mode: Level
       sternhalmaMark[$member] = side
       sternhalmaFrom[$member] = forward ? (sternhalmaMarbleOf[$member][marble] ?? -1) : -1
       sternhalmaTo[$member] = forward ? (choice % 256) : -1

@@ -18,7 +18,7 @@ machines: map(concat(toyboxMachines, rentalHandhelds), name => { name: name, run
 
 // Where she stands in the north lift's car, 0.575 m behind its middle toward the rail at its back (the car's own
 // geometry, building/lifts.puck), and in the first station's near chair, a few centimetres over its floor.
-let galleryCarStand = galleryWorld(galleryLifts[0].x, 0.05, (galleryLifts[0].z - 0.575))
+let galleryCarStand = galleryWorld(northLift.x, 0.05, (northLift.z - 0.575))
 let galleryChairStand = gameStationChairAt(galleryGameStations[0], "near") + [0, 0.05, 0]
 let galleryChairFacing = gameStationChairYaw(galleryGameStations[0], "near")
 let galleryCarPose = $"{galleryCarStand[0]} {galleryCarStand[1]} {galleryCarStand[2]} 0 0 0 0"
@@ -39,7 +39,9 @@ test "a seat walks in, rides the lift to level 2 and sits at the first station" 
     ticks 20
   }
   expect {
-    liftLevel[0] == 2
+    liftLevel[northLift.key] == 2
+    liftCall[northLift.key] == -1
+    liftAt[southLift.key] == 0
     fact(body, 0, Grounded) == 1
     bodyPosition(body, 0, y) > 9
     gameStationChairOf[0].near == 1

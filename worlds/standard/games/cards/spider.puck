@@ -184,6 +184,7 @@ template spiderReveal(z) {
       spiderStage[$each] == spiderPlaying and
       count($"spiderPile{z}Of"[$each]) == 0 and
       count($"spiderDown{z}Of"[$each]) > 0)
+    mode: Level
     transform transfer(from: $"spiderDown{z}Of"[$each], to: $"spiderPile{z}Of"[$each], selector: Last)
   }
 }
@@ -197,6 +198,7 @@ template spiderCollect(z) {
       spiderStage[$each] == spiderPlaying and
       count($"spiderPile{z}Of"[$each]) >= 13 and
       match(spiderComplete, $"spiderPile{z}Of"[$each]) == 1)
+    mode: Level
     transaction {
       transform transfer(from: $"spiderPile{z}Of"[$each], to: spiderFoundationOf[$each], selector: Last, count: 13)
       spiderDone[$each] += 1
@@ -237,12 +239,14 @@ template spiderGame() {
   rule "spider-dealt" {
     forEach: spiderTable
     when spiderTable[$each] == 1 and spiderStage[$each] == 2 and spiderDealt[$each] == 54
+    mode: Level
     spiderStage[$each] = spiderPlaying
   }
 
   rule "spider-prepare-move" {
     forEach: spiderTable
     when spiderMoving()
+    mode: Level
     spiderSourceOk[$each] = 0
     spiderTargetOk[$each] = 0
     spiderRunLength[$each] = 0
@@ -251,10 +255,11 @@ template spiderGame() {
   // A run leaves a column when it is in sequence in one suit from its leading card to the column's end.
   rule "spider-source" {
     forEach: spiderTable
+    zones: spiderZonesOf(spiderColumns)
     local source = spiderAct1Of[$each].from
     local card = spiderAct1Of[$each].card
     when spiderMoving() and source >= 1 and source <= 10 and $zones[source][card] == 1
-    zones: spiderZonesOf(spiderColumns)
+    mode: Level
     spiderSourceOk[$each] = match(spiderRun, $zones[source])[card]
     spiderRunLength[$each] = match(spiderLength, $zones[source], prefix)[card]
   }
@@ -263,10 +268,11 @@ template spiderGame() {
   // only while it has room for the run.
   rule "spider-target" {
     forEach: spiderTable
+    zones: spiderZonesOf(spiderColumns)
     local target = spiderAct1Of[$each].to
     local card = spiderAct1Of[$each].card
     when spiderMoving() and spiderSourceOk[$each] == 1 and target >= 1 and target <= 10
-    zones: spiderZonesOf(spiderColumns)
+    mode: Level
     spiderTargetOk[$each] = (
       (count($zones[target]) + spiderRunLength[$each] <= spiderColumnCap) *
       ((count($zones[target]) == 0) ? 1 : (spiderRank[zone($zones[target], last)] == spiderRank[card] + 1))
@@ -289,11 +295,12 @@ template spiderGame() {
   // The move: the run from its leading card goes from the source column to the target column, whichever two they are.
   rule "spider-move" {
     forEach: spiderTable
+    zones: spiderZonesOf(spiderColumns)
     local source = spiderAct1Of[$each].from
     local target = spiderAct1Of[$each].to
     local card = spiderAct1Of[$each].card
-    zones: spiderZonesOf(spiderColumns)
     when spiderMoveReady[$each] == 1 and spiderMoving()
+    mode: Level
     transaction {
       transform transfer(from: $zones[source], to: $zones[target], selector: Slice, key: card)
       spiderMoves[$each] += 1
@@ -310,6 +317,7 @@ template spiderGame() {
   rule "spider-move-refused" {
     forEach: spiderTable
     when spiderMoving()
+    mode: Level
     spiderAct1Of[$each].card = -1
     spiderAct1Of[$each].from = -1
     spiderAct1Of[$each].to = -1
@@ -326,6 +334,7 @@ template spiderGame() {
       z -> ((count($"spiderPile{z}Of"[$each]) > 0) * (count($"spiderPile{z}Of"[$each]) < spiderColumnCap))
     )
     when spiderDrawing() and count(spiderStockOf[$each]) >= 10 and filled == 10
+    mode: Level
     for z in spiderColumns {
       $"spiderPile{z}Of"[$each][zone(spiderStockOf[$each], first)] = true
       remove spiderStockOf[$each][zone(spiderStockOf[$each], first)]
@@ -341,6 +350,7 @@ template spiderGame() {
   rule "spider-draw-refused" {
     forEach: spiderTable
     when spiderDrawing()
+    mode: Level
     spiderAct1Of[$each].draw = -1
     spiderAct1Of[$each].result = -1
     spiderAct1Of[$each].taken += 1
@@ -356,6 +366,7 @@ template spiderGame() {
   rule "spider-win" {
     forEach: spiderTable
     when spiderTable[$each] == 1 and spiderStage[$each] == spiderPlaying and spiderDone[$each] == spiderRuns
+    mode: Level
     spiderStage[$each] = spiderWon
     spiderWinners[$each] = 1
   }

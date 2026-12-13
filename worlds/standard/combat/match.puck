@@ -54,10 +54,10 @@ template combatMatch(fighters, spawns, health = 100, wins = 2) {
 
   // A fighter at no health is out until the round resets.
   rule "combat-knock-out" {
+    forEach: $players
     local b = bodyIndex(each)
     when b < fighters and bodyState(each, fightHealth) <= 0 and downOn[b] == 0
     mode: Level
-    forEach: $players
     downOn[b] = 1
     schedule downUntil[b] in combatDownSeconds * 1s
     combatAlive -= 1
@@ -74,10 +74,10 @@ template combatMatch(fighters, spawns, health = 100, wins = 2) {
 
   // The last fighter standing wins the round; a fighter at `wins` rounds wins the match.
   rule "combat-score" {
+    forEach: $players
     local b = bodyIndex(each)
     when combatPhase == 1 and combatScored == 0 and b < fighters and downOn[b] == 0
     mode: Level
-    forEach: $players
     combatWins[b] += 1
     combatWinner = b
     combatScored = 1

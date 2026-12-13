@@ -61,9 +61,9 @@ spawnPoints [
 
 // The strikes the standard's channels do not carry.
 channels [
-  { composition: true, name: "strikeArc", shape: Binary }
-  { composition: true, name: "strikeSweep", shape: Binary }
-  { composition: true, name: "strikeCrowd", shape: Binary }
+  { name: "strikeArc", shape: Binary, composition: true }
+  { name: "strikeSweep", shape: Binary, composition: true }
+  { name: "strikeCrowd", shape: Binary, composition: true }
 ]
 
 // A press that starts one strike at once.

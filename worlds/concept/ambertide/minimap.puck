@@ -38,9 +38,9 @@ function tideMinimap(row, colors) = minimapPanel(
   id: "tide-minimap",
   source: mapSource(
     span: ((2 * shoreHalf) + 8),
-    center: [0, 0],
     paint: tideMapPaint,
+    dots: tideMapDots(row, colors),
     level: tideMapLevel,
-    dots: tideMapDots(row, colors)
+    center: [0, 0]
   )
 )

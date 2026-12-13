@@ -9,12 +9,12 @@
 // Noclip (../../standard/noclip.puck) comes ahead of her: its kit selector must read before her suits' `form` selector,
 // which would otherwise give a suit's kit to a body that has switched noclip on.
 schema: "puck.world.definition.v1"
+documentId: "lab-stage"
+
 import "../../gallery/set" defaults
 import "../../standard/noclip"
 import "../../gallery/player"
 import "../../standard/camera"
-
-documentId: "lab-stage"
 
 bodies {
   seatSpawns [
@@ -42,10 +42,10 @@ cameras [
 placements {
   placement "floor" {
     prototype: "floor"
+    position [0, 0, 0]
     grip {
       holdable: true
     }
-    position [0, 0, 0]
     solid
   }
 }
@@ -54,15 +54,15 @@ prototypes {
   prototype "floor" {
     document {
       name: "floor"
+      schema: "puck.creation.v2"
       palette [
         {
           color: "#ADA69F"
-          emissive: 0
-          specular: 0.02
           roughness: 0.85
+          specular: 0.02
+          emissive: 0
         }
       ]
-      schema: "puck.creation.v2"
       shape Box "ground" {
         material: 0
         position [0, -0.2, 0]

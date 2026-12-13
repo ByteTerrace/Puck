@@ -203,15 +203,15 @@ shade template tangFlipperShade() {
 template tangerineShapes() {
   // ---- The skirt: every other part rides it ----
   shape Prism "skirt" {
+    group: tangGroupBody
+    material: tangSkirt
     position: companionPoint(tangSkirtAt)
     rotation: rotate([1, 0, 0], 90)
     scale: [3.95, 3.476, 0.82] * companionCm
-    rounding: 0.29 * companionCm
-    material: tangSkirt
-    group: tangGroupBody
     profile {
       kind: "Ellipse"
     }
+    rounding: 0.29 * companionCm
     swings: concat(
       [
         swing("surge", [-1, 0, 0], ((15 / 10) * pi) / 180, companionPivot) with { wave: "linear" }
@@ -238,56 +238,56 @@ template tangerineShapes() {
   // above the skirt shares its bake group, declared after the dome's cuts so they reach the dome alone: the body is
   // two draws, the skirt and everything on the bell. ----
   shape Superellipsoid "dome" {
-    position: companionPoint(tangDomeAt)
-    scale: tangDomeHalf * companionCm
-    material: tangEnamel
     group: tangGroupDome
     parent: "skirt"
+    material: tangEnamel
+    position: companionPoint(tangDomeAt)
+    scale: tangDomeHalf * companionCm
     exponent: 2.12
   }
   shape Box "domeClip" {
-    position: companionPoint([0, 4.85, 0.55])
-    scale: [10, 10, 10] * companionCm
-    material: tangEnamel
-    blend: Intersection
     group: tangGroupDome
     parent: "dome"
+    material: tangEnamel
+    position: companionPoint([0, 4.85, 0.55])
+    scale: [10, 10, 10] * companionCm
+    blend: Intersection
   }
   shape Cylinder "eyeSeat" {
+    group: tangGroupDome
+    parent: "dome"
+    material: tangSeat
     position: companionPoint([0, 0.85, -2.175])
     rotation: rotate([1, 0, 0], 90)
     scale: [2.45, 1.875, 2.45] * companionCm
-    material: tangSeat
     blend: Subtraction
-    group: tangGroupDome
-    parent: "dome"
   }
 
   // ---- The crown: a base, a cap and four studs ----
   shape Cylinder "crownBase" {
+    group: tangGroupDome
+    parent: "skirt"
+    material: tangBrassDark
     position: companionPoint([0, 6.06, 0.55])
     scale: [2.05, 0.43, 2.05] * companionCm
     rounding: 0.1 * companionCm
-    material: tangBrassDark
-    group: tangGroupDome
-    parent: "skirt"
   }
   shape Cylinder "crownCap" {
+    group: tangGroupDome
+    parent: "skirt"
+    material: tangBrass
     position: companionPoint([0, 6.55, 0.55])
     scale: [1.16, 0.24, 1.16] * companionCm
     rounding: 0.095 * companionCm
-    material: tangBrass
-    group: tangGroupDome
-    parent: "skirt"
   }
   for i in range(0, 4) {
     let t = 45 + 90 * i
     shape Ellipsoid $"crownStud{i}" {
-      position: companionPoint([1.6 * degreesCosine(t), 6.47, 0.55 + 1.6 * degreesSine(t)])
-      scale: [0.22, 0.2, 0.22] * companionCm
-      material: tangBrassBright
       group: tangGroupDome
       parent: "skirt"
+      material: tangBrassBright
+      position: companionPoint([1.6 * degreesCosine(t), 6.47, 0.55 + 1.6 * degreesSine(t)])
+      scale: [0.22, 0.2, 0.22] * companionCm
     }
   }
 
@@ -307,11 +307,11 @@ template tangerineShapes() {
   for i in range(0, 8) {
     let t = 45 * i
     shape Ellipsoid $"rivet{i}" {
-      position: companionPoint([2.97 * degreesSine(t), 0.85 + 2.97 * degreesCosine(t), -3.83])
-      scale: [0.26, 0.26, 0.18] * companionCm
-      material: tangBrassBright
       group: tangGroupDome
       parent: "skirt"
+      material: tangBrassBright
+      position: companionPoint([2.97 * degreesSine(t), 0.85 + 2.97 * degreesCosine(t), -3.83])
+      scale: [0.26, 0.26, 0.18] * companionCm
     }
   }
 
@@ -319,30 +319,30 @@ template tangerineShapes() {
     let sideName = (side < 0) ? "Left" : "Right"
     // An ear cover: a brass drum on the dome's side and its inset disc.
     shape Cylinder $"ear{sideName}" {
+      group: tangGroupDome
+      parent: "skirt"
+      material: tangEar
       position: companionPoint([side * 4.65, 0.9, 0.52])
       rotation: rotate([0, 0, 1], 90)
       scale: [1.48, 0.51, 1.48] * companionCm
       rounding: 0.18 * companionCm
-      material: tangEar
-      group: tangGroupDome
-      parent: "skirt"
     }
     shape Cylinder $"earInset{sideName}" {
+      group: tangGroupDome
+      parent: "skirt"
+      material: tangEarInset
       position: companionPoint([side * 5.16, 0.9, 0.52])
       rotation: rotate([0, 0, 1], 90)
       scale: [1.1, 0.16, 1.1] * companionCm
       rounding: 0.11 * companionCm
-      material: tangEarInset
-      group: tangGroupDome
-      parent: "skirt"
     }
     // The flipper's hinge pin, fixed under the skirt.
     shape Ellipsoid $"hinge{sideName}" {
-      position: companionPoint([side * tangHinge[0], tangHinge[1], tangHinge[2]])
-      scale: [0.89, 0.79, 0.8] * companionCm
-      material: tangBrassDark
       group: tangGroupDome
       parent: "skirt"
+      material: tangBrassDark
+      position: companionPoint([side * tangHinge[0], tangHinge[1], tangHinge[2]])
+      scale: [0.89, 0.79, 0.8] * companionCm
     }
   }
 
@@ -370,12 +370,12 @@ template tangerineShapes() {
     let pin = [side * tangHinge[0], tangHinge[1], tangHinge[2]]
     let bowl = [side * tangBowlAt[0], tangBowlAt[1], tangBowlAt[2]]
     shape Ellipsoid $"flipper{sideName}" {
+      group: tangGroupFlipper(side)
+      parent: "skirt"
+      material: tangCream
       position: companionPoint(bowl)
       rotation: turn
       scale: [2.22, 1, 0.55] * companionCm
-      material: tangCream
-      group: tangGroupFlipper(side)
-      parent: "skirt"
       // The spoon lifts about its pin, toward the dome's side.
       swings: concat(
         [
@@ -395,21 +395,19 @@ template tangerineShapes() {
       )
     }
     shape Ellipsoid $"flipperScoop{sideName}" {
+      group: tangGroupFlipper(side)
+      parent: $"flipper{sideName}"
+      material: tangCream
       position: companionPoint(bowl + rotatePoint(turn, [side * 0.2, 0, 0]) + [0, 0, -0.63])
       rotation: turn
       scale: [1.4, 0.61, 0.26] * companionCm
-      material: tangCream
       blend: Subtraction
-      group: tangGroupFlipper(side)
-      parent: $"flipper{sideName}"
     }
     shape Sweep $"flipperShank{sideName}" {
-      position: companionPoint([0, 0, 0])
-      material: tangCream
-      blend: SmoothUnion
-      smooth: 0.12 * companionCm
       group: tangGroupFlipper(side)
       parent: $"flipper{sideName}"
+      material: tangCream
+      position: companionPoint([0, 0, 0])
       curve {
         a: pin * companionCm
         b: ((pin + bowl) / 2) * companionCm
@@ -417,15 +415,17 @@ template tangerineShapes() {
         radiusStart: 0.34 * companionCm
         radiusEnd: 0.6 * companionCm
       }
-    }
-    shape Ellipsoid $"flipperSleeve{sideName}" {
-      position: companionPoint(pin + [side * 0.45, -0.26, 0])
-      scale: [0.56, 0.59, 0.59] * companionCm
-      material: tangBrass
       blend: SmoothUnion
       smooth: 0.12 * companionCm
+    }
+    shape Ellipsoid $"flipperSleeve{sideName}" {
       group: tangGroupFlipper(side)
       parent: $"flipper{sideName}"
+      material: tangBrass
+      position: companionPoint(pin + [side * 0.45, -0.26, 0])
+      scale: [0.56, 0.59, 0.59] * companionCm
+      blend: SmoothUnion
+      smooth: 0.12 * companionCm
     }
   }
 }
@@ -493,9 +493,9 @@ template tangerineCreature() {
             emissiveAdaptation: tangLightAdaptation
             shade: tangKeelShade()
           }
-          { color: "#9D652C", roughness: 0.34, metal: 0.87, specular: 0.08 }
-          { color: "#CC9049", roughness: 0.34, metal: 0.87, specular: 0.08 }
-          { color: "#DCAF62", roughness: 0.34, metal: 0.87, specular: 0.08 }
+          { color: "#9D652C", roughness: 0.34, specular: 0.08, metal: 0.87 }
+          { color: "#CC9049", roughness: 0.34, specular: 0.08, metal: 0.87 }
+          { color: "#DCAF62", roughness: 0.34, specular: 0.08, metal: 0.87 }
           {
             color: "#C48B41"
             roughness: 0.34
@@ -504,8 +504,8 @@ template tangerineCreature() {
             emissiveAdaptation: tangLightAdaptation
             shade: companionRingShade(2.62, 0.085, 0.85, -3.7, 110, tangBezelLight, tangBezelTurns)
           }
-          { color: "#A56A32", roughness: 0.34, metal: 0.87, specular: 0.08 }
-          { color: "#744725", roughness: 0.34, metal: 0.87, specular: 0.08 }
+          { color: "#A56A32", roughness: 0.34, specular: 0.08, metal: 0.87 }
+          { color: "#744725", roughness: 0.34, specular: 0.08, metal: 0.87 }
           {
             color: "#F0D5A3"
             roughness: 0.3

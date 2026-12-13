@@ -5,7 +5,7 @@
 // the tree's lab (labs/tree.puck) carries it, and tree-walk-tests.puck plays it headless in the lab and gates every
 // waypoint.
 //
-// Every point is derived from the tree's own plan (gallery/layout.puck's `treeTreadWalk`, `treeBranchAt`,
+// Every point is derived from the tree's own plan (../gallery/building/layout.puck's `treeTreadWalk`, `treeBranchAt`,
 // `treeBranchLanding`, `treeLimbs`, `galleryFloor`), in the building's frame and stood where the world stands the
 // building (`galleryWorld`), so the walk follows the tree when the tree changes.
 

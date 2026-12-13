@@ -91,7 +91,7 @@ function timeInside(tx, ty, tz, reach, x, y, z) = ((((x - tx) * (x - tx)) +
 // debug world's ../debug/input-modes.puck `controls`).
 template timeFieldControls() {
   channels [
-    { composition: true, name: "timeField", shape: Binary }
+    { name: "timeField", shape: Binary, composition: true }
   ]
 }
 
@@ -192,6 +192,7 @@ template timeFields(players, targets = [], field = timeFieldStandard, fields = t
   // through the cooldown casts as it ends; which field it casts into is found as it fires, so one player's cast wakes no
   // other player's binding.
   rule "time-field-cast" {
+    forEach: $players
     local cx = bodyPosition(each, x)
     local cy = bodyPosition(each, y) + field.height
     local cz = bodyPosition(each, z)
@@ -204,7 +205,6 @@ template timeFields(players, targets = [], field = timeFieldStandard, fields = t
     )
     when channel(each, timeField) >= 1 and $tick >= (timeFieldReady[$each] ?? 0)
     mode: Edge
-    forEach: $players
     if into >= 0 {
       timeFieldOn[into] = 1
       timeFieldOwner[into] = self
@@ -250,9 +250,9 @@ template timeFields(players, targets = [], field = timeFieldStandard, fields = t
 
   // A field lapses at its end: it covers nothing more, its centre parks, and it is free for any player's next cast.
   rule "time-field-lapse" {
+    forEach: timeFieldOn
     when timeFieldOn[$each] == 1 and $tick >= timeFieldUntil[$each]
     mode: Level
-    forEach: timeFieldOn
     timeFieldOn[$each] = 0
     timeFieldOwner[$each] = -1
     timeFieldMask[$each] = 0
@@ -264,6 +264,7 @@ template timeFields(players, targets = [], field = timeFieldStandard, fields = t
   // of them changes. A cast or a lapse of field k reopens field k's rule alone, and a body that moves its own bindings.
   for k in slots {
     rule $"time-field-cover-{k}" {
+      forEach: $bodies
       local px = bodyPosition(each, x)
       local py = bodyPosition(each, y)
       local pz = bodyPosition(each, z)
@@ -280,7 +281,6 @@ template timeFields(players, targets = [], field = timeFieldStandard, fields = t
       local rate = minimum(want, minimum(filter(slots, j => j != k), j => bodyState(each, $"timeFieldBy{j}")))
       when bodyState(each, $"timeFieldBy{k}") != want
       mode: Level
-      forEach: $bodies
       setBodyState(key: $each, state: $"timeFieldBy{k}", expression: want)
       setBodyState(key: $each, state: "localTimeRate", expression: rate)
     }
@@ -290,6 +290,7 @@ template timeFields(players, targets = [], field = timeFieldStandard, fields = t
   // at the change.
   if targetCount > 0 {
     rule "time-rate" {
+      forEach: timeRate
       local slowest = minimum(
         slots,
         k => (
@@ -305,7 +306,6 @@ template timeFields(players, targets = [], field = timeFieldStandard, fields = t
       local now = timeLocal($each)
       when timeRate[$each] != rate
       mode: Level
-      forEach: timeRate
       timeBase[$each] = now
       timeAnchor[$each] = timeNow
       timeRate[$each] = rate

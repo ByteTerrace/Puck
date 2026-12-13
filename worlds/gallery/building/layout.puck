@@ -1,5 +1,5 @@
-// The gallery's plan, every dimension the building and what stands in it are placed by (gallery.md beside this file
-// draws it). A module library: it hands its importers lets and functions and emits no document.
+// The gallery's plan and dimensions. See ../README.md for the floor plan.
+// This library supplies the shared coordinates and feature choices for each gallery variant.
 //
 // Positions are in the building's own frame, metres: x runs east from the hall's old west face (the west wall now stands at `galleryWestOut`, -3.75), z north
 // from the south wall's outer face (0 .. 46.85), y up from the ground. The building's rows are placed under one root
@@ -23,7 +23,7 @@ let galleryFrame = frameOf(position: gallerySite)
 function galleryAt(frame, p) = frameAt(frame, p)
 function galleryWorld(x, y, z) = galleryAt(galleryFrame, [x, y, z])
 
-// The building's modules (gallery.md, "The modules"): every part of the gallery beside its shell and theme is a module a
+// The building's modules (../README.md, "The modules"): every part of the gallery beside its shell and theme is a module a
 // floor enables, and the building stands a module when any of its floors enables it, so a module no floor names costs
 // nothing (no rows, rules, bodies or bakes). A floor is `{ level, modules }`. The modules:
 //
@@ -46,54 +46,60 @@ function galleryWorld(x, y, z) = galleryAt(galleryFrame, [x, y, z])
 // A module some other module rests on comes with it: the toybox's decks with the rentals or the time puzzles, the size
 // field with the little house, the rentals and the nets with the time puzzles (`galleryModulesOf`).
 function galleryFloorOf(level, modules) = { level: level, modules: modules }
-function galleryEnables(floors, module) = any(floors, f => contains(f.modules, module))
-// What a set of floors stands, one flag a module.
-function galleryModulesOf(floors) = galleryModulesWith(floors, galleryEnables(floors, "timePuzzles"))
-function galleryModulesWith(floors, puzzles) = galleryModulesRested(
-  floors,
-  puzzles,
-  (puzzles or galleryEnables(floors, "rentals"))
-)
-function galleryModulesRested(floors, puzzles, rentals) = {
-  lifts: galleryEnables(floors, "lifts")
-  displays: galleryEnables(floors, "displays")
-  tree: galleryEnables(floors, "tree")
-  climbingWall: galleryEnables(floors, "climbingWall")
-  stewards: galleryEnables(floors, "stewards")
-  holiday: galleryEnables(floors, "holiday")
-  toybox: (rentals or galleryEnables(floors, "toybox"))
+
+// Resolve dependencies once for construction, capacity, visitor controls and visibility.
+function galleryModulesOf(floors) = let requested = flatMap(floors, floor => floor.modules) in
+let puzzles = contains(requested, "timePuzzles") in
+let rentals = (puzzles or contains(requested, "rentals")) in
+let mouseHouse = contains(requested, "mouseHouse") in
+{
+  lifts: contains(requested, "lifts")
+  displays: contains(requested, "displays")
+  tree: contains(requested, "tree")
+  climbingWall: contains(requested, "climbingWall")
+  stewards: contains(requested, "stewards")
+  holiday: contains(requested, "holiday")
+  toybox: (rentals or contains(requested, "toybox"))
   rentals: rentals
-  wonder: (galleryEnables(floors, "wonder") or galleryEnables(floors, "mouseHouse"))
-  mouseHouse: galleryEnables(floors, "mouseHouse")
-  nets: (puzzles or galleryEnables(floors, "nets"))
+  wonder: (mouseHouse or contains(requested, "wonder"))
+  mouseHouse: mouseHouse
+  nets: (puzzles or contains(requested, "nets"))
   timePuzzles: puzzles
-  gameStations: galleryEnables(floors, "gameStations")
-  portals: galleryEnables(floors, "portals")
-  flaw: galleryEnables(floors, "flaw")
+  gameStations: contains(requested, "gameStations")
+  portals: contains(requested, "portals")
+  flaw: contains(requested, "flaw")
+  stainedGlass: true
 }
-// Every module on the floor that holds it: the gallery as the owner laid it out. The holiday firs stand in their own
-// Christmas theme lab, not the gallery (the owner's ruling).
+
 let galleryScaleMin = 0.125
 let galleryScaleMax = 2
+// The full gallery's floor plan. The holiday firs live in the Christmas theme lab.
 let galleryFloorsAll = [
   galleryFloorOf(0, ["lifts", "displays", "tree", "climbingWall", "stewards"])
   galleryFloorOf(1, ["lifts", "toybox", "rentals", "wonder", "mouseHouse", "nets", "timePuzzles"])
   galleryFloorOf(2, ["lifts", "gameStations"])
   galleryFloorOf(3, ["lifts", "portals"])
 ]
-// The storey that owns each module. The lifts and central tube pass through the whole building.
-let galleryModuleFrames = concat(
+
+// Use the full plan to place features even when a dependency enables them. Wonder only changes state.
+// A floor of -1 attaches the feature to the whole building.
+let galleryFrameOwners = concat(
   flatMap(
     galleryFloorsAll,
-    floor => map(filter(floor.modules, m => (m != "lifts")), m => { name: m, floor: floor.level })
+    floor => map(
+      filter(floor.modules, name => (name != "lifts" and name != "wonder")),
+      name => { name: name, floor: floor.level }
+    )
   ),
   [
-    { name: "lifts", floor: -1 }, { name: "stainedGlass", floor: 3 }, { name: "holiday", floor: 0 }, {
-      name: "flaw"
-      floor: -1
-    }
+    { name: "lifts", floor: -1 }
+    { name: "stainedGlass", floor: 3 }
+    { name: "holiday", floor: 0 }
+    { name: "flaw", floor: -1 }
   ]
 )
+function galleryModuleFrames(has) = filter(galleryFrameOwners, item => has[item.name])
+
 // Every module that scales with the building's frame: everything except level 2's game stations, which take no scale yet.
 let galleryFloorsScalable = map(
   galleryFloorsAll,
@@ -273,7 +279,7 @@ function galleryRun(from, last, pitch) = map(range(0, (floor(((last - from) / pi
 // (`liftShaftHalf` either side of the bay's centre) and reaches `liftShaftBack` behind the car's centre; the car's
 // centre stands `liftCarFromEdge` in from the edge, so its platform's front lies a few centimetres short of the landing's
 // sill. The shaft runs east to the facade through a matching opening, with glazing on that face and toward the nave.
-// Each row is a car: `key` its cells' key in the lift's rows (gallery.puck), `edge` and `out` the balcony edge it
+// Each row is a car: `key` its cells' key in the lift's rows (lifts.puck), `edge` and `out` the balcony edge it
 // opens onto and the way out across it (+1 north, -1 south), and `yaw` the car's turn, which faces its door out.
 // Riding to level 1 shrinks a rider and riding away grows it back: each shaft is a stretch of level 1's size field
 // (wonder.puck). A point of a car's own frame (x across the cab, z toward its back, y up from the ground) is stood in
@@ -283,10 +289,20 @@ let liftCarFromEdge = 1.74
 let liftShaftBack = 2.01
 let liftShaftDeep = (liftCarFromEdge + liftShaftBack)
 let liftBay = (galleryBays - 1)
-let galleryLifts = [
-  { id: "north", key: 0, x: bayX(liftBay), z: (naveNorth - liftCarFromEdge), edge: naveNorth, out: 1, yaw: 180 }
-  { id: "south", key: 1, x: bayX(liftBay), z: (naveSouth + liftCarFromEdge), edge: naveSouth, out: -1, yaw: 0 }
-]
+// gallery.lift uses 0 for north and 1 for south. Keep keys consecutive from zero and emit the cars
+// in key order so moving a record leaves the state rows and the order of the cars unchanged.
+let galleryLiftCars = sort(
+  [
+    { id: "north", key: 0, x: bayX(liftBay), z: (naveNorth - liftCarFromEdge), edge: naveNorth, out: 1, yaw: 180 }
+    { id: "south", key: 1, x: bayX(liftBay), z: (naveSouth + liftCarFromEdge), edge: naveSouth, out: -1, yaw: 0 }
+  ],
+  car => car.key
+)
+let liftCarCount = length(galleryLiftCars)
+function liftCarById(id) = filter(galleryLiftCars, car => (car.id == id))[0]
+let northLift = liftCarById("north")
+let southLift = liftCarById("south")
+
 function liftPoint(car, p) = [(car.x - (car.out * p[0])), p[1], (car.z - (car.out * p[2]))]
 // The facade in the car's frame. The north and south landings face opposite ways.
 function liftFacadeX(car) = ((0 - car.out) * (galleryWidth - car.x))
@@ -300,13 +316,13 @@ function liftShaftBox(car) = {
 // The controls' hooks: one control point a car and landing, where a lift's panel stands and a press calls the car
 // there. Each is in the car's own frame beside its landing door, on the shaft's front facing the landing, at
 // `liftPanelHeight` over the floor: `at` its plan point, `yaw` the way it faces, and `reach` the box before it a body
-// stands in to press it. Inside each car the panel is the rail across its back (gallery.puck's `carPads`). A panel that
-// calls a car writes `liftHallOf<key>[level]`, one that sends it `liftCarCallOf<key>[level]` (gallery.puck).
+// stands in to press it. Inside each car the panel is the rail across its back (lifts.puck's `carPads`). A panel that
+// calls a car writes `liftHallOf<key>[level]`, one that sends it `liftCarCallOf<key>[level]` (lifts.puck).
 let liftPanelAcross = -1.35
 let liftPanelHeight = 1.2
 let liftFront = (0 - liftCarFromEdge)
 let galleryLiftLandings = flatMap(
-  galleryLifts,
+  galleryLiftCars,
   car => map(
     range(0, 4),
     k => {
@@ -433,8 +449,7 @@ let courtWest = (galleryEast - 32.8)
 let courtFin = (galleryEast - 18.5)
 let courtStairFin = (galleryStair("south-east").well.x0 - galleryWall)
 let courtFinLength = 4.2
-// The paintings that hang on the painting wing's south wall, as the centre of each along it (paintings.puck hangs them;
-// the floor's furniture keeps clear of their doors).
+// Centres of the paintings along the wing's south wall. Keep furniture clear of their doors.
 let courtWallDoors = map([28.4, 24.8, 21.2, 14.3, 10.3], back => (galleryEast - back))
 
 // The flaw's route (flaw.puck): the corners of one closed polyline in the building's frame, metres, which the flaw
@@ -544,6 +559,13 @@ let toyboxLevel = 1
 // and the wonder key a body carries switched on (rentals.puck). Level 1's size field gives a holder its full size, and
 // the magic barrier filling each level-1 branch's arch (shell.puck) lets a holder through and holds every other body.
 let wonderPasses = ["wonderPass", "wonderKey"]
+// The gallery.wonder command builds a row name from "wonder" and its setting. Keep those public
+// names here so a request to change a pass is distinct from the wonderPass register on the body.
+let wonderPassRequest = "wonderpass"
+let wonderSizeRequest = "wondersize"
+let wonderSmallRequest = "wondersmall"
+// The cake and the command both send WonderSwitch.on to grant the pass.
+let wonderPassOn = 2
 let toyboxSides = [
   { name: "south", cabinetRow: (wallRowSouth + 1), televisionRow: (wallRowSouth + 1), yaw: 180, facing: 1 }
   { name: "north", cabinetRow: (wallRowNorth - 1), televisionRow: (wallRowNorth - 1), yaw: 0, facing: -1 }
@@ -629,7 +651,7 @@ let galleryVisitorHeight = 2.06
 // its south wall between its first two paintings, before a small visitor walks into one and clear of the way along the
 // wing past its fins. Each keeps its reach clear of a display's terminal reach, and of the holiday firs
 // (holiday.puck). None stands on level 1's floor: there the toybox's stairs and lifts give a body
-// its size back as it leaves, and its games stay a pass holder's (gallery.md, "The size of level 1"). A steward faces
+// its size back as it leaves, and its games stay a pass holder's (../README.md, "The size of level 1"). A steward faces
 // its heading `yaw` (0 faces -z, 90 -x, 180 +z, 270 +x) with its slate `stewardSlateOut` before it, and is talked to
 // from within `stewardReach` of the slate; `crew` is the crew member it is (stewards.puck's `stewardCrew`).
 let stewardPlan = [
@@ -689,11 +711,11 @@ let toyLatticeBar = 0.025
 // spare over the mech suit's 0.31 m at Alice's size. No sill crosses the opening, so a small body walks straight through.
 let toyLatticeNet = { strand: 0.04, across: 0.42, up: 0.48 }
 // The rope net the benchmark climbs and `debug.go rope-net` stands a body before: the north edge's net in the bay west of
-// the little house (gallery.md "The lattice"). Kept clear of the toybox's stairs, lifts, stations and house and of every
+// the little house (../README.md "The lattice"). Kept clear of the toybox's stairs, lifts, stations and house and of every
 // tree branch's landing, its aisle open to walk up to the net from.
 let toyLatticeNetBay = (galleryBays - 4)
 
-// The play floor's time puzzles (time-puzzles.puck, gallery.md "The time puzzles"), in bay 4, which the toybox leaves
+// The play floor's time puzzles (time-puzzles.puck, ../README.md "The time puzzles"), in bay 4, which the toybox leaves
 // clear on both galleries: the solo puzzle on the south gallery, the group puzzle on the north.
 //
 // The solo puzzle: a floor tile against the south wall that sinks under a body standing on it and opens the bay's net

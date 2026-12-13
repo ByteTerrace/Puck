@@ -77,168 +77,168 @@ template motionStudio(at) {
   prototypes {
     prototype "motion-studio-room" {
       document {
-        schema: "puck.creation.v2"
         name: "motion-studio-room"
+        schema: "puck.creation.v2"
         palette [
-          { color: "#85898C", specular: 0.02, roughness: 0.95 }
-          { color: "#646B70", specular: 0.03, roughness: 0.9 }
+          { color: "#85898C", roughness: 0.95, specular: 0.02 }
+          { color: "#646B70", roughness: 0.9, specular: 0.03 }
         ]
         shape Box "floor" {
+          material: 0
           position [0, -0.09, -4]
           scale [24, 0.1, 28]
-          material: 0
         }
         shape Box "back" {
+          material: 0
           position [0, 6, -32]
           scale [24.2, 6, 0.2]
-          material: 0
         }
         shape Box "front" {
+          material: 0
           position [0, 6, 24]
           scale [24.2, 6, 0.2]
-          material: 0
         }
         shape Box "left" {
+          material: 0
           position [-24, 6, -4]
           scale [0.2, 6, 28]
-          material: 0
         }
         shape Box "right" {
+          material: 0
           position [24, 6, -4]
           scale [0.2, 6, 28]
-          material: 0
         }
         shape Cylinder "platform" {
+          material: 1
           position [0, 0.15, 0]
           scale [3, 0.15, 3]
-          material: 1
         }
       }
     }
     prototype "motion-studio-grid" {
       document {
-        schema: "puck.creation.v2"
         name: "motion-studio-grid"
+        schema: "puck.creation.v2"
         palette [
-          { color: "#2E3236", specular: 0.02, roughness: 0.9 }
-          { color: "#6C7277", specular: 0.02, roughness: 0.9 }
-          { color: "#D9622B", specular: 0.02, roughness: 0.9 }
-          { color: "#22304A", specular: 0.03, roughness: 0.7 }
-          { color: "#D23A2E", specular: 0.03, roughness: 0.7 }
-          { color: "#E8B923", specular: 0.03, roughness: 0.7 }
+          { color: "#2E3236", roughness: 0.9, specular: 0.02 }
+          { color: "#6C7277", roughness: 0.9, specular: 0.02 }
+          { color: "#D9622B", roughness: 0.9, specular: 0.02 }
+          { color: "#22304A", roughness: 0.7, specular: 0.03 }
+          { color: "#D23A2E", roughness: 0.7, specular: 0.03 }
+          { color: "#E8B923", roughness: 0.7, specular: 0.03 }
         ]
         shape Box "minor-z" {
+          material: 1
           position [-16, 0.016, 9]
           scale [2.5, 0.012, 0.018]
-          material: 1
           domain [repeat(spacing: [1, 1, 0.25], start: [0, 0, -48], stop: [0, 0, 48], origin: [-16, 0.016, 9])]
         }
         shape Box "minor-x" {
+          material: 1
           position [-16, 0.016, 9]
           scale [0.018, 0.012, 12]
-          material: 1
           domain [repeat(spacing: [0.25, 1, 1], start: [-10, 0, 0], stop: [10, 0, 0], origin: [-16, 0.016, 9])]
         }
         shape Box "major-z" {
+          material: 0
           position [-16, 0.02, 9]
           scale [2.5, 0.016, 0.035]
-          material: 0
           domain [repeat(spacing: [1, 1, 1], start: [0, 0, -12], stop: [0, 0, 12], origin: [-16, 0.02, 9])]
         }
         shape Box "major-x" {
+          material: 0
           position [-16, 0.02, 9]
           scale [0.035, 0.016, 12]
-          material: 0
           domain [repeat(spacing: [1, 1, 1], start: [-2, 0, 0], stop: [2, 0, 0], origin: [-16, 0.02, 9])]
         }
         shape Box "five-metres" {
+          material: 2
           position [-16, 0.022, 10]
           scale [2.7, 0.012, 0.06]
-          material: 2
           domain [repeat(spacing: [1, 1, 5], start: [0, 0, -2], stop: [0, 0, 2], origin: [-16, 0.022, 10])]
         }
         shape Box "pole" {
+          material: 3
           position [-13, 1.5, 10]
           scale [0.06, 1.5, 0.06]
-          material: 3
           domain [repeat(spacing: [1, 1, 5], start: [0, 0, -2], stop: [0, 0, 2], origin: [-13, 1.5, 10])]
         }
         shape Box "tick-half-metre" {
+          material: 4
           position [-13, 1.5, 10]
           scale [0.09, 0.02, 0.3]
-          material: 4
           domain [repeat(spacing: [1, 0.5, 5], start: [0, -3, -2], stop: [0, 3, 2], origin: [-13, 1.5, 10])]
         }
         shape Box "tick-metre" {
+          material: 5
           position [-13, 2, 10]
           scale [0.1, 0.03, 0.5]
-          material: 5
           domain [repeat(spacing: [1, 1, 5], start: [0, -1, -2], stop: [0, 1, 2], origin: [-13, 2, 10])]
         }
       }
     }
     prototype "motion-studio-course" {
       document {
-        schema: "puck.creation.v2"
         name: "motion-studio-course"
+        schema: "puck.creation.v2"
         palette [
-          { color: "#7C8FA3", specular: 0.03, roughness: 0.85 }
-          { color: "#B58A5C", specular: 0.03, roughness: 0.85 }
-          { color: "#A5694A", specular: 0.03, roughness: 0.85 }
-          { color: "#7F9F8A", specular: 0.03, roughness: 0.85 }
+          { color: "#7C8FA3", roughness: 0.85, specular: 0.03 }
+          { color: "#B58A5C", roughness: 0.85, specular: 0.03 }
+          { color: "#A5694A", roughness: 0.85, specular: 0.03 }
+          { color: "#7F9F8A", roughness: 0.85, specular: 0.03 }
         ]
         shape Box "step-015" {
+          material: 0
           position [12, 0.085, 13.5]
           scale [1.5, 0.075, 1.5]
-          material: 0
         }
         shape Box "step-030" {
+          material: 0
           position [12, 0.16, 6.5]
           scale [1.5, 0.15, 1.5]
-          material: 0
         }
         shape Box "ramp-015-up" {
+          material: 1
           position [12, 0.3876, -0.9888]
           rotation: rotate([1, 0, 0], 15)
           scale [1.5, 0.15, 2.0189]
-          material: 1
         }
         shape Box "ramp-015-down" {
+          material: 1
           position [12, 0.3876, -4.8112]
           rotation: rotate([1, 0, 0], -15)
           scale [1.5, 0.15, 2.0189]
-          material: 1
         }
         shape Box "ramp-030-up" {
+          material: 2
           position [12, 0.6306, -10.375]
           rotation: rotate([1, 0, 0], 30)
           scale [1.5, 0.15, 1.5011]
-          material: 2
         }
         shape Box "ramp-030-down" {
+          material: 2
           position [12, 0.6306, -12.825]
           rotation: rotate([1, 0, 0], -30)
           scale [1.5, 0.15, 1.5011]
-          material: 2
         }
         // Six risers of 0.17 m and treads of 0.3 m from z -16.5, a landing 1.2 m long and five risers down.
         for k in range(1, 7) {
           shape Box $"stair-up-{k}" {
+            material: 3
             position [12, ((0.01 + (0.17 * k)) / 2), (0 - (16.65 + (0.3 * (k - 1))))]
             scale [1.5, ((0.01 + (0.17 * k)) / 2), 0.15]
-            material: 3
           }
         }
         shape Box "landing" {
+          material: 3
           position [12, 0.515, -18.9]
           scale [1.5, 0.515, 0.6]
-          material: 3
         }
         for j in range(1, 6) {
           shape Box $"stair-down-{j}" {
+            material: 3
             position [12, ((0.01 + (0.17 * (6 - j))) / 2), (0 - (19.65 + (0.3 * (j - 1))))]
             scale [1.5, ((0.01 + (0.17 * (6 - j))) / 2), 0.15]
-            material: 3
           }
         }
       }
@@ -246,13 +246,13 @@ template motionStudio(at) {
     for axis in motionStudioAxes {
       prototype $"motion-studio-axis-{axis.id}" {
         document {
-          schema: "puck.creation.v2"
           name: $"motion-studio-axis-{axis.id}"
+          schema: "puck.creation.v2"
           palette [{ color: axis.color, roughness: 0.6 }]
           shape Box "line" {
+            material: 0
             position [0, 0, 0]
             scale: axis.scale
-            material: 0
           }
         }
       }

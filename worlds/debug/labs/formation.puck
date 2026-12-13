@@ -149,6 +149,7 @@ let twinColdUnknowns = [for i in range(0, twinCount) { { into: $"formationTwinCo
 // ---- The squads and positions -------------------------------------------------------------------------------------
 
 rule "formation-open-mask" {
+  mode: Level
   formationOpen = sum(range(0, positionCount), j => $"formationTile{j}" << j)
 }
 
@@ -161,6 +162,7 @@ rule "formation-solve" {
   when formationRequest == 1 or (formationRequest == 0 and
       formationOpen != formationSolvedOpen and
       formationOpen != formationRefusedOpen)
+  mode: Level
   transform solveFinite(
     budget: 2048,
     variables: squadUnknowns,
@@ -189,6 +191,7 @@ rule "formation-solve" {
 // A manual check records LEGAL or ILLEGAL through the same slot: 0 for a legal placement, 1 for an illegal one.
 rule "formation-check-manual" {
   when formationRequest == 2
+  mode: Level
   transform solveFinite(
     variables: manualUnknowns,
     relations: [],
@@ -207,6 +210,7 @@ rule "formation-check-manual" {
 // The cold comparison: the same mask solved into separate rows. A solve that finds nothing leaves its work count at 0.
 rule "formation-cold" {
   when formationRequest == 3
+  mode: Level
   transform solveFinite(
     budget: 2048,
     variables: coldUnknowns,
@@ -226,6 +230,7 @@ rule "formation-cold" {
 // has to solve from scratch.
 rule "formation-starved" {
   when formationRequest == 4
+  mode: Level
   transform solveFinite(
     budget: 1,
     variables: squadUnknowns,
@@ -244,6 +249,7 @@ rule "formation-current" {
   when (formationOpen == formationSolvedOpen and
     formationOpen != formationRefusedOpen and
     formationStatusText != "SOLVED")
+  mode: Level
   formationStatusText = "SOLVED"
   formationEpoch += 1
 }
@@ -251,6 +257,7 @@ rule "formation-current" {
 // The report: status text, then each squad's initial and position digit, the two work counts and the masks.
 rule "formation-report" {
   when formationEpoch != formationShown
+  mode: Level
   formationReport = formationStatusText
   reportText(row: formationReport, text: " ")
   for i in range(0, squadCount) {
@@ -278,6 +285,7 @@ rule "formation-report" {
 // ---- The twins ----------------------------------------------------------------------------------------------------
 
 rule "formation-twin-open-mask" {
+  mode: Level
   formationTwinOpen = sum(range(0, twinPositionCount), j => $"formationTwinTile{j}" << j)
 }
 
@@ -285,6 +293,7 @@ rule "formation-twin-solve" {
   when formationTwinRequest == 1 or (formationTwinRequest == 0 and
       formationTwinOpen != formationTwinSolvedOpen and
       formationTwinOpen != formationTwinRefusedOpen)
+  mode: Level
   transform solveFinite(
     budget: 512,
     variables: twinUnknowns,
@@ -311,6 +320,7 @@ rule "formation-twin-solve" {
 // which three: the warm repair and the cold solve may pick different ones at the same total cost.
 rule "formation-twin-cold" {
   when formationTwinRequest == 3
+  mode: Level
   transform solveFinite(
     budget: 512,
     variables: twinColdUnknowns,
@@ -326,12 +336,14 @@ rule "formation-twin-current" {
   when (formationTwinOpen == formationTwinSolvedOpen and
     formationTwinOpen != formationTwinRefusedOpen and
     formationTwinStatusText != "SOLVED")
+  mode: Level
   formationTwinStatusText = "SOLVED"
   formationTwinEpoch += 1
 }
 
 rule "formation-twin-report" {
   when formationTwinEpoch != formationTwinShown
+  mode: Level
   formationTwinReport = formationTwinStatusText
   reportText(row: formationTwinReport, text: " w")
   for i in range(0, twinCount) {

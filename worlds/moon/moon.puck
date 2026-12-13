@@ -139,7 +139,6 @@ let moonPortals = [
   portalOf(
     id: "arrival",
     x: 0,
-    y: (moonRadius + padTop),
     z: 0,
     yaw: 0,
     look: portalStanding(
@@ -148,6 +147,7 @@ let moonPortals = [
       specular: moonStoneRow.specular,
       post: 0.12
     ),
+    y: (moonRadius + padTop),
     to: portalOrigin(otherwise: home)
   )
 ]
@@ -230,14 +230,14 @@ placements {
       altitudeMax: 1.2,
       cellSize: 32,
       streamRadius: 110,
-      alignToSurface: 0.7,
-      maxTiltDegrees: 18,
+      program: moonBoulderProgram(),
       variants: [
         scatterVariant("moon-boulder", weight: 2, scaleRange: [0.7, 1.4]),
         scatterVariant("moon-stone", weight: 4, scaleRange: [0.6, 1.2]),
         scatterVariant("moon-slab", weight: 1, scaleRange: [0.8, 1.5])
       ],
-      program: moonBoulderProgram()
+      alignToSurface: 0.7,
+      maxTiltDegrees: 18
     )
   }
 

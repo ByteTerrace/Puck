@@ -22,9 +22,9 @@ template galleryHoliday(frame) {
     firTree(id: "gallery-fir-lit", lights: true, bulbGlow: holidayBulbGlow)
     firTree(
       id: "gallery-fir-tall-lit",
-      lights: true,
       height: 1.3,
       spread: 0.9,
+      lights: true,
       bulbCount: 64,
       bulbGlow: holidayBulbGlow
     )

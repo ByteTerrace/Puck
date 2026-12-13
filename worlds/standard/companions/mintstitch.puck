@@ -273,10 +273,10 @@ shade template mintRuffShade() {
 template mintstitchShapes() {
   // ---- The body: every other part rides it ----
   shape Superellipsoid "body" {
+    group: mintGroupBody
+    material: mintFelt
     position: companionPoint([0, 0, 0])
     scale: [2.55, 2.68, 2.02] * companionCm
-    material: mintFelt
-    group: mintGroupBody
     exponent: 2.25
     swings: concat(
       [
@@ -300,37 +300,37 @@ template mintstitchShapes() {
     )
   }
   shape Superellipsoid "ruff" {
-    position: companionPoint([0, -0.98, -0.58])
-    scale: [2.6, 1.78, 1.6] * companionCm
-    material: mintRuff
-    blend: SmoothUnion
-    smooth: 0.22 * companionCm
     group: mintGroupBody
     parent: "body"
+    material: mintRuff
+    position: companionPoint([0, -0.98, -0.58])
+    scale: [2.6, 1.78, 1.6] * companionCm
     exponent: 2.2
+    blend: SmoothUnion
+    smooth: 0.22 * companionCm
   }
   // Thirteen scalloped lobes round the ruff's lower arc, each rolled to follow it.
   for i in range(0, 13) {
     let t = -168 + 13 * i
     shape Ellipsoid $"ruffLobe{i}" {
+      group: mintGroupBody
+      parent: "body"
+      material: ((i % 2) == 0) ? mintLobeLight : mintLobeDark
       position: companionPoint([2.36 * degreesCosine(t), 0.05 + 2.12 * degreesSine(t), -1.27])
       rotation: rotate([0, 0, 1], -20 * degreesCosine(t))
       scale: [0.51, 0.67, 0.6] * companionCm
-      material: ((i % 2) == 0) ? mintLobeLight : mintLobeDark
       blend: SmoothUnion
       smooth: 0.08 * companionCm
-      group: mintGroupBody
-      parent: "body"
     }
   }
   for side in [-1, 1] {
     let sideName = (side < 0) ? "Left" : "Right"
     // An antenna: a brass stalk and its bead.
     shape Sweep $"antenna{sideName}" {
-      position: companionPoint([0, 0, 0])
-      material: mintBrassDark
       group: mintGroupAntenna(side)
       parent: "body"
+      material: mintBrassDark
+      position: companionPoint([0, 0, 0])
       curve {
         a: [side * 0.89, 2.27, -1] * companionCm
         b: [side * 1.065, 2.865, -1.01] * companionCm
@@ -351,38 +351,38 @@ template mintstitchShapes() {
       )
     }
     shape Sphere $"antennaBead{sideName}" {
-      position: companionPoint([side * 1.24, 3.46, -1.02])
-      scale: [0.49, 0.49, 0.49] * companionCm
-      material: mintBrass
       group: mintGroupAntenna(side)
       parent: $"antenna{sideName}"
+      material: mintBrass
+      position: companionPoint([side * 1.24, 3.46, -1.02])
+      scale: [0.49, 0.49, 0.49] * companionCm
     }
     // The wing roots' knuckles, seated inside the ruff and the body.
     for wing in mintWings {
       shape Ellipsoid $"knuckle{wing.name}{sideName}" {
-        position: companionPoint([side * wing.hinge[0], wing.hinge[1], wing.hinge[2]])
-        scale: [0.64, 0.62, 0.65] * companionCm
-        material: mintKnuckle
         group: mintGroupBody
         parent: "body"
+        material: mintKnuckle
+        position: companionPoint([side * wing.hinge[0], wing.hinge[1], wing.hinge[2]])
+        scale: [0.64, 0.62, 0.65] * companionCm
       }
     }
     // A side pin: a brass barrel through the housing, and its cap.
     shape Cylinder $"pin{sideName}" {
+      group: mintGroupBody
+      parent: "body"
+      material: mintBrassDark
       position: companionPoint([side * 2.45, 0.65, -2.31])
       rotation: rotate([0, 0, 1], 90)
       scale: [0.63, 0.26, 0.63] * companionCm
       rounding: 0.1 * companionCm
-      material: mintBrassDark
-      group: mintGroupBody
-      parent: "body"
     }
     shape Ellipsoid $"pinCap{sideName}" {
-      position: companionPoint([side * 2.72, 0.65, -2.31])
-      scale: [0.16, 0.43, 0.43] * companionCm
-      material: mintBrass
       group: mintGroupBody
       parent: "body"
+      material: mintBrass
+      position: companionPoint([side * 2.72, 0.65, -2.31])
+      scale: [0.16, 0.43, 0.43] * companionCm
     }
   }
 
@@ -437,12 +437,12 @@ template mintstitchShapes() {
       let turn = rotate([0, 0, 1], side * wing.roll)
       let centre = [side * wing.at[0], wing.at[1], wing.at[2]]
       shape Ellipsoid $"wing{wing.name}{sideName}" {
+        group: mintGroupWing(wing.upper, side)
+        parent: "body"
+        material: (wing.upper == 1) ? mintUpperWing : mintLowerWing
         position: companionPoint(centre)
         rotation: turn
         scale: wing.half * companionCm
-        material: (wing.upper == 1) ? mintUpperWing : mintLowerWing
-        group: mintGroupWing(wing.upper, side)
-        parent: "body"
         swings: concat(
           mintWingSwings(
             [0, 0 - side, 0],
@@ -473,14 +473,14 @@ template mintstitchShapes() {
       }
       for k in [-1, 0, 1] {
         shape Ellipsoid $"quilt{wing.name}{sideName}{k + 1}" {
+          group: mintGroupWing(wing.upper, side)
+          parent: $"wing{wing.name}{sideName}"
+          material: (k == 0) ? mintQuiltMiddle : mintQuiltSide
           position: companionPoint(centre + rotatePoint(turn, [side * 0.42, 0.85 * k, 0]))
           rotation: turn
           scale: [2.65, 0.94, wing.pad] * companionCm
-          material: (k == 0) ? mintQuiltMiddle : mintQuiltSide
           blend: SmoothUnion
           smooth: 0.08 * companionCm
-          group: mintGroupWing(wing.upper, side)
-          parent: $"wing{wing.name}{sideName}"
         }
       }
     }
@@ -549,7 +549,7 @@ template mintstitchCreature() {
             emissiveAdaptation: mintLightAdaptation
             shade: mintWingShade()
           }
-          { color: "#9A6530", roughness: 0.36, metal: 0.83, specular: 0.08 }
+          { color: "#9A6530", roughness: 0.36, specular: 0.08, metal: 0.83 }
           {
             color: "#DDA65D"
             roughness: 0.36

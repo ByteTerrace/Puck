@@ -28,7 +28,7 @@ let ventChannels = ["vent1", "vent2", "vent3", "vent4"]
 // instrument away (a seat engaged at a table, say), which the importing world names.
 function instrumentFamily(suspendedBy = []) = {
   name: "instrument"
-  selector { kind: BodyState, name: "breathing" }
+  selector { name: "breathing", kind: BodyState }
   default: "down"
   states [
     { name: "down", values ["0"], channels ["breath"] }
@@ -101,13 +101,13 @@ template instrumentPlay(
               label: "Instrument"
               entries: (hold == 0) ? concat(
                 (length(breathSources) > 0) ? [
-                  { channel: "breath", id: "breath", label: "Breath", scale: 1, sources: breathSources }
+                  { id: "breath", channel: "breath", label: "Breath", scale: 1, sources: breathSources }
                 ] : [],
                 flatMap(
                   range(0, length(ventChannels)),
                   i => (length(ventSources[i]) > 0) ? [{
-                      channel: ventChannels[i]
                       id: ventChannels[i]
+                      channel: ventChannels[i]
                       label: $"Vent {i + 1}"
                       scale: 1
                       sources: ventSources[i]

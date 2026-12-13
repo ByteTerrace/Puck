@@ -143,16 +143,16 @@ template combatGems(
 
   // The pool's doors: a taken stone is released, and one knocked loose or returned by a reset is asked for again.
   rule "gem-release" {
+    forEach: gemLive
     when gemTaken[$each] >= 0 and gemLive[$each] == 1
     mode: Level
-    forEach: gemLive
     holodeckSet(live: 0, liveRow: gemLive, at: gemAt)
     gemTaken[$each] = -1
   }
   rule "gem-return" {
+    forEach: gemLive
     when gemReturn[$each] == 1 and gemLive[$each] == 0
     mode: Level
-    forEach: gemLive
     holodeckSet(live: 1, liveRow: gemLive, at: gemAt)
     gemReturn[$each] = 0
     schedule gemFreeAt[$each] in gemSettle * 1s

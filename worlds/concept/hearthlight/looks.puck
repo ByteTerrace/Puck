@@ -143,7 +143,6 @@ function strategyMarkRow(color, glow) = { color: color, roughness: 0.5, specular
 // the six neighbour directions (see the top of this file).
 template strategyHex(name, material, y0, y1, r, rounding = 0, blend = "Union") {
   shape Prism name {
-    blend: blend
     material: material
     position [0, (y0 + y1) / 2, 0]
     rotation: rotate([1, 0, 0], -90)
@@ -153,6 +152,7 @@ template strategyHex(name, material, y0, y1, r, rounding = 0, blend = "Union") {
       sides: 6
     }
     rounding: rounding
+    blend: blend
   }
 }
 
@@ -264,7 +264,6 @@ template strategyComb(name, k, angle, radius, scale, wax, honey) {
   }
   for (c, i) in cells {
     shape Prism $"{name}-hole-{i}" {
-      blend: "Subtraction"
       material: wax
       position: strategyAround(radius, angle, c[0]) * k + [0, c[1] * k, 0]
       rotation: rotate([0, 1, 0], 90 - angle)
@@ -273,6 +272,7 @@ template strategyComb(name, k, angle, radius, scale, wax, honey) {
         kind: "Polygon"
         sides: 6
       }
+      blend: "Subtraction"
     }
   }
   shape Prism $"{name}-honey" {
@@ -392,10 +392,10 @@ template strategyUnitBody(kind, k) {
       scale: [0.27, 0.26, 0.3] * k
     }
     shape Box "seam" {
-      blend: "Subtraction"
       material: 2
       position: [0, y + 0.36, 0.04] * k
       scale: [0.008, 0.16, 0.33] * k
+      blend: "Subtraction"
     }
     shape Sphere "head" {
       material: 3

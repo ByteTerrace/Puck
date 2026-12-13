@@ -26,7 +26,7 @@ labs.
 Start a lab directly with the `puck` server: `puck_world_start` with
 `document: worlds/debug/labs/<lab>.puck` (and `windowed: true` on a granted GPU
 leg). By hand, `--world worlds/debug/labs/<lab>.puck` on the
-[puck-world recipe](../../../.claude/skills/puck-world/SKILL.md#running-it).
+[puck-world recipe](../../../.claude/skills/world-operator/SKILL.md).
 Every lab on a floor is built on the labs' stage (`import "stage" defaults`,
 [stage.puck](stage.puck): the debug set on an 18 m inspection floor, seating the
 default character through the standard player module at its centre spawn
@@ -88,8 +88,7 @@ state {
 
 ## What a settled judgement needs
 
-A look in a lab is judged only once the scene has settled
-([the definition](../../../.claude/skills/verification/SKILL.md#readings-and-measurement));
+A look in a lab is judged only once the scene has settled;
 a capture taken earlier is marked partial and carries no verdict. Pin the time
 where the subject depends on it (each lab boots in its sky's day mode,
 `labTime` 0, and a `world.state` read of `day` confirms it) and read what the
@@ -123,8 +122,7 @@ facing +Z ([climbing-plan.puck](climbing-plan.puck) holds the plan):
 - `climb-net`: the gallery's rope net panel, a toy-lattice frame whose net is
   the standard's rope net (the placement's `net` facet), 5 m across and 4 m
   tall, which a body takes by walking into it, climbs and sets swinging;
-- `climb-wall`: the gallery's climbing wall at the gallery's size
-  ([play decisions](../../../docs/decisions/play.md)) as far up as the height of
+- `climb-wall`: the gallery's climbing wall at the gallery's size as far up as the height of
   level 3: the standard's kit (`worlds/standard/climbing.puck`) as the hall
   stands it, with the same routes
   ([gallery/climbing-routes.puck](../../gallery/building/climbing-routes.puck)) to that
@@ -204,7 +202,7 @@ whole, so the view draws its far product and holds no residency of its world.
 On the right, `part` ([far-disclosure-shown.puck](far-disclosure-shown.puck))
 admits it at the `Presentation` disclosure, less than its whole scene, so the
 view draws that world as its session delivers it and names, reads and builds
-no product of it ([the decision](../../../docs/decisions/rendering.md#a-far-viewer-draws-a-worlds-far-product)).
+no product of it.
 The boot log says which: a `[world.far: …/whole shows 'whole' …]` line naming
 the product, and `…/part shows 'part' whole as its session delivers it`.
 `world.far` lists a product for `whole` and none for `part`. Place: `hero`,
@@ -417,7 +415,7 @@ What each part uses, all of it the standard's:
   open; `companion-chase` rides 2.8 m behind it, in the frame its driver turns
   along its flight, and frames it. The guided flight it serves is not what the
   owner asked for (the companion introducing a place through its own eye,
-  [play](../../../docs/decisions/play.md#the-game)); the gallery's introduction
+  play); the gallery's introduction
   prototype (`worlds/gallery/introduction.puck`) replaces it once it moves into
   the standard.
 
@@ -591,7 +589,7 @@ end, so the firings each subject took are read there.
 ### Utilities
 
 [utilities.puck](utilities.puck): the standard's utility grids
-([utilities.puck](../../standard/utilities.puck), [the guide](../../../docs/authoring/utility-networks.md))
+([utilities.puck](../../standard/utilities.puck), the guide)
 on the stage's floor, judged by state alone:
 
 - `power`: ports 1 to 4 in a line and ports 10 and 11 apart, shared by supply,
@@ -1041,7 +1039,7 @@ that climbed through the sky seam) is offered there too. The debug world
 lands a body it minted itself and one the moon minted. It is designed to
 refuse a body this lab minted, which reaches it through the moon and not from
 its own world
-([the arrival door](../../../docs/decisions/worlds-and-federation.md#every-arrival-is-decided-by-custody-records-at-one-door)):
+(the arrival door):
 the frame then turns the body back as a mirror and it stays on the moon, the
 refusal named on `world.portal`. The same holds at the moon's seam. Until
 that door is built the debug world lands such a body. On two hosts the lab's
@@ -1202,7 +1200,7 @@ The `meadow-walk` benchmark follows the meadow from its edge.
 
 [highland.puck](highland.puck) is Puck's procedural generation in one place, at the gallery's visual bar: a remote upland
 basin part-way through being surveyed, somewhere else in the same universe (its design is
-[the highland plan](../../../docs/plans/highland.md)). A layered cliff of stacked flows closes it to the north, a meadow
+the highland plan). A layered cliff of stacked flows closes it to the north, a meadow
 runs south from its foot, a damp hollow sends a stream bed south-west, a survey outpost stands on a terrace, and an
 ancient machine lies half sunk in a boulder field to the east.
 
@@ -1242,7 +1240,7 @@ edited lattice.
 ### Waystation
 
 [waystation.puck](waystation.puck) is rain over a small place at night: a way-keeper's station on a mountain road (its
-design, its steps and what is still to build are [the waystation plan](../../../docs/plans/waystation.md)). A cobbled
+design, its steps and what is still to build are the waystation plan). A cobbled
 yard lies on a shelf cut into a hillside, with a stone hut, a glass-roofed porch, three lanterns and a trough.
 
 - The rain is the standard's `rainfall` (`../../standard/rainfall.puck`): one state row, `rainfall`, from 0 (dry) to 1

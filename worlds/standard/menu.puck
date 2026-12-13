@@ -111,7 +111,7 @@ function menuFamily(
   ]
 ) = {
   name: "menu"
-  selector { kind: BodyState, name: "menu" }
+  selector { name: "menu", kind: BodyState }
   default: "closed"
   states [
     { name: "closed", values ["0"], channels [] }
@@ -449,8 +449,8 @@ template menuPlay(
             page {
               id: "base"
               entries [
-                { channel: "menu", id: "menu", label: "Menu", scale: 1, sources: openSources }
-                { channel: "start", id: "menuStart", scale: 1, sources: startSources }
+                { id: "menu", channel: "menu", label: "Menu", scale: 1, sources: openSources }
+                { id: "menuStart", channel: "start", scale: 1, sources: startSources }
               ]
             }
           }
@@ -462,18 +462,18 @@ template menuPlay(
               inherits: "base"
               label: "Menu"
               entries [
-                { channel: "menuStep", id: "menuUp", label: "Up", scale: 1, sources: stepUpSources }
-                { channel: "menuStep", id: "menuDown", label: "Down", scale: -1, sources: stepDownSources }
-                { channel: "menuPage", id: "menuNext", label: "Next page", scale: 1, sources: pageNextSources }
+                { id: "menuUp", channel: "menuStep", label: "Up", scale: 1, sources: stepUpSources }
+                { id: "menuDown", channel: "menuStep", label: "Down", scale: -1, sources: stepDownSources }
+                { id: "menuNext", channel: "menuPage", label: "Next page", scale: 1, sources: pageNextSources }
                 {
-                  channel: "menuPage"
                   id: "menuPrevious"
+                  channel: "menuPage"
                   label: "Previous page"
                   scale: -1
                   sources: pagePreviousSources
                 }
-                { channel: "confirm", id: "menuPick", label: "Call", scale: 1, sources: pickSources }
-                { channel: "cancel", id: "menuBack", label: "Close", scale: 1, sources: backSources }
+                { id: "menuPick", channel: "confirm", label: "Call", scale: 1, sources: pickSources }
+                { id: "menuBack", channel: "cancel", label: "Close", scale: 1, sources: backSources }
               ]
             }
           }

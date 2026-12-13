@@ -38,23 +38,23 @@ function fightingControls(restingPage = "base") = {
           label: "Fight"
           entries [
             {
-              channel: "strikeLight"
               id: "strikeLight"
+              channel: "strikeLight"
               label: "Light"
               scale: 1
               sources ["keyboard.j", "gamepad.buttonWest"]
             }
             {
-              channel: "strikeHeavy"
               id: "strikeHeavy"
+              channel: "strikeHeavy"
               label: "Heavy"
               scale: 1
               sources ["keyboard.k", "gamepad.buttonNorth"]
             }
-            { channel: "evade", id: "evade", label: "Evade", scale: 1, sources ["keyboard.l", "gamepad.rightTrigger"] }
-            { channel: "grab", id: "grab", label: "Grab", scale: 1, sources ["keyboard.u", "gamepad.buttonEast"] }
-            { channel: "throw", id: "throw", label: "Throw", scale: 1, sources ["keyboard.u", "gamepad.buttonEast"] }
-            { channel: "guard", id: "guard", label: "Guard", scale: 1, sources ["keyboard.i", "gamepad.leftShoulder"] }
+            { id: "evade", channel: "evade", label: "Evade", scale: 1, sources ["keyboard.l", "gamepad.rightTrigger"] }
+            { id: "grab", channel: "grab", label: "Grab", scale: 1, sources ["keyboard.u", "gamepad.buttonEast"] }
+            { id: "throw", channel: "throw", label: "Throw", scale: 1, sources ["keyboard.u", "gamepad.buttonEast"] }
+            { id: "guard", channel: "guard", label: "Guard", scale: 1, sources ["keyboard.i", "gamepad.leftShoulder"] }
           ]
         }
       }

@@ -109,9 +109,9 @@ template citizenLooks(coats, hats, skin = "#E2B48C", trousers = "#4A4038") {
             }
             shape Superellipsoid "coat" {
               material: 1
-              exponent: 3
               position [0, 1.12, 0]
               scale [0.26, 0.36, 0.18]
+              exponent: 3
             }
             shape Sphere "head" {
               material: 2

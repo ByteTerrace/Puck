@@ -74,6 +74,7 @@ kits {
 // so a toggle moves her kit the tick it lands. The gate and the write read one local, so the work sheet sees that a
 // firing closes its own gate and prices the rule by the registers that move.
 rule "noclip-form" {
+  forEach: $bodies
   local target = (
     (bodyState(each, craft) * (4 + bodyState(each, space))) +
     (
@@ -87,18 +88,17 @@ rule "noclip-form" {
   )
   when bodyState(each, form) != target
   mode: Level
-  forEach: $bodies
   setBodyState(key: $each, state: "form", expression: target)
 }
 
 // In the suit, noclip holds flight mode on, so she wears her flight pose while she flies through things and hovers
 // where she switches noclip off. Out of the suit she has no flight pack (suit-toggle.puck), so she falls when it ends.
 rule "noclip-flight" {
+  forEach: $bodies
   when bodyState(each, noclip) == 1 and (bodyState(each, suit) == 1 or bodyState(each, suit) == 3) and bodyState(
       each,
       flightFuel
     ) == 0
   mode: Level
-  forEach: $bodies
   setBodyState(key: $each, state: "flightFuel", expression: 1000)
 }

@@ -380,13 +380,13 @@ template pokerStationRules(game) {
   // The station's cards (card-station.puck): each community card lies face up at its place in the row, in the order dealt,
   // and every other card inside the cap, whichever pile holds it.
   rule "poker-pose" {
+    forEach: cardStationCardOf
     local card = cardStationCardOf[$member][$each]
     local dealt = (pokerBoardOf[$member][card] ?? 0) == 1
     local slot = dealt ? minimum(reduce(position, pokerBoardOf[$member])[card] ?? 0, 4) : pokerAwaySlot
     local posed = cardStationMark($member, slot)
     when pokerTable[$member] == 1 and holodeckAt[$each] != posed and holodeckStands($member)
     mode: Level
-    forEach: cardStationCardOf
     poseCell(
       key: `placement:$each`,
       topology: pokerSlots,
@@ -413,6 +413,7 @@ template pokerStationRules(game) {
 
     // The cursor comes to CALL when the seat's turn does.
     rule $"poker-cursor-{place.name}" {
+      forEach: gameStationOf
       when (pokerTable[$member] == 1 and
         pokerStage[$member] == pokerBetting and
         pokerTurn[$member] == s and
@@ -420,7 +421,6 @@ template pokerStationRules(game) {
         gameStationChairOf[$member][place.name] == 1 and
         pokerPlacesOf[$member][$"{place.name}Middle"] == 0)
       mode: Level
-      forEach: gameStationOf
       pokerPlacesOf[$member][$"{place.name}Middle"] = 2
     }
 
@@ -428,6 +428,7 @@ template pokerStationRules(game) {
     // dim, CHECK and CALL one in the other's place, and the raises dim when the seat has nothing to raise with or has
     // acted since the bet rose.
     rule $"poker-buttons-{place.name}" {
+      forEach: gameStationOf
       local seated = gameStationChairOf[$member][place.name] == 1 and pokerTable[$member] == 1
       local turn = (
         seated and pokerStage[$member] == pokerBetting and pokerTurn[$member] == s and $"pokerLive{s}"[$member] == 1
@@ -445,7 +446,6 @@ template pokerStationRules(game) {
       local packed = fold + 4 * check + 16 * call + 64 * least + 256 * half + 1024 * pot + 4096 * shove
       when pokerButtonCodeOf[$member][place.name] != packed
       mode: Level
-      forEach: gameStationOf
       pokerButtonShowOf[$member][$"{place.name}0"] = fold
       pokerButtonShowOf[$member][$"{place.name}1"] = check
       pokerButtonShowOf[$member][$"{place.name}2"] = call

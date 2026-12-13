@@ -250,21 +250,21 @@ template pokerGame(seats = 4) {
   // Gathering: every card back into the stock, four a tick from each pile: the hole cards, and the community cards.
   cardTableGather(
     game: pokerNames,
-    stock: "sealed",
     sources: concat(
       map(seatRange, s => { pile: $"pokerHand{s}Of", also [$"pokerHeld{s}Of"] }),
       [{ pile: "pokerBoardOf", also [] }]
-    )
+    ),
+    stock: "sealed"
   )
   cardTableShuffle(game: pokerNames, seats: seats, onShuffle: pokerShuffled, hands: false)
 
   // The deal: two cards to each seat with chips, one at a time round the table, four a tick.
   cardTableDeal(
     game: pokerNames,
-    stock: "sealed",
     destinations: map(seatRange, s => [$"pokerHeld{s}Of", $"pokerHand{s}Of"]),
     total: t => 2 * setBitCount(pokerLiveMask[t]),
-    to: pokerDealTo
+    to: pokerDealTo,
+    stock: "sealed"
   )
 
   // Dealt: the small and the big blind are posted (heads up the button posts the small), a seat that cannot cover its blind
@@ -282,6 +282,7 @@ template pokerGame(seats = 4) {
         pokerStage[$each] == 2 and
         pokerDealt[$each] == (2 * setBitCount(mask)) and
         (sb == (s - 1) or bb == (s - 1)))
+      mode: Level
       $"pokerScore{s}"[$each] -= post
       $"pokerBet{s}"[$each] = post
       $"pokerTotal{s}"[$each] = post
@@ -297,6 +298,7 @@ template pokerGame(seats = 4) {
     local bb = pokerAfter(mask, sb, seats)
     local first = (setBitCount(mask) == 2) ? sb : pokerAfter(mask, bb, seats)
     when pokerTable[$each] == 1 and pokerStage[$each] == 2 and pokerDealt[$each] == (2 * setBitCount(mask))
+    mode: Level
     transaction {
       pokerStage[$each] = pokerBetting
       pokerCurrent[$each] = 2 * pokerSmall[$each]
@@ -334,6 +336,7 @@ template pokerGame(seats = 4) {
       )
       local pay = fits ? (to - bet) : minimum(cur - bet, chips)
       when pokerAsking(s)
+      mode: Level
       if legal {
         if folding {
           $"pokerLive{s}"[$each] = 2
@@ -385,6 +388,7 @@ template pokerGame(seats = 4) {
     local lone = sum(seatRange, s => ($"pokerLive{s}"[$each] == 1) * ($"pokerBet{s}"[$each] == pokerCurrent[$each]))
     local done = setBitCount(can) == 0 or (setBitCount(can) == 1 and lone == 1) or open == 0
     when pokerTable[$each] == 1 and pokerStage[$each] == pokerBetting and pokerSettle[$each] == pokerSettling
+    mode: Level
     if alive == 1 or (done and pokerStreet[$each] == 3) {
       pokerStage[$each] = pokerAwarding
       pokerSettle[$each] = pokerOpening
@@ -407,6 +411,7 @@ template pokerGame(seats = 4) {
         pokerStage[$each] == pokerBetting and
         pokerSettle[$each] == pokerNextStreet and
         pokerStreet[$each] == k)
+      mode: Level
       for i in range(0, street) {
         pokerBoardOf[$each][zone(pokerStockOf[$each], first)] = true
         remove pokerStockOf[$each][zone(pokerStockOf[$each], first)]
@@ -430,6 +435,7 @@ template pokerGame(seats = 4) {
     forEach: pokerTable
     local alive = setBitCount(pokerAliveBits(seats, $each))
     when pokerTable[$each] == 1 and pokerStage[$each] == pokerAwarding and pokerSettle[$each] == pokerOpening
+    mode: Level
     pokerShowdown[$each] = alive >= 2
     for s in seatRange {
       $"pokerRem{s}"[$each] = $"pokerTotal{s}"[$each]
@@ -467,6 +473,7 @@ template pokerGame(seats = 4) {
       pokerStage[$each] == pokerAwarding and
       pokerSettle[$each] == pokerLayering and
       (pokerShowdown[$each] == 0 or cardTablePaced(pokerNames, $each)))
+    mode: Level
     for s in seatRange {
       $"pokerScore{s}"[$each] += (
         (((winning >> (s - 1)) & 1) * share) +
@@ -497,6 +504,7 @@ template pokerGame(seats = 4) {
     forEach: pokerTable
     local chips = pokerChipBits(seats, $each)
     when pokerTable[$each] == 1 and pokerStage[$each] == pokerAwarding and pokerSettle[$each] == pokerLayered
+    mode: Level
     pokerSettle[$each] = 0
     pokerPaceFrom[$each] = $tick
     if setBitCount(chips) <= 1 {
@@ -661,6 +669,7 @@ template pokerComputer(seats = 4) {
         $"pokerAct{s}Of"[$each].call < 0 and
         $"pokerAct{s}Of"[$each].raise < 0 and
         $"pokerAct{s}Of"[$each].allin < 0)
+      mode: Level
       if raises and bigTo >= $"pokerAllTo{s}"[$each] {
         $"pokerAct{s}Of"[$each].allin = 1
       } else if raises {

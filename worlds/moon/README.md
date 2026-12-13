@@ -108,7 +108,7 @@ back records the address the lab listens at, and the frame returns the body
 there through the same reservation a door to another host takes. A lab that no
 longer answers, or refuses the body, sends it to the frame's fallback, the
 planet. Whether the planet lands it is
-[custody's question](../../docs/decisions/worlds-and-federation.md#every-arrival-is-decided-by-custody-records-at-one-door):
+custody's question:
 a world lands a traveller only from the world that minted it, or back from the
 world it sent it to. The planet takes back a body of its own and takes a body
 the moon minted. A body the lab minted is neither, so under that rule the
@@ -125,7 +125,7 @@ the pad to see the planet rise.
 
 `--world worlds/moon` boots the moon as the boot world, alone. Its followed
 rows, its sky and its seam read the planet only while something runs it, and a
-read starts no world ([the decision](../../docs/decisions/worlds-and-federation.md#who-a-follower-follows-and-what-a-read-starts)):
+read starts no world:
 the day runs from its authored start, the beacon stays dark and the sky below
 is clear until a traveller takes the frame's way home or sinks through the
 seam, which starts the planet as any arrival does.
@@ -134,7 +134,7 @@ seam, which starts the planet as any arrival does.
 
 - The crater count is held down by the bake. The moon draws tens of millions
   of triangles near the pad and a cold bake takes minutes, bound by the bake's
-  CPU stages ([terrain pass](../../docs/plans/terrain-pass.md), item 1). A
+  CPU stages (terrain pass, item 1). A
   contact query walks a few dozen instructions however many craters stand, but
   each costs about 150 ns of interval arithmetic, so one walking body costs
   about a millisecond of motion a tick, which a crowd cannot afford
@@ -142,7 +142,7 @@ seam, which starts the planet as any arrival does.
 - Walking on the RTX 2060 under Direct3D 12, the probe lighting falls behind
   the moving windows (`moving-geometry-behind:` with `scene-build`,
   `trace-owed` and `unwritten`); the same state on other worlds is tracked in
-  the [wave](../../docs/plans/wave.md)'s lighting row. Walking over meshes
+  the wave's lighting row. Walking over meshes
   that have landed misses no refresh. The moon's missed refreshes come
   while meshes land, in the first seconds after a boot or a teleport: the
   frame thread stalls on the mesh staging, the store's plan and the upload's

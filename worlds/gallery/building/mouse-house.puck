@@ -1,5 +1,5 @@
 // The little house: a toy house on level 1's north gallery whose front door only a body the toybox has made small fits
-// through, so being small there is a way in rather than a trap (the owner's ruling, gallery.md "Ways back to normal
+// through, so being small there is a way in rather than a trap (the owner's ruling, ../README.md "Ways back to normal
 // size"). Its door is the standard's sizedDoorway, sized for the visitor (layout.puck's `galleryVisitorRadius` and
 // `galleryVisitorHeight`) at `mouseHouse.admits` of its full size: a body at the toybox's size walks in, and a full-size
 // one meets the frame. Inside, one low room holds a table with a cake on it. Press the context button before the table
@@ -35,9 +35,6 @@ let mouseDoorSide = ((mouseDoorWidth / 2) + sizedDoorwayPost(galleryVisitorHeigh
 let mouseDoorTop = (mouseDoorHeight + sizedDoorwayLintel(galleryVisitorHeight, mouseHouse.admits))
 // The cake's table, at the room's back.
 let mouseCakeAt = [0, 0, mouseHouseCake[2]]
-// What the pass's mailbox takes to grant the pass: wonder.puck's `WonderSwitch.on`, which this document cannot name (an
-// enum stays its own document's).
-let mouseHousePassOn = 2
 
 // The palette: the house's pastel walls, cream trim, its candy roof, dark window glass, the table's timber, the cake's
 // sponge, icing and cherry, the sign's ink, the room's lamp and its rug.
@@ -255,7 +252,6 @@ template galleryMouseHouse(frame) {
     // The floor before the cake's table, where the context button eats it.
     reach(
       id: "gallery-mouse-house-cake",
-      parent: "gallery",
       box: {
         x0: mouseHousePlan([(0.3 - mouseHouseHalfX), 0, 0])[0]
         x1: mouseHousePlan([(mouseHouseHalfX - 0.3), 0, 0])[0]
@@ -263,7 +259,8 @@ template galleryMouseHouse(frame) {
         y1: (mouseHousePlan([0, 0, 0])[1] + mouseHouseRoom)
         z0: mouseHousePlan([0, 0, (mouseCakeAt[2] - 0.4)])[2]
         z1: mouseHousePlan([0, 0, (mouseCakeAt[2] - 0.1)])[2]
-      }
+      },
+      parent: "gallery"
     )
   }
 
@@ -272,9 +269,9 @@ template galleryMouseHouse(frame) {
   // register. A press rule over a reach's region writes rows only, as the rentals' do: a region binds whatever body stands
   // in it, so a body effect there could reach any body, and a scoped replay (replay.scope) refuses to isolate it.
   rule "mouse-house-cake" {
+    forEach: region("gallery-mouse-house-cake")
     when pressing()
     mode: Edge
-    forEach: region("gallery-mouse-house-cake")
-    wonderpass[$each] = mouseHousePassOn
+    wonderPassRequest[$each] = wonderPassOn
   }
 }

@@ -69,7 +69,7 @@ let terminalConsoleReplyLines = 10
 // the body works an open console.
 function terminalConsoleFamily(suspendedBy = []) = {
   name: "terminal-console"
-  selector { kind: BodyState, name: "terminalConsole" }
+  selector { name: "terminalConsole", kind: BodyState }
   default: "closed"
   states [
     { name: "closed", values ["0"], channels ["terminalConsole"] }
@@ -128,14 +128,14 @@ function terminalConsoleOverlay(count, toggleSources, closeSources, enterSources
           label: "Console"
           entries [
             {
-              channel: "terminalConsole"
               id: "terminalConsoleClose"
+              channel: "terminalConsole"
               label: "Close"
               scale: 1
               sources: concat(toggleSources, closeSources)
             }
-            { channel: "terminalEnter", id: "terminalEnter", label: "Run", scale: 1, sources: enterSources }
-            { channel: "terminalErase", id: "terminalErase", label: "Erase", scale: 1, sources: eraseSources }
+            { id: "terminalEnter", channel: "terminalEnter", label: "Run", scale: 1, sources: enterSources }
+            { id: "terminalErase", channel: "terminalErase", label: "Erase", scale: 1, sources: eraseSources }
           ]
         }
       }

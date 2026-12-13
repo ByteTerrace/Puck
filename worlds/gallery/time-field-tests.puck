@@ -28,7 +28,7 @@ bodies {
 
 // The fifth body on the tiles is the population's top inhabitant, which seat 1 stands there.
 grants [
-  { budget: 64, capability: Drive, grantee: "seat1", subject: $"body:{fifthBody}" }
+  { grantee: "seat1", capability: Drive, subject: $"body:{fifthBody}", budget: 64 }
 ]
 
 let timeNet = "gallery-lattice-south-4"

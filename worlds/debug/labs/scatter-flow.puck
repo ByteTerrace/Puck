@@ -44,8 +44,8 @@ prototypes {
   flowerCluster("meadow-flowers", wind: gusts)
   prototype "meadow-ground" {
     document {
-      schema: "puck.creation.v2"
       name: "meadow-ground"
+      schema: "puck.creation.v2"
       palette [{ color: "#586B36", roughness: 0.94 }]
       shape Box "soil" {
         material: 0
@@ -69,14 +69,14 @@ placements {
       bounds: scatterBounds([-21, 0, -32], [21, 0, 30]),
       minSpacing: 0.45,
       cellSize: 8,
-      maxPerCell: 360,
-      thinFrom: 24,
-      thinTo: 46,
-      thinShrink: 0.5,
       variants: [
         scatterVariant("meadow-grass", weight: 9, scaleRange: [0.82, 1.14])
         scatterVariant("meadow-flowers", weight: 1, scaleRange: [0.86, 1.12])
-      ]
+      ],
+      thinFrom: 24,
+      thinTo: 46,
+      thinShrink: 0.5,
+      maxPerCell: 360
     )
   }
 }

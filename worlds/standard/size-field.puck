@@ -247,6 +247,7 @@ template sizeField(
     }
   }
   rule $"size-field-{name}" {
+    forEach: $players
     if liveScale == null {
       local px = bodyPosition(each, x)
       local py = bodyPosition(each, y)
@@ -417,7 +418,6 @@ template sizeField(
     }
     when ((inside or hold) and bodyState(each, register) != target) or (hold == 1 and not inside) or drift
     mode: Level
-    forEach: $players
     if (inside or hold) and bodyState(each, register) != target {
       setBodyState(key: $each, state: register, expression: target)
     }

@@ -101,7 +101,7 @@ let hiddenRanksSideFields = [
 template hiddenRanksBoards(count, cellSize = 1, origin = [0, 0, 0]) {
   lattices [
     for index in range(0, count) {
-      grid(cellSize: cellSize, depth: 10, name: $"hiddenRanksBoard{index}", origin: origin, width: 10, wrap: None)
+      grid(name: $"hiddenRanksBoard{index}", origin: origin, cellSize: cellSize, width: 10, depth: 10, wrap: None)
     }
   ]
   families [
@@ -257,6 +257,7 @@ template hiddenRanksGame(count) {
   rule "hidden-ranks-new" {
     forEach: hiddenRanksGameOf
     when hiddenRanksTable[$member] == 1 and hiddenRanksAsk[$member] != hiddenRanksAnswered[$member]
+    mode: Level
     hiddenRanksAnswered[$member] = hiddenRanksAsk[$member]
     hiddenRanksClearing[$member] = 1
   }
@@ -266,6 +267,7 @@ template hiddenRanksGame(count) {
     when hiddenRanksClearing[$member] == 1 and (hiddenRanksCellOf[$member][$each] != hiddenRanksHome(p) or
         hiddenRanksShownOf[$member][$each] or
         hiddenRanksMovedOf[$member][$each])
+    mode: Level
     hiddenRanksCellOf[$member][$each] = hiddenRanksHome(p)
     hiddenRanksShownOf[$member][$each] = 0
     hiddenRanksMovedOf[$member][$each] = 0
@@ -273,6 +275,7 @@ template hiddenRanksGame(count) {
   rule "hidden-ranks-set" {
     forEach: hiddenRanksGameOf
     when hiddenRanksClearing[$member] == 1
+    mode: Level
     hiddenRanksClearing[$member] = 0
     hiddenRanksPhase[$member] = 0
     hiddenRanksTurn[$member] = 1
@@ -301,6 +304,7 @@ template hiddenRanksGame(count) {
         hiddenRanksPhase[$member] == 0 and
         hiddenRanksClearing[$member] == 0 and
         $"hiddenRanksShuffleAsk{s}"[$member] != $"hiddenRanksShuffled{s}"[$member])
+      mode: Level
       $"hiddenRanksShuffled{s}"[$member] = $"hiddenRanksShuffleAsk{s}"[$member]
       $"hiddenRanksMapping{s}"[$member] = 1
       $"hiddenRanksReady{s}"[$member] = 0
@@ -312,6 +316,7 @@ template hiddenRanksGame(count) {
     for s in [1, 2] {
       rule $"hidden-ranks-shuffle-{s}-{t}" {
         when $"hiddenRanksMapping{s}"[t] == 1
+        mode: Level
         shuffle $"hiddenRanksArmy{s}Of{t}" with $"hiddenRanksStream{s}Of{t}"
         $"hiddenRanksMapping{s}"[t] = 2
       }
@@ -322,11 +327,13 @@ template hiddenRanksGame(count) {
       forEach: hiddenRanksSideOf
       local at = reduce(position, $"hiddenRanksArmy{s}Of"[$member])[$each] ?? -1
       when $"hiddenRanksMapping{s}"[$member] == 2 and at >= 0
+      mode: Level
       $"hiddenRanksRank{s}Of"[$member][at] = hiddenRanksArmyRank[$each]
     }
     rule $"hidden-ranks-arrange-done-{s}" {
       forEach: hiddenRanksGameOf
       when $"hiddenRanksMapping{s}"[$member] == 2
+      mode: Level
       $"hiddenRanksMapping{s}"[$member] = 0
     }
     rule $"hidden-ranks-swap-{s}" {
@@ -336,6 +343,7 @@ template hiddenRanksGame(count) {
       local ra = $"hiddenRanksRank{s}Of"[$member][a] ?? 0
       local rb = $"hiddenRanksRank{s}Of"[$member][b] ?? 0
       when $"hiddenRanksSwap{s}Of"[$member].ask != $"hiddenRanksSwap{s}Of"[$member].done
+      mode: Level
       $"hiddenRanksSwap{s}Of"[$member].done = $"hiddenRanksSwap{s}Of"[$member].ask
       if (hiddenRanksPhase[$member] == 0 and
         $"hiddenRanksReady{s}"[$member] == 0 and
@@ -356,6 +364,7 @@ template hiddenRanksGame(count) {
       hiddenRanksClearing[$member] == 0 and
       hiddenRanksReady1[$member] == 1 and
       hiddenRanksReady2[$member] == 1)
+    mode: Level
     hiddenRanksPhase[$member] = 1
     hiddenRanksPaceFrom[$member] = $tick
   }
@@ -412,6 +421,7 @@ template hiddenRanksGame(count) {
     local struckRank = (legal and onTo != 0) ? hiddenRanksRankOf(3 - mark, struck - ((2 - mark) * 40)) : 0
     local outcome = (onTo == 0) ? 0 : hiddenRanksStrike(rank, struckRank)
     when hiddenRanksTable[$member] == 1 and boardDoorAsked(hiddenRanksNames, $member)
+    mode: Level
     if legal {
       hiddenRanksMovedOf[$member][piece] = 1
       hiddenRanksLastFrom[$member] = from
@@ -473,12 +483,14 @@ template hiddenRanksGame(count) {
       )
     )
     when hiddenRanksPlaying() and hiddenRanksResult[$member] >= 1 and stuck
+    mode: Level
     hiddenRanksWinner[$member] = other ? 3 : (3 - turn)
   }
   rule "hidden-ranks-over" {
     forEach: hiddenRanksGameOf
     local winner = hiddenRanksWinner[$member]
     when hiddenRanksTable[$member] == 1 and hiddenRanksPhase[$member] == 1 and winner
+    mode: Level
     hiddenRanksPhase[$member] = 2
     if winner == 1 {
       hiddenRanksWins1[$member] += 1
@@ -496,6 +508,7 @@ template hiddenRanksGame(count) {
     local p = hiddenRanksPieceNo[$each]
     local rank = hiddenRanksRankOf(hiddenRanksSideOfPiece(p), p % 40)
     when hiddenRanksPhase[$member] == 2 and hiddenRanksShownOf[$member][$each] != rank
+    mode: Level
     hiddenRanksShownOf[$member][$each] = rank
   }
 }
@@ -578,6 +591,7 @@ template hiddenRanksComputer() {
         $"hiddenRanksMapping{s}"[$member] == 0 and
         $"hiddenRanksReady{s}"[$member] == 0 and
         $tick >= (hiddenRanksPaceFrom[$member] + hiddenRanksPace[$member]))
+      mode: Level
       if stage == 1 and flag >= 10 and flag < 40 {
         $"hiddenRanksRank{s}Of"[$member][flag] = $"hiddenRanksRank{s}Of"[$member][back] ?? 0
         $"hiddenRanksRank{s}Of"[$member][back] = hiddenRanksRanks.flag
@@ -601,6 +615,7 @@ template hiddenRanksComputer() {
       when ($"hiddenRanksComputer{s}"[$member] == 1 and
         hiddenRanksThinks(s) and
         $"hiddenRanksThink{s}Of"[$member].step < 0)
+      mode: Level
       $"hiddenRanksThink{s}Of"[$member].step = 0
       $"hiddenRanksThink{s}Of"[$member].best = -1
       $"hiddenRanksThink{s}Of"[$member].choice = -1
@@ -672,6 +687,7 @@ template hiddenRanksComputer() {
         $"hiddenRanksThink{s}Of"[$member].step >= 0 and
         $"hiddenRanksThink{s}Of"[$member].step < hiddenRanksWeighSteps and
         packed > $"hiddenRanksThink{s}Of"[$member].best)
+      mode: Level
       $"hiddenRanksThink{s}Of"[$member].best = packed
       $"hiddenRanksThink{s}Of"[$member].choice = packed
     }
@@ -682,6 +698,7 @@ template hiddenRanksComputer() {
         hiddenRanksThinks(s) and
         $"hiddenRanksThink{s}Of"[$member].step >= 0 and
         $"hiddenRanksThink{s}Of"[$member].step < hiddenRanksWeighSteps)
+      mode: Level
       $"hiddenRanksThink{s}Of"[$member].step += 1
     }
     rule $"hidden-ranks-computer-move-{s}" {
@@ -691,6 +708,7 @@ template hiddenRanksComputer() {
       when ($"hiddenRanksComputer{s}"[$member] == 1 and
         hiddenRanksThinks(s) and
         $"hiddenRanksThink{s}Of"[$member].step == hiddenRanksWeighSteps)
+      mode: Level
       if choice >= 0 {
         hiddenRanksMark[$member] = s
         hiddenRanksFrom[$member] = choice % 128

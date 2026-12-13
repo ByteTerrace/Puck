@@ -172,11 +172,11 @@ template climbingFrame(base, width, height, depth, cheek = 0.2, coping = 0.3, li
 // whose surface the cut carves, and before nothing else.
 template climbingBolt(base, at, radius = 0.02, depth = 0.018) {
   shape Cylinder "bolt-bore" {
-    blend: Subtraction
     material: (base + climbHold)
     position: at
     rotation: rotate([1, 0, 0], 90)
     scale [radius, depth, radius]
+    blend: Subtraction
   }
   shape Cylinder "bolt-screw" {
     material: (base + climbBolt)
@@ -200,11 +200,11 @@ template climbingJug(base, size = 1) {
     exponent: 2.6
   }
   shape Ellipsoid "jug-pocket" {
-    blend: SmoothSubtraction
-    smooth: (0.012 * size)
     material: (base + climbHold)
     position: ([0, 0.065, -0.035] * size)
     scale: ([0.095, 0.045, 0.035] * size)
+    blend: SmoothSubtraction
+    smooth: (0.012 * size)
   }
   climbingBolt(base: base, at: ([0, -0.03, -0.083] * size), radius: (0.02 * size), depth: (0.018 * size))
 }

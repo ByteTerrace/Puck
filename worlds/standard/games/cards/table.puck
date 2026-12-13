@@ -76,10 +76,10 @@ function cardSeatPlayer(players, t, s) = (length(players) > t) ? players[t][s - 
 function cardTableGrants(game, players, t = 0, budget = 1024) = flatMap(
   filter(range(0, length(players)), s => (players[s] != "")),
   s => [
-    { budget: budget, capability: Mutate, grantee: players[s], subject: "section:State", kindMask: "UpsertStateCell" }
-    { budget: budget, capability: Edit, grantee: players[s], subject: $"state:{game.rows}Act{s + 1}Of{t}" }
-    { budget: budget, capability: Edit, grantee: players[s], subject: $"state:{game.rows}Ask" }
-    { budget: budget, capability: Edit, grantee: players[s], subject: $"state:{game.rows}MatchAsk" }
+    { grantee: players[s], capability: Mutate, subject: "section:State", kindMask: "UpsertStateCell", budget: budget }
+    { grantee: players[s], capability: Edit, subject: $"state:{game.rows}Act{s + 1}Of{t}", budget: budget }
+    { grantee: players[s], capability: Edit, subject: $"state:{game.rows}Ask", budget: budget }
+    { grantee: players[s], capability: Edit, subject: $"state:{game.rows}MatchAsk", budget: budget }
   ]
 )
 
@@ -220,6 +220,7 @@ template cardTableAsk(game, seats, between, over = t => 0, onMatch = cardTableUn
     when cardTablePlaying(game, $each) and (fresh or (asked and (waiting or ended)) or (waiting and
           $"{game.rows}Auto"[$each] == 1 and
           cardTablePaced(game, $each)))
+    mode: Level
     if ended or fresh {
       for s in range(1, seats + 1) {
         $"{game.rows}Score{s}"[$each] = 0
@@ -242,6 +243,7 @@ template cardTableAsk(game, seats, between, over = t => 0, onMatch = cardTableUn
   rule $"{game.rules}-ask-refused" {
     forEach: $"{game.rows}Table"
     when cardTablePlaying(game, $each) and $"{game.rows}Ask"[$each] != $"{game.rows}Answered"[$each]
+    mode: Level
     $"{game.rows}Answered"[$each] = $"{game.rows}Ask"[$each]
     $"{game.rows}AskResult"[$each] = -1
   }
@@ -257,6 +259,7 @@ template cardTableGather(game, sources, stock = "public", perTick = 4) {
     rule $"{game.rules}-gather-{k}" {
       forEach: $"{game.rows}Table"
       when cardTablePlaying(game, $each) and $"{game.rows}Stage"[$each] == 1 and count($"{source.pile}"[$each]) > 0
+      mode: Level
       for i in range(0, perTick) {
         if count($"{source.pile}"[$each]) > 0 {
           $"{game.rows}StockOf"[$each][zone($"{source.pile}"[$each], first)] = true
@@ -284,6 +287,7 @@ template cardTableShuffle(game, seats, onShuffle = cardTableUnchanged, hands = t
     when (cardTablePlaying(game, $each) and
       $"{game.rows}Stage"[$each] == 1 and
       count($"{game.rows}StockOf"[$each]) == cardTableCards(game))
+    mode: Level
     transaction {
       shuffle $"{game.rows}StockOf"[$each] with $"{game.rows}Stream"
       $"{game.rows}Stage"[$each] = 2
@@ -311,6 +315,7 @@ template cardTableDeal(game, destinations, total, to, stock = "public") {
       when cardTablePlaying(game, $each) and $"{game.rows}Stage"[$each] == 2 and $"{game.rows}Dealt"[$each] < total(
           $each
         ) and to($each, $"{game.rows}Dealt"[$each]) == k
+      mode: Level
       for pile in piles {
         $"{pile}"[$each][zone($"{game.rows}StockOf"[$each], first)] = true
       }
@@ -333,6 +338,7 @@ template cardSeatSort(game, seats, sorting) {
       forEach: $"{game.rows}Table"
       local held = count($"{game.rows}Held{s}Of"[$each])
       when cardTablePlaying(game, $each) and sorting($each) and $"{game.rows}Sorted{s}"[$each] != held
+      mode: Level
       transform sort(row: $"{game.rows}Held{s}Of"[$each], by: [{ row: cardSuit }, { row: cardRank }])
       $"{game.rows}Sorted{s}"[$each] = held
     }
@@ -349,6 +355,7 @@ template cardSeatStale(game, seats, fields, open = t => 0) {
           fields,
           field -> $"{game.rows}Act{s}Of"[$each][$"{field}"] >= 0
         )
+      mode: Level
       for field in fields {
         $"{game.rows}Act{s}Of"[$each][$"{field}"] = -1
       }
@@ -368,6 +375,7 @@ template cardSeatComputer(game, seats, acts, score, may, ask) {
     rule $"{game.rules}-computer-reset-{s}" {
       forEach: $"{game.rows}Table"
       when cardTablePlaying(game, $each) and acts(s, $each)
+      mode: Level
       $"{game.rows}Best{s}"[$each] = -1000000
       $"{game.rows}Choice{s}"[$each] = -1
     }
@@ -380,6 +388,7 @@ template cardSeatComputer(game, seats, acts, score, may, ask) {
         acts(s, $member) and
         may(s, card, $member) and
         worth > $"{game.rows}Best{s}"[$member])
+      mode: Level
       $"{game.rows}Best{s}"[$member] = worth
       $"{game.rows}Choice{s}"[$member] = card
     }
@@ -387,6 +396,7 @@ template cardSeatComputer(game, seats, acts, score, may, ask) {
     rule $"{game.rules}-computer-ask-{s}" {
       forEach: $"{game.rows}Table"
       when cardTablePlaying(game, $each) and acts(s, $each)
+      mode: Level
       ask(s: s, t: $each)
       $"{game.rows}Choice{s}"[$each] = -1
     }

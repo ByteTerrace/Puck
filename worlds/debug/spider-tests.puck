@@ -22,9 +22,9 @@ spiderGame()
 // The seat asks for deals and plays through its inbox, as a player's seat would be granted to: writing cells, and only
 // in those rows.
 grants [
-  { budget: 64, capability: Mutate, grantee: "seat1", subject: "section:State", kindMask: "UpsertStateCell" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:spiderAct1Of0" }
-  { budget: 64, capability: Edit, grantee: "seat1", subject: "state:spiderAsk" }
+  { grantee: "seat1", capability: Mutate, subject: "section:State", kindMask: "UpsertStateCell", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:spiderAct1Of0", budget: 64 }
+  { grantee: "seat1", capability: Edit, subject: "state:spiderAsk", budget: 64 }
 ]
 
 // A deal gathers, shuffles and deals the tableau's 54 cards, the last of each column face up; the stock keeps 50.

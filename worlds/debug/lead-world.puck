@@ -33,7 +33,7 @@ template leadWorld(led) {
     global ["switch"]
     families [{
         name: "mode"
-        selector { kind: BodyState, name: "mode" }
+        selector { name: "mode", kind: BodyState }
         default: "open"
         states [
           { name: "open", values ["0"], channels ["press"] }
@@ -96,9 +96,9 @@ template leadWorld(led) {
   prototypes {
     prototype "leadBody" {
       document {
-        schema: "puck.creation.v2"
         name: "leadBody"
-        palette [{ color: "#B8B0A8", emissive: 0, specular: 0.02, roughness: 0.85 }]
+        schema: "puck.creation.v2"
+        palette [{ color: "#B8B0A8", roughness: 0.85, specular: 0.02, emissive: 0 }]
         drivers [led ? (pressDriver with { lead: "press" }) : pressDriver]
         shape Box "hand" {
           material: 0
@@ -106,8 +106,8 @@ template leadWorld(led) {
           scale [0.12, 0.3, 0.06]
         }
         shape Box "finger" {
-          material: 0
           parent: "hand"
+          material: 0
           position [0, 1.4, 0]
           scale [0.03, 0.12, 0.03]
           swings [swing("finger", [-1, 0, 0], 1.2, [0, 1.3, 0]) with { wave: "linear" }]

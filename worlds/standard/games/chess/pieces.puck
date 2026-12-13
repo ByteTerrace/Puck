@@ -69,11 +69,11 @@ template chessPieceShapes(kind) {
     }
     for (turn, k) in [0, 90] {
       shape Box $"crenel-{k}" {
-        blend: "Subtraction"
         material: 0
         position [0, 0.076, 0]
         rotation: rotate([0, 1, 0], turn)
         scale [0.03, 0.005, 0.0045]
+        blend: "Subtraction"
       }
     }
   } else if kind == "bishop" {
@@ -89,11 +89,11 @@ template chessPieceShapes(kind) {
       scale [0.012, 0.017, 0.012]
     }
     shape Box "slit" {
-      blend: "Subtraction"
       material: 0
       position [0.005, 0.076, 0]
       rotation: rotate([0, 0, 1], 35)
       scale [0.0016, 0.009, 0.02]
+      blend: "Subtraction"
     }
     shape Sphere "finial" {
       material: 1

@@ -34,12 +34,12 @@ template terrainMass(label, foot, peak, radial, across, offset = 0, sink = 0.3, 
   // A union only: a creation's smooth blends are bounded at CreationDocument.MaxSmooth (half a metre), far under a
   // wall's scale.
   shape Superellipsoid $"{label}" {
-    exponent: exponent
     material: material
     position: sectorPoint(
       [offset, (0 - ((peak / (1 - sink)) * sink)), (foot + (radial * squareRoot((1 - (sink * sink)))))]
     )
     scale [across, (peak / (1 - sink)), radial]
+    exponent: exponent
   }
 }
 
@@ -62,11 +62,11 @@ template terrainPeak(label, foot, peak, radial, across, offset = 0, taper = 0.2,
 // included, so a body walks the bowl's rim and its floor.
 template terrainBasin(label, lateral, radial, y, radii) {
   shape Superellipsoid $"{label}" {
-    blend: Subtraction
-    exponent: 2
     material: 0
     position: sectorPoint([lateral, y, radial])
     scale: radii
+    exponent: 2
+    blend: Subtraction
   }
 }
 
@@ -75,12 +75,12 @@ template terrainBasin(label, lateral, radial, y, radii) {
 // { label, position, half, rotation, rounding, material }, the same row `terrainCarveMask` reads for its region.
 template terrainCut(cut) {
   shape Box $"{cut.label}" {
-    blend: Subtraction
     material: cut.material
-    rounding: cut.rounding
     position: sectorPoint(cut.position)
-    scale: cut.half
     rotation: sectorTurn(cut.rotation)
+    scale: cut.half
+    rounding: cut.rounding
+    blend: Subtraction
   }
 }
 
@@ -89,11 +89,11 @@ template terrainCut(cut) {
 // contact keeps colliding each mass whole, and nothing stands under the floor.
 template terrainFloorCut(top, below = 10, reach = 2000) {
   shape Box "floor-cut" {
-    blend: Intersection
     detail: true
     material: 0
     position [0, ((top - below) / 2), 0]
     scale [reach, ((top + below) / 2), reach]
+    blend: Intersection
   }
 }
 
@@ -299,11 +299,11 @@ template terrainCrater(crater, body, material = 0) {
     scale [reach, half, reach]
   }
   shape Sphere $"{crater.label}-bowl" {
-    blend: SmoothSubtraction
-    smooth: minimum(0.5, (crater.radius * 0.04))
     material: paint
     position: (n * bowlHeight)
     scale [bowlRadius, bowlRadius, bowlRadius]
+    blend: SmoothSubtraction
+    smooth: minimum(0.5, (crater.radius * 0.04))
   }
   if crater.peak > 0 {
     // A cone whose apex stands `peak` of the depth over the floor, its foot as far below it: its slope is the apex's

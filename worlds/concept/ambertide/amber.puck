@@ -58,13 +58,13 @@ template tideAmberCrystal(name, at, radius, height, yaw, lean, material) {
   let foot = at - (along * (height / 6))
   shape Prism $"{name}" {
     material: material
+    position: (foot + (along * (shaft / 2)))
+    rotation: turn
+    scale [radius, radius, shaft / 2]
     profile {
       kind: "Polygon"
       sides: 6
     }
-    position: (foot + (along * (shaft / 2)))
-    rotation: turn
-    scale [radius, radius, shaft / 2]
   }
   // The point: a cone, which runs along its own Y, on the shaft's end.
   shape Cone $"{name}-point" {
