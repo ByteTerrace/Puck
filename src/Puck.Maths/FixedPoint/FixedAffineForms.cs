@@ -83,6 +83,30 @@ public static class FixedAffineForms {
     /// <param name="z">The third component.</param>
     /// <returns>The vector.</returns>
     public static FixedAffineForm3 Vec3(FixedAffineForm x, FixedAffineForm y, FixedAffineForm z) => new(X: x, Y: y, Z: z);
+    /// <summary>Returns the component at an axis, exactly, as <see cref="FixedVector3"/>'s indexer reads it.</summary>
+    /// <param name="a">The vector.</param>
+    /// <param name="axis">The axis: 0 for X, 1 for Y, 2 for Z.</param>
+    /// <returns>The component.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="axis"/> is past Z.</exception>
+    public static FixedAffineForm Component(FixedAffineForm3 a, uint axis) => axis switch {
+        0u => a.X,
+        1u => a.Y,
+        2u => a.Z,
+        _ => throw new ArgumentOutOfRangeException(paramName: nameof(axis)),
+    };
+    /// <summary>Returns the vector with the component at an axis replaced, exactly, as <see cref="FixedVector3.With"/>
+    /// replaces it.</summary>
+    /// <param name="a">The vector.</param>
+    /// <param name="axis">The axis: 0 for X, 1 for Y, 2 for Z.</param>
+    /// <param name="value">The component's new form.</param>
+    /// <returns>The vector.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="axis"/> is past Z.</exception>
+    public static FixedAffineForm3 WithComponent(FixedAffineForm3 a, uint axis, FixedAffineForm value) => axis switch {
+        0u => (a with { X = value }),
+        1u => (a with { Y = value }),
+        2u => (a with { Z = value }),
+        _ => throw new ArgumentOutOfRangeException(paramName: nameof(axis)),
+    };
 
     // === Sums ===========================================================================================================
 

@@ -65,6 +65,9 @@ public sealed class SdfFieldCatalogueGenerator : IIncrementalGenerator {
         // A facet whose action enum carries a Formula member (the C# point reader) says whether the generated formula
         // or a hand-written escape answers; it must agree with the entry's Formula.
         (bool Formula, Location Location)? reader = null;
+        // A facet whose action enum carries a Lowered member (a box rule) says the formula's interval lowering answers,
+        // which the formula must then have (UnloweredRule).
+        Location? lowered = null;
 
         foreach (var member in entryContract.GetMembers()) {
             if (member is not IPropertySymbol property) { continue; }
@@ -97,6 +100,10 @@ public sealed class SdfFieldCatalogueGenerator : IIncrementalGenerator {
             if (property.Type.TypeKind == TypeKind.Enum && property.Type.GetMembers("Formula").OfType<IFieldSymbol>().FirstOrDefault() is { HasConstantValue: true } formulaMember) {
                 reader = (value.HasValue && Equals(value.Value, formulaMember.ConstantValue), syntax.Identifier.GetLocation());
             }
+            if (value.HasValue && property.Type.TypeKind == TypeKind.Enum && property.Type.GetMembers("Lowered").OfType<IFieldSymbol>().FirstOrDefault() is { HasConstantValue: true } loweredMember &&
+                Equals(value.Value, loweredMember.ConstantValue)) {
+                lowered = syntax.Identifier.GetLocation();
+            }
         }
         var readerMismatch = reader is { } declared && declared.Formula != formulas.Any(static use => use.Property == "Formula") ? declared.Location : null;
 
@@ -113,7 +120,8 @@ public sealed class SdfFieldCatalogueGenerator : IIncrementalGenerator {
             shaders.ToImmutable(),
             formulas.ToImmutable(),
             invalidFormula,
-            readerMismatch
+            readerMismatch,
+            lowered
         );
     }
 
@@ -170,6 +178,14 @@ public sealed class SdfFieldCatalogueGenerator : IIncrementalGenerator {
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true
     );
+    private static readonly DiagnosticDescriptor UnloweredRule = new(
+        id: "PUCKFIELD006",
+        title: "A lowered interval rule must lower to intervals",
+        messageFormat: "Entry '{0}' declares its box rule Lowered, but it names no formula the interval reader lowers, so its box bounds would be unbounded; keep a hand-written rule",
+        category: "Puck.Field",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
 
     private static void Emit(SourceProductionContext context, ImmutableArray<Entry> entries) {
         foreach (var group in entries.GroupBy(static entry => entry.Catalogue)) {
@@ -183,6 +199,11 @@ public sealed class SdfFieldCatalogueGenerator : IIncrementalGenerator {
                 }
                 if (entry.ReaderMismatch is { } reader) {
                     context.ReportDiagnostic(Diagnostic.Create(ReaderMismatch, reader));
+                }
+                // A lowered box rule with no formula at all; one whose formula does not lower is refused with the
+                // formulas' interval overloads (EmitFormulaEvaluator).
+                if ((entry.Lowered is { } lowered) && !entry.Formulas.Any(static use => use.Property == "Formula")) {
+                    context.ReportDiagnostic(Diagnostic.Create(UnloweredRule, lowered, entry.Name));
                 }
             }
 
@@ -267,7 +288,7 @@ public sealed class SdfFieldCatalogueGenerator : IIncrementalGenerator {
 
         Entry EntryOf(SdfBlendCell cell) => new(
             catalogue, cell.Name, cell.Id, "SdfBlendOp", true, "", "", ImmutableArray<Facet>.Empty, ImmutableArray<string>.Empty,
-            ImmutableArray<FormulaUse>.Empty, null, null
+            ImmutableArray<FormulaUse>.Empty, null, null, null
         );
         var formulas = cells.SelectMany(cell => new[] { (EntryOf(cell), "Formula", cell.Formula), (EntryOf(cell), "Winner", cell.Winner) }
             .Concat(cell.Operand is { } operand ? [(EntryOf(cell), "Operand", operand)] : [])).ToArray();
@@ -413,30 +434,53 @@ public sealed class SdfFieldCatalogueGenerator : IIncrementalGenerator {
         }
         source.Append(affines);
 
-        // The box walk's interval side of the blends: every cell's formula over intervals (SdfFormula's interval
-        // lowering), which the walk intersects with a monotone profile's corners, and a pop's operand over its lanes'
-        // enclosures. A cell the lowering cannot reach is refused at build time: its bounds would be unbounded.
-        if (discriminator == "SdfBlendOp") {
-            var intervals = SdfFormula.EmitAllFixedInterval(out var intervalCovered, formulas.Select(static item => item.Formula).Distinct().ToArray());
-
-            source.AppendLine("    private static FixedInterval BlendShapeInterval(FixedInterval current, FixedInterval candidate, uint blend, FixedInterval smoothRadius, FixedInterval operand) => ((SdfBlendOp)blend) switch {");
-            foreach (var (entry, _, formula) in formulas.Where(static item => item.Property == "Formula")) {
-                if (intervalCovered.Contains(formula)) {
-                    source.AppendLine($"        SdfBlendOp.{entry.Name} => {formula.Dispatch(shader: false)},");
-                } else {
-                    context.ReportDiagnostic(Diagnostic.Create(UnboundedBlend, Location.None, entry.Name));
-                }
+        // The box walk's interval side: every formula over intervals (SdfFormula's interval lowering), and a dispatch over
+        // the entries that have one, each lane its enclosure. A blend's cell, which the walk intersects with a monotone
+        // profile's corners, and a pop's operand; a shape's field; an op's point map and field edit. A blend cell the
+        // lowering cannot reach is refused at build time, since its bounds would be unbounded; a shape or an op without
+        // one answers the unbounded interval here, and the box walk keeps its own rule for it.
+        var intervals = SdfFormula.EmitAllFixedInterval(out var intervalCovered, formulas.Select(static item => item.Formula).Distinct().ToArray());
+        foreach (var (entry, _, formula) in formulas.Where(static item => item.Property == "Formula")) {
+            if ((entry.Lowered is { } lowered) && !intervalCovered.Contains(formula)) {
+                context.ReportDiagnostic(Diagnostic.Create(UnloweredRule, lowered, entry.Name));
             }
-            source.AppendLine("        _ => FixedInterval.Entire,");
-            source.AppendLine("    };");
-            source.AppendLine("    private static FixedInterval PopOperandInterval(in CompiledInstruction instruction) => ((SdfBlendOp)instruction.Blend) switch {");
-            foreach (var (entry, _, formula) in formulas.Where(item => item.Property == "Operand" && intervalCovered.Contains(item.Formula))) {
-                source.AppendLine($"        SdfBlendOp.{entry.Name} => {formula.DispatchInterval()},");
-            }
-            source.AppendLine("        _ => instruction.Bounds1Z,");
-            source.AppendLine("    };");
-            source.Append(intervals);
         }
+        void IntervalSwitch(string signature, string subject, string fallback, Func<SdfFormula, bool> admits) {
+            source.AppendLine($"    private static {signature} => {subject} switch {{");
+            foreach (var (entry, _, formula) in formulas.Where(item => item.Property == "Formula" && intervalCovered.Contains(item.Formula) && admits(item.Formula))) {
+                source.AppendLine($"        {discriminator}.{entry.Name} => {formula.DispatchInterval()},");
+            }
+            source.AppendLine($"        _ => {fallback},");
+            source.AppendLine("    };");
+        }
+        switch (discriminator) {
+            case "SdfShapeType":
+                IntervalSwitch("FixedInterval EvaluateShapeInterval(in CompiledInstruction instruction, IntervalVector3 p)", "((SdfShapeType)instruction.Shape)", "FixedInterval.Entire", static _ => true);
+                break;
+            case "SdfBlendOp":
+                source.AppendLine("    private static FixedInterval BlendShapeInterval(FixedInterval current, FixedInterval candidate, uint blend, FixedInterval smoothRadius, FixedInterval operand) => ((SdfBlendOp)blend) switch {");
+                foreach (var (entry, _, formula) in formulas.Where(static item => item.Property == "Formula")) {
+                    if (intervalCovered.Contains(formula)) {
+                        source.AppendLine($"        SdfBlendOp.{entry.Name} => {formula.Dispatch(shader: false)},");
+                    } else {
+                        context.ReportDiagnostic(Diagnostic.Create(UnboundedBlend, Location.None, entry.Name));
+                    }
+                }
+                source.AppendLine("        _ => FixedInterval.Entire,");
+                source.AppendLine("    };");
+                source.AppendLine("    private static FixedInterval PopOperandInterval(in CompiledInstruction instruction) => ((SdfBlendOp)instruction.Blend) switch {");
+                foreach (var (entry, _, formula) in formulas.Where(item => item.Property == "Operand" && intervalCovered.Contains(item.Formula))) {
+                    source.AppendLine($"        SdfBlendOp.{entry.Name} => {formula.DispatchInterval()},");
+                }
+                source.AppendLine("        _ => instruction.Bounds1Z,");
+                source.AppendLine("    };");
+                break;
+            case "SdfOp":
+                IntervalSwitch("IntervalVector3 MapPointInterval(in CompiledInstruction instruction, IntervalVector3 p)", "instruction.Op", "IntervalEntirePoint", MapsPoint);
+                IntervalSwitch("FixedInterval EditFieldInterval(in CompiledInstruction instruction, IntervalVector3 p, FixedInterval distance)", "instruction.Op", "FixedInterval.Entire", EditsField);
+                break;
+        }
+        source.Append(intervals);
         source.AppendLine("}");
         context.AddSource(catalogue + ".Formulas.g.cs", source.ToString());
     }
@@ -447,7 +491,7 @@ public sealed class SdfFieldCatalogueGenerator : IIncrementalGenerator {
     private sealed record Entry(
         string Catalogue, string Name, int Id, string Discriminator, bool Unsigned, string CatalogueDocumentation,
         string Documentation, ImmutableArray<Facet> Facets, ImmutableArray<string> Shaders, ImmutableArray<FormulaUse> Formulas, Location? InvalidFormula,
-        Location? ReaderMismatch
+        Location? ReaderMismatch, Location? Lowered
     );
     private sealed record Facet(string Name, string Type, string? Constant, Location Location);
     // An entry's property that names a shared formula, and the SdfFieldFormulas field it names.

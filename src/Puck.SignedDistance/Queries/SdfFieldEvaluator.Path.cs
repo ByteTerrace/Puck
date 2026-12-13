@@ -215,6 +215,7 @@ public sealed partial class SdfFieldEvaluator {
             distance2D = Join(joined: distance2D, next: Polygon2DBounds(edges: new PathEdges(edges: edges), p: profile));
         }
 
-        return ExtrudeChamfer2DBounds(c: Point(value: FixedQ4816.Zero), distance2D: (distance2D!.Value + TableReach(inexact: instruction.TableInexact)), halfDepth: instruction.Bounds0W, sqrtHalf: Point(value: SqrtHalf), z: p.Z);
+        // The extrusion is the lift formula's own (sdfExtrudeChamfer2D, lowered to intervals), with no cap bevel.
+        return SdfExtrudeChamfer2D(c: Point(value: FixedQ4816.Zero), d: (distance2D!.Value + TableReach(inexact: instruction.TableInexact)), h: instruction.Bounds0W, pz: p.Z);
     }
 }

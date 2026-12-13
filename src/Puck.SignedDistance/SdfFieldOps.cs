@@ -538,7 +538,7 @@ public static partial class SdfFieldOps {
         public override bool PartDomain => false;
         public override SdfPointAction Point => SdfPointAction.Fold;
         public override SdfIntervalAction Interval => SdfIntervalAction.Fold;
-        public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.Repeat;
+        public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.Lowered;
         public override SdfIntervalFieldEditAction IntervalFieldEdit => SdfIntervalFieldEditAction.Unsupported;
         public override SdfRenderWarpAction RenderWarp => SdfRenderWarpAction.Unsupported;
         public override SdfRenderWarpBoundsAction RenderWarpBounds => SdfRenderWarpBoundsAction.Unbounded;
@@ -583,7 +583,7 @@ public static partial class SdfFieldOps {
         public override bool PartDomain => false;
         public override SdfPointAction Point => SdfPointAction.Fold;
         public override SdfIntervalAction Interval => SdfIntervalAction.Fold;
-        public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.RepeatLimited;
+        public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.Lowered;
         public override SdfIntervalFieldEditAction IntervalFieldEdit => SdfIntervalFieldEditAction.Unsupported;
         public override SdfRenderWarpAction RenderWarp => SdfRenderWarpAction.Unsupported;
         public override SdfRenderWarpBoundsAction RenderWarpBounds => SdfRenderWarpBoundsAction.Unbounded;
@@ -625,7 +625,7 @@ public static partial class SdfFieldOps {
         public override SdfPointAction Point => SdfPointAction.EditField;
         public override SdfIntervalAction Interval => SdfIntervalAction.EditField;
         public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.Unsupported;
-        public override SdfIntervalFieldEditAction IntervalFieldEdit => SdfIntervalFieldEditAction.Onion;
+        public override SdfIntervalFieldEditAction IntervalFieldEdit => SdfIntervalFieldEditAction.Lowered;
         public override SdfRenderWarpAction RenderWarp => SdfRenderWarpAction.Unsupported;
         public override SdfRenderWarpBoundsAction RenderWarpBounds => SdfRenderWarpBoundsAction.Unbounded;
         public override SdfFieldStructureAction FieldStructure => SdfFieldStructureAction.Other;
@@ -666,7 +666,7 @@ public static partial class SdfFieldOps {
         public override SdfPointAction Point => SdfPointAction.EditField;
         public override SdfIntervalAction Interval => SdfIntervalAction.EditField;
         public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.Unsupported;
-        public override SdfIntervalFieldEditAction IntervalFieldEdit => SdfIntervalFieldEditAction.Dilate;
+        public override SdfIntervalFieldEditAction IntervalFieldEdit => SdfIntervalFieldEditAction.Lowered;
         public override SdfRenderWarpAction RenderWarp => SdfRenderWarpAction.Unsupported;
         public override SdfRenderWarpBoundsAction RenderWarpBounds => SdfRenderWarpBoundsAction.Unbounded;
         public override SdfFieldStructureAction FieldStructure => SdfFieldStructureAction.Other;
@@ -1178,7 +1178,7 @@ public static partial class SdfFieldOps {
         public override bool PartDomain => false;
         public override SdfPointAction Point => SdfPointAction.Fold;
         public override SdfIntervalAction Interval => SdfIntervalAction.Fold;
-        public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.SymmetryPlane;
+        public override SdfIntervalFoldAction IntervalFold => SdfIntervalFoldAction.Lowered;
         public override SdfIntervalFieldEditAction IntervalFieldEdit => SdfIntervalFieldEditAction.Unsupported;
         public override SdfRenderWarpAction RenderWarp => SdfRenderWarpAction.Unsupported;
         public override SdfRenderWarpBoundsAction RenderWarpBounds => SdfRenderWarpBoundsAction.Unbounded;
