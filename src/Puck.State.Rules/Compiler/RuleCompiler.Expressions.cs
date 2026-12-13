@@ -248,48 +248,92 @@ public static partial class RuleCompiler {
     // selected by the closure can read state or answer a fault or absence. The same walk lowers an operand whose addresses
     // a program computes: the tokens of each such program stand in front of the operand's own token, so the program
     // that reads the operand evaluates its addresses on its own stack, and a skipped operand evaluates none of them.
+    //
+    // A value's lowered tokens are contiguous in postfix order, and the operands of one operation are the last values
+    // lowered before it, side by side: the walk keeps one output program and the start of each value still on the stack.
+    // An eager operation's operands are already its value's prefix, so it appends its feeds and itself; a deferred one
+    // interns the operands it defers from the output's tail (its body, its alternative, then an And's or Or's truth
+    // operand, as they always were interned) and cuts them off before appending what stays inline. The output and the
+    // starts are the thread's scratch, so lowering a program allocates its result alone.
     private static CompiledExpressionToken[] ShortCircuit(CompiledExpressionToken[] tokens, RuleCompileContext context, CellKind kind) {
-        if (!tokens.Any(predicate: static token => (Deferred(operation: token.Operation) || ((token.Operand is { } operand) && (RuleExpressions.FeedCount(operand: operand) > 0))))) { return tokens; }
-        var stack = new Stack<List<CompiledExpressionToken>>();
+        if (!Defers(tokens: tokens)) { return tokens; }
+        var output = (ShortCircuitOutput ??= []);
+        var starts = ShortCircuitStarts;
+        var depth = 0;
+
+        if ((starts is null) || (starts.Length < tokens.Length)) {
+            ShortCircuitStarts = starts = new int[Puck.Abstractions.Memory.ArrayCapacity.Grown(current: (starts?.Length ?? 0), required: tokens.Length)];
+        }
         var foldBodies = context.LexicalBinding?.InCallScope == true;
 
-        foreach (var token in tokens) {
-            var arity = (token.Call?.Arity ?? ExpressionOperators.Arity(operation: token.Operation));
-            var operands = new List<CompiledExpressionToken>[arity];
+        output.Clear();
+        try {
+            foreach (var token in tokens) {
+                var arity = (token.Call?.Arity ?? ExpressionOperators.Arity(operation: token.Operation));
+                var first = (depth - arity);
 
-            for (var index = (arity - 1); (index >= 0); index--) { operands[index] = stack.Pop(); }
-            var result = ((arity == 0) ? [] : operands[0]);
+                if (first < 0) { throw new InvalidOperationException(message: "A compiled program consumes more values than precede the token."); }
 
-            if (Deferred(operation: token.Operation)) {
-                var firstBody = ((token.Operation == ExpressionOp.Not) ? 0 : 1);
-                var bodyKind = token.CarrierKind ?? kind;
-                var call = CallBody(name: token.Operation.ToString(), arity: firstBody,
-                    body: InternBody(operands[firstBody], bodyKind),
-                    alternative: arity == 3 ? InternBody(operands[2], bodyKind) : null);
+                var start = ((arity == 0) ? output.Count : starts[first]);
 
-                if (firstBody == 0) {
-                    result = [];
-                } else if (token.Operation is ExpressionOp.And or ExpressionOp.Or) {
-                    result = [new CompiledExpressionToken(ExpressionOp.Not,
-                        Call: CallBody(name: "truth", arity: 0, body: InternBody(result, CellKind.Int))),
-                        new CompiledExpressionToken(ExpressionOp.Not)];
+                if (Deferred(operation: token.Operation)) {
+                    var firstBody = ((token.Operation == ExpressionOp.Not) ? 0 : 1);
+                    var bodyKind = token.CarrierKind ?? kind;
+                    var bodyStart = starts[(first + firstBody)];
+                    var bodyEnd = (((firstBody + 1) < arity) ? starts[(first + firstBody + 1)] : output.Count);
+                    var body = InternBody(start: bodyStart, end: bodyEnd, result: bodyKind);
+                    var alternative = ((arity == 3) ? InternBody(start: starts[(first + 2)], end: output.Count, result: bodyKind) : null);
+                    var call = CallBody(name: token.Operation.ToString(), arity: firstBody, body: body, alternative: alternative);
+
+                    if (firstBody == 0) {
+                        Cut(start: start);
+                    } else if (token.Operation is ExpressionOp.And or ExpressionOp.Or) {
+                        var truth = CallBody(name: "truth", arity: 0, body: InternBody(start: start, end: bodyStart, result: CellKind.Int));
+
+                        Cut(start: start);
+                        output.Add(item: new CompiledExpressionToken(ExpressionOp.Not, Call: truth));
+                        output.Add(item: new CompiledExpressionToken(ExpressionOp.Not));
+                    } else {
+                        Cut(start: bodyStart);
+                    }
+                    output.Add(item: token with { Call = call });
+                } else {
+                    if (token.Operand is { } leaf) { RuleExpressions.AppendFeeds(into: output, operand: leaf); }
+                    output.Add(item: token);
                 }
-                result.Add(item: token with { Call = call });
-            } else {
-                for (var index = 1; (index < arity); index++) { result.AddRange(collection: operands[index]); }
-                if (token.Operand is { } leaf) { RuleExpressions.AppendFeeds(into: result, operand: leaf); }
-                result.Add(item: token);
+                starts[first] = start;
+                depth = (first + 1);
             }
-            stack.Push(item: result);
-        }
-        return stack.Pop().ToArray();
+            if (depth == 0) { throw new InvalidOperationException(message: "A compiled program leaves no value."); }
 
-        CompiledProgram InternBody(List<CompiledExpressionToken> body, CellKind result) => context.Programs.Intern(
-            foldBodies ? FoldConstants(body.ToArray(), kind) : System.Runtime.InteropServices.CollectionsMarshal.AsSpan(body), kind, result);
+            return System.Runtime.InteropServices.CollectionsMarshal.AsSpan(output)[starts[(depth - 1)]..].ToArray();
+        } finally {
+            output.Clear();
+        }
+
+        void Cut(int start) => output.RemoveRange(index: start, count: (output.Count - start));
+
+        CompiledProgram InternBody(int start, int end, CellKind result) {
+            var body = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(output)[start..end];
+
+            return context.Programs.Intern(foldBodies ? FoldConstants(body.ToArray(), kind) : body, kind, result);
+        }
 
         static CompiledSubprogram CallBody(string name, int arity, CompiledProgram body, CompiledProgram? alternative = null) => new(
             Name: name, Arity: arity, Body: body, Steps: Math.Max(RuleWorkBudget.Steps(tokens: body), RuleWorkBudget.Steps(tokens: alternative)), Alternative: alternative);
     }
+    // Whether a program holds anything ShortCircuit lowers: a deferred operation, or an operand a program feeds.
+    private static bool Defers(CompiledExpressionToken[] tokens) {
+        foreach (var token in tokens) {
+            if (Deferred(operation: token.Operation) || ((token.Operand is { } operand) && (RuleExpressions.FeedCount(operand: operand) > 0))) {
+                return true;
+            }
+        }
+        return false;
+    }
+    // ShortCircuit's output program and value starts, kept by each compiling thread; never held across a call.
+    [ThreadStatic] private static List<CompiledExpressionToken>? ShortCircuitOutput;
+    [ThreadStatic] private static int[]? ShortCircuitStarts;
 
     /// <summary>Compiles a postfix expression program into its evaluated token program, proving it with a typed
     /// stack: every slot's kind is known at compile time, so an Int comparison result can feed a select inside a
@@ -976,8 +1020,13 @@ public static partial class RuleCompiler {
                 throw Malformed(detail: $"instruction '{operation}' underflows the postfix stack");
             }
         }
+        // The refusal's context names the instruction, so it is spelled only for a slot that refuses: every operand of
+        // every instruction passes this check.
         void RequireKind(ExpressionOp operation, int slot, CellKind required) {
-            if (ImplicitConversion(kinds[slot], required, ruleName, $"{verb} instruction '{operation}'") is { } conversion) {
+            if (!TryImplicitConversion(actual: kinds[slot], conversion: out var widening, required: required)) {
+                throw ConversionRefusal(actual: kinds[slot], required: required, ruleName: ruleName, verb: $"{verb} instruction '{operation}'");
+            }
+            if (widening is { } conversion) {
                 if (required == CellKind.Fixed) { RequireFixed(producedAt[slot]); }
                 promotions[producedAt[slot]] = (conversion, kinds[slot]);
                 kinds[slot] = required;
