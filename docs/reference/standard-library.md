@@ -2665,6 +2665,23 @@ Values: `noAction`, `notFlying`.
 
 Values: `playerSplits`.
 
+## polyhedra.puck
+
+| Declaration | What it does |
+|---|---|
+| `polyhedronDie(id, solid, radius = 0.045, rounding = 0.0025, color = "#E6DEC8", roughness = 0.25, specular = 0.4, rest = 1, rotation = [0, 0, 0, 1])` | A single polyhedral die prototype 'id' of solid 'solid', circumscribed within 'radius' metres with edge rounding 'rounding', in 'color'. |
+| `dieD4(id, radius = 0.045, rounding = 0.0025, color = "#D64545", roughness = 0.25, specular = 0.4)` | A 4-sided tetrahedral die ('Tetrahedron'), resting around its 'radius' circumsphere. |
+| `dieD6(id, radius = 0.035, rounding = 0.003, color = "#E6DEC8", roughness = 0.25, specular = 0.4)` | A 6-sided cubic die ('Cube'), circumscribed within 'radius' metres. |
+| `dieD8(id, radius = 0.045, rounding = 0.0025, color = "#3B7DD8", roughness = 0.25, specular = 0.4)` | An 8-sided octahedral die ('Octahedron'), circumscribed within 'radius' metres. |
+| `dieD12(id, radius = 0.048, rounding = 0.002, color = "#4A9E5C", roughness = 0.25, specular = 0.4)` | A 12-sided dodecahedral die ('Dodecahedron'), circumscribed within 'radius' metres. |
+| `dieD20(id, radius = 0.05, rounding = 0.002, color = "#8E4EC6", roughness = 0.25, specular = 0.4)` | A 20-sided icosahedral die ('Icosahedron'), circumscribed within 'radius' metres. |
+| `octahedronGem(id, radius = 0.08, color = "#2AD4FF", roughness = 0.06, specular = 0.9, emissive = 0.12)` | An uncut natural octahedral crystal ('Octahedron') of circumradius 'radius'. |
+| `emeraldCutGem(id, radius = 0.08, color = "#22C56A", roughness = 0.05, specular = 0.92, emissive = 0.1)` | A step-cut emerald gem: a 'TruncatedCube' intersected by horizontal table and culet planes plus front/back girdle planes for an elongated rectangular silhouette. |
+| `roseCutGem(id, radius = 0.08, color = "#E83E6B", roughness = 0.05, specular = 0.92, emissive = 0.12)` | A domed rose-cut cabochon gem: a 'Dodecahedron' dome intersected at a flat base plane. |
+| `brilliantGem(id, radius = 0.08, color = "#BCEEFF", roughness = 0.04, specular = 0.95, emissive = 0.15)` | A faceted brilliant-cut gem: an 'Icosidodecahedron' girdle and crown joined to an 'Octahedron' pavilion, clipped cleanly to a flat top table facet. |
+
+Values: `polyhedraRest`, `polyhedraFaceDown`.
+
 ## portal.puck
 
 | Declaration | What it does |

@@ -3,8 +3,22 @@
 // Every template emits a uniform-scaled `puck.creation.v2` prototype whose geometry is exact in both render and
 // contact.
 
+// Each regular solid's inradius as a share of its circumradius: how far below its centre the face it lies on stands.
+let polyhedraRest = {
+  tetrahedron: 0.333333
+  cube: 0.57735
+  octahedron: 0.57735
+  dodecahedron: 0.794654
+  icosahedron: 0.794654
+}
+// The turns that lay a face of a canonical solid flat on the ground: `diagonal` turns the face whose normal is
+// (-1, -1, -1) onto -y (the tetrahedron's, the octahedron's and the icosahedron's), `dodecahedron` its face (0, -φ, -1).
+let polyhedraFaceDown = { diagonal [-0.325058, 0, 0.325058, 0.888074], dodecahedron [-0.273267, 0, 0, 0.961938] }
+
 // A single polyhedral die prototype `id` of solid `solid`, circumscribed within `radius` metres with edge rounding
-// `rounding`, in `color`.
+// `rounding`, in `color`. It stands `rest` radii above the ground (its inradius, the distance to the face it lies on),
+// turned by `rotation` so that face points down; the d4 to d20 templates pass both. The defaults stand any other solid
+// on its circumsphere, clear of the ground.
 template polyhedronDie(
   id,
   solid,
@@ -12,7 +26,9 @@ template polyhedronDie(
   rounding = 0.0025,
   color = "#E6DEC8",
   roughness = 0.25,
-  specular = 0.4
+  specular = 0.4,
+  rest = 1,
+  rotation = [0, 0, 0, 1]
 ) {
   prototype id {
     document {
@@ -21,7 +37,8 @@ template polyhedronDie(
       palette [{ color: color, roughness: roughness, specular: specular }]
       shape Polyhedron "body" {
         material: 0
-        position [0, radius, 0]
+        position [0, radius * rest, 0]
+        rotation: rotation
         scale [radius, radius, radius]
         polyhedron: solid
         rounding: rounding
@@ -31,74 +48,81 @@ template polyhedronDie(
 }
 
 // A 4-sided tetrahedral die (`Tetrahedron`), resting around its `radius` circumsphere.
-template dieD4(
-  id,
-  radius = 0.045,
-  rounding = 0.0025,
-  color = "#D64545",
-  roughness = 0.25,
-  specular = 0.4
-) {
-  polyhedronDie(id: id, solid: Tetrahedron, radius: radius, rounding: rounding, color: color, roughness: roughness, specular: specular)
+template dieD4(id, radius = 0.045, rounding = 0.0025, color = "#D64545", roughness = 0.25, specular = 0.4) {
+  polyhedronDie(
+    id: id,
+    solid: Tetrahedron,
+    radius: radius,
+    rounding: rounding,
+    color: color,
+    roughness: roughness,
+    specular: specular,
+    rest: polyhedraRest.tetrahedron,
+    rotation: polyhedraFaceDown.diagonal
+  )
 }
 
 // A 6-sided cubic die (`Cube`), circumscribed within `radius` metres.
-template dieD6(
-  id,
-  radius = 0.035,
-  rounding = 0.003,
-  color = "#E6DEC8",
-  roughness = 0.25,
-  specular = 0.4
-) {
-  polyhedronDie(id: id, solid: Cube, radius: radius, rounding: rounding, color: color, roughness: roughness, specular: specular)
+template dieD6(id, radius = 0.035, rounding = 0.003, color = "#E6DEC8", roughness = 0.25, specular = 0.4) {
+  polyhedronDie(
+    id: id,
+    solid: Cube,
+    radius: radius,
+    rounding: rounding,
+    color: color,
+    roughness: roughness,
+    specular: specular,
+    rest: polyhedraRest.cube
+  )
 }
 
 // An 8-sided octahedral die (`Octahedron`), circumscribed within `radius` metres.
-template dieD8(
-  id,
-  radius = 0.045,
-  rounding = 0.0025,
-  color = "#3B7DD8",
-  roughness = 0.25,
-  specular = 0.4
-) {
-  polyhedronDie(id: id, solid: Octahedron, radius: radius, rounding: rounding, color: color, roughness: roughness, specular: specular)
+template dieD8(id, radius = 0.045, rounding = 0.0025, color = "#3B7DD8", roughness = 0.25, specular = 0.4) {
+  polyhedronDie(
+    id: id,
+    solid: Octahedron,
+    radius: radius,
+    rounding: rounding,
+    color: color,
+    roughness: roughness,
+    specular: specular,
+    rest: polyhedraRest.octahedron,
+    rotation: polyhedraFaceDown.diagonal
+  )
 }
 
 // A 12-sided dodecahedral die (`Dodecahedron`), circumscribed within `radius` metres.
-template dieD12(
-  id,
-  radius = 0.048,
-  rounding = 0.002,
-  color = "#4A9E5C",
-  roughness = 0.25,
-  specular = 0.4
-) {
-  polyhedronDie(id: id, solid: Dodecahedron, radius: radius, rounding: rounding, color: color, roughness: roughness, specular: specular)
+template dieD12(id, radius = 0.048, rounding = 0.002, color = "#4A9E5C", roughness = 0.25, specular = 0.4) {
+  polyhedronDie(
+    id: id,
+    solid: Dodecahedron,
+    radius: radius,
+    rounding: rounding,
+    color: color,
+    roughness: roughness,
+    specular: specular,
+    rest: polyhedraRest.dodecahedron,
+    rotation: polyhedraFaceDown.dodecahedron
+  )
 }
 
 // A 20-sided icosahedral die (`Icosahedron`), circumscribed within `radius` metres.
-template dieD20(
-  id,
-  radius = 0.05,
-  rounding = 0.002,
-  color = "#8E4EC6",
-  roughness = 0.25,
-  specular = 0.4
-) {
-  polyhedronDie(id: id, solid: Icosahedron, radius: radius, rounding: rounding, color: color, roughness: roughness, specular: specular)
+template dieD20(id, radius = 0.05, rounding = 0.002, color = "#8E4EC6", roughness = 0.25, specular = 0.4) {
+  polyhedronDie(
+    id: id,
+    solid: Icosahedron,
+    radius: radius,
+    rounding: rounding,
+    color: color,
+    roughness: roughness,
+    specular: specular,
+    rest: polyhedraRest.icosahedron,
+    rotation: polyhedraFaceDown.diagonal
+  )
 }
 
 // An uncut natural octahedral crystal (`Octahedron`) of circumradius `radius`.
-template octahedronGem(
-  id,
-  radius = 0.08,
-  color = "#2AD4FF",
-  roughness = 0.06,
-  specular = 0.9,
-  emissive = 0.12
-) {
+template octahedronGem(id, radius = 0.08, color = "#2AD4FF", roughness = 0.06, specular = 0.9, emissive = 0.12) {
   prototype id {
     document {
       name: id
@@ -117,14 +141,7 @@ template octahedronGem(
 
 // A step-cut emerald gem: a `TruncatedCube` intersected by horizontal table and culet planes plus front/back girdle
 // planes for an elongated rectangular silhouette.
-template emeraldCutGem(
-  id,
-  radius = 0.08,
-  color = "#22C56A",
-  roughness = 0.05,
-  specular = 0.92,
-  emissive = 0.1
-) {
+template emeraldCutGem(id, radius = 0.08, color = "#22C56A", roughness = 0.05, specular = 0.92, emissive = 0.1) {
   prototype id {
     document {
       name: id
@@ -165,14 +182,7 @@ template emeraldCutGem(
 }
 
 // A domed rose-cut cabochon gem: a `Dodecahedron` dome intersected at a flat base plane.
-template roseCutGem(
-  id,
-  radius = 0.08,
-  color = "#E83E6B",
-  roughness = 0.05,
-  specular = 0.92,
-  emissive = 0.12
-) {
+template roseCutGem(id, radius = 0.08, color = "#E83E6B", roughness = 0.05, specular = 0.92, emissive = 0.12) {
   prototype id {
     document {
       name: id
@@ -197,14 +207,7 @@ template roseCutGem(
 
 // A faceted brilliant-cut gem: an `Icosidodecahedron` girdle and crown joined to an `Octahedron` pavilion,
 // clipped cleanly to a flat top table facet.
-template brilliantGem(
-  id,
-  radius = 0.08,
-  color = "#BCEEFF",
-  roughness = 0.04,
-  specular = 0.95,
-  emissive = 0.15
-) {
+template brilliantGem(id, radius = 0.08, color = "#BCEEFF", roughness = 0.04, specular = 0.95, emissive = 0.15) {
   prototype id {
     document {
       name: id

@@ -1,5 +1,8 @@
+using System.Numerics;
 using System.Text.Json.Nodes;
+using Puck.Maths;
 using Puck.SignedDistance;
+using Puck.SignedDistance.Queries;
 using Puck.World.Transpiler.Validation;
 using Xunit;
 
@@ -86,5 +89,66 @@ public sealed class PolyhedraModuleTests {
         Assert.True(condition: composedOk, userMessage: compilation.Diagnostics.FormatReport(Source));
         Assert.False(condition: compilation.Diagnostics.HasErrors, userMessage: compilation.Diagnostics.FormatReport(Source));
         Assert.NotNull(@object: composedTree);
+    }
+    // A compiled number, whichever numeric kind the document holds it as.
+    private static float Number(JsonNode? node) => float.Parse(provider: System.Globalization.CultureInfo.InvariantCulture, s: node!.ToJsonString());
+    // Each standard die lies on a face: its own field, built from the compiled shape (solid, radius, rounding, position
+    // and rotation), reads zero across the ground under its centre, a flat face's contact, and positive just below it,
+    // so it neither hovers nor sinks nor balances on an edge or a vertex.
+    [Theory]
+    [InlineData("dieD4")]
+    [InlineData("dieD6")]
+    [InlineData("dieD8")]
+    [InlineData("dieD12")]
+    [InlineData("dieD20")]
+    public void AStandardDieLiesOnAFace(string template) {
+        var sourcePath = Path.Combine(path1: WorldsDirectory(), path2: "_synthetic_polyhedra_rest_test.puck");
+        var source = $$"""
+            schema: "puck.world.definition.v1"
+
+            import "standard/polyhedra"
+
+            prototypes {
+              {{template}}(id: "die")
+            }
+            """;
+        var compilation = WorldCompileSession.Shared.Compile(cancellationToken: TestContext.Current.CancellationToken, source: source, sourcePath: sourcePath);
+
+        Assert.False(condition: compilation.Diagnostics.HasErrors, userMessage: compilation.Diagnostics.FormatReport(source));
+
+        var shape = Assert.IsType<JsonObject>(@object: compilation.RequireJson()["prototypes"]![0]!["document"]!["shapes"]![0]);
+        var solid = Enum.Parse<SdfPolyhedron>(value: shape["polyhedron"]!.ToString());
+        var radius = Number(shape["scale"]![0]);
+        var rounding = ((shape["rounding"] is { } rounded) ? Number(rounded) : 0f);
+        var position = new Vector3(x: Number(shape["position"]![0]), y: Number(shape["position"]![1]), z: Number(shape["position"]![2]));
+        var rotation = (shape["rotation"] is JsonArray turn)
+            ? new Quaternion(x: Number(turn[0]), y: Number(turn[1]), z: Number(turn[2]), w: Number(turn[3]))
+            : Quaternion.Identity;
+        var builder = new SdfProgramBuilder();
+        var material = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));
+
+        _ = builder.ResetPoint().Polyhedron(material: material, radius: radius, rounding: rounding, solid: solid);
+
+        var field = new SdfFieldEvaluator(program: builder.Build(), reading: SdfFieldReading.Contact);
+        var unturn = Quaternion.Inverse(value: Quaternion.Normalize(value: rotation));
+
+        float Distance(Vector3 world) {
+            var local = Vector3.Transform(value: (world - position), rotation: unturn);
+
+            Assert.True(condition: field.TryDistance(distance: out var distance, material: out _, position: FixedPosition.FromLocal(local: new FixedVector3(X: FixedQ4816.FromDouble(value: local.X), Y: FixedQ4816.FromDouble(value: local.Y), Z: FixedQ4816.FromDouble(value: local.Z)))));
+            return (float)(double)distance;
+        }
+
+        // A tenth of a millimetre: the stored turn's six places and the fixed-point field, far under a die's size.
+        const float Contact = 0.0001f;
+
+        for (var step = 0; (step <= 8); step++) {
+            var reach = ((step == 0) ? 0f : (0.15f * radius));
+            var angle = ((step * MathF.PI) / 4f);
+            var ground = new Vector3(x: (reach * MathF.Cos(x: angle)), y: 0f, z: (reach * MathF.Sin(x: angle)));
+
+            Assert.InRange(actual: Distance(world: ground), high: Contact, low: -Contact);
+            Assert.True(condition: (Distance(world: (ground - new Vector3(x: 0f, y: 0.0005f, z: 0f))) > 0f), userMessage: $"{template} sinks below the ground at {ground}.");
+        }
     }
 }

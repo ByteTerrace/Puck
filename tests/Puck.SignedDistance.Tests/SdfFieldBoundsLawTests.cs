@@ -21,6 +21,8 @@ public sealed class SdfFieldBoundsLawTests {
     // takes each parameter off the grid as its enclosure, a raw about its float, which a turn's enclosed map carries as a
     // few raws per unit of the point's reach: twice the allowance still fails a rule widened past its step.
     private const long PointBoxWidthRaw = 192L;
+    // How far a folded polyhedron's distance may stand from the unfolded exact one, in raws.
+    private const long FoldExactnessRaw = 8L;
     // A smooth union's bound widens by four rounding allowances of eight raws, so a run of sixteen (SmoothChain) may span
     // that much more.
     private const long ChainPointBoxWidthRaw = (PointBoxWidthRaw + (16L * 4L * 8L));
@@ -97,9 +99,9 @@ public sealed class SdfFieldBoundsLawTests {
     /// octahedral, and icosahedral reflection groups), the folded <see cref="SdfShapeType.Polyhedron"/> evaluation
     /// matches an independent unfolded exact convex-polyhedron distance (max over all unfolded face planes inside, and
     /// exact nearest boundary triangle less rounding outside) at sampled points across every chamber inside and outside.
-    /// <para>Tolerance: <see cref="PointBoxWidthRaw"/> (192 raws, ~0.00293 m), taken directly from the file's
-    /// point-box contract; Q48.16 chamber reflections, icosahedral/face-normal projections, and float32 eroded-vertex
-    /// packing contribute a small bounded number of raws across all reflection rounds.</para>
+    /// <para>Tolerance: <see cref="FoldExactnessRaw"/> (8 raws, ~0.12 mm). The Q48.16 chamber reflections,
+    /// icosahedral and face-normal projections and the float32 eroded-vertex packing reach at most 5 raws over these
+    /// samples; the point-box width keeps its own contract (<see cref="PointBoxWidthRaw"/>).</para>
     /// </summary>
     [MemberData(memberName: nameof(PolyhedronVariants))]
     [Theory]
@@ -219,8 +221,8 @@ public sealed class SdfFieldBoundsLawTests {
             var diffRaw = Math.Abs(value: (foldedContact.Value - expectedRaw));
 
             Assert.True(
-                condition: (diffRaw <= PointBoxWidthRaw),
-                userMessage: $"{solid} (rounding={rounding}) at {fixedPoint}: folded={foldedContact} ({foldedContact.Value}) differs from unfolded exact={exact:0.######} ({expectedRaw}) by {diffRaw} raws (tolerance {PointBoxWidthRaw})."
+                condition: (diffRaw <= FoldExactnessRaw),
+                userMessage: $"{solid} (rounding={rounding}) at {fixedPoint}: folded={foldedContact} ({foldedContact.Value}) differs from unfolded exact={exact:0.######} ({expectedRaw}) by {diffRaw} raws (tolerance {FoldExactnessRaw})."
             );
 
             Assert.True(condition: renderEvaluator.TryDistanceBounds(distance: out var pointBox, lower: pos, upper: pos));
