@@ -235,9 +235,9 @@ public interface IFieldEvaluator {
 }
 ```
 
-`TryFieldGradient` returns the unit direction of steepest distance *increase*—pointing straight outward from the nearest surface—computed via a **six-tap central difference** (`±epsilon` along X, Y, and Z; default `epsilon = 0.01` world units).
+`TryFieldGradient` returns the unit direction of steepest distance *increase*—pointing straight outward from the nearest surface. It first walks the point's tape once in forward mode (`SdfFieldEvaluator.TryGradient`): each formula through its fixed-point dual and each hand-written shape (star, polygon, path, glyph, sampled region) through its own dual (`SdfFieldEvaluator.EscapeDuals.cs`), so a crease answers the face the point reads; a shape reads a four-tap stencil of its own distance only at a point its dual has no derivative at (a star's centre). Where the walk meets an operation it cannot differentiate, the gradient is a **six-tap central difference** of the whole field (`±epsilon` along X, Y, and Z; default `epsilon = 0.01` world units).
 
-Why six taps instead of the classic four-tap tetrahedron stencil? A tetrahedron matches central differences only where a field is locally flat. Along a box edge or smooth-blend seam, a tetrahedron aliases surface curvature into a spurious sideways component, causing contact solvers to turn straight movement into persistent sideways drift along walls. With six-tap central differences:
+Why six taps instead of the classic four-tap tetrahedron stencil for that fallback? A tetrahedron matches central differences only where a field is locally flat. Along a box edge or smooth-blend seam, a tetrahedron aliases surface curvature into a spurious sideways component, causing contact solvers to turn straight movement into persistent sideways drift along walls. With six-tap central differences:
 
 - On purely affine chains (`ResetPoint`, `Translate`, and a symmetric primitive), mid-face normals have **exact zero** tangential error.
 - Behind a `Rotate` (where quantized fixed-point quaternions round opposite taps independently), residual tangential error stays around $10^{-3}$ of the unit normal—imperceptible in play and orders of magnitude cleaner than tetrahedron aliasing.

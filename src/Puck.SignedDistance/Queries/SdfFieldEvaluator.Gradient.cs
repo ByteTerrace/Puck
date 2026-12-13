@@ -12,7 +12,8 @@ namespace Puck.SignedDistance.Queries;
 // point walk does, so a crease answers the face the point reads rather than a blend of the two faces a stencil straddles.
 // Every operation is integer arithmetic on raws: deterministic on every machine, like the point walk.
 //
-// Hand-written primitives can read their own tetrahedral stencil and compose its slope with the point's Jacobian.
+// Hand-written primitives (the target escapes) take their own duals (SdfFieldEvaluator.EscapeDuals.cs); a primitive
+// reads its tetrahedral stencil, composed with the point's Jacobian, only at a point its dual has no derivative at.
 // A walk that meets an op it cannot differentiate, such as a fold that strides materials, leaves the caller to sample
 // the whole field.
 public sealed partial class SdfFieldEvaluator {
@@ -29,11 +30,19 @@ public sealed partial class SdfFieldEvaluator {
         return default;
     }
 
+    // A hand-written shape's value is its point reading's; its slope is its dual's (SdfFieldEvaluator.EscapeDuals.cs),
+    // and only where that dual has no derivative (a star's centre) the shape's own tetrahedral stencil in local
+    // coordinates, composed with the point's Jacobian.
     private static FixedGradient EvaluateShapeEscape(in CompiledInstruction instruction, FixedGradient3 p, FixedQ4816 spacing) {
         if (instruction.ShapePointAction is SdfShapePointAction.Formula or SdfShapePointAction.Unsupported) { return DualUncovered(); }
 
         var point = p.Value;
         var center = EvaluateShapeEscape(instruction: in instruction, p: point);
+
+        if (TryEscapeSlope(instruction: in instruction, p: p, slope: out var dual)) {
+            return new(Value: center, Gradient: dual);
+        }
+
         var sum = FixedVector3.Zero;
 
         foreach (var offset in TetrahedralStencil.FixedOffsets) {
@@ -223,8 +232,8 @@ public sealed partial class SdfFieldEvaluator {
     }
 
     /// <summary>Reads the field's unnormalized gradient in one forward-mode walk, in field units per world unit.
-    /// At a hard minimum or clamp it carries the branch chosen by the distance. Primitives without an analytic gradient
-    /// use four taps of their own distance in local coordinates.</summary>
+    /// At a hard minimum or clamp it carries the branch chosen by the distance. A hand-written primitive takes its own
+    /// dual, and four taps of its own distance in local coordinates only where that dual has no derivative.</summary>
     /// <param name="position">The world-space point to evaluate.</param>
     /// <param name="gradient">The gradient on success; zero on failure.</param>
     /// <param name="localSpacing">The spacing of a primitive's local taps, or zero for the default of one millimetre.</param>
