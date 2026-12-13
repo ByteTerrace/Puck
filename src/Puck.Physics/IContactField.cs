@@ -78,6 +78,14 @@ public interface IContactField {
     /// <returns>The number of surfaces written, or -1 when the provider declines.</returns>
     int CollectContacts(in FixedVector3 position, in FixedQuaternion orientation, in FixedBodyColliderVolume volume, FixedQ4816 margin,
         Span<FixedSurfaceContact> destination, ScratchContext scratch) => -1;
+    /// <summary>Names the surface one of <see cref="CollectContacts"/>'s contacts was found on by an identity that stands
+    /// while the surface does: what a contact manifold's persistent slot keys the surface by, so a warm start survives a
+    /// rebuild of the field that keeps the surface. A provider whose colliders keep no identity of their own names a
+    /// static collider by its index (non-negative) and a dynamic one by the complement of its index (negative).</summary>
+    /// <param name="contact">A contact <see cref="CollectContacts"/> reported, at the field's current image.</param>
+    /// <returns>The surface's identity.</returns>
+    int SurfaceIdentity(in FixedSurfaceContact contact) =>
+        ((contact.Source == FixedSurfaceColliderSource.Static) ? contact.ColliderIndex : ~contact.ColliderIndex);
     /// <summary>Builds the diagnostic support witness of the deepest walkable surface among those
     /// <see cref="CollectContacts"/> reported at the same pose: the read-back a sweep's
     /// <see cref="ContactResolution.Support"/> carries, for a body whose surfaces came from the per-surface query. It

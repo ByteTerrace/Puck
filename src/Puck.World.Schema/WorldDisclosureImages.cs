@@ -74,8 +74,9 @@ public sealed partial class WorldDisclosureImages {
     // One audience's disclosed definition. Between whole compositions it changes only row by row: a keyed write changes
     // a row's cells, which its image carries, and every other write moves the arena's DisclosureRevision, after which a
     // changed row's skeleton (its declaration and storage, cells removed) is derived again. Everything else in the
-    // document (the frame) moves with the source, the audience or a withheld row the placements read. A holding-only
-    // source change can keep the current projection. Identity commits to the frame and the tree of disclosed images
+    // document (the frame) moves with the source, the audience or a withheld row the placements read. A source reached
+    // by holdings moves and value installs alone (TryReadSourceRun) can keep the current projection, the moved rows
+    // taking their new masks. Identity commits to the frame and the tree of disclosed images
     // and skeletons. A withheld replica row still has a disclosed declaration and a redacted image.
     // FrameOf reads canonical bytes only when an identity is first asked for, so a console read of a section through
     // a seat's view composes rows and skeletons without serializing the frame. It keeps each row's digest and no
@@ -264,12 +265,51 @@ public sealed partial class WorldDisclosureImages {
     private ulong[] m_memberStructures = [];
     private long m_window;
     private readonly Dictionary<string, AudienceDefinition> m_definitions = [];
+    // A run of consecutive value installs: every definition in it differs from the one the run started at (Start, the
+    // definition the first of them was installed over) in its state values alone.
+    private sealed class ValueRun(WorldDefinition start) {
+        public WeakReference<WorldDefinition> Start { get; } = new(target: start);
+    }
     [SideTable(reason: "records consecutive accepted value installs on the live authority")]
-    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<WorldDefinition, object> m_valueSources = new();
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<WorldDefinition, ValueRun> m_valueSources = new();
 
     /// <summary>Registers two installed definitions whose state values alone differ.</summary>
     public void ContinueValues(WorldDefinition before, WorldDefinition after) =>
-        m_valueSources.AddOrUpdate(after, m_valueSources.GetValue(before, static _ => new object()));
+        m_valueSources.AddOrUpdate(after, m_valueSources.GetValue(before, static held => new ValueRun(start: held)));
+    // The most installs a source run is followed back across (TryReadSourceRun).
+    private const int SourceRunReach = 64;
+    // TryReadSourceRun's answer: the placement rows the run's holdings moves changed.
+    private readonly Puck.Abstractions.Collections.MarkedIndexSet m_runRows = new();
+    // Reads the installs that lead from a source an entry holds to the installed one, when every one of them is a value
+    // install (ContinueValues) or a holdings move (WorldDefinition.WithPlacementHoldings), in any order and up to
+    // SourceRunReach of them: into m_runRows, the placement rows the holdings moves changed (none for values alone). A
+    // run of value installs is crossed at once, from its last definition to the one it started at. Each step keeps the
+    // placements section, or replaces only the rows a holdings move names, so every other row of the installed source
+    // is the very row the held source has.
+    private bool TryReadSourceRun(WorldDefinition held, WorldDefinition current) {
+        var rows = m_runRows;
+        var at = current;
+
+        rows.Clear();
+        for (var steps = 0; (steps < SourceRunReach); steps++) {
+            if (ReferenceEquals(objA: at, objB: held)) { return true; }
+            if (m_valueSources.TryGetValue(key: at, value: out var run)) {
+                // The held source in the same run differs in values alone.
+                if (m_valueSources.TryGetValue(key: held, value: out var heldRun) && ReferenceEquals(objA: run, objB: heldRun)) {
+                    return ReferenceEquals(objA: held.PlacementsRaw, objB: at.PlacementsRaw);
+                }
+                if (!run.Start.TryGetTarget(target: out var start) || !ReferenceEquals(objA: start.PlacementsRaw, objB: at.PlacementsRaw)) { break; }
+                at = start;
+                if (ReferenceEquals(objA: at, objB: held)) { return true; }
+            }
+            if (!at.TryReadHoldingMove(previous: out var previous, rows: out var moved)) { break; }
+            foreach (var (row, _) in moved.Span) { _ = rows.Add(index: row); }
+            at = previous;
+        }
+        rows.Clear();
+
+        return false;
+    }
     private ArenaChangedKeys? m_changes;
     private StateArena? m_windowArena;
     private ulong[] m_windowVersions = [];
@@ -640,15 +680,68 @@ public sealed partial class WorldDisclosureImages {
     private byte[] PlacementDigest(WorldPlacementsSection? section) {
         if (section is null) { return AbsentSection; }
         if (m_placementSections.TryGetValue(section, out var stored)) { return stored; }
-        // The header and ordered, fixed-width leaves distinguish absent and empty row lists and preserve row order.
-        // An immutable row reused across a holding patch or a disclosure never serializes its bytes again.
+        // The header and the root of the rows' ordered digest tree distinguish absent and empty row lists and preserve
+        // row order. An immutable row reused across a holding patch or a disclosure never serializes its bytes again, and
+        // a row list a holdings move produced folds only the paths of the rows the move replaced (PlacementRoot).
         var header = PlacementHeader(section);
-        m_frameLeaves.ResetWrittenCount();
-        m_frameLeaves.Write(header);
-        WriteRowDigests(section.Rows, m_placementDigests);
-        stored = SHA256.HashData(m_frameLeaves.WrittenSpan);
+        Span<byte> parts = stackalloc byte[2 * SHA256.HashSizeInBytes];
+        header.CopyTo(parts);
+        PlacementRoot(section.Rows ?? []).CopyTo(parts[SHA256.HashSizeInBytes..]);
+        stored = SHA256.HashData(parts);
         m_placementSections.AddOrUpdate(section, stored);
         return stored;
+    }
+
+    // One placement row list's digest tree: its leaves are the rows' canonical digests in order, folded a segment at a
+    // time (SegmentedDigest), so its root is a function of the rows alone, however the tree came to hold them. It
+    // describes the list it was last brought to (Owner): a list a holdings move produced takes over the tree of the list
+    // it came from, and that list's own tree is gone (its sections' digests are kept by section).
+    private sealed class PlacementTree(SegmentedDigest<Sha256Digest> digests, int count) {
+        public SegmentedDigest<Sha256Digest> Digests { get; } = digests;
+        public int Count { get; } = count;
+        public IReadOnlyList<WorldPlacement>? Owner { get; set; }
+    }
+    private readonly Puck.Abstractions.CodeDerivedTable<IReadOnlyList<WorldPlacement>, PlacementTree> m_placementTrees = new();
+    // PlacementRoot's scratch: the ordinals the holdings moves back to a held tree replaced.
+    private readonly Puck.Abstractions.Collections.MarkedIndexSet m_treeOrdinals = new();
+
+    // The root of a placement row list's digest tree. A list a run of holdings moves (up to SourceRunReach of them)
+    // produced from a list whose tree is held takes that tree over and sets only the leaves the moves replaced, so a door
+    // swap costs the paths of the rows it swapped; any other list builds its tree from every row's digest.
+    private Sha256Digest PlacementRoot(IReadOnlyList<WorldPlacement> rows) {
+        if (m_placementTrees.TryGetValue(rows, out var held) && ReferenceEquals(held.Owner, rows)) { return held.Digests.Root; }
+
+        var ordinals = m_treeOrdinals;
+        var at = rows;
+        PlacementTree? tree = null;
+
+        ordinals.Clear();
+        for (var steps = 0; (steps < SourceRunReach) && WorldDefinition.TryReadHoldingRowsMove(current: at, previous: out var previous, rows: out var moved); steps++) {
+            foreach (var (row, _) in moved.Span) { _ = ordinals.Add(index: row); }
+            if (m_placementTrees.TryGetValue(previous, out var basis) && ReferenceEquals(basis.Owner, previous) && (basis.Count == rows.Count)) {
+                tree = basis;
+                break;
+            }
+            at = previous;
+        }
+        if (tree is null) {
+            tree = new PlacementTree(new SegmentedDigest<Sha256Digest>(leafCount: rows.Count, fold: FoldPlacementSegment), rows.Count);
+            for (var row = 0; (row < rows.Count); row++) { _ = tree.Digests.Set(row, Sha256Digest.Of(LeafDigest(rows[row], m_placementDigests))); }
+        } else {
+            foreach (var row in ordinals.Members) { _ = tree.Digests.Set(row, Sha256Digest.Of(LeafDigest(rows[row], m_placementDigests))); }
+        }
+        tree.Owner = rows;
+        m_placementTrees.AddOrUpdate(rows, tree);
+        return tree.Digests.Root;
+    }
+    // Folds one segment of a placement tree: the digest of its children's digests in order, an empty segment the digest of
+    // no bytes.
+    private static Sha256Digest FoldPlacementSegment(ReadOnlySpan<Sha256Digest> children) {
+        Span<byte> bytes = stackalloc byte[SegmentedDigest<Sha256Digest>.SegmentSize * Sha256Digest.SizeInBytes];
+        var length = (children.Length * Sha256Digest.SizeInBytes);
+
+        for (var index = 0; (index < children.Length); index++) { children[index].CopyTo(bytes[(index * Sha256Digest.SizeInBytes)..]); }
+        return Sha256Digest.Compute(bytes[..length]);
     }
 
     // The digest of a placements section less its rows, kept per section object: the section with an empty row list
@@ -852,11 +945,26 @@ public sealed partial class WorldDisclosureImages {
         var source = view.Source;
         if (ReferenceEquals(entry.Source, source)) { return entry; }
 
-        if (ReferenceEquals(entry.Arena, view.Arena) && entry.Revision == view.Arena.DisclosureRevision &&
-            m_valueSources.TryGetValue(source, out var values) && m_valueSources.TryGetValue(entry.Source, out var heldValues) &&
-            ReferenceEquals(values, heldValues)) {
-            entry.AdoptValues(source);
-            return entry;
+        // A run of installs that moved values and holdings alone (a door swap, a lamp, a state write, in any order and
+        // however many since the audience was last asked) is adopted into the entry as the store stands: the rows the
+        // holdings moves changed, gathered over the whole run (TryReadSourceRun), take their new masks, and every other
+        // part of the entry stands. An entry the store moved under beyond values since it was last brought current (a
+        // member, order, cursor or cell audience write moves DisclosureRevision) is brought current first, under the
+        // source it holds, row by row as Current brings it: the rows the store names as moved, and the rows whose
+        // policies read them. Only a frame row whose image moved, a store that cannot name its moves, or a changed row
+        // the composition deals or redacts still composes the whole definition, so a door swap two installs behind, or
+        // beside a state write, costs the rows that moved, not a composition of the whole document per audience.
+        if (ReferenceEquals(entry.Arena, view.Arena) && TryReadSourceRun(held: entry.Source, current: source)) {
+            if (((entry.Revision != view.Arena.DisclosureRevision) && !(TryCatchUp(entry, audience, out var current) && current)) ||
+                FrameRowsMoved(audience, entry)) {
+                return Compose(audience);
+            }
+            if (m_runRows.Count == 0) {
+                entry.AdoptValues(source);
+                return entry;
+            }
+            m_runRows.Sort();
+            return AdoptHoldings(audience, entry, source, m_runRows.Members);
         }
 
         if (ReferenceEquals(entry.Arena, view.Arena) && entry.Revision == view.Arena.DisclosureRevision &&
@@ -866,29 +974,18 @@ public sealed partial class WorldDisclosureImages {
             return entry;
         }
 
-        var changes = source.HoldingsFrom(entry.Source);
-        if (changes.IsEmpty || !ReferenceEquals(entry.Arena, view.Arena)) { return Compose(audience); }
-        // A move of holdings alone (a door swap, a lamp) is adopted into the entry as the store stands. An entry the store
-        // moved under beyond values since it was last brought current (a member, order, cursor or cell audience write
-        // moves DisclosureRevision) is brought current first, under the source it holds, row by row as Current brings
-        // it: the rows the store names as moved, and the rows whose policies read them. Only a frame row whose image
-        // moved, or a store that cannot name its moves, still composes the whole definition, so a door swap in a tick
-        // that also wrote a member costs the rows that moved, not a composition of the whole document per audience.
-        if (((entry.Revision != view.Arena.DisclosureRevision) && !(TryCatchUp(entry, audience, out var current) && current)) ||
-            FrameRowsMoved(audience, entry)) {
-            return Compose(audience);
-        }
-        return AdoptHoldings(audience, entry, source, changes);
+        return Compose(audience);
     }
     // A direct row can be patched even if the audience re-deals other placements. Reuse the existing composer for
     // derived children, transformed or omitted rows, and newly active bits that read restricted state. Apart from
-    // DefinitionFor, which every tick calls, so the test below captures the view only when holdings moved.
-    private AudienceDefinition AdoptHoldings(AudienceKey audience, AudienceDefinition entry, WorldDefinition source,
-        ReadOnlySpan<(int Row, WorldResponseHolding Holding)> changes) {
+    // DefinitionFor, which every tick calls, so the test below captures the view only when holdings moved. Each changed
+    // row takes the mask the installed source holds, whichever move of the run set it last; the rows are visited in
+    // ascending order.
+    private AudienceDefinition AdoptHoldings(AudienceKey audience, AudienceDefinition entry, WorldDefinition source, ReadOnlySpan<int> rows) {
         var view = audience.View;
         bool Restricted(string name, string? _) => !view.ReadsWhole(name);
         m_holdingRows.Clear();
-        foreach (var (row, holding) in changes) {
+        foreach (var row in rows) {
             var previous = entry.Source.Placements[row];
             var ordinal = entry.PlacementOrdinal(previous, row);
             if (ordinal < 0 || previous != entry.Composed.Placements[ordinal] ||
@@ -899,10 +996,10 @@ public sealed partial class WorldDisclosureImages {
             if (!ReferenceEquals(placement, WorldPlacementResponse.Disclosed(placement, Restricted))) {
                 return Compose(audience);
             }
-            m_holdingRows.Add((ordinal, holding));
+            m_holdingRows.Add((ordinal, placement.Holding));
         }
         entry.AdoptHoldings(source, m_holdingRows);
-        m_work.Add(HoldingRows, changes.Length);
+        m_work.Add(HoldingRows, rows.Length);
         return entry;
     }
     // Brings one row of an audience's definition current, reporting false when the frame moved with it and the whole

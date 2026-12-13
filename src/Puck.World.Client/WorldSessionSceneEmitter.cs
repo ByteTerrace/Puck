@@ -287,8 +287,15 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     }
     private static readonly Puck.Abstractions.CodeDerivedTable<WorldSessionMirror, SessionCameras> Cameras = new();
 
-    private sealed class SessionCameras(WorldSessionMirror mirror) : IOverlayPredicateEvaluator {
-        public WorldAnchorResolver Anchors { get; } = WorldAnchorPoses.Over(source: new WorldSessionStampSource(mirror: mirror));
+    private sealed class SessionCameras : IOverlayPredicateEvaluator {
+        public SessionCameras(WorldSessionMirror mirror) {
+            Source = new WorldSessionStampSource(mirror: mirror);
+            Anchors = WorldAnchorPoses.Over(source: Source);
+        }
+
+        // The bodies a camera's anchors read, a frame opened at each resolution so one camera reads one delivery.
+        public WorldSessionStampSource Source { get; }
+        public WorldAnchorResolver Anchors { get; }
         public Puck.Abstractions.CodeDerivedTable<WorldCamera, WorldNamedCameraFramer> Framers { get; } = new();
         public WorldStateMirror State { get; set; } = null!;
         private Func<int, OverlayPredicate, bool>? m_fact;
@@ -330,6 +337,7 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
 
             lock (cameras) {
                 cameras.State = mirror.FollowState();
+                cameras.Source.Present();
                 var framer = cameras.Framers.GetValue(key: cameraRow, derive: static _ => new WorldNamedCameraFramer());
 
                 pose = framer.Resolve(
@@ -727,6 +735,9 @@ public sealed class WorldSessionSceneEmitter : ISdfSceneEmitter, ISdfFrameDresse
     private int m_preparedSnapshot = int.MinValue;
 
     public void PrepareFrame() {
+        // The frame's bodies, every one read from one coherent copy of the mirror's body table: a delivery that lands while
+        // the frame is prepared, dressed and packed reaches the next frame whole, never a part of this one.
+        m_source.Present();
         // The pool packs during the capture that follows, so it rates its bodies by this frame's presentation rate.
         PresentStamps?.Invoke(obj: m_pool);
         PrepareRegistrations();

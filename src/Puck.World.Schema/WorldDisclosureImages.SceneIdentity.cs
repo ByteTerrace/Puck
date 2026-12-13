@@ -8,9 +8,11 @@ namespace Puck.World;
 public sealed partial class WorldDisclosureImages {
     // One audience's scene identity (SceneIdentity) and the parts it digests, filed under the audience key, which a
     // policy edit drops. While the same source document, arena and move sequence stand it is answered without reading
-    // a row; while the frame identity also stands, only the scene rows the moves since Moves name (each row and the rows
-    // whose policies read it) are read again, against the version and dependency versions each part was taken at, and
-    // the pin is spelled again only when a part differs, so a tick that moved no scene input spells none.
+    // a row; while the audience's definition entry and the rows the source's scene reads by name also stand (a source
+    // reached by holdings moves and value installs alone keeps both, TryReadSourceRun), only the frame's part and the
+    // scene rows the moves since Moves name (each row and the rows whose policies read it) are read again, against the
+    // version and dependency versions each part was taken at, and the pin is spelled again only when a part differs, so
+    // a tick that moved no scene input spells none and a door swap reads the frame and the rows that moved.
     private sealed class SceneEntry {
         public WorldDefinition? Source;
         public StateArena? Arena;
@@ -20,16 +22,19 @@ public sealed partial class WorldDisclosureImages {
         public byte[] Parts = [];
         public int PartsLength = -1;
         public int[] Rows = [];
+        // The rows the source's scene read by name when Rows was taken (SceneInputRows), as the one array instance a
+        // source whose scene reads the same rows keeps.
+        public int[] Named = [];
         public ulong[] Versions = [];
         public ulong[] Dependencies = [];
         public object? RowsOf;
     }
-    // Brings an entry whose source, store, definition and frame stand current to the store, from the rows that moved
-    // since its place: a scene row answers differently only after its own version or one of its dependencies' moved,
-    // so only the moved rows and the rows whose policies read them are read again, and the pin is spelled again only
-    // when a part differs. False when the store cannot name the rows that moved (every version restarted), for a
-    // whole reading.
-    private bool AdvanceScene(SceneEntry entry, AudienceKey audience, StateArena arena, bool replica, ref WorldStateDisclosure.Observer observer) {
+    // Brings an entry whose store, definition entry and named rows stand current to the store and the frame: the frame's
+    // digest is written into its part, and from the rows that moved since its place, since a scene row answers
+    // differently only after its own version or one of its dependencies' moved, only the moved rows and the rows whose
+    // policies read them are read again; the pin is spelled again only when a part differs. False when the store cannot
+    // name the rows that moved (every version restarted), for a whole reading.
+    private bool AdvanceScene(SceneEntry entry, AudienceKey audience, StateArena arena, bool replica, ref WorldStateDisclosure.Observer observer, Puck.Abstractions.Sha256Digest frame) {
         var rows = entry.Rows;
         var moved = m_sceneMoved;
         var place = entry.Moves;
@@ -44,6 +49,14 @@ public sealed partial class WorldDisclosureImages {
         m_work.Add(RowVisits, affected.Count);
         Span<byte> part = stackalloc byte[ScenePartBytes];
         var changed = false;
+        var framePart = entry.Parts.AsSpan(0, SHA256.HashSizeInBytes);
+
+        Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+        frame.CopyTo(digest);
+        if (!digest.SequenceEqual(framePart)) {
+            digest.CopyTo(framePart);
+            changed = true;
+        }
 
         foreach (var row in affected.Members) {
             var index = Array.BinarySearch(rows, row);
@@ -111,17 +124,23 @@ public sealed partial class WorldDisclosureImages {
         var replica = (view.Observes && (view.Ceiling == WorldDisclosureTier.Replica));
         var observer = view.Observer;
 
-        // A row elsewhere in the arena moves the sequence on most ticks, so an entry whose frame stands is brought
-        // current from the rows that moved since it was taken.
-        if ((held is not null) && ReferenceEquals(held.Source, source) && ReferenceEquals(held.Arena, arena) && (held.Frame == frame) &&
-            ReferenceEquals(held.RowsOf, definition) && AdvanceScene(held, audience, arena, replica, ref observer)) {
+        // A row elsewhere in the arena moves the sequence on most ticks, and a door swap moves the source and the frame,
+        // so an entry whose rows stand (the same definition entry, whose placements' reads it took, and the same rows the
+        // source's scene reads by name) is brought current from the frame and the rows that moved since it was taken.
+        var named = SceneInputRows(view);
+
+        if ((held is not null) && ReferenceEquals(held.Arena, arena) && ReferenceEquals(held.RowsOf, definition) && ReferenceEquals(held.Named, named) &&
+            AdvanceScene(held, audience, arena, replica, ref observer, frame: definition.FrameDigest)) {
+            held.Source = source;
+            held.Frame = frame;
             return held.Identity;
         }
         var entry = (held ?? new SceneEntry());
 
         if (settled) { m_scenes[audience.Text] = entry; }
-        // The rows follow the source and the placements' reads, which only a recomposed definition changes.
-        if (!ReferenceEquals(entry.RowsOf, definition) || !ReferenceEquals(entry.Source, source)) { entry.Rows = SceneRows(view, definition); entry.RowsOf = definition; }
+        // The rows follow the rows the source's scene names and the placements' reads, which only a recomposed definition
+        // changes.
+        if (!ReferenceEquals(entry.RowsOf, definition) || !ReferenceEquals(entry.Named, named)) { entry.Rows = SceneRows(named, definition); entry.RowsOf = definition; entry.Named = named; }
         // Each row takes a marker byte and a digest slot, left zero for a row read whole.
         var length = (SHA256.HashSizeInBytes * (1 + entry.Rows.Length)) + entry.Rows.Length;
         ArrayCapacity.EnsureScratch(ref m_sceneParts, length);
@@ -156,7 +175,7 @@ public sealed partial class WorldDisclosureImages {
     // The first row the scene reads that this view does not read whole, by name, or null when it reads every one whole;
     // for an operator's read-back of why a view's scene differs from a whole reader's.
     internal string? FirstSceneRowWithheld(WorldRecipientView view) {
-        foreach (var row in SceneRows(view, Framed(Audience(view)))) {
+        foreach (var row in SceneRows(SceneInputRows(view), Framed(Audience(view)))) {
             if (!view.ReadsWhole(row)) { return view.Arena.Rows[row].Name.Value; }
         }
         return null;
@@ -172,13 +191,15 @@ public sealed partial class WorldDisclosureImages {
     }
     // The authored rows a scene reads, in row order: the source's scene input rows and the rows its placements read as
     // this audience is dealt them.
-    private int[] SceneRows(WorldRecipientView view, AudienceDefinition definition) {
-        var named = SceneInputRows(view);
+    private static int[] SceneRows(int[] named, AudienceDefinition definition) {
         if (definition.FrameRowOrdinals.Length == 0) { return named; }
         var rows = new SortedSet<int>(named);
         rows.UnionWith(definition.FrameRowOrdinals);
         return [.. rows];
     }
+    // The authored rows the source's scene reads by name, resolved once per source and store. A source whose scene reads
+    // the same rows as the one before it (a holdings move, a value install) keeps the same array, which a scene entry's
+    // rows are checked against by reference.
     private int[] SceneInputRows(WorldRecipientView view) {
         var source = view.Source;
         var arena = view.Arena;
@@ -188,7 +209,10 @@ public sealed partial class WorldDisclosureImages {
         foreach (var name in WorldSceneInputs.Rows(source)) {
             if (arena.Catalog.TryResolve(StateLane.Document, name, out var handle) && (handle.Ordinal < authored)) { rows.Add(handle.Ordinal); }
         }
+        var sameStore = ReferenceEquals(m_sceneRowsArena, arena);
+
         m_sceneRowsSource = source; m_sceneRowsArena = arena;
+        if (sameStore && rows.SequenceEqual(m_sceneRows)) { return m_sceneRows; }
         return m_sceneRows = [.. rows];
     }
 }

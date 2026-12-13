@@ -22,23 +22,32 @@ public sealed class WorldSiloSimulation(WorldSiloHost host) : IFixedStepSimulati
     /// <inheritdoc/>
     public void SettleOwedFrames() { }
     /// <inheritdoc/>
+    /// <remarks>A synchronous door: its caller cannot resume a held tick, so the rows' ticks wait under a synchronous
+    /// deadline, and a row whose tick is still held when it passes freezes rather than stay pending with no one to resume
+    /// it; the step goes on past it. A wave the step thread is still computing past the deadline ends the step
+    /// here.</remarks>
     public void Step(in FixedStepContext context, in CommandSnapshot commands) {
-        if (!TryStep(in context, in commands)) { throw new InvalidOperationException("The silo must resume the pending step."); }
+        if (!TryStep(in context, slice: WaitDeadline.Synchronous())) { throw new InvalidOperationException("The silo must resume the pending step."); }
     }
 
     /// <inheritdoc/>
     /// <remarks>An exception from the step is recorded on the host, whose health names it until the host loop it
     /// faulted stops the process.</remarks>
-    public bool TryStep(in FixedStepContext context, in CommandSnapshot commands) {
+    public bool TryStep(in FixedStepContext context, in CommandSnapshot commands) =>
+        TryStep(in context, slice: WaitDeadline.In(HostWaits.PumpAllowance ?? TimeSpan.FromSeconds(30)));
+
+    // Steps with the rows' ticks waiting at most until the slice: the pump's, which its next call resumes, or a
+    // synchronous door's.
+    private bool TryStep(in FixedStepContext context, WaitDeadline slice) {
         try {
-            return TryStepCore(in context);
+            return TryStepCore(in context, slice: slice);
         } catch (Exception fault) {
             host.NotePumpFault(fault: fault);
             throw;
         }
     }
 
-    private bool TryStepCore(in FixedStepContext context) {
+    private bool TryStepCore(in FixedStepContext context, WaitDeadline slice) {
         // Activation work (checkpoints, releases, deactivations) runs only at a tick boundary, never against a row
         // whose tick is held across wait slices.
         if (!m_resumingRows) {
@@ -51,8 +60,7 @@ public sealed class WorldSiloSimulation(WorldSiloHost host) : IFixedStepSimulati
             }
             host.Instances.DrainPendingTransfers();
         }
-        var deadline = WaitDeadline.In(HostWaits.PumpAllowance ?? TimeSpan.FromSeconds(30));
-        var held = host.Instances.TryStepInstances(context.StepTicks, deadline);
+        var held = host.Instances.TryStepInstances(context.StepTicks, slice);
 
         host.NotePumpWait(reason: held);
         m_resumingRows = held is not null;

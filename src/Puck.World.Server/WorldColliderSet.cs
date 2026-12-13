@@ -83,6 +83,9 @@ public sealed partial class WorldColliderSet : IContactField {
     private readonly int[] m_scaleSlots;
 
     private FixedStaticCollider[] m_colliders;
+    // Each of m_colliders' stable identity (StaticIdentity), index for index: what a rigid body's stored surface slots
+    // name a static collider by (SurfaceIdentity). Reposing a space's range keeps it, as the order does.
+    private readonly int[] m_identities;
     // m_colliders with their bounds and grid, compiled once: what every solve runs over, and the static geometry
     // navigation plans against (StaticField).
     private FixedStaticContactField m_static;
@@ -370,12 +373,13 @@ public sealed partial class WorldColliderSet : IContactField {
     // what it nears.
     private WorldColliderBox m_attachedMoves;
 
-    private WorldColliderSet(FixedStaticCollider[] colliders, FixedStaticCollider[] holdableColliders, bool[] holdableGrantedByOverride, FixedWorldCollision tuning, IReadOnlyList<MovingSolidRow> attachedRows, (int[] Slots, ulong[] Rows) passes, bool movingOnly, bool defaultGrip, FixedStaticContactField? previousStatic = null, FixedStaticContactField? previousHoldable = null) {
+    private WorldColliderSet(FixedStaticCollider[] colliders, int[] identities, FixedStaticCollider[] holdableColliders, bool[] holdableGrantedByOverride, FixedWorldCollision tuning, IReadOnlyList<MovingSolidRow> attachedRows, (int[] Slots, ulong[] Rows) passes, bool movingOnly, bool defaultGrip, FixedStaticContactField? previousStatic = null, FixedStaticContactField? previousHoldable = null) {
         m_defaultGrip = defaultGrip;
         (m_passSlots, m_rowPasses) = passes;
         (m_sidedRows, m_rowSideOrdinals, m_sideDirections) = SideGates(rows: attachedRows);
         m_passedSides = new ulong[((m_sidedRows.Length + 63) >> 6)];
         m_colliders = colliders;
+        m_identities = identities;
         m_holdableGrantedByOverride = holdableGrantedByOverride;
         m_attachedRows = attachedRows;
         var placements = attachedRows.Select(selector: row => row.Placement.Id.ToString()).Distinct(comparer: StringComparer.Ordinal).ToArray();
@@ -756,6 +760,7 @@ public sealed partial class WorldColliderSet : IContactField {
 
         var tuning = FixedWorldCollision.Compile(collision: collision);
         var colliders = new List<FixedStaticCollider>();
+        var identities = new List<int>();
         var diagnosticColliders = new List<WorldDiagnosticCollider>();
         var holdableColliders = new List<FixedStaticCollider>();
         var holdableGrantedByOverride = new List<bool>();
@@ -788,6 +793,7 @@ public sealed partial class WorldColliderSet : IContactField {
                 ranges.Add(item: new(null, parent, [screenCollider], [diagnostic], colliders.Count, (worldDefaultGrip ? holdableColliders.Count : -1)));
             }
             colliders.Add(item: screenCollider);
+            identities.Add(item: StaticIdentity(ordinal: 0, row: screen.Index, screen: true));
             diagnosticColliders.Add(item: diagnostic);
             // A screen carries no grip facet — its collider always follows the world default, never an override.
             if (worldDefaultGrip) {
@@ -882,6 +888,7 @@ public sealed partial class WorldColliderSet : IContactField {
 
             if (space is null) { placementsCompiled[placement] = compiled; } else { ranges.Add(item: new(placement, space, compiled.Colliders, compiled.Diagnostics, colliders.Count, (compiled.Holdable ? holdableColliders.Count : -1))); }
             colliders.AddRange(collection: compiled.Colliders);
+            for (var ordinal = 0; (ordinal < compiled.Colliders.Length); ordinal++) { identities.Add(item: StaticIdentity(ordinal: ordinal, row: row, screen: false)); }
             diagnosticColliders.AddRange(collection: compiled.Diagnostics);
             if (compiled.Holdable) {
                 holdableColliders.AddRange(collection: compiled.Colliders);
@@ -912,6 +919,7 @@ public sealed partial class WorldColliderSet : IContactField {
             holdableColliders: posedHoldable,
             holdableGrantedByOverride: holdableGrantedByOverride.ToArray(),
             colliders: posedColliders,
+            identities: identities.ToArray(),
             tuning: tuning,
             attachedRows: attachedRows, passes: PassGates(definition: definition, rows: attachedRows), movingOnly: movingOnly, defaultGrip: worldDefaultGrip,
             previousStatic: reuseStatic,
@@ -1732,6 +1740,28 @@ public sealed partial class WorldColliderSet : IContactField {
                 scratch: scratch));
 
         return m_static.CollectContacts(destination: destination, dynamicColliders: dynamic, margin: margin, orientation: in orientation, position: in position, scratch: scratch, volume: in volume);
+    }
+    /// <inheritdoc/>
+    /// <remarks>A static collider is named by its row and its ordinal among the row's colliders, never by its index in
+    /// the set, so a rebuild that changes another row's colliders
+    /// (a door swap) leaves every other collider's name, and the warm start a rigid body's surface slots keep for it,
+    /// standing. A dynamic collider keeps the complement of its index.</remarks>
+    public int SurfaceIdentity(in FixedSurfaceContact contact) =>
+        (((contact.Source == FixedSurfaceColliderSource.Static) && (((uint)contact.ColliderIndex) < ((uint)m_identities.Length)))
+            ? m_identities[contact.ColliderIndex]
+            : ~contact.ColliderIndex);
+    // A static collider's identity, a function of the document alone: the row that compiles it (a placement's index, or a
+    // screen's, each in a namespace of its own) above StaticOrdinalBits, and its ordinal among that row's colliders
+    // below. It is positive and at least 1 << StaticOrdinalBits, so it never names a sweep's surface
+    // (WorldRigidContacts.GroundSource, ObstructionSource) or a dynamic collider (negative). A row past the key space, or
+    // an ordinal past the ordinal space, wraps: two colliders then share a name, which a slot tells apart by its feature
+    // and normal as it tells any two surfaces apart.
+    private const int StaticOrdinalBits = 10;
+    private const int StaticKeyMask = ((1 << (31 - StaticOrdinalBits)) - 1);
+    private static int StaticIdentity(int row, int ordinal, bool screen) {
+        var key = unchecked(((row * 2) + (screen ? 1 : 0) + 1) & StaticKeyMask);
+
+        return ((Math.Max(val1: key, val2: 1) << StaticOrdinalBits) | (ordinal & ((1 << StaticOrdinalBits) - 1)));
     }
     /// <inheritdoc/>
     public ContactSupportWitness? SupportWitness(ReadOnlySpan<FixedSurfaceContact> contacts, in FixedVector3 position, in FixedQuaternion orientation,

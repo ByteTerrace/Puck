@@ -1556,7 +1556,12 @@ solved bodies, manifolds, contact points, guard sweeps and solver refusals and
 the compiled policy. The checkpoint entry carries each body's owned contact
 slots (`BodyContactsSection`: partner, slot, identity,
 anchors, normal, normal and friction impulses, idle count), so the continuation
-hash, the checkpoint and a scoped replay all carry the warm start; the
+hash, the checkpoint and a scoped replay all carry the warm start. A surface
+slot names a static collider by an identity that is a function of the document
+alone (`IContactField.SurfaceIdentity`: the row that compiles the collider and
+its ordinal among that row's colliders, `WorldColliderSet`), never by its index
+in the set, so a rebuild that changes one row's colliders (a door swap) leaves
+every other surface slot's warm start standing; the
 diagnostic population hash (`WorldReplaySnapshot.HashState`) covers linear and
 angular velocity, the resting latch and hold-tick counter and canonical
 sleeping-island membership. A kit swap that
@@ -1868,16 +1873,25 @@ submissions still wait for their answer, bounded by the same deadline.
 
 The route follows later transfers whether a hop is local or reached over QUIC.
 Each hop checks its own source-scoped credential before following the next route.
-A forwarded intent never enters a local hop from its caller's thread, which is
-another row's tick thread draining that row's mailbox: it crosses the hop's own
-mailbox and is published at that row's next tick boundary
+Nothing forwarded enters a local hop from its caller's thread, which is another
+row's tick thread draining that row's mailbox. A forwarded intent crosses the
+hop's own mailbox and is published at that row's next tick boundary
 (`WorldLocalForwardedAuthority.TryForwardIntent`), as a batch reaching a remote
-hop is published at that authority's boundary. The row admits it at the tick
+hop is published at that authority's boundary; the row admits it at the tick
 after the last one it completed, and a row whose tick is already prepared in the
-same wave is never reached. A local submission or route question releases its
-authority lock before entering another authority, and its synchronous traversal
-refuses after 64 hops, bounding stack use when a broken route forms a cycle. An
-accepted leave retires the traveled credentials
+same wave is never reached. A routed submission and a route question cross the
+same mailbox (`TryForwardSubmission`, `DescribeRouteAsync`, posted through
+`WorldServer.TryPostToTickThread` with what answers the caller should the row
+freeze for retirement first): at the row's boundary its credential is read and
+the act applied to the live body, or the row's own onward route followed, under
+one hold of its gate, and the caller's completion (or the route question's task)
+is answered there, or at the boundary of the authority the route leads to. A
+buffered mutation's verdict still arrives at the tick boundary that applies it;
+a submission no authority can answer is refused with
+`world.transport.completion-unavailable`, as a remote hop's lane refuses one. A
+traversal carries the hops it has taken across each mailbox and refuses after
+64, so a broken route that forms a cycle is refused rather than followed for
+good. An accepted leave retires the traveled credentials
 and every retained branch for that incarnation in each forwarding host, without
 removing another traveler's routes. The final body still follows the world's
 authored reconnect-grace policy.
@@ -2373,11 +2387,16 @@ snapshot updates, rather than an authority install counter or object identity.
 A disclosed definition's identity digests its frame (the document less its state
 rows) beside each row's image and cell-free skeleton, so a tick that writes cells
 refreshes only the rows it changed. The whole definition is composed again only for
-a new source, a changed policy index, or a withheld row its disclosed placements
-were dealt or answered from; it is assembled as a document only for a delivery or a
-read. Whether a value-only delivery owes the document (`WorldDeliveryCursor.FrameMoved`)
-reads only the images of those placement-read rows, and a write that leaves a row's
-disclosed content as it was keeps the image it had. `world.budget` reports shared image storage and per-tick work to the operator,
+a new source that no run of holdings moves and value installs reaches, a changed
+policy index, or a withheld row its disclosed placements were dealt or answered
+from; a source such a run reaches (door swaps and state writes, however many since
+the audience was last asked) is adopted row by row (`WorldDisclosureImages.TryReadSourceRun`),
+its placements digested over a tree of their rows' digests that each holdings move
+carries forward, folding only the swapped rows' paths. The definition is assembled
+as a document only for a delivery or a read. Whether a value-only delivery owes the
+document (`WorldDeliveryCursor.FrameMoved`) reads only the images of those
+placement-read rows, and a write that leaves a row's disclosed content as it was
+keeps the image it had. `world.budget` reports shared image storage and per-tick work to the operator,
 and `world.counters world.disclosure` its monotonic totals.
 
 A remote-admitted body is tagged `WorldAdmissionFacts.RemoteHuman` on its entry

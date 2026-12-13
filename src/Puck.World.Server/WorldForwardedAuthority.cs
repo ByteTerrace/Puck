@@ -24,14 +24,15 @@ public interface IWorldForwardedAuthority {
     /// <returns><see langword="true"/> when the intent was accepted.</returns>
     bool TryForwardIntent(in IntentSubmission submission, out string reason);
     /// <summary>Forwards one typed submission to the traveler's current authority, preserving its caller operation id.
-    /// Its typed result reaches <paramref name="completion"/> exactly once when the submission reached an authority:
-    /// inline for a submission the authority answers at once, and at the authority's tick boundary for a buffered
-    /// mutation, whose verdict is the one the authority applied.</summary>
+    /// Once accepted, its typed result reaches <paramref name="completion"/> exactly once: when the authority the
+    /// traveler stands at answers it (at once, or at that authority's tick boundary for a buffered mutation, whose verdict
+    /// is the one the authority applied), or, when no verdict can come, as a
+    /// <see cref="WorldFederatedServerLink.CompletionUnavailableCode"/> refusal naming why.</summary>
     /// <param name="payload">The submission payload, already rebound to the destination body index.</param>
     /// <param name="operationId">The caller's operation id.</param>
     /// <param name="completion">Receives the typed result, on whatever thread the authority answers on.</param>
     /// <param name="reason">The named refusal on failure.</param>
-    /// <returns><see langword="true"/> when the submission reached an authority; <see langword="false"/> leaves
+    /// <returns><see langword="true"/> when the arm took the submission on; <see langword="false"/> leaves
     /// <paramref name="completion"/> uncalled.</returns>
     bool TryForwardSubmission(WorldSubmissionPayload payload, Guid operationId, Action<WorldSubmissionResult> completion, out string reason);
     /// <summary>Resolves the traveler's current observable authority epoch.</summary>
@@ -81,16 +82,19 @@ public sealed record WorldForwardingDestination(string DestinationAuthority, str
 /// server's. Every population read and the act it authorizes therefore run inside ONE
 /// <see cref="WorldServer.ExecuteAuthorityOperation{T}"/>: split across two, a body that detaches in between would
 /// let a submission apply to a slot its traveler no longer owns.</para>
-/// <para>An intent never enters the destination from the caller's thread: it crosses the destination's mailbox and is
-/// resolved, stamped and published at the destination's next tick boundary, as a remote arm's batch is when it
-/// reaches that authority, so a caller draining another row's mailbox mid-wave never reaches a row whose tick is
-/// already prepared (<see cref="TryForwardIntent"/>).</para>
+/// <para>Nothing enters the destination from the caller's thread. An intent, a submission and a route question each
+/// cross the destination's mailbox and are resolved at the destination's next tick boundary, as a remote arm's request is
+/// when it reaches that authority, so a caller draining another row's mailbox mid-wave never reaches a row whose tick is
+/// already prepared (<see cref="TryForwardIntent"/>, <see cref="TryForwardSubmission"/>,
+/// <see cref="DescribeRouteAsync"/>). A submission's completion and a route question's task are answered there, or at
+/// the boundary of the authority the destination's onward route leads to.</para>
 /// <para>The instance owns a held-input lease for as long as it is a traveler's route. Replacing or dropping the
 /// route MUST <see cref="Dispose"/> it, or the destination keeps republishing the last image it was handed.</para>
 /// <para>A credential that still authenticates but no longer owns a live body follows the destination's committed
-/// onward route. Forwarding never holds one authority gate while entering the next. Synchronous local traversal of a
-/// submission or a route question refuses past 64 hops to bound stack use; an intent takes one hop a boundary. An
-/// accepted leave retires the credential on every visited hop.</para>
+/// onward route. Forwarding never holds one authority gate while entering the next: each hop takes one boundary. A
+/// traversal carries the hops it has taken across each mailbox and refuses past 64, so a broken route that forms a
+/// cycle is refused (a submission's and a route question's answered so) rather than followed for good. An accepted leave
+/// retires the credential on every visited hop.</para>
 /// </remarks>
 public sealed class WorldLocalForwardedAuthority : IWorldForwardedAuthority, IDisposable {
     private readonly string m_endpoint;
@@ -119,13 +123,112 @@ public sealed class WorldLocalForwardedAuthority : IWorldForwardedAuthority, IDi
         m_leaseId = WorldFederatedIntentLease.Next();
     }
 
-    private ValueTask<(WorldAuthorityRouteDescription? Route, string Reason)> DescribeRouteCoreAsync() {
-        if (!TryResolvePrincipal(out var principal, out var reason)) { return new((null, reason)); }
-        var local = m_server.ExecuteAuthorityOperation(() => IsLiveTransferredPrincipal(server: m_server, principal: principal)
-            ? DescribeRoute(m_server, m_endpoint, principal) : (WorldAuthorityRouteDescription?)null);
-        if (local.HasValue) { return new((local, string.Empty)); }
-        return m_server.TransferForwarder?.DescribeForwardingAsync(m_server, m_mobility) ??
-            new((null, "the traveler is no longer live at this authority"));
+    // What a routed request answers when the destination's mailbox no longer admits work, and when the destination froze
+    // for retirement with the request posted.
+    private string NoLongerAdmits => $"forwarding destination '{m_server.AuthorityIdentity}' no longer admits work";
+    private string Retiring => $"forwarding destination '{m_server.AuthorityIdentity}' is retiring";
+
+    // Runs at the destination's tick boundary, under its gate: answers the route question with the live body's
+    // description, or follows the destination's committed onward route, whose next hop is asked the same way (a
+    // colocated one through its own mailbox, a remote one over its lane) and whose answer this one relays.
+    private void DescribeAtBoundary(TaskCompletionSource<(WorldAuthorityRouteDescription? Route, string Reason)> answer) {
+        try {
+            if (!TryResolvePrincipal(principal: out var principal, reason: out var reason)) {
+                _ = answer.TrySetResult(result: (null, reason));
+                return;
+            }
+            if (IsLiveTransferredPrincipal(principal: principal, server: m_server)) {
+                _ = answer.TrySetResult(result: (DescribeRoute(endpoint: m_endpoint, principal: principal, server: m_server), string.Empty));
+                return;
+            }
+            if (m_server.TransferForwarder is not { } forwarder) {
+                _ = answer.TrySetResult(result: (null, "the traveler is no longer live at this authority"));
+                return;
+            }
+            _ = RelayAsync(answer: answer, onward: forwarder.DescribeForwardingAsync(mobility: m_mobility, source: m_server));
+        } catch (Exception error) {
+            // The boundary drains other work after this: a failure answers this caller and stops nothing else.
+            _ = answer.TrySetException(exception: error);
+        }
+    }
+    private static async Task RelayAsync(TaskCompletionSource<(WorldAuthorityRouteDescription? Route, string Reason)> answer,
+        ValueTask<(WorldAuthorityRouteDescription? Route, string Reason)> onward) {
+        try {
+            _ = answer.TrySetResult(result: await onward.ConfigureAwait(continueOnCapturedContext: false));
+        } catch (Exception error) {
+            _ = answer.TrySetException(exception: error);
+        }
+    }
+    // A routed submission's completion, answered once: by the verdict of the authority the traveler stands at, or by the
+    // refusal the destination's boundary gives when no verdict can come, as a remote arm's lane answers one
+    // (WorldFederatedServerLink.CompletionUnavailableCode).
+    private sealed class SubmissionAnswer(Action<WorldSubmissionResult> completion) {
+        private int m_answered;
+
+        public void Answer(WorldSubmissionResult result) {
+            if (Interlocked.Exchange(location1: ref m_answered, value: 1) == 0) { completion(obj: result); }
+        }
+        public void Refuse(string reason) => Answer(result: new WorldSubmissionResult.Refusal(
+            Code: WorldFederatedServerLink.CompletionUnavailableCode,
+            Detail: reason
+        ));
+    }
+    // Runs at the destination's tick boundary, under its gate: resolves the traveler's credential there, applies the
+    // submission to its live body, or follows the destination's committed onward route, whose next hop is handed it the
+    // same way, so no other authority's gate is entered from this one's boundary.
+    private void ApplyAtBoundary(WorldSubmissionPayload payload, Guid operationId, SubmissionAnswer answer) {
+        try {
+            // A missing credential must not become permission to follow a known incarnation's route.
+            if (!TryResolvePrincipal(principal: out _, reason: out var reason)) {
+                answer.Refuse(reason: reason);
+                return;
+            }
+
+            var server = m_server;
+            var mobility = m_mobility;
+
+            // An accepted leave retires the traveled credential once its answer arrives.
+            void Answer(WorldSubmissionResult result) {
+                if (
+                    (payload is WorldSubmissionPayload.Session { Value: SessionRequest.Leave }) &&
+                    (result is WorldSubmissionResult.Session { Reply.Accepted: true })
+                ) {
+                    if (server.AuthorityGate.IsHeldByCurrentThread) {
+                        server.RetireTransferredMobility(in mobility);
+                    } else {
+                        _ = server.RunOnTickThreadAsync(() => { server.RetireTransferredMobility(in mobility); return true; });
+                    }
+                }
+
+                answer.Answer(result: result);
+            }
+
+            if (TryApplySubmission(
+                completion: Answer,
+                mobility: in mobility,
+                operationId: operationId,
+                payload: payload,
+                reason: out reason,
+                server: server,
+                sourceAuthority: m_sourceAuthority
+            )) {
+                return;
+            }
+            if ((server.TransferForwarder is { } forwarder) && forwarder.TryForwardSubmission(
+                completion: Answer,
+                mobility: in mobility,
+                operationId: operationId,
+                payload: payload,
+                reason: out reason,
+                source: server
+            )) {
+                return;
+            }
+            answer.Refuse(reason: reason);
+        } catch (Exception error) {
+            // The boundary drains other work after this: a failure answers this caller and stops nothing else.
+            answer.Refuse(reason: error.Message);
+        }
     }
     // The caller is another authority's tick thread draining that authority's mailbox, and the destination is a row the
     // same host steps: it may hold a tick prepared earlier in the same wave, or one held across wait slices, whose
@@ -140,8 +243,11 @@ public sealed class WorldLocalForwardedAuthority : IWorldForwardedAuthority, IDi
         }
 
         var intent = submission;
+        var taken = WorldForwardingScope.Taken;
 
-        if (!m_server.TryPostToTickThread(work: () => PublishAtBoundary(intent: in intent))) {
+        if (!m_server.TryPostToTickThread(work: () => {
+            using (WorldForwardingScope.Resume(taken: taken)) { PublishAtBoundary(intent: in intent); }
+        })) {
             reason = $"forwarding destination '{m_server.AuthorityIdentity}' no longer admits input";
             return false;
         }
@@ -436,10 +542,29 @@ public sealed class WorldLocalForwardedAuthority : IWorldForwardedAuthority, IDi
         reason = string.Empty;
 
         return true;
-    }    /// <inheritdoc/>
+    }
+    /// <inheritdoc/>
+    /// <remarks>Never enters the destination from the caller's thread: the question crosses the destination's mailbox and
+    /// is answered at its next tick boundary (with the live body's description, or the onward route's answer, relayed),
+    /// which the returned task completes with. A destination that no longer admits work answers at once.</remarks>
     public ValueTask<(WorldAuthorityRouteDescription? Route, string Reason)> DescribeRouteAsync() {
         if (!WorldForwardingScope.TryEnter(scope: out var scope, reason: out var reason)) { return new((null, reason)); }
-        using (scope) { return DescribeRouteCoreAsync(); }
+        using (scope) {
+            var answer = new TaskCompletionSource<(WorldAuthorityRouteDescription? Route, string Reason)>(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+            var taken = WorldForwardingScope.Taken;
+            var retiring = Retiring;
+
+            if (!m_server.TryPostToTickThread(
+                retiring: () => { _ = answer.TrySetResult(result: (null, retiring)); },
+                work: () => {
+                    using (WorldForwardingScope.Resume(taken: taken)) { DescribeAtBoundary(answer: answer); }
+                }
+            )) {
+                return new((null, NoLongerAdmits));
+            }
+
+            return new(task: answer.Task);
+        }
     }
     /// <inheritdoc/>
     /// <remarks>Accepts once the intent is posted to the destination's mailbox, as a remote arm accepts once its lane
@@ -458,6 +583,15 @@ public sealed class WorldLocalForwardedAuthority : IWorldForwardedAuthority, IDi
         }
     }
     /// <inheritdoc/>
+    /// <remarks>Never enters the destination from the caller's thread: the submission crosses the destination's mailbox
+    /// and is resolved at its next tick boundary, where its credential is read, its body's liveness decided and the act
+    /// applied, or the destination's onward route followed, in one hold of the destination's gate. Accepts once the
+    /// submission is posted, as a remote arm accepts once its lane takes it, and refuses only a destination that no longer
+    /// admits work. <paramref name="completion"/> is then answered exactly once: with the verdict of the authority the
+    /// traveler stands at (at once there, or at that authority's tick boundary for a buffered mutation), or, when none can
+    /// come (no credential, no live body and no onward route, a destination retiring with the submission posted), with a
+    /// <see cref="WorldFederatedServerLink.CompletionUnavailableCode"/> refusal naming why, as a remote arm's lane
+    /// answers.</remarks>
     public bool TryForwardSubmission(WorldSubmissionPayload payload, Guid operationId, Action<WorldSubmissionResult> completion, out string reason) {
         ArgumentNullException.ThrowIfNull(argument: completion);
 
@@ -466,56 +600,24 @@ public sealed class WorldLocalForwardedAuthority : IWorldForwardedAuthority, IDi
             scope: out var scope
         )) { return false; }
         using (scope) {
-            // A missing credential must not become permission to follow a known incarnation's route.
-            if (!TryResolvePrincipal(
-                principal: out _,
-                reason: out reason
-            )) { return false; }
+            var answer = new SubmissionAnswer(completion: completion);
+            var taken = WorldForwardingScope.Taken;
+            var retiring = Retiring;
 
-            var server = m_server;
-            var mobility = m_mobility;
-
-            // An accepted leave retires the traveled credential once its answer arrives.
-            void Answer(WorldSubmissionResult result) {
-                if (
-                    (payload is WorldSubmissionPayload.Session { Value: SessionRequest.Leave }) &&
-                    (result is WorldSubmissionResult.Session { Reply.Accepted: true })
-                ) {
-                    if (server.AuthorityGate.IsHeldByCurrentThread) {
-                        server.RetireTransferredMobility(in mobility);
-                    } else {
-                        _ = server.RunOnTickThreadAsync(() => { server.RetireTransferredMobility(in mobility); return true; });
+            if (!m_server.TryPostToTickThread(
+                retiring: () => answer.Refuse(reason: retiring),
+                work: () => {
+                    using (WorldForwardingScope.Resume(taken: taken)) {
+                        ApplyAtBoundary(answer: answer, operationId: operationId, payload: payload);
                     }
                 }
-
-                completion(obj: result);
+            )) {
+                reason = NoLongerAdmits;
+                return false;
             }
 
-            var accepted = TryApplySubmission(
-                completion: Answer,
-                mobility: in m_mobility,
-                operationId: operationId,
-                payload: payload,
-                reason: out reason,
-                server: m_server,
-                sourceAuthority: m_sourceAuthority
-            );
-
-            if (
-                !accepted &&
-                (m_server.TransferForwarder is { } forwarder)
-            ) {
-                accepted = forwarder.TryForwardSubmission(
-                    completion: Answer,
-                    mobility: in m_mobility,
-                    operationId: operationId,
-                    payload: payload,
-                    reason: out reason,
-                    source: m_server
-                );
-            }
-
-            return accepted;
+            reason = string.Empty;
+            return true;
         }
     }
 }

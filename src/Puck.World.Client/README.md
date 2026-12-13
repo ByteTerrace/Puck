@@ -178,7 +178,11 @@ Rigid creation copies share one local bake and palette. Each live copy owns one 
   draw as the boot world's do.
 - `IWorldStampSource.cs`, `WorldSessionStampSource.cs`—the world a stamp pool
   roots its stamps on: the boot world's `WorldClient`, or a session's
-  destination mirror read with its interpolated poses.
+  destination mirror read with its interpolated poses. A session's source reads
+  every body of a frame from one coherent copy of the mirror's body table
+  (`WorldSessionMirror.CaptureBodyImage`), taken as the scene prepares the frame
+  (`WorldSessionStampSource.Present`), so a delivery landing mid-frame on the
+  mirror's own thread or socket task never splits a frame across two ticks.
 - `WorldBodyStampCensus.cs`, `WorldSceneMeshDraws.cs`—the creation-stamp census
   (which bodies render their creation through the pool and park their catalog
   avatar) and the static-then-pool mesh-draw composition, one each per scene.
