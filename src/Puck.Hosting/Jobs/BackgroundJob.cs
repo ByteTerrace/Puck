@@ -162,6 +162,12 @@ public abstract class BackgroundJob {
     /// finished.</returns>
     /// <remarks>An exception it throws faults the job, which delivers the exception through its channel.</remarks>
     protected internal abstract JobStep RunUnit(JobUnit unit);
+    /// <summary>Tells the job it has settled (<see cref="Status"/>: completed, faulted or cancelled), once, on the thread
+    /// that settled it, outside the pool's scheduler gate, after its admission is released and before its channel takes
+    /// it. A job whose handoff is its own rather than a channel's (a task its consumer awaits, a sweep its owner waits
+    /// on) completes it here, and a cancelled one no unit finished releases or finishes what it holds. It must not throw
+    /// or wait; it may submit work, this job included once it has no channel.</summary>
+    protected internal virtual void OnSettled() { }
 
     // Under the gate, or before the job is published.
     internal JobStatus StatusLocked {

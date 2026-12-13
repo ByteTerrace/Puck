@@ -26,6 +26,65 @@ public sealed partial class JobPool {
     private int m_deferredOwners;
     private int m_roomPoller;
     private bool m_settling;
+    // The owners one-off work shares, one per background class (SharedOwner), made with the pool.
+    private readonly JobOwner[] m_shared;
+
+    /// <summary>Gets the owner the pool's one-off work of a background class shares, in submission order: work no
+    /// subsystem ranks against its own (a build a consumer awaits, a compile, a disposal sweep, a preview, a navigation
+    /// bake), which <see cref="Run{T}(JobClass, Func{CancellationToken, T}, CancellationToken)"/> and
+    /// <see cref="IBackgroundJobs.Submit"/> submit under. The pool keeps it for its life; never dispose it.</summary>
+    /// <param name="jobClass">The class: <see cref="JobClass.Bake"/> or <see cref="JobClass.Lighting"/>.</param>
+    /// <returns>The shared owner of the class.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="jobClass"/> is a foreground class.</exception>
+    public JobOwner SharedOwner(JobClass jobClass) {
+        if (!jobClass.IsBackground()) {
+            throw new ArgumentOutOfRangeException(actualValue: jobClass, message: "A shared owner's class is a background class.", paramName: nameof(jobClass));
+        }
+        return m_shared[((int)jobClass - FirstBackground)];
+    }
+    /// <summary>Runs one-off work as a job whose outcome is a task (<see cref="TaskJob{T}"/>), under the class's shared
+    /// owner (<see cref="SharedOwner"/>).</summary>
+    /// <typeparam name="T">The work's result.</typeparam>
+    /// <param name="jobClass">The class it runs at: <see cref="JobClass.Bake"/> or <see cref="JobClass.Lighting"/>.</param>
+    /// <param name="work">The work, given the token.</param>
+    /// <param name="cancellationToken">Cancels the job before any thread starts it, and is handed to the work.</param>
+    /// <returns>The submitted job, whose <see cref="TaskJob{T}.Outcome"/> completes with the work.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="work"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="jobClass"/> is a foreground class.</exception>
+    public TaskJob<T> Run<T>(JobClass jobClass, Func<CancellationToken, T> work, CancellationToken cancellationToken = default) {
+        var job = new TaskJob<T>(cancellationToken: cancellationToken, work: work);
+
+        Submit(channel: null, job: job, owner: SharedOwner(jobClass: jobClass));
+        return job;
+    }
+    /// <summary>Runs one-off asynchronous work as a job whose outcome is a task (<see cref="TaskJob{T}"/>): the unit runs
+    /// the work's synchronous start, and the task completes as the work's own task does.</summary>
+    /// <typeparam name="T">The work's result.</typeparam>
+    /// <param name="jobClass">The class its start runs at: <see cref="JobClass.Bake"/> or <see cref="JobClass.Lighting"/>.</param>
+    /// <param name="work">The work, given the token.</param>
+    /// <param name="cancellationToken">Cancels the job before any thread starts it, and is handed to the work.</param>
+    /// <returns>The submitted job, whose <see cref="TaskJob{T}.Outcome"/> completes with the work's task.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="work"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="jobClass"/> is a foreground class.</exception>
+    public TaskJob<T> Run<T>(JobClass jobClass, Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken = default) {
+        var job = new TaskJob<T>(cancellationToken: cancellationToken, work: work);
+
+        Submit(channel: null, job: job, owner: SharedOwner(jobClass: jobClass));
+        return job;
+    }
+    /// <summary>Submits resumable work from below the host (<see cref="IBackgroundJobs"/>) as a job of the class's shared
+    /// owner.</summary>
+    /// <param name="work">The work.</param>
+    /// <param name="jobClass">The background class it runs at.</param>
+    /// <returns>The work's ticket.</returns>
+    IBackgroundTicket IBackgroundJobs.Submit(IBackgroundWork work, JobClass jobClass) {
+        ArgumentNullException.ThrowIfNull(argument: work);
+
+        var job = new WorkJob(work: work);
+
+        Submit(channel: null, job: job, owner: SharedOwner(jobClass: jobClass));
+        return job;
+    }
 
     /// <summary>Creates the owner of one subsystem's background jobs: their class and the comparer that ranks them.</summary>
     /// <param name="name">The owner's name, for diagnostics.</param>
@@ -574,6 +633,11 @@ public sealed partial class JobPool {
                 } catch (Exception exception) {
                     Report(owner: delivery.Owner, what: $"release of '{memory.Name}' threw", error: exception);
                 }
+            }
+            try {
+                delivery.Job.OnSettled();
+            } catch (Exception exception) {
+                Report(owner: delivery.Owner, what: "settlement hook threw", error: exception);
             }
             if (delivery.Channel is { } channel) {
                 if (delivery.Status == JobStatus.Cancelled) {

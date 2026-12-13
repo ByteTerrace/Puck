@@ -29,10 +29,12 @@ public sealed class CompileInputWatch {
     /// <param name="countStamp">Counts one input stamp read in the owner's ledger, or <see langword="null"/>; it runs on a
     /// pool thread.</param>
     /// <param name="countContent">Counts one content read or listing in the owner's ledger, or <see langword="null"/>; it
-    /// runs on a pool thread.</param>
-    public CompileInputWatch(bool notified, Action? countStamp = null, Action? countContent = null) {
+    /// runs on a pool worker.</param>
+    /// <param name="jobs">The pool the watch's reads run on: the host's, or <see langword="null"/> for the process's
+    /// offline pool (<see cref="Jobs.JobPool.Offline"/>).</param>
+    public CompileInputWatch(bool notified, Action? countStamp = null, Action? countContent = null, Jobs.JobPool? jobs = null) {
         m_reads = new CompileReadMeter(countContent: countContent, countStamp: countStamp);
-        m_watch = new DependencyWatch<CompileInput, CompileInput?>(read: Read, comparer: Questions, directory: (notified ? DirectoryOf : null));
+        m_watch = new DependencyWatch<CompileInput, CompileInput?>(read: Read, comparer: Questions, directory: (notified ? DirectoryOf : null), jobs: jobs);
     }
 
     /// <summary>Gets the comparer that tells two facts of one question apart from facts of another: the same kind of

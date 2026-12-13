@@ -826,7 +826,7 @@ intermediate publications is correct.
 | Delegation | `HeldCapabilityGrants`, `ICapabilityTakeBack`, `IHeldCapabilityLeaseSource` | Revocable held-capability chains |
 | Standard authority | `ITerminalControl`, `IInputFocus` | Exit ownership and device focus |
 | Observation | `FrameCaptureController` | Capture sessions |
-| Background work | `BackgroundBuild<T>` | A candidate built on the thread pool and installed at a frame boundary |
+| Background work | `BackgroundBuild<T>` | A candidate built as a one-unit `Bake` or `Lighting` job on the engine's job pool (`TaskJob<T>`) and installed at a frame boundary |
 | Sampled images | `GpuImageLease`, `LeaseRetireList` | An image a submission samples, released once that submission retires |
 | View scheduling | `RenderGraphInstance`, `RenderGraphInstanceSet`, `RenderGraphScheduler`, `RenderGraphExtent`, `RenderGraphSourceState` | Which views and sources render in a frame, at what extent, rate or cadence, and price |
 | Nested hits | `RenderGraphHitWalk`, `IRenderGraphHitScene`, `RenderGraphHitPath` | Where a pick through views that show other views lands |

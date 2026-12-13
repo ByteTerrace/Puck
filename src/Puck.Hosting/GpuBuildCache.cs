@@ -1,6 +1,8 @@
 using System.Runtime.ExceptionServices;
 using Puck.Abstractions.Counting;
 using Puck.Abstractions.Gpu;
+using Puck.Abstractions.Jobs;
+using Puck.Hosting.Jobs;
 
 namespace Puck.Hosting;
 
@@ -8,16 +10,18 @@ namespace Puck.Hosting;
 /// GPU objects built once per device and key and shared by every holder that asks for the same pair: the one
 /// mechanism behind the pass-pipeline cache, whose entries are every pass pipeline, the SDF engine's kernels and the
 /// region-copy pipeline among them. A holder takes
-/// a <see cref="GpuBuildLease{TKey, T}"/>; the first lease on a pair starts its build on the thread pool
-/// (<see cref="BackgroundBuild{T}"/>), every later lease on that pair joins it, and the built value is disposed when its
-/// last lease is released. That release cancels a build still in flight and either waits, outside the cache's lock, only
-/// for the creation already in the driver, or hands the canceled build to a <see cref="RetiredBuilds"/> the holder names,
-/// which discards it on the pool as it finishes, so a holder on the frame thread never waits for the driver.
+/// a <see cref="GpuBuildLease{TKey, T}"/>; the first lease on a pair starts its build as a job on the cache's pool
+/// (<see cref="BackgroundBuild{T}"/>, at <see cref="JobClass.Bake"/>), every later lease on that pair joins it, and the
+/// built value is disposed when its last lease is released. That release cancels a build still in flight and either
+/// waits, outside the cache's lock, only for the creation already in the driver, or hands the canceled build to a
+/// <see cref="RetiredBuilds"/> the holder names, which discards it as it finishes, so a holder on the frame thread never
+/// waits for the driver.
 /// <para>
-/// At most the cache's concurrency of its builds run at once, however many entries are building: each build awaits one
-/// of the cache's turns before it creates anything and gives it back after its last creation. A build waiting for a turn
-/// holds no thread, so a cold set of more entries than turns occupies only the threads whose builds are creating, and a
-/// canceled build stops waiting at once.
+/// The pool's workers and its cap while the frame works bound how many builds create at once, however many entries are
+/// building: a cold set of more entries than workers queues behind the pool's other bake work, holding no thread, and a
+/// canceled build that no worker has started leaves the queue at once. A holder that blocks for a value
+/// (<see cref="GpuBuildLease{TKey, T}.Wait"/>, <see cref="GpuBuildLease{TKey, T}.WaitFinished"/>) builds it on its own
+/// thread where no worker has started it.
 /// </para>
 /// <para>
 /// The build counts what it creates into <see cref="Work"/>, a <see cref="GpuWorkLedger"/> named by the cache, which it
@@ -35,7 +39,7 @@ namespace Puck.Hosting;
 /// <typeparam name="T">The built value, which owns the objects it created.</typeparam>
 public sealed class GpuBuildCache<TKey, T> where TKey : IEquatable<TKey> where T : class, IDisposable {
     private readonly Func<GpuBuildRequest<TKey>, CancellationToken, T> m_build;
-    private readonly SemaphoreSlim m_turns;
+    private readonly JobPool? m_jobs;
 
     private readonly List<GpuBuildLease<TKey, T>.Entry> m_entries = [];
     private readonly Lock m_gate = new();
@@ -45,25 +49,17 @@ public sealed class GpuBuildCache<TKey, T> where TKey : IEquatable<TKey> where T
     /// <summary>Initializes a new instance of the <see cref="GpuBuildCache{TKey, T}"/> class.</summary>
     /// <param name="workSourceName">The name a counters report heads <see cref="Work"/>'s section with, such as
     /// <c>gpu.pass-pipelines</c>.</param>
-    /// <param name="concurrency">The most builds that run at once.</param>
-    /// <param name="build">Builds one entry's value on a pool thread from its device, key and the cache's ledger, once
-    /// the build holds a turn; it checks the token between creations, never inside one, and releases what it created when
-    /// it throws.</param>
+    /// <param name="jobs">The pool the builds run on: the host's, or <see langword="null"/> for the process's offline
+    /// pool (<see cref="JobPool.Offline"/>).</param>
+    /// <param name="build">Builds one entry's value on a pool worker from its device, key and the cache's ledger; it
+    /// checks the token between creations, never inside one, and releases what it created when it throws.</param>
     /// <exception cref="ArgumentNullException"><paramref name="build"/> is <see langword="null"/>.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="concurrency"/> is less than one.</exception>
     /// <exception cref="ArgumentException"><paramref name="workSourceName"/> is not a work source name.</exception>
-    public GpuBuildCache(string workSourceName, int concurrency, Func<GpuBuildRequest<TKey>, CancellationToken, T> build) {
+    public GpuBuildCache(string workSourceName, JobPool? jobs, Func<GpuBuildRequest<TKey>, CancellationToken, T> build) {
         ArgumentNullException.ThrowIfNull(argument: build);
-        ArgumentOutOfRangeException.ThrowIfLessThan(
-            other: 1,
-            value: concurrency
-        );
 
         m_build = build;
-        m_turns = new SemaphoreSlim(
-            initialCount: concurrency,
-            maxCount: concurrency
-        );
+        m_jobs = jobs;
         m_work = new GpuWorkLedger(
             framesInFlight: 1,
             name: workSourceName
@@ -112,6 +108,7 @@ public sealed class GpuBuildCache<TKey, T> where TKey : IEquatable<TKey> where T
 
             var created = new GpuBuildLease<TKey, T>.Entry(
                 device: device,
+                jobs: m_jobs,
                 key: key
             );
 
@@ -171,6 +168,7 @@ public sealed class GpuBuildCache<TKey, T> where TKey : IEquatable<TKey> where T
     internal T Wait(GpuBuildLease<TKey, T>.Entry entry, CancellationToken cancellationToken) {
         while (true) {
             Task completion;
+            TaskJob<T>? job;
 
             lock (m_gate) {
                 if (TakeLocked(entry: entry) is { } ready) {
@@ -178,9 +176,12 @@ public sealed class GpuBuildCache<TKey, T> where TKey : IEquatable<TKey> where T
                 }
 
                 completion = entry.Build.Completion!;
+                job = entry.Build.PendingJob;
             }
 
-            // A failed build is taken, and rethrown, under the gate on the next pass.
+            // A build no worker has started runs here, outside the gate; a failed build is taken, and rethrown, under the
+            // gate on the next pass.
+            _ = job?.TryRunHere();
             try {
                 completion.Wait(cancellationToken: cancellationToken);
             } catch (AggregateException) {
@@ -207,6 +208,7 @@ public sealed class GpuBuildCache<TKey, T> where TKey : IEquatable<TKey> where T
     // Waits outside the gate for the entry's pending build, leaving its result, or its failure, for the next poll to take.
     internal bool WaitFinished(GpuBuildLease<TKey, T>.Entry entry, CancellationToken cancellationToken) {
         Task? completion;
+        TaskJob<T>? job;
 
         lock (m_gate) {
             ObjectDisposedException.ThrowIf(
@@ -218,8 +220,11 @@ public sealed class GpuBuildCache<TKey, T> where TKey : IEquatable<TKey> where T
                 ? entry.Build.Completion
                 : null
             );
+            job = ((completion is null) ? null : entry.Build.PendingJob);
         }
 
+        // A build no worker has started runs here, outside the gate.
+        _ = job?.TryRunHere();
         return BackgroundBuild<T>.WaitOut(
             cancellationToken: cancellationToken,
             completion: completion
@@ -233,20 +238,11 @@ public sealed class GpuBuildCache<TKey, T> where TKey : IEquatable<TKey> where T
             Ledger: m_work
         );
         var build = m_build;
-        var turns = m_turns;
 
-        entry.Build.Start(build: async token => {
-            await turns.WaitAsync(cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false);
-
-            try {
-                return build(
-                    arg1: request,
-                    arg2: token
-                );
-            } finally {
-                _ = turns.Release();
-            }
-        });
+        entry.Build.Start(build: token => build(
+            arg1: request,
+            arg2: token
+        ));
     }
     // The ready value, or null while its build runs; starts a build when none is pending. A failed build leaves nothing
     // pending, so the next poll by any holder starts a fresh one.
@@ -459,8 +455,8 @@ public sealed class GpuBuildLease<TKey, T> where TKey : IEquatable<TKey> where T
     }
 
     // One entry and its holders. Every mutable member is read and written under the cache's gate.
-    internal sealed class Entry(IGpuDeviceContext device, TKey key) {
-        public BackgroundBuild<T> Build { get; } = new();
+    internal sealed class Entry(IGpuDeviceContext device, TKey key, JobPool? jobs) {
+        public BackgroundBuild<T> Build { get; } = new(jobs: jobs);
         public IGpuDeviceContext Device { get; } = device;
         public int Holders { get; set; } = 1;
 

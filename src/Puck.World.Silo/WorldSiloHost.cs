@@ -1330,7 +1330,7 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
                     // observe this one afresh.
                     server.EndUnobservedSessions();
                 } else {
-                    population = new WorldPopulation(definition: definition);
+                    population = new WorldPopulation(definition: definition, navigationJobs: m_jobs);
                     server = new WorldServer(
                         // This activation's own read admitted the document against this host's catalog, so
                         // construction installs those programs instead of validating and compiling again.

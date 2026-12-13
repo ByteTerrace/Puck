@@ -1,5 +1,5 @@
+using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
-using Puck.Abstractions.Waiting;
 using Puck.Maths;
 
 namespace Puck.Physics.Navigation;
@@ -26,9 +26,13 @@ public enum NavigationStatus : byte {
 /// static contact geometry its bodies collide with and an optional live-medium field. Reads no document; every
 /// domain's tuning arrives pre-compiled as a <see cref="NavigationDomainInput"/>.</summary>
 /// <remarks>A domain bakes its occupancy and static edges once (<see cref="NavigationDomainBake"/>), on whichever thread
-/// first needs it or on the thread pool ahead of that need (<see cref="BeginBakes"/>). The bake reads only the domain's
-/// tuning and its geometry, which never changes, so its result is the same whichever thread ran it and whenever: a caller
-/// that needs a bake still in flight waits for it, and no answer ever depends on when it finished.</remarks>
+/// first needs it or ahead of that need as resumable <see cref="JobClass.Bake"/> work on the host's job pool
+/// (<see cref="BeginBakes"/>, <see cref="IBackgroundJobs"/>), a cell at a time in bounded units. The bake reads only the
+/// domain's tuning and its geometry, which never changes, and walks its cells in one order whoever runs which unit, so its
+/// result is the same whichever threads ran it and whenever: a caller that needs a bake still in flight takes it back
+/// from the pool and finishes it on its own thread (waiting at most for one unit a worker holds), and no answer ever
+/// depends on when it finished or how many workers the pool has. Goal fields asked for ahead of their read run the same
+/// way (<see cref="RequestGoalField"/>).</remarks>
 public sealed partial class NavigationRuntime {
     private readonly Domain[] m_domains;
     private readonly bool[] m_retained;
@@ -80,16 +84,20 @@ public sealed partial class NavigationRuntime {
     /// <param name="areas">The area types the cells carry, which cost profiles price; <see langword="null"/> is
     /// <see cref="NavigationAreaSet.None"/>. Each domain's <see cref="NavigationDomainInput.Area"/> must name a type of
     /// it or be -1.</param>
+    /// <param name="jobs">The host's job pool, which runs bakes and goal fields asked for ahead of their read as
+    /// <see cref="JobClass.Bake"/> work; <see langword="null"/> for a runtime with none, whose bakes and goal fields
+    /// run on the thread that asks for them (<see cref="BeginBakes"/> bakes there and then).</param>
     /// <exception cref="InvalidOperationException"><paramref name="domains"/> is non-empty and
     /// <paramref name="geometry"/> is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentOutOfRangeException">A domain's area type lies outside <paramref name="areas"/>.</exception>
-    public NavigationRuntime(IReadOnlyList<NavigationDomainInput> domains, IContactField? geometry, INavigationMediumField? fields, NavigationCapacity capacity, NavigationRuntime? previous = null, NavigationSearchWork? work = null, NavigationAreaSet? areas = null) {
+    public NavigationRuntime(IReadOnlyList<NavigationDomainInput> domains, IContactField? geometry, INavigationMediumField? fields, NavigationCapacity capacity, NavigationRuntime? previous = null, NavigationSearchWork? work = null, NavigationAreaSet? areas = null, IBackgroundJobs? jobs = null) {
         if (
             (domains.Count != 0) &&
             (geometry is null)
         ) {
             throw new InvalidOperationException(message: "navigation domains require the static contact geometry.");
         }
+        m_jobs = jobs;
 
         areas ??= NavigationAreaSet.None;
         // An equal set marks every cell alike: keep the prior object, so the domains' derived area maps stay valid.
@@ -133,6 +141,7 @@ public sealed partial class NavigationRuntime {
                 fields: fields,
                 capacity: capacity
             ));
+            m_domains[index].Jobs = jobs;
             if (reused is not null) { m_retained[index] = true; retained++; continue; }
             // Start a bounded replacement bake without holding the installing thread on its contact queries.
             if (previous is not null) {
@@ -173,6 +182,8 @@ public sealed partial class NavigationRuntime {
     private readonly NavigationCapacity m_capacity;
     private readonly NavigationSearchWork m_work;
     private readonly NavigationAreaSet m_areas;
+    // The host's pool, which runs bakes and requested goal fields ahead of their read; null runs them where asked.
+    private readonly IBackgroundJobs? m_jobs;
 
     public int Count => m_domains.Length;
     /// <summary>Gets the area types the runtime's cells carry.</summary>
@@ -207,8 +218,9 @@ public sealed partial class NavigationRuntime {
 
     /// <summary>Gets whether the domain at <paramref name="index"/> retained its compiled workspace from the prior install.</summary>
     public bool WasRetained(int index) => m_retained[index];
-    /// <summary>Starts every unbaked domain's bake on the thread pool, so a later read finds it finished or in flight
-    /// rather than baking on the reader's thread. A domain already baked or baking is left as it is.</summary>
+    /// <summary>Starts every unbaked domain's bake on the job pool the runtime was given, so a later read finds it
+    /// finished or in flight rather than baking all of it on the reader's thread. A domain already baked or baking is left
+    /// as it is. A runtime given no pool bakes every domain here and now.</summary>
     public void BeginBakes() {
         foreach (var domain in m_domains) { domain.BeginBake(); }
     }
@@ -219,7 +231,6 @@ public sealed partial class NavigationRuntime {
         private const int SpaceDiagonalCost = 1_732;
 
         private static readonly FixedQ4816 SquareRootTwo = FixedQ4816.FromDouble(value: 1.4142135623730951);
-        private static readonly WaitReason BakeWait = new(Subsystem: "navigation", WaitsFor: "a domain's bake in flight");
 
         // The path searches' workspaces: a search rents one and returns it, so searches on several threads at once each
         // hold their own, and a domain no search reaches allocates none.
@@ -233,10 +244,13 @@ public sealed partial class NavigationRuntime {
         private FixedQ4816[] m_ground = [];
         private uint[] m_edges = [];
         private NavigationDomainBake? m_bake;
-        // A bake running on the thread pool. Only the owner's thread reads or replaces it; the bake itself reads only
-        // the immutable tuning, agent volumes and geometry part.
-        private Task<NavigationDomainBake>? m_pending;
-        private CancellationTokenSource? m_cancellation;
+        // The bake not yet adopted, and its submission to the pool while the pool runs it (null for one no pool runs).
+        // Only the owner's thread reads or replaces them; the bake itself reads only the immutable tuning, agent volumes
+        // and geometry part.
+        private BakeJob? m_pending;
+        private IBackgroundTicket? m_ticket;
+        // The pool the runtime that reads the domain was given, or null.
+        private IBackgroundJobs? m_jobs;
         // While a delta is running, a newer replacement can start from the same immutable bake and obsolete the delta.
         private (NavigationDomainBake Bake, IContactField Geometry)? m_rebakeBasis;
         private INavigationMediumField? m_fields;
@@ -302,46 +316,40 @@ public sealed partial class NavigationRuntime {
                 ? regional.Within(region: Region(tuning: in row, rotation: FixedQuaternion.FromAxisAngle(FixedVector3.UnitY, row.YawRadians)))
                 : geometry);
 
-        /// <summary>Starts this domain's bake on the thread pool unless it is baked or baking.</summary>
+        // The pool the runtime that reads the domain was given.
+        internal IBackgroundJobs? Jobs { set => m_jobs = value; }
+
+        /// <summary>Starts this domain's bake on its runtime's job pool unless it is baked or baking; a domain whose
+        /// runtime was given no pool bakes here and now.</summary>
         public void BeginBake() {
-            if ((m_bake is not null) || (m_pending is not null)) {
+            if (m_bake is not null) {
                 return;
             }
-            StartBake(geometry: m_geometry);
+            if (m_jobs is null) {
+                EnsureBaked();
+                return;
+            }
+            if (m_ticket is not null) {
+                return;
+            }
+            StartBake(job: (m_pending ?? new BakeJob(domain: this, geometry: m_geometry)));
         }
-        // Apart from BeginBake, whose closure would otherwise be allocated on every call, a domain already baked included.
-        private void StartBake(IContactField geometry) =>
-            StartBake(bake: cancellation => Bake(cancellation: cancellation, geometry: geometry));
-
-        private void StartBake(Func<CancellationToken, NavigationDomainBake> bake) {
-            var cancellation = new CancellationTokenSource();
-
-            m_cancellation = cancellation;
-            m_pending = Task.Run(cancellationToken: cancellation.Token, function: () => bake(cancellation.Token));
+        // Submits a bake to the runtime's pool, or keeps it for the first read to run where the runtime has none.
+        private void StartBake(BakeJob job) {
+            m_pending = job;
+            m_ticket = m_jobs?.Submit(jobClass: JobClass.Bake, work: job);
         }
-        // Stops a bake in flight for a domain no runtime reads any more; its fault is observed here, never left for the
-        // unobserved-task handler.
+        // Stops a bake in flight for a domain no runtime reads any more: a unit a worker holds returns at its next cell.
         internal void AbandonBake() {
-            if ((m_pending is not { } pending) || (m_cancellation is not { } cancellation)) {
-                return;
-            }
-            cancellation.Cancel();
-            _ = pending.ContinueWith(
-                cancellationToken: CancellationToken.None,
-                continuationAction: static (task, state) => {
-                    _ = task.Exception;
-                    ((CancellationTokenSource)state!).Dispose();
-                },
-                continuationOptions: TaskContinuationOptions.None,
-                scheduler: TaskScheduler.Default,
-                state: cancellation
-            );
+            m_ticket?.Cancel();
             m_pending = null;
-            m_cancellation = null;
+            m_ticket = null;
             m_rebakeBasis = null;
         }
-        /// <summary>Adopts this domain's occupancy sweep and static edge bake, once: a bake in flight is waited for, and
-        /// with none in flight the bake runs on the calling thread.</summary>
+        /// <summary>Adopts this domain's occupancy sweep and static edge bake, once: a bake in flight is taken back from
+        /// the pool and finished on the calling thread (waiting at most for the one unit a worker holds), and with none in
+        /// flight the bake runs on the calling thread. A bake whose unit threw on the pool rethrows its failure here, at
+        /// every read that needs it.</summary>
         /// <remarks>Every kernel read that depends on the bake calls this itself. A host calls it only when it restores
         /// state computed from a bake the kernel cannot see, such as a stored route.</remarks>
         /// <exception cref="InvalidOperationException">The domain is not baked and its runtime is read-only
@@ -351,10 +359,16 @@ public sealed partial class NavigationRuntime {
                 return;
             }
             ThrowIfReadOnly();
-            // A bake in flight is the caller's own work on the pool, which it cannot abandon: it settles through the door.
-            Adopt(bake: ((m_pending is { } pending)
-                ? HostWaits.SettleResult(reason: in BakeWait, source: "Puck.Physics", task: pending)
-                : Bake(cancellation: CancellationToken.None, geometry: m_geometry)));
+
+            var job = (m_pending ??= new BakeJob(domain: this, geometry: m_geometry));
+
+            if (m_ticket is { } ticket) {
+                ticket.Reclaim();
+                if (ticket.Fault is { } fault) {
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(source: fault);
+                }
+            }
+            Adopt(bake: job.Finish());
         }
         // Adopt is the one door a bake enters the domain through, so a read-only runtime refuses every adoption, whichever
         // read asked; EnsureBaked also asks before it waits for or runs a bake.
@@ -367,9 +381,8 @@ public sealed partial class NavigationRuntime {
             ThrowIfReadOnly();
             m_bake = bake;
             m_pending = null;
+            m_ticket = null;
             m_rebakeBasis = null;
-            m_cancellation?.Dispose();
-            m_cancellation = null;
             m_walkable = bake.Walkable;
             m_ground = bake.Ground;
             m_edges = bake.Edges;
@@ -423,15 +436,15 @@ public sealed partial class NavigationRuntime {
         }
 
         public int CellCount { get; }
-        /// <summary>Gets whether this domain's bake has finished, adopting a bake that finished on the thread pool. A bake
+        /// <summary>Gets whether this domain's bake has finished, adopting a bake that finished on the job pool. A bake
         /// that failed has finished too: the next read that needs it rethrows its failure. Reading it never waits for a
         /// bake.</summary>
         public bool IsBaked {
             get {
-                if ((m_bake is null) && (m_pending is { IsCompletedSuccessfully: true } pending)) {
-                    Adopt(bake: pending.Result);
+                if ((m_bake is null) && (m_pending?.Result is { } finished)) {
+                    Adopt(bake: finished);
                 }
-                return ((m_bake is not null) || (m_pending is { IsCompleted: true }));
+                return ((m_bake is not null) || (m_ticket is { IsSettled: true, Fault: not null }));
             }
         }
         /// <summary>Gets the work this domain's bake did. Bakes the domain.</summary>

@@ -1,0 +1,127 @@
+using Puck.Abstractions.Jobs;
+
+namespace Puck.Hosting.Jobs;
+
+/// <summary>
+/// One-off background work whose outcome is a task (<see cref="JobPool.Run{T}(JobClass, Func{CancellationToken, T}, CancellationToken)"/>):
+/// a job of one unit under its pool's shared owner of its class (<see cref="JobPool.SharedOwner"/>), for work whose
+/// consumer awaits or polls a task rather than drains a channel: a build, a compile, a preview. The unit runs the work
+/// whole, so work that is one call it cannot split (a driver's pipeline creation, a compiler's run) holds its worker past
+/// <see cref="JobPool.UnitBound"/>, which the owner's <see cref="JobOwner.UnitsOverBound"/> counts; the pool's workers and
+/// its cap, not a turnstile of the work's own, bound how many run at once.
+/// <para>A thread that would otherwise wait for the outcome first takes the work where no thread has started it
+/// (<see cref="TryRunHere"/>), as a fork's owner takes its own partitions, so a waiter never waits behind the queue and
+/// a worker that waits never waits on work no worker will take. Asynchronous work runs its synchronous start in the unit,
+/// and its task completes the outcome; the steps between its own awaits run where what it awaits completes.</para>
+/// <para>The token cancels a job no thread has started, whose outcome then ends canceled, and is handed to the work.
+/// A job cancelled through its pool (<see cref="BackgroundJob.Cancel"/>, the pool's settlement at shutdown) before any
+/// thread took the work ends canceled too. The outcome's continuations run asynchronously, never inside the
+/// scheduler.</para>
+/// </summary>
+/// <typeparam name="T">The work's result.</typeparam>
+public sealed class TaskJob<T> : BackgroundJob {
+    private readonly TaskCompletionSource<T> m_outcome = new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly Func<CancellationToken, T>? m_work;
+    private readonly Func<CancellationToken, Task<T>>? m_asynchronousWork;
+    private readonly CancellationToken m_cancellation;
+    private readonly CancellationTokenRegistration m_registration;
+    // Set once by the thread that takes the work: a worker's unit, a waiter (TryRunHere) or the job's settlement before
+    // either, which ends the outcome canceled.
+    private int m_taken;
+
+    /// <summary>Initializes a new instance of the <see cref="TaskJob{T}"/> class over synchronous work.</summary>
+    /// <param name="work">The work, given the token.</param>
+    /// <param name="cancellationToken">Cancels the job before any thread starts it, and is handed to the work.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="work"/> is <see langword="null"/>.</exception>
+    public TaskJob(Func<CancellationToken, T> work, CancellationToken cancellationToken = default) : this(cancellationToken: cancellationToken) {
+        ArgumentNullException.ThrowIfNull(argument: work);
+        m_work = work;
+    }
+    /// <summary>Initializes a new instance of the <see cref="TaskJob{T}"/> class over asynchronous work.</summary>
+    /// <param name="work">The work, given the token; its synchronous start runs in the job's unit.</param>
+    /// <param name="cancellationToken">Cancels the job before any thread starts it, and is handed to the work.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="work"/> is <see langword="null"/>.</exception>
+    public TaskJob(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken = default) : this(cancellationToken: cancellationToken) {
+        ArgumentNullException.ThrowIfNull(argument: work);
+        m_asynchronousWork = work;
+    }
+    private TaskJob(CancellationToken cancellationToken) {
+        m_cancellation = cancellationToken;
+        m_registration = cancellationToken.UnsafeRegister(callback: static state => ((TaskJob<T>)state!).Cancel(), state: this);
+    }
+
+    /// <summary>Gets the work's outcome: its result, its failure, or canceled when the job was cancelled before any thread
+    /// took the work.</summary>
+    public Task<T> Outcome => m_outcome.Task;
+    /// <summary>Gets whether a thread has taken the work, or the job settled before any did.</summary>
+    public bool Taken => (Volatile.Read(location: ref m_taken) != 0);
+
+    /// <summary>Runs the work on the calling thread when no thread has taken it yet, withdrawing the job from its queue: what
+    /// a thread that would otherwise wait for the outcome does first.</summary>
+    /// <returns><see langword="true"/> when the calling thread ran the work, whose outcome has completed or, for
+    /// asynchronous work, has started; <see langword="false"/> when another thread had taken it.</returns>
+    public bool TryRunHere() {
+        if (!Take()) { return false; }
+        // A queued job settles at once, taken, so no worker runs it; the work runs here.
+        Cancel();
+        Run();
+        return true;
+    }
+
+    /// <inheritdoc/>
+    protected internal override JobStep RunUnit(JobUnit unit) {
+        if (Take()) { Run(); }
+        return JobStep.Done;
+    }
+    /// <inheritdoc/>
+    protected internal override void OnSettled() {
+        // Settled before any thread took the work: cancelled through the pool, or submitted to one settling.
+        if (Take()) {
+            _ = m_registration.Unregister();
+            _ = m_outcome.TrySetCanceled(cancellationToken: (m_cancellation.IsCancellationRequested ? m_cancellation : default));
+        }
+    }
+
+    private bool Take() => (Interlocked.Exchange(location1: ref m_taken, value: 1) == 0);
+    private void Run() {
+        _ = m_registration.Unregister();
+        if (m_work is { } work) {
+            try {
+                _ = m_outcome.TrySetResult(result: work(arg: m_cancellation));
+            } catch (Exception exception) {
+                _ = m_outcome.TrySetException(exception: exception);
+            }
+            return;
+        }
+
+        Task<T> task;
+
+        try {
+            task = m_asynchronousWork!(arg: m_cancellation);
+        } catch (Exception exception) {
+            _ = m_outcome.TrySetException(exception: exception);
+            return;
+        }
+        if (task.IsCompleted) {
+            Complete(task: task);
+        } else {
+            _ = task.ContinueWith(
+                cancellationToken: CancellationToken.None,
+                continuationAction: static (finished, state) => ((TaskJob<T>)state!).Complete(task: finished),
+                continuationOptions: TaskContinuationOptions.ExecuteSynchronously,
+                scheduler: TaskScheduler.Default,
+                state: this
+            );
+        }
+    }
+    // Completes the outcome as the asynchronous work's task completed, unwrapped as Task.Run unwraps it.
+    private void Complete(Task<T> task) {
+        if (task.IsCanceled) {
+            _ = m_outcome.TrySetCanceled();
+        } else if (task.Exception is { } exception) {
+            _ = m_outcome.TrySetException(exceptions: exception.InnerExceptions);
+        } else {
+            _ = m_outcome.TrySetResult(result: task.Result);
+        }
+    }
+}

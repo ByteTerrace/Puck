@@ -1,7 +1,9 @@
 using Puck.Abstractions;
+using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Presentation;
 using Puck.Abstractions.Waiting;
 using Puck.Confinement;
+using Puck.Hosting.Jobs;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
@@ -110,24 +112,74 @@ public sealed partial class ShaderCompiler {
     /// output's options, so each level has its own cache entries.</summary>
     public int DxilOptimization { get; }
 
-    // The synchronous form waits for its own compile on the pool, which nothing can abandon once it runs: it settles
-    // through the door, named each budget it outlasts.
-    public CompiledShader Compile(ShaderCompilationRequest descriptor) =>
-        HostWaits.SettleResult(reason: in CompileWait, source: "Puck.Shaders.Model", task: CompileAsync(descriptor));
+    /// <summary>Gets the pool the compiler's asynchronous compiles run on (<see cref="CompileAsync"/>,
+    /// <see cref="CompileOutputAsync"/>): the host's, or <see langword="null"/> for the process's offline pool
+    /// (<see cref="JobPool.Offline"/>).</summary>
+    /// <remarks>Each such compile is one <see cref="JobClass.Bake"/> job of the pool's shared owner, and its unit holds its
+    /// worker while the compiler's tool runs: a tool's run is the processor's work, done in another process, so the
+    /// worker it holds is the processor it takes. The pool's workers, behind the frame's and the tick's forks and under
+    /// its cap while the frame works, are therefore the compile turns: never more tools at once than the processors the
+    /// frame thread, the step thread and the audio thread leave, and fewer while the frame needs its workers.</remarks>
+    public JobPool? Jobs { get; init; }
+
+    // The pool the asynchronous compiles run on.
+    private JobPool Pool => (Jobs ?? JobPool.Offline);
+
+    /// <summary>Compiles every stage in a descriptor on the calling thread, waiting for each tool it runs: the synchronous
+    /// form, for a caller already off the presentation thread (a background build, a tool), so a compile a pool worker
+    /// asks for never waits on another job.</summary>
+    /// <param name="descriptor">The stages to compile.</param>
+    /// <param name="cancellationToken">Cancels the compile and kills its tool.</param>
+    /// <returns>The compiled shader, with its diagnostics.</returns>
+    /// <remarks>A tool run nothing can abandon once it runs settles through the door, named each budget it outlasts.</remarks>
+    public CompiledShader Compile(ShaderCompilationRequest descriptor, CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(descriptor);
+        return HostWaits.SettleResult(reason: in CompileWait, source: "Puck.Shaders.Model", task: OnTurn(start: () => CompileCoreAsync(
+            cancellationToken: cancellationToken,
+            descriptor: descriptor
+        )));
+    }
 
     /// <summary>Why a synchronous compile waits: the reason every synchronous caller of a shader compile settles
     /// under.</summary>
     public static readonly WaitReason CompileWait = new(Subsystem: "shaders", WaitsFor: "a shader compile");
-    /// <summary>Compiles every stage in a descriptor away from the presentation thread.</summary>
+    /// <summary>Compiles every stage in a descriptor away from the calling thread, as one job on the compiler's pool
+    /// (<see cref="Jobs"/>) that holds its worker while its tools run.</summary>
+    /// <param name="descriptor">The stages to compile.</param>
+    /// <param name="cancellationToken">Cancels a compile no worker has started, and kills a running one's tool.</param>
+    /// <returns>The compiled shader, with its diagnostics.</returns>
     public Task<CompiledShader> CompileAsync(ShaderCompilationRequest descriptor, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(descriptor);
-        return Task.Run(
-            () => CompileCoreAsync(
-                cancellationToken: cancellationToken,
+        return Pool.Run(
+            cancellationToken: cancellationToken,
+            jobClass: JobClass.Bake,
+            work: token => Compile(
+                cancellationToken: token,
                 descriptor: descriptor
-            ),
-            cancellationToken
-        );
+            )
+        ).Outcome;
+    }
+
+    // Whether the calling flow is a compile a pool worker runs: its tools run at normal priority (ShaderProcessRunner).
+    private static readonly AsyncLocal<bool> Turn = new();
+
+    /// <summary>Gets whether the calling flow is a compile a pool worker runs, whose tools run at normal priority: the
+    /// pool's worker count already leaves the frame thread, the step thread and the audio thread their processors.</summary>
+    internal static bool OnPoolTurn => Turn.Value;
+
+    // Starts a compile with its flow marked as a pool worker's turn when the calling thread is one of a pool's workers.
+    // The mark is set in this frame and reset on return, so the worker's own context carries nothing into its next unit,
+    // while the compile's continuations keep it.
+    private static Task<T> OnTurn<T>(Func<Task<T>> start) {
+        if (PoolFork.Pool is null) {
+            return start();
+        }
+        Turn.Value = true;
+        try {
+            return start();
+        } finally {
+            Turn.Value = false;
+        }
     }
     /// <summary>Plans one output of a stage source the build compiles: collects the stage's closure from disk and names
     /// the cache entry it compiles to. Nothing runs.</summary>
@@ -198,40 +250,60 @@ public sealed partial class ShaderCompiler {
             : null;
     }
     /// <summary>Compiles one planned output, or reads it when the cache holds it (a peer may have published it since it
-    /// was planned), away from the calling thread.</summary>
+    /// was planned), away from the calling thread, as one job on the compiler's pool (<see cref="Jobs"/>) that holds its
+    /// worker while its tool runs. A batch submitted shortest recorded compile first runs in that order.</summary>
     /// <param name="plan">The plan.</param>
-    /// <param name="cancellationToken">Cancels the compile and kills its tool.</param>
+    /// <param name="cancellationToken">Cancels a compile no worker has started, and kills a running one's tool.</param>
     /// <returns>The output.</returns>
     public Task<ShaderOutputResult> CompileOutputAsync(ShaderOutputPlan plan, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(argument: plan);
 
-        return Task.Run(
-            function: async () => {
-                Work.Count(kind: Requests);
-                var started = Stopwatch.GetTimestamp();
-                if (ReadPrepared(plan) is { } prepared) {
-                    Work.Count(kind: CacheHits);
-                    return new ShaderOutputResult(prepared, [], false, Stopwatch.GetElapsedTime(started));
-                }
-                var outcome = await CompileStageAsync(
-                    cancellationToken: cancellationToken,
-                    plannedKeys: [plan.Key],
-                    targets: [plan.Target],
-                    work: plan.Work
-                ).ConfigureAwait(continueOnCapturedContext: false);
+        return Pool.Run(
+            cancellationToken: cancellationToken,
+            jobClass: JobClass.Bake,
+            work: token => CompileOutput(
+                cancellationToken: token,
+                plan: plan
+            )
+        ).Outcome;
+    }
+    /// <summary>Compiles one planned output, or reads it when the cache holds it, on the calling thread, waiting for its
+    /// tool: the synchronous form of <see cref="CompileOutputAsync"/>.</summary>
+    /// <param name="plan">The plan.</param>
+    /// <param name="cancellationToken">Cancels the compile and kills its tool.</param>
+    /// <returns>The output.</returns>
+    public ShaderOutputResult CompileOutput(ShaderOutputPlan plan, CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(argument: plan);
 
-                if (!outcome.RanTool) {
-                    Work.Count(kind: CacheHits);
-                }
+        return HostWaits.SettleResult(reason: in CompileWait, source: "Puck.Shaders.Model", task: OnTurn(start: () => CompileOutputCoreAsync(
+            cancellationToken: cancellationToken,
+            plan: plan
+        )));
+    }
 
-                return new ShaderOutputResult(
-                    Bytecode: outcome.Bytecode[0],
-                    Compiled: outcome.RanTool,
-                    Diagnostics: outcome.Diagnostics,
-                    Elapsed: Stopwatch.GetElapsedTime(startingTimestamp: started)
-                );
-            },
-            cancellationToken: cancellationToken
+    private async Task<ShaderOutputResult> CompileOutputCoreAsync(ShaderOutputPlan plan, CancellationToken cancellationToken) {
+        Work.Count(kind: Requests);
+        var started = Stopwatch.GetTimestamp();
+        if (ReadPrepared(plan) is { } prepared) {
+            Work.Count(kind: CacheHits);
+            return new ShaderOutputResult(prepared, [], false, Stopwatch.GetElapsedTime(started));
+        }
+        var outcome = await CompileStageAsync(
+            cancellationToken: cancellationToken,
+            plannedKeys: [plan.Key],
+            targets: [plan.Target],
+            work: plan.Work
+        ).ConfigureAwait(continueOnCapturedContext: false);
+
+        if (!outcome.RanTool) {
+            Work.Count(kind: CacheHits);
+        }
+
+        return new ShaderOutputResult(
+            Bytecode: outcome.Bytecode[0],
+            Compiled: outcome.RanTool,
+            Diagnostics: outcome.Diagnostics,
+            Elapsed: Stopwatch.GetElapsedTime(startingTimestamp: started)
         );
     }
 

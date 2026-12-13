@@ -37,7 +37,7 @@ public sealed partial class WorldDocument {
         ).Prepare());
     }
     // A live submission. A Load or Reload carries a candidate whose reconstruction and validation read only the
-    // capture, so a host that prepares off the tick (WorldServer.PreparesRebuildsOffTick) runs it on the thread pool and
+    // capture, so a host that prepares off the tick (WorldServer.PreparesRebuildsOffTick) runs it as a job on its pool and
     // the tick takes it when it is ready; the tick never waits for it. A Reset's candidate is the base as it stands at
     // apply, so it has nothing to prepare.
     private void SubmitRebuild(WorldRebuildRequest request, Principal principal, int connectionId, long correlationId) {
@@ -51,7 +51,7 @@ public sealed partial class WorldDocument {
             return;
         }
 
-        m_preparations.Start(preparation: CaptureRebuild(
+        m_preparations.Start(jobs: Host.Jobs, preparation: CaptureRebuild(
             connectionId: connectionId,
             correlationId: correlationId,
             expectedContentHash: null,

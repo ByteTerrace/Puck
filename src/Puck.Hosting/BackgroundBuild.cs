@@ -1,19 +1,26 @@
+using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Waiting;
+using Puck.Hosting.Jobs;
 
 namespace Puck.Hosting;
 
 /// <summary>
-/// One candidate built on the shared thread pool and taken back on the thread that owns it — the way a render node
-/// compiles a shader pipeline or creates GPU pipelines without stalling the pump that drains the console, steps the
-/// simulation, and produces frames. The owner starts a build, polls <see cref="TryTake"/> once per produced frame, and
-/// installs the result at that frame boundary; until then it keeps presenting what it already has.
+/// One candidate built as a background job on the engine's job pool and taken back on the thread that owns it — the way a
+/// render node compiles a shader pipeline or creates GPU pipelines without stalling the pump that drains the console,
+/// steps the simulation, and produces frames. The owner starts a build, polls <see cref="TryTake"/> once per produced
+/// frame, and installs the result at that frame boundary; until then it keeps presenting what it already has.
 /// <para>
-/// A build runs on the thread pool, never on a thread of its own. A build that waits for other work (a turn, another
-/// build, a residency's tables) is asynchronous and awaits it, so a waiting build holds no thread; only a build doing
-/// work occupies one. The build delegate receives a token that <see cref="Cancel"/> and <see cref="CancelAndWait"/>
-/// signal; it checks the token between units of work (one pipeline, one compiler invocation), so a canceled build stops
-/// at the next boundary rather than mid-call. A cancel runs the token's callbacks on the thread pool, so a build's
-/// continuation never runs on the owner's thread.
+/// A build is a one-unit job (<see cref="TaskJob{T}"/>) of its pool's shared owner at its class
+/// (<see cref="JobPool.SharedOwner"/>), behind the frame's and the tick's forks and under the pool's cap while the frame
+/// works, so the pool's workers, not a turnstile of the build's own, bound how many builds run at once. A build is one
+/// call it cannot split (a compile, a driver's pipeline creation), so its unit holds its worker past the pool's bound. A
+/// build that waits for other work (another build, a residency's tables) is asynchronous and awaits it: its synchronous
+/// start runs in the job's unit, and it holds no thread while it waits. An owner that waits for its build
+/// (<see cref="WaitFinished"/>) runs it on its own thread where no worker has started it. The build delegate receives a
+/// token that <see cref="Cancel"/> and <see cref="CancelAndWait"/> signal; it checks the token between units of work (one
+/// pipeline, one compiler invocation), so a canceled build stops at the next boundary rather than mid-call, and a build
+/// no thread has started is withdrawn from the pool's queue at once. A cancel runs the token's callbacks on the thread
+/// pool, so a build's continuation never runs on the owner's thread.
 /// </para>
 /// <para>
 /// Every member runs on the owner's thread. A result is handed to exactly one party: the owner through
@@ -23,9 +30,29 @@ namespace Puck.Hosting;
 /// </summary>
 /// <typeparam name="T">The built candidate.</typeparam>
 public sealed class BackgroundBuild<T> where T : class {
+    private readonly JobPool? m_jobs;
+    private readonly JobClass m_class;
     private CancellationTokenSource? m_cancellation;
+    private TaskJob<T>? m_job;
     private Task<T>? m_task;
 
+    /// <summary>Initializes a new instance of the <see cref="BackgroundBuild{T}"/> class.</summary>
+    /// <param name="jobs">The pool the builds run on: the host's, or <see langword="null"/> for a tool's or a law's,
+    /// whose builds run on the process's offline pool (<see cref="JobPool.Offline"/>).</param>
+    /// <param name="jobClass">The class the builds run at: <see cref="JobClass.Bake"/> for work the frame shows when it
+    /// lands, <see cref="JobClass.Lighting"/> for work behind every bake.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="jobClass"/> is a foreground class.</exception>
+    public BackgroundBuild(JobPool? jobs, JobClass jobClass = JobClass.Bake) {
+        if (!jobClass.IsBackground()) {
+            throw new ArgumentOutOfRangeException(actualValue: jobClass, message: "A background build runs at a background class.", paramName: nameof(jobClass));
+        }
+        m_jobs = jobs;
+        m_class = jobClass;
+    }
+
+    /// <summary>Gets the pool the builds run on: the one the build was given, or the offline pool, made at the first
+    /// build that runs on it.</summary>
+    public JobPool Jobs => (m_jobs ?? JobPool.Offline);
     /// <summary>Gets whether the pending build has finished, successfully or not, so <see cref="TryTake"/> would take
     /// it; <see langword="false"/> while it runs and when none is pending.</summary>
     public bool IsCompleted => (m_task is { IsCompleted: true });
@@ -36,6 +63,9 @@ public sealed class BackgroundBuild<T> where T : class {
     /// outside it, then takes the result through the owner; it never takes the result from the task itself. A build that
     /// waits for another awaits it rather than blocking, so it holds no pool thread while it waits.</summary>
     public Task? Completion => m_task;
+    // The pending build's job, for a waiter under the owner's lock that runs it outside the lock where no worker has
+    // started it (TaskJob.TryRunHere) before it waits on Completion.
+    internal TaskJob<T>? PendingJob => m_job;
 
     // Cancellation callbacks can outlive the build and fault independently. Keep the source and the build's
     // dependencies alive until both finish, and observe callback failures like other detached failures.
@@ -109,6 +139,9 @@ public sealed class BackgroundBuild<T> where T : class {
 
         var cancellation = m_cancellation!;
 
+        // A build no thread has started leaves the pool's queue at once, its task canceled.
+        m_job?.Cancel();
+        m_job = null;
         m_task = null;
         m_cancellation = null;
         return new CanceledBuild<T>(
@@ -116,54 +149,57 @@ public sealed class BackgroundBuild<T> where T : class {
             task: CompleteCancellationAsync(cancellation: cancellation, task: task)
         );
     }
-    /// <summary>Starts a build that only works on the thread pool, such as a compilation or a bake.</summary>
-    /// <param name="build">Builds the candidate. It runs on a pool thread, receives the token a cancel signals, and may
-    /// throw; its exception is what <see cref="TryTake"/> reports.</param>
+    /// <summary>Starts a build that only works, such as a compilation or a bake, as a job on the build's pool.</summary>
+    /// <param name="build">Builds the candidate. It runs on a pool worker (or on the owner's thread, once the owner waits
+    /// for a build no worker has started), receives the token a cancel signals, and may throw; its exception is what
+    /// <see cref="TryTake"/> reports.</param>
     /// <exception cref="ArgumentNullException"><paramref name="build"/> is <see langword="null"/>.</exception>
     /// <exception cref="InvalidOperationException">A build is already pending; take or cancel it first.</exception>
     public void Start(Func<CancellationToken, T> build) {
         ArgumentNullException.ThrowIfNull(argument: build);
 
-        Begin(task: token => Task.Run(
-            cancellationToken: CancellationToken.None,
-            function: () => build(arg: token)
-        ));
+        Begin(job: token => new TaskJob<T>(cancellationToken: token, work: build));
     }
-    /// <summary>Starts a build that waits for other work on the thread pool: it awaits each wait, so it holds a pool
-    /// thread only while it works.</summary>
-    /// <param name="build">Builds the candidate. Its synchronous start runs on a pool thread, never the owner's; it
-    /// receives the token a cancel signals, and may throw or be canceled; its exception is what <see cref="TryTake"/>
-    /// reports.</param>
+    /// <summary>Starts a build that waits for other work: its synchronous start runs as a job on the build's pool, never
+    /// on the owner's thread unless the owner waits for it, and it awaits each wait, so it holds a thread only while it
+    /// works.</summary>
+    /// <param name="build">Builds the candidate. It receives the token a cancel signals, and may throw or be canceled;
+    /// its exception is what <see cref="TryTake"/> reports.</param>
     /// <exception cref="ArgumentNullException"><paramref name="build"/> is <see langword="null"/>.</exception>
     /// <exception cref="InvalidOperationException">A build is already pending; take or cancel it first.</exception>
     public void Start(Func<CancellationToken, Task<T>> build) {
         ArgumentNullException.ThrowIfNull(argument: build);
 
-        Begin(task: token => Task.Run(
-            cancellationToken: CancellationToken.None,
-            function: () => build(arg: token)
-        ));
+        Begin(job: token => new TaskJob<T>(cancellationToken: token, work: build));
     }
     /// <summary>Blocks until the pending build finishes, successfully or not, without taking it: <see cref="TryTake"/>
-    /// takes its result or its failure afterwards. For an owner with nothing to do until the build finishes.</summary>
+    /// takes its result or its failure afterwards. For an owner with nothing to do until the build finishes, which runs a
+    /// build no worker has started on its own thread rather than wait behind the pool's queue.</summary>
     /// <param name="cancellationToken">The token that ends the wait; the build keeps running.</param>
     /// <returns><see langword="true"/> when a build was pending; <see langword="false"/> when none was.</returns>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled.</exception>
-    public bool WaitFinished(CancellationToken cancellationToken) =>
-        WaitOut(
+    public bool WaitFinished(CancellationToken cancellationToken) {
+        _ = m_job?.TryRunHere();
+
+        return WaitOut(
             cancellationToken: cancellationToken,
             completion: m_task
         );
+    }
 
-    private void Begin(Func<CancellationToken, Task<T>> task) {
+    private void Begin(Func<CancellationToken, TaskJob<T>> job) {
         if (m_task is not null) {
             throw new InvalidOperationException(message: "A build is already pending; take or cancel it before starting another.");
         }
 
         var cancellation = new CancellationTokenSource();
+        var started = job(arg: cancellation.Token);
+        var jobs = Jobs;
 
         m_cancellation = cancellation;
-        m_task = task(arg: cancellation.Token);
+        m_job = started;
+        m_task = started.Outcome;
+        jobs.Submit(channel: null, job: started, owner: jobs.SharedOwner(jobClass: m_class));
     }
 
     // Waits for a build's task, whose failure is left for its taker; returns whether there was one to wait for. Nothing
@@ -202,6 +238,7 @@ public sealed class BackgroundBuild<T> where T : class {
         }
 
         m_task = null;
+        m_job = null;
         m_cancellation!.Dispose();
         m_cancellation = null;
 

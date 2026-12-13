@@ -1,5 +1,4 @@
 using Puck.Abstractions.Collections;
-using Puck.Abstractions.Waiting;
 
 namespace Puck.Physics.Navigation;
 
@@ -62,8 +61,6 @@ public sealed class NavigationGoalField {
 }
 
 public sealed partial class NavigationRuntime {
-    private static readonly WaitReason GoalFieldWait = new(Subsystem: "navigation", WaitsFor: "a requested goal field's derivation");
-
     // Keyed by the goal's runtime node and the profile, which compares by its costs.
     private readonly Dictionary<(int Node, NavigationCostProfile Profile), NavigationGoalField> m_goalFields = [];
     // The derivations requested ahead of their read (RequestGoalField), running off the thread that owns the runtime
@@ -110,22 +107,22 @@ public sealed partial class NavigationRuntime {
             return;
         }
         foreach (var (key, job) in m_requestedGoalFields) {
-            if (job.Task!.IsCompleted) { m_landedGoalFields.Add(item: key); }
+            if (job.Result is not null) { m_landedGoalFields.Add(item: key); }
         }
         foreach (var key in m_landedGoalFields) {
             _ = m_requestedGoalFields.Remove(key: key, value: out var job);
-            // Only a derivation already landed is collected here: reading it never waits.
-            var landed = job!.Task!;
-
-            Install(field: (landed.IsCompleted ? landed.GetAwaiter().GetResult() : throw new InvalidOperationException(message: "A goal field collected as landed has not finished.")));
+            // Only a derivation already finished is collected here: reading it never waits.
+            Install(field: job!.Result!);
         }
         m_landedGoalFields.Clear();
     }
 
-    /// <summary>Starts deriving the goal field toward a walkable cell under a cost profile off the calling thread, unless
-    /// it is resident and current or already requested, so the read that needs it (<see cref="GoalField"/>) finds it done
-    /// or joins it. The request bakes every domain of the goal's network and joins them on the calling thread; the
-    /// derivation reads only what the request froze.</summary>
+    /// <summary>Starts deriving the goal field toward a walkable cell under a cost profile off the calling thread, as
+    /// resumable <see cref="Puck.Abstractions.Jobs.JobClass.Bake"/> work on the runtime's job pool, unless it is
+    /// resident and current or already requested, so the read that needs it (<see cref="GoalField"/>) finds it done or
+    /// takes it back and finishes it. The request bakes every domain of the goal's network and joins them on the calling
+    /// thread; the derivation reads only what the request froze. A runtime given no pool derives the frozen field at its
+    /// read.</summary>
     /// <param name="goalDomain">The goal cell's domain index.</param>
     /// <param name="goalCell">The goal cell; must be walkable.</param>
     /// <param name="profile">What the field's routes pay for each area type and which they never enter;
@@ -142,14 +139,15 @@ public sealed partial class NavigationRuntime {
 
         var job = Freeze(goalDomain: goalDomain, goalCell: goalCell, profile: key.Profile);
 
-        job.Task = Task.Run(function: () => Derive(job: job));
+        job.Ticket = m_jobs?.Submit(jobClass: Puck.Abstractions.Jobs.JobClass.Bake, work: job);
         m_requestedGoalFields[key] = job;
         GoalFieldRequestsLast++;
         m_work.Add(amount: 1, kind: NavigationSearchWork.FieldRequests);
     }
     /// <summary>Returns the goal field toward a walkable cell under a cost profile: the resident one while every live medium
-    /// it read stands, else the derivation requested ahead (<see cref="RequestGoalField"/>), joined, else one derived on the
-    /// calling thread. Bakes every domain of the goal's network and joins them.</summary>
+    /// it read stands, else the derivation requested ahead (<see cref="RequestGoalField"/>), taken back from the pool and
+    /// finished on the calling thread (waiting at most for the one unit a worker holds), else one derived on the calling
+    /// thread. Bakes every domain of the goal's network and joins them.</summary>
     /// <param name="goalDomain">The goal cell's domain index.</param>
     /// <param name="goalCell">The goal cell; must be walkable.</param>
     /// <param name="profile">What the field's routes pay for each area type and which they never enter;
@@ -165,24 +163,34 @@ public sealed partial class NavigationRuntime {
             return field;
         }
         if (m_requestedGoalFields.Remove(key: key, value: out var requested)) {
-            if (!requested.Task!.IsCompleted) {
+            if (requested.Result is null) {
                 GoalFieldWaitsLast++;
                 m_work.Add(amount: 1, kind: NavigationSearchWork.FieldWaits);
             }
-            // The step needs the field now and the derivation cannot be abandoned: the wait settles through the door,
-            // named each budget it outlasts.
-            field = HostWaits.SettleResult(reason: in GoalFieldWait, source: "Puck.Physics", task: requested.Task);
+            // The step needs the field now: the derivation is taken back and finished here, from where it stands.
+            field = Join(job: requested);
             // A medium that moved while the derivation ran leaves it describing water that is gone.
             if (!IsCurrent(field: field)) { field = null; }
         }
         if (field is null) {
             GoalFieldWaitsLast++;
             m_work.Add(amount: 1, kind: NavigationSearchWork.FieldWaits);
-            field = Derive(job: Freeze(goalDomain: goalDomain, goalCell: goalCell, profile: key.Profile));
+            field = Freeze(goalDomain: goalDomain, goalCell: goalCell, profile: key.Profile).Finish();
         }
         Install(field: field);
 
         return field;
+    }
+    // Takes a requested derivation back from the pool (a unit a worker holds returns at its next node) and finishes it on
+    // the calling thread; a derivation whose unit threw on the pool rethrows its failure here.
+    private static NavigationGoalField Join(GoalFieldJob job) {
+        if (job.Ticket is { } ticket) {
+            ticket.Reclaim();
+            if (ticket.Fault is { } fault) {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(source: fault);
+            }
+        }
+        return job.Finish();
     }
     /// <summary>Reads the step a body standing on a cell takes toward a goal field's goal.</summary>
     /// <param name="field">The goal field, from <see cref="GoalField"/> on this runtime.</param>
@@ -310,8 +318,12 @@ public sealed partial class NavigationRuntime {
     }
 
     // What one derivation reads, frozen on the thread that owns the runtime: the network's route graphs and area codes, the
-    // junctions among its cells, and the live media's revisions. Nothing a later step changes reaches a derivation.
-    private sealed class GoalFieldJob {
+    // junctions among its cells, and the live media's revisions. Nothing a later step changes reaches a derivation. It is
+    // resumable work (IBackgroundWork): the derivation's workspace, its phase and its cursor stay with the job between
+    // units, so it runs a unit at a time on the pool's workers (never two at once) or the rest of it on the thread that
+    // needs the field now (Finish), and settles the same cells in the same order whoever ran which unit.
+    private sealed class GoalFieldJob : Puck.Abstractions.Jobs.IBackgroundWork {
+        public required NavigationRuntime Runtime { get; init; }
         public required int GoalDomain { get; init; }
         public required int GoalCell { get; init; }
         public required int GoalNode { get; init; }
@@ -323,7 +335,25 @@ public sealed partial class NavigationRuntime {
         // Each junction cell of the network and its partners in the network, ascending, in the order the runtime keeps.
         public required Dictionary<int, int[]> Junctions { get; init; }
         public required ulong[] MediumRevisions { get; init; }
-        public Task<NavigationGoalField>? Task { get; set; }
+        // The submission to the runtime's pool, or null where the runtime has none and the read derives it.
+        public Puck.Abstractions.Jobs.IBackgroundTicket? Ticket { get; set; }
+        // The derivation's progress: its workspace once begun, the step chunks once every reached cell has settled, the
+        // settled cell whose step is chosen next, and the field once finished.
+        public GoalFieldWorkspace? Workspace;
+        public byte[]?[]? Steps;
+        public int Ordinal;
+        private NavigationGoalField? m_result;
+
+        // The finished field, once its last unit has run; never written afterwards.
+        public NavigationGoalField? Result => Volatile.Read(location: ref m_result);
+
+        public bool RunUnit(in Puck.Abstractions.Jobs.BackgroundUnit unit) => Runtime.Derive(job: this, unit: in unit);
+        // Runs whatever is left of the derivation on the calling thread and answers the field.
+        public NavigationGoalField Finish() {
+            _ = RunUnit(unit: Puck.Abstractions.Jobs.BackgroundUnit.Unbounded);
+            return m_result!;
+        }
+        public void Publish(NavigationGoalField field) => Volatile.Write(location: ref m_result, value: field);
     }
 
     // The junctions among each network's cells as a derivation reads them, by the network's first domain, with the
@@ -391,6 +421,7 @@ public sealed partial class NavigationRuntime {
             MemberOf = memberOf,
             Members = members,
             Profile = profile,
+            Runtime = this,
         };
     }
 
@@ -400,33 +431,34 @@ public sealed partial class NavigationRuntime {
     // chosen from the settled costs alone: the first of its forward steps, in neighbour order and then its junctions in
     // ascending order, whose cost plus the cell it reaches equals the cell's own. The choice reads final costs and, between
     // a junction's coincident ends, which settled first, so the field is a function of the frozen graph. It reads only its
-    // job and its own workspace, so it runs on any thread.
-    private NavigationGoalField Derive(GoalFieldJob job) {
-        var pool = Volatile.Read(location: ref m_goalWorkspaces) ?? CreateGoalWorkspaces();
-        var workspace = pool.Rent();
-
-        try {
-            return Derive(job: job, workspace: workspace);
-        } finally {
-            pool.Return(item: workspace);
+    // job and the workspace the job holds, so it runs on any thread. It runs as units: one that has worked past its bound
+    // (or whose job was cancelled) returns at the next settled node or chosen step, answering false, and the next unit
+    // carries on where it stopped; the one that finishes gives the workspace back and publishes the field.
+    private bool Derive(GoalFieldJob job, in Puck.Abstractions.Jobs.BackgroundUnit unit) {
+        if (job.Result is not null) {
+            return true;
         }
-    }
-    private SharedPool<GoalFieldWorkspace> CreateGoalWorkspaces() {
-        var cells = checked((int)CellCount);
 
-        _ = Interlocked.CompareExchange(location1: ref m_goalWorkspaces, value: new SharedPool<GoalFieldWorkspace>(create: () => new GoalFieldWorkspace(cells: cells)), comparand: null);
-        return m_goalWorkspaces!;
-    }
-    private NavigationGoalField Derive(GoalFieldJob job, GoalFieldWorkspace workspace) {
         var offsets = m_offsets;
         var domains = m_domains.Length;
         var memberOf = job.MemberOf;
         var profile = job.Profile;
+        var turns = 0;
         Span<long> axisCost = stackalloc long[4];
 
-        workspace.Begin();
-        workspace.Relax(node: job.GoalNode, cost: 0L);
-        while (workspace.Open.Count != 0) {
+        if (job.Workspace is null) {
+            job.Workspace = (Volatile.Read(location: ref m_goalWorkspaces) ?? CreateGoalWorkspaces()).Rent();
+            job.Workspace.Begin();
+            job.Workspace.Relax(node: job.GoalNode, cost: 0L);
+        }
+
+        var workspace = job.Workspace;
+
+        while ((job.Steps is null) && (workspace.Open.Count != 0)) {
+            if ((((++turns) & DeriveCheckMask) == 0) && (unit.CancellationRequested || unit.Spent)) {
+                return false;
+            }
+
             var node = workspace.Open.Pop(order: workspace.Order);
             var domainIndex = DomainOf(offsets: offsets, domains: domains, node: node);
             var member = memberOf[domainIndex];
@@ -460,10 +492,15 @@ public sealed partial class NavigationRuntime {
             }
         }
 
-        var steps = new byte[job.Members.Length][];
+        var steps = (job.Steps ??= new byte[job.Members.Length][]);
         var settled = workspace.Settled.Length;
 
-        for (var ordinal = 0; (ordinal < settled); ordinal++) {
+        for (; (job.Ordinal < settled); job.Ordinal++) {
+            if ((((++turns) & DeriveCheckMask) == 0) && (unit.CancellationRequested || unit.Spent)) {
+                return false;
+            }
+
+            var ordinal = job.Ordinal;
             var node = workspace.Settled[ordinal];
             var domainIndex = DomainOf(offsets: offsets, domains: domains, node: node);
             var member = memberOf[domainIndex];
@@ -514,7 +551,20 @@ public sealed partial class NavigationRuntime {
             chunk[cell] = step;
         }
 
-        return new NavigationGoalField(goalCell: job.GoalCell, goalDomain: job.GoalDomain, mediumRevisions: job.MediumRevisions, memberOf: memberOf, members: job.Members, profile: profile, reachedCells: settled, steps: steps);
+        var field = new NavigationGoalField(goalCell: job.GoalCell, goalDomain: job.GoalDomain, mediumRevisions: job.MediumRevisions, memberOf: memberOf, members: job.Members, profile: profile, reachedCells: settled, steps: steps);
+
+        job.Workspace = null;
+        m_goalWorkspaces!.Return(item: workspace);
+        job.Publish(field: field);
+        return true;
+    }
+    // How often a derivation looks at its unit's bound: every this many plus one settled nodes or chosen steps.
+    private const int DeriveCheckMask = 63;
+    private SharedPool<GoalFieldWorkspace> CreateGoalWorkspaces() {
+        var cells = checked((int)CellCount);
+
+        _ = Interlocked.CompareExchange(location1: ref m_goalWorkspaces, value: new SharedPool<GoalFieldWorkspace>(create: () => new GoalFieldWorkspace(cells: cells)), comparand: null);
+        return m_goalWorkspaces!;
     }
     // Keeps a prior runtime's goal fields whose network is the same domain objects in the same order here, under the same
     // area set: equal baked domains, so equal junctions in the same ascending order, equal area costs, and so every step

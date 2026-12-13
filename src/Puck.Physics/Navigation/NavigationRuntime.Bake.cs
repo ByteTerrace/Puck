@@ -1,3 +1,4 @@
+using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
 using Puck.Maths;
 
@@ -102,55 +103,194 @@ public sealed partial class NavigationRuntime {
             );
         }
 
-        // The occupancy sweep and the static edges, against one geometry part. Reads only the domain's immutable tuning
-        // and the part, so it runs on any thread; the owner adopts the result. It runs to completion on that one thread
-        // and never on the parallel tick, so its probes borrow from the thread's own scratch.
-        private NavigationDomainBake Bake(IContactField geometry, CancellationToken cancellation) {
-            var allocated = GC.GetAllocatedBytesForCurrentThread();
-            var count = CellCount;
-            var walkable = new bool[count];
-            var ground = new FixedQ4816[count];
-            var edges = new uint[count];
-            var work = new BakeCounts();
-            var scratch = ScratchContext.OfThread;
+        // One domain's bake as resumable work (IBackgroundWork): the occupancy sweep and the static edges against one
+        // geometry part, whole, or a partial rebake of a predecessor's bake where a bounded change can reach. It runs in
+        // phases a cell at a time, its arrays, cursor, counts and scratch carried between units, so it runs a unit at a
+        // time on the pool's workers (never two at once) or the rest of it on the thread that needs it now (Finish). It
+        // reads only the domain's immutable tuning and the part it was made with, and each phase walks its cells in the
+        // order a bake on one thread walks them, so its result is the same whoever ran which unit. Its probes borrow from
+        // a scratch the bake owns, never a thread's.
+        private sealed class BakeJob(Domain domain, IContactField geometry, NavigationDomainBake? basis = null, FixedAabb changed = default) : IBackgroundWork {
+            private readonly ScratchContext m_scratch = new();
+            private NavigationDomainBake? m_result;
+            private bool[] m_walkable = [];
+            private FixedQ4816[] m_ground = [];
+            private uint[] m_edges = [];
+            // A rebake's reach, and the cells it sampled and those whose edges it proves again.
+            private FixedAabb m_reach;
+            private bool[] m_sampled = [];
+            private bool[] m_touched = [];
+            private BakeCounts m_work;
+            private long m_allocated;
+            private Phase m_phase;
+            private int m_cursor;
 
-            for (var node = 0; (node < count); node++) {
-                if ((node & 1023) == 0) { cancellation.ThrowIfCancellationRequested(); }
-                if (TrySampleCell(geometry: geometry, node: node, routeY: out var routeY, scratch: scratch, work: ref work)) {
-                    ground[node] = routeY;
-                    walkable[node] = true;
-                    work.Walkable++;
+            private enum Phase { Begin, Sample, Edges, Done }
+
+            // The finished bake, once its last unit has run; never written afterwards.
+            public NavigationDomainBake? Result => Volatile.Read(location: ref m_result);
+
+            public bool RunUnit(in BackgroundUnit unit) {
+                var allocated = GC.GetAllocatedBytesForCurrentThread();
+
+                try {
+                    return Advance(unit: in unit, allocatedAtStart: allocated);
+                } finally {
+                    m_allocated += (GC.GetAllocatedBytesForCurrentThread() - allocated);
                 }
             }
-            for (var current = 0; (current < count); current++) {
-                if (!walkable[current]) {
-                    continue;
+            // Runs whatever is left of the bake on the calling thread and answers it.
+            public NavigationDomainBake Finish() {
+                _ = RunUnit(unit: BackgroundUnit.Unbounded);
+                return m_result!;
+            }
+
+            // Whether a unit returns before its next cell: cancelled, or past its bound once it has proved at least one cell,
+            // so every unit makes progress however late its worker ran it.
+            private static bool Stops(in BackgroundUnit unit, int proved) => (unit.CancellationRequested || ((proved != 0) && unit.Spent));
+
+            private bool Advance(in BackgroundUnit unit, long allocatedAtStart) {
+                var count = domain.CellCount;
+                var proved = 0;
+
+                if (m_phase == Phase.Begin) {
+                    Begin();
                 }
-                if ((current & 1023) == 0) { cancellation.ThrowIfCancellationRequested(); }
-                foreach (var step in Neighbors(node: current)) {
-                    if (step.Node > current) {
-                        ProveEdge(current: current, edges: edges, geometry: geometry, ground: ground, scratch: scratch, step: in step, walkable: walkable, work: ref work);
+                if (m_phase == Phase.Sample) {
+                    for (; (m_cursor < count); m_cursor++) {
+                        var node = m_cursor;
+
+                        if ((basis is not null) && !Reaches(node: node)) {
+                            continue;
+                        }
+                        if (Stops(proved: proved++, unit: in unit)) {
+                            return false;
+                        }
+                        if (basis is not null) {
+                            m_sampled[node] = true;
+                            m_walkable[node] = false;
+                            m_ground[node] = FixedQ4816.Zero;
+                        }
+                        if (domain.TrySampleCell(geometry: geometry, node: node, routeY: out var routeY, scratch: m_scratch, work: ref m_work)) {
+                            m_ground[node] = routeY;
+                            m_walkable[node] = true;
+                            if (basis is null) { m_work.Walkable++; }
+                        }
+                    }
+                    if (basis is not null) {
+                        Touch();
+                    }
+                    m_phase = Phase.Edges;
+                    m_cursor = 0;
+                }
+                if (m_phase == Phase.Edges) {
+                    for (; (m_cursor < count); m_cursor++) {
+                        var current = m_cursor;
+
+                        if (!((basis is null) ? m_walkable[current] : m_touched[current])) {
+                            continue;
+                        }
+                        if (Stops(proved: proved++, unit: in unit)) {
+                            return false;
+                        }
+                        ProveEdges(current: current);
+                    }
+                    Complete(allocated: (m_allocated + (GC.GetAllocatedBytesForCurrentThread() - allocatedAtStart)));
+                }
+                return true;
+            }
+            // Makes the bake's arrays: fresh for a whole bake, the predecessor's copied for a rebake, whose reach is every
+            // cell whose own sample or an edge sweep from it could meet a changed collider: its center within the agent's
+            // radius and two diagonal grid steps (up to three cells along a world axis) of the change across, inside the
+            // band its probe and agent span vertically.
+            private void Begin() {
+                var count = domain.CellCount;
+
+                if (basis is null) {
+                    m_walkable = new bool[count];
+                    m_ground = new FixedQ4816[count];
+                    m_edges = new uint[count];
+                } else {
+                    var tuning = domain.Tuning;
+                    var across = (tuning.AgentRadius + (tuning.CellSize * FixedQ4816.FromInteger(value: 3)));
+
+                    m_walkable = (bool[])basis.Walkable.Clone();
+                    m_ground = (FixedQ4816[])basis.Ground.Clone();
+                    m_edges = (uint[])basis.Edges.Clone();
+                    m_reach = new FixedAabb(
+                        Maximum: new FixedVector3(X: (changed.Maximum.X + across), Y: (changed.Maximum.Y + tuning.ProbeDown + across), Z: (changed.Maximum.Z + across)),
+                        Minimum: new FixedVector3(X: (changed.Minimum.X - across), Y: (changed.Minimum.Y - (tuning.ProbeUp + tuning.AgentHeight + across)), Z: (changed.Minimum.Z - across))
+                    );
+                    m_sampled = new bool[count];
+                    m_touched = new bool[count];
+                }
+                // A rebake of no change proves nothing again.
+                m_phase = (((basis is not null) && changed.IsEmpty) ? Phase.Edges : Phase.Sample);
+                m_cursor = (((basis is not null) && changed.IsEmpty) ? count : 0);
+            }
+            // Whether a rebake samples a cell again: its center lies within the reach.
+            private bool Reaches(int node) {
+                domain.Coordinates(node: node, x: out var x, y: out var y, z: out var z);
+
+                var center = domain.GridPosition(x: x, y: y, z: z);
+
+                return !((center.X < m_reach.Minimum.X) || (center.X > m_reach.Maximum.X) || (center.Z < m_reach.Minimum.Z) || (center.Z > m_reach.Maximum.Z) ||
+                    (center.Y < m_reach.Minimum.Y) || (center.Y > m_reach.Maximum.Y));
+            }
+            // A rebake proves again the edges of every cell it sampled and of their neighbours, since a diagonal edge is
+            // admitted through the walkability of the cells beside it.
+            private void Touch() {
+                for (var node = 0; (node < domain.CellCount); node++) {
+                    if (!m_sampled[node]) {
+                        continue;
+                    }
+
+                    m_touched[node] = true;
+                    foreach (var step in domain.Neighbors(node: node)) {
+                        m_touched[step.Node] = true;
                     }
                 }
             }
-            return new NavigationDomainBake(
-                edges: edges,
-                ground: ground,
-                walkable: walkable,
-                work: new NavigationBakeWork(
-                    AllocatedBytes: (GC.GetAllocatedBytesForCurrentThread() - allocated),
-                    Cells: count,
-                    EdgeProofs: work.EdgeProofs,
-                    Edges: work.Edges,
-                    Grounds: work.Grounds,
-                    Occupancies: work.Occupancies,
-                    Walkable: work.Walkable
-                )
-            );
+            // Proves one cell's edges in the direction a whole bake proves them: toward a higher ordinal, and, in a rebake,
+            // from an untouched lower neighbour toward it too.
+            private void ProveEdges(int current) {
+                foreach (var step in domain.Neighbors(node: current)) {
+                    var next = step.Node;
+
+                    if (next > current) {
+                        domain.ProveEdge(current: current, edges: m_edges, geometry: geometry, ground: m_ground, scratch: m_scratch, step: in step, walkable: m_walkable, work: ref m_work);
+                    } else if ((basis is not null) && !m_touched[next]) {
+                        var reversed = new Step(Node: current, X: (step.X + step.Dx), Y: (step.Y + step.Dy), Z: (step.Z + step.Dz),
+                            Dx: -step.Dx, Dy: -step.Dy, Dz: -step.Dz, Axes: step.Axes);
+
+                        domain.ProveEdge(current: next, edges: m_edges, geometry: geometry, ground: m_ground, scratch: m_scratch, step: in reversed, walkable: m_walkable, work: ref m_work);
+                    }
+                }
+            }
+            private void Complete(long allocated) {
+                if (basis is not null) {
+                    m_work.Walkable = m_walkable.LongCount(predicate: static cell => cell);
+                }
+                m_phase = Phase.Done;
+                Volatile.Write(location: ref m_result, value: new NavigationDomainBake(
+                    edges: m_edges,
+                    ground: m_ground,
+                    walkable: m_walkable,
+                    work: new NavigationBakeWork(
+                        AllocatedBytes: allocated,
+                        Cells: domain.CellCount,
+                        EdgeProofs: m_work.EdgeProofs,
+                        Edges: m_work.Edges,
+                        Grounds: m_work.Grounds,
+                        Occupancies: m_work.Occupancies,
+                        Walkable: m_work.Walkable
+                    )
+                ));
+            }
         }
 
-        /// <summary>Starts a partial bake on the thread pool when a predecessor's immutable bake and a bounded
-        /// geometry difference are available. Only the cells and edges the change can reach are proved again.</summary>
+        /// <summary>Starts a partial bake on the job pool when a predecessor's immutable bake and a bounded geometry
+        /// difference are available. Only the cells and edges the change can reach are proved again.</summary>
         /// <param name="previous">The domain this one replaces.</param>
         /// <returns><see langword="true"/> when a partial bake was started.</returns>
         internal bool TryBeginRebakeFrom(Domain previous) {
@@ -171,97 +311,8 @@ public sealed partial class NavigationRuntime {
             }
 
             m_rebakeBasis = source;
-            StartBake(bake: cancellation => Rebake(baked: source.Bake, cancellation: cancellation, changed: changed, geometry: geometry));
+            StartBake(job: new BakeJob(basis: source.Bake, changed: changed, domain: this, geometry: geometry));
             return true;
-        }
-
-        private NavigationDomainBake Rebake(NavigationDomainBake baked, IContactField geometry, FixedAabb changed, CancellationToken cancellation) {
-            var allocated = GC.GetAllocatedBytesForCurrentThread();
-            var walkable = (bool[])baked.Walkable.Clone();
-            var ground = (FixedQ4816[])baked.Ground.Clone();
-            var edges = (uint[])baked.Edges.Clone();
-            var work = new BakeCounts();
-            // One thread runs the rebake to completion, off the parallel tick, as it runs a whole bake.
-            var scratch = ScratchContext.OfThread;
-
-            if (!changed.IsEmpty) {
-                // A cell is re-proved where its own sample or an edge sweep from it could meet a changed collider: its
-                // center within the agent's radius and two diagonal grid steps (up to three cells along a world axis)
-                // of the change across, inside the band its probe and
-                // agent span vertically. Its neighbours' edges are re-proved with it, since a diagonal edge is admitted
-                // through the walkability of the cells beside it.
-                var across = (Tuning.AgentRadius + (Tuning.CellSize * FixedQ4816.FromInteger(value: 3)));
-                var reach = new FixedAabb(
-                    Maximum: new FixedVector3(X: (changed.Maximum.X + across), Y: (changed.Maximum.Y + Tuning.ProbeDown + across), Z: (changed.Maximum.Z + across)),
-                    Minimum: new FixedVector3(X: (changed.Minimum.X - across), Y: (changed.Minimum.Y - (Tuning.ProbeUp + Tuning.AgentHeight + across)), Z: (changed.Minimum.Z - across))
-                );
-                var sampled = new bool[CellCount];
-                var touched = new bool[CellCount];
-
-                for (var node = 0; (node < CellCount); node++) {
-                    if ((node & 1023) == 0) { cancellation.ThrowIfCancellationRequested(); }
-                    Coordinates(node: node, x: out var x, y: out var y, z: out var z);
-
-                    var center = GridPosition(x: x, y: y, z: z);
-
-                    if ((center.X < reach.Minimum.X) || (center.X > reach.Maximum.X) || (center.Z < reach.Minimum.Z) || (center.Z > reach.Maximum.Z) ||
-                        (center.Y < reach.Minimum.Y) || (center.Y > reach.Maximum.Y)) {
-                        continue;
-                    }
-
-                    sampled[node] = true;
-                    walkable[node] = false;
-                    ground[node] = FixedQ4816.Zero;
-                    if (TrySampleCell(geometry: geometry, node: node, routeY: out var routeY, scratch: scratch, work: ref work)) {
-                        ground[node] = routeY;
-                        walkable[node] = true;
-                    }
-                }
-                for (var node = 0; (node < CellCount); node++) {
-                    if (!sampled[node]) {
-                        continue;
-                    }
-
-                    touched[node] = true;
-                    foreach (var step in Neighbors(node: node)) {
-                        touched[step.Node] = true;
-                    }
-                }
-                // Use the same direction as a whole bake, including when only the higher ordinal was touched.
-                for (var current = 0; (current < CellCount); current++) {
-                    if ((current & 1023) == 0) { cancellation.ThrowIfCancellationRequested(); }
-                    if (!touched[current]) { continue; }
-
-                    foreach (var step in Neighbors(node: current)) {
-                        var next = step.Node;
-
-                        if (next > current) {
-                            ProveEdge(current: current, edges: edges, geometry: geometry, ground: ground, scratch: scratch, step: in step, walkable: walkable, work: ref work);
-                        } else if (!touched[next]) {
-                            var reversed = new Step(Node: current, X: (step.X + step.Dx), Y: (step.Y + step.Dy), Z: (step.Z + step.Dz),
-                                Dx: -step.Dx, Dy: -step.Dy, Dz: -step.Dz, Axes: step.Axes);
-
-                            ProveEdge(current: next, edges: edges, geometry: geometry, ground: ground, scratch: scratch, step: in reversed, walkable: walkable, work: ref work);
-                        }
-                    }
-                }
-            }
-
-            work.Walkable = walkable.LongCount(predicate: static cell => cell);
-            return new NavigationDomainBake(
-                edges: edges,
-                ground: ground,
-                walkable: walkable,
-                work: new NavigationBakeWork(
-                    AllocatedBytes: (GC.GetAllocatedBytesForCurrentThread() - allocated),
-                    Cells: CellCount,
-                    EdgeProofs: work.EdgeProofs,
-                    Edges: work.Edges,
-                    Grounds: work.Grounds,
-                    Occupancies: work.Occupancies,
-                    Walkable: work.Walkable
-                )
-            );
         }
 
         private struct BakeCounts {

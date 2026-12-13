@@ -11,9 +11,9 @@ namespace Puck.SdfVm;
 /// <see cref="SdfShadeHlsl.Specialize"/> spliced in as their <c>isa/sdf-shade.hlsli</c> include, so each kernel's include
 /// closure is the source its interpreter was compiled from (<see cref="SdfKernelSource"/>) plus the generated programs
 /// and nothing else, never a tree's files as they stand when the set compiles. The runtime's specialization and a
-/// player build's <c>world prepare</c> plan and compile through this one type, on the shared compile turns
-/// (<see cref="ShaderCompileTurns"/>) and through the compiler's own cache, which keys each output by its closure, so
-/// a second boot of an unchanged world runs no tool.
+/// player build's <c>world prepare</c> plan and compile through this one type, each compile a job on the compiler's pool
+/// (<see cref="ShaderCompiler.Jobs"/>), whose workers are the compile turns, and through the compiler's own cache, which
+/// keys each output by its closure, so a second boot of an unchanged world runs no tool.
 /// </summary>
 public sealed class SdfShadeKernels {
     /// <summary>The kernels a set specializes, each with its plain counterpart that shades no program: the unsplit views
@@ -262,8 +262,8 @@ public sealed class SdfShadeKernels {
 
         return Plan(compiler: compiler, programs: m_programs, ready: Ready, set: true, sources: [.. m_sources.Select(selector: static source => source!)], target: target, variant: Variant);
     }
-    /// <summary>Compiles planned kernels off the calling thread on the shared compile turns, the shorter recorded compile
-    /// first.</summary>
+    /// <summary>Compiles planned kernels off the calling thread, each a job on the compiler's pool
+    /// (<see cref="ShaderCompiler.CompileOutputAsync"/>), submitted the shorter recorded compile first.</summary>
     /// <param name="compiler">The compiler the plans were made with.</param>
     /// <param name="plans">The plans (<see cref="Plan"/>).</param>
     /// <param name="cancellationToken">The token that cancels the compiles.</param>
@@ -280,7 +280,7 @@ public sealed class SdfShadeKernels {
 
         await Task.WhenAll(tasks: order.Select(selector: async index => {
             var (kernel, plan) = plans[index];
-            var result = await ShaderCompileTurns.CompileAsync(cancellationToken: cancellationToken, compiler: compiler, plan: plan).ConfigureAwait(continueOnCapturedContext: false);
+            var result = await compiler.CompileOutputAsync(cancellationToken: cancellationToken, plan: plan).ConfigureAwait(continueOnCapturedContext: false);
 
             if (!result.IsSuccess) {
                 var errors = result.Diagnostics.Where(predicate: static d => d.IsError).Select(selector: d => $"{(d.Path ?? plan.Stage.Path)}:{d.Line}:{d.Column}: {d.Message}").ToArray();

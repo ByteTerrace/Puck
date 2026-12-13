@@ -46,13 +46,15 @@ public sealed partial class WorldServer {
 
     private int m_reflowBusy;
 
-    /// <summary>Starts one bounded background preview per server. The immutable document is captured under a short
-    /// authority lock; search and composition run outside it. Busy requests do not enqueue more work.</summary>
+    /// <summary>Starts one bounded background preview per server, a <see cref="Puck.Abstractions.Jobs.JobClass.Lighting"/> job
+    /// on the server's pool (<see cref="Jobs"/>). The immutable document is captured under a short authority lock; search
+    /// and composition run in the job, outside it. Busy requests do not enqueue more work.</summary>
     /// <param name="templateId">The template declaring reflow.</param>
     /// <param name="principal">The requesting actor, metered through normal mutation admission.</param>
-    /// <param name="pending">The detached proposal or named refusal, when work completes.</param>
+    /// <param name="pending">The detached proposal or named refusal, when work completes; canceled when the pool
+    /// settles before the job runs.</param>
     /// <param name="reason">An immediate admission or busy refusal.</param>
-    /// <returns>Whether a worker was started.</returns>
+    /// <returns>Whether the job was submitted.</returns>
     public bool TryStartReflowPreview(string templateId, Principal principal,
         out Task<(WorldPlacementProposal? Proposal, string Reason)>? pending, out string reason) {
         pending = null;
@@ -76,17 +78,29 @@ public sealed partial class WorldServer {
             tick: out var tick
         )) { return false; }
         try {
-            pending = Task.Run(function: () => BuildReflowPreview(
+            // A Lighting job on the server's pool (the process's offline pool for a server given none): the preview is
+            // behind every bake, and its search is bounded by the authored work budget, so it runs as one unit.
+            var job = (Jobs ?? Puck.Hosting.Jobs.JobPool.Offline).Run(jobClass: Puck.Abstractions.Jobs.JobClass.Lighting, work: _ => BuildReflowPreview(
                 definition: definition!,
                 principal: principal,
                 request: request,
                 tick: tick
             ));
+
+            // A preview the pool cancels before it runs (its settlement at shutdown) never reaches the release in
+            // BuildReflowPreview, so its cancellation releases the gate.
+            _ = job.Outcome.ContinueWith(
+                cancellationToken: CancellationToken.None,
+                continuationAction: static (_, state) => Volatile.Write(location: ref ((WorldServer)state!).m_reflowBusy, value: 0),
+                continuationOptions: TaskContinuationOptions.OnlyOnCanceled,
+                scheduler: TaskScheduler.Default,
+                state: this
+            );
+            pending = job.Outcome;
             return true;
         } catch {
-            // Task.Run can fail before the delegate owns the release (for example when the scheduler is
-            // shutting down). The capture acquired the gate, so release it here and preserve the scheduler
-            // exception for the caller instead of leaving every future preview permanently busy.
+            // The submission can fail before the job owns the release. The capture acquired the gate, so release it
+            // here and preserve the exception for the caller instead of leaving every future preview permanently busy.
             Volatile.Write(
                 location: ref m_reflowBusy,
                 value: 0

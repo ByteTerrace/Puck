@@ -2431,10 +2431,13 @@ entries, so the rebuild after a loss creates afresh.
 The cache counts the shader modules, render passes and pipelines it creates
 under its own `gpu.pass-pipelines` source in `world.counters`, and a node's
 `work lifetime` line counts none of them. The SDF engine's kernel pipelines are
-entries of the same cache, one a kernel variant (`SdfWorldPipelines`). At most
-`GpuPassPipelineCache.BuildConcurrency` of the cache's builds create at once, so
-a cold driver cache translating many pipelines keeps a processor for the thread
-that pumps frames. The mechanism is `Puck.Hosting.GpuBuildCache<TKey, T>`.
+entries of the same cache, one a kernel variant (`SdfWorldPipelines`). Each
+build is a `Bake` job on the composition's job pool (`GpuPassPipelineCache.Jobs`),
+so the pool's workers, behind the frame's and the tick's forks and under its cap
+while the frame works, bound how many of the cache's builds create at once, and a
+cold driver cache translating many pipelines never takes the frame thread's
+processor. The mechanism is `Puck.Hosting.GpuBuildCache<TKey, T>` over
+`BackgroundBuild<T>`.
 
 ### Observational pass timing
 

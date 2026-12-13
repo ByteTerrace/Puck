@@ -147,10 +147,11 @@ internal sealed class WorldRebuildPreparations {
     /// <summary>Gets a task that completes once every preparation started so far has finished.</summary>
     internal Task Completion => Task.WhenAll(tasks: m_builds.Select(selector: static entry => (entry.Build.Completion ?? Task.CompletedTask)));
 
-    /// <summary>Starts a preparation on the thread pool.</summary>
+    /// <summary>Starts a preparation as a <see cref="Puck.Abstractions.Jobs.JobClass.Bake"/> job on the authority's pool.</summary>
     /// <param name="preparation">The captured inputs.</param>
-    internal void Start(WorldRebuildPreparation preparation) {
-        var build = new BackgroundBuild<WorldPendingOp.Rebuild>();
+    /// <param name="jobs">The authority's pool, or <see langword="null"/> for the process's offline pool.</param>
+    internal void Start(WorldRebuildPreparation preparation, Puck.Hosting.Jobs.JobPool? jobs) {
+        var build = new BackgroundBuild<WorldPendingOp.Rebuild>(jobs: jobs);
 
         build.Start(build: _ => preparation.Prepare());
         m_builds.Enqueue(item: (preparation, build));

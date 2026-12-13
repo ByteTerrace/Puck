@@ -1,5 +1,6 @@
 using Puck.Abstractions;
 using Puck.Hosting;
+using Puck.Hosting.Jobs;
 using Puck.Shaders;
 using Puck.SignedDistance;
 
@@ -18,7 +19,12 @@ namespace Puck.SdfVm;
 public sealed class SdfWorldPipelineCatalog(GpuRegionCopyPass regionCopy, SdfMeshRasterPass meshRaster, ShaderCompiler? compiler = null) {
     private readonly Dictionary<ShaderTarget, SdfKernelSet> m_deployed = [];
     private readonly Lock m_deployedGate = new();
-    private readonly SemaphoreSlim m_specializations = new(ShaderCompileTurns.Compiles, ShaderCompileTurns.Compiles);
+    // The specializations building at once: no more than the pool their compiles run on has workers, so a residency's
+    // edits never queue more compiles than the pool can run.
+    private readonly SemaphoreSlim m_specializations = new(SpecializationRoom(regionCopy: regionCopy), SpecializationRoom(regionCopy: regionCopy));
+
+    private static int SpecializationRoom(GpuRegionCopyPass? regionCopy) =>
+        ((regionCopy?.Pipelines.Jobs is { } jobs) ? jobs.WorkerThreads : JobWorkers.MachineWorkers);
 
     internal bool HasSpecializationRoom => m_specializations.CurrentCount != 0;
     internal bool TryReserveSpecialization() => m_specializations.Wait(0);
@@ -34,7 +40,11 @@ public sealed class SdfWorldPipelineCatalog(GpuRegionCopyPass regionCopy, SdfMes
     /// its sky against, so a view keeps its rows when it follows another residency.</summary>
     public SdfSkyDetails SkyDetails { get; } = new();
     /// <summary>The compiler shared by this composition's background authored specializations.</summary>
-    public ShaderCompiler ShadeCompiler { get; } = compiler ?? new(ShaderCompiler.DefaultCacheDirectory);
+    public ShaderCompiler ShadeCompiler { get; } = compiler ?? new(ShaderCompiler.DefaultCacheDirectory) { Jobs = regionCopy?.Pipelines.Jobs };
+    /// <summary>Gets the pool the composition's background work runs on, its pipeline cache's
+    /// (<see cref="GpuPassPipelineCache.Jobs"/>): a residency's pipeline sets, reloads and specializations build there, or
+    /// on the process's offline pool where the host composed none (<see langword="null"/>).</summary>
+    public JobPool? Jobs => Pipelines.Jobs;
     // A player without a toolchain must request exactly the closures world prepare exports.
     private bool? m_canCompileShade;
     internal bool CanCompileShade => m_canCompileShade ??= ShadeCompiler.Toolchain.Locate(name: ShaderCompiler.DxcTool) is not null;

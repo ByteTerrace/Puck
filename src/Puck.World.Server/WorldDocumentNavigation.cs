@@ -13,8 +13,8 @@ namespace Puck.World.Server;
 /// paths from it as the authority that runs it. Solids that ride a body are not in it, and a medium domain, whose
 /// cells follow a lattice's live values, admits no cell.
 /// </summary>
-/// <remarks>Every member runs on the thread that owns the instance; a bake runs on the thread pool
-/// (<see cref="NavigationRuntime.BeginBakes"/>).</remarks>
+/// <remarks>Every member runs on the thread that owns the instance; a bake runs on the job pool it was compiled with
+/// (<see cref="NavigationRuntime.BeginBakes"/>), or where it is asked for when it was given none.</remarks>
 public sealed class WorldDocumentNavigation : IWorldSeatNavigation {
     private readonly WorldColliderSet? m_colliders;
     private readonly List<NavigationRouteNode> m_cornerNodes = [];
@@ -47,9 +47,11 @@ public sealed class WorldDocumentNavigation : IWorldSeatNavigation {
     /// <param name="definition">The document.</param>
     /// <param name="previous">The navigation compiled from an earlier revision of the document, whose colliders and
     /// bakes are taken for every row and domain that stands as it was, or <see langword="null"/> to compile all.</param>
+    /// <param name="jobs">The job pool the domains bake on ahead of their reads (<see cref="Prepare"/>), or
+    /// <see langword="null"/> for none, which bakes them where they are asked for.</param>
     /// <returns>The navigation, its domains unbaked unless <paramref name="previous"/> carried their bakes.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="definition"/> is <see langword="null"/>.</exception>
-    public static WorldDocumentNavigation Compile(WorldDefinition definition, WorldDocumentNavigation? previous = null) {
+    public static WorldDocumentNavigation Compile(WorldDefinition definition, WorldDocumentNavigation? previous = null, Puck.Abstractions.Jobs.IBackgroundJobs? jobs = null) {
         ArgumentNullException.ThrowIfNull(argument: definition);
 
         WorldColliderSet? colliders = null;
@@ -79,6 +81,7 @@ public sealed class WorldDocumentNavigation : IWorldSeatNavigation {
                     domains: domains,
                     fields: null,
                     geometry: geometry,
+                    jobs: jobs,
                     previous: previous?.m_runtime
                 ));
 

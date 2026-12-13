@@ -1,4 +1,8 @@
+using System.Diagnostics;
 using Puck.Abstractions.Gpu;
+using Puck.Abstractions.Jobs;
+using Puck.Abstractions.Waiting;
+using Puck.Hosting.Jobs;
 
 namespace Puck.Hosting;
 
@@ -25,30 +29,40 @@ public sealed class GpuImageLeases {
     private int m_leasesUsed;
     private int m_used;
 
-    // Objects queued while the table disposes in the background, the one worker draining them while it runs, and the
+    // Objects queued while the table disposes in the background, the one sweep disposing them while it runs, and the
     // first failure a disposal met, which DrainDisposals rethrows.
     private readonly bool m_disposesInBackground;
     private readonly Lock m_disposalGate = new();
     private readonly Queue<IDisposable> m_disposals = new();
-    private Task m_disposer = Task.CompletedTask;
-    private bool m_disposing;
+    private DisposalSweep? m_sweep;
     private Exception? m_disposalFailure;
 
     /// <summary>Initializes a new instance of the <see cref="GpuImageLeases"/> class.</summary>
     /// <param name="disposesInBackground">Whether an image freed once its owner dropped it and its last lease retired is
-    /// disposed on a worker thread rather than on the thread that freed it, so destroying a graph's targets costs the
+    /// disposed by a background job rather than on the thread that freed it, so destroying a graph's targets costs the
     /// frame nothing: every submission that read the image has finished by then, and creating and destroying device
     /// objects is free-threaded on both backends. <see cref="DrainDisposals"/> waits for them.</param>
-    public GpuImageLeases(bool disposesInBackground = false) => m_disposesInBackground = disposesInBackground;
+    /// <param name="jobs">The pool the background disposals run on: the host's, or <see langword="null"/> for the
+    /// process's offline pool (<see cref="JobPool.Offline"/>). Read only when <paramref name="disposesInBackground"/>.</param>
+    public GpuImageLeases(bool disposesInBackground = false, JobPool? jobs = null) {
+        m_disposesInBackground = disposesInBackground;
+        Jobs = jobs;
+    }
 
-    /// <summary>Gets whether the table disposes what it frees, and what <see cref="DisposeLater"/> is handed, on a worker
-    /// thread.</summary>
+    /// <summary>Gets whether the table disposes what it frees, and what <see cref="DisposeLater"/> is handed, in a
+    /// background job.</summary>
     public bool DisposesInBackground => m_disposesInBackground;
+    /// <summary>Gets the pool the owners that create through this table run their background work on: the host's, or
+    /// <see langword="null"/> where the host composed none.</summary>
+    public JobPool? Jobs { get; }
 
     /// <summary>Disposes a device object no submission can still read, an owner's buffer or region that held no image of
-    /// this table, on the table's worker when it disposes in the background and at once otherwise, so an owner releasing a
-    /// replaced graph frees all of it off the frame thread. <see cref="DrainDisposals"/> waits for it.</summary>
+    /// this table, in the table's disposal sweep when it disposes in the background and at once otherwise, so an owner
+    /// releasing a replaced graph frees all of it off the frame thread. <see cref="DrainDisposals"/> waits for it.</summary>
     /// <param name="disposable">The object, or <see langword="null"/> for none.</param>
+    /// <remarks>The sweep is one <see cref="JobClass.Bake"/> job of the pool's shared owner, a few disposals a unit, made
+    /// when the first object queues and done once the queue empties. Cancelled (the pool settling at shutdown, or a drain
+    /// that takes the work back), it disposes what is left on the thread that settles it, so nothing queued leaks.</remarks>
     public void DisposeLater(IDisposable? disposable) {
         if (disposable is null) {
             return;
@@ -59,17 +73,24 @@ public sealed class GpuImageLeases {
             return;
         }
 
+        DisposalSweep? started = null;
+
         lock (m_disposalGate) {
             m_disposals.Enqueue(item: disposable);
 
-            if (!m_disposing) {
-                m_disposing = true;
-                m_disposer = Task.Run(action: DisposeQueued);
+            if (m_sweep is null) {
+                started = new DisposalSweep(images: this);
+                m_sweep = started;
             }
         }
+        if (started is not null) {
+            var jobs = (Jobs ?? JobPool.Offline);
+
+            jobs.Submit(channel: null, job: started, owner: jobs.SharedOwner(jobClass: JobClass.Bake));
+        }
     }
-    /// <summary>Gets the canceled builds of the owners that create through this table, each waited out and discarded on
-    /// a pool thread, so a node released or retired with a build in flight never waits for it on the frame thread.
+    /// <summary>Gets the canceled builds of the owners that create through this table, each waited out and discarded as
+    /// it finishes, so a node released or retired with a build in flight never waits for it on the frame thread.
     /// <see cref="DrainDisposals"/> waits them out first, since a build creates objects on the device.</summary>
     public RetiredBuilds RetiredBuilds { get; } = new();
 
@@ -84,13 +105,15 @@ public sealed class GpuImageLeases {
             WaitDisposals();
         }
     }
-    // Waits for the background disposer; a table that disposes on the calling thread has nothing to wait for.
+    // Waits for the disposal sweep; a table that disposes on the calling thread has nothing to wait for. The wait takes
+    // the work back (cancels the sweep): one no worker has started disposes what is queued here at once, and one running
+    // stops at its next object and disposes the rest as it settles, so the caller never waits behind the pool's queue.
     private void WaitDisposals() {
         while (true) {
-            Task disposer;
+            DisposalSweep sweep;
 
             lock (m_disposalGate) {
-                if (!m_disposing) {
+                if (m_sweep is null) {
                     var failure = m_disposalFailure;
 
                     m_disposalFailure = null;
@@ -102,23 +125,29 @@ public sealed class GpuImageLeases {
                     return;
                 }
 
-                disposer = m_disposer;
+                sweep = m_sweep;
             }
 
-            disposer.Wait();
+            sweep.Cancel();
+            HostWaits.Settle(reason: in DisposalWait, signal: sweep.Settled, source: "Puck.Hosting");
         }
     }
-    // Disposes a freed image, or queues it for the worker.
+    // Disposes a freed image, or queues it for the sweep.
     private void DisposeFreed(IGpuImage? image) => DisposeLater(disposable: image);
-    private void DisposeQueued() {
+    // Disposes queued objects until the queue empties, answering true, or, in a bounded unit (a start timestamp other
+    // than zero), until the unit's bound passes or the sweep is cancelled, answering false. The sweep that empties the
+    // queue is forgotten under the gate, so the next object queued starts another.
+    private bool DisposeQueued(DisposalSweep sweep, long started) {
         while (true) {
             IDisposable? disposable;
 
             lock (m_disposalGate) {
                 if (!m_disposals.TryDequeue(result: out disposable)) {
-                    m_disposing = false;
+                    if (ReferenceEquals(objA: m_sweep, objB: sweep)) {
+                        m_sweep = null;
+                    }
 
-                    return;
+                    return true;
                 }
             }
 
@@ -129,6 +158,32 @@ public sealed class GpuImageLeases {
                     m_disposalFailure ??= error;
                 }
             }
+            if ((started != 0L) && (sweep.CancellationRequested || ((Stopwatch.GetTimestamp() - started) >= JobPool.UnitBoundTicks))) {
+                return false;
+            }
+        }
+    }
+
+    private static readonly WaitReason DisposalWait = new(Subsystem: "gpu", WaitsFor: "a freed device object's disposal");
+
+    // The table's disposal sweep: a background job that disposes queued objects a few a unit until the queue empties. One
+    // cancelled before it emptied the queue disposes the rest on the thread that settles it.
+    private sealed class DisposalSweep(GpuImageLeases images) : BackgroundJob {
+        private bool m_finished;
+
+        // Set as the sweep settles; never disposed, since a thread that has not asked for its wait handle holds no kernel
+        // object.
+        public ManualResetEventSlim Settled { get; } = new(initialState: false, spinCount: 0);
+
+        protected internal override JobStep RunUnit(JobUnit unit) {
+            m_finished = images.DisposeQueued(started: Math.Max(val1: 1L, val2: unit.Started), sweep: this);
+            return (m_finished ? JobStep.Done : JobStep.Continue);
+        }
+        protected internal override void OnSettled() {
+            if (!m_finished) {
+                m_finished = images.DisposeQueued(started: 0L, sweep: this);
+            }
+            Settled.Set();
         }
     }
 

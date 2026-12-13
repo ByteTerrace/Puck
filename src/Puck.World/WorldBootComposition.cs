@@ -69,6 +69,9 @@ public static class WorldBootComposition {
 
         return presenter;
     }
+    // Compiles a delivered document's navigation for a seat's senses, its bakes on the host's pool.
+    private static Func<WorldDefinition, Puck.World.Client.IWorldSeatNavigation?, Puck.World.Client.IWorldSeatNavigation> NavigationCompiler(Puck.Hosting.Jobs.JobPool? jobs) =>
+        (definition, previous) => WorldDocumentNavigation.Compile(definition: definition, jobs: jobs, previous: (previous as WorldDocumentNavigation));
     private static WorldViewGraphHost BuildGraphHost(IServiceProvider sp) {
         var documentDirectory = WorldDocumentPaths.DirectoryOf(documentPath: sp.GetRequiredService<WorldDefinitionSource>().SourcePath);
         // A compiled package carries its package store beside its root document (`puck compile --tree` writes it at the
@@ -851,6 +854,7 @@ public static class WorldBootComposition {
                 sourcePaths: () => (instances ??= sp.GetRequiredService<WorldInstanceHost>()).SourcePaths,
                 catalogFingerprint: MachineCatalogFingerprint(machineCatalog: catalog),
                 catalog: catalog,
+                jobs: sp.GetService<Puck.Hosting.Jobs.JobPool>(),
                 notified: true);
         });
         // The edit loops' clock: the reload verbs begin loops on it, and a composed renderer attaches and advances it.
@@ -1169,12 +1173,13 @@ public static class WorldBootComposition {
         // A remote seat's own body is predicted with the authority's own body step, which this process can reach.
         services.AddSingleton(implementationFactory: static sp => new WorldSeatPrediction(
             client: sp.GetRequiredService<Puck.World.Client.WorldClient>(),
+            jobs: sp.GetService<Puck.Hosting.Jobs.JobPool>(),
             packageDocument: new WorldPackageDocuments(boot: sp.GetRequiredService<WorldDefinitionSource>()).Find
         ));
         services.AddSingleton<ICommandModule, WorldPredictionCommandModule>();
         services.AddSingleton(implementationFactory: static sp => new Puck.World.Client.WorldSeatSenses(
             client: sp.GetRequiredService<Puck.World.Client.WorldClient>(),
-            navigation: static (definition, previous) => WorldDocumentNavigation.Compile(definition: definition, previous: (previous as WorldDocumentNavigation)),
+            navigation: NavigationCompiler(jobs: sp.GetService<Puck.Hosting.Jobs.JobPool>()),
             prediction: sp.GetRequiredService<WorldSeatPrediction>(),
             routes: sp.GetRequiredService<Puck.World.Client.WorldSeatAuthorityRouter>()
         ));
@@ -1550,7 +1555,10 @@ public static class WorldBootComposition {
         services.TryAddSingleton(implementationFactory: static sp => new ShaderCompiler(
             cacheDirectory: sp.GetRequiredService<WorldCacheRoots>().Shaders,
             toolchainDirectory: sp.GetRequiredService<WorldDefinition>().Views.ShaderToolchain
-        ));
+        ) {
+            // The compile turns are the host's pool's workers.
+            Jobs = sp.GetService<Puck.Hosting.Jobs.JobPool>(),
+        });
         services.AddSingleton<Puck.Abstractions.Counting.IWorkCounterSource>(implementationFactory: static sp => sp.GetRequiredService<ShaderCompiler>().Work);
         services.AddSingleton<Puck.Abstractions.Counting.IWorkCounterSource>(implementationInstance: SdfKernelSet.LoadWork);
         services.TryAddSingleton<GpuPassPipelineCache>();

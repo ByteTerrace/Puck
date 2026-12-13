@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Puck.Abstractions.Jobs;
 
 namespace Puck.Text;
 
@@ -503,18 +504,16 @@ public sealed class ManagedFontAtlasGenerator : IFontAtlasGenerator {
         }
 
         // PrepareCell reserved ALL raster work before allocating the image. Evaluation only reads the budget's
-        // cancellation token and its prepared geometry, and each cell owns a disjoint rectangle in rgba.
-        // Keep metadata assembly below serial so scheduling cannot affect atlas order or kerning.
-        if ((drawableGlyphs.Length > 1) && (Environment.ProcessorCount > 1)) {
-            Parallel.For(0, drawableGlyphs.Length, new ParallelOptions {
-                CancellationToken = budget.CancellationToken,
-                MaxDegreeOfParallelism = Math.Min(val1: 4, val2: Environment.ProcessorCount),
-            }, Rasterize);
-        } else {
-            for (var index = 0; (index < drawableGlyphs.Length); index++) {
+        // cancellation token and its prepared geometry, and each cell owns a disjoint rectangle in rgba, so the cells
+        // rasterize as a fork in contiguous runs (PoolFork): on the job pool whose worker generates the atlas, at that
+        // work's class, and across the runtime's pool for a tool's thread, other threads helping only while they stand
+        // idle. Keep metadata assembly below serial so scheduling cannot affect atlas order or kerning.
+        _ = PoolFork.RunRanges(count: drawableGlyphs.Length, idle: null, least: 1, body: (_, start, end) => {
+            for (var index = start; (index < end); index++) {
+                budget.CancellationToken.ThrowIfCancellationRequested();
                 Rasterize(index: index);
             }
-        }
+        });
 
         for (var index = 0; (index < drawableGlyphs.Length); index++) {
             var glyph = drawableGlyphs[index];

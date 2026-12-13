@@ -42,7 +42,7 @@ public sealed class ShaderCompilerSnapshotLawTests {
 
         File.WriteAllText(contents: text, path: source);
 
-        var compiled = new ShaderCompiler(cacheDirectory: cache).Compile(descriptor: new ShaderCompilationRequest(
+        var compiled = new ShaderCompiler(cacheDirectory: cache).Compile(cancellationToken: TestContext.Current.CancellationToken, descriptor: new ShaderCompilationRequest(
             name: "deep",
             stages: [new ShaderStageSource(
                 EntryPoint: "CSMain",
@@ -98,7 +98,7 @@ public sealed class ShaderCompilerSnapshotLawTests {
 
         Assert.Equal(expected: [Path.GetFullPath(path: shaders)], actual: includeDirectories.Select(selector: static directory => Path.GetFullPath(path: directory)));
 
-        var compiled = new ShaderCompiler(cacheDirectory: Path.Combine(path1: scratch.RootPath, path2: "cache")).Compile(descriptor: new ShaderCompilationRequest(
+        var compiled = new ShaderCompiler(cacheDirectory: Path.Combine(path1: scratch.RootPath, path2: "cache")).Compile(cancellationToken: TestContext.Current.CancellationToken, descriptor: new ShaderCompilationRequest(
             name: "shared",
             stages: [new ShaderStageSource(
                 EntryPoint: "CSMain",
@@ -154,7 +154,7 @@ public sealed class ShaderCompilerSnapshotLawTests {
 
         File.WriteAllText(contents: text, path: source);
 
-        var compiled = new ShaderCompiler(cacheDirectory: Path.Combine(path1: root, path2: "cache")).Compile(descriptor: new ShaderCompilationRequest(
+        var compiled = new ShaderCompiler(cacheDirectory: Path.Combine(path1: root, path2: "cache")).Compile(cancellationToken: TestContext.Current.CancellationToken, descriptor: new ShaderCompilationRequest(
             name: "far",
             stages: [new ShaderStageSource(
                 EntryPoint: "CSMain",

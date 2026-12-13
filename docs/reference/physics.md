@@ -915,12 +915,17 @@ geometry is an `IRegionalContactField` (`FixedStaticContactField`), each domain
 reads only the part its footprint's region can reach (`Within`), and that part
 identifies the domain's bake. A domain's constructor only sizes its search
 arrays; its occupancy sweep and edge bake (`NavigationDomainBake`) run once,
-on the thread pool after `BeginBakes`, or on the reader's thread the first
-time a route request, an off-grid locomotion check, a `WalkableCellCount` read
-or a host's `EnsureBaked` call needs it while no bake is in flight. A reader
-that needs a bake still in flight waits for it, and the bake reads only the
-domain's tuning and its geometry part, so no answer depends on which thread
-baked or when. A host calls `EnsureBaked` when it restores a stored route or
+as resumable `Bake` work on the job pool the runtime was given
+(`IBackgroundJobs`, a cell at a time in bounded units, with a scratch of its
+own) after `BeginBakes`, or on the reader's thread the first time a route
+request, an off-grid locomotion check, a `WalkableCellCount` read or a host's
+`EnsureBaked` call needs it while no bake is in flight; a runtime given no pool
+bakes at `BeginBakes` itself. A reader that needs a bake still in flight takes
+it back from the pool and finishes it, waiting at most for the one unit a
+worker holds, and the bake reads only the domain's tuning and its geometry part
+and walks its cells in one order, so no answer depends on which threads baked,
+when, or how many workers the pool has. A goal field requested ahead of its
+read (`RequestGoalField`) is derived the same way. A host calls `EnsureBaked` when it restores a stored route or
 search result, including a failed search with an empty path: the recorded
 domain, goal, and status depend on a bake the kernel cannot see. Restoring a
 shared-navigation checkpoint with no resident trees preserves the deferral.

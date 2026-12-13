@@ -42,7 +42,8 @@ public sealed class WorldDocumentAdmissions : IDisposable {
     // Each document's entry by its path's key (PuckPaths.Key, so two spellings of one file are one document) and the
     // instance identity its draws are made for.
     private readonly Dictionary<(string PathKey, string Identity), Entry> m_entries = [];
-    private readonly CompileInputWatch m_watch = new(notified: true);
+    private readonly CompileInputWatch m_watch;
+    private readonly Puck.Hosting.Jobs.JobPool? m_jobs;
     private readonly bool m_waits;
 
     // One document's admission: the read in flight, or the refusal held.
@@ -62,10 +63,15 @@ public sealed class WorldDocumentAdmissions : IDisposable {
     /// <param name="waits">Whether an ask waits for the read it starts, so a document is admitted at the boundary that
     /// first asks for it: a host whose stepping must reproduce (a <c>puck test</c> scenario, a law) waits, and a live
     /// World's host, whose pump also produces frames, does not.</param>
-    public WorldDocumentAdmissions(string catalogFingerprint, IMachineValidationCatalog? catalog, bool waits) {
+    /// <param name="jobs">The host's pool, which reads documents as <see cref="Puck.Abstractions.Jobs.JobClass.Bake"/> jobs and
+    /// their watched facts as <see cref="Puck.Abstractions.Jobs.JobClass.Lighting"/> ones, or <see langword="null"/> for the
+    /// process's offline pool.</param>
+    public WorldDocumentAdmissions(string catalogFingerprint, IMachineValidationCatalog? catalog, bool waits, Puck.Hosting.Jobs.JobPool? jobs = null) {
         m_catalogFingerprint = (catalogFingerprint ?? string.Empty);
         m_catalog = catalog;
         m_waits = waits;
+        m_jobs = jobs;
+        m_watch = new CompileInputWatch(jobs: jobs, notified: true);
     }
 
     /// <summary>Asks for a document's admission for an instance of the given name, starting its read off the pump on the
@@ -100,7 +106,7 @@ public sealed class WorldDocumentAdmissions : IDisposable {
         }
         if (entry.Held is null) {
             if (entry.Reading is null) {
-                var reading = new BackgroundBuild<Answer>();
+                var reading = new BackgroundBuild<Answer>(jobs: m_jobs);
 
                 reading.Start(build: _ => Read(catalog: m_catalog, catalogFingerprint: m_catalogFingerprint, instanceIdentity: instanceIdentity, path: path));
                 entry.Reading = reading;

@@ -499,9 +499,10 @@ public sealed partial class RenderGraphRuntime : ICaptureRequestTarget, IDisposa
     /// producer created to learn its format was disposed then, and nothing else was created.</param>
     /// <param name="inFlightFrames">Each instance's frames in flight, at least two, since an instance's history and its
     /// previous-frame reads live in its previous frame slot.</param>
-    /// <param name="disposesInBackground">Whether an image every reader is done with is disposed on a worker thread
-    /// (<see cref="GpuImageLeases(bool)"/>), so destroying a replaced or released graph's targets costs the frame
-    /// nothing; disposal and device loss wait for the worker.</param>
+    /// <param name="disposesInBackground">Whether an image every reader is done with is disposed by a background job on
+    /// <paramref name="jobs"/>, or the pipelines' pool (<see cref="GpuImageLeases(bool, Puck.Hosting.Jobs.JobPool)"/>), so
+    /// destroying a replaced or released graph's targets costs the frame nothing; disposal and device loss wait for the
+    /// sweep.</param>
     /// <param name="jobs">The job pool a frame forks its record jobs across, wave by wave, or <see langword="null"/> to
     /// record every job on the frame thread.</param>
     /// <returns><see langword="true"/> when the graphs installed.</returns>
@@ -567,7 +568,7 @@ public sealed partial class RenderGraphRuntime : ICaptureRequestTarget, IDisposa
         var sources = new SourceGraph?[graphs.Count];
         var installed = new RenderGraphRuntimeGraph?[graphs.Count];
         var fragments = new RenderGraphPackageFragment?[graphs.Count];
-        var images = new GpuImageLeases(disposesInBackground: disposesInBackground);
+        var images = new GpuImageLeases(disposesInBackground: disposesInBackground, jobs: (jobs ?? pipelines.Jobs));
         var standIns = new RenderGraphStandIns();
 
         try {

@@ -1251,7 +1251,7 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
         try {
             var server = new WorldServer(
                 definition: definition!,
-                population: new WorldPopulation(definition: definition!),
+                population: new WorldPopulation(definition: definition!, navigationJobs: m_jobs),
                 profiles: account,
                 envelope: new WorldRenderEnvelope(),
                 machines: machines,
@@ -1550,7 +1550,7 @@ public sealed partial class WorldInstanceHost : IDisposable, IWorldTransferForwa
         m_applicationStopping = applicationStopping;
         m_catalogFingerprint = catalogFingerprint;
         m_machineCatalog = machineCatalog;
-        m_admissions = new WorldDocumentAdmissions(catalog: machineCatalog, catalogFingerprint: catalogFingerprint, waits: waitsForAdmissions);
+        m_admissions = new WorldDocumentAdmissions(catalog: machineCatalog, catalogFingerprint: catalogFingerprint, jobs: m_jobs, waits: waitsForAdmissions);
         m_machineHostFactory = machineHostFactory;
         m_addonHostFactory = addonHostFactory;
         m_admitsSpawn = admitsSpawn;

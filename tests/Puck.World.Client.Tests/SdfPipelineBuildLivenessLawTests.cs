@@ -14,8 +14,8 @@ namespace Puck.World.Client.Tests;
 /// that build is held, every prepared frame returns at once with no tables to render, console lines keep being answered,
 /// and a <c>pipeline.wait</c> armed through a text session reaches its deadline and reports it. Released, the build
 /// completes and the residency's tables are built. A release during the build — a device loss, or the last lease given up — waits only
-/// for the pipelines already in the driver, at most <see cref="GpuPassPipelineCache.BuildConcurrency"/> of them, counted
-/// through the factory and never timed.
+/// for the pipelines already in the driver, at most the cache's pool's workers of them (<see cref="Puck.Hosting.Jobs.JobPool.WorkerThreads"/>),
+/// counted through the factory and never timed.
 /// </summary>
 public sealed class SdfPipelineBuildLivenessLawTests {
     private const uint Extent = 32;
@@ -142,8 +142,10 @@ public sealed class SdfPipelineBuildLivenessLawTests {
     }
     [Fact]
     public void ADeviceLossWaitsOnlyForThePipelinesInTheDriverAndTheNextFrameStartsAnother() {
-        using var driver = new HeldDriver();
-        var cache = SdfTestPipelines.Cache();
+        // A pool of the law's own, so no other law's work shares the workers the held creations fill.
+        using var jobs = new Puck.Hosting.Jobs.JobPool(workers: new Puck.Hosting.Jobs.JobWorkers(requested: 3));
+        using var driver = new HeldDriver(concurrency: jobs.WorkerThreads);
+        var cache = SdfTestPipelines.Cache(jobs: jobs);
         var gpu = new FakeGpuDevice() {
             BeforeComputePipeline = driver.Enter,
         };
@@ -182,7 +184,7 @@ public sealed class SdfPipelineBuildLivenessLawTests {
 
         Assert.Equal(
             actual: (driver.Entered, driver.Created),
-            expected: (GpuPassPipelineCache.BuildConcurrency, GpuPassPipelineCache.BuildConcurrency)
+            expected: (jobs.WorkerThreads, jobs.WorkerThreads)
         );
         Assert.False(condition: node.IsReady);
 
@@ -197,8 +199,9 @@ public sealed class SdfPipelineBuildLivenessLawTests {
     }
     [Fact]
     public void OnlyTheLastReleaseCancelsAndItWaitsOnlyForThePipelinesInTheDriver() {
-        using var driver = new HeldDriver();
-        var cache = SdfTestPipelines.Cache();
+        using var jobs = new Puck.Hosting.Jobs.JobPool(workers: new Puck.Hosting.Jobs.JobWorkers(requested: 3));
+        using var driver = new HeldDriver(concurrency: jobs.WorkerThreads);
+        var cache = SdfTestPipelines.Cache(jobs: jobs);
         var gpu = new FakeGpuDevice() {
             BeforeComputePipeline = driver.Enter,
         };
@@ -238,7 +241,7 @@ public sealed class SdfPipelineBuildLivenessLawTests {
 
         Assert.Equal(
             actual: (driver.Entered, driver.Created, PipelinesCreated(cache: cache)),
-            expected: (GpuPassPipelineCache.BuildConcurrency, GpuPassPipelineCache.BuildConcurrency, ((long)GpuPassPipelineCache.BuildConcurrency))
+            expected: (jobs.WorkerThreads, jobs.WorkerThreads, ((long)jobs.WorkerThreads))
         );
     }
 
@@ -261,7 +264,7 @@ public sealed class SdfPipelineBuildLivenessLawTests {
     // A driver that holds every kernel pipeline creation until the law opens it, counting the creations held and every
     // kernel creation at all. Once it is open a creation passes straight through, so a creator that claimed a pipeline
     // after a cancel is counted rather than deadlocked.
-    private sealed class HeldDriver : IDisposable {
+    private sealed class HeldDriver(int concurrency) : IDisposable {
         private readonly ManualResetEventSlim m_full = new(initialState: false);
         private readonly ManualResetEventSlim m_open = new(initialState: false);
 
@@ -289,7 +292,7 @@ public sealed class SdfPipelineBuildLivenessLawTests {
                 return;
             }
 
-            if (Interlocked.Increment(location: ref m_entered) == GpuPassPipelineCache.BuildConcurrency) {
+            if (Interlocked.Increment(location: ref m_entered) == concurrency) {
                 m_full.Set();
             }
 

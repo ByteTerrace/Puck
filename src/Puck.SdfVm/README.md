@@ -262,8 +262,8 @@ by its bytecode and description, and every `SdfWorldResidency`, the world's and
 each routed scene's or session view's, leases its set of them (`SdfWorldPipelines.Acquire`)
 through the `SdfWorldPipelineCatalog` the composition hands each of them; the
 engine records through the services of the device context it renders on
-(`IGpuDeviceContext.Services`). The first lease on an entry starts its build on
-the thread pool through `Puck.Hosting.BackgroundBuild`, and every other holder of
+(`IGpuDeviceContext.Services`). The first lease on an entry starts its build as a
+job on the composition's job pool through `Puck.Hosting.BackgroundBuild`, and every other holder of
 the same kernel on the device shares it, so a world with many camera views
 builds each kernel once for all of them. The catalog also reads each backend's
 deployed kernels once, and the cache counts the pipelines and shader modules it
@@ -304,10 +304,10 @@ installs as it would had frames been produced meanwhile. A
 `views.graphs` pane is not part of any residency: it is its own render-graph
 instance with its own node, so it compiles and builds its pipelines without
 waiting for the SDF set. A residency keeps its lease until a device loss or
-its last release. The pass-pipeline cache creates up to
-`GpuPassPipelineCache.BuildConcurrency` pipelines at once on the thread pool,
-however many entries are building; an entry waiting for its turn, and a view's
-pass build waiting for its residency's tables, holds no thread. Each entry checks
+its last release. The pass-pipeline cache creates its pipelines as `Bake` jobs on
+the composition's job pool, at most one a worker however many entries are
+building; an entry waiting for a worker, and a view's pass build waiting for its
+residency's tables, holds no thread. Each entry checks
 its cancel before it creates, never during a creation. Releasing a set cancels every build no other
 holder leases before it waits for any, then waits for only the pipelines
 already in the driver: nothing may be created on a device that is being torn
