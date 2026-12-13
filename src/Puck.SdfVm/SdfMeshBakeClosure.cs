@@ -73,6 +73,16 @@ public sealed partial class SdfMeshBakeClosure {
         "Puck.Abstractions.Jobs.HostThreads",
         "Puck.Hosting.HostFrameWork",
         "Puck.Hosting.Jobs.IJobLaneUnit",
+        // The engine's job pool decides when a stage runs, on which worker and after what, never what it makes: the bake's
+        // jobs carry its own callbacks (SdfMeshPathBake.BakeJob), which the walk reaches where the bake makes them.
+        "Puck.Hosting.Jobs.BackgroundJob",
+        "Puck.Hosting.Jobs.JobAdmission",
+        "Puck.Hosting.Jobs.JobChannel",
+        "Puck.Hosting.Jobs.JobChannel`1",
+        "Puck.Hosting.Jobs.JobOwner",
+        "Puck.Hosting.Jobs.JobPool",
+        "Puck.Hosting.Jobs.JobResult`1",
+        "Puck.Hosting.Jobs.JobUnit",
         "Puck.Abstractions.Gpu.GpuRegion",
         "Puck.Abstractions.Gpu.GpuUploadRuns",
         // Memory accounting and storage: admission paces when a group holds its final lattice, never what it meshes, and a

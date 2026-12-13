@@ -108,6 +108,11 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
     /// <summary>Gets what every bake holding the library does about a rung its store lacks
     /// (<see cref="SdfMeshCachePolicy"/>); <see cref="SdfMeshCachePolicy.Demand"/> unless the host says otherwise.</summary>
     public SdfMeshCachePolicy Policy { get; init; }
+    /// <summary>Gets the engine's job pool every bake holding the library runs its stages, its lattices' answers and its
+    /// floor judgements on (<see cref="SdfMeshPathBake"/>): the host's composed pool. <see langword="null"/> runs them on
+    /// the process's offline pool, made the first time a bake asks for it, for a bake no host composed (a tool's, a
+    /// law's).</summary>
+    public JobPool? Jobs { get; init; }
     /// <summary>Gets the counts of what the bakes holding the library asked of its cache beyond a hit
     /// (<see cref="SdfMeshCache"/>): the lattices dispatched, the shapes baked, and the rungs missed, retried and
     /// filled.</summary>

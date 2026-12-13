@@ -295,6 +295,8 @@ public sealed partial class SdfMeshPathBake {
             at = m_prioritySweep.Visited(at: at, boxes: boxes, count: count);
         }
         if (!whole) { m_prioritySweep.Stop(at: at); }
+        // The ranks the sweep moved reorder the stages the pool holds for the bake.
+        RerankJobs();
         // The edit's groups owe the views nothing more once the count holds none (it counts every group whatever share
         // of them this sweep measured, Prioritized's CountHoles keeping each one's part) and no first detail is owed.
         if ((Volatile.Read(location: ref m_owedGroups) == 0) && (Volatile.Read(location: ref m_firstDetailsOwed) == 0)) { EndAwaited(); }
@@ -478,7 +480,7 @@ public sealed partial class SdfMeshPathBake {
     private void CountStarted(Started how) {
         if (how == Started.Joined) { m_accounts.Joined++; }
     }
-    internal static void Progressed() => BakeWorkers.Progressed();
+    internal static void Progressed() => BakeProgress.Advance();
 
     // A worker reports the failed stage and hands its outcome to the draw decision under the bake gate.
     private void Fail(Group group, Exception exception) {
@@ -499,18 +501,18 @@ public sealed partial class SdfMeshPathBake {
             CompleteDraw(group, SdfProductOutcome.Failed, reason: $"failed: {exception.GetType().Name}");
         }
     }
-    /// <summary>Gets a count that advances each time a pool worker finishes a work item of any bake. Read it before
+    /// <summary>Gets a count that advances each time a pool worker finishes a unit of any bake's job. Read it before
     /// asking the bake what it owes, then pass it to <see cref="WaitForProgress"/>, so a completion between the read and
     /// the wait is never missed.</summary>
-    public static long Progress => BakeWorkers.Progress;
+    public static long Progress => BakeProgress.Read();
 
-    /// <summary>Sleeps until a pool worker has finished a work item since <paramref name="since"/>, or the timeout
-    /// elapses.</summary>
+    /// <summary>Sleeps until a pool worker has finished a unit of a bake's job since <paramref name="since"/>, or the
+    /// timeout elapses.</summary>
     /// <param name="since">The <see cref="Progress"/> the caller read before it last looked at the bake.</param>
     /// <param name="timeout">The longest time to wait.</param>
     /// <returns><see langword="true"/> when work finished since <paramref name="since"/>; <see langword="false"/> on
     /// timeout.</returns>
-    public static bool WaitForProgress(long since, TimeSpan timeout) => BakeWorkers.WaitForProgress(since: since, timeout: timeout);
+    public static bool WaitForProgress(long since, TimeSpan timeout) => BakeProgress.WaitSince(since: since, timeout: timeout);
 
     /// <summary>Waits for reports already queued by completed bakes. An offline command calls this before
     /// closing its output. A frame never waits for the report writer.</summary>
@@ -526,9 +528,10 @@ public sealed partial class SdfMeshPathBake {
     public void EndReports() {
         using (EnterGate(site: BakeGate.Read)) { m_retiring = true; }
     }
-    /// <summary>Retires every group of the bake, for a residency released, without waiting for any of them: their queued
-    /// work is dropped before it runs, a stage running for one queues no further stage, an answer arriving for one is
-    /// dropped, and each group frees its workspace when its last running job ends.</summary>
+    /// <summary>Retires every group of the bake, for a residency released, without waiting for any of them: the bake's
+    /// jobs on the pool are cancelled, each not yet run dropped with what it holds and each running one ending with its
+    /// unit, a stage running for a group queues no further stage, an answer arriving for one is dropped, and each group
+    /// frees its workspace when its last running job ends.</summary>
     public void Retire() {
         m_measure.Retire();
         using (EnterGate(site: BakeGate.Read)) {
@@ -544,16 +547,17 @@ public sealed partial class SdfMeshPathBake {
             Puck.SignedDistance.SdfProgram.Exchange(held: ref m_program, next: null);
             RetireReadback();
         }
-        BakeWorkers.DropRetired();
-        Refinement.Drop(bake: this);
+        CloseJobs();
     }
 
-    // Display share orders the workers and the continuation queue. The account decides room in bytes.
+    // The residency's display share, which the bake's work line reports. The account decides room in bytes.
     private double m_weight = 1.0;
 
     /// <summary>Gets or sets the weight of the residency's views on the display, between
-    /// <see cref="SdfGpuWorkBudget.LeastWeight"/> and one, by which the bake's work is ordered against other residencies'
-    /// on the workers and the continuation queue, set each prepared frame.</summary>
+    /// <see cref="SdfGpuWorkBudget.LeastWeight"/> and one, set each prepared frame and reported on the bake's work line
+    /// (<see cref="DescribeWork"/>). The bake's jobs run under an owner of its own, which the pool takes among the
+    /// class's owners by submission (<see cref="Puck.Hosting.Jobs.JobOwner"/>), so it orders no residency's work against
+    /// another's.</summary>
     internal double Weight {
         get => Volatile.Read(location: ref m_weight);
         set => Volatile.Write(location: ref m_weight, value: SdfGpuWorkBudget.WeightOf(share: value));

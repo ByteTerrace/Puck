@@ -586,7 +586,9 @@ public static class WorldBootComposition {
                 RemoteSeatEndpoints = sp.GetRequiredService<WorldInstanceHost>().AddRemoteSeatEndpoints,
                 // The baked meshes persist in the device cache the boot was handed, so an unchanged world reboots without
                 // baking; a composition without the roots keeps them for the run.
+                // Every residency's bake runs its stages on the composed job pool, the one the host loop caps and settles.
                 MeshLibrary = new SdfMeshLibrary(allocator: sp.GetRequiredService<Puck.Abstractions.Memory.IAllocator>(), store: ((sp.GetService<WorldCacheRoots>() is { } caches) ? new SdfMeshStore(directory: caches.Meshes, allocator: sp.GetRequiredService<Puck.Abstractions.Memory.IAllocator>()) : null)) {
+                    Jobs = sp.GetRequiredService<Puck.Hosting.Jobs.JobPool>(),
                     Policy = (sp.GetService<WorldCacheRoots>()?.MeshPolicy ?? SdfMeshCachePolicy.Demand),
                 },
                 SkyLayers = sp.GetRequiredService<WorldRenderSettings>().SkyLayers,

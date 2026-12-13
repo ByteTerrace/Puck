@@ -1352,13 +1352,13 @@ public sealed partial class SdfMeshPathBake {
     // walks against in the same units.
     private double m_setupWork = SampleSetupWork;
     // Whether no producer of a lattice is working and no answer is outstanding: no group contouring or in flight, every
-    // readback byte returned, and the pool holding nothing queued or running. An exact take (SdfGpuWorkAllowance.Exact)
-    // waits for this, so the lattices it finds ready are exactly those the work so far leaves, not those the answers' timing
-    // has reached.
+    // readback byte returned, and no bake's stage queued, running or carried to a later unit on the pool. An exact take
+    // (SdfGpuWorkAllowance.Exact) waits for this, so the lattices it finds ready are exactly those the work so far leaves,
+    // not those the answers' timing has reached.
     private bool ProducersRested() {
         var (flying, working, _, _, _) = m_tally.Read();
 
-        return ((flying == 0) && (working == 0) && (ReadbackRoom == ReadbackBytes) && BakeWorkers.Idle());
+        return ((flying == 0) && (working == 0) && (ReadbackRoom == ReadbackBytes) && StagesIdle);
     }
 
     // The prior's cost of a walk's own setup (the interpreter's per-sample work even over an empty span), in the
@@ -1483,11 +1483,9 @@ public sealed partial class SdfMeshPathBake {
         }
     }
 
-    private bool TryTake(SdfProgram? field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMeshBakeBatch? batch, TakeLimit limit, bool owedOnly, out long heldWork) {
-        // Work released since the last worker ran can make a continuation ready. Never queue a take behind it.
-        Refinement.Start();
-        return TakeUnderGate(field, out batch, limit, owedOnly, out heldWork);
-    }
+    // A refinement waiting for room is the pool's to admit (Refinement): the take never runs it.
+    private bool TryTake(SdfProgram? field, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out SdfMeshBakeBatch? batch, TakeLimit limit, bool owedOnly, out long heldWork) =>
+        TakeUnderGate(field, out batch, limit, owedOnly, out heldWork);
     // The take under the bake's gate. However the take ends, what it promised of the readback window and did not grant is
     // promised no longer once it leaves, still under the gate (EndReadbackTake). A take that finds the gate held takes
     // nothing rather than wait behind a worker's hold: the pump that asked is offered the take again once that hold
@@ -1571,8 +1569,8 @@ public sealed partial class SdfMeshPathBake {
             heap.Clear();
             if (waiting > 0) {
                 if (admitted > 0) {
-                    queued = BakeWorkers.QueuedStages();
-                    admissionWaits = BakeWorkers.Backlogged(awaiting: awaiting, queued: queued);
+                    queued = QueuedStages();
+                    admissionWaits = Backlogged(awaiting: awaiting, queued: queued);
                 }
                 m_tally.Offered(includeWanting: !admissionWaits, ready: m_offeredReady, wanting: m_offeredWanting);
                 Rank(groups: m_offeredReady, heap: heap, owedOnly: owedOnly);
@@ -1641,8 +1639,8 @@ public sealed partial class SdfMeshPathBake {
                     if (admissionWaits) { continue; }
                     // A group admitted while the pool already holds the stages its workers drain in an admission's
                     // lead would only wait there holding its lattice: admission waits for the pool (Backlogged).
-                    if (queued < 0) { queued = BakeWorkers.QueuedStages(); }
-                    if ((admitted > 0) && BakeWorkers.Backlogged(awaiting: awaiting, queued: queued)) {
+                    if (queued < 0) { queued = QueuedStages(); }
+                    if ((admitted > 0) && Backlogged(awaiting: awaiting, queued: queued)) {
                         admissionWaits = true;
                         continue;
                     }
@@ -1840,10 +1838,22 @@ public sealed partial class SdfMeshPathBake {
     // its lattice's slice of the copy in place and holds a reference to the copy until the answer ends.
     internal void Complete(SdfMeshBakeBatch batch, AnsweredSamples samples) {
         ArgumentNullException.ThrowIfNull(argument: batch);
+        _ = CompleteFrom(batch: batch, first: 0, samples: samples, started: 0L);
+    }
+    // Answers a batch's lattices from `first` on, as Complete does, until every one is answered or, where `started` is a
+    // unit's start (a Stopwatch timestamp; zero for no bound), the unit has held its worker for the pool's bound
+    // (JobPool.UnitBound) after a lattice: the resume point between lattices of a readback's job, since a lattice's
+    // decode copies a slab into its final lattice. Answers the lattice to go on from, the batch's lattice count once every
+    // one is answered.
+    internal int CompleteFrom(SdfMeshBakeBatch batch, AnsweredSamples samples, int first, long started) {
+        ArgumentNullException.ThrowIfNull(argument: batch);
 
         var offset = 0;
 
-        for (var index = 0; (index < batch.Lattices.Length); index++) {
+        for (var index = 0; (index < first); index++) { offset += batch.Lattices[index].OutputBytes; }
+        for (var index = first; (index < batch.Lattices.Length); index++) {
+            if ((index > first) && (started != 0L) && (Stopwatch.GetElapsedTime(startingTimestamp: started) >= JobPool.UnitBound)) { return index; }
+
             var lattice = batch.Lattices[index];
             var bytes = lattice.OutputBytes;
             var slice = samples.Span.Slice(length: bytes, start: offset);
@@ -1852,8 +1862,8 @@ public sealed partial class SdfMeshPathBake {
             offset += bytes;
             // A group's lattice is answered off the caller's thread ahead of every other queued stage, reading its slice
             // of the copy in place; the group stays in flight until then, so the bake takes no lattice of it before its
-            // answer lands. The queued job holds the copy until its answer ends and runs even for a retired group, so the
-            // copy is always let go.
+            // answer lands. The queued job holds the copy until its answer ends and runs even for a retired group, and
+            // one the pool discards unrun lets it go, so the copy is always let go.
             // Invariant: a dispatched request and the group workspace its points lie in (a final lattice's point
             // buffer, the group's crease and material points) belong to whoever holds its ticket: the take until
             // dispatch, this reader while the ticket is Decoding, and the group's answer job once it is Answered. That
@@ -1881,7 +1891,7 @@ public sealed partial class SdfMeshPathBake {
                     throw;
                 }
                 using (EnterGate(site: BakeGate.Ticket)) { _ = MoveTicket(batch, index, SdfMeshBakeTicket.Answered, from: SdfMeshBakeTicket.Decoding); }
-                EnqueueStage(group: group, urgent: true, work: () => {
+                EnqueueStage(dropped: answer.Dispose, group: group, urgent: true, work: () => {
                     using (answer) { AnswerGroup(answer: answer, group: group, request: in lattice); }
                 });
                 continue;
@@ -1890,6 +1900,7 @@ public sealed partial class SdfMeshPathBake {
         }
         // A slice's answer readies its next lattice with no stage queued for it.
         Offer();
+        return batch.Lattices.Length;
     }
 
     // The one transition of a batch's ticket out of Taken, which answering and abandoning both take: Answered once its
@@ -2009,18 +2020,17 @@ public sealed partial class SdfMeshPathBake {
         Account(since: answered, stage: BakeStage.Answer);
     }
 
-    /// <summary>Describes where the bake's work and waits go while it runs, as its done line counts them: its weight against
-    /// other residencies' bakes, its groups admitted, on their way, in flight, on the workers and holding a lattice, the
-    /// worker and continuation queue depths, then its stages' thread seconds, what ended each take, the host
-    /// account's refusals with the groups deferred and admitted past the room and the time the deferred groups waited for
-    /// room, the kernels' GPU time and the bounds' walks and instructions.</summary>
+    /// <summary>Describes where the bake's work and waits go while it runs, as its done line counts them: its display
+    /// weight, its groups admitted, on their way, in flight, on the workers and holding a lattice, its jobs on the pool
+    /// (the stages queued every bake's, its jobs unsettled, the units they ran and those past the pool's unit bound with
+    /// the longest, and the pool's background workers busy) and the refinements waiting for room, then its stages' thread
+    /// seconds, what ended each take, the host account's refusals with the groups deferred and admitted past the room and
+    /// the time the deferred groups waited for room, the kernels' GPU time and the bounds' walks and instructions.</summary>
     /// <returns>One line, beginning <c>bake-work</c>.</returns>
     public string DescribeWork() {
-        var (queued, answers, running, idle, workers) = BakeWorkers.Read();
-
         var (flying, working, admitted, awaiting, offering) = m_tally.Read();
 
-        return $"bake-work weight={Weight:0.000} admitted={admitted} awaiting={awaiting} flying={flying} working={working} offering={offering} pool=[queued:{queued},answers:{answers},running:{running},idle:{idle}/{workers}] refinements=[waiting:{Refinement.Waiting},refining:{Refinement.Refining}]{m_accounts.Describe(dispatches: null)}";
+        return $"bake-work weight={Weight:0.000} admitted={admitted} awaiting={awaiting} flying={flying} working={working} offering={offering} {DescribeJobs()} refinements=[waiting:{Refinement.Waiting},refining:{Refinement.Refining}]{m_accounts.Describe(dispatches: null)}";
     }
 
     /// <summary>Describes the bake: its groups, the work it dispatched, and its meshes' triangles, vertices and bytes,
@@ -3376,7 +3386,7 @@ public sealed partial class SdfMeshPathBake {
                     AccountFineCauses(before: default, after: final.Sampled.FineCauses);
                 }
                 if (points.Length == 0) {
-                    surface = final.Sampled!.PlanSurfaceRows(BakeWorkers.HelpersIdle);
+                    surface = final.Sampled!.PlanSurfaceRows(PoolFork.Idle);
                 } else {
                     final.Stage = FinalStage.Refinement;
                 }
@@ -3531,7 +3541,7 @@ public sealed partial class SdfMeshPathBake {
         }
 
         var started = SdfMeshBakeReport.StageStart.Now();
-        var (rows, bytes) = sampled.PlanSurfaceRows(BakeWorkers.HelpersIdle);
+        var (rows, bytes) = sampled.PlanSurfaceRows(PoolFork.Idle);
         final.CrossingTicks = Account(detail: new(Count: rows, Dims: final.Lattice.Dims, Factor: sampled.Refinement, Measured: sampled.MeasuredCells),
             group: group, since: started, stage: BakeStage.Crossings);
         _ = Interlocked.Add(ref m_accounts.NearMissed, sampled.NearCells.Missed);
@@ -3624,7 +3634,7 @@ public sealed partial class SdfMeshPathBake {
         var before = group.Memory.Bytes;
 
         try {
-            contour = lattice.Contour(helpersIdle: BakeWorkers.HelpersIdle, products: group.ContourProducts, diagnostic: diagnostic);
+            contour = lattice.Contour(helpersIdle: PoolFork.Idle, products: group.ContourProducts, diagnostic: diagnostic);
             if (diagnostic is not null) { RefinementObserver?.Invoke(arg1: group.Selector, arg2: diagnostic); }
         } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
             SdfMeshBakeReport.Refused(refusal: exception.Message, selector: group.Selector);

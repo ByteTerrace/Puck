@@ -400,7 +400,7 @@ public sealed partial class SdfMeshPathBake {
         // What one sample of the lattice costs the GPU in the work units a take prices it in (TakeLimit.PerSample); zero
         // for a bake that samples on the CPU, whose bounds are never priced.
         var sampleWork = (SamplesOnGpu ? (((long)Math.Ceiling(Volatile.Read(location: ref m_setupWork)) + group.FieldInstructions) * lattice.GpuTapsPerSample) : 0L);
-        var blocks = ((evaluator is null) || refusedTile ? null : Classify(affineSettled: out affineSettled, affineWalks: out affineWalks, evaluator: evaluator, helpersIdle: BakeWorkers.HelpersIdle, instructions: out instructions, lattice: lattice, pricedOut: out pricedOut, sampleWork: sampleWork, trial: group.AffineTrial, walks: out walks));
+        var blocks = ((evaluator is null) || refusedTile ? null : Classify(affineSettled: out affineSettled, affineWalks: out affineWalks, evaluator: evaluator, helpersIdle: PoolFork.Idle, instructions: out instructions, lattice: lattice, pricedOut: out pricedOut, sampleWork: sampleWork, trial: group.AffineTrial, walks: out walks));
         var empty = refusedTile || (blocks is { Sampled: 0 });
 
         Account(detail: new(Count: ((int)Math.Min(val1: walks, val2: int.MaxValue)), Dims: lattice.Dims, Factor: null, Measured: null), group: group, since: started, stage: BakeStage.Bound);
