@@ -186,7 +186,7 @@ labs' way back with them, each to come back in a later architecture pass:
   back out of the gallery root. A lab now boots alone and references no other
   world. The carried origin record that would return a traveller to the portal
   they entered by is designed and not built
-  ([the way home](../../docs/plans/portals-in-play.md#static-portals-panels-and-the-way-home)).
+  ([the way home](../../docs/plans/building-in-play.md#stream-3-moving-and-player-placed-portals)).
 - **The endless fall.** A painting in the wing's floor under its twin in the
   ceiling, so a body that stepped onto the floor glass dropped out of the
   ceiling glass still falling. Level 1's floor hole over it had stayed closed
@@ -207,7 +207,7 @@ game stations and gaming devices are, and the gallery's level 3 holds twelve,
 one against the outer wall of each of six bays on each gallery, facing across
 the nave's void as level 1's deck stations face it. A portal wired to nothing
 is a mirror, and the gallery wires nothing until an artist does
-([the plan](../../docs/plans/portals-in-play.md#static-portals-panels-and-the-way-home)).
+([the building-in-play plan](../../docs/plans/building-in-play.md#stream-3-moving-and-player-placed-portals)).
 
 [gallery/portals.puck](building/portals.puck) stands them where
 [layout.puck](building/layout.puck)'s `galleryPortalBays` puts them: bays 5 to
