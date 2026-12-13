@@ -1867,6 +1867,12 @@ public sealed partial class SdfMeshPathBake {
             var at = offset;
 
             offset += bytes;
+            // A copy that stops short of this lattice's slice answers it nothing: the reader refuses it here, on its own
+            // thread, before the lattice's ticket moves, as a decode that runs out of samples does, so the lattices before
+            // it stand answered and Abandon returns this one and every one after it. Past here every answer reads its slice
+            // in place, off this thread (a group's answer job, a slice's publication), where a short copy would fail its
+            // group or vanish instead of returning the lattice.
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(other: samples.Span.Length, paramName: nameof(samples), value: offset);
             // A group's lattice is answered off the caller's thread ahead of every other queued stage, reading its slice
             // of the copy in place; the group stays in flight until then, so the bake takes no lattice of it before its
             // answer lands. The queued job holds the copy until its answer ends and runs even for a retired group, and
