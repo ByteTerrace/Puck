@@ -36,6 +36,19 @@ public sealed class SdfMeshBakeClosureLawTests {
     }
 
     [Fact]
+    public void EveryMemberTheBakeReachesOnlyThroughABoundaryIsClassified() {
+        // A member the walks reach only through a marked boundary (a job, a queue, a price) and that no neutrality reason
+        // names is folded into the identity by accident and reported at boot ("[code identity] Unlisted hidden member"):
+        // each must be listed with why it changes no mesh, or reached from the bake's own code so that it counts.
+        var unlisted = SdfMeshBakeClosure.Of(directory: AppContext.BaseDirectory, reportUnlisted: false).Hidden
+            .Where(predicate: static entry => (entry.Value.Reason is null))
+            .Select(selector: static entry => $"{entry.Key} <- {entry.Value.Chain}")
+            .ToArray();
+
+        Assert.True(condition: (unlisted.Length == 0), userMessage: $"Unlisted hidden members:\n{string.Join(separator: '\n', value: unlisted)}");
+    }
+
+    [Fact]
     public void AClassLayoutCountsOnlyTheFieldsTheCodeTouches() {
         var members = SdfMeshBakeClosure.Of(directory: AppContext.BaseDirectory, roots: FixtureRoot).Members;
         UInt128 Of(string type, string suffix) => members.Single(predicate: member => member.Key.Contains(value: ("SdfMeshBakeClosureFixture/" + type + suffix), comparisonType: StringComparison.Ordinal)).Value;

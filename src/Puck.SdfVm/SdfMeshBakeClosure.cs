@@ -16,8 +16,9 @@ namespace Puck.SdfVm;
 /// (<see cref="SdfMeshBakeReport"/>), which words, counts and writes what the bake says about itself and so changes no
 /// mesh, however its text or counters change; at the GPU region and its owed
 /// runs and bake-input transport, which allocate and carry a table's words rather than choose them, as the driver does; at
-/// host waits, measured GPU rates and work counters; at the demand lane and bake queues, which schedule stages whose
-/// callbacks are visible to the walk from their callers; at
+/// host waits, measured GPU rates and work counters; at the bake queues, which schedule stages whose callbacks are
+/// visible to the walk from their callers; at the demand measure, which orders the groups and chooses their tiers from
+/// the views, a tier being in its group's geometry key; at
 /// memory accounting and storage (the process memory account and the machine's free memory, which pace when a group is
 /// admitted to hold its final lattice, never what it meshes, and the allocators and owned buffers that hold the words the
 /// bake's own code writes and reads), as the runtime's arrays are; at the kernels' interfaces and
@@ -91,6 +92,10 @@ public sealed partial class SdfMeshBakeClosure {
         "Puck.Abstractions.Jobs.WorkBudget",
         // The pool a bake no host composed runs on, which only sizes and starts the workers its stages run on.
         "Puck.SdfVm.SdfMeshJobs",
+        // The demand measure (SdfMeshPathBake.MeasureDemands, run on the measure's offload) reads the views' demand points
+        // to order the groups and choose the tier each bakes at next; a tier is in its group's geometry key, so the
+        // measure decides which mesh is asked for and when, never what a tier meshes.
+        "Puck.SdfVm.SdfMeshPathBake/DemandMeasure",
         "Puck.Abstractions.Gpu.GpuRegion",
         "Puck.Abstractions.Gpu.GpuUploadRuns",
         // Memory accounting and storage: admission paces when a group holds its final lattice, never what it meshes, and a
@@ -205,18 +210,18 @@ public sealed partial class SdfMeshBakeClosure {
             ("Puck.SdfVm", typeof(SdfMeshStore).FullName!, nameof(SdfMeshStore.TryReadSamples)),
             ("Puck.SdfVm", codec, nameof(SdfMeshStoreCodec.EncodePayload)),
         ];
-        var sampling = Puck.Assets.CodeIdentity.Of(directory: directory, stopTypes: StopTypes, roots: sampleRoots, reportUnlisted: reportUnlisted);
-        var contouring = Puck.Assets.CodeIdentity.Of(directory: directory, roots: MeshRoots, stopTypes: contourStops, neutralHidden: DemandMeasureMembers, reportUnlisted: reportUnlisted);
+        var sampling = Puck.Assets.CodeIdentity.Of(directory: directory, stopTypes: StopTypes, roots: sampleRoots, neutralHidden: NeutralMembers, reportUnlisted: reportUnlisted);
+        var contouring = Puck.Assets.CodeIdentity.Of(directory: directory, roots: MeshRoots, stopTypes: contourStops, neutralHidden: NeutralMembers, reportUnlisted: reportUnlisted);
         var meshCheckpoints = Puck.Assets.CodeIdentity.Of(directory: directory, stopTypes: StopTypes, roots: [
             ("Puck.SdfVm", codec, nameof(SdfMeshStoreCodec.EncodeExact)),
             ("Puck.SdfVm", codec, nameof(SdfMeshStoreCodec.EncodePayload)),
             ("Puck.SdfVm", typeof(SdfMeshStoreDecoder).FullName!, nameof(SdfMeshStoreDecoder.TryDecode)),
-        ], reportUnlisted: reportUnlisted);
+        ], neutralHidden: NeutralMembers, reportUnlisted: reportUnlisted);
         var simplified = Puck.Assets.CodeIdentity.Of(directory: directory, stopTypes: StopTypes, roots: [
             ("Puck.SdfVm", simplification, null),
-        ], reportUnlisted: reportUnlisted);
+        ], neutralHidden: NeutralMembers, reportUnlisted: reportUnlisted);
         return new SdfMeshBakeClosure(
-            Puck.Assets.CodeIdentity.Of(directory: directory, roots: BakeRoots, stopTypes: StopTypes, neutralHidden: DemandMeasureMembers, reportUnlisted: reportUnlisted), ReadEntryVersion(directory: directory),
+            Puck.Assets.CodeIdentity.Of(directory: directory, roots: BakeRoots, stopTypes: StopTypes, neutralHidden: NeutralMembers, reportUnlisted: reportUnlisted), ReadEntryVersion(directory: directory),
             sampling: sampling, contouring: contouring, simplification: simplified, checkpoints: meshCheckpoints);
     }
     /// <summary>Names explicit roots with the bake's transport boundaries.</summary>
