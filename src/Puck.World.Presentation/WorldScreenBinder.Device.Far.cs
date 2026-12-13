@@ -25,7 +25,10 @@ namespace Puck.World;
 // world with a source draws its fallback until the product is built. A sky view of a world no residency holds draws its
 // fallback while the store is read, and on a miss is drawn by its own residency until the product is built; that
 // residency demands the far tier alone (its views see the world a few pixels wide), so it is the product's source; it
-// goes once the view draws the product. A world nothing views from afar and whose document offers none builds no product.
+// goes once the view draws the product. A layer that draws its world whole by joining that world's scene (an endpoint)
+// holds the scene's routed residency as its own source, never as one the presentation holds anyway (HeldBeyondFarLayers):
+// counted so, its view would wait on the residency it makes, which goes as it waits, every frame. A world nothing views
+// from afar and whose document offers none builds no product.
 // A world the store misses is drawn whole by one consumer at a time: a sky layer fitted to a camera before a window
 // (FarSkyDraws), so only one whole residency stands while the product is derived.
 //
@@ -105,16 +108,75 @@ public sealed partial class WorldScreenBinder {
     // world's own, or the residency of the scene its endpoint is rendered with, which a sky view observing it through a
     // session whose authority proves it shares that world's whole scene may read (the proof a session screen joins the
     // same scene on, WorldSessionRoute), with the mirror that residency draws. Null while the presentation holds neither.
+    // A scene the far layers of its world alone hold, to draw that world whole until its product is built (a layer joined
+    // to the world's scene, CreateInfinity's endpoint), is not one: it is the layers' own residency (FarLayerSourceOf), and
+    // counting it would have the layers wait on the residency they make, which goes as they wait.
     private (WorldSessionMirror Mirror, SdfWorldResidency Residency)? FarSourceOf(string instance, WorldObservedSession? hosted) {
         if (instance == WorldDefinitionLoader.BootInstanceName) {
             return (((ViewHost is { IsReleased: false } host) && (Observations.BootEndpoint is { } boot)) ? (boot.Mirror, host) : null);
         }
         if ((hosted?.Observation is not { Ended: false, Window: { } endpoint } observation) || !SeesWhole(access: AccessOf(observation: observation))) { return null; }
         foreach (var (scene, residency) in m_routedResidencies) {
-            if (ReferenceEquals(objA: scene.Endpoint, objB: endpoint) && !residency.IsReleased) { return (scene.Mirror, residency); }
+            if (ReferenceEquals(objA: scene.Endpoint, objB: endpoint) && !residency.IsReleased && HeldBeyondFarLayers(instance: instance, scene: scene)) { return (scene.Mirror, residency); }
         }
         return null;
     }
+    // Whether the presentation holds a world's routed scene for more than the far layers drawing that world whole: a seat
+    // presented there, or a window none of those layers made, its own or a route of a session its world's screens open
+    // beneath it (CreateInfinity's nested screens), which goes with the layer.
+    private bool HeldBeyondFarLayers(string instance, WorldRoutedScene scene) {
+        if (scene.SeatViewCount != 0) { return true; }
+
+        var layerWindows = 0;
+
+        foreach (var entry in InfinityEntries()) {
+            if (!DrawsWholeForProduct(entry: entry, instance: instance)) { continue; }
+            foreach (var window in entry.Windows.Values) {
+                if (ReferenceEquals(objA: window.Scene, objB: scene)) { layerWindows++; }
+            }
+            if (entry.Screens is { } screens) { layerWindows += RouteWindowsBelow(level: screens, scene: scene); }
+        }
+        return (scene.WindowCount > layerWindows);
+    }
+    // The windows onto a scene that the routes of a level's sessions hold, and of every level beneath them.
+    private static int RouteWindowsBelow(WorldNestedScreens<SessionFeed> level, WorldRoutedScene scene) {
+        var windows = 0;
+
+        foreach (var feed in level.Children.Values) {
+            if ((feed.Route.Window is { } window) && ReferenceEquals(objA: window.Scene, objB: scene)) { windows++; }
+            if (feed.Nested is { } nested) { windows += RouteWindowsBelow(level: nested, scene: scene); }
+        }
+        return windows;
+    }
+    // Who holds the routed scenes of the endpoint a session observes: each scene's seats, and its windows by holder (a far
+    // layer drawing the world whole, another sky layer, a session's route, or none of those).
+    private string DescribeHolders(WorldObservedSession? hosted) {
+        if (hosted?.Observation?.Window is not { } endpoint) { return "no endpoint"; }
+
+        var text = new System.Text.StringBuilder();
+
+        foreach (var scene in m_routedResidencies.Keys) {
+            if (!ReferenceEquals(objA: scene.Endpoint, objB: endpoint)) { continue; }
+            int far = 0, beneath = 0, sky = 0, routes = 0;
+
+            foreach (var entry in InfinityEntries()) {
+                foreach (var window in entry.Windows.Values) {
+                    if (!ReferenceEquals(objA: window.Scene, objB: scene)) { continue; }
+                    if (entry.Planned.Spec.FarProduct && (entry.Far is null)) { far++; } else { sky++; }
+                }
+                if (entry.Planned.Spec.FarProduct && (entry.Far is null) && (entry.Screens is { } screens)) { beneath += RouteWindowsBelow(level: screens, scene: scene); }
+            }
+            foreach (var feed in m_feeds) {
+                if ((feed.Route.Window is { } window) && ReferenceEquals(objA: window.Scene, objB: scene)) { routes++; }
+            }
+            _ = text.Append(provider: System.Globalization.CultureInfo.InvariantCulture,
+                handler: $"{scene.Name} seats={scene.SeatViewCount} windows={scene.WindowCount} far-layers={far} beneath-far-layers={beneath} sky-layers={sky} routes={routes}; ");
+        }
+        return text.ToString();
+    }
+    // Whether a planned layer asks for a world's far product and draws that world whole until it is built.
+    private static bool DrawsWholeForProduct(InfinityEntry entry, string instance) =>
+        (entry.Planned.Spec.FarProduct && (entry.Far is null) && (entry.Instance == instance));
     // Whether a view of a world draws its fallback rather than the world whole until the world's product is built: a
     // residency the presentation holds anyway is its source (FarSourceOf), or no residency holds the world and the store
     // has not yet answered for the version its mirror holds, and no build has yet finished for that version, after which a
@@ -142,11 +204,17 @@ public sealed partial class WorldScreenBinder {
     // The residency of a sky view that draws a world no other residency holds until its product is built, the product's
     // source then (CreateInfinity): the planned layer's own entry while it draws no product, and only while its session
     // is handed the world's whole scene, so a product is never named from less than that.
+    // A layer joined to its world's scene (an endpoint) draws through that scene's routed residency, with the scene's
+    // mirror, as FarSourceOf would read it.
     private (WorldSessionMirror Mirror, SdfWorldResidency Residency)? FarLayerSourceOf(string instance) {
         foreach (var entry in InfinityEntries()) {
-            if (entry.Planned.Spec.FarProduct && (entry.Far is null) && (entry.Instance == instance) && SeesWhole(LayerAccessOf(entry.Hosted))
-                && (entry.Residency is { IsReleased: false } residency)) {
-                return (entry.Mirror, residency);
+            if (!DrawsWholeForProduct(entry: entry, instance: instance) || !SeesWhole(LayerAccessOf(entry.Hosted))) { continue; }
+            if (entry.Endpoint is null) {
+                if (entry.Residency is { IsReleased: false } residency) { return (entry.Mirror, residency); }
+                continue;
+            }
+            foreach (var window in entry.Windows.Values) {
+                if (m_routedResidencies.TryGetValue(key: window.Scene, value: out var routed) && !routed.IsReleased) { return (window.Scene.Mirror, routed); }
             }
         }
         return null;
@@ -204,6 +272,7 @@ public sealed partial class WorldScreenBinder {
         if (state.Resident != (resident is not null)) {
             state.Resident = (resident is not null);
             m_farVersion++;
+            EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.far: '{instance}' {((resident is null) ? "has no residency the presentation holds anyway" : $"is held anyway: {DescribeHolders(hosted: hosted)}")}]");
         }
         if (mirror is not null) { state.Source = mirror; }
         var currentIdentity = ViewHost?.MeshPathBake.Identity.Value;
@@ -503,7 +572,9 @@ public sealed partial class WorldScreenBinder {
         }
     }
     // A composition of a world no residency holds, made only to name its far product: its frames are composed on the CPU
-    // and drawn by nothing, so it bakes and uploads nothing.
+    // and drawn by nothing, so it bakes and uploads nothing. What its emission would derive (a relieved ground's source
+    // tiles) is prepared on the pool first (ISdfSceneEmitter.TryPrepareEmission), and a capture names nothing meanwhile,
+    // so the frame thread that captures it never derives them.
     private sealed class FarProbe(WorldSessionSceneEmitter emitter, Puck.Hosting.Jobs.JobPool? jobs) : IDisposable {
         private readonly SdfCompositionFrameSource m_source = new(dresser: emitter, emitters: [emitter], jobs: jobs, storage: SdfCompositionFrameSource.ProcessStorage);
 

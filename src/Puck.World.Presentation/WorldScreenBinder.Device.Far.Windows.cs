@@ -68,6 +68,16 @@ public sealed partial class WorldScreenBinder {
     // world while the window draws a product, so it neither keeps a product's claim nor draws what the window no longer
     // shows (ReconcileViewResidencies then releases its residency).
     private static void SettleFar(SessionFeed feed, FarWindow draw, SdfFarProduct? far) {
+        // Each route is told once, as it changes, as a sky view's is.
+        if ((feed.FarDraw != draw) && (feed.FarBelow is not null)) {
+            var how = draw switch {
+                FarWindow.Product => "from its far product",
+                FarWindow.Waits => "nothing until its far product is built",
+                _ => "whole",
+            };
+
+            Console.Out.WriteLine(value: $"[world.far: window {feed.RegistrationName} shows '{feed.InstanceName}' {how}]");
+        }
         feed.FarDraw = draw;
         feed.Far = far;
         if ((feed.FrameSource is not null) && !ReferenceEquals(objA: feed.SourceFar, objB: far)) {

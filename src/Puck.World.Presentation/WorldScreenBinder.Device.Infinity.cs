@@ -194,8 +194,27 @@ public sealed partial class WorldScreenBinder {
             var far = (whole ? FarProductOf(instance: source.Instance!, mirror: source.Mirror!) : null);
             var waits = (whole && (far is null) && FarWaits(hosted: source.Hosted, instance: source.Instance!));
 
+            // Each answer is told once, as it changes: a replan that answers as the last one did says nothing.
             if (asks) {
-                Console.Out.WriteLine(value: $"[world.far: {root.Name}/{planned.Name} shows '{source.Instance}' {((far is not null) ? "from its far product" : (waits ? "once its far product is built" : (whole ? "whole until its far product is built" : "whole as its session delivers it, which is handed less than its whole scene")))}]");
+                var shown = ((far is not null) ? FarShown.Product
+                    : waits ? ((FarSourceOf(hosted: source.Hosted, instance: source.Instance!) is not null) ? FarShown.WaitsResident : FarShown.Waits)
+                    : (whole ? FarShown.Whole : FarShown.Delivered));
+
+                if (!root.FarAnswers.TryGetValue(key: planned.Name, value: out var told) || (told != shown)) {
+                    var how = shown switch {
+                        FarShown.Product => "from its far product",
+                        FarShown.Waits => "once its far product is built (the store has not answered for its version)",
+                        FarShown.WaitsResident => "once its far product is built (from the residency of it the presentation holds)",
+                        FarShown.Whole => "whole until its far product is built",
+                        _ => "whole as its session delivers it, which is handed less than its whole scene",
+                    };
+
+                    root.FarAnswers[planned.Name] = shown;
+                    Console.Out.WriteLine(value: $"[world.far: {root.Name}/{planned.Name} shows '{source.Instance}' {how}]");
+                    if (shown == FarShown.WaitsResident) {
+                        Puck.Abstractions.EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[world.far: {root.Name}/{planned.Name} waits on {DescribeHolders(hosted: source.Hosted)}]");
+                    }
+                }
             }
 
             var content = ready && !waits
@@ -476,6 +495,8 @@ public sealed partial class WorldScreenBinder {
         // The worlds the plan draws from their far product, each with the session it observes the world through (none
         // for a far layer of the root's own world).
         public Dictionary<string, WorldObservedSession?> FarWants { get; } = new(comparer: StringComparer.Ordinal);
+        // What each view asking for its world's far product was last told to show, by the view's name.
+        public Dictionary<string, FarShown> FarAnswers { get; } = new(comparer: StringComparer.Ordinal);
         public Dictionary<string, InfinityEntry> Entries { get; } = new(comparer: StringComparer.Ordinal);
         public Dictionary<string, InfinityConsumer> Consumers { get; } = new(comparer: StringComparer.Ordinal);
         public Dictionary<string, WorldInfinityViewPlan> Subplans { get; } = new(comparer: StringComparer.Ordinal);
@@ -559,6 +580,17 @@ public sealed partial class WorldScreenBinder {
             fit.Apply(plan: plan);
             return fit;
         }
+    }
+    // What a view asking for its world's far product shows: the product, its fallback until the product is built, the
+    // world whole until then, or the world as a session handed less than its whole scene delivers it.
+    private enum FarShown : byte {
+        Product,
+        // Its fallback while the store has not answered for the version, and while a residency the presentation holds
+        // anyway derives the product (FarWaits).
+        Waits,
+        WaitsResident,
+        Whole,
+        Delivered,
     }
     // Owner: what the declaring world's mirror is handed, which gates a far layer's product; Everything for a layer that
     // opens a session of its own, whose session gates it (Hosted).
