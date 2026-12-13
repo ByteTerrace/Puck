@@ -2,6 +2,7 @@
     <PropertyGroup>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Engine services</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
     </PropertyGroup>
     <!--
         The SDF GPU engine: the single-source HLSL shaders (the SDF VM interpreter sdf-vm.hlsli plus the

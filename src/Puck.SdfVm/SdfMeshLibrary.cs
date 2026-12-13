@@ -596,6 +596,8 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
                 return true;
             }
         }
+        private static readonly Puck.Abstractions.Waiting.WaitReason TurnReason = new(Subsystem: "sdf", WaitsFor: "another load's turn on a shared mesh read");
+
         // Advances the read under its turn until the budget is spent or it ends: answers what it made once it has ended,
         // and null while more remains or, under a bounded budget, while another load holds the turn (`contended`). Under an
         // unbounded budget a load waits for another's turn to end, then takes it.
@@ -622,7 +624,8 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
                 }
                 met?.Throw();
                 if (waits is not null) {
-                    waits.Wait();
+                    // Another load's turn ends without the pool: an unbounded load settles for it through the door.
+                    Puck.Abstractions.Waiting.HostWaits.Settle(reason: in TurnReason, signal: waits, source: "Puck.SdfVm");
                     continue;
                 }
 

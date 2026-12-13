@@ -503,12 +503,15 @@ public sealed partial class SdfMeshPathBake {
                 Monitor.PulseAll(obj: Gate);
             }
         }
+        // A slice deadline through the door: the caller reads the count again and waits again.
         public static bool WaitSince(long since, TimeSpan timeout) {
             lock (Gate) {
                 if (Count != since) { return true; }
 
-                return (Monitor.Wait(obj: Gate, timeout: timeout) && (Count != since));
+                return ((Puck.Abstractions.Waiting.HostWaits.OnCondition(deadline: Puck.Abstractions.Waiting.WaitDeadline.In(budget: timeout), monitor: Gate, reason: in ProgressReason) == Puck.Abstractions.Waiting.WaitOutcome.Completed) && (Count != since));
             }
         }
+
+        private static readonly Puck.Abstractions.Waiting.WaitReason ProgressReason = new(Subsystem: "sdf", WaitsFor: "a pool worker to finish a unit of a bake's job");
     }
 }

@@ -467,6 +467,8 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
         private readonly JobPool m_pool;
         private readonly JobOwner m_owner;
         // Completes as the cut ends: with every chunk and the root handed over, cancelled, or with the fault that ended it.
+        private static readonly Puck.Abstractions.Waiting.WaitReason CutEndReason = new(Subsystem: "sdf", WaitsFor: "a canceled probe scene upload's cut to end");
+
         private readonly TaskCompletionSource m_work = new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
         private Chunk? m_root;
         // The cut's state, the owning job's alone: the run of the export's changed words it cuts next, the word within it,
@@ -631,9 +633,9 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
 
         public void Dispose() {
             Cancel();
-            try { m_work.Task.GetAwaiter().GetResult(); }
-            catch (OperationCanceledException) { }
-            catch when (m_work.Task.IsFaulted) { } // The claimant reports a packing fault; teardown still releases.
+            // The canceled cut ends at its next chunk or as the pool settles its job, however it ends (the claimant
+            // reports a packing fault; teardown still releases): the disposal settles for it through the door.
+            try { Puck.Abstractions.Waiting.HostWaits.Settle(reason: in CutEndReason, source: "Puck.SdfVm", task: m_work.Task); }
             finally {
                 while (m_chunks.Reader.TryRead(out var chunk)) { chunk.Dispose(); }
                 Interlocked.Exchange(ref m_pending, null)?.Dispose();

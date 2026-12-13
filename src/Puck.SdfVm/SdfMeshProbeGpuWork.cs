@@ -392,7 +392,10 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
                 await Task.WhenAll(tasks: parts.Select(selector: static part => part.Answer)).ConfigureAwait(false);
                 m_unasked?.Throw();
                 foreach (var (start, count, answer) in parts) {
-                    answer.Result.Span[..(count * SdfMeshProbeRelight.CameraSampleOutputWords)].CopyTo(destination: result.AsSpan(start: (start * SdfMeshProbeRelight.CameraSampleOutputWords)));
+                    // Every answer has landed (the WhenAll above), so each await completes at once.
+                    var words = await answer.ConfigureAwait(false);
+
+                    words.Span[..(count * SdfMeshProbeRelight.CameraSampleOutputWords)].CopyTo(destination: result.AsSpan(start: (start * SdfMeshProbeRelight.CameraSampleOutputWords)));
                 }
             } finally {
                 Volatile.Write(location: ref m_parts, value: []);
@@ -505,31 +508,37 @@ internal sealed partial class SdfMeshProbeGpuWork : ISdfGpuWorkClient {
 
             var done = m_window.Peek();
 
-            if (!done.Answer.Task.IsCompleted) { return Awaiting(answer: done.Answer.Task); }
+            if (done.Answer.Task is not { IsCompleted: true } landed) { return Awaiting(answer: done.Answer.Task); }
             _ = m_window.Dequeue();
-
-            var owner = done.Call!;
-
-            try {
-                var answered = done.Answer.Task.GetAwaiter().GetResult();
-
-                answered.Span.Slice(start: 0, length: (done.Origins.Length * owner.RowWords)).CopyTo(destination: owner.Rows.GetSpan().Slice(start: (done.First * owner.RowWords)));
-            } catch (Exception failure) {
-                owner.Fail(failure: failure);
-            } finally {
-                owner.Unread--;
-            }
+            Read(done: done, landed: landed);
         }
         // A publish step is finished by its own answer: it ran on the device, or was cancelled with its publication.
         if ((call.Failure is null) && (call.Published is { IsCompleted: false } published)) { return Awaiting(answer: published); }
         Volatile.Write(location: ref m_awaitsDevice, value: false);
         return true;
     }
+    // Reads one landed part into its own call's rows, or fails the call with the part's failure.
+    private static void Read(Job done, Task<Memory<uint>> landed) {
+        var owner = done.Call!;
+
+        try {
+            if (landed.IsCompleted) {
+                landed.GetAwaiter().GetResult().Span.Slice(start: 0, length: (done.Origins.Length * owner.RowWords)).CopyTo(destination: owner.Rows.GetSpan().Slice(start: (done.First * owner.RowWords)));
+            }
+        } catch (Exception failure) {
+            owner.Fail(failure: failure);
+        } finally {
+            owner.Unread--;
+        }
+    }
     // Returns the rows of a call TryFinish answered finished, or throws its first failure: a part that failed or was
-    // cancelled, or a publish step that did not run.
+    // cancelled, or a publish step that did not run. TryFinish answered finished only once the publish step's own answer
+    // landed, so it is read and never waited for.
     internal ReadOnlySpan<uint> Answered(Call call) {
         call.Failure?.Throw();
-        if (call.Published is { } published) { _ = published.GetAwaiter().GetResult(); }
+        if (call.Published is { } published) {
+            _ = (published.IsCompleted ? published.GetAwaiter().GetResult() : throw new InvalidOperationException(message: "A probe call's rows were read before its publish step answered."));
+        }
         return call.Rows.GetSpan();
     }
     // Records the answer TryFinish stopped at, which the coordinator parks on, and answers false.
