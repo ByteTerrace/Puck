@@ -27,9 +27,11 @@ public sealed partial class WorldReleaseCutoverLawTests {
         var blobs = PuckStorageTestComposition.BuildStore();
         var target = WorldAuthorityBlobStore.DirectoryTarget(rootPath: directory.RootPath);
         var groups = new WorldReleaseGroupStore(owner: owner, store: blobs, target: target);
-        // The issuer signs its bindings on the silo's clock and each row verifies them on system time, so the silo's
-        // clock stands at the present. The probe never advances it.
-        var clock = new VirtualClock(start: DateTimeOffset.UtcNow);
+        // The issuer signs its bindings, each row's transport proves its identity and each row's door admits a claim at
+        // the silo clock's instant, and the client and the issuer's client sign and verify theirs on system time, so
+        // the silo's clock stands at the present however long a loaded machine takes over the probe. The probe never
+        // advances it, so none of the silo's deadlines passes.
+        var clock = VirtualClock.AtThePresent();
         var authority = new WorldAuthorityBlobStore(store: blobs, target: target, timeProvider: clock, documentDirectory: null);
         var archive = new WorldReleaseArchive(blobs, target, owner);
         var points = new WorldReleaseFixtureArchive(owner: owner, store: blobs, target: target);
@@ -133,8 +135,13 @@ public sealed partial class WorldReleaseCutoverLawTests {
             JsonSerializer.SerializeToElement(value: new Dictionary<string, string> { ["subject"] = "player-one", ["keyFile"] = accountFile }),
             TimeProvider.System
         );
+        // What the client and the silos narrate, the last of which a wait that runs out names.
+        var clientLines = new NarratedLines();
+        var siloLines = new NarratedLines();
+        using var sourceNarration = source.Instances.AttachNarrationSink(sink: siloLines);
+        string Narrated() => $"the client narrated [{string.Join(separator: " | ", values: clientLines.TakeLast(count: 8))}], the silos [{string.Join(separator: " | ", values: siloLines.TakeLast(count: 8))}]";
         // The issuance exchange waits on the silo's tick thread, which this probe steps.
-        var silo = new SiloPump(host: source);
+        var silo = new SiloPump(host: source, narrated: Narrated);
         using var oracle = new IssuedKeySigningOracle(
             issue: (runKey, ct) => WorldIssuanceClient.Issue(
                 cancellationToken: ct,
@@ -149,7 +156,7 @@ public sealed partial class WorldReleaseCutoverLawTests {
         );
         var signIn = Task.Run(function: () => oracle.Issue(cancellationToken: Token), cancellationToken: Token);
 
-        await silo.UntilAsync(done: () => signIn.IsCompleted, what: "the issuer vouched for the client's key");
+        silo.Until(done: () => signIn.IsCompleted, what: "the issuer vouched for the client's key");
         var session = oracle.AuthorityIdentity;
 
         Assert.Equal(expected: issuerDomain, actual: (await signIn).Domain);
@@ -163,7 +170,6 @@ public sealed partial class WorldReleaseCutoverLawTests {
         // The client's crossing log takes every record at once but a settlement, which it holds: the client's commit
         // is confirmed and its departure stays in doubt until the probe answers the record.
         var clientLog = new HeldSettlementLog();
-        var clientLines = new NarratedLines();
 
         boot.Server.InstallCrossingLog(log: clientLog);
         boot.Server.OverrideAuthorityIdentity(authorityIdentity: session);
@@ -208,7 +214,7 @@ public sealed partial class WorldReleaseCutoverLawTests {
             bool SeatAway() => (seats.RoutedEndpoint(slot: 0)?.Identity.StartsWith(value: "$traveler/", comparisonType: StringComparison.Ordinal) == true);
 
             // 1. The player's seat arrives.
-            await silo.UntilAsync(done: () => (GuestBodies(host: source, session: session, world: "alpha") == 1) && SeatAway(), each: StepClient, what: "the client's seat arrived in the closed group");
+            silo.Until(done: () => (GuestBodies(host: source, session: session, world: "alpha") == 1) && SeatAway(), each: StepClient, what: "the client's seat arrived in the closed group");
             Assert.Equal(expected: 1, actual: Counts(host: source, world: "alpha").MobilityCredentials);
 
             // 2. The door refuses everyone else, and a guest in any other shape, by name, and writes nothing.
@@ -251,7 +257,7 @@ public sealed partial class WorldReleaseCutoverLawTests {
             async Task<WorldTransferReservationReply> ReserveAsync(WorldTransferCaller? caller, WorldTransferReservationRequest request) {
                 var reserving = alpha.Server.ReserveTransferAsync(caller: caller, ct: Token, request: request);
 
-                await silo.UntilAsync(done: () => reserving.IsCompleted, what: "a reservation was answered");
+                silo.Until(done: () => reserving.IsCompleted, what: "a reservation was answered");
                 return await reserving;
             }
             async Task<string> RefusedAsync(WorldTransferCaller caller, WorldTransferReservationRequest request) {
@@ -263,7 +269,7 @@ public sealed partial class WorldReleaseCutoverLawTests {
             async Task<(WorldTransferStatus Status, string Reason)> CommitAsync(WorldTransferCaller caller, string ns, ulong id, WorldTransferCommitMember member) {
                 var committing = alpha.Server.CommitTransferAsync(caller: caller, ct: Token, members: [member], sourceAuthority: ns, transferId: id);
 
-                await silo.UntilAsync(done: () => committing.IsCompleted, what: "a guest's commit was answered");
+                silo.Until(done: () => committing.IsCompleted, what: "a guest's commit was answered");
                 return await committing;
             }
             WorldTransferCommitMember Landing(WorldTransferArrival arrival = WorldTransferArrival.Spawn, Puck.Maths.FixedQ4816 turn = default, WorldIdentityProjection? profile = null) => new(
@@ -310,7 +316,7 @@ public sealed partial class WorldReleaseCutoverLawTests {
             // refused session then holds nothing live, so the ledger keeps no row of it.
             var leasing = alpha.Server.ReserveTransferAsync(caller: guest, ct: Token, request: Request(id: 4, ns: second));
 
-            await silo.UntilAsync(done: () => leasing.IsCompleted, what: "a guest's reservation was answered");
+            silo.Until(done: () => leasing.IsCompleted, what: "a guest's reservation was answered");
             Assert.True(condition: (await leasing).Accepted, userMessage: (await leasing).Reason);
             var committing = alpha.Server.CommitTransferAsync(caller: guest, ct: Token, members: [new WorldTransferCommitMember(
                 Arrival: WorldTransferArrival.Mapped,
@@ -322,12 +328,12 @@ public sealed partial class WorldReleaseCutoverLawTests {
                 YawRadians: default
             )], sourceAuthority: second, transferId: 4);
 
-            await silo.UntilAsync(done: () => committing.IsCompleted, what: "a guest's commit was answered");
+            silo.Until(done: () => committing.IsCompleted, what: "a guest's commit was answered");
             var (commitStatus, commitReason) = await committing;
 
             Assert.Equal(expected: WorldTransferStatus.Missing, actual: commitStatus);
             Assert.Contains(expectedSubstring: "it carries a Mapped arrival", actualString: commitReason);
-            await silo.UntilAsync(done: () => (alpha.Server.TransferStatus(caller: guest, sourceAuthority: second, transferId: 4) == WorldTransferStatus.Ended), what: "the refused session was forgotten");
+            silo.Until(done: () => (alpha.Server.TransferStatus(caller: guest, sourceAuthority: second, transferId: 4) == WorldTransferStatus.Ended), what: "the refused session was forgotten");
             Assert.Equal(expected: keysBefore, actual: Counts(host: source, world: "alpha").TransferKeys);
             Assert.Equal(expected: 1, actual: GuestBodies(host: source, session: session, world: "alpha"));
 
@@ -345,7 +351,7 @@ public sealed partial class WorldReleaseCutoverLawTests {
 
             Assert.Equal(expected: WorldTransferStatus.Missing, actual: turned.Status);
             Assert.Contains(expectedSubstring: "it carries an arrival turn", actualString: turned.Reason);
-            await silo.UntilAsync(done: () => (alpha.Server.TransferStatus(caller: guest, sourceAuthority: second, transferId: 6) == WorldTransferStatus.Ended), what: "the session whose commit carried a turn was forgotten");
+            silo.Until(done: () => (alpha.Server.TransferStatus(caller: guest, sourceAuthority: second, transferId: 6) == WorldTransferStatus.Ended), what: "the session whose commit carried a turn was forgotten");
             Assert.Equal(expected: keysBefore, actual: Counts(host: source, world: "alpha").TransferKeys);
 
             // A guest lands under the subject its issuer vouched for, at this world's own rates, whatever identity it
@@ -429,10 +435,10 @@ public sealed partial class WorldReleaseCutoverLawTests {
                 remoteKeyHash: transportKey
             ), cancellationToken: Token);
 
-            await silo.UntilAsync(done: () => vouching.IsCompleted, each: StepClient, what: "the issuer vouched for a second key");
+            silo.Until(done: () => vouching.IsCompleted, each: StepClient, what: "the issuer vouched for a second key");
             var bare = FederationHandshakeAsync(endpoint: endpoint, oracle: new SessionlessOracle(identity: await vouching, key: bareKey));
 
-            await silo.UntilAsync(done: () => bare.IsCompleted, each: StepClient, what: "the door answered a claim that signed for no session");
+            silo.Until(done: () => bare.IsCompleted, each: StepClient, what: "the door answered a claim that signed for no session");
             var (bareKind, bareText) = await bare;
 
             Assert.Equal(expected: ((byte)WorldFederationResponse.Refusal), actual: bareKind);
@@ -454,13 +460,13 @@ public sealed partial class WorldReleaseCutoverLawTests {
             );
             var admitted = FederationHandshakeAsync(endpoint: endpoint, oracle: sessioned);
 
-            await silo.UntilAsync(done: () => admitted.IsCompleted, each: StepClient, what: "the door answered a claim that signed for a session");
+            silo.Until(done: () => admitted.IsCompleted, each: StepClient, what: "the door answered a claim that signed for a session");
             Assert.Equal(expected: ((byte)WorldFederationResponse.Authenticated), actual: (await admitted).Kind);
 
             // 3. A capture with the player present is a baseline that still holds the player's rows.
             var capturing = source.ExportReleaseFixtureAsync(Guid.NewGuid(), Token);
 
-            await silo.UntilAsync(done: () => capturing.IsCompleted, each: StepClient, what: "the group was captured with a player present");
+            silo.Until(done: () => capturing.IsCompleted, each: StepClient, what: "the group was captured with a player present");
             var point = await capturing;
 
             Assert.NotNull(@object: point.RewindBoundary);
@@ -512,13 +518,14 @@ public sealed partial class WorldReleaseCutoverLawTests {
             // told twice. Its commit was confirmed and its settlement record never landed, so its departure is still in
             // doubt, and the restored group answers both that departure's status question (Ended) and its traveler's
             // observation (SessionEnded). One of the two returns the seat.
-            silo = new SiloPump(host: candidate);
+            using var candidateNarration = candidate.Instances.AttachNarrationSink(sink: siloLines);
+            silo = new SiloPump(host: candidate, narrated: Narrated);
             Assert.True(condition: clientLog.Holding, userMessage: "the client's settlement record was not in flight at the restore");
             bool ToldEnded() => clientLines.Any(predicate: static line => line.Contains(value: nameof(WorldFederationRefusal.SessionEnded), comparisonType: StringComparison.Ordinal));
             int Returns() => clientLines.Count(predicate: static line => line.Contains(value: "returned to", comparisonType: StringComparison.Ordinal));
 
             // The observation's refusal arrives while the client is not stepped, so it is the first word the client acts on.
-            await silo.UntilAsync(done: ToldEnded, what: "the client's observation was refused as ended");
+            silo.Until(done: ToldEnded, what: "the client's observation was refused as ended");
             for (var step = 0; (step < 8); step++) {
                 StepClient();
             }
@@ -533,7 +540,7 @@ public sealed partial class WorldReleaseCutoverLawTests {
             var returned = false;
             string? owedAtHome = null;
 
-            await silo.UntilAsync(
+            silo.Until(
                 done: () => {
                     if (!returned && (seats.RoutedEndpoint(slot: 0)?.Identity == WorldInstanceHost.BootInstanceName)) {
                         // The seat is returned once: it stands in the boot world as one body, and the client owes no
@@ -550,7 +557,7 @@ public sealed partial class WorldReleaseCutoverLawTests {
             Assert.Null(@object: owedAtHome);
             Assert.Equal(expected: 1, actual: Counts(host: candidate, world: "alpha").MobilityCredentials);
             // The seat came home once, as the body it left with, and its new traveler is left where it stands.
-            await silo.UntilAsync(done: () => (clientLog.Settled == 2), each: StepClient, what: "the client settled its return and then its second entry");
+            silo.Until(done: () => (clientLog.Settled == 2), each: StepClient, what: "the client settled its return and then its second entry");
             for (var step = 0; (step < 16); step++) {
                 StepClient();
             }
@@ -564,14 +571,19 @@ public sealed partial class WorldReleaseCutoverLawTests {
             Assert.True(condition: walking);
             var guestSlot = candidateAlpha!.Server.ExecuteAuthorityOperation(operation: () => Enumerable.Range(start: 0, count: candidateAlpha.Server.Population.Capacity).First(predicate: index => (candidateAlpha.Server.Population.ResolveIncarnation(authority: candidateAlpha.Server.AuthorityIdentity, index: index)?.Authority == session)));
 
+            // beta's lease on the walk counts beta's ticks, which the probe turns as fast as its pump does, while alpha's
+            // departure record reaches the store at the machine's pace, and alpha commits only once it has: a lease that
+            // lapses first resolves the walk absent and restores the body at alpha, as it should. The walk takes the
+            // longest lease a destination grants, so the machine's pace does not decide whether the player arrives.
             _ = candidate.Instances.EnqueueTransfer(
                 actingPrincipal: candidateAlpha.Server.Population.PeerPrincipal(index: guestSlot),
                 destination: WorldInstanceHost.TransferDestination.Existing(name: "beta"),
+                holdSeconds: WorldTransferLimits.LeaseSeconds,
                 scope: WorldInstanceHost.TransferScope.Body,
                 sourceInstance: "alpha",
                 sourceSlot: guestSlot
             );
-            await silo.UntilAsync(
+            silo.Until(
                 done: () => (GuestBodies(host: candidate, session: session, world: "beta") == 1) && (GuestBodies(host: candidate, session: session, world: "alpha") == 0),
                 each: StepClient,
                 what: "the player's body walked from alpha to beta"
@@ -586,7 +598,7 @@ public sealed partial class WorldReleaseCutoverLawTests {
             clientClosed = true;
             client.Dispose();
             clientNetwork.Dispose();
-            await silo.UntilAsync(
+            silo.Until(
                 done: () => (GuestBodies(host: candidate, session: session, world: "beta") == 0) && (Counts(host: candidate, world: "alpha").MobilityCredentials == 0),
                 what: "the departed player's traveler was retired at beta when its grace ran out, and at alpha with it"
             );
@@ -757,21 +769,24 @@ public sealed partial class WorldReleaseCutoverLawTests {
     }
 
     // Steps one silo on the test's thread until a condition holds: each round drains the silo's activation work and
-    // its rows' mailboxes and steps its rows, as its host loop does.
-    private sealed class SiloPump(WorldSiloHost host) {
+    // its rows' mailboxes and steps its rows, as its host loop does. What a condition waits for crosses real QUIC, the
+    // thread pool and the store, so how many rounds it takes is the machine's pace; the bound is liveness, and a wait
+    // that outlasts it names what the client and the silos narrated last.
+    private sealed class SiloPump(WorldSiloHost host, Func<string> narrated) {
         private readonly WorldSiloSimulation m_simulation = new(host: host);
         private ulong m_step;
 
-        public async Task UntilAsync(Func<bool> done, string what, Action? each = null) {
-            for (var round = 0; (round < 6000); round++) {
-                each?.Invoke();
-                _ = m_simulation.TryStep(new FixedStepContext(m_step++, Fixtures.StepTicks, Fixtures.StepTicks), default);
-                if (done()) {
-                    return;
+        public void Until(Func<bool> done, string what, Action? each = null) {
+            var from = m_step;
+
+            TestLiveness.Until(
+                reason: () => $"{what}: this did not happen in {(m_step - from)} rounds; {narrated()}",
+                step: () => {
+                    each?.Invoke();
+                    _ = m_simulation.TryStep(new FixedStepContext(m_step++, Fixtures.StepTicks, Fixtures.StepTicks), default);
+                    return done();
                 }
-                await Task.Delay(millisecondsDelay: 2, cancellationToken: Token);
-            }
-            Assert.Fail(message: $"{what}: this did not happen within the probe's rounds");
+            );
         }
     }
 }

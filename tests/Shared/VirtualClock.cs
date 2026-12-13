@@ -2,7 +2,9 @@ namespace Puck.Testing;
 
 /// <summary>The one test clock: a <see cref="TimeProvider"/> whose time moves only when a test calls
 /// <see cref="Advance"/>, so a deadline, a delay, a backoff window, or a validity instant is decided by the test's
-/// events and never by wall time. Its timers keep a system timer's contract: each fires at its own due instant, so a
+/// events and never by wall time. A clock <see cref="AtThePresent"/> is the one exception: its instant reads the system
+/// clock, for a host whose signed instants peers on the system clock verify, while its timestamps and timers still move
+/// only when advanced. Its timers keep a system timer's contract: each fires at its own due instant, so a
 /// callback reads the time it came due and a shorter deadline elapses before a longer one; a zero due time fires at
 /// once on the thread pool; and <see cref="ITimer.Change"/> and periodic timers behave as they do on
 /// <see cref="TimeProvider.System"/>. <see cref="WhenArmedAsync"/> lets a law wait until the code under test has armed
@@ -25,6 +27,8 @@ internal sealed class VirtualClock : TimeProvider {
     private readonly Lock m_lock = new();
 
     private readonly DateTimeOffset m_start;
+    // The clock whose instant this one's stands at (AtThePresent), or null for one that starts at m_start.
+    private readonly TimeProvider? m_present;
 
     private readonly List<VirtualTimer> m_timers = [];
     // Created when a law first waits for a change (WhenArmedAsync), so a clock nobody waits on allocates nothing as it
@@ -58,6 +62,19 @@ internal sealed class VirtualClock : TimeProvider {
     public VirtualClock(DateTimeOffset start) {
         m_start = start;
     }
+    private VirtualClock(TimeProvider present) {
+        m_present = present;
+    }
+
+    /// <summary>Returns a clock whose <see cref="GetUtcNow"/> stands at the present for as long as the law runs, read
+    /// from <see cref="TimeProvider.System"/> and moved on by whatever the law advances, while its timestamps and timers
+    /// move only when the law advances them: the clock of a host whose signed instants a peer on the system clock
+    /// verifies, and which verifies theirs (an issuer's bindings, a transport's identity proofs, a door's admissions).
+    /// A clock that started at the present instead falls behind it as the law runs, and once a loaded machine has taken
+    /// longer than a claim's window the two sides refuse each other's proofs; this one's windows never close on the
+    /// machine's pace, and its own deadlines still pass only by the law's steps.</summary>
+    /// <returns>The clock.</returns>
+    public static VirtualClock AtThePresent() => new(present: TimeProvider.System);
 
     /// <summary>Gets how far the clock has been advanced since it was created.</summary>
     public TimeSpan Elapsed {
@@ -234,7 +251,7 @@ internal sealed class VirtualClock : TimeProvider {
             return m_now;
         }
     }
-    public override DateTimeOffset GetUtcNow() => (m_start + Elapsed);
+    public override DateTimeOffset GetUtcNow() => ((m_present?.GetUtcNow() ?? m_start) + Elapsed);
     /// <summary>Waits until at least <paramref name="count"/> armed timers carry the requested due time
     /// <paramref name="dueTime"/> — the point at which the code under test has reached the deadline a law is about to
     /// expire. A timer that fired, was disposed, or was re-armed with another due time no longer counts.</summary>
