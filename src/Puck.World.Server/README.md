@@ -1471,6 +1471,15 @@ awake rigid body together through `Puck.Physics.FixedRigidWorld`
   its normal impulse, solved beside friction. A torsional row about the contact
   normal uses that same authored lever as its patch radius and the same load
   bound, so a curved body spun on one point also settles.
+- **Partitions.** The probes (with each body's surface manifold) and the
+  commits (with each body's finish) run in fixed partitions of 32 consecutive
+  entity indices (`WorldPopulation.RigidPartitionSlots`), forked as `Tick` jobs
+  across the step's `JobPool`; each partition owns its surfaces, candidates,
+  manifolds and step log, and the join opens their contacts and replays their
+  logs in roster order (`WorldPopulation.RigidPartitions.cs`). The body pairs'
+  manifolds, the `FixedRigidWorld` solve and the contact store stay serial: the
+  solve is one Gauss-Seidel sweep over every manifold, in which manifolds sharing
+  a body each read what the other wrote.
 
 `WorldBody.ScaleRigid` derives a scale-consistent copy of the compiled facet
 from the body's own live `Scale` (`WorldBody.Scale.cs`) on every read:
@@ -1840,10 +1849,17 @@ completion when the lane answers (`WorldRemoteAuthority.AnswerAsync`). Other
 submissions still wait for their answer, bounded by the same deadline.
 
 The route follows later transfers whether a hop is local or reached over QUIC.
-Each hop checks its own source-scoped credential before following the next route,
-and a local call releases its authority lock before entering another authority.
-Synchronous local traversal refuses after 64 hops, bounding stack use when a
-broken route forms a cycle. An accepted leave retires the traveled credentials
+Each hop checks its own source-scoped credential before following the next route.
+A forwarded intent never enters a local hop from its caller's thread, which is
+another row's tick thread draining that row's mailbox: it crosses the hop's own
+mailbox and is published at that row's next tick boundary
+(`WorldLocalForwardedAuthority.TryForwardIntent`), as a batch reaching a remote
+hop is published at that authority's boundary. The row admits it at the tick
+after the last one it completed, and a row whose tick is already prepared in the
+same wave is never reached. A local submission or route question releases its
+authority lock before entering another authority, and its synchronous traversal
+refuses after 64 hops, bounding stack use when a broken route forms a cycle. An
+accepted leave retires the traveled credentials
 and every retained branch for that incarnation in each forwarding host, without
 removing another traveler's routes. The final body still follows the world's
 authored reconnect-grace policy.
@@ -2172,19 +2188,25 @@ sign-in credential, and answers `Issued` with its two bindings or
 Two ingress disciplines meet in this class, and which one applies is decided by
 what the frame is:
 
-- An ordinary admitted peer's admission, submissions, and disconnect marshal
-  onto the tick thread (`RunOnTickThreadAsync` → `DrainPending`).
-- An authenticated AUTHORITY operation—reserve, commit, abort, acknowledge,
-  status, route, forwarded submission, published intent—runs on its socket
-  worker inside `WorldServer.ExecuteAuthorityOperation`, which serializes it
-  against `Step` under the server's authority gate. It must NOT wait for this
-  host's next tick: two hosts crossing into one another at the same time would
-  deadlock on each other's tick.
+- An ordinary admitted peer's admission, submissions, and disconnect, and
+  every authenticated AUTHORITY operation—reserve, commit, abort, acknowledge,
+  status, route, hop and custody questions, presence, forwarded submission,
+  a traveler observation's open, close and refusal—run in the row mailbox:
+  the socket worker awaits `RunOnTickThreadAsync`, and the work runs at the
+  row's next tick boundary (`DrainPending`). No tick waits on a peer's answer
+  (a crossing parks its step and resumes at a boundary), so two hosts
+  crossing into one another never wait on each other's tick.
+- Two paths still take the gate on their socket worker, inside
+  `WorldServer.ExecuteAuthorityOperation`, serialized against the tick: a
+  published intent batch, which a stall must not back up behind the tick
+  rate (`StreamFederatedIntentsAsync`), and a prototype or content fetch,
+  whose projection work stays off the tick thread
+  (`WorldProjectionPrototypeFetch.FetchAsync`).
 
 Whatever that gate protects is acquired and released under it.
 `WorldOutputHub`'s subscriber list carries no lock of its own, so
-`StreamProjectionAsync` disposes its projection lease inside
-`ExecuteAuthorityOperation` exactly as it attached. Any check-then-act over
+`StreamProjectionAsync` attaches and disposes its projection lease in the row
+mailbox, under the gate either way. Any check-then-act over
 population state—is this transferred principal still live, then submit or
 describe on its behalf—is ONE gated operation, never two.
 `WorldServer.AuthorityGateContended` is invoked on a thread whose authority
@@ -2884,7 +2906,10 @@ tick through `WorldReplaySnapshot.ApplyRecordedTick` ahead of each live step
 drops local seat intents and commands for the drive's span, and the first
 live-vs-recorded hash divergence is narrated on stderr without stopping.
 `replay.fork <name> <tick> <new>` fast-forwards the same drive to `<tick>`
-(a burst of recorded ticks per shell call) and hands over to a recording
+(a burst of recorded ticks per shell call, ending early on the host's next
+barrier: a `world.at` or schedule line, a `world.wait` release, a capture row
+or the test run's export, so each hook fires on its own tick;
+`WorldReplayTape.FastForwardBurstBefore`) and hands over to a recording
 whose leading tick groups are the parent's, with `ForkedFrom` in the header;
 the child is standalone. When a drive ends, cancelled or at its target, every
 local seat whose id and mobility `WorldServer.HomeSeatIdentity` resolves to an

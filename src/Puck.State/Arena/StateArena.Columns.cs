@@ -1,3 +1,4 @@
+using Puck.Abstractions.Memory;
 using Puck.Maths;
 namespace Puck.State;
 
@@ -11,8 +12,8 @@ public sealed partial class StateArena {
             words[(index >> 6)] &= ~mask;
         }
     }
-    private ArenaColumnBuffer<long> Ensure(ref ArenaColumnBuffer<long>? column, ArenaColumn kind) => (column ??= new ArenaColumnBuffer<long>(column: kind, layout: m_layout));
-    private static long[] Ensure(ref long[]? column, int size) => (column ??= new long[size]);
+    private ArenaNumberColumn<long> Ensure(ref ArenaNumberColumn<long>? column, ArenaColumn kind) => (column ??= ArenaNumberColumn<long>.Of(column: kind, layout: m_layout, storage: m_storage));
+    private OwnedBuffer<long> Ensure(ref OwnedBuffer<long>? column, int size) => (column ??= m_storage.Buffer<long>(length: size));
     // The lane whose roster run holds the bit: the layout placed the runs, so it answers.
     private StateLaneDescriptor LaneOfRoster(int rosterIndex) {
         var lane = StateLane.Participant;
@@ -168,7 +169,7 @@ public sealed partial class StateArena {
 
                 break;
             case ArenaColumn.Behavior:
-                (m_behaviors ??= new ArenaColumnBuffer<byte>(column: ArenaColumn.Behavior, layout: m_layout))[index] = ((byte)value);
+                (m_behaviors ??= ArenaNumberColumn<byte>.Of(column: ArenaColumn.Behavior, layout: m_layout, storage: m_storage))[index] = ((byte)value);
 
                 break;
             case ArenaColumn.MemberCount:

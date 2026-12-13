@@ -12,6 +12,9 @@ case SDF_OP_RESET_POINT:
 #endif
     laneErodeSkipShape = false;
     laneErodeAmount = 0.0;
+#ifdef SDF_FIELD_DUAL
+    laneErodeGradient = float3(0.0, 0.0, 0.0);
+#endif
     if (trackMaterial) {
         parityMaterialDelta = 0;
     }
@@ -124,6 +127,10 @@ case SDF_OP_SHAPE_BLEND:
     float laneErosion = laneErodeAmount;
     laneErodeSkipShape = false;
     laneErodeAmount = 0.0;
+#ifdef SDF_FIELD_DUAL
+    float3 laneErosionGradient = laneErodeGradient;
+    laneErodeGradient = float3(0.0, 0.0, 0.0);
+#endif
 
     if (laneEroded) {
         break;
@@ -167,6 +174,9 @@ case SDF_OP_SHAPE_BLEND:
     shapePosition = localPosition;
     shapeScale = distanceScale;
     shapeErosion = laneErosion;
+#ifdef SDF_FIELD_DUAL
+    shapeErosionGradient = laneErosionGradient;
+#endif
     shapeStepScale = asfloat(SDF_SHAPE_STEP_SCALE(shapeBoundMeta));
     composeBlend = SDF_INSTRUCTION_BLEND(instructionHeader);
 
@@ -213,121 +223,48 @@ case SDF_OP_WALLPAPER_FOLD:
 {
     SDF_VM_LOAD_DATA0;
     SDF_VM_LOAD_DATA1;
-    SDF_FIELD_DUAL_UNCOVERED;
-    localPosition = sdfWallpaperFoldOp(localPosition, instructionHeader, data0, data1, trackMaterial, parityMaterialDelta);
+    if (trackMaterial && (SDF_INSTRUCTION_MATERIAL(instructionHeader) != 0u)) {
+        sdfApplyCellMaterial((int)sdfWallpaperFoldKey(localPosition, sdfPlaneU(SDF_INSTRUCTION_BLEND(instructionHeader)), sdfPlaneV(SDF_INSTRUCTION_BLEND(instructionHeader)), SDF_INSTRUCTION_SHAPE(instructionHeader), data0.x, data0.y, data0.z, data0.w, data1.x, data1.y), SDF_INSTRUCTION_MATERIAL(instructionHeader), trackMaterial, parityMaterialDelta);
+    }
+#ifdef SDF_FIELD_DUAL
+    { SdfDual3 sdfDualMapped = sdfWallpaperFoldPoint(sdfdMake(localPosition, localJacobian), sdfPlaneU(SDF_INSTRUCTION_BLEND(instructionHeader)), sdfPlaneV(SDF_INSTRUCTION_BLEND(instructionHeader)), SDF_INSTRUCTION_SHAPE(instructionHeader), data0.x, data0.y, data0.z, data0.w, data1.x, data1.y); localPosition = sdfDualMapped.v; localJacobian = sdfDualMapped.d; }
+#else
+    localPosition = sdfWallpaperFoldPoint(localPosition, sdfPlaneU(SDF_INSTRUCTION_BLEND(instructionHeader)), sdfPlaneV(SDF_INSTRUCTION_BLEND(instructionHeader)), SDF_INSTRUCTION_SHAPE(instructionHeader), data0.x, data0.y, data0.z, data0.w, data1.x, data1.y);
+#endif
     break;
 }
 case SDF_OP_LOG_SPHERE:
 {
     SDF_VM_LOAD_DATA0;
-    float foldRadius = max(length(localPosition), SDF_LOGSPHERE_MIN_RADIUS);
-    float logRadius = log(foldRadius);
-    float shell = round(logRadius * data0.z);   // nearest shell index k
-    float shellScale = exp(shell * data0.x);    // exp(k*w) = the shell's Cartesian scale = r / rFolded
-
-    localPosition /= shellScale;                // fold every shell onto the prototype
-
-    // Optional Droste spiral: rotate each shell about Z by k*twist. UNCONDITIONAL (twist == 0 -> cos 0 = 1,
-    // sin 0 = 0, an exact identity on both backends) so no divergent branch re-rolls codegen. A rotation is
-    // an ISOMETRY: it neither touches distanceScale nor contributes to the Lipschitz factor. No atan2, so
-    // the Z axis is a plain rotation fixed line, NOT a polar-pinch singularity.
-    float spinAngle = (shell * data0.y);
-    float spinCos = cos(spinAngle);
-    float spinSin = sin(spinAngle);
-
-    localPosition.xy = float2(
-        ((spinCos * localPosition.x) - (spinSin * localPosition.y)),
-        ((spinSin * localPosition.x) + (spinCos * localPosition.y)));
 #ifdef SDF_FIELD_DUAL
-    localJacobian /= shellScale;
-    localJacobian = float3x3(
-        ((spinCos * localJacobian[0]) - (spinSin * localJacobian[1])),
-        ((spinSin * localJacobian[0]) + (spinCos * localJacobian[1])),
-        localJacobian[2]);
+    distanceScale = sdfLogSphereDistance(distanceScale, localPosition, data0.x, data0.z);
+    { SdfDual3 sdfDualMapped = sdfLogSpherePoint(sdfdMake(localPosition, localJacobian), data0.x, data0.y, data0.z); localPosition = sdfDualMapped.v; localJacobian = sdfDualMapped.d; }
+#else
+    distanceScale = sdfLogSphereDistance(distanceScale, localPosition, data0.x, data0.z);
+    localPosition = sdfLogSpherePoint(localPosition, data0.x, data0.y, data0.z);
 #endif
-
-    // The r/density metric correction: within a shell the fold is a similarity that shrank space by
-    // 1/shellScale, so evaluateShape(localPosition) UNDERESTIMATES true distance by 1/shellScale — multiply
-    // the candidate back by shellScale. This rides the SAME per-candidate distanceScale channel SDF_OP_SCALE
-    // writes (applied per candidate below), composing multiplicatively when a Scale is also on the chain.
-    // NEVER stepScale (that clamps the FINAL distance once, and cannot per-candidate-correct a mixed chain).
-    distanceScale *= shellScale;
     break;
 }
 case SDF_OP_CELL_JITTER:
 {
     SDF_VM_LOAD_DATA0;
     SDF_VM_LOAD_DATA1;
-    uint3 cellKey;
-    localPosition = sdfFoldRepeat(localPosition, data0.xyz, data1.xyz, cellKey);
-    uint3 seed = uint3(SDF_INSTRUCTION_SHAPE(instructionHeader), (SDF_INSTRUCTION_SHAPE(instructionHeader) * SDF_HASH_STREAM_A), (SDF_INSTRUCTION_SHAPE(instructionHeader) * SDF_HASH_STREAM_B));
-    uint3 key = (cellKey ^ seed);
-    uint3 h0 = sdfPcg3d(key);   // still used by the material-variant apply below (every flavor)
-
-    // The POSITION offset r0, shaped by the Blend-lane noise flavor (KEEP IN SYNC with
-    // Puck.SignedDistance.SdfNoiseFlavor). Only r0 changes. Every flavor stays in [0, 1] per axis — CLOSED at 1,
-    // because (float)0xFFFFFFFFu rounds up to 2^32 — so (r0 - 0.5) * jitter holds within +-jitter/2 per
-    // axis (White's bound) and the AnalyzeLipschitz reach term is unchanged for all three.
-    uint noiseFlavor = SDF_INSTRUCTION_BLEND(instructionHeader);
-    float3 r0;
-    if (noiseFlavor == SDF_NOISE_BLUE) {
-        // The R3 low-discrepancy lattice: alpha_i = round(2^32 / phi3^i) for phi3 = 1.2207440846057596
-        // (the real root of x^4 = x + 1), as a fixed-point rank-1 lattice on the integer cell index. The uint
-        // mul-add wraps mod 2^32 = the fractional part, so it is BIT-IDENTICAL across DXC's SPIR-V and DXIL
-        // (a float frac would diverge). The three alphas are ROTATED across the axes so the offset components
-        // decorrelate. "Blue-ish" low-discrepancy (de-clumped), NOT true isotropic blue noise. The seed folds
-        // in ADDITIVELY (a lattice translation preserves low-discrepancy, unlike an xor), so the field varies
-        // with seed AND a non-zero seed breaks the circulant's (1,1,1) main-diagonal degeneracy.
-        uint3 uc = (cellKey + seed);
-        uint bx = ((uc.x * SDF_R3_ALPHA1) + (uc.y * SDF_R3_ALPHA2) + (uc.z * SDF_R3_ALPHA3));
-        uint by = ((uc.x * SDF_R3_ALPHA2) + (uc.y * SDF_R3_ALPHA3) + (uc.z * SDF_R3_ALPHA1));
-        uint bz = ((uc.x * SDF_R3_ALPHA3) + (uc.y * SDF_R3_ALPHA1) + (uc.z * SDF_R3_ALPHA2));
-        r0 = (float3(bx, by, bz) * SDF_INV_2POW32);
-    } else if (noiseFlavor == SDF_NOISE_GAUSSIAN) {
-        // Central-limit: the mean of 3 decorrelated hashed uniforms per axis — a Bates(3) distribution, i.e.
-        // bell-SHAPED and clustered toward the cell centre, not a true Gaussian (it has compact support, which
-        // is exactly what keeps the +-jitter/2 bound). FLOAT-averaged, not uint-summed, to avoid 32-bit overflow.
-        uint3 g1 = sdfPcg3d(key ^ SDF_HASH_STREAM_A);
-        uint3 g2 = sdfPcg3d(key ^ SDF_HASH_STREAM_B);
-        r0 = (((float3)h0 + (float3)g1 + (float3)g2) * (SDF_INV_2POW32 / 3.0));
-    } else {
-        // SDF_NOISE_WHITE (0, the default): the plain independent PCG3D uniform.
-        r0 = ((float3)h0 * SDF_INV_2POW32);
-    }
-
-    localPosition -= ((r0 - 0.5) * data0.w);           // per-cell position jitter (data0.w peak-to-peak)
-
-    // Tumble (an isometry): guarded by amplitude so a zeroed op stays an EXACT identity (no rotate, no
-    // divergent codegen). The hashed axis is uniform on the sphere; the angle is |r1.z| * tumble * pi.
-    if (data1.w > 0.0) {
-        uint3 h1 = sdfPcg3d(key ^ SDF_HASH_TUMBLE);
-        float3 r1 = ((float3)h1 * SDF_INV_2POW32);
-        float zz = ((2.0 * r1.x) - 1.0);
-        float rr = sqrt(max(0.0, (1.0 - (zz * zz))));
-        float phi = (SDF_TAU * r1.y);
-        float3 axis = float3((rr * cos(phi)), (rr * sin(phi)), zz);   // uniform on the unit sphere
-        float angle = ((r1.z * data1.w) * SDF_PI);
-        float ha = (0.5 * angle);
-        float sa = sin(ha);
-        float4 q = float4((axis * sa), cos(ha));       // (x,y,z,w) matches SDF_OP_ROTATE's layout
-        localPosition = rotatePointByInverseQuaternion(localPosition, q);
-        #ifdef SDF_FIELD_DUAL
-        localJacobian = sdfdRotateJacobian(localJacobian, q);
-        #endif
-    }
-
-    // Per-cell material variant (same channel WallpaperFold recolors through): a hashed palette row in
-    // 0..variants-1, added to a later shape's material by the SDF_OP_SHAPE_BLEND parityMaterialDelta apply.
     if (trackMaterial && (SDF_INSTRUCTION_MATERIAL(instructionHeader) != 0u)) {
-        sdfApplyCellMaterial((int)(h0.z % SDF_INSTRUCTION_MATERIAL(instructionHeader)), 1u, trackMaterial, parityMaterialDelta);
+        sdfApplyCellMaterial((int)(sdfCellJitterVariant(sdfRepeatCell(localPosition, data1.xyz), SDF_INSTRUCTION_SHAPE(instructionHeader)) % SDF_INSTRUCTION_MATERIAL(instructionHeader)), 1u, trackMaterial, parityMaterialDelta);
     }
-
+#ifdef SDF_FIELD_DUAL
+    { SdfDual3 sdfDualMapped = sdfCellJitterPoint(sdfdMake(localPosition, localJacobian), data0.xyz, data1.xyz, data0.w, data1.w, SDF_INSTRUCTION_SHAPE(instructionHeader), SDF_INSTRUCTION_BLEND(instructionHeader)); localPosition = sdfDualMapped.v; localJacobian = sdfDualMapped.d; }
+#else
+    localPosition = sdfCellJitterPoint(localPosition, data0.xyz, data1.xyz, data0.w, data1.w, SDF_INSTRUCTION_SHAPE(instructionHeader), SDF_INSTRUCTION_BLEND(instructionHeader));
+#endif
     break;
 }
 case SDF_OP_REPEAT_POLAR:
 {
     SDF_VM_LOAD_DATA0;
-    sdfRepeatPolarMaterial(localPosition, instructionHeader, data0, trackMaterial, parityMaterialDelta);
+    if (trackMaterial && (SDF_INSTRUCTION_MATERIAL(instructionHeader) != 0u)) {
+        sdfApplyCellMaterial((int)sdfRepeatPolarKey(localPosition, sdfPolarU(SDF_INSTRUCTION_SHAPE(instructionHeader)), sdfPolarV(SDF_INSTRUCTION_SHAPE(instructionHeader)), data0.z), SDF_INSTRUCTION_MATERIAL(instructionHeader), trackMaterial, parityMaterialDelta);
+    }
 #ifdef SDF_FIELD_DUAL
     { SdfDual3 sdfDualMapped = sdfRepeatPolarPoint(sdfdMake(localPosition, localJacobian), sdfPolarU(SDF_INSTRUCTION_SHAPE(instructionHeader)), sdfPolarV(SDF_INSTRUCTION_SHAPE(instructionHeader)), data0.z, ((float)SDF_INSTRUCTION_BLEND(instructionHeader))); localPosition = sdfDualMapped.v; localJacobian = sdfDualMapped.d; }
 #else
@@ -399,11 +336,12 @@ case SDF_OP_NOISE_DISPLACE:
     uint reliefRows = SDF_INSTRUCTION_MATERIAL(instructionHeader);
     if ((reliefRows > SDF_MAX_RELIEF_ROWS) || (reliefRows > (index - segmentMeta.z))) { SDF_WALK_FAIL }
 #ifdef SDF_FIELD_DUAL
-    // The masks' weight varies along the surface, and the kernels carry it as a constant: a masked relief's sample
-    // takes the stencil. (A dual mask walk inlined here costs the gradient kernel a third of its occupancy on RADV;
-    // the fixed-point reader's walk carries the weight's slope, SdfFieldEvaluator.Gradient.cs.)
-    SdfDual weight = sdfdLift((reliefRows == 0u) ? 1.0 : sdfMaskProduct((index - reliefRows), reliefRows, localPosition, dataOffset));
-    if (reliefRows != 0u) { SDF_FIELD_DUAL_UNCOVERED; }
+    // The masks' weight varies along the surface: its slope is four tetrahedral taps of the weight alone about the
+    // point, turned through the walk's Jacobian (sdfMaskProductDual), as a hand-written primitive takes its own. A
+    // dual mask walk inlined here cost the gradient kernel a third of its occupancy on RADV; the fixed-point
+    // reader's walk carries the weight's slope exactly (SdfFieldEvaluator.Gradient.cs).
+    SdfDual weight = sdfdLift(1.0);
+    if (reliefRows != 0u) { weight = sdfMaskProductDual((index - reliefRows), reliefRows, localPosition, localJacobian, dataOffset); }
 #else
     float weight = ((reliefRows == 0u) ? 1.0 : sdfMaskProduct((index - reliefRows), reliefRows, localPosition, dataOffset));
 #endif
@@ -454,21 +392,12 @@ case SDF_OP_LANE_ERODE:
 {
     SDF_VM_LOAD_DATA0;
     SDF_VM_LOAD_DATA1;
-    SDF_FIELD_DUAL_UNCOVERED;
-    float lane = sdfFieldLane(currentSlot, (uint)data0.x);
-    float t = saturate((lane - data0.y) / (data0.z - data0.y));
-
-    if (t >= 1.0) {
-        laneErodeSkipShape = true;
-        laneErodeAmount = 0.0;
-    } else {
-        float noiseSample = 0.5 + 0.5 * sdfValueNoise3((localPosition * data0.w), SDF_LANE_ERODE_SEED);
-        float raggedT = saturate(t + ((noiseSample - 0.5) * SDF_LANE_ERODE_RAGGED_AMOUNT * (4.0 * t * (1.0 - t))));
-
-        laneErodeSkipShape = false;
-        laneErodeAmount = (raggedT * data1.x);
-    }
-
+    laneErodeSkipShape = sdfLaneErodeSkips(sdfFieldLane(currentSlot, (uint)data0.x), data0.y, data0.z);
+#ifdef SDF_FIELD_DUAL
+    { SdfDual laneErosion = sdfLaneErodeAmount(sdfdMake(localPosition, localJacobian), sdfFieldLane(currentSlot, (uint)data0.x), data0.y, data0.z, data0.w, data1.x); laneErodeAmount = laneErosion.v; laneErodeGradient = laneErosion.d; }
+#else
+    laneErodeAmount = sdfLaneErodeAmount(localPosition, sdfFieldLane(currentSlot, (uint)data0.x), data0.y, data0.z, data0.w, data1.x);
+#endif
     break;
 }
 case SDF_OP_CELL_DISPLACE:

@@ -106,7 +106,7 @@ public sealed partial class SdfFieldEvaluator {
             var dz = new IntervalDual(local.Z, m_local.Z);
             var slope = shape switch {
                 SdfShapeType.Sphere => FixedDual.Magnitude(dx, dy, dz).Dual,
-                SdfShapeType.Plane => PlaneBounds(m_local, instruction.BoundsVector, offset: default),
+                SdfShapeType.Plane => IntervalVector3.Dot(left: m_local, right: instruction.BoundsVector),
                 SdfShapeType.Box => Spread(m_local.Length),
                 // The greater of the gauge and the box distance takes either one's slope.
                 SdfShapeType.Superellipsoid when instruction.Bounds0W == Point(FixedQ4816.FromInteger(2)) =>

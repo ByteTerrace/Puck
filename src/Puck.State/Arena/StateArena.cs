@@ -23,9 +23,15 @@ namespace Puck.State;
 /// symbolic domain. Construction is a load of the section's own rows, so a value the document could not write is
 /// refused by row and cell name rather than stored where nothing can reach or re-import it. Stored values then
 /// reach the derived boards a row feeds through one internal recompute, so no path can skip either.</para>
+/// <para>Reference-free storage is native and charged to the arena account (<see cref="ArenaMemory.Account"/>): the
+/// numeric columns, the journal's record (<see cref="ArenaJournal"/>) and the scratch's unmanaged leases
+/// (<see cref="Scratch"/>). Text, audience and observation columns and the journal's overwritten references stay
+/// managed. <see cref="Dispose"/> frees the native storage at once; an arena its holder drops without disposing frees it
+/// once the collector finds the arena unreachable (<see cref="NativeStorage"/>), so a holder whose arena outlives any
+/// call it can name need not dispose it.</para>
 /// </remarks>
 [Replaceable]
-public sealed partial class StateArena {
+public sealed partial class StateArena : IDisposable {
     private StateCatalog m_catalog;
     private CellKeyTable m_keys;
 
@@ -40,10 +46,10 @@ public sealed partial class StateArena {
 
     private sbyte[] m_carried = [];
 
-    private ArenaColumnBuffer<int> m_nextSlots;
-    private ArenaColumnBuffer<int> m_previousSlots;
-    private ArenaColumnBuffer<int> m_headSlots;
-    private ArenaColumnBuffer<int> m_tailSlots;
+    private ArenaNumberColumn<int> m_nextSlots;
+    private ArenaNumberColumn<int> m_previousSlots;
+    private ArenaNumberColumn<int> m_headSlots;
+    private ArenaNumberColumn<int> m_tailSlots;
     private PositionTable?[] m_positions;
     // Position views describe links and physical slots, not the values stored in them.
     private ulong[] m_positionGenerations;
@@ -58,24 +64,30 @@ public sealed partial class StateArena {
     private int[] m_poolOfDomainRow;
     private ulong[][] m_poolOccupancy;
     private ArenaPoolAddress[] m_poolAddresses;
-    private long[] m_numbers;
-    private ulong[] m_presence;
-    private ArenaColumnBuffer<bool> m_clockSet;
-    private int[] m_memberKeys;
-    private long[] m_memberCounts;
-    private long[] m_historyCursors;
-    private long[] m_laneNumbers;
-    private ulong[] m_laneRoster;
+    // The numeric columns' native storage: every flat column below that is an OwnedBuffer is registered here, and freed
+    // here when the arena replaces it, disposes or is collected. Not readonly: a relayout adopts the rebuilt arena's
+    // storage whole (Adopt), handing this arena's replaced columns to the rebuilt arena to free.
+    private NativeStorage m_storage;
+    private OwnedBuffer<long> m_numbers;
+    private OwnedBuffer<ulong> m_presence;
+    private ArenaNumberColumn<bool> m_clockSet;
+    private OwnedBuffer<int> m_memberKeys;
+    private OwnedBuffer<long> m_memberCounts;
+    private OwnedBuffer<long> m_historyCursors;
+    private OwnedBuffer<long> m_laneNumbers;
+    private OwnedBuffer<ulong> m_laneRoster;
+    // Managed although numeric: a vector read lends this storage as memory (CellValue.Vector, TryReadVectorMemory), and a
+    // lent span's holder outlives what the arena can name.
     private sbyte[] m_vectors;
-    private ArenaColumnBuffer<long>? m_clockEpochEngineTicks;
-    private ArenaColumnBuffer<long>? m_clockEpochTicks;
-    private ArenaColumnBuffer<long>? m_clockSubstepTicks;
-    private ArenaColumnBuffer<long>? m_clockV0;
-    private ArenaColumnBuffer<long>? m_clockY0;
-    private ArenaColumnBuffer<long>? m_drawCursors;
-    private long[]? m_maskWords;
-    private ArenaColumnBuffer<long>? m_phaseSequences;
-    private ArenaColumnBuffer<byte>? m_behaviors;
+    private ArenaNumberColumn<long>? m_clockEpochEngineTicks;
+    private ArenaNumberColumn<long>? m_clockEpochTicks;
+    private ArenaNumberColumn<long>? m_clockSubstepTicks;
+    private ArenaNumberColumn<long>? m_clockV0;
+    private ArenaNumberColumn<long>? m_clockY0;
+    private ArenaNumberColumn<long>? m_drawCursors;
+    private OwnedBuffer<long>? m_maskWords;
+    private ArenaNumberColumn<long>? m_phaseSequences;
+    private ArenaNumberColumn<byte>? m_behaviors;
     private ArenaColumnBuffer<StateObservation?>? m_observations;
     private ArenaColumnBuffer<StateVisibility?>? m_visibilities;
     private long m_declarationVisibilityBytes;
@@ -161,22 +173,23 @@ public sealed partial class StateArena {
         }
         m_catalog = catalog;
         m_keys = catalog.Keys.Fork();
-        m_historyCursors = new long[layout.RowCount];
+        m_storage = ArenaMemory.Storage();
+        m_historyCursors = m_storage.Buffer<long>(length: layout.RowCount);
         m_journal = new ArenaJournal();
-        m_laneNumbers = new long[layout.LaneSlotCount];
-        m_laneRoster = new ulong[layout.LaneRosterCount.CeilingDivide(divisor: 64)];
+        m_laneNumbers = m_storage.Buffer<long>(length: layout.LaneSlotCount);
+        m_laneRoster = m_storage.Buffer<ulong>(length: layout.LaneRosterCount.CeilingDivide(divisor: 64));
         m_layout = layout;
-        m_nextSlots = new(column: ArenaColumn.NextSlot, layout: layout);
-        m_previousSlots = new(column: ArenaColumn.PreviousSlot, layout: layout);
-        m_headSlots = new(column: ArenaColumn.HeadSlot, layout: layout);
-        m_tailSlots = new(column: ArenaColumn.TailSlot, layout: layout);
+        m_nextSlots = ArenaNumberColumn<int>.Of(column: ArenaColumn.NextSlot, layout: layout, storage: m_storage);
+        m_previousSlots = ArenaNumberColumn<int>.Of(column: ArenaColumn.PreviousSlot, layout: layout, storage: m_storage);
+        m_headSlots = ArenaNumberColumn<int>.Of(column: ArenaColumn.HeadSlot, layout: layout, storage: m_storage);
+        m_tailSlots = ArenaNumberColumn<int>.Of(column: ArenaColumn.TailSlot, layout: layout, storage: m_storage);
         m_positions = new PositionTable?[layout.RowCount];
         m_positionGenerations = new ulong[layout.RowCount];
-        m_memberCounts = new long[layout.RowCount];
-        m_numbers = new long[BackingLength(grows: layout.Grows, used: layout.CellSlotCount)];
-        m_memberKeys = new int[m_numbers.Length];
-        m_presence = new ulong[m_numbers.Length.CeilingDivide(divisor: 64)];
-        m_clockSet = new ArenaColumnBuffer<bool>(column: ArenaColumn.ClockSet, layout: layout);
+        m_memberCounts = m_storage.Buffer<long>(length: layout.RowCount);
+        m_numbers = m_storage.Buffer<long>(length: BackingLength(grows: layout.Grows, used: layout.CellSlotCount));
+        m_memberKeys = m_storage.Buffer<int>(length: m_numbers.Length);
+        m_presence = m_storage.Buffer<ulong>(length: m_numbers.Length.CeilingDivide(divisor: 64));
+        m_clockSet = ArenaNumberColumn<bool>.Of(column: ArenaColumn.ClockSet, layout: layout, storage: m_storage);
         m_reindexRow = new int[layout.RowCount];
         m_reindexStamp = new long[layout.RowCount];
         m_rowChangeStamp = new long[layout.RowCount];
@@ -222,10 +235,7 @@ public sealed partial class StateArena {
             return;
         }
 
-        Array.Fill(
-            array: m_memberKeys,
-            value: -1
-        );
+        m_memberKeys.GetSpan().Fill(value: -1);
 
         for (var ordinal = 0; (ordinal < layout.RowCount); ordinal++) {
             m_slotOfKey[ordinal] = new ArenaSlotMap();
@@ -393,10 +403,7 @@ public sealed partial class StateArena {
             time: in time
         );
 
-        arena = ((reason.Length == 0)
-            ? built
-            : null
-        );
+        arena = Built(built: built, reason: reason);
 
         return (arena is not null);
     }
@@ -436,12 +443,15 @@ public sealed partial class StateArena {
             time: in time
         );
 
-        arena = ((reason.Length == 0)
-            ? built
-            : null
-        );
+        arena = Built(built: built, reason: reason);
 
         return (arena is not null);
+    }
+    // A build the section refused is dropped here, so its native storage is freed here too.
+    private static StateArena? Built(StateArena built, string reason) {
+        if (reason.Length == 0) { return built; }
+        built.Dispose();
+        return null;
     }
     /// <summary>Measures the bounded visibility payload an arena seeded from a section retains in its immutable
     /// declaration snapshot and live cell columns, without constructing the arena.</summary>
@@ -497,8 +507,8 @@ public sealed partial class StateArena {
     public CellKeyTable Keys => m_keys;
 
     /// <summary>Gets the working storage an evaluation over this arena borrows instead of sizing a buffer from the
-    /// document on the stack.</summary>
-    public ArenaScratch Scratch { get; } = new();
+    /// document on the stack: native for every element type that holds no reference, freed with the arena.</summary>
+    public ArenaScratch Scratch { get; } = new(observer: ArenaMemory.Account);
 
     /// <summary>Gets the undo journal this arena's scopes record through.</summary>
     public ArenaJournal Journal => m_journal;
@@ -507,6 +517,16 @@ public sealed partial class StateArena {
     /// <summary>Gets the bytes reserved by the layout plus the bounded visibility and key storage the arena
     /// currently retains.</summary>
     public long Bytes => (((m_layout.Bytes + m_declarationVisibilityBytes) + m_visibilityBytes) + m_keys.Bytes);
+
+    /// <summary>Frees the arena's native storage now: its numeric columns, its journal's record and its scratch's
+    /// unmanaged leases. The arena is unusable afterwards, and a read or write that reaches the freed storage throws;
+    /// repeated calls do nothing. An arena never disposed frees the same storage once the collector finds it
+    /// unreachable.</summary>
+    public void Dispose() {
+        m_storage.Dispose();
+        m_journal.Dispose();
+        Scratch.Dispose();
+    }
 
     private long KeyByteBudget() => (((ArenaCapacity.MaxBytes - m_layout.Bytes) - m_declarationVisibilityBytes) - ((m_importVisibilityBytes >= 0L) ? m_importVisibilityBytes : m_visibilityBytes));
 

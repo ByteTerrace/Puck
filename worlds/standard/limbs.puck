@@ -1,15 +1,6 @@
-// Limbs: the parts of a tree a body walks and climbs, a library. A sweep draws a tapering limb beautifully but contact
-// omits it, so every piece a body stands on is built from shapes contact admits: a limb is a chain of flattened masses
-// along a curve (superellipsoids, which bake their own radii), a walkway along it is a deck of timber boards on the
-// chords of its walking line, a trunk's treads are boards round its taper that climb at a riser a body steps up, and
-// a guard is a low rail of living branch along an edge (capsules, whose colliders are exact). A
-// creation built from them that sets `contact: Shapes` collides as those shapes' hard union, analytic primitives under
-// its smooth blends, so a body walking a whole tree runs no field solve. Detail a body never touches (a fork, a knot,
-// a bracket, twigs, leaves, a rail's posts) is a sweep or a detail shape, and leaf masses stay in separate, non-solid
-// creations (foliage.puck's groupedTree, leafyClump and canopySurface).
-//
-// Every point is in the tree frame, a half turn about up from the creation's (foliage.puck's treePoint): each shape
-// carries its point into the creation with `* [-1, 1, -1]`, and its turn conjugated by the half turn.
+// Walkable tree-limb library: constructs climbable branches, timber walkways, spiral trunk treads, and capsule guard rails
+// from analytic shapes (`contact: Shapes`) so bodies walk trees without expensive field solves. Decorative foliage and knots
+// use `detail` shapes or separate non-solid creations (`foliage.puck`). Uses the rotated tree frame (`* [-1, 1, -1]`).
 
 import "rig"
 import "paths"

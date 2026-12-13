@@ -312,10 +312,12 @@ public static class WorldRenderRoot {
             // These services can predate the device context, so their later container disposal is too late for GPU owners.
             // A released residency's device objects wait in the device's retirement, and releasing them retires the
             // builds they still lease into the catalog, so the retirement is drained before the catalog's builds, which
-            // are waited out last, while the device lives.
+            // are waited out last, while the device lives. The drain is a teardown's (GpuTeardown): a device it keeps keeps
+            // the retired objects with it.
             Holdings = [compareCapture, host, binder, residency, new DisposeOnce(action: () => {
-                device.TryWaitIdle();
-                device.Services.Retirement.Drain();
+                if (GpuTeardown.Drain(device: device) != GpuTeardownOutcome.Kept) {
+                    device.Services.Retirement.Drain();
+                }
             }), pipelines.RetiredBuilds],
             Prepare = (in FrameContext context) => {
                 // The profile the world authors for this adapter applies once the device is up and has named its

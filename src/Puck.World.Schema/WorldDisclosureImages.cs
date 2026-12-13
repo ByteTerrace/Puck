@@ -65,7 +65,11 @@ public sealed partial class WorldDisclosureImages {
     /// <summary>Gets the kind counting scene identities read again from their rows because something they were taken
     /// at moved; an identity whose inputs stand is answered from the table and counts nothing.</summary>
     public static WorkKind SceneReadings { get; } = new(name: "world.disclosure.scene-readings", unit: "count", workClass: WorkClass.Pacing);
-    private static readonly WorkKind[] WorkKindOrder = [RowCompositions, RowBytes, RowSkips, IndexRebuilds, DefinitionCompositions, DefinitionBytes, IdentityBytes, RowVisits, RowImages, FullScans, HoldingRows, PlacementReadings, IndexWalks, UnsettledReads, SceneReadings];
+    /// <summary>Gets the kind counting the placement rows a replica stream's placement delivery compared with the rows
+    /// it holds (<see cref="TryAdvancePlacements"/>): the ordinals the holding edits since its last delivery replaced,
+    /// or every row when its placements were composed afresh.</summary>
+    public static WorkKind PlacementVisits { get; } = new(name: "world.disclosure.placement-visits", unit: "count", workClass: WorkClass.Pacing);
+    private static readonly WorkKind[] WorkKindOrder = [RowCompositions, RowBytes, RowSkips, IndexRebuilds, DefinitionCompositions, DefinitionBytes, IdentityBytes, RowVisits, RowImages, FullScans, HoldingRows, PlacementReadings, IndexWalks, UnsettledReads, SceneReadings, PlacementVisits];
 
     // One audience's disclosed definition. Between whole compositions it changes only row by row: a keyed write changes
     // a row's cells, which its image carries, and every other write moves the arena's DisclosureRevision, after which a
@@ -98,6 +102,10 @@ public sealed partial class WorldDisclosureImages {
         // to: a row that has not moved since then, and that depends on none that has, stands as recorded.
         public StateArena? Arena { get; set; }
         public long MovesRead { get; set; } = -1L;
+        // The arena and the place in its version moves at which every frame row was last proven to hold the image it
+        // was composed with (FrameRowsMoved): a frame row neither moved since, nor depending on a row that did, holds.
+        public StateArena? FrameArena { get; set; }
+        public long FramePlace { get; set; } = -1L;
         private Sha256Digest m_identity;
         private bool m_identityStale = true;
         // Only FrameOf completes a frame. The row count binds the shape of the ordered digest tree to the identity.
@@ -223,6 +231,10 @@ public sealed partial class WorldDisclosureImages {
     private byte[] m_maskScratch = [];
     private readonly List<int> m_movedScratch = [];
     private readonly Puck.Abstractions.Collections.MarkedIndexSet m_affectedScratch = new();
+    // FrameRowsMoved's own, since it runs inside DefinitionFor between Current's reads; and TryAdvancePlacements'.
+    private readonly List<int> m_frameMovedScratch = [];
+    private readonly Puck.Abstractions.Collections.MarkedIndexSet m_frameAffectedScratch = new();
+    private readonly Puck.Abstractions.Collections.MarkedIndexSet m_holdingOrdinals = new();
     private StateArena? m_exportArena;
     private StateRow?[] m_exports = [];
     /// <summary>Gets the table's monotonic work totals, an operator measurement like <see cref="Describe"/>.</summary>
@@ -577,7 +589,19 @@ public sealed partial class WorldDisclosureImages {
         if ((entry.Rest != heldRest) || !header.AsSpan().SequenceEqual(heldHeader) || (placements.Count != held.Count)) { return false; }
         List<WorldPresentationHolding>? holdings = null;
         List<WorldPresentationPlacement>? replaced = null;
-        for (var ordinal = 0; ordinal < placements.Count; ordinal++) {
+        // A run of holding edits (a door swap, a lamp) that leads from the rows the stream holds to these names every
+        // ordinal at which the two can differ; every other ordinal holds the very row the stream holds, which the
+        // comparison below skips. Only those are compared, in ascending order as a whole comparison visits them, so a
+        // delivery costs the rows the edits replaced. Rows composed afresh (dealt again) are compared whole.
+        var ordinals = m_holdingOrdinals;
+        var named = WorldDefinition.TryReadHoldingRows(held: held, current: placements, into: ordinals);
+
+        if (named) { ordinals.Sort(); }
+        var count = (named ? ordinals.Count : placements.Count);
+
+        m_work.Add(PlacementVisits, count);
+        for (var index = 0; index < count; index++) {
+            var ordinal = (named ? ordinals.Members[index] : index);
             var (before, after) = (held[ordinal], placements[ordinal]);
             if (ReferenceEquals(before, after)) { continue; }
             if (!string.Equals(before.Id, after.Id, StringComparison.Ordinal)) { return false; }
@@ -698,18 +722,60 @@ public sealed partial class WorldDisclosureImages {
         return (held == next && heldIdentity == identity) ||
             (held is not null && held == entry.BeforeAppearance && heldIdentity == entry.BeforeAppearanceIdentity);
     }
+    // Whether a row the placements read moved its image from the one the entry was composed with, which only a whole
+    // composition follows. A frame row keeps that image for the entry's life (Refresh composes again rather than store a
+    // frame row's moved image), so a frame row proven to hold at a place in the store's version moves holds while neither
+    // it nor a row it depends on has moved since: only the rows the store names as moved since the entry was last proven
+    // (FramePlace), and the rows whose policies read them, are read. A stream's per-delivery check (FrameMoved) costs
+    // the rows that changed, and nothing once another stream of its audience has read them. A store that cannot name its
+    // moves (another store, a wholesale reset, an open scope) has every frame row read. The entry's row record changes
+    // only in Current, which refreshes skeletons with it; here a row whose image stands is left to Current, and the image
+    // table answers its repeated reads from its own cache.
     private bool FrameRowsMoved(AudienceKey audience, AudienceDefinition entry) {
-        var view = audience.View;
-        var arena = view.Arena;
-        m_work.Add(RowVisits, entry.FrameRowOrdinals.Length);
-        foreach (var row in entry.FrameRowOrdinals) {
-            // The entry's row record changes only in Current, which refreshes skeletons with it; here a row whose image
-            // stands is left to Current, and the image table answers its repeated reads from its own cache.
-            if ((arena.RowVersion(row) == entry.Versions[row]) && (DependencyVersions(arena, row) == entry.Dependencies[row])) { continue; }
-            if (!entry.Holds(AudienceDefinition.ImageSlot(row), RowDigest(audience, row))) { return true; }
+        var frameRows = entry.FrameRowOrdinals;
+
+        if (frameRows.Length == 0) { return false; }
+        var arena = audience.View.Arena;
+        var settled = Settled(arena);
+        var moved = m_frameMovedScratch;
+        var place = entry.FramePlace;
+
+        moved.Clear();
+        if (settled && ReferenceEquals(entry.FrameArena, arena) && arena.TryReadMoves(ref place, moved)) {
+            var affected = m_frameAffectedScratch;
+            var visits = 0;
+
+            affected.Clear();
+            AddAffected(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(moved), entry.Rows.Length, affected);
+            foreach (var row in affected.Members) {
+                if (!entry.FrameRows[row]) { continue; }
+                visits++;
+                if (FrameRowMoved(audience, entry, arena, row)) {
+                    m_work.Add(RowVisits, visits);
+                    return true;
+                }
+            }
+            m_work.Add(RowVisits, visits);
+        } else {
+            // Read before any row: a row that moves after this place is one the next check reads again.
+            place = arena.MoveSequence;
+            m_work.Add(RowVisits, frameRows.Length);
+            foreach (var row in frameRows) {
+                if (FrameRowMoved(audience, entry, arena, row)) { return true; }
+            }
+        }
+        // Every frame row holds as of the place read: the next check starts there. Inside an open scope nothing is kept.
+        if (settled) {
+            entry.FrameArena = arena;
+            entry.FramePlace = place;
         }
         return false;
     }
+    // Whether one frame row's image moved from the one the entry was composed with: a row whose version and dependency
+    // versions stand as the entry recorded them has not, and costs no digest.
+    private bool FrameRowMoved(AudienceKey audience, AudienceDefinition entry, StateArena arena, int row) =>
+        ((arena.RowVersion(row) != entry.Versions[row]) || (DependencyVersions(arena, row) != entry.Dependencies[row])) &&
+        !entry.Holds(AudienceDefinition.ImageSlot(row), RowDigest(audience, row));
     // The recipient's disclosed definition, assembled only after its identity moved. Its rows' cells are built here,
     // from the store the entry was just brought current to: a tick that only identifies the definition builds none.
     internal WorldDefinition Definition(WorldRecipientView view) {
@@ -732,34 +798,50 @@ public sealed partial class WorldDisclosureImages {
         var arena = view.Arena;
         // Inside an open scope the definition was composed from the store as it stands and is kept nowhere.
         if (!Settled(arena)) { return entry; }
-        var moved = m_movedScratch;
-        moved.Clear();
-        // A row's version and its dependencies' versions move only through the arena's version moves, so the rows it
-        // names since this entry was last brought current, and the rows whose policies read them, are the only ones
-        // that can differ from the record. Each is visited once, so a pass costs the distinct rows that changed and
-        // their readers, never the number of writes. An entry the arena cannot serve (another arena, or a wholesale
-        // reset since) checks every row.
-        var place = entry.MovesRead;
-        // Another arena's place means nothing here: the scan below reads every row, from the place read before it.
-        var named = ReferenceEquals(entry.Arena, arena) ? arena.TryReadMoves(ref place, moved) : NoPlace(arena, out place);
-        if (named) {
-            var affected = m_affectedScratch;
-            affected.Clear();
-            AddAffected(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(moved), entry.Rows.Length, affected);
-            foreach (var row in affected.Members) {
-                if (!Refresh(entry, audience, row)) { return Compose(audience); }
-            }
-        } else {
-            m_work.Count(FullScans);
-            for (var row = 0; row < entry.Rows.Length; row++) {
-                if (!Refresh(entry, audience, row)) { return Compose(audience); }
-            }
+        if (ReferenceEquals(entry.Arena, arena) && TryCatchUp(entry, audience, out var current)) { return (current ? entry : Compose(audience)); }
+        // An entry the arena cannot serve (another arena, or a wholesale reset since) checks every row, from the place
+        // read before the scan: another arena's place means nothing here.
+        var place = arena.MoveSequence;
+        m_work.Count(FullScans);
+        for (var row = 0; row < entry.Rows.Length; row++) {
+            if (!Refresh(entry, audience, row)) { return Compose(audience); }
         }
+        Brought(entry, arena, place);
+        return entry;
+    }
+    // Brings an entry current to the store it was last brought current to. A row's version and its dependencies'
+    // versions move only through the arena's version moves, so the rows it names since then, and the rows whose policies
+    // read them, are the only ones that can differ from the record. Each is visited once, so a pass costs the distinct
+    // rows that changed and their readers, never the number of writes. False when the store cannot name them (a
+    // wholesale reset since); otherwise current says whether every such row was brought current, which a frame row
+    // whose image moved refuses (Refresh): the whole definition is composed again.
+    private bool TryCatchUp(AudienceDefinition entry, AudienceKey audience, out bool current) {
+        var arena = audience.View.Arena;
+        var moved = m_movedScratch;
+        var place = entry.MovesRead;
+
+        moved.Clear();
+        current = false;
+        if (!arena.TryReadMoves(ref place, moved)) { return false; }
+        var affected = m_affectedScratch;
+        affected.Clear();
+        AddAffected(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(moved), entry.Rows.Length, affected);
+        foreach (var row in affected.Members) {
+            if (!Refresh(entry, audience, row)) { return true; }
+        }
+        Brought(entry, arena, place);
+        current = true;
+        return true;
+    }
+    // Records an entry brought current to a store at a place in its version moves: every row as the store holds it
+    // there, every frame row among them holding the image it was composed with (Refresh refuses one that moved).
+    private static void Brought(AudienceDefinition entry, StateArena arena, long place) {
         entry.Arena = arena;
         entry.MovesRead = place;
         entry.Revision = arena.DisclosureRevision;
+        entry.FrameArena = arena;
+        entry.FramePlace = place;
         entry.Settle();
-        return entry;
     }
 
     private readonly List<(int Row, WorldResponseHolding Holding)> m_holdingRows = [];
@@ -785,9 +867,14 @@ public sealed partial class WorldDisclosureImages {
         }
 
         var changes = source.HoldingsFrom(entry.Source);
-        if (changes.IsEmpty ||
-            !ReferenceEquals(entry.Arena, view.Arena) ||
-            entry.Revision != view.Arena.DisclosureRevision ||
+        if (changes.IsEmpty || !ReferenceEquals(entry.Arena, view.Arena)) { return Compose(audience); }
+        // A move of holdings alone (a door swap, a lamp) is adopted into the entry as the store stands. An entry the store
+        // moved under beyond values since it was last brought current (a member, order, cursor or cell audience write
+        // moves DisclosureRevision) is brought current first, under the source it holds, row by row as Current brings
+        // it: the rows the store names as moved, and the rows whose policies read them. Only a frame row whose image
+        // moved, or a store that cannot name its moves, still composes the whole definition, so a door swap in a tick
+        // that also wrote a member costs the rows that moved, not a composition of the whole document per audience.
+        if (((entry.Revision != view.Arena.DisclosureRevision) && !(TryCatchUp(entry, audience, out var current) && current)) ||
             FrameRowsMoved(audience, entry)) {
             return Compose(audience);
         }
@@ -818,7 +905,6 @@ public sealed partial class WorldDisclosureImages {
         m_work.Add(HoldingRows, changes.Length);
         return entry;
     }
-    private static bool NoPlace(StateArena arena, out long place) { place = arena.MoveSequence; return false; }
     // Brings one row of an audience's definition current, reporting false when the frame moved with it and the whole
     // definition must be composed again. A row beyond the authored rows, or one whose version and dependency versions
     // stand as recorded, is left as it is.
@@ -881,7 +967,7 @@ public sealed partial class WorldDisclosureImages {
         DefinitionsComposed++;
         m_work.Count(DefinitionCompositions);
         var entry = new AudienceDefinition(source, composed, frame, fields, frameRows, rows, versions, dependencies,
-            arena.DisclosureRevision, digests, m_work) { Arena = arena, MovesRead = moves, Structures = structures };
+            arena.DisclosureRevision, digests, m_work) { Arena = arena, MovesRead = moves, FrameArena = arena, FramePlace = moves, Structures = structures };
 
         if (Settled(arena)) {
             entry.Inherit(previous: m_definitions.GetValueOrDefault(audience.Text));

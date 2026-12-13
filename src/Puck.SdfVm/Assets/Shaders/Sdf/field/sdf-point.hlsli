@@ -1,4 +1,4 @@
-// The hit record, the point transforms, the per-invocation map channels and the wallpaper folds.
+// The hit record, the point transforms, the per-invocation map channels and the fold planes' axes.
 #ifndef FIELD_SDF_POINT_HLSLI
 #define FIELD_SDF_POINT_HLSLI
 
@@ -72,8 +72,9 @@ float3 sdfWorldPointInSlot(float3 world, uint slot, inout SdfDynamicRoot root) {
 }
 #endif
 
-// The two axes of the plane a RotatePlane's Shape lane names, which its formula (sdfRotatePlanePoint) turns: u is Y in
-// the YZ plane and X otherwise, v is Y in the XY plane and Z otherwise (SdfFieldEvaluator.PlaneAxes).
+// The two axes of the plane a RotatePlane's Shape lane or a WallpaperFold's Blend lane names, which their formulas
+// (sdfRotatePlanePoint, sdfWallpaperFoldPoint) read: u is Y in the YZ plane and X otherwise, v is Y in the XY plane and
+// Z otherwise (SdfFieldEvaluator.PlaneAxes).
 uint sdfPlaneU(uint plane) {
     return ((plane == SDF_PLANE_YZ) ? SDF_AXIS_Y : SDF_AXIS_X);
 }
@@ -89,253 +90,16 @@ uint sdfPolarV(uint axis) {
     return ((axis == SDF_AXIS_Z) ? SDF_AXIS_Y : SDF_AXIS_Z);
 }
 
-// GLSL-style FLOOR modulo. HLSL's fmod truncates toward zero, so it disagrees with GLSL's mod for negative
-// operands — and the wallpaper parity keys take mod of (possibly negative) cell indices, where a trunc-mod would
-// silently mis-color/mis-rotate every negative-index cell. Keep every wallpaper mod on this helper.
+// GLSL-style FLOOR modulo. HLSL's fmod truncates toward zero, so it disagrees with GLSL's mod for negative operands,
+// where a sector index taken by a trunc-mod would mis-fold (sdfStar2D's sectors).
 float sdfFloorMod(float x, float y) {
     return (x - (y * floor(x / y)));
 }
 
-// Hex-lattice wallpaper groups (P3 and up) on the equilateral triangular lattice of pitch cell.x (the host requires
-// square cells; the hex groups are only exact on the equilateral lattice, so the lattice shape is not a free
-// parameter). Cells are cube-rounded axial hexes, never clamped: a hex edge cell has two neighbours inside any
-// boundary, so no clamp of the axial indices keeps the fold continuous, and a program folds a hex lattice only with
-// the unbounded limit (SdfWallpaperFold.LimitRefusal), bounding it by intersection instead. P3
-// keys a 120-degree turn count on the 3-coloring of the hex lattice (seams only at hex boundaries); P6 adds the
-// in-cell half-turn; P3m1/P31m/P6m are in-cell dihedral kaleidoscopes (pure conditional mirror folds — continuous),
-// with mirrors along the corner directions (P3m1), the edge directions (P31m), or both (P6m). All rotations/mirrors
-// are written as EXPLICIT component expressions (no float2x2) so no row/column convention can flip a fold.
-// inversePitch = (1/pitch, 2/(√3·pitch)), baked HOST-SIDE by SdfProgramBuilder.WallpaperFold (data0.zw).
-// SYNC with SdfWallpaperFold.MaximumHexCoordinate, which derives it: with a reciprocal of at most 1e18 the axial sums stay
-// under float's finite range for every point within it, so a point beyond it folds as the point on this bound, per axis.
+// The farthest fold-plane coordinate SDF_OP_WALLPAPER_FOLD's hex lattice reads, per axis (Puck.SignedDistance's
+// SdfFieldFormulas.WallpaperHexPoint). SYNC with SdfWallpaperFold.MaximumHexCoordinate, which derives it: with a
+// reciprocal of at most 1e18 the axial sums stay under float's finite range for every point within it, so a point
+// beyond it folds as the point on this bound, per axis.
 #define SDF_WALLPAPER_HEX_COORDINATE_MAX 1.0e19
-
-float2 sdfWallpaperFoldHexCell(float2 q, uint group, float pitch, float2 inversePitch, out float2 cellIndex) {
-    q = clamp(q, -SDF_WALLPAPER_HEX_COORDINATE_MAX, SDF_WALLPAPER_HEX_COORDINATE_MAX);
-    float axialB = (q.y * inversePitch.y);
-    float axialA = ((q.x * inversePitch.x) - (0.5 * axialB));
-    float axialC = -(axialA + axialB);
-    float roundedA = round(axialA);
-    float roundedB = round(axialB);
-    float roundedC = round(axialC);
-    float errorA = abs(roundedA - axialA);
-    float errorB = abs(roundedB - axialB);
-    float errorC = abs(roundedC - axialC);
-
-    if ((errorA > errorB) && (errorA > errorC)) {
-        roundedA = -(roundedB + roundedC);
-    }
-    else if (errorB > errorC) {
-        roundedB = -(roundedA + roundedC);
-    }
-
-    cellIndex = float2(roundedA, roundedB);
-
-    float2 r = (q - (float2((roundedA + (0.5 * roundedB)), (roundedB * (SDF_SQRT3 * 0.5))) * pitch));
-
-    if (group == SDF_WPG_P6) {
-        // p6 is the C6 fold about the hex CENTRE — six 60-degree sectors, folded onto one. 6-fold centres at the hex
-        // centres, 3-folds at the corners, 2-folds at the edge midpoints; translation lattice = the hex lattice.
-        //
-        // It canNOT be built from P3's 3-coloring turn plus an in-cell half-turn: the turn count k(h) = (a - b) mod 3
-        // satisfies k(-h) = -k(h), so the central inversion is not a symmetry and the pattern collapses to p3 (verified
-        // by direct point-group measurement: max rotation 3, identical signature to P3). Unlike P3, whose seams sit only
-        // on hex boundaries, this fold has IN-CELL seams — the six sector walls — so content must clear them, exactly as
-        // for P3M1/P31M/P6M.
-        float sector = floor(atan2(r.y, r.x) * (3.0 / SDF_PI));   // 3/pi = 1/(pi/3), one sector per 60 degrees
-        float spin = -(sector * (SDF_PI / 3.0));
-        float spinCos = cos(spin);
-        float spinSin = sin(spin);
-
-        return float2(((spinCos * r.x) - (spinSin * r.y)), ((spinSin * r.x) + (spinCos * r.y)));
-    }
-
-    if (group == SDF_WPG_P3) {
-        // Turn count = the hex lattice 3-coloring (every corner touches one hex of each color), satisfying the
-        // corner-rotation cocycle: the pattern gains 3-fold centers at the corners without any in-cell rotation seam.
-        // Its translation lattice is the sqrt3 x sqrt3 supercell, not the hex cell (see the authoring note above).
-        float turns = sdfFloorMod((roundedA - roundedB), 3.0);
-
-        // A +120-degree rotation (GLSL mat2(-0.5, s, -s, -0.5) * r with s = sqrt(3)/2, written out), applied once for
-        // turns == 1 and twice for turns == 2.
-        if (turns >= 1.0) {
-            r = float2(((-0.5 * r.x) - ((SDF_SQRT3 * 0.5) * r.y)), (((SDF_SQRT3 * 0.5) * r.x) - (0.5 * r.y)));
-        }
-
-        if (turns >= 2.0) {
-            r = float2(((-0.5 * r.x) - ((SDF_SQRT3 * 0.5) * r.y)), (((SDF_SQRT3 * 0.5) * r.x) - (0.5 * r.y)));
-        }
-
-        return r;
-    }
-
-    // Dihedral kaleidoscopes: conditional reflections only, so the fold map is continuous. P3m1 mirrors run through
-    // the corners (vertical + the 30/150 pair), P31m through the edge midpoints (horizontal + the 60/120 pair), P6m
-    // through both.
-    bool cornerMirrors = ((group == SDF_WPG_P3M1) || (group == SDF_WPG_P6M));
-    bool edgeMirrors = ((group == SDF_WPG_P31M) || (group == SDF_WPG_P6M));
-
-    if (edgeMirrors && (r.y < 0.0)) {
-        r.y = -r.y;
-    }
-
-    if (cornerMirrors && (r.x < 0.0)) {
-        r.x = -r.x;
-    }
-
-    if (edgeMirrors && (dot(r, float2(-(SDF_SQRT3 * 0.5), 0.5)) > 0.0)) {
-        // Reflect across the 60-degree edge mirror (GLSL mat2(-0.5, s, s, 0.5) * r, written out).
-        r = float2(((-0.5 * r.x) + ((SDF_SQRT3 * 0.5) * r.y)), (((SDF_SQRT3 * 0.5) * r.x) + (0.5 * r.y)));
-    }
-
-    if (edgeMirrors && (r.y < 0.0)) {
-        r.y = -r.y;
-    }
-
-    if (cornerMirrors && (dot(r, float2(-0.5, (SDF_SQRT3 * 0.5))) < 0.0)) {
-        // Reflect across the 30-degree corner mirror (GLSL mat2(0.5, s, s, -0.5) * r, written out).
-        r = float2(((0.5 * r.x) + ((SDF_SQRT3 * 0.5) * r.y)), (((SDF_SQRT3 * 0.5) * r.x) - (0.5 * r.y)));
-    }
-
-    if (cornerMirrors && (r.x < 0.0)) {
-        r.x = -r.x;
-    }
-
-    return r;
-}
-
-// Folds the in-plane coordinate q onto the fundamental cell of a wallpaper group. The lattice reduction is
-// RepeatLimited restricted to two axes (P1 is bit-identical to it); the per-cell stage composes mirrors/rotations
-// keyed on the lattice parity. Every branch is an isometry, so distances are preserved and callers never touch
-// distanceScale. SdfWallpaperFold (Puck.SignedDistance) states this fold on the CPU, and a program folds only through
-// a group whose fold it measures continuous (PMM, P4M, P3M1, P6M): every cell wall and in-cell seam a mirror, so the
-// field never reads past the nearest copy, and content may cross the mirrors. The other groups' branches remain the
-// fold's definition, refused at program build.
-// inverseCell = 1/cell (square lattices) or the hex (1/pitch, 2/(√3·pitch)) pair, baked HOST-SIDE (data0.zw) and exactly
-// the reciprocal of the cell this fold subtracts (SdfProgram admission holds the two to each other): the round and the
-// displacement must read one cell. limit clamps a square lattice's indices, a whole number of cells; a hex lattice reads none.
-//
-// AUTHORING NOTE: `cell` is the fold cell, NOT the pattern's translation period, for every group whose in-cell
-// transform is keyed on the lattice PARITY (P2/PG/CM/PMG/PGG/CMM/P4/P4M) or on the hex 3-coloring (P3/P6). Those
-// realize their point group over a sublattice: the parity groups repeat over the CENTERED/doubled cell (period
-// 2*cell, plus the (1,1) centering vector), the P3/P6 turn cocycle over the √3×√3 hex supercell. P4G is the
-// exception among the square groups: it folds directly to a fundamental wedge (a C4 reduction about the cell center
-// plus the offset-diagonal mirror), so its translation period is exactly `cell` — a pair of opposed 4-fold centers
-// (cell center and cell corner) compose to the unit translation, unlike P4/P4M's period-2 rotated-block realization.
-// P1/PM/PMM, P4G, and the pure dihedral hex kaleidoscopes (P3M1/P31M/P6M) have period == cell. Verified by direct
-// translation-invariance test over all 17 groups.
-float2 sdfWallpaperFoldCell(float2 q, uint group, float2 cell, float2 inverseCell, float2 limit, out int cellKey) {
-    float2 cellIndex;
-    if (group >= SDF_WPG_P3) {
-        float2 folded = sdfWallpaperFoldHexCell(q, group, cell.x, inverseCell, cellIndex);
-        cellKey = (int)(sdfFloorMod(cellIndex.x - cellIndex.y, 3.0) + 0.5);
-        return folded;
-    }
-
-    if (group == SDF_WPG_P1) {
-        float2 stop = select(limit == SDF_REPEAT_OPEN_END, 3.402823466e38, limit);
-        cellIndex = float2(
-            sdfLimitedRepeatIndex(q.x, cell.x, inverseCell.x, -stop.x, stop.x),
-            sdfLimitedRepeatIndex(q.y, cell.y, inverseCell.y, -stop.y, stop.y));
-    } else {
-        cellIndex = clamp(round(q * inverseCell), -limit, limit);
-    }
-
-    float2 r = (q - (cell * cellIndex));
-    // At and above 2^24 the float carrier has only even integer indices.
-    int2 parity = int2(select(abs(cellIndex) < 16777216.0, cellIndex, 0.0)) & 1;
-    cellKey = parity.x ^ parity.y;
-
-    if (group == SDF_WPG_P4G) {
-        // p4g (orbifold 4*2). Its point group is 4mm like p4m, but the mirror lines run BETWEEN the 4-fold centers
-        // (through the edge-midpoint 2-fold centers), and the axis directions carry GLIDES, not mirrors — the 4-fold
-        // centers themselves sit on NO mirror. The parity turn-cocycle P4/P4M ride cannot host it: the offset mirror
-        // sigma (x + y = cell/2) maps a point to a cell whose index depends on the SUB-cell SIGN of r, which the
-        // parity key (cellIndex mod 2) cannot see — so composing sigma with the cocycle leaves no surviving mirror
-        // class and the group collapses to p4. P4G therefore folds directly to a
-        // fundamental wedge using only genuine p4g isometries: a C4 rotation about the cell center reduces r to one
-        // quadrant, then a single reflection across the offset diagonal x + y = cell/2 (a real p4g mirror, through the
-        // 2-fold centers, NOT the 4-fold center) halves that quadrant. The point group at the 4-fold center is then
-        // exactly C4 — rotation only, no through-center mirror — the signature that separates p4g from p4m. Like p4,
-        // p4g has rotation-only 4-fold centers, so it carries rotation seams (the quadrant walls); content must clear
-        // them, exactly as for P4/P2/CMM. Verified against a brute-force p4g orbit oracle: the fold is constant on
-        // p4g orbits (4-fold, offset mirror, both unit translations, the axis glide, the corner 4-fold) and its
-        // point group at the center is C4 with zero through-center mirrors.
-        if (r.y < 0.0) {
-            // Quadrant III -> +180 into I, quadrant IV -> +90 into I.
-            r = ((r.x >= 0.0) ? float2(-r.y, r.x) : float2(-r.x, -r.y));
-        }
-        else if (r.x < 0.0) {
-            // Quadrant II -> -90 into I.
-            r = float2(r.y, -r.x);
-        }
-
-        if ((r.x + r.y) > (0.5 * cell.x)) {
-            // Reflect across the offset diagonal x + y = cell/2 (through the edge-midpoint 2-fold centers): the mirror
-            // required glide-mirror class. This is a pure reflection (swap-and-shift), an isometry.
-            r = float2(((0.5 * cell.x) - r.y), ((0.5 * cell.x) - r.x));
-        }
-
-        return r;
-    }
-
-    if ((group == SDF_WPG_P4) || (group == SDF_WPG_P4M)) {
-        // Quarter-turns about the cell corners (cells are square; the host validates). The per-cell turn count k
-        // satisfies the corner-rotation cocycle, so the pattern is p4 with 4-fold centers on corners and cell centers.
-        int k = (parity.y - parity.x - (2 * parity.x * parity.y)) & 3;
-
-        if ((k & 2) != 0) {
-            r = -r;
-        }
-
-        if ((k & 1) != 0) {
-            r = float2(-r.y, r.x);
-        }
-
-        if ((group == SDF_WPG_P4M) && (r.y > r.x)) {
-            // Mirror across the cell diagonal (through the 4-fold centers): p4m.
-            r = r.yx;
-        }
-
-        return r;
-    }
-
-    if (group == SDF_WPG_PM) {
-        r.x = abs(r.x);
-
-        return r;
-    }
-
-    if (group == SDF_WPG_PMM) {
-        return abs(r);
-    }
-
-    // Sign-pair groups: each axis flips by (-1)^dot(coef, parity). Own-axis parity makes a boundary mirror, the
-    // orthogonal parity a glide, the summed parities a half-turn; the pairs below are what distinguish the groups.
-    int2 flip = 0;
-
-    switch (group) {
-        case SDF_WPG_P2:  { flip = cellKey; break; }
-        case SDF_WPG_PG:  { flip = int2(parity.y, 0); break; }
-        case SDF_WPG_CM:  { flip = int2(cellKey, 0); break; }
-        case SDF_WPG_PMG: { flip = int2(cellKey, parity.y); break; }
-        case SDF_WPG_PGG: { flip = parity.yx; break; }
-        case SDF_WPG_CMM: { flip = parity; break; }
-        default: { break; }
-    }
-
-    float2 folded = select(flip != 0, -r, r);
-
-    if ((group == SDF_WPG_CMM) && (folded.y < 0.0)) {
-        // The half-turn about the cell centre must come AFTER the sign pair, not before it. Its image is centrally
-        // symmetric, so cells (1,0) and (0,1) coincide: the lattice becomes CENTERED and BOTH boundary mirrors survive
-        // (orbifold 2*22 = cmm). Applied BEFORE the sign pair, the diag(1,-1) flip swaps the half-planes this fold
-        // selects and one mirror class degenerates into a glide — the pattern is then pmg, a duplicate of SDF_WPG_PMG.
-        // Verified by direct point-group measurement: after = 2-fold + two mirror directions; before = 2-fold + one.
-        folded = -folded;
-    }
-
-    return folded;
-}
 
 #endif

@@ -9,8 +9,10 @@ namespace Puck.SignedDistance;
 // The field's shared primitive and blend formulas: each lowers to the query evaluator's fixed-point method and the
 // kernels' precise function of the same name (sdfX in HLSL, SdfX in C#). A catalogue entry selects one by naming its
 // field here (SdfFieldShapes, SdfFieldBlends); the Roslyn generator reads that field from its own compiled copy of this
-// source, so both readers lower one object. Interval enclosures stay hand-written facets on each entry; the affine
-// enclosure the box walk meets them with is a lowering of these formulas (SdfFormula's affine reader).
+// source, so both readers lower one object. The box walk's interval enclosures are a lowering of these formulas too
+// (SdfFormula's interval reader) wherever an entry declares its box rule Lowered, and the affine enclosure the walk meets
+// them with is another (SdfFormula's affine reader); an entry whose formula reads a node the interval reader has no rule
+// for, or whose lowering would enclose more loosely than a rule of its own, keeps a hand-written facet.
 // Helpers precede the formulas that call them: static fields initialize in textual order.
 internal static partial class SdfFieldFormulas {
     /// <summary>The top of the exponents whose superellipsoid power norm is clamped to its certified band.</summary>
@@ -36,8 +38,28 @@ internal static partial class SdfFieldFormulas {
     private static readonly Scalar Pi = Constant("Pi", "SDF_PI");
     // SdfProgramBuilder.FlareMinScale: the least scale a flare divides by.
     private static readonly Scalar FlareMinScale = Constant("FlareMinScale", "SDF_FLARE_MIN_SCALE");
-    // log2(e), which turns a natural exponent into the base-two one both carriers raise.
+    // log2(e), which turns a natural exponent into the base-two one both carriers raise, and ln 2, which turns a
+    // base-two logarithm into the natural one.
     private static readonly Scalar Log2E = Literal(1.4426950408889634);
+    private static readonly Scalar Ln2 = Literal(0.6931471805599453);
+    // √3/2, the hex lattice's row height per pitch and its mirrors' sine.
+    private static readonly Scalar HalfSqrt3 = Literal(0.8660254037844386);
+    // SDF_LOGSPHERE_MIN_RADIUS: the least radius a log sphere takes the logarithm of, so the origin's stays finite.
+    private static readonly Scalar LogSphereMinRadius = Constant("LogSphereMinRadius", "SDF_LOGSPHERE_MIN_RADIUS");
+    // SdfProgramBuilder.LaneErodeRaggedAmount: how far a lane erosion's noise moves its front.
+    private static readonly Scalar LaneErodeRaggedAmount = Constant("LaneErodeRaggedAmount", "SDF_LANE_ERODE_RAGGED_AMOUNT");
+    // SdfWallpaperFold.MaximumHexCoordinate, the farthest fold-plane coordinate a hex fold reads: the kernels' float sums
+    // overflow past it, and no fixed-point coordinate reaches it.
+    private static readonly Scalar HexCoordinateMax = Constant("FixedQ4816.MaxValue", "SDF_WALLPAPER_HEX_COORDINATE_MAX");
+    // The wallpaper groups a fold's formula tells apart (SdfWallpaperGroup, the kernels' SDF_WPG_*).
+    private static readonly SdfValue<SdfIndex> WallpaperP3 = IndexConstant("((uint)SdfWallpaperGroup.P3)", "SDF_WPG_P3");
+    private static readonly SdfValue<SdfIndex> WallpaperPmm = IndexConstant("((uint)SdfWallpaperGroup.Pmm)", "SDF_WPG_PMM");
+    private static readonly SdfValue<SdfIndex> WallpaperP6m = IndexConstant("((uint)SdfWallpaperGroup.P6M)", "SDF_WPG_P6M");
+    // The hash streams a lane erosion's noise reads (Pcg3dLatticeNoise's, the kernels' SDF_HASH_*): the op carries no
+    // seed lane of its own, so every erosion shares one stream, decorrelated per axis.
+    private static readonly SdfValue<SdfIndex> HashStreamA = IndexConstant("Pcg3dLatticeNoise.HashStreamA", "SDF_HASH_STREAM_A");
+    private static readonly SdfValue<SdfIndex> HashStreamB = IndexConstant("Pcg3dLatticeNoise.HashStreamB", "SDF_HASH_STREAM_B");
+    private static readonly SdfValue<SdfIndex> HashTumble = IndexConstant("Pcg3dLatticeNoise.HashTumble", "SDF_HASH_TUMBLE");
 
     private static readonly SdfFormulaOperand<SdfVector3> Point = new("p", "p");
     private static readonly SdfFormulaOperand<SdfVector3> Data0Xyz = new("Vector(instruction)", "data0.xyz");
@@ -76,9 +98,13 @@ internal static partial class SdfFieldFormulas {
     private static readonly SdfFormulaOperand<SdfScalar> PolarMirror = new("PolarMirror(instruction)", "((float)SDF_INSTRUCTION_BLEND(instructionHeader))");
     // A GaussianPush's displacement: Data0.w, Data1.w, and the float whose bits its Shape lane holds.
     private static readonly SdfFormulaOperand<SdfVector3> GaussianPushVector = new("GaussianPush(instruction)", "float3(data0.w, data1.w, asfloat(SDF_INSTRUCTION_SHAPE(instructionHeader)))");
-    // The lane a morph pop reads. The fixed-point reader walks static fields, where no dynamic slot is selected and
-    // every lane reads zero, as the kernels' sdfFieldLane reads it there.
-    private static readonly SdfFormulaOperand<SdfScalar> MorphLane = new("FixedQ4816.Zero", "sdfFieldLane(currentSlot, (uint)data0.x)");
+    // The dynamic slot's lane a morph pop or a lane erosion reads, which its Data0.x names. The fixed-point reader walks
+    // static fields, where no dynamic slot is selected and every lane reads zero, as the kernels' sdfFieldLane reads it there.
+    private static readonly SdfFormulaOperand<SdfScalar> SlotLane = new("FixedQ4816.Zero", "sdfFieldLane(currentSlot, (uint)data0.x)");
+    // The two axes of the plane a WallpaperFold's Blend lane names, as a RotatePlane's Shape lane names its own (PlaneU,
+    // PlaneV).
+    private static readonly SdfFormulaOperand<SdfIndex> FoldPlaneU = new("WallpaperU(instruction)", "sdfPlaneU(SDF_INSTRUCTION_BLEND(instructionHeader))");
+    private static readonly SdfFormulaOperand<SdfIndex> FoldPlaneV = new("WallpaperV(instruction)", "sdfPlaneV(SDF_INSTRUCTION_BLEND(instructionHeader))");
     // A sweep's curve and radius profile, from the side table its Data0.x names (SdfShapeType.Sweep): the evaluator's
     // compiled curve and the kernels' program words (field/sdf-shapes.hlsli's sdfSweepA and the rest).
     private static readonly SdfFormulaOperand<SdfVector3> SweepA = new("SweepA(instruction)", "sdfSweepA(data0)");
@@ -120,9 +146,17 @@ internal static partial class SdfFieldFormulas {
     private static Scalar Ellipse2D(Vector2 point, Scalar semiX, Scalar semiY) => Scalar.Of(SdfFormulaOp.Ellipse2D, point, semiX, semiY);
     private static Scalar Select(Condition condition, Scalar whenTrue, Scalar whenFalse) => Scalar.Of(SdfFormulaOp.Select, condition, whenTrue, whenFalse);
     private static Condition Equal(Scalar a, Scalar b) => Condition.Of(SdfFormulaOp.Equal, a, b);
+    private static Condition Equal(SdfValue<SdfIndex> a, SdfValue<SdfIndex> b) => Condition.Of(SdfFormulaOp.Equal, a, b);
     private static Scalar Floor(Scalar value) => Scalar.Of(SdfFormulaOp.Floor, value);
-    private static Scalar Smoothstep(Scalar edge0, Scalar edge1, Scalar value) => Scalar.Of(SdfFormulaOp.Smoothstep, edge0, edge1, value);
     private static Scalar Round(Scalar value) => Scalar.Of(SdfFormulaOp.Round, value);
+    private static Scalar Log2(Scalar value) => Scalar.Of(SdfFormulaOp.Log2, value);
+    private static Scalar ValueNoise3(Vector3 q, SdfValue<SdfIndex> seedX, SdfValue<SdfIndex> seedY, SdfValue<SdfIndex> seedZ) =>
+        Scalar.Of(SdfFormulaOp.ValueNoise3, q, seedX, seedY, seedZ);
+    private static Vector3 CellJitterOffset(Vector3 cell, SdfValue<SdfIndex> seed, SdfValue<SdfIndex> flavor, Scalar amount) =>
+        Vector3.Of(SdfFormulaOp.CellJitterOffset, cell, seed, flavor, amount);
+    private static SdfValue<SdfRotation> CellJitterTumble(Vector3 cell, SdfValue<SdfIndex> seed, Scalar tumble) =>
+        SdfValue<SdfRotation>.Of(SdfFormulaOp.CellJitterTumble, cell, seed, tumble);
+    private static Scalar Smoothstep(Scalar edge0, Scalar edge1, Scalar value) => Scalar.Of(SdfFormulaOp.Smoothstep, edge0, edge1, value);
     private static Vector3 Round(Vector3 value) => Vector3.Of(SdfFormulaOp.Round, value);
     private static Vector3 Clamp(Vector3 value, Vector3 low, Vector3 high) => Vector3.Of(SdfFormulaOp.Clamp, value, low, high);
     private static Vector3 Multiply(Vector3 a, Vector3 b) => Vector3.Of(SdfFormulaOp.MultiplyComponents, a, b);
@@ -723,7 +757,7 @@ internal static partial class SdfFieldFormulas {
     internal static readonly SdfFormula<SdfCondition> AlwaysWins = Winner("sdfAlwaysWins", static (_, _, _) => Equal(One, One));
     // A morph pop's weight: its lane's place between the two bounds.
     internal static readonly SdfFormula<SdfScalar> MorphWeight = Helper("sdfMorphWeight", static f => {
-        var lane = f.Input("lane", MorphLane);
+        var lane = f.Input("lane", SlotLane);
         var from = f.Input("from", Data0Y);
         var to = f.Input("to", Data0Z);
         f.Return(Clamp((lane - from) / (to - from), Zero, One));
@@ -983,6 +1017,19 @@ internal static partial class SdfFieldFormulas {
         var across = f.Bind("across", Select((f.Input("mirror", PolarMirror) < Half) & ((turn - Round(turn)) < Zero), -X(folded), X(folded)));
         return WithComponent(WithComponent(p, u, Y(folded)), v, across);
     });
+    // A polar repeat's sector, which strides its material (the fold's material key): the fold's turn holds the chamber
+    // turn t and the determinant s as t + s/4, and a point at angle β from u ends at s·β + t·π/count, so it lies in sector
+    // −s·t/2, wrapped into [0, count). t is even and the quotient's fraction at least 1/count, so every step is exact.
+    internal static readonly SdfFormula<SdfScalar> RepeatPolarKey = Helper("sdfRepeatPolarKey", static f => {
+        var p = f.Input("p", Point);
+        var u = f.Input("u", PolarU);
+        var v = f.Input("v", PolarV);
+        var count = f.Input("count", Data0Z);
+        var turn = f.Bind("turn", Z(PolarDihedralFold.Call(Vec2(Component(p, v), Component(p, u)), count)));
+        var steps = f.Bind("steps", Round(turn));
+        var sector = f.Bind("sector", Select(turn > steps, -steps, steps) * Half);
+        f.Return(sector - (count * Floor(sector / count)));
+    });
     // A twist or bend (SdfOp.RotatePlane): the plane (u, v) turned into the domain by the angle rate·(p_driver - offset),
     // (u, v) to (c·u + s·v, c·v - s·u).
     internal static readonly SdfFormula<SdfVector3> RotatePlanePoint = PointMap("sdfRotatePlanePoint", static (f, p) => {
@@ -1030,6 +1077,216 @@ internal static partial class SdfFieldFormulas {
         var offset = f.Bind("offset", Divide(p - f.Input("centre", Data0Xyz), f.Input("radii", Data1Xyz)));
         return p - Scale(f.Input("push", GaussianPushVector), Exp2(-(Dot(offset, offset) * Log2E)));
     });
+
+    // === The render reading's folds and the lane erosion ==============================================================
+    // Render-only ops (SdfFieldReading.Render): the renderer draws them and no contact field reads them, so none has a
+    // wide form (RenderOnly). A fold that strides materials writes the stride at each reader's walk, its own channel
+    // (mapCore's parityMaterialDelta), from the cell its key formula names, read at the point before the fold.
+
+    // A whole number's parity, 0 or 1. Exact on both readers for every index the lattice holds: a float at or past 2²⁴ is
+    // even, the parity the kernels read there.
+    private static readonly SdfFormula<SdfScalar> WallpaperParity = Helper("sdfWallpaperParity", static f => {
+        var index = f.ParameterOf<SdfScalar>("index");
+        f.Return(index - (Two * Floor(index * Half)));
+    });
+    // The square lattice's cell: the nearest lattice point's index on each axis, clamped to the fold's whole-number limit.
+    private static readonly SdfFormula<SdfVector2> WallpaperSquareIndex = Helper<SdfVector2>("sdfWallpaperSquareIndex", static f => {
+        var q = f.ParameterOf<SdfVector2>("q");
+        var inverseCell = f.ParameterOf<SdfVector2>("inverseCell");
+        var limit = f.ParameterOf<SdfVector2>("limit");
+        f.Return(Vec2(Clamp(Round(X(q) * X(inverseCell)), -X(limit), X(limit)), Clamp(Round(Y(q) * Y(inverseCell)), -Y(limit), Y(limit))));
+    });
+    // The square groups' isometry of a cell about its centre. The rectangle kaleidoscope (PMM) mirrors both axes. The
+    // square one (P4M) turns each cell by the quarter-turns its index's parities key, (y − x − 2xy) mod 4 with x and y the
+    // parities, so the turns compose about the cell corners, then mirrors the turned point across the cell's diagonal.
+    private static readonly SdfFormula<SdfVector2> WallpaperSquareFold = Helper<SdfVector2>("sdfWallpaperSquareFold", static f => {
+        var q = f.ParameterOf<SdfVector2>("q");
+        var group = f.ParameterOf<SdfIndex>("group");
+        var cell = f.ParameterOf<SdfVector2>("cell");
+        var inverseCell = f.ParameterOf<SdfVector2>("inverseCell");
+        var limit = f.ParameterOf<SdfVector2>("limit");
+        var index = f.Bind("index", WallpaperSquareIndex.Call(q, inverseCell, limit));
+        var rx = f.Bind("rx", X(q) - (X(cell) * X(index)));
+        var ry = f.Bind("ry", Y(q) - (Y(cell) * Y(index)));
+        f.ReturnIf(Equal(group, WallpaperPmm), Vec2(Abs(rx), Abs(ry)));
+        var parityX = f.Bind("parityX", WallpaperParity.Call(X(index)));
+        var parityY = f.Bind("parityY", WallpaperParity.Call(Y(index)));
+        // A half-turn where the X index is odd, then a quarter-turn where the two parities differ.
+        var halfTurn = f.Bind("halfTurn", parityX > Half);
+        var quarterTurn = f.Bind("quarterTurn", Abs(parityX - parityY) > Half);
+        var hx = f.Bind("hx", Select(halfTurn, -rx, rx));
+        var hy = f.Bind("hy", Select(halfTurn, -ry, ry));
+        var tx = f.Bind("tx", Select(quarterTurn, -hy, hx));
+        var ty = f.Bind("ty", Select(quarterTurn, hx, hy));
+        var mirrored = f.Bind("mirrored", ty > tx);
+        f.Return(Vec2(Select(mirrored, ty, tx), Select(mirrored, tx, ty)));
+    });
+    // A fold-plane point as the hex lattice reads it: held to SdfWallpaperFold.MaximumHexCoordinate on each axis, past
+    // which the kernels' axial sums leave float's finite range. A clamp leaves no two points farther apart, so the fold
+    // stays continuous; no fixed-point coordinate reaches the bound.
+    private static readonly SdfFormula<SdfVector2> WallpaperHexPoint = Helper<SdfVector2>("sdfWallpaperHexPoint", static f => {
+        var q = f.ParameterOf<SdfVector2>("q");
+        f.Return(Vec2(Clamp(X(q), -HexCoordinateMax, HexCoordinateMax), Clamp(Y(q), -HexCoordinateMax, HexCoordinateMax)));
+    });
+    // The hex lattice's cell: the cube-rounded axial coordinates (a, b) of the nearest lattice point. Each of the three
+    // axial coordinates rounds, and the one that rounded farthest is restored from the other two, so the three sum to zero.
+    private static readonly SdfFormula<SdfVector2> WallpaperHexIndex = Helper<SdfVector2>("sdfWallpaperHexIndex", static f => {
+        var q = f.ParameterOf<SdfVector2>("q");
+        var inversePitch = f.ParameterOf<SdfVector2>("inversePitch");
+        var axialB = f.Bind("axialB", Y(q) * Y(inversePitch));
+        var axialA = f.Bind("axialA", (X(q) * X(inversePitch)) - (Half * axialB));
+        var axialC = f.Bind("axialC", -(axialA + axialB));
+        var roundedA = f.Bind("roundedA", Round(axialA));
+        var roundedB = f.Bind("roundedB", Round(axialB));
+        var roundedC = f.Bind("roundedC", Round(axialC));
+        var errorA = f.Bind("errorA", Abs(roundedA - axialA));
+        var errorB = f.Bind("errorB", Abs(roundedB - axialB));
+        var errorC = f.Bind("errorC", Abs(roundedC - axialC));
+        var restoreA = f.Bind("restoreA", (errorA > errorB) & (errorA > errorC));
+        f.Return(Vec2(
+            Select(restoreA, -(roundedB + roundedC), roundedA),
+            Select(restoreA, roundedB, Select(errorB > errorC, -(roundedA + roundedC), roundedB))
+        ));
+    });
+    // The hex kaleidoscopes' isometry of a cell about its centre, conditional reflections alone, so the fold is
+    // continuous: the mirrors through the hex corners for both (P3M1, P6M), and those through its edge midpoints for P6M.
+    private static readonly SdfFormula<SdfVector2> WallpaperHexFold = Helper<SdfVector2>("sdfWallpaperHexFold", static f => {
+        var q = f.ParameterOf<SdfVector2>("q");
+        var group = f.ParameterOf<SdfIndex>("group");
+        var pitch = f.ParameterOf<SdfScalar>("pitch");
+        var inversePitch = f.ParameterOf<SdfVector2>("inversePitch");
+        var index = f.Bind("index", WallpaperHexIndex.Call(q, inversePitch));
+        var rx = f.Bind("rx", X(q) - ((X(index) + (Half * Y(index))) * pitch));
+        var ry = f.Bind("ry", Y(q) - ((Y(index) * HalfSqrt3) * pitch));
+        var edges = f.Bind("edges", Equal(group, WallpaperP6m));
+        // The horizontal edge mirror and the vertical corner mirror.
+        var y1 = f.Bind("y1", Select(edges & (ry < Zero), -ry, ry));
+        var x1 = f.Bind("x1", Abs(rx));
+        // The 60° edge mirror, then the horizontal one again.
+        var edgeTurn = f.Bind("edgeTurn", edges & (((x1 * -HalfSqrt3) + (y1 * Half)) > Zero));
+        var x2 = f.Bind("x2", Select(edgeTurn, (-(Half * x1)) + (HalfSqrt3 * y1), x1));
+        var y2 = f.Bind("y2", Select(edgeTurn, (HalfSqrt3 * x1) + (Half * y1), y1));
+        var y3 = f.Bind("y3", Select(edges & (y2 < Zero), -y2, y2));
+        // The 30° corner mirror, then the vertical one again.
+        var cornerTurn = f.Bind("cornerTurn", ((x2 * -Half) + (y3 * HalfSqrt3)) < Zero);
+        var x4 = f.Bind("x4", Select(cornerTurn, (Half * x2) + (HalfSqrt3 * y3), x2));
+        var y4 = f.Bind("y4", Select(cornerTurn, (HalfSqrt3 * x2) - (Half * y3), y3));
+        f.Return(Vec2(Abs(x4), y4));
+    });
+    // A hex cell's colour in the lattice's 3-colouring, (a − b) mod 3, which every corner meets once.
+    private static readonly SdfFormula<SdfScalar> WallpaperHexKey = Helper("sdfWallpaperHexKey", static f => {
+        var index = f.ParameterOf<SdfVector2>("index");
+        var difference = f.Bind("difference", X(index) - Y(index));
+        f.Return(difference - (Three * Floor(difference / Three)));
+    });
+    // The fold-plane point folded onto its cell: the hex lattice's fold for the hex groups, the square lattice's otherwise.
+    private static readonly SdfFormula<SdfVector2> WallpaperFoldPlane = Helper<SdfVector2>("sdfWallpaperFoldPlane", static f => {
+        var q = f.ParameterOf<SdfVector2>("q");
+        var group = f.ParameterOf<SdfIndex>("group");
+        var cell = f.ParameterOf<SdfVector2>("cell");
+        var inverseCell = f.ParameterOf<SdfVector2>("inverseCell");
+        var limit = f.ParameterOf<SdfVector2>("limit");
+        f.ReturnIf(group >= WallpaperP3, WallpaperHexFold.Call(WallpaperHexPoint.Call(q), group, X(cell), inverseCell));
+        f.Return(WallpaperSquareFold.Call(q, group, cell, inverseCell, limit));
+    });
+    // A wallpaper fold (SdfOp.WallpaperFold) of the four groups a program folds through, whose every cell wall and in-cell
+    // seam is a mirror (SdfWallpaperFold.IsContinuous: PMM, P4M, P3M1, P6M): the point in the plane its Blend lane names
+    // reduced to its lattice cell and folded by the group's isometry of that cell, every step a reflection, so the field
+    // keeps its distances and its gradient turns with the point. The other groups' folds jump, are refused at program
+    // build, and are stated by SdfWallpaperFold.Fold alone; this formula reads any of them as the lattice's kaleidoscope.
+    internal static readonly SdfFormula<SdfVector3> WallpaperFoldPoint = RenderOnly(PointMap("sdfWallpaperFoldPoint", static (f, p) => {
+        var (u, v, group, cell, inverseCell, limit) = WallpaperLanes(f);
+        // Bound first: the affine reader holds no component at an axis a lane names, so it declines here.
+        var q = f.Bind("q", Vec2(Component(p, u), Component(p, v)));
+        var folded = f.Bind("folded", WallpaperFoldPlane.Call(q, group, cell, inverseCell, limit));
+        return WithComponent(WithComponent(p, u, X(folded)), v, Y(folded));
+    }));
+    // The key a wallpaper fold's material stride multiplies: a square cell's parity, the XOR of its index's parities, or a
+    // hex cell's colour.
+    internal static readonly SdfFormula<SdfScalar> WallpaperFoldKey = RenderOnly(Helper("sdfWallpaperFoldKey", static f => {
+        var p = f.Input("p", Point);
+        var (u, v, group, _, inverseCell, limit) = WallpaperLanes(f);
+        var q = f.Bind("q", Vec2(Component(p, u), Component(p, v)));
+        f.ReturnIf(group >= WallpaperP3, WallpaperHexKey.Call(WallpaperHexIndex.Call(WallpaperHexPoint.Call(q), inverseCell)));
+        var index = f.Bind("index", WallpaperSquareIndex.Call(q, inverseCell, limit));
+        f.Return(Abs(WallpaperParity.Call(X(index)) - WallpaperParity.Call(Y(index))));
+    }));
+
+    // A log sphere's shell (SdfOp.LogSphere): the nearest shell index along log r at density 1/w, the radius floored so
+    // the origin's logarithm stays finite.
+    private static readonly SdfFormula<SdfScalar> LogSphereShell = Helper("sdfLogSphereShell", static f => {
+        var radius = f.ParameterOf<SdfScalar>("radius");
+        var density = f.ParameterOf<SdfScalar>("density");
+        f.Return(Round((Log2(Max(radius, LogSphereMinRadius)) * Ln2) * density));
+    });
+    // A shell's Cartesian scale, e^(shell·w), the factor its fold shrinks space by.
+    private static readonly SdfFormula<SdfScalar> LogSphereScale = Helper("sdfLogSphereScale", static f => {
+        var shell = f.ParameterOf<SdfScalar>("shell");
+        var logCell = f.ParameterOf<SdfScalar>("logCell");
+        f.Return(Exp2((shell * logCell) * Log2E));
+    });
+    // A log-spherical fold: every shell scaled onto the prototype shell, then spun about Z by the shell's twist. Within a
+    // shell the fold is a similarity, so the shell is constant there and the dual readers read the radius detached; the
+    // scale's correction rides the distance factor (LogSphereDistance).
+    internal static readonly SdfFormula<SdfVector3> LogSpherePoint = RenderOnly(PointMap("sdfLogSpherePoint", static (f, p) => {
+        var logCell = f.Input("logCell", Data0X);
+        var twist = f.Input("twist", Data0Y);
+        var density = f.Input("density", Data0Z);
+        var shell = f.Bind("shell", LogSphereShell.Call(Detach(Length(p)), density));
+        var folded = f.Bind("folded", Divide(p, LogSphereScale.Call(shell, logCell)));
+        var spin = f.Bind("spin", SinCos(shell * twist));
+        var s = X(spin);
+        var c = Y(spin);
+        return Vec3((c * X(folded)) - (s * Y(folded)), (s * X(folded)) + (c * Y(folded)), Z(folded));
+    }));
+    // The factor a log sphere's shapes read their distances through: its shell's scale, which undoes the shrink, read at
+    // the point before the fold.
+    internal static readonly SdfFormula<SdfScalar> LogSphereDistance = RenderOnly(Helper("sdfLogSphereDistance", static f => {
+        var distanceScale = f.Input("distanceScale", DistanceScale);
+        var p = f.Input("p", Point);
+        var logCell = f.Input("logCell", Data0X);
+        var density = f.Input("density", Data0Z);
+        f.Return(distanceScale * LogSphereScale.Call(LogSphereShell.Call(Length(p), density), logCell));
+    }));
+
+    // A cell jitter (SdfOp.CellJitter): the Repeat fold, then the cell's hashed displacement in the Blend lane's noise
+    // flavour and, where the tumble is positive, its hashed turn. Both are isometries constant within the cell, so the
+    // point's Jacobian is the fold's, turned with the tumble.
+    internal static readonly SdfFormula<SdfVector3> CellJitterPoint = RenderOnly(PointMap("sdfCellJitterPoint", static (f, p) => {
+        var spacing = f.Input("spacing", Data0Xyz);
+        var inverseSpacing = f.Input("inverseSpacing", Data1Xyz);
+        var amount = f.Input("amount", Data0W);
+        var tumble = f.Input("tumble", Data1W);
+        var seed = f.Input("seed", ShapeLane);
+        var flavor = f.Input("flavor", BlendLane);
+        var cell = f.Bind("cell", RepeatCell.Call(p, inverseSpacing));
+        var jittered = f.Bind("jittered", RepeatResidual.Call(p, spacing, cell) - CellJitterOffset(cell, seed, flavor, amount));
+        f.ReturnIf(tumble <= Zero, jittered);
+        return RotateInverse(jittered, CellJitterTumble(cell, seed, tumble));
+    }));
+
+    // A lane erosion's fraction (SdfOp.LaneErode): the lane's place between its two bounds, held to [0, 1].
+    private static readonly SdfFormula<SdfScalar> LaneErodeFraction = Helper("sdfLaneErodeFraction", static f => {
+        var lane = f.ParameterOf<SdfScalar>("lane");
+        var from = f.ParameterOf<SdfScalar>("from");
+        var to = f.ParameterOf<SdfScalar>("to");
+        f.Return(Clamp((lane - from) / (to - from), Zero, One));
+    });
+    // Whether a lane erosion skips the shape after it: its fraction has reached one.
+    internal static readonly SdfFormula<SdfCondition> LaneErodeSkips = RenderOnly(Helper<SdfCondition>("sdfLaneErodeSkips", static f =>
+        f.Return(LaneErodeFraction.Call(f.Input("lane", SlotLane), f.Input("from", Data0Y), f.Input("to", Data0Z)) >= One)));
+    // The erosion the shape after a lane erosion takes, in world units: its fraction moved by the value noise at its point
+    // (a ragged front, the noise's share largest mid-window and zero at either end), held to [0, 1], times the shape's
+    // reach; zero where the shape is skipped.
+    internal static readonly SdfFormula<SdfScalar> LaneErodeAmount = RenderOnly(Helper("sdfLaneErodeAmount", static f => {
+        var p = f.Input("p", Point);
+        var t = f.Bind("t", LaneErodeFraction.Call(f.Input("lane", SlotLane), f.Input("from", Data0Y), f.Input("to", Data0Z)));
+        var frequency = f.Input("frequency", Data0W);
+        var reach = f.Input("reach", Data1X);
+        f.ReturnIf(t >= One, Zero);
+        var front = f.Bind("front", Half + (Half * ValueNoise3(Scale(p, frequency), HashStreamA, HashStreamB, HashTumble)));
+        f.Return(Clamp(t + (((front - Half) * LaneErodeRaggedAmount) * ((Four * t) * (One - t))), Zero, One) * reach);
+    }));
 
     internal static readonly SdfFormula<SdfScalar> OnionField = FieldEdit("sdfOnionField", static (f, distance) => Abs(distance) - f.Input("thickness", Data0X));
     internal static readonly SdfFormula<SdfScalar> DilateField = FieldEdit("sdfDilateField", static (f, distance) => distance - f.Input("amount", Data0X));
@@ -1093,6 +1350,22 @@ internal static partial class SdfFieldFormulas {
         f.Return(edit(f, f.Input("distance", Distance))));
     private static SdfFormula<SdfCondition> Winner(string name, Func<Scalar, Scalar, SdfFormula<SdfCondition>, Condition> wins) => Helper<SdfCondition>(name, f =>
         f.Return(wins(f.Input("current", Current), f.Input("candidate", Candidate), f)));
+    // A render-only op's formula, which the wide reader does not lower (SdfFormula.Widens).
+    private static SdfFormula<T> RenderOnly<T>(SdfFormula<T> formula) where T : struct, ISdfFormulaType {
+        formula.MarkRenderOnly();
+        return formula;
+    }
+    // A wallpaper fold's lanes (SdfOp.WallpaperFold), declared in this order: the two axes of the plane its Blend lane
+    // names, its group (the Shape lane), its cell (Data0.xy), the cell's exact reciprocals (Data0.zw) and its whole-number
+    // limit (Data1.xy).
+    private static (SdfValue<SdfIndex> U, SdfValue<SdfIndex> V, SdfValue<SdfIndex> Group, Vector2 Cell, Vector2 InverseCell, Vector2 Limit) WallpaperLanes(SdfFormula f) => (
+        f.Input("u", FoldPlaneU),
+        f.Input("v", FoldPlaneV),
+        f.Input("group", ShapeLane),
+        Vec2(f.Input("cellX", Data0X), f.Input("cellY", Data0Y)),
+        Vec2(f.Input("inverseCellX", Data0Z), f.Input("inverseCellY", Data0W)),
+        Vec2(f.Input("limitX", Data1X), f.Input("limitY", Data1Y))
+    );
 
     // A 2D profile lifted to a solid, the family's one lift (data1.y > 0.5 extrudes along Z to ±liftAmount, else
     // revolves around Y at radial offset liftAmount). The profile parameters arrive inset by the edge-rounding radius

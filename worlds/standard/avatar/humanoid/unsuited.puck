@@ -1,27 +1,6 @@
-// The humanoid's unsuited form: the 1.68 m figure of the concept pack's off-suit turnaround (sheet 04), a grounded,
-// athletic working woman in a charcoal undersuit with full sleeves, straight-cut work trousers, soft knee and elbow
-// pads, a contact harness, lavender shoulder patches and flat ankle boots, the hands bare. The head is the one a power
-// suit's wearer shows (head.puck's `humanoidHead`, a little smaller here), so one head model serves every form.
-//
-// A library: `humanoidUnsuitedCreation` writes the form's creation into the document of the world that wears it, beside
-// `humanoidRig()` (rig.puck), which holds the curves, followers and blink its rig reads; humanoid.puck's
-// `humanoidCreations` writes both for a character, and the player module wears the creation through a look when the
-// body's suit register is 0. Every coordinate is in the creation frame (+Y up, -Z the front, +X the right), with the
-// soles at Y = 0. A template's `side` is 1 for the left and -1 for the right: it mirrors X, the Y and Z of a rotation's
-// vector part, and the sign of a swing about a sideways-tilting axis.
-//
-// The form rides the power suit's drivers and dynamics; its stride curve (`unsuited-stride`) is its own, scaled to its
-// 0.85 m hip. While `holdingHandheld` holds 1 for its body, the `hold` driver bends the arms in front of the chest and
-// the `hold` frame seats the handheld (75 x 133 x 27.5 mm) in the hands. The mantle plays the suits' keyed pull-up (the
-// standard rig's mantle curves) at the form's own joints, and the menu rides a worn screen on each forearm, a slim one
-// for a bare arm (`unsuitedWristMount`).
-//
-// Holding a face it cannot stand on (a wall slide, a climb) plays the `cling` pose: the form faces the wall, one hand
-// high on it and the other lower, the knees up and the boots flat against it.
-//
-// The skin, hair and eyes are the appearance's named colours (appearance.puck), and the clothes and trim the outfit's
-// (`unsuitedOutfitColours`): one home for each, which the palette's slots and paints read, and which an attachment can
-// recolour.
+// Unsuited humanoid form (`humanoidUnsuitedCreation`): 1.68 m grounded figure wearing charcoal workwear, harness,
+// boots, shoulder patches, shared `humanoidHead`, forearm worn screens, and handheld mount. Shares drivers/dynamics with the
+// suit rig (+Y up, -Z front, +X right, soles at Y = 0; `side` = 1 left, -1 right).
 
 import "head"
 import "appearance"
@@ -109,8 +88,7 @@ function shinGroup(side) = (side == 1) ? 46 : 47
 
 // The clothes and trim, each a named colour of the creation, so an attachment redefines any of them. The palette slots
 // and paints below write them `@name`, as they write the appearance's (`@skin` and so on); the handheld's stay literal.
-// Authored darker than the sheet reads: the studio's light lifts a charcoal about half again, as it lifts the suit's
-// lavender #744080 to the owner's dusty #B186B6.
+// Authored slightly darker than target albedo because studio lighting lifts charcoal and muted lavender #744080 -> #B186B6.
 let unsuitedOutfitColours = [
   { name: "cloth", color: "#1C1D21" } // the undersuit, its sleeves and the work trousers
   { name: "clothDeep", color: "#151519" } // the knee pads' straps
@@ -709,8 +687,7 @@ template humanoidUnsuitedCreation(id, appearance, moves, companions) {
               }
             ]
           }
-          // The Humble Gaming Brick's shell: the same atomic-orange acrylic glass as the prior-art debug world's device
-          // (experimental/debug-world/devices.puck), so the board, cells and cartridge read through a saturated orange.
+          // The Humble Gaming Brick's shell: translucent atomic-orange acrylic over the internal board, cells, and cartridge.
           { color: "#FF4F10", roughness: 0.06, glass { depth: 0.009, ior: 1.49 } }
           // The sleeves, the lavender patch over each shoulder's cap.
           {
@@ -1163,9 +1140,8 @@ template humanoidUnsuitedCreation(id, appearance, moves, companions) {
           }
         }
 
-        // The screen's picture on the lens, the device's own glass: 160 by 144 pixels at 0.275 mm, 44 by 39.6 mm, its
-        // face 1 mm proud of the lens. A screen row whose `carry` names this box shows its live game here while the
-        // brick is held (as the prior-art debug world's devices.puck did).
+        // Screen picture surface on the handheld lens: 160x144 pixels (44 x 39.6 mm), 1 mm proud of the lens, targeted by
+        // `screens[*].carry` while the handheld is held.
         shape Box "brickPicture" {
           id: 257
           parent: "handheld"

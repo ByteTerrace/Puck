@@ -43,5 +43,10 @@ internal sealed class WorldGrain(WorldSiloHost host) : Grain, IWorldGrain {
         identity: Identity()
     );
     /// <inheritdoc/>
-    public Task<WorldGrainStatus?> StatusAsync() => Task.FromResult(result: host.TryDescribeRow(worldId: Identity().World.Value));
+    /// <remarks>The grain runs on the Orleans scheduler, never the tick thread, so the read crosses the host's
+    /// mailbox.</remarks>
+    public Task<WorldGrainStatus?> StatusAsync() => host.DescribeRowAsync(
+        ct: CancellationToken.None,
+        worldId: Identity().World.Value
+    );
 }

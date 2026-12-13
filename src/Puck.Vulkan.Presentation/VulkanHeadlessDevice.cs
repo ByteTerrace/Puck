@@ -131,8 +131,12 @@ public sealed class VulkanHeadlessDevice : IVulkanDeviceContext, IGpuDeviceConte
         }
 
         m_disposed = true;
+        // The teardown drain (GpuTeardown): a device neither drained nor proven lost by its deadline is kept, with every
+        // object owners retired to it, until the process exits, since its queued work may still read them.
+        if (GpuTeardown.Drain(device: this) == GpuTeardownOutcome.Kept) {
+            return;
+        }
         try {
-            LogicalDevice.TryWaitIdle();
             Services.Retirement.Drain();
         } finally {
             TearDown(device: LogicalDevice, instance: Instance, provider: m_provider);

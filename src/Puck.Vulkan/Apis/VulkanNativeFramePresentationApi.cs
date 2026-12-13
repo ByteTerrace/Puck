@@ -259,6 +259,7 @@ public unsafe sealed class VulkanNativeFramePresentationApi : IVulkanFramePresen
         return (device.WaitForPresentKhr is not null);
     }
     /// <inheritdoc/>
+    [WaitBinding]
     public VkResult WaitForPresent(VulkanDeviceCommands device, nint swapchainHandle, ulong presentId, ulong timeoutNanoseconds) {
         var waitForPresent = device.WaitForPresentKhr;
 

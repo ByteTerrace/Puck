@@ -1,4 +1,5 @@
 using System.Runtime.Versioning;
+using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
 using Puck.Abstractions.Windowing;
 using Puck.DirectX.Interop;
@@ -57,9 +58,14 @@ public sealed class DirectXSurfacePresenter : ISurfacePresenter, IPresentSurface
         );
     }
     /// <inheritdoc/>
+    /// <remarks>The device's queued presents may read the swap chain and the encode, so the release follows a teardown
+    /// drain (<see cref="GpuTeardown"/>): a device drained or proven lost lets them go; one neither by the teardown's
+    /// deadline keeps the compositor with the device until the process exits.</remarks>
     public void Deactivate() {
-        if (m_deviceContext.IsInitialized) {
-            m_deviceContext.WaitIdle();
+        if (m_deviceContext.IsInitialized && (GpuTeardown.Drain(device: m_deviceContext) == GpuTeardownOutcome.Kept)) {
+            GpuTeardown.Keep(closure: m_compositor, owner: "the Direct3D 12 swap chain and its encode");
+
+            return;
         }
 
         m_capture.Release();

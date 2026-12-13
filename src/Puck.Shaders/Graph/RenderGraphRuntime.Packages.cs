@@ -124,8 +124,12 @@ public sealed partial class RenderGraphRuntime {
     }
     // Collects the ordinals of read instances whose packages saw nothing change since their latest completed render.
     // Iterates only m_readOrder (already sorted in render order by PrepareReaders) so unread instances cost nothing,
-    // checks inputs in O(1) by ordinal, and asks each distinct package factory once per instance instead of per pass.
+    // checks inputs in O(1) by ordinal, and asks each distinct package factory once per instance instead of per pass. A
+    // factory's answer may capture and prepare what the instance reads, which counts as the freshness check's
+    // (HostPrepareCause.Freshness).
     private ReadOnlySpan<int> CollectUnchanged(in RenderGraphFrame frame, in FrameContext context, int captured) {
+        using var cause = HostFrameWork.Attribute(cause: HostPrepareCause.Freshness);
+
         m_unchangedIndices.Clear();
 
         for (var position = 0; (position < m_readOrder.Count); position++) {
@@ -300,6 +304,8 @@ public sealed partial class RenderGraphRuntime {
     private void PackagesPrepareRenders(IReadOnlyList<int> renders, bool holdingConvergence, in FrameContext context) {
         var began = System.Diagnostics.Stopwatch.GetTimestamp();
         var packages = m_packages.Factories;
+        // What a factory captures and prepares here is a scheduled render's (HostPrepareCause.Scheduled).
+        using var cause = HostFrameWork.Attribute(cause: HostPrepareCause.Scheduled);
 
         // Each factory hears of all its scheduled instances first (IRenderGraphPackageFactory.RendersScheduled), so it
         // can do their shared work side by side; the per-render preparation below then finds that work done.

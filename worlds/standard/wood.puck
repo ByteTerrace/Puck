@@ -1,20 +1,6 @@
-// Wood: the materials of living bark and of worked timber, a library of shade programs and the palette rows that use
-// them. Each reads the hit in the draw's own frame (`surface.objectPosition`), so every copy of a creation carries the
-// same bark and grain, and each lays its pattern in a grain frame of its own: the direction the wood's fibres run (up a
-// trunk, along a limb, along a board), whatever way the surface faces.
-//
-// Bark is form before colour. An old broadleaf's bark is long ridges split by furrows that wander, part and rejoin up
-// the stem, the ridges' faces checked across, crusted pale where they weather and greened by moss and lichen where water
-// stands. So `barkFace` draws the furrows where a lattice noise stretched along the grain crosses zero (so they split
-// and rejoin rather than closing into cells), and `barkSurface`'s relief raises the ridges and sinks the furrows in the
-// shading normal from that same pattern, so they light and shadow as relief rather than reading as a stain. A furrow is
-// a channel (`furrow`, a fraction of a ridge's width, flat at its floor) and a ridge's face is flat with a steep edge: a
-// ramp across the whole ridge lights each one as a dome and reads as scales, and a hairline furrow reads as cracked
-// paving.
-//
-// Timber is grain, then use. `timberFace` draws the long streaks and growth rings a sawn board shows along its length,
-// then the wear a walkway gets: scuffed, paler and duller treads where feet go (on the faces that look up, along a path
-// when one is named), softened edges rubbed pale, grime in the joints, and a handrail's polish where hands go.
+// Wood material library: shade programs and palette helpers for living bark (`barkFace`, `barkSurface`) and worked timber
+// (`timberFace`). Samples `surface.objectPosition` in a configurable grain frame (+X fibre direction, optional spiral twist)
+// so planks show growth rings and foot/hand wear while tree bark renders furrowed relief shadows.
 
 import "shading"
 

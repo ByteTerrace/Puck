@@ -37,10 +37,12 @@ public interface IVulkanFrameSynchronizationApi {
     /// <param name="fenceHandle">The native <c>VkFence</c> handle to reset.</param>
     /// <returns>A <see cref="VkResult"/> indicating whether the fence was reset successfully.</returns>
     VkResult ResetFence(VulkanDeviceCommands device, nint fenceHandle);
-    /// <summary>Waits for a fence to become signaled, or until the timeout elapses.</summary>
+    /// <summary>Waits for a fence to become signaled, or until the timeout elapses: the binding of <c>vkWaitForFences</c>,
+    /// which only the wait door's slices call with a timeout other than zero (<see cref="Interop.VulkanFenceWait"/>).</summary>
     /// <param name="device">The command table of the logical device that owns the fence.</param>
     /// <param name="fenceHandle">The native <c>VkFence</c> handle to wait on.</param>
     /// <param name="timeout">The maximum time to wait, in nanoseconds.</param>
     /// <returns><see cref="VkResult.Success"/> if the fence became signaled, <see cref="VkResult.Timeout"/> if the timeout elapsed first, or an error code.</returns>
+    [WaitBinding]
     VkResult WaitForFence(VulkanDeviceCommands device, nint fenceHandle, ulong timeout);
 }

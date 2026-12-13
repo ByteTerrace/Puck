@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
 using Puck.Abstractions.Counting;
-using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
 using Puck.Abstractions.Waiting;
 using Puck.Hosting;
@@ -66,11 +65,14 @@ public sealed class HostFrameTimeline {
     private readonly long[] m_produceBlocked = new long[Capacity];
     // Every fence wait outside the pacer's wait (HostFrameSample.Blocked), which an iteration's work leaves out.
     private readonly long[] m_blocked = new long[Capacity];
-    // Where the iteration's longest fence wait of 20 ms or more blocked (GpuFenceBlocking.TakeLongest), or null.
+    // Where the iteration's longest device wait of 20 ms or more blocked (HostWaits.TakeLongestDeviceWait), or null.
     private readonly string?[] m_fenceSites = new string?[Capacity];
     // The memory service's parts each iteration's start ran (NoteMemoryService), in the timeline's ticks.
     private readonly DeviceMemoryService[] m_memory = new DeviceMemoryService[Capacity];
     private readonly HostFrameWorkTimes[] m_workParts = new HostFrameWorkTimes[Capacity];
+    // The residency captures and preparations each iteration's produce ran, by cause (HostFrameWork.Captures, Prepares).
+    private readonly HostPrepareCounts[] m_captures = new HostPrepareCounts[Capacity];
+    private readonly HostPrepareCounts[] m_prepares = new HostPrepareCounts[Capacity];
     private readonly long[] m_open = new long[PhaseCount];
     private readonly long[] m_tickCosts = new long[Capacity];
     private readonly long[] m_controlGaps = new long[Capacity];
@@ -91,6 +93,13 @@ public sealed class HostFrameTimeline {
     private long m_allocatedStart;
     private long m_threadAllocatedStart;
     private long m_blockedAtMark;
+    // The thread's allocated bytes at the last mark, and what the open phase spent inside the render root's calls
+    // (Produce): this clock's ticks, the fence waits' stopwatch ticks and the bytes. The produce phase's mark charges the
+    // rest of the phase to the host's own part (HostFrameWorkPart.Host).
+    private long m_allocatedAtMark;
+    private long m_openRootTicks;
+    private long m_openRootBlocked;
+    private long m_openRootBytes;
     private long m_openProduceBlocked;
     private long m_openBlocked;
     private DeviceMemoryService m_openMemory;
@@ -138,9 +147,24 @@ public sealed class HostFrameTimeline {
     public HostFrameRecording? Recording => m_recording;
     internal HostFrameWork FrameWork { get; } = new();
 
+    // The render root's frame, measured as the frame's own part (HostFrameWorkPart.Frame) beneath which every named part
+    // of produce takes its share; the call's span, device waits and bytes are kept so the produce phase's mark charges what
+    // the host did around it to HostFrameWorkPart.Host.
     internal RootFrame Produce(IRenderRoot root, in FrameContext context) {
-        using var binding = FrameWork.Bind();
-        return root.ProduceFrame(context: in context);
+        var entered = Time.GetTimestamp();
+        var blocked = HostWaits.DeviceBlocked;
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
+
+        try {
+            using var binding = FrameWork.Bind();
+            using var frame = HostFrameWork.Measure(part: HostFrameWorkPart.Frame);
+
+            return root.ProduceFrame(context: in context);
+        } finally {
+            m_openRootTicks += (Time.GetTimestamp() - entered);
+            m_openRootBlocked += (HostWaits.DeviceBlocked - blocked);
+            m_openRootBytes += (GC.GetAllocatedBytesForCurrentThread() - allocated);
+        }
     }
 
     /// <summary>Registers interval and work readings over this timeline's closed iterations. Both the latest value
@@ -210,9 +234,11 @@ public sealed class HostFrameTimeline {
             m_threadAllocated[slot] = (threadAllocated - m_threadAllocatedStart);
             m_produceBlocked[slot] = m_openProduceBlocked;
             m_blocked[slot] = m_openBlocked;
-            m_fenceSites[slot] = GpuFenceBlocking.TakeLongest().Site;
+            m_fenceSites[slot] = HostWaits.TakeLongestDeviceWait().Site;
             m_memory[slot] = m_openMemory;
             m_workParts[slot] = FrameWork.Times;
+            m_captures[slot] = FrameWork.Captures;
+            m_prepares[slot] = FrameWork.Prepares;
             m_steps[slot] = m_openSteps;
             m_late[slot] = m_openLate;
             m_serviced[slot] = (HostWaits.ServicedTicks - m_servicedStart);
@@ -239,6 +265,8 @@ public sealed class HostFrameTimeline {
                 Parts = m_workParts[slot],
                 PartBytes = FrameWork.Bytes,
                 ScheduledRenders = FrameWork.ScheduledRenders,
+                Captures = m_captures[slot],
+                Prepares = m_prepares[slot],
                 Simulate = m_open[((int)HostFramePhase.Simulate)],
                 Steps = m_openSteps,
                 ThreadAllocated = m_threadAllocated[slot],
@@ -266,6 +294,10 @@ public sealed class HostFrameTimeline {
         m_openBesideStep = false;
         m_openProduceBlocked = 0L;
         m_openBlocked = 0L;
+        m_openRootTicks = 0L;
+        m_openRootBlocked = 0L;
+        m_openRootBytes = 0L;
+        m_allocatedAtMark = threadAllocated;
         m_openMemory = default;
         m_iterationStart = now;
         m_phaseStart = now;
@@ -275,29 +307,47 @@ public sealed class HostFrameTimeline {
         m_gen2 = gen2;
         m_allocatedStart = allocated;
         m_threadAllocatedStart = threadAllocated;
-        m_blockedAtMark = GpuFenceBlocking.Blocked;
-        _ = GpuFenceBlocking.TakeLongest();
+        m_blockedAtMark = HostWaits.DeviceBlocked;
+        _ = HostWaits.TakeLongestDeviceWait();
         m_servicedStart = HostWaits.ServicedTicks;
     }
     /// <summary>Charges the time since the previous mark to <paramref name="phase"/>, and the part of it the thread spent
-    /// blocked on submission fences (<see cref="GpuFenceBlocking"/>) to the iteration's blocked time, outside the pacer's
-    /// wait, and to <see cref="HostFramePhase.Produce"/>'s own. Marks run on the thread whose iteration this is.</summary>
+    /// blocked waiting for the device (the wait door's device waits, <see cref="HostWaits.DeviceBlocked"/>: every GPU
+    /// fence wait, the presentation ring's included) to the iteration's blocked time, outside the pacer's wait, and to
+    /// <see cref="HostFramePhase.Produce"/>'s own. A produce phase's share outside the render root's frame (the host's own
+    /// work around it, less its device waits) is charged to <see cref="HostFrameWorkPart.Host"/>, so the produce parts
+    /// sum to the phase less its device waits. Marks run on the thread whose iteration this is.</summary>
     /// <param name="phase">The phase that just ran.</param>
     public void Mark(HostFramePhase phase) {
         var now = Time.GetTimestamp();
-        var blocked = GpuFenceBlocking.Blocked;
+        var blocked = HostWaits.DeviceBlocked;
+        var allocated = GC.GetAllocatedBytesForCurrentThread();
+        var span = (now - m_phaseStart);
 
-        m_open[((int)phase)] += (now - m_phaseStart);
+        m_open[((int)phase)] += span;
         if (phase != HostFramePhase.Wait) {
             var fence = ((long)((blocked - m_blockedAtMark) * ((double)m_frequency / Stopwatch.Frequency)));
 
             m_openBlocked += fence;
             if (phase == HostFramePhase.Produce) {
                 m_openProduceBlocked += fence;
+                ChargeProduceHost(span: span, blocked: (blocked - m_blockedAtMark), allocated: (allocated - m_allocatedAtMark));
             }
         }
         m_phaseStart = now;
         m_blockedAtMark = blocked;
+        m_allocatedAtMark = allocated;
+    }
+    // Charges the produce phase less the render root's calls inside it to the host's own part, in stopwatch ticks as
+    // every part is: the phase's span less the calls' spans, less the fence waits outside the calls, which every part
+    // leaves out; and the bytes the phase allocated outside the calls.
+    private void ChargeProduceHost(long span, long blocked, long allocated) {
+        var outside = ((long)((span - m_openRootTicks) * ((double)Stopwatch.Frequency / m_frequency)));
+
+        FrameWork.Charge(bytes: (allocated - m_openRootBytes), part: HostFrameWorkPart.Host, ticks: (outside - (blocked - m_openRootBlocked)));
+        m_openRootTicks = 0L;
+        m_openRootBlocked = 0L;
+        m_openRootBytes = 0L;
     }
     /// <summary>Records the parts of the process account's memory service the iteration's start ran
     /// (<see cref="DeviceMemoryReadings.Refresh"/>), which <see cref="HostFramePhase.Begin"/> holds beside the presenter's
@@ -435,7 +485,24 @@ public sealed class HostFrameTimeline {
     // its fence waits. Every reading judges an iteration over its budget by this, so a vsync-paced interval a few
     // hundredths past the period is not counted as a slow frame, and a GPU-bound frame's wait is never the CPU's work on
     // any backend.
-    private double WorkOf(int slot) => Milliseconds(ticks: (m_intervals[slot] - m_phases[((slot * PhaseCount) + ((int)HostFramePhase.Wait))] - m_blocked[slot]));
+    private double WorkOf(int slot) => Milliseconds(ticks: WorkTicksOf(slot: slot));
+    private long WorkTicksOf(int slot) => (m_intervals[slot] - m_phases[((slot * PhaseCount) + ((int)HostFramePhase.Wait))] - m_blocked[slot]);
+    // The work of the iteration that closed last (WorkOf) and the steps it collected: what the job pool's cap judges
+    // against the period the iteration was paced to (JobPool.RecordIteration). False before an iteration has closed since
+    // the last reset.
+    internal bool TryReadLastWork(out TimeSpan work, out int steps) {
+        if (m_count == 0L) {
+            work = TimeSpan.Zero;
+            steps = 0;
+            return false;
+        }
+
+        var slot = ((int)((m_count - 1L) % Capacity));
+
+        work = TimeSpan.FromSeconds(value: (Math.Max(val1: 0L, val2: WorkTicksOf(slot: slot)) / ((double)m_frequency)));
+        steps = m_steps[slot];
+        return true;
+    }
     // The milliseconds an iteration's pacer wait spent running the thread's registered services (HostWaits.ServicedTicks),
     // which the wait's phase includes: background GPU work answered and taken inside the wait.
     private double ServicedMilliseconds(int slot) => ((m_serviced[slot] * 1000.0) / Stopwatch.Frequency);
@@ -577,6 +644,7 @@ public sealed class HostFrameTimeline {
         AppendPhases(builder: builder, first: HostFramePhase.Produce, indices: indices, label: "produce", second: null);
         AppendPhases(builder: builder, first: HostFramePhase.Produce, indices: indices, label: "produce-work", second: null, lessBlocked: true);
         AppendProduceParts(builder: builder, indices: indices);
+        AppendCauses(builder: builder, indices: indices);
         AppendTickParts(builder: builder, indices: indices);
         AppendSeries(builder: builder, indices: indices, label: "produce-fence", values: m_produceBlocked);
         // The longest time between two control phases ending in each iteration: the control plane's latency bound.
@@ -635,12 +703,28 @@ public sealed class HostFrameTimeline {
     }
 
     // Appends the named parts of one iteration (HostFrameRecording.AppendNamedParts), produce's and the tick's, so a
-    // slow iteration (a boot's first frames) names its work rather than only its phases; nothing when none did.
+    // slow iteration (a boot's first frames) names its work rather than only its phases, then its produce's captures and
+    // preparations by cause (HostFrameRecording.AppendCauses); nothing for what none did.
     private void AppendSlotParts(StringBuilder builder, int slot) {
         var mark = builder.Length;
 
         builder.Append(value: " parts=(");
         if (HostFrameRecording.AppendNamedParts(builder: builder, parts: in m_workParts[slot], separator: ", ")) {
+            builder.Append(value: ')');
+        } else {
+            builder.Length = mark;
+        }
+        // The captures and preparations its produce ran, by cause, when it ran any.
+        mark = builder.Length;
+        builder.Append(value: " captures=(");
+        if (HostFrameRecording.AppendCauses(builder: builder, counts: in m_captures[slot], separator: ", ")) {
+            builder.Append(value: ')');
+        } else {
+            builder.Length = mark;
+        }
+        mark = builder.Length;
+        builder.Append(value: " prepares=(");
+        if (HostFrameRecording.AppendCauses(builder: builder, counts: in m_prepares[slot], separator: ", ")) {
             builder.Append(value: ')');
         } else {
             builder.Length = mark;
@@ -656,7 +740,41 @@ public sealed class HostFrameTimeline {
         }
         builder.Append("\n  produce-work parts mean [ms]");
         var named = AppendParts(builder: builder, end: HostFrameWorkPart.TickIngress, first: HostFrameWorkPart.Pump, indices: indices, prefix: string.Empty, steppedOnly: false, taken: out var taken);
-        builder.Append(CultureInfo.InvariantCulture, $" other {(total - named) / taken:0.###}");
+        // What no part names, and its share of produce-work: the parts (the root's own frame and the host's share around
+        // it among them) are read against it, fence waits apart (produce-fence).
+        builder.Append(CultureInfo.InvariantCulture, $" other {(total - named) / taken:0.###} ({((total > 0.0) ? (100.0 * (total - named) / total) : 0.0):0.0}% of produce-work)");
+    }
+    // Appends the residency captures and preparations produce ran, by cause, as the mean per iteration over the
+    // iterations read and their totals; "none" when no iteration ran any.
+    private void AppendCauses(StringBuilder builder, long[] indices) {
+        HostPrepareCounts captures = default;
+        HostPrepareCounts prepares = default;
+
+        foreach (var index in indices) {
+            var slot = (int)(index % Capacity);
+
+            for (var cause = 0; (cause < (int)HostPrepareCause.Count); cause++) {
+                captures[cause] += m_captures[slot][cause];
+                prepares[cause] += m_prepares[slot][cause];
+            }
+        }
+        AppendCauseMeans(builder: builder, counts: in captures, iterations: indices.Length, label: "produce captures by cause, per iteration");
+        AppendCauseMeans(builder: builder, counts: in prepares, iterations: indices.Length, label: "produce prepares by cause, per iteration");
+    }
+    private static void AppendCauseMeans(StringBuilder builder, in HostPrepareCounts counts, int iterations, string label) {
+        var total = 0L;
+
+        builder.Append(CultureInfo.InvariantCulture, $"\n  {label}:");
+        for (var cause = 0; (cause < (int)HostPrepareCause.Count); cause++) {
+            if (counts[cause] == 0) { continue; }
+            total += counts[cause];
+            builder.Append(CultureInfo.InvariantCulture, $" {HostFrameWork.Spell(cause: (HostPrepareCause)cause)} {((double)counts[cause] / iterations):0.###}");
+        }
+        if (total == 0L) {
+            builder.Append(value: " none");
+        } else {
+            builder.Append(CultureInfo.InvariantCulture, $" (total {total})");
+        }
     }
     // Appends the mean of each named part from first up to end over the iterations (those that ran a step alone when
     // steppedOnly), each under its name less prefix, and answers the parts' summed milliseconds and how many

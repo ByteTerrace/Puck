@@ -28,12 +28,17 @@ case SDF_OP_REPEAT_LIMITED:
 }
 case SDF_OP_WALLPAPER_FOLD:
 {
-    p = sdfWallpaperFoldOp(p, instructionHeader, data0, data1, trackMaterial, parityMaterialDelta);
+    if (trackMaterial && (SDF_INSTRUCTION_MATERIAL(instructionHeader) != 0u)) {
+        sdfApplyCellMaterial((int)sdfWallpaperFoldKey(p, sdfPlaneU(SDF_INSTRUCTION_BLEND(instructionHeader)), sdfPlaneV(SDF_INSTRUCTION_BLEND(instructionHeader)), SDF_INSTRUCTION_SHAPE(instructionHeader), data0.x, data0.y, data0.z, data0.w, data1.x, data1.y), SDF_INSTRUCTION_MATERIAL(instructionHeader), trackMaterial, parityMaterialDelta);
+    }
+    p = sdfWallpaperFoldPoint(p, sdfPlaneU(SDF_INSTRUCTION_BLEND(instructionHeader)), sdfPlaneV(SDF_INSTRUCTION_BLEND(instructionHeader)), SDF_INSTRUCTION_SHAPE(instructionHeader), data0.x, data0.y, data0.z, data0.w, data1.x, data1.y);
     break;
 }
 case SDF_OP_REPEAT_POLAR:
 {
-    sdfRepeatPolarMaterial(p, instructionHeader, data0, trackMaterial, parityMaterialDelta);
+    if (trackMaterial && (SDF_INSTRUCTION_MATERIAL(instructionHeader) != 0u)) {
+        sdfApplyCellMaterial((int)sdfRepeatPolarKey(p, sdfPolarU(SDF_INSTRUCTION_SHAPE(instructionHeader)), sdfPolarV(SDF_INSTRUCTION_SHAPE(instructionHeader)), data0.z), SDF_INSTRUCTION_MATERIAL(instructionHeader), trackMaterial, parityMaterialDelta);
+    }
     p = sdfRepeatPolarPoint(p, sdfPolarU(SDF_INSTRUCTION_SHAPE(instructionHeader)), sdfPolarV(SDF_INSTRUCTION_SHAPE(instructionHeader)), data0.z, ((float)SDF_INSTRUCTION_BLEND(instructionHeader)));
     break;
 }

@@ -30,7 +30,7 @@ public sealed unsafe class VulkanPresentWaitLawTests {
 
         Assert.Throws<VulkanException>(() => presenter.Present(resources, frame, logical, _ => { }, swapchain));
         Assert.Contains("ErrorOutOfDeviceMemory", Assert.Throws<InvalidOperationException>(() => frame.WaitForInFlightFence()).Message);
-        Assert.Throws<InvalidOperationException>(() => frame.WaitForInFlightFence(timeout: 0));
+        Assert.Throws<InvalidOperationException>(() => frame.PollInFlightFence());
     }
 
     [Fact]
@@ -48,7 +48,7 @@ public sealed unsafe class VulkanPresentWaitLawTests {
 
         void Frame() {
             api.Queue();
-            _ = presenter.TryWaitForPresentQueue(logicalDevice: logical, swapchain: swapchain);
+            _ = presenter.TryWaitForPresentQueue(logicalDevice: logical, serviceFor: TimeSpan.Zero, swapchain: swapchain);
             Assert.True(condition: presenter.Present(resources, frame, logical, _ => { }, swapchain).Result == VulkanFramePresentationResult.Presented);
         }
 
@@ -67,11 +67,11 @@ public sealed unsafe class VulkanPresentWaitLawTests {
         api.Waits.Clear();
         api.Displayed = 7UL;
         api.Queue();
-        Assert.True(condition: presenter.TryWaitForPresentQueue(logicalDevice: logical, swapchain: swapchain));
-        Assert.False(condition: presenter.TryWaitForPresentQueue(logicalDevice: logical, swapchain: swapchain));
+        Assert.True(condition: presenter.TryWaitForPresentQueue(logicalDevice: logical, serviceFor: TimeSpan.Zero, swapchain: swapchain));
+        Assert.False(condition: presenter.TryWaitForPresentQueue(logicalDevice: logical, serviceFor: TimeSpan.Zero, swapchain: swapchain));
         Assert.True(condition: presenter.Present(resources, frame, logical, _ => { }, swapchain).Result == VulkanFramePresentationResult.Presented);
         api.Queue();
-        Assert.False(condition: presenter.TryWaitForPresentQueue(logicalDevice: logical, swapchain: swapchain));
+        Assert.False(condition: presenter.TryWaitForPresentQueue(logicalDevice: logical, serviceFor: TimeSpan.Zero, swapchain: swapchain));
         Assert.Equal(expected: ["queue 7 0", "sample 7 0", "queue 8 50"], actual: api.Waits);
         Assert.True(condition: presenter.TryGetPresentTiming(out var count, out _));
         Assert.Equal(expected: 1U, actual: count);

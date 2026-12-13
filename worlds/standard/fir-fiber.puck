@@ -1,7 +1,5 @@
-// The fibre-optic firs' colour wheel, shared by every fibre fir in a world (conifer.puck's `firFiberLanes`; the debug
-// meadow's grove and the gallery's holiday trees): the `fiber` clock turns a minute of clock time every six seconds, and
-// the fibre groups glow on three world lanes of their own, a third of a turn apart. Each fibre fir names the same lanes,
-// so however many stand, they spend three of the world's four lanes.
+// Shared fibre-optic tree colour clock (`fiber`) and 3 phase-shifted world glow lanes (`firFiberLanes`) for `conifer.puck`.
+// All fibre-optic firs in a world share these 3 lanes so an arbitrary number of trees consumes only 3 of the 4 world lanes.
 import "conifer"
 
 timeline {

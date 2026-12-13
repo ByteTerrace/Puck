@@ -78,6 +78,34 @@ public static class SdfCaptureWork {
     /// frame whose copy journal named a change or could not prove its window.</summary>
     public static readonly WorkKind EmitterCopiesGrouped = new(name: "sdf.captures.emitter-copies-grouped", unit: "copies", workClass: WorkClass.Pacing);
 
+    // One kind per cause (Puck.Hosting.HostPrepareCause), in cause order: the captures a residency opened on the frame
+    // thread, and the preparations it began, under the door that asked first (Opened, Prepared).
+    private static readonly WorkKind[] OpenedKinds = KindsByCause(what: "opened", unit: "captures");
+    private static readonly WorkKind[] PreparedKinds = KindsByCause(what: "prepared", unit: "residencies");
+
+    private static WorkKind[] KindsByCause(string what, string unit) {
+        var kinds = new WorkKind[(int)Puck.Hosting.HostPrepareCause.Count];
+
+        for (var cause = 0; (cause < kinds.Length); cause++) {
+            kinds[cause] = new WorkKind(name: $"sdf.captures.{what}.{Puck.Hosting.HostFrameWork.Spell(cause: (Puck.Hosting.HostPrepareCause)cause)}", unit: unit, workClass: WorkClass.Pacing);
+        }
+        return kinds;
+    }
+    /// <summary>Gets the kind counting the captures residencies opened past their film gate for one cause
+    /// (<c>sdf.captures.opened.&lt;cause&gt;</c>): the door whose ask reached the residency first in its frame (the host's
+    /// frame start, a wake, a consumer minimum, a reader, an owed upload, the freshness check, a scheduled render, a late
+    /// staging), each residency opening at most one capture a frame. A content hold or refit answers some of them
+    /// cheaply; <see cref="Run"/> counts the full ones.</summary>
+    /// <param name="cause">The cause.</param>
+    /// <returns>The kind.</returns>
+    public static WorkKind Opened(Puck.Hosting.HostPrepareCause cause) => OpenedKinds[(int)cause];
+    /// <summary>Gets the kind counting the preparations (packs) residencies began on the frame thread for one cause
+    /// (<c>sdf.captures.prepared.&lt;cause&gt;</c>): the door that asked, or, for a pack the frame's packing round ran for
+    /// every residency captured, the cause of the residency's capture. A residency begins at most one a frame.</summary>
+    /// <param name="cause">The cause.</param>
+    /// <returns>The kind.</returns>
+    public static WorkKind Prepared(Puck.Hosting.HostPrepareCause cause) => PreparedKinds[(int)cause];
+
     /// <summary>Gets the process's capture counts.</summary>
-    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.captures", kinds: [Held, Run, Minimum, MinimumHeld, CapturePacks, CapturePacksOnWorker, PackedBeside, PackedOnWorker, PackedAhead, PackAheadWaits, UploadedBeside, UploadedOnWorker, CopiesStaged, RetirementsStaged, Pumped, ContentHeld, ContentRefit, ContentStill, EmitterGroupsKept, EmitterCopiesGrouped]);
+    public static WorkCounterSet ProcessWork { get; } = new(name: "sdf.captures", kinds: [Held, Run, Minimum, MinimumHeld, CapturePacks, CapturePacksOnWorker, PackedBeside, PackedOnWorker, PackedAhead, PackAheadWaits, UploadedBeside, UploadedOnWorker, CopiesStaged, RetirementsStaged, Pumped, ContentHeld, ContentRefit, ContentStill, EmitterGroupsKept, EmitterCopiesGrouped, .. OpenedKinds, .. PreparedKinds]);
 }

@@ -1,19 +1,6 @@
-// A vehicle: a body that drives a loop of road stops at its own pace, drawn as a small cart. A module library: it hands
-// its importers templates, functions and lets and emits no document. A world declares its roads as navigation domains
-// of one shared network, expands `vehicleDesign` once over them, `vehicleLooks` once, `vehicleRoutes` with every
-// vehicle's stops and `vehicleCrossings` with the crossings they yield at, then places the vehicles with `inhabit` rows
-// naming the kit and a look. A seat that possesses a vehicle (`body.engage body:<n>` with Drive over it) drives it in
-// its producer's place; released, the vehicle drives on from where it stands.
-//
-// A vehicle runs the engine's own systems: its producer routes it over the road network toward its `route` register
-// (`navigated`, reading the stop's shared goal field), its body drives the standard `walk` motion program (motion.puck),
-// and the routes' rules move the register to the next stop as the vehicle arrives. Vehicles use `overlap` body contact.
-//
-// A road can also be a curve. `roadLoop` declares a loop's `curves` row and `vehicleRoute` a program that follows it
-// (the curve-follow target, which joins the curve at the station nearest the vehicle, so vehicles placed along a road
-// keep their spacing); `vehicleDesign`'s `routes` adds such programs to the kit's producers, and a placement selects one
-// by name. `vehicleGripShaping` is a shaping row that grips the road across the vehicle's heading, as a wheeled body
-// does: the vehicle turns toward its target and its velocity follows the way it faces.
+// Autonomous/drivable road vehicle library: `vehicleDesign`, `vehicleLooks`, `vehicleRoutes`, and `vehicleCrossings`.
+// Vehicles navigate road domains or follow `roadLoop` curves with lateral tyre grip (`vehicleGripShaping`), yield at
+// crossings, and can be possessed directly by a player seat (`Drive` grant) before resuming autonomous driving when released.
 
 import "kits"
 

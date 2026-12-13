@@ -1,65 +1,32 @@
-// The holodeck: a pool of bodies a board materializes for the game it shows and releases when the game ends or another
-// takes the board. While a body stands it is an ordinary body of the world (a rigid piece a player lifts, sets down or
-// knocks over, a card a rule poses), so the game is read from where it settles; when it is released it leaves the
-// population, and its slot is free for whatever the world admits next. A module library: it hands its importers the
-// pool's placements, state, looks and the rule pieces of its lifecycle, and emits no document. It knows no game: which
-// body stands for which token, where it stands and when it is wanted are the game's (games/chess/station.puck's
-// chess, games/cards/card-station.puck's cards).
+// Holodeck pool library: dynamically materializes and releases rigid game pieces (chess pieces, cards, tokens) on demand.
+// A game declares placements (`holodeckPool`) and state (`holodeckState`), then calls `holodeckShow` to spawn or clear a
+// pool and `holodeckSet` to spawn/retire individual pieces without permanently consuming population slots.
 //
-// A pool is a list of bodies, each `{ id, prototype, look, at, yaw }`: `id` names its placement and keys its cells in the
-// pool's rows, `prototype` the creation its placement names, `look` the look it wears (the prototype's own look, or
-// `holodeckLookOf(id)` when the game changes it), `at` its spawn point and `yaw` its placement's yaw in degrees (absent for
-// none), both in its parent's frame when the pool has one. Each pool is named by a key of its own (`pool`), which keys
-// its cells in the pool rows.
-//
-// A body is an inhabited placement admitted by its pool's cell of `holodeckShown` (WorldPlacementInhabit.Pool) and
-// counted by its own cell of `holodeckLive` over a one-sample disc: the population stands it while both are 1 and retires
-// it otherwise (WorldPopulation.ReconcileInhabitCounts), so a game shown or put away is one write however many bodies its
-// pool holds, and `placement:<id>` names the body, or no body while it is released
-// (WorldPlacementInhabit.StandsOneBody). A materialized body takes the population's highest free slot, so a pool never
-// renumbers a body the world authored at a fixed count. A count pass retires every released body before it admits any
-// asked for, and a body the full table cannot admit yet is admitted at the next pass that has room, so a board swapping
-// one game's tokens for another's needs room for the larger game only.
+// Example:
 //
 //   import "../standard/holodeck"
 //   placements { holodeckPool(bodies: pool, kit: "piece", pool: "pieces") }
 //   state { world { holodeckState(bodies: pool, pools: ["pieces"]) } }
-//   rule "game-shown" {                            // the game's showing: one rule, one write of the pool's cell
+//   rule "game-shown" {
 //     local shown = gameOnBoard == 1
 //     when holodeckShown.pieces != shown
 //     mode: Level
 //     holodeckShow(pool: "pieces", shown: shown)
 //   }
-//   rule "game-place" {                            // the game's own pose, once a body stands
+//   rule "game-place" {
 //     local posed = holodeckMark(pool: "pieces", code: cell[$each])
 //     when holodeckStands(pool: "pieces") and holodeckAt[$each] != posed
 //     forEach: cell
 //     mode: Level
-//     // A topology a board facet anchors is read in that placement's frame; any other topology needs `frame:`.
 //     poseCell(key: `placement:$each`, topology: board, expression: cell[$each], offset [0, 0.05, 0])
 //     holodeckAt[$each] = posed
 //   }
 //
-// A game that releases one body while the rest stand (a captured piece, a pawn whose look changes) sweeps the pool's
-// roster and passes `holodeckSet` whether the body under `$each` is wanted.
-//
-// The pool's rows, named by default as below; a world holding the pools of several games gives each game rows of its own
-// (`holodeckState(rows: { live: "chessLive", ... })`, and the same names to the functions and doors as bare rows), so one
-// game's pool keys and body keys never meet another's:
-//
-//   holodeckShown  per pool, 1 while its game is shown and its bodies stand, 0 while they are released
-//   holodeckSince  per pool, the tick its bodies exist from at its latest showing, which every pose's mark folds in
-//                  (`holodeckMark`), so the game poses each body afresh once the pool stands again
-//   holodeckLive   per body, 1 while the game wants the body (it stands while its pool does), 0 while it is released
-//   holodeckAt     per body, the mark the game last posed it at (`holodeckMark` of the game's own non-negative code),
-//                  or, below zero, a body to pose afresh (one the game asked for again, moved by rule or asks to tidy)
-//                  from the tick its negation names: a deadline the rules' due lists wake at, never a clock read every
-//                  tick
-//
-// The doors: a pool is shown or put away only through `holodeckShow`, and one body asked for or released only through
-// `holodeckSet`. Each writes the tick from which its bodies exist beside its admitting cell, so no pose can address a
-// body the population has not admitted (a pose waits on `holodeckStands`, which reads both deadlines) and no released
-// body keeps a mark the next materialization would trust.
+// Core state rows (renameable via `rows` when hosting multiple games):
+//   holodeckShown   1 while the pool is materialized, 0 while released
+//   holodeckSince   tick from which the pool's current showing exists (folded into `holodeckMark`)
+//   holodeckLive    per-body 1/0 active flag
+//   holodeckAt      per-body pose stamp (`holodeckMark`), or negative tick deadline for pending re-pose
 
 import "form-transition"
 import "kits"

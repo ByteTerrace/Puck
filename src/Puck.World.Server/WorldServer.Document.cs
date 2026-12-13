@@ -62,6 +62,13 @@ public sealed partial class WorldServer {
     /// <inheritdoc cref="WorldDocument.AttachAddons"/>
     public void AttachAddons(IWorldAddonHost runtime, WorldDocumentInputs? preparedFrom = null) => m_document.AttachAddons(preparedFrom: preparedFrom, runtime: runtime);
     /// <inheritdoc cref="WorldDocument.AttachSink(IClientSink)"/>
+    // Lock order (C0.7): the attach runs under this server's authority gate, and so do its callbacks, the definition and
+    // the primer the new sink is handed (LoopbackTransport.Bind attaches through here). That is the order of an ordinary
+    // tick's delivery: gate, then the hub (Subscribe and a detach take no lock; m_outboxLock and m_narrationLock are
+    // leaves), then the sink. No sink's callback enters another server's gate (an adjacency mirror's reads under a gate
+    // take no link call), and no caller holds a sink's lock, or another server's gate, when it attaches: the only lock
+    // held around an attach is the boot composition's DI factory, before any tick exists. No inversion; what changed is
+    // that an attach now waits at a held tick's boundary and refuses (throws) where a gated member does.
     public IDisposable AttachSink(IClientSink sink) => ExecuteAuthorityOperation(() => m_document.AttachSink(sink: sink));
 
     /// <summary>Attaches the in-process presentation that serves every local seat. Bodies and the document arrive

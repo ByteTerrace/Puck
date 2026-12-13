@@ -101,6 +101,7 @@ public unsafe sealed class VulkanNativeFrameSynchronizationApi : IVulkanFrameSyn
         );
     }
     /// <inheritdoc/>
+    [WaitBinding]
     public VkResult WaitForFence(VulkanDeviceCommands device, nint fenceHandle, ulong timeout) {
         ArgumentNullException.ThrowIfNull(argument: device);
 

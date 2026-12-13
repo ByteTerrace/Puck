@@ -132,6 +132,8 @@ SdfDual2 sdfdSinCos(SdfDual a) {
 SdfDual sdfdSin(SdfDual a) { return sdfdX(sdfdSinCos(a)); }
 // 2^a, whose slope is 2^a·ln 2 (FixedGradients.Exp2).
 SdfDual sdfdExp2(SdfDual a) { float v = exp2(a.v); return sdfdMake(v, a.d * (v * 0.6931471805599453)); }
+// log₂ a, whose slope is 1/(a·ln 2), and zero where a is not positive.
+SdfDual sdfdLog2(SdfDual a) { return sdfdMake(log2(a.v), (a.v > 0.0) ? (a.d * (1.4426950408889634 / a.v)) : float3(0.0, 0.0, 0.0)); }
 // √a, whose slope is 1/(2√a), and zero at a zero root as a zero length's is (FixedGradients.Sqrt).
 SdfDual sdfdSqrt(SdfDual a) { float v = sqrt(max(a.v, 0.0)); return sdfdMake(v, (v > 0.0) ? (a.d * (0.5 / v)) : float3(0.0, 0.0, 0.0)); }
 SdfDual sdfdSmoothstep(float edge0, float edge1, SdfDual x) {
@@ -229,6 +231,11 @@ SdfDual sdfFbm3(SdfDual3 q, uint seed, uint octaves, float gain, float lacunarit
         amplitude *= gain;
     }
     return sdfdMake(sum, mul(gradient, q.d));
+}
+// One lattice of sdfValueNoise3 at a seed triple, with its analytic gradient (sdfValueNoise3Gradient).
+SdfDual sdfdValueNoise3(SdfDual3 q, uint3 seeds) {
+    float4 noise = sdfValueNoise3Gradient(q.v, seeds);
+    return sdfdMake(noise.x, mul(noise.yzw, q.d));
 }
 SdfDual sdfCellDistance(SdfDual3 q, uint seed, uint mode, float randomness) {
     float3 gradient;

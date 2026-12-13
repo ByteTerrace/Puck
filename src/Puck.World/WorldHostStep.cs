@@ -33,6 +33,35 @@ internal sealed class WorldHostStep(WorldServer server, WorldReplayTape replayTa
     // Monotonic host work coordinates keep console waits independent of an authority timeline restored by replay.
     private ulong m_completedHostSteps;
 
+    // The one query a fast-forwarding drive's burst is cut by (WorldReplayTape.FastForwardBurstBefore): given the
+    // completed host-work tick, the earliest later one at which a hook m_publishStep feeds must fire on its exact tick
+    // — a world.wait release, an armed world.at line or schedule step, a capture row or a capture still owed its
+    // frame, the test run's export. Each source answers in its own coordinate: the wait gate counts host work, the
+    // tick script and the captures count the host script tick, the test run the boot authority's tick. Asked before
+    // the burst's first tick, when each advances one for one with host work, so a source's distance ahead of its own
+    // completed tick is the barrier's distance ahead of the host's.
+    private Func<ulong, ulong?>? m_nextBarrier;
+
+    private ulong? NextBarrier(ulong completedTick) {
+        var scriptTick = m_instances.HostScriptTick(bootServer: m_server);
+        var barrier = m_waitGate.NextRelease(completedTick: completedTick);
+
+        barrier = Earliest(barrier: barrier, completedTick: completedTick, sourceTick: scriptTick, sourceBarrier: tickScript.NextArmedTick(completedTick: scriptTick));
+        barrier = Earliest(barrier: barrier, completedTick: completedTick, sourceTick: scriptTick, sourceBarrier: m_captureScheduler.NextBarrier(completedTick: scriptTick));
+        barrier = Earliest(barrier: barrier, completedTick: completedTick, sourceTick: Tick, sourceBarrier: scheduleRunner.NextBarrier(completedTick: Tick));
+        return barrier;
+
+        // A source's barrier, which lies after its own completed tick, moved onto the host-work coordinate.
+        static ulong? Earliest(ulong? barrier, ulong completedTick, ulong sourceTick, ulong? sourceBarrier) {
+            if (sourceBarrier is not { } ahead) {
+                return barrier;
+            }
+            var hostBarrier = (completedTick + (ahead - sourceTick));
+
+            return (((barrier is { } earliest) && (earliest <= hostBarrier)) ? earliest : hostBarrier);
+        }
+    }
+
     /// <summary>Gets whether a capture armed at the tick just completed still waits for the frame that shows it,
     /// so the host composes one before its next step.</summary>
     public bool AwaitsFrame => m_captureScheduler.AwaitsFrame;
@@ -102,6 +131,7 @@ internal sealed class WorldHostStep(WorldServer server, WorldReplayTape replayTa
                 tape: m_replayTape,
                 deadline: deadline,
                 collectBy: collectBy,
+                nextBarrier: (m_nextBarrier ??= NextBarrier),
                 pending: out var pending
             );
 

@@ -648,7 +648,8 @@ internal sealed class WorldSessionSink : IWorldDetachableSink, IWorldInterestSin
             // zone move can change without a placement install) or its operator authority did, never because a
             // hidden-only install happened; the
             // observer's state stands, so it is handed the same section again, never a state exported and loaded
-            // whole.
+            // whole. Both checks below follow what changed: the rows the store names as moved since the audience was last
+            // checked, and the placement ordinals the holding edits since this stream's last rows replaced.
             if (stamp.ArenaValues && !m_cursor.FrameMoved(view: m_view)) { return; }
             // A frame that values moved in its placements alone owes the placement rows that moved, never the document.
             if (stamp.ArenaValues && m_cursor.TryDeliverPlacements(view: m_view, rows: out var placements)) {

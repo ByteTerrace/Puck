@@ -412,6 +412,8 @@ public sealed partial class WorldBenchmarkCommandModule {
         var worlds = new Dictionary<string, HostWorldWork>(StringComparer.Ordinal);
         HostFrameWorkTimes parts = default;
         HostFrameWorkTimes bytes = default;
+        HostPrepareCounts captures = default;
+        HostPrepareCounts prepares = default;
         // The step's parts are read against the control phase and the simulate phase together: a control phase opens
         // the boundary window whose collects (TickObservation, TickPresentation) and console lines (Console) are parts.
         long produce = 0, blocked = 0, simulate = 0, renders = 0, allocated = 0;
@@ -428,6 +430,10 @@ public sealed partial class WorldBenchmarkCommandModule {
             for (var part = 0; part < (int)HostFrameWorkPart.Count; part++) {
                 parts[part] += sample.Parts[part];
                 bytes[part] += sample.PartBytes[part];
+            }
+            for (var cause = 0; cause < (int)HostPrepareCause.Count; cause++) {
+                captures[cause] += sample.Captures[cause];
+                prepares[cause] += sample.Prepares[cause];
             }
             foreach (ref readonly var world in recording.Worlds(index)) {
                 ref var total = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(worlds, world.World, out _);
@@ -455,7 +461,12 @@ public sealed partial class WorldBenchmarkCommandModule {
             ["allocatingIterations"] = allocating,
             ["scheduledRenders"] = renders,
             ["produceFenceMs"] = recording.Milliseconds(blocked),
+            // Produce's parts (the root's own frame and the host's share around it among them) are read against produce
+            // less its fence waits, which produceFenceMs carries apart; other is what no part names.
             ["producePartsMs"] = HostFrameRecording.DescribeParts(parts, HostFrameWorkPart.Pump, HostFrameWorkPart.TickIngress, recording.Milliseconds(produce - blocked)),
+            // The residency captures and preparations produce ran over the span, by the door that asked first.
+            ["produceCaptures"] = HostFrameRecording.DescribeCauses(counts: in captures),
+            ["producePrepares"] = HostFrameRecording.DescribeCauses(counts: in prepares),
             // The tick's parts run on the step thread and its partition workers and are summed over them, so they are read
             // against the step's own time, never against the frame thread's hand-off (the simulate phase), and carry no
             // remainder: parallel slots can sum past the wall time the step took.

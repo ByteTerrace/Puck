@@ -53,9 +53,10 @@ public sealed partial class ApuPulseChannel {
     public void Step(int cycles) {
         m_frequencyTimer -= cycles;
 
-        while (m_frequencyTimer <= 0) {
-            m_frequencyTimer += ((2048 - m_frequency) * 16);
-            m_dutyStep = (m_dutyStep + 1) & 7;
+        if (m_frequencyTimer <= 0) {
+            var steps = ApuFrequencyTimer.Reload(timer: ref m_frequencyTimer, period: ((2048 - m_frequency) * 16));
+
+            m_dutyStep = (m_dutyStep + steps) & 7;
         }
     }
     /// <summary>Sets the sweep parameters (channel 1, NR10 / 0x60).</summary>

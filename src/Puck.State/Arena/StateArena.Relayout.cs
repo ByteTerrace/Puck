@@ -64,26 +64,30 @@ public sealed partial class StateArena {
             return false;
         }
 
-        rebuilt.m_poolMutationDepth++;
-        var loaded = rebuilt.TryLoad(
-            reason: out reason,
-            rows: carried,
-            time: in time
-        );
+        // The rebuilt arena is a carrier: its columns move here (Adopt) and what is left of it, this arena's replaced
+        // columns, its journal and its scratch, is freed with it whether the relayout lands or not.
+        using (rebuilt) {
+            rebuilt.m_poolMutationDepth++;
+            var loaded = rebuilt.TryLoad(
+                reason: out reason,
+                rows: carried,
+                time: in time
+            );
 
-        rebuilt.m_poolMutationDepth--;
-        if (!loaded) {
-            return false;
-        }
-        if (!rebuilt.TryRestoreKeys(
-            names: m_keys.Names,
-            reason: out reason
-        )) {
-            return false;
-        }
+            rebuilt.m_poolMutationDepth--;
+            if (!loaded) {
+                return false;
+            }
+            if (!rebuilt.TryRestoreKeys(
+                names: m_keys.Names,
+                reason: out reason
+            )) {
+                return false;
+            }
 
-        CarryLanes(target: rebuilt);
-        Adopt(source: rebuilt);
+            CarryLanes(target: rebuilt);
+            Adopt(source: rebuilt);
+        }
         ClearUndo();
 
         reason = string.Empty;
@@ -109,10 +113,7 @@ public sealed partial class StateArena {
     // whole: both layouts reserve the same roster entries because both are built from one ArenaOptions, and each
     // lane slot's values follow its name.
     private void CarryLanes(StateArena target) {
-        m_laneRoster.CopyTo(
-            array: target.m_laneRoster,
-            index: 0
-        );
+        m_laneRoster.GetSpan().CopyTo(destination: target.m_laneRoster);
 
         for (var rowOrdinal = 0; (rowOrdinal < m_layout.RowCount); rowOrdinal++) {
             ref readonly var from = ref m_layout[rowOrdinal];
@@ -135,19 +136,21 @@ public sealed partial class StateArena {
                 continue;
             }
 
-            Array.Copy(
-                destinationArray: target.m_laneNumbers,
-                destinationIndex: to.LaneSlotStart,
+            m_laneNumbers.AsSpan(
                 length: Math.Min(
                     val1: from.LaneCapacity,
                     val2: to.LaneCapacity
                 ),
-                sourceArray: m_laneNumbers,
-                sourceIndex: from.LaneSlotStart
-            );
+                start: from.LaneSlotStart
+            ).CopyTo(destination: target.m_laneNumbers.AsSpan(start: to.LaneSlotStart));
         }
     }
+    // Moves the rebuilt arena's columns here and detaches them from it. The numeric columns' storage is taken whole,
+    // since every column registered in it is adopted below, and this arena's replaced columns go to the rebuilt arena,
+    // which frees them as its caller disposes it. The journal and the scratch are each arena's own and stay put.
     private void Adopt(StateArena source) {
+        (m_storage, source.m_storage) = (source.m_storage, m_storage);
+
         var next = 0UL;
 
         for (var rowOrdinal = 0; (rowOrdinal < m_layout.RowCount); rowOrdinal++) {

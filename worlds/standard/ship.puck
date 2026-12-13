@@ -1,34 +1,6 @@
-// A ship: a body a seat boards and flies, drawn as a small skiff. A module library: it hands its importers templates
-// and lets and emits no document. A world expands `shipFlight` once for the `fly` motion program and the `ship` kit,
-// `shipLook` once for the skiff, `shipCamera` once for the pilot's camera, and `shipCraft` for the body register a ship
-// is known by, then places a ship with an `inhabit` row naming the kit and the look.
-//
-// A seat that may drive the ship (a `grants` row giving it Drive over the ship's body) boards it with the context
-// button from within five metres and steps out with the same button.
-//
-// The ship runs the engine's own systems. It is a body like any other: the seat that drives it holds its control set
-// (the body's own producer, if it has one, stands down for as long as a seat drives it), the kit's `mount` carries that
-// seat's own body in the cockpit so the pilot goes where the ship goes, and the `fly` program moves it under the kit's
-// holds. Flying it is walking's controls: the movement channels fly it where the camera looks, climbing and diving
-// with the look, the rise channel climbs and sinks, and the run channel is the boost, which climbs as fast as it flies
-// (a hold's thrust reads the held pace as its travel does). Three holds assist the pilot:
-//
-//   landed      on the ground it stands, taxis slowly and lifts off on the rise channel
-//   touchdown   within `flare` metres of ground it flies slowly and settles at `settle` metres a second unless the
-//               pilot holds it up, so letting go near the ground lands it
-//   cruise      anywhere else it hovers where it is left, level with the world's up
-//
-// Its up is the world's pull: under a planet's or a moon's gravity the ship rolls to stand against it at `roll`
-// radians a second (half the turn the kit authors), and where the pull is under a metre a second squared it keeps the
-// up it had. The touchdown hold takes ground a hold may take: a placement marked `grip { holdable: true }`, or any
-// surface of a world whose `collision.defaultHold` is on.
-//
-// The pilot's camera is the ship's own (`shipCamera`): the kit's `mount.camera` names it, and a seat takes it in place
-// of the world's seat rig for as long as it rides, on either side of a seam.
-//
-// A ship crosses a seam between two worlds as any body does, and its pilot crosses behind it. Both worlds declare the
-// `craft` register (`shipCraft`) and select the `ship` kit and look by it, so the body that arrives is the ship that
-// left, and the engine hands its pilot the same body to drive.
+// Pilotable spacecraft library: provides `shipFlight`, `shipLook`, `shipCamera`, and `shipCraft` for a boardable flying skiff.
+// Players board/disembark via `interact` within 5 m; in flight it hovers at zero input, flares/settles near holdable ground,
+// aligns to local gravity (or keeps its up-vector in zero-G), and carries the craft and pilot seamlessly across world seams.
 
 import "kits"
 import "contexts/route-interaction"

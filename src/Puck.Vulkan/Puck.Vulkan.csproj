@@ -6,6 +6,7 @@
         <PackageTags>gpu;spir-v;swapchain;vulkan</PackageTags>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Backends</PuckLayer>
+        <PuckWaitRule>true</PuckWaitRule>
     </PropertyGroup>
     <ItemGroup>
         <ProjectReference Include="../Puck.Abstractions/Puck.Abstractions.csproj" />

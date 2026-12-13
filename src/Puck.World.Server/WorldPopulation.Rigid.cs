@@ -53,9 +53,8 @@ public sealed partial class WorldPopulation {
     }
     // A step contact's key: ascending by owner, then by partner with the surface (-1) first.
     private static long StepContactKey(int owner, int partner) => ((((long)owner) << 32) | ((uint)(partner + 1)));
+    // The step's bodies, ascending by entity index: what the rigid partitions cut (WorldPopulation.RigidPartitions.cs).
     private readonly List<int> m_rigidRoster = [];
-    private readonly List<RigidSurfaceProbe> m_rigidProbes = [];
-    private readonly RigidSurface[] m_rigidSurfaces = new RigidSurface[WorldBody.MaximumRigidSurfaces];
     private readonly List<FixedTwoBodyContact> m_rigidCandidates = [];
     private readonly List<RigidPairHit> m_rigidPairHits = [];
     private List<int>?[] m_rigidContactReferrers = [];
@@ -140,14 +139,15 @@ public sealed partial class WorldPopulation {
         return world;
     }
     // Solves one step of every awake rigid body: probes, candidates, the solve, the commit and the rest latch. The pair
-    // hits are the broadphase's overlapping pairs with a rigid side, every sleeper among them already woken.
-    private void SolveRigidContacts() {
+    // hits are the broadphase's overlapping pairs with a rigid side, every sleeper among them already woken. The probes
+    // and the commits run in the rigid partitions, forked across jobs (WorldPopulation.RigidPartitions.cs); the result
+    // is the same at any worker count.
+    private void SolveRigidContacts(Puck.Hosting.Jobs.JobPool? jobs) {
         RigidBodiesThisTick = 0;
         RigidManifoldsThisTick = 0;
         RigidContactPointsThisTick = 0;
         RigidGuardSweepsThisTick = 0;
         m_rigidRoster.Clear();
-        m_rigidProbes.Clear();
         m_stepContactCount = 0;
         m_stepContactIndex.Clear();
 
@@ -183,28 +183,17 @@ public sealed partial class WorldPopulation {
 
         var world = RigidWorld(stepTicks: m_rigidTickStepTicks);
 
-        // One exact query per surface within each body's reach: its surface contacts.
-        foreach (var index in m_rigidRoster) {
-            var body = m_entries[index].Body!;
-            var probe = body.ProbeRigidSurface(reach: m_contactReach, surfaces: m_rigidSurfaces);
-
-            m_rigidProbes.Add(item: probe);
-
-            if (probe.Refused) {
-                continue;
-            }
-
-            m_rigidCandidates.Clear();
-
-            var shape = body.RigidContactShape(id: index);
-
-            for (var surface = 0; (surface < probe.Count); surface++) {
-                _ = FixedRigidContacts.AppendSurface(body: in shape, candidates: m_rigidCandidates, normal: m_rigidSurfaces[surface].Normal,
-                    separation: m_rigidSurfaces[surface].Separation, sourceId: m_rigidSurfaces[surface].SourceId, surfaceId: WorldRigidContacts.Surface);
-            }
-
-            if (m_rigidCandidates.Count > 0) {
-                Associate(owner: index, partner: WorldRigidContacts.Surface);
+        // One exact query per surface within each body's reach, and its surface contacts' manifold: the probe phase. The
+        // partitions' surface contacts open in roster order, as a serial probe of the roster opens them.
+        PlanRigidPartitions();
+        ForkRigidPartitions(jobs: jobs, phase: RigidPhase.Probe);
+        foreach (var partition in m_activeRigidPartitions) {
+            ApplyStepLog(log: partition.Log);
+            for (var member = 0; (member < partition.Count); member++) {
+                if (partition.Touched[member]) {
+                    _ = OpenStepContact(manifold: in partition.SurfaceManifolds[member], owner: m_rigidRoster[(partition.Start + member)],
+                        partner: WorldRigidContacts.Surface);
+                }
             }
         }
 
@@ -290,25 +279,11 @@ public sealed partial class WorldPopulation {
         RigidManifoldsThisTick = solved;
         RigidContactPointsThisTick = world.LastStepConstraintCount;
 
-        for (var ordinal = 0; (ordinal < m_rigidRoster.Count); ordinal++) {
-            var body = m_entries[m_rigidRoster[ordinal]].Body!;
-
-            if (
-                !m_rigidProbes[ordinal].Refused &&
-                body.CommitRigidStep(handle: m_rigidStepBodies[ordinal], policy: m_rigidContactPolicy, probedRoot: m_rigidProbes[ordinal].ResolvedRoot)
-            ) {
-                RigidGuardSweepsThisTick++;
-            }
-        }
-
-        foreach (var index in m_rigidRoster) {
-            var body = m_entries[index].Body!;
-
-            body.FinishRigidStep(
-                loadedPoint: LoadedSurfacePoint(index: index),
-                policy: m_rigidContactPolicy,
-                supported: RigidSupported(index: index)
-            );
+        // Each body's commit of the solve and its finish: the settle phase.
+        ForkRigidPartitions(jobs: jobs, phase: RigidPhase.Settle);
+        foreach (var partition in m_activeRigidPartitions) {
+            ApplyStepLog(log: partition.Log);
+            RigidGuardSweepsThisTick += partition.GuardSweeps;
         }
 
         // Stored only once every body has read its support: a contact another body owns supports this one too. Every
@@ -414,26 +389,34 @@ public sealed partial class WorldPopulation {
     // Associates the step's candidates into a pair's contact, which the step touches: on its first touch this step its
     // manifold is loaded from the owner's stored slots.
     private void Associate(int owner, int partner) {
-        if (m_rigidCandidates.Count > FixedPairManifoldSlotTable.Capacity) {
-            throw new InvalidOperationException(message: $"a rigid contact generated {m_rigidCandidates.Count} candidates, past the {FixedPairManifoldSlotTable.Capacity} slots of its manifold.");
-        }
+        ThrowIfManifoldOverflows(candidates: m_rigidCandidates.Count);
 
-        var key = StepContactKey(owner: owner, partner: partner);
-
-        if (!m_stepContactIndex.TryGetValue(key: key, value: out var at)) {
-            at = m_stepContactCount++;
-            ArrayCapacity.EnsureLength(ref m_stepContacts, m_stepContactCount);
-            m_stepContactIndex.Add(key: key, value: at);
-
-            ref var created = ref m_stepContacts[at];
-
-            created.Owner = owner;
-            created.Partner = partner;
-            created.Manifold = default;
-            m_entries[owner].Body!.LoadRigidContact(manifold: ref created.Manifold, partner: partner);
+        if (!m_stepContactIndex.TryGetValue(key: StepContactKey(owner: owner, partner: partner), value: out var at)) {
+            at = OpenStepContact(manifold: default, owner: owner, partner: partner);
+            m_entries[owner].Body!.LoadRigidContact(manifold: ref m_stepContacts[at].Manifold, partner: partner);
             if (partner >= 0) { AddRigidReferrer(owner: owner, partner: partner); }
         }
         m_stepContacts[at].Manifold.Associate(candidates: m_rigidCandidates);
+    }
+    // Opens the step contact of a pair the step has not touched yet, holding a manifold, and answers where it lies.
+    private int OpenStepContact(int owner, int partner, in FixedRigidManifold manifold) {
+        var at = m_stepContactCount++;
+
+        ArrayCapacity.EnsureLength(ref m_stepContacts, m_stepContactCount);
+        m_stepContactIndex.Add(key: StepContactKey(owner: owner, partner: partner), value: at);
+
+        ref var created = ref m_stepContacts[at];
+
+        created.Owner = owner;
+        created.Partner = partner;
+        created.Manifold = manifold;
+        return at;
+    }
+    // A pair's candidates fill at most the slots of its manifold.
+    private static void ThrowIfManifoldOverflows(int candidates) {
+        if (candidates > FixedPairManifoldSlotTable.Capacity) {
+            throw new InvalidOperationException(message: $"a rigid contact generated {candidates} candidates, past the {FixedPairManifoldSlotTable.Capacity} slots of its manifold.");
+        }
     }
     // Whether a contact under the walkable slope carried load this step, whichever body owns it.
     private bool RigidSupported(int index) {

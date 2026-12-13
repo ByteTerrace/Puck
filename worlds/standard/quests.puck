@@ -1,13 +1,6 @@
-// Quests: records in the `quests` pool of the character a seat drives under (identity.puck), so a quest belongs to the
-// player and travels with them into every world they enter. A world's rules start a quest, advance its steps and finish
-// it; a chain of quests is shared with a group, and each member joins at the farthest part they qualify for.
-//
-// A quest is one record: its id, the chain it belongs to and its part there, the step it has reached, and its status.
-// The engine holds only the store and its reads (`record`, `recordFind`, `recordCount`, `recordFree`, `inGroup`); what a
-// quest is and how sharing works is written here.
-//
-// Rules over quests sweep the players (`forEach: $players`) and read the quest of the body bound to `$each`, so one rule
-// serves every seat and visitor.
+// Character quest library: stores persistent quest and quest-share records in the player's `quests` identity pool
+// (`identity.puck`) so quest state crosses worlds with the player. Supports solo and chained group sharing via
+// `questStart`, `questAdvance`, `questSetAsideNow`, and `questWaypoints`.
 
 // A quest's status.
 let questActive = 1

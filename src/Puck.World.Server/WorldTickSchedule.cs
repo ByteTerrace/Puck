@@ -40,6 +40,21 @@ public sealed class WorldTickSchedule<TRow> {
     /// <param name="tick">The simulation tick.</param>
     /// <returns><see langword="true"/> when publishing <paramref name="tick"/> would hand out a row.</returns>
     public bool Holds(ulong tick) => m_entries.ContainsKey(key: tick);
+    /// <summary>Returns the earliest tick after <paramref name="tick"/> that still holds a row: the next tick whose
+    /// publication hands one out. A row left at a tick the timeline has already passed is not counted.</summary>
+    /// <param name="tick">The simulation tick last completed.</param>
+    /// <returns>The earliest such tick, or <see langword="null"/> when no row waits past <paramref name="tick"/>.</returns>
+    public ulong? NextAfter(ulong tick) {
+        ulong? next = null;
+
+        foreach (var pending in m_entries.Keys) {
+            if ((pending > tick) && ((next is not { } earliest) || (pending < earliest))) {
+                next = pending;
+            }
+        }
+
+        return next;
+    }
     /// <summary>Drops every pending row, returning the number dropped.</summary>
     /// <returns>The number dropped.</returns>
     public int Clear() {

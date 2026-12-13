@@ -1,34 +1,16 @@
-// Lock-on targeting (docs/decisions/play.md, "Lock-on targeting is a must-have"): a player focuses a target, the camera
-// frames it, movement strafes round it, a press cycles to the next target in view, and the companion flies to it. A
-// module library: it hands its importers templates and emits no document.
+// Lock-on targeting library: frames a target in view, keeps the player strafing around it, cycles candidates, and directs companions.
+// Populates `lockable` body flags and coordinates `lock`, `lockCycle`, camera framing (`lock-view`), and `faceAt` movement.
 //
-// The mechanism is the engine's and every choice is authored here:
-//
-//   what can be targeted   the keyed `lockable` row, one cell per body index (nonzero: targetable), which the world
-//                          seeds (`targets`) and its rules may change;
-//   the target query       `target(each, lockable, reach, halfAngle)` picks the most central, nearest candidate within
-//                          `reach` metres and `halfAngle` degrees of the body's forward axis, and
-//                          `target(…, cell:lockTarget:$each)` the next one to its right (WorldTargetEnvelope);
-//   hold or toggle         `hold: false` toggles the lock on a press of `lock`; `hold: true` keeps it while held;
-//   the camera             a seat framing row takes the seat's camera while `lockOn` reads 1, behind the body on the far
-//                          side from its target (`lockYaw`) and aimed at the point `share` of the way to it (`lockAtX`,
-//                          `lockAtY`, `lockAtZ`), and the seat moves in its body's heading (`seatControl.headingFrame`);
-//   strafing               the standard walker faces the point its `faceAt` counters name (motion.puck), which the lock
-//                          keeps on the target, so a sideways push circles it;
-//   the companion          `companionLock` (companion.puck) sends an owner's companion to its locked target.
-//
-// A lock lapses when its target leaves `keep` metres or stops being a body.
-//
+// Usage:
 //   import "../standard/lockon"
 //   lockOn(targets: [12, 13, 14])
 //
-// The rows, each keyed by body index:
-//
-//   lockable    Int, nonzero for a body that can be targeted
-//   lockOn      Int, 1 while the body holds a lock, absent until its first
-//   lockTarget  Int, the locked body, -1 or absent for none
-//   lockYaw     Fixed, the camera's yaw behind the body, facing the target, in radians
-//   lockAtX/Y/Z Fixed, where the lock framing aims, in metres
+// Key state rows (keyed by body index):
+//   lockable    nonzero when a body can be targeted
+//   lockOn      1 while locked on
+//   lockTarget  target body index (-1 when unlocked)
+//   lockYaw     camera yaw behind player toward target (radians)
+//   lockAtX/Y/Z blended aim point between player and target (metres)
 
 import "player-rows"
 

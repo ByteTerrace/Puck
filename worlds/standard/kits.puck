@@ -1,18 +1,14 @@
-// Kit parts bodies share: the gravity and holds a walking body wears and the kits of a piece that stays where it is
-// put. A module library: it hands its importers lets and templates and emits no document.
+// Reusable physics kit building blocks: gravity, ground/fall/swim holds, and rigid piece presets (library module).
 
-// The world's feel of gravity: a body falls at 46 m/s² and rises against it at 28, and sinks no faster than 40 m/s.
+// Standard gravity response (46 m/s² fall, 28 m/s² upward rise).
 let standardGravity = { fall: 46, rise: 28 }
+// Maximum downward terminal velocity (40 m/s).
 let standardSink = { sinkSpeed: 40 }
 
-// How long a body that nothing drives, presses or moves stays idle before its motion program and contact solve stop
-// until something wakes it: half a second, about as long as a dealt card or a set-down piece takes to stop reading as
-// motion. A world's `bodies.sleepAfterSeconds` takes it (physics.puck). A seat never sleeps, and a producer-driven body
-// sleeps only while its producer is at rest: a citizen standing where its errand sent it, never a body following
-// another.
+// Idle delay (0.5 s) before stationary bodies sleep (`bodies.sleepAfterSeconds`). Seats never sleep.
 let idleSleepAfter = 0.5s
 
-// A walking body's holds: the ground it stands on within reach, and the fall that takes over off it.
+// Surface ground-tracking hold (walks slopes up to 60 deg within 1.2 m probe reach).
 let groundHold = {
   name: "ground"
   bond: Surface
@@ -24,6 +20,7 @@ let groundHold = {
   gravity: standardGravity
   envelope: standardSink
 }
+// Free-fall airborne gravity hold.
 let fallHold = {
   name: "fall"
   bond: Free
@@ -33,11 +30,7 @@ let fallHold = {
   envelope: standardSink
 }
 
-// A swimming body's hold: the world's water at its cell, taken wherever a medium lattice (a `field` row carrying
-// `medium {}`) has water there and never in a world with none, so it leads a list ahead of the ground and the fall. A
-// body floats with its origin `equilibriumOffset` below the free surface; below that band the medium lifts it at
-// `idleDrift` (negative sinks it) and the MoveUp channel thrusts it, at `thrust` of the kit's move speed. `riseSpeed`
-// and `sinkSpeed` bound its vertical speed and `speed` its planar one, which rides the kit's own move speed when absent.
+// Builds a medium-buoyancy swimming hold for water volumes (`field` rows carrying `medium {}`).
 function swimHold(
   idleDrift = 0.8,
   equilibriumOffset = 1.2,
@@ -56,29 +49,20 @@ function swimHold(
   speed: speed
 }
 
-// A piece's hold in the air: it falls and settles under gravity wherever it is let go.
+// Free-fall gravity hold for dropped rigid props and pieces.
 let airHold = { name: "air", bond: Free, hold: Gravity, gravity: standardGravity, envelope: standardSink }
 
-// A body posed by the rules, held where they put it, with no gravity.
+// Weightless rule-posed hold (no gravity).
 let heldHold = { name: "held", bond: Free, hold: None }
 
-// What a still piece's motion is made of: it has no gait, so the walk program gets a speed and a turn rate too small to
-// move it, and the rules and the physics place it.
+// Minimal motion shaping for static/rule-positioned pieces.
 let stillShaping = [{ along {} }]
+// Near-zero speed so rule-posed pieces do not drift under input.
 let stillSpeed = { value: 0.001 }
+// Near-zero turn rate for static/rule-positioned pieces.
 let stillTurn = { rate: 0.001 }
 
-// What every body's motion shares. Its speeds, launch, gravity, caps, medium and reach scale with the body's admitted
-// size, so a small body moves as a large one does in proportion. Its up axis follows a gravity field at up to half a
-// turn a second and a contact's normal at up to two (the half-angle rates WorldUpTurnRates reads), so an attractor's
-// pull rolls a body over smoothly while ordinary running keeps to the surface. A pull under `orientingPull` (a metre a
-// second squared) gives a body no up: it keeps the up it had, measures its holds from world up and reads as weightless
-// (what a ship's space mode reads), so a faint drift or a tide carries a body without turning it. A push it cannot walk
-// up is remembered as an obstruction until the body moves 2 m from where it met it or stops driving (its move channels
-// under 0.05), and outlasts half a second of solver passes that report no push. A body that takes a kit whose collider
-// finds it embedded (a taller form under a low ceiling, leaving noclip inside a wall) is moved up to `embeddedEscape`
-// metres to the nearest free pose, up its axis first and then sideways, never down; the search does not sweep, so under
-// a ceiling thinner than that reach it can set the body on the floor above.
+// Scale-proportional motion fields (`$size`) applied to kits so resized bodies move proportionally.
 let relativeMotion = {
   speed: "$size"
   launch: "$size"
@@ -87,6 +71,7 @@ let relativeMotion = {
   medium: "$size"
   reach: "$size"
 }
+// Minimum gravity acceleration (1 m/s²) needed to reorient a body's up vector; weaker pulls stay weightless.
 let orientingPull = 1
 let contactTurn = { field: pi / 2, contact: 2 * pi, minField: orientingPull }
 // A flying or floating body's up: no field or contact steers it, and a pull under `orientingPull` reads as weightless.

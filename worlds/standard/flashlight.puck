@@ -1,17 +1,6 @@
-// Hand torches a world stocks, which its players switch on and off: a press of the `flashlight` channel takes a free
-// torch, lit, into the presser's hand, and the next press puts it back (the standard binds no key to it;
-// `body.press flashlight` presses it). Each torch is a creation that carries its own light (a prototype's `lights`),
-// riding the body its holder cell names (`flashlightHolder[<torch>]`, the body's index, -1 while nobody holds it), so
-// the light stands at the torch's lens, moves with the body and goes out when the torch goes back: nothing keeps a
-// world light in step with it by hand.
-//
-// A module library: a world expands `flashlight(torches)` once with the torches it stocks, and stands that many torch
-// rows whatever its player count; a player who presses while every torch is out gets none. With no torches it stands the
-// torch's looks and its channel alone, for another carrier (companion.puck's `companionTorch`). A world overrides the
-// look by id (the `flashlight-lit` prototype) or the key by the overlay's id.
-//
-// The torch's shapes, its carry offset and its light's place and aim are in the engine frame a body faces in: a body
-// faces -Z, so +X is its right.
+// Hand flashlight library: expandable pool of toggleable handheld torches (`flashlight(torches)`).
+// Pressing `flashlight` equips an available lit torch (`flashlightHolder`) whose light rides the holder's body (-Z forward,
+// +X right). Expanding `flashlight(torches: 0)` emits only the channel and prototypes for reuse (e.g. `companionTorch`).
 
 // Where the torch rides on its body, in the body's frame: at the right shoulder, a little ahead of the chest.
 let flashlightCarry = [0.2, 1.25, -0.32]

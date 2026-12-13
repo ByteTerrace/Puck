@@ -1,17 +1,11 @@
-// The standard's analytic occlusion, a library: the values its creations cast with (a prototype's `occlusion`). A
-// creation that carries one darkens the ambient and indirect light of the floors and walls about it by the share of
-// their sky it hides, and casts a soft shadow toward every lamp, tube, screen and glowing face, never the sun, whose
-// shadows are the cascades'. A body casts its kit's collider where that is one sphere, capsule or box; otherwise the
-// engine fits the solid to the box the creation's shapes fill at rest. It moves the solid with every placement and body
-// that shows the creation, and a body's own surfaces take nothing from it.
+// Analytic occlusion presets for a prototype's `occlusion` field (library module; emits no world rows on its own).
+// Occluded prototypes darken nearby ambient/indirect light and cast soft shadows from local lights (sun shadows come
+// from shadow cascades). Single sphere/capsule/box colliders are reused directly; otherwise bounds are fitted at rest.
 //
 //   import "../standard/occlusion"
 //   prototype "lamp-post" { occlusion: propOcclusion  document { ... } }
-//
-// `bodyOcclusion` is for a character or a creature: its solid is its kit's collider, or the one its box suggests (a
-// capsule for an upright body) where it has none, its contact shade a little short of black, and its shadow's edge
-// widening a twentieth of its distance from the body toward a lamp, as a bulb a few centimetres across gives at a few
-// metres. `propOcclusion` is for furniture, machines and exhibits: the box itself, which is what most of them are. Each
-// reaches past its bounding sphere by that sphere's radius, the engine's default.
+
+// Analytic ambient occlusion and soft local-light shadow preset for characters and creatures (uses body collider/capsule).
 let bodyOcclusion = { strength: 0.8, shadow: 0.85, softness: 0.05 }
+// Analytic ambient occlusion and soft local-light shadow preset for furniture, machines, and props (box shape).
 let propOcclusion = { strength: 0.75, shadow: 0.8, softness: 0.05, shape: Box }

@@ -14,6 +14,19 @@ declared door budget, checkpoint/journal/definition store target, state
 directory, and clustering. The generated schema is
 `Assets/puck.silo.configuration.v1.schema.json`.
 
+Each master step steps the rows that owe a tick together, one wave at a time:
+the tick thread prepares each row's tick, the step thread forks the wave on the
+engine's job pool at `JobClass.Tick`, one partition a row, and the tick thread
+collects and settles the rows in name order (`WorldInstanceHost.TryStepInstances`,
+`WorldStepThread`). A master step therefore lasts about as long as its longest
+row. `--workers <n>` sizes the pool as `Puck.World --workers` does: `1` steps
+every row on the step thread, `0` (the default) sizes it from the machine. A
+row's server takes the same pool whether the row boots fresh or is restored
+from a checkpoint (`WorldServer.FromCheckpoint`), so its own partitioned
+phases fork nested inside its partition. A row's tick reads only input closed
+before the hand-off and its neighbours as of the previous collect, so every
+count gives the same state.
+
 Optional capabilities are installed [extensions](../../docs/reference/extensions.md),
 discovered from `--extensions-dir`, or from `extensions` under the working
 directory and beside the silo when it is absent; the silo's one built-in
@@ -257,12 +270,13 @@ activation's fence and requires recovery.
   do their own store I/O off the tick thread and post a short mailbox action
   to touch the host's registry; `TryDescribeRow`/`DescribeRows` read the
   registry directly and must only ever be called from the tick thread itself
-  (`SiloCommandModule`'s own handlers run there).
+  (`SiloCommandModule`'s own handlers run there), and a grain's status read
+  crosses the mailbox through `DescribeRowAsync`.
 - `WorldSiloSimulation : IFixedStepSimulation`—`RatePerSecond` is
   `WorldSiloHost.MasterRateHz` (the fastest active, unpaused, nonzero-rate
   row; 0 while nothing is active). `Step` drains the activation mailbox,
   drains pending transfers, steps every admitted row, then notes the master
-  step toward the checkpoint cadence.
+  step toward the checkpoint cadence and captures at most one armed row.
 - `WorldSiloActivations : BackgroundService`—activates every `pinned` row
   from `ExecuteAsync` (never `StartAsync`, which would deadlock waiting on a
   tick thread the headless host has not spawned yet). It waits for application startup, then requires each pinned world to activate and checkpoint; a refusal stops the host with a failing exit code.
@@ -362,7 +376,14 @@ restore. The segmented journal uses a new authority root format. The first
 release using it needs a fresh development authority store.
 
 A cadence request stays pending per row until that row's upload
-succeeds. Other rows can checkpoint on schedule while a row is deferred. A failed
+succeeds. The cadence captures at most one row a master step, after every row
+has stepped: the first ready row in ordinal name order after the row it captured
+last (`WorldSiloHost.CaptureRowsArmedByCadence`), so an armed cadence spreads its
+rows over as many master steps as it has rows to capture. A capture holds the
+row's authority gate only for its cut: the image, the host's slice of the row,
+the journal batch's flush and the coverage read the checkpoint is published
+against. The image is a detached copy, encoded on the thread pool and awaited by
+the upload. Other rows can checkpoint on schedule while a row is deferred. A failed
 capture or upload retries with exponential backoff on engine time, from one second
 to 64, and a row that has neither stepped nor journaled since the failed capture
 uploads the same bytes again instead of capturing and encoding a new image. A

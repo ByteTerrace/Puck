@@ -48,11 +48,13 @@ public static class WorldStateSettlement {
         )) {
             return definition;
         }
-
-        return SettleFrom(
-            definition: definition,
-            seeded: seeded
-        );
+        // The seeded arena is read here alone, and the rows it hands back are its exports' copies.
+        using (seeded) {
+            return SettleFrom(
+                definition: definition,
+                seeded: seeded
+            );
+        }
     }
     /// <summary>Settles a document ahead of the one admission that will validate it: its contributed state declared,
     /// its mounted placements posed by their mounts (<see cref="WorldSocketMount.PoseMounted"/>), and its state

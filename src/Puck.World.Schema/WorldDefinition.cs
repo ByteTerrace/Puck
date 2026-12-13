@@ -1110,7 +1110,10 @@ public sealed partial record WorldDefinition(
         WorldSpatialQueryCompilation.CarryAcrossHolding(source: section, target: placements);
         WorldStateDocumentValues.CarryReferencedRows(source: this, target: updated);
         WorldFaceCatalog.CarryAcrossHolding(holdings: holdings, source: this, target: updated);
-        HoldingMoves.Add(updated, new HoldingMove(new WeakReference<WorldDefinition>(this), [.. holdings]));
+        var move = new HoldingMove(new WeakReference<WorldDefinition>(this), [.. holdings]);
+
+        HoldingMoves.Add(updated, move);
+        HoldingRowMoves.Add(key: next, value: new HoldingRowsMove(Previous: new WeakReference<IReadOnlyList<WorldPlacement>>(target: rows), Rows: move.Rows));
 
         return updated;
     }
@@ -1118,6 +1121,12 @@ public sealed partial record WorldDefinition(
     private sealed record HoldingMove(WeakReference<WorldDefinition> Previous, (int Row, WorldResponseHolding Holding)[] Rows);
     [SideTable(reason: "records which definition a holdings move produced each one from")]
     private static readonly ConditionalWeakTable<WorldDefinition, HoldingMove> HoldingMoves = new();
+    // The same move as the placement row list it produced: the list it was produced from and the rows it replaced.
+    private sealed record HoldingRowsMove(WeakReference<IReadOnlyList<WorldPlacement>> Previous, (int Row, WorldResponseHolding Holding)[] Rows);
+    [SideTable(reason: "records which placement row list a holdings move produced each one from")]
+    private static readonly ConditionalWeakTable<IReadOnlyList<WorldPlacement>, HoldingRowsMove> HoldingRowMoves = new();
+    // The most holdings moves a reading follows back from one row list to another.
+    private const int HoldingRunReach = 64;
 
     /// <summary>Gets the exact placement changes when this definition came directly from a holding-only edit of
     /// <paramref name="previous"/>. An empty span makes no claim about how the definitions differ.</summary>
@@ -1125,6 +1134,39 @@ public sealed partial record WorldDefinition(
         HoldingMoves.TryGetValue(this, out var move) && move.Previous.TryGetTarget(out var source) && ReferenceEquals(previous, source)
             ? move.Rows
             : default;
+    /// <summary>Reads the ordinals at which a placement row list can hold another row than an earlier list, when a run
+    /// of holding-only edits (<see cref="WithPlacementHoldings"/>, of any document: a source or a disclosure composed
+    /// from one) produced the later list from the earlier. Every ordinal not read holds the very row instance in both
+    /// lists, since a holdings move shares every row it does not replace.</summary>
+    /// <param name="held">The earlier row list.</param>
+    /// <param name="current">The later row list.</param>
+    /// <param name="into">Cleared, then handed each ordinal once, in no order.</param>
+    /// <returns><see langword="false"/>, with <paramref name="into"/> empty, when no run of at most 64 holdings moves
+    /// leads from <paramref name="held"/> to <paramref name="current"/>: the lists can differ at any ordinal.</returns>
+    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
+    public static bool TryReadHoldingRows(IReadOnlyList<WorldPlacement> held, IReadOnlyList<WorldPlacement> current, Puck.Abstractions.Collections.MarkedIndexSet into) {
+        ArgumentNullException.ThrowIfNull(argument: held);
+        ArgumentNullException.ThrowIfNull(argument: current);
+        ArgumentNullException.ThrowIfNull(argument: into);
+
+        into.Clear();
+
+        var at = current;
+
+        for (var steps = 0; !ReferenceEquals(objA: at, objB: held); steps++) {
+            if ((steps == HoldingRunReach) || !HoldingRowMoves.TryGetValue(key: at, value: out var move) || !move.Previous.TryGetTarget(target: out var previous)) {
+                into.Clear();
+
+                return false;
+            }
+            foreach (var (row, _) in move.Rows) {
+                _ = into.Add(index: row);
+            }
+            at = previous;
+        }
+
+        return true;
+    }
 
     private static readonly RuntimeCompilationCache AbsentStateCompilation = new();
     [SideTable(reason: "holds the state catalog the running arena was created against; a recompiled catalog would mint keys that arena cannot resolve")]

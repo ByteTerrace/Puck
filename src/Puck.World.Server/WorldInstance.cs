@@ -247,6 +247,12 @@ public sealed class WorldInstance : IDisposable {
     /// <summary>Called with this row's own completed tick count after every step — a console wait gate's tick clock
     /// on the desktop, a no-op for a row nothing is waiting on.</summary>
     public Action<ulong> PublishTick { get; set; } = static _ => { };
+    /// <summary>Answers, given this row's completed tick count, the earliest later count at which a hook
+    /// <see cref="PublishTick"/> feeds must fire on its exact tick (a <c>world.wait</c> release), or
+    /// <see langword="null"/> when none is armed. A fast-forwarding drive's burst ends on that tick
+    /// (<see cref="WorldReplayTape.FastForwardBurstBefore"/>). Answers <see langword="null"/> for a row nothing is
+    /// waiting on.</summary>
+    public Func<ulong, ulong?> NextBarrier { get; set; } = static _ => null;
 
     /// <summary>Retires this instance: its server stops, answering every submission still pending with a refusal that
     /// names the stop (<see cref="WorldServer.Stop"/>), <see cref="Retired"/> is cancelled, and what the instance owns

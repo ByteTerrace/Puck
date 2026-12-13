@@ -1,17 +1,7 @@
-import "route-interaction"
+// Tabletop engagement context (`tabletopControls`): replaces movement bindings with board cursor/pick/cancel controls while
+// sitting at a board (`engagement == "tabletop"`), and provides helpers to read seated player input channels and directions.
 
-// At a tabletop: a seat sitting at a board (a placement whose board facet carries `engage`). A module library: it hands
-// its importers lets, functions and a rule template, and emits no document.
-//
-// `tabletopControls()` is the seat's controls while it sits: a binding overlay row whose `tabletop` group the seat's
-// bindings switch to while the engine's `engagement` context family reads `tabletop`. Its Board page replaces the
-// resting page: the movement keys and the stick step a cursor, confirm picks, cancel puts back, and the context button
-// leaves. The rest is what a game's rules read of a seated player: which channel each button reads and which way it is
-// pressed, the test for one held past half way, the press it makes, and the step across the board a press makes from
-// the seat's chair.
-//
-//   import "../standard/contexts/tabletop"
-//   bindingOverlays [tabletopControls()]
+import "route-interaction"
 
 function tabletopControls() = {
   id: "tabletop"

@@ -370,6 +370,14 @@ public static class SdfFormulaTypesetting {
                     return Function(name: "sincos", arguments: Arguments());
                 case SdfFormulaOp.Exp2:
                     return ($"2^{{{Render(node: node.Inputs[0]).Text}}}", Power);
+                case SdfFormulaOp.Log2:
+                    return Function(name: "\\log_2", arguments: Arguments());
+                case SdfFormulaOp.ValueNoise3:
+                    return Function(name: "noise", arguments: Render(node: node.Inputs[0]).Text);
+                case SdfFormulaOp.CellJitterOffset:
+                    return Function(name: "jitter", arguments: Render(node: node.Inputs[0]).Text);
+                case SdfFormulaOp.CellJitterTumble:
+                    return Function(name: "tumble", arguments: Render(node: node.Inputs[0]).Text);
                 case SdfFormulaOp.Component:
                     return ($"{At(0, Atom)}_{{{Render(node: node.Inputs[1]).Text}}}", Atom);
                 case SdfFormulaOp.WithComponent:

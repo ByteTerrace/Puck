@@ -16,6 +16,8 @@ public sealed class WorldConsoleWaitGate {
     private bool m_armed;
     private uint m_epoch;
     private ulong m_releaseTick;
+    // Every armed hold's release tick not yet reached, in arming order: the barriers NextRelease answers.
+    private readonly List<ulong> m_releases = [];
 
     /// <summary>Gets the last completed host-work tick published to this gate.</summary>
     public ulong Tick { get; private set; }
@@ -70,8 +72,26 @@ public sealed class WorldConsoleWaitGate {
             val1: m_releaseTick,
             val2: release
         );
+        m_releases.Add(item: release);
 
         return release;
+    }
+    /// <summary>Returns the earliest release tick of an armed hold after <paramref name="completedTick"/>: the tick
+    /// a fast-forwarding drive's burst must end on, so the held session drains at its release tick and not some
+    /// ticks later (<c>WorldReplayTape.FastForwardBurstBefore</c>).</summary>
+    /// <param name="completedTick">The last completed host-work tick.</param>
+    /// <returns>The earliest such release tick, or <see langword="null"/> when no hold waits past
+    /// <paramref name="completedTick"/>.</returns>
+    public ulong? NextRelease(ulong completedTick) {
+        ulong? next = null;
+
+        foreach (var release in m_releases) {
+            if ((release > completedTick) && ((next is not { } earliest) || (release < earliest))) {
+                next = release;
+            }
+        }
+
+        return next;
     }
     /// <summary>Publishes a completed host-work tick. Each waiting session checks its own deadline.
     /// A clock regression invalidates every previous deadline, including expiry not yet observed by the pump.</summary>
@@ -83,8 +103,19 @@ public sealed class WorldConsoleWaitGate {
             m_armed = false;
             m_epoch++;
             m_releaseTick = tick;
+            m_releases.Clear();
         }
         Tick = tick;
+
+        // A release reached is no longer a barrier.
+        var kept = 0;
+
+        for (var index = 0; (index < m_releases.Count); index++) {
+            if (m_releases[index] > tick) {
+                m_releases[kept++] = m_releases[index];
+            }
+        }
+        m_releases.RemoveRange(index: kept, count: (m_releases.Count - kept));
 
         if (
             m_armed &&
@@ -108,6 +139,7 @@ public sealed class WorldConsoleWaitGate {
         m_armed = false;
         m_releaseTick = Tick;
         m_epoch++;
+        m_releases.Clear();
 
         return true;
     }

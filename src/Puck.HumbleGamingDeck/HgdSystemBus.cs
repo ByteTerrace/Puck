@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace Puck.HumbleGamingDeck;
 
 /// <summary>
@@ -64,6 +66,7 @@ public sealed class HgdSystemBus : ISnapshotable {
     /// <summary>Reads one byte from the CPU address map with every side effect the read has.</summary>
     /// <param name="address">The CPU address.</param>
     /// <returns>The data-bus value.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public byte Read(ushort address) {
         // The cartridge first: every opcode and operand fetch from ROM lands there.
         if (address >= 0x4020) {
@@ -76,7 +79,14 @@ public sealed class HgdSystemBus : ISnapshotable {
             );
         } else if (address < 0x2000) {
             m_openBus = m_workRam[address & 0x7FF];
-        } else if (address < 0x4000) {
+        } else {
+            return ReadRegister(address: address);
+        }
+
+        return m_openBus;
+    }
+    private byte ReadRegister(ushort address) {
+        if (address < 0x4000) {
             m_ppu.CatchUp(throughTick: Now);
             m_openBus = m_ppu.ReadRegister(register: address);
         } else if (address == 0x4015) {

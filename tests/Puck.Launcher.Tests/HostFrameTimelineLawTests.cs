@@ -38,8 +38,9 @@ public sealed class HostFrameTimelineLawTests {
         Assert.Contains(expectedSubstring: "3 iterations, settled=unknown, no verdict: shared machine (", actualString: reading.Output);
         Assert.Contains(expectedSubstring: " | avg=20.90 p50=21.00 p99=24.92 max=25.00 ms | over 16.70 ms: 2 intervals past 18.37 ms, 1 of work, 0 missed refreshes (intervals of two or more periods) | busiest 20.00 ms of work | pacer late at most 3.00 ms", actualString: reading.Output);
         Assert.Contains(expectedSubstring: "\n  produce: avg=11.67 p50=10.00 p99=19.80 max=20.00 ms\n  produce-work: avg=11.67 p50=10.00 p99=19.80 max=20.00 ms\n  produce-work parts mean [ms] pump 0 ", actualString: reading.Output);
-        // No part was measured, so produce's whole mean is unnamed, and the tick's parts are the two stepped iterations'.
-        Assert.Contains(expectedSubstring: " flush 0 other 11.667\n  tick parts mean [ms] over 2 stepped iterations ingress 0 ", actualString: reading.Output);
+        // No render root ran, so the produce phase is the host's own share and nothing of it is unnamed; no residency was
+        // captured or prepared; and the tick's parts are the two stepped iterations'.
+        Assert.Contains(expectedSubstring: " flush 0 frame 0 host 11.667 other 0 (0.0% of produce-work)\n  produce captures by cause, per iteration: none\n  produce prepares by cause, per iteration: none\n  tick parts mean [ms] over 2 stepped iterations ingress 0 ", actualString: reading.Output);
         Assert.Contains(expectedSubstring: " 0 sum 0\n  produce-fence: avg=0.00 p50=0.00 p99=0.00 max=0.00 ms\n  control-gap: avg=12.57 p50=16.70 p99=20.91 max=21.00 ms\n  simulate: avg=0.00 p50=0.00 p99=0.00 max=0.00 ms\n  produce+simulate: avg=11.67 p50=10.00 p99=19.80 max=20.00 ms", actualString: reading.Output);
         Assert.Contains(expectedSubstring: "#2 25.00 ms: input=0.00 commands=0.00 simulate=0.00 (0 steps) begin=0.00 (memory read 0.00 reserve 0.00 owners 0.00 trim 0.00) produce=5.00 (fence 0.00) present=0.00 wait=20.00 (late 3.00)", actualString: reading.Output);
         Assert.Contains(expectedSubstring: "#1 21.00 ms (busiest): input=0.00 commands=0.00 simulate=0.00 (2 steps) begin=0.00 (memory read 0.00 reserve 0.00 owners 0.00 trim 0.00) produce=20.00 (fence 0.00) present=0.00 wait=1.00 (late 1.00)", actualString: reading.Output);

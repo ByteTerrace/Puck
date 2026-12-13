@@ -56,12 +56,14 @@ public sealed partial class WorldOutputHub {
     // record never holds a loan. Within one fan-out, every record whose entries are the same lent span shares one entries
     // loan (its parent): the entries and their register file are held once a fan-out, and not copied at all when the
     // lender surrenders its storage (IWorldSnapshotLender) to that loan, which every record whose entries or cells live in
-    // that storage then shares, and which returns it when its last holder is replayed.
-    private sealed class Loan {
+    // that storage then shares, and which returns it when its last holder is replayed. The copies whose elements hold no
+    // reference (the entries' registers and attachment cases, a state stamp's moved rows) are native, from the hub's
+    // delivery storage, and the held entries and stamp lend them as memory as the tick lent its own.
+    private sealed class Loan(NativeStorage native) {
         private EntitySnapshot[] m_entries = [];
         private int m_entriesLength;
-        private long[] m_states = [];
-        private short[] m_wears = [];
+        private readonly OwnedBuffer<long> m_states = native.Buffer<long>(length: 0);
+        private readonly OwnedBuffer<short> m_wears = native.Buffer<short>(length: 0);
         private DocumentCellDelta[] m_cells = [];
         private int m_cellsLength;
         private readonly WorldFieldChangeBuffer m_fields = new();
@@ -73,7 +75,7 @@ public sealed partial class WorldOutputHub {
         private WorldInputAnswer[] m_answers = [];
         private WorldOwnBody[] m_ownBodies = [];
         private WorldNetNode[] m_nets = [];
-        private int[] m_moved = [];
+        private readonly OwnedBuffer<int> m_moved = native.Buffer<int>(length: 0);
         // An entries loan: the span it holds, and the lender storage it adopted or null when it copied.
         private ReadOnlyMemory<EntitySnapshot> m_heldEntries;
         private WorldSnapshotStorage? m_adopted;
@@ -138,7 +140,7 @@ public sealed partial class WorldOutputHub {
         public WorldStateStamp Hold(in WorldStateStamp stamp) {
             Bytes = 0L;
             m_holders = 1;
-            return stamp with { MovedRows = Hold(stamp.MovedRows, ref m_moved) };
+            return stamp with { MovedRows = Hold(stamp.MovedRows, m_moved) };
         }
         // Drops one holder and, when it was the last, releases the loan and returns it, with the parent it released in
         // turn, to the free stack. Under the outbox lock.
@@ -171,8 +173,10 @@ public sealed partial class WorldOutputHub {
             foreach (ref readonly var entry in source.Span) { registers += entry.State.Length; wears += entry.Wears.Length; }
             if ((registers + wears) == 0) { return held; }
 
-            var states = ArrayCapacity.EnsureScratch(ref m_states, registers);
-            var cases = ArrayCapacity.EnsureScratch(ref m_wears, wears);
+            EnsureScratch(scratch: m_states, required: registers);
+            EnsureScratch(scratch: m_wears, required: wears);
+            var states = m_states.Memory;
+            var cases = m_wears.Memory;
             var entries = m_entries;
             var stateOffset = 0;
             var wearOffset = 0;
@@ -181,13 +185,26 @@ public sealed partial class WorldOutputHub {
                 var state = entries[index].State;
                 var worn = entries[index].Wears;
                 if (state.IsEmpty && worn.IsEmpty) { continue; }
-                state.Span.CopyTo(states.AsSpan(stateOffset));
-                worn.Span.CopyTo(cases.AsSpan(wearOffset));
-                entries[index] = entries[index] with { State = states.AsMemory(stateOffset, state.Length), Wears = cases.AsMemory(wearOffset, worn.Length) };
+                state.Span.CopyTo(states.Span[stateOffset..]);
+                worn.Span.CopyTo(cases.Span[wearOffset..]);
+                entries[index] = entries[index] with { State = states.Slice(stateOffset, state.Length), Wears = cases.Slice(wearOffset, worn.Length) };
                 stateOffset += state.Length;
                 wearOffset += worn.Length;
             }
             return held;
+        }
+        // Makes a native copy's storage hold at least `required` elements, dropping what it held, as a scratch array's
+        // replacement would.
+        private static void EnsureScratch<T>(OwnedBuffer<T> scratch, int required) where T : unmanaged {
+            if (scratch.Length < required) { scratch.Resize(clear: false, length: ArrayCapacity.Grown(current: scratch.Length, required: required), preserve: false); }
+        }
+        // Copies a reference-free span into the loan's native storage, which the held record lends.
+        private ReadOnlyMemory<T> Hold<T>(ReadOnlyMemory<T> source, OwnedBuffer<T> scratch) where T : unmanaged {
+            if (source.IsEmpty) { return source; }
+            EnsureScratch(scratch: scratch, required: source.Length);
+            source.Span.CopyTo(scratch.GetSpan());
+            Bytes += ((long)source.Length * Unsafe.SizeOf<T>());
+            return scratch.Memory[..source.Length];
         }
         private ReadOnlyMemory<T> Hold<T>(ReadOnlyMemory<T> source, ref T[] scratch) {
             if (source.IsEmpty) { return source; }
@@ -226,6 +243,8 @@ public sealed partial class WorldOutputHub {
     }
 
     private readonly Lock m_outboxLock = new();
+    // The native copies every loan this hub pools holds, freed with the hub.
+    private readonly NativeStorage m_loanStorage = WorldDeliveryMemory.Storage();
     private readonly Stack<Loan> m_loans = new();
     private List<Record> m_records = [];
     private List<Record> m_replay = [];
@@ -441,7 +460,7 @@ public sealed partial class WorldOutputHub {
         Add(new Record { Kind = RecordKind.SessionLever, Route = route, Payload = lever });
 
     private Loan RentLoan() {
-        lock (m_outboxLock) { return m_loans.TryPop(out var loan) ? loan : new Loan(); }
+        lock (m_outboxLock) { return m_loans.TryPop(out var loan) ? loan : new Loan(native: m_loanStorage); }
     }
     private void Add(Record record, long bytes = 0L) {
         lock (m_outboxLock) { m_records.Add(record); }

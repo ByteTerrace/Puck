@@ -649,6 +649,26 @@ public sealed partial class SdfMeshPathBake {
             return (((m_program is { } program) && group.Stands(field: field) && program.TryAcquire()) ? program : null);
         }
     }
+    // The local modulus a group's lattices admit cells by (SdfLatticeAdmission): the field's own over each cell, from the
+    // instances whose bounds reach it and the reliefs whose masks do, which the coarse search's narrowing (Refine) and the
+    // final lattice's region cells (SdfSampledLattice.Plan) both read, so the two admit by one rule. Only a static group of
+    // instances has one: its lattices lie in world axes, as the instances' bounds do, and every instance's bound holds its
+    // surface whole, which a group clamped to the reach does not promise. A group that reads glyphs (a bound past the
+    // atlas band), a sampled snapshot or a moving operand, whose field no instruction alone states, has none, and neither
+    // has a group whose instructions a later program moved (ClaimProgram); each admits by half a cell's diagonal, as a
+    // unit-Lipschitz field would. Off the gate; the program is read under a claim of its own.
+    private SdfLatticeAdmission? AdmissionOf(Group group) {
+        if (group.Dynamic || group.IsWorld || group.Clamped || group.Geometry.ContainsGlyph || group.Geometry.ReadsOperands || (group.SampledSnapshots.Length > 0)) {
+            return null;
+        }
+        if (ClaimProgram(field: group.FieldCount, group: group) is not { } program) { return null; }
+
+        try {
+            return SdfLatticeAdmission.Of(instances: group.InstanceIndices, program: program);
+        } finally {
+            program.Release();
+        }
+    }
 
     // The baked sampled set the groups were planned at (SdfSampledSet.Baked): a frame carrying another resamples the groups
     // that read a moved field.
@@ -2749,12 +2769,11 @@ public sealed partial class SdfMeshPathBake {
         }
     }
     // The ops whose walk keeps no derivatives (SdfShaderAction.Dual), so a gradient sample whose walk meets one takes the
-    // stencil's five walks (sdf-mesh-bake-gradient.comp.hlsl), and a masked relief's rows, whose weight the dual reads as a
-    // constant.
+    // stencil's five walks (sdf-mesh-bake-gradient.comp.hlsl). A masked relief's weight takes its own taps of the masks
+    // alone (sdfMaskProductDual), so its rows force no stencil.
     private static readonly System.Collections.Frozen.FrozenSet<SdfOp> StencilOps = System.Collections.Frozen.FrozenSet.ToFrozenSet(source: SdfFieldOps.ShaderActions()
         .Where(predicate: static action => ((action.Action.Code is not null) && !action.Action.Dual))
-        .Select(selector: static action => action.Value)
-        .Append(element: SdfOp.ReliefRow));
+        .Select(selector: static action => action.Value));
     // The stencil ops a program holds, by name, or "none": with none, every gradient sample of the bake is one walk.
     private static string StencilOpsOf(SdfProgram? program) {
         var held = (program?.Instructions.Select(selector: static instruction => instruction.Op).Where(predicate: StencilOps.Contains).Distinct().Order().ToArray() ?? []);
@@ -2921,12 +2940,17 @@ public sealed partial class SdfMeshPathBake {
     // lattice steps over the plate). A pair with a sample within reach is left to that sample, so the pair test moves
     // the box only where the distance test loses the sheet. A group with no such cell has no surface. Once the box
     // stops shrinking, the group's next lattice is the final one.
+    //
+    // "Within half the finest spacing" reads the field's local modulus at that distance about each sample
+    // (AdmissionOf, SdfLatticeAdmission.Samples), as the final lattice's region cells do at half a cell's diagonal: a
+    // sample whose value passes it has no surface within that distance.
     private void Refine(Group group, in SdfMeshBakeRequest request, ReadOnlySpan<float> values, int dispatched) {
         var (sx, sy, sz) = request.Dims;
         var near = (0.5f * VectorFunctions.MinComponent(value: request.Cell));
+        var nearAt = AdmissionOf(group: group)?.Samples(cell: request.Cell, origin: request.Origin, radius: near, samples: request.Dims);
         var low = new Vector3(value: float.PositiveInfinity);
         var high = new Vector3(value: float.NegativeInfinity);
-        var between = SdfSampledLattice.SheetsBetween(cell: request.Cell, dims: request.Dims, near: near, values: values);
+        var between = SdfSampledLattice.SheetsBetween(cell: request.Cell, dims: request.Dims, near: near, nearAt: nearAt, values: values);
         // A sample of a pair a sheet passes between joins the box with one cell about it: the sheet lies between the
         // pair along the line and within the line's reach of the sample across it, and the cell beyond the pair keeps
         // the sheet off the next lattice's edge, whose outermost pair no line can test. A sample near the surface or
@@ -2947,7 +2971,7 @@ public sealed partial class SdfMeshPathBake {
                         sheetHigh = Vector3.Max(value1: sheetHigh, value2: (point + request.Cell));
                     }
 
-                    var candidate = (MathF.Abs(x: value) <= near);
+                    var candidate = (MathF.Abs(x: value) <= (nearAt?.At(x: x, y: y, z: z) ?? near));
 
                     if (!candidate) {
                         var inside = (value < 0f);
@@ -3330,7 +3354,7 @@ public sealed partial class SdfMeshPathBake {
 
             var (factor, axis) = FactorOf(final: final);
 
-            final.PlannedFine = ((factor >= 2) ? final.Sampled.Plan(factor: factor, referenceAxis: axis, regions: final.Regions, thinFactor: ThinSplit(final: final, factor: factor)) : 0L);
+            final.PlannedFine = ((factor >= 2) ? final.Sampled.Plan(admission: AdmissionOf(group: group), factor: factor, referenceAxis: axis, regions: final.Regions, thinFactor: ThinSplit(final: final, factor: factor)) : 0L);
         } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException)) {
             final.PlanRefusal = exception.Message;
             final.PlannedFine = 0L;

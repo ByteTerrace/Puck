@@ -1,9 +1,5 @@
-// Tangerine: a palm-sized orange enamel diving bell with one brass-rimmed eye, a crown, two ear covers, a charcoal
-// skirt with a keel lamp and two spoon flippers (docs/game/art/companion-concept-pack/build-spec.md, "Tangerine"). A
-// library: it hands its importers the creation and emits no document.
-//
-// The creation's frame is the engine's (+Y up, -Z its front, +X its right). Every point is written in the build
-// specification's centimetres from the body's rig pivot and placed by `companionPoint` (parts.puck).
+// Tangerine companion creation (`tangerineCreature`): orange enamel diving-bell flier with brass-rimmed eye, crown, ear
+// covers, charcoal skirt with keel lamp, and spoon flippers. Points are in centimetres relative to `companionPoint`.
 import "../rig"
 import "../companion-expression"
 import "parts"

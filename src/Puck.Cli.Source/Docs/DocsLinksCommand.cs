@@ -35,6 +35,10 @@ public static class DocsLinksCommand {
         options: RegexOptions.Compiled,
         pattern: @"\[[^\]]*\]\(([^)\s]+)\)"
     );
+    private static readonly Regex HtmlImageSource = new(
+        options: RegexOptions.Compiled | RegexOptions.IgnoreCase,
+        pattern: @"<img\b[^>]*?\bsrc\s*=\s*(?:""([^""]+)""|'([^']+)'|([^\s>]+))"
+    );
     private static readonly Regex RootedPath = new(
         options: RegexOptions.Compiled,
         pattern: @"^(src|docs|tests|build|\.claude)/[A-Za-z0-9._/\-]+\.[A-Za-z0-9]+$"
@@ -99,11 +103,13 @@ public static class DocsLinksCommand {
         return index;
     }
     private static IEnumerable<Citation> Citations(string line) {
-        // A code span is literal text, never a link: `a[b](c)` inside backticks cites nothing.
-        foreach (Match match in MarkdownLink.Matches(input: MarkdownSyntax.Backticked().Replace(
+        // A code span is literal text, never a link: `a[b](c)` or `<img src="...">` inside backticks cites nothing.
+        var outsideCode = MarkdownSyntax.Backticked().Replace(
             input: line,
             replacement: string.Empty
-        ))) {
+        );
+
+        foreach (Match match in MarkdownLink.Matches(input: outsideCode)) {
             var target = match.Groups[1].Value;
 
             if (ExternalScheme.IsMatch(input: target)) {
@@ -124,6 +130,26 @@ public static class DocsLinksCommand {
                     Kind: CitationKind.Link,
                     Target: parts[0],
                     Fragment: fragment
+                );
+            }
+        }
+
+        foreach (Match match in HtmlImageSource.Matches(input: outsideCode)) {
+            var target = (match.Groups[1].Success
+                ? match.Groups[1].Value
+                : (match.Groups[2].Success ? match.Groups[2].Value : match.Groups[3].Value)).Trim();
+
+            if ((target.Length == 0) || ExternalScheme.IsMatch(input: target)) {
+                continue;
+            }
+
+            var pathEnd = target.IndexOfAny(anyOf: ['#', '?']);
+            var path = ((pathEnd >= 0) ? target[..pathEnd] : target);
+
+            if (path.Length != 0) {
+                yield return new Citation(
+                    Kind: CitationKind.Link,
+                    Target: Uri.UnescapeDataString(stringToUnescape: path)
                 );
             }
         }

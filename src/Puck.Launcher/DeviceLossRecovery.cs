@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.Extensions.Logging;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
+using Puck.Abstractions.Waiting;
 using Puck.Abstractions.Windowing;
 using Puck.Hosting;
 
@@ -61,11 +62,15 @@ public sealed class DeviceLossRecovery {
     /// before then continues the streak.</summary>
     public const int StableFrames = 120;
 
-    /// <summary>The wait between rebuild attempts while the adapter is absent.</summary>
+    /// <summary>The wait between rebuild attempts while the adapter is absent, a backoff through the wait door
+    /// (<see cref="HostWaits.Backoff"/>). A default awaiting measurement of how soon a removed adapter returns.</summary>
     public static readonly TimeSpan ReacquireBackoff = TimeSpan.FromMilliseconds(value: 250);
     /// <summary>How long one loss's recovery waits for the device to return. A full adapter removal can leave the
-    /// driver unable to reinitialize in this process at all, so the wait is bounded.</summary>
+    /// driver unable to reinitialize in this process at all, so the wait is bounded. A stall deadline awaiting
+    /// measurement: the pump is held for it while the adapter is absent.</summary>
     public static readonly TimeSpan ReacquireBudget = TimeSpan.FromSeconds(value: 10);
+
+    private static readonly WaitReason ReacquireReason = new(Subsystem: "gpu", WaitsFor: "a lost device's adapter to return");
 
     private readonly ILogger m_logger;
     private readonly IRenderRoot m_root;
@@ -84,7 +89,8 @@ public sealed class DeviceLossRecovery {
     /// <param name="rootHostContext">The root host context whose published device context is drained.</param>
     /// <param name="writeLine">Writes one console line; the host passes its console output.</param>
     /// <param name="time">The clock the reacquire budget is measured on; the system clock when <see langword="null"/>.</param>
-    /// <param name="sleep">Waits out one backoff; <see cref="Thread.Sleep(TimeSpan)"/> when <see langword="null"/>.</param>
+    /// <param name="sleep">Waits out one backoff; a backoff through the wait door (<see cref="HostWaits.Backoff"/>) when
+    /// <see langword="null"/>.</param>
     /// <exception cref="ArgumentNullException"><paramref name="logger"/>, <paramref name="root"/>,
     /// <paramref name="rootHostContext"/> or <paramref name="writeLine"/> is <see langword="null"/>.</exception>
     public DeviceLossRecovery(ILogger logger, IRenderRoot root, IHostContext rootHostContext, Action<string> writeLine, TimeProvider? time = null, Action<TimeSpan>? sleep = null) {
@@ -96,7 +102,7 @@ public sealed class DeviceLossRecovery {
         m_logger = logger;
         m_root = root;
         m_rootHostContext = rootHostContext;
-        m_sleep = (sleep ?? Thread.Sleep);
+        m_sleep = (sleep ?? (static backoff => HostWaits.Backoff(deadline: WaitDeadline.Synchronous(budget: backoff), reason: in ReacquireReason)));
         m_time = (time ?? TimeProvider.System);
         m_writeLine = writeLine;
     }
@@ -181,10 +187,20 @@ public sealed class DeviceLossRecovery {
         }
 
         // A still-working device (a reset, or the synthetic loss) must finish its work before anything on it is
-        // destroyed; a removed one has nothing left to finish, and the drain says so by throwing, which is tolerated.
+        // destroyed; a removed one has nothing left to finish. The drain is a teardown's (GpuTeardown): a device neither
+        // finished nor proven lost by its deadline is kept, with everything on it, until the process exits, so nothing is
+        // released under its queued work and the run ends rather than rebuild over it.
         var deviceContext = (m_rootHostContext.TryResolveCapability<IGpuDeviceContext>(capability: out var resolved) ? resolved : null);
 
-        deviceContext.TryWaitIdle();
+        if (GpuTeardown.Drain(device: deviceContext) == GpuTeardownOutcome.Kept) {
+            GpuTeardown.Keep(closure: m_root, owner: "the render root of a device lost mid-work");
+            m_logger.LogError(
+                message: "The lost graphics device neither finished its work nor reported its removal within {Seconds}s; its resources are kept and the run ends.",
+                GpuTeardown.Deadline.TotalSeconds
+            );
+
+            return false;
+        }
 
         // Every object on the device is released before the device goes, and every capture armed at the loss is refused,
         // whether or not the run goes on: a run that gives up must not leave a capture to end as unserved or to meet a

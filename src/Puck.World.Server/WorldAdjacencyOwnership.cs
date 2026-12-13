@@ -63,94 +63,134 @@ public static class WorldAdjacencyOwnership {
         ArgumentNullException.ThrowIfNull(argument: server);
         ArgumentNullException.ThrowIfNull(argument: candidates);
 
-        var population = server.Population;
-
         if (server.Definition.Adjacencies is not { Count: > 0 }) {
             return;
         }
 
-        foreach (var face in WorldAdjacencyPolicy.OwnershipFaces(definition: server.Definition)) {
-            var adjacency = face.Adjacency;
-            var frame = face.Frame;
-            var ownershipThreshold = face.Threshold;
+        var faces = WorldAdjacencyPolicy.OwnershipFaces(definition: server.Definition);
+        var borders = new AuthorityArrivalBorders(server: server);
 
-            foreach (var seat in seats) {
-                if (!TryTraveller(
-                    body: out var body,
-                    index: seat,
-                    population: population
-                )) {
-                    continue;
-                }
-                if (
-                    pendingOnly &&
-                    (body.PendingContinuum is null)
-                ) {
-                    continue;
-                }
-                if (held?.ContainsKey(key: seat) == true) {
-                    continue;
-                }
+        for (var face = 0; (face < faces.Length); face++) {
+            SweepFace(borders: borders, candidates: candidates, face: faces[face], held: held, pendingOnly: pendingOnly, population: server.Population,
+                seats: seats, tag: face);
+        }
+    }
+    /// <summary>The arrival borders an ownership sweep reads and releases (<see cref="SweepFace"/>): the authority's
+    /// own, or a partition's view of them, which answers as the authority would after the releases the partition
+    /// recorded and leaves the authority's alone until a join makes them.</summary>
+    internal interface IArrivalBorders {
+        /// <summary>Reads the source border retained for one arrived body.</summary>
+        /// <param name="seat">The body's index.</param>
+        /// <param name="border">The border, when one is retained.</param>
+        /// <returns><see langword="true"/> when the body holds a border.</returns>
+        bool TryBorder(int seat, out string border);
+        /// <summary>Releases the border a body holds, which <see cref="TryBorder"/> just read.</summary>
+        /// <param name="seat">The body's index.</param>
+        /// <param name="border">The border read.</param>
+        /// <param name="tag">The face whose sweep releases it, by its place in the sweep's faces.</param>
+        void Release(int seat, string border, int tag);
+    }
+    // The authority's own arrival borders, released as the sweep reaches them.
+    private readonly struct AuthorityArrivalBorders(WorldServer server) : IArrivalBorders {
+        public bool TryBorder(int seat, out string border) => server.TryTransferArrivalBorder(bodyIndex: seat, border: out border);
+        public void Release(int seat, string border, int tag) => _ = server.ClearTransferArrivalBorder(bodyIndex: seat, expectedBorder: border);
+    }
+    /// <summary>Sweeps one ownership face against bodies, each once, adding each crossing to its body's hits and releasing
+    /// through <paramref name="borders"/> the source border of a committed arrival whose step lies past it at both
+    /// ends. A body's answer reads only the body, the face, the holds and the body's own border, so a sweep of disjoint
+    /// seats may run beside another.</summary>
+    /// <typeparam name="TBorders">The borders' kind.</typeparam>
+    /// <param name="population">The population the bodies belong to.</param>
+    /// <param name="face">The ownership face.</param>
+    /// <param name="tag">The face's place among the sweep's faces.</param>
+    /// <param name="seats">The bodies swept, each once.</param>
+    /// <param name="pendingOnly">Whether only bodies holding a pending adjacency continuum are swept.</param>
+    /// <param name="held">The seats held out of the sweep, or <see langword="null"/> to hold none.</param>
+    /// <param name="candidates">The crossings per body index.</param>
+    /// <param name="borders">The arrival borders read and released.</param>
+    internal static void SweepFace<TBorders>(WorldPopulation population, in WorldOwnershipFace face, int tag, ReadOnlySpan<int> seats, bool pendingOnly,
+        IReadOnlyDictionary<int, ulong>? held, List<WorldAdjacencyFaceHit>?[] candidates, TBorders borders) where TBorders : IArrivalBorders {
+        var adjacency = face.Adjacency;
+        var frame = face.Frame;
+        var ownershipThreshold = face.Threshold;
 
-                // A remotely committed arrival bypasses the host's publication path, but escrow retains the
-                // authenticated source border on the destination authority. Handoff occurs at the far side of the
-                // boundary's own ownership threshold, so a mapped arrival starts at least that far inside the new
-                // owner: a wall carries the reciprocal contact hysteresis, a floor/ceiling the vertical ownership
-                // deadband. Test both ends of this step: a genuine reversal may cross the whole deadband in one tick
-                // and must not be stranded outside its owner merely because its settled endpoint is outward again.
-                if (
-                    server.TryTransferArrivalBorder(
-                    bodyIndex: seat,
-                    border: out var arrivalBorder
-                ) &&
-                    string.Equals(
-                    a: arrivalBorder,
-                    b: $"adjacency/{adjacency.Counterpart}",
-                    comparisonType: StringComparison.Ordinal
-                )
-                ) {
-                    var previousOutward = FixedVector3.Dot(
-                        left: (body.FixedPreviousPosition - frame.Origin),
-                        right: frame.Normal
-                    );
-                    var outward = FixedVector3.Dot(
-                        left: (body.FixedPosition - frame.Origin),
-                        right: frame.Normal
-                    );
+        foreach (var seat in seats) {
+            if (!TryTraveller(
+                body: out var body,
+                index: seat,
+                population: population
+            )) {
+                continue;
+            }
+            if (
+                pendingOnly &&
+                (body.PendingContinuum is null)
+            ) {
+                continue;
+            }
+            if (held?.ContainsKey(key: seat) == true) {
+                continue;
+            }
 
-                    if (
-                        (previousOutward > -ownershipThreshold) &&
-                        (outward > -ownershipThreshold)
-                    ) {
-                        continue;
-                    }
-
-                    _ = server.ClearTransferArrivalBorder(
-                        bodyIndex: seat,
-                        expectedBorder: arrivalBorder
-                    );
-                }
-
-                var crossing = WorldAdjacencyRegion.Sweep(
-                    frame: frame,
-                    from: body.FixedPreviousPosition,
-                    to: body.FixedPosition,
-                    outwardThreshold: ownershipThreshold
+            // A remotely committed arrival bypasses the host's publication path, but escrow retains the
+            // authenticated source border on the destination authority. Handoff occurs at the far side of the
+            // boundary's own ownership threshold, so a mapped arrival starts at least that far inside the new
+            // owner: a wall carries the reciprocal contact hysteresis, a floor/ceiling the vertical ownership
+            // deadband. Test both ends of this step: a genuine reversal may cross the whole deadband in one tick
+            // and must not be stranded outside its owner merely because its settled endpoint is outward again.
+            if (
+                borders.TryBorder(
+                seat: seat,
+                border: out var arrivalBorder
+            ) &&
+                string.Equals(
+                a: arrivalBorder,
+                b: $"adjacency/{adjacency.Counterpart}",
+                comparisonType: StringComparison.Ordinal
+            )
+            ) {
+                var previousOutward = FixedVector3.Dot(
+                    left: (body.FixedPreviousPosition - frame.Origin),
+                    right: frame.Normal
+                );
+                var outward = FixedVector3.Dot(
+                    left: (body.FixedPosition - frame.Origin),
+                    right: frame.Normal
                 );
 
-                if (!crossing.Crossed) {
+                if (
+                    (previousOutward > -ownershipThreshold) &&
+                    (outward > -ownershipThreshold)
+                ) {
                     continue;
                 }
 
-                (candidates[seat] ??= []).Add(item: new WorldAdjacencyFaceHit(
-                    Adjacency: adjacency,
-                    Seat: seat,
-                    Frame: frame,
-                    SeamU: crossing.SeamU,
-                    SeamV: crossing.SeamV,
-                    Parameter: crossing.Parameter
-                ));
+                borders.Release(
+                    border: arrivalBorder,
+                    seat: seat,
+                    tag: tag
+                );
             }
+
+            var crossing = WorldAdjacencyRegion.Sweep(
+                frame: frame,
+                from: body.FixedPreviousPosition,
+                to: body.FixedPosition,
+                outwardThreshold: ownershipThreshold
+            );
+
+            if (!crossing.Crossed) {
+                continue;
+            }
+
+            (candidates[seat] ??= []).Add(item: new WorldAdjacencyFaceHit(
+                Adjacency: adjacency,
+                Seat: seat,
+                Frame: frame,
+                SeamU: crossing.SeamU,
+                SeamV: crossing.SeamV,
+                Parameter: crossing.Parameter
+            ));
         }
     }
     /// <summary>Settles the already-evaluated adjacency continuations this authority holds before it advances its

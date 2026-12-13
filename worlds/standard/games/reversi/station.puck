@@ -1,3 +1,6 @@
+// Reversi (`reversiStationGame`) on `game-station.puck`: 8x8 disc-flipping board game using a holodeck pool of 64
+// two-tone physical discs placed and flipped on legal captures.
+
 import "../../game-station-set"
 import "../../holodeck"
 import "../../kits"

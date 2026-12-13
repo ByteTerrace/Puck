@@ -20,6 +20,8 @@ public sealed partial class ConfinedDirectory {
         public const uint DirectoryAccess = ListDirectory | Traverse | ReadAttributes | Synchronize;
 
         private const uint MaximumPath = 32768;
+
+        [ThreadStatic] private static byte[]? ListingBuffer;
         private const uint MoveFileReplaceExisting = 0x1, MoveFileWriteThrough = 0x8;
         private const uint FileOpen = 1, FileCreate = 2, FileOpenIf = 3;
         private const uint DirectoryFile = 0x1, NonDirectoryFile = 0x40, SynchronousIo = 0x20, OpenReparsePoint = 0x200000;
@@ -119,10 +121,19 @@ public sealed partial class ConfinedDirectory {
             if (!GetFileInformationByHandleEx(handle: handle, information: buffer, informationClass: 18, size: 24)) { throw Error(message: "Cannot identify confined handle"); }
             return new ConfinedIdentity(File: new UInt128(lower: *((ulong*)(buffer + 8)), upper: *((ulong*)(buffer + 16))), Volume: *((ulong*)buffer));
         }
+        // FILE_BASIC_INFO (class 0): LastWriteTime, a FILETIME, at 16 of its 40 bytes.
+        public static unsafe DateTime LastWriteTimeUtc(SafeFileHandle handle) {
+            var buffer = stackalloc byte[40];
+
+            if (!GetFileInformationByHandleEx(handle: handle, information: buffer, informationClass: 0, size: 40)) { throw Error(message: "Cannot read confined handle's times"); }
+            return DateTime.FromFileTimeUtc(fileTime: *((long*)(buffer + 16)));
+        }
         public static unsafe List<ConfinedEntry> Entries(SafeFileHandle handle) {
             const int Size = (64 * 1024);
             var entries = new List<ConfinedEntry>();
-            var buffer = new byte[Size];
+            // One listing buffer per thread: a walk of a tree lists every directory in it, and a fresh 64 KiB buffer each
+            // was most of what a cache's listing allocated. Nothing below calls back into a listing.
+            var buffer = (ListingBuffer ??= new byte[Size]);
             var restart = true;
 
             fixed (byte* start = buffer) {

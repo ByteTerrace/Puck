@@ -12,8 +12,8 @@ public sealed partial class WorldSiloHost {
 
         try {
             server.Neighbours = neighbours;
-            // A row has no job pool, but a reload's reconstruction, merge and validation read only what its submission
-            // captured: they run on the thread pool, never on the row's step thread.
+            // Whether or not the silo's pool has workers, a reload's reconstruction, merge and validation read only what
+            // its submission captured: they run on the thread pool, never on the row's step thread, at every count.
             server.PreparesRebuildsOffTick = true;
 
             // A hosted world's definition arrives from cloud storage, never a local file, so it has no document

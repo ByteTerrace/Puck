@@ -1,17 +1,11 @@
-// The standard's stars, a library: a sun for a world that stands alone, and a star that is a body with a place, which
-// every world of its system sees from where it stands. It hands its importers functions and templates and emits no
-// document. The engine supplies the mechanisms: a directional light that comes from a body (`directional`'s `source`),
-// a sun disc that shows that body's size, a closed-form orbit a state row turns (`gravity.orbits`' `phaseBy`), a tide
-// and a pull a body carries. Every size, colour, strength and danger here is a design an author overrides or replaces.
+// Sun and orbital star helpers: `sunlight` (directional light `"key"` for standalone worlds) plus `star`, `dayTurn`,
+// `starLight`, `starDisc`, `starRail`, `starSurface`, and `starHeat` for multi-world solar systems driven by a shared clock.
 //
-// A world that stands alone lights itself with `sunlight`:
-//
+// Standalone example:
 //   import "../standard/stars"
 //   render { lighting { lights [sunlight(color: "#FFC27A", illuminance: 2000lx)] } }
 //
-// A system is one description of each star (`star`), shared by every world of the system as a module, and one clock
-// each world adopts (a followed state row). From the two a world writes what it sees and feels of the star:
-//
+// Orbital star system example:
 //   let home = star(radius: 250, distance: 15000)
 //   let turn = dayTurn(clock: "day", distance: home.distance, heading: 37, noonElevation: 46)
 //   render {
@@ -19,11 +13,6 @@
 //     sky { layers [starDisc(of: home)] }
 //   }
 //   gravity { orbits [starRail(of: home, turn: turn, around: "system-centre", periodSeconds: 1440)] }
-//
-// The light's direction, its strength and the disc's size follow from where the star stands on its orbit and where the
-// viewer stands, so the star is one thing from a valley floor, from a ship climbing toward it and from beside it. The
-// world the star's body is in rides a body on the same rail (`starRail`'s `body`), wears `starSurface` on it and
-// authors its dangers with `starHeat`. Nothing about the star is sent between worlds but the clock.
 import "gravity"
 
 // A sun for a world that stands alone: the directional light named `key` (the standard's name for a world's sun, so a

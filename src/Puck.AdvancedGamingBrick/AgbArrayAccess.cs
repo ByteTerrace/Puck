@@ -1,8 +1,10 @@
 using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
 
 namespace Puck.AdvancedGamingBrick;
 
 internal static class AgbArrayAccess {
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static uint Read(byte[] array, uint index, int width) {
         return width switch {
             1 => array[index],

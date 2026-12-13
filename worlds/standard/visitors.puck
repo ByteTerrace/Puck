@@ -1,27 +1,14 @@
-// Visitor admission for a federated world: an arriving body or party receives exclusive Drive and Observe over the
-// body its admission assigns, at the presentation tier unless the caller widens it, and that body is one of the bodies
-// the world declares for its visitors (`visitorBodies`). A library: it hands its importers functions and a template,
-// and emits no document. `controls` names the subjects (a `placement:<id>` tabletop or
-// pointer surface, a `screen:<name>`) a visitor may also compose its control set onto or touch, which is what sitting
-// at a table, engaging a screen or tapping a glass asks of the authority; a world's visitors sit only where it lists.
-// Each kind of thing a visitor works derives its subjects beside its own definition (game-station.puck's
-// `gameStationControls`, panel.puck's `panelControls`, `screenControls` below), and a world concatenates them.
-// `grants` adds whole grant rows beyond those, such as the building a world lets its visitors do
-// (construction.puck's `builderGrants`).
+// Federated visitor and session admission helpers (library module; emits no world rows on its own).
+// Grants visiting bodies exclusive `Drive` and `Observe`, plus optional `Control` grants over interactive subjects
+// (`placement:<id>` tabletops/pointer surfaces or `screen:<name>` views via `screenControls`).
 
-// The bodies a world's visitors take, in the order they take them: the ones after its `seats` local seats (0 to seats -
-// 1, where the engine seats them), up to its `players` bodies. A world that admits visitors declares them as its
-// `bodies.arrivals.bodies`, which holds them for visitors alone. A pool of things players carry (a torch, a handheld)
-// is sized by the things it stocks and rides whichever body holds one (an attach facet's `state` cell), never one per
-// body a player could hold.
+// Returns the body slot range reserved for visiting players after `seats` local seats up to `players` total bodies.
 function visitorBodies(seats, players) = range(seats, players)
 
-// The subjects a world's visitors need Control over to engage the screens named `names` (a terminal's full view, a
-// machine's pad). A screen row declares its `name`; the subject holds that screen whatever index a composition gives it.
+// Maps screen names to `screen:<name>` control subjects for visitor admission grants.
 function screenControls(names) = map(names, name => $"screen:{name}")
 
-// The row that admits sessions: a neighbour's window or a watcher that observes the whole world, at the replica tier
-// unless the caller narrows it, and drives nothing.
+// Builds a read-only `Session` admission row granting whole-world `Observe` (Replica disclosure by default).
 function sessionAdmissionRow(domain = "*", observeBudget = 64, disclosure = Replica) = {
   admits: Session
   disclosure: disclosure
@@ -30,6 +17,7 @@ function sessionAdmissionRow(domain = "*", observeBudget = 64, disclosure = Repl
   mode: FederatedAuthority
 }
 
+// Builds a `Visitor` admission row granting exclusive `Drive`, `Observe`, and optional `Control` or custom grants.
 function visitorAdmissionRow(
   domain = "*",
   driveBudget = 8,
@@ -59,6 +47,7 @@ function visitorAdmissionRow(
   mode: FederatedAuthority
 }
 
+// Declares an `admission` section with one visitor row from `visitorAdmissionRow`.
 template visitorAdmission(
   domain = "*",
   driveBudget = 8,

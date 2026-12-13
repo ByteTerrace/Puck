@@ -322,6 +322,24 @@ public sealed partial class AgbBus : IAgbBus {
         }
     }
 
+    internal long NextEvent => m_scheduler.NextWhen;
+
+    // StepClocks still fires newly scheduled events during the instruction. Recheck the live queue in
+    // case a write made an event due at the boundary itself. Leave the final instruction's cycles owing
+    // exactly as Step does: only commit elapsed time when another instruction will actually start.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TryBeginInstruction(long end) {
+        var now = m_scheduler.Now;
+
+        if ((now >= end) || m_halted || (m_scheduler.NextWhen <= now) ||
+            (m_apuCore is null) || !m_apuCore.TryDefer(cycles: (now - m_apuClock))) {
+            return false;
+        }
+
+        m_apuClock = now;
+        return true;
+    }
+
     // Hardware runs pending DMA at the start of every CPU bus access (read/write/sleep): a DMA queued by a
     // trigger runs its whole burst HERE, just before the CPU touches the bus, with the CPU stalled — so the burst's
     // cycles and its completion IRQ are charged to the consuming instruction. m_dmaActive guards re-entry from the
@@ -469,175 +487,81 @@ public sealed partial class AgbBus : IAgbBus {
     }
     /// <inheritdoc/>
     public ushort ReadCode16(uint address, BusAccessType access) {
-        RunPendingDma();
-        access = ApplyDmaFetchBreak(access: access);
-        ConsumeDmaOpenBusFetch();
-        BusTrace(
-            access: access,
-            address: address,
-            op: 'F',
-            width: 2
-        );
-        m_executingInBios = (address < 0x4000u);
-        var region = (address >> 24);
+        var value = ((ushort)ReadCode(address: address, access: access, width: 2));
 
-        if (
-            !PrefetchDisabled &&
-            m_prefetchEnabled &&
-            (region >= 0x08u) &&
-            (region <= 0x0Du)
-        ) {
-            if (
-                ((address & 0x1FFFEu) != 0) &&
-                (address == m_prefetchAddr) &&
-                (!PrefetchEmpty || m_prefetchAhead)
-            ) {
-                PrefetchStep(clocks: 1);
-                var (hit, extra) = PrefetchRead();
-                StepClocks(n: (1 + extra));
-                LatchThumbFetch(
-                    address: address,
-                    value: hit
-                );
-                return hit;
-            }
-
-            var syncExtra = PrefetchSync(
-                address: address,
-                width: 2
-            );
-
-            m_inCodeFetch = true;
-            var miss = ((ushort)ReadRegion(
-                access: access,
-                address: address & ~1u,
-                width: 2
-            ));
-
-            m_inCodeFetch = false;
-            var missCost = AccessCycles(
-                access: access,
-                address: address,
-                width: 2
-            );
-
-            // The prefetch unit cannot run ahead while the CPU is using the ROM bus for this fetch, so the miss
-            // only advances the clock (it does NOT fill the buffer). Hardware steps the clock here without a
-            // prefetch fill — only HITS (above) and non-ROM/idle cycles fill the buffer. Filling here caused tight
-            // ROM loops to see a false prefetch speed-up (micro3: 7 vs the reference's 11 cyc/iter).
-            StepClocks(n: (missCost + syncExtra));
-            LatchThumbFetch(
-                address: address,
-                value: miss
-            );
-            return miss;
-        }
-
-        m_inCodeFetch = true;
-        var value = ((ushort)ReadRegion(
-            access: access,
-            address: address & ~1u,
-            width: 2
-        ));
-
-        m_inCodeFetch = false;
-        var cost = AccessCycles(
-            access: access,
-            address: address,
-            width: 2
-        );
-
-        if (!PrefetchDisabled) {
-            PrefetchStep(clocks: cost);
-        }
-
-        StepClocks(n: cost);
-        LatchThumbFetch(
-            address: address,
-            value: value
-        );
+        LatchThumbFetch(address: address, value: value);
         return value;
     }
     /// <inheritdoc/>
     public uint ReadCode32(uint address, BusAccessType access) {
+        var value = ReadCode(address: address, access: access, width: 4);
+
+        LatchArmFetch(value: value);
+        return value;
+    }
+
+    // ARM and Thumb share the fetch transaction. Only the width and the final open-bus latch differ.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private uint ReadCode(uint address, BusAccessType access, int width) {
         RunPendingDma();
         access = ApplyDmaFetchBreak(access: access);
         ConsumeDmaOpenBusFetch();
-        BusTrace(
-            access: access,
-            address: address,
-            op: 'F',
-            width: 4
-        );
+        BusTrace(access: access, address: address, op: 'F', width: width);
         m_executingInBios = (address < 0x4000u);
+
         var region = (address >> 24);
+        var rom = (region is >= 8 and <= 13);
+        var aligned = address & ~((uint)(width - 1));
+        var prefetch = (rom && !PrefetchDisabled && m_prefetchEnabled);
+        var extra = 0;
 
-        if (
-            !PrefetchDisabled &&
-            m_prefetchEnabled &&
-            (region >= 0x08u) &&
-            (region <= 0x0Du)
-        ) {
-            if (
-                ((address & 0x1FFFEu) != 0) &&
-                (address == m_prefetchAddr) &&
-                (!PrefetchEmpty || m_prefetchAhead)
-            ) {
+        if (prefetch) {
+            if (((address & 0x1FFFEu) != 0) && (address == m_prefetchAddr) && (!PrefetchEmpty || m_prefetchAhead)) {
                 PrefetchStep(clocks: 1);
-                var (lo, extra1) = PrefetchRead();
-                var (hi, extra2) = PrefetchRead();
-                StepClocks(n: ((1 + extra1) + extra2));
-                var word = ((uint)(lo | (hi << 16)));
+                var (low, lowWait) = PrefetchRead();
+                uint hit = low;
 
-                LatchArmFetch(value: word);
-                return word;
+                extra = lowWait;
+                if (width == 4) {
+                    var (high, highWait) = PrefetchRead();
+
+                    hit |= (((uint)high) << 16);
+                    extra += highWait;
+                }
+
+                StepClocks(n: (1 + extra));
+                return hit;
             }
 
-            var syncExtra = PrefetchSync(
-                address: address & ~3u,
-                width: 4
-            );
-
-            m_inCodeFetch = true;
-            var miss = ReadRegion(
-                access: access,
-                address: address & ~3u,
-                width: 4
-            );
-
-            m_inCodeFetch = false;
-            var missCost = AccessCycles(
-                access: access,
-                address: address,
-                width: 4
-            );
-
-            // See ReadCode16: a ROM-bus miss advances the clock but does NOT fill the prefetch buffer.
-            StepClocks(n: (missCost + syncExtra));
-            LatchArmFetch(value: miss);
-            return miss;
+            extra = PrefetchSync(address: ((width == 2) ? address : aligned), width: width);
         }
 
-        m_inCodeFetch = true;
-        var value = ReadRegion(
-            access: access,
-            address: address & ~3u,
-            width: 4
-        );
+        uint value;
+        int cost;
 
-        m_inCodeFetch = false;
-        var cost = AccessCycles(
-            access: access,
-            address: address,
-            width: 4
-        );
+        // Fetch the live bytes, including self-modifying RAM. As in ReadRegion the raw value drives
+        // the bus before the clock charge, then the pipeline latch takes over after any intervening event.
+        if (rom && !m_dmaActive) {
+            value = m_cartridge.ReadRom(offset: (aligned & 0x01FFFFFFu), width: width);
+            m_openBus = value;
+            cost = RomCycles(address: address, width: width, access: access);
+        } else if (region == RegionIwram) {
+            value = AgbArrayAccess.Read(array: m_iwram, index: (aligned & 0x7FFFu), width: width);
+            m_openBus = value;
+            cost = 1;
+        } else {
+            m_inCodeFetch = true;
+            value = ReadRegion(access: access, address: aligned, width: width);
+            m_inCodeFetch = false;
+            cost = AccessCycles(address: address, width: width, access: access);
+        }
 
-        if (!PrefetchDisabled) {
+        // A game-pak miss owns the ROM bus for the whole charge. Filling here would let a tight
+        // loop prefetch during its own fetch (micro3). Non-ROM fetches leave the bus free.
+        if (!prefetch && !PrefetchDisabled) {
             PrefetchStep(clocks: cost);
         }
-
-        StepClocks(n: cost);
-        LatchArmFetch(value: value);
+        StepClocks(n: (cost + extra));
         return value;
     }
     /// <inheritdoc/>
@@ -964,10 +888,7 @@ public sealed partial class AgbBus : IAgbBus {
         address: address,
         width: width
     ),
-        0x8 or 0x9 or 0xA or 0xB or 0xC or 0xD => DebugReadRom(
-        address: address,
-        width: width
-    ),
+        0x8 or 0x9 or 0xA or 0xB or 0xC or 0xD => m_cartridge.ReadRom(offset: (address & 0x01FFFFFFu), width: width),
         0xE or 0xF => ReadSave(
         address: address,
         width: width
@@ -983,19 +904,6 @@ public sealed partial class AgbBus : IAgbBus {
         return ((width == 4)
             ? DebugReadIo(offset: offset) | (((uint)DebugReadIo(offset: (offset + 2u))) << 16)
             : DebugReadIo(offset: offset)
-        );
-    }
-    // Reads the cartridge ROM directly (the pure byte accessor), deliberately bypassing the game-pak burst-page
-    // counter that ReadRom's DMA branch mutates — a CPU/debug read never drives that counter on hardware either.
-    private uint DebugReadRom(uint address, int width) {
-        var offset = address & 0x01FFFFFFu;
-
-        return ((width == 2)
-            ? (uint)(m_cartridge.ReadRom(offset: offset) | (m_cartridge.ReadRom(offset: (offset + 1u)) << 8))
-            : (uint)(m_cartridge.ReadRom(offset: offset)
-                | (m_cartridge.ReadRom(offset: (offset + 1u)) << 8)
-                | (m_cartridge.ReadRom(offset: (offset + 2u)) << 16)
-                | (m_cartridge.ReadRom(offset: (offset + 3u)) << 24))
         );
     }
     private void WriteRegion(uint address, int width, uint value) {
@@ -1258,14 +1166,7 @@ public sealed partial class AgbBus : IAgbBus {
             }
         }
 
-        return width switch {
-            1 => m_cartridge.ReadRom(offset: offset),
-            2 => ((uint)(m_cartridge.ReadRom(offset: offset) | (m_cartridge.ReadRom(offset: (offset + 1u)) << 8))),
-            _ => ((uint)(m_cartridge.ReadRom(offset: offset)
-                | (m_cartridge.ReadRom(offset: (offset + 1u)) << 8)
-                | (m_cartridge.ReadRom(offset: (offset + 2u)) << 16)
-                | (m_cartridge.ReadRom(offset: (offset + 3u)) << 24))),
-        };
+        return m_cartridge.ReadRom(offset: offset, width: width);
     }
     private uint ReadSave(uint address, int width) {
         // The 8-bit save bus samples the byte at the RAW accessed address (a wide access does not widen the bus,
@@ -1660,18 +1561,14 @@ public sealed partial class AgbBus : IAgbBus {
     private bool PrefetchEmpty => (m_prefetchLoad == m_prefetchAddr);
     private bool PrefetchFull => ((m_prefetchLoad - m_prefetchAddr) >= 16u);
 
-    private int PrefetchSeqWait(uint address) => (((address & 0x0E000000u) switch {
-        0x08000000u => m_ws0S,
-        0x0A000000u => m_ws1S,
-        0x0C000000u => m_ws2S,
-        _ => m_ws0S,
-    }) + 1);
-    private int PrefetchNonSeqWait(uint address) => (((address & 0x0E000000u) switch {
-        0x08000000u => m_ws0N,
-        0x0A000000u => m_ws1N,
-        0x0C000000u => m_ws2N,
-        _ => m_ws0N,
-    }) + 1);
+    // Each halfword transfer occupies one cycle plus the wait states of its 32 MiB window.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private (int NonSequential, int Sequential) RomWait(uint address) =>
+        (address & 0x0E000000u) switch {
+            0x0A000000u => ((m_ws1N + 1), (m_ws1S + 1)),
+            0x0C000000u => ((m_ws2N + 1), (m_ws2S + 1)),
+            _ => ((m_ws0N + 1), (m_ws0S + 1)),
+        };
     private void PrefetchStep(int clocks) {
         if (
             !m_prefetchEnabled ||
@@ -1680,7 +1577,7 @@ public sealed partial class AgbBus : IAgbBus {
             return;
         }
 
-        while (clocks-- > 0) {
+        while (clocks > 0) {
             if (PrefetchFull) {
                 m_prefetchStopped = true;
                 m_prefetchAhead = false;
@@ -1689,18 +1586,22 @@ public sealed partial class AgbBus : IAgbBus {
 
             m_prefetchAhead = true;
 
-            if (--m_prefetchWait > 0) {
-                continue;
+            // Nothing reaches the FIFO until the wait expires. An unprimed wait still consumes one
+            // clock, and a full FIFO stops only on the clock following the fill.
+            if (m_prefetchWait > clocks) {
+                m_prefetchWait -= clocks;
+                return;
             }
+            clocks -= Math.Max(val1: 1, val2: m_prefetchWait);
 
             if ((m_prefetchLoad & 0x1FFFEu) != 0) {
                 var offset = m_prefetchLoad & 0x01FFFFFFu;
 
-                m_prefetchSlots[(m_prefetchLoad >> 1) & 7] = m_cartridge.ReadRomHalfword(offset: offset);
+                m_prefetchSlots[(m_prefetchLoad >> 1) & 7] = ((ushort)m_cartridge.ReadRom(offset: offset, width: 2));
                 m_prefetchLoad += 2;
             }
 
-            m_prefetchWait = PrefetchSeqWait(address: m_prefetchLoad);
+            m_prefetchWait = RomWait(address: m_prefetchLoad).Sequential;
         }
     }
     private int PrefetchSync(uint address, int width) {
@@ -1720,7 +1621,7 @@ public sealed partial class AgbBus : IAgbBus {
         m_prefetchAhead = false;
         m_prefetchAddr = (address + size);
         m_prefetchLoad = (address + size);
-        m_prefetchWait = PrefetchSeqWait(address: m_prefetchLoad);
+        m_prefetchWait = RomWait(address: m_prefetchLoad).Sequential;
         return extra;
     }
     private (ushort value, int extraCycles) PrefetchRead() {
@@ -1731,7 +1632,7 @@ public sealed partial class AgbBus : IAgbBus {
             PrefetchEmpty
         ) {
             m_prefetchStopped = false;
-            m_prefetchWait = PrefetchNonSeqWait(address: m_prefetchLoad);
+            m_prefetchWait = RomWait(address: m_prefetchLoad).NonSequential;
         }
 
         if (PrefetchEmpty) {
@@ -1776,39 +1677,8 @@ public sealed partial class AgbBus : IAgbBus {
                     ? 2
                     : 1
                 );
-            case 0x8:
-            case 0x9:
-                return RomCycles(
-                    nonSeq: m_ws0N,
-                    seq: m_ws0S,
-                    width: width,
-                    access: RomBurstAccess(
-                        access: access,
-                        address: address
-                    )
-                );
-            case 0xA:
-            case 0xB:
-                return RomCycles(
-                    nonSeq: m_ws1N,
-                    seq: m_ws1S,
-                    width: width,
-                    access: RomBurstAccess(
-                        access: access,
-                        address: address
-                    )
-                );
-            case 0xC:
-            case 0xD:
-                return RomCycles(
-                    nonSeq: m_ws2N,
-                    seq: m_ws2S,
-                    width: width,
-                    access: RomBurstAccess(
-                        access: access,
-                        address: address
-                    )
-                );
+            case >= 0x8 and <= 0xD:
+                return RomCycles(address: address, width: width, access: access);
             case 0xE:
             case 0xF:
                 // The 8-bit save bus pays the same first-access overhead as a ROM word access.
@@ -1818,29 +1688,14 @@ public sealed partial class AgbBus : IAgbBus {
                 return 1;
         }
     }
-    // A sequential game-pak access that lands on a 128 KiB page boundary restarts the cartridge's burst (the previous
-    // burst ended after the page's last half-word, 0x1FFFE), so it pays a fresh non-sequential first-access cost.
-    private static BusAccessType RomBurstAccess(uint address, BusAccessType access) {
-        return (((access == BusAccessType.Sequential) && ((address & 0x1FFFEu) == 0u))
-            ? BusAccessType.NonSequential
-            : access
-        );
-    }
-    private static int RomCycles(int nonSeq, int seq, int width, BusAccessType access) {
-        // On the 16-bit game-pak bus a 32-bit access is two halfword transfers plus a one-cycle merge penalty,
-        // and the game-pak adds one further first-access cycle to every word access — code (when the prefetch
-        // buffer is off) and data alike. So a non-sequential word costs N+S+2 and a sequential word 2S+2, matching
-        // the reference wait-state/prefetch timer values (verified per-instruction via the cycle co-sim).
-        if (width == 4) {
-            return ((access == BusAccessType.Sequential)
-                ? ((seq + seq) + 2)
-                : ((nonSeq + seq) + 2)
-            );
-        }
+    // A 128 KiB page boundary always starts a fresh burst. A word consumes a second,
+    // sequential halfword even when the first halfword was non-sequential.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private int RomCycles(uint address, int width, BusAccessType access) {
+        var wait = RomWait(address: address);
+        var sequential = ((access == BusAccessType.Sequential) && ((address & 0x1FFFEu) != 0u));
+        var first = (sequential ? wait.Sequential : wait.NonSequential);
 
-        return ((access == BusAccessType.Sequential)
-            ? (seq + 1)
-            : (nonSeq + 1)
-        );
+        return (first + ((width == 4) ? wait.Sequential : 0));
     }
 }

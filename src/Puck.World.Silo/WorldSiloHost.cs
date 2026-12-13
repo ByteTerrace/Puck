@@ -90,6 +90,9 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
 
     private readonly WorldAuthorityCheckpointCadenceCounter m_cadence = new();
     private bool m_hasCadenceRequests;
+    // The row the cadence captured last; the next master step captures the first ready row after it in ordinal name
+    // order (CaptureRowsArmedByCadence).
+    private string m_cadenceCursor = string.Empty;
 
     private readonly WorldSiloDefinition m_definition;
     private readonly WorldMachineCatalog m_machineCatalog;
@@ -129,6 +132,9 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
     private readonly WorldAttestationIssuer? m_issuer;
     private readonly int m_guestKeysPerSession;
     private readonly int m_guestKeys;
+    // The pool the instance host forks a wave of rows onto, which every row's own server takes too, booted fresh or
+    // restored from a checkpoint (ActivateCoreAsync).
+    private readonly Puck.Hosting.Jobs.JobPool? m_jobs;
 
     /// <summary>Initializes the silo host over a validated document and its resolved blob store.</summary>
     /// <param name="definition">The validated silo document.</param>
@@ -150,11 +156,18 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
     /// law passes a small one to reach the bound.</param>
     /// <param name="guestKeys">The crossing-ledger rows every guest session together may hold in a row of a closed
     /// rewind group (<see cref="WorldTransferBoundary.GuestKeys"/>), under the same rule.</param>
+    /// <param name="jobs">The engine's job pool a wave of rows' ticks forks onto, one <c>Tick</c> partition a row
+    /// (<see cref="WorldStepThread"/>), so a master step's wave lasts as long as its longest row rather than the sum of
+    /// its rows. Each row's server takes the same pool, whether the row boots fresh or is restored from a checkpoint, so
+    /// a row's own partitioned phases fork nested inside its partition. <see langword="null"/> runs every wave on the
+    /// step thread, one row after another, and every row's phases serially. Shared, not owned: the composition root
+    /// disposes it. Which thread runs a row or a phase never changes what it computes.</param>
     public WorldSiloHost(WorldSiloDefinition definition, IObjectBlobStore blobStore, SiloConsoleRouting routing, ObjectStorageTarget storageTarget, WorldMachineCatalog? machineCatalog = null,
         IMachineContentAdmissionPolicy? contentAdmissionPolicy = null, TimeProvider? timeProvider = null, Puck.Abstractions.PuckExtensionSet? extensions = null,
-        int guestKeysPerSession = WorldTransferLimits.GuestTransferKeysPerSession, int guestKeys = WorldTransferLimits.GuestTransferKeys) {
+        int guestKeysPerSession = WorldTransferLimits.GuestTransferKeysPerSession, int guestKeys = WorldTransferLimits.GuestTransferKeys, Puck.Hosting.Jobs.JobPool? jobs = null) {
         m_guestKeysPerSession = guestKeysPerSession;
         m_guestKeys = guestKeys;
+        m_jobs = jobs;
         ArgumentNullException.ThrowIfNull(argument: definition);
         ArgumentNullException.ThrowIfNull(argument: blobStore);
         ArgumentNullException.ThrowIfNull(argument: routing);
@@ -209,7 +222,8 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
             seats: WorldEmbodiedSeats.None,
             stateRoot: m_stateRoot,
             machineCatalog: m_machineCatalog,
-            catalogFingerprint: m_catalogFingerprint
+            catalogFingerprint: m_catalogFingerprint,
+            jobs: m_jobs
         );
         if (ClosedGroupRewind) {
             if (definition.Worlds.Any(predicate: row => (!row.Pinned || (row.Owner != m_releaseManagement!.Owner)))) {
@@ -1299,6 +1313,8 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
             );
 
             try {
+                // Either way the server takes the pool the instance host forks its waves onto, so a restored row's own
+                // partitioned phases fork exactly as a fresh one's do.
                 if (checkpoint is { } cp) {
                     (server, population) = WorldServer.FromCheckpoint(
                         adjacencies: adjacencies,
@@ -1306,6 +1322,7 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
                         drawKeys: drawKeys,
                         documentDirectory: m_documentDirectory,
                         instanceIdentity: identity.World.Value,
+                        jobs: m_jobs,
                         machines: machines,
                         profiles: profiles
                     );
@@ -1322,6 +1339,7 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
                         definition: definition,
                         envelope: new WorldRenderEnvelope(),
                         instanceIdentity: identity.World.Value,
+                        jobs: m_jobs,
                         machines: machines,
                         population: population,
                         profiles: profiles
@@ -1411,6 +1429,8 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
                     var gate = new WorldConsoleWaitGate();
 
                     row.PublishTick = gate.PublishTick;
+                    // A row's world.wait release is a barrier its replay drive's burst ends on.
+                    row.NextBarrier = gate.NextRelease;
                     Instances.Admit(row: row);
                     TapDeferredVerbs(row: row);
 
@@ -1748,8 +1768,26 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
         ObserveCoverage();
         CaptureRowsArmedByCadence();
     }
-    /// <summary>Builds one row's own read-back — <c>silo.grains</c>' per-row payload and <see cref="IWorldGrain.StatusAsync"/>'s
-    /// answer.</summary>
+    /// <summary>Builds one row's own read-back from a thread that is not the tick thread (<see cref="IWorldGrain.StatusAsync"/>):
+    /// the read is posted to the activation mailbox and runs at the next master boundary, where the registry, the
+    /// row's bookkeeping and its authority stand between ticks.</summary>
+    /// <param name="worldId">The row's world id.</param>
+    /// <param name="ct">Cancels the wait; a read already posted still runs and its answer is dropped.</param>
+    /// <returns>The row's status, or <see langword="null"/> when no such row is admitted.</returns>
+    public Task<WorldGrainStatus?> DescribeRowAsync(string worldId, CancellationToken ct) {
+        var described = new TaskCompletionSource<WorldGrainStatus?>(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Post(action: () => {
+            if (ct.IsCancellationRequested) { described.TrySetCanceled(cancellationToken: ct); return; }
+            try {
+                described.TrySetResult(result: TryDescribeRow(worldId: worldId));
+            } catch (Exception error) { described.TrySetException(exception: error); }
+        });
+        return described.Task.WaitAsync(cancellationToken: ct);
+    }
+    /// <summary>Builds one row's own read-back — <c>silo.grains</c>' per-row payload and, through
+    /// <see cref="DescribeRowAsync"/>, <see cref="IWorldGrain.StatusAsync"/>'s answer. Call only from the tick thread:
+    /// it reads the registry and the row's authority directly.</summary>
     /// <param name="worldId">The row's world id.</param>
     /// <returns>The row's status, or <see langword="null"/> when no such row is admitted.</returns>
     public WorldGrainStatus? TryDescribeRow(string worldId) {

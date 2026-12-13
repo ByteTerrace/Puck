@@ -256,6 +256,7 @@ public abstract class GpuBatchedSubmissionFence : IGpuSubmissionFence {
     /// from first; it must be safe under that concurrency, and a throw (a lost device) ends the watch as reached.</summary>
     /// <param name="slice">The longest the call may block.</param>
     /// <returns>Whether the fence reached its value; <see langword="false"/> when the slice passed first.</returns>
+    [WaitBinding]
     protected internal abstract bool WaitNativeFor(TimeSpan slice);
 
     // Asks the backend for a completion event, or has the shared watcher wait the fence when the backend cannot.
@@ -282,20 +283,19 @@ public abstract class GpuBatchedSubmissionFence : IGpuSubmissionFence {
 
         throw new GpuSubmissionAbandonedException(owner, failure);
     }
-    // Every blocking wait goes through here, so the calling thread's blocked time (GpuFenceBlocking) covers them all.
+    // Every blocking wait goes through here. The backend's wait passes the wait door as a device wait (GpuFenceWait), which
+    // counts the calling thread's blocked time (HostWaits.DeviceBlocked); this names the submission a stall line reports.
     private void WaitNativeCounted() {
         if (m_state != State.Armed) {
             throw new InvalidOperationException($"No queued signal proves {Describe()} ({m_state}).");
         }
-        var start = System.Diagnostics.Stopwatch.GetTimestamp();
-        var previous = GpuFenceBlocking.Current;
+        var previous = GpuFenceWait.Queuing;
 
         try {
-            GpuFenceBlocking.Current = this;
+            GpuFenceWait.Queuing = this;
             WaitNative();
         } finally {
-            GpuFenceBlocking.Current = previous;
-            GpuFenceBlocking.Add(ticks: (System.Diagnostics.Stopwatch.GetTimestamp() - start));
+            GpuFenceWait.Queuing = previous;
         }
     }
     internal bool IsPending => m_state == State.Pending;

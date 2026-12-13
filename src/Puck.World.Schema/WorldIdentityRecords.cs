@@ -82,9 +82,11 @@ public static class WorldIdentityRecords {
         var catalog = StateCatalog.Compile(section: section);
         var time = ArenaTime.Origin;
 
-        if (!StateArena.TryCreate(arena: out _, catalog: catalog, options: null, reason: out var reason, section: section, time: in time)) {
+        if (!StateArena.TryCreate(arena: out var probe, catalog: catalog, options: null, reason: out var reason, section: section, time: in time)) {
             throw new InvalidOperationException(message: $"identity record payload refuses: {reason}");
         }
+        // The arena only proves the payload loads, so its native storage is freed at once.
+        probe.Dispose();
         Admitted.AddOrUpdate(key: section, value: AdmittedMark);
     }
     // A section is an immutable value, so one that loaded whole loads whole again: each instance is checked once (a

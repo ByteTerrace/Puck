@@ -1,6 +1,5 @@
-// Seat programs a route plays as a player (a `routes` row naming one, played by `world.benchmark run <route>`). A module
-// library: it hands its importers templates and emits no document. The walker, the standard pad's controls on foot,
-// is benchmark.puck's.
+// Automated seat-control programs for benchmark routes (`panSeatProgram` for overhead cameras, `flightSeatProgram` for flight).
+// Pair with `benchmark.puck` (`walker` seat program) and `route-steps.puck` when scripting `world.benchmark run <route>`.
 
 // The overhead seat's hands (overhead.puck): the left stick glides the view's focus toward a route's next point in the
 // frame of a camera that is never turned, as a strategy player pans over one heading, and Left Shift is held through the

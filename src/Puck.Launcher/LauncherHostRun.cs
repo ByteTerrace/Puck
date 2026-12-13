@@ -172,9 +172,48 @@ public static class LauncherHostRun {
             ExceptionDispatchInfo.Throw(source: failure);
         }
     }
-    /// <summary>The teardown step between the render root's disposal and the device's: waits for the device (a lost one
+    /// <summary>The teardown step before the render root's disposal: drains the device the root host context publishes,
+    /// bounded by the teardown's deadline (<see cref="GpuTeardown"/>), so the root's resources are released only behind
+    /// the device's last work. A device drained or proven lost lets the later steps release; one kept
+    /// (<see cref="GpuTeardownOutcome.Kept"/>) keeps what they would release (<see cref="ReleaseUnlessKept"/>). A host
+    /// whose context publishes no device has nothing to drain.</summary>
+    /// <param name="rootHostContext">The root host context whose published device context is drained.</param>
+    /// <returns>How the drain ended.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="rootHostContext"/> is <see langword="null"/>.</exception>
+    public static GpuTeardownOutcome DrainDevice(IHostContext rootHostContext) {
+        ArgumentNullException.ThrowIfNull(rootHostContext);
+
+        return (rootHostContext.TryResolveCapability<IGpuDeviceContext>(capability: out var deviceContext)
+            ? GpuTeardown.Drain(device: deviceContext)
+            : GpuTeardownOutcome.Drained
+        );
+    }
+    /// <summary>A teardown step that releases something the device's work may read: runs <paramref name="release"/>
+    /// unless the device the root host context publishes was kept by its teardown drain (<see cref="GpuTeardown"/>), in
+    /// which case <paramref name="closure"/> is kept with it until the process exits.</summary>
+    /// <param name="rootHostContext">The root host context whose published device context was drained.</param>
+    /// <param name="closure">What the release frees.</param>
+    /// <param name="owner">Names the closure in the line a keep writes.</param>
+    /// <param name="release">The release.</param>
+    /// <exception cref="ArgumentNullException">Any argument is <see langword="null"/>.</exception>
+    public static void ReleaseUnlessKept(IHostContext rootHostContext, object closure, string owner, Action release) {
+        ArgumentNullException.ThrowIfNull(rootHostContext);
+        ArgumentNullException.ThrowIfNull(closure);
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(release);
+
+        if (rootHostContext.TryResolveCapability<IGpuDeviceContext>(capability: out var deviceContext) && GpuTeardown.IsKept(closure: deviceContext)) {
+            GpuTeardown.Keep(closure: closure, owner: owner);
+
+            return;
+        }
+
+        release();
+    }
+    /// <summary>The teardown step between the render root's disposal and the device's: drains the device (a lost one
     /// counts as idle) and disposes everything owners retired to it (<see cref="GpuDeviceRetirement.Drain"/>), such as the
-    /// tables of residencies the root released. A host whose context publishes no device has nothing to drain.</summary>
+    /// tables of residencies the root released. A device its teardown drain kept (<see cref="GpuTeardown"/>) keeps them
+    /// with it. A host whose context publishes no device has nothing to drain.</summary>
     /// <param name="rootHostContext">The root host context whose published device context is drained.</param>
     /// <exception cref="ArgumentNullException"><paramref name="rootHostContext"/> is <see langword="null"/>.</exception>
     /// <exception cref="AggregateException">A retired object's disposal threw.</exception>
@@ -184,8 +223,10 @@ public static class LauncherHostRun {
         if (!rootHostContext.TryResolveCapability<IGpuDeviceContext>(capability: out var deviceContext)) {
             return;
         }
+        if (GpuTeardown.Drain(device: deviceContext) == GpuTeardownOutcome.Kept) {
+            return;
+        }
 
-        deviceContext.TryWaitIdle();
         deviceContext.Services.Retirement.Drain();
     }
     /// <summary>Returns the start of the unsupported line, which a supervising process matches to recognise the outcome.</summary>

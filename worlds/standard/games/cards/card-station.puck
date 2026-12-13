@@ -1,38 +1,6 @@
-// A card game on a game station (../../game-station.puck): what every card game's station shares, so a game's own station
-// module holds only its layout and its rules of play. A module library over the deck's faces (faces.puck), the card
-// tables (table.puck) and the holodeck (../../holodeck.puck):
-//
-// - The station's deck: 52 card bodies a station stands on its glass while it shows a card game, which that game poses,
-//   with the faces, the back, two outlines and the `cardSlab` kit. Every card game a station shows poses the same bodies,
-//   so a station holds one deck whichever it shows.
-// - The table following the station: a game's table plays while its station shows it and its first deal starts by
-//   itself (cardStationTable), and each of the station's chairs plays the seat at its side, the computer the seats whose
-//   chairs stand empty (cardStationChairs).
-// - Racks: each seat's hand standing in a row along its edge of the glass, dealt face up to the hand's holder and as
-//   backs to everyone else, the card a chair's cursor stands on raised (cardRack*, cardStationHands).
-// - A seat's cursor, moved by the pointer, a finger and the keys along its hand and to the game's own places in the
-//   middle of the glass, and its pick (cardStationPlay).
-// - The status line and each seated place's score line (cardStationStatus, cardStationScoreLines).
-//
-// A card game's record (../../game-station-set.puck) lists `cardStationKit` among its kits, which stands the deck once a
-// world however many card games a room holds: the faces, the outlines, their looks and the cards' kit
-// (cardStationDeck), each station's cards as a holodeck pool keyed by its place in the list (cardStationCards), the deck's
-// rows and the racks' layout (cardStationState), and the rule that stands a station's cards while it shows a game whose
-// record says `deck: true` (cardStationRules), with the cards' patterns.
-//
-// Station `index` (its place in the world's list) plays table `index` of each game. Seat s sits at the place on side
-// s - 1 (gameStationPlaces): seat 1 at the near place, seat 2 on its left, seat 3 at the far place and seat 4 on its
-// right, so play passing to a seat's left goes round the table as at a real one.
-//
-// Card k of a station is the body `<station>-card<k>` wearing its face (cardFaces[k]) at `cardStationScale`: a body of the
-// `cardSlab` kit, posed exactly where a game puts it, spawning at the station's centre just under its glass
-// (`cardStationHome`), so the slots a game poses it at are points of that frame (`cardStationLocal`). The cards are a
-// holodeck pool in the holodeck's own rows, keyed by the station's place in the list, and `cardStationCardOf<index>`
-// keys each card's body by its placement and holds its card number: the family a game's pose sweeps. A game marks each
-// pose with `cardStationMark`, which folds in the catalog row the station shows, so a game shown after another poses
-// every card afresh while the cards stay standing. Each body is public: its face is its card's. A game that hides a card
-// never stands its body where the card lies hidden, but keeps every body it does not show inside the cap, whichever pile
-// the card is in, and shows a hidden card in a rack instead.
+// Shared card-game station wiring (`cardStationKit`): manages the 52-body `cardSlab` deck holodeck pool, seat-to-chair
+// binding (seats 1..4 at near/left/far/right), private/masked hand racks, pointer picking, status lines, and scores.
+// A station's card bodies stay parked under the table until dealt face-up, while hidden hands render on seat-disclosed racks.
 import "../../game-station-set"
 import "../../holodeck"
 import "../../kits"

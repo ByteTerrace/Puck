@@ -1,6 +1,4 @@
-// A route's steps in short (`routes` rows; the seat program that plays them is benchmark.puck's `walker`): pose at a
-// spawn point or at a point turned `yaw` degrees, stand still (looking at a point, or turned onto a heading), travel to
-// a point at a pace, fly to one, press an action, and run a console line, such as a tap of a channel.
+// Route step builders for benchmark scripts (`spawnAt`, `poseAt`, `stand`, `face`, `goTo`, `crossing`, `fly`, `press`, `tap`, `panTo`, `wheel`).
 function spawnAt(spawn) = { $type: "pose", spawn: spawn }
 function poseAt(point, yaw) = { $type: "pose", point: point, yawDegrees: yaw }
 function stand(seconds, lookAt = null) = ({ $type: "rest", seconds: seconds } with ((lookAt == null) ? {} : {

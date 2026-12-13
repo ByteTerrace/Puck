@@ -31,6 +31,7 @@ public sealed class TimerComponent : ITimer, IClockedComponent, ISnapshotable {
     private byte m_tac;
     private byte m_tima;
     private ushort m_timaInputMask;
+    private int m_periodShift;
     private byte m_tma;
 
     /// <summary>Creates the timer wired to the interrupt controller it raises the timer line on. Without a boot ROM the
@@ -108,6 +109,7 @@ public sealed class TimerComponent : ITimer, IClockedComponent, ISnapshotable {
             ? (ushort)(1 << selectedBit)
             : (ushort)0
         );
+        m_periodShift = (selectedBit + 1);
     }
 
     /// <inheritdoc/>
@@ -117,9 +119,8 @@ public sealed class TimerComponent : ITimer, IClockedComponent, ISnapshotable {
         // The input mask is derived from TAC, not part of the snapshot; rebuild it from the restored TAC.
         UpdateTimaInputMask();
     }
-    /// <summary>Returns how many further T-cycles this unit can absorb as a plain counter advance: none while stop or
-    /// the speed switch holds it, a reload is pending, or the selected bit is about to fall; every cycle up to that
-    /// fall otherwise, and unbounded with the timer disabled.</summary>
+    /// <summary>Returns the T-cycles before the next TIMA overflow. A pending reload and the stop or
+    /// speed-switch windows still require individual ticks. A disabled timer has no deadline.</summary>
     public int QuietCycles() {
         if (
             m_stopLatched ||
@@ -134,9 +135,10 @@ public sealed class TimerComponent : ITimer, IClockedComponent, ISnapshotable {
             return int.MaxValue;
         }
 
-        var period = (m_timaInputMask << 1);
+        var phase = m_counter & ((m_timaInputMask << 1) - 1);
 
-        return ((period - (m_counter & (period - 1))) - 1);
+        // The (256 - TIMA)th falling edge starts the four-cycle reload window. Leave that edge to Tick.
+        return (((0x100 - m_tima) << m_periodShift) - phase - 1);
     }
     /// <inheritdoc/>
     public byte ReadRegister(ushort address) =>
@@ -163,10 +165,15 @@ public sealed class TimerComponent : ITimer, IClockedComponent, ISnapshotable {
     }
 
     /// <summary>Advances the counter by <paramref name="cycles"/> T-cycles that <see cref="QuietCycles"/> allowed:
-    /// no falling edge of the selected bit lies inside them, so TIMA holds and only the detector's input follows.</summary>
+    /// counting complete periods of the selected bit, including those that cross a DIV wrap.</summary>
     /// <param name="cycles">The T-cycles to absorb.</param>
     public void Skip(int cycles) {
         m_reloadedThisCycle = false;
+        if (m_timaInputMask != 0) {
+            var phase = m_counter & ((m_timaInputMask << 1) - 1);
+
+            m_tima += ((byte)((phase + cycles) >> m_periodShift));
+        }
         m_counter = ((ushort)(m_counter + cycles));
         m_lastTimaInput = ((m_counter & m_timaInputMask) != 0);
     }

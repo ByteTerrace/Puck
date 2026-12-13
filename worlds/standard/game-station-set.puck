@@ -1,41 +1,7 @@
-// A room of game stations over any list of games: a module library over the station shell (game-station.puck) that a
-// game joins by its station module handing over one record (chess's `chessStationGame`, Klondike's
-// `klondikeStationGame` and the rest), so a world stands stations by listing the games their catalog holds, and a new
-// game is its own module and its record, with nothing here or in any world's set to change.
+// Game station catalog set: instantiates one or more `gameStation` tables over an arbitrary list of `gameStationGameOf`
+// game definitions without hardcoding specific games in the station shell.
 //
-// A game's record is `gameStationGameOf({ ... })`, which fills each part it leaves out with one that adds nothing:
-//
-//   id, title, description, emblem   the chooser's: the game's id in the catalog and the console, its title and the
-//                                    description each seated player reads (a line feed where its two lines break), and
-//                                    the prototype of the hologram that stands for it
-//   bodies(station)                  the bodies it stands at station `station` while it is shown (its holodeck's tokens),
-//                                    which size a world's population: a station shows one game at a time, so it needs
-//                                    room for its largest game's
-//   bodyCount                        overrides the count when a rule variant changes the number of tokens
-//   limit                            null, or the most stations that stand its bodies at once (a game with very many,
-//                                    Spider's 104 cards), whose bodies are reserved beside the rest for that many
-//   kits                             the shared parts it stands on (card-station.puck's `cardStationKit`), each expanded
-//                                    once a world however many of its games list it
-//   paints(station, index)           its paints on the board panels of the stations' table (squares, score lines),
-//                                    asked once with `gameStationTemplate` and `gameStationInstance`, so they read the
-//                                    rows of whichever station wears the table
-//   world(stations, row, game, options)  what the world holds for it: its placements and prototypes, written once against
-//                                    `gameStationTemplate` and `gameStationInstance` for every station to stand
-//                                    (game-station.puck), and its state and searches over `stations`
-//   rules(stations, row, game, options)  its rules that run before the stations' own (its rules of play)
-//   play(stations, row, game, options)   its rules that run after the stations' own, which read the chairs' presses
-//   commands(stations)               its console commands over every station
-//
-// `row` is the game's place in the catalog, the value `gameStationGame` holds while a station shows it, `game` its own
-// record (so a world's override of a field reaches its templates), and `options` what the world asks of every game
-// (`{ autoplay }`: each chess station's self-play, chess/station.puck's). A kit is a record
-// `{ id, world(stations, games), rules(stations, games) }`, its rules running before every game's.
-//
-// Every station plays one set of rules: each rule sweeps the stations (`forEach: gameStationOf`, `$member` a station's
-// place in the list) or a family a member a station, so a change at one station wakes and costs that station's bindings
-// alone, a game no station shows costs nothing, and a world of twelve stations costs at most twelve times its costliest
-// game's change.
-//
+// Usage:
 //   import "../standard/game-station-set"
 //   import "../standard/games/chess/station"
 //   let catalog = [chessStationGame]

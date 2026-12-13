@@ -4,6 +4,7 @@ using Puck.Abstractions.Pacing;
 using Puck.Abstractions.Waiting;
 using Puck.Commands;
 using Puck.Hosting;
+using Puck.Hosting.Jobs;
 using Puck.Maths;
 
 namespace Puck.Launcher;
@@ -83,12 +84,18 @@ public readonly ref struct HostIteration {
 }
 /// <summary>Owns input contributions, console drains, fixed steps, frame holds, deadlines and pacing for every
 /// launcher registration. Presentation adapters supply window input, frame production and display waits.</summary>
+/// <remarks>Where the host composes a <see cref="JobPool"/>, the loop tells it where the frame thread stands: its work
+/// from the control phase to the end of produce (<see cref="JobPool.BeginFrameWork"/>, <see cref="JobPool.EndFrameWork"/>),
+/// the pacer's wait with its deadline (<see cref="OpenPacerWait"/>), and each closed iteration's work against the period
+/// it was paced to (<see cref="JobPool.RecordIteration"/>), which together cap background work while the frame works. At
+/// shutdown the host settles the pool on this thread (<see cref="SettleJobs"/>) before it disposes the render root and
+/// the device.</remarks>
 public sealed class HostLoop(
     IHostApplicationLifetime lifetime, BufferedConsoleOutput output, IInputClock inputClock,
     LauncherOptions options, IEnumerable<InputRouter> routers, IEnumerable<IFixedStepSimulation> simulations,
     IEnumerable<ISnapshotInputCapture> captures, IEnumerable<IPrecisionWaiter> waiters, CommandRegistry registry,
     TextCommandSource textSource, TerminalControl terminal, StandardInputBacklog backlog, TimeProvider time,
-    HostFrameTimeline timeline, HostPacing pacing, ILogger<HostLoop> logger
+    HostFrameTimeline timeline, HostPacing pacing, ILogger<HostLoop> logger, JobPool? jobs = null
 ) {
     private readonly InputRouter? m_router = LauncherHostLoop.SingleOrDefault(routers, nameof(InputRouter), "host");
     private readonly IFixedStepSimulation? m_simulation = LauncherHostLoop.SingleOrDefault(simulations, nameof(IFixedStepSimulation), "host");
@@ -108,6 +115,45 @@ public sealed class HostLoop(
     // pacer period, and the next control phases' wait allowance. A rate a console drain or a step changes is read by
     // the next iteration; the pump ends a burst on the change itself (FixedStepPump.Advance).
     private uint m_ratePerSecond = LauncherHostLoop.DefaultUpdateRate;
+    // The period the open iteration's pacer paced it to (OpenPacerWait), in the loop clock's ticks: the budget the job
+    // pool judges the iteration's work against once it closes; zero for an iteration nothing paced.
+    private long m_pacedPeriod;
+
+    /// <summary>Opens the job pool's pacer window for the wait the frame thread is about to take: every worker is open to
+    /// background work, and no background unit starts within one unit bound of the deadline (<see cref="JobPool.BeginPacerWait"/>).
+    /// The period is the iteration's budget, against which its work is judged once it closes
+    /// (<see cref="JobPool.RecordIteration"/>). A presentation adapter's wait calls it before it waits; the loop's own
+    /// pacer calls it too. Does nothing where the host composes no pool, beyond noting the budget.</summary>
+    /// <param name="deadlineTimestamp">When the wait is expected to end, as a timestamp of the loop's clock: the timer's
+    /// deadline, or the refresh the swap chain is expected to accept the next frame on.</param>
+    /// <param name="periodTicks">The period the iteration is paced to, in the loop clock's ticks.</param>
+    public void OpenPacerWait(long deadlineTimestamp, long periodTicks) {
+        m_pacedPeriod = periodTicks;
+        if (jobs is null) {
+            return;
+        }
+
+        var left = Math.Max(val1: 0L, val2: (deadlineTimestamp - time.GetTimestamp()));
+
+        jobs.BeginPacerWait(deadline: WaitDeadline.In(budget: TimeSpan.FromSeconds(value: (left / ((double)time.TimestampFrequency)))));
+    }
+    /// <summary>Settles the job pool at shutdown, on the frame thread (<see cref="JobPool.Settle()"/>): cancels every
+    /// background job, runs the pool to quiescence and hands what every result channel holds to its discard action. A
+    /// presentation adapter's teardown calls it after its owed frames are settled and before it drains the device and
+    /// disposes the render root; a headless loop settles it as it ends.</summary>
+    public void SettleJobs() => jobs?.Settle();
+
+    // Records the iteration the timeline has just closed with the job pool: its work against the period its pacer paced
+    // it to, in the record of its kind (with a tick or without).
+    private void RecordJobIteration() {
+        var period = m_pacedPeriod;
+
+        m_pacedPeriod = 0L;
+        if ((jobs is null) || (period <= 0L) || !timeline.TryReadLastWork(steps: out var steps, work: out var work)) {
+            return;
+        }
+        jobs.RecordIteration(budget: TimeSpan.FromSeconds(value: (period / ((double)time.TimestampFrequency))), carriedTick: (steps > 0), work: work);
+    }
 
     /// <summary>Whether a completed tick still owes a renderable frame.</summary>
     public static bool HoldsTick(bool hasSimulation, FrameCompletion completion) => (hasSimulation && (completion == FrameCompletion.NotYetRenderable));
@@ -156,6 +202,8 @@ public sealed class HostLoop(
         var beside = false;
         // The steps collected since the last frame was produced: what the next frame's iteration reports.
         var frameSteps = 0;
+        // Whether the next iteration is expected to begin a step: the cap record its frame work runs under.
+        var carriesTick = false;
         // Set on the simulation's thread when a pending step can make progress, and taken by the service below.
         var progressed = 0;
         System.Runtime.ExceptionServices.ExceptionDispatchInfo? resumeFault = null;
@@ -219,8 +267,14 @@ public sealed class HostLoop(
         try {
             while (!stoppingToken.IsCancellationRequested && (isOpen?.Invoke() ?? true)) {
                 timeline.BeginIteration();
+                // The iteration just closed is judged against the period it was paced to, before this one's work
+                // begins under the cap that judgement leaves.
+                RecordJobIteration();
                 captureInput?.Invoke(frame);
                 timeline.Mark(phase: HostFramePhase.Input);
+                // The frame thread's work, from the control phase to the end of produce, holds background work to the
+                // job pool's cap.
+                jobs?.BeginFrameWork(carriesTick: carriesTick);
                 // The pump owns the drain even on zero-step iterations and while a frame holds the tick.
                 // The first step reuses it; additional catch-up steps drain between ticks as before. Its boundary
                 // window's collects and its console lines are measured as named parts, as a step's are.
@@ -271,12 +325,13 @@ public sealed class HostLoop(
                 timeline.Mark(phase: HostFramePhase.Simulate);
                 timeline.Mark(phase: HostFramePhase.Commands);
 
+                var stepsNext = ((pump is not null) && (tickLocked || ((pump.UnbegunTicks + interval) >= stepTicks)));
+
+                carriesTick = stepsNext;
                 // A step in progress withholds the frame only from a host that steps one tick per frame. Beside the
                 // step the frame shows the last tick collected: what the step writes reaches the frame's state only
                 // when this thread collects it.
                 if ((produce is not null) && (beside || (pump?.StepPending != true))) {
-                    var stepsNext = ((pump is not null) && (tickLocked || ((pump.UnbegunTicks + interval) >= stepTicks)));
-
                     if (pump?.StepPending == true) { timeline.NoteProducedBesideStep(); }
                     holding = produce(new HostIteration(
                         elapsedTicks: (pump?.ElapsedTicks ?? 0UL),
@@ -294,6 +349,7 @@ public sealed class HostLoop(
                     ResumeOpenStep(charged: HostFramePhase.Present, continueBurst: stepTicks);
                     resumeFault?.Throw();
                 }
+                jobs?.EndFrameWork();
                 if (terminal.TryConsumeExit()) {
                     break;
                 }
@@ -309,6 +365,7 @@ public sealed class HostLoop(
                         ? time.GetTimestamp() + (frequency / (long)m_ratePerSecond)
                         : clock.DeadlineAfter(ticks: stepTicks - Math.Min(val1: debt, val2: stepTicks)));
 
+                    OpenPacerWait(deadlineTimestamp: headlessDeadline, periodTicks: (frequency / ((long)m_ratePerSecond)));
                     HostWaits.Pace(deadlineTimestamp: headlessDeadline, precisionWaiter: m_waiter,
                         ready: (pump.StepPending ? resumeDueStep : null), time: time);
                     resumeFault?.Throw();
@@ -320,6 +377,8 @@ public sealed class HostLoop(
                     nextDeadline += period;
                     var now = time.GetTimestamp();
 
+                    // An iteration a period or more late waits for nothing, and its window opens closed.
+                    OpenPacerWait(deadlineTimestamp: nextDeadline, periodTicks: period);
                     if ((now - nextDeadline) > period) {
                         nextDeadline = now;
                     } else {
@@ -347,8 +406,12 @@ public sealed class HostLoop(
             resume?.Dispose();
             boundary?.UnregisterPump();
             HostWaits.EndPump();
+            // The frame loop no longer holds background work to a cap.
+            jobs?.EndFrameLoop();
             try {
-                LauncherHostRun.RunTeardown(fault, logger, ("flush output", output.Drain));
+                // A headless loop has no adapter teardown after it: its jobs settle here, on the frame thread. An adapter
+                // settles them in its own teardown, after its owed frames and before its render root.
+                LauncherHostRun.RunTeardown(fault, logger, ("settle jobs", (produce is null) ? SettleJobs : static () => { }), ("flush output", output.Drain));
             } finally {
                 if (produce is null) {
                     lifetime.StopApplication();

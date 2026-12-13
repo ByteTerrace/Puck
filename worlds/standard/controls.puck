@@ -1,15 +1,6 @@
-// Standard controls: the default control sets of a world built on the standard, composed by context, and what they
-// share (the cursor, the icon and badge tables, the binding bar, the play wheel and the trigger pages).
-//
-// A context is where a seat is and what it is doing: on foot, piloting a craft, swimming, sitting at a tabletop, using
-// a terminal. Each has a document of its own under contexts/ that authors its controls as a binding group, and the
-// seat's bindings switch group as its context changes (a binding overlay's `contexts` rows). This document lists the
-// sets every world gets without declaring anything: on foot (the resting page), piloting and the tabletop. A world
-// opts into the others where it has them (contexts/swimming.puck's `swimPlay`, contexts/terminal.puck's
-// `terminalPlay`, typing.puck, instrument.puck, editor.puck, free-camera.puck).
-//
-// Import ../standard/standard, then refine rows by id in the importing document, list more sets after these, or author
-// a `bindingOverlays` list of your own from the context libraries.
+// Default controls composed by context (on-foot, piloting, tabletop, terminal console), plus shared cursor, icon,
+// badge, binding-bar, and radial play-wheel UI configuration. Opt-in contexts (swimming, terminals, typing, instrument,
+// editor, free-camera) are imported separately. Override any row by declaring its `id` in your importing world.
 
 import "pad-kit"
 import "contexts/on-foot"

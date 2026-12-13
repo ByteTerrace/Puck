@@ -1155,8 +1155,8 @@ public sealed partial class WorldPopulation {
     /// <param name="stepStartEngineTick">The engine-time boundary at the start of the sub-step.</param>
     /// <param name="regionResistance">The travel resistance of each field region this tick, by region index
     /// (<see cref="SampleFieldInputs"/>).</param>
-    /// <param name="jobs">The pool the kit partitions fork across, or <see langword="null"/> to run them on the calling
-    /// thread; the result is the same either way.</param>
+    /// <param name="jobs">The pool the kit and rigid partitions fork across, or <see langword="null"/> to run them on
+    /// the calling thread; the result is the same either way.</param>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="stepTicks"/> is zero.</exception>
     /// <exception cref="ArgumentException"><paramref name="regionResistance"/> does not hold one value per field
     /// region.</exception>
@@ -1168,7 +1168,7 @@ public sealed partial class WorldPopulation {
         AdvanceSeats(stepStartEngineTick: stepStartEngineTick, stepTicks: stepTicks, tick: tick);
         ResolveTethers();
         UpdateCarriedBodies();
-        using (Puck.Hosting.HostFrameWork.Measure(part: Puck.Hosting.HostFrameWorkPart.TickContact)) { ResolveDynamicContacts(); }
+        using (Puck.Hosting.HostFrameWork.Measure(part: Puck.Hosting.HostFrameWorkPart.TickContact)) { ResolveDynamicContacts(jobs: jobs); }
         // The solve may move a rigid carrier. Reconcile its held pose after the contact step as well.
         UpdateCarriedBodies();
         FollowMounts();

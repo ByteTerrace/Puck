@@ -149,25 +149,30 @@ public sealed partial class HgdPpu {
     // The eight dots of a tile prefetched for the next line, from dot 321 or 329, as StepVisibleDot would step them: the
     // background fetches, the shifts from dot 322 with the reload at 329, and the object bus resting on secondary memory.
     private void StepPrefetchTile(int dot, ulong tick) {
-        var step = m_dotTicks;
-
         if (dot == 329) {
             ShiftBackground();
             ReloadBackground();
         }
+        FetchTile(tick: tick);
+        ShiftBackgroundSeven();
+        m_oamBus = m_secondaryOam[0];
+    }
+    // A whole tile has no intervening CPU access. Keep every address transition on its own tick, sharing
+    // the phase operations with the single-dot path without dispatching through its switch for each fetch.
+    private void FetchTile(ulong tick) {
+        var step = m_dotTicks;
+
         m_masterTick = tick;
         PutAddress(address: NametableAddress);
         m_nametableLatch = LatchFetch();
         m_masterTick = (tick + (2 * step));
-        FetchBackground(phase: 2);
+        PutAddress(address: AttributeAddress);
         m_masterTick = (tick + (3 * step));
-        FetchBackground(phase: 3);
+        LatchAttribute();
         m_masterTick = (tick + (5 * step));
-        FetchBackground(phase: 5);
+        LatchPatternLow();
         m_masterTick = (tick + (7 * step));
-        FetchBackground(phase: 7);
-        ShiftBackgroundSeven();
-        m_oamBus = m_secondaryOam[0];
+        LatchPatternHigh();
     }
     // Seven shifts at once: zeros into the low plane, ones into the high plane, and each attribute shifter's bit 0 into
     // itself.
@@ -183,35 +188,25 @@ public sealed partial class HgdPpu {
     // the fetches only fill latches the next reload reads; sprite evaluation and the pixels touch none of the
     // background's state; and the board sees the fetch addresses in order, each with its own dot's tick.
     private void StepPictureTile(int dot, ulong tick) {
-        var step = m_dotTicks;
-
         if (dot >= 9) {
             ShiftBackground();
             ReloadBackground();
         }
-        // Phase 0 drives the nametable address, 1 latches the tile, 2 drives the attribute address, 3 latches the
-        // attribute and drives the pattern address, 5 latches its low plane and drives the high plane's, and 7 latches
-        // that and moves coarse X.
-        m_masterTick = tick;
-        PutAddress(address: NametableAddress);
-        m_nametableLatch = LatchFetch();
-        m_masterTick = (tick + (2 * step));
-        FetchBackground(phase: 2);
-        m_masterTick = (tick + (3 * step));
-        FetchBackground(phase: 3);
-        m_masterTick = (tick + (5 * step));
-        FetchBackground(phase: 5);
-        m_masterTick = (tick + (7 * step));
-        FetchBackground(phase: 7);
+        FetchTile(tick: tick);
         if (dot == 249) {
             IncrementY();
         }
-        for (var sprite = dot; (sprite < (dot + 8)); ++sprite) {
-            if (sprite <= 64) {
-                ClearSecondaryDot(dot: sprite);
-            } else if ((sprite & 1) != 0) {
+        // A tile starts on an odd dot and never straddles dot 64. Each pair either clears one byte
+        // (dot 64 also starts evaluation) or reads one byte and advances the evaluation state machine.
+        if (dot <= 64) {
+            m_secondaryOam.AsSpan(start: (dot >> 1), length: 4).Fill(value: 0xFF);
+            m_oamBus = 0xFF;
+            if (dot == 57) {
+                BeginEvaluation();
+            }
+        } else {
+            for (var pair = 0; (pair < 4); ++pair) {
                 m_oamBus = m_oam[m_oamAddress];
-            } else {
                 EvaluateSprites();
             }
         }
@@ -354,39 +349,42 @@ public sealed partial class HgdPpu {
 
                 break;
             case 2:
-                PutAddress(address: ((ushort)(0x23C0 | (m_v & 0x0C00) | ((m_v >> 4) & 0x38) | ((m_v >> 2) & 0x07))));
+                PutAddress(address: AttributeAddress);
 
                 break;
-            case 3: {
-                    var attribute = LatchFetch();
+            case 3:
+                LatchAttribute();
 
-                    // Each attribute byte covers four 2x2-tile quadrants; coarse Y bit 1 and coarse X bit 1 pick one.
-                    if ((m_v & 0x40) != 0) {
-                        attribute >>= 4;
-                    }
-                    if ((m_v & 0x02) != 0) {
-                        attribute >>= 2;
-                    }
-                    m_attributeLatch = ((byte)(attribute & 3));
-                    PutAddress(address: BackgroundPatternAddress);
-
-                    break;
-                }
+                break;
             case 5:
-                m_patternLowLatch = LatchFetch();
-                PutAddress(address: ((ushort)(BackgroundPatternAddress + 8)));
+                LatchPatternLow();
 
                 break;
             case 7:
-                m_patternHighLatch = LatchFetch();
-                IncrementCoarseX();
+                LatchPatternHigh();
 
                 break;
         }
     }
 
+    private ushort AttributeAddress => ((ushort)(0x23C0 | (m_v & 0x0C00) | ((m_v >> 4) & 0x38) | ((m_v >> 2) & 0x07)));
     private ushort BackgroundPatternAddress => ((ushort)(((m_control & 0x10) << 8) | (m_nametableLatch << 4) | ((m_v >> 12) & 7)));
 
+    private void LatchAttribute() {
+        // Coarse Y bit 1 contributes four bits of shift, coarse X bit 1 contributes two.
+        var shift = ((m_v >> 4) & 4) | (m_v & 2);
+
+        m_attributeLatch = ((byte)((LatchFetch() >> shift) & 3));
+        PutAddress(address: BackgroundPatternAddress);
+    }
+    private void LatchPatternLow() {
+        m_patternLowLatch = LatchFetch();
+        PutAddress(address: ((ushort)(BackgroundPatternAddress + 8)));
+    }
+    private void LatchPatternHigh() {
+        m_patternHighLatch = LatchFetch();
+        IncrementCoarseX();
+    }
     // A fetch drives its address on one dot and latches the data on the next; the board observes the address as it is
     // driven, which is when a board clocking on PPU A12 sees it change. A pattern fetch's address leads its read by a dot
     // more, so A12 rises at dot 260 for sprite patterns and dot 324 for the next line's first background pattern.
@@ -457,10 +455,22 @@ public sealed partial class HgdPpu {
     }
     // A visible pixel while rendering is disabled: the backdrop, unless v points into palette RAM, which then shows the
     // colour it addresses.
-    private void EmitBackdrop(int x) {
+    private ushort BackdropCode() {
         int code = (((m_v & 0x3F00) == 0x3F00) ? ReadPalette(address: m_v) : m_palette[0]);
 
-        m_frame[((m_line * Width) + x)] = ((ushort)((code & PaletteMask) | ((m_mask & 0xE0) << 1)));
+        return ((ushort)((code & PaletteMask) | ((m_mask & 0xE0) << 1)));
+    }
+    // No rendering fetches move v and no CPU access or pending mask write can change the code in this span.
+    // Intersect its dots with 1..256. Dot 340 still turns the line over through StepDotAt.
+    private void StepBackdropSpan(int count) {
+        var first = Math.Max(val1: m_dot, val2: 1);
+
+        m_dot += count;
+        var end = Math.Min(val1: m_dot, val2: (Width + 1));
+
+        if (first < end) {
+            m_frame.AsSpan(start: ((m_line * Width) + first - 1), length: (end - first)).Fill(value: BackdropCode());
+        }
     }
     // The palette-relative index of the background pixel at x: two attribute bits above two pattern bits, zero when the
     // pattern bits are zero or the background is hidden.

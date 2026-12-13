@@ -1,19 +1,5 @@
-// Maps of the world from above, a library: the `worldMap` producer's source for a screen or a HUD frame, the minimap
-// panel over it, and the standard's choices for how a map looks. It emits no document.
-//
-// The engine's producer paints a neutral grey relief and marks every live body with a white dot; everything a map
-// looks like is authored in the producer's settings (the engine's `WorldMapSettings`; reference/cli's `puck map`
-// draws a world in the same paint):
-//
-//   paint   the ground: a colour ramp by height (`ramp`, in shares of the heights drawn, or in metres with `metres`),
-//           the colour steep ground leans to (`steep`, `steepShare`), the colour where no ground answers (`void`),
-//           contour lines (`contour` metres apart, 0 for the engine's own spacing, negative for none; `contourShare`)
-//           and how strongly slopes are shaded (`relief`).
-//   dots    the bodies: `colors`, `radius` in image pixels, and optionally `row`, a state row keyed by body index
-//           whose number picks each body's colour (1 the first) and leaves a body off the map at zero. `viewer` marks
-//           the map's own body with an "arrow" or with "none".
-//   level   a flood: ground below the height a state reference gives (`source`) is drawn in `color`, by `share`.
-//   center  a fixed [x, z] centre, for a map of a whole place; without one the map follows its body.
+// Top-down world map helpers: provides `worldMap` producer presets (`mapSource`, `mapPaint`, `mapDots`) and `minimapPanel`.
+// Renders relief height ramps, slope shading, body marker dots, optional flood levels, and spawn/placement/route overlays.
 
 // The standard's ground: green low ground through a dry yellow-green to pale sand on the heights, steep ground leaning
 // to a blue-grey, and a dark plum where nothing has been derived yet.

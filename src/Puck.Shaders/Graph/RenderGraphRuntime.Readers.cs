@@ -17,7 +17,10 @@ public sealed partial class RenderGraphRuntime {
     private readonly MarkedIndexSet m_readPrepared = new();
 
     // Seals the frame's lists and prepares the package reads of every instance the frame reads, in turn until none is new.
+    // What a factory captures and prepares here is a reader's (HostPrepareCause.Read).
     private void PrepareReaders(in RenderGraphFrame frame, in FrameContext context) {
+        using var cause = HostFrameWork.Attribute(cause: HostPrepareCause.Read);
+
         m_readPrepared.Clear();
         var scratchSchedule = m_schedules[m_turn];
 

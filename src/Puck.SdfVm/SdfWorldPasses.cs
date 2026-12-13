@@ -604,12 +604,14 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         m_capturesPending.Clear();
         m_captureReaders.Clear();
         if (m_host is { IsReleased: false } host) {
-            CaptureForPack(residency: host, context: in context);
+            using (HostFrameWork.Attribute(cause: HostPrepareCause.Host)) { CaptureForPack(residency: host, context: in context); }
         }
         // A parked residency the sight wanted, or a render asked for, builds its tables this frame whether or not anything
         // reads it, so its world and lighting stand before its glass is seen.
-        foreach (var residency in m_residencies.Keys) {
-            if (residency is { IsReleased: false, IsParked: true, StandsParked: false }) { CaptureForPack(residency: residency, context: in context); }
+        using (HostFrameWork.Attribute(cause: HostPrepareCause.Wake)) {
+            foreach (var residency in m_residencies.Keys) {
+                if (residency is { IsReleased: false, IsParked: true, StandsParked: false }) { CaptureForPack(residency: residency, context: in context); }
+            }
         }
         // A residency's minimum, after the host has placed the cameras its routes read: meshes arriving or lighting
         // settling is served whatever reads it. A residency a reader of this frame asks for is prepared for that reader
@@ -628,7 +630,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
             // so it is not left waiting for its turn.
             if (!rated || residency.PackRefused) {
                 SdfCaptureWork.ProcessWork.Count(kind: SdfCaptureWork.Minimum);
-                _ = residency.Prepare(context: in context);
+                using (HostFrameWork.Attribute(cause: HostPrepareCause.Minimum)) { _ = residency.Prepare(context: in context); }
                 m_minimumServed.Add(item: residency);
                 continue;
             }
@@ -644,7 +646,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
         if (due is not null) {
             held--;
             SdfCaptureWork.ProcessWork.Count(kind: SdfCaptureWork.Minimum);
-            CaptureForPack(residency: due, context: in context);
+            using (HostFrameWork.Attribute(cause: HostPrepareCause.Minimum)) { CaptureForPack(residency: due, context: in context); }
             m_minimumServed.Add(item: due);
         }
         SdfCaptureWork.ProcessWork.Add(kind: SdfCaptureWork.MinimumHeld, amount: held);
@@ -828,6 +830,7 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     // upload while no pack has moved its binding. A render later in the frame finds the residency staged.
     private void StageMinimum(in FrameContext context, JobPool? jobs) {
         var beside = ((jobs is { Serial: false }) && (m_minimumServed.Count > 1));
+        using var cause = HostFrameWork.Attribute(cause: HostPrepareCause.Minimum);
 
         try {
             foreach (var residency in m_minimumServed) {
@@ -854,6 +857,8 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
     // stages nothing; without this the retired buffer stays held and the residency's background work stays unbound. Enforced
     // here, after the packs, for every residency whatever captured it: the host's rides the same door as any other's.
     private void StageOwedRetirements(in FrameContext context) {
+        using var cause = HostFrameWork.Attribute(cause: HostPrepareCause.OwedUpload);
+
         foreach (var residency in m_residencies.Keys) {
             if ((residency is not { IsReleased: false, IsParked: false, Tables.RetirementOwesUpload: true }) || !residency.Stage(context: in context)) { continue; }
             SdfCaptureWork.ProcessWork.Count(kind: SdfCaptureWork.RetirementsStaged);
@@ -875,6 +880,8 @@ public sealed partial class SdfWorldPasses : IRenderGraphPackageFactory {
                 if (residency is { IsReleased: false, IsParked: false, Tables: not null }) { staged = residency; break; }
             }
         }
+        using var cause = HostFrameWork.Attribute(cause: HostPrepareCause.OwedUpload);
+
         if ((staged?.Tables is not { OwesUploadCopies: true }) || !staged.Stage(context: in context)) { return; }
         SdfCaptureWork.ProcessWork.Count(kind: SdfCaptureWork.CopiesStaged);
     }

@@ -74,6 +74,27 @@ public sealed partial class WorldReplayTape {
         )
         : 1
     );
+    /// <summary>Returns the most ticks a fast-forwarding drive may step in one host step from
+    /// <paramref name="completedTick"/>: <see cref="FastForwardBurst"/>, cut at the next barrier, so the burst ends on
+    /// the barrier's own tick and the host's control phase and frame run before the tick after it. A barrier is a tick
+    /// at which a hook the host publishes each completed tick to must fire on its exact tick: a <c>world.at</c> or
+    /// schedule line, a <c>world.wait</c> release, a capture row, a test run's export. Pacing only, as the burst is:
+    /// what each tick computes never depends on it.</summary>
+    /// <param name="completedTick">The tick completed before the burst's first tick, in the caller's coordinate.</param>
+    /// <param name="nextBarrier">The earliest barrier after <paramref name="completedTick"/>, in the same coordinate,
+    /// asked before the burst's first tick, or <see langword="null"/> when none is armed.</param>
+    /// <returns><c>min(FastForwardBurst, nextBarrier - completedTick)</c>, and at least one.</returns>
+    public int FastForwardBurstBefore(ulong completedTick, ulong? nextBarrier) {
+        var burst = FastForwardBurst;
+
+        if (nextBarrier is not { } barrier) {
+            return burst;
+        }
+        if (barrier <= completedTick) {
+            return 1;
+        }
+        return ((int)Math.Min(val1: (barrier - completedTick), val2: ((ulong)burst)));
+    }
     /// <summary>Gets a value indicating whether the shell should step the live server again inside the same call —
     /// a fast-forwarding drive that has not reached its target yet.</summary>
     public bool WantsFastForwardStep => ((m_drive is { FastForward: true } drive) && (drive.Cursor < drive.Target));

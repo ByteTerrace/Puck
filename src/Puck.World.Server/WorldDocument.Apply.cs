@@ -945,7 +945,7 @@ public sealed partial class WorldDocument {
                 PlacementId: population.InhabitantPlacementId(index: index),
                 Heading: body.Yaw,
                 Facts: body.Facts,
-                State: state.AsMemory(
+                State: state.Memory.Slice(
                     length: stateSlots.Count,
                     start: stateStart
                 ),
@@ -1009,24 +1009,34 @@ public sealed partial class WorldDocument {
     // built and being fanned out, never rewrites what that snapshot lends.
     // The tick carrier lends its storage to the outbox (IWorldSnapshotLender): a recorded delivery takes the storage over
     // instead of copying it, and the carrier builds its next snapshot into storage the outbox returned or into new arrays.
-    private sealed class SnapshotCarrier(bool consumesContinuity) : IWorldSnapshotLender {
-        // Storage the outbox returned, reused before any new array is allocated.
-        private readonly Puck.Abstractions.Collections.SharedPool<WorldSnapshotStorage> m_returned = new(create: static () => new WorldSnapshotStorage());
-        private WorldSnapshotStorage m_storage = new();
+    // Each carrier's register files are native, from one storage the carrier holds for every storage it pools, which is
+    // freed once the carrier and every storage it lent are unreachable.
+    private sealed class SnapshotCarrier : IWorldSnapshotLender {
+        private readonly NativeStorage m_native = WorldDeliveryMemory.Storage();
+        // Storage the outbox returned, reused before any new storage is made.
+        private readonly Puck.Abstractions.Collections.SharedPool<WorldSnapshotStorage> m_returned;
+        private WorldSnapshotStorage m_storage;
+
+        public SnapshotCarrier(bool consumesContinuity) {
+            ConsumesContinuity = consumesContinuity;
+            m_returned = new(create: () => new WorldSnapshotStorage(native: m_native));
+            m_storage = new WorldSnapshotStorage(native: m_native);
+        }
 
         // Whether this carrier's snapshots take each body's one-shot continuity hint (the tick broadcast) or only peek
         // at it (a primer), and so whether they carry only the cells written since the last tick or every cell.
-        public bool ConsumesContinuity { get; } = consumesContinuity;
+        public bool ConsumesContinuity { get; }
 
         public EntitySnapshot[] Entries => m_storage.Entries;
-        public long[] State => m_storage.State;
+        public OwnedBuffer<long> State => m_storage.State;
 
-        // Sizes the entries and register file for a population, keeping storage already large enough.
+        // Sizes the entries and register file for a population, keeping storage already large enough. A register file
+        // too small is replaced whole, its contents dropped and its new registers zero, as a new array's would be.
         public void Reserve(int capacity, int stateSlots) {
             var storage = m_storage;
 
             if (storage.Entries.Length < capacity) { storage.Entries = new EntitySnapshot[capacity]; }
-            if (storage.State.Length < (capacity * stateSlots)) { storage.State = new long[(capacity * stateSlots)]; }
+            if (storage.State.Length < (capacity * stateSlots)) { storage.State.Resize(length: (capacity * stateSlots), preserve: false); }
         }
         // The columns this carrier's lattice runs are taken into.
         public WorldFieldChangeBuffer Fields => m_storage.Fields;

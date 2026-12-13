@@ -61,14 +61,16 @@ public sealed partial class StateArena {
         ArgumentNullException.ThrowIfNull(argument: snapshot);
         if ((Journal.Scopes != 0) || (snapshot.Capacities.Length != m_layout.RowCount)) { throw new InvalidOperationException(message: "The checkpoint's arena shape differs from its declarations."); }
         var replacement = AdmitSnapshot(snapshot: snapshot);
-        var twin = new StateArena(catalog: m_catalog, layout: m_layout, section: null, time: default, reason: out var reason, seeded: NoSeeds, declared: m_rows);
-        if (reason.Length != 0) { throw new InvalidOperationException(message: reason); }
-        foreach (var name in m_keys.Names) { _ = twin.m_keys.Intern(name: name); }
-        twin.WriteSnapshot(snapshot: snapshot, replacement: twin.AdmitSnapshot(snapshot: snapshot));
-        twin.m_poolMutationDepth++;
-        try {
-            if (!twin.TryValidateLoad(rows: twin.ExportRows(includeGenerated: true), reason: out reason) || !twin.TryValidateRelations(out reason)) { throw new InvalidOperationException(message: reason); }
-        } finally { twin.m_poolMutationDepth--; }
+        // The twin is judged and dropped here, so its native storage is freed here too.
+        using (var twin = new StateArena(catalog: m_catalog, layout: m_layout, section: null, time: default, reason: out var reason, seeded: NoSeeds, declared: m_rows)) {
+            if (reason.Length != 0) { throw new InvalidOperationException(message: reason); }
+            foreach (var name in m_keys.Names) { _ = twin.m_keys.Intern(name: name); }
+            twin.WriteSnapshot(snapshot: snapshot, replacement: twin.AdmitSnapshot(snapshot: snapshot));
+            twin.m_poolMutationDepth++;
+            try {
+                if (!twin.TryValidateLoad(rows: twin.ExportRows(includeGenerated: true), reason: out reason) || !twin.TryValidateRelations(out reason)) { throw new InvalidOperationException(message: reason); }
+            } finally { twin.m_poolMutationDepth--; }
+        }
         WriteSnapshot(snapshot: snapshot, replacement: replacement);
         var change = BeginOutOfScope();
         for (var row = 0; row < m_layout.RowCount; row++) {

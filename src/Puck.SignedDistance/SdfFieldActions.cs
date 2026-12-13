@@ -2,7 +2,8 @@ namespace Puck.SignedDistance;
 
 // What an op does to the point walk. Map and MapScaled move the point by the op's shared formula (MapScaled also scales
 // the distances read through it by its distance formula). Fold also selects an integer cell or side. EditField edits
-// the running distance, and RenderWarp is a render-only fold whose readers are hand-written.
+// the running distance. RenderWarp is a render-only fold, which may also stride the walk's materials or scale its
+// distances (SdfFieldEvaluator.RenderWarpPoint), and LaneErode sets the erosion of the shape after it.
 internal enum SdfPointAction : byte {
     ResetPoint,
     Translate,
@@ -41,24 +42,25 @@ internal enum SdfIntervalAction : byte {
     Unsupported,
 }
 
+// A fold's and a field edit's box rule: Lowered is the op's formula's own interval lowering, which the generator refuses
+// for an op whose formula has none; the rest are hand-written rules (Elongate's encloses at the box's corners, tighter than
+// its formula's lowering, and CellDisplace's cell noise has no interval lowering).
 internal enum SdfIntervalFoldAction {
-    Repeat,
-    RepeatLimited,
-    SymmetryPlane,
+    Lowered,
     Elongate,
     Unsupported,
 }
 
 internal enum SdfIntervalFieldEditAction {
-    Onion,
+    Lowered,
     CellDisplace,
-    Dilate,
     Unsupported,
 }
 
 internal enum SdfRenderWarpAction {
     WallpaperFold,
     LogSphere,
+    CellJitter,
     Unsupported,
 }
 
@@ -134,21 +136,16 @@ internal enum SdfShapePointAction : byte {
     Unsupported,
 }
 
+// The box walk's interval rule for a shape: Lowered is the shared formula's own interval lowering (SdfFormula's interval
+// reader), which the generator refuses for an entry whose formula has none; every other member is a hand-written rule, kept
+// where the formula reads a node the lowering has no rule for or where the lowering would enclose loosely.
 internal enum SdfShapeIntervalAction : byte {
+    Lowered,
     PolygonStar,
     Glyph,
     SampledRegion,
-    Sphere,
-    Box,
-    Torus,
-    Plane,
-    RoundCone,
-    Capsule,
-    Cylinder,
-    Vesica,
     LiftedWithCap,
     Trapezoid,
-    ChamferedRectangle,
     Superellipsoid,
     Sweep,
     Path,
@@ -156,11 +153,10 @@ internal enum SdfShapeIntervalAction : byte {
     Entire,
 }
 
+// The hand-written profile a lifted shape's hand-written rule reads (SdfShapeIntervalAction.LiftedWithCap and the rest).
 internal enum SdfProfileIntervalAction {
-    RoundedRectangle,
     Ellipse,
     Trapezoid,
-    ChamferedRectangle,
     ConvexPolygon,
     Unsupported,
 }

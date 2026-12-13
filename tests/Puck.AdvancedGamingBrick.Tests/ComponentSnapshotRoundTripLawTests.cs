@@ -18,6 +18,8 @@ public sealed class ComponentSnapshotRoundTripLawTests {
 
     // A field whose restore indexes a table by its value gets a seed inside that table.
     private static readonly Dictionary<string, Func<ulong, object>> ConstrainedFields = new(comparer: StringComparer.Ordinal) {
+        // A capture settles this derived debt. Arbitrary seeded channel registers cannot be clocked.
+        ["AgbApu.m_deferredCycles"] = static _ => 0,
         ["AgbTimerController.m_frequency"] = static seed => ((int)(seed % 4)),
     };
     // Reference-typed parts a component owns outright and snapshots inside its own bytes; seeding descends into them.

@@ -69,10 +69,23 @@ public static class WorldSiloApplication {
             DefaultValueFactory = static _ => null,
             Description = "Optional path to the control configuration (remote.json) the installed hosted control reads. Refused when no installed extension contributes one.",
         };
+        // A host choice, never world-authored: how many threads may run a master step's rows and their partitions.
+        var workersOption = new Option<int?>(name: "--workers") {
+            CustomParser = static result => {
+                if ((result.Tokens.Count == 1) && int.TryParse(s: result.Tokens[0].Value, provider: System.Globalization.CultureInfo.InvariantCulture, result: out var workers) && (workers >= 0)) {
+                    return workers;
+                }
+                result.AddError(errorMessage: "--workers must be 0 (the machine's logical processor count) or a positive thread count.");
+                return null;
+            },
+            DefaultValueFactory = static _ => null,
+            Description = "The threads that run a master step's rows, the step thread included: 1 steps every row on the step thread, and 0 (the default) uses the machine's logical processor count. State is identical at every count.",
+        };
         var launchCommand = new RootCommand(description: "Puck World Silo") {
             extensionsDirOption,
             mcpOption,
             siloOption,
+            workersOption,
         };
         var parseResult = launchCommand.Parse(args);
 
@@ -132,6 +145,10 @@ public static class WorldSiloApplication {
         );
         builder.Services.AddSingleton(implementationInstance: definition!);
         builder.Services.AddSingleton(implementationInstance: machineCatalog);
+        // The one worker-count setting, and the pool sized from it that a master step's wave of rows forks onto (the
+        // container disposes it, joining its threads).
+        builder.Services.AddSingleton(implementationInstance: new Puck.Hosting.Jobs.JobWorkers(requested: (parseResult.GetValue(option: workersOption) ?? 0)));
+        builder.Services.AddSingleton<Puck.Hosting.Jobs.JobPool>();
         Puck.Storage.DependencyInjection.PuckStorageServiceRegistration.AddCore(services: builder.Services);
         try {
             WorldSiloExtensions.Add(
@@ -192,7 +209,8 @@ public static class WorldSiloApplication {
             storageTarget: sp.GetRequiredService<Puck.Storage.ObjectStorageTarget>(),
             machineCatalog: sp.GetRequiredService<WorldMachineCatalog>(),
             contentAdmissionPolicy: sp.GetService<IMachineContentAdmissionPolicy>(),
-            extensions: sp.GetRequiredService<PuckExtensionSet>()
+            extensions: sp.GetRequiredService<PuckExtensionSet>(),
+            jobs: sp.GetRequiredService<Puck.Hosting.Jobs.JobPool>()
         ));
         builder.Services.AddSingleton<IWorldWaitGateResolver>(implementationFactory: static sp => sp.GetRequiredService<WorldSiloHost>());
         builder.Services.AddHostedService<WorldSiloActivations>();

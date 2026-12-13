@@ -1411,8 +1411,12 @@ public sealed class WorldPeerHost : IDisposable {
                     ).ConfigureAwait(continueOnCapturedContext: false);
                     if (refusal is not null) {
                         // A guest of a closed rewind group whose traveler this authority no longer holds is told so in
-                        // a refusal it can act on, where any other observer is told only that the route is unknown.
-                        var ended = m_server.TravelerEnded(caller: credential.Caller, mobility: observation.Mobility, sourceAuthority: sourceAuthority);
+                        // a refusal it can act on, where any other observer is told only that the route is unknown. The
+                        // ledger is read at the row's tick boundary, through its mailbox, not under the gate from here.
+                        var ended = await m_server.RunOnTickThreadAsync(
+                            ct: ct,
+                            work: () => m_server.TravelerEnded(caller: credential.Caller, mobility: observation.Mobility, sourceAuthority: sourceAuthority)
+                        ).ConfigureAwait(continueOnCapturedContext: false);
 
                         await WriteFederationRefusal(
                             ct: ct,
@@ -1890,9 +1894,11 @@ public sealed class WorldPeerHost : IDisposable {
                     ).ConfigureAwait(continueOnCapturedContext: false);
                 }
 
-                // Taken under the authority gate on this connection's own thread, as a forwarded arm in the same process
-                // takes it. Waiting for the tick thread here would take one batch a tick, the rate batches are made, so
-                // a stall would leave a backlog that never drains. The credential and the source authority's live
+                // Taken under the authority gate on this connection's own thread, which waits for a held or prepared
+                // tick's boundary (a forwarded arm in the same process cannot: its caller is another row's tick thread,
+                // so its intent crosses this row's mailbox instead). Waiting for the tick thread here would take one
+                // batch a tick, the rate batches are made, so a stall would leave a backlog that never drains. The
+                // credential and the source authority's live
                 // admission are checked inside the same gated operation as the publish, for every batch: the gate
                 // serializes them with the tick that installs an admission change, so a batch is never published
                 // under a policy that install has already revoked.

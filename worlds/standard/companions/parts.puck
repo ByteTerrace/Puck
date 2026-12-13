@@ -1,6 +1,5 @@
-// What the standard's companions share (mintstitch.puck, tangerine.puck): the frame their build specification
-// measures in, and the eye both carry (docs/game/art/companion-concept-pack/build-spec.md, "Eye and rig"). A library: it
-// emits no document.
+// Shared companion geometry and rig primitives (`companionPoint`, shared eye, accent curves) for `mintstitch.puck` and
+// `tangerine.puck`. Centimetre coordinates offset from `companionPivot = [0, 0.13, 0]`.
 import "../rig"
 import "../companion-expression"
 

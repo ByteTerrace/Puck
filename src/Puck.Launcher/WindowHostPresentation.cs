@@ -686,11 +686,19 @@ public sealed class WindowHostPresentation {
                         // An iteration that presented nothing (a minimized window, or a surface the presenter skipped) has
                         // no present for the swap chain to pace.
                         // The wait services background work only until the refresh the swap chain is expected to accept the
-                        // next frame on, one period after it accepted this one, so no service holds the frame past it.
+                        // next frame on, one period after it accepted this one, so no service holds the frame past it. The
+                        // job pool's pacer window ends there too: its workers start no background unit within one unit
+                        // bound of it.
+                        if (presented && (refreshesPerPresent > 0U) && (swapPacing is not null)) {
+                            var acceptPeriod = ((renderPeriod > 0L) ? renderPeriod : (frequency / 60L));
+
+                            loop.OpenPacerWait(deadlineTimestamp: (((renderPeriod > 0L) ? nextRenderDeadline : m_time.GetTimestamp()) + acceptPeriod), periodTicks: acceptPeriod);
+                        }
                         if (!presented) {
                             // A refused frame has no queue backpressure, even during a throughput recording.
                             // Leave time for other work after composition and service the pump during the wait.
                             nextRenderDeadline = Math.Max(m_time.GetTimestamp() + fallbackPeriod, nextRenderDeadline + renderPeriod);
+                            loop.OpenPacerWait(deadlineTimestamp: nextRenderDeadline, periodTicks: ((renderPeriod > 0L) ? renderPeriod : fallbackPeriod));
                             HostWaits.Pace(deadlineTimestamp: nextRenderDeadline, precisionWaiter: loop.PrecisionWaiter, time: m_time);
                             m_timeline.Mark(phase: HostFramePhase.Wait);
                         } else if (
@@ -721,6 +729,8 @@ public sealed class WindowHostPresentation {
 
                             var nowTimestamp = m_time.GetTimestamp();
 
+                            // The slot is the job pool's pacer deadline; a frame past it opens a window already closed.
+                            loop.OpenPacerWait(deadlineTimestamp: nextRenderDeadline, periodTicks: renderPeriod);
                             // CATCH-UP: a frame that overran its slot (GPU-bound, or a one-off hitch) is already more than a
                             // full slot past the next grid point. Re-origin the grid at now — jump to the next slot — instead
                             // of accumulating the missed slots as debt (which would burst several presents back-to-back to
@@ -766,22 +776,25 @@ public sealed class WindowHostPresentation {
                     // Before the render root goes: a capture still owed a frame is decided while the chain that would
                     // have served it is alive, never refused by the disposal of a node still holding it.
                     ("settle owed frames", () => m_simulation?.SettleOwedFrames()),
+                    // Before the render root and the device go: every background job is cancelled, the job pool runs to
+                    // quiescence, and every result channel is drained on this, the frame thread, so no job's result
+                    // reaches what the steps below dispose.
+                    ("settle jobs", loop.SettleJobs),
                     // The loop's final Present submitted GPU work that the NEXT frame's BeginFrame would normally
                     // wait on — but there is no next frame. Drain the device here so node/presenter teardown below
                     // can't destroy resources still referenced by that last in-flight frame. A presenter that never
-                    // activated submitted nothing, so there is nothing to drain.
+                    // activated submitted nothing, so there is nothing to drain. The drain is bounded by the teardown's
+                    // deadline (GpuTeardown): a device neither drained nor proven lost by then keeps the root and the
+                    // presenter with it, unreleased, until the process exits.
                     ("drain device", () => {
-                        if (
-                            activated &&
-                            m_rootHostContext.TryResolveCapability<IGpuDeviceContext>(capability: out var deviceContext)
-                        ) {
-                            deviceContext.WaitIdle();
+                        if (activated) {
+                            _ = LauncherHostRun.DrainDevice(rootHostContext: m_rootHostContext);
                         }
                     }
                 ),
-                    ("dispose render root", m_root.Dispose),
+                    ("dispose render root", () => LauncherHostRun.ReleaseUnlessKept(closure: m_root, owner: "the render root", release: m_root.Dispose, rootHostContext: m_rootHostContext)),
                     ("drain device retirement", () => LauncherHostRun.DrainRetirement(rootHostContext: m_rootHostContext)),
-                    ("dispose presenter", m_presenter.Dispose)
+                    ("dispose presenter", () => LauncherHostRun.ReleaseUnlessKept(closure: m_presenter, owner: "the presenter", release: m_presenter.Dispose, rootHostContext: m_rootHostContext))
                 );
             }
         } finally {

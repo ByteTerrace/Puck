@@ -1,12 +1,5 @@
-// Contact courses: the pieces a world lays out to try how bodies meet ground. Step-ups in a row, slabs tilted to a row
-// of angles, stair flights, and drums whose rims are sharp, rounded or chamfered, each the shapes of one creation. A
-// module library: it hands its importers shape templates and emits no document. Each template takes the palette slots
-// its pieces wear, so a world brings its own palette.
-//
-// Every piece is authored in the creation frame: a course runs along +X, each item's foot line at z 0, and the item
-// climbs north toward -Z, the way a walker at yaw 0 faces. A world places the creation where the course begins and
-// marks it `solid`. What each item tests is the body's own tuning (a kit's `stepHeight` and the world's
-// `collision.maxSlopeDegrees`), so the same course reads at any size of walker.
+// Ground-contact test obstacles: step-up blocks (`stepUpRow`), tilted slope slabs, stairs, and drums.
+// Built along +X with foot line at z = 0 climbing toward -Z so worlds can validate `stepHeight` and `maxSlopeDegrees`.
 
 // A row of step-ups, one block per height, `spacing` apart along +X from `x`, each `width` across and `depth` deep
 // toward -Z from its foot line.

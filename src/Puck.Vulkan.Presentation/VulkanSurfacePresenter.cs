@@ -1,3 +1,4 @@
+using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
 using Puck.Abstractions.Windowing;
 using Puck.Shaders;
@@ -69,8 +70,17 @@ public sealed class VulkanSurfacePresenter : ISurfacePresenter, IPresentSurfaceR
     /// KEEPS the device alive: the renderer is the published device-context capability, and node resources are
     /// children of its device — a backend switch away from Vulkan must not destroy it under them. The device itself
     /// is torn down once, by the renderer's own container-owned disposal at host shutdown (mirroring the Direct3D 12
-    /// presenter, whose Deactivate has always left its device-context singleton alive).</remarks>
+    /// presenter, whose Deactivate has always left its device-context singleton alive).
+    /// <para>The device's queued presents may read the swapchain and the encode, so the release follows a teardown drain
+    /// (<see cref="GpuTeardown"/>): a device drained or proven lost lets them go; one neither by the teardown's deadline
+    /// keeps the compositor and the presentation with the device until the process exits.</para></remarks>
     public void Deactivate() {
+        if (GpuTeardown.Drain(device: m_renderer) == GpuTeardownOutcome.Kept) {
+            GpuTeardown.Keep(closure: m_compositor, owner: "the Vulkan swapchain and its encode");
+
+            return;
+        }
+
         m_capture.Release();
         m_compositor.Dispose();
         m_renderer.ReleasePresentation();
@@ -84,8 +94,10 @@ public sealed class VulkanSurfacePresenter : ISurfacePresenter, IPresentSurfaceR
     /// <inheritdoc/>
     /// <remarks>Waits through <c>VK_KHR_present_wait</c> on a FIFO swapchain until the present before the last is
     /// visible, so one frame stays queued behind the display. FIFO presents on every vertical blank and has no sync
-    /// interval, so only one refresh per present paces. The present wait has no handle to sleep on beside the thread's wake,
-    /// so it runs no registered work, whatever <paramref name="serviceFor"/> allows.</remarks>
+    /// interval, so only one refresh per present paces. The present wait has no handle to sleep on beside the thread's
+    /// wake, so the wait door blocks on it in short slices and reads the wake between them
+    /// (<see cref="Abstractions.Waiting.HostWaits.PaceOn{TSlices}"/>), running the thread's registered work within
+    /// <paramref name="serviceFor"/>.</remarks>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="refreshesPerPresent"/> is above
     /// <see cref="ISwapChainPacing.MaxRefreshesPerPresent"/>.</exception>
     public bool TryWaitForFrame(uint refreshesPerPresent, TimeSpan serviceFor) {
@@ -96,7 +108,7 @@ public sealed class VulkanSurfacePresenter : ISurfacePresenter, IPresentSurfaceR
 
         return (
             (1U == refreshesPerPresent) &&
-            m_renderer.TryWaitForPresentQueue()
+            m_renderer.TryWaitForPresentQueue(serviceFor: serviceFor)
         );
     }
     /// <inheritdoc/>

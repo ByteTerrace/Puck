@@ -1,42 +1,8 @@
-// A companion's expression: which mood it shows and how its eye, pose and light say so (companion.puck owns what a
-// companion does; this owns how it looks while doing it). A module library: it hands its importers templates and emits
-// no document.
+// Companion expression library: maps companion mood, gaze, blink, startle, speech, and side awareness to rig curves,
+// driver signals, render lanes, and subtle point lights (`companionGlowAt`). Pairs with `companion.puck` and `companion-roster.puck`.
 //
-// The simulation decides the mood and keeps it on the companion's body, so every observer sees one expression:
-//
-//   companionMood, companionMoodFrom   the mood shown and the one it is leaving, each a position in `companionMoods`
-//   companionNearRight, companionNearLeft   1 on the side of what it attends to, which a one-sided mood leans toward
-//   companionGazeYaw, companionGazePitch    where its eye tracks, in radians from its own forward: right and up
-//   companionSpeech                    the syllable it is speaking, 0 to 1
-//
-// What it shows runs at the display's rate, whatever the simulation's: the rules above start timers, which every
-// observer counts down between ticks, and the rig and the look read those.
-//
-//   companionBlink, companionStartle   timers: a blink and a startle each play while theirs runs
-//   companionPhase                     a timer that runs out as the beat ends: the beat is 1 less it times
-//                                      `companionRate`, the mood's beats a second
-//   companionAge                       a timer started at each change of mood, `companionAgeSpan` long: what has run
-//                                      of it is the mood's age, and that times `companionFadeRate` the blend
-//   companionLaneFace                  the two moods and the near side packed for the look's first render lane
-//
-// A companion's creation turns those into a face. Its rig reads them through drivers (`companionExpressionDrivers`)
-// and poses its own parts by curves it keys by mood (`companionMoodCurve`), and its look carries them to its materials
-// as render lanes (companion-roster.puck), which a shade program reads back (`companionShadeMood` and its siblings).
-// Nothing here names a kind of companion: the standard's own seed wears no face and ignores all of it.
-//
-// What moves the mood is the owner's row of cues, which a world's rules write:
-//
-//   companionCue<owner>   Int: mood (a mood to show, or -1 for none) and until (the tick the cue lapses at)
-//                         Fixed: danger (0 to 1: worried above 0, scared from 0.72 until it falls under 0.5), combat (1
-//                         while fighting), energy (1 rested; tired under 0.2) and speech (the syllable, 0 to 1)
-//
-// Beside it stand what the companion already senses (companion.puck): a swing at it scares it, a lock focuses it, a
-// route it leads makes it determined, a new interest delights it and an interest it studies makes it curious. With
-// none of those it is content. The console writes a cue with `companion.mood` and clears it with `companion.mood.clear`.
-//
-// The mood also lights what stands near the companion: it carries two small lights (`companionExpression`'s
-// `glowAt`), one in the tint of the mood shown and one in the tint of the mood left, which trade power through a
-// change, so a glove, a wall or a stone beside it takes the mood's colour.
+// Reads per-owner cue overrides (`companionCue<owner>`) as well as live world senses (threats, locks, guiding, discoveries)
+// and replicates state (`companionMood`, `companionGazeYaw/Pitch`, `companionBlink`, etc.) across all observers.
 import "rig"
 import "shading"
 import "player/actions"
