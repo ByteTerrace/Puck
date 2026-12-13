@@ -27,7 +27,8 @@ public sealed partial class SdfCompositionFrameSource {
     private void Submit(ProgramBuild build) {
         if ((m_buildPool is not { } pool) || (m_buildOwner is not { } owner) || (m_builds is not { } builds)) {
             pool = (m_jobs ?? SdfMeshJobs.Offline);
-            owner = pool.CreateOwner(jobClass: JobClass.Bake, name: "sdf-composition");
+            // A frame waits on the build to show the content it emitted: awaited, never behind the bake's backlog.
+            owner = pool.CreateOwner(jobClass: JobClass.Bake, name: "sdf-composition", urgency: JobUrgency.Awaited);
             builds = pool.CreateChannel<ProgramBuild>(capacity: BuildCapacity, discard: static build => build.Drop(), name: "sdf-composition");
             (m_buildPool, m_buildOwner, m_builds) = (pool, owner, builds);
         }
@@ -62,10 +63,12 @@ public sealed partial class SdfCompositionFrameSource {
 
     // One program build, a job of the bake's class on the composition's pool: links the emitted composition into the
     // builder, builds, packs and validates the program, measures its delta from the held one, and hands it to the
-    // observer (the residency's plan ahead of its bake), one step after another, returning to the pool between steps once
-    // a unit has spent its bound. What it reads is fixed as it is made on the frame thread; what it makes is its own until
-    // a capture adopts it (Take) or it is dropped (Drop). An offline capture that must have it finishes the steps no unit
-    // has run on its own thread (Finish), and a unit that comes after finds nothing left.
+    // observation the capturing thread made as it started the build (the residency's plan ahead of its bake, from a
+    // snapshot of the bake, so no unit takes the bake's gate), one step after another, returning to the pool between
+    // steps once a unit has spent its bound. What it reads is fixed as it is made on the frame thread; what it makes is
+    // its own until a capture adopts it (Take) or it is dropped (Drop). An offline capture that must have it finishes the
+    // steps no unit has run on its own thread (Finish), and a unit that comes after finds nothing left. The observation
+    // is let go of once, run or not (LetGoOfObservation).
     private sealed class ProgramBuild(
         SdfCompositionFrameSource source,
         SdfProgramSegments.Composition composition,
@@ -73,9 +76,10 @@ public sealed partial class SdfCompositionFrameSource {
         SdfProgram? held,
         SdfProgramDelta? after,
         SdfProgramSegments.Composition? heldComposition,
-        Action<SdfProgram, IReadOnlyList<DynamicTransform>, SdfProgramDelta?>? observer,
+        ISdfBuildObservation? observation,
         DynamicTransform[] emittedUnder
     ) : BackgroundJob {
+        private ISdfBuildObservation? m_observation = observation;
         private enum Step {
             Link,
             Build,
@@ -155,6 +159,7 @@ public sealed partial class SdfCompositionFrameSource {
         // composition let go of releases what it made and the program the composition held; one it still holds is let
         // go by the next capture (WasDropped).
         public void Drop() {
+            LetGoOfObservation();
             if ((Interlocked.Or(location1: ref m_state, value: Dropped) & Orphaned) != 0) { Release(); }
         }
         // On the frame thread as the composition lets go of the build (its disposal, or a capture that finds it dropped):
@@ -191,8 +196,8 @@ public sealed partial class SdfCompositionFrameSource {
                         m_step = Step.Observe;
                         break;
                     case Step.Observe:
-                        // A program sharing the held field already has the plans the observer made for it.
-                        if (!m_built!.SharesField(other: held)) { observer?.Invoke(arg1: m_built, arg2: emittedUnder, arg3: m_delta); }
+                        // A program sharing the held field already has the plans the observation would make for it.
+                        if (!m_built!.SharesField(other: held)) { Volatile.Read(location: ref m_observation)?.Built(delta: m_delta, program: m_built, transforms: emittedUnder); }
                         End();
                         break;
                 }
@@ -208,8 +213,12 @@ public sealed partial class SdfCompositionFrameSource {
         private void End() {
             m_step = Step.Done;
             builder.Clear();
+            LetGoOfObservation();
         }
+        // Lets go of the observation once, run or not: what it holds (a snapshot's claims and rented storage) goes with it.
+        private void LetGoOfObservation() => Interlocked.Exchange(location1: ref m_observation, value: null)?.Dispose();
         private void Release() {
+            LetGoOfObservation();
             if ((Interlocked.Or(location1: ref m_state, value: Released) & Released) != 0) { return; }
             if (!m_taken) { m_built?.Release(); }
             m_built = null;

@@ -2,6 +2,7 @@ using System.Runtime.ExceptionServices;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Presentation;
 using Puck.Hosting;
+using Puck.Hosting.Jobs;
 
 namespace Puck.Shaders;
 
@@ -260,7 +261,7 @@ public sealed partial class ShaderPipelineRenderNode {
                     )
                 );
 
-                var renderPass = (await objects.Lease.WaitAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false)).RenderPass!;
+                var renderPass = (await objects.Lease.WaitAsync(cancellationToken: cancellationToken).OnJobs()).RenderPass!;
 
                 // A preview that replaces a published selection, or belongs to a candidate graph, gives way: a full pool
                 // refuses its targets, and what was published stays.

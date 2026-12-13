@@ -96,7 +96,8 @@ public static class WorldClientJobs {
 
     /// <summary>Returns the owner a kind of the presentation's background work queues under on a pool, at the kind's
     /// class, its jobs ranked by submission; made by the first ask of the kind on the pool, and kept while the pool
-    /// lives.</summary>
+    /// lives. Every kind is work a visible frame waits for (a query field, looks, the minimap's ground, a far product,
+    /// response preparation), so its owner is <see cref="JobUrgency.Awaited"/>: a cold bake's backlog never queues it.</summary>
     /// <param name="pool">The pool.</param>
     /// <param name="kind">The kind's name, one class to a name.</param>
     /// <param name="jobClass">The kind's class, a background one.</param>
@@ -109,7 +110,7 @@ public static class WorldClientJobs {
 
         lock (owners) {
             if (!owners.TryGetValue(key: kind, value: out var owner)) {
-                owner = pool.CreateOwner(jobClass: jobClass, name: kind);
+                owner = pool.CreateOwner(jobClass: jobClass, name: kind, urgency: JobUrgency.Awaited);
                 owners.Add(key: kind, value: owner);
             }
             return owner;

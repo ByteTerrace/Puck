@@ -3,6 +3,7 @@ using System.Runtime.ExceptionServices;
 using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
 using Puck.Hosting;
+using Puck.Hosting.Jobs;
 using Puck.Shaders;
 
 namespace Puck.SdfVm;
@@ -446,7 +447,7 @@ public sealed partial class SdfWorldPipelines : IDisposable {
             }
 
             try {
-                _ = await slot.Lease.WaitAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+                _ = await slot.Lease.WaitAsync(cancellationToken: cancellationToken).OnJobs();
             } catch (Exception failure) when ((failure is not OperationCanceledException)) {
                 (failures ??= []).Add(item: (slot.Description.Name, failure));
             }

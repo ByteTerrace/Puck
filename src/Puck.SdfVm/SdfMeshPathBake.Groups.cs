@@ -21,7 +21,7 @@ public sealed partial class SdfMeshPathBake {
     // next tier decision (MeasureDemands). Set being the one door into the list is what keeps both whole. The list is
     // written only on the frame's thread inside PrepareFrame, after it joins the demand measure that reads it from a lane
     // of its own (Frozen).
-    private sealed class GroupList : IReadOnlyList<Group> {
+    private sealed class GroupList : IReadOnlyList<Group>, IPlacedGroups {
         private readonly List<Group> m_items = [];
         private readonly GpuRowIndex<(bool Dynamic, int Key)> m_byOwner = new();
         private readonly MarkedGroups m_fresh = new(mark: GroupMarks.Fresh);

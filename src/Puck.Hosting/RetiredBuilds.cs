@@ -1,8 +1,8 @@
 namespace Puck.Hosting;
 
 /// <summary>
-/// Canceled builds whose owners let go of them before they finished, each discarded on a pool thread as it finishes
-/// (<see cref="CanceledBuild{T}.DiscardAsync"/>), so an owner that supersedes or releases a build never waits for it on
+/// Canceled builds whose owners let go of them before they finished, each discarded in a unit of its build's job pool as
+/// it finishes (<see cref="CanceledBuild{T}.DiscardAsync"/>), so an owner that supersedes or releases a build never waits for it on
 /// the thread that renders. The table outlives the owners that retire into it and stands between their builds and what
 /// those builds depend on: whatever releases that dependency (a device about to be destroyed or recreated after a loss)
 /// calls <see cref="Drain"/> first, which waits out every build still running and its discard. Every member is safe on
@@ -22,13 +22,13 @@ public sealed class RetiredBuilds : IDisposable {
         }
     }
 
-    /// <summary>Takes a canceled build, which the table discards on a pool thread once it and its cancellation callbacks
-    /// return, without waiting for it. The caller hands the build to nothing else.</summary>
+    /// <summary>Takes a canceled build, which the table discards in a unit of the build's job pool once it and its
+    /// cancellation callbacks return, without waiting for it. The caller hands the build to nothing else.</summary>
     /// <typeparam name="T">The built candidate.</typeparam>
     /// <param name="build">The canceled build (<see cref="BackgroundBuild{T}.Detach"/>); the empty handle is
     /// ignored.</param>
-    /// <param name="discard">Releases a result that completed, on a pool thread, or <see langword="null"/> when the result
-    /// owns nothing.</param>
+    /// <param name="discard">Releases a result that completed, in a unit of the build's pool, or <see langword="null"/>
+    /// when the result owns nothing.</param>
     public void Retire<T>(CanceledBuild<T> build, Action<T>? discard) where T : class {
         if (build.IsEmpty) {
             return;

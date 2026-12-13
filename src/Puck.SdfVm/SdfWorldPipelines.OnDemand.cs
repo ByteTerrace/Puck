@@ -1,6 +1,7 @@
 using Puck.Abstractions.Gpu;
 using Puck.Shaders;
 using Puck.Hosting;
+using Puck.Hosting.Jobs;
 
 namespace Puck.SdfVm;
 
@@ -45,7 +46,7 @@ public sealed partial class SdfWorldPipelines {
                 }
             }
             foreach (var wait in waits) {
-                _ = await wait.WaitAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+                _ = await wait.WaitAsync(cancellationToken: cancellationToken).OnJobs();
             }
         } finally {
             GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline>.Release(leases: [.. waits]);

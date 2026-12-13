@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Puck.Abstractions.Gpu;
 using Puck.Hosting;
+using Puck.Hosting.Jobs;
 using Puck.Shaders;
 
 namespace Puck.Overlays;
@@ -88,7 +89,7 @@ public sealed class OverlayPackage(UnifiedOverlaySources sources, OverlayCapacit
                 vertex: vertexBytecode
             ),
             package: "overlay"
-        ).ConfigureAwait(continueOnCapturedContext: false);
+        ).OnJobs();
     }
     /// <inheritdoc/>
     /// <exception cref="ArgumentNullException"><paramref name="context"/> or <paramref name="groups"/> is

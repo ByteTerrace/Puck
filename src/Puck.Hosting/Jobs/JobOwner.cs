@@ -5,10 +5,11 @@ namespace Puck.Hosting.Jobs;
 
 /// <summary>
 /// One subsystem's background work in a <see cref="JobPool"/> (the mesh bake, the irradiance volume, shader pipeline
-/// builds): the class its jobs run at and the comparer that ranks them. The scheduler decides no priority of its own:
-/// within a class a worker takes the owner whose best runnable job was submitted first, and within an owner the job its
-/// comparer ranks first, ties by submission order. Owners that share peers (<see cref="JobPeers"/>, one residency's bake
-/// beside another's) offer the class only the first of their best jobs by the peers' order.
+/// builds): the class its jobs run at, its urgency and the comparer that ranks its jobs. The scheduler decides no
+/// priority of its own: within a class a worker takes the owner the class has given the least of its time, weighed by
+/// urgency (<see cref="JobUrgency"/>), and within an owner the job its comparer ranks first, ties by submission order.
+/// Owners that share peers (<see cref="JobPeers"/>, one residency's bake beside another's) offer the class only the first
+/// of their best jobs by the peers' order, and share one account of the class's time.
 /// <para>The comparer is read live: a <see cref="Rerank"/> after the inputs it reads have moved (a camera cut, a
 /// residency's new demand) reorders the queued jobs. It runs under the pool's scheduler gate on any thread, so it must be
 /// cheap, must not throw, and must not call into the pool.</para>
@@ -21,11 +22,12 @@ namespace Puck.Hosting.Jobs;
 public sealed class JobOwner : IDisposable {
     private readonly IComparer<BackgroundJob>? m_comparer;
 
-    internal JobOwner(JobPool pool, string name, JobClass jobClass, IComparer<BackgroundJob>? comparer, JobPeers? peers) {
+    internal JobOwner(JobPool pool, string name, JobClass jobClass, IComparer<BackgroundJob>? comparer, JobPeers? peers, JobShare share) {
         Pool = pool;
         Name = name;
         Class = jobClass;
         Peers = peers;
+        Share = share;
         m_comparer = comparer;
         Ready = new JobHeap(owner: this);
         Fresh = new JobHeap(owner: this);
@@ -35,8 +37,10 @@ public sealed class JobOwner : IDisposable {
     public string Name { get; }
     /// <summary>Gets the class every job of the owner runs at.</summary>
     public JobClass Class { get; }
+    /// <summary>Gets how the owner shares its class with the class's other owners: its own, or its peers'.</summary>
+    public JobUrgency Urgency => Share.Urgency;
     /// <summary>Gets the owners the owner ranks its next job against by their shared order, or <see langword="null"/> for an
-    /// owner that competes by submission alone (<see cref="JobPeers"/>).</summary>
+    /// owner that competes on its own (<see cref="JobPeers"/>).</summary>
     public JobPeers? Peers { get; }
     /// <summary>Gets the jobs submitted under the owner and not yet settled. A moment's reading.</summary>
     public int Unsettled => Volatile.Read(location: ref UnsettledCount);
@@ -61,6 +65,9 @@ public sealed class JobOwner : IDisposable {
     public void Dispose() => Pool.Retire(owner: this);
 
     internal JobPool Pool { get; }
+    // The account of the class's time the owner competes with: its own, or the one its peers share on its pool. Under
+    // the pool's gate.
+    internal JobShare Share { get; }
     // Under the pool's gate: whether the owner is retired.
     internal bool Closed;
     // Under the pool's gate: the owner's runnable jobs that need no admission or hold theirs (Ready), the ones that still

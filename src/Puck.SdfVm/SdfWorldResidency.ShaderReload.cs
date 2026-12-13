@@ -3,6 +3,7 @@ using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Memory;
 using Puck.Hosting;
+using Puck.Hosting.Jobs;
 using Puck.Shaders;
 
 namespace Puck.SdfVm;
@@ -353,7 +354,7 @@ public sealed partial class SdfWorldResidency {
             }
 
             try {
-                await reload.WaitAsync(cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false);
+                await reload.WaitAsync(cancellationToken: token).OnJobs();
 
                 return reload;
             } catch {

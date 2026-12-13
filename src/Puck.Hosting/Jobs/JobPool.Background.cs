@@ -28,11 +28,19 @@ public sealed partial class JobPool {
     private bool m_settling;
     // The owners one-off work shares, one per background class (SharedOwner), made with the pool.
     private readonly JobOwner[] m_shared;
+    // Each class's clock, in its virtual time (JobShare): the account of the competitor a worker took last, which only
+    // rises. A competitor whose work comes back stands at it, ahead of every competitor that ran meanwhile.
+    private readonly long[] m_clocks = new long[ClassCount];
+    // The account each set of peers shares on this pool: peers hold no pool's state, so one serves every pool.
+    private readonly Dictionary<JobPeers, JobShare> m_peerShares = new(comparer: ReferenceEqualityComparer.Instance);
+    // The most a competitor's account stands ahead of its class's clock (ShareLeadUnits), in virtual ticks.
+    private static readonly long ShareLeadTicks = (ShareLeadUnits * UnitBoundTicks * AwaitedShare);
 
-    /// <summary>Gets the owner the pool's one-off work of a background class shares, in submission order: work no
-    /// subsystem ranks against its own (a build a consumer awaits, a compile, a disposal sweep, a preview, a navigation
-    /// bake), which <see cref="Run{T}(JobClass, Func{CancellationToken, T}, CancellationToken)"/> and
-    /// <see cref="IBackgroundJobs.Submit"/> submit under. The pool keeps it for its life; never dispose it.</summary>
+    /// <summary>Gets the owner the pool's one-off work of a background class shares, in submission order and at
+    /// <see cref="JobUrgency.Awaited"/>: work no subsystem ranks against its own and some consumer waits for (a build, a
+    /// compile, a disposal sweep, a preview, a navigation bake), which
+    /// <see cref="Run{T}(JobClass, Func{CancellationToken, T}, CancellationToken)"/> and <see cref="IBackgroundJobs.Submit"/>
+    /// submit under. The pool keeps it for its life; never dispose it.</summary>
     /// <param name="jobClass">The class: <see cref="JobClass.Bake"/> or <see cref="JobClass.Lighting"/>.</param>
     /// <returns>The shared owner of the class.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="jobClass"/> is a foreground class.</exception>
@@ -72,6 +80,27 @@ public sealed partial class JobPool {
         Submit(channel: null, job: job, owner: SharedOwner(jobClass: jobClass));
         return job;
     }
+    /// <summary>Runs work as one unit of the class's shared owner once a task has completed, however it completed: the
+    /// step that follows what asynchronous work waited for (a canceled build's discard once the build returns), run on
+    /// the pool rather than where the task completed (<see cref="JobSteps"/>). A step the pool cancels before it runs
+    /// (its settlement) runs on the settling thread, so the work always runs once.</summary>
+    /// <param name="task">The task the work follows.</param>
+    /// <param name="jobClass">The class it runs at: <see cref="JobClass.Bake"/> or <see cref="JobClass.Lighting"/>.</param>
+    /// <param name="work">The work.</param>
+    /// <returns>A task that completes once the work has run, faulted with what it threw.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="task"/> or <paramref name="work"/> is
+    /// <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="jobClass"/> is a foreground class.</exception>
+    public Task RunAfter(Task task, JobClass jobClass, Action work) {
+        ArgumentNullException.ThrowIfNull(argument: task);
+        ArgumentNullException.ThrowIfNull(argument: work);
+        _ = SharedOwner(jobClass: jobClass);
+
+        var step = new StepJob(completion: new TaskCompletionSource(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously), jobClass: jobClass, pool: this, step: work);
+
+        task.ConfigureAwait(continueOnCapturedContext: false).GetAwaiter().UnsafeOnCompleted(continuation: step.Post);
+        return step.Completion!;
+    }
     /// <summary>Submits resumable work from below the host (<see cref="IBackgroundJobs"/>) as a job of the class's shared
     /// owner.</summary>
     /// <param name="work">The work.</param>
@@ -86,32 +115,62 @@ public sealed partial class JobPool {
         return job;
     }
 
-    /// <summary>Creates the owner of one subsystem's background jobs: their class and the comparer that ranks them.</summary>
+    /// <summary>Creates the owner of one subsystem's background jobs: their class, how they share it, and the comparer that
+    /// ranks them.</summary>
     /// <param name="name">The owner's name, for diagnostics.</param>
     /// <param name="jobClass">The class every job of the owner runs at: <see cref="JobClass.Bake"/> or
     /// <see cref="JobClass.Lighting"/>.</param>
+    /// <param name="urgency">How the owner shares its class with the class's other owners (<see cref="JobUrgency"/>).</param>
     /// <param name="comparer">Ranks the owner's jobs, a negative answer running its first argument first; read live
     /// under the scheduler's gate (<see cref="JobOwner"/>). <see langword="null"/> runs them in submission order.</param>
-    /// <param name="peers">The owners of the class the owner ranks its next job against by their shared order
-    /// (<see cref="JobPeers"/>), or <see langword="null"/> for an owner that competes by submission alone.</param>
     /// <returns>The owner, which the pool keeps until it is disposed and its last job has settled.</returns>
     /// <exception cref="ArgumentException"><paramref name="name"/> is <see langword="null"/> or empty.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="jobClass"/> is a foreground class: the frame and the
     /// tick fork and join, and queue nothing.</exception>
     /// <exception cref="ObjectDisposedException">The pool has been disposed.</exception>
-    public JobOwner CreateOwner(string name, JobClass jobClass, IComparer<BackgroundJob>? comparer = null, JobPeers? peers = null) {
+    public JobOwner CreateOwner(string name, JobClass jobClass, JobUrgency urgency, IComparer<BackgroundJob>? comparer = null) =>
+        AddOwner(comparer: comparer, jobClass: jobClass, name: name, peers: null, urgency: urgency);
+    /// <summary>Creates the owner of one subsystem's background jobs that ranks its next job against its peers' by their
+    /// shared order (<see cref="JobPeers"/>), and shares its class with the class's other owners as one with them, at their
+    /// urgency.</summary>
+    /// <param name="name">The owner's name, for diagnostics.</param>
+    /// <param name="jobClass">The class every job of the owner runs at: <see cref="JobClass.Bake"/> or
+    /// <see cref="JobClass.Lighting"/>.</param>
+    /// <param name="peers">The owners of the class the owner ranks its next job against.</param>
+    /// <param name="comparer">Ranks the owner's jobs, a negative answer running its first argument first; read live
+    /// under the scheduler's gate (<see cref="JobOwner"/>). <see langword="null"/> runs them in submission order.</param>
+    /// <returns>The owner, which the pool keeps until it is disposed and its last job has settled.</returns>
+    /// <exception cref="ArgumentException"><paramref name="name"/> is <see langword="null"/> or empty.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="peers"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="jobClass"/> is a foreground class: the frame and the
+    /// tick fork and join, and queue nothing.</exception>
+    /// <exception cref="ObjectDisposedException">The pool has been disposed.</exception>
+    public JobOwner CreateOwner(string name, JobClass jobClass, JobPeers peers, IComparer<BackgroundJob>? comparer = null) {
+        ArgumentNullException.ThrowIfNull(argument: peers);
+        return AddOwner(comparer: comparer, jobClass: jobClass, name: name, peers: peers, urgency: peers.Urgency);
+    }
+    private JobOwner AddOwner(string name, JobClass jobClass, JobUrgency urgency, IComparer<BackgroundJob>? comparer, JobPeers? peers) {
         ArgumentException.ThrowIfNullOrEmpty(argument: name);
         if (!jobClass.IsBackground()) {
             throw new ArgumentOutOfRangeException(actualValue: jobClass, message: "A job owner's class is a background class; the frame and the tick fork and join.", paramName: nameof(jobClass));
         }
         ObjectDisposedException.ThrowIf(condition: m_stopping, instance: this);
 
-        var owner = new JobOwner(comparer: comparer, jobClass: jobClass, name: name, peers: peers, pool: this);
-
         lock (m_gate) {
+            var share = ((peers is null) ? new JobShare(urgency: urgency) : PeerShareLocked(peers: peers));
+            var owner = new JobOwner(comparer: comparer, jobClass: jobClass, name: name, peers: peers, pool: this, share: share);
+
             m_owners[(int)jobClass].Add(item: owner);
+            return owner;
         }
-        return owner;
+    }
+    // Under the gate: the account a set of peers shares on this pool, made with its first owner here.
+    private JobShare PeerShareLocked(JobPeers peers) {
+        if (!m_peerShares.TryGetValue(key: peers, value: out var share)) {
+            share = new JobShare(urgency: peers.Urgency);
+            m_peerShares.Add(key: peers, value: share);
+        }
+        return share;
     }
     /// <summary>Creates a result channel: the one handoff of one consumer's results of one kind into the frame thread
     /// (<see cref="JobChannel{TJob}"/>).</summary>
@@ -142,7 +201,7 @@ public sealed partial class JobPool {
     /// settled and its admission is granted, one bounded unit at a time, and settles into its channel.</summary>
     /// <typeparam name="TJob">The job type.</typeparam>
     /// <param name="job">The job; one never submitted, or one settled whose consumer has taken it.</param>
-    /// <param name="owner">The owner that ranks it (<see cref="CreateOwner"/>).</param>
+    /// <param name="owner">The owner that ranks it (<see cref="CreateOwner(string, JobClass, JobUrgency, IComparer{BackgroundJob}?)"/>).</param>
     /// <param name="channel">The channel its settlement goes to, or <see langword="null"/> for a job whose result is
     /// published elsewhere; a fault with no channel is written to the diagnostics.</param>
     /// <param name="after">The run-after predecessors: jobs submitted to this pool, of any owner, after every one of
@@ -336,6 +395,7 @@ public sealed partial class JobPool {
                     }
                     job.StatusLocked = JobStatus.Running;
                     _ = owner.Running.Add(item: job);
+                    TakeTurnLocked(owner: owner, rank: rank);
                 }
             }
             if (deliveries.Count != 0) {
@@ -381,6 +441,10 @@ public sealed partial class JobPool {
                 job.Admitted = true;
                 owner.AdmittedCount++;
             }
+            if ((error is not null) || job.CancellationRequested || !admitted) {
+                // No unit runs: the turn taken for it is given back.
+                ChargeLocked(owner: owner, ticks: -UnitBoundTicks);
+            }
             if (error is not null) {
                 _ = owner.Running.Remove(item: job);
                 SettleLocked(deliveries: ref deliveries, fault: ExceptionDispatchInfo.Capture(source: error), job: job, owner: owner, status: JobStatus.Faulted);
@@ -415,12 +479,16 @@ public sealed partial class JobPool {
         } finally {
             RunningRank = running;
         }
-        owner.NoteUnit(ticks: (Stopwatch.GetTimestamp() - started));
+        var ticks = (Stopwatch.GetTimestamp() - started);
+
+        owner.NoteUnit(ticks: ticks);
 
         var deliveries = default(Deliveries);
 
         lock (m_gate) {
             _ = owner.Running.Remove(item: job);
+            // The turn was taken at one unit bound; the unit's own length settles it.
+            ChargeLocked(owner: owner, ticks: (ticks - UnitBoundTicks));
             if (fault is not null) {
                 SettleLocked(deliveries: ref deliveries, fault: fault, job: job, owner: owner, status: JobStatus.Faulted);
             } else if (job.CancellationRequested) {
@@ -435,29 +503,29 @@ public sealed partial class JobPool {
     }
 
     // Under the gate: the job a worker runs next in a class, taken from its owner's queue: of every owner's next job, the
-    // one submitted first, where owners that share peers (JobPeers) offer only the first of their next jobs by the peers'
-    // order. A peers' order that reads moving state can read inconsistently for a moment and name no first; the class then
-    // takes by submission alone, so a runnable job is always taken.
+    // one whose competitor (the owner, or its peers as one) the class has given the least of its time, weighed by urgency
+    // (JobShare), ties by submission; where owners share peers (JobPeers), only the first of their next jobs by the peers'
+    // order. A competitor whose work comes back after none was runnable stands at the class's clock, so it is taken ahead
+    // of every competitor that ran meanwhile, whatever their queues hold. A peers' order that reads moving state can read
+    // inconsistently for a moment and name no first; the class then takes without it, so a runnable job is always taken.
     private bool TakeLocked(int rank, out BackgroundJob job, out JobOwner owner) {
         var owners = m_owners[rank];
+        var clock = m_clocks[rank];
         BackgroundJob? best = null;
         JobOwner? bestOwner = null;
+        var bestPass = 0L;
         var found = false;
 
         foreach (var candidateOwner in owners) {
             if (candidateOwner.CandidateLocked() is not { } candidate) { continue; }
             found = true;
             if ((candidateOwner.Peers is { } peers) && !LeadsPeersLocked(candidate: candidate, owner: candidateOwner, owners: owners, peers: peers)) { continue; }
-            if ((best is null) || (candidate.Sequence < best.Sequence)) {
-                best = candidate;
-                bestOwner = candidateOwner;
-            }
+            Consider(best: ref best, bestOwner: ref bestOwner, bestPass: ref bestPass, candidate: candidate, candidateOwner: candidateOwner, clock: clock);
         }
         if (found && (best is null)) {
             foreach (var candidateOwner in owners) {
-                if ((candidateOwner.CandidateLocked() is { } candidate) && ((best is null) || (candidate.Sequence < best.Sequence))) {
-                    best = candidate;
-                    bestOwner = candidateOwner;
+                if (candidateOwner.CandidateLocked() is { } candidate) {
+                    Consider(best: ref best, bestOwner: ref bestOwner, bestPass: ref bestPass, candidate: candidate, candidateOwner: candidateOwner, clock: clock);
                 }
             }
         }
@@ -476,6 +544,35 @@ public sealed partial class JobPool {
         job = best;
         owner = bestOwner;
         return true;
+    }
+    // Keeps the better of the best candidate so far and another: the lesser account, each lifted to the class's clock,
+    // ties by submission.
+    private static void Consider(ref BackgroundJob? best, ref JobOwner? bestOwner, ref long bestPass, BackgroundJob candidate, JobOwner candidateOwner, long clock) {
+        var pass = Math.Max(val1: candidateOwner.Share.Pass, val2: clock);
+
+        if ((best is null) || (pass < bestPass) || ((pass == bestPass) && (candidate.Sequence < best.Sequence))) {
+            best = candidate;
+            bestOwner = candidateOwner;
+            bestPass = pass;
+        }
+    }
+    // Under the gate: a worker takes a unit of an owner's job. Its competitor's account rises to the class's clock where it
+    // stood below it (its work came back after none was runnable), the clock rises to it, and the account advances by one
+    // unit bound at its stride; the unit's own length corrects that as it returns (ChargeLocked).
+    private void TakeTurnLocked(JobOwner owner, int rank) {
+        var share = owner.Share;
+        var clock = Math.Max(val1: m_clocks[rank], val2: share.Pass);
+
+        m_clocks[rank] = clock;
+        share.Pass = (clock + (share.Stride * UnitBoundTicks));
+    }
+    // Under the gate: charges an owner's competitor for ticks of its class's time at its stride (given back where
+    // negative), its account standing never more than ShareLeadTicks ahead of the class's clock, so one long unit (a
+    // compile, a driver's pipeline creation) puts the owner's next job behind a bounded run of others' units.
+    private void ChargeLocked(JobOwner owner, long ticks) {
+        var share = owner.Share;
+
+        share.Pass = Math.Min(val1: (share.Pass + (share.Stride * ticks)), val2: (m_clocks[(int)owner.Class] + ShareLeadTicks));
     }
     // Under the gate: whether an owner's next job is the first of its peers' next jobs by their order (no peer of the class
     // offers one the order runs before it). A handful of owners share peers, so each look compares them pairwise.

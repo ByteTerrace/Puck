@@ -201,7 +201,7 @@ public sealed partial class SdfMeshPathBake {
 
             if (!OpenOnce(made: out results, slot: ref m_jobResults, make: () => opening.CreateChannel<BakeJob>(capacity: JobResultCapacity, discard: static job => job.Discard(), name: ("mesh bake: " + Residency)))) { return false; }
             return (judge
-                ? OpenOnce(made: out owner, slot: ref m_judgeOwner, make: () => opening.CreateOwner(jobClass: JobClass.Bake, name: ("mesh floor judge: " + Residency)))
+                ? OpenOnce(made: out owner, slot: ref m_judgeOwner, make: () => opening.CreateOwner(jobClass: JobClass.Bake, name: ("mesh floor judge: " + Residency), urgency: JobUrgency.Backlog))
                 : OpenOnce(made: out owner, slot: ref m_jobOwner, make: () => opening.CreateOwner(comparer: JobOrder.Instance, jobClass: JobClass.Bake, name: ("mesh bake: " + Residency), peers: BakePeers)));
         } catch (ObjectDisposedException) {
             _ = Interlocked.Exchange(location1: ref m_jobsClosed, value: 1);
@@ -451,8 +451,10 @@ public sealed partial class SdfMeshPathBake {
     // Every bake's owner in the process ranks its next job against the others' (JobPeers), so the residencies' bakes are
     // one queue to the player: a residency's owner orders its own jobs (JobOrder), and the pool takes, of the bakes' next
     // jobs, the first by the order the player sees them in (DisplayOrder). The peers hold no pool's state, so one serves
-    // every pool a bake runs on.
-    private static readonly JobPeers BakePeers = new(name: "mesh bakes", order: DisplayOrder.Instance);
+    // every pool a bake runs on. A cold bake's stages are the class's backlog (JobUrgency.Backlog): the work a visible
+    // frame waits on (a composition's build, the query field, a region's packs, a restore, a pipeline build) runs ahead
+    // of them in its share, never behind their queue.
+    private static readonly JobPeers BakePeers = new(name: "mesh bakes", order: DisplayOrder.Instance, urgency: JobUrgency.Backlog);
 
     // A stage's rank on the display (DisplayOrder): a group in view in a residency the display shows (its weight past
     // SdfGpuWorkBudget.LeastWeight, which a residency no view shows is held at) ahead of every other, each side by its

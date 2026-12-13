@@ -142,11 +142,15 @@ public sealed partial class SdfMeshPathBakeLawTests {
         var program = PosedProgram(groups: 1);
         var drawn = PosedFrame(groups: 1, offset: 0.353f, program: program, time: 0.2f);
 
-        bake.PlanAhead(
-            farDistance: drawn.FarDistance,
-            program: program,
-            transforms: PosedFrame(groups: 1, offset: 0.35f, program: program, time: 0.15f).DynamicTransforms
-        );
+        // The snapshot a build's start takes under the bake's gate, and the plan the build makes from it as it finishes,
+        // published to the gate's next holder: the frame below.
+        using (var plan = bake.PlanAhead(farDistance: drawn.FarDistance)) {
+            plan.Built(
+                delta: null,
+                program: program,
+                transforms: PosedFrame(groups: 1, offset: 0.35f, program: program, time: 0.15f).DynamicTransforms
+            );
+        }
         var draws = dresser.Dress(frame: drawn).DressedDraws();
 
         Assert.Same(expected: baked, actual: Assert.Single(collection: draws).Mesh);

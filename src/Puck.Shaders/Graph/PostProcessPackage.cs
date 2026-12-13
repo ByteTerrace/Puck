@@ -1,5 +1,6 @@
 using Puck.Abstractions.Gpu;
 using Puck.Hosting;
+using Puck.Hosting.Jobs;
 
 namespace Puck.Shaders;
 
@@ -145,7 +146,7 @@ public sealed class PostProcessPackage : IRenderGraphPackageFactory {
                 )
             ),
             package: Id
-        ).ConfigureAwait(continueOnCapturedContext: false);
+        ).OnJobs();
     }
     /// <inheritdoc/>
     /// <exception cref="ArgumentNullException"><paramref name="context"/> or <paramref name="groups"/> is

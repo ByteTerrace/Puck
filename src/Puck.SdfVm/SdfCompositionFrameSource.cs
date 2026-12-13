@@ -165,9 +165,10 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
     private SdfSampledSet? m_sampled;
     // The words the held program differs in from the one held before it, when its background build measured them.
     private SdfProgramDelta? m_programDelta;
-    // What a background build hands the program it finished (ObserveBuilds), and the transforms the build's program was
-    // emitted under, copied at the emission: one build runs at a time, so the next emission waits for this one's to finish.
-    private Action<SdfProgram, IReadOnlyList<DynamicTransform>, SdfProgramDelta?>? m_built;
+    // What makes the observation a background build hands the program it finished (ObserveBuilds), asked on the capturing
+    // thread as the build starts, and the transforms the build's program was emitted under, copied at the emission: one
+    // build runs at a time, so the next emission waits for this one's to finish.
+    private Func<ISdfBuildObservation?>? m_observe;
 
     private DynamicTransform[] m_builtTransforms = [];
 
@@ -264,9 +265,9 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         m_convergence = request;
     }
     /// <inheritdoc/>
-    public void ObserveBuilds(Action<SdfProgram, IReadOnlyList<DynamicTransform>, SdfProgramDelta?> built) {
-        ArgumentNullException.ThrowIfNull(argument: built);
-        Volatile.Write(location: ref m_built, value: built);
+    public void ObserveBuilds(Func<ISdfBuildObservation?> observe) {
+        ArgumentNullException.ThrowIfNull(argument: observe);
+        Volatile.Write(location: ref m_observe, value: observe);
     }
     /// <inheritdoc/>
     public void AdmitBuilds(Func<SdfProgram, bool> admits) {
@@ -1140,10 +1141,10 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         var after = m_programDelta;
         // The composition the held program was linked from, which names what this one changes (SdfProgramDelta.Changes).
         var heldComposition = m_programComposition;
-        var observer = Volatile.Read(location: ref m_built);
+        var observe = Volatile.Read(location: ref m_observe);
         var emittedUnder = m_builtTransforms;
 
-        if (observer is not null) {
+        if (observe is not null) {
             // Before any program is held, give the observer the boot poses.
             if ((held is null) && !m_transformsPacked) {
                 PackTransforms(rebuilt: false);
@@ -1157,10 +1158,12 @@ public sealed partial class SdfCompositionFrameSource : ISdfFrameSource, IDispos
         }
 
         // Only this build packs a composition's program, as a job of the bake's class on the composition's pool, its
-        // observer's plan ahead of the residency's bake among its steps (ProgramBuild). Captures adopt landed builds and
-        // read published words. The build holds the maker's claim until packing, delta creation and the observer all
-        // succeed. An offline capture builds on its own thread rather than wait for a worker.
-        var build = new ProgramBuild(after: after, builder: builder, composition: composition, emittedUnder: emittedUnder, held: held, heldComposition: heldComposition, observer: observer, source: this);
+        // observation (the residency's plan ahead of its bake, from the snapshot it takes here, on this thread) among its
+        // steps (ProgramBuild). Captures adopt landed builds and read published words. The build holds the maker's claim
+        // until packing, delta creation and the observation all succeed. An offline capture builds on its own thread
+        // rather than wait for a worker.
+        var observation = observe?.Invoke();
+        var build = new ProgramBuild(after: after, builder: builder, composition: composition, emittedUnder: emittedUnder, held: held, heldComposition: heldComposition, observation: observation, source: this);
 
         m_building = build;
         if (finishHere) {

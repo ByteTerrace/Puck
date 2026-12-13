@@ -1,5 +1,6 @@
 using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
+using Puck.Hosting.Jobs;
 using Puck.Maths;
 using Puck.Shaders;
 using Puck.SignedDistance;
@@ -280,7 +281,7 @@ public sealed class SdfShadeKernels {
 
         await Task.WhenAll(tasks: order.Select(selector: async index => {
             var (kernel, plan) = plans[index];
-            var result = await compiler.CompileOutputAsync(cancellationToken: cancellationToken, plan: plan).ConfigureAwait(continueOnCapturedContext: false);
+            var result = await compiler.CompileOutputAsync(cancellationToken: cancellationToken, plan: plan).OnJobs();
 
             if (!result.IsSuccess) {
                 var errors = result.Diagnostics.Where(predicate: static d => d.IsError).Select(selector: d => $"{(d.Path ?? plan.Stage.Path)}:{d.Line}:{d.Column}: {d.Message}").ToArray();
@@ -288,7 +289,7 @@ public sealed class SdfShadeKernels {
                 throw new InvalidDataException(message: $"The specialized '{SdfKernelSet.StemOf(kernel: kernel)}' does not compile: {((errors.Length != 0) ? string.Join(separator: "; ", values: errors) : "the compile produced no bytecode")}");
             }
             results[index] = (kernel, result.Bytecode!);
-        })).ConfigureAwait(continueOnCapturedContext: false);
+        })).OnJobs();
 
         return results;
     }

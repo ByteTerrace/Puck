@@ -15,7 +15,9 @@ namespace Puck.Hosting;
 /// works, so the pool's workers, not a turnstile of the build's own, bound how many builds run at once. A build is one
 /// call it cannot split (a compile, a driver's pipeline creation), so its unit holds its worker past the pool's bound. A
 /// build that waits for other work (another build, a residency's tables) is asynchronous and awaits it: its synchronous
-/// start runs in the job's unit, and it holds no thread while it waits. An owner that waits for its build
+/// start runs in the job's unit, it holds no thread while it waits, and each step after an await written
+/// <c>await work.OnJobs()</c> runs as a one-unit step of the build's pool at its class (<see cref="JobSteps"/>), never
+/// where the awaited work completed. An owner that waits for its build
 /// (<see cref="WaitFinished"/>) runs it on its own thread where no worker has started it. The build delegate receives a
 /// token that <see cref="Cancel"/> and <see cref="CancelAndWait"/> signal; it checks the token between units of work (one
 /// pipeline, one compiler invocation), so a canceled build stops at the next boundary rather than mid-call, and a build
@@ -98,8 +100,8 @@ public sealed class BackgroundBuild<T> where T : class {
     }
 
     /// <summary>Cancels the pending build without waiting for it. The build stops at its next check of the token; if it
-    /// completes anyway, <paramref name="discard"/> receives the result on a pool thread after the cancellation callbacks
-    /// finish. Use this
+    /// completes anyway, <paramref name="discard"/> receives the result in a unit of the build's pool after the
+    /// cancellation callbacks finish (<see cref="CanceledBuild{T}.DiscardAsync"/>). Use this
     /// only when whatever the result depends on — the GPU device, above all — outlives the build; otherwise retire the
     /// <see cref="Detach"/>ed build into a <see cref="RetiredBuilds"/> that the dependency's release drains first, or use
     /// <see cref="CancelAndWait"/>. Does nothing when no build is pending.</summary>
@@ -114,8 +116,8 @@ public sealed class BackgroundBuild<T> where T : class {
     /// <param name="discard">Releases a result that completed, or <see langword="null"/> when the result owns nothing.</param>
     public void CancelAndWait(Action<T>? discard = null) =>
         Detach().Wait(discard: discard);
-    /// <summary>Cancels the pending build and retires it into <paramref name="retired"/>, which discards it on a pool
-    /// thread as it finishes, or, with no table, blocks until it returns as <see cref="CancelAndWait"/> does. An owner whose
+    /// <summary>Cancels the pending build and retires it into <paramref name="retired"/>, which discards it in a unit of
+    /// the build's pool as it finishes, or, with no table, blocks until it returns as <see cref="CancelAndWait"/> does. An owner whose
     /// dependency's release drains a table never waits for its build. Does nothing when no build is pending.</summary>
     /// <param name="retired">The table whose drain precedes the release of what the build depends on, or
     /// <see langword="null"/> when the owner has none.</param>
@@ -146,6 +148,8 @@ public sealed class BackgroundBuild<T> where T : class {
         m_cancellation = null;
         return new CanceledBuild<T>(
             cancellation: cancellation,
+            jobClass: m_class,
+            jobs: Jobs,
             task: CompleteCancellationAsync(cancellation: cancellation, task: task)
         );
     }
@@ -262,6 +266,8 @@ public readonly struct CanceledBuild<T> where T : class {
 
     private readonly CancellationTokenSource? m_cancellation;
     private readonly Task<T>? m_task;
+    private readonly JobPool? m_jobs;
+    private readonly JobClass m_class;
 
     /// <summary>Gets whether the build and its cancellation callbacks have returned, so <see cref="Wait"/> does not
     /// block. The empty handle is complete.</summary>
@@ -269,15 +275,18 @@ public readonly struct CanceledBuild<T> where T : class {
     /// <summary>Gets whether this is the empty handle, which no pending build was detached into.</summary>
     public bool IsEmpty => (m_task is null);
 
-    internal CanceledBuild(Task<T> task, CancellationTokenSource cancellation) {
+    internal CanceledBuild(Task<T> task, CancellationTokenSource cancellation, JobPool jobs, JobClass jobClass) {
         m_cancellation = cancellation;
         m_task = task;
+        m_jobs = jobs;
+        m_class = jobClass;
     }
 
-    /// <summary>Hands a completed result to <paramref name="discard"/> on a pool thread once the canceled build and its
-    /// cancellation callbacks return, without waiting for them: the one way a canceled build is let go of before it
-    /// finishes (<see cref="BackgroundBuild{T}.Cancel"/>, <see cref="RetiredBuilds"/>). Call it, or <see cref="Wait"/>,
-    /// exactly once.</summary>
+    /// <summary>Hands a completed result to <paramref name="discard"/> in a unit of the build's pool at its class
+    /// (<see cref="JobPool.RunAfter"/>) once the canceled build and its cancellation callbacks return, without waiting for
+    /// them: the one way a canceled build is let go of before it finishes (<see cref="BackgroundBuild{T}.Cancel"/>,
+    /// <see cref="RetiredBuilds"/>). A discard the pool's settlement cancels runs on the settling thread, so it always
+    /// runs. Call it, or <see cref="Wait"/>, exactly once.</summary>
     /// <param name="discard">Releases a result that completed, or <see langword="null"/> when the result owns
     /// nothing.</param>
     /// <returns>A task that completes once the discard has run, faulted with what it threw; the empty handle's has
@@ -287,20 +296,16 @@ public readonly struct CanceledBuild<T> where T : class {
             return Task.CompletedTask;
         }
 
-        return task.ContinueWith(
-            cancellationToken: CancellationToken.None,
-            continuationAction: static (completed, state) => {
-                var (cancellation, discard) = ((ValueTuple<CancellationTokenSource, Action<T>?>)state!);
+        var cancellation = m_cancellation!;
 
-                BackgroundBuild<T>.Finish(
-                    cancellation: cancellation,
-                    discard: discard,
-                    task: completed
-                );
-            },
-            continuationOptions: TaskContinuationOptions.None,
-            scheduler: TaskScheduler.Default,
-            state: (m_cancellation!, discard)
+        return m_jobs!.RunAfter(
+            jobClass: m_class,
+            task: task,
+            work: () => BackgroundBuild<T>.Finish(
+                cancellation: cancellation,
+                discard: discard,
+                task: task
+            )
         );
     }
     /// <summary>Blocks until the canceled build and its cancellation callbacks return, then hands a completed result to

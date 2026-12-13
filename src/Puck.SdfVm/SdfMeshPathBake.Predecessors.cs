@@ -8,8 +8,8 @@ namespace Puck.SdfVm;
 // Invariant: a planned group's predecessor is a previous group of its shape (its own part's first, then one at its own
 // binding), else, for a group an edit reshaped, the previous group of its part, or where its emitter keys none the group
 // at its selector, provided no planned group keeps that group's shape; never a group whose surface another planned group
-// carries on. Restart and PlanAhead read the previous groups only through this index (Of, HeldTiers), so no path pairs two
-// programs' groups by selector alone.
+// carries on. Restart and a plan made ahead (PlanAhead, from its snapshot) read the previous groups only through this
+// index (Of, HeldTiers), so no path pairs two programs' groups by selector alone.
 public sealed partial class SdfMeshPathBake {
     private sealed class Predecessors {
         private readonly List<Group> m_groups;
@@ -79,17 +79,32 @@ public sealed partial class SdfMeshPathBake {
         private readonly Dictionary<UInt128, HeldTier> m_byShape = [];
         private readonly Dictionary<int, HeldTier> m_bySelector = [];
 
+        // Under the gate, of the groups it reads.
         public HeldTiers(BakeGeneration generation, IEnumerable<Group> groups) {
             foreach (var old in groups) {
-                if (old.Generation != generation || old.Failed || Arrives(old: old)) { continue; }
-
-                var standing = ((old.Fill && (old.Replaces is { } replaced)) ? replaced : old);
-                var held = new HeldTier(FirstDetailOwed: standing.FirstDetailOwed, Shape: old.Shape, Tier: standing.Tier);
-
-                if (old.Part != 0UL) { m_byPart[old.Part] = held; }
-                m_bySelector[old.Selector] = held;
-                if (!m_byShape.TryGetValue(key: held.Shape, value: out var other) || (held.Tier < other.Tier)) { m_byShape[held.Shape] = held; }
+                if (Standing(generation: generation, old: old) is { } held) { Add(held: held, old: old); }
             }
+        }
+        // Of values a plan's snapshot took under the gate (PlanAheadSnapshot), off it.
+        public HeldTiers(IEnumerable<(Group Old, HeldTier Held)> held) {
+            foreach (var (old, tier) in held) { Add(held: tier, old: old); }
+        }
+
+        // What a group the bake holds stands at for a plan of its generation, read under the gate; null for a group a plan
+        // reads as holding nothing: another generation's, failed, or arriving with nothing of its own to draw.
+        public static HeldTier? Standing(BakeGeneration generation, Group old) {
+            if (old.Generation != generation || old.Failed || Arrives(old: old)) { return null; }
+
+            var standing = ((old.Fill && (old.Replaces is { } replaced)) ? replaced : old);
+
+            return new HeldTier(FirstDetailOwed: standing.FirstDetailOwed, Shape: old.Shape, Tier: standing.Tier);
+        }
+
+        // Records a group's standing by its part, its selector and its shape; its part and selector are fixed from its plan.
+        private void Add(Group old, HeldTier held) {
+            if (old.Part != 0UL) { m_byPart[old.Part] = held; }
+            m_bySelector[old.Selector] = held;
+            if (!m_byShape.TryGetValue(key: held.Shape, value: out var other) || (held.Tier < other.Tier)) { m_byShape[held.Shape] = held; }
         }
 
         // What the group of a planned group's part stands at where it has the planned shape, else the finest group of that

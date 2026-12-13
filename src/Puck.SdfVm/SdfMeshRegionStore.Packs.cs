@@ -19,7 +19,8 @@ public sealed partial class SdfMeshRegionStore {
     private void SubmitPack(LandingJob job, JobPool? jobs) {
         if ((m_packPool is not { } pool) || (m_packOwner is not { } owner) || (m_packs is not { } packs)) {
             pool = (jobs ?? SdfMeshJobs.Offline);
-            owner = pool.CreateOwner(jobClass: JobClass.Bake, name: "sdf-mesh-region");
+            // A landing's words are what a baked group waits on to be drawn: awaited, never behind the bake's backlog.
+            owner = pool.CreateOwner(jobClass: JobClass.Bake, name: "sdf-mesh-region", urgency: JobUrgency.Awaited);
             packs = pool.CreateChannel<LandingJob>(capacity: PackCapacity, discard: static job => job.Dropped = true, name: "sdf-mesh-region");
             (m_packPool, m_packOwner, m_packs) = (pool, owner, packs);
         }
