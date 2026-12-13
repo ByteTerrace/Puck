@@ -6,6 +6,12 @@ documentId: "counters-avatar"
 
 import "../../worlds/debug/debug" defaults
 
+// The moon the debug world links (its `moon` reference) is named from the linking world's directory, which this
+// document's is.
+references [
+  { name: "moon", document: "../../worlds/moon/moon" }
+]
+
 host {
   backend: auto
   exitAfterSeconds: 0
