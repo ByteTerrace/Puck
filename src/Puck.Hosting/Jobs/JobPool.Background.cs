@@ -32,19 +32,21 @@ public sealed partial class JobPool {
     /// <see cref="JobClass.Lighting"/>.</param>
     /// <param name="comparer">Ranks the owner's jobs, a negative answer running its first argument first; read live
     /// under the scheduler's gate (<see cref="JobOwner"/>). <see langword="null"/> runs them in submission order.</param>
+    /// <param name="peers">The owners of the class the owner ranks its next job against by their shared order
+    /// (<see cref="JobPeers"/>), or <see langword="null"/> for an owner that competes by submission alone.</param>
     /// <returns>The owner, which the pool keeps until it is disposed and its last job has settled.</returns>
     /// <exception cref="ArgumentException"><paramref name="name"/> is <see langword="null"/> or empty.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="jobClass"/> is a foreground class: the frame and the
     /// tick fork and join, and queue nothing.</exception>
     /// <exception cref="ObjectDisposedException">The pool has been disposed.</exception>
-    public JobOwner CreateOwner(string name, JobClass jobClass, IComparer<BackgroundJob>? comparer = null) {
+    public JobOwner CreateOwner(string name, JobClass jobClass, IComparer<BackgroundJob>? comparer = null, JobPeers? peers = null) {
         ArgumentException.ThrowIfNullOrEmpty(argument: name);
         if (!jobClass.IsBackground()) {
             throw new ArgumentOutOfRangeException(actualValue: jobClass, message: "A job owner's class is a background class; the frame and the tick fork and join.", paramName: nameof(jobClass));
         }
         ObjectDisposedException.ThrowIf(condition: m_stopping, instance: this);
 
-        var owner = new JobOwner(comparer: comparer, jobClass: jobClass, name: name, pool: this);
+        var owner = new JobOwner(comparer: comparer, jobClass: jobClass, name: name, peers: peers, pool: this);
 
         lock (m_gate) {
             m_owners[(int)jobClass].Add(item: owner);
@@ -373,15 +375,30 @@ public sealed partial class JobPool {
     }
 
     // Under the gate: the job a worker runs next in a class, taken from its owner's queue: of every owner's next job, the
-    // one submitted first.
+    // one submitted first, where owners that share peers (JobPeers) offer only the first of their next jobs by the peers'
+    // order. A peers' order that reads moving state can read inconsistently for a moment and name no first; the class then
+    // takes by submission alone, so a runnable job is always taken.
     private bool TakeLocked(int rank, out BackgroundJob job, out JobOwner owner) {
+        var owners = m_owners[rank];
         BackgroundJob? best = null;
         JobOwner? bestOwner = null;
+        var found = false;
 
-        foreach (var candidateOwner in m_owners[rank]) {
-            if ((candidateOwner.CandidateLocked() is { } candidate) && ((best is null) || (candidate.Sequence < best.Sequence))) {
+        foreach (var candidateOwner in owners) {
+            if (candidateOwner.CandidateLocked() is not { } candidate) { continue; }
+            found = true;
+            if ((candidateOwner.Peers is { } peers) && !LeadsPeersLocked(candidate: candidate, owner: candidateOwner, owners: owners, peers: peers)) { continue; }
+            if ((best is null) || (candidate.Sequence < best.Sequence)) {
                 best = candidate;
                 bestOwner = candidateOwner;
+            }
+        }
+        if (found && (best is null)) {
+            foreach (var candidateOwner in owners) {
+                if ((candidateOwner.CandidateLocked() is { } candidate) && ((best is null) || (candidate.Sequence < best.Sequence))) {
+                    best = candidate;
+                    bestOwner = candidateOwner;
+                }
             }
         }
         if ((best is null) || (bestOwner is null)) {
@@ -398,6 +415,15 @@ public sealed partial class JobPool {
         m_queued--;
         job = best;
         owner = bestOwner;
+        return true;
+    }
+    // Under the gate: whether an owner's next job is the first of its peers' next jobs by their order (no peer of the class
+    // offers one the order runs before it). A handful of owners share peers, so each look compares them pairwise.
+    private static bool LeadsPeersLocked(List<JobOwner> owners, JobOwner owner, BackgroundJob candidate, JobPeers peers) {
+        foreach (var other in owners) {
+            if (ReferenceEquals(objA: other, objB: owner) || !ReferenceEquals(objA: other.Peers, objB: peers)) { continue; }
+            if ((other.CandidateLocked() is { } rival) && (peers.Compare(left: rival, right: candidate) < 0)) { return false; }
+        }
         return true;
     }
     // Under the gate: queues a runnable job at its rank, with the jobs that hold their admission or need none, or with
