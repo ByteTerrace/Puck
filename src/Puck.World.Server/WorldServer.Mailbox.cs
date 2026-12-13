@@ -33,18 +33,21 @@ public sealed partial class WorldServer {
             : tcs.Task
         );
     }
-    // Posts one unit of work to the tick thread's next drain for a caller that waits for no answer: an input handed on
-    // and never answered, as a socket's published intent batch is. It runs under the authority gate at the tick
-    // boundary, in the order posted, never inside a tick, so a poster on another authority's tick thread never enters
-    // this gate while a tick of it is prepared or held. False when the mailbox no longer admits work (the activation
-    // stopped or froze for retirement), and the work never runs; work the freeze's or stop's own drain reaches finds
-    // the authority retiring and is dropped there, as input to a retiring authority is.
-    internal bool TryPostToTickThread(Action work) {
+    // Posts one unit of work to the tick thread's next drain for a caller that does not wait on this thread: an input
+    // handed on and never answered, as a socket's published intent batch is, or a request whose caller awaits the answer
+    // the work gives (a routed submission's completion, a route question's), resolved there. It runs under the authority
+    // gate at the tick boundary, in the order posted, never inside a tick, so a poster on another authority's tick
+    // thread never enters this gate while a tick of it is prepared or held. False when the mailbox no longer admits work
+    // (the activation stopped or froze for retirement), and nothing runs; work the freeze's or stop's own drain reaches
+    // finds the authority retiring and runs `retiring` in its place, under the same gate, or nothing, as input to a
+    // retiring authority is dropped. A poster whose caller awaits an answer names what answers it there, so every
+    // accepted post is answered.
+    internal bool TryPostToTickThread(Action work, Action? retiring = null) {
         ArgumentNullException.ThrowIfNull(argument: work);
 
         return m_pending.Writer.TryWrite(item: () => {
             using (EnterAtTickBoundary()) {
-                if (!m_authorityRetiring) { work(); }
+                if (!m_authorityRetiring) { work(); } else { retiring?.Invoke(); }
             }
         });
     }

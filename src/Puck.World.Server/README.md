@@ -1873,16 +1873,25 @@ submissions still wait for their answer, bounded by the same deadline.
 
 The route follows later transfers whether a hop is local or reached over QUIC.
 Each hop checks its own source-scoped credential before following the next route.
-A forwarded intent never enters a local hop from its caller's thread, which is
-another row's tick thread draining that row's mailbox: it crosses the hop's own
-mailbox and is published at that row's next tick boundary
+Nothing forwarded enters a local hop from its caller's thread, which is another
+row's tick thread draining that row's mailbox. A forwarded intent crosses the
+hop's own mailbox and is published at that row's next tick boundary
 (`WorldLocalForwardedAuthority.TryForwardIntent`), as a batch reaching a remote
-hop is published at that authority's boundary. The row admits it at the tick
+hop is published at that authority's boundary; the row admits it at the tick
 after the last one it completed, and a row whose tick is already prepared in the
-same wave is never reached. A local submission or route question releases its
-authority lock before entering another authority, and its synchronous traversal
-refuses after 64 hops, bounding stack use when a broken route forms a cycle. An
-accepted leave retires the traveled credentials
+same wave is never reached. A routed submission and a route question cross the
+same mailbox (`TryForwardSubmission`, `DescribeRouteAsync`, posted through
+`WorldServer.TryPostToTickThread` with what answers the caller should the row
+freeze for retirement first): at the row's boundary its credential is read and
+the act applied to the live body, or the row's own onward route followed, under
+one hold of its gate, and the caller's completion (or the route question's task)
+is answered there, or at the boundary of the authority the route leads to. A
+buffered mutation's verdict still arrives at the tick boundary that applies it;
+a submission no authority can answer is refused with
+`world.transport.completion-unavailable`, as a remote hop's lane refuses one. A
+traversal carries the hops it has taken across each mailbox and refuses after
+64, so a broken route that forms a cycle is refused rather than followed for
+good. An accepted leave retires the traveled credentials
 and every retained branch for that incarnation in each forwarding host, without
 removing another traveler's routes. The final body still follows the world's
 authored reconnect-grace policy.
