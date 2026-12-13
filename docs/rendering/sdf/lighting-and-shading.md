@@ -74,7 +74,7 @@ Redrawing every cascade every frame would waste vertex bandwidth in steady scene
 
 To cast long architectural and terrain shadows across valleys or cities without stealing texels from the near and far cascades, a world or quality preset can enable a dedicated **distant shadow map** (`render.distantShadows`) with its own power-of-two resolution from `256` to `4096` texels per side (halved per step down in shadow quality).
 
-The distant map draws **static casters only**—ignoring moving bodies, skinned meshes, and LOD tier swaps—selecting the coarsest mesh LOD matching its texel width. Whole redraws spread across at least the authored `frames` count into a spare layer pair. Between whole redraws, only actual static geometry additions, removals, or edits enqueue dirty rectangles (falling back to a sliced whole redraw if expected rectangle work exceeds 2 million vertices).
+The distant map draws **static casters only**—ignoring moving bodies, skinned meshes, and LOD tier swaps—selecting the coarsest mesh LOD matching its texel width. Whole redraws spread across at least the authored `frames` count into a spare layer pair. Between whole redraws, only actual static geometry additions, removals, or edits enqueue dirty rectangles through `GpuChangedRows`, `SdfWorldTables.StaticCasterChanged`, and `SdfWorldTables.NoteMotion` (falling back to a sliced whole redraw if expected rectangle work exceeds 2 million vertices).
 
 ## Soft shadows: cascades and a penumbra filter
 

@@ -23,6 +23,11 @@ To avoid rebaking geometry whenever an artist tweaks a color or paint stroke, Pu
 
 Because geometry analysis never reads material colors or shading parameters, an appearance-only edit produces a new `SdfProgram` that shares the exact same `FieldWords` (`SdfProgram.SharesField`). The engine uploads only the shading tail and triggers zero mesh rebakes.
 
+To avoid redundant allocations and GPU packing on CPU-only programs:
+
+- **Program reuse and bake projections:** `SdfProgram.Of` reuses a standing program when root key, appearance outline, and bindings match; bake CPU stages project only a group's admitted subtree via `SdfProgram.Project` (`SdfFieldProjection`) for bounding and material cuts and release the projected evaluator immediately after `DecideMaterials`.
+- **Lazy GPU packing:** `FieldWords` and `SdfProgram.AppearanceSection` (`ShadingWords`) pack once on first GPU read while `WorldSolidField`, placement ground, and presentation query fields fold `FieldKey` and never pack GPU words (`WorldDocumentInputs` tracks which authored rows each product depends on).
+
 ## Four kinds of instruction
 
 Every instruction in `SdfFieldOps` belongs to one of four conceptual roles that feed into each other along the evaluation loop:
