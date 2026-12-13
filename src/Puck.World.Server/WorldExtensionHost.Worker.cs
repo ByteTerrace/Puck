@@ -3,6 +3,7 @@ namespace Puck.World.Server;
 
 public sealed partial class WorldExtensionHost {
     /// <summary>Starts the owned worker. Repeated calls are harmless. No provider code runs on the simulation pump.</summary>
+    [OffPool(reason: OffPoolReason.Io)]
     public void Start() {
         lock (m_gate) {
             ObjectDisposedException.ThrowIf(

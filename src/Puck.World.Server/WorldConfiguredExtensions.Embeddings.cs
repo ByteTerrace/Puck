@@ -57,6 +57,7 @@ public sealed partial class WorldConfiguredExtensions {
             Submitted: Volatile.Read(location: ref e.Submitted)
         )).ToArray();
 
+    [OffPool(reason: OffPoolReason.Io)]
     private void PumpEmbeddings(ulong completedTick) {
         if (m_disposed || (m_embeddingConnections.Count == 0)) { return; }
         if (

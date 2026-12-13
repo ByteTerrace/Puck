@@ -35,6 +35,7 @@ internal static class GpuFenceWatch {
     /// reports a loss, or the fence is withdrawn. Never blocks.</summary>
     /// <param name="fence">The armed fence.</param>
     /// <param name="signal">The event to set.</param>
+    [OffPool(reason: OffPoolReason.DedicatedThread)]
     internal static void Begin(GpuBatchedSubmissionFence fence, EventWaitHandle signal) {
         lock (Gate) {
             if (Find(fence: fence) is { } watch) {

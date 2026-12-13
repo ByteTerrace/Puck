@@ -306,6 +306,7 @@ public static class WorldIssuanceClient {
     /// <returns>The vouched identity.</returns>
     /// <exception cref="InvalidOperationException">The issuer could not be reached in time, is not the pinned key, or
     /// refused; the message names which.</exception>
+    [OffPool(reason: OffPoolReason.Io)]
     public static WorldIssuedIdentity Issue(System.Net.EndPoint endpoint, string remoteKeyHash, IWorldSignInCredential credential, ECDsa key, TimeProvider clock, CancellationToken cancellationToken) {
         try {
             // Called from a synchronous signing seam (the federation proof) on a pool thread; the exchange runs on its

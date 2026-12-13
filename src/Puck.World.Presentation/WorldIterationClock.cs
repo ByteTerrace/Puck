@@ -158,6 +158,7 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
     }
     // Prints a loop's line on stderr. The line is read on the calling thread, which owns the loop; its quiet stamp reads the
     // lease directory and, when it refuses, walks the process list, so the stamp is taken and the line written off it.
+    [OffPool(reason: OffPoolReason.Io)]
     private void Print(WorldIterationLoop loop, WorldRenderProbe probe) {
         if (EngineDiagnostics.For(source: "Puck.World.Presentation") is not { } output) { return; }
         var body = Line(loop: loop, probe: probe);

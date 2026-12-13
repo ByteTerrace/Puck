@@ -151,6 +151,7 @@ public sealed class StackLane : IDisposable {
     // next waits (one just started, one returning from its call) or is woken here (one idle), so each queued call past
     // the threads not running one needs a thread of its own. That thread starts before the call is queued, so a start
     // the host refuses leaves no call behind.
+    [OffPool(reason: OffPoolReason.DedicatedThread)]
     private void Post(Call call) {
         lock (m_gate) {
             ObjectDisposedException.ThrowIf(condition: m_stopping, instance: this);

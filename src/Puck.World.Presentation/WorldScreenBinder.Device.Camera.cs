@@ -395,6 +395,7 @@ public sealed partial class WorldScreenBinder : IWorldSeatCameras {
     // The open ladder, off the render thread: shared textures when the render adapter and transport allow, else CPU
     // pixels; when the platform refuses the whole sensor set, the most recently bound sensor is dropped and the
     // remainder retried, down to one.
+    [OffPool(reason: OffPoolReason.Io)]
     private void BeginCameraOpen(CameraDevice device) {
         var feeds = device.Feeds;
         var requests = new CameraStreamRequest[feeds.Count];
@@ -1028,7 +1029,9 @@ public sealed partial class WorldScreenBinder : IWorldSeatCameras {
     }
     // A camera graph's Dispose joins its capture worker and shuts the platform session down — hundreds of
     // milliseconds the presentation thread must never spend. The graph is disposable from any thread (an interlocked
-    // once-only door), so teardown runs on the pool and the frame that retired the camera proceeds at once.
+    // once-only door), so teardown runs on the runtime's thread pool, as I/O beside the job pool, and the frame that
+    // retired the camera proceeds at once.
+    [OffPool(reason: OffPoolReason.Io)]
     private static void DisposeOffThread(ICameraGraph<ICameraSharedStream>? shared, ICameraGraph<ICameraPixelStream>? pixels) {
         if (
             (shared is null) &&

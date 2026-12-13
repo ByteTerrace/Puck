@@ -269,7 +269,9 @@ public sealed partial class WorldScreenBinder {
     }
     // Names a world's product from a frame of it and reads it from the store, on a worker: the frame of the residency the
     // product would be taken from, or, for a world no residency holds, of the state's probe, which composes the world on
-    // the CPU and makes no residency. A world observed through a session that may show it nothing is not probed.
+    // the CPU and makes no residency. A world observed through a session that may show it nothing is not probed. The read
+    // is the store's I/O, on the runtime's thread pool beside the job pool.
+    [OffPool(reason: OffPoolReason.Io)]
     private void ReadFarProduct(string instance, WorldObservedSession? hosted, WorldSessionMirror mirror, SdfFarProductOptions options, SdfWorldResidency? source, FarProductState state) {
         if (FarOperationsInFlight >= FarOperations) { return; }
         if ((MeshLibrary is not { } library) || (m_viewPipelines is null)) {

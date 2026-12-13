@@ -166,6 +166,7 @@ internal sealed class WorldAudioRenderService : IHostedService {
     }
 
     /// <inheritdoc/>
+    [OffPool(reason: OffPoolReason.DedicatedThread)]
     public Task StartAsync(CancellationToken cancellationToken) {
         if (m_factory is null) {
             Volatile.Write(

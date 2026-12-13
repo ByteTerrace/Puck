@@ -87,6 +87,7 @@ public static class GpuMemoryProvisioning {
     // Has the thread sweep its pools again: a watched pool's block emptied or landed, or a pool retired.
     internal static void Wake() => _ = Signal.Set();
 
+    [OffPool(reason: OffPoolReason.DedicatedThread)]
     private static void StartLocked() {
         if (Provisioner is not null) { return; }
         Provisioner = HostThreads.Create(isBackground: true, name: "puck-gpu-memory", start: Run, threadClass: HostThreadClass.Normal);

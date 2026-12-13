@@ -87,9 +87,9 @@ public static class PoolFork {
     /// fork is the pool's (<see cref="IForkPool.Fork(int, IJobPartitions)"/>), whose workers help as its cap allows.</summary>
     /// <param name="body">The partitions' work.</param>
     /// <param name="partitions">The partition count; zero or less runs nothing.</param>
-    /// <param name="helpers">The most threads asked to help, or a negative count for every one that can (one fewer than
-    /// the processors on the runtime's pool; a job pool's workers as its cap allows, however many are asked); zero runs
-    /// every partition on the calling thread, in order.</param>
+    /// <param name="helpers">The most threads asked to help, or a negative count for every one that can (on the runtime's
+    /// pool one fewer than the processors at most, however many are asked; a job pool's workers as its cap allows,
+    /// however many are asked); zero runs every partition on the calling thread, in order.</param>
     /// <exception cref="ArgumentNullException"><paramref name="body"/> is <see langword="null"/>.</exception>
     /// <remarks>A partition that throws does not stop the others: every partition runs, and then the exception of the
     /// lowest-numbered partition that threw is rethrown here, on the calling thread.</remarks>
@@ -105,7 +105,8 @@ public static class PoolFork {
             return;
         }
 
-        var asked = Math.Min(val1: (partitions - 1), val2: ((helpers < 0) ? (Environment.ProcessorCount - 1) : helpers));
+        // The runtime's pool keeps about a thread a processor busy, so a helper past the other processors would only wait.
+        var asked = Math.Min(val1: (partitions - 1), val2: Math.Min(val1: (Environment.ProcessorCount - 1), val2: ((helpers < 0) ? int.MaxValue : helpers)));
         var fork = new Fork(body: body, count: partitions);
 
         for (var helper = 0; (helper < asked); helper++) {

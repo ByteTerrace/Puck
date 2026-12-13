@@ -18,6 +18,9 @@ public sealed partial class WorldBenchmarkCommandModule {
 
     // The kind a loop is reported as: the first is cold, the second warm and every later one steady.
     private static string KindOf(int loop) => ((loop < LoopKinds.Length) ? LoopKinds[loop] : "steady");
+    // The machine's logical processors, as the report states them.
+    [OffPool(reason: OffPoolReason.MachineReading)]
+    private static int MachineProcessors => Environment.ProcessorCount;
 
     // The device profile the run played under: what was selected and how, the table and caps it applied, and the limits
     // the process account admitted against while it ran.
@@ -176,7 +179,7 @@ public sealed partial class WorldBenchmarkCommandModule {
             ["build"] = WorldSchema.SourceRevision,
             ["backend"] = ((host is null) ? null : (host.Headless ? "headless" : (host.HostsOnDirectX ? "directx" : "vulkan"))),
             ["os"] = System.Runtime.InteropServices.RuntimeInformation.OSDescription,
-            ["cpus"] = Environment.ProcessorCount,
+            ["cpus"] = MachineProcessors,
             ["window"] = ((host is null || host.Headless) ? null : new JsonObject { ["presentation"] = host.Presentation.ToString(), ["width"] = host.Width, ["height"] = host.Height, ["presentMode"] = host.PresentMode.ToString(), ["pacing"] = (m_unboundedPlayed ? "unbounded" : "display") }),
             ["loopsRequested"] = m_loops,
             ["iterationsDropped"] = (recording?.Dropped ?? 0L),

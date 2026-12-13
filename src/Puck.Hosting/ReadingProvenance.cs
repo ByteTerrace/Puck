@@ -92,6 +92,7 @@ public sealed record ReadingProvenance(BuildStamp Build, CheckoutPosition? Check
     }
 
     /// <summary>Gets this machine's spelling: its name, operating system and logical processors.</summary>
+    [OffPool(reason: OffPoolReason.MachineReading)]
     public static string ThisMachine { get; } = string.Create(provider: CultureInfo.InvariantCulture, handler: $"{Environment.MachineName} ({RuntimeInformation.OSDescription.Trim()}, {Environment.ProcessorCount} cpus)");
 
     /// <summary>Stamps a reading of this process with the foreign load from <paramref name="from"/> to now, read from the

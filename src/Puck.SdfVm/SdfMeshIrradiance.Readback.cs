@@ -25,7 +25,9 @@ public sealed partial class SdfMeshIrradiance {
     private readonly Dictionary<(int Level, (int X, int Y, int Z) Cell), string> m_queryReferences = [];
 
     // Call outside the gate. A missing reading schedules bounded copies and the caller reports pending, without ever
-    // waiting on a GPU job from the frame thread. Only this door starts a reading; at most one is in flight.
+    // waiting on a GPU job from the frame thread. Only this door starts a reading; at most one is in flight. The reading
+    // answers the probe verbs' receiver queries, and is a device readback once its cages are located.
+    [OffPool(reason: OffPoolReason.Tool)]
     private bool CpuQueryReady(Vector3 point, Vector3 normal, bool references = false) {
         lock (m_gate) {
             if (GpuTrace is not { } gpu) { return true; }
