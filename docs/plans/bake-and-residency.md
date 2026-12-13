@@ -150,9 +150,27 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 
 ### 29. Step 10b: Terrain source-tile seam verification, routed moon residency, and full seam-walk acceptance
 - **Delivers:** Terrain source tiles (`WorldPlacementStamper.SourceTilesOf`) reach authored 1.56 m relief spacing cleanly across the valley/north-west wall with verified mixed-tier seams; routed moon residency (`worlds/moon/moon.puck`) runs on the unified area/tier pipeline; and the benchmark crossing route drives free-flight and mixed-sound recording across all three crossings.
-- **Done when:** `puck mesh audit` reads 0 open and 0 non-manifold edges on all source-tile tiers with 0 rim or flight border cracks under mixed neighbor tiers; and the full seam walk (forecourt-to-gallery, painting-to-garden/routed world, gallery lift at walk, run, dash, and free flight) on the RTX 4070 (Direct3D 12 and Vulkan) and RTX 2060 warm player build passes with worst frame <= 16.67 ms, `steps.shed=0`, every residency degradation counter equal to 0, held plus reserved within device bars (4070: 8192 MiB host and device; 2060: 6144 MiB host and 4608 MiB device), 0 audio cuts or restarts, 0 dropped controls, and 0 visual seams against settled captures.
+- **Done when:** `puck mesh audit` reads 0 open and 0 non-manifold edges on all source-tile tiers with 0 rim or flight border cracks under mixed neighbor tiers; and the full seam walk (forecourt-to-gallery, painting-to-garden/routed world, gallery lift at walk, run, dash, and free flight) on the RTX 4070 (Direct3D 12 and Vulkan) and RTX 2060 warm player build passes with worst frame <= 16.67 ms, `steps.shed=0`, every residency degradation counter equal to 0, held plus reserved within device bars (4070: 8192 MiB host and device; 2060: 6144 MiB host and 4608 MiB device), 0 audio cuts or restarts, 0 dropped controls, 0 visual seams against settled captures, and `world.nesting`, `world.residency`, `host.memory owners`, plus `world.wait residency` confirming a seat, window, and full-scene sky with equivalent delivery share one routed destination.
 - **Touches:** `WorldPlacementStamper`, `SdfWorldResidency`, `WorldBenchmarks`, `worlds/moon/moon.puck`, `worlds/debug/debug.puck`.
 - **After:** 12, 20, 23, 25, 26, 28.
+
+### 34. Parked text-bearing routed world across two kernel reloads
+- **Delivers:** A parked text-bearing routed world adopts two successive kernel reloads on wake, rebinds its glyph atlas, and draws current geometry and kernel generations.
+- **Done when:** On the RTX 4070 (Direct3D 12 and Vulkan), parking a text-bearing routed world (`world.residency`), applying two kernel reloads, reopening, checking `world.shaders.status`, and waiting on `world.wait residency` captures the same text with current generations and 0 glyph faults.
+- **Touches:** `SdfWorldResidency`, `SdfWorldTables`, `WorldTextCatalog`, `WorldScreenBinder`.
+- **After:** 18.
+
+### 35. Forced memory-refusal transition, exchange-pack retention, and lighting resumption
+- **Delivers:** Hardware verification confirms an actual memory refusal under lowered device budget keeps prior surfaces drawable up to queued exchange, settles refusals to a coarser tier or terminal outcome with account retirement, and resumes lighting.
+- **Done when:** On the RTX 4070 (Direct3D 12 and Vulkan) under a forced-refusal lowered-budget leg, `world.residency` records an actual refusal and account retirement, prior surfaces remain drawable until exchange submission, settlement reaches coarser or terminal state without holes, and lighting resumes.
+- **Touches:** `SdfMeshRegionStore`, `SdfMeshPathBake`, `SdfResidencySelector`, `SdfMeshIrradiance`, `MemoryAccount`.
+- **After:** 17, 24.
+
+### 36. Windowed Vulkan portal replacement, reopening, and shutdown diagnostics
+- **Delivers:** Windowed Vulkan GPU resource diagnostics confirm zero leaks or validation errors across gallery portal exhibit replacement, reopening, and clean shutdown.
+- **Done when:** On the RTX 4070 windowed Vulkan build after settling gallery portal exhibits, GPU resource diagnostics report 0 leaks and 0 validation errors across mesh replacement, reopening, and clean shutdown.
+- **Touches:** `VulkanRenderer`, `SdfWorldResidency`, `SdfMeshRegionStore`, `WorldScreenBinder`.
+- **After:** 20.
 
 ## Stream 5: Allocation and churn
 

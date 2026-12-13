@@ -148,6 +148,15 @@ Every placement and eviction runs through one strict priority order:
 
 Unreferenced meshes remain as retained slack up to **32 MiB** so returning bodies reuse them without re-uploading, and arena compaction moves at most **32 MiB** per plan.
 
+#### Routed scenes, demand snapshots, and draw replacement
+
+Routing, demand capture, far products, and staged replacements share one owner chain per invariant:
+
+- **One routed scene per authority and disclosure class:** `WorldFramePresenter.AttachWindow` and `AttachSharedWindow` route seats, windows, cameras, and full-scene skies through one registry; `WorldScreenBinder.FramesShared` (`CoversDrawnFrames`, `CoversInfinityFrames`) gates every draw on its delivery proof, and `WorldScreenBinder.GroupSharedScenes` keys shared scenes by authority proof within one policy generation (`WorldDisclosureClass.Holds`, `WorldRecipientView.DisclosureClass`, `WorldDisclosureImages.PolicyGeneration`).
+- **Far products require whole-scene access:** `ReplanInfinity`, `FarWindowOf`, `InfinityContent`, and `FarProductOf` admit far-tier draws only when delivery sees the whole scene, binding far entries private to each disclosed root and withdrawing retained images immediately when observation narrows.
+- **Immutable demand snapshots and hold suppression:** `SdfDisplayDemand.Capture` publishes one mapped observer snapshot (`SdfFrameContent.BorrowedDemand` for secondary scenes); `SdfMeshDemand.Observe`, `ApplyStaged`, and `FrustumMotion` update demand only when the snapshot changes (`SdfWorldResidency.PublishCaptured`, `ParkDemand`). `SdfMeshPathBake.StoodHold`, `SdfResidencySelector.Decide` (`FallPending` / `DetailHold`), and `SdfMeshRegionStore.MemoryRefused` distinguish waiting provisioning threads from true memory refusals and prevent still views from thrashing tiers.
+- **Single-door replacement and exchange packs:** `SdfMeshBakeShare` shares one CPU bake attempt and `SdfProductOutcome` across waiters (`HasSharedDemand`) until leader retirement; `SdfMeshPathBake` decides draws through one path with at most one CPU retry (keeping a compatible predecessor), confirmed placement refusal that coarsens or retains the coarsest name ahead, and timeout-free form handovers. Per-client exchange packs in `SdfMeshRegionStore` pack into the landing pool without pre-reserving destination ranges, re-prove exclusive range use at submission, and swap rows atomically. `SdfResidencyReadiness` (`SdfLightingReadiness.CameraRevision`), parked-table retirement, shader-reload following (`FollowShaderReload`), and `TryHoldContent` keep bindings, kernel generations, and source revisions synchronized across park and wake.
+
 ### The mesh region's mapped backing
 
 Growing or compacting a large contiguous GPU buffer normally forces the engine to allocate a second giant buffer, copy every byte on the GPU, and absorb driver allocation stalls. Puck avoids monolithic buffer copies by backing the shared mesh region (and probe scenes) with **sparse virtual memory** paired with off-frame-thread allocation:
