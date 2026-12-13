@@ -67,6 +67,7 @@ public sealed class InstallRegistrationException(string message) : IOException(m
 /// to start, whoever started it.</para>
 /// </summary>
 public sealed class InstallRegistration : IDisposable {
+    [HeldAcrossWaits(reason: "the process registers once: a second caller waits out the first's registration, which polls the install root's file lock that only other processes hold")]
     private static readonly Lock ProcessGate = new();
 
     private readonly ConfinedDirectory? m_held;

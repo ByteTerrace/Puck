@@ -98,6 +98,28 @@ public sealed class WaitAnalyzer : DiagnosticAnalyzer {
             new KeyValuePair<string, int>(key: "AcquireNextImageKHR", value: 2),
         ]
     );
+    // The door's members that wait: the rest read or record its standing (ThrowIfPending, ClaimConsumer, Expired,
+    // Standing, the pump's bookkeeping) and return at once.
+    private static readonly ImmutableHashSet<string> DoorWaits = ImmutableHashSet.Create(
+        StringComparer.Ordinal,
+        "Acquire",
+        "Backoff",
+        "Idle",
+        "IdleAny",
+        "IdleOnCondition",
+        "Join",
+        "Lock",
+        "OnCondition",
+        "OnDelegatedWork",
+        "OnDevice",
+        "Pace",
+        "PaceOn",
+        "Park",
+        "Settle",
+        "SettleResult",
+        "Until",
+        "Wait"
+    );
     // The parameter names a timeout argument goes by, matched ignoring case: a poll passes its constant zero.
     private static readonly ImmutableArray<string> TimeoutParameterNames = ImmutableArray.Create("timeout", "milliseconds", "slice");
 
@@ -218,6 +240,42 @@ public sealed class WaitAnalyzer : DiagnosticAnalyzer {
         }
 
         Report(context: context, location: reference.Syntax.GetLocation(), symbol: property);
+    }
+    // Whether an operation blocks its thread as this rule reads one, and the member it blocks in: a call, a method group,
+    // a function pointer read from a Vulkan wait, or a task's Result, unless it polls with a constant zero or reads a task
+    // proven complete on its path. The door's own members, which this rule exempts as the way to wait, block too, as do
+    // the waits inside the door and inside a binding: the lock rule (LockHoldAnalyzer) reads a blocking operation under a
+    // held lock wherever it stands.
+    internal static string? BlockingMember(IOperation operation) {
+        switch (operation) {
+            case IInvocationOperation invocation: {
+                var method = invocation.TargetMethod;
+
+                if (IsWithin(symbol: method, @namespace: DoorNamespace, name: DoorType)) {
+                    return (DoorWaits.Contains(item: method.Name) ? $"{DoorType}.{method.Name}" : null);
+                }
+                if ((KindOf(method: method) == WaitKind.None) || PollsWithZeroTimeout(invocation: invocation)) {
+                    return null;
+                }
+                if (IsAwaiterGetResult(method: method) && (invocation.Instance is IInvocationOperation { TargetMethod.Name: "GetAwaiter" } awaiter) && ProvenComplete(node: invocation.Syntax, receiver: awaiter.Instance)) {
+                    return null;
+                }
+
+                return $"{method.ContainingType?.Name}.{method.Name}";
+            }
+            case IFunctionPointerInvocationOperation pointer when (VulkanWaitOf(target: pointer.Target) is { } name): {
+                var timeout = VulkanWaits[name];
+
+                return (((timeout >= 0) && (timeout < pointer.Arguments.Length) && IsConstantZero(value: pointer.Arguments[timeout].Value)) ? null : $"vk{name}");
+            }
+            case IPropertyReferenceOperation { Property.Name: "Result" } reference when (
+                (Is(type: reference.Property.ContainingType, @namespace: "System.Threading.Tasks", name: "Task") || Is(type: reference.Property.ContainingType, @namespace: "System.Threading.Tasks", name: "ValueTask")) &&
+                !ProvenComplete(node: reference.Syntax, receiver: reference.Instance)
+            ):
+                return $"{reference.Property.ContainingType.Name}.Result";
+            default:
+                return null;
+        }
     }
     private static void Report(OperationAnalysisContext context, Location location, ISymbol symbol) =>
         context.ReportDiagnostic(diagnostic: Diagnostic.Create(

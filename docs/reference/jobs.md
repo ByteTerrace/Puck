@@ -6,7 +6,7 @@ One scheduler for frame-critical work, the deterministic parallel tick, backgrou
 
 - **Door swaps.** A door swap under the analytic contact set re-probes only the rigid bodies the changed rows' colliders can reach (`WorldPopulation.InstallResponseSolids`), with a solid or line-of-sight field beside the set and with a change the sleepers already owed settled first; a world with contact spaces whose placement moves, or a field contact provider, still wakes every body. A rigid body's surface slots name a static collider by its row and its ordinal among that row's colliders (`IContactField.SurfaceIdentity`, `WorldColliderSet`), so a swap that changes the door row's colliders leaves every other row's warm start standing. Per-session state delivery on a door swap follows only the changed rows (`WorldSessionSink.DeliverState`, `WorldDeliveryCursor.FrameMoved`): the frame check reads the rows the store names as moved since the audience's frame was proven; a run of holdings moves and value installs, however many since the audience was last asked and in any order, is adopted into the audience's definition row by row (`WorldDisclosureImages.TryReadSourceRun`, `AdoptHoldings`); the placements section is digested over a tree of its rows' digests that a holdings move takes over (`PlacementRoot`), folding only the swapped rows' paths; the scene identity takes the frame's new digest and re-reads only the moved rows; and the placement delivery compares only the ordinals the swaps replaced (`TryAdvancePlacements`).
 - **Bounded waits.** Fence, device, present and image-acquire waits pass the door (`HostWaits.OnDevice`, `PaceOn` over `IWaitSlices`, `GpuTeardown`, Vulkan's acquire as slices), and the live requests and the synchronous seams over asynchronous work settle through it (`HostWaits.Settle`, `SettleResult`). Dedicated threads (GPU fence watchers, audio, capture and camera threads, pollers) idle as consumers (`HostWaits.Idle` over a handle, an event, slices or a period, `IdleAny`), so a watchdog slice that passes records no expiry. A lost device's rebuild resumes across iterations: while the adapter is absent the host polls it after each control phase (`DeviceLossRecovery.Poll`), backing off within the iteration's allowance and rendering nothing, so the console and the control phase run on until the device returns or `ReacquireBudget` ends the run. `WAIT001` holds every project under `src` but the analyzer and the generators: a runtime project to every blocking member, and a tool (the `puck` verb assemblies and the Post batteries, `PuckWaitRule=tool`) to its native waits alone. Its proofs read a completion tested on the path, an earlier exit unless complete, and a continuation's antecedent. Beside the door, the bindings and the lock-file polls (`FileLockWait.Acquire`, `ConfinedDirectory.AcquireLock`, `FileLock.Acquire`), four sites that cannot see the door are exempt, each with its reason: `Puck.Confinement`'s two install lease waits and the linked `build/` sources' git reads and delete retry.
-- **The pool.** `JobPool` (`Puck.Hosting.Jobs`, `max(2, ProcessorCount - 3)` workers) has strict class order (`Frame` > `Tick` > `Bake` > `Lighting`) with a weighted fair share among each class's owners by urgency (`JobUrgency`), resumable bounded background units (2 ms), run-after dependency edges, pump-owned pollable fork operations, the hysteresis background cap while the frame thread works, per-consumer bounded `System.Threading.Channels` result channels, admission from the byte account and clean shutdown settlement, with the host loop wired to it ([the concurrency design](#the-concurrency-design)). The mesh bake runs on it ([the bake on the pool](#the-bake-on-the-pool)), and so do `BackgroundBuild` and every build through it, the pass-pipeline cache's creations, `GpuImageLeases`' disposals, `ShaderCompiler`'s compiles (`ShaderCompileTurns` is gone), `SdfKernelTreeLoad`, `WorldServer.Reflow`'s preview, `NavigationRuntime`'s bakes and goal fields through `IBackgroundJobs`, and `ManagedFontAtlasGenerator`'s raster fork ([the host and runtime on the pool](#the-host-and-runtime-on-the-pool)), the presentation's CPU work ([the presentation on the pool](#the-presentation-on-the-pool)), `WorldDiagnostics`' witness reads (a `Lighting` fork through `PoolFork.For`) and `WorldPackageDocuments`' loads (a `Bake` job). The scheduler analyzer holds it ([the analyzers](#the-analyzers)): SCHED001 refuses CPU work started or sized beside the pool in every runtime project, and `puck scan --only locks` names each lock held across a wait and each lock taken inside another.
+- **The pool.** `JobPool` (`Puck.Hosting.Jobs`, `max(2, ProcessorCount - 3)` workers) has strict class order (`Frame` > `Tick` > `Bake` > `Lighting`) with a weighted fair share among each class's owners by urgency (`JobUrgency`), resumable bounded background units (2 ms), run-after dependency edges, pump-owned pollable fork operations, the hysteresis background cap while the frame thread works, per-consumer bounded `System.Threading.Channels` result channels, admission from the byte account and clean shutdown settlement, with the host loop wired to it ([the concurrency design](#the-concurrency-design)). The mesh bake runs on it ([the bake on the pool](#the-bake-on-the-pool)), and so do `BackgroundBuild` and every build through it, the pass-pipeline cache's creations, `GpuImageLeases`' disposals, `ShaderCompiler`'s compiles (`ShaderCompileTurns` is gone), `SdfKernelTreeLoad`, `WorldServer.Reflow`'s preview, `NavigationRuntime`'s bakes and goal fields through `IBackgroundJobs`, and `ManagedFontAtlasGenerator`'s raster fork ([the host and runtime on the pool](#the-host-and-runtime-on-the-pool)), the presentation's CPU work ([the presentation on the pool](#the-presentation-on-the-pool)), `WorldDiagnostics`' witness reads (a `Lighting` fork through `PoolFork.For`) and `WorldPackageDocuments`' loads (a `Bake` job). The scheduler analyzer holds it ([the analyzers](#the-analyzers)): SCHED001 refuses CPU work started or sized beside the pool in every runtime project, LOCK001 a lock held across a wait reached at any depth of calls unless the lock is marked held across waits by design, and LOCK002 two locks taken in both orders.
 - **Crossing scan partitions.** The boundary scan's selection, seam sweep and portal observation run in fixed partitions of 32 seats (`WorldBoundaryScan`): a partition records its latch changes (`WorldPortalOccupancy.Changes`) and its arrival-border releases as views over state it only reads, and the join makes them face by face, seat by seat, the serial scan's order; the portal gates, the crossing narration, the winners and the transfers stay serial.
 - **Rigid advance partitions.** The rigid step's probes (with each body's surface manifold) and its commits (with each body's finish) run in fixed partitions of 32 entity indices with partition-owned scratch, and the `FixedRigidWorld` solve runs island by island (`FixedRigidIslands`: the bodies a chain of manifolds through dynamic bodies joins, numbered by lowest roster body, each island's manifolds in the one sweep's order filtered), the islands forked as `Tick` jobs (`WorldPopulation.RigidPartitions.cs`). Serial still: `PrepareRigidStep` (its action state writes the arena's register lanes), the body pairs' manifolds (they write the shared partner index), the solve's opening and close, and the contact store. A pile is one island, so one tall stack still solves on one thread.
 - **Silo and multi-world rows.** A master step's rows fork as `Tick` jobs on the silo's job pool (`--workers`) after the serial transfer drain, each reading its neighbours as of the previous collect, and the tick thread settles the wave in name order (`WorldSiloHost`, `WorldInstanceHost.StepInstances`). An armed cadence captures at most one row a master step, encoded off the step (`WorldSiloHost.CaptureRowsArmedByCadence`, `TryCaptureRow`). Every path into a row from outside its step crosses the row mailbox, but for the published intent batch, a prototype or content fetch and an extension runtime's operations, which take the gate on their own threads by design: a colocated intent, routed submission and route question each cross the destination row's mailbox (`WorldLocalForwardedAuthority`, `WorldServer.TryPostToTickThread`) and are resolved at its next tick boundary, where a submission's completion and a route question's task are answered (or at the boundary the destination's onward route leads to); a destination that froze for retirement with the request posted answers it with a refusal, and a traversal carries its hop count across each mailbox.
@@ -233,8 +233,11 @@ against.
   read) with a discard action. A completed or faulted job is written to its
   channel, the fault in `JobResult.Fault`; a cancelled one goes to the discard
   action on the thread that settles it. A job settling into a full channel
-  parks with it and enters in settlement order as `JobChannel.TryRead` makes
-  room. A job may be submitted again once its consumer has taken it. A consumer
+  parks with it and enters as `JobChannel.TryRead` makes room, in the order
+  its handoff reached the channel: the handoff is made outside the pool's
+  gate, so two jobs settling on two workers may arrive in either order, and a
+  consumer that needs an order reads it from the jobs. A job may be submitted
+  again once its consumer has taken it. A consumer
   whose install point runs on one thread at a time but not always the same one
   (a residency's preparation, on the frame thread or on its pack lane) hands
   the reading on as each drain ends (`JobChannel.ReleaseReader`).
@@ -617,18 +620,44 @@ try the gate and answer "not collected" while another thread joins, rather than
 waiting out its join. `VolumeWords.Reclaim` under the irradiance volume's gate
 frees storage and does not block. The sweep is syntactic, so a wait or a
 nesting reached through a call, or under a `Lock.EnterScope` scope, is not
-seen, and it is no build gate: that is a semantic rule in `Puck.Analyzers` (a
-lock held across a member WAIT001 holds, the order of locks taken through
-calls), not yet built.
+seen; the lock rules are the build gate.
+
+**LOCK001 and LOCK002** (`LockHoldAnalyzer`) hold every runtime project
+(`PuckLockRule`). LOCK001 reports a `lock` statement whose body blocks: a call
+WAIT001 reads as a wait, a member of the door that waits (`HostWaits.Settle`,
+`Join`, `Wait` and the rest; `ThrowIfPending` and `ClaimConsumer` read its
+standing and do not), or a call into the compilation's own methods that
+reaches one at any depth, named with the chain it takes. The waits that give
+the lock back (`Monitor.Wait`, `HostWaits.OnCondition`, `IdleOnCondition`,
+`OnDelegatedWork`) pass, and so does a lock marked
+`[HeldAcrossWaits(reason)]` (`build/HeldAcrossWaitsAttribute.cs`): one that
+serialises a span of work that waits, where no thread the span waits on takes
+it. Three are: a world's authority gate (`WorldServer.AuthorityGate`), under
+which a tick runs and waits on its joins and on the rows it reaps, whose
+threads take their own rows' gates; a machine worker's lifecycle lock, under
+which load, eject, lend and disposal drain the worker, whose work items never
+take it; and the install registration's process gate, whose registration
+polls a file lock only other processes hold. The rule found two waits it
+removed: a remote authority replaced under the authority gate waited for its
+intent pump's cancelled worker to end on its socket (the pump's disposal now
+cancels and lets go, and the last of the worker and its owner disposes what
+they shared), and the mesh probe's gate held a scene upload's disposal, which
+settled a cut that had already ended (`Retire` releases one with nothing to
+settle). LOCK002 reports two locks taken in both orders, directly or through
+calls, a field or property naming each; the engine has none. Both read only
+their own compilation: a call into another assembly blocks only where it is a
+wait by name, and a lambda's body is read as running elsewhere.
 
 ## The parallel tick's contract
 
 The rules every partitioned phase (T2 to T4) is checked against:
 
-1. **Fixed partitions independent of the worker count**: contiguous ranges of
-   a document-sized index space (bodies by entity index, 32 per partition;
-   seats for the crossing scan, 32; snapshot rows, 256). Which thread runs a
-   partition is dynamic; which elements it holds is fixed.
+1. **Fixed partitions independent of the worker count**: contiguous runs of an
+   order the tick's state alone decides (kit bodies along the Hilbert curve of
+   the ground plane, by position and slot, `KitPartitionSlots` to a partition;
+   rigid bodies and seats for the crossing scan by index, 32; snapshot rows,
+   256). Which thread runs a partition is dynamic; which elements it holds is
+   fixed.
 2. **Declared read epochs, with every read cache prepared.** Each phase names
    what it reads and guarantees nothing it reads is written during it. The
    arena is read-only inside every partitioned phase, and every cache it builds
@@ -652,9 +681,12 @@ The rules every partitioned phase (T2 to T4) is checked against:
    narrows by walking its grid with no list (`FixedColliderGrid.TryWalk`). A
    pass off the tick that runs to completion on one thread (a navigation bake,
    `WorldWalkReach`) borrows from `ScratchContext.OfThread`.
-4. **A stable commit order that is today's execution order**: the join merges
-   partition logs by (loop, entity index), simulated bodies before local seats,
-   as `WorldPopulation.AdvanceSimulated` and `AdvanceSeats` run today.
+4. **A stable commit order**: the join merges partition logs in partition order
+   (for kit bodies, the curve's), then runs the serial partition, simulated
+   bodies before local seats, as `WorldPopulation.AdvanceSimulated` and
+   `AdvanceSeats` run. A phase that throws rethrows its lowest failing
+   partition; what partitions that ran wrote before it is not ordered, so a
+   faulted tick is not replayed.
 5. **A fixed order for slot allocation, key minting and draw order.** Pool
    claims and key minting run only in serial phases; draw order is positional.
 6. **Snapshots only at publication boundaries**: `EmitSnapshot` runs once at the

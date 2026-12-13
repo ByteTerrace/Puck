@@ -51,7 +51,7 @@ internal sealed partial class SdfMeshProbeGpuWork {
             m_sceneUploads++;
             m_sceneLastBytes = upload.Bytes;
             m_sceneWrittenBytes += upload.Bytes;
-            upload.Dispose();
+            upload.Retire();
             m_sceneUpload = null;
             return false;
         }
@@ -59,7 +59,7 @@ internal sealed partial class SdfMeshProbeGpuWork {
         // roster churn cannot restart it forever. No frame thread joins the worker: it is disposed once it has stopped.
         m_sceneStore!.Withdraw(upload: upload);
         if (!upload.Work.IsCompleted) { return true; }
-        upload.Dispose();
+        upload.Retire();
         m_sceneUpload = null;
         return false;
     }

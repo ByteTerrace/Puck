@@ -10,6 +10,7 @@ public sealed partial class WorldServer {
     /// against.</summary>
     /// <remarks>Unlike <see cref="ExecuteAuthorityOperation{T}"/>, taking this gate directly does not refuse once
     /// the activation has frozen for retirement — which is what a read-back answering during a freeze needs.</remarks>
+    [HeldAcrossWaits(reason: AuthorityGateSpan)]
     public Lock AuthorityGate => m_authorityGate;
     /// <summary>Gets the tick the latest authoritative step completed, or zero before the first step.</summary>
     public ulong CompletedTick { get { ThrowIfOutsideWindow(); return m_tick.CompletedTick; } }

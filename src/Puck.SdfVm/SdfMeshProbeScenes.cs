@@ -636,13 +636,23 @@ internal sealed class SdfMeshProbeScenes : IDisposable {
             // The canceled cut ends at its next chunk or as the pool settles its job, however it ends (the claimant
             // reports a packing fault; teardown still releases): the disposal settles for it through the door.
             try { Puck.Abstractions.Waiting.HostWaits.Settle(reason: in CutEndReason, source: "Puck.SdfVm", task: m_work.Task); }
-            finally {
-                while (m_chunks.Reader.TryRead(out var chunk)) { chunk.Dispose(); }
-                Interlocked.Exchange(ref m_pending, null)?.Dispose();
-                Interlocked.Exchange(ref m_root, null)?.Dispose();
-                Scene.Dispose();
-                m_cancel.Dispose();
+            finally { Release(); }
+        }
+        /// <summary>Lets go of an upload whose cut has ended (its <see cref="Work"/> completed: a rooted upload's has,
+        /// since its root is taken only after), with nothing to settle, so a gate may stand around it.</summary>
+        internal void Retire() {
+            if (!m_work.Task.IsCompleted) {
+                throw new InvalidOperationException(message: "a scene upload retires only once its cut has ended; dispose one still cutting");
             }
+
+            Release();
+        }
+        private void Release() {
+            while (m_chunks.Reader.TryRead(out var chunk)) { chunk.Dispose(); }
+            Interlocked.Exchange(ref m_pending, null)?.Dispose();
+            Interlocked.Exchange(ref m_root, null)?.Dispose();
+            Scene.Dispose();
+            m_cancel.Dispose();
         }
     }
 

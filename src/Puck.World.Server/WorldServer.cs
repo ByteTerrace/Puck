@@ -106,7 +106,13 @@ public readonly record struct WorldEditEcho(string Message, bool Rejected, World
 public sealed partial class WorldServer : IWorldServerHost {
     // Federation reserve/commit requests arrive on socket workers. They must be able to settle while this host's
     // simulation thread waits on a different authority, otherwise simultaneous cyclic crossings deadlock.
+    [HeldAcrossWaits(reason: AuthorityGateSpan)]
     private readonly Lock m_authorityGate = new();
+    // Why the authority gate stands across waits (LOCK001): a tick runs under it, and what the tick waits on (its pool
+    // joins, a row it reaps being disposed, with that row's network and machines) runs on threads that take their own
+    // rows' gates, never this one; a federation request that needs it waits out the tick as it waits out any tick, and a
+    // wait on another authority leaves it (EnterAtTickBoundary).
+    private const string AuthorityGateSpan = "a tick runs under it; what the tick waits on runs on threads that never take this row's gate";
     // The per-tick dispatch tally behind TryAdmitMutation's budget gate — ONE meter for every untrusted ingress (a
     // mounted addon's guest and a remote peer alike), opened at the top of Step.
     private readonly WorldMutationBudgetMeter m_mutationBudget = new();

@@ -116,6 +116,7 @@ public sealed class QueuedMachineWorker : IDisposable {
     private static readonly WaitReason CheckpointWait = new(Subsystem: "machines", WaitsFor: "the worker to reach a checkpoint barrier");
     private static readonly WaitReason WorkerExitWait = new(Subsystem: "machines", WaitsFor: "a stopping worker thread to exit");
     private readonly Lock m_frameLock = new();
+    [HeldAcrossWaits(reason: "load, eject, lend, a restore and disposal serialise under it and drain the worker; the worker's own work items never take it, and a lender's teardown reaches ReturnCore, which leaves on m_lent before the lock")]
     private readonly Lock m_lifecycleLock = new();
     private readonly Lock m_audioLock = new();
 

@@ -190,6 +190,27 @@ worker), `DedicatedThread` (audio, a machine's core, an input or socket loop),
 nothing). Listing a project's sites without failing it takes the same flags
 as WAIT001 with `-p:PuckSchedulerRule=true`.
 
+LOCK001 and LOCK002 report what a held lock does
+([the analyzers](../../docs/reference/jobs.md#the-analyzers)). They hold a
+project whose `PuckLockRule` is `true`, which `Directory.Build.props` sets for
+the runtime projects, never a test assembly, and report once the compilation
+is read (`CompilationEnd`), since a method's waits and locks are known only
+from every method it calls. LOCK001 reports a `lock` statement whose body
+blocks: a call WAIT001 reads as a wait, a member of `HostWaits` that waits,
+or a call into the compilation's own methods that reaches one at any depth,
+whose chain the message names. A wait that gives the lock back
+(`Monitor.Wait`, `HostWaits.OnCondition`, `IdleOnCondition`,
+`OnDelegatedWork`) passes, and so does a lock whose field or property is
+marked `[HeldAcrossWaits(reason)]` (`build/HeldAcrossWaitsAttribute.cs`): one
+that serialises a span of work that waits, where no thread the span waits on
+takes it; a lock taken inside one is still judged. LOCK002 reports two locks,
+each named by the field or property its statement locks, taken in both orders
+directly or through calls, at each acquisition that closes the cycle. A call
+into another assembly blocks only where it is a wait by name, a virtual call
+is read as its declared target, a lambda's body as running elsewhere, and a
+`Lock.EnterScope` scope is not seen. Listing a project's sites without
+failing it takes the same flags as WAIT001 with `-p:PuckLockRule=true`.
+
 HOT001 and HOT002 report allocations a runtime path makes on every call or every
 pass of a loop, where the code's shape alone proves it. They hold a project
 whose `PuckHotPathRule` is `true`, which `Directory.Build.props` sets for every

@@ -1764,13 +1764,29 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
             initialCount: 0,
             maxCount: 1
         );
+        // Who still holds the pump's lifetime and signal: its worker and its owner. The last to let go disposes them, so a
+        // disposal never waits for the canceled worker to end: one replacing a remote under its host's authority gate
+        // (TryOpenRemoteAuthority) would hold every federation request behind the gate until the socket gave up.
+        private int m_holders = 2;
+        private int m_disposed;
 
         [OffPool(reason: OffPoolReason.Io)]
         public FederatedIntentPump(WorldRemoteAuthority owner, string sourceAuthority) {
             m_owner = owner;
             m_sourceAuthority = sourceAuthority;
             m_lifetime = CancellationTokenSource.CreateLinkedTokenSource(token: owner.m_lifetime.Token);
-            m_worker = Task.Run(function: () => RunAsync(ct: m_lifetime.Token));
+            m_worker = Task.Run(function: () => PumpAsync(ct: m_lifetime.Token));
+        }
+
+        private async Task PumpAsync(CancellationToken ct) {
+            try { await RunAsync(ct: ct).ConfigureAwait(continueOnCapturedContext: false); }
+            finally { LetGo(); }
+        }
+        private void LetGo() {
+            if (Interlocked.Decrement(location: ref m_holders) == 0) {
+                m_lifetime.Dispose();
+                m_signal.Dispose();
+            }
         }
 
         private async Task HandoffAsync(Stream stream, Task<WireFrameRead> answer, CancellationToken ct) {
@@ -2001,11 +2017,16 @@ public sealed partial class WorldRemoteAuthority : IWorldRoutedRequests, IWorldC
             }
         }
 
+        // Cancels the worker and lets go: the worker ends at its next await and, if it is the last holder, disposes what
+        // they shared. A worker already ended is observed here, so its fault is not lost.
         public void Dispose() {
+            if (Interlocked.Exchange(location1: ref m_disposed, value: 1) != 0) { return; }
             m_lifetime.Cancel();
-            try { Puck.Abstractions.Waiting.HostWaits.SettleResult(reason: new Puck.Abstractions.Waiting.WaitReason(Subsystem: "authority", WaitsFor: "a remote authority's canceled worker to end"), source: "Puck.World.Server", task: m_worker); } catch (OperationCanceledException) { }
-            m_lifetime.Dispose();
-            m_signal.Dispose();
+            if (m_worker.IsCompleted) {
+                try { m_worker.GetAwaiter().GetResult(); } catch (OperationCanceledException) { } finally { LetGo(); }
+                return;
+            }
+            LetGo();
         }
         private readonly ConcurrentDictionary<IntentKey, SentIntent> m_lastQueued = new();
 

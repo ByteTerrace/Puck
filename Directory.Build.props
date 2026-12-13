@@ -67,6 +67,9 @@
              through it, and each thread, thread-pool task or loop beside it is marked [OffPool] with its reason. A test
              assembly holds itself out. -->
         <PuckSchedulerRule Condition="('$(PuckSchedulerRule)' == '') AND ('$(PuckRuntimeProject)' == 'true')">true</PuckSchedulerRule>
+        <!-- LockHoldAnalyzer (LOCK001, LOCK002) holds the runtime projects' locks: none is held across a wait, directly or
+             through calls, and no two are taken in both orders. A test assembly holds itself out. -->
+        <PuckLockRule Condition="('$(PuckLockRule)' == '') AND ('$(PuckRuntimeProject)' == 'true')">true</PuckLockRule>
         <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
         <!-- Build output is hard-linked rather than copied wherever the copy's source is replaced, never rewritten, when it
              changes. Every project otherwise copies its whole dependency closure into its own bin, so one built tree held
@@ -142,6 +145,8 @@
         <Compile Include="$(MSBuildThisFileDirectory)build/RepositoryPaths.cs" Link="RepositoryPaths.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)build/RunDirectory.cs" Link="RunDirectory.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)src/Puck.Confinement/*.cs" Link="Confinement/%(Filename)%(Extension)" />
+        <!-- The one marker attribute Puck.Confinement's sources carry (LOCK001's). -->
+        <Compile Include="$(MSBuildThisFileDirectory)build/HeldAcrossWaitsAttribute.cs" Link="Properties/HeldAcrossWaitsAttribute.cs" />
     </ItemGroup>
 
     <ItemGroup Condition="'$(IsFileBasedProgram)' != 'true' AND ('@(Compile)' == '' OR !$([System.String]::Copy('@(Compile)').Contains('OpensGpuDeviceAttribute.cs')))">
@@ -163,6 +168,8 @@
         <Compile Include="$(MSBuildThisFileDirectory)build/WaitBindingAttribute.cs" Link="Properties/WaitBindingAttribute.cs" />
         <!-- A member whose concurrency stands beside the job pool for a named reason, matched by name by SchedulerAnalyzer (SCHED001). -->
         <Compile Include="$(MSBuildThisFileDirectory)build/OffPoolAttribute.cs" Link="Properties/OffPoolAttribute.cs" />
+        <!-- A lock held across waits by design for a named reason, matched by name by LockHoldAnalyzer (LOCK001). -->
+        <Compile Include="$(MSBuildThisFileDirectory)build/HeldAcrossWaitsAttribute.cs" Link="Properties/HeldAcrossWaitsAttribute.cs" />
     </ItemGroup>
 
     <!-- Every project except the analyzer itself (which would otherwise be a build-order cycle: the analyzer
@@ -183,6 +190,8 @@
         <CompilerVisibleProperty Include="PuckWaitRule" />
         <!-- SchedulerAnalyzer (SCHED001) holds a project to the one job pool when the project sets PuckSchedulerRule to true. -->
         <CompilerVisibleProperty Include="PuckSchedulerRule" />
+        <!-- LockHoldAnalyzer (LOCK001, LOCK002) holds a project's locks when the project sets PuckLockRule to true. -->
+        <CompilerVisibleProperty Include="PuckLockRule" />
         <!-- HotPathAllocationAnalyzer (HOT001, HOT002) holds a project to the hot-path allocation shapes when the project
              sets PuckHotPathRule to true. -->
         <CompilerVisibleProperty Include="PuckHotPathRule" />
