@@ -896,6 +896,7 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
             if (Interlocked.Exchange(location1: ref m_trimRequested, value: 0) != 0) { MemoryAccount.Shared.CompleteDeferredTrim(); }
             DisposeExchanges();
             DisposeLanding();
+            RetirePacks();
             m_owed.Clear();
             m_arena.Dispose();
             m_retired.Release(completed: ulong.MaxValue, release: static replaced => replaced.Dispose());

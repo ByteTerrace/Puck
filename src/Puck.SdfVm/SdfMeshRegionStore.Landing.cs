@@ -2,6 +2,7 @@ using System.Globalization;
 using Puck.Abstractions;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Memory;
+using Puck.Hosting.Jobs;
 
 namespace Puck.SdfVm;
 
@@ -358,24 +359,37 @@ public sealed partial class SdfMeshRegionStore {
             m_landingMostBytes = Math.Max(val1: m_landingMostBytes, val2: bytes);
         }
     }
-    /// <summary>Takes the job a worker packed when it is ready and fits what the service allows now, and starts packing
+    /// <summary>Takes the job the pool packed when it is ready and fits what the service allows now, and starts packing
     /// the next, so one job packs while the one before it is recorded and copied. While a job packs, none is owed, or no
     /// slot of the region is free, it hands over none. A ready job priced past what is left while work is queued waits,
-    /// its price held. A mesh whose words the worker could not write is set aside and named in the log, its draws left
-    /// absent, and the job lands the rest.</summary>
+    /// its price held. A mesh whose words the pack could not write is set aside and named in the log, its draws left
+    /// absent, and the job lands the rest. The install point of the store's packs: it drains their channel first, so a
+    /// pack that settled before the take is taken by it.</summary>
     /// <param name="uploadBytes">The most bytes the next job may carry.</param>
     /// <param name="allowance">What the service allows the job.</param>
     /// <param name="wake">The service a finished packing wakes.</param>
+    /// <param name="jobs">The pool the taking residency's frame runs on, which the store's packs run on from the first
+    /// (<see cref="SdfWorldTables.Jobs"/>), or <see langword="null"/> for the process's offline pool.</param>
     /// <param name="job">The job, when this returns <see langword="true"/>.</param>
     /// <param name="estimatedSeconds">The job's price, or the price of one the service should hold room for.</param>
     /// <returns><see langword="true"/> when a job was handed over.</returns>
-    internal bool TryTakePackedLanding(int uploadBytes, SdfGpuWorkAllowance allowance, SdfGpuWork wake, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out object? job, out double estimatedSeconds) {
+    internal bool TryTakePackedLanding(int uploadBytes, SdfGpuWorkAllowance allowance, SdfGpuWork wake, JobPool? jobs, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out object? job, out double estimatedSeconds) {
         lock (m_gate) {
             job = null;
             estimatedSeconds = 0d;
             if (m_disposed) { return false; }
+            LandPacks();
             if (m_landingPacking is { } packing) {
-                if (!packing.Pack!.IsCompleted || (m_freeLandingSlots.Count == 0)) { return false; }
+                if (!packing.Settled) { return false; }
+                // A pack the pool dropped (cancelled as it settles) lands nothing, and its meshes' words are taken again.
+                if (packing.Dropped && !packing.Packed) {
+                    m_landingPacking = null;
+                    ReleasePackClaims(job: packing);
+                    AbandonLandingJob(job: packing);
+                    ReturnLandingBuffer(buffer: packing.Buffer, used: false);
+                    return false;
+                }
+                if (m_freeLandingSlots.Count == 0) { return false; }
 
                 var bytes = (((long)packing.Words) * sizeof(uint));
                 var price = SdfGpuWork.UploadSecondsOf(bytes: bytes);
@@ -390,26 +404,27 @@ public sealed partial class SdfMeshRegionStore {
                 ReleasePackClaims(job: packing);
                 // A packer that faulted outside a mesh's words (the packed buffer's write) lands nothing, and its meshes'
                 // words are taken again; the fault reaches the service, whose residency renews its tables.
-                if (packing.Pack.Exception is { } fault) {
+                if (packing.PackFault is { } fault) {
                     AbandonLandingJob(job: packing);
                     ReturnLandingBuffer(buffer: packing.Buffer, used: false);
-                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(source: fault.GetBaseException());
+                    fault.Throw();
                 }
                 if (packing.Failures is { } failures) { SetAside(failures: failures); }
                 packing.Slot = m_freeLandingSlots.Pop();
                 job = packing;
                 estimatedSeconds = price;
-                StartPackingLanding(uploadBytes: uploadBytes, wake: wake);
+                StartPackingLanding(jobs: jobs, uploadBytes: uploadBytes, wake: wake);
                 return true;
             }
-            StartPackingLanding(uploadBytes: uploadBytes, wake: wake);
+            StartPackingLanding(jobs: jobs, uploadBytes: uploadBytes, wake: wake);
             return false;
         }
     }
-    // Takes the next owed words in landing order and hands them to a worker that packs them into a host-visible buffer of
-    // the landing's own, from the meshes' own arrays. Each slice's mesh is claimed until the packing ends, so its storage
-    // stays while the worker reads it; a mesh whose storage was already released lands nothing and is taken again.
-    private void StartPackingLanding(int uploadBytes, SdfGpuWork wake) {
+    // Takes the next owed words in landing order and hands them to a job of the store's pool that packs them into a
+    // host-visible buffer of the landing's own, from the meshes' own arrays. Each slice's mesh is claimed until the packing
+    // ends, so its storage stays while the pack reads it; a mesh whose storage was already released lands nothing and is
+    // taken again.
+    private void StartPackingLanding(int uploadBytes, SdfGpuWork wake, JobPool? jobs) {
         if ((m_landingPacking is not null) || m_disposed) { return; }
         if (!TryTakeLanding(job: out var job, uploadBytes: uploadBytes)) {
             // A landing with nothing owed keeps no packed buffer: the region holds no word it could land.
@@ -438,9 +453,9 @@ public sealed partial class SdfMeshRegionStore {
         job.Packer = m_landingPacker;
         job.Wake = wake;
         m_landingPacking = job;
-        job.Pack = Task.Run(action: job.PackWords);
+        SubmitPack(job: job, jobs: jobs);
     }
-    // Lets go of the claims a packing job held on its meshes, once the worker has finished.
+    // Lets go of the claims a packing job held on its meshes, once its pack has settled or been stopped.
     private static void ReleasePackClaims(LandingJob job) {
         foreach (var mesh in job.Claimed) { mesh.Release(cached: false); }
         job.Claimed.Clear();
@@ -452,9 +467,9 @@ public sealed partial class SdfMeshRegionStore {
     private readonly MeshWords m_landingPacker = new();
     private LandingJob? m_landingPacking;
 
-    /// <summary>Gets whether the next landing's words are being packed on a worker: until the packing ends no service takes
-    /// it, so a frame that pumps the background work meanwhile lands nothing.</summary>
-    internal bool LandingPacks { get { lock (m_gate) { return (m_landingPacking?.Pack is { IsCompleted: false }); } } }
+    /// <summary>Gets whether the next landing's words are being packed on the pool: until the packing ends no service
+    /// takes it, so a frame that pumps the background work meanwhile lands nothing.</summary>
+    internal bool LandingPacks { get { lock (m_gate) { return (m_landingPacking is { IsSettled: false }); } } }
     // The most free packed buffers the landing keeps between jobs.
     private const int LandingFreeBuffers = 2;
 
@@ -489,11 +504,12 @@ public sealed partial class SdfMeshRegionStore {
         }
         m_landingFree.Push(item: buffer);
     }
-    // Waits the worker packing a job, if any, and releases what the landing holds: called as the store goes, after the
-    // last residency's service has waited and handed back every job in flight, so no submission reads a buffer.
+    // Stops the pack of a job, if any, waiting for the unit writing it at most, and releases what the landing holds:
+    // called as the store goes, after the last residency's service has waited and handed back every job in flight, so no
+    // submission reads a buffer.
     private void DisposeLanding() {
         if (m_landingPacking is { } packing) {
-            try { packing.Pack?.Wait(); } catch (AggregateException) { }
+            packing.Stop();
             ReleasePackClaims(job: packing);
             m_landingPacking = null;
         }
@@ -557,7 +573,7 @@ public sealed partial class SdfMeshRegionStore {
             }
         }
     }
-    // Sets aside each owed mesh whose words the packing worker could not write (LandingJob.PackWords): its slice lands
+    // Sets aside each owed mesh whose words the pack could not write (LandingJob.RunUnit): its slice lands
     // nothing, no later take packs it (OwedMeshes.SetAside), and its draws stay absent as an owed mesh's do until no name
     // holds it, so one mesh's failure neither stalls the landing nor faults the residency whose service takes the job.
     // Each such mesh is named once, owed still or not, and a new failure is written whole once, its stack included.
@@ -695,13 +711,22 @@ public sealed partial class SdfMeshRegionStore {
     }
     // A landing job: its slices and words, the region slot it records into, the buffer a worker packs them into and the
     // packing, the meshes it claims while the worker reads them, which slices were packed, and the meshes whose words
-    // the worker could not write, each with its failure.
+    // the worker could not write, each with its failure. Its packing is a background job of the store's pool
+    // (SdfMeshRegionStore.Packs.cs), a few slices a unit.
     //
-    // Invariant: the worker owns the buffer, the scratch it packs through (Packer), the packed slices' flags and the
-    // failures from the start of the packing until the packing completes, and reads only the slices and the claimed
-    // meshes; the store touches the job again only once Pack has completed (TryTakePackedLanding), and the buffer is free
-    // again only once the copy that reads it has completed (CompleteLanding), or was never recorded.
-    private sealed class LandingJob(SdfMeshRegionStore store) {
+    // Invariant: the pool's units own the buffer, the scratch they pack through (Packer), the packed slices' flags and
+    // the failures from the job's submission until it settles, and read only the slices and the claimed meshes; the store
+    // touches the job again only once its pack has landed or been dropped (Settled, TryTakePackedLanding), or once it has
+    // stopped it (Stop), and the buffer is free again only once the copy that reads it has completed (CompleteLanding), or
+    // was never recorded.
+    private sealed class LandingJob(SdfMeshRegionStore store) : BackgroundJob {
+        // Taken by each unit around its writes, and by Stop, so a store that stops the pack waits for the unit writing at
+        // most, and no later unit writes.
+        private readonly Lock m_writing = new();
+        private bool m_stopped;
+        // The next slice a unit packs.
+        private int m_next;
+
         public SdfMeshRegionStore Store { get; } = store;
         public List<LandingSlice> Slices { get; } = [];
         public int Words { get; set; }
@@ -709,32 +734,63 @@ public sealed partial class SdfMeshRegionStore {
         public HashSet<SdfMesh> Claimed { get; } = new(comparer: ReferenceEqualityComparer.Instance);
         public bool[] PackedSlices { get; set; } = [];
         public IGpuStorageBuffer? Buffer { get; set; }
-        public Task? Pack { get; set; }
         public MeshWords? Packer { get; set; }
         public SdfGpuWork? Wake { get; set; }
         public List<(SdfMesh Mesh, Exception Failure)>? Failures { get; private set; }
+        // Under the store's gate: whether the pack was submitted, whether the store's drain took it as settled, and the
+        // fault it settled with.
+        public bool Submitted { get; set; }
+        public bool Packed { get; set; }
+        public System.Runtime.ExceptionServices.ExceptionDispatchInfo? PackFault { get; set; }
+        // Set by the channel's discard action once the pool dropped the pack unfinished (cancelled), every unit returned.
+        public volatile bool Dropped;
 
-        // Packs each claimed slice's words into the buffer from its source word, then wakes the work so the job is taken. A
-        // mesh whose words cannot be written is that mesh's failure, not the job's: its slice packs nothing, and the store
-        // sets the mesh aside (SetAside). A refusal of memory is the job's, as any fault writing the buffer is.
-        public void PackWords() {
+        // Whether the pack has ended, its words written or its job dropped: the store may take or release the job. Under
+        // the gate, after a drain.
+        public bool Settled => (Packed || Dropped);
+
+        // Packs the claimed slices' words into the buffer from their source words, a few slices a unit, then wakes the
+        // work so the job is taken. A mesh whose words cannot be written is that mesh's failure, not the job's: its slice
+        // packs nothing, and the store sets the mesh aside (SetAside). A refusal of memory is the job's, as any fault
+        // writing the buffer is. A pack the store stopped writes nothing more.
+        protected override JobStep RunUnit(JobUnit unit) {
+            if (!m_writing.TryEnter()) { return JobStep.Done; }
             try {
-                for (var index = 0; (index < Slices.Count); index++) {
-                    if (!PackedSlices[index]) { continue; }
-
-                    var slice = Slices[index];
-                    ReadOnlySpan<uint> words;
-
-                    try { words = Packer!.Of(mesh: slice.Mesh); } catch (Exception failure) when (failure is not (OutOfMemoryException or HostMemoryRefusedException or GpuMemoryRefusedException)) {
-                        PackedSlices[index] = false;
-                        (Failures ??= []).Add(item: (slice.Mesh, failure));
-                        continue;
-                    }
-                    Buffer!.Write<uint>(data: words.Slice(start: slice.Word, length: slice.Count), destinationOffsetBytes: (((ulong)slice.Source) * sizeof(uint)));
+                if (m_stopped) { return JobStep.Done; }
+                while (m_next < Slices.Count) {
+                    // A cancelled pack settles as dropped whatever it answers, so it writes nothing more.
+                    if (unit.CancellationRequested) { return JobStep.Done; }
+                    PackSlice(index: m_next++);
+                    if (unit.Spent && (m_next < Slices.Count)) { return JobStep.Continue; }
                 }
-            } finally {
+            } catch {
                 Wake?.Wake();
+                throw;
+            } finally {
+                m_writing.Exit();
             }
+            Wake?.Wake();
+            return JobStep.Done;
+        }
+        // Stops the pack for a store that lets go of the job unsettled: waits for the unit writing, if any, and no later
+        // unit writes, so the buffer and the claims are the store's again.
+        public void Stop() {
+            Cancel();
+            lock (m_writing) { m_stopped = true; }
+        }
+
+        private void PackSlice(int index) {
+            if (!PackedSlices[index]) { return; }
+
+            var slice = Slices[index];
+            ReadOnlySpan<uint> words;
+
+            try { words = Packer!.Of(mesh: slice.Mesh); } catch (Exception failure) when (failure is not (OutOfMemoryException or HostMemoryRefusedException or GpuMemoryRefusedException)) {
+                PackedSlices[index] = false;
+                (Failures ??= []).Add(item: (slice.Mesh, failure));
+                return;
+            }
+            Buffer!.Write<uint>(data: words.Slice(start: slice.Word, length: slice.Count), destinationOffsetBytes: (((ulong)slice.Source) * sizeof(uint)));
         }
     }
     // One mesh's placed words (SdfMeshRegion.PlacedWordsOf) from its first word, written into a scratch of its own unless
