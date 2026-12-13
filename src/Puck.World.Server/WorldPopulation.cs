@@ -335,6 +335,7 @@ public sealed partial class WorldPopulation : IWorldCarriers {
     // the next.
     private WireWriter? m_continuationWriter;
     private List<(WorldCapability, GrantSubject)>? m_viewRevokedKeys;
+    private int[] m_viewRoute = [];
 
     // The definition's kit rows: the authored rows (body construction reads a row's tuning) and their fixed-point
     // compilations (producer programs read their parameter maps), plus the resolved seat row. Assigned by CompileFixedTables from

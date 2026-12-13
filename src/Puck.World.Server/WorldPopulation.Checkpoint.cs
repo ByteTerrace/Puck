@@ -517,9 +517,15 @@ public sealed partial class WorldPopulation {
             Waypoint: entry.NavigationState.Waypoint
         );
 
-        var path = new ReadOnlyMemory<int>(array: entry.NavigationState.Path[..entry.NavigationState.PathLength].ToArray());
+        var path = entry.NavigationState.Path[..entry.NavigationState.PathLength];
 
-        image.Route = new(Path: (alias ? path : path.ToArray()));
+        if (alias) {
+            // The route's holder hands out no memory, so a view copies the path into the population's scratch.
+            path.CopyTo(destination: Puck.Abstractions.Memory.ArrayCapacity.EnsureScratch(array: ref m_viewRoute, required: path.Length));
+            image.Route = new(Path: m_viewRoute.AsMemory(length: path.Length, start: 0));
+        } else {
+            image.Route = new(Path: path.ToArray());
+        }
         // Only a parked rigid body or an asleep one compares its observation with the field, to decide whether to wake;
         // an awake body overwrites it (ParkRigidIsland, UpdateSleepEligibility) before any read. Its observation is
         // current by construction, so the image never carries a stale stamp that would tie a body's continuation to
