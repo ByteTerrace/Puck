@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using Puck.Abstractions.Collections;
 using Puck.Abstractions.Counting;
+using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
 using Puck.Maths;
 
@@ -151,96 +152,479 @@ public static class SdfMeshCollapse {
     /// <exception cref="ArgumentNullException"><paramref name="mesh"/> is <see langword="null"/>.</exception>
     /// <param name="allocator">The native allocator the collapse's lists come from, so a background bake's scratch never reaches the collector, or <see langword="null"/> to rent them.</param>
     public static SdfMesh Levels(SdfMesh mesh, bool preserveFeatures = false, IAllocationObserver? owner = null, IAllocator? allocator = null) {
+        using var levelling = BeginLevels(allocator: allocator, mesh: mesh, owner: owner, preserveFeatures: preserveFeatures);
+
+        while (!levelling.Advance(budget: WorkBudget.Unbounded)) { }
+
+        return levelling.Take();
+    }
+    /// <summary>Begins <see cref="Levels"/> as resumable work, which reads nothing until its first step: each
+    /// <see cref="Levelling.Advance"/> runs it on from where the last stopped, and once one answers <see langword="true"/>,
+    /// <see cref="Levelling.Take"/> returns <see cref="Levels"/>' mesh bit for bit, whatever budgets cut it, and
+    /// <see cref="ProcessWork"/> holds what one call of it counts.</summary>
+    /// <param name="mesh">The merged mesh.</param>
+    /// <param name="preserveFeatures">Whether coarser levels limit crease and material-edge error (<see cref="Levels"/>).</param>
+    /// <param name="owner">The workspace owner charged for the collapse's tables, or <see langword="null"/> for none.</param>
+    /// <param name="allocator">The native allocator the collapse's lists come from, or <see langword="null"/> to rent
+    /// them.</param>
+    /// <returns>The levelling, which its caller disposes.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="mesh"/> is <see langword="null"/>.</exception>
+    public static Levelling BeginLevels(SdfMesh mesh, bool preserveFeatures = false, IAllocationObserver? owner = null, IAllocator? allocator = null) {
         ArgumentNullException.ThrowIfNull(argument: mesh);
 
-        var cell = VectorFunctions.MaxComponent(value: mesh.BakeCell);
-
-        if (!mesh.HasNormals || !mesh.Members.IsEmpty || !(cell > 0f) || (mesh.TriangleCount < 4)) {
-            return mesh;
-        }
-
-        // A mesh whose features are preserved (lettering) makes only the levels a view resolving its tier takes: its
-        // strokes are what it shows, which the coarser levels' wider normal bounds would let merge.
-        var levelCount = (preserveFeatures ? ResolvedLevels : CellShares.Length);
-        var errors = new double[levelCount];
-        var cosines = new double[levelCount];
-
-        for (var level = 0; (level < levelCount); level++) {
-            errors[level] = (CellShares[level] * cell);
-            cosines[level] = Math.Cos(d: ((NormalDegrees[level] * Math.PI) / 180.0));
-        }
-
-        // A mesh large enough to stand partly near and partly far is drawn in clusters: its own triangles reordered cluster
-        // by cluster, which every clustered level keeps (Collapser.Run lists alive triangles in their order).
-        using var scope = new RentedScope(allocator: allocator, owner: owner);
-        var clusterCount = 0;
-        OwnedBuffer<int>? order = null;
-        var clusterOf = (preserveFeatures ? null : Partition(clusters: out clusterCount, mesh: mesh, order: out order, scope: scope));
-
-        if ((clusterOf is not null) && (order is not null)) { mesh = Reordered(mesh: mesh, order: order.GetSpan()); }
-
-        var collapser = new Collapser(clusterOf: clusterOf, cosines: cosines, errors: errors, mesh: mesh, preserveFeatures: preserveFeatures, scope: scope);
-
-        try {
-            return Collapsed(clusterCount: clusterCount, clusterOf: clusterOf, collapser: collapser, levelCount: levelCount, mesh: mesh, preserveFeatures: preserveFeatures);
-        } finally {
-            collapser.Release();
-        }
+        return new Levelling(allocator: allocator, mesh: mesh, owner: owner, preserveFeatures: preserveFeatures);
     }
 
+    /// <summary>
+    /// A mesh's levelling (<see cref="Levels"/>) run in steps (<see cref="IResumableWork"/>). Its cursor, its tables
+    /// (native, in its own workspace), its collapser and its partial levels are its own between steps, which never overlap
+    /// and may run on different threads; it holds the planes it reads from the step that first reads them to its last. It
+    /// resumes between its phases and inside each loop over the mesh's vertices, corners, triangles, samples, places, a
+    /// pass's candidates and woken places, and the feature walk's heap; a pass's candidate order is sorted in steps (a
+    /// total order, so the order a step leaves is the whole sort's). An exception a step throws is the one
+    /// <see cref="Levels"/> throws, and the levelling is then only disposed.
+    /// </summary>
+    public sealed class Levelling : IResumableWork, IDisposable {
+        // The levelling's phases, in order: the checks and the workspace; the clusters' centroids, splits and numbering;
+        // the triangles reordered cluster by cluster and the positions and normals copied; the collapser's setup; each
+        // cluster's triangles counted; each level's run, the seams released before the first level drawn whole; and the
+        // levelled mesh's positions, normals and made vertices copied.
+        private enum Phase : byte { Start, Centroids, Splits, Clustered, Reordered, ReorderedPositions, ReorderedNormals, Setup, Counted, Released, Run, Positions, Normals, Made, Ended }
 
-    // Runs a collapser's levels and returns the mesh that carries those it kept: the mesh itself when none is kept.
-    private static SdfMesh Collapsed(Collapser collapser, int clusterCount, OwnedBuffer<int>? clusterOf, int levelCount, SdfMesh mesh, bool preserveFeatures) {
-        if (preserveFeatures && !collapser.HasFeatures) { return mesh; }
-        var levels = new List<SdfMeshLevel>(capacity: CellShares.Length);
-        var kept = mesh.TriangleCount;
-        var runs = new List<int>();
+        private readonly SdfMesh m_input;
+        private readonly bool m_preserveFeatures;
+        private readonly IAllocationObserver? m_owner;
+        private readonly IAllocator? m_allocator;
+        private Phase m_phase;
+        private int m_cursor;
+        private bool m_stepping;
+        private bool m_disposed;
+        private RentedScope? m_scope;
+        // The meshes whose needs the levelling holds across its steps (SdfMesh.Held lives one call): the input while its
+        // triangles are clustered and reordered, and the mesh levelled from the collapser's setup to the levelled mesh's
+        // copy; and the planes of the one read now, the input's and then the levelled mesh's.
+        private SdfMesh? m_heldInput;
+        private SdfMesh? m_heldMesh;
+        private ReadOnlyMemory<Vector3> m_positions;
+        private ReadOnlyMemory<Vector3> m_normals;
+        private ReadOnlyMemory<uint> m_indices;
+        private ReadOnlyMemory<uint> m_materials;
+        // The mesh levelled (the input, or its triangles reordered cluster by cluster), the levels it may make, and each
+        // one's distance budget and least normal cosine.
+        private SdfMesh m_mesh;
+        private int m_levelCount;
+        private double[] m_errors = [];
+        private double[] m_cosines = [];
+        // The clusters' partition: each triangle's centroid, the triangles cluster by cluster, a split's keys, places and
+        // halves, each cluster's start in the order, the clusters and the one a numbered triangle is in, and each reordered
+        // triangle's cluster.
+        private OwnedBuffer<Vector3> m_centroids = null!;
+        private OwnedBuffer<int> m_order = null!;
+        private OwnedBuffer<float> m_keys = null!;
+        private OwnedBuffer<int> m_places = null!;
+        private OwnedBuffer<int> m_split = null!;
+        private OwnedBuffer<int> m_starts = null!;
+        private int m_clusterCount;
+        private int m_cluster;
+        private OwnedBuffer<int>? m_clusterOf;
+        // The reordered mesh's planes.
+        private Memory<uint> m_reordered;
+        private Memory<uint> m_reorderedMaterials;
+        private Memory<Vector3> m_reorderedPositions;
+        private Memory<Vector3> m_reorderedNormals;
+        // The collapse: its collapser, the levels it kept, each clustered level's cluster runs, the triangles of the level
+        // before, the level under way and the passes run before it.
+        private Collapser? m_collapser;
+        private List<SdfMeshLevel> m_levels = [];
+        private List<int> m_runs = [];
+        private int m_kept;
+        private int m_level;
+        private int m_passed;
+        // The levelled mesh: its clusters, its positions and normals with the made vertices past its own, and the mesh.
+        private SdfMeshClusters? m_clusters;
+        private Memory<Vector3> m_levelledPositions;
+        private Memory<Vector3> m_levelledNormals;
+        private SdfMesh? m_levelled;
 
-        if (clusterOf is not null) { collapser.CountClusters(into: runs); }
-        for (var level = 0; (level < levelCount); level++) {
+        internal Levelling(SdfMesh mesh, bool preserveFeatures, IAllocationObserver? owner, IAllocator? allocator) {
+            m_input = mesh;
+            m_mesh = mesh;
+            m_preserveFeatures = preserveFeatures;
+            m_owner = owner;
+            m_allocator = allocator;
+        }
+
+        /// <inheritdoc/>
+        /// <exception cref="ObjectDisposedException">The levelling was disposed before it ended.</exception>
+        /// <exception cref="InvalidOperationException">An earlier step threw.</exception>
+        public bool Advance(WorkBudget budget) {
+            if (m_levelled is not null) { return true; }
+            ObjectDisposedException.ThrowIf(condition: m_disposed, instance: this);
+            if (m_stepping) { throw new InvalidOperationException(message: "A step of the levelling threw, so it can only be disposed."); }
+            // Stands while the step runs, and so after a step that throws.
+            m_stepping = true;
+            while (m_phase != Phase.Ended) {
+                if (!Step(budget: budget)) { break; }
+                if ((m_phase != Phase.Ended) && budget.Spent) { break; }
+            }
+            m_stepping = false;
+
+            return (m_phase == Phase.Ended);
+        }
+        /// <summary>Returns the levelled mesh, once <see cref="Advance"/> has answered <see langword="true"/>: what
+        /// <see cref="Levels"/> returns, which disposing the levelling leaves as it is.</summary>
+        /// <returns>The levelled mesh.</returns>
+        /// <exception cref="InvalidOperationException">The levelling has not ended.</exception>
+        public SdfMesh Take() => (m_levelled ?? throw new InvalidOperationException(message: "The levelling has not ended."));
+        /// <summary>Releases the levelling's workspace, its collapser and its holds on the planes; the levelled mesh, once
+        /// taken, lives on.</summary>
+        public void Dispose() {
+            m_disposed = true;
+            Release();
+        }
+
+        // Runs the phase under way until it ends and the next is entered (true), or stops at one of its resume points.
+        private bool Step(WorkBudget budget) => m_phase switch {
+            Phase.Start => Start(),
+            Phase.Centroids => Centroids(budget: budget),
+            Phase.Splits => Splits(budget: budget),
+            Phase.Clustered => Clustered(budget: budget),
+            Phase.Reordered => Reordered(budget: budget),
+            Phase.ReorderedPositions => ReorderedPositions(budget: budget),
+            Phase.ReorderedNormals => ReorderedNormals(budget: budget),
+            Phase.Setup => Setup(budget: budget),
+            Phase.Counted => (m_collapser!.CountClusters(budget: budget) && NextLevel()),
+            Phase.Released => (m_collapser!.ReleaseSeams(budget: budget) && BeginRun()),
+            Phase.Run => Run(budget: budget),
+            Phase.Positions => Positions(budget: budget),
+            Phase.Normals => Normals(budget: budget),
+            Phase.Made => Made(budget: budget),
+            _ => true,
+        };
+        // Enters a phase at the start of its loop.
+        private bool Enter(Phase phase) {
+            m_phase = phase;
+            m_cursor = 0;
+
+            return true;
+        }
+        // Ends the levelling with its mesh, releasing its workspace.
+        private bool End(SdfMesh levelled) {
+            m_levelled = levelled;
+            Release();
+
+            return Enter(phase: Phase.Ended);
+        }
+        private void Release() {
+            if (m_collapser is { } collapser) {
+                m_collapser = null;
+                collapser.Release();
+            }
+            if (m_heldInput is { } input) {
+                m_heldInput = null;
+                input.Unneed();
+            }
+            if (m_heldMesh is { } mesh) {
+                m_heldMesh = null;
+                mesh.Unneed();
+            }
+            m_scope?.Dispose();
+            m_scope = null;
+        }
+
+        private bool Start() {
+            var mesh = m_input;
+            var cell = VectorFunctions.MaxComponent(value: mesh.BakeCell);
+
+            if (!mesh.HasNormals || !mesh.Members.IsEmpty || !(cell > 0f) || (mesh.TriangleCount < 4)) { return End(levelled: mesh); }
+
+            // A mesh whose features are preserved (lettering) makes only the levels a view resolving its tier takes: its
+            // strokes are what it shows, which the coarser levels' wider normal bounds would let merge.
+            m_levelCount = (m_preserveFeatures ? ResolvedLevels : CellShares.Length);
+            m_errors = new double[m_levelCount];
+            m_cosines = new double[m_levelCount];
+            for (var level = 0; (level < m_levelCount); level++) {
+                m_errors[level] = (CellShares[level] * cell);
+                m_cosines[level] = Math.Cos(d: ((NormalDegrees[level] * Math.PI) / 180.0));
+            }
+            m_scope = new RentedScope(allocator: m_allocator, owner: m_owner);
+
+            // A mesh large enough to stand partly near and partly far is drawn in clusters: its own triangles reordered
+            // cluster by cluster, which every clustered level keeps (Collapser.Run lists alive triangles in their order).
+            // Its triangles are split at the median of their centroids along the longest extent of the largest cluster,
+            // again and again, while that cluster holds at least twice ClusterTriangles and is longer than ClusterSide; a
+            // mesh shorter than ClusterExtent or too small to split is levelled whole, as is one whose features are kept.
+            if (m_preserveFeatures || (VectorFunctions.MaxComponent(value: (mesh.PositionHigh - mesh.PositionLow)) < ClusterExtent) || (mesh.TriangleCount < (2 * ClusterTriangles))) { return Collapse(); }
+
+            // The partition reads the input's planes under a need held past this step, until Release.
+            var held = mesh.Hold();
+            var triangles = mesh.TriangleCount;
+
+            m_heldInput = mesh;
+            (m_positions, m_normals, m_indices, m_materials) = (held.Positions, held.Normals, held.Indices, held.TriangleMaterials);
+            m_centroids = m_scope.Buffer<Vector3>(length: triangles);
+            m_order = m_scope.Buffer<int>(length: triangles);
+            m_keys = m_scope.Buffer<float>(length: triangles);
+            m_places = m_scope.Buffer<int>(length: triangles);
+            m_split = m_scope.Buffer<int>(length: triangles);
+
+            return Enter(phase: Phase.Centroids);
+        }
+        private bool Centroids(WorkBudget budget) {
+            var positions = m_positions.Span;
+            var indices = m_indices.Span;
+            var triangles = m_input.TriangleCount;
+            var done = 0;
+
+            while (m_cursor < triangles) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var triangle = m_cursor++;
+
+                m_centroids[triangle] = (((positions[((int)indices[(3 * triangle)])] + positions[((int)indices[((3 * triangle) + 1)])]) + positions[((int)indices[((3 * triangle) + 2)])]) / 3f);
+                m_order[triangle] = triangle;
+            }
+            // Each cluster a run of the order between consecutive starts, split in place.
+            m_starts = m_scope!.Buffer<int>(length: (SdfMeshClusters.MostClusters + 1));
+            m_starts[0] = 0;
+            m_starts[1] = triangles;
+            m_clusterCount = 1;
+
+            return Enter(phase: Phase.Splits);
+        }
+        // One split a step of the loop: each is whole, since its sort orders keys that may tie (two centroids at one
+        // coordinate), whose order a sort cut into steps could change.
+        private bool Splits(WorkBudget budget) {
+            var done = 0;
+
+            while (m_clusterCount < SdfMeshClusters.MostClusters) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: 1)) { return false; }
+                if (!SplitLargest()) { break; }
+            }
+            if (m_clusterCount < 2) { return Collapse(); }
+            m_clusterOf = m_scope!.Buffer<int>(length: m_input.TriangleCount);
+            m_cluster = 0;
+
+            return Enter(phase: Phase.Clustered);
+        }
+        // Splits the largest cluster that holds at least twice ClusterTriangles and is longer than ClusterSide, at the median
+        // of its triangles' centroids along its longest extent; false, splitting none, where no cluster may split.
+        private bool SplitLargest() {
+            var triangles = m_input.TriangleCount;
+            var centroids = m_centroids.GetSpan()[..triangles];
+            var sorted = m_order.GetSpan()[..triangles];
+            var keys = m_keys.GetSpan();
+            var places = m_places.GetSpan();
+            var split = m_split.GetSpan();
+            var starts = m_starts.GetSpan();
+            var count = m_clusterCount;
+            var largest = -1;
+            var axis = 0;
+
+            for (var cluster = 0; (cluster < count); cluster++) {
+                var holds = (starts[(cluster + 1)] - starts[cluster]);
+
+                if ((holds < (2 * ClusterTriangles)) || ((largest >= 0) && (holds <= (starts[(largest + 1)] - starts[largest])))) { continue; }
+                var low = new Vector3(value: float.PositiveInfinity);
+                var high = new Vector3(value: float.NegativeInfinity);
+
+                for (var at = starts[cluster]; (at < starts[(cluster + 1)]); at++) {
+                    low = Vector3.Min(value1: low, value2: centroids[sorted[at]]);
+                    high = Vector3.Max(value1: high, value2: centroids[sorted[at]]);
+                }
+                var size = (high - low);
+                var longest = VectorFunctions.MaxComponent(value: size);
+
+                if (longest < ClusterSide) { continue; }
+                largest = cluster;
+                axis = ((size.X == longest) ? 0 : ((size.Y == longest) ? 1 : 2));
+            }
+            if (largest < 0) { return false; }
+
+            var start = starts[largest];
+            var length = (starts[(largest + 1)] - start);
+            var run = sorted.Slice(start: start, length: length);
+
+            // The median by the axis (the sort draws on no randomness, so a run splits the same way every time); each half
+            // then keeps its triangles in their own order.
+            for (var at = 0; (at < length); at++) {
+                keys[at] = centroids[run[at]][axis];
+                places[at] = at;
+            }
+            keys[..length].Sort(items: places[..length]);
+            var middle = (length / 2);
+
+            places[..middle].Sort();
+            places[middle..length].Sort();
+            for (var at = 0; (at < length); at++) { split[at] = run[places[at]]; }
+            split[..length].CopyTo(destination: run);
+            for (var after = (count + 1); (after > (largest + 1)); after--) { starts[after] = starts[(after - 1)]; }
+            starts[(largest + 1)] = (start + middle);
+            m_clusterCount = (count + 1);
+
+            return true;
+        }
+        // Names each triangle of the order its cluster.
+        private bool Clustered(WorkBudget budget) {
+            var clusterOf = m_clusterOf!;
+            var triangles = m_input.TriangleCount;
+            var done = 0;
+
+            while (m_cursor < triangles) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var at = m_cursor++;
+
+                while (at >= m_starts[(m_cluster + 1)]) { m_cluster++; }
+                clusterOf[at] = m_cluster;
+            }
+            m_reordered = RentedScope.Allocate<uint>(m_input.Products, m_indices.Length);
+            m_reorderedMaterials = RentedScope.Allocate<uint>(m_input.Products, m_materials.Length);
+
+            return Enter(phase: Phase.Reordered);
+        }
+        // The mesh with its own triangles (indices and triangle materials) in the clusters' order, every other plane as it
+        // was: the triangles reordered, then the positions and normals copied.
+        private bool Reordered(WorkBudget budget) {
+            var order = m_order.GetSpan();
+            var indices = m_indices.Span;
+            var materials = m_materials.Span;
+            var reordered = m_reordered.Span;
+            var reorderedMaterials = m_reorderedMaterials.Span;
+            var done = 0;
+
+            while (m_cursor < order.Length) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var at = m_cursor++;
+                var triangle = order[at];
+
+                indices.Slice(start: (3 * triangle), length: 3).CopyTo(destination: reordered[(3 * at)..]);
+                if (!materials.IsEmpty) { reorderedMaterials[at] = materials[triangle]; }
+            }
+            m_reorderedPositions = RentedScope.Allocate<Vector3>(m_input.Products, m_positions.Length);
+
+            return Enter(phase: Phase.ReorderedPositions);
+        }
+        private bool ReorderedPositions(WorkBudget budget) {
+            if (!SdfMeshSteps.Copy(budget: budget, copied: ref m_cursor, destination: m_reorderedPositions.Span, source: m_positions.Span)) { return false; }
+            m_reorderedNormals = RentedScope.Allocate<Vector3>(m_input.Products, m_normals.Length);
+
+            return Enter(phase: Phase.ReorderedNormals);
+        }
+        private bool ReorderedNormals(WorkBudget budget) {
+            if (!SdfMeshSteps.Copy(budget: budget, copied: ref m_cursor, destination: m_reorderedNormals.Span, source: m_normals.Span)) { return false; }
+            m_mesh = new SdfMesh(positions: m_reorderedPositions, indices: m_reordered, normals: m_reorderedNormals, triangleMaterials: m_reorderedMaterials) {
+                Products = m_input.Products,
+                BakeCell = m_input.BakeCell,
+                BakedSites = m_input.BakedSites,
+                Encloses = m_input.Encloses,
+            };
+
+            return Collapse();
+        }
+        // Starts the collapser on the mesh levelled, whose planes it and the levelled mesh's copy read under a need held
+        // past this step, until Release.
+        private bool Collapse() {
+            var held = m_mesh.Hold();
+
+            m_heldMesh = m_mesh;
+            (m_positions, m_normals, m_indices, m_materials) = (held.Positions, held.Normals, held.Indices, held.TriangleMaterials);
+            m_collapser = new Collapser(clusterOf: m_clusterOf, cosines: m_cosines, errors: m_errors, held: in held, preserveFeatures: m_preserveFeatures, scope: m_scope!);
+
+            return Enter(phase: Phase.Setup);
+        }
+        private bool Setup(WorkBudget budget) {
+            var collapser = m_collapser!;
+
+            if (!collapser.Setup(budget: budget)) { return false; }
+            if (m_preserveFeatures && !collapser.HasFeatures) { return End(levelled: m_mesh); }
+            m_levels = new List<SdfMeshLevel>(capacity: CellShares.Length);
+            m_kept = m_mesh.TriangleCount;
+            m_runs = [];
+            m_level = -1;
+            if (m_clusterOf is null) { return NextLevel(); }
+            collapser.BeginCount(into: m_runs);
+
+            return Enter(phase: Phase.Counted);
+        }
+        // Starts the next level's run, past the clustered runs releasing the seams first; past the last level, ends them.
+        private bool NextLevel() {
+            m_level++;
+            if (m_level >= m_levelCount) { return Ending(); }
             // Past the clustered runs the seams the clusters share move too: those levels are drawn whole.
-            if ((clusterOf is not null) && (level == ClusteredRuns)) { collapser.ReleaseSeams(); }
+            if ((m_clusterOf is not null) && (m_level == ClusteredRuns)) {
+                m_collapser!.BeginRelease();
 
-            var passed = collapser.PassesRun;
-            var made = collapser.Run(kept: kept, level: level);
+                return Enter(phase: Phase.Released);
+            }
+
+            return BeginRun();
+        }
+        private bool BeginRun() {
+            var collapser = m_collapser!;
+
+            m_passed = collapser.PassesRun;
+            collapser.BeginRun(kept: m_kept, level: m_level);
+
+            return Enter(phase: Phase.Run);
+        }
+        private bool Run(WorkBudget budget) {
+            var collapser = m_collapser!;
+
+            if (!collapser.Run(budget: budget)) { return false; }
+
+            var made = collapser.Made;
 
             ProcessWork.Count(kind: Runs);
             if (made is null) {
-                ProcessWork.Add(amount: (collapser.PassesRun - passed), kind: DroppedPasses);
-                continue;
+                ProcessWork.Add(amount: (collapser.PassesRun - m_passed), kind: DroppedPasses);
+
+                return NextLevel();
             }
             ProcessWork.Count(kind: Kept);
-
             // A sample later tracked to a nearer triangle can measure a coarser level nearer than a finer one; each bound
             // holds, and the larger holds for both.
-            levels.Add(item: ((levels.Count == 0) ? made : (made with { Error = MathF.Max(x: made.Error, y: levels[^1].Error) })));
-            kept = made.TriangleCount;
-            if ((clusterOf is not null) && (level < ClusteredRuns)) { collapser.CountClusters(into: runs); }
+            m_levels.Add(item: ((m_levels.Count == 0) ? made : (made with { Error = MathF.Max(x: made.Error, y: m_levels[^1].Error) })));
+            m_kept = made.TriangleCount;
+            if ((m_clusterOf is null) || (m_level >= ClusteredRuns)) { return NextLevel(); }
+            collapser.BeginCount(into: m_runs);
+
+            return Enter(phase: Phase.Counted);
         }
+        // Ends the levels: the mesh itself when none is kept, the mesh with its levels when they made no vertex, else the
+        // levelled mesh's planes.
+        private bool Ending() {
+            var collapser = m_collapser!;
 
-        collapser.CountSamples();
-        if (levels.Count == 0) { return mesh; }
+            collapser.CountSamples();
+            if (m_levels.Count == 0) { return End(levelled: m_mesh); }
+            m_clusters = ((m_clusterOf is null) ? null : collapser.Clusters(clusters: m_clusterCount, runs: m_runs));
+            if (collapser.MadeVertices == 0) { return End(levelled: (m_mesh with { Clusters = m_clusters, Levels = m_levels })); }
+            // Every made vertex is kept, whichever levels name it, past the mesh's own vertices, which alone its own
+            // triangles name.
+            m_levelledPositions = RentedScope.Allocate<Vector3>(m_mesh.Products, m_mesh.VertexCount + collapser.MadeVertices);
+            m_levelledNormals = RentedScope.Allocate<Vector3>(m_mesh.Products, m_levelledPositions.Length);
 
-        var clusters = ((clusterOf is null) ? null : collapser.Clusters(clusters: clusterCount, runs: runs));
+            return Enter(phase: Phase.Positions);
+        }
+        private bool Positions(WorkBudget budget) =>
+            (SdfMeshSteps.Copy(budget: budget, copied: ref m_cursor, destination: m_levelledPositions.Span, source: m_positions.Span) && Enter(phase: Phase.Normals));
+        private bool Normals(WorkBudget budget) =>
+            (SdfMeshSteps.Copy(budget: budget, copied: ref m_cursor, destination: m_levelledNormals.Span, source: m_normals.Span) && Enter(phase: Phase.Made));
+        private bool Made(WorkBudget budget) {
+            var vertices = m_mesh.VertexCount;
 
-        if (collapser.MadeVertices == 0) { return (mesh with { Clusters = clusters, Levels = levels }); }
+            if (!m_collapser!.WriteMade(budget: budget, normals: m_levelledNormals.Span[vertices..], positions: m_levelledPositions.Span[vertices..], written: ref m_cursor)) { return false; }
 
-        // Every made vertex is kept, whichever levels name it, past the mesh's own vertices, which alone its own triangles name.
-        using var held = mesh.Hold();
-        var positions = RentedScope.Allocate<Vector3>(mesh.Products, mesh.VertexCount + collapser.MadeVertices);
-        var normals = RentedScope.Allocate<Vector3>(mesh.Products, positions.Length);
-
-        held.Positions.Span.CopyTo(destination: positions.Span);
-        held.Normals.Span.CopyTo(destination: normals.Span);
-        collapser.WriteMade(positions: positions.Span[mesh.VertexCount..], normals: normals.Span[mesh.VertexCount..]);
-
-        return new SdfMesh(positions: positions, indices: Carried(mesh: mesh, plane: held.Indices), normals: normals, triangleMaterials: Carried(mesh: mesh, plane: held.TriangleMaterials)) {
-            Products = mesh.Products,
-            BakeCell = mesh.BakeCell,
-            Clusters = clusters,
-            Encloses = mesh.Encloses,
-            Levels = levels,
-        };
+            return End(levelled: new SdfMesh(positions: m_levelledPositions, indices: Carried(mesh: m_mesh, plane: m_indices), normals: m_levelledNormals, triangleMaterials: Carried(mesh: m_mesh, plane: m_materials)) {
+                Products = m_mesh.Products,
+                BakeCell = m_mesh.BakeCell,
+                Clusters = m_clusters,
+                Encloses = m_mesh.Encloses,
+                Levels = m_levels,
+            });
+        }
     }
 
     // A plane of the mesh the levelled mesh carries unchanged: the mesh's own array, shared, when nothing lets it go (an
@@ -264,117 +648,6 @@ public static class SdfMeshCollapse {
     /// <summary>The shortest a cluster's longest extent is split at, in object units.</summary>
     public const float ClusterSide = 1.5f;
 
-    // A mesh's clusters: its triangles split at the median of their centroids along the longest extent of the largest
-    // cluster, again and again, while that cluster holds at least twice ClusterTriangles and is longer than ClusterSide;
-    // null for a mesh shorter than ClusterExtent or too small to split. order lists the triangles cluster by cluster, each
-    // cluster's in their own order, and the result names each reordered triangle's cluster.
-    private static OwnedBuffer<int>? Partition(SdfMesh mesh, RentedScope scope, out int clusters, out OwnedBuffer<int>? order) {
-        clusters = 0;
-        order = null;
-
-        if ((VectorFunctions.MaxComponent(value: (mesh.PositionHigh - mesh.PositionLow)) < ClusterExtent) || (mesh.TriangleCount < (2 * ClusterTriangles))) { return null; }
-        using var held = mesh.Hold();
-        var positions = held.Positions.Span;
-        var indices = held.Indices.Span;
-        var triangles = mesh.TriangleCount;
-        var centroids = scope.Buffer<Vector3>(length: triangles).GetSpan()[..triangles];
-        var sortedBuffer = scope.Buffer<int>(length: triangles);
-        var sorted = sortedBuffer.GetSpan()[..triangles];
-        var keys = scope.Buffer<float>(length: triangles).GetSpan();
-        var places = scope.Buffer<int>(length: triangles).GetSpan();
-        var split = scope.Buffer<int>(length: triangles).GetSpan();
-
-        for (var triangle = 0; (triangle < triangles); triangle++) {
-            centroids[triangle] = (((positions[((int)indices[(3 * triangle)])] + positions[((int)indices[((3 * triangle) + 1)])]) + positions[((int)indices[((3 * triangle) + 2)])]) / 3f);
-            sorted[triangle] = triangle;
-        }
-
-        // Each cluster a run of `sorted` between consecutive starts, split in place.
-        Span<int> starts = stackalloc int[(SdfMeshClusters.MostClusters + 1)];
-        var count = 1;
-
-        starts[0] = 0;
-        starts[1] = triangles;
-        while (count < SdfMeshClusters.MostClusters) {
-            var largest = -1;
-            var axis = 0;
-
-            for (var cluster = 0; (cluster < count); cluster++) {
-                var holds = (starts[(cluster + 1)] - starts[cluster]);
-
-                if ((holds < (2 * ClusterTriangles)) || ((largest >= 0) && (holds <= (starts[(largest + 1)] - starts[largest])))) { continue; }
-                var low = new Vector3(value: float.PositiveInfinity);
-                var high = new Vector3(value: float.NegativeInfinity);
-
-                for (var at = starts[cluster]; (at < starts[(cluster + 1)]); at++) {
-                    low = Vector3.Min(value1: low, value2: centroids[sorted[at]]);
-                    high = Vector3.Max(value1: high, value2: centroids[sorted[at]]);
-                }
-                var size = (high - low);
-                var longest = VectorFunctions.MaxComponent(value: size);
-
-                if (longest < ClusterSide) { continue; }
-                largest = cluster;
-                axis = ((size.X == longest) ? 0 : ((size.Y == longest) ? 1 : 2));
-            }
-            if (largest < 0) { break; }
-
-            var start = starts[largest];
-            var length = (starts[(largest + 1)] - start);
-            var run = sorted.Slice(start: start, length: length);
-
-            // The median by the axis (the sort draws on no randomness, so a run splits the same way every time); each half
-            // then keeps its triangles in their own order.
-            for (var at = 0; (at < length); at++) {
-                keys[at] = centroids[run[at]][axis];
-                places[at] = at;
-            }
-            keys[..length].Sort(items: places[..length]);
-            var middle = (length / 2);
-
-            places[..middle].Sort();
-            places[middle..length].Sort();
-            for (var at = 0; (at < length); at++) { split[at] = run[places[at]]; }
-            split[..length].CopyTo(destination: run);
-            for (var after = (count + 1); (after > (largest + 1)); after--) { starts[after] = starts[(after - 1)]; }
-            starts[(largest + 1)] = (start + middle);
-            count++;
-        }
-        if (count < 2) { return null; }
-
-        clusters = count;
-        order = sortedBuffer;
-        var clusterOf = scope.Buffer<int>(length: triangles);
-        var clusterSpan = clusterOf.GetSpan()[..triangles];
-
-        for (var cluster = 0; (cluster < clusters); cluster++) {
-            for (var at = starts[cluster]; (at < starts[(cluster + 1)]); at++) { clusterSpan[at] = cluster; }
-        }
-        return clusterOf;
-    }
-    // A mesh with its own triangles (indices and triangle materials) in a new order, every other plane as it was.
-    private static SdfMesh Reordered(SdfMesh mesh, ReadOnlySpan<int> order) {
-        using var held = mesh.Hold();
-        var indices = held.Indices.Span;
-        var materials = held.TriangleMaterials.Span;
-        var reordered = RentedScope.Allocate<uint>(mesh.Products, indices.Length);
-        var reorderedMaterials = RentedScope.Allocate<uint>(mesh.Products, materials.Length);
-
-        for (var at = 0; (at < order.Length); at++) {
-            var triangle = order[at];
-
-            indices.Slice(start: (3 * triangle), length: 3).CopyTo(destination: reordered.Span[(3 * at)..]);
-            if (!materials.IsEmpty) { reorderedMaterials.Span[at] = materials[triangle]; }
-        }
-
-        return new SdfMesh(positions: RentedScope.Copy<Vector3>(mesh.Products, held.Positions.Span), indices: reordered, normals: RentedScope.Copy<Vector3>(mesh.Products, held.Normals.Span), triangleMaterials: reorderedMaterials) {
-            Products = mesh.Products,
-            BakeCell = mesh.BakeCell,
-            BakedSites = mesh.BakedSites,
-            Encloses = mesh.Encloses,
-        };
-    }
-
     // One mesh's collapses. A place is a position some vertices share (a crease's copies, one per face about it); a
     // collapse moves every vertex at one place onto a neighbouring place's vertices, keeping each triangle's own side of a
     // crease. Each vertex and material its triangles carry is a sample, tracked to the triangle it is measured to.
@@ -389,15 +662,15 @@ public static class SdfMeshCollapse {
 
         private readonly OwnedBuffer<int> m_placeOf;
         // Each place's position, in doubles.
-        private readonly OwnedBuffer<Point> m_point;
+        private OwnedBuffer<Point> m_point = null!;
         // The mesh's own vertices' normals; past them, each vertex a collapse made, at its place with its normal; past
         // those, the vertices the collapse being measured would make (Normal reads all three).
-        private readonly OwnedBuffer<Vector3> m_normals;
+        private OwnedBuffer<Vector3> m_normals = null!;
         private readonly int m_ownVertices;
         private readonly List<(int Place, Vector3 Normal)> m_madeVertices = [];
         private List<Vector3> m_making = null!;
         // Each own vertex's distance along the mesh to the nearest sharp turn of its surface (FeatureDistances).
-        private readonly OwnedBuffer<double> m_feature;
+        private OwnedBuffer<double> m_feature = null!;
         private readonly bool m_waivesNormals;
         // The collapse being measured: the copies on each side of its edge at the place and the neighbour, and the place's
         // other copies with the neighbour's vertices they take (Map).
@@ -411,8 +684,8 @@ public static class SdfMeshCollapse {
         private readonly OwnedBuffer<int> m_cornerPlace;
         private readonly OwnedBuffer<uint> m_materials;
         private readonly OwnedBuffer<bool> m_alive;
-        private readonly OwnedBuffer<double> m_quadrics;
-        private readonly int m_places;
+        private OwnedBuffer<double> m_quadrics = null!;
+        private int m_places;
         private readonly int m_triangles;
         private readonly bool m_carriesMaterials;
 
@@ -420,50 +693,50 @@ public static class SdfMeshCollapse {
 
         // The samples: each one's vertex, material, distance and normal cosine at the triangle it is tracked to, and the
         // next sample tracked to the same triangle.
-        private readonly OwnedBuffer<int> m_sampleVertex;
-        private readonly int m_sampleCount;
-        private readonly OwnedBuffer<uint> m_sampleMaterial;
-        private readonly OwnedBuffer<double> m_sampleDistance;
-        private readonly OwnedBuffer<int> m_sampleNext;
-        private readonly OwnedBuffer<int> m_tracked;
+        private OwnedBuffer<int> m_sampleVertex = null!;
+        private int m_sampleCount;
+        private OwnedBuffer<uint> m_sampleMaterial = null!;
+        private OwnedBuffer<double> m_sampleDistance = null!;
+        private OwnedBuffer<int> m_sampleNext = null!;
+        private OwnedBuffer<int> m_tracked = null!;
 
         // The line samples: each crease or material edge vertex and each such edge's midpoint, tracked to the edge of the
         // line it lies nearest now, keyed by the edge's places; and each one's distance there. A surface sample can sit
         // inside a triangle that fills a notch in a face's outline at no distance, so the line itself is measured.
-        private readonly OwnedBuffer<double> m_lineX;
-        private readonly OwnedBuffer<double> m_lineY;
-        private readonly OwnedBuffer<double> m_lineZ;
-        private readonly OwnedBuffer<double> m_lineDistance;
-        private readonly OwnedBuffer<int> m_lineNext;
+        private OwnedBuffer<double> m_lineX = null!;
+        private OwnedBuffer<double> m_lineY = null!;
+        private OwnedBuffer<double> m_lineZ = null!;
+        private OwnedBuffer<double> m_lineDistance = null!;
+        private OwnedBuffer<int> m_lineNext = null!;
         private readonly OwnedLongMap<(int First, int Last)> m_lines;
 
         // Each triangle's bound on how far it strays from the mesh's own surface (zero for the mesh's own triangles).
-        private readonly OwnedBuffer<double> m_stray;
+        private OwnedBuffer<double> m_stray = null!;
         // A pass's triangles about each place; the pass a collapse moved triangles onto a place (touched) or changed the
         // triangles about it (changed); what each place may do.
-        private readonly OwnedBuffer<int> m_fanStart;
-        private readonly OwnedBuffer<int> m_fan;
-        private readonly OwnedBuffer<int> m_filled;
-        private readonly OwnedBuffer<int> m_touched;
-        private readonly OwnedBuffer<int> m_changed;
+        private OwnedBuffer<int> m_fanStart = null!;
+        private OwnedBuffer<int> m_fan = null!;
+        private OwnedBuffer<int> m_filled = null!;
+        private OwnedBuffer<int> m_touched = null!;
+        private OwnedBuffer<int> m_changed = null!;
         // Rejected directed edges stay rejected until the fan the refusal read changes: the collapsing place's always, the
         // neighbour's for a link refusal, and the level's budget for a measured one. Commit stamps every old fan endpoint.
         // No cached result ever accepts a collapse.
-        private readonly OwnedBuffer<int> m_revisions;
+        private OwnedBuffer<int> m_revisions = null!;
 
         // Keyed by the directed edge (from, to) and holding the two revisions it was refused at, each packed high then low.
-        private readonly OwnedLongMap<long> m_rejected;
+        private OwnedLongMap<long> m_rejected = null!;
         // The refusals that read the neighbour's vertices (a corner's third face matched to one, CopyAt), keyed and packed
         // as m_rejected's links are: each stands while both fans stand, and only through the level that made it, since
         // the copy a face takes follows the level's normal bound. Run clears it as each level starts.
-        private readonly OwnedLongMap<long> m_copiedRejected;
+        private OwnedLongMap<long> m_copiedRejected = null!;
         // The refusals a few triangles of the place's fan decided (TriangleKeep), keyed by the directed edge: a fold reads
         // one triangle, a facing test that triangle and the collapsed edge's two. Each stands, at every level its word
         // allows, while every triangle it read keeps its stamp: Commit, the one writer of corners and of liveness,
         // restamps every triangle whose corners it moves or removes, and a restamped triangle's places are all restamped
         // too, which wakes the refused place.
-        private readonly OwnedLongMap<TriangleKeep> m_triangleRejected;
-        private readonly OwnedBuffer<int> m_triangleStamps;
+        private OwnedLongMap<TriangleKeep> m_triangleRejected = null!;
+        private OwnedBuffer<int> m_triangleStamps = null!;
         // The try under way's refusal when its triangles alone decided it (RefusedBy ByFold or ByFacing): the triangle
         // that refused, the collapsed edge's two triangles a facing refusal also read (-1 for a fold), and whether the
         // refusal may be kept by their stamps (m_triangleRejected) rather than by the place's revision.
@@ -485,26 +758,100 @@ public static class SdfMeshCollapse {
         // witness cannot raise the current triangle's bound; Next resumes it when another target needs a tighter bound.
         private Dictionary<(long Edge, uint Material), (double Distance, int Next)> m_reverseEdges = null!;
 
-        private readonly OwnedBuffer<byte> m_kind;
-        private readonly OwnedBuffer<int> m_slideTargets;
-        private readonly OwnedBuffer<int> m_slideCounts;
+        private OwnedBuffer<byte> m_kind = null!;
+        private OwnedBuffer<int> m_slideTargets = null!;
+        private OwnedBuffer<int> m_slideCounts = null!;
         private readonly double m_lineLimit;
-        private readonly OwnedBuffer<(double Cost, int Place)> m_candidateKeys;
-        private readonly OwnedBuffer<int> m_candidatePlaces;
+        // A pass's candidates, keyed by cost and place, and their sort's scratch and cursor (Listed, Ordered).
+        private OwnedBuffer<(double Cost, int Place)> m_candidateKeys = null!;
+        private OwnedBuffer<(double Cost, int Place)> m_candidateScratch = null!;
+        private SdfMeshSteppedSort<(double Cost, int Place), ItemThenIndexOrder<double>> m_candidateSort;
 
         // The quiet places (TryPlace): each one's revision and the budget its refusals stand through when it went quiet,
         // the cost a pass listed it at and the pass that left it out of its candidates; the woken places of this pass
         // still to take (Wake), cheapest first; and the candidate the pass is taking, whose key orders a woken place.
-        private readonly OwnedBuffer<bool> m_quiet;
-        private readonly OwnedBuffer<int> m_quietRevision;
-        private readonly OwnedBuffer<int> m_quietThrough;
-        private readonly OwnedBuffer<double> m_quietCost;
-        private readonly OwnedBuffer<int> m_leftOut;
-        private readonly OwnedBuffer<(double Cost, int Place)> m_woken;
+        private OwnedBuffer<bool> m_quiet = null!;
+        private OwnedBuffer<int> m_quietRevision = null!;
+        private OwnedBuffer<int> m_quietThrough = null!;
+        private OwnedBuffer<double> m_quietCost = null!;
+        private OwnedBuffer<int> m_leftOut = null!;
+        private OwnedBuffer<(double Cost, int Place)> m_woken = null!;
         private int m_wokenCount;
         private (double Cost, int Place) m_taking;
 
         private int m_pass;
+
+        // The collapser's work runs in steps (IResumableWork through SdfMeshCollapse.Levelling): its setup (Setup), each
+        // cluster count (CountClusters), the seams' release (ReleaseSeams), each level's run (Run) and the made vertices'
+        // copy (WriteMade), one at a time, each keeping its phase and its loop's cursor here; Fans keeps its own, since the
+        // setup, the release and a run each list the fans as one of their phases.
+        private SetupPhase m_setup;
+        private RunPhase m_run;
+        private int m_cursor;
+        private int m_fansStep;
+        private int m_fansAt;
+        // The planes the setup reads, under the hold its caller keeps to the setup's end, and the mesh's sites.
+        private readonly ReadOnlyMemory<Vector3> m_heldPositions;
+        private readonly ReadOnlyMemory<Vector3> m_heldNormals;
+        private readonly ReadOnlyMemory<uint> m_heldIndices;
+        private readonly ReadOnlyMemory<uint> m_heldMaterials;
+        private readonly ReadOnlyMemory<int> m_sites;
+        private readonly RentedScope m_scope;
+        // The setup's tables: the first cluster to hold each place; each vertex's first material and whether it has one,
+        // the second materials sampled, and each sample's triangle and vertex.
+        private OwnedBuffer<int> m_seamFirst = null!;
+        private OwnedBuffer<uint> m_firstMaterial = null!;
+        private OwnedBuffer<bool> m_hasMaterial = null!;
+        private HashSet<(int Vertex, uint Material)>? m_sampleOf;
+        private OwnedBuffer<int> m_sampleTriangles = null!;
+        private OwnedBuffer<int> m_sampleVertices = null!;
+        // FeatureDistances' tables and walk: its reach and sharpness, each place's nearest turn and its label, the
+        // union-find of its turn lines, each place's two sharp neighbours and how many it has, whether its copies part
+        // sharply and whether it is a corner, and the walk's heap.
+        private double m_reach;
+        private double m_sharp;
+        private OwnedBuffer<double> m_d1 = null!;
+        private OwnedBuffer<int> m_label1 = null!;
+        private OwnedBuffer<int> m_parent = null!;
+        private OwnedBuffer<int> m_n0 = null!;
+        private OwnedBuffer<int> m_n1 = null!;
+        private OwnedBuffer<int> m_sharpDegree = null!;
+        private OwnedBuffer<bool> m_splitSharp = null!;
+        private OwnedBuffer<bool> m_isCorner = null!;
+        private OwnedBuffer<(double Distance, int Place, int Label)> m_heap = null!;
+        private int m_heapCount;
+        // A cluster count's runs and where this count's start (BeginCount).
+        private List<int>? m_countInto;
+        private int m_countStart;
+        // The level run under way (BeginRun): its distance budget, least normal cosine and kept target, its pass, the
+        // alive triangles before that pass and the triangles the pass before removed; the pass's candidates listed, quiet
+        // places left out, collapses tried and taken; the level's planes and the largest distance measured; and the level
+        // made, or null for none.
+        private double m_runError;
+        private double m_runCosine;
+        private double m_runTarget;
+        private int m_runPass;
+        private int m_runBefore;
+        private int m_runRemoved;
+        private int m_listed;
+        private long m_leftQuiet;
+        private long m_passTried;
+        private int m_passTaken;
+        private Memory<uint> m_levelIndices;
+        private Memory<uint> m_levelMaterials;
+        private int m_levelAt;
+        private double m_largest;
+
+        // The setup's phases, in order: each vertex's place, each place's point, the own normals copied, each corner's
+        // vertex and place, each triangle's material and liveness, the clusters counted and the seams their triangles
+        // share, the samples listed and tracked, the fans, each place's kind and lines, each triangle's plane, and the
+        // distances to sharp turns (FeatureDistances: each place's turns, the turn lines joined, the walk seeded at the
+        // turns and along sharp edges, and walked).
+        private enum SetupPhase : byte { Places, Points, Normals, Corners, Triangles, Clusters, Seams, Samples, Tracked, Fans, Kinds, Faces, Turns, Joined, Seeded, Edges, Walked, Ended }
+        // A level run's phases, in order: a pass's start, the fans and kinds a pass after the first refreshes, the places
+        // listed and priced, their order, the candidates tried, the woken places left taken, and the level's triangles laid
+        // out and its error measured.
+        private enum RunPhase : byte { Pass, Fans, Kinds, Listed, Ordered, Tried, Woken, Laid, Measured, Ended }
 
         // Scratch every collapse reuses, a workspace the collapser takes (Workspace).
         private Workspace m_work = null!;
@@ -520,8 +867,8 @@ public static class SdfMeshCollapse {
         private List<int> m_seams = null!;
         // Sorted targets in independent runs. A commit invalidates the old source fan and
         // the old target fan: every edge whose topology or endpoint quadric changed touches one of them.
-        private readonly OwnedBuffer<(double Cost, int Place)> m_prices;
-        private readonly OwnedBuffer<(int Start, int Capacity, int Count, bool Ready)> m_priceRuns;
+        private OwnedBuffer<(double Cost, int Place)> m_prices = null!;
+        private OwnedBuffer<(int Start, int Capacity, int Count, bool Ready)> m_priceRuns = null!;
         private List<int> m_samples = null!;
         private List<(int Triangle, double Distance)> m_choices = null!;
         private List<int> m_lineNeighbours = null!;
@@ -558,7 +905,7 @@ public static class SdfMeshCollapse {
         private int[] m_fanTwin = null!;
 
         // Scratch for Kind's current fan only; every endpoint it reads is cleared before indexing that fan.
-        private readonly OwnedBuffer<(int Outgoing, int Incoming)> m_fanEdges;
+        private OwnedBuffer<(int Outgoing, int Incoming)> m_fanEdges = null!;
 
         private Candidate[] m_measured = null!;
         private OriginalTriangle[] m_previous = null!;
@@ -649,100 +996,243 @@ public static class SdfMeshCollapse {
         // Each triangle's cluster (null for a mesh drawn whole), the clusters' count and boxes, which places their
         // triangles share, and whether those places are held: every clustered run holds them, and ReleaseSeams lets go.
         private readonly OwnedBuffer<int>? m_clusterOf;
-        private readonly int m_clusters;
-        private readonly Vector3[] m_clusterLow = [];
-        private readonly Vector3[] m_clusterHigh = [];
-        private readonly OwnedBuffer<bool> m_seam;
+        private int m_clusters;
+        private Vector3[] m_clusterLow = [];
+        private Vector3[] m_clusterHigh = [];
+        private OwnedBuffer<bool> m_seam = null!;
         private bool m_seamsHeld;
 
-        // Appends each cluster's triangles the latest level draws (its own, before the first run), cluster by cluster.
-        public void CountClusters(List<int> into) {
-            var start = into.Count;
-
+        // Begins appending each cluster's triangles the latest level draws (its own, before the first run), cluster by
+        // cluster: a run of zeros, which CountClusters fills.
+        public void BeginCount(List<int> into) {
+            m_countInto = into;
+            m_countStart = into.Count;
+            m_cursor = 0;
             for (var cluster = 0; (cluster < m_clusters); cluster++) { into.Add(item: 0); }
-            for (var triangle = 0; (triangle < m_triangles); triangle++) {
-                if ((m_pass == 0) || m_alive[triangle]) { into[(start + m_clusterOf![triangle])]++; }
+        }
+        // Counts the triangles from where the last step stopped; true once every triangle is counted.
+        public bool CountClusters(WorkBudget budget) {
+            var into = m_countInto!;
+            var done = 0;
+
+            while (m_cursor < m_triangles) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var triangle = m_cursor++;
+
+                if ((m_pass == 0) || m_alive[triangle]) { into[(m_countStart + m_clusterOf![triangle])]++; }
             }
+            m_countInto = null;
+
+            return true;
         }
         // The clusters' boxes, from the mesh's own triangles, and the runs CountClusters appended.
         public SdfMeshClusters Clusters(int clusters, List<int> runs) => new(high: m_clusterHigh[..clusters], low: m_clusterLow[..clusters], triangles: [.. runs]);
-        // Lets the seams the clusters share move: the levels after are collapsed and drawn whole.
-        public void ReleaseSeams() {
+        // Begins letting the seams the clusters share move (ReleaseSeams): the levels after are collapsed and drawn whole.
+        public void BeginRelease() {
             m_seamsHeld = false;
-            Fans();
-            for (var place = 0; (place < m_places); place++) {
+            m_cursor = -1;
+        }
+        // Lists the fans again, then sorts each seam into its kind; true once every seam is sorted.
+        public bool ReleaseSeams(WorkBudget budget) {
+            if (m_cursor < 0) {
+                if (!Fans(budget: budget)) { return false; }
+                m_cursor = 0;
+            }
+
+            var done = 0;
+
+            while (m_cursor < m_places) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Medium)) { return false; }
+
+                var place = m_cursor++;
+
                 if (m_seam[place]) { m_kind[place] = KindOf(penalize: false, place: place); }
             }
+
+            return true;
         }
 
         // Every table is rented through the scope, which the caller disposes: a rented array can be longer than asked for, so
-        // each read is bounded by the place, triangle or sample count, never the array's length.
-        public Collapser(SdfMesh mesh, bool preserveFeatures, RentedScope scope, double[] errors, double[] cosines, OwnedBuffer<int>? clusterOf) {
+        // each read is bounded by the place, triangle or sample count, never the array's length. The tables the mesh's size
+        // sizes are rented here; the loops that fill them, and the tables sized by what those loops count, are the setup's
+        // phases (Setup), which read the planes of `held` while its caller keeps its need.
+        public Collapser(in SdfMesh.Held held, bool preserveFeatures, RentedScope scope, double[] errors, double[] cosines, OwnedBuffer<int>? clusterOf) {
+            var mesh = held.Mesh;
+
             Take();
+            m_scope = scope;
             m_lines = scope.LongMap<(int First, int Last)>();
             m_products = mesh.Products;
             m_errors = errors;
             m_cosines = cosines;
             m_lineLimit = (preserveFeatures ? (Math.Max(val1: mesh.BakeCell.X, val2: Math.Max(val1: mesh.BakeCell.Y, val2: mesh.BakeCell.Z)) / 8.0) : double.PositiveInfinity);
-            using var held = mesh.Hold();
-            var positions = held.Positions.Span;
-            var indices = held.Indices.Span;
-            var materials = held.TriangleMaterials.Span;
-            var normals = held.Normals.Span;
-            var vertices = positions.Length;
-            var sites = mesh.Sites();
-            m_placeOf = scope.Buffer<int>(length: vertices);
-            for (var vertex = 0; vertex < vertices; vertex++) {
-                m_placeOf[vertex] = sites.Span[vertex] == vertex ? m_places++ : m_placeOf[sites.Span[vertex]];
-            }
-            m_point = scope.Buffer<Point>(length: m_places);
-            for (var vertex = 0; (vertex < vertices); vertex++) {
-                m_point[m_placeOf[vertex]] = new Point { X = positions[vertex].X, Y = positions[vertex].Y, Z = positions[vertex].Z };
-            }
-
-            m_normals = scope.Buffer<Vector3>(length: normals.Length);
-            normals.CopyTo(destination: m_normals.GetSpan());
-            m_ownVertices = normals.Length;
+            m_heldPositions = held.Positions;
+            m_heldIndices = held.Indices;
+            m_heldMaterials = held.TriangleMaterials;
+            m_heldNormals = held.Normals;
+            m_sites = mesh.Sites();
+            m_placeOf = scope.Buffer<int>(length: m_heldPositions.Length);
+            m_ownVertices = m_heldNormals.Length;
             // Lettering's strokes are as narrow as the levels it makes, so its normals keep their bound everywhere.
             m_waivesNormals = !preserveFeatures;
-            m_carriesMaterials = !materials.IsEmpty;
+            m_carriesMaterials = !m_heldMaterials.IsEmpty;
             m_triangles = mesh.TriangleCount;
             m_corners = scope.Buffer<int>(length: (3 * m_triangles));
             m_cornerPlace = scope.Buffer<int>(length: (3 * m_triangles));
             m_materials = scope.Buffer<uint>(length: m_triangles);
             m_alive = scope.Buffer<bool>(length: m_triangles);
-            for (var corner = 0; (corner < (3 * m_triangles)); corner++) {
+            m_clusterOf = clusterOf;
+        }
+
+        // Sets the collapser up from where the last step stopped: between its phases and inside each one's loop over the
+        // mesh's vertices, corners, triangles, samples or places, and the feature walk's heap. True once it is set up.
+        public bool Setup(WorkBudget budget) {
+            while (m_setup != SetupPhase.Ended) {
+                if (!SetupStep(budget: budget)) { return false; }
+                if ((m_setup != SetupPhase.Ended) && budget.Spent) { return false; }
+            }
+
+            return true;
+        }
+        // Runs the setup phase under way until it ends and the next is entered (true), or stops at one of its resume points.
+        private bool SetupStep(WorkBudget budget) => m_setup switch {
+            SetupPhase.Places => SetPlaces(budget: budget),
+            SetupPhase.Points => SetPoints(budget: budget),
+            SetupPhase.Normals => SetNormals(budget: budget),
+            SetupPhase.Corners => SetCorners(budget: budget),
+            SetupPhase.Triangles => SetTriangles(budget: budget),
+            SetupPhase.Clusters => SetClusters(budget: budget),
+            SetupPhase.Seams => SetSeams(budget: budget),
+            SetupPhase.Samples => SetSamples(budget: budget),
+            SetupPhase.Tracked => SetTracked(budget: budget),
+            SetupPhase.Fans => SetFans(budget: budget),
+            SetupPhase.Kinds => SetKinds(budget: budget),
+            SetupPhase.Faces => SetFaces(budget: budget),
+            SetupPhase.Turns => SetTurns(budget: budget),
+            SetupPhase.Joined => SetJoined(budget: budget),
+            SetupPhase.Seeded => SetSeeded(budget: budget),
+            SetupPhase.Edges => SetEdges(budget: budget),
+            SetupPhase.Walked => SetWalked(budget: budget),
+            _ => true,
+        };
+        // Enters a setup phase at the start of its loop.
+        private bool Enter(SetupPhase phase) {
+            m_setup = phase;
+            m_cursor = 0;
+
+            return true;
+        }
+        private bool SetPlaces(WorkBudget budget) {
+            var sites = m_sites.Span;
+            var vertices = m_heldPositions.Length;
+            var done = 0;
+
+            while (m_cursor < vertices) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var vertex = m_cursor++;
+
+                m_placeOf[vertex] = ((sites[vertex] == vertex) ? m_places++ : m_placeOf[sites[vertex]]);
+            }
+            m_point = m_scope.Buffer<Point>(length: m_places);
+
+            return Enter(phase: SetupPhase.Points);
+        }
+        private bool SetPoints(WorkBudget budget) {
+            var positions = m_heldPositions.Span;
+            var done = 0;
+
+            while (m_cursor < positions.Length) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var vertex = m_cursor++;
+
+                m_point[m_placeOf[vertex]] = new Point { X = positions[vertex].X, Y = positions[vertex].Y, Z = positions[vertex].Z };
+            }
+            m_normals = m_scope.Buffer<Vector3>(length: m_ownVertices);
+
+            return Enter(phase: SetupPhase.Normals);
+        }
+        private bool SetNormals(WorkBudget budget) =>
+            (SdfMeshSteps.Copy(budget: budget, copied: ref m_cursor, destination: m_normals.GetSpan(), source: m_heldNormals.Span) && Enter(phase: SetupPhase.Corners));
+        private bool SetCorners(WorkBudget budget) {
+            var indices = m_heldIndices.Span;
+            var done = 0;
+
+            while (m_cursor < (3 * m_triangles)) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var corner = m_cursor++;
+
                 m_corners[corner] = ((int)indices[corner]);
                 m_cornerPlace[corner] = m_placeOf[m_corners[corner]];
             }
-            for (var triangle = 0; (triangle < m_triangles); triangle++) {
+
+            return Enter(phase: SetupPhase.Triangles);
+        }
+        private bool SetTriangles(WorkBudget budget) {
+            var materials = m_heldMaterials.Span;
+            var done = 0;
+
+            while (m_cursor < m_triangles) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var triangle = m_cursor++;
+
                 m_materials[triangle] = (materials.IsEmpty ? 0u : materials[triangle]);
                 m_alive[triangle] = Distinct(triangle: triangle);
                 m_aliveTriangles += (m_alive[triangle] ? 1 : 0);
             }
-            m_seam = scope.Buffer<bool>(length: m_places, clear: true);
-            if (clusterOf is not null) {
-                // A place the triangles of two clusters share is a seam, which stays put while the levels are clustered.
-                var first = scope.Buffer<int>(length: m_places);
+            m_seam = m_scope.Buffer<bool>(length: m_places, clear: true);
+            if (m_clusterOf is null) { return Tables(); }
+            // A place the triangles of two clusters share is a seam, which stays put while the levels are clustered.
+            m_seamFirst = m_scope.Buffer<int>(length: m_places);
+            m_seamFirst.GetSpan()[..m_places].Fill(value: -1);
 
-                first.GetSpan()[..m_places].Fill(value: -1);
-                m_clusterOf = clusterOf;
-                foreach (var cluster in clusterOf.GetSpan()) { m_clusters = Math.Max(val1: m_clusters, val2: (cluster + 1)); }
-                m_clusterLow = new Vector3[m_clusters];
-                m_clusterHigh = new Vector3[m_clusters];
-                Array.Fill(array: m_clusterLow, value: new Vector3(value: float.PositiveInfinity));
-                Array.Fill(array: m_clusterHigh, value: new Vector3(value: float.NegativeInfinity));
-                for (var corner = 0; (corner < (3 * m_triangles)); corner++) {
-                    var cluster = clusterOf[(corner / 3)];
-                    var place = m_cornerPlace[corner];
-                    var point = positions[m_corners[corner]];
+            return Enter(phase: SetupPhase.Clusters);
+        }
+        private bool SetClusters(WorkBudget budget) {
+            var clusterOf = m_clusterOf!.GetSpan();
+            var done = 0;
 
-                    m_clusterLow[cluster] = Vector3.Min(value1: m_clusterLow[cluster], value2: point);
-                    m_clusterHigh[cluster] = Vector3.Max(value1: m_clusterHigh[cluster], value2: point);
-                    if (first[place] < 0) { first[place] = cluster; } else if (first[place] != cluster) { m_seam[place] = true; }
-                }
-                m_seamsHeld = true;
+            while (m_cursor < clusterOf.Length) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+                m_clusters = Math.Max(val1: m_clusters, val2: (clusterOf[m_cursor++] + 1));
             }
+            m_clusterLow = new Vector3[m_clusters];
+            m_clusterHigh = new Vector3[m_clusters];
+            Array.Fill(array: m_clusterLow, value: new Vector3(value: float.PositiveInfinity));
+            Array.Fill(array: m_clusterHigh, value: new Vector3(value: float.NegativeInfinity));
+
+            return Enter(phase: SetupPhase.Seams);
+        }
+        private bool SetSeams(WorkBudget budget) {
+            var positions = m_heldPositions.Span;
+            var clusterOf = m_clusterOf!;
+            var first = m_seamFirst;
+            var done = 0;
+
+            while (m_cursor < (3 * m_triangles)) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var corner = m_cursor++;
+                var cluster = clusterOf[(corner / 3)];
+                var place = m_cornerPlace[corner];
+                var point = positions[m_corners[corner]];
+
+                m_clusterLow[cluster] = Vector3.Min(value1: m_clusterLow[cluster], value2: point);
+                m_clusterHigh[cluster] = Vector3.Max(value1: m_clusterHigh[cluster], value2: point);
+                if (first[place] < 0) { first[place] = cluster; } else if (first[place] != cluster) { m_seam[place] = true; }
+            }
+            m_seamsHeld = true;
+
+            return Tables();
+        }
+        // Rents the tables the places, triangles and vertices size, then enters the samples' listing.
+        private bool Tables() {
+            var scope = m_scope;
+            var vertices = m_heldPositions.Length;
 
             m_rejected = scope.LongMap<long>(capacity: m_places);
             m_copiedRejected = scope.LongMap<long>();
@@ -767,7 +1257,7 @@ public static class SdfMeshCollapse {
             m_prices = scope.RentList<(double Cost, int Place)>(capacity: (3 * m_triangles));
             m_priceRuns = scope.Buffer<(int, int, int, bool)>(length: m_places, clear: true);
             m_candidateKeys = scope.Buffer<(double, int)>(length: m_places);
-            m_candidatePlaces = scope.Buffer<int>(length: m_places);
+            m_candidateScratch = scope.Buffer<(double, int)>(length: m_places);
             m_quadrics = scope.Buffer<double>(length: (10 * m_places), clear: true);
             m_tracked = scope.Buffer<int>(length: m_triangles);
             m_stray = scope.Buffer<double>(length: m_triangles, clear: true);
@@ -780,49 +1270,78 @@ public static class SdfMeshCollapse {
 
             // A vertex's first material is a sample at once; only a vertex whose triangles carry a second material asks the
             // set, so the samples keep their first-corner order.
-            var firstMaterial = scope.Buffer<uint>(length: vertices);
-            var hasMaterial = scope.Buffer<bool>(length: vertices, clear: true);
-            var sampleOf = new HashSet<(int Vertex, uint Material)>();
-            var sampleTriangles = scope.RentList<int>(capacity: vertices);
-            var sampleVertices = scope.RentList<int>(capacity: vertices);
+            m_firstMaterial = scope.Buffer<uint>(length: vertices);
+            m_hasMaterial = scope.Buffer<bool>(length: vertices, clear: true);
+            m_sampleOf = [];
+            m_sampleTriangles = scope.RentList<int>(capacity: vertices);
+            m_sampleVertices = scope.RentList<int>(capacity: vertices);
 
-            for (var triangle = 0; (triangle < m_triangles); triangle++) {
+            return Enter(phase: SetupPhase.Samples);
+        }
+        private bool SetSamples(WorkBudget budget) {
+            var done = 0;
+
+            while (m_cursor < m_triangles) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Medium)) { return false; }
+
+                var triangle = m_cursor++;
+
                 if (!m_alive[triangle]) { continue; }
 
                 var material = m_materials[triangle];
 
                 for (var corner = 0; (corner < 3); corner++) {
                     var vertex = m_corners[((3 * triangle) + corner)];
-                    var fresh = !hasMaterial[vertex];
+                    var fresh = !m_hasMaterial[vertex];
 
                     if (fresh) {
-                        hasMaterial[vertex] = true;
-                        firstMaterial[vertex] = material;
-                    } else if (firstMaterial[vertex] != material) {
-                        fresh = sampleOf.Add(item: (vertex, material));
+                        m_hasMaterial[vertex] = true;
+                        m_firstMaterial[vertex] = material;
+                    } else if (m_firstMaterial[vertex] != material) {
+                        fresh = m_sampleOf!.Add(item: (vertex, material));
                     }
                     if (fresh) {
-                        sampleTriangles.Add(item: triangle);
-                        sampleVertices.Add(item: vertex);
+                        m_sampleTriangles.Add(item: triangle);
+                        m_sampleVertices.Add(item: vertex);
                     }
                 }
             }
 
-            var samples = sampleTriangles.Length;
+            var samples = m_sampleTriangles.Length;
 
+            m_sampleOf = null;
             m_sampleCount = samples;
-            m_sampleVertex = scope.Buffer<int>(length: samples);
-            sampleVertices.GetSpan().CopyTo(destination: m_sampleVertex.GetSpan());
-            m_sampleMaterial = scope.Buffer<uint>(length: samples);
-            m_sampleDistance = scope.Buffer<double>(length: samples, clear: true);
-            m_sampleNext = scope.Buffer<int>(length: samples);
-            for (var sample = 0; (sample < samples); sample++) {
-                m_sampleMaterial[sample] = m_materials[sampleTriangles[sample]];
-                Track(sample: sample, triangle: sampleTriangles[sample]);
+            m_sampleVertex = m_scope.Buffer<int>(length: samples);
+            m_sampleVertices.GetSpan().CopyTo(destination: m_sampleVertex.GetSpan());
+            m_sampleMaterial = m_scope.Buffer<uint>(length: samples);
+            m_sampleDistance = m_scope.Buffer<double>(length: samples, clear: true);
+            m_sampleNext = m_scope.Buffer<int>(length: samples);
+
+            return Enter(phase: SetupPhase.Tracked);
+        }
+        private bool SetTracked(WorkBudget budget) {
+            var done = 0;
+
+            while (m_cursor < m_sampleCount) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var sample = m_cursor++;
+
+                m_sampleMaterial[sample] = m_materials[m_sampleTriangles[sample]];
+                Track(sample: sample, triangle: m_sampleTriangles[sample]);
             }
 
-            Fans();
-            for (var place = 0; (place < m_places); place++) {
+            return Enter(phase: SetupPhase.Fans);
+        }
+        private bool SetFans(WorkBudget budget) => (Fans(budget: budget) && Enter(phase: SetupPhase.Kinds));
+        private bool SetKinds(WorkBudget budget) {
+            var done = 0;
+
+            while (m_cursor < m_places) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Medium)) { return false; }
+
+                var place = m_cursor++;
+
                 m_kind[place] = Kind(penalize: true, place: place);
                 Lines(fan: Alive(fan: m_from, place: place), into: m_lineNeighbours, place: place);
                 for (var at = 0; (at < m_lineNeighbours.Count); at++) {
@@ -832,23 +1351,44 @@ public static class SdfMeshCollapse {
                     if (place < other) { AddLine(a: place, b: other, x: (0.5 * (m_point[place].X + m_point[other].X)), y: (0.5 * (m_point[place].Y + m_point[other].Y)), z: (0.5 * (m_point[place].Z + m_point[other].Z))); }
                 }
             }
-            for (var triangle = 0; (triangle < m_triangles); triangle++) {
+
+            return Enter(phase: SetupPhase.Faces);
+        }
+        private bool SetFaces(WorkBudget budget) {
+            var done = 0;
+
+            while (m_cursor < m_triangles) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Medium)) { return false; }
+
+                var triangle = m_cursor++;
+
                 if (m_alive[triangle]) { AddFace(triangle: triangle); }
             }
-            m_feature = scope.Buffer<double>(length: m_places);
-            if (m_waivesNormals) { FeatureDistances(scope: scope); }
+            m_feature = m_scope.Buffer<double>(length: m_places);
+            if (!m_waivesNormals) { return Enter(phase: SetupPhase.Ended); }
+            FeatureTables();
+
+            return Enter(phase: SetupPhase.Turns);
         }
         /// <summary>Gets the vertices the collapses made past the mesh's own.</summary>
         public int MadeVertices => m_madeVertices.Count;
 
-        // Writes each made vertex's position (its place's) and normal, in the order the vertex ids past the mesh's own name them.
-        public void WriteMade(Span<Vector3> positions, Span<Vector3> normals) {
-            for (var at = 0; (at < m_madeVertices.Count); at++) {
+        // Writes each made vertex's position (its place's) and normal, in the order the vertex ids past the mesh's own name
+        // them, from `written` on; true once every one is written.
+        public bool WriteMade(Span<Vector3> positions, Span<Vector3> normals, ref int written, WorkBudget budget) {
+            var done = 0;
+
+            while (written < m_madeVertices.Count) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var at = written++;
                 var (place, normal) = m_madeVertices[at];
 
                 positions[at] = new Vector3(x: ((float)m_point[place].X), y: ((float)m_point[place].Y), z: ((float)m_point[place].Z));
                 normals[at] = normal;
             }
+
+            return true;
         }
 
         // Each place's distance along the mesh's edges to a second distinct sharp turn (or a corner where three or more sharp
@@ -860,38 +1400,56 @@ public static class SdfMeshCollapse {
         // since edge lengths are never negative and so every step of a path shorter than the reach is shorter too, while a
         // place no such path reaches keeps an infinite distance in place of a longer one. Its walk is a band of the reach
         // about the mesh's sharp turns rather than the whole surface.
-        private void FeatureDistances(RentedScope scope) {
-            var reach = m_errors[^1];
-            var sharp = Math.Cos(d: ((SharpDegrees * Math.PI) / 180.0));
-            var d2 = m_feature.GetSpan()[..m_places];
-            var d1 = scope.Buffer<double>(length: m_places).GetSpan();
-            var label1 = scope.Buffer<int>(length: m_places).GetSpan();
-            var parent = scope.Buffer<int>(length: m_places).GetSpan();
-            var n0 = scope.Buffer<int>(length: m_places).GetSpan();
-            var n1 = scope.Buffer<int>(length: m_places).GetSpan();
-            var degree = scope.Buffer<int>(length: m_places, clear: true).GetSpan();
-            var splitSharp = scope.Buffer<bool>(length: m_places, clear: true).GetSpan();
-            var isCorner = scope.Buffer<bool>(length: m_places, clear: true).GetSpan();
-            var heap = scope.Buffer<(double Distance, int Place, int Label)>(length: ((18 * m_triangles) + (3 * m_places))).GetSpan();
-            var count = 0;
+        //
+        // Its tables are rented first (FeatureTables); then each place's turns are read (SetTurns, which also starts the
+        // union-find), the turn lines joined (SetJoined), the walk seeded at the turns (SetSeeded) and along short sharp
+        // edges (SetEdges), and walked (SetWalked), each loop resuming where a step stopped.
+        private void FeatureTables() {
+            var scope = m_scope;
 
-            static int Root(Span<int> roots, int at) {
-                while (roots[at] != at) {
-                    at = roots[at] = roots[roots[at]];
-                }
-
-                return at;
+            m_reach = m_errors[^1];
+            m_sharp = Math.Cos(d: ((SharpDegrees * Math.PI) / 180.0));
+            m_d1 = scope.Buffer<double>(length: m_places);
+            m_label1 = scope.Buffer<int>(length: m_places);
+            m_parent = scope.Buffer<int>(length: m_places);
+            m_n0 = scope.Buffer<int>(length: m_places);
+            m_n1 = scope.Buffer<int>(length: m_places);
+            m_sharpDegree = scope.Buffer<int>(length: m_places, clear: true);
+            m_splitSharp = scope.Buffer<bool>(length: m_places, clear: true);
+            m_isCorner = scope.Buffer<bool>(length: m_places, clear: true);
+            m_heap = scope.Buffer<(double Distance, int Place, int Label)>(length: ((18 * m_triangles) + (3 * m_places)));
+            m_heapCount = 0;
+            m_d1.GetSpan().Fill(value: double.PositiveInfinity);
+            m_feature.GetSpan()[..m_places].Fill(value: double.PositiveInfinity);
+            m_label1.GetSpan().Fill(value: -2);
+            m_n0.GetSpan().Fill(value: -1);
+            m_n1.GetSpan().Fill(value: -1);
+        }
+        private static int Root(Span<int> roots, int at) {
+            while (roots[at] != at) {
+                at = roots[at] = roots[roots[at]];
             }
 
-            d1.Fill(value: double.PositiveInfinity);
-            d2.Fill(value: double.PositiveInfinity);
-            label1.Fill(value: -2);
-            n0.Fill(value: -1);
-            n1.Fill(value: -1);
-            for (var place = 0; (place < m_places); place++) {
+            return at;
+        }
+        private bool SetTurns(WorkBudget budget) {
+            var sharp = m_sharp;
+            var parent = m_parent.GetSpan();
+            var n0 = m_n0.GetSpan();
+            var n1 = m_n1.GetSpan();
+            var degree = m_sharpDegree.GetSpan();
+            var splitSharp = m_splitSharp.GetSpan();
+            var isCorner = m_isCorner.GetSpan();
+            var done = 0;
+
+            while (m_cursor < m_places) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Medium)) { return false; }
+
+                var place = m_cursor++;
+
+                // The union-find starts with every place its own root; no turn read here reads it.
                 parent[place] = place;
-            }
-            for (var place = 0; (place < m_places); place++) {
+
                 var fan = Alive(fan: m_from, place: place);
                 var fanCount = fan.Count;
                 var first = -1;
@@ -960,7 +1518,22 @@ public static class SdfMeshCollapse {
                     }
                 }
             }
-            for (var place = 0; (place < m_places); place++) {
+
+            return Enter(phase: SetupPhase.Joined);
+        }
+        private bool SetJoined(WorkBudget budget) {
+            var parent = m_parent.GetSpan();
+            var n0 = m_n0.GetSpan();
+            var n1 = m_n1.GetSpan();
+            var degree = m_sharpDegree.GetSpan();
+            var isCorner = m_isCorner.GetSpan();
+            var done = 0;
+
+            while (m_cursor < m_places) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var place = m_cursor++;
+
                 if (isCorner[place] || (degree[place] is not (1 or 2))) { continue; }
                 foreach (var other in (ReadOnlySpan<int>)[n0[place], n1[place]]) {
                     if ((other >= 0) && !isCorner[other] && (degree[other] is 1 or 2)) {
@@ -968,21 +1541,51 @@ public static class SdfMeshCollapse {
                     }
                 }
             }
-            for (var place = 0; (place < m_places); place++) {
+
+            return Enter(phase: SetupPhase.Seeded);
+        }
+        private bool SetSeeded(WorkBudget budget) {
+            var d2 = m_feature.GetSpan()[..m_places];
+            var d1 = m_d1.GetSpan();
+            var label1 = m_label1.GetSpan();
+            var parent = m_parent.GetSpan();
+            var degree = m_sharpDegree.GetSpan();
+            var splitSharp = m_splitSharp.GetSpan();
+            var isCorner = m_isCorner.GetSpan();
+            var heap = m_heap.GetSpan();
+            var done = 0;
+
+            while (m_cursor < m_places) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var place = m_cursor++;
+
                 if (isCorner[place]) {
                     d1[place] = 0.0;
                     d2[place] = 0.0;
                     label1[place] = -1;
-                    BinaryHeap.Push(count: ref count, heap: heap, item: (0.0, place, -1), order: default(FeatureStepOrder));
+                    BinaryHeap.Push(count: ref m_heapCount, heap: heap, item: (0.0, place, -1), order: default(FeatureStepOrder));
                 } else if ((degree[place] > 0) || splitSharp[place]) {
                     var root = Root(at: place, roots: parent);
 
                     d1[place] = 0.0;
                     label1[place] = root;
-                    BinaryHeap.Push(count: ref count, heap: heap, item: (0.0, place, root), order: default(FeatureStepOrder));
+                    BinaryHeap.Push(count: ref m_heapCount, heap: heap, item: (0.0, place, root), order: default(FeatureStepOrder));
                 }
             }
-            for (var corner = 0; (corner < (3 * m_triangles)); corner++) {
+
+            return Enter(phase: SetupPhase.Edges);
+        }
+        private bool SetEdges(WorkBudget budget) {
+            var (reach, sharp) = (m_reach, m_sharp);
+            var d2 = m_feature.GetSpan()[..m_places];
+            var heap = m_heap.GetSpan();
+            var done = 0;
+
+            while (m_cursor < (3 * m_triangles)) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var corner = m_cursor++;
                 var other = NextCorner(corner: corner);
 
                 if (!m_alive[(corner / 3)] || !Parts(a: m_normals[m_corners[corner]], b: m_normals[m_corners[other]], sharp: sharp)) { continue; }
@@ -996,12 +1599,25 @@ public static class SdfMeshCollapse {
                 foreach (var place in (ReadOnlySpan<int>)[u, v]) {
                     if (edgeLength < d2[place]) {
                         d2[place] = edgeLength;
-                        BinaryHeap.Push(count: ref count, heap: heap, item: (edgeLength, place, -1), order: default(FeatureStepOrder));
+                        BinaryHeap.Push(count: ref m_heapCount, heap: heap, item: (edgeLength, place, -1), order: default(FeatureStepOrder));
                     }
                 }
             }
-            while (count > 0) {
-                var (distance, place, label) = BinaryHeap.Pop(count: ref count, heap: heap, order: default(FeatureStepOrder));
+
+            return Enter(phase: SetupPhase.Walked);
+        }
+        private bool SetWalked(WorkBudget budget) {
+            var reach = m_reach;
+            var d2 = m_feature.GetSpan()[..m_places];
+            var d1 = m_d1.GetSpan();
+            var label1 = m_label1.GetSpan();
+            var heap = m_heap.GetSpan();
+            var done = 0;
+
+            while (m_heapCount > 0) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Medium)) { return false; }
+
+                var (distance, place, label) = BinaryHeap.Pop(count: ref m_heapCount, heap: heap, order: default(FeatureStepOrder));
 
                 if (label < 0) {
                     if (distance > d2[place]) { continue; }
@@ -1021,12 +1637,12 @@ public static class SdfMeshCollapse {
                         if (label < 0) {
                             if (through < d2[other]) {
                                 d2[other] = through;
-                                BinaryHeap.Push(count: ref count, heap: heap, item: (through, other, -1), order: default(FeatureStepOrder));
+                                BinaryHeap.Push(count: ref m_heapCount, heap: heap, item: (through, other, -1), order: default(FeatureStepOrder));
                             }
                         } else if (label == label1[other]) {
                             if (through < d1[other]) {
                                 d1[other] = through;
-                                BinaryHeap.Push(count: ref count, heap: heap, item: (through, other, label), order: default(FeatureStepOrder));
+                                BinaryHeap.Push(count: ref m_heapCount, heap: heap, item: (through, other, label), order: default(FeatureStepOrder));
                             }
                         } else if (through < d1[other]) {
                             if ((label1[other] >= 0) && (d1[other] < d2[other])) {
@@ -1034,14 +1650,16 @@ public static class SdfMeshCollapse {
                             }
                             d1[other] = through;
                             label1[other] = label;
-                            BinaryHeap.Push(count: ref count, heap: heap, item: (through, other, label), order: default(FeatureStepOrder));
+                            BinaryHeap.Push(count: ref m_heapCount, heap: heap, item: (through, other, label), order: default(FeatureStepOrder));
                         } else if (through < d2[other]) {
                             d2[other] = through;
-                            BinaryHeap.Push(count: ref count, heap: heap, item: (through, other, label), order: default(FeatureStepOrder));
+                            BinaryHeap.Push(count: ref m_heapCount, heap: heap, item: (through, other, label), order: default(FeatureStepOrder));
                         }
                     }
                 }
             }
+
+            return Enter(phase: SetupPhase.Ended);
         }
         private readonly struct FeatureStepOrder : IComparer<(double Distance, int Place, int Label)> {
             public int Compare((double Distance, int Place, int Label) x, (double Distance, int Place, int Label) y) {
@@ -1056,73 +1674,242 @@ public static class SdfMeshCollapse {
         // The passes run so far, every level's.
         public int PassesRun => m_pass;
 
-        // Collapses until no pass takes enough within the level's bounds, then returns the level the alive triangles make,
-        // or null, with no plane laid out, when they are more than KeptShare of `kept`, the triangles of the level before,
-        // or when a pass shows they will be (Short), which stops the level there.
-        // Levels run in order, each from the state the finer one left: the budget a refusal is keyed by is the level plus one.
-        public SdfMeshLevel? Run(int kept, int level) {
-            var error = m_errors[level];
-            var cosine = m_cosines[level];
-            var target = (KeptShare * kept);
-            var before = m_aliveTriangles;
-            var removed = 0;
+        /// <summary>Gets the level the run begun last made, once <see cref="Run"/> has answered <see langword="true"/>; null
+        /// for none.</summary>
+        public SdfMeshLevel? Made { get; private set; }
 
+        // Begins a level's run (Run). Levels run in order, each from the state the finer one left: the budget a refusal is
+        // keyed by is the level plus one.
+        public void BeginRun(int kept, int level) {
+            m_runError = m_errors[level];
+            m_runCosine = m_cosines[level];
+            m_runTarget = (KeptShare * kept);
+            m_runBefore = m_aliveTriangles;
+            m_runRemoved = 0;
+            m_runPass = 0;
+            Made = null;
             // A refusal of the shape or the link reads no budget and stands into the next level while its revisions do;
             // a measured refusal stands through the budgets its measure showed cannot take it.
             m_budget = (level + 1);
             m_copiedRejected.Clear();
-            for (var pass = 0; (pass < MaxPasses); pass++) {
-                // The constructor's lists and kinds stand for the first pass; later, a place no collapse changed keeps its
-                // triangles and its kind.
-                if (m_pass > 0) {
-                    Fans();
-                    for (var place = 0; (place < m_places); place++) {
-                        if ((m_touched[place] == m_pass) || (m_changed[place] == m_pass)) { m_kind[place] = Kind(penalize: false, place: place); }
-                    }
-                }
-
-                var taken = Pass(cosine: cosine, error: error);
-
-                if ((taken == 0) || (taken < (m_aliveTriangles / (2 * TailShare)))) { break; }
-
-                var removedNow = (before - m_aliveTriangles);
-
-                if (Short(alive: m_aliveTriangles, previous: removed, removed: removedNow, target: target)) {
-                    ProcessWork.Count(kind: Stopped);
-                    return null;
-                }
-                (removed, before) = (removedNow, m_aliveTriangles);
+            m_run = RunPhase.Pass;
+        }
+        // Collapses until no pass takes enough within the level's bounds, then makes the level the alive triangles make
+        // (Made), or none, with no plane laid out, when they are more than KeptShare of `kept`, the triangles of the level
+        // before, or when a pass shows they will be (Short), which stops the level there. Runs from where the last step
+        // stopped: between its phases, and inside each pass's loops over the places, its candidates and its woken places,
+        // and the level's layout. True once the level is made or refused.
+        public bool Run(WorkBudget budget) {
+            while (m_run != RunPhase.Ended) {
+                if (!RunStep(budget: budget)) { return false; }
+                if ((m_run != RunPhase.Ended) && budget.Spent) { return false; }
             }
 
-            if (m_aliveTriangles > target) { return null; }
+            return true;
+        }
+        // Runs the run's phase under way until it ends and the next is entered (true), or stops at one of its resume points.
+        private bool RunStep(WorkBudget budget) => m_run switch {
+            RunPhase.Pass => StartPass(),
+            RunPhase.Fans => RefreshFans(budget: budget),
+            RunPhase.Kinds => RefreshKinds(budget: budget),
+            RunPhase.Listed => ListPlaces(budget: budget),
+            RunPhase.Ordered => OrderPlaces(budget: budget),
+            RunPhase.Tried => TryPlaces(budget: budget),
+            RunPhase.Woken => TakeWokenLeft(budget: budget),
+            RunPhase.Laid => LayLevel(budget: budget),
+            RunPhase.Measured => MeasureLevel(budget: budget),
+            _ => true,
+        };
+        // Enters a run phase at the start of its loop.
+        private bool Enter(RunPhase phase) {
+            m_run = phase;
+            m_cursor = 0;
 
-            var indices = RentedScope.Allocate<uint>(m_products, 3 * m_aliveTriangles);
-            var materials = RentedScope.Allocate<uint>(m_products, m_carriesMaterials ? m_aliveTriangles : 0);
-            var at = 0;
+            return true;
+        }
+        // Starts the level's next pass, or ends its passes after the last. The constructor's lists and kinds stand for the
+        // first pass; later, a place no collapse changed keeps its triangles and its kind.
+        private bool StartPass() {
+            if (m_runPass >= MaxPasses) { return EndPasses(); }
 
-            for (var triangle = 0; (triangle < m_triangles); triangle++) {
+            return ((m_pass > 0) ? Enter(phase: RunPhase.Fans) : BeginPass());
+        }
+        private bool RefreshFans(WorkBudget budget) => (Fans(budget: budget) && Enter(phase: RunPhase.Kinds));
+        private bool RefreshKinds(WorkBudget budget) {
+            var done = 0;
+
+            while (m_cursor < m_places) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Medium)) { return false; }
+
+                var place = m_cursor++;
+
+                if ((m_touched[place] == m_pass) || (m_changed[place] == m_pass)) { m_kind[place] = Kind(penalize: false, place: place); }
+            }
+
+            return BeginPass();
+        }
+        // A pass lists every place that may move by its cheapest target's cost, orders them, and tries them cheapest first.
+        private bool BeginPass() {
+            m_pass++;
+            m_listed = 0;
+            m_leftQuiet = 0L;
+            m_wokenCount = 0;
+
+            return Enter(phase: RunPhase.Listed);
+        }
+        private bool ListPlaces(WorkBudget budget) {
+            var done = 0;
+
+            while (m_cursor < m_places) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Medium)) { return false; }
+
+                var place = m_cursor++;
+
+                if (m_kind[place] == Locked) { continue; }
+
+                var prices = Prices(place);
+                var cost = (prices.IsEmpty ? double.PositiveInfinity : prices[0].Cost);
+
+                // A quiet place still quiet would skip every target by its kept refusals: the pass leaves it out, and a
+                // commit that moves its revision wakes it at its turn (Wake).
+                if (m_quiet[place] && (m_quietRevision[place] == m_revisions[place]) && (m_budget <= m_quietThrough[place])) {
+                    m_quietCost[place] = cost;
+                    m_leftOut[place] = m_pass;
+                    m_leftQuiet++;
+                    continue;
+                }
+                m_quiet[place] = false;
+                m_candidateKeys[m_listed] = (cost, place);
+                m_listed++;
+            }
+            m_candidateSort = new(count: m_listed);
+
+            return Enter(phase: RunPhase.Ordered);
+        }
+        // Candidates are taken in one total order, cheapest first and the lower place among equal costs, so where a
+        // candidate stands never depends on which other places are listed (a woken place's turn, Wake); no two share a
+        // place, so the stepped sort leaves the order a whole sort does.
+        private bool OrderPlaces(WorkBudget budget) {
+            if (!m_candidateSort.Advance(budget: budget, items: m_candidateKeys.GetSpan(), scratch: m_candidateScratch.GetSpan())) { return false; }
+            m_passTaken = 0;
+            m_passTried = 0L;
+
+            return Enter(phase: RunPhase.Tried);
+        }
+        // Takes the candidates in order, each after the woken places whose turn comes before its own: one place a step of
+        // the loop.
+        private bool TryPlaces(WorkBudget budget) {
+            var done = 0;
+
+            while (m_cursor < m_listed) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Large)) { return false; }
+                if (TakeWoken(before: m_candidateKeys[m_cursor], cosine: m_runCosine, error: m_runError)) { continue; }
+
+                var key = m_candidateKeys[m_cursor++];
+                var place = key.Place;
+
+                m_taking = key;
+                if (m_touched[place] == m_pass) { continue; }
+                if ((m_changed[place] == m_pass) && ((m_kind[place] = Kind(penalize: false, place: place)) == Locked)) { continue; }
+                m_passTaken += TryPlace(cosine: m_runCosine, error: m_runError, place: place, tried: ref m_passTried);
+            }
+
+            return Enter(phase: RunPhase.Woken);
+        }
+        // Takes the woken places left after the last candidate, then counts the pass and starts the next, or ends the
+        // level's passes where this one took too few or shows the level will not be kept (Short).
+        private bool TakeWokenLeft(WorkBudget budget) {
+            var done = 0;
+
+            while (true) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Large)) { return false; }
+                if (!TakeWoken(before: (double.PositiveInfinity, int.MaxValue), cosine: m_runCosine, error: m_runError)) { break; }
+            }
+            ProcessWork.Count(kind: Passes);
+            ProcessWork.Add(amount: m_listed, kind: Priced);
+            ProcessWork.Add(amount: m_passTried, kind: Tried);
+            ProcessWork.Add(amount: m_passTaken, kind: Taken);
+            ProcessWork.Add(amount: m_leftQuiet, kind: Quiet);
+
+            var taken = m_passTaken;
+
+            if ((taken == 0) || (taken < (m_aliveTriangles / (2 * TailShare)))) { return EndPasses(); }
+
+            var removedNow = (m_runBefore - m_aliveTriangles);
+
+            if (Short(alive: m_aliveTriangles, previous: m_runRemoved, removed: removedNow, target: m_runTarget)) {
+                ProcessWork.Count(kind: Stopped);
+                Made = null;
+
+                return Enter(phase: RunPhase.Ended);
+            }
+            (m_runRemoved, m_runBefore) = (removedNow, m_aliveTriangles);
+            m_runPass++;
+
+            return Enter(phase: RunPhase.Pass);
+        }
+        // Ends the level's passes: no level where the alive triangles are more than its kept target, else the level's planes
+        // laid out.
+        private bool EndPasses() {
+            if (m_aliveTriangles > m_runTarget) {
+                Made = null;
+
+                return Enter(phase: RunPhase.Ended);
+            }
+            m_levelIndices = RentedScope.Allocate<uint>(m_products, 3 * m_aliveTriangles);
+            m_levelMaterials = RentedScope.Allocate<uint>(m_products, m_carriesMaterials ? m_aliveTriangles : 0);
+            m_levelAt = 0;
+
+            return Enter(phase: RunPhase.Laid);
+        }
+        private bool LayLevel(WorkBudget budget) {
+            var indices = m_levelIndices.Span;
+            var materials = m_levelMaterials.Span;
+            var done = 0;
+
+            while (m_cursor < m_triangles) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var triangle = m_cursor++;
+
                 if (!m_alive[triangle]) { continue; }
 
-                indices.Span[(3 * at)] = ((uint)m_corners[(3 * triangle)]);
-                indices.Span[((3 * at) + 1)] = ((uint)m_corners[((3 * triangle) + 1)]);
-                indices.Span[((3 * at) + 2)] = ((uint)m_corners[((3 * triangle) + 2)]);
-                if (m_carriesMaterials) { materials.Span[at] = m_materials[triangle]; }
-                at++;
+                indices[(3 * m_levelAt)] = ((uint)m_corners[(3 * triangle)]);
+                indices[((3 * m_levelAt) + 1)] = ((uint)m_corners[((3 * triangle) + 1)]);
+                indices[((3 * m_levelAt) + 2)] = ((uint)m_corners[((3 * triangle) + 2)]);
+                if (m_carriesMaterials) { materials[m_levelAt] = m_materials[triangle]; }
+                m_levelAt++;
             }
+            m_largest = 0.0;
 
-            var largest = 0.0;
+            return Enter(phase: RunPhase.Measured);
+        }
+        // The level's error: the largest distance its samples, its line samples and its alive triangles' strays measured,
+        // read in that order as one run of items.
+        private bool MeasureLevel(WorkBudget budget) {
+            var samples = m_sampleDistance.GetSpan()[..m_sampleCount];
+            var lines = m_lineDistance.GetSpan();
+            var end = ((samples.Length + lines.Length) + m_triangles);
+            var done = 0;
 
-            foreach (var distance in m_sampleDistance.GetSpan().Slice(start: 0, length: m_sampleCount)) {
-                largest = Math.Max(val1: largest, val2: distance);
-            }
-            foreach (var distance in m_lineDistance.GetSpan()) {
-                largest = Math.Max(val1: largest, val2: distance);
-            }
-            for (var triangle = 0; (triangle < m_triangles); triangle++) {
-                largest = (m_alive[triangle] ? Math.Max(val1: largest, val2: m_stray[triangle]) : largest);
-            }
+            while (m_cursor < end) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
 
-            return new SdfMeshLevel(Error: ((float)largest), Indices: indices, TriangleMaterials: materials);
+                var at = m_cursor++;
+
+                if (at < samples.Length) {
+                    m_largest = Math.Max(val1: m_largest, val2: samples[at]);
+                } else if (at < (samples.Length + lines.Length)) {
+                    m_largest = Math.Max(val1: m_largest, val2: lines[(at - samples.Length)]);
+                } else {
+                    var triangle = (at - (samples.Length + lines.Length));
+
+                    m_largest = (m_alive[triangle] ? Math.Max(val1: m_largest, val2: m_stray[triangle]) : m_largest);
+                }
+            }
+            Made = new SdfMeshLevel(Error: ((float)m_largest), Indices: m_levelIndices, TriangleMaterials: m_levelMaterials);
+
+            return Enter(phase: RunPhase.Ended);
         }
 
         // Whether a level still above its kept share (`target` triangles) after a pass will end above it. The passes still
@@ -1136,61 +1923,6 @@ public static class SdfMeshCollapse {
             var ratio = ((previous > 0) ? Math.Min(val1: ((double)removed / previous), val2: ShortRatio) : ShortRatio);
 
             return ((alive - ((ShortMargin * removed * (ratio / (1.0 - ratio))) + ShortSlack)) > target);
-        }
-
-        private int Pass(double error, double cosine) {
-            m_pass++;
-
-            var count = 0;
-            var quiet = 0L;
-
-            m_wokenCount = 0;
-            for (var place = 0; (place < m_places); place++) {
-                if (m_kind[place] == Locked) { continue; }
-
-                var prices = Prices(place);
-                var cost = (prices.IsEmpty ? double.PositiveInfinity : prices[0].Cost);
-
-                // A quiet place still quiet would skip every target by its kept refusals: the pass leaves it out, and a
-                // commit that moves its revision wakes it at its turn (Wake).
-                if (m_quiet[place] && (m_quietRevision[place] == m_revisions[place]) && (m_budget <= m_quietThrough[place])) {
-                    m_quietCost[place] = cost;
-                    m_leftOut[place] = m_pass;
-                    quiet++;
-                    continue;
-                }
-                m_quiet[place] = false;
-                m_candidateKeys[count] = (cost, place);
-                count++;
-            }
-
-            // Candidates are taken in one total order, cheapest first and the lower place among equal costs, so where a
-            // candidate stands never depends on which other places are listed (a woken place's turn, Wake).
-            var keys = m_candidateKeys.GetSpan()[..count];
-
-            keys.Sort(comparer: default(ItemThenIndexOrder<double>));
-            for (var at = 0; (at < count); at++) { m_candidatePlaces[at] = keys[at].Place; }
-
-            var taken = 0;
-            var tried = 0L;
-
-            for (var at = 0; (at < count); at++) {
-                var place = m_candidatePlaces[at];
-
-                taken += TakeWoken(before: m_candidateKeys[at], cosine: cosine, error: error, tried: ref tried);
-                m_taking = m_candidateKeys[at];
-                if (m_touched[place] == m_pass) { continue; }
-                if ((m_changed[place] == m_pass) && ((m_kind[place] = Kind(penalize: false, place: place)) == Locked)) { continue; }
-                taken += TryPlace(cosine: cosine, error: error, place: place, tried: ref tried);
-            }
-            taken += TakeWoken(before: (double.PositiveInfinity, int.MaxValue), cosine: cosine, error: error, tried: ref tried);
-
-            ProcessWork.Count(kind: Passes);
-            ProcessWork.Add(amount: count, kind: Priced);
-            ProcessWork.Add(amount: tried, kind: Tried);
-            ProcessWork.Add(amount: taken, kind: Taken);
-            ProcessWork.Add(amount: quiet, kind: Quiet);
-            return taken;
         }
 
         // Quiet places: a place whose last turn skipped or refused every target, each refusal kept by the place's own
@@ -1207,21 +1939,20 @@ public static class SdfMeshCollapse {
         // or facing refusal reads triangles of the place's fan and their order in it, and every change to those moves
         // the place's revision) must wake or disqualify the place here.
 
-        // Takes the woken places whose turn comes before `before`, cheapest first.
-        private int TakeWoken(in (double Cost, int Place) before, double error, double cosine, ref long tried) {
-            var taken = 0;
+        // Takes the cheapest woken place when its turn comes before `before`, counting what it takes and tries into the
+        // pass's; false, taking none, when no woken place's turn does.
+        private bool TakeWoken(in (double Cost, int Place) before, double error, double cosine) {
+            if ((m_wokenCount == 0) || (m_woken[0].CompareTo(other: before) >= 0)) { return false; }
 
-            while ((m_wokenCount > 0) && (m_woken[0].CompareTo(other: before) < 0)) {
-                var key = BinaryHeap.Pop(count: ref m_wokenCount, heap: m_woken.GetSpan(), order: default(ItemThenIndexOrder<double>));
-                var place = key.Place;
+            var key = BinaryHeap.Pop(count: ref m_wokenCount, heap: m_woken.GetSpan(), order: default(ItemThenIndexOrder<double>));
+            var place = key.Place;
 
-                m_taking = key;
-                if (m_touched[place] == m_pass) { continue; }
-                if ((m_changed[place] == m_pass) && ((m_kind[place] = Kind(penalize: false, place: place)) == Locked)) { continue; }
-                taken += TryPlace(cosine: cosine, error: error, place: place, tried: ref tried);
-            }
+            m_taking = key;
+            if (m_touched[place] == m_pass) { return true; }
+            if ((m_changed[place] == m_pass) && ((m_kind[place] = Kind(penalize: false, place: place)) == Locked)) { return true; }
+            m_passTaken += TryPlace(cosine: cosine, error: error, place: place, tried: ref m_passTried);
 
-            return taken;
+            return true;
         }
         // Wakes a quiet place whose revision a commit moved: one the pass left out takes its turn later in the pass when
         // that turn is still to come.
@@ -1465,22 +2196,46 @@ public static class SdfMeshCollapse {
         }
         private static int NextCorner(int corner) => (((corner % 3) == 2) ? (corner - 2) : (corner + 1));
         private static int PreviousCorner(int corner) => (((corner % 3) == 0) ? (corner + 2) : (corner - 1));
-        // Lists each place's alive triangles.
-        private void Fans() {
-            m_fanStart.GetSpan().Clear();
-            for (var triangle = 0; (triangle < m_triangles); triangle++) {
-                if (!m_alive[triangle]) { continue; }
+        // Lists each place's alive triangles, from where the last step stopped: each place's alive corners counted (step 1),
+        // the counts summed into each place's start (step 2), and each alive triangle filled in at its places (step 3); step
+        // 0 is a listing not yet begun. True once the fans are listed.
+        private bool Fans(WorkBudget budget) {
+            var done = 0;
 
-                for (var corner = 0; (corner < 3); corner++) {
-                    m_fanStart[(m_cornerPlace[((3 * triangle) + corner)] + 1)]++;
+            if (m_fansStep == 0) {
+                m_fanStart.GetSpan().Clear();
+                (m_fansStep, m_fansAt) = (1, 0);
+            }
+            if (m_fansStep == 1) {
+                while (m_fansAt < m_triangles) {
+                    if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                    var triangle = m_fansAt++;
+
+                    if (!m_alive[triangle]) { continue; }
+
+                    for (var corner = 0; (corner < 3); corner++) {
+                        m_fanStart[(m_cornerPlace[((3 * triangle) + corner)] + 1)]++;
+                    }
                 }
+                (m_fansStep, m_fansAt) = (2, 0);
             }
-            for (var place = 0; (place < m_places); place++) {
-                m_fanStart[(place + 1)] += m_fanStart[place];
-            }
+            if (m_fansStep == 2) {
+                while (m_fansAt < m_places) {
+                    if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
 
-            m_filled.GetSpan().Clear();
-            for (var triangle = 0; (triangle < m_triangles); triangle++) {
+                    var place = m_fansAt++;
+
+                    m_fanStart[(place + 1)] += m_fanStart[place];
+                }
+                m_filled.GetSpan().Clear();
+                (m_fansStep, m_fansAt) = (3, 0);
+            }
+            while (m_fansAt < m_triangles) {
+                if (SdfMeshSteps.Stops(budget: budget, done: ref done, every: SdfMeshSteps.Small)) { return false; }
+
+                var triangle = m_fansAt++;
+
                 if (!m_alive[triangle]) { continue; }
 
                 for (var corner = 0; (corner < 3); corner++) {
@@ -1489,6 +2244,9 @@ public static class SdfMeshCollapse {
                     m_fan[(m_fanStart[place] + m_filled[place]++)] = triangle;
                 }
             }
+            m_fansStep = 0;
+
+            return true;
         }
         // A place's kind (KindOf), and locked wherever it is a seam the clusters share while the seams are held: the one
         // door every kind passes, so no clustered run moves a seam.
