@@ -14,6 +14,16 @@ declared door budget, checkpoint/journal/definition store target, state
 directory, and clustering. The generated schema is
 `Assets/puck.silo.configuration.v1.schema.json`.
 
+Each master step steps the rows that owe a tick together, one wave at a time:
+the tick thread prepares each row's tick, the step thread forks the wave on the
+engine's job pool at `JobClass.Tick`, one partition a row, and the tick thread
+collects and settles the rows in name order (`WorldInstanceHost.TryStepInstances`,
+`WorldStepThread`). A master step therefore lasts about as long as its longest
+row. `--workers <n>` sizes the pool as `Puck.World --workers` does: `1` steps
+every row on the step thread, `0` (the default) sizes it from the machine. A
+row's tick reads only input closed before the hand-off and its neighbours as
+of the previous collect, so every count gives the same state.
+
 Optional capabilities are installed [extensions](../../docs/reference/extensions.md),
 discovered from `--extensions-dir`, or from `extensions` under the working
 directory and beside the silo when it is absent; the silo's one built-in

@@ -150,9 +150,13 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
     /// law passes a small one to reach the bound.</param>
     /// <param name="guestKeys">The crossing-ledger rows every guest session together may hold in a row of a closed
     /// rewind group (<see cref="WorldTransferBoundary.GuestKeys"/>), under the same rule.</param>
+    /// <param name="jobs">The engine's job pool a wave of rows' ticks forks onto, one <c>Tick</c> partition a row
+    /// (<see cref="WorldStepThread"/>), so a master step's wave lasts as long as its longest row rather than the sum of
+    /// its rows; <see langword="null"/> runs every wave on the step thread, one row after another. Shared, not owned: the
+    /// composition root disposes it. Which thread runs a row never changes what it computes.</param>
     public WorldSiloHost(WorldSiloDefinition definition, IObjectBlobStore blobStore, SiloConsoleRouting routing, ObjectStorageTarget storageTarget, WorldMachineCatalog? machineCatalog = null,
         IMachineContentAdmissionPolicy? contentAdmissionPolicy = null, TimeProvider? timeProvider = null, Puck.Abstractions.PuckExtensionSet? extensions = null,
-        int guestKeysPerSession = WorldTransferLimits.GuestTransferKeysPerSession, int guestKeys = WorldTransferLimits.GuestTransferKeys) {
+        int guestKeysPerSession = WorldTransferLimits.GuestTransferKeysPerSession, int guestKeys = WorldTransferLimits.GuestTransferKeys, Puck.Hosting.Jobs.JobPool? jobs = null) {
         m_guestKeysPerSession = guestKeysPerSession;
         m_guestKeys = guestKeys;
         ArgumentNullException.ThrowIfNull(argument: definition);
@@ -209,7 +213,8 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
             seats: WorldEmbodiedSeats.None,
             stateRoot: m_stateRoot,
             machineCatalog: m_machineCatalog,
-            catalogFingerprint: m_catalogFingerprint
+            catalogFingerprint: m_catalogFingerprint,
+            jobs: jobs
         );
         if (ClosedGroupRewind) {
             if (definition.Worlds.Any(predicate: row => (!row.Pinned || (row.Owner != m_releaseManagement!.Owner)))) {
