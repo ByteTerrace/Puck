@@ -171,6 +171,13 @@ public abstract class BackgroundJob {
     /// on) completes it here, and a cancelled one no unit finished releases or finishes what it holds. It must not throw
     /// or wait; it may submit work, this job included once it has no channel.</summary>
     protected internal virtual void OnSettled() { }
+    /// <summary>Tells a job a worker holds that it has been cancelled (<see cref="Cancel"/>, its owner's
+    /// <see cref="JobOwner.CancelAll"/>, or the pool's settlement at shutdown), once, on the thread that cancelled it,
+    /// outside the pool's scheduler gate. A unit that reads <see cref="JobUnit.CancellationRequested"/> between bounded
+    /// steps needs nothing here; a unit that runs one call it cannot split (a compiler's tool run) stops the call here,
+    /// so the unit returns rather than hold its worker, and the settlement waiting for it, to the call's end. It must not
+    /// throw or wait.</summary>
+    protected internal virtual void OnCancelRequested() { }
 
     // Under the gate, or before the job is published.
     internal JobStatus StatusLocked {

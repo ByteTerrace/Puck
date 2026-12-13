@@ -260,9 +260,12 @@ against.
   (a residency's preparation, on the frame thread or on its pack lane) hands
   the reading on as each drain ends (`JobChannel.ReleaseReader`).
 - **Settlement.** `JobPool.Settle` cancels every job, settles at once the ones
-  no worker holds, opens every worker to the units still running and waits
-  for them, then hands what every channel holds to its discard action on the
-  calling thread; a job submitted afterwards is cancelled at once.
+  no worker holds, tells each one a worker holds that it is cancelled
+  (`BackgroundJob.OnCancelRequested`, outside the gate) so a unit running a
+  call it cannot split stops the call, opens every worker to the units still
+  running and waits for them, then hands what every channel holds to its
+  discard action on the calling thread; a job submitted afterwards is
+  cancelled at once.
   `HostLoop.SettleJobs` runs it on the frame thread in each presentation
   adapter's teardown, after owed frames settle and before the device drains and
   the render root is disposed, and as a headless loop ends. `JobPool.Dispose`
@@ -423,7 +426,10 @@ One-off work shares its pool's owner of its class (`JobPool.SharedOwner`), in
 submission order and awaited (`JobUrgency.Awaited`). `TaskJob<T>` (`JobPool.Run`) is one-off work whose outcome
 is a task: one unit, which a thread that would otherwise wait for the outcome
 runs itself where no worker has started it (`TryRunHere`), as a fork's owner
-takes its own partitions; a cancel withdraws it unstarted.
+takes its own partitions; a cancel withdraws it unstarted, and a cancel of one
+a worker runs (the pool's settlement at shutdown included) cancels the token
+its synchronous work was handed, so a compile's tool is killed rather than
+waited out.
 `BackgroundJob.OnSettled` lets a job whose handoff is its own, not a channel's,
 complete it as it settles, and a cancelled one finish or release what it holds.
 A process whose host composed no pool runs on `JobPool.Offline`, made at first
