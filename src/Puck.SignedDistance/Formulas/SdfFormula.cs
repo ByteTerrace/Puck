@@ -213,8 +213,9 @@ internal partial class SdfFormula {
     // (SdfFieldEvaluator's Wide carriers, which name every operation as the fixed carriers do). The nodes whose lowering
     // is not that renaming say so in Render. A guarded return cannot branch per lane: each guard selects its value
     // into the lanes it holds and the formula returns once every lane is taken, so a guard on an instruction's own
-    // operands, which every lane shares, still skips what it guards. A formula that answers a condition has no wide
-    // form; only material winners do, and the wide reader reads distances alone.
+    // operands, which every lane shares, still skips what it guards. A vector answer selects component by component
+    // (SdfFieldEvaluator's WideSelect). A formula that answers a condition has no wide form; only material winners do,
+    // and the wide reader reads distances alone.
     [ThreadStatic]
     private static bool Widening;
 
@@ -247,19 +248,21 @@ internal partial class SdfFormula {
             var source = new StringBuilder();
             var arguments = Parameters(shader: false).Select(static parameter => TypeName(parameter.Type, shader: false) + " " + parameter.Name);
             var guarded = m_steps.Any(static step => step.When is not null);
-            if (guarded && (Result != SdfFormulaType.Scalar)) { throw new InvalidOperationException($"Field formula {Name} guards a return that is not a scalar."); }
+            var scalar = (Result == SdfFormulaType.Scalar);
+            if (guarded && !scalar && (Result is not (SdfFormulaType.Vector2 or SdfFormulaType.Vector3))) { throw new InvalidOperationException($"Field formula {Name} guards a return that is neither a scalar nor a vector."); }
+            var select = (scalar ? "Wide.Select" : "WideSelect");
             source.Append("    private static ").Append(TypeName(Result, shader: false)).Append(' ').Append(Call(NameIn(shader: false), arguments)).Append(" {\n");
-            if (guarded) { source.Append("        var taken = WideMask.None;\n        var result = FixedQ4816.Zero;\n"); }
+            if (guarded) { source.Append("        var taken = WideMask.None;\n        var result = ").Append(scalar ? "FixedQ4816.Zero" : $"default({TypeName(Result, shader: false)})").Append(";\n"); }
             foreach (var step in m_steps) {
                 var value = Render(step.Value, shader: false);
                 source.Append("        ");
                 if (step.When is { } condition) {
-                    source.Append("{ var when = (").Append(Render(condition, shader: false)).Append(").Without(taken); if (when.Any) { result = Wide.Select(when, ")
+                    source.Append("{ var when = (").Append(Render(condition, shader: false)).Append(").Without(taken); if (when.Any) { result = ").Append(select).Append("(when, ")
                         .Append(value).Append(", result); taken |= when; if (taken.All) { return result; } } }\n");
                 } else if (step.Name is { } name) {
                     source.Append(TypeName(step.Value.Type, shader: false)).Append(' ').Append(name).Append(" = ").Append(value).Append(";\n");
                 } else {
-                    source.Append(guarded ? $"return Wide.Select(taken, result, {value});\n" : $"return {value};\n");
+                    source.Append(guarded ? $"return {select}(taken, result, {value});\n" : $"return {value};\n");
                 }
             }
             return Widen(source.Append("    }\n").ToString());

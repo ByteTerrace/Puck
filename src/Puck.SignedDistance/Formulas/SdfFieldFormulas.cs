@@ -20,6 +20,7 @@ internal static partial class SdfFieldFormulas {
     internal const double SuperellipsoidNormSlope = (7.0 / 25.0);
 
     private static readonly Scalar Zero = Literal(0);
+    private static readonly Scalar Quarter = Literal(0.25);
     private static readonly Scalar Half = Literal(0.5);
     private static readonly Scalar One = Literal(1);
     private static readonly Scalar Two = Literal(2);
@@ -116,6 +117,7 @@ internal static partial class SdfFieldFormulas {
     private static Condition Equal(Scalar a, Scalar b) => Condition.Of(SdfFormulaOp.Equal, a, b);
     private static Scalar Floor(Scalar value) => Scalar.Of(SdfFormulaOp.Floor, value);
     private static Scalar Smoothstep(Scalar edge0, Scalar edge1, Scalar value) => Scalar.Of(SdfFormulaOp.Smoothstep, edge0, edge1, value);
+    private static Scalar Round(Scalar value) => Scalar.Of(SdfFormulaOp.Round, value);
     private static Vector3 Round(Vector3 value) => Vector3.Of(SdfFormulaOp.Round, value);
     private static Vector3 Clamp(Vector3 value, Vector3 low, Vector3 high) => Vector3.Of(SdfFormulaOp.Clamp, value, low, high);
     private static Vector3 Multiply(Vector3 a, Vector3 b) => Vector3.Of(SdfFormulaOp.MultiplyComponents, a, b);
@@ -259,6 +261,147 @@ internal static partial class SdfFieldFormulas {
         var arg = f.Bind("arg", Clamp((u - a) + s, -span, span));
         var m = f.Bind("m", arg - (period * Floor(arg / period)));
         f.Return(Min(hard, Half * ((u + a) + Abs(m - s))));
+    });
+
+    // === Reflection-group folds =======================================================================================
+    // A fold maps a point to its image in one fundamental chamber of a finite reflection group by plane reflections alone:
+    // each step reflects the point across one mirror of the group when it lies on the mirror's far side, so the answer is
+    // g·p for a group element g that the point's own sides choose. No angle is measured and no sector is counted, so
+    // the fold reads only comparisons, dot products and multiply-adds, which both carriers and every derived reader
+    // (dual, wide, affine) lower like any other formula.
+    //
+    // THE EXACTNESS ARGUMENT. Let S be a solid the group G maps onto itself and d its signed distance. (1) Every element
+    // of G is an isometry that maps S onto S, so d(g·p) = d(p) for every g. (2) The fold answers g·p for some g, and that
+    // image lies in the closed chamber C (for the dihedral fold, ⌈log₂ n⌉ halvings of the half-plane abs leaves; for the
+    // polyhedral folds, the sequences the formulas name, each checked against every one of the group's chambers). (3)
+    // For q and x both in C, |q − x| ≤ |q − g·x| for every g: x − g·x is a sum of C's wall normals with nonnegative
+    // weights, and q lies on each wall's positive side, so q·g·x ≤ q·x. S's boundary is the orbit of its part in C, so
+    // the boundary's nearest point to q is that part's nearest point, convex or not: a query exact for the boundary
+    // inside C (with S's own sign) is exact for S at q, and by (1) at p. A regular polygon's or star's part in C is one
+    // edge (sdfStar2D), a convex polyhedron's the faces about one vertex (ChamberDistance). Each reflection rounds once
+    // per carrier operation, and a mirror's normal is a unit vector to the carrier's step, so the fold moves no point
+    // by more than a few raws of its length.
+
+    /// <summary>The conditional reflections the regular-polygon and star fold unrolls past its first: it folds the
+    /// dihedral group of order 2n for every n up to 2^steps, taking ⌈log₂ n⌉ of them.</summary>
+    internal const int PolygonFoldSteps = 8;
+    /// <summary>The conditional reflections the polar fold unrolls past its first (see <see cref="PolygonFoldSteps"/>).</summary>
+    internal const int PolarFoldSteps = 10;
+
+    // The dihedral fold of order 2·count, over p = (x, y) with angles measured from +Y toward +X: the reflection in the
+    // Y axis (x → |x|) leaves the half-plane of count chambers, and each further step folds a wedge of m chambers onto its
+    // first ⌈m/2⌉ by the reflection in the mirror ⌈m/2⌉·π/count from +Y (taken when the point lies past it), so the point
+    // ends in the chamber between +Y and π/count. The mirror's angle is a whole number of chambers times π/count, both
+    // read exactly from the count, so no mirror drifts with the count. The answer is (x, y, turn), turn = t + s/4: the
+    // element's determinant s (−1 for an odd count of reflections) and its chamber turn t (an even count of π/count steps,
+    // so a point at angle β ends at s·β + t), which a sector reading needs: the point's sector is −s·t/2.
+    private static SdfFormula<SdfVector3> DihedralFold(string name, int steps) => Helper<SdfVector3>(name, f => {
+        var p = f.ParameterOf<SdfVector2>("p");
+        var count = f.ParameterOf<SdfScalar>("count");
+        var q = f.Bind("q0", Vec2(Abs(X(p)), Y(p)));
+        var turn = f.Bind("turn0", Select(X(p) < Zero, -Quarter, Quarter));
+        var wedge = count;
+        for (var step = 1; step <= steps; step++) {
+            f.ReturnIf(wedge <= One, Vec3(X(q), Y(q), turn));
+            var kept = f.Bind("kept" + step, Floor((wedge + One) * Half));
+            var mirror = f.Bind("mirror" + step, SinCos((Pi * kept) / count));
+            // The mirror's normal, (cos, −sin) of its angle from +Y: it points to the side the step folds away.
+            var normal = f.Bind("normal" + step, Vec2(Y(mirror), -X(mirror)));
+            var side = f.Bind("side" + step, Dot(q, normal));
+            q = f.Bind("q" + step, q - Scale(normal, Two * Max(side, Zero)));
+            // Reflecting in the mirror at k chambers takes s·β + t to 2k − (s·β + t).
+            turn = f.Bind("turn" + step, Select(side > Zero, (Two * kept) - turn, turn));
+            wedge = kept;
+        }
+        f.Return(Vec3(X(q), Y(q), turn));
+    });
+    // The fold the regular polygon and the star read; the polar fold has its own (a helper is emitted with each catalogue
+    // that calls it, so the two catalogues' copies take two names).
+    internal static readonly SdfFormula<SdfVector3> ShapeDihedralFold = DihedralFold("sdfDihedralFold2D", PolygonFoldSteps);
+    internal static readonly SdfFormula<SdfVector3> PolarDihedralFold = DihedralFold("sdfPolarFold2D", PolarFoldSteps);
+
+    // The polyhedral groups' chambers, as the folds below leave a point: each wall's unit normal pointing into the chamber
+    // (the simple roots), then each edge's unit direction (the fundamental weights: weight i lies on every wall but i's,
+    // so a polyhedron's faces in the chamber take these as their normals). φ is the golden ratio.
+    private const double RootThird = 0.57735026918962576;
+    private const double GoldenHalf = 0.80901699437494742;
+    /// <summary>The tetrahedral group's chamber x ≥ y ≥ |z| (the full symmetry of the tetrahedron with a vertex at
+    /// (1, 1, 1)): its walls' normals, then its edges' directions.</summary>
+    internal static readonly double[][] TetrahedralChamber = [
+        [RootHalf, -RootHalf, 0.0], [0.0, RootHalf, -RootHalf], [0.0, RootHalf, RootHalf],
+        [1.0, 0.0, 0.0], [RootThird, RootThird, -RootThird], [RootThird, RootThird, RootThird],
+    ];
+    /// <summary>The octahedral group's chamber x ≥ y ≥ z ≥ 0 (the cube's and octahedron's full symmetry, axis-aligned):
+    /// its walls' normals, then its edges' directions.</summary>
+    internal static readonly double[][] OctahedralChamber = [
+        [RootHalf, -RootHalf, 0.0], [0.0, RootHalf, -RootHalf], [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0], [RootHalf, RootHalf, 0.0], [RootThird, RootThird, RootThird],
+    ];
+    /// <summary>The icosahedral group's chamber x ≥ 0, y ≥ 0, n·p ≥ 0 for n = (−1/2, −φ/2, 1/(2φ)) (the coordinate planes
+    /// are mirrors; the icosahedron's vertices are the cyclic turns of (±1, 0, ±φ)): its walls' normals, then its edges'
+    /// directions, (1, 0, φ), (0, 1, φ²) and (0, 0, 1) normalized.</summary>
+    internal static readonly double[][] IcosahedralChamber = [
+        [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [-0.5, -GoldenHalf, 0.30901699437494742],
+        [0.52573111211913361, 0.0, 0.85065080835203993], [0.0, 0.35682208977308993, 0.93417235896271570], [0.0, 0.0, 1.0],
+    ];
+
+    private static Vector3 ChamberVector(double[][] chamber, int index) =>
+        Vec3(Literal(chamber[index][0]), Literal(chamber[index][1]), Literal(chamber[index][2]));
+    // p reflected in the mirror through the origin with unit normal n when it lies on the mirror's far side.
+    private static Vector3 ReflectInto(Vector3 p, Vector3 n) => p - Scale(n, Two * Min(Dot(p, n), Zero));
+
+    // The octahedral fold: abs (the reflections in the coordinate planes), then the coordinates sorted descending (the
+    // reflections in the planes x = y, y = z and x = z, each a min and max pair), leaving x ≥ y ≥ z ≥ 0.
+    internal static readonly SdfFormula<SdfVector3> OctahedralFold = Helper<SdfVector3>("sdfOctahedralFold", static f => {
+        var q = f.Bind("q", Abs(f.ParameterOf<SdfVector3>("p")));
+        var low = f.Bind("low", Min(X(q), Y(q)));
+        var high = f.Bind("high", Max(X(q), Y(q)));
+        f.Return(Vec3(Max(high, Z(q)), Max(low, Min(high, Z(q))), Min(low, Z(q))));
+    });
+    // The tetrahedral fold: the octahedral fold's coordinates, the least negated when p has an odd count of negative
+    // coordinates. The tetrahedral group is the permutations with an even count of sign changes, so an odd count needs
+    // the one more change that leaves x ≥ y ≥ |z|.
+    internal static readonly SdfFormula<SdfVector3> TetrahedralFold = Helper<SdfVector3>("sdfTetrahedralFold", static f => {
+        var p = f.ParameterOf<SdfVector3>("p");
+        var sorted = f.Bind("sorted", OctahedralFold.Call(p));
+        var parity = f.Bind("parity", Select(X(p) < Zero, -One, One) * (Select(Y(p) < Zero, -One, One) * Select(Z(p) < Zero, -One, One)));
+        f.Return(Vec3(X(sorted), Y(sorted), Z(sorted) * parity));
+    });
+    // The icosahedral fold: abs, then the reflection in the third wall, abs of x and y, the third wall, abs of x and y,
+    // the third wall. Abs leaves the positive octant's fifteen chambers, and these seven steps take each of them to C.
+    internal static readonly SdfFormula<SdfVector3> IcosahedralFold = Helper<SdfVector3>("sdfIcosahedralFold", static f => {
+        var wall = ChamberVector(IcosahedralChamber, 2);
+        var q = f.Bind("q0", Abs(f.ParameterOf<SdfVector3>("p")));
+        for (var round = 1; round <= 3; round++) {
+            if (round > 1) { q = f.Bind("a" + round, Vec3(Abs(X(q)), Abs(Y(q)), Z(q))); }
+            q = f.Bind("q" + round, ReflectInto(q, wall));
+        }
+        f.Return(q);
+    });
+    // The signed distance from q, folded into a chamber, to the convex polyhedron whose vertices are the orbit of vertex
+    // (a point of the chamber): exact inside and out. Within the chamber the polyhedron is the cone at vertex bounded by
+    // the three planes through it with the chamber's edge directions for normals (a plane that only touches the
+    // polyhedron at an edge or at vertex is harmless), and the distance from v = q − vertex to that cone is the largest
+    // of the lower bounds u·v over unit vectors u of the chamber, which the projection of v onto the chamber attains:
+    // a face's normal (the edge direction), v's part across a chamber edge's two faces (v less its part along the root of
+    // the third wall) where that part lies in the chamber, or v itself where v lies in the chamber. Inside, every such
+    // bound reads at most the nearest face's distance, which is exact there.
+    internal static readonly SdfFormula<SdfScalar> ChamberDistance = Helper("sdfChamberDistance", static f => {
+        var q = f.ParameterOf<SdfVector3>("q");
+        var vertex = f.ParameterOf<SdfVector3>("vertex");
+        var roots = new[] { f.ParameterOf<SdfVector3>("root0"), f.ParameterOf<SdfVector3>("root1"), f.ParameterOf<SdfVector3>("root2") };
+        var normals = new[] { f.ParameterOf<SdfVector3>("normal0"), f.ParameterOf<SdfVector3>("normal1"), f.ParameterOf<SdfVector3>("normal2") };
+        var v = f.Bind("v", q - vertex);
+        var face = f.Bind("face", Max(Dot(v, normals[0]), Max(Dot(v, normals[1]), Dot(v, normals[2]))));
+        var along = new[] { f.Bind("along0", Dot(v, roots[0])), f.Bind("along1", Dot(v, roots[1])), f.Bind("along2", Dot(v, roots[2])) };
+        var edges = new Scalar[3];
+        for (var wall = 0; wall < 3; wall++) {
+            var (first, second) = ((wall + 1) % 3, (wall + 2) % 3);
+            var across = f.Bind("across" + wall, v - Scale(roots[wall], along[wall]));
+            edges[wall] = f.Bind("edge" + wall, Select((Dot(across, roots[first]) >= Zero) & (Dot(across, roots[second]) >= Zero), Length(across), face));
+        }
+        var apex = f.Bind("apex", Select(((along[0] >= Zero) & (along[1] >= Zero)) & (along[2] >= Zero), Length(v), face));
+        f.Return(Max(Max(face, apex), Max(edges[0], Max(edges[1], edges[2]))));
     });
 
     // === The swept tube ===============================================================================================
