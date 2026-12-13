@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Reflection;
 using Puck.Abstractions.Waiting;
+using Puck.Hosting.Jobs;
 using Puck.SignedDistance;
 using Puck.Testing;
 using Xunit;
@@ -99,9 +100,11 @@ public sealed class SdfIrradianceConvergenceLawTests : SdfMeshIrradianceTestBase
             return [.. slots];
         }
     }
-    /// <summary>THE LAW: a converging frame's scene build that faults after the frame's slice returned keeps the volume
-    /// Settling, so its frame stays withheld, and the next frame to resolve a scene fails with the fault, whatever its
-    /// draws; the frame after it builds again.</summary>
+    /// <summary>THE LAW: a scene build a worker runs when a converging frame comes leaves that frame answering waiting for
+    /// its scene; the build that faults after the frame's slice returned keeps the volume Settling, so its frame stays
+    /// withheld, and the next frame to resolve a scene fails with the fault, whatever its draws; the frame after it builds
+    /// again. A converging frame builds no scene of its own on the pool: with none in flight it builds on its own thread
+    /// (AwaitScene), so the build the law faults is the background one an earlier frame started.</summary>
     [Fact]
     public void AConvergingFramesSceneBuildThatFaultsAfterItsSliceKeepsTheFrameWithheldAndReportsTheFault() {
         const BindingFlags Private = (BindingFlags.Instance | BindingFlags.NonPublic);
@@ -115,11 +118,19 @@ public sealed class SdfIrradianceConvergenceLawTests : SdfMeshIrradianceTestBase
         var build = typeof(SdfMeshIrradiance).GetField(name: "m_build", bindingAttr: Private)!;
 
         try {
+            // Frames that do not converge start the scene's build as a job of the volume's, once its words stand, and a
+            // worker holds it on the trapped indices.
+            TestLiveness.Until(reason: volume.Describe, step: () => {
+                if (build.GetValue(obj: volume) is BackgroundJob started) { return (started.Status == JobStatus.Running); }
+                HostWaits.BeginPumpIteration(allowance: TimeSpan.Zero);
+                _ = volume.Stage(bakePending: false, frame: (frame with { ConvergesLighting = false }), tier: SdfIndirectTier.Medium, write: static _ => { });
+                return false;
+            });
             HostWaits.BeginPumpIteration(allowance: TimeSpan.Zero);
             _ = volume.Stage(bakePending: false, frame: frame, tier: SdfIndirectTier.Medium, write: static _ => { });
             Assert.Equal(expected: SdfMeshConvergenceStage.Scene, actual: volume.Convergence.Stage);
             trap.Release();
-            Assert.True(condition: SpinWait.SpinUntil(condition: () => (build.GetValue(obj: volume) is Task { IsFaulted: true }), millisecondsTimeout: 30_000));
+            Assert.True(condition: SpinWait.SpinUntil(condition: () => (build.GetValue(obj: volume) is BackgroundJob { Status: JobStatus.Faulted }), millisecondsTimeout: 30_000));
             Assert.True(condition: volume.Settling);
 
             // Another frame's draws: the fault still reaches the frame, not a replacement build.
@@ -166,7 +177,9 @@ public sealed class SdfIrradianceConvergenceLawTests : SdfMeshIrradianceTestBase
         var expected = Array.Empty<uint>();
         var fresh = Volume();
 
-        var freshParameters = fresh.Stage(bakePending: false, frame: dimmed, tier: SdfIndirectTier.High, write: memory => expected = memory.ToArray());
+        // Off the pump too a converging frame waits on no background job: one a worker holds leaves it answering waiting,
+        // and the frames after it converge (Converge).
+        var freshParameters = Converge(frame: dimmed, tier: SdfIndirectTier.High, volume: fresh, write: memory => expected = memory.ToArray());
         Assert.NotEmpty(collection: expected);
 
         var volume = Volume();

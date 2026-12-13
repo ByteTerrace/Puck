@@ -2,6 +2,7 @@ using System.Numerics;
 
 using Puck.Hosting.Jobs;
 using Puck.SignedDistance;
+using Puck.Testing;
 using Xunit;
 
 namespace Puck.SdfVm.Tests;
@@ -67,20 +68,24 @@ public sealed class SdfFieldSliceLawTests {
             .EndInstance();
         return new SdfFrame(Program: builder.Build(), ProgramChanged: true, Time: 0f, Views: []) { FarDistance = 100f };
     }
-    // Answers the slice's lattices frame by frame until its completion runs, and returns how many frames that took.
-    private static int Drive(SdfMeshPathBake bake, SdfMeshDresser dresser, Func<Vector3, float> instances, Func<Vector3, float> world, Func<bool> done, SdfFrame? frame = null) {
+    // Answers the slice's lattices frame by frame until its completion runs, and returns how many frames that took. An
+    // answer lands as the bake's next frame applies it under the bake's gate, and the answer that completes the slice
+    // hands its completion to the bake's pool (SdfMeshPathBake.Probe), so after each frame the law waits out a completion
+    // that frame started: the frame count, not the pool's timing, decides.
+    private static int Drive(SdfMeshPathBake bake, SdfMeshDresser dresser, SdfFieldSlice slice, Func<Vector3, float> instances, Func<Vector3, float> world, Func<bool> done, SdfFrame? frame = null) {
         var frames = 0;
         // An empty program still supplies the field identity required by TryTake.
-        frame ??= new SdfFrame(Program: new SdfProgramBuilder().Build(), ProgramChanged: true, Time: 0f, Views: []);
+        var driven = (frame ?? new SdfFrame(Program: new SdfProgramBuilder().Build(), ProgramChanged: true, Time: 0f, Views: []));
 
-        while (!done()) {
-            Assert.True(condition: (frames < 64), userMessage: "the slice never completed");
-            if (frame is not null) { _ = dresser.Dress(frame: frame); }
+        TestLiveness.Within(building: () => (slice.Done && !done()), frames: 64, reason: () => $"the slice never completed: {bake.Describe()}", step: () => {
+            if (done()) { return true; }
+            _ = dresser.Dress(frame: driven);
             if (bake.TryTake(batch: out var batch, field: bake.Program)) {
                 bake.Complete(batch: batch, samples: Answer(batch: batch, instances: instances, world: world));
             }
             frames++;
-        }
+            return done();
+        });
         return frames;
     }
     private static Vector3 Pixel(byte[] rgba, int width, int column, int row) {
@@ -104,7 +109,7 @@ public sealed class SdfFieldSliceLawTests {
         Assert.False(condition: bake.Probe(slice: new SdfFieldSlice(axis: SdfAxis.X, bands: 0.1f, centre: Vector2.Zero, half: 1f, offset: 0f, resolution: 16)));
 
         // An empty program: every lattice samples the unowned segments alone, here the sphere.
-        _ = Drive(bake: bake, dresser: dresser, done: () => (completions > 0), instances: Far, world: Sphere);
+        _ = Drive(bake: bake, dresser: dresser, done: () => (completions > 0), instances: Far, slice: slice, world: Sphere);
 
         Assert.Equal(expected: 1, actual: completions);
         Assert.True(condition: slice.Done);
@@ -162,6 +167,11 @@ public sealed class SdfFieldSliceLawTests {
         Assert.True(condition: bake.TryTake(batch: out var again, field: bake.Program));
         Assert.Equal(expected: lattice.Points, actual: again.Lattices[0].Points);
         bake.Complete(batch: again, samples: Answer(batch: again, instances: Gauge, world: Far));
+        // The answer lands as the next frame applies it under the bake's gate, and the answer that completes the slice
+        // hands its completion to the bake's pool (SdfMeshPathBake.Probe), which the law waits for.
+        _ = dresser.Dress(frame: frame);
+        Assert.True(condition: slice.Done);
+        TestLiveness.Until(reason: bake.Describe, step: () => (completions > 0));
         Assert.Equal(expected: 1, actual: completions);
         // The box's group still bakes after the slice.
         Assert.True(condition: bake.Pending);
@@ -197,7 +207,7 @@ public sealed class SdfFieldSliceLawTests {
         Assert.Equal(expected: 0, actual: completions);
         Assert.False(condition: slice.Done);
 
-        _ = Drive(bake: bake, dresser: dresser, done: () => (completions > 0), frame: next, instances: Sphere, world: Far);
+        _ = Drive(bake: bake, dresser: dresser, done: () => (completions > 0), frame: next, instances: Sphere, slice: slice, world: Far);
         Assert.Equal(expected: 1, actual: completions);
         Assert.Contains(expectedSubstring: "off=0%", actualString: slice.Describe(), comparisonType: StringComparison.Ordinal);
     }
@@ -212,7 +222,7 @@ public sealed class SdfFieldSliceLawTests {
         var dresser = bakeRun.Dresser;
 
         Assert.True(condition: bake.Probe(slice: doubled));
-        _ = Drive(bake: bake, dresser: dresser, done: () => (completions > 0), instances: Far, world: static point => (2f * Sphere(point: point)));
+        _ = Drive(bake: bake, dresser: dresser, done: () => (completions > 0), instances: Far, slice: doubled, world: static point => (2f * Sphere(point: point)));
         Assert.Matches(expectedRegexPattern: @"\|grad d\| min=(1\.99\d|2) mean=2 max=(2\.00\d|2) off=100%", actualString: doubled.Describe());
 
         var red = Pixel(column: (32 + 0), rgba: doubled.Render(), row: 0, width: 64);
@@ -222,7 +232,7 @@ public sealed class SdfFieldSliceLawTests {
         var distant = new SdfFieldSlice(axis: SdfAxis.Z, bands: 0.1f, centre: Vector2.Zero, completed: _ => completions++, half: 1f, offset: 0f, resolution: 16);
 
         Assert.True(condition: bake.Probe(slice: distant));
-        _ = Drive(bake: bake, dresser: dresser, done: () => (completions > 1), instances: Far, world: static _ => 5f);
+        _ = Drive(bake: bake, dresser: dresser, done: () => (completions > 1), instances: Far, slice: distant, world: static _ => 5f);
         // A field that never rises reads wholly clipped, and has nothing left to describe.
         Assert.EndsWith(expectedEndString: "clipped=100% from d=5 world=100% |grad d| none near-surface(|d|<=0.375) none", actualString: distant.Describe(), comparisonType: StringComparison.Ordinal);
     }
@@ -249,7 +259,7 @@ public sealed class SdfFieldSliceLawTests {
 
         _ = dresser.Dress(frame: frame);
         Assert.True(condition: bake.Probe(slice: slice));
-        _ = Drive(bake: bake, dresser: dresser, done: () => (completions > 0), frame: frame, instances: Clipped, world: Far);
+        _ = Drive(bake: bake, dresser: dresser, done: () => (completions > 0), frame: frame, instances: Clipped, slice: slice, world: Far);
 
         var described = slice.Describe();
 
@@ -277,7 +287,7 @@ public sealed class SdfFieldSliceLawTests {
         var slice = new SdfFieldSlice(axis: SdfAxis.Z, bands: 0.1f, centre: Vector2.Zero, completed: _ => completions++, half: 1f, offset: 0f, resolution: 16);
 
         Assert.True(condition: bake.Probe(slice: slice));
-        _ = Drive(bake: bake, dresser: dresser, done: () => (completions > 0), instances: Far, world: Far);
+        _ = Drive(bake: bake, dresser: dresser, done: () => (completions > 0), instances: Far, slice: slice, world: Far);
 
         Assert.EndsWith(expectedEndString: "16x16 bands=0.1 no shape answered", actualString: slice.Describe(), comparisonType: StringComparison.Ordinal);
         Assert.Equal(expected: new Vector3(value: 128f), actual: Pixel(column: 3, rgba: slice.Render(), row: 5, width: 32));

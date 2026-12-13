@@ -103,15 +103,18 @@ public sealed class SdfMeshPathBakeSampledLawTests {
         SdfMeshBakeBatch? dispatched = null;
 
         // Every frame raises every column a little, so the heights snapshot moves while no column crosses zero. A batch's
-        // samples come back the frame after it is taken, as a GPU readback does.
-        while (completions == 0) {
-            Assert.True(condition: (frames < 64), userMessage: "the slice never completed while the heights moved");
+        // samples come back the frame after it is taken, as a GPU readback does. The slice's last answer lands as the next
+        // frame applies it, and its completion runs as a job of the bake's pool (SdfMeshPathBake.Probe), which the law
+        // waits out after the frame that started it, so the frame count, not the pool's timing, decides.
+        TestLiveness.Within(building: () => (slice.Done && (completions == 0)), frames: 64, reason: () => $"the slice never completed while the heights moved: {bake.DescribeResidency(radius: 1f)}", step: () => {
+            if (completions > 0) { return true; }
             Assert.False(condition: field.Publish(heights: Enumerable.Repeat(count: (Columns * Columns), element: (0.5f + (0.001f * (frames + 1)))).ToArray()));
             sampled = SdfSampledSet.Capture(program: program, previous: sampled);
             Assert.Same(expected: baked, actual: sampled.Baked);
             dispatched = Step(dispatched: dispatched, frame: Frame(program: program, sampled: sampled), run: run);
             frames++;
-        }
+            return (completions > 0);
+        });
         bake.Abandon(batch: dispatched);
 
         Assert.Equal(expected: 1L, actual: Count(bake: bake, name: "restarts"));

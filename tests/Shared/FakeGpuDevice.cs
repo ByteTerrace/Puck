@@ -160,9 +160,16 @@ internal sealed class FakeGpuDevice :
 
     public GpuDeviceCapabilities? Capabilities => null;
 
-    /// <summary>Gets every object created while the device tracks objects, in creation order; read it once no creation
-    /// is running.</summary>
-    public List<Creation> Created { get; } = [];
+    /// <summary>Gets every object created while the device tracks objects, in creation order: a copy taken under the
+    /// tracking gate, since a pool's build may create beside the reader.</summary>
+    public List<Creation> Created {
+        get {
+            lock (m_trackGate) {
+                return [.. m_created];
+            }
+        }
+    }
+    private readonly List<Creation> m_created = [];
 
     /// <summary>The native device handle the fake's tracked memory is counted under.</summary>
     public nint DeviceHandle { get; } = NextHandle();
@@ -238,7 +245,7 @@ internal sealed class FakeGpuDevice :
         Creation creation;
 
         lock (m_trackGate) {
-            var number = (Created.Count + 1);
+            var number = (m_created.Count + 1);
 
             creation = new Creation(
                 deviceLocal: deviceLocal,
@@ -247,7 +254,7 @@ internal sealed class FakeGpuDevice :
                 kind: kind,
                 number: number
             );
-            Created.Add(item: creation);
+            m_created.Add(item: creation);
             m_trackedHandles.Add(
                 key: creation.Handle,
                 value: creation
