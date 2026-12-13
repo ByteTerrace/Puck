@@ -48,10 +48,13 @@ namespace Puck.Analyzers;
 /// <c>Result</c> or <c>GetResult</c> passes where the task is proven complete on the path: inside the true branch of an
 /// <c>if</c> or conditional, or to the right of <c>&amp;&amp;</c>, whose condition tests the same expression's
 /// <c>IsCompleted</c>, <c>IsCompletedSuccessfully</c>, <c>IsFaulted</c> or <c>IsCanceled</c> (directly or through
-/// <c>&amp;&amp;</c>, never negated), or matches it with a property pattern such as <c>{ IsCompleted: true }</c>; or
+/// <c>&amp;&amp;</c>, never negated), or matches it with a property pattern such as <c>{ IsCompleted: true }</c> (or an
+/// extended one, <c>{ Request.Completion.IsCompleted: true }</c>, which proves the path); after an earlier statement of
+/// an enclosing block that leaves (returns, throws, continues, breaks) unless the task is complete, such as
+/// <c>if (!task.IsCompleted) { return; }</c> or <c>if (x is not { IsCompleted: true } task) { continue; }</c>; or
 /// anywhere inside a continuation passed to <c>ContinueWith</c>, of the continuation's first parameter, the antecedent
-/// task the continuation runs after. The proof compares expressions by their text, so a proof made in another method or
-/// after an early return is not seen.
+/// task the continuation runs after. The proof compares expressions by their text, so a proof made in another method is
+/// not seen.
 /// </para>
 /// The rule cannot see a wait reached through reflection, through a delegate bound in an assembly the rule does not
 /// hold, or inside native code.
@@ -471,7 +474,7 @@ public sealed class WaitAnalyzer : DiagnosticAnalyzer {
         if (key.Length == 0) {
             return false;
         }
-        if (ReadsAnAntecedent(key: key, node: node)) {
+        if (ReadsAnAntecedent(key: key, node: node) || ExitedUnlessComplete(key: key, node: node)) {
             return true;
         }
 
@@ -519,6 +522,51 @@ public sealed class WaitAnalyzer : DiagnosticAnalyzer {
 
         return false;
     }
+    // Whether a statement before `node`'s own, in a block enclosing it within the member, is an `if` that leaves (its branch
+    // ends in a return, throw, continue, break or goto) whenever `key` is not complete: `if (!t.IsCompleted) { return; }`,
+    // `if (x is not { IsCompleted: true } t) { continue; }`, or either joined by `||` to other tests.
+    private static bool ExitedUnlessComplete(SyntaxNode node, string key) {
+        var child = node;
+
+        for (var parent = node.Parent; (parent is not null); child = parent, parent = parent.Parent) {
+            if (parent is MemberDeclarationSyntax or LocalFunctionStatementSyntax or AnonymousFunctionExpressionSyntax) {
+                return false;
+            }
+            if ((parent is not BlockSyntax block) || (child is not StatementSyntax statement)) {
+                continue;
+            }
+            foreach (var earlier in block.Statements) {
+                if (earlier == statement) {
+                    break;
+                }
+                if ((earlier is IfStatementSyntax exit) && Leaves(statement: exit.Statement) && Disproves(condition: exit.Condition, key: key)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+    // Whether control never falls out of the statement's end.
+    private static bool Leaves(StatementSyntax statement) => statement switch {
+        ReturnStatementSyntax or ThrowStatementSyntax or ContinueStatementSyntax or BreakStatementSyntax or GotoStatementSyntax => true,
+        BlockSyntax { Statements.Count: > 0 } block => Leaves(statement: block.Statements[block.Statements.Count - 1]),
+        _ => false,
+    };
+    // Whether `condition` holds whenever `key` is not complete, so that past an `if` on it that leaves, `key` is complete:
+    // the negation of a proof, a negated pattern that tests the completion, or a `||` with such an operand.
+    private static bool Disproves(ExpressionSyntax condition, string key) {
+        while (condition is ParenthesizedExpressionSyntax parenthesized) {
+            condition = parenthesized.Expression;
+        }
+
+        return condition switch {
+            BinaryExpressionSyntax binary when binary.IsKind(kind: SyntaxKind.LogicalOrExpression) => (Disproves(condition: binary.Left, key: key) || Disproves(condition: binary.Right, key: key)),
+            PrefixUnaryExpressionSyntax negation when negation.IsKind(kind: SyntaxKind.LogicalNotExpression) => Proves(condition: negation.Operand, key: key),
+            IsPatternExpressionSyntax { Pattern: UnaryPatternSyntax { Pattern: RecursivePatternSyntax tested } negated } test when negated.IsKind(kind: SyntaxKind.NotPattern) => ProvenKeys(matched: test.Expression, pattern: tested).Contains(item: key),
+            _ => false,
+        };
+    }
     private static bool Proves(ExpressionSyntax condition, string key) {
         foreach (var descendant in condition.DescendantNodesAndSelf()) {
             switch (descendant) {
@@ -527,25 +575,56 @@ public sealed class WaitAnalyzer : DiagnosticAnalyzer {
                         return true;
                     }
                     break;
-                case RecursivePatternSyntax pattern when ((pattern.Designation is SingleVariableDesignationSyntax designation) && (designation.Identifier.ValueText == key)):
-                    if (pattern.PropertyPatternClause is { } clause) {
-                        foreach (var subpattern in clause.Subpatterns) {
-                            if (
-                                (subpattern.NameColon?.Name.Identifier.ValueText is { } name) &&
-                                CompletionTests.Contains(item: name) &&
-                                (subpattern.Pattern is ConstantPatternSyntax { Expression: LiteralExpressionSyntax literal }) &&
-                                literal.IsKind(kind: SyntaxKind.TrueLiteralExpression) &&
-                                ReachesConditionThroughAnd(condition: condition, node: pattern)
-                            ) {
-                                return true;
-                            }
-                        }
+                case RecursivePatternSyntax pattern when ProvenKeys(matched: (pattern.Parent as IsPatternExpressionSyntax)?.Expression, pattern: pattern).Contains(item: key):
+                    if (ReachesConditionThroughAnd(condition: condition, node: pattern)) {
+                        return true;
                     }
                     break;
             }
         }
 
         return false;
+    }
+    // The expressions a property pattern proves complete where it matches: for each completion test it sets to `true`,
+    // its designation and the matched expression, or, for an extended test (`{ Request.Completion.IsCompleted: true }`),
+    // each of those followed by the test's path (`d.Request.Completion`).
+    private static List<string> ProvenKeys(RecursivePatternSyntax pattern, ExpressionSyntax? matched) {
+        var keys = new List<string>();
+
+        if (pattern.PropertyPatternClause is not { } clause) {
+            return keys;
+        }
+
+        var designation = ((pattern.Designation is SingleVariableDesignationSyntax single) ? single.Identifier.ValueText : null);
+        var subject = ((matched is null) ? null : Key(node: matched));
+
+        foreach (var subpattern in clause.Subpatterns) {
+            if (
+                (subpattern.Pattern is not ConstantPatternSyntax { Expression: LiteralExpressionSyntax literal }) ||
+                !literal.IsKind(kind: SyntaxKind.TrueLiteralExpression)
+            ) {
+                continue;
+            }
+
+            var path = subpattern switch {
+                { NameColon.Name.Identifier.ValueText: var name } when CompletionTests.Contains(item: name) => string.Empty,
+                { ExpressionColon.Expression: IdentifierNameSyntax name } when CompletionTests.Contains(item: name.Identifier.ValueText) => string.Empty,
+                { ExpressionColon.Expression: MemberAccessExpressionSyntax access } when CompletionTests.Contains(item: access.Name.Identifier.ValueText) => ("." + Key(node: access.Expression)),
+                _ => null,
+            };
+
+            if (path is null) {
+                continue;
+            }
+            if (designation is not null) {
+                keys.Add(item: (designation + path));
+            }
+            if (subject is { Length: > 0 }) {
+                keys.Add(item: (subject + path));
+            }
+        }
+
+        return keys;
     }
     // Whether a test sits under nothing but parentheses, `&&`, `is` and the pattern's own syntax on its way to the
     // condition: a test under `!` or `||` proves nothing about the true branch.

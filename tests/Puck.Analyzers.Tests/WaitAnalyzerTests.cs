@@ -241,6 +241,56 @@ public sealed class WaitAnalyzerTests {
         Assert.Equal(expected: 3, actual: result.WithId(id: "WAIT001").Length);
     }
     [Fact]
+    public void AnEarlierExitUnlessCompleteProvesTheReadsAfterIt() {
+        var result = Analyze(source: """
+            public sealed class Subject {
+                public sealed class Request { public Task<int> Completion = Task.FromResult(1); }
+                public Request? Pending;
+                public int Read(Task<int> task, Task<int>? maybe, Task<int>[] tasks) {
+                    var total = 0;
+                    if (Pending is not { Completion.IsCompleted: true } pending) { return 0; }
+                    total += pending.Completion.GetAwaiter().GetResult();
+                    if (!task.IsCompletedSuccessfully || (total < 0)) { throw new InvalidOperationException(); }
+                    try { total += task.Result; } finally { total++; }
+                    foreach (var each in tasks) {
+                        if (each is not { IsCompleted: true } landed) {
+                            total--;
+                            continue;
+                        }
+                        total += landed.Result;
+                    }
+                    if (maybe is { IsCompleted: true }) { total += maybe.Result; }
+                    return total;
+                }
+            }
+            """);
+
+        Assert.Empty(collection: result.WithId(id: "WAIT001"));
+    }
+    [Fact]
+    public void AnEarlierIfThatFallsThroughOrDoesNotTestTheTaskProvesNothing() {
+        var result = Analyze(source: """
+            public sealed class Subject {
+                public int Read(Task<int> task, Task<int> other, bool flag) {
+                    var total = 0;
+                    if (!task.IsCompleted) { total++; }
+                    total += task.Result;
+                    if (!other.IsCompleted && flag) { return 0; }
+                    total += other.Result;
+                    if (other is { IsCompleted: true }) { return 1; }
+                    return (total + task.GetAwaiter().GetResult());
+                }
+                public int Later(Task<int> task) {
+                    var total = task.Result;
+                    if (!task.IsCompleted) { return 0; }
+                    return total;
+                }
+            }
+            """);
+
+        Assert.Equal(expected: 4, actual: result.WithId(id: "WAIT001").Length);
+    }
+    [Fact]
     public void AContinuationReadsItsAntecedentButNoOtherTask() {
         var result = Analyze(source: """
             public sealed class Subject {

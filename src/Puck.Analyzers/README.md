@@ -154,8 +154,10 @@ whose slices the door drives, and inside a binding. A call with a constant
 zero timeout (a parameter named for a timeout, its milliseconds or its slice;
 a Vulkan entry point's timeout argument) polls and passes; a task's `Result` or
 `GetResult` passes inside a branch whose condition tests the same expression's
-completion, and inside a continuation passed to `ContinueWith` when it reads
-the continuation's antecedent. A tool sets `<PuckWaitRule>tool</PuckWaitRule>`
+completion, after an earlier statement of an enclosing block that leaves
+(returns, throws, continues, breaks) unless it is complete, and inside a
+continuation passed to `ContinueWith` when it reads the continuation's
+antecedent. A tool sets `<PuckWaitRule>tool</PuckWaitRule>`
 instead (every `puck` verb assembly, `Puck.Mcp` and the Post batteries): it runs
 no host loop, so its managed waits are a command line's own and pass, and only
 its native waits are held. To list a project's sites without failing it, build
