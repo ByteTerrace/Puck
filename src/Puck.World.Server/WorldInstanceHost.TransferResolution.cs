@@ -297,8 +297,9 @@ public sealed partial class WorldInstanceHost {
         foreach (var scanned in hits) {
             var hit = scanned;
             // A door on its self route steps the traveller back out of itself, and so does a door whose destination
-            // refused this traveller under OnRefused Mirror, until it stands clear (ScanPortalFace's hold). A routed
-            // door whose destination does not resolve does what its OnRefused says: mirrors, or lets the traveller pass.
+            // refused this traveller under OnRefused Mirror, until it stands clear (the portal observation's hold,
+            // WorldBoundaryScan.ObservePortals). A routed door whose destination does not resolve does what its
+            // OnRefused says: mirrors, or lets the traveller pass.
             var routed = (hit.Face.Routes is not null);
 
             if (hit.Mirrored || string.Equals(a: hit.Portal.Destination, b: WorldFaceRoutes.SelfDestination, comparisonType: StringComparison.Ordinal)) {

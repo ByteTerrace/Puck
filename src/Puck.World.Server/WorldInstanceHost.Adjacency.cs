@@ -26,10 +26,11 @@ public sealed partial class WorldInstanceHost {
     // (WorldPlacementPortal.OnRefused). Pass leaves each member where its own motion took it. Mirror takes the door's
     // self route: each member steps back out of the face it walked into, turned about, into the room it left, and is
     // held from the face (PortalOccupancy.Refuse) until it stands clear of it, the face a mirror for it meanwhile without
-    // asking the destination again (ScanPortalFace). A portal transfer's border is "<placement>/<face>"; an adjacency's
-    // carries its counterpart, and a verb's transfer has no source frame. A return to the travellers' origin that origin
-    // refused for good, or that never reached it, takes the origin door's fallback first, as a traveller with no way back
-    // does, so a gone or unreachable origin never strands one; only a door with no fallback does what OnRefused says.
+    // asking the destination again (WorldBoundaryScan.ObservePortals). A portal transfer's border is "<placement>/<face>";
+    // an adjacency's carries its counterpart, and a verb's transfer has no source frame. A return to the travellers'
+    // origin that origin refused for good, or that never reached it, takes the origin door's fallback first, as a
+    // traveller with no way back does, so a gone or unreachable origin never strands one; only a door with no fallback
+    // does what OnRefused says.
     private void ReturnRefusedPortalCrossing(in PendingTransfer transfer, IReadOnlyList<int> members) {
         if (
             (transfer.Origin is { } origin) &&
@@ -236,13 +237,9 @@ public sealed partial class WorldInstanceHost {
 
         var candidates = instance.BoundaryScan.Candidates;
 
-        WorldAdjacencyOwnership.Sweep(
-            candidates: candidates,
-            held: heldSeats,
-            pendingOnly: false,
-            seats: seats,
-            server: instance.Server
-        );
+        // The ownership sweep of the selected bodies, in partitions of seats (WorldBoundaryScan.SweepSeams): their hits,
+        // and the arrival borders released face by face, seat by seat, at any worker count.
+        instance.BoundaryScan.SweepSeams(held: heldSeats, instance: instance, jobs: instance.Server.Jobs);
 
         // A body the scan passed by holds no pending continuum (WorldBoundaryScan), so clearing it is the selected
         // bodies' alone.
@@ -366,7 +363,7 @@ public sealed partial class WorldInstanceHost {
         var decides = (instance.Tape is not { Mode: WorldReplayMode.Replaying });
         var held = HeldCrossingSeats(instance: instance);
         var scan = instance.BoundaryScan;
-        var everyBody = scan.Select(held: held, instance: instance);
+        var everyBody = scan.Select(held: held, instance: instance, jobs: instance.Server.Jobs);
 
         ScanInstanceAdjacencies(
             decides: decides,
@@ -397,6 +394,7 @@ public sealed partial class WorldInstanceHost {
     // in hand.
     private PortalEdgeHit?[]? m_portalWinners;
     private List<PortalFace>? m_portalFaces;
+    private List<WorldBoundaryScan.PortalFaceView>? m_portalFaceViews;
 
     // One portal face the scan tests, with whether its door stands closed this tick.
     private readonly record struct PortalFace(WorldPlacement Placement, WorldPlacementFace Face, WorldPlacementPortal Portal, WorldFaceAperture Aperture, bool Closed);
@@ -414,10 +412,13 @@ public sealed partial class WorldInstanceHost {
             ? held
             : new PortalEdgeHit?[population.Capacity]);
         var portalFaces = (m_portalFaces ?? []);
+        var faceViews = (m_portalFaceViews ?? []);
 
         m_portalWinners = null;
         m_portalFaces = null;
+        m_portalFaceViews = null;
         portalFaces.Clear();
+        faceViews.Clear();
         Array.Clear(
             array: winners,
             index: 0,
@@ -447,24 +448,24 @@ public sealed partial class WorldInstanceHost {
 
             population.PortalClosures.Set(closed: closed, face: face.Face, placementId: placement.Id);
             portalFaces.Add(item: new PortalFace(Aperture: aperture, Closed: closed, Face: face, Placement: placement, Portal: portal));
+            faceViews.Add(item: new WorldBoundaryScan.PortalFaceView(Aperture: aperture, Closed: closed, FaceName: face.Face, PlacementId: placement.Id));
         }
         if (portalFaces.Count != 0) {
             instance.PortalClosures = population.PortalClosures;
         }
 
         var doorsMoved = instance.BoundaryScan.ClosuresMoved(revision: population.PortalClosures.Revision);
-        var seats = ((everyBody || seeded || doorsMoved) ? instance.BoundaryScan.All(capacity: population.Capacity) : instance.BoundaryScan.Seats);
+        var every = (everyBody || seeded || doorsMoved);
+        // Every face against every visited body, in partitions of seats (WorldBoundaryScan.ObservePortals): the latches
+        // move and the entry edges come back face by face, seat by seat, at any worker count. Each edge then meets its
+        // door's gate and claims its body's one winner here, in that order.
+        var fires = instance.BoundaryScan.ObservePortals(every: every, faces: faceViews, instance: instance, jobs: server.Jobs);
 
-        foreach (var portalFace in portalFaces) {
-            ScanPortalFace(
-                face: portalFace,
-                instance: instance,
-                population: population,
-                seats: seats,
-                winners: winners
-            );
+        foreach (ref readonly var fire in fires) {
+            ResolvePortalFire(face: portalFaces[fire.Face], fire: in fire, instance: instance, population: population, winners: winners);
         }
 
+        var seats = (every ? instance.BoundaryScan.All(capacity: population.Capacity) : instance.BoundaryScan.Seats);
         List<PortalEdgeHit>? hits = null;
 
         foreach (var seat in seats) {
@@ -475,6 +476,7 @@ public sealed partial class WorldInstanceHost {
 
         m_portalWinners = winners;
         m_portalFaces = portalFaces;
+        m_portalFaceViews = faceViews;
 
         if (
             decides &&
@@ -486,133 +488,55 @@ public sealed partial class WorldInstanceHost {
             );
         }
     }
-    // One portal face against every body that can travel. The face's geometry is the shared per-revision derivation
-    // (WorldFaceCatalog) — the SAME frame rendering draws and arrival maps through, so a rotated or shape-offset door
-    // triggers exactly where it is drawn. The region test sweeps the segment from the body's previous scan origin
-    // (WorldBody.FixedPreviousPosition) to its current one, so no speed, rate, or motion program can tunnel a body
-    // through a face between two samples.
-    //
-    // A body whose segment's bounds miss the face's bounds grown by the segment (WorldFaceAperture.Box.Reaches) can neither end inside the face
-    // nor cross it, so it takes the outside observation without the region test, and only a body that holds a latch
-    // somewhere is observed at all: the scan costs a bounds compare per body and face, and a region test only near a
-    // face.
-    //
-    // A door authored `open` fires only while its condition holds: closed, every body reads as outside it, so a body that
-    // stands in it when it closes keeps the side it is on and a body walking into it meets the frame alone. A door's
-    // `gate` reads the traveller's own cell of its row once a crossing fires; a body it refuses passes the frame without
-    // crossing, and its latch keeps that one crossing from firing again until it leaves the face.
-    // The scan visits the bodies its selection names (seats, ascending): a latched body is always among them.
-    private void ScanPortalFace(WorldInstance instance, WorldPopulation population, PortalFace face, ReadOnlySpan<int> seats, PortalEdgeHit?[] winners) {
-        var (placement, portal, aperture) = (face.Placement, face.Portal, face.Aperture);
+    // One entry edge the portal observation found at a face (WorldBoundaryScan.ObservePortals, which moves the latches and
+    // keeps a refused body's hold), in face then seat order. A door authored `open` fires only while its condition
+    // holds, which the observation reads as the face's closure. A door's `gate` reads the traveller's own cell of its row
+    // once a crossing fires; a body it refuses passes the frame without crossing, and its latch keeps that one crossing
+    // from firing again until it leaves the face. A mirrored body (one the face's destination refused for good, not yet
+    // stood clear) is not asked again: its entry steps it back out of the face, never through the frame. Every other
+    // edge claims its body's one winner.
+    private static void ResolvePortalFire(WorldInstance instance, WorldPopulation population, in PortalFace face, in WorldBoundaryScan.PortalFire fire, PortalEdgeHit?[] winners) {
+        var (placement, portal) = (face.Placement, face.Portal);
         var faceName = face.Face.Face;
-        var bounds = ((aperture is WorldFaceAperture.Box box) ? box.Bounds : FixedAabb.Everywhere);
-        var occupancy = instance.PortalOccupancy;
         var server = instance.Server;
-        var scan = instance.BoundaryScan;
+        var seat = fire.Seat;
+        var crossing = fire.Crossing;
 
-        if (face.Closed) {
-            foreach (var seat in seats) {
-                if (occupancy.Holds(seat: seat)) {
-                    _ = occupancy.Observe(placementId: placement.Id, faceName: faceName, seat: seat, inside: false, crossed: false);
-                }
+        if (!fire.Mirrored && (portal.Gate is { } gate) && !gate.Admits(arena: server.Arena, bodyIndex: seat, definition: server.Configuration, engineTick: server.CompletedEngineTicks, tick: server.CompletedTick)) {
+            if (server.Output.HasNarrationSink) {
+                server.Output.Narrate(
+                    channel: "world.portal",
+                    text: $"[world.portal: '{instance.Name}/{placement.Id}/{faceName}' gate '{gate.State}' refuses {TravellerName(index: seat, localSeatCount: population.LocalSeatCount)}; it passes the frame without crossing]"
+                );
             }
 
             return;
         }
 
-        foreach (var seat in seats) {
-            if (!WorldAdjacencyOwnership.TryTraveller(
-                body: out var body,
-                index: seat,
-                population: population
-            )) {
-                occupancy.Forget(
-                    placementId: placement.Id,
-                    faceName: faceName,
-                    seat: seat
-                );
-                occupancy.Release(placementId: placement.Id, faceName: faceName, seat: seat);
+        var claim = new WorldFaceCrossingClaim(
+            PlacementId: placement.Id,
+            FaceName: faceName,
+            Parameter: crossing.Parameter
+        );
 
-                continue;
-            }
-
-            var from = body.FixedPreviousPosition;
-            var to = body.FixedPosition;
-
-            // A body this face's destination refused for good asks again only once it has stood a body's radius clear of
-            // the face, so one walk into the glass is one attempt however often its origin crosses the region's edge.
-            // Until then the face is a mirror for it: an entry steps it back out of the face, never through the frame.
-            var mirrored = false;
-
-            if (occupancy.IsRefused(placementId: placement.Id, faceName: faceName, seat: seat)) {
-                if (bounds.Grow(margin: body.BroadphaseRadius).Contains(point: to)) {
-                    mirrored = true;
-                } else {
-                    occupancy.Release(placementId: placement.Id, faceName: faceName, seat: seat);
-                }
-            }
-            if (!WorldFaceAperture.Box.Reaches(bounds: in bounds, from: in from, to: in to)) {
-                if (occupancy.Holds(seat: seat)) {
-                    _ = occupancy.Observe(placementId: placement.Id, faceName: faceName, seat: seat, inside: false, crossed: false);
-                }
-
-                continue;
-            }
-
-            var crossing = WorldFaceRegion.Sweep(
-                aperture: aperture,
-                from: from,
-                to: to
-            );
-
-            if (crossing.Inside || crossing.Crossed) { scan.Found(seat: seat); }
-            var fired = occupancy.Observe(
-                placementId: placement.Id,
-                faceName: faceName,
-                seat: seat,
-                inside: crossing.Inside,
-                crossed: crossing.Crossed
-            );
-
-            if (!fired) {
-                continue;
-            }
-            if (!mirrored && (portal.Gate is { } gate) && !gate.Admits(arena: server.Arena, bodyIndex: seat, definition: server.Configuration, engineTick: server.CompletedEngineTicks, tick: server.CompletedTick)) {
-                if (server.Output.HasNarrationSink) {
-                    server.Output.Narrate(
-                        channel: "world.portal",
-                        text: $"[world.portal: '{instance.Name}/{placement.Id}/{faceName}' gate '{gate.State}' refuses {TravellerName(index: seat, localSeatCount: population.LocalSeatCount)}; it passes the frame without crossing]"
-                    );
-                }
-
-                continue;
-            }
-
-            var claim = new WorldFaceCrossingClaim(
-                PlacementId: placement.Id,
-                FaceName: faceName,
-                Parameter: crossing.Parameter
-            );
-
-            if (
-                (winners[seat] is { } standing) &&
-                !claim.Outranks(other: standing.Claim)
-            ) {
-                continue;
-            }
-
-            winners[seat] = new PortalEdgeHit(
-                Placement: placement,
-                Face: face.Face,
-                Portal: portal,
-                Seat: seat,
-                Frame: crossing.Frame,
-                SeamU: crossing.SeamU,
-                SeamV: crossing.SeamV,
-                Claim: claim,
-                Mirrored: mirrored
-            );
+        if (
+            (winners[seat] is { } standing) &&
+            !claim.Outranks(other: standing.Claim)
+        ) {
+            return;
         }
+
+        winners[seat] = new PortalEdgeHit(
+            Placement: placement,
+            Face: face.Face,
+            Portal: portal,
+            Seat: seat,
+            Frame: crossing.Frame,
+            SeamU: crossing.SeamU,
+            SeamV: crossing.SeamV,
+            Claim: claim,
+            Mirrored: fire.Mirrored
+        );
     }
 
     /// <inheritdoc/>
