@@ -73,7 +73,7 @@ public sealed partial class SdfMeshPathBake {
     // What the bake counts for its done line, and what that line says (SdfMeshBakeReport, outside the bake's code identity):
     // the stage ticks, the samples of each kind, the takes made while a group still owed a lattice and what ended each
     // take's batch, the groups waiting on a dispatch, in flight and on the workers, and the frame thread's waits on the
-    // bake's gate, which show another of the threads that take it (the demand measure's lane, a build's plan, a verb)
+    // bake's gate, which show another of the threads that take it (the demand measure's lane, the pack lane, a verb)
     // holding it as frame time; no pool worker takes it (ApplyPublications).
     private readonly SdfMeshBakeReport.Accounts m_accounts = new();
     // How deep the thread holding the gate has entered it (the gate is reentrant). Read and written only under the gate.
@@ -125,7 +125,7 @@ public sealed partial class SdfMeshPathBake {
     // Takes the gate for a frame's step that a later frame may do in its place (ObserveResidency, ExchangeAhead): at once
     // when no other thread holds it; otherwise false, deferring the step, unless the step has been deferred MostDeferred
     // frames in a row, when it waits for the gate. So the frame waits behind another thread's hold (the demand measure's
-    // lane, a build's plan, a verb) at most one frame in MostDeferred + 1 for each such step, and the step is never put
+    // lane, the pack lane, a verb) at most one frame in MostDeferred + 1 for each such step, and the step is never put
     // off for good.
     private bool EnterGateOrDefer(SdfMeshBakeReport.Gate site, ref int deferred, out GateScope scope) {
         if (TryEnterGateNow(scope: out scope, site: site)) {

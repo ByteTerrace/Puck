@@ -203,15 +203,11 @@ public sealed partial class SdfWorldResidency : IDisposable {
         MeshIrradiance = new SdfMeshIrradiance(allocator: MeshPathBake.Library.Allocator, eraBits: m_irradianceEraBits);
         // A program built in the background plans its bake before the frame that adopts it, at the plan distance of the
         // frames before it (or the source's own far distance before the first frame), which a restart at another plans
-        // again.
-        frameSource.ObserveBuilds(built: (program, transforms, delta) => {
+        // again. The capturing thread that starts the build takes the bake's snapshot under its gate, and the build plans
+        // from it and publishes the plan without the gate (SdfMeshPathBake.PlanAhead).
+        frameSource.ObserveBuilds(observe: () => {
             FollowRunningCode();
-            MeshPathBake.PlanAhead(
-                delta: delta,
-                farDistance: (Volatile.Read(location: ref m_frame)?.PlanDistance ?? m_frameSource.FarDistance),
-                program: program,
-                transforms: transforms
-            );
+            return MeshPathBake.PlanAhead(farDistance: (Volatile.Read(location: ref m_frame)?.PlanDistance ?? m_frameSource.FarDistance));
         });
         // A program the tables have no room for is wanted, and the pack that follows makes the room without making a
         // device block on the frame's thread (PrepareTables), so the source hands the program over once it fits.

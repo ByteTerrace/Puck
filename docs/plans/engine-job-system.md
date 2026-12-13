@@ -291,8 +291,14 @@ frame prepares (`JudgeFloors`), which installs declined verdicts and runs a
 faulted or cancelled job's cleanup (`BakeJob.Discard`). Retiring the bake
 disposes its owners and channel; the host's settlement discards the rest,
 and a stopped client cancels its unread readbacks. The demand measure is the
-frame's offload (below), and the plan ahead (`SdfMeshPathBake.PlanAhead`)
-runs as the last step of the composition's build job.
+frame's offload (below). The plan ahead is a snapshot and a publication: the
+thread that starts the composition's build (the frame's, or its pack lane)
+takes the bake's gate once to snapshot what a plan reads
+(`SdfMeshPathBake.PlanAhead`: the generation, the held program claimed, each
+group by its place with what it stands at), which the composition hands the
+build as its observation (`ISdfBuildObservation`); the build's last step plans
+from it off the gate and publishes the plan (`Publish`), which the gate's next
+holder installs before the restart that adopts the program reads it.
 
 A stage's long actions are resumable work (`IResumableWork`), which the stage
 runs as far as its unit's `WorkBudget` allows and carries from a resume point
@@ -338,9 +344,7 @@ Left for the bake: read `[sdf.mesh-bake]`'s `bake-work` `over-bound` and
 and chunk sizes from it; the actions still one unit each (the split stage's
 `SdfContour.Finished` and material decision, a mesh's construction check in
 `new SdfMesh`, a cluster split's sort, a checkpoint's and a sample set's
-read); the plan ahead's two gate entries, now inside a unit of the
-composition's build, which become a snapshot the frame hands over and a
-publication; a load sharing another group's read, which re-queues its unit
+read); a load sharing another group's read, which re-queues its unit
 until the read's turn is free rather than waiting off the pool; and the locks
 still shared below the bake (the library's gate, a restore's and the restore
 queue's), each held briefly.
@@ -362,8 +366,9 @@ simulation step's own thread (`WorldStepThread`).
 install point it polled before, and a pool no host hands is the process's one
 offline pool (`JobPool.Offline`, which `SdfMeshJobs.Offline` is):
 - *The composition's program build* (`SdfCompositionFrameSource`, `Bake`): link,
-  build, pack, validate, delta and the observer's plan ahead, a step at a time
-  (`ProgramBuild`), drained where a capture adopts (`AdoptBuild`). An offline
+  build, pack, validate, delta and the bake's plan ahead from the snapshot its
+  start took (`ISdfBuildObservation`), a step at a time (`ProgramBuild`),
+  drained where a capture adopts (`AdoptBuild`). An offline
   capture finishes the steps no unit has run on its own thread.
 - *The mesh region's packs* (`SdfMeshRegionStore`, `Bake`): a landing's and a
   replacement's words, a few slices a unit (`LandingJob`), drained under the

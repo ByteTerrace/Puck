@@ -6,7 +6,8 @@ namespace Puck.SdfVm;
 
 public sealed partial class SdfMeshPathBake {
     // The bake's gate (m_gate) is taken only by the threads that prepare, take, observe and describe the bake: the frame's
-    // thread, its pack lane, the demand measure's lane, a build's plan, a verb's. A pool worker never takes it, since a
+    // thread, its pack lane (which also start the composition's builds and take their plan's snapshot, PlanAhead), the
+    // demand measure's lane, a verb's. A pool worker never takes it, since a
     // unit never takes a lock the frame holds (J1): what a stage changes of the bake's state it hands over as a
     // publication (Publish), queued here without a lock and applied under the gate by the gate's next holder as that
     // holder enters it and as it leaves it (ApplyPublications), before the release settles the bake's completion and

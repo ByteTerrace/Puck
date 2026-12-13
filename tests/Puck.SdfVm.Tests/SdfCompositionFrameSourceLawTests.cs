@@ -19,7 +19,7 @@ public sealed class SdfCompositionFrameSourceLawTests {
         using var gate = new BuildGate();
         var source = new SdfCompositionFrameSource(dresser: emitter, emitters: [emitter]);
 
-        source.ObserveBuilds(built: gate.Hold);
+        source.ObserveBuilds(observe: gate.Observe);
 
         // The first program builds off the frame: the frame films nothing and says why.
         Assert.Null(@object: Capture(source: source));
@@ -80,7 +80,7 @@ public sealed class SdfCompositionFrameSourceLawTests {
         using var gate = new BuildGate();
         var source = new SdfCompositionFrameSource(dresser: emitter, emitters: [emitter]);
 
-        source.ObserveBuilds(built: gate.Hold);
+        source.ObserveBuilds(observe: gate.Observe);
         gate.Open();
 
         var first = Settle(source: source);
@@ -296,14 +296,22 @@ public sealed class SdfCompositionFrameSourceLawTests {
 
         public void Close() => m_open.Reset();
         public void Open() => m_open.Set();
-        public void Hold(SdfProgram program, IReadOnlyList<DynamicTransform> transforms, SdfProgramDelta? delta) {
+        // The observation each build starts with, which holds the build at its last step while the gate is closed.
+        public ISdfBuildObservation Observe() => new Holding(gate: this);
+        public void Dispose() {
+            m_open.Set();
+            m_open.Dispose();
+        }
+
+        private void Hold() {
             if (!m_open.Wait(timeout: TimeSpan.FromSeconds(value: 30))) {
                 TimedOut = true;
             }
         }
-        public void Dispose() {
-            m_open.Set();
-            m_open.Dispose();
+
+        private sealed class Holding(BuildGate gate) : ISdfBuildObservation {
+            public void Built(SdfProgram program, IReadOnlyList<DynamicTransform> transforms, SdfProgramDelta? delta) => gate.Hold();
+            public void Dispose() { }
         }
     }
 
