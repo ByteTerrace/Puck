@@ -269,12 +269,19 @@ public sealed unsafe class DirectXGpuExportableImage : IGpuExportableImage {
         );
     }
     /// <summary>Waits for the producer queue, then releases the texture, its shared handle and its fence. Safe to call
-    /// more than once.</summary>
-    /// <exception cref="InvalidOperationException">The device context was disposed first, so the device has already
+    /// more than once. An image whose device a teardown kept (<see cref="GpuTeardown"/>) is kept with it, released
+    /// never: the device's queued work may still read it.</summary>
+    /// <exception cref="InvalidOperationException">The device context was released first, so the device has already
     /// reported the texture as leaked and the owner's teardown order is wrong; the image stays undisposed and its
     /// texture stays counted as held.</exception>
     public void Dispose() {
         if (m_disposed) {
+            return;
+        }
+        // The device's keep holds its children unreleased (the image's texture, fence and shared handle are released
+        // only here), and its one line said so.
+        if (GpuTeardown.IsKept(closure: m_deviceContext)) {
+            m_disposed = true;
             return;
         }
 
