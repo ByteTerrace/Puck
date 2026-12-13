@@ -43,7 +43,10 @@ public sealed partial class WorldSiloCrossingRecoveryLawTests {
         var pump = new Thread(start: () => {
             try {
                 if (cadence) {
+                    // The armed cadence captures one row a master step in ordinal name order: the source at the step
+                    // that arms it, and the destination, whose upload the store holds, at the next.
                     original.NoteMasterStep(stepTicks: WorldAuthorityCheckpointCadence.EngineTicks);
+                    original.NoteMasterStep(stepTicks: Fixtures.StepTicks);
                 } else {
                     checkpoint = original.CheckpointNowAsync(pair.Destination, TestContext.Current.CancellationToken);
                     original.DrainActivationMailbox();
