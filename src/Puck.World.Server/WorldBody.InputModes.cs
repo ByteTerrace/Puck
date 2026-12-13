@@ -114,10 +114,17 @@ public sealed partial class WorldBody {
         InputReadbacksEdit.EngagedIntent = composed;
         InputImagesEdit.TransferHeld = default;
         InputImagesEdit.HasTransferHeld = false;
-        for (var offset = 0; (offset < m_tapeCount); offset++) {
-            ref var segment = ref m_tape[((m_tapeHead + offset) % m_tape.Length)];
+        if (TapeCount > 0) {
+            var segments = Tape.Segments;
+            var carriedTape = segments;
 
-            segment.Intent = CarryAcross(carried: carried, continuing: continuing, image: in segment.Intent, next: next, reset: reset);
+            for (var index = 0; (index < segments.Length); index++) {
+                var image = segments[index].Intent;
+                var intent = CarryAcross(carried: carried, continuing: continuing, image: in image, next: next, reset: reset);
+
+                if (intent != image) { carriedTape = carriedTape.SetItem(index: index, item: (segments[index] with { Intent = intent })); }
+            }
+            if (carriedTape != segments) { TapeEdit.Segments = carriedTape; }
         }
         if (InputImages.HasProducer) {
             var staged = InputImages.Producer;

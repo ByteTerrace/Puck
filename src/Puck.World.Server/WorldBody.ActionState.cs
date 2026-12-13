@@ -25,6 +25,7 @@ public sealed partial class WorldBody {
     // per-lane trigger runtime. The stored values are the arena's own, folded by the Arena component.
     // The declaration's digest is folded once, where the declaration is compiled (CompileActionState, its one writer):
     // the names are fixed for the declaration's life, so the hash folds no name per body per tick.
+    [NotSection(NotSectionKind.Derived)]
     private ulong m_actionStateDeclarationDigest = ActionStateDeclarationDigest(definitions: []);
 
     private static ulong ActionStateDeclarationDigest(CompiledActionStateSlot[] definitions) {
@@ -38,23 +39,20 @@ public sealed partial class WorldBody {
         }
         return hash.Value;
     }
+    // The action state as the holders digest it: the register file's declaration, then the action track and the lanes'
+    // clocks, each the digest its holder hands out (cached while the section is unchanged), so a body whose action
+    // state did not move costs two cached reads.
     internal void AppendActionStateHash(ref ProbeHash hash) {
+        var writer = (DigestWriter ??= new Puck.Networking.WireWriter());
+        var work = default(SectionDigestWork);
+
         hash.Add(value: m_actionStateDeclarationDigest);
-        hash.Add(value: ((uint)ActionLaneCount));
-
-        for (var lane = 0; (lane < ActionLaneCount); lane++) {
-            hash.Add(value: Action.LaneLatch[lane]);
-            hash.Add(value: Action.LaneFactHeld[lane]);
-            hash.Add(value: Action.LaneFiredTick[lane]);
-            hash.Add(value: Action.LaneFiredTime[lane].Value);
-            var recency = LaneRecency(lane: lane);
-
-            hash.Add(value: ((uint)recency.Length));
-            for (var index = 0; (index < recency.Length); index++) {
-                hash.Add(value: recency[index]);
-            }
-        }
+        hash.Add(value: m_action.Digest<ContinuationSectionCodec<BodyActionSection>, Puck.Networking.WireWriter>(work: ref work, writer: writer));
+        hash.Add(value: m_laneRecency.Digest<ContinuationTableCodec<BodyLaneRecencySection, ulong>, Puck.Networking.WireWriter>(work: ref work, writer: writer));
     }
+    // The scratch a holder digest outside the continuation fold encodes into, one per thread.
+    [ThreadStatic]
+    private static Puck.Networking.WireWriter? DigestWriter;
     internal void AppendDurableStateDeclarations(List<(string Name, ActionStateKind Kind)> declarations) {
         foreach (var definition in m_actionStateDefinitions) {
             if (definition.Lifetime == ActionStateLifetime.Durable) {
@@ -169,6 +167,7 @@ public sealed partial class WorldBody {
     // The version of the register writes' holder as the last drain left it (TakeDurableStateOutputs): a memo of this
     // process, never state. Zero is no holder's version, so a body drains at least once, and new register definitions
     // resize the holder, which moves its version.
+    [NotSection(NotSectionKind.Diagnostic)]
     private ulong m_registerWritesDrained;
 
     public WorldSubmittedInput TakeSubmittedInput() {
@@ -189,6 +188,7 @@ public sealed partial class WorldBody {
     }
     // The press instants the step's submission carried (NextIntent takes them as it takes the submission), which the
     // press triggers read: rewritten by every step before any trigger reads it, so no part of the body's continuation.
+    [NotSection(NotSectionKind.Scratch)]
     private WorldPressImage m_stepPresses;
 
     // Drops the staged press instants with the submission they arrived with.
@@ -196,6 +196,16 @@ public sealed partial class WorldBody {
         if (((ReadOnlySpan<ulong>)InputImages.PressTicks).IndexOfAnyExcept(value: 0UL) >= 0) {
             InputImagesEdit.PressTicks = default;
             InputImagesEdit.PressOffsets = default;
+        }
+    }
+    // Consumes the one-tick publications a step reads (the submission and the producer's image, and with held the
+    // held image), writing the images section only when one of them is staged: a body with nothing staged is not
+    // written, so its slot is not noted.
+    private void ConsumeOneTickImages(bool held) {
+        ref readonly var images = ref InputImages;
+
+        if (images.HasSubmitted || images.HasProducer || (images.Submitted != default) || (images.Producer != default) || (held && (images.Held != default))) {
+            InputImagesEdit = (images with { HasProducer = false, HasSubmitted = false, Held = (held ? default : images.Held), Producer = default, Submitted = default });
         }
     }
     /// <summary>Reads when the press action bound to a channel last fired: the authority tick and the fraction of it at
@@ -652,25 +662,15 @@ public sealed partial class WorldBody {
 
         return FactHolds(fact: fact, gravity: ref gravity);
     }
-    // The one fact predicate. The solved-gravity answer two facts read (HoldingUnwalkable through the hold's up axis,
-    // Weightless through the pull) is read once per caller's memo, so a whole fact mask samples the field once.
-    private bool FactHolds(ActionFact fact, ref SolvedGravityRead gravity) {
-        return fact switch {
-            ActionFact.Grounded => m_grounded,
-            ActionFact.Airborne => !m_grounded,
-            ActionFact.Rising => ((IsRigid ? m_rigidVelocity.Y : m_verticalVelocity) > FixedQ4816.Zero),
-            ActionFact.Falling => ((IsRigid ? m_rigidVelocity.Y : m_verticalVelocity) < FixedQ4816.Zero),
-            ActionFact.InMedium => m_inMedium,
-            ActionFact.AtMediumBand => m_atMediumBand,
-            ActionFact.HoldingUnwalkable => HoldsUnwalkableSurface(gravity: ref gravity),
-            ActionFact.Unsupported => HoldsFree(),
-            ActionFact.Resting => m_resting,
-            ActionFact.Weightless => (gravity.Read(body: this).Has && !FieldOrients(magnitude: gravity.Magnitude)),
-            ActionFact.Carrying => (m_carryingIndex >= 0),
-            ActionFact.Carried => (m_carriedByIndex >= 0),
-            _ => (m_affectingSubject >= 0),
-        };
-    }
+    // The one fact predicate. Most facts are a static function of the motion section (BodyMotionFacts.Holds); the rest
+    // read the kit's hold rows and the solved gravity, whose answer two of them read (HoldingUnwalkable through the
+    // hold's up axis, Weightless through the pull) once per caller's memo, so a whole fact mask samples the field once.
+    private bool FactHolds(ActionFact fact, ref SolvedGravityRead gravity) => fact switch {
+        ActionFact.HoldingUnwalkable => HoldsUnwalkableSurface(gravity: ref gravity),
+        ActionFact.Unsupported => HoldsFree(),
+        ActionFact.Weightless => (gravity.Read(body: this).Has && !FieldOrients(magnitude: gravity.Magnitude)),
+        _ => BodyMotionFacts.Holds(fact: fact, motion: in Motion, rigid: IsRigid),
+    };
     private int FindActionState(string name) {
         for (var slot = 0; (slot < m_actionStateDefinitions.Length); slot++) {
             if (string.Equals(

@@ -28,8 +28,10 @@ public sealed partial class WorldBody {
 
         if (replaced != ScriptActors) { m_scriptActors.Write = replaced; }
     }
+    [NotSection(NotSectionKind.Scratch)]
     private readonly Principal[] m_inputScriptActorScratch = new Principal[ActionLaneCount];
 
+    [NotSection(NotSectionKind.Scratch)]
     private List<Principal>? m_scriptActorScratch;
 
     // What the tick's input pass admitted for the input this body holds for its actors (AdmitBodyScripts): each timed
@@ -37,10 +39,15 @@ public sealed partial class WorldBody {
     // the pass's output, rewritten by every pass before the step that reads them (TryBeginStep refuses a step whose pass
     // did not run), so they are no part of the body's continuation; a mapping install re-addresses them for the rest of
     // the tick (InstallInputMapping).
+    [NotSection(NotSectionKind.Scratch)]
     private PlayerIntent m_scriptAccepted;
+    [NotSection(NotSectionKind.Scratch)]
     private int m_passTapeSlot = -1;
+    [NotSection(NotSectionKind.Scratch)]
     private Principal m_passTapeActor;
+    [NotSection(NotSectionKind.Scratch)]
     private PlayerIntent m_passTapeIntent;
+    [NotSection(NotSectionKind.Scratch)]
     private PlayerIntent m_passTapeAccepted;
 
     // Admits the input this body holds for its actors this tick: each actor's timed presses, and the front tape segment's
@@ -55,15 +62,13 @@ public sealed partial class WorldBody {
         m_passTapeAccepted = default;
         var runtime = m_stateLane?.Input;
 
-        if ((runtime is null) || (!HoldsScriptedPress && (m_tapeCount == 0) && !runtime.HasBodyScripts(body: body))) { return; }
+        if ((runtime is null) || (!HoldsScriptedPress && (TapeCount == 0) && !runtime.HasBodyScripts(body: body))) { return; }
         // The segment the step will consume: the first with time left, as NextIntent finds it.
-        for (var offset = 0; (offset < m_tapeCount); offset++) {
-            var slot = ((m_tapeHead + offset) % m_tape.Length);
-
-            if (!(m_tape[slot].RemainingTicks > 0)) { continue; }
-            m_passTapeSlot = slot;
-            m_passTapeActor = m_tape[slot].Actor;
-            m_passTapeIntent = m_tape[slot].Intent;
+        for (var index = 0; (index < TapeCount); index++) {
+            if (!(Tape.Remaining(index: index) > 0)) { continue; }
+            m_passTapeSlot = index;
+            m_passTapeActor = Tape.Segments[index].Actor;
+            m_passTapeIntent = Tape.Segments[index].Intent;
             break;
         }
         var actors = m_scriptActorScratch;
@@ -101,8 +106,10 @@ public sealed partial class WorldBody {
     }
     // The image the pass admitted for the tape segment the step consumed, or neutral when the step consumed another one
     // than the pass found: an unadmitted segment never drives.
-    private PlayerIntent AcceptedTape(int slot, in TapeSegment segment) =>
-        (((slot == m_passTapeSlot) && (segment.Actor == m_passTapeActor) && (segment.Intent == m_passTapeIntent)) ? m_passTapeAccepted : default);
+    // A segment dequeued before it is the only way the step's front moves past the pass's, and only an exhausted one is
+    // ever dequeued, so the step consumes the pass's segment exactly when it holds the pass's actor and image.
+    private PlayerIntent AcceptedTape(in WorldTapeSegmentImage segment) =>
+        (((m_passTapeSlot >= 0) && (segment.Actor == m_passTapeActor) && (segment.Intent == m_passTapeIntent)) ? m_passTapeAccepted : default);
     /// <summary>Reads a pressed value on a binary channel against the body's threshold for it.</summary>
     /// <param name="ordinal">The channel's ordinal.</param>
     /// <param name="value">The pressed value.</param>

@@ -93,7 +93,6 @@ public sealed partial class WorldPersistence {
                     if (body is not null) {
                         hash.Add(value: ((uint)index));
                         body.AppendActionStateHash(hash: ref hash);
-                        WorldStateHashComposition.AppendIdentityRecords(hash: ref hash, identity: body.Profile);
                     }
                 }
 
@@ -166,7 +165,8 @@ public sealed partial class WorldPersistence {
                 Host.RuleHost.RuleGateHeld.AppendStateHash(
                     compiled: Host.RuleHost.Rules,
                     hash: ref hash,
-                    keyNames: Host.Arena.Keys.Names
+                    keyNames: Host.Arena.Keys.Names,
+                    recompute: recompute
                 );
 
                 break;

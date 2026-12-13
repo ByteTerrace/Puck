@@ -5,15 +5,17 @@ using Puck.World.Protocol;
 namespace Puck.World.Server;
 
 public sealed partial class WorldBody {
+    [NotSection(NotSectionKind.Diagnostic)]
     private FixedVector3? m_diagnosticManifoldPoint;
 
     /// <summary>The actual last analytic support solve, absent when ungrounded or not evaluated by that provider.</summary>
+    [NotSection(NotSectionKind.Diagnostic)]
     public ContactSupportWitness? DiagnosticSupport { get; private set; }
     /// <summary>The authored snap search reach, information only, never a diagnostic hover tolerance.</summary>
     public double DiagnosticSnapReach => ((double)GroundSnap);
     /// <summary>Whether the solved normal velocity is within one fixed-point unit of rest.</summary>
     public bool DiagnosticSettled => ((DiagnosticSupport is { } support) &&
-        (FixedQ4816.Abs(value: FixedVector3.Dot(left: (IsRigid ? m_rigidVelocity : ComposedVelocity()),
+        (FixedQ4816.Abs(value: FixedVector3.Dot(left: (IsRigid ? Motion.RigidVelocity : ComposedVelocity()),
             right: support.Push.Normal)) <= FixedQ4816.Epsilon));
 
     // Position/planar contact response applies to ANY collider-bearing body regardless of body motion program — a flying
@@ -33,7 +35,7 @@ public sealed partial class WorldBody {
             var step = ContactStep(field: field, scratch: ref scratch);
             var contactResolution = step.Sweep(
                 position: ref scratch.NextPosition,
-                previousPosition: m_position,
+                previousPosition: PoseSection.Position,
                 velocity: ref resolvedVelocity
             );
 
@@ -47,7 +49,7 @@ public sealed partial class WorldBody {
             // What the step's own sweep left unproved, which no later move of the step may widen.
             var stepUncertainty = contactResolution.Uncertainty;
             var ownsGround = (m_bodyMotionProgram.OwnsVerticalContactState && !HoldOwnsVerticalChannel);
-            var wasGrounded = m_grounded;
+            var wasGrounded = Motion.Grounded;
             // The nosing the body stands level on and the riser under its axis, from whichever support it ends the
             // phase on (FixedStepUpResult.Foothold): what the ground line descends from.
             FixedVector3? foothold = null;
@@ -56,7 +58,7 @@ public sealed partial class WorldBody {
             // FLAT FOOT. A walking body whose collider rests on a step's edge stands level on the step's top, and one whose
             // axis has passed a ledge leaves it (FixedStepUp.TryFoot); the snap below does the same for support it lowers
             // onto.
-            if (m_grounded && ownsGround && contactResolution.Grounded && (contactResolution.Support is { Push.IsEdge: true })) {
+            if (Motion.Grounded && ownsGround && contactResolution.Grounded && (contactResolution.Support is { Push.IsEdge: true })) {
                 var footed = new FixedStepUpResult(Position: scratch.NextPosition, Velocity: resolvedVelocity, Resolution: contactResolution);
 
                 if (FixedStepUp.TryFoot(landed: ref footed, reach: FootReach, step: ref step, up: in scratch.Up)) {
@@ -74,7 +76,7 @@ public sealed partial class WorldBody {
             // face retries it over the face, through the same sweep; FixedStepUp keeps the retry only when it lands
             // walkable within the kit's step height.
             var attemptedStep = (
-                m_grounded &&
+                Motion.Grounded &&
                 (contactResolution.ObstructionNormal != FixedVector3.Zero) &&
                 (m_tuning.StepHeight > FixedQ4816.Zero) &&
                 m_bodyMotionProgram.OwnsVerticalContactState &&
@@ -90,14 +92,14 @@ public sealed partial class WorldBody {
                     blocked: in scratch.NextPosition,
                     intended: in intended,
                     result: out var stepped,
-                    start: m_position,
+                    start: PoseSection.Position,
                     step: ref step,
                     stepHeight: StepHeight,
                     up: in scratch.Up,
                     velocity: in scratch.Velocity
                 );
                 if (stepOutcome == FixedStepUpOutcome.Taken) {
-                    stepRise = FixedVector3.Dot(left: (stepped.Position - m_position), right: scratch.Up);
+                    stepRise = FixedVector3.Dot(left: (stepped.Position - PoseSection.Position), right: scratch.Up);
                     scratch.NextPosition = stepped.Position;
                     resolvedVelocity = stepped.Velocity;
                     contactResolution = stepped.Resolution;
@@ -116,7 +118,7 @@ public sealed partial class WorldBody {
             // falls at its pitch over the step (PitchFall), as the walk down a ramp follows its slope.
             var snappedDown = false;
 
-            if (m_grounded && ownsGround && !HoldIsMedium &&
+            if (Motion.Grounded && ownsGround && !HoldIsMedium &&
                 (scratch.DirectVerticalVelocity <= FixedQ4816.Zero) && !contactResolution.Grounded &&
                 FixedStepUp.TrySnap(step: ref step, start: in scratch.NextPosition, velocity: in resolvedVelocity,
                     up: in scratch.Up, distance: (GroundSnap + PitchFall(next: in scratch.NextPosition, up: in scratch.Up)), result: out var snapped,
@@ -133,7 +135,7 @@ public sealed partial class WorldBody {
             // A falling body lands on an edge only where ground lies under its axis (FixedStepUp.Stands), and a rising one
             // on none: one whose axis has passed the edge, or whose launch still carries it up (a jump up a stair meeting
             // the next nosing), is held off it as a wall holds a body, across up, so it keeps its flight and slides past.
-            if (!m_grounded && ownsGround && contactResolution.Grounded && (contactResolution.Support is { Push.IsEdge: true } edge) &&
+            if (!Motion.Grounded && ownsGround && contactResolution.Grounded && (contactResolution.Support is { Push.IsEdge: true } edge) &&
                 ((FixedVector3.Dot(left: scratch.Velocity, right: scratch.Up) > FixedQ4816.Zero) ||
                     !FixedStepUp.Stands(field: field, groundNormal: contactResolution.GroundNormal, orientation: scratch.Orientation,
                         position: scratch.NextPosition, up: scratch.Up, volumes: ScaledColliderVolumes()))) {
@@ -149,30 +151,30 @@ public sealed partial class WorldBody {
 
             // The contact measured walkability against the body's own up; ground is also what the field presses the
             // body onto. A floor the field has turned away from is slid along, not stood on.
-            m_grounded = (
+            MotionEdit.Grounded = (
                 contactResolution.Grounded &&
                 ((contactResolution.GroundNormal == FixedVector3.Zero) || FieldHoldsOn(normal: contactResolution.GroundNormal))
             );
             // The line runs through every edge the body stands on, level on its top or over it. A walk from one ground
             // onto another, a stair's line among them, keeps each ground's own pace; where that moves the body, the line
             // is followed again from where the step began.
-            var lineBefore = m_groundLine;
+            var lineBefore = Motion.GroundLine;
 
             FollowGroundLine(field: field, drop: drop, nosing: StoodNosing(foothold: foothold, resolution: in contactResolution), scratch: in scratch,
-                startNormal: in m_groundNormal, wasGrounded: (wasGrounded && ownsGround));
-            if (wasGrounded && m_grounded && ownsGround &&
+                startNormal: in Motion.GroundNormal, wasGrounded: (wasGrounded && ownsGround));
+            if (wasGrounded && Motion.Grounded && ownsGround &&
                 WalkPastFold(drop: ref drop, foothold: ref foothold, intended: in intended, lineBefore: in lineBefore, resolution: ref contactResolution,
                     scratch: ref scratch, step: ref step, uncertain: in stepUncertainty)) {
-                m_groundLine = lineBefore;
+                MotionEdit.GroundLine = lineBefore;
                 FollowGroundLine(field: field, drop: drop, nosing: StoodNosing(foothold: foothold, resolution: in contactResolution), scratch: in scratch,
-                    startNormal: in m_groundNormal, wasGrounded: true);
+                    startNormal: in Motion.GroundNormal, wasGrounded: true);
             }
             // An edge only a flat foot stands on is support only where the body stands on it.
-            DiagnosticSupport =((m_grounded || (contactResolution.Support is { Walkable: true })) ? contactResolution.Support : null);
-            m_groundNormal = (m_grounded ? contactResolution.GroundNormal : FixedVector3.Zero);
+            DiagnosticSupport =((Motion.Grounded || (contactResolution.Support is { Walkable: true })) ? contactResolution.Support : null);
+            MotionEdit.GroundNormal = (Motion.Grounded ? contactResolution.GroundNormal : FixedVector3.Zero);
             // Ground holds a standing body along its up, as the contact's own push does, so the planar motion it drives
             // stays as it drives it, down a slope as up one; only its rise or fall follows the ground.
-            if (m_grounded && m_bodyMotionProgram.OwnsVerticalContactState && !HoldOwnsVerticalChannel) {
+            if (Motion.Grounded && m_bodyMotionProgram.OwnsVerticalContactState && !HoldOwnsVerticalChannel) {
                 resolvedVelocity = resolvedVelocity.ProjectOntoPlaneAlong(unitAxis: scratch.Up, unitNormal: contactResolution.GroundNormal);
             }
 
@@ -208,16 +210,16 @@ public sealed partial class WorldBody {
                 // only a discontinuity is spread — over a few ticks, which reads as instant.
                 FixedQuaternion transport;
 
-                if (m_upNeedsReseat) {
-                    m_upNeedsReseat = false;
+                if (Clocks.UpNeedsReseat) {
+                    ClocksEdit.UpNeedsReseat = false;
                     transport = FixedQuaternion.FromTo(
-                        from: m_up,
+                        from: PoseSection.Up,
                         to: contactResolution.GroundNormal
                     );
                     SetUp(next: contactResolution.GroundNormal);
                 } else {
                     transport = SteerUpToward(
-                        accumulator: ref m_contactUpTurnAccumulator,
+                        contact: true,
                         halfRate: ContactUpTurnHalfRate,
                         stepTicks: scratch.StepTicks,
                         target: contactResolution.GroundNormal
@@ -225,9 +227,9 @@ public sealed partial class WorldBody {
                 }
 
                 resolvedVelocity = transport.Rotate(vector: resolvedVelocity);
-                scratch.Up = m_up;
+                scratch.Up = PoseSection.Up;
             }
-            m_lastContactCount = (m_grounded
+            m_lastContactCount = (Motion.Grounded
                 ? 1
                 : 0
             );
@@ -263,50 +265,50 @@ public sealed partial class WorldBody {
 
             // The ballistic tangent keeps what the contact left of it, and the planar channel the rest of the
             // resolved velocity across the up. Ground ends it: its motion along the surface becomes the drive's.
-            if (m_grounded) {
+            if (Motion.Grounded) {
                 ClearBallisticTangent();
-            } else if (m_ballisticTangent != FixedVector3.Zero) {
-                m_ballisticTangent = m_ballisticTangent
+            } else if (Motion.BallisticTangent != FixedVector3.Zero) {
+                MotionEdit.BallisticTangent = Motion.BallisticTangent
                     .LimitAlong(maximum: FixedQ4816.Zero, unitAxis: -contactResolution.ObstructionNormal)
                     .LimitAlong(maximum: FixedQ4816.Zero, unitAxis: -contactResolution.GroundNormal)
                     .RejectFrom(unitAxis: scratch.Up);
             }
 
-            m_planarVelocity = ((resolvedVelocity - (scratch.Up * resolvedNormal)) - m_ballisticTangent);
+            MotionEdit.PlanarVelocity = ((resolvedVelocity - (scratch.Up * resolvedNormal)) - Motion.BallisticTangent);
 
             // A walk the ground slowed or sped (WorldBody.AlongGround) stores its drive's planar velocity, not the share
             // it moved at: every contact response is linear in the velocity, so dividing the share back out leaves what
             // the contact did to the drive itself.
             if (scratch.GroundShare > FixedQ4816.Zero) {
-                m_planarVelocity /= scratch.GroundShare;
+                MotionEdit.PlanarVelocity /= scratch.GroundShare;
             }
 
             // The direct term is one tick of authored input, not persistent motion state. Never fold contact's
             // clipped drive into the ballistic channel: holding down against a floor would otherwise store an equal
             // upward launch for the frame the trigger was released.
             if (scratch.DirectVerticalVelocity != FixedQ4816.Zero) {
-                m_verticalVelocity = FixedQ4816.Zero;
-                m_verticalVelocityAccumulator.Reset();
-                if (m_grounded) {
-                    m_positionAccumulator.ResetY();
+                MotionEdit.VerticalVelocity = FixedQ4816.Zero;
+                MotionEdit.VerticalVelocityAccumulator.Reset();
+                if (Motion.Grounded) {
+                    MotionEdit.PositionAccumulator.ResetY();
                 }
                 return;
             }
 
             var settled = resolvedNormal;
 
-            if (settled != m_verticalVelocity) {
-                m_verticalVelocity = settled;
-                m_verticalVelocityAccumulator.Reset();
+            if (settled != Motion.VerticalVelocity) {
+                MotionEdit.VerticalVelocity = settled;
+                MotionEdit.VerticalVelocityAccumulator.Reset();
             }
 
-            if (m_grounded) {
-                m_positionAccumulator.ResetY();
+            if (Motion.Grounded) {
+                MotionEdit.PositionAccumulator.ResetY();
             }
         } else {
-            m_grounded = false;
-            m_groundNormal = FixedVector3.Zero;
-            m_groundLine = default;
+            MotionEdit.Grounded = false;
+            MotionEdit.GroundNormal = FixedVector3.Zero;
+            MotionEdit.GroundLine = default;
             m_lastContactCount = 0;
             m_obstructionWitness = FixedVector3.Zero;
             m_obstructionWitnessGraceTicks = 0;
@@ -332,23 +334,23 @@ public sealed partial class WorldBody {
             (m_contactField is not { } field) ||
             (m_collider is null) ||
             IsRigid ||
-            !IsEmbeddedAt(field: field, position: m_position)
+            !IsEmbeddedAt(field: field, position: PoseSection.Position)
         ) {
             return;
         }
 
-        ReadOnlySpan<FixedVector3> directions = [m_up, FixedVector3.UnitX, -FixedVector3.UnitX, FixedVector3.UnitZ, -FixedVector3.UnitZ];
+        ReadOnlySpan<FixedVector3> directions = [PoseSection.Up, FixedVector3.UnitX, -FixedVector3.UnitX, FixedVector3.UnitZ, -FixedVector3.UnitZ];
         var stride = (reach / FixedQ4816.FromInteger(value: EmbeddingEscapeSteps));
 
         for (var step = 1; (step <= EmbeddingEscapeSteps); step++) {
             var distance = (stride * FixedQ4816.FromInteger(value: step));
 
             foreach (var direction in directions) {
-                var candidate = (m_position + (direction * distance));
+                var candidate = (PoseSection.Position + (direction * distance));
 
                 if (!IsEmbeddedAt(field: field, position: candidate)) {
                     WakeUp();
-                    m_position = candidate;
+                    PoseEdit.Position = candidate;
 
                     return;
                 }
@@ -362,7 +364,7 @@ public sealed partial class WorldBody {
     // How far a resting contact may still push a body at a free pose: the world's contact skin and the band every solve
     // asks beyond it (FixedContactPushMath.RestingBand). The embedding escape and the growth clearance both measure
     // against it, so neither holds its own world-unit tolerance apart from the authored skin.
-    private FixedQ4816 RestingPush => (m_contactSkin + FixedContactPushMath.RestingBand);
+    private FixedQ4816 RestingPush => (Configuration.ContactSkin + FixedContactPushMath.RestingBand);
 
     // Whether the static solve pushes this body's volumes further than a resting contact would at a pose.
     private bool IsEmbeddedAt(IContactField field, FixedVector3 position) {
@@ -370,9 +372,9 @@ public sealed partial class WorldBody {
         var velocity = FixedVector3.Zero;
 
         _ = field.Resolve(
-            orientation: in m_orientation,
+            orientation: in PoseSection.Orientation,
             position: ref resolved,
-            up: in m_up,
+            up: in PoseSection.Up,
             velocity: ref velocity,
             volumes: ScaledColliderVolumes()
         );
@@ -396,7 +398,7 @@ public sealed partial class WorldBody {
         // A peer pushed this body: its program must run again to carry the push.
         WakeUp();
 
-        m_position += correction;
+        PoseEdit.Position += correction;
         var velocity = ComposedVelocity();
         var separating = velocity.LimitAlong(maximum: FixedQ4816.Zero, unitAxis: -correction.Normalize());
 
@@ -415,46 +417,46 @@ public sealed partial class WorldBody {
     // its hold's anchor (WorldColliderSet.TryHeldDisplacement) and carries the anchor with it; a rigid or carried body has
     // its own contact path.
     internal void RideAttachedSupport(WorldColliderSet field, ulong stepTicks) {
-        if ((m_collider is null) || IsRigid || (m_carriedByIndex >= 0) || m_sweepRefusedThisTick) { return; }
+        if ((m_collider is null) || IsRigid || (Motion.CarriedBy >= 0) || m_sweepRefusedThisTick) { return; }
 
         FixedVector3 displacement;
         int supportRow;
         var held = false;
         var turn = FixedQuaternion.Identity;
 
-        if (m_grounded) {
-            if (!field.TryRideDisplacement(displacement: out displacement, orientation: in m_orientation, position: m_position,
-                stepTicks: stepTicks, supportRow: out supportRow, turn: out turn, up: in m_up, volumes: ScaledColliderVolumes())) {
+        if (Motion.Grounded) {
+            if (!field.TryRideDisplacement(displacement: out displacement, orientation: in PoseSection.Orientation, position: PoseSection.Position,
+                stepTicks: stepTicks, supportRow: out supportRow, turn: out turn, up: in PoseSection.Up, volumes: ScaledColliderVolumes())) {
                 return;
             }
-        } else if (Holding && (HeldRow.Kind == Puck.Physics.Motion.BodyHoldKind.Pull) && (m_holdNormal != FixedVector3.Zero) &&
-            field.TryHeldDisplacement(anchor: in m_holdAnchor, displacement: out displacement, stepTicks: stepTicks, supportRow: out supportRow)) {
+        } else if (Holding && (HeldRow.Kind == Puck.Physics.Motion.BodyHoldKind.Pull) && (Motion.HoldNormal != FixedVector3.Zero) &&
+            field.TryHeldDisplacement(anchor: in Motion.HoldAnchor, displacement: out displacement, stepTicks: stepTicks, supportRow: out supportRow)) {
             held = true;
         } else {
             return;
         }
 
-        var next = (m_position + displacement);
+        var next = (PoseSection.Position + displacement);
         var velocity = ComposedVelocity();
         ContactResolution resolution;
 
         using (field.ExcludeRideSupport(row: supportRow)) {
-            resolution = SweepContact((m_contactField ?? field), m_position, ref next, ref velocity,
-                m_orientation, ScaledColliderVolumes(), m_up);
+            resolution = SweepContact((m_contactField ?? field), PoseSection.Position, ref next, ref velocity,
+                PoseSection.Orientation, ScaledColliderVolumes(), PoseSection.Up);
         }
         if (resolution.Refusal != ContactRefusal.None) { NoteSweepRefusal(refusal: resolution.Refusal); return; }
         WakeUp();
-        if (held) { m_holdAnchor += (next - m_position); }
+        if (held) { MotionEdit.HoldAnchor += (next - PoseSection.Position); }
         var yawDelta = ((turn != FixedQuaternion.Identity) ? turn.Yaw() : FixedQ4816.Zero);
 
         // The ride is a rigid motion of everything standing with the body, so presentation carries what it latched in
         // world space (planted feet, followers) by it rather than seeing the body move away from them.
         m_continuity = m_continuity.Then(later: EntityContinuity.Carry(carried: WorldPoseCarry.AboutUp(
             after: next.ToVector3(),
-            before: m_position.ToVector3(),
+            before: PoseSection.Position.ToVector3(),
             yawRadians: ((float)yawDelta)
         )));
-        m_position = next;
+        PoseEdit.Position = next;
         TurnHeading(yawDelta: yawDelta);
     }
     // Turns a grounded body's heading about world up by a carrier's turn: its yaw, the attitude that mirrors it, its
@@ -463,11 +465,11 @@ public sealed partial class WorldBody {
         if (yawDelta == FixedQ4816.Zero) { return; }
         var rotation = FixedQuaternion.FromAxisAngle(angle: yawDelta, axis: FixedVector3.UnitY);
 
-        m_yaw = FixedQ4816.WrapAngle(radians: (m_yaw + yawDelta));
-        m_orientation = (rotation * m_orientation).Normalize();
-        m_planarVelocity = rotation.Rotate(vector: m_planarVelocity);
+        PoseEdit.Yaw = FixedQ4816.WrapAngle(radians: (PoseSection.Yaw + yawDelta));
+        PoseEdit.Orientation = (rotation * PoseSection.Orientation).Normalize();
+        MotionEdit.PlanarVelocity = rotation.Rotate(vector: Motion.PlanarVelocity);
         if (HasTimedYaw) {
-            m_timedMove = m_timedMove with { StartYaw = FixedQ4816.WrapAngle(radians: (m_timedMove.StartYaw + yawDelta)) };
+            MotionEdit.TimedMove = Motion.TimedMove with { StartYaw = FixedQ4816.WrapAngle(radians: (Motion.TimedMove.StartYaw + yawDelta)) };
         }
     }
 
@@ -576,24 +578,24 @@ public sealed partial class WorldBody {
     // velocity along that up and its ballistic tangent, the frame it integrates in (IntegratePlanarAndVerticalVelocity).
     // Every write that moves the velocity in world space composes it here and splits it back with SplitVelocity, so
     // none splits it against world Y, which differs from the body's up wherever the field or the surface tilts it.
-    private FixedVector3 ComposedVelocity() => ((m_planarVelocity + (m_up * m_verticalVelocity)) + m_ballisticTangent);
+    private FixedVector3 ComposedVelocity() => ((Motion.PlanarVelocity + (PoseSection.Up * Motion.VerticalVelocity)) + Motion.BallisticTangent);
     // Splits a world-space velocity into the planar and vertical channels against the body's own up, handing the
     // ballistic tangent to the planar channel. A vertical velocity that changes starts its rate remainder afresh only
     // when the caller says so; the paths that never reset it keep their remainder as before.
     private void SplitVelocity(FixedVector3 velocity, bool resetVerticalRemainder) {
         var vertical = FixedVector3.Dot(
             left: velocity,
-            right: m_up
+            right: PoseSection.Up
         );
 
-        m_planarVelocity = velocity.RejectFrom(unitAxis: m_up);
+        MotionEdit.PlanarVelocity = velocity.RejectFrom(unitAxis: PoseSection.Up);
         ClearBallisticTangent();
 
-        if (m_verticalVelocity != vertical) {
-            m_verticalVelocity = vertical;
+        if (Motion.VerticalVelocity != vertical) {
+            MotionEdit.VerticalVelocity = vertical;
 
             if (resetVerticalRemainder) {
-                m_verticalVelocityAccumulator.Reset();
+                MotionEdit.VerticalVelocityAccumulator.Reset();
             }
         }
     }

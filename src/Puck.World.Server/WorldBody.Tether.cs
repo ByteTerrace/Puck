@@ -5,37 +5,28 @@ using Puck.World.Protocol;
 namespace Puck.World.Server;
 
 public sealed partial class WorldBody {
-    // The attached tether's anchor kind and geometry. m_tether.HasValue is the single source of truth for "does this
-    // body have a tether"; the two anchor fields below are meaningless while it is null, and m_tetherAnchorBodyIndex
-    // doubles as the discriminator (-1 selects the world-point form, matching the -1-means-none convention every other
-    // resolved-ordinal field in this class already uses).
-    private FixedTetherConstraint? m_tether;
-    private bool m_attachPreviousBit;
-    private bool m_detachPreviousBit;
-    private int m_tetherAnchorBodyIndex = -1;
-    private FixedVector3 m_tetherAnchorPointOrLocalOffset;
 
     /// <summary>Gets the attached tether's current rope length, or <see langword="null"/> when no tether is attached.</summary>
-    public FixedQ4816? TetherLength => ((m_tether is { } tether)
+    public FixedQ4816? TetherLength => ((Motion.Tether is { } tether)
         ? tether.Length
         : null
     );
     /// <summary>Gets the attached tether's minimum rope length (the reel-in floor), or <see langword="null"/> when no
     /// tether is attached.</summary>
-    public FixedQ4816? TetherMinLength => ((m_tether is { } tether)
+    public FixedQ4816? TetherMinLength => ((Motion.Tether is { } tether)
         ? tether.MinLength
         : null
     );
     /// <summary>Gets the population index of this tether's anchor body, or <see langword="null"/> when no tether is
     /// attached or the attached tether anchors to a fixed world point instead of a body.</summary>
-    public int? TetherAnchorBodyIndex => ((m_tether.HasValue && (m_tetherAnchorBodyIndex >= 0))
-        ? m_tetherAnchorBodyIndex
+    public int? TetherAnchorBodyIndex => ((Motion.Tether.HasValue && (Motion.TetherAnchorBodyIndex >= 0))
+        ? Motion.TetherAnchorBodyIndex
         : null
     );
     /// <summary>Gets the attached tether's anchor point: a fixed world point when <see cref="TetherAnchorBodyIndex"/>
     /// is <see langword="null"/>, otherwise the local-frame offset <see cref="FixedTetherConstraint.ResolveAnchor"/>
     /// rotates by the anchor body's current orientation each tick. Meaningless while no tether is attached.</summary>
-    public FixedVector3 TetherAnchorPointOrLocalOffset => m_tetherAnchorPointOrLocalOffset;
+    public FixedVector3 TetherAnchorPointOrLocalOffset => Motion.TetherAnchorPointOrLocalOffset;
     /// <summary>Gets a value indicating whether this body's kit carries a tether facet — the console's
     /// "no tether" refusal reads this before <c>body.attach</c>/<c>body.detach</c>/<c>body.reel</c> touch a
     /// channel.</summary>
@@ -57,12 +48,12 @@ public sealed partial class WorldBody {
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="minLength"/> is negative, or
     /// <paramref name="length"/> is less than <paramref name="minLength"/>.</exception>
     public void SetTetherToWorldPoint(FixedVector3 anchor, FixedQ4816 length, FixedQ4816 minLength) {
-        m_tether = new FixedTetherConstraint(
+        MotionEdit.Tether = new FixedTetherConstraint(
             length: length,
             minLength: minLength
         );
-        m_tetherAnchorBodyIndex = -1;
-        m_tetherAnchorPointOrLocalOffset = anchor;
+        MotionEdit.TetherAnchorBodyIndex = -1;
+        MotionEdit.TetherAnchorPointOrLocalOffset = anchor;
     }
     /// <summary>Attaches a tether anchored to another body's local frame, replacing any tether already attached. The
     /// anchor body's pose is resolved fresh every tick (<see cref="Puck.World.Server.WorldPopulation.ResolveTethers"/>)
@@ -79,18 +70,18 @@ public sealed partial class WorldBody {
             paramName: nameof(bodyIndex)
         );
 
-        m_tether = new FixedTetherConstraint(
+        MotionEdit.Tether = new FixedTetherConstraint(
             length: length,
             minLength: minLength
         );
-        m_tetherAnchorBodyIndex = bodyIndex;
-        m_tetherAnchorPointOrLocalOffset = localOffset;
+        MotionEdit.TetherAnchorBodyIndex = bodyIndex;
+        MotionEdit.TetherAnchorPointOrLocalOffset = localOffset;
     }
     /// <summary>Detaches this body's tether. A no-op when none is attached.</summary>
     public void ClearTether() {
-        m_tether = null;
-        m_tetherAnchorBodyIndex = -1;
-        m_tetherAnchorPointOrLocalOffset = FixedVector3.Zero;
+        MotionEdit.Tether = null;
+        MotionEdit.TetherAnchorBodyIndex = -1;
+        MotionEdit.TetherAnchorPointOrLocalOffset = FixedVector3.Zero;
     }
     /// <summary>Advances the attached tether's rope length at a caller-supplied rate. A no-op when no tether is
     /// attached. Call before <see cref="SolveTether"/> in the same tick so the same tick's cap reflects the same
@@ -98,7 +89,7 @@ public sealed partial class WorldBody {
     /// <param name="ratePerSecond">The signed rate the rope length changes at.</param>
     /// <param name="elapsedTicks">The number of engine ticks this call advances.</param>
     public void ReelTether(FixedQ4816 ratePerSecond, ulong elapsedTicks) {
-        if (m_tether is not { } tether) {
+        if (Motion.Tether is not { } tether) {
             return;
         }
 
@@ -106,7 +97,7 @@ public sealed partial class WorldBody {
             elapsedTicks: elapsedTicks,
             ratePerSecond: ratePerSecond
         );
-        m_tether = tether;
+        MotionEdit.Tether = tether;
     }
 
     /// <summary>Solves the attached tether against this tick's resolved anchor position, applying the same late,
@@ -118,28 +109,28 @@ public sealed partial class WorldBody {
     /// pose transformed by <see cref="FixedTetherConstraint.ResolveAnchor"/>).</param>
     internal void SolveTether(FixedVector3 anchor) {
         if (
-            (m_tether is not { } tether) ||
+            (Motion.Tether is not { } tether) ||
             m_sweepRefusedThisTick
         ) {
             return;
         }
 
         var velocity = ComposedVelocity();
-        var before = m_position;
+        var before = PoseSection.Position;
         var result = tether.Solve(
             anchor: in anchor,
-            position: ref m_position,
+            position: ref PoseEdit.Position,
             velocity: ref velocity
         );
 
-        m_tether = tether;
+        MotionEdit.Tether = tether;
 
         if (!result.Taut) {
             return;
         }
         // The rope moved the body: its program must run again to carry the correction, as a contact push does. A
         // taut rope that holds a resting body where it already is moves nothing and leaves it asleep.
-        if (m_position != before) {
+        if (PoseSection.Position != before) {
             WakeIfResting();
         }
 
@@ -162,15 +153,15 @@ public sealed partial class WorldBody {
         var detachOrdinal = policy.DetachChannelOrdinal;
         var attachHeld = ((attachOrdinal >= 0) && (intent[attachOrdinal] >= policy.AttachThreshold));
         var detachHeld = ((detachOrdinal >= 0) && (intent[detachOrdinal] >= policy.DetachThreshold));
-        var attachEdge = (attachHeld && !m_attachPreviousBit);
-        var detachEdge = (detachHeld && !m_detachPreviousBit);
+        var attachEdge = (attachHeld && !Motion.AttachPreviousBit);
+        var detachEdge = (detachHeld && !Motion.DetachPreviousBit);
 
-        m_attachPreviousBit = attachHeld;
-        m_detachPreviousBit = detachHeld;
+        MotionEdit.AttachPreviousBit = attachHeld;
+        MotionEdit.DetachPreviousBit = detachHeld;
 
         if (
             detachEdge &&
-            (m_tether is not null)
+            (Motion.Tether is not null)
         ) {
             DetachTether();
 
@@ -178,7 +169,7 @@ public sealed partial class WorldBody {
         }
         if (
             attachEdge &&
-            (m_tether is null)
+            (Motion.Tether is null)
         ) {
             TryAttachTether(policy: in policy);
         }
@@ -188,7 +179,7 @@ public sealed partial class WorldBody {
     // caller-supplied-rate contract that kernel already documents.
     private void ProcessTetherReel(in PlayerIntent intent, ulong stepTicks) {
         if (
-            (m_tether is null) ||
+            (Motion.Tether is null) ||
             (m_tetherFacet is not { } policy) ||
             (policy.ReelChannelOrdinal < 0)
         ) {
@@ -213,14 +204,14 @@ public sealed partial class WorldBody {
             return;
         }
 
-        var facing = m_orientation.Rotate(vector: -FixedVector3.UnitZ);
+        var facing = PoseSection.Orientation.Rotate(vector: -FixedVector3.UnitZ);
 
         if (field.TryNearestSurfaceAlongDirection(
             assistHalfAngle: policy.AimHalfAngle,
             candidate: out var anchorCandidate,
             direction: in facing,
             maxDistance: policy.MaxAnchorDistance,
-            origin: in m_position
+            origin: in PoseSection.Position
         )) {
             AttachTether(candidate: in anchorCandidate);
         }
@@ -247,17 +238,17 @@ public sealed partial class WorldBody {
     // velocity the attach leaves behind: gravity never stopped integrating the ordinary channels, so the scale
     // applies to them directly.
     private void DetachTether() {
-        if (m_tether is null) {
+        if (Motion.Tether is null) {
             return;
         }
 
         var scale = (m_tetherFacet?.ReleaseVelocityScale ?? FixedQ4816.One);
 
-        m_planarVelocity = (m_planarVelocity * scale);
-        m_verticalVelocity = (m_verticalVelocity * scale);
-        m_verticalVelocityAccumulator.Reset();
-        m_ballisticTangent = (m_ballisticTangent * scale);
-        m_ballisticTangentAccumulator.Reset();
+        MotionEdit.PlanarVelocity = (Motion.PlanarVelocity * scale);
+        MotionEdit.VerticalVelocity = (Motion.VerticalVelocity * scale);
+        MotionEdit.VerticalVelocityAccumulator.Reset();
+        MotionEdit.BallisticTangent = (Motion.BallisticTangent * scale);
+        MotionEdit.BallisticTangentAccumulator.Reset();
         ClearTether();
         WriteTetherModeState();
     }
@@ -274,7 +265,7 @@ public sealed partial class WorldBody {
 
         ApplyRawState(
             reason: "tether.mode",
-            requested: FixedQ4816.FromInteger(value: ((m_tether is not null)
+            requested: FixedQ4816.FromInteger(value: ((Motion.Tether is not null)
             ? 1L
             : 0L)).Value,
             slot: slot,

@@ -53,7 +53,7 @@ namespace Puck.Physics;
 /// itself moved, never one tick stale.
 /// </para>
 /// </remarks>
-public struct FixedTetherConstraint {
+public struct FixedTetherConstraint : IEquatable<FixedTetherConstraint> {
     private FixedRateAccumulator m_lengthAccumulator;
 
     /// <summary>The current rope length: the distance cap <see cref="Solve"/> enforces. Mutated only by
@@ -63,6 +63,23 @@ public struct FixedTetherConstraint {
     /// declared ceiling here — a caller that wants one clamps its own reel rate/duration before calling
     /// <see cref="Reel"/>.</summary>
     public FixedQ4816 MinLength { get; }
+
+    /// <inheritdoc/>
+    public readonly bool Equals(FixedTetherConstraint other) => ((Length == other.Length) && (MinLength == other.MinLength) && m_lengthAccumulator.Equals(other: other.m_lengthAccumulator));
+    /// <inheritdoc/>
+    public override readonly bool Equals(object? obj) => ((obj is FixedTetherConstraint other) && Equals(other: other));
+    /// <inheritdoc/>
+    public override readonly int GetHashCode() => HashCode.Combine(Length, MinLength, m_lengthAccumulator);
+    /// <summary>Returns whether two tethers hold the same length, floor and remainder.</summary>
+    /// <param name="left">The first tether.</param>
+    /// <param name="right">The second tether.</param>
+    /// <returns><see langword="true"/> when they are equal.</returns>
+    public static bool operator ==(FixedTetherConstraint left, FixedTetherConstraint right) => left.Equals(other: right);
+    /// <summary>Returns whether two tethers differ.</summary>
+    /// <param name="left">The first tether.</param>
+    /// <param name="right">The second tether.</param>
+    /// <returns><see langword="true"/> when they differ.</returns>
+    public static bool operator !=(FixedTetherConstraint left, FixedTetherConstraint right) => !left.Equals(other: right);
 
     /// <summary>Captures the complete deterministic reel state. The accumulator remainder is authoritative: dropping
     /// it can make the next non-tick-exact reel advance differ by one raw fixed-point unit.</summary>

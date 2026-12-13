@@ -35,9 +35,9 @@ public sealed partial class WorldBody {
             value: rate
         );
 
-        m_position = Point(point: m_position);
-        m_previousPosition = Point(point: m_previousPosition);
-        m_holdAnchor = Point(point: m_holdAnchor);
+        PoseEdit.Position = Point(point: PoseSection.Position);
+        PoseEdit.PreviousPosition = Point(point: PoseSection.PreviousPosition);
+        MotionEdit.HoldAnchor = Point(point: Motion.HoldAnchor);
         m_obstructionWitnessPosition = Point(point: m_obstructionWitnessPosition);
 
         // A pair that turns nothing (each world axis maps onto itself) and scales by one leaves every direction, rate,
@@ -54,29 +54,29 @@ public sealed partial class WorldBody {
         var scales = (scale != FixedQ4816.One);
 
         if (turns || scales) {
-            m_planarVelocity = Rate(rate: m_planarVelocity);
-            m_planarPreviousTarget = Rate(rate: m_planarPreviousTarget);
-            m_overlayVelocity = Rate(rate: m_overlayVelocity);
-            m_ballisticTangent = Rate(rate: m_ballisticTangent);
-            m_timedMove = m_timedMove with {
-                Motion = m_timedMove.Motion with {
-                    Displacement = Rate(rate: m_timedMove.Motion.Displacement),
-                    Arc = Rate(rate: m_timedMove.Motion.Arc),
+            MotionEdit.PlanarVelocity = Rate(rate: Motion.PlanarVelocity);
+            MotionEdit.PlanarFollowerPreviousTarget = Rate(rate: Motion.PlanarFollowerPreviousTarget);
+            MotionEdit.OverlayVelocity = Rate(rate: Motion.OverlayVelocity);
+            MotionEdit.BallisticTangent = Rate(rate: Motion.BallisticTangent);
+            MotionEdit.TimedMove = Motion.TimedMove with {
+                Motion = Motion.TimedMove.Motion with {
+                    Displacement = Rate(rate: Motion.TimedMove.Motion.Displacement),
+                    Arc = Rate(rate: Motion.TimedMove.Motion.Arc),
                 },
-                ExitVelocity = Rate(rate: m_timedMove.ExitVelocity),
-                Owed = Rate(rate: m_timedMove.Owed),
+                ExitVelocity = Rate(rate: Motion.TimedMove.ExitVelocity),
+                Owed = Rate(rate: Motion.TimedMove.Owed),
             };
-            m_rigidVelocity = Rate(rate: m_rigidVelocity);
+            MotionEdit.RigidVelocity = Rate(rate: Motion.RigidVelocity);
             // A remainder is a per-axis numerator of a rate the pair just turned or scaled, below one raw unit.
-            m_positionAccumulator.Reset();
-            m_overlayAccumulator.Reset();
-            m_ballisticTangentAccumulator.Reset();
+            MotionEdit.PositionAccumulator.Reset();
+            MotionEdit.OverlayAccumulator.Reset();
+            MotionEdit.BallisticTangentAccumulator.Reset();
         }
         if (scales) {
-            m_verticalVelocity *= scale;
-            m_verticalPreviousTarget *= scale;
-            m_verticalVelocityAccumulator.Reset();
-            m_planarRampAccumulator.Reset();
+            MotionEdit.VerticalVelocity *= scale;
+            MotionEdit.VerticalFollowerPreviousTarget *= scale;
+            MotionEdit.VerticalVelocityAccumulator.Reset();
+            MotionEdit.PlanarRampAccumulator.Reset();
         }
         if (turns) {
             var yawDelta = WorldFrameIsometry.YawDelta(
@@ -88,17 +88,17 @@ public sealed partial class WorldBody {
                 source: in from
             );
 
-            if (HasTimedYaw && !TimedYawUsesTransport(m_up, m_attitudeUp)) {
-                m_timedMove = m_timedMove with { StartYaw = FixedQ4816.WrapAngle(radians: (m_timedMove.StartYaw + yawDelta)) };
+            if (HasTimedYaw && !TimedYawUsesTransport(PoseSection.Up, Motion.AttitudeUp)) {
+                MotionEdit.TimedMove = Motion.TimedMove with { StartYaw = FixedQ4816.WrapAngle(radians: (Motion.TimedMove.StartYaw + yawDelta)) };
             }
-            m_angularVelocity = Direction(direction: m_angularVelocity);
+            MotionEdit.RigidAngularVelocity = Direction(direction: Motion.RigidAngularVelocity);
             m_obstructionWitness = Direction(direction: m_obstructionWitness);
-            m_holdNormal = Direction(direction: m_holdNormal);
-            m_attitudeUp = Direction(direction: m_attitudeUp);
-            m_up = Direction(direction: m_up);
-            m_frame = (rotation * m_frame).Normalize();
-            m_orientation = (rotation * m_orientation).Normalize();
-            m_yaw += yawDelta;
+            MotionEdit.HoldNormal = Direction(direction: Motion.HoldNormal);
+            MotionEdit.AttitudeUp = Direction(direction: Motion.AttitudeUp);
+            PoseEdit.Up = Direction(direction: PoseSection.Up);
+            ClocksEdit.Frame = (rotation * Clocks.Frame).Normalize();
+            PoseEdit.Orientation = (rotation * PoseSection.Orientation).Normalize();
+            PoseEdit.Yaw += yawDelta;
         }
 
         WakeUp();

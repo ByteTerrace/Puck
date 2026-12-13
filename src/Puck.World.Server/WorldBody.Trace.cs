@@ -30,33 +30,33 @@ public sealed partial class WorldBody {
             json.WriteNumber(propertyName: "tick", value: tick);
             json.WriteNumber(propertyName: "rate", value: rateHz);
             json.WriteNumber(propertyName: "body", value: index);
-            Vector(json: json, name: "position", value: m_position);
-            Vector(json: json, name: "up", value: m_up);
+            Vector(json: json, name: "position", value: PoseSection.Position);
+            Vector(json: json, name: "up", value: PoseSection.Up);
             json.WriteNumber(propertyName: "yaw", value: EulerRadians().Yaw);
-            Vector(json: json, name: "planar", value: ((m_planarVelocity + m_overlayVelocity) + m_ballisticTangent));
-            json.WriteNumber(propertyName: "vertical", value: (double)m_verticalVelocity);
+            Vector(json: json, name: "planar", value: ((Motion.PlanarVelocity + Motion.OverlayVelocity) + Motion.BallisticTangent));
+            json.WriteNumber(propertyName: "vertical", value: (double)Motion.VerticalVelocity);
             json.WriteString(propertyName: "facts", value: BodyFactVocabulary.Describe(facts: Facts));
-            json.WriteBoolean(propertyName: "grounded", value: m_grounded);
+            json.WriteBoolean(propertyName: "grounded", value: Motion.Grounded);
 
-            Vector(json: json, name: "groundNormal", value: m_groundNormal);
+            Vector(json: json, name: "groundNormal", value: Motion.GroundNormal);
             if (DiagnosticSupport is { } support) {
                 Vector(json: json, name: "supportNormal", value: support.Push.Normal);
                 json.WriteBoolean(propertyName: "supportEdge", value: support.Push.IsEdge);
             }
             Vector(json: json, name: "shown", value: PresentedFixedPosition);
             json.WriteStartObject(propertyName: "line");
-            json.WriteNumber(propertyName: "offset", value: (double)m_groundLine.Offset);
-            json.WriteNumber(propertyName: "grade", value: (double)m_groundLine.Grade);
-            json.WriteNumber(propertyName: "run", value: (double)m_groundLine.Run);
-            json.WriteNumber(propertyName: "height", value: (double)m_groundLine.Height);
-            json.WriteNumber(propertyName: "extent", value: (double)m_groundLine.Extent);
-            json.WriteString(propertyName: "kind", value: m_groundLine.Kind.ToString());
+            json.WriteNumber(propertyName: "offset", value: (double)Motion.GroundLine.Offset);
+            json.WriteNumber(propertyName: "grade", value: (double)Motion.GroundLine.Grade);
+            json.WriteNumber(propertyName: "run", value: (double)Motion.GroundLine.Run);
+            json.WriteNumber(propertyName: "height", value: (double)Motion.GroundLine.Height);
+            json.WriteNumber(propertyName: "extent", value: (double)Motion.GroundLine.Extent);
+            json.WriteString(propertyName: "kind", value: Motion.GroundLine.Kind.ToString());
             json.WriteEndObject();
 
             json.WriteStartObject(propertyName: "kinematics");
 
             foreach (var witness in Enum.GetValues<WorldKinematicsWitness>()) {
-                var raw = m_kinematics.CellValue(witness: witness);
+                var raw = Motion.Kinematics.CellValue(witness: witness);
 
                 if (WorldKinematicsVocabulary.KindOf(witness: witness) == CellKind.Int) {
                     json.WriteNumber(propertyName: WorldKinematicsVocabulary.NameOf(witness: witness), value: raw);
@@ -76,7 +76,7 @@ public sealed partial class WorldBody {
             }
 
             json.WriteEndObject();
-            json.WriteBoolean(propertyName: "timedMove", value: m_timedMove.IsActive);
+            json.WriteBoolean(propertyName: "timedMove", value: Motion.TimedMove.IsActive);
 
             if (HoldName is { } hold) {
                 json.WriteString(propertyName: "hold", value: hold);

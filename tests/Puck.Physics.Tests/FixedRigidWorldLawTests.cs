@@ -68,7 +68,8 @@ public sealed class FixedRigidWorldLawTests {
         );
         // One step: one floor query and one overlap query a pair, the candidates handed over in the order `order` names.
         internal void Step(Func<List<FixedTwoBodyContact>, List<FixedTwoBodyContact>>? order = null) {
-            var active = new List<FixedRigidManifold>();
+            // The manifolds are values: the step solves copies in its own array and the solved ones are copied back.
+            var active = new List<(int Floor, (int, int) Pair)>();
             var candidates = new List<FixedTwoBodyContact>();
             Span<FixedVector3> anchors = stackalloc FixedVector3[FixedRigidWitness.MaximumSupportPoints];
             Span<int> features = stackalloc int[FixedRigidWitness.MaximumSupportPoints];
@@ -93,7 +94,7 @@ public sealed class FixedRigidWorldLawTests {
                         sourceId: 0, surfaceId: FloorId);
                 }
 
-                var manifold = FloorManifolds[id];
+                ref var manifold = ref System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: FloorManifolds)[id];
 
                 manifold.BodyA = m_floor;
                 manifold.BodyB = Bodies[id];
@@ -102,7 +103,7 @@ public sealed class FixedRigidWorldLawTests {
                 manifold.Associate(candidates: (order?.Invoke(arg: candidates) ?? candidates));
 
                 if (manifold.Slots.ActiveCount > 0) {
-                    active.Add(item: manifold);
+                    active.Add(item: (id, default));
                 }
             }
 
@@ -118,19 +119,25 @@ public sealed class FixedRigidWorldLawTests {
                     _ = FixedRigidContacts.AppendPair(a: Shape(id: lower), b: Shape(id: upper), candidates: candidates,
                         clipMargin: FixedQ4816.FromDouble(value: 0.005d), depth: correction.Length, normal: correction.Normalize(), sourceId: 0);
 
-                    if (!PairManifolds.TryGetValue(key: (lower, upper), value: out var manifold)) {
-                        PairManifolds[(lower, upper)] = manifold = new FixedRigidManifold();
-                    }
+                    ref var manifold = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(dictionary: PairManifolds, exists: out _, key: (lower, upper));
 
                     manifold.BodyA = Bodies[lower];
                     manifold.BodyB = Bodies[upper];
                     manifold.Friction = Friction;
                     manifold.Associate(candidates: (order?.Invoke(arg: candidates) ?? candidates));
-                    active.Add(item: manifold);
+                    active.Add(item: (-1, (lower, upper)));
                 }
             }
 
-            m_world.Step(bodies: Bodies.ToArray(), manifolds: active.ToArray());
+            var solved = new FixedRigidManifold[active.Count];
+
+            for (var at = 0; (at < active.Count); at++) {
+                solved[at] = ((active[at].Floor >= 0) ? FloorManifolds[active[at].Floor] : PairManifolds[active[at].Pair]);
+            }
+            m_world.Step(bodies: Bodies.ToArray(), manifolds: solved);
+            for (var at = 0; (at < active.Count); at++) {
+                if (active[at].Floor >= 0) { FloorManifolds[active[at].Floor] = solved[at]; } else { PairManifolds[active[at].Pair] = solved[at]; }
+            }
 
             for (var id = 0; (id < Bodies.Count); id++) {
                 Positions[id] += Bodies[id].DeltaPosition;
@@ -154,7 +161,8 @@ public sealed class FixedRigidWorldLawTests {
                 InverseInertiaZZ = Raw(bits: 40, value: 250d),
             };
             var floor = new FixedRigidBody();
-            var manifold = new FixedRigidManifold { BodyA = floor, BodyB = body, RollingResistance = FixedQ4816.FromDouble(value: patch) };
+            FixedRigidManifold[] manifolds = [new FixedRigidManifold { BodyA = floor, BodyB = body, RollingResistance = FixedQ4816.FromDouble(value: patch) }];
+            ref var manifold = ref manifolds[0];
             var world = new FixedRigidWorld(options: new FixedRigidSolverOptions());
             var point = new FixedTwoBodyContact(AnchorA: FixedVector3.Zero, AnchorB: At(x: 0d, y: -0.1d, z: 0d),
                 BodyIdA: FloorId, BodyIdB: 0, FeatureId: 0, Normal: Up, Separation: FixedQ4816.Zero, SourceId: 0,
@@ -162,7 +170,7 @@ public sealed class FixedRigidWorldLawTests {
 
             for (var step = 0; (step < 120); step++) {
                 manifold.Associate(candidates: [point]);
-                world.Step(bodies: [body], manifolds: [manifold]);
+                world.Step(bodies: [body], manifolds: manifolds);
                 Assert.Equal(expected: 1, actual: manifold.Slots.ActiveCount);
                 for (var slot = 0; (slot < FixedPairManifoldSlotTable.Capacity); slot++) {
                     if (!manifold.Slots[slot].Occupied) { continue; }

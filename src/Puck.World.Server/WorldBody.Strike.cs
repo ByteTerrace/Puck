@@ -261,10 +261,9 @@ public readonly struct WorldBodyStrike : IEquatable<WorldBodyStrike> {
 }
 
 public sealed partial class WorldBody {
-    private WorldBodyStrike m_strike;
 
     /// <summary>Gets the strike the body holds.</summary>
-    public ref readonly WorldBodyStrike Strike => ref m_strike;
+    public ref readonly WorldBodyStrike Strike => ref MotionEdit.Strike;
     /// <summary>Gets the factor the body's strikes scale by: its reach, as a timed move's travel scales.</summary>
     public FixedQ4816 StrikeReach => MotionFactor(m_tuning.Factors.Reach);
 
@@ -275,18 +274,18 @@ public sealed partial class WorldBody {
         var step = ((stepTicks > (long.MaxValue / 2)) ? (long.MaxValue / 2) : (long)stepTicks);
         var started = Math.Min(val1: lead, val2: step);
 
-        m_strike = m_strike.Next(elapsedTicks: (step - started), previousTicks: -started, strike: strike);
+        MotionEdit.Strike = Motion.Strike.Next(elapsedTicks: (step - started), previousTicks: -started, strike: strike);
     }
     // Runs at the top of the body's program, before its triggers, so a strike started this step counts from its start.
     // A flight holds its clock: its window never closes, and the stage searches it over the whole tick.
     private void AdvanceStrike(ulong stepTicks) {
-        if (m_strike.IsActive && !IsRigid) { m_strike = m_strike.Advance(stepTicks: stepTicks); }
+        if (Motion.Strike.IsActive && !IsRigid) { MotionEdit.Strike = Motion.Strike.Advance(stepTicks: stepTicks); }
     }
     /// <summary>Gets whether the body is a rigid body flying past its flight speed, its strike its flight.</summary>
-    internal bool IsFlying => (IsRigid && m_strike.IsActive);
+    internal bool IsFlying => (IsRigid && Motion.Strike.IsActive);
     // Whether a rigid body authoring a flight moves past its flight speed, and what it flies with.
     private bool FliesPast(out FixedStrike flight) {
-        if ((m_rigid is { Flight: { } authored } rigid) && (m_carriedByIndex < 0) && (m_rigidVelocity.Length > rigid.FlightSpeed)) {
+        if ((m_rigid is { Flight: { } authored } rigid) && (Motion.CarriedBy < 0) && (Motion.RigidVelocity.Length > rigid.FlightSpeed)) {
             flight = authored;
             return true;
         }
@@ -300,9 +299,9 @@ public sealed partial class WorldBody {
     internal void SettleFlight() {
         if (!IsRigid) { return; }
         if (!FliesPast(flight: out var flight)) {
-            if (m_strike.IsActive) { m_strike = m_strike.Ended(); }
-        } else if (!m_strike.IsActive) {
-            m_strike = m_strike.Next(elapsedTicks: 0L, previousTicks: 0L, strike: flight);
+            if (Motion.Strike.IsActive) { MotionEdit.Strike = Motion.Strike.Ended(); }
+        } else if (!Motion.Strike.IsActive) {
+            MotionEdit.Strike = Motion.Strike.Next(elapsedTicks: 0L, previousTicks: 0L, strike: flight);
         }
     }
     // Starts a rigid body's flight afresh, nothing met and under the next serial, as a throw leaves it moving past its
@@ -311,7 +310,7 @@ public sealed partial class WorldBody {
     // velocity is set.
     private void LaunchFlight(WorldStrikeOwner thrower) {
         if (FliesPast(flight: out var flight)) {
-            m_strike = m_strike.Next(elapsedTicks: 0L, owner: thrower, previousTicks: 0L, strike: flight);
+            MotionEdit.Strike = Motion.Strike.Next(elapsedTicks: 0L, owner: thrower, previousTicks: 0L, strike: flight);
         }
     }
     /// <summary>Returns where a flight's straight path over a tick ends against static geometry: the body's static
@@ -344,34 +343,34 @@ public sealed partial class WorldBody {
     // The body.where fragment: the strike, its clock, what it met and its predicted sweep's box from this pose over what is
     // left of its window, sampled in eighths of the window.
     private string DescribeStrike() {
-        if (m_strike.Strike is not { } strike) { return string.Empty; }
+        if (Motion.Strike.Strike is not { } strike) { return string.Empty; }
         if (IsRigid) {
             return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
-                handler: $" flight={strike.Name} serial={m_strike.Serial} thrower={m_strike.Owner.Index}@{m_strike.Owner.Generation} met=[{string.Join(separator: ',', values: MetBodies())}]");
+                handler: $" flight={strike.Name} serial={Motion.Strike.Serial} thrower={Motion.Strike.Owner.Index}@{Motion.Strike.Owner.Generation} met=[{string.Join(separator: ',', values: MetBodies())}]");
         }
 
-        var elapsed = Math.Max(val1: 0L, val2: m_strike.ElapsedTicks);
+        var elapsed = Math.Max(val1: 0L, val2: Motion.Strike.ElapsedTicks);
         var horizon = (strike.EndTicks - Math.Min(val1: ((ulong)elapsed), val2: strike.EndTicks));
         var step = Math.Max(val1: 1UL, val2: ((strike.ActiveTicks + 7UL) / 8UL));
         Span<FixedStrikeCapsule> capsules = stackalloc FixedStrikeCapsule[FixedStrike.SweepCapacity(horizonTicks: horizon, stepTicks: step)];
         var written = strike.Sweep(bounds: out var bounds, capsules: capsules, elapsedTicks: elapsed, horizonTicks: horizon,
-            orientation: m_orientation, position: m_position, reach: StrikeReach, stepTicks: step);
+            orientation: PoseSection.Orientation, position: PoseSection.Position, reach: StrikeReach, stepTicks: step);
         var sweep = ((written == 0)
             ? "none"
             : string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
                 handler: $"{new VectorText(decimals: 2, padded: false, value: bounds.Minimum.ToVector3())}..{new VectorText(decimals: 2, padded: false, value: bounds.Maximum.ToVector3())}"));
         return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
-            handler: $" strike={strike.Name} serial={m_strike.Serial} at={((double)FixedTickConversion.SecondsOf(ratePerSecond: FixedTickConversion.TicksPerSecond, ticks: ((ulong)elapsed))):0.###}s met=[{string.Join(separator: ',', values: MetBodies())}] sweep={sweep}");
+            handler: $" strike={strike.Name} serial={Motion.Strike.Serial} at={((double)FixedTickConversion.SecondsOf(ratePerSecond: FixedTickConversion.TicksPerSecond, ticks: ((ulong)elapsed))):0.###}s met=[{string.Join(separator: ',', values: MetBodies())}] sweep={sweep}");
     }
     private List<int> MetBodies() {
         var met = new List<int>();
 
-        for (var word = 0; (word < m_strike.MetWords.Length); word++) {
-            for (var bits = m_strike.MetWords[word]; (bits != 0UL); bits &= (bits - 1UL)) { met.Add(item: ((word << 6) + BitOperations.TrailingZeroCount(value: bits))); }
+        for (var word = 0; (word < Motion.Strike.MetWords.Length); word++) {
+            for (var bits = Motion.Strike.MetWords[word]; (bits != 0UL); bits &= (bits - 1UL)) { met.Add(item: ((word << 6) + BitOperations.TrailingZeroCount(value: bits))); }
         }
         return met;
     }
     /// <summary>Records that the body's strike met another body. The population's strike stage is the one caller.</summary>
     /// <param name="body">The met body's population index.</param>
-    internal void NoteStrikeMet(int body) => m_strike = m_strike.WithMet(body: body);
+    internal void NoteStrikeMet(int body) => MotionEdit.Strike = Motion.Strike.WithMet(body: body);
 }

@@ -32,6 +32,8 @@ public sealed partial class WorldPopulation {
     /// <exception cref="InvalidOperationException">A pending-output list is non-empty.</exception>
     [System.Runtime.CompilerServices.SkipLocalsInit]
     public void AppendContinuationHash(ref ProbeHash hash, bool recompute = false) {
+        // A fold reads every slot whole, so it never runs while a partitioned phase is open and still writing them.
+        ThrowIfPartitioned();
         RequireCapturePoint();
         WorldTickWork.Process.Add(amount: 1L, kind: WorldTickWork.ContinuationFolds);
         _ = m_slotNotes.Publish();
@@ -41,7 +43,13 @@ public sealed partial class WorldPopulation {
         var writer = (m_continuationWriter ??= new WireWriter());
         var work = (m_foldWork ??= new WorldContinuationFoldWork());
         var beside = WorldAuthorityCheckpointCodec.ContinuationBeside.Create();
+        var versions = m_slotNotes.Versions;
 
+        if (m_foldSlotVersions.Length != Capacity) {
+            m_foldSlotVersions = new ulong[Capacity];
+            m_foldSlotEpochs = new long[Capacity];
+            m_foldSlotDigests = new ulong[Capacity];
+        }
         WorldTickWork.Process.Add(amount: Capacity, kind: WorldTickWork.ContinuationSlots);
         for (var index = 0; (index < Capacity); index++) {
             var entry = m_entries[index];
@@ -49,19 +57,78 @@ public sealed partial class WorldPopulation {
             present[index] = (entry is { Active: true, Body: not null });
             digests[index] = 0UL;
             if (entry is { Active: true, Body: { } body }) {
-                var held = (recompute ? 0U : body.HeldDigests(digests: work.HeldDigests, work: work.Held, writer: writer));
+                // A slot nothing noted since its digest was taken, under the same cache epoch, folds that digest: every
+                // write to what the slot digest reads passes a door that notes the slot (the body's holders, the
+                // entry's doors, a change of occupant).
+                var cached = (!recompute && (m_foldSlotEpochs[index] == m_foldEpoch) && (m_foldSlotVersions[index] == versions[index]));
 
-                EntryCheckpoint(alias: true, body: body, entry: entry, held: (held != 0U), image: out var image, index: index);
-                if (!recompute) { held |= FoldMemo(index: index).Digest(checkedNotes: m_slotNotes, digests: work.HeldDigests, image: ref image, work: work.Held, writer: writer); }
-                digests[index] = WorldAuthorityCheckpointCodec.ContinuationSlotDigest(entry: ref image, held: held, heldDigests: work.HeldDigests, work: work, writer: writer);
-                beside.Add(entry: in image, work: work, writer: writer);
-                work.Slots++;
+                if (cached) {
+                    digests[index] = m_foldSlotDigests[index];
+                    work.CachedSlots++;
+                } else {
+                    digests[index] = SlotDigest(body: body, entry: entry, index: index, recompute: recompute, work: work, writer: writer);
+                    work.Slots++;
+                    if (!recompute) {
+                        m_foldSlotDigests[index] = digests[index];
+                        m_foldSlotVersions[index] = versions[index];
+                        m_foldSlotEpochs[index] = m_foldEpoch;
+                    }
+                }
+                beside.Add(
+                    clocks: in body.ClocksImage,
+                    index: index,
+                    observationCurrent: ContactFieldObservationCurrent(body: body),
+                    profile: body.Profile?.Project(),
+                    work: work,
+                    writer: writer
+                );
             }
         }
+        if (m_slotNotes.Checked && !recompute) { CheckCachedSlotDigests(work: work, writer: writer); }
         WorldAuthorityCheckpointCodec.FoldContinuationSegments(digests: digests, hash: ref hash, present: present);
         beside.Fold(hash: ref hash);
         work.Publish();
     }
+    // One slot's digest, encoded from its sections: the holders' digests, the memo's, and the rest afresh.
+    private ulong SlotDigest(Entry entry, WorldBody body, int index, bool recompute, WorldContinuationFoldWork work, WireWriter writer) {
+        var held = (recompute ? 0U : body.HeldDigests(digests: work.HeldDigests, work: work.Held, writer: writer));
+
+        EntryCheckpoint(alias: true, body: body, entry: entry, held: (held != 0U), image: out var image, index: index);
+        if (!recompute) { held |= FoldMemo(index: index).Digest(checkedNotes: m_slotNotes, digests: work.HeldDigests, image: ref image, work: work.Held, writer: writer); }
+        return WorldAuthorityCheckpointCodec.ContinuationSlotDigest(entry: ref image, held: held, heldDigests: work.HeldDigests, work: work, writer: writer);
+    }
+    // The checked fold's rotating sample: a few cached slot digests each fold are encoded afresh and compared, so a write
+    // that reached a slot's state without noting it is reported by name within a bounded number of folds.
+    private void CheckCachedSlotDigests(WorldContinuationFoldWork work, WireWriter writer) {
+        const int Sample = 4;
+
+        for (var checkedCount = 0; (checkedCount < Math.Min(val1: Sample, val2: Capacity)); checkedCount++) {
+            var index = (int)(m_foldSampleCursor++ % (ulong)Capacity);
+
+            if ((m_foldSlotEpochs[index] != m_foldEpoch) || (m_entries[index] is not { Active: true, Body: { } body } entry)) {
+                continue;
+            }
+
+            var fresh = SlotDigest(body: body, entry: entry, index: index, recompute: true, work: work, writer: writer);
+
+            if (fresh != m_foldSlotDigests[index]) {
+                m_slotNotes.ReportStale(fault: $"slot {index}: the cached continuation digest {m_foldSlotDigests[index]:X16} differs from its fresh encoding's {fresh:X16}, so a write reached the slot without noting it");
+                m_foldSlotDigests[index] = fresh;
+            }
+        }
+    }
+    // Whether a slot's body observed the contact field as it stands: the image's tail, read without building the image.
+    private bool ContactFieldObservationCurrent(WorldBody body) => ((body.RigidSleepRootPlusOne != 0)
+        ? (m_sleepFieldVersion == ContactFieldVersion)
+        : ((body.AsleepSinceTick == 0UL) || (body.LastContactFieldVersion == ContactFieldVersion)));
+    // Moves the fold's cache epoch: every cached slot digest is taken again. Anything that changes what a slot digest
+    // reads without noting the slot (a rebuild that resets the notes, a restore) moves it.
+    private void InvalidateFoldCache() => m_foldEpoch++;
+    private ulong[] m_foldSlotVersions = [];
+    private long[] m_foldSlotEpochs = [];
+    private ulong[] m_foldSlotDigests = [];
+    private long m_foldEpoch = 1L;
+    private ulong m_foldSampleCursor;
     /// <summary>Folds the simulation continuation of the named slots that hold an active body: their count, then, in
     /// the order given, each one's slot digest (the fold of its sections' digests, as
     /// <see cref="AppendContinuationHash(ref ProbeHash, bool)"/> takes it) and the digest of its tail, encoded afresh. A
@@ -307,40 +374,40 @@ public sealed partial class WorldPopulation {
             );
         }
         image.Producer = new(
-            AcquiredTarget: entry.ProducerState.AcquiredTarget,
-            ActiveCurveIndex: entry.ProducerState.ActiveProducerCurveIndex,
-            ActiveName: entry.ProducerState.ActiveProducerName,
-            ActiveNavigationDomainIndex: entry.ProducerState.ActiveProducerNavigationDomainIndex,
-            ActivityPhase: entry.ProducerState.ActivityPhase,
-            ActivityPhaseRemainder: entry.ProducerState.ActivityPhaseRemainder,
-            ActivityRate: entry.ProducerState.ActivityRate,
-            CurveArcRaw: entry.ProducerState.CurveArcRaw,
-            CurveArcRemainder: entry.ProducerState.CurveArcRemainder,
+            AcquiredTarget: entry.Producer.AcquiredTarget,
+            ActiveCurveIndex: entry.Producer.ActiveProducerCurveIndex,
+            ActiveName: entry.Producer.ActiveProducerName,
+            ActiveNavigationDomainIndex: entry.Producer.ActiveProducerNavigationDomainIndex,
+            ActivityPhase: entry.Producer.ActivityPhase,
+            ActivityPhaseRemainder: entry.Producer.ActivityPhaseRemainder,
+            ActivityRate: entry.Producer.ActivityRate,
+            CurveArcRaw: entry.Producer.CurveArcRaw,
+            CurveArcRemainder: entry.Producer.CurveArcRemainder,
             Flock: new WorldPopulationFlockCheckpoint(
-                Desired: entry.ProducerState.FlockDesired,
-                Generation: entry.ProducerState.FlockGeneration,
-                RemainingTicks: entry.ProducerState.FlockRemainingTicks,
-                SampleOrdinal: entry.ProducerState.FlockSampleOrdinal,
-                Seeded: entry.ProducerState.FlockSeeded,
-                Target: entry.ProducerState.FlockTarget
+                Desired: entry.Producer.FlockDesired,
+                Generation: entry.Producer.FlockGeneration,
+                RemainingTicks: entry.Producer.FlockRemainingTicks,
+                SampleOrdinal: entry.Producer.FlockSampleOrdinal,
+                Seeded: entry.Producer.FlockSeeded,
+                Target: entry.Producer.FlockTarget
             ),
-            Phase: entry.ProducerState.Phase,
-            PhaseRemainder: entry.ProducerState.PhaseRemainder,
-            PreferredAltitude: entry.ProducerState.PreferredAltitude,
-            WeaveFrequency: entry.ProducerState.WeaveFrequency,
-            StandDown: entry.ProducerState.StandDown
+            Phase: entry.Producer.Phase,
+            PhaseRemainder: entry.Producer.PhaseRemainder,
+            PreferredAltitude: entry.Producer.PreferredAltitude,
+            WeaveFrequency: entry.Producer.WeaveFrequency,
+            StandDown: entry.Producer.StandDown
         );
         image.Steering = new(
-            Intent: entry.AutonomyState.SteeringIntent,
-            Seeded: entry.AutonomyState.SteeringSeeded
+            Intent: entry.Autonomy.SteeringIntent,
+            Seeded: entry.Autonomy.SteeringSeeded
         );
         image.Cadence = new(
-            MotionElapsedTicks: entry.AutonomyState.MotionElapsedTicks,
-            MotionPeriodTicks: entry.AutonomyState.MotionPeriodTicks,
-            MotionRemainingTicks: entry.AutonomyState.MotionRemainingTicks,
-            SteeringElapsedTicks: entry.AutonomyState.SteeringElapsedTicks,
-            SteeringPeriodTicks: entry.AutonomyState.SteeringPeriodTicks,
-            SteeringRemainingTicks: entry.AutonomyState.SteeringRemainingTicks
+            MotionElapsedTicks: entry.Autonomy.MotionElapsedTicks,
+            MotionPeriodTicks: entry.Autonomy.MotionPeriodTicks,
+            MotionRemainingTicks: entry.Autonomy.MotionRemainingTicks,
+            SteeringElapsedTicks: entry.Autonomy.SteeringElapsedTicks,
+            SteeringPeriodTicks: entry.Autonomy.SteeringPeriodTicks,
+            SteeringRemainingTicks: entry.Autonomy.SteeringRemainingTicks
         );
         image.Navigation = new(
             DomainIndex: entry.NavigationState.DomainIndex,
@@ -388,6 +455,7 @@ public sealed partial class WorldPopulation {
     public void Restore(WorldPopulationCheckpoint checkpoint, WorldDefinition definition, ulong tick, IReadOnlySet<int>? continuingFederatedBodies = null) {
         ArgumentNullException.ThrowIfNull(argument: checkpoint);
         ArgumentNullException.ThrowIfNull(argument: definition);
+        InvalidateFoldCache();
 
         var defaults = definition.PlayerDefaults;
 
@@ -406,8 +474,8 @@ public sealed partial class WorldPopulation {
             // A slot the checkpoint holds no entry for stays as Retire leaves it; a captured entry overwrites it below.
             entry.Retire(clearAdmission: true);
             entry.Admission = (entry.Admission with { Generation = checkpoint.Generations[index] });
-            entry.ProducerState = BodyProducerState.Fresh;
-            entry.AutonomyState.Clear();
+            entry.ProducerEdit = BodyProducerState.Fresh;
+            entry.AutonomyEdit.Clear();
             entry.Titled = false;
             entry.Mobility = null;
             entry.MobilityGeneration = 0;
@@ -479,7 +547,7 @@ public sealed partial class WorldPopulation {
         entry.SpawnYaw = admission.SpawnYaw;
         entry.AdmissionInstalledGrantTemplates = admission.InstalledGrantTemplates;
         entry.AdmissionRevokedKeys = [.. admission.RevokedKeys.Select(selector: static key => (key.Capability, key.Subject))];
-        entry.ProducerState = new BodyProducerState {
+        entry.ProducerEdit = new BodyProducerState {
             AcquiredTarget = producer.AcquiredTarget,
             ActiveProducerCurveIndex = producer.ActiveCurveIndex,
             ActiveProducerName = producer.ActiveName,
@@ -501,7 +569,7 @@ public sealed partial class WorldPopulation {
             StandDown = producer.StandDown,
             WeaveFrequency = producer.WeaveFrequency,
         };
-        entry.AutonomyState = new BodyAutonomyState {
+        entry.AutonomyEdit = new BodyAutonomyState {
             MotionElapsedTicks = captured.Cadence.MotionElapsedTicks,
             MotionPeriodTicks = captured.Cadence.MotionPeriodTicks,
             MotionRemainingTicks = captured.Cadence.MotionRemainingTicks,
@@ -518,7 +586,7 @@ public sealed partial class WorldPopulation {
             value: out var binding
         )
         ) {
-            entry.ProducerState.FlockBinding = binding;
+            entry.ProducerEdit.FlockBinding = binding;
         }
         entry.NavigationState.DomainIndex = navigation.DomainIndex;
         entry.NavigationState.GoalCell = navigation.GoalCell;

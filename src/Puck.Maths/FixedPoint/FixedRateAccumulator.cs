@@ -31,7 +31,7 @@ namespace Puck.Maths;
 /// degrades into exactly the pre-rounded per-step delta these remarks tell you never to use.
 /// </para>
 /// </remarks>
-public struct FixedRateAccumulator {
+public struct FixedRateAccumulator : IEquatable<FixedRateAccumulator> {
     private long m_remainder;
 
     private readonly long m_ticksPerSecond;
@@ -55,6 +55,23 @@ public struct FixedRateAccumulator {
     public readonly long Remainder => m_remainder;
     /// <summary>Gets the bound time-base denominator, in ticks per second. Zero for a default-initialized value.</summary>
     public readonly long TicksPerSecond => m_ticksPerSecond;
+
+    /// <inheritdoc/>
+    public readonly bool Equals(FixedRateAccumulator other) => ((m_remainder == other.m_remainder) && (m_ticksPerSecond == other.m_ticksPerSecond));
+    /// <inheritdoc/>
+    public override readonly bool Equals(object? obj) => ((obj is FixedRateAccumulator other) && Equals(other: other));
+    /// <inheritdoc/>
+    public override readonly int GetHashCode() => HashCode.Combine(m_remainder, m_ticksPerSecond);
+    /// <summary>Returns whether two accumulators hold the same remainder under the same time base.</summary>
+    /// <param name="left">The first accumulator.</param>
+    /// <param name="right">The second accumulator.</param>
+    /// <returns><see langword="true"/> when they are equal.</returns>
+    public static bool operator ==(FixedRateAccumulator left, FixedRateAccumulator right) => left.Equals(other: right);
+    /// <summary>Returns whether two accumulators differ.</summary>
+    /// <param name="left">The first accumulator.</param>
+    /// <param name="right">The second accumulator.</param>
+    /// <returns><see langword="true"/> when they differ.</returns>
+    public static bool operator !=(FixedRateAccumulator left, FixedRateAccumulator right) => !left.Equals(other: right);
 
     internal static (long DeltaRaw, long Remainder) IntegrateRaw(
         long rateRaw,
@@ -174,7 +191,7 @@ public struct FixedRateAccumulator {
 /// field, get-only property, <see langword="in"/> parameter, or <see cref="System.Collections.Generic.List{T}"/> /
 /// <see cref="System.Collections.Generic.Dictionary{TKey, TValue}"/> indexer result, each of which silently discards
 /// every advance through a compiler-inserted defensive copy.</remarks>
-public struct FixedVector3RateAccumulator {
+public struct FixedVector3RateAccumulator : IEquatable<FixedVector3RateAccumulator> {
     private long m_xRemainder;
     private long m_yRemainder;
     private long m_zRemainder;
@@ -208,6 +225,26 @@ public struct FixedVector3RateAccumulator {
     public readonly long YRemainder => m_yRemainder;
     /// <summary>Gets the Z-axis numerator remainder.</summary>
     public readonly long ZRemainder => m_zRemainder;
+
+    /// <inheritdoc/>
+    public readonly bool Equals(FixedVector3RateAccumulator other) => (
+        (m_xRemainder == other.m_xRemainder) && (m_yRemainder == other.m_yRemainder) && (m_zRemainder == other.m_zRemainder) &&
+        (m_ticksPerSecond == other.m_ticksPerSecond)
+    );
+    /// <inheritdoc/>
+    public override readonly bool Equals(object? obj) => ((obj is FixedVector3RateAccumulator other) && Equals(other: other));
+    /// <inheritdoc/>
+    public override readonly int GetHashCode() => HashCode.Combine(m_xRemainder, m_yRemainder, m_zRemainder, m_ticksPerSecond);
+    /// <summary>Returns whether two accumulators hold the same remainders under the same time base.</summary>
+    /// <param name="left">The first accumulator.</param>
+    /// <param name="right">The second accumulator.</param>
+    /// <returns><see langword="true"/> when they are equal.</returns>
+    public static bool operator ==(FixedVector3RateAccumulator left, FixedVector3RateAccumulator right) => left.Equals(other: right);
+    /// <summary>Returns whether two accumulators differ.</summary>
+    /// <param name="left">The first accumulator.</param>
+    /// <param name="right">The second accumulator.</param>
+    /// <returns><see langword="true"/> when they differ.</returns>
+    public static bool operator !=(FixedVector3RateAccumulator left, FixedVector3RateAccumulator right) => !left.Equals(other: right);
 
     /// <summary>Restores three snapshotted axis remainders under their shared bound time base.</summary>
     /// <param name="xRemainder">The signed X-axis remainder returned by <see cref="XRemainder"/>.</param>

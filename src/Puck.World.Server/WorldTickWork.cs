@@ -39,6 +39,9 @@ public static class WorldTickWork {
     public static WorkKind ContinuationSlots { get; } = new(name: "world.tick.continuation-slots", unit: "count", workClass: WorkClass.Deterministic);
     /// <summary>Gets the kind counting the slots a continuation fold encoded through their sections' encoders.</summary>
     public static WorkKind ContinuationEncodes { get; } = new(name: "world.tick.continuation-encodes", unit: "count", workClass: WorkClass.Deterministic);
+    /// <summary>Gets the kind counting the slots a continuation fold took from their cached digests: nothing noted them
+    /// since the digest was taken, so nothing of them was read.</summary>
+    public static WorkKind ContinuationCachedSlots { get; } = new(name: "world.tick.continuation-cached-slots", unit: "count", workClass: WorkClass.Deterministic);
     /// <summary>Gets the kind counting every byte a continuation fold encoded: the sections', the profiles' and a
     /// replay scope's tails'.</summary>
     public static WorkKind ContinuationBytes { get; } = new(name: "world.tick.continuation-bytes", unit: "bytes", workClass: WorkClass.Deterministic);
@@ -155,7 +158,7 @@ public static class WorldTickWork {
             FederatedBatches, FederatedRetimed, FederatedStale, FederatedRestarts, FederatedCarried, FederatedHeld, FederatedAhead,
             InputAdmissions, InputAdmissionsStanding, InputAdmissionsSteady, InputRefreshes, InputRefreshesStanding,
             InputSynchronizations, InputSynchronizationsStanding,
-            FactDerives, FactSlots, RegionSweepOverflow, RuleCarriedTicks, RuleSustainedOverrun, ContinuationFolds, ContinuationSlots, ContinuationEncodes, ContinuationBytes, PerceptionFreezes, PerceptionPoints, PerceptionGrids, PerceptionWork, NearestCells, DealRedeals,
+            FactDerives, FactSlots, RegionSweepOverflow, RuleCarriedTicks, RuleSustainedOverrun, ContinuationFolds, ContinuationSlots, ContinuationEncodes, ContinuationCachedSlots, ContinuationBytes, PerceptionFreezes, PerceptionPoints, PerceptionGrids, PerceptionWork, NearestCells, DealRedeals,
             ContinuationProfiles, ContinuationProfileBytes, ContinuationTailBytes, .. SectionEncodes, .. SectionBytes,
             .. SectionComparedBytes, .. SectionFilteredCompares, .. SectionUnchangedEncodes,
         ],

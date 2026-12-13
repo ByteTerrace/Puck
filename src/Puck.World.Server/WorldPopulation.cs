@@ -476,8 +476,8 @@ public sealed partial class WorldPopulation : IWorldCarriers {
                 ? PopulationKind.LocalSeat
                 : PopulationKind.NetworkPeer),
                 Designations = NewDesignations(),
-                ProducerState = BodyProducerState.Fresh,
             };
+            m_entries[index].Bind(notes: m_slotNotes);
         }
 
         // The look table resolves after the entries exist (it writes each entry's LookIndex).
@@ -495,13 +495,16 @@ public sealed partial class WorldPopulation : IWorldCarriers {
     // One entity-table entry. A mutable class; Kind and KitIndex are fixed at construction. SpawnYaw is the
     // index-seeded heading a fresh activation faces the new body toward. Body is the entry's own sim — null while
     // inactive, minted on activation (a session join for a seat, the census or an inhabitant join for a peer).
+    [SectionOwner]
     private sealed class Entry {
+        [NotSection(NotSectionKind.Binding)]
         public required WorldPopulation Owner { get; init; }
         // The arena slot lanes' roster is this flag, by construction rather than by convention at every caller:
         // occupying a slot admits its lane ordinal and births every register at its authored initial, and releasing
         // one clears what it answered, so the next occupant can never inherit what the last one left. Both halves
         // are idempotent, so a caller that also binds a body's lane (WorldPopulation.BuildBodyForKit, which must,
         // because a body restored from a capture writes its registers before it is marked active) costs nothing.
+        [NotSection(NotSectionKind.Door)]
         public bool Active {
             get;
             set {
@@ -527,6 +530,7 @@ public sealed partial class WorldPopulation : IWorldCarriers {
                 Owner.BodyEntryChanged(index: Index);
             }
         }
+        [NotSection(NotSectionKind.Door)]
         public WorldBody? Body {
             get;
             set {
@@ -544,26 +548,37 @@ public sealed partial class WorldPopulation : IWorldCarriers {
                 Owner.BodyEntryChanged(index: Index);
             }
         }
+        [NotSection(NotSectionKind.Configuration)]
         public Vector3 BodyColor { get; set; }
         // The producer the body's source named in its kit's producer table, or null when the table holds none by that
         // name, kept beside the table and name it was looked up in (by reference): a derived cache StageProducer reads
         // instead of a lookup while neither changes.
+        [NotSection(NotSectionKind.Derived)]
         public IReadOnlyDictionary<string, CompiledBodyProducer>? ProducerLookupTable;
+        [NotSection(NotSectionKind.Derived)]
         public string? ProducerLookupName;
+        [NotSection(NotSectionKind.Derived)]
         public CompiledBodyProducer? ProducerLookup;
         // The goal field this tick's kit plan resolved for the body's shared navigated producer (PrepareGoalField), the
         // only field its kit partition reads; derived scratch, never state.
+        [NotSection(NotSectionKind.Scratch)]
         public Puck.Physics.Navigation.NavigationGoalField? PreparedGoalField;
         // The cell the plan located the body on for that field's read.
+        [NotSection(NotSectionKind.Scratch)]
         public (int Domain, int Cell) PreparedGoalFrom;
         // The goal the plan located for that read, whose field it requested and resolves once every due body has asked
         // (ResolveGoalFields), or none.
+        [NotSection(NotSectionKind.Scratch)]
         public (int Domain, int Cell, Puck.Physics.Navigation.NavigationCostProfile? Profile) PreparedGoal;
         // The goal whose field the plan last requested ahead for a body not due to steer (PrefetchGoalField).
+        [NotSection(NotSectionKind.Scratch)]
         public FixedVector3? PrefetchedGoal;
+        [NotSection(NotSectionKind.Binding)]
         public required int Index { get; init; }
+        [NotSection(NotSectionKind.Binding)]
         public required WorldActionStateLane Lane { get; init; }
-        public required WorldTargetDesignation[] Designations { get; set; }
+        [NotSection(NotSectionKind.Door)]
+        public required WorldTargetDesignation[] Designations { get; set { field = value; Note(); } }
         // How the occupant was admitted: the one value a peer event and a checkpoint carry, so neither copies it field
         // by field. Its generation is bumped every time the slot turns active and never reset. RemoteHuman marks a
         // slot bound to a remote-admitted human connection (Server.WorldPeerHost's Hello door) rather than a census
@@ -574,14 +589,18 @@ public sealed partial class WorldPopulation : IWorldCarriers {
         // authority, which population edits never reseed. IdentityDomain, IdentitySubject and Trust are the verified
         // admission identity ReauthorizePeers re-authorizes against, cleared everywhere the installed
         // baseline is.
-        public WorldAdmissionFacts Admission = WorldAdmissionFacts.Empty;
+        [NotSection(NotSectionKind.Door)]
+        public WorldAdmissionFacts Admission { get; set { field = value; Note(); } } = WorldAdmissionFacts.Empty;
         // Kind is fixed at construction (LocalSeat for slots 0..3, NetworkPeer thereafter) and never changes: an
         // inhabitant is a NetworkPeer distinguished by its PlacementId, not a kind flip.
+        [NotSection(NotSectionKind.Binding)]
         public required PopulationKind Kind { get; init; }
         // Reassigned in place by Rebuild when the kit-assignment policy (or kit set) mutates; set at construction.
-        public required byte KitIndex { get; set; }
+        [NotSection(NotSectionKind.Door)]
+        public required byte KitIndex { get; set { field = value; Note(); } }
         // The resolved LOOK row index (PRESENTATION-ONLY; carried out on the snapshot). Reassigned by ResolveLookIndices
         // on construction and on every Rebuild.
+        [NotSection(NotSectionKind.Derived)]
         public ushort LookIndex { get; set; }
 
         // The kit and look rows this body's own cell of an assignment selector picks, or -1 where none does. They
@@ -589,10 +608,13 @@ public sealed partial class WorldPopulation : IWorldCarriers {
         // entry selects nothing, so Retire clears both: a checkpoint captures only active entries, and a selection
         // left on a retired slot would make the next ResolveSelections move (and bump the revision) on a restored
         // authority where the recorded one did not.
-        public int SelectedKit { get; set; } = -1;
+        [NotSection(NotSectionKind.Door)]
+        public int SelectedKit { get; set { field = value; Note(); } } = -1;
+        [NotSection(NotSectionKind.Derived)]
         public int SelectedLook { get; set; } = -1;
         // The attachment cases this body's look composes it with, one a choice of the look, read from its registers
         // where its selections are (SelectBody) and carried out on the snapshot; empty for a look with no choices.
+        [NotSection(NotSectionKind.Derived)]
         public short[] Wears { get; set; } = [];
 
         // Empties the slot: no body, no occupant, no park, no placement and no selection. A remote human's admission
@@ -616,23 +638,28 @@ public sealed partial class WorldPopulation : IWorldCarriers {
             if (!clearAdmission) { return; }
             AdmissionInstalledGrantTemplates = [];
             AdmissionRevokedKeys.Clear();
+            Note();
         }
 
         // The stable cross-authority incarnation/epoch and the local generation whose occupant owns it. The stamp
         // makes ordinary slot reuse invalidate stale mobility without comparing the foreign origin generation.
-        public WorldMobilityIdentity? Mobility { get; set; }
-        public int MobilityGeneration { get; set; }
+        [NotSection(NotSectionKind.Door)]
+        public WorldMobilityIdentity? Mobility { get; set { field = value; Note(); } }
+        [NotSection(NotSectionKind.Door)]
+        public int MobilityGeneration { get; set { field = value; Note(); } }
         // Whether this generation's occupant was spawned as an owned traveller (an inhabitant of a placement whose role
         // this authority holds the title of): the incarnation minted for it carries the title mark. Fixed when the
         // occupant spawns, so an install that later removes the role never changes the identity its title names.
-        public bool Titled { get; set; }
+        [NotSection(NotSectionKind.Door)]
+        public bool Titled { get; set { field = value; Note(); } }
         // PARK-WITH-GRACE: set by DeactivateSeat/ApplyPeerDisconnected instead of tearing the entry down immediately.
         // While Parked, Active (and, for a peer, Admission.RemoteHuman) STAY true
         // and Body stays retained (pose/state intact, still in the sim/collider set) — a disconnected body reads
         // IsHumanOccupied exactly as an occupied one does (the owner's occupancy ruling: parked stays targetable,
         // CC continues offline). Cleared by TryResumeParkedSeat on a matching re-Join, or by ReclaimExpiredParks
         // once ParkedUntilTick passes with no reconnect — see both their own remarks.
-        public bool Parked { get; set; }
+        [NotSection(NotSectionKind.Door)]
+        public bool Parked { get; set { field = value; Note(); } }
         // The tick AT OR AFTER which ReclaimExpiredParks tears this entry down — the SAME "DeadlineTick" shape
         // OwnershipEscrow already uses for its own tick-driven sweep. Meaningless while !Parked. NULL means parked
         // FOREVER (a positive reconnect grace compiled at simulation.rateHz 0 has no tick mapping — see
@@ -642,17 +669,24 @@ public sealed partial class WorldPopulation : IWorldCarriers {
         // silently produce a plausible-but-wrong remaining count under that subtraction. A nullable never
         // participates in that arithmetic at all — the NEVER case is assigned directly, with no addition performed,
         // and every reader must unwrap it explicitly before doing arithmetic.
-        public long? ParkedUntilTick { get; set; }
+        [NotSection(NotSectionKind.Door)]
+        public long? ParkedUntilTick { get; set { field = value; Note(); } }
         // Whether this park's grace already ran out and bodies.reconnect's expiry left the body standing (Stand, or
         // Arrival once it moved): ParkedUntilTick stays null and no sweep re-stamps it, unlike a park whose null deadline
         // is a rate-0 world's never. Cleared with the park.
-        public bool ParkStands { get; set; }
+        [NotSection(NotSectionKind.Door)]
+        public bool ParkStands { get; set { field = value; Note(); } }
         // The rows this parked generation held when it disconnected, kept as templates over its own index when
         // bodies.reconnect resumes Grants, and granted again when it resumes. Empty under every other policy.
-        public IReadOnlyList<WorldAdmissionGrant> ParkedGrants { get; set; } = [];
+        [NotSection(NotSectionKind.Door)]
+        public IReadOnlyList<WorldAdmissionGrant> ParkedGrants { get; set { field = value; Note(); } } = [];
+        [NotSection(NotSectionKind.Diagnostic)]
         public PressOutcome PressOutcome { get; set; }
-        public FixedVector3 SpawnPosition { get; set; }
-        public FixedQ4816 SpawnYaw { get; set; }
+        [NotSection(NotSectionKind.Door)]
+        public FixedVector3 SpawnPosition { get; set { field = value; Note(); } }
+        [NotSection(NotSectionKind.Door)]
+        public FixedQ4816 SpawnYaw { get; set { field = value; Note(); } }
+        [NotSection(NotSectionKind.Diagnostic)]
         public StopOutcome StopOutcome { get; set; }
 
         // Admission templates that ACTUALLY reached the live table for THIS connection (empty for a plain census/
@@ -660,27 +694,65 @@ public sealed partial class WorldPopulation : IWorldCarriers {
         // and every re-authorization from successful grant-door outcomes only; an authored-but-rejected row
         // is not a revocation candidate. Read back only by WorldGrants' re-authorization (PeerAdmissionRemovals and
         // ReauthorizePeers) when an admission change or a reset re-decides the peer. Cleared alongside Admission.RemoteHuman on every teardown path.
-        public IReadOnlyList<WorldAdmissionGrant> AdmissionInstalledGrantTemplates { get; set; } = [];
+        [NotSection(NotSectionKind.Door)]
+        public IReadOnlyList<WorldAdmissionGrant> AdmissionInstalledGrantTemplates { get; set { field = value; Note(); } } = [];
         // Explicit runtime revocations inferred at each rebuild from baseline templates absent in the live table.
         // Kept separately from the moving installed-row baseline so temporarily removing/re-adding a policy row does not
         // forget a revocation, and cleared when a later live snapshot shows the row was explicitly granted back.
-        public HashSet<(WorldCapability Capability, GrantSubject Subject)> AdmissionRevokedKeys { get; set; } = [];
+        [NotSection(NotSectionKind.Door)]
+        public HashSet<(WorldCapability Capability, GrantSubject Subject)> AdmissionRevokedKeys { get; set { field = value; Note(); } } = [];
 
+        [NotSection(NotSectionKind.Diagnostic)]
         public string DesignationRefusal { get; set; } = string.Empty;
         // The most recent body.motion refusal reason (empty on the last switch's success) — the synchronous
         // submitter's read-back so an honest immediate echo never has to guess the outcome.
+        [NotSection(NotSectionKind.Diagnostic)]
         public string MotionRefusal { get; set; } = string.Empty;
         // The most recent body.stop refusal reason (empty on success) and outcome (released/cleared counts) —
         // ALWAYS written together (see NoteStopOutcome/NoteStopRefusal) so the pair can never desync into a
         // refusal note pointing at stale success counts or vice versa.
+        [NotSection(NotSectionKind.Diagnostic)]
         public string StopRefusal { get; set; } = string.Empty;
         // The most recent body.press refusal reason (empty on success — timed or untimed alike, they share this
         // one slot) and the timed path's outcome (effective hold + which cap decided it) — ALWAYS written together,
         // the same pairing discipline as StopRefusal/StopOutcome above.
+        [NotSection(NotSectionKind.Diagnostic)]
         public string PressRefusal { get; set; } = string.Empty;
-        public BodyNavigationState NavigationState { get; } = new();
+        [NotSection(NotSectionKind.Door)]
+        public BodyNavigationState NavigationState { get; }
 
-        public BodyAutonomyState AutonomyState;
-        public BodyProducerState ProducerState;
+        // The slot's own state, behind write doors that note the slot through a binding of the slot's own, as a body's
+        // holders note theirs: the occupant's producer, cadence and navigation state, its designations and its
+        // admission. A body's step never puts these back (its restore point is the body's binding), so they keep what
+        // the producer wrote. A slot nothing noted since its last fold is folded from its cached digest.
+        private readonly SlotBinding m_binding = new();
+        [NotSection(NotSectionKind.Door)]
+        private BodyProducerState m_producer = BodyProducerState.Fresh;
+        [NotSection(NotSectionKind.Door)]
+        private BodyAutonomyState m_autonomy;
+
+        public Entry() {
+            NavigationState = new(binding: m_binding);
+        }
+
+        public ref readonly BodyProducerState Producer => ref m_producer;
+        public ref BodyProducerState ProducerEdit {
+            get {
+                m_binding.NoteWritten();
+                return ref m_producer;
+            }
+        }
+        public ref readonly BodyAutonomyState Autonomy => ref m_autonomy;
+        public ref BodyAutonomyState AutonomyEdit {
+            get {
+                m_binding.NoteWritten();
+                return ref m_autonomy;
+            }
+        }
+
+        // Binds the slot's state to the population's notes: a write to it notes the slot, as a body's holders do.
+        public void Bind(SlotNotes notes) => m_binding.Bind(notes: notes, slot: Index);
+        // Notes the slot for a write to its state that no holder door saw (an admission or designation change).
+        public void Note() => m_binding.NoteWritten();
     }
 }

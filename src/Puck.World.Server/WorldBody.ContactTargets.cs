@@ -11,7 +11,7 @@ public sealed partial class WorldBody {
 
     private bool TrySampleContact(FixedContactTarget query, ref BodyMotionScratch scratch, out ContactDestination destination) {
         destination = default;
-        if (m_timedMove.IsActive || !CanStartTimedMove || m_contactField is not { } field || m_collider is null) {
+        if (Motion.TimedMove.IsActive || !CanStartTimedMove || m_contactField is not { } field || m_collider is null) {
             return false;
         }
 
@@ -23,13 +23,13 @@ public sealed partial class WorldBody {
         if (query.Direction == BodyContactDirection.Command) {
             if (commanded <= FixedQ4816.Zero) { return false; }
             direction /= commanded;
-            var start = m_position;
+            var start = PoseSection.Position;
             var ahead = start + direction * (query.Reach * scale);
             var still = FixedVector3.Zero;
             var step = ContactStep(field, ref scratch);
             var probe = step.Sweep(in start, ref ahead, ref still);
             if (probe.Unproved || probe.Refusal != ContactRefusal.None || probe.ObstructionNormal == FixedVector3.Zero ||
-                FixedVector3.Dot(probe.ObstructionNormal, scratch.Up) >= m_walkableThreshold ||
+                FixedVector3.Dot(probe.ObstructionNormal, scratch.Up) >= Configuration.WalkableThreshold ||
                 FixedVector3.Dot(probe.ObstructionNormal, direction) >= FixedQ4816.Zero) { return false; }
             // A face whose own top the body's step clears is a step, not a ledge, whatever lies past it: the walk's
             // step-up takes it, and a run of such faces (a stair) rising more than a step over the travel's depth is
@@ -44,12 +44,12 @@ public sealed partial class WorldBody {
             if (input == FixedQ4816.Zero) { return false; }
             var tangent = input > FixedQ4816.Zero ? axis : -axis;
             if (query.Sample == BodyContactSample.Grip) {
-                if (HeldRow.TrackAlignment == FixedQ4816.One || TryFaceBehind(in HeldRow, HoldProbeOrigin + tangent * HoldStandoff, m_holdNormal, HoldGravityUp, out _)) { return false; }
+                if (HeldRow.TrackAlignment == FixedQ4816.One || TryFaceBehind(in HeldRow, HoldProbeOrigin + tangent * HoldStandoff, Motion.HoldNormal, HoldGravityUp, out _)) { return false; }
                 return TrySampleGrip(in HeldRow, HoldGravityUp, tangent, query.Reach * scale, depth, field, ref scratch, out destination);
             }
             if (FixedVector3.Dot(tangent, scratch.Up) <= FixedQ4816.Zero) { return false; }
-            direction = (-m_holdNormal).RejectFrom(scratch.Up).Normalize();
-            if (direction == FixedVector3.Zero || TryFaceBehind(in HeldRow, m_position + scratch.Up * (query.Height * scale), m_holdNormal, HoldGravityUp, out _)) { return false; }
+            direction = (-Motion.HoldNormal).RejectFrom(scratch.Up).Normalize();
+            if (direction == FixedVector3.Zero || TryFaceBehind(in HeldRow, PoseSection.Position + scratch.Up * (query.Height * scale), Motion.HoldNormal, HoldGravityUp, out _)) { return false; }
         }
 
         var minimum = query.Direction == BodyContactDirection.Command ? StepHeight : FixedQ4816.Zero;
@@ -79,7 +79,7 @@ public sealed partial class WorldBody {
             return false;
         }
 
-        var start = m_position;
+        var start = PoseSection.Position;
         var still = FixedVector3.Zero;
         var step = ContactStep(field: field, scratch: ref scratch);
 
@@ -121,10 +121,10 @@ public sealed partial class WorldBody {
                 candidate: out var past,
                 direction: -traverse,
                 hold: in hold,
-                origin: ((probe + (traverse * (standoff + reach))) - (m_holdNormal * (standoff + depth))),
+                origin: ((probe + (traverse * (standoff + reach))) - (Motion.HoldNormal * (standoff + depth))),
                 up: in gravityUp
             ) ||
-            (FixedVector3.Dot(left: past.Normal, right: m_holdNormal) >= hold.TrackAlignment)
+            (FixedVector3.Dot(left: past.Normal, right: Motion.HoldNormal) >= hold.TrackAlignment)
         ) {
             return false;
         }
@@ -144,7 +144,7 @@ public sealed partial class WorldBody {
             return false;
         }
 
-        var start = m_position;
+        var start = PoseSection.Position;
         var still = FixedVector3.Zero;
         var step = ContactStep(field: field, scratch: ref scratch);
         var corner = (start + (traverse * outDistance));
@@ -169,7 +169,7 @@ public sealed partial class WorldBody {
                 candidate: out var arrived,
                 hold: in hold,
                 normal: past.Normal,
-                origin: (landed + (m_up * HoldProbeHeight)),
+                origin: (landed + (PoseSection.Up * HoldProbeHeight)),
                 up: in gravityUp
             )
         ) {
@@ -207,20 +207,20 @@ public sealed partial class WorldBody {
     }
 
     private void BeginContactMove(in ContactMove target, ref BodyMotionScratch scratch) {
-        m_timedMove = target.Move;
-        if (HasTimedYaw) { m_rotationAccumulator.Reset(); }
+        MotionEdit.TimedMove = target.Move;
+        if (HasTimedYaw) { MotionEdit.RotationAccumulator.Reset(); }
         if (target.Bind) {
-            m_holdAnchor = target.Anchor;
-            m_holdNormal = target.Normal;
-        } else if (m_timedMove.Motion.Exclusive) {
-            m_holdIndex = -1;
-            m_holdAnchor = default;
-            m_holdNormal = default;
-            m_holdSpendAccumulator.Reset();
-            m_holdRestoreAccumulator.Reset();
+            MotionEdit.HoldAnchor = target.Anchor;
+            MotionEdit.HoldNormal = target.Normal;
+        } else if (Motion.TimedMove.Motion.Exclusive) {
+            MotionEdit.HoldIndex = -1;
+            MotionEdit.HoldAnchor = default;
+            MotionEdit.HoldNormal = default;
+            MotionEdit.HoldSpendAccumulator.Reset();
+            MotionEdit.HoldRestoreAccumulator.Reset();
             scratch.FaceInto = default;
         }
-        if (m_timedMove.Motion.Exclusive) {
+        if (Motion.TimedMove.Motion.Exclusive) {
             CancelImpulse();
             scratch.FaceGuard = FaceEdges.None;
         }

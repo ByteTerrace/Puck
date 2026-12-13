@@ -4,29 +4,29 @@ using Puck.Physics;
 namespace Puck.World.Server;
 
 public sealed partial class WorldBody {
-    // Resynced from the register bodies.scale names (see WorldPopulation.Scale.cs), never written elsewhere. One is the
-    // inert value every body under a world naming no register reads forever.
-    private FixedQ4816 m_scale = FixedQ4816.One;
     // m_collider's volumes scaled by m_scale, or null while the scale is one and the kit's own volumes serve. Derived
     // wholly from those two fields, so it is rebuilt wherever either is written and never carried by a checkpoint.
+    [NotSection(NotSectionKind.Derived)]
     private FixedBodyColliderVolume[]? m_scaledColliderVolumes;
     // The enclosing sphere of the scaled volumes, derived with them in RescaleColliderVolumes, the one place either
     // input is written, so the per-tick broadphase reads it instead of taking three roots per volume per body.
+    [NotSection(NotSectionKind.Derived)]
     private FixedQ4816 m_broadphaseRadius;
 
     private FixedQ4816 MotionFactor(int input) => input switch {
         0 => FixedQ4816.One,
-        -1 => m_scale,
+        -1 => PoseSection.Scale,
         _ => FixedQ4816.Max(FixedQ4816.Zero, StateCounter(input - 1)),
     };
     /// <summary>Gets the geometry scale accepted by the collision clearance check.</summary>
-    public FixedQ4816 Scale => m_scale;
+    public FixedQ4816 Scale => PoseSection.Scale;
     /// <summary>Gets the rotation-independent sphere enclosing <see cref="ScaledColliderVolumes"/>
     /// (<see cref="FixedDynamicBodyContacts.BroadphaseRadius"/>), zero for a body with no collider. It is derived
     /// whenever this body's scale or collider is written and read by every broadphase that pairs bodies.</summary>
     public FixedQ4816 BroadphaseRadius => m_broadphaseRadius;
     /// <summary>Gets how many times this body has derived <see cref="BroadphaseRadius"/>: once per write of its scale
     /// or collider, and never on a tick that writes neither.</summary>
+    [NotSection(NotSectionKind.Diagnostic)]
     public long BroadphaseRadiusComputations { get; private set; }
 
     /// <summary>Applies the reach factor selected by the motion program to an interaction radius.</summary>
@@ -38,6 +38,7 @@ public sealed partial class WorldBody {
     // How many halvings the growth search takes between the size held and the size asked for.
     private const int ClearanceSearchSteps = 4;
     // The candidate volumes the growth search asks about, reused from search to search; never read outside it.
+    [NotSection(NotSectionKind.Derived)]
     private FixedBodyColliderVolume[]? m_clearanceVolumes;
 
     /// <summary>Sets this body's live scale multiplier from its register, holding growth to the room about it. Shrinking
@@ -51,7 +52,7 @@ public sealed partial class WorldBody {
     /// <param name="value">The size the register asks for.</param>
     /// <returns>The scale the body took: <paramref name="value"/>, or a lesser size its clearance held it to.</returns>
     internal FixedQ4816 SetScaleWithinClearance(FixedQ4816 value) {
-        var held = m_scale;
+        var held = PoseSection.Scale;
 
         if (
             (value <= held) ||
@@ -62,7 +63,7 @@ public sealed partial class WorldBody {
         ) {
             SetScale(value: value);
 
-            return m_scale;
+            return PoseSection.Scale;
         }
 
         var low = held;
@@ -80,7 +81,7 @@ public sealed partial class WorldBody {
 
         SetScale(value: low);
 
-        return m_scale;
+        return PoseSection.Scale;
     }
     // Whether this body at a candidate scale fits where it stands. The grown body is lifted a resting push (RestingPush:
     // the world's contact skin and the solve's band) off where it stands, so the floor it rests on lies beyond what the
@@ -98,14 +99,14 @@ public sealed partial class WorldBody {
         }
 
         var tolerance = RestingPush;
-        var lifted = (m_position + (m_up * tolerance));
+        var lifted = (PoseSection.Position + (PoseSection.Up * tolerance));
         var resolved = lifted;
         var velocity = FixedVector3.Zero;
 
         _ = field.Resolve(
-            orientation: in m_orientation,
+            orientation: in PoseSection.Orientation,
             position: ref resolved,
-            up: in m_up,
+            up: in PoseSection.Up,
             velocity: ref velocity,
             volumes: candidate
         );
@@ -113,7 +114,7 @@ public sealed partial class WorldBody {
         var push = (resolved - lifted);
 
         return (
-            (FixedVector3.Dot(left: push, right: m_up) >= -FixedContactPushMath.RestingBand) &&
+            (FixedVector3.Dot(left: push, right: PoseSection.Up) >= -FixedContactPushMath.RestingBand) &&
             (push.LengthSquared <= (tolerance * tolerance))
         );
     }
@@ -130,11 +131,11 @@ public sealed partial class WorldBody {
             : FixedQ4816.One
         );
 
-        if (scale == m_scale) {
+        if (scale == PoseSection.Scale) {
             return;
         }
 
-        m_scale = scale;
+        PoseEdit.Scale = scale;
         InvalidateRigidRest();
         RescaleColliderVolumes();
         NotifyPopulationFactChanged();
@@ -157,7 +158,7 @@ public sealed partial class WorldBody {
     // Every write of either input calls it, and nothing else writes what it derives.
     private void RescaleColliderVolumes() {
         if (
-            (m_scale == FixedQ4816.One) ||
+            (PoseSection.Scale == FixedQ4816.One) ||
             (m_collider is not { } collider)
         ) {
             m_scaledColliderVolumes = null;
@@ -170,7 +171,7 @@ public sealed partial class WorldBody {
                 : new FixedBodyColliderVolume[volumes.Length];
 
             for (var index = 0; (index < volumes.Length); index++) {
-                scaled[index] = volumes[index].Scaled(scale: m_scale);
+                scaled[index] = volumes[index].Scaled(scale: PoseSection.Scale);
             }
 
             m_scaledColliderVolumes = scaled;

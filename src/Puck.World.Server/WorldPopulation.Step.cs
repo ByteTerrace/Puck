@@ -22,18 +22,18 @@ public sealed partial class WorldPopulation {
     private readonly Puck.Abstractions.ReasonLatch<int> m_producerFaults = new();
 
     private static void ApplyVariation(Entry entry, CompiledBodyProducer producer, FixedQ4816 phase, FixedQ4816 weaveUnit, FixedQ4816 activityUnit, bool resetPhase) {
-        entry.ProducerState.WeaveFrequency = (producer.Scalar(parameter: BodyProducerParameter.WeaveFrequencyBase) + (producer.Scalar(parameter: BodyProducerParameter.WeaveFrequencyRange) * weaveUnit));
+        entry.ProducerEdit.WeaveFrequency = (producer.Scalar(parameter: BodyProducerParameter.WeaveFrequencyBase) + (producer.Scalar(parameter: BodyProducerParameter.WeaveFrequencyRange) * weaveUnit));
 
         if (resetPhase) {
-            entry.ProducerState.AcquiredTarget = -1;
-            entry.ProducerState.CurveArcRaw = 0L;
-            entry.ProducerState.CurveArcRemainder = 0L;
+            entry.ProducerEdit.AcquiredTarget = -1;
+            entry.ProducerEdit.CurveArcRaw = 0L;
+            entry.ProducerEdit.CurveArcRemainder = 0L;
             entry.NavigationState.Clear();
-            entry.ProducerState.Phase = phase;
-            entry.ProducerState.PhaseRemainder = 0L;
-            entry.ProducerState.ActivityPhase = (phase + (FixedQ4816.Tau * activityUnit));
-            entry.ProducerState.ActivityPhaseRemainder = 0L;
-            entry.ProducerState.ActivityRate = (producer.Scalar(parameter: BodyProducerParameter.ActivityRateBase) + (producer.Scalar(parameter: BodyProducerParameter.ActivityRateRange) * activityUnit));
+            entry.ProducerEdit.Phase = phase;
+            entry.ProducerEdit.PhaseRemainder = 0L;
+            entry.ProducerEdit.ActivityPhase = (phase + (FixedQ4816.Tau * activityUnit));
+            entry.ProducerEdit.ActivityPhaseRemainder = 0L;
+            entry.ProducerEdit.ActivityRate = (producer.Scalar(parameter: BodyProducerParameter.ActivityRateBase) + (producer.Scalar(parameter: BodyProducerParameter.ActivityRateRange) * activityUnit));
         }
     }
 
@@ -77,7 +77,7 @@ public sealed partial class WorldPopulation {
         );
     }
     private BodyEffectTargets ReadEffectTargets(int selfIndex, Entry entry, in FixedVector3 self) {
-        var currentTarget = entry.ProducerState.AcquiredTarget;
+        var currentTarget = entry.Producer.AcquiredTarget;
         var current = (((currentTarget >= 0) && (currentTarget < Capacity) && m_entries[currentTarget].Active && (m_entries[currentTarget].Body is not null))
             ? currentTarget
             : -1
@@ -130,16 +130,16 @@ public sealed partial class WorldPopulation {
             if (((uint)fixedSource.CurveIndex) < ((uint)m_curveRows.Count)) {
                 var compiled = m_curveRows[fixedSource.CurveIndex].Compiled;
 
-                entry.ProducerState.CurveArcRaw = AdvanceCurveArc(
-                    arcRaw: entry.ProducerState.CurveArcRaw,
+                entry.ProducerEdit.CurveArcRaw = AdvanceCurveArc(
+                    arcRaw: entry.Producer.CurveArcRaw,
                     rate: fixedSource.ArcRate,
-                    remainder: ref entry.ProducerState.CurveArcRemainder,
+                    remainder: ref entry.ProducerEdit.CurveArcRemainder,
                     stepTicks: stepTicks,
                     totalLengthRaw: compiled.TotalLengthRaw,
                     closed: compiled.Closed
                 );
 
-                var position = compiled.EvaluateRaw(arcRaw: entry.ProducerState.CurveArcRaw).Position;
+                var position = compiled.EvaluateRaw(arcRaw: entry.Producer.CurveArcRaw).Position;
 
                 candidate = BodySensorTarget.Point(
                     position: position,
@@ -253,10 +253,12 @@ public sealed partial class WorldPopulation {
                 start,
                 goalCell,
                 state.WritablePath(),
-                out state.PathLength,
-                out state.ExpandedLast,
+                out var pathLength,
+                out var expanded,
                 NavigationProfile(index: target.NavigationProfileIndex)
             );
+            state.PathLength = pathLength;
+            state.ExpandedLast = expanded;
             if (state.PathLength == 0) {
                 state.Waypoint = 0;
                 return BodySensorTarget.None;
@@ -535,7 +537,7 @@ public sealed partial class WorldPopulation {
         );
         var entry = m_entries[slot];
 
-        entry.ProducerState.PreferredAltitude = PreferredAltitudeFor(
+        entry.ProducerEdit.PreferredAltitude = PreferredAltitudeFor(
             kit: m_kits[m_seatKit],
             producer: producer,
             altitudeUnit: altitudeUnit
@@ -565,7 +567,7 @@ public sealed partial class WorldPopulation {
         );
         var entry = m_entries[index];
 
-        entry.ProducerState.PreferredAltitude = ((producer is null)
+        entry.ProducerEdit.PreferredAltitude = ((producer is null)
             ? FixedQ4816.Zero
             : PreferredAltitudeFor(
                 kit: m_kits[KitIndex(index: index)],
@@ -599,7 +601,7 @@ public sealed partial class WorldPopulation {
         if (m_distribution.Points is { Length: > 0 } points) {
             var basePoint = points[(offset % points.Length)];
 
-            entry.ProducerState.PreferredAltitude = basePoint.Position.Y;
+            entry.ProducerEdit.PreferredAltitude = basePoint.Position.Y;
             entry.SpawnPosition = SpawnAtPoint(
                 basePoint: basePoint.Position,
                 halfExtent: m_distribution.Radius,
@@ -629,7 +631,7 @@ public sealed partial class WorldPopulation {
 
         entry.SpawnPosition = new FixedVector3(
             X: x,
-            Y: entry.ProducerState.PreferredAltitude,
+            Y: entry.Producer.PreferredAltitude,
             Z: z
         );
         entry.SpawnYaw = spawnAngle;
@@ -653,8 +655,8 @@ public sealed partial class WorldPopulation {
     // occupant left reaches it, so a run and a restore of the run's start admit the same body; a checkpoint carries
     // only the active slots' producer state.
     private void SeedInhabitantProducer(Entry entry, int index, byte kitIndex, FixedQ4816 altitude) {
-        entry.ProducerState = BodyProducerState.Fresh;
-        entry.ProducerState.PreferredAltitude = altitude;
+        entry.ProducerEdit = BodyProducerState.Fresh;
+        entry.ProducerEdit.PreferredAltitude = altitude;
         if (SeedProducer(kit: m_kits[kitIndex]) is { } producer) {
             var (phase, weaveUnit, activityUnit, _) = PeerVariation(index: index);
 
@@ -698,7 +700,7 @@ public sealed partial class WorldPopulation {
     /// <returns>The reasons, or <see cref="BodyProducerStandDown.None"/> for a running producer or an index that holds
     /// no active body.</returns>
     public BodyProducerStandDown ProducerStandDown(int index) => (((((uint)index) < ((uint)Capacity)) && m_entries[index].Active)
-        ? m_entries[index].ProducerState.StandDown
+        ? m_entries[index].Producer.StandDown
         : BodyProducerStandDown.None);
     /// <summary>Sets or clears one reason body <paramref name="index"/>'s producer stands down. The producer stops on
     /// the body's next producer step while any reason holds, and starts again from where the body stands once none
@@ -712,7 +714,7 @@ public sealed partial class WorldPopulation {
     public bool SetProducerStandDown(int index, BodyProducerStandDown reason, bool standDown) {
         ThrowIfPartitioned();
         if ((((uint)index) >= ((uint)Capacity)) || !m_entries[index].Active) { return false; }
-        ref var state = ref m_entries[index].ProducerState.StandDown;
+        ref var state = ref m_entries[index].ProducerEdit.StandDown;
         var next = (standDown ? state | reason : state & ~reason);
 
         if (next != state) {
@@ -742,14 +744,14 @@ public sealed partial class WorldPopulation {
         // body possessed tick after tick is not woken or marked each time.
         for (var index = 0; (index < Capacity); index++) {
             var entry = m_entries[index];
-            var held = ((entry.ProducerState.StandDown & BodyProducerStandDown.Possessed) != BodyProducerStandDown.None);
+            var held = ((entry.Producer.StandDown & BodyProducerStandDown.Possessed) != BodyProducerStandDown.None);
             var now = m_possessedNow.Contains(index: index);
 
             if (held == now) { continue; }
             if (entry.Active) {
                 _ = SetProducerStandDown(index: index, reason: BodyProducerStandDown.Possessed, standDown: now);
             } else if (held) {
-                entry.ProducerState.StandDown &= ~BodyProducerStandDown.Possessed;
+                entry.ProducerEdit.StandDown &= ~BodyProducerStandDown.Possessed;
                 m_factDirtySlots.Add(index: index);
             }
         }
@@ -766,7 +768,7 @@ public sealed partial class WorldPopulation {
         var kitIndex = ResolveKitIndex(index: index);
 
         if (
-            (entry.ProducerState.StandDown != BodyProducerStandDown.None) ||
+            (entry.Producer.StandDown != BodyProducerStandDown.None) ||
             (body.Source.ProducerName is not { } name) ||
             (ResolveProducer(entry: entry, name: name, table: m_kits[kitIndex].Producers) is not { } producer)
         ) {
@@ -774,24 +776,24 @@ public sealed partial class WorldPopulation {
             // from where the body stands (below). Do not let a prior route (or curve station) remain observable
             // through rule facts while the body is idle, live-driven, stood down, or names a producer that the
             // current kit does not carry.
-            if (entry.ProducerState.ActiveProducerName is not null) {
-                entry.ProducerState.ActiveProducerName = null;
-                entry.ProducerState.ActiveProducerCurveIndex = -1;
-                entry.ProducerState.ActiveProducerNavigationDomainIndex = -1;
-                entry.ProducerState.CurveArcRaw = 0L;
-                entry.ProducerState.CurveArcRemainder = 0L;
+            if (entry.Producer.ActiveProducerName is not null) {
+                entry.ProducerEdit.ActiveProducerName = null;
+                entry.ProducerEdit.ActiveProducerCurveIndex = -1;
+                entry.ProducerEdit.ActiveProducerNavigationDomainIndex = -1;
+                entry.ProducerEdit.CurveArcRaw = 0L;
+                entry.ProducerEdit.CurveArcRemainder = 0L;
                 entry.NavigationState.Clear(status: NavigationStatus.NoTarget);
-                entry.ProducerState.FlockSeeded = false;
+                entry.ProducerEdit.FlockSeeded = false;
             }
             // A producer that stands down has no run to wait for, and the reason's change wakes the body
             // (SetProducerStandDown). A source naming a producer the kit does not carry keeps the body awake: nothing
             // wakes it when a retune brings the producer back.
-            body.NoteProducerRest(rests: (entry.ProducerState.StandDown != BodyProducerStandDown.None));
+            body.NoteProducerRest(rests: (entry.Producer.StandDown != BodyProducerStandDown.None));
             body.StageProducerIntent(intent: default);
             return false;
         }
 
-        var before = entry.ProducerState;
+        var before = entry.Producer;
         // Selecting a producer starts it: a plain producer switch, or a same-name kit retune onto a different
         // curve row, rejoins the curve rather than resuming a foreign curve's station — see
         // BodyProducerState.ActiveProducerName's remarks.
@@ -806,23 +808,23 @@ public sealed partial class WorldPopulation {
 
         if (
             !string.Equals(
-            a: entry.ProducerState.ActiveProducerName,
+            a: entry.Producer.ActiveProducerName,
             b: name,
             comparisonType: StringComparison.Ordinal
         ) ||
-            (entry.ProducerState.ActiveProducerCurveIndex != curveIndex) ||
-            (entry.ProducerState.ActiveProducerNavigationDomainIndex != navigationDomainIndex)
+            (entry.Producer.ActiveProducerCurveIndex != curveIndex) ||
+            (entry.Producer.ActiveProducerNavigationDomainIndex != navigationDomainIndex)
         ) {
-            entry.ProducerState.ActiveProducerCurveIndex = curveIndex;
-            entry.ProducerState.ActiveProducerName = name;
+            entry.ProducerEdit.ActiveProducerCurveIndex = curveIndex;
+            entry.ProducerEdit.ActiveProducerName = name;
             // A curve follower joins its curve where it stands, so followers placed along one curve keep their spacing.
-            entry.ProducerState.CurveArcRaw = ((((uint)curveIndex) < ((uint)m_curveRows.Count))
+            entry.ProducerEdit.CurveArcRaw = ((((uint)curveIndex) < ((uint)m_curveRows.Count))
                 ? m_curveRows[curveIndex].Compiled.NearestStationRaw(position: body.FixedPosition)
                 : 0L);
-            entry.ProducerState.CurveArcRemainder = 0L;
-            entry.ProducerState.ActiveProducerNavigationDomainIndex = navigationDomainIndex;
+            entry.ProducerEdit.CurveArcRemainder = 0L;
+            entry.ProducerEdit.ActiveProducerNavigationDomainIndex = navigationDomainIndex;
             entry.NavigationState.Clear();
-            entry.ProducerState.FlockSeeded = false;
+            entry.ProducerEdit.FlockSeeded = false;
         }
 
         if (producer.Flock is not null) {
@@ -840,7 +842,7 @@ public sealed partial class WorldPopulation {
         var sensors = ReadProducerSensors(
             selfIndex: index,
             entry: entry,
-            currentTarget: entry.ProducerState.AcquiredTarget,
+            currentTarget: entry.Producer.AcquiredTarget,
             self: body.FixedPosition,
             producer: producer,
             work: work,
@@ -857,13 +859,13 @@ public sealed partial class WorldPopulation {
             ),
             };
         } else {
-            entry.ProducerState.FlockSeeded = false;
+            entry.ProducerEdit.FlockSeeded = false;
         }
 
         body.ExecuteProducer(
             producer: producer,
             sensors: in sensors,
-            state: ref entry.ProducerState,
+            state: ref entry.ProducerEdit,
             stepTicks: stepTicks
         );
         body.NoteProducerRest(rests: ProducerRests(before: in before, body: body, entry: entry, producer: producer, sensors: in sensors));
@@ -887,7 +889,7 @@ public sealed partial class WorldPopulation {
     private static bool ProducerRests(Entry entry, WorldBody body, CompiledBodyProducer producer, in BodyProducerState before, in BodyProducerSensors sensors) {
         if (
             (producer.Flock is not null) || (body.ProducerFault is not null) || (body.StagedProducerIntent != default) ||
-            (sensors.Candidate.Index >= 0) || (sensors.CurrentTarget.Index >= 0) || !entry.ProducerState.ProgressEquals(before: in before)
+            (sensors.Candidate.Index >= 0) || (sensors.CurrentTarget.Index >= 0) || !entry.ProducerEdit.ProgressEquals(before: in before)
         ) {
             return false;
         }
@@ -1194,8 +1196,8 @@ public sealed partial class WorldPopulation {
         }
         if (!player.TryBeginOrdinaryAdvance(stepStartEngineTick: stepStartEngineTick)) {
             // Deferred local time from the previous authority interval cannot enter the next motion batch.
-            entry.AutonomyState.MotionElapsedTicks = 0;
-            entry.AutonomyState.SteeringElapsedTicks = 0;
+            entry.AutonomyEdit.MotionElapsedTicks = 0;
+            entry.AutonomyEdit.SteeringElapsedTicks = 0;
             return false;
         }
         stepTicks = player.MotionStepTicks(elapsed: stepTicks);
@@ -1205,7 +1207,7 @@ public sealed partial class WorldPopulation {
         var kit = m_kits[KitIndex(index: index)];
         // A possessed body is driven by a participant, so it moves at the full rate; a producer that stands down has
         // no steering to batch.
-        var standDown = entry.ProducerState.StandDown;
+        var standDown = entry.Producer.StandDown;
         var locallyAutonomous = (
             !entry.Admission.RemoteHuman &&
             !player.Source.IsLive &&
@@ -1222,7 +1224,7 @@ public sealed partial class WorldPopulation {
             ? kit.AutonomousSteeringTicks
             : 0UL
         );
-        ref var autonomy = ref entry.AutonomyState;
+        ref var autonomy = ref entry.AutonomyEdit;
         var ordinal = (index - LocalSeatCount);
 
         if (kit.AutonomousFar is { } far) {
@@ -1300,9 +1302,9 @@ public sealed partial class WorldPopulation {
     }
     // Keeps a batched body's staged steering for the motion steps between its steering refreshes.
     // Whether the body's producer runs: its source names one and nothing stands it down.
-    private static bool Producing(Entry entry, WorldBody player) => (player.Source.IsProducer && (entry.ProducerState.StandDown == BodyProducerStandDown.None));
+    private static bool Producing(Entry entry, WorldBody player) => (player.Source.IsProducer && (entry.Producer.StandDown == BodyProducerStandDown.None));
     private static void SeedSteering(Entry entry, WorldBody player, ulong steeringPeriod, ulong motionPeriod, ProducerWork work) {
-        ref var autonomy = ref entry.AutonomyState;
+        ref var autonomy = ref entry.AutonomyEdit;
 
         if (
             Producing(entry: entry, player: player) &&
@@ -1448,17 +1450,17 @@ public sealed partial class WorldPopulation {
         }
 
         body.Pose(keepVelocity: keepVelocity, pitchRadians: pitchRadians, position: position, rollRadians: rollRadians, yawRadians: yawRadians);
-        entry.AutonomyState.Clear();
+        entry.AutonomyEdit.Clear();
         entry.NavigationState.Clear();
-        entry.ProducerState.AcquiredTarget = -1;
-        entry.ProducerState.CurveArcRaw = 0L;
-        entry.ProducerState.CurveArcRemainder = 0L;
-        entry.ProducerState.StandDown = BodyProducerStandDown.None;
-        entry.ProducerState.FlockSeeded = false;
-        entry.ProducerState.FlockDesired = FixedVector3.Zero;
-        entry.ProducerState.FlockRemainingTicks = 0UL;
-        entry.ProducerState.FlockSampleOrdinal = 0UL;
-        entry.ProducerState.FlockTarget = null;
+        entry.ProducerEdit.AcquiredTarget = -1;
+        entry.ProducerEdit.CurveArcRaw = 0L;
+        entry.ProducerEdit.CurveArcRemainder = 0L;
+        entry.ProducerEdit.StandDown = BodyProducerStandDown.None;
+        entry.ProducerEdit.FlockSeeded = false;
+        entry.ProducerEdit.FlockDesired = FixedVector3.Zero;
+        entry.ProducerEdit.FlockRemainingTicks = 0UL;
+        entry.ProducerEdit.FlockSampleOrdinal = 0UL;
+        entry.ProducerEdit.FlockTarget = null;
         return true;
     }
     /// <summary>Applies entity-directed effect outputs after every body has advanced, then exposes player-keyed durable

@@ -61,28 +61,28 @@ public sealed partial class WorldBody {
 
         ReadActionState(image: actionState);
 
-        var tapeIntents = Take<PlayerIntent>(buffers: buffers, length: m_tapeCount);
-        var tapeRemainingTicks = Take<ulong>(buffers: buffers, length: m_tapeCount);
-        var tapeActors = Take<Principal>(buffers: buffers, length: m_tapeCount);
+        var tapeIntents = Take<PlayerIntent>(buffers: buffers, length: TapeCount);
+        var tapeRemainingTicks = Take<ulong>(buffers: buffers, length: TapeCount);
+        var tapeActors = Take<Principal>(buffers: buffers, length: TapeCount);
 
-        for (var offset = 0; (offset < m_tapeCount); offset++) {
-            var segment = m_tape[((m_tapeHead + offset) % m_tape.Length)];
+        for (var index = 0; (index < TapeCount); index++) {
+            var segment = Tape.Segments[index];
 
-            tapeIntents[offset] = segment.Intent;
-            tapeRemainingTicks[offset] = segment.RemainingTicks;
-            tapeActors[offset] = segment.Actor;
+            tapeIntents[index] = segment.Intent;
+            tapeRemainingTicks[index] = Tape.Remaining(index: index);
+            tapeActors[index] = segment.Actor;
         }
 
         return new(
             ScriptActors: new(CopyInto(buffers: buffers, source: ScriptActors.Timers.AsSpan()), CopyInto(buffers: buffers, source: ScriptActors.Pending.AsSpan()), tapeActors),
-            PlanarVelocity: (m_planarVelocity + m_ballisticTangent),
-            VerticalVelocity: (m_verticalVelocity + m_directVerticalVelocity),
-            Orientation: m_orientation,
-            DrivePitch: m_drivePitch,
-            OverlayVelocity: m_overlayVelocity,
-            LocalTimeFraction: m_localTimeFraction,
-            OverlayRemainingTicks: m_overlayRemaining,
-            TimedMove: m_timedMove,
+            PlanarVelocity: (Motion.PlanarVelocity + Motion.BallisticTangent),
+            VerticalVelocity: (Motion.VerticalVelocity + Motion.DirectVerticalVelocity),
+            Orientation: PoseSection.Orientation,
+            DrivePitch: Motion.DrivePitch,
+            OverlayVelocity: Motion.OverlayVelocity,
+            LocalTimeFraction: Clocks.LocalTimeFraction,
+            OverlayRemainingTicks: Clocks.OverlayRemainingTicks,
+            TimedMove: Motion.TimedMove,
             ChannelTimerTicks: CopyInto(buffers: buffers, source: ((ReadOnlySpan<ulong>)Action.TimerTicks)),
             ChannelTimerValues: CopyInto(buffers: buffers, source: ((ReadOnlySpan<FixedQ4816>)Action.TimerValues)),
             RelativeRemainders: CopyInto(buffers: buffers, source: ((m_channels.RelativeMask == 0) ? default : ((ReadOnlySpan<long>)InputReadbacks.RelativeRemainders))),
@@ -94,25 +94,25 @@ public sealed partial class WorldBody {
             : InputReadbacks.ReadHeld),
             PendingDefaultChannelPress: CopyInto(buffers: buffers, source: ((ReadOnlySpan<bool>)Action.PendingPress)),
             PendingDefaultChannelValue: CopyInto(buffers: buffers, source: ((ReadOnlySpan<FixedQ4816>)Action.PendingValue)),
-            MotionRecency: CopyInto(buffers: buffers, source: m_motionRecency),
-            PlanarRampRemainder: m_planarRampAccumulator.Remainder,
-            DriveLongRemainder: m_driveLongAccumulator.Remainder,
-            DriveLatRemainder: m_driveLatAccumulator.Remainder,
-            DriveResidualRemainder: m_driveResidualAccumulator.Remainder,
-            MediumThrustRampRemainder: m_mediumThrustRampAccumulator.Remainder,
-            PlanarFollowerPositionRawX: m_planarFollower.X.PositionRaw,
-            PlanarFollowerPositionRawY: m_planarFollower.Y.PositionRaw,
-            PlanarFollowerPositionRawZ: m_planarFollower.Z.PositionRaw,
-            PlanarFollowerVelocityRawX: m_planarFollower.X.VelocityRaw,
-            PlanarFollowerVelocityRawY: m_planarFollower.Y.VelocityRaw,
-            PlanarFollowerVelocityRawZ: m_planarFollower.Z.VelocityRaw,
-            PlanarFollowerPreviousTarget: m_planarPreviousTarget,
-            VerticalFollowerPositionRaw: m_verticalFollower.PositionRaw,
-            VerticalFollowerVelocityRaw: m_verticalFollower.VelocityRaw,
-            VerticalFollowerPreviousTarget: m_verticalPreviousTarget,
-            OverlayRemainderX: m_overlayAccumulator.XRemainder,
-            OverlayRemainderY: m_overlayAccumulator.YRemainder,
-            OverlayRemainderZ: m_overlayAccumulator.ZRemainder,
+            MotionRecency: CopyInto(buffers: buffers, source: m_motionRecency.Read),
+            PlanarRampRemainder: Motion.PlanarRampAccumulator.Remainder,
+            DriveLongRemainder: Motion.DriveLongAccumulator.Remainder,
+            DriveLatRemainder: Motion.DriveLatAccumulator.Remainder,
+            DriveResidualRemainder: Motion.DriveResidualAccumulator.Remainder,
+            MediumThrustRampRemainder: Motion.MediumThrustRampAccumulator.Remainder,
+            PlanarFollowerPositionRawX: Motion.PlanarFollower.X.PositionRaw,
+            PlanarFollowerPositionRawY: Motion.PlanarFollower.Y.PositionRaw,
+            PlanarFollowerPositionRawZ: Motion.PlanarFollower.Z.PositionRaw,
+            PlanarFollowerVelocityRawX: Motion.PlanarFollower.X.VelocityRaw,
+            PlanarFollowerVelocityRawY: Motion.PlanarFollower.Y.VelocityRaw,
+            PlanarFollowerVelocityRawZ: Motion.PlanarFollower.Z.VelocityRaw,
+            PlanarFollowerPreviousTarget: Motion.PlanarFollowerPreviousTarget,
+            VerticalFollowerPositionRaw: Motion.VerticalFollower.PositionRaw,
+            VerticalFollowerVelocityRaw: Motion.VerticalFollower.VelocityRaw,
+            VerticalFollowerPreviousTarget: Motion.VerticalFollowerPreviousTarget,
+            OverlayRemainderX: Motion.OverlayAccumulator.XRemainder,
+            OverlayRemainderY: Motion.OverlayAccumulator.YRemainder,
+            OverlayRemainderZ: Motion.OverlayAccumulator.ZRemainder,
             LaneLatch: laneLatch,
             LaneFactHeld: laneFactHeld,
             LaneRecency: laneRecency,
@@ -127,14 +127,14 @@ public sealed partial class WorldBody {
             DurableInputTick: DurableInput.Tick,
             TapeIntents: tapeIntents,
             TapeRemainingTicks: tapeRemainingTicks,
-            PendingContinuum: m_pendingContinuum
+            PendingContinuum: Program.PendingContinuum
         );
     }
 
     /// <summary>Installs an adjacency arrival's already-evaluated motion segment and resolves it through this
     /// authority's own contact field. No input, action, timer, gravity, or motion-program operation is evaluated.</summary>
     public void ApplyContinuumTrajectory(in WorldContinuumTrajectory trajectory, ulong destinationCompletedEngineTick) {
-        var next = m_position;
+        var next = PoseSection.Position;
         var velocity = ComposedVelocity();
         var resolution = default(ContactResolution);
 
@@ -150,9 +150,9 @@ public sealed partial class WorldBody {
                 field: field,
                 previousPosition: trajectory.PreviousPosition,
                 position: ref next,
-                up: in m_up,
+                up: in PoseSection.Up,
                 velocity: ref velocity,
-                orientation: in m_orientation,
+                orientation: in PoseSection.Orientation,
                 volumes: volumes
             );
         }
@@ -162,13 +162,13 @@ public sealed partial class WorldBody {
         if (resolution.Refusal != ContactRefusal.None) {
             NoteSweepRefusal(refusal: resolution.Refusal);
         } else {
-            m_previousPosition = trajectory.PreviousPosition;
-            m_position = next;
+            PoseEdit.PreviousPosition = trajectory.PreviousPosition;
+            PoseEdit.Position = next;
             SplitVelocity(
                 resetVerticalRemainder: false,
                 velocity: velocity
             );
-            m_grounded = resolution.Grounded;
+            MotionEdit.Grounded = resolution.Grounded;
             m_lastContactCount = (resolution.Grounded
                 ? 1
                 : 0
@@ -179,9 +179,9 @@ public sealed partial class WorldBody {
             val2: destinationCompletedEngineTick
         );
 
-        m_pendingContinuum = trajectory with { ConsumedThroughEngineTick = consumedThrough };
-        m_continuumConsumedThroughEngineTick = consumedThrough;
-        m_ordinaryAdvanceAdmitted = false;
+        ProgramEdit.PendingContinuum = trajectory with { ConsumedThroughEngineTick = consumedThrough };
+        ClocksEdit.ContinuumConsumedThroughEngineTick = consumedThrough;
+        ClocksEdit.OrdinaryAdvanceAdmitted = false;
     }
     /// <summary>Restores the named action registers that remain continuous when exactly one writer
     /// hands this body to another authority. Destination names and kinds are authoritative; unknown rows are ignored
@@ -192,7 +192,7 @@ public sealed partial class WorldBody {
     /// authored initial, so the caller can narrate it; <see langword="null"/> collects nothing.</param>
     public void ApplyTransferActionContinuity(WorldTransferActionContinuity continuity, ICollection<string>? settledToInitial = null) {
         ArgumentNullException.ThrowIfNull(continuity);
-        m_localTimeFraction = continuity.LocalTimeFraction;
+        ClocksEdit.LocalTimeFraction = continuity.LocalTimeFraction;
 
         // An arrival loads the carried register file into this body's slot lanes. A carried value the destination's
         // own envelope does not admit settles by the envelope's shape: a range has a nearest admitted value and
@@ -325,20 +325,20 @@ public sealed partial class WorldBody {
             SetBodyMotionProgram(programName: state.BodyMotionProgramName);
         }
 
-        m_planarVelocity = state.PlanarVelocity;
-        m_verticalVelocity = state.VerticalVelocity;
+        MotionEdit.PlanarVelocity = state.PlanarVelocity;
+        MotionEdit.VerticalVelocity = state.VerticalVelocity;
         ClearBallisticTangent();
-        m_orientation = state.Orientation;
-        m_drivePitch = state.DrivePitch;
-        m_overlayVelocity = state.OverlayVelocity;
-        m_localTimeFraction = state.LocalTimeFraction;
-        m_overlayRemaining = state.OverlayRemainingTicks;
-        m_timedMove = (CanStartTimedMove ? state.TimedMove : default);
+        PoseEdit.Orientation = state.Orientation;
+        MotionEdit.DrivePitch = state.DrivePitch;
+        MotionEdit.OverlayVelocity = state.OverlayVelocity;
+        ClocksEdit.LocalTimeFraction = state.LocalTimeFraction;
+        ClocksEdit.OverlayRemainingTicks = state.OverlayRemainingTicks;
+        MotionEdit.TimedMove = (CanStartTimedMove ? state.TimedMove : default);
         InputImagesEdit.Source = state.Source;
-        m_pendingContinuum = state.PendingContinuum;
-        m_continuumConsumedThroughEngineTick = state.PendingContinuum?.ConsumedThroughEngineTick;
+        ProgramEdit.PendingContinuum = state.PendingContinuum;
+        ClocksEdit.ContinuumConsumedThroughEngineTick = state.PendingContinuum?.ConsumedThroughEngineTick;
         if (state.PendingContinuum is not null) {
-            m_ordinaryAdvanceAdmitted = false;
+            ClocksEdit.OrdinaryAdvanceAdmitted = false;
         }
 
         // A body with no relative channel carries no fractions, whatever the capture held.
@@ -374,33 +374,33 @@ public sealed partial class WorldBody {
         );
         CopyClamped(
             source: state.MotionRecency,
-            destination: m_motionRecency
+            destination: m_motionRecency.Write
         );
 
         // The rate accumulators' own remainders — FromRemainder never throws here: a captured remainder was always
         // read off a LIVE accumulator bound to this SAME EngineTicksPerSecond base, whose own Integrate contract
         // already guarantees |remainder| < ticksPerSecond (Puck.Maths.FixedRateAccumulator's own invariant).
-        m_planarRampAccumulator = FixedRateAccumulator.FromRemainder(
+        MotionEdit.PlanarRampAccumulator = FixedRateAccumulator.FromRemainder(
             remainder: state.PlanarRampRemainder,
             ticksPerSecond: EngineTicksPerSecond
         );
-        m_driveLongAccumulator = FixedRateAccumulator.FromRemainder(
+        MotionEdit.DriveLongAccumulator = FixedRateAccumulator.FromRemainder(
             remainder: state.DriveLongRemainder,
             ticksPerSecond: EngineTicksPerSecond
         );
-        m_driveLatAccumulator = FixedRateAccumulator.FromRemainder(
+        MotionEdit.DriveLatAccumulator = FixedRateAccumulator.FromRemainder(
             remainder: state.DriveLatRemainder,
             ticksPerSecond: EngineTicksPerSecond
         );
-        m_driveResidualAccumulator = FixedRateAccumulator.FromRemainder(
+        MotionEdit.DriveResidualAccumulator = FixedRateAccumulator.FromRemainder(
             remainder: state.DriveResidualRemainder,
             ticksPerSecond: EngineTicksPerSecond
         );
-        m_mediumThrustRampAccumulator = FixedRateAccumulator.FromRemainder(
+        MotionEdit.MediumThrustRampAccumulator = FixedRateAccumulator.FromRemainder(
             remainder: state.MediumThrustRampRemainder,
             ticksPerSecond: EngineTicksPerSecond
         );
-        m_planarFollower = new SecondOrderState3(
+        MotionEdit.PlanarFollower = new SecondOrderState3(
             X: SecondOrderState.FromRawBits(
                 positionRaw: state.PlanarFollowerPositionRawX,
                 velocityRaw: state.PlanarFollowerVelocityRawX
@@ -414,15 +414,15 @@ public sealed partial class WorldBody {
                 velocityRaw: state.PlanarFollowerVelocityRawZ
             )
         );
-        m_planarPreviousTarget = state.PlanarFollowerPreviousTarget;
-        m_planarFollowerSeeded = true;
-        m_verticalFollower = SecondOrderState.FromRawBits(
+        MotionEdit.PlanarFollowerPreviousTarget = state.PlanarFollowerPreviousTarget;
+        MotionEdit.PlanarFollowerSeeded = true;
+        MotionEdit.VerticalFollower = SecondOrderState.FromRawBits(
             positionRaw: state.VerticalFollowerPositionRaw,
             velocityRaw: state.VerticalFollowerVelocityRaw
         );
-        m_verticalPreviousTarget = state.VerticalFollowerPreviousTarget;
-        m_verticalFollowerSeeded = true;
-        m_overlayAccumulator = FixedVector3RateAccumulator.FromRemainders(
+        MotionEdit.VerticalFollowerPreviousTarget = state.VerticalFollowerPreviousTarget;
+        MotionEdit.VerticalFollowerSeeded = true;
+        MotionEdit.OverlayAccumulator = FixedVector3RateAccumulator.FromRemainders(
             xRemainder: state.OverlayRemainderX,
             yRemainder: state.OverlayRemainderY,
             zRemainder: state.OverlayRemainderZ,
@@ -502,21 +502,24 @@ public sealed partial class WorldBody {
             m_durableInput.Write = (DurableInput with { Tick = state.DurableInputTick });
         }
 
-        ResetTape(count: Math.Min(val1: state.TapeIntents.Count, val2: state.TapeRemainingTicks.Count));
-        for (var index = 0; (index < m_tapeCount); index++) {
-            m_tape[index] = new TapeSegment { Actor = state.ScriptActors.Tape[index], Intent = state.TapeIntents[index], RemainingTicks = state.TapeRemainingTicks[index] };
+        var tapeCount = Math.Min(val1: state.TapeIntents.Count, val2: state.TapeRemainingTicks.Count);
+        var tape = new WorldTapeSegmentImage[tapeCount];
+
+        for (var index = 0; (index < tapeCount); index++) {
+            tape[index] = new(Actor: state.ScriptActors.Tape[index], Intent: state.TapeIntents[index], RemainingTicks: state.TapeRemainingTicks[index]);
         }
+        RestoreTape(segments: tape);
     }
     /// <summary>Stops an exhausted continuum at the last confirmed ownership face. Tangential momentum survives;
     /// only velocity trying to leave this owner is removed.</summary>
     public void ClampContinuum(in WorldFaceFrame frame, FixedQ4816 seamU, FixedQ4816 seamV) {
         var inward = FixedQ4816.FromRawBits(value: 1L);
 
-        m_position = (frame.PointAt(
+        PoseEdit.Position = (frame.PointAt(
             u: seamU,
             v: seamV
         ) - (frame.Normal * inward));
-        m_previousPosition = m_position;
+        PoseEdit.PreviousPosition = PoseSection.Position;
         var velocity = ComposedVelocity();
         var outward = FixedVector3.Dot(
             left: velocity,
@@ -529,170 +532,27 @@ public sealed partial class WorldBody {
                 velocity: (velocity - (frame.Normal * outward))
             );
         }
-        m_positionAccumulator.Reset();
-        m_pendingContinuum = null;
+        MotionEdit.PositionAccumulator.Reset();
+        ProgramEdit.PendingContinuum = null;
     }
     /// <summary>Clears the exact pending trajectory after topology either retained this owner, forwarded the body, or
     /// safety-clamped it. The independent consumed-through time fence remains until a non-overlapping ordinary
     /// authority step begins.</summary>
-    public void ClearPendingContinuum() => m_pendingContinuum = null;
-    /// <summary>Captures this body's integration residue — see <see cref="WorldBodyIntegrationResidue"/>. Read live, right
-    /// now, never cached.</summary>
-    /// <remarks>Every step captures it (<see cref="CaptureMotion"/>), and the record holds kilobytes of intent images; the
-    /// constructor writes every field of the temporaries it builds, so the frame skips the zero fill.</remarks>
-    [System.Runtime.CompilerServices.SkipLocalsInit]
-    public WorldBodyIntegrationResidue CaptureIntegrationResidue() => new(
-        PreviousPosition: m_previousPosition,
-        PositionRemainderX: m_positionAccumulator.XRemainder,
-        PositionRemainderY: m_positionAccumulator.YRemainder,
-        PositionRemainderZ: m_positionAccumulator.ZRemainder,
-        RotationRemainderX: m_rotationAccumulator.XRemainder,
-        RotationRemainderY: m_rotationAccumulator.YRemainder,
-        RotationRemainderZ: m_rotationAccumulator.ZRemainder,
-        VerticalVelocityRemainder: m_verticalVelocityAccumulator.Remainder,
-        Up: m_up,
-        Grounded: m_grounded,
-        Engaged: InputImages.Engaged,
-        EngagedIntent: InputReadbacks.EngagedIntent,
-        Input: new(InputImages.Submitted, InputImages.HasSubmitted, InputImages.Held, InputImages.Producer, InputImages.HasProducer,
-            InputImages.TransferHeld, InputImages.HasTransferHeld, InputReadbacks.ReadHeld, InputReadbacks.ReadComposed, InputReadbacks.ReadScalar,
-            InputMappingId, InputEpoch),
-        OrdinaryAdvanceAdmitted: m_ordinaryAdvanceAdmitted,
-        ContinuumConsumedThroughEngineTick: m_continuumConsumedThroughEngineTick,
-        AffectingSubject: m_affectingSubject,
-        Frame: m_frame,
-        UpNeedsReseat: m_upNeedsReseat,
-        FieldUpTurnRemainder: m_upTurnAccumulator.Remainder,
-        ContactUpTurnRemainder: m_contactUpTurnAccumulator.Remainder,
-        IdleSleepGravity: IdleSleepGravity,
-        AsleepSinceTick: m_asleepSinceTick,
-        SleepIdleTicks: m_sleepIdleTicks,
-        LastContactFieldVersion: m_lastContactFieldVersion,
-
-        PlanarFollowerSeeded: m_planarFollowerSeeded,
-        VerticalFollowerSeeded: m_verticalFollowerSeeded,
-        Tether: new WorldBodyTetherResidue(
-            AttachPreviousBit: m_attachPreviousBit,
-            DetachPreviousBit: m_detachPreviousBit,
-            Tether: m_tether?.CaptureState(),
-            TetherAnchorBodyIndex: m_tetherAnchorBodyIndex,
-            TetherAnchorPointOrLocalOffset: m_tetherAnchorPointOrLocalOffset
-        ),
-        HoldAnchor: m_holdAnchor,
-        HoldIndex: m_holdIndex,
-        HoldNormal: m_holdNormal,
-        HoldSpendRemainder: m_holdSpendAccumulator.Remainder,
-        HoldRestoreRemainder: m_holdRestoreAccumulator.Remainder,
-        HoldDriveDwellTicks: m_holdDriveDwellTicks,
-        AttitudeUp: m_attitudeUp,
-        AttitudeTurnRemainder: m_attitudeTurnAccumulator.Remainder,
-        AttitudeLeaned: m_attitudeLeaned,
-        Home: m_home,
-        RigidVelocity: m_rigidVelocity,
-        RigidAngularVelocity: m_angularVelocity,
-        RigidResting: m_resting,
-        RigidRestingHoldTicks: m_restingHoldTicks,
-        RigidSleepRootPlusOne: m_rigidSleepRootPlusOne,
-        Carrying: m_carryingIndex,
-        CarriedBy: m_carriedByIndex
-    );
-    /// <summary>Restores a previously captured integration residue onto this body — called after
-    /// <see cref="Pose(FixedVector3, FixedQ4816, FixedQ4816, FixedQ4816, bool)"/> has already set position/orientation and
-    /// after <see cref="ApplyTransferState"/> has already set the rest of the live state, so this call's own writes
-    /// are never overwritten by an earlier restore step. The captured contact-field observation is restored as the
-    /// number it was: the residue is a same-process snapshot, and a checkpoint restore rebases that process-local
-    /// value itself (<see cref="RestoreSections"/>).</summary>
-    /// <param name="residue">The same-process continuation state.</param>
-    public void ApplyIntegrationResidue(WorldBodyIntegrationResidue residue) {
-        m_previousPosition = residue.PreviousPosition;
-        m_positionAccumulator = FixedVector3RateAccumulator.FromRemainders(
-            xRemainder: residue.PositionRemainderX,
-            yRemainder: residue.PositionRemainderY,
-            zRemainder: residue.PositionRemainderZ,
-            ticksPerSecond: EngineTicksPerSecond
-        );
-        m_rotationAccumulator = FixedVector3RateAccumulator.FromRemainders(
-            xRemainder: residue.RotationRemainderX,
-            yRemainder: residue.RotationRemainderY,
-            zRemainder: residue.RotationRemainderZ,
-            ticksPerSecond: EngineTicksPerSecond
-        );
-        m_verticalVelocityAccumulator = FixedRateAccumulator.FromRemainder(
-            remainder: residue.VerticalVelocityRemainder,
-            ticksPerSecond: EngineTicksPerSecond
-        );
-        m_up = residue.Up;
-        m_grounded = residue.Grounded;
-        InputImagesEdit.Engaged = residue.Engaged;
-        InputReadbacksEdit.EngagedIntent = residue.EngagedIntent;
-        InputImagesEdit.Submitted = residue.Input.Submitted;
-        InputImagesEdit.HasSubmitted = residue.Input.HasSubmitted;
-        InputImagesEdit.Held = residue.Input.Held;
-        InputImagesEdit.Producer = residue.Input.Producer;
-        InputImagesEdit.HasProducer = residue.Input.HasProducer;
-        InputImagesEdit.TransferHeld = residue.Input.TransferHeld;
-        InputImagesEdit.HasTransferHeld = residue.Input.HasTransferHeld;
-        InputReadbacksEdit.ReadHeld = residue.Input.ReadHeld;
-        InputReadbacksEdit.ReadComposed = residue.Input.ReadComposed;
-        InputReadbacksEdit.ReadScalar = residue.Input.ReadScalar;
-        InputImagesEdit.Mapping = residue.Input.Mapping;
-        InputImagesEdit.Epoch = residue.Input.Epoch;
-        m_ordinaryAdvanceAdmitted = residue.OrdinaryAdvanceAdmitted;
-        m_continuumConsumedThroughEngineTick = residue.ContinuumConsumedThroughEngineTick;
-        m_affectingSubject = residue.AffectingSubject;
-        m_frame = residue.Frame;
-        m_upNeedsReseat = residue.UpNeedsReseat;
-        m_upTurnAccumulator = FixedRateAccumulator.FromRemainder(
-            remainder: residue.FieldUpTurnRemainder,
-            ticksPerSecond: EngineTicksPerSecond
-        );
-        m_contactUpTurnAccumulator = FixedRateAccumulator.FromRemainder(
-            remainder: residue.ContactUpTurnRemainder,
-            ticksPerSecond: EngineTicksPerSecond
-        );
-        m_asleepSinceTick = residue.AsleepSinceTick;
-        IdleSleepGravity = residue.IdleSleepGravity;
-        m_sleepIdleTicks = residue.SleepIdleTicks;
-        m_lastContactFieldVersion = residue.LastContactFieldVersion;
-        m_planarFollowerSeeded = residue.PlanarFollowerSeeded;
-        m_verticalFollowerSeeded = residue.VerticalFollowerSeeded;
-
-        var tether = residue.Tether;
-
-        m_attachPreviousBit = tether.AttachPreviousBit;
-        m_detachPreviousBit = tether.DetachPreviousBit;
-        m_holdAnchor = residue.HoldAnchor;
-        m_holdIndex = residue.HoldIndex;
-        m_holdNormal = residue.HoldNormal;
-        m_holdSpendAccumulator = FixedRateAccumulator.FromRemainder(
-            remainder: residue.HoldSpendRemainder,
-            ticksPerSecond: EngineTicksPerSecond
-        );
-        m_holdRestoreAccumulator = FixedRateAccumulator.FromRemainder(
-            remainder: residue.HoldRestoreRemainder,
-            ticksPerSecond: EngineTicksPerSecond
-        );
-        m_holdDriveDwellTicks = residue.HoldDriveDwellTicks;
-        m_attitudeUp = residue.AttitudeUp;
-        m_attitudeLeaned = residue.AttitudeLeaned;
-        m_attitudeTurnAccumulator = FixedRateAccumulator.FromRemainder(
-            remainder: residue.AttitudeTurnRemainder,
-            ticksPerSecond: EngineTicksPerSecond
-        );
-        m_home = residue.Home;
-        m_tether = ((tether.Tether is { } tetherState)
-            ? FixedTetherConstraint.FromState(state: tetherState)
-            : null
-        );
-        m_tetherAnchorBodyIndex = tether.TetherAnchorBodyIndex;
-        m_tetherAnchorPointOrLocalOffset = tether.TetherAnchorPointOrLocalOffset;
-        m_rigidVelocity = residue.RigidVelocity;
-        m_angularVelocity = residue.RigidAngularVelocity;
-        m_resting = residue.RigidResting;
-        m_restingHoldTicks = residue.RigidRestingHoldTicks;
-        // The residue's island root is not applied here: the population parks the restored body under it
-        // (WorldPopulation.RestoreSleepingIslands, AdoptRestoredIsland), the one writer of island membership.
-        m_carryingIndex = residue.Carrying;
-        m_carriedByIndex = residue.CarriedBy;
+    public void ClearPendingContinuum() => ProgramEdit.PendingContinuum = null;
+    /// <summary>Captures this body's continuation as its sections: the image a checkpoint entry carries, read live,
+    /// every table a copy the capture owns.</summary>
+    /// <returns>The sections.</returns>
+    public WorldBodySections CaptureState() {
+        CaptureSections(alias: false, registers: out _, sections: out var sections);
+        return sections;
     }
+    /// <summary>Writes captured sections back onto this body as a checkpoint restore does (<see cref="RestoreSections"/>),
+    /// leaving its register file, its scale and its contact-field observation as they stand.</summary>
+    /// <param name="sections">The sections.</param>
+    public void ApplyState(in WorldBodySections sections) => RestoreSections(
+        contactFieldObservationCurrent: true,
+        contactFieldVersion: m_lastContactFieldVersion,
+        registers: [],
+        sections: in sections
+    );
 }

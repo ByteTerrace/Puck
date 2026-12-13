@@ -114,11 +114,49 @@ public sealed class ContinuationSectionLawTests {
         ];
     }
 
+    // A body's integrators run on the engine tick: their rate is bound, not written, so each remainder is varied on an
+    // integrator of that rate, and the rate itself is no leaf.
+    private static readonly long EngineTicksPerSecond = (long)FixedTickConversion.TicksPerSecond;
+
+    private static List<(string Path, object? Baseline, object? Mutated)> RateVariants() => [
+        (".Remainder", FixedRateAccumulator.FromRemainder(remainder: 0L, ticksPerSecond: EngineTicksPerSecond), FixedRateAccumulator.FromRemainder(remainder: 1L, ticksPerSecond: EngineTicksPerSecond)),
+    ];
+    private static List<(string Path, object? Baseline, object? Mutated)> VectorRateVariants() {
+        static FixedVector3RateAccumulator Of(long x, long y, long z) => FixedVector3RateAccumulator.FromRemainders(ticksPerSecond: EngineTicksPerSecond, xRemainder: x, yRemainder: y, zRemainder: z);
+        var unset = Of(x: 0L, y: 0L, z: 0L);
+
+        return [
+            (".XRemainder", unset, Of(x: 1L, y: 0L, z: 0L)),
+            (".YRemainder", unset, Of(x: 0L, y: 1L, z: 0L)),
+            (".ZRemainder", unset, Of(x: 0L, y: 0L, z: 1L)),
+        ];
+    }
+    private static List<(string Path, object? Baseline, object? Mutated)> TetherVariants() {
+        static Puck.Physics.FixedTetherConstraint Of(FixedQ4816 length, FixedQ4816 minLength, long remainder) =>
+            Puck.Physics.FixedTetherConstraint.FromState(state: new(Length: length, MinLength: minLength, Remainder: remainder));
+        var unset = Of(length: FixedQ4816.One, minLength: FixedQ4816.Zero, remainder: 0L);
+
+        return [
+            (".Length", unset, Of(length: (FixedQ4816.One + FixedQ4816.One), minLength: FixedQ4816.Zero, remainder: 0L)),
+            (".MinLength", unset, Of(length: FixedQ4816.One, minLength: FixedQ4816.One, remainder: 0L)),
+            (".Remainder", unset, Of(length: FixedQ4816.One, minLength: FixedQ4816.Zero, remainder: 1L)),
+        ];
+    }
+
     // Every way a value of the type can differ from its unset value in one leaf: the path to the leaf, the value
     // without the difference and the value with it.
     private static List<(string Path, object? Baseline, object? Mutated)> Variants(Type type) {
         if (type == typeof(WorldTimedBodyMove)) {
             return TimedMoveVariants();
+        }
+        if (type == typeof(FixedRateAccumulator)) {
+            return RateVariants();
+        }
+        if (type == typeof(FixedVector3RateAccumulator)) {
+            return VectorRateVariants();
+        }
+        if (type == typeof(Puck.Physics.FixedTetherConstraint)) {
+            return TetherVariants();
         }
         if (type == typeof(WorldBodyStrike)) {
             return StrikeVariants();

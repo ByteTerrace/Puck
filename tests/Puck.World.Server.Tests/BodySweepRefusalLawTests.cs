@@ -204,7 +204,7 @@ public sealed class BodySweepRefusalLawTests {
         // The population admits each body to its tick (TryBeginOrdinaryAdvance) before the step begins. That latch is
         // the tick's, not the step's, and a refused body keeps it, so it is seeded here as the admission leaves it,
         // and the comparison is about the step alone.
-        body.ApplyIntegrationResidue(residue: body.CaptureIntegrationResidue() with { OrdinaryAdvanceAdmitted = true });
+        Fixtures.EditState(body: body, edit: static (ref sections) => sections.Clocks.OrdinaryAdvanceAdmitted = true);
 
         return body;
     }
@@ -287,11 +287,11 @@ public sealed class BodySweepRefusalLawTests {
 
         ball.Pose(pitchRadians: FixedQ4816.Zero, position: new FixedVector3(X: FixedQ4816.MinValue, Y: FixedQ4816.One, Z: FixedQ4816.Zero), rollRadians: FixedQ4816.Zero, yawRadians: FixedQ4816.Zero);
         other.Pose(pitchRadians: FixedQ4816.Zero, position: new FixedVector3(X: FixedQ4816.MinValue, Y: FixedQ4816.One, Z: otherZ), rollRadians: FixedQ4816.Zero, yawRadians: FixedQ4816.Zero);
-        other.ApplyIntegrationResidue(residue: other.CaptureIntegrationResidue() with {
-            RigidAngularVelocity = FixedVector3.Zero,
-            RigidResting = true,
-            RigidRestingHoldTicks = 1UL,
-            RigidVelocity = FixedVector3.Zero,
+        Fixtures.EditState(body: other, edit: static (ref sections) => {
+            sections.Motion.RigidAngularVelocity = FixedVector3.Zero;
+            sections.Motion.RigidResting = true;
+            sections.Clocks.RigidRestingHoldTicks = 1UL;
+            sections.Motion.RigidVelocity = FixedVector3.Zero;
         });
 
         var ballBefore = (ball.FixedPosition, ball.FixedOrientation);
@@ -316,7 +316,7 @@ public sealed class BodySweepRefusalLawTests {
     private static string WholeState(WorldBody body) => string.Join(
         separator: Environment.NewLine,
         values: [
-            $"residue {Describe(value: body.CaptureIntegrationResidue())}",
+            $"sections {Describe(value: body.CaptureState())}",
             $"transfer {Describe(value: body.CaptureTransferState())}",
             $"pose {body.FixedPosition} {body.FixedOrientation} {body.FixedYaw}",
             $"up {body.FixedUp}",
@@ -353,7 +353,7 @@ public sealed class BodySweepRefusalLawTests {
         }
 
         var properties = type.GetProperties(bindingAttr: System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public)
-            .Where(predicate: static property => (property.GetIndexParameters().Length == 0))
+            .Where(predicate: static property => ((property.GetIndexParameters().Length == 0) && !property.PropertyType.IsByRefLike && !property.PropertyType.IsByRef))
             .Select(selector: property => (property.Name, Value: property.GetValue(obj: value)));
         var fields = type.GetFields(bindingAttr: System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public)
             .Select(selector: field => (field.Name, Value: field.GetValue(obj: value)));

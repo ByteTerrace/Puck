@@ -97,11 +97,23 @@ internal static partial class Fixtures {
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<WorldServer, Dictionary<Principal, InputFixtureState>> InputFixtures = new();
 
-    /// <summary>Captures a body's integration residue without its contact-field stamp, which counts the capturing
-    /// authority's own contact field and so differs between a live authority and the one restored from its checkpoint
-    /// while the integrator state they carry is equal.</summary>
-    public static WorldBodyIntegrationResidue ContinuationResidue(WorldBody body) =>
-        (body.CaptureIntegrationResidue() with { LastContactFieldVersion = 0UL });
+    /// <summary>Captures a body's continuation as its sections: equal between a live authority and the one restored
+    /// from its checkpoint when the state they carry is equal (the process-local contact-field stamp is no section).</summary>
+    public static WorldBodySections ContinuationResidue(WorldBody body) => body.CaptureState();
+
+    /// <summary>An edit of a body's captured sections.</summary>
+    /// <param name="sections">The sections, edited in place.</param>
+    public delegate void SectionsEdit(ref WorldBodySections sections);
+
+    /// <summary>Captures a body's sections, edits them and writes them back, as a test that stages a state does.</summary>
+    /// <param name="body">The body.</param>
+    /// <param name="edit">The edit.</param>
+    public static void EditState(WorldBody body, SectionsEdit edit) {
+        var sections = body.CaptureState();
+
+        edit(sections: ref sections);
+        body.ApplyState(sections: in sections);
+    }
 
     /// <summary>Builds one current-format observation from the authority's accepted source state. When recording,
     /// pass that tape's link so profile admission is recorded through the same door as its input.</summary>

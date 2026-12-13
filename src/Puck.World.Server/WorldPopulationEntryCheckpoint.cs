@@ -66,7 +66,7 @@ public partial struct WorldPopulationEntryCheckpoint {
                 reader.Fail(detail: "pending scripted press has no actor", refusal: WireRefusal.PayloadMalformed);
             }
         }
-        foreach (ref readonly var segment in entry.Body.Tape.Segments.Span) {
+        foreach (var segment in (entry.Body.Tape.Segments.IsDefault ? [] : entry.Body.Tape.Segments.AsSpan())) {
             if (segment.Actor == default(Principal)) { reader.Fail(detail: "scripted tape segment has no actor", refusal: WireRefusal.PayloadMalformed); }
         }
     }

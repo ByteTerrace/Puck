@@ -79,6 +79,11 @@ public sealed class SlotBinding {
         return true;
     }
 
+    /// <summary>Notes the slot as written, once per publish however often it is called: the door an owner's state that
+    /// lives outside a holder (a table it replaces whole, a scalar a setter guards) writes through. Called on the thread
+    /// that owns the slot's partition.</summary>
+    public void NoteWritten() => Note();
+
     // Notes the slot once per publish. Called by a holder's write side, on the thread that owns the slot's partition.
     internal void Note() {
         if (m_noted || (m_notes is not { } notes)) {

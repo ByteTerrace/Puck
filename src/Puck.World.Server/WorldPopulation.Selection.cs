@@ -46,13 +46,13 @@ public sealed partial class WorldPopulation {
     /// <param name="recompiled">Whether the mapping was recompiled.</param>
     public void InstallInputMapping(int bodyIndex, WorldInputMapping previous, WorldInputOwner owner, in Protocol.PlayerIntent scripted, bool reset, bool recompiled = false) {
         if (m_entries[bodyIndex] is not { Active: true, Body: { } body } entry) { return; }
-        body.InstallInputMapping(InputCatalog, previous, owner.Mapping, m_inputKits[owner.Mapping.Id][ResolveKitIndex(index: bodyIndex)], owner.Image, scripted, owner.Epoch, reset, owner.LastSwitch.Decisions.Span, ref entry.AutonomyState.SteeringIntent, recompiled);
+        body.InstallInputMapping(InputCatalog, previous, owner.Mapping, m_inputKits[owner.Mapping.Id][ResolveKitIndex(index: bodyIndex)], owner.Image, scripted, owner.Epoch, reset, owner.LastSwitch.Decisions.Span, ref entry.AutonomyEdit.SteeringIntent, recompiled);
     }
     // The steering image kept for a body between producer runs, addressed under the body's installed mapping: what a
     // kit step saves before it can install another mapping, and puts back beside the mapping when its sweep is refused
     // (WorldInputRuntime.CompleteKitStep).
-    internal Protocol.PlayerIntent SteeringImage(int bodyIndex) => m_entries[bodyIndex].AutonomyState.SteeringIntent;
-    internal void RestoreSteeringImage(int bodyIndex, in Protocol.PlayerIntent image) => m_entries[bodyIndex].AutonomyState.SteeringIntent = image;
+    internal Protocol.PlayerIntent SteeringImage(int bodyIndex) => m_entries[bodyIndex].Autonomy.SteeringIntent;
+    internal void RestoreSteeringImage(int bodyIndex, in Protocol.PlayerIntent image) => m_entries[bodyIndex].AutonomyEdit.SteeringIntent = image;
 
     // Whether the last selection pass had a selector to resolve, so the pass after a document drops both selectors
     // still clears what they selected, and a document without one costs nothing per tick.

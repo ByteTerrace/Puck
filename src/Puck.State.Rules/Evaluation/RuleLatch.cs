@@ -125,6 +125,15 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant {
 
         internal readonly Dictionary<LatchKey, BindingEntry> Bindings = [];
 
+        // Moved by every write of an edge bit (SetHeld, a rewind, a removal, a clear): the version the rule's hash
+        // digest is cached under, beside the key names it was taken with.
+        internal ulong EdgeVersion;
+        internal bool HasHashDigest;
+        internal ulong HashDigestVersion;
+        internal object? HashDigestKeys;
+        internal int HashDigestKeyCount;
+        internal ulong HashDigest;
+
         /// <summary>Returns whether the binding's gate held at its last evaluation.</summary>
         /// <param name="binding">The binding.</param>
         public bool IsHeld(LatchKey binding) => Bindings.TryGetValue(binding, out var entry) && entry.Held == true;
@@ -241,36 +250,68 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant {
     /// <param name="keyNames">The arena's interned key names by ordinal, for a family whose bindings are iteration keys
     /// (<see cref="LatchKey.Left"/> an interned ordinal); <see langword="null"/> for a family bound to participant
     /// indices, which are simulation identities and fold as themselves.</param>
-    public void AppendStateHash(ref ProbeHash hash, CompiledRule[] compiled, IReadOnlyList<CellName>? keyNames = null) {
+    /// <param name="recompute">Whether every rule's digest is taken afresh rather than from the cache its edge version
+    /// keys: the fold a cached one is checked against.</param>
+    public void AppendStateHash(ref ProbeHash hash, CompiledRule[] compiled, IReadOnlyList<CellName>? keyNames = null, bool recompute = false) {
         ArgumentNullException.ThrowIfNull(argument: compiled);
 
         hash.Add(value: ((uint)compiled.Length));
 
-        foreach (var rule in compiled) {
-            hash.Add(value: ProbeHash.Compute(values: rule.Name.AsSpan()));
+        var names = RuleNameDigests(compiled: compiled);
 
-            if (!m_byRule.TryGetValue(
-                key: rule.Name,
-                value: out var state
-            )) {
-                hash.Add(value: 0U);
+        for (var at = 0; (at < compiled.Length); at++) {
+            hash.Add(value: names[at]);
 
-                continue;
-            }
-
-            var ordered = OrderedBindings(state, keyNames);
-            hash.Add(value: ((uint)ordered.Length));
-
-            foreach (var entry in ordered) {
-                hash.Add(value: entry.Left);
-                hash.Add(value: entry.Binding.Right);
-                hash.Add(value: entry.Binding.LeftGeneration);
-                hash.Add(value: entry.Binding.RightGeneration);
-                hash.Add(value: ((byte)(entry.Held
-                    ? 1
-                    : 0)));
-            }
+            // A rule holding no edge bit folds as one with no state at all: a state is minted by the rule's first
+            // evaluation and not by a restore, so a live latch and the one restored from its checkpoint differ in
+            // whether an empty rule has one.
+            hash.Add(value: (m_byRule.TryGetValue(key: compiled[at].Name, value: out var state)
+                ? RuleDigest(keyNames: keyNames, recompute: recompute, state: state)
+                : EmptyRuleDigest
+            ));
         }
+    }
+    // The digest of a rule that holds no edge bit, whether or not the latch has minted its state.
+    private const ulong EmptyRuleDigest = 0UL;
+    // The compiled rules' name digests, taken once per compiled table.
+    private ulong[] RuleNameDigests(CompiledRule[] compiled) {
+        if (!ReferenceEquals(objA: m_nameDigestsFor, objB: compiled)) {
+            m_nameDigests = new ulong[compiled.Length];
+            for (var at = 0; (at < compiled.Length); at++) { m_nameDigests[at] = ProbeHash.Compute(values: compiled[at].Name.AsSpan()); }
+            m_nameDigestsFor = compiled;
+        }
+        return m_nameDigests;
+    }
+    private CompiledRule[]? m_nameDigestsFor;
+    private ulong[] m_nameDigests = [];
+    // One rule's held bindings as one digest: cached while its edge version stands and the key names it read are the
+    // same table at the same length (a key's name never changes once interned; a rewind shortens the table).
+    private ulong RuleDigest(RuleState state, IReadOnlyList<CellName>? keyNames, bool recompute) {
+        var keyCount = (keyNames?.Count ?? -1);
+
+        if (!recompute && state.HasHashDigest && (state.HashDigestVersion == state.EdgeVersion) && ReferenceEquals(objA: state.HashDigestKeys, objB: keyNames) && (state.HashDigestKeyCount == keyCount)) {
+            return state.HashDigest;
+        }
+
+        var ordered = OrderedBindings(state, keyNames);
+        var digest = ProbeHash.Create();
+
+        digest.Add(value: ((uint)ordered.Length));
+        foreach (var entry in ordered) {
+            digest.Add(value: entry.Left);
+            digest.Add(value: entry.Binding.Right);
+            digest.Add(value: entry.Binding.LeftGeneration);
+            digest.Add(value: entry.Binding.RightGeneration);
+            digest.Add(value: ((byte)(entry.Held
+                ? 1
+                : 0)));
+        }
+        state.HashDigest = (ordered.IsEmpty ? EmptyRuleDigest : digest.Value);
+        state.HashDigestVersion = state.EdgeVersion;
+        state.HashDigestKeys = keyNames;
+        state.HashDigestKeyCount = keyCount;
+        state.HasHashDigest = true;
+        return state.HashDigest;
     }
 
     // Hashing and checkpoints share one canonical binding order; scheduler-only entries never enter either.
@@ -356,6 +397,7 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant {
         Record(binding: binding, journal: journal, previous: entry.Held switch {
             true => WasOpen, false => WasClosed, null => WasAbsent
         }, state: state);
+        if (entry.Held != held) { state.EdgeVersion++; }
         entry.Held = held;
     }
 
@@ -380,6 +422,7 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant {
 
         var entry = state.Binding(binding);
         entry.Held = words[5] switch { WasAbsent => null, WasOpen => true, _ => false };
+        state.EdgeVersion++;
         // A verdict cached against the bit the rewind just replaced is stale.
         SchedulerEpoch++;
         entry.Schedule.Owner = null;
@@ -412,6 +455,7 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant {
         }
 
         entry.Held = null;
+        state.EdgeVersion++;
     }
 
     /// <summary>Forgets every bound entry and every cached verdict while keeping the storage each rule has grown,
@@ -466,10 +510,13 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant {
         ArgumentNullException.ThrowIfNull(argument: name);
         RefuseInsideScope(journal: journal);
 
-        foreach (var entry in Rule(name: name).Bindings.Values) {
+        var state = Rule(name: name);
+
+        foreach (var entry in state.Bindings.Values) {
             entry.Held = null;
             entry.Schedule.Owner = null;
         }
+        state.EdgeVersion++;
         SchedulerEpoch++;
     }
 
@@ -640,6 +687,7 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant {
             foreach (var (binding, held) in m_remapScratch) {
                 state.Binding(binding).Held = held;
             }
+            state.EdgeVersion++;
         }
 
         m_remapScratch.Clear();
@@ -661,7 +709,10 @@ public sealed class RuleLatch(bool fresh = false) : IJournalParticipant {
         }
         RefuseInsideScope(journal: journal);
 
-        Rule(name: name).Binding(binding).Held = held;
+        var state = Rule(name: name);
+
+        state.Binding(binding).Held = held;
+        state.EdgeVersion++;
         SchedulerEpoch++;
     }
     /// <summary>Marks a binding as evaluated in the open sweep.</summary>

@@ -7,142 +7,181 @@ using Puck.World.Protocol;
 
 namespace Puck.World.Server;
 
-/// <summary>Where a body is and how it stands: the state a moving body changes on every tick it moves.</summary>
-/// <param name="Position">The simulation position.</param>
-/// <param name="Yaw">The stored heading scalar. A program that integrates the full attitude leaves it inert, and it is
-/// carried as stored either way: the heading a reader is answered is a function of this, the orientation and the
-/// program.</param>
-/// <param name="Orientation">The full attitude.</param>
-/// <param name="Up">The up axis the body's gravity opposes.</param>
-/// <param name="PreviousPosition">The position at the top of the most recently completed advance.</param>
-/// <param name="Scale">The body's scale.</param>
+/// <summary>Where a body is and how it stands: the state a moving body changes on every tick it moves. A body keeps it
+/// behind a <see cref="Versioned{T}"/>, its one store of these values.</summary>
 [WireRecord(Deltas = true)]
-public readonly partial record struct BodyPoseSection(
-    [WireSent] FixedVector3 Position,
-    [WireSent] FixedQ4816 Yaw,
-    [WireSent] FixedQuaternion Orientation,
-    [WireSent] FixedVector3 Up,
-    [WireSent] FixedVector3 PreviousPosition,
-    [WireSent] FixedQ4816 Scale
-) : IContinuationSection<BodyPoseSection> {
+public partial struct BodyPoseSection : IContinuationSection<BodyPoseSection>, IEquatable<BodyPoseSection> {
+    /// <summary>The simulation position.</summary>
+    [WireSent] public FixedVector3 Position;
+    /// <summary>The stored heading scalar. A program that integrates the full attitude leaves it inert, and it is
+    /// carried as stored either way: the heading a reader is answered is a function of this, the orientation and the
+    /// program.</summary>
+    [WireSent] public FixedQ4816 Yaw;
+    /// <summary>The full attitude.</summary>
+    [WireSent] public FixedQuaternion Orientation;
+    /// <summary>The up axis the body's gravity opposes.</summary>
+    [WireSent] public FixedVector3 Up;
+    /// <summary>The position at the top of the most recently completed advance.</summary>
+    [WireSent] public FixedVector3 PreviousPosition;
+    /// <summary>The body's scale.</summary>
+    [WireSent] public FixedQ4816 Scale;
+
+    /// <summary>Gets the pose of a body before anything places it: at the origin, upright, unit scale.</summary>
+    public static BodyPoseSection Initial => new() {
+        Orientation = FixedQuaternion.Identity,
+        Scale = FixedQ4816.One,
+        Up = FixedVector3.UnitY,
+    };
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Pose;
+
+    /// <inheritdoc/>
+    public readonly bool Equals(BodyPoseSection other) => WireEquals(left: in this, right: in other);
+    /// <inheritdoc/>
+    public override readonly bool Equals(object? obj) => ((obj is BodyPoseSection other) && Equals(other: other));
+    /// <inheritdoc/>
+    public override readonly int GetHashCode() => HashCode.Combine(Position, Yaw, Orientation, Up, PreviousPosition, Scale);
 }
 /// <summary>How a body moves: its velocities, the integration remainders and followers that carry them from step to
-/// step, and the support, hold, tether, carry and medium state its next step reads.</summary>
-/// <param name="PlanarVelocity">The ramped horizontal velocity.</param>
-/// <param name="VerticalVelocity">The vertical velocity.</param>
-/// <param name="BallisticTangent">The airborne ballistic velocity across the body's up.</param>
-/// <param name="BallisticTangentRemainder">The ballistic tangent accumulator's remainders.</param>
-/// <param name="DrivePitch">The drive frame's climb attitude scalar.</param>
-/// <param name="OverlayVelocity">The timed impulse overlay's world-space velocity.</param>
-/// <param name="TimedMove">The active authored displacement and yaw, with their progress.</param>
-/// <param name="RigidVelocity">A rigid kit's linear velocity.</param>
-/// <param name="RigidAngularVelocity">A rigid kit's angular velocity.</param>
-/// <param name="RigidResting">A rigid kit's resting latch.</param>
-/// <param name="Grounded">Whether the last contact solve found support.</param>
-/// <param name="InMedium">Whether the medium hold's last evaluation found the body below the free surface.</param>
-/// <param name="AtMediumBand">Whether that evaluation found the body inside the equilibrium band.</param>
-/// <param name="AffectingSubject">The body that applied the latest targeted effect, or -1.</param>
-/// <param name="Home">The position the body was activated at.</param>
-/// <param name="Carrying">The population index of the body this one carries, or -1.</param>
-/// <param name="CarriedBy">The population index of the body carrying this one, or -1.</param>
-/// <param name="PositionRemainder">The position accumulator's remainders.</param>
-/// <param name="RotationRemainder">The rotation accumulator's remainders.</param>
-/// <param name="VerticalVelocityRemainder">The vertical velocity accumulator's remainder.</param>
-/// <param name="DirectVerticalVelocity">The vertical velocity the last step's own thrust drove directly, outside the
-/// ballistic channel.</param>
-/// <param name="PlanarRampRemainder">The whole-vector shaping ramp's remainder.</param>
-/// <param name="DriveLongRemainder">The anisotropic row's longitudinal remainder.</param>
-/// <param name="DriveLatRemainder">The anisotropic row's lateral remainder.</param>
-/// <param name="DriveResidualRemainder">The anisotropic row's residual remainder.</param>
-/// <param name="MediumThrustRampRemainder">The medium law's thrust ramp remainder.</param>
-/// <param name="OverlayRemainder">The overlay accumulator's remainders.</param>
-/// <param name="HoldSpendRemainder">The hold spend accumulator's remainder.</param>
-/// <param name="HoldRestoreRemainder">The hold restore accumulator's remainder.</param>
-/// <param name="HoldDriveDwellTicks">How long, in engine ticks, the body has driven into a face it has not taken.</param>
-/// <param name="AttitudeTurnRemainder">The drawn-axis turn accumulator's remainder.</param>
-/// <param name="PlanarFollowerPosition">The planar dynamics follower's Q32 position raws.</param>
-/// <param name="PlanarFollowerVelocity">The planar dynamics follower's Q32 velocity raws.</param>
-/// <param name="PlanarFollowerPreviousTarget">The target the planar follower last saw.</param>
-/// <param name="PlanarFollowerSeeded">Whether the planar follower has consumed its first target.</param>
-/// <param name="VerticalFollowerPositionRaw">The vertical dynamics follower's Q32 position raw.</param>
-/// <param name="VerticalFollowerVelocityRaw">The vertical dynamics follower's Q32 velocity raw.</param>
-/// <param name="VerticalFollowerPreviousTarget">The target the vertical follower last saw.</param>
-/// <param name="VerticalFollowerSeeded">Whether the vertical follower has consumed its first target.</param>
-/// <param name="HoldIndex">The index of the held row in the kit's hold list, or -1.</param>
-/// <param name="HoldAnchor">The held surface point.</param>
-/// <param name="HoldNormal">The held surface's unit normal.</param>
-/// <param name="AttitudeUp">The axis the body is drawn standing on.</param>
-/// <param name="AttitudeLeaned">Whether a surface hold has leaned the drawn axis.</param>
-/// <param name="AttachPreviousBit">The attach channel's previous threshold-crossing bit.</param>
-/// <param name="DetachPreviousBit">The detach channel's previous threshold-crossing bit.</param>
-/// <param name="Tether">The rope constraint's state, or <see langword="null"/> when none is attached.</param>
-/// <param name="TetherAnchorBodyIndex">The anchor body's index, or -1 for a world-point tether.</param>
-/// <param name="TetherAnchorPointOrLocalOffset">The world point or the body-local anchor offset.</param>
-/// <param name="Kinematics">What the body's contact phase decided over its life.</param>
-/// <param name="GroundNormal">The unit normal of the walkable ground the body stood on when its last contact phase
-/// ended, or zero when it stood on none.</param>
-/// <param name="GroundLine">The line the body is drawn along over a run of steps.</param>
-/// <param name="Strike">The strike the body holds, with its serial, its clock and the bodies it has met.</param>
+/// step, and the support, hold, tether, carry and medium state its next step reads. A body keeps it behind a
+/// <see cref="VersionedRecord{T}"/> (its strike holds an immutable table), its one store of these values.</summary>
 [WireRecord(Deltas = true)]
-public readonly partial record struct BodyMotionSection(
-    [WireSent] FixedVector3 PlanarVelocity,
-    [WireSent] FixedQ4816 VerticalVelocity,
-    [WireSent] FixedVector3 BallisticTangent,
-    [WireSent] (long X, long Y, long Z) BallisticTangentRemainder,
-    [WireSent] FixedQ4816 DrivePitch,
-    [WireSent] FixedVector3 OverlayVelocity,
-    [WireSent] WorldTimedBodyMove TimedMove,
-    [WireSent] FixedVector3 RigidVelocity,
-    [WireSent] FixedVector3 RigidAngularVelocity,
-    [WireSent] bool RigidResting,
-    [WireSent] bool Grounded,
-    [WireSent] bool InMedium,
-    [WireSent] bool AtMediumBand,
-    [WireSent] int AffectingSubject,
-    [WireSent] FixedVector3 Home,
-    [WireSent] int Carrying,
-    [WireSent] int CarriedBy,
-    [WireSent] (long X, long Y, long Z) PositionRemainder,
-    [WireSent] (long X, long Y, long Z) RotationRemainder,
-    [WireSent] long VerticalVelocityRemainder,
-    [WireSent] FixedQ4816 DirectVerticalVelocity,
-    [WireSent] long PlanarRampRemainder,
-    [WireSent] long DriveLongRemainder,
-    [WireSent] long DriveLatRemainder,
-    [WireSent] long DriveResidualRemainder,
-    [WireSent] long MediumThrustRampRemainder,
-    [WireSent] (long X, long Y, long Z) OverlayRemainder,
-    [WireSent] long HoldSpendRemainder,
-    [WireSent] long HoldRestoreRemainder,
-    [WireSent] ulong HoldDriveDwellTicks,
-    [WireSent] long AttitudeTurnRemainder,
-    [WireSent] (long X, long Y, long Z) PlanarFollowerPosition,
-    [WireSent] (long X, long Y, long Z) PlanarFollowerVelocity,
-    [WireSent] FixedVector3 PlanarFollowerPreviousTarget,
-    [WireSent] bool PlanarFollowerSeeded,
-    [WireSent] long VerticalFollowerPositionRaw,
-    [WireSent] long VerticalFollowerVelocityRaw,
-    [WireSent] FixedQ4816 VerticalFollowerPreviousTarget,
-    [WireSent] bool VerticalFollowerSeeded,
-    [WireSent] int HoldIndex,
-    [WireSent] FixedVector3 HoldAnchor,
-    [WireSent] FixedVector3 HoldNormal,
-    [WireSent] FixedVector3 AttitudeUp,
-    [WireSent] bool AttitudeLeaned,
-    [WireSent] bool AttachPreviousBit,
-    [WireSent] bool DetachPreviousBit,
-    [WireSent] FixedTetherConstraintState? Tether,
-    [WireSent] int TetherAnchorBodyIndex,
-    [WireSent] FixedVector3 TetherAnchorPointOrLocalOffset,
-    [WireSent] BodyKinematicsWitness Kinematics,
-    [WireSent] FixedVector3 GroundNormal,
-    [WireSent] BodyGroundLine GroundLine,
-    [WireSent] WorldBodyStrike Strike
-) : IContinuationSection<BodyMotionSection> {
+public partial struct BodyMotionSection : IContinuationSection<BodyMotionSection>, IEquatable<BodyMotionSection> {
+    /// <summary>The ramped horizontal velocity.</summary>
+    [WireSent] public FixedVector3 PlanarVelocity;
+    /// <summary>The vertical velocity.</summary>
+    [WireSent] public FixedQ4816 VerticalVelocity;
+    /// <summary>The airborne ballistic velocity across the body's up.</summary>
+    [WireSent] public FixedVector3 BallisticTangent;
+    /// <summary>The ballistic tangent's integrator.</summary>
+    [WireSent] public FixedVector3RateAccumulator BallisticTangentAccumulator;
+    /// <summary>The drive frame's climb attitude scalar.</summary>
+    [WireSent] public FixedQ4816 DrivePitch;
+    /// <summary>The timed impulse overlay's world-space velocity.</summary>
+    [WireSent] public FixedVector3 OverlayVelocity;
+    /// <summary>The active authored displacement and yaw, with their progress.</summary>
+    [WireSent] public WorldTimedBodyMove TimedMove;
+    /// <summary>A rigid kit's linear velocity.</summary>
+    [WireSent] public FixedVector3 RigidVelocity;
+    /// <summary>A rigid kit's angular velocity.</summary>
+    [WireSent] public FixedVector3 RigidAngularVelocity;
+    /// <summary>A rigid kit's resting latch.</summary>
+    [WireSent] public bool RigidResting;
+    /// <summary>Whether the last contact solve found support.</summary>
+    [WireSent] public bool Grounded;
+    /// <summary>Whether the medium hold's last evaluation found the body below the free surface.</summary>
+    [WireSent] public bool InMedium;
+    /// <summary>Whether that evaluation found the body inside the equilibrium band.</summary>
+    [WireSent] public bool AtMediumBand;
+    /// <summary>The body that applied the latest targeted effect, or -1.</summary>
+    [WireSent] public int AffectingSubject;
+    /// <summary>The position the body was activated at.</summary>
+    [WireSent] public FixedVector3 Home;
+    /// <summary>The population index of the body this one carries, or -1.</summary>
+    [WireSent] public int Carrying;
+    /// <summary>The population index of the body carrying this one, or -1.</summary>
+    [WireSent] public int CarriedBy;
+    /// <summary>The position integrator.</summary>
+    [WireSent] public FixedVector3RateAccumulator PositionAccumulator;
+    /// <summary>The rotation integrator.</summary>
+    [WireSent] public FixedVector3RateAccumulator RotationAccumulator;
+    /// <summary>The vertical velocity integrator.</summary>
+    [WireSent] public FixedRateAccumulator VerticalVelocityAccumulator;
+    /// <summary>The vertical velocity the last step's own thrust drove directly, outside the ballistic channel.</summary>
+    [WireSent] public FixedQ4816 DirectVerticalVelocity;
+    /// <summary>The whole-vector shaping ramp's integrator.</summary>
+    [WireSent] public FixedRateAccumulator PlanarRampAccumulator;
+    /// <summary>The anisotropic row's longitudinal integrator.</summary>
+    [WireSent] public FixedRateAccumulator DriveLongAccumulator;
+    /// <summary>The anisotropic row's lateral integrator.</summary>
+    [WireSent] public FixedRateAccumulator DriveLatAccumulator;
+    /// <summary>The anisotropic row's residual integrator.</summary>
+    [WireSent] public FixedRateAccumulator DriveResidualAccumulator;
+    /// <summary>The medium law's thrust ramp integrator.</summary>
+    [WireSent] public FixedRateAccumulator MediumThrustRampAccumulator;
+    /// <summary>The overlay integrator.</summary>
+    [WireSent] public FixedVector3RateAccumulator OverlayAccumulator;
+    /// <summary>The hold spend integrator.</summary>
+    [WireSent] public FixedRateAccumulator HoldSpendAccumulator;
+    /// <summary>The hold restore integrator.</summary>
+    [WireSent] public FixedRateAccumulator HoldRestoreAccumulator;
+    /// <summary>How long, in engine ticks, the body has driven into a face it has not taken.</summary>
+    [WireSent] public ulong HoldDriveDwellTicks;
+    /// <summary>The drawn-axis turn integrator.</summary>
+    [WireSent] public FixedRateAccumulator AttitudeTurnAccumulator;
+    /// <summary>The planar dynamics follower's state.</summary>
+    [WireSent] public SecondOrderState3 PlanarFollower;
+    /// <summary>The target the planar follower last saw.</summary>
+    [WireSent] public FixedVector3 PlanarFollowerPreviousTarget;
+    /// <summary>Whether the planar follower has consumed its first target.</summary>
+    [WireSent] public bool PlanarFollowerSeeded;
+    /// <summary>The vertical dynamics follower's state.</summary>
+    [WireSent] public SecondOrderState VerticalFollower;
+    /// <summary>The target the vertical follower last saw.</summary>
+    [WireSent] public FixedQ4816 VerticalFollowerPreviousTarget;
+    /// <summary>Whether the vertical follower has consumed its first target.</summary>
+    [WireSent] public bool VerticalFollowerSeeded;
+    /// <summary>The index of the held row in the kit's hold list, or -1.</summary>
+    [WireSent] public int HoldIndex;
+    /// <summary>The held surface point.</summary>
+    [WireSent] public FixedVector3 HoldAnchor;
+    /// <summary>The held surface's unit normal.</summary>
+    [WireSent] public FixedVector3 HoldNormal;
+    /// <summary>The axis the body is drawn standing on.</summary>
+    [WireSent] public FixedVector3 AttitudeUp;
+    /// <summary>Whether a surface hold has leaned the drawn axis.</summary>
+    [WireSent] public bool AttitudeLeaned;
+    /// <summary>The attach channel's previous threshold-crossing bit.</summary>
+    [WireSent] public bool AttachPreviousBit;
+    /// <summary>The detach channel's previous threshold-crossing bit.</summary>
+    [WireSent] public bool DetachPreviousBit;
+    /// <summary>The rope constraint, or <see langword="null"/> when none is attached.</summary>
+    [WireSent] public FixedTetherConstraint? Tether;
+    /// <summary>The anchor body's index, or -1 for a world-point tether.</summary>
+    [WireSent] public int TetherAnchorBodyIndex;
+    /// <summary>The world point or the body-local anchor offset.</summary>
+    [WireSent] public FixedVector3 TetherAnchorPointOrLocalOffset;
+    /// <summary>What the body's contact phase decided over its life.</summary>
+    [WireSent] public BodyKinematicsWitness Kinematics;
+    /// <summary>The unit normal of the walkable ground the body stood on when its last contact phase ended, or zero
+    /// when it stood on none.</summary>
+    [WireSent] public FixedVector3 GroundNormal;
+    /// <summary>The line the body is drawn along over a run of steps.</summary>
+    [WireSent] public BodyGroundLine GroundLine;
+    /// <summary>The strike the body holds, with its serial, its clock and the bodies it has met.</summary>
+    [WireSent] public WorldBodyStrike Strike;
+
+    /// <summary>Gets the motion of a body before it has moved: every integrator bound to the engine tick and nothing
+    /// held, carried, tethered or affecting it.</summary>
+    public static BodyMotionSection Initial => new() {
+        AffectingSubject = -1,
+        AttitudeTurnAccumulator = BodySectionTime.Scalar(),
+        BallisticTangentAccumulator = BodySectionTime.Vector(),
+        CarriedBy = -1,
+        Carrying = -1,
+        DriveLatAccumulator = BodySectionTime.Scalar(),
+        DriveLongAccumulator = BodySectionTime.Scalar(),
+        DriveResidualAccumulator = BodySectionTime.Scalar(),
+        HoldIndex = -1,
+        HoldRestoreAccumulator = BodySectionTime.Scalar(),
+        HoldSpendAccumulator = BodySectionTime.Scalar(),
+        MediumThrustRampAccumulator = BodySectionTime.Scalar(),
+        OverlayAccumulator = BodySectionTime.Vector(),
+        PlanarRampAccumulator = BodySectionTime.Scalar(),
+        PositionAccumulator = BodySectionTime.Vector(),
+        RotationAccumulator = BodySectionTime.Vector(),
+        TetherAnchorBodyIndex = -1,
+        VerticalVelocityAccumulator = BodySectionTime.Scalar(),
+    };
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Motion;
+
+    /// <inheritdoc/>
+    public readonly bool Equals(BodyMotionSection other) => WireEquals(left: in this, right: in other);
+    /// <inheritdoc/>
+    public override readonly bool Equals(object? obj) => ((obj is BodyMotionSection other) && Equals(other: other));
+    /// <inheritdoc/>
+    public override readonly int GetHashCode() => HashCode.Combine(PlanarVelocity, VerticalVelocity, RigidVelocity, Home, HoldIndex, Strike);
     /// <summary>Returns the section as a client's prediction compares it: its strike without the met set, which only
     /// the strike stage (<see cref="WorldPopulation.ResolveStrikes"/>) reads and writes.</summary>
     /// <param name="value">The section.</param>
@@ -150,41 +189,81 @@ public readonly partial record struct BodyMotionSection(
     public static BodyMotionSection Predicted(in BodyMotionSection value) => (value.Strike.MetWords.IsEmpty ? value : (value with { Strike = value.Strike.WithoutMet() }));
 }
 /// <summary>The counts and frames that tick or settle while a body idles: the up-turn carry, the sleep floor, island
-/// membership, the advance latch and the timed windows still running.</summary>
-/// <param name="Frame">The carried rotation from world +Y into the body's up.</param>
-/// <param name="UpNeedsReseat">Whether the next solved gravity direction reseats the up axis.</param>
-/// <param name="FieldUpTurnRemainder">The solved-field up-turn accumulator's remainder.</param>
-/// <param name="ContactUpTurnRemainder">The contact-normal up-turn accumulator's remainder.</param>
-/// <param name="IdleSleepGravity">The acceleration a sleeping kit last observed, or null for ordinary kit gravity.</param>
-/// <param name="AsleepSinceTick">The simulation tick the body fell asleep at, or 0 while awake.</param>
-/// <param name="SleepIdleTicks">The idle engine ticks accumulated toward the sleep floor.</param>
-/// <param name="RigidSleepRootPlusOne">Zero while awake; otherwise one plus the root slot of the parked island.</param>
-/// <param name="OrdinaryAdvanceAdmitted">Whether the body's most recent step advanced under the ordinary path.</param>
-/// <param name="ContinuumConsumedThroughEngineTick">The engine-time boundary already consumed from an inbound
-/// continuum trajectory, or <see langword="null"/> when none is in flight.</param>
-/// <param name="OverlayRemainingTicks">The engine ticks left on the live impulse overlay.</param>
-/// <param name="RigidRestingHoldTicks">A rigid kit's engine ticks under the resting thresholds so far.</param>
-/// <param name="LocalTimeFraction">The unspent Q16 fraction of a local engine tick.</param>
-/// <param name="ProducerRests">Whether the body's producer was found at rest at its last run with no wake since.</param>
+/// membership, the advance latch and the timed windows still running. A body keeps it behind a
+/// <see cref="Versioned{T}"/>, its one store of these values.</summary>
 [WireRecord(Deltas = true)]
-public readonly partial record struct BodyClocksSection(
-    [WireSent] FixedQuaternion Frame,
-    [WireSent] bool UpNeedsReseat,
-    [WireSent] long FieldUpTurnRemainder,
-    [WireSent] long ContactUpTurnRemainder,
-    [WireSent] FixedVector3? IdleSleepGravity,
-    [WireSent] ulong AsleepSinceTick,
-    [WireSent] ulong SleepIdleTicks,
-    [WireSent] int RigidSleepRootPlusOne,
-    [WireSent] bool OrdinaryAdvanceAdmitted,
-    [WireSent] ulong? ContinuumConsumedThroughEngineTick,
-    [WireSent] ulong OverlayRemainingTicks,
-    [WireSent] ulong RigidRestingHoldTicks,
-    [WireSent] bool ProducerRests = false,
-    [WireSent] ushort LocalTimeFraction = 0
-) : IContinuationSection<BodyClocksSection> {
+public partial struct BodyClocksSection : IContinuationSection<BodyClocksSection>, IEquatable<BodyClocksSection> {
+    /// <summary>The carried rotation from world +Y into the body's up.</summary>
+    [WireSent] public FixedQuaternion Frame;
+    /// <summary>Whether the next solved gravity direction reseats the up axis.</summary>
+    [WireSent] public bool UpNeedsReseat;
+    /// <summary>The solved-field up-turn integrator.</summary>
+    [WireSent] public FixedRateAccumulator UpTurnAccumulator;
+    /// <summary>The contact-normal up-turn integrator.</summary>
+    [WireSent] public FixedRateAccumulator ContactUpTurnAccumulator;
+    /// <summary>The acceleration a sleeping kit last observed, or null for ordinary kit gravity.</summary>
+    [WireSent] public FixedVector3? IdleSleepGravity;
+    /// <summary>The simulation tick the body fell asleep at, or 0 while awake.</summary>
+    [WireSent] public ulong AsleepSinceTick;
+    /// <summary>The idle engine ticks accumulated toward the sleep floor.</summary>
+    [WireSent] public ulong SleepIdleTicks;
+    /// <summary>Zero while awake; otherwise one plus the root slot of the parked island.</summary>
+    [WireSent] public int RigidSleepRootPlusOne;
+    /// <summary>Whether the body's most recent step advanced under the ordinary path.</summary>
+    [WireSent] public bool OrdinaryAdvanceAdmitted;
+    /// <summary>The engine-time boundary already consumed from an inbound continuum trajectory, or
+    /// <see langword="null"/> when none is in flight.</summary>
+    [WireSent] public ulong? ContinuumConsumedThroughEngineTick;
+    /// <summary>The engine ticks left on the live impulse overlay.</summary>
+    [WireSent] public ulong OverlayRemainingTicks;
+    /// <summary>A rigid kit's engine ticks under the resting thresholds so far.</summary>
+    [WireSent] public ulong RigidRestingHoldTicks;
+    /// <summary>Whether the body's producer was found at rest at its last run with no wake since.</summary>
+    [WireSent] public bool ProducerRests;
+    /// <summary>The unspent Q16 fraction of a local engine tick.</summary>
+    [WireSent] public ushort LocalTimeFraction;
+
+    /// <summary>Gets the clocks of a body that has not stepped: upright frame, integrators bound to the engine tick.</summary>
+    public static BodyClocksSection Initial => new() {
+        ContactUpTurnAccumulator = BodySectionTime.Scalar(),
+        Frame = FixedQuaternion.Identity,
+        UpTurnAccumulator = BodySectionTime.Scalar(),
+    };
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Clocks;
+
+    /// <inheritdoc/>
+    public readonly bool Equals(BodyClocksSection other) => WireEquals(left: in this, right: in other);
+    /// <inheritdoc/>
+    public override readonly bool Equals(object? obj) => ((obj is BodyClocksSection other) && Equals(other: other));
+    /// <inheritdoc/>
+    public override readonly int GetHashCode() => HashCode.Combine(Frame, AsleepSinceTick, SleepIdleTicks, RigidSleepRootPlusOne, OverlayRemainingTicks, RigidRestingHoldTicks);
+}
+/// <summary>The time base every integrator a body section holds is bound to: the engine tick.</summary>
+internal static class BodySectionTime {
+    /// <summary>The engine ticks in one second.</summary>
+    internal const long TicksPerSecond = ((long)FixedTickConversion.TicksPerSecond);
+
+    /// <summary>Returns a scalar integrator bound to the engine tick, holding no remainder.</summary>
+    /// <returns>The integrator.</returns>
+    internal static FixedRateAccumulator Scalar() => new(ticksPerSecond: TicksPerSecond);
+    /// <summary>Returns a vector integrator bound to the engine tick, holding no remainder.</summary>
+    /// <returns>The integrator.</returns>
+    internal static FixedVector3RateAccumulator Vector() => new(ticksPerSecond: TicksPerSecond);
+}
+/// <summary>The configuration a body's contact phase and facts read: what its kit and the population set it, never
+/// what a step writes. A body keeps it behind a <see cref="Versioned{T}"/> so a view derived from it (the facts) is
+/// derived again only when it moves. It is not continuation: the kit and the document derive it again.</summary>
+internal struct BodyContactConfiguration : IVersionedSection {
+    /// <summary>How the body's up follows gravity.</summary>
+    public WorldBodyUpPolicy UpPolicy;
+    /// <summary>The steepest slope the body stands on, as the cosine its ground normal must reach.</summary>
+    public FixedQ4816 WalkableThreshold;
+    /// <summary>The contact skin.</summary>
+    public FixedQ4816 ContactSkin;
+
+    /// <summary>Gets the configuration of a body no kit configured: every slope walkable.</summary>
+    public static BodyContactConfiguration Initial => new() { WalkableThreshold = FixedQ4816.One };
 }
 /// <summary>The motion program's Recently-gate clocks, one per gate of the kit's shaping table.</summary>
 /// <param name="Clocks">The clocks, in the table's slot order.</param>
@@ -360,13 +439,22 @@ public readonly partial record struct BodyDurableInputSection(
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.DurableInput;
 
+    /// <summary>A register with nothing staged: no writer (the empty name, which is what the wire reads back for one).</summary>
+    public static WorldDurableInputImage Unstaged { get; } = new(Present: false, Timer: 0UL, Value: FixedQ4816.Zero, Writer: string.Empty);
+
     /// <summary>Returns the section of a body with the given number of registers and nothing staged.</summary>
     /// <param name="registers">The number of registers.</param>
     /// <returns>The section.</returns>
-    public static BodyDurableInputSection Empty(int registers) => new(
-        Rows: ((registers == 0) ? [] : ImmutableArray.Create(items: new WorldDurableInputImage[registers])),
-        Tick: 0UL
-    );
+    public static BodyDurableInputSection Empty(int registers) {
+        if (registers == 0) {
+            return new(Rows: [], Tick: 0UL);
+        }
+
+        var rows = new WorldDurableInputImage[registers];
+
+        Array.Fill(array: rows, value: Unstaged);
+        return new(Rows: ImmutableArray.Create(items: rows), Tick: 0UL);
+    }
 }
 /// <summary>Who authorized each channel's scripted input: the actor of its timed press and of its pending tap, one
 /// per channel ordinal. The tape's actors travel with its segments (<see cref="BodyTapeSection"/>). The tables are
@@ -408,38 +496,71 @@ public readonly partial record struct BodyScriptActorsSection(
 }
 /// <summary>One segment of a body's scripted tape.</summary>
 /// <param name="Intent">The intent the segment holds while live.</param>
-/// <param name="RemainingTicks">The engine ticks the segment has left.</param>
+/// <param name="RemainingTicks">The engine ticks the segment held when it was enqueued.</param>
 /// <param name="Actor">The actor who authorized the segment.</param>
 [WireRecord]
 public readonly partial record struct WorldTapeSegmentImage([WireSent] PlayerIntent Intent, [WireSent] ulong RemainingTicks, [WireSent] Principal Actor);
-/// <summary>The scripted tape: its live segments, oldest first.</summary>
-/// <param name="Segments">The segments, in dequeue order.</param>
+/// <summary>The scripted tape: its live segments, oldest first, and how far the front one has run. The table changes
+/// only when a segment is enqueued, dequeued or first consumed; a tick of a running segment moves the front's spent
+/// ticks alone. A body keeps the section behind a <see cref="VersionedRecord{T}"/>.</summary>
 [WireRecord(Deltas = true)]
-public readonly partial record struct BodyTapeSection(
-    [WireSent(Cap = WorldBody.MaxTapeSegments)] ReadOnlyMemory<WorldTapeSegmentImage> Segments
-) : IContinuationSection<BodyTapeSection> {
+public partial struct BodyTapeSection : IContinuationSection<BodyTapeSection>, IEquatable<BodyTapeSection> {
+    /// <summary>The segments, in dequeue order.</summary>
+    [WireSent(Cap = WorldBody.MaxTapeSegments)] public ImmutableArray<WorldTapeSegmentImage> Segments;
+    /// <summary>The engine ticks the front segment has run.</summary>
+    [WireSent] public ulong FrontSpentTicks;
+
+    /// <summary>Gets the tape of a body with no segment.</summary>
+    public static BodyTapeSection Empty => new() { Segments = [] };
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Tape;
+
+    /// <summary>Gets the number of live segments.</summary>
+    public readonly int Count => (Segments.IsDefault ? 0 : Segments.Length);
+    /// <summary>Returns the engine ticks a segment has left: the front one's less what it has run.</summary>
+    /// <param name="index">The segment's place in dequeue order.</param>
+    /// <returns>The ticks left.</returns>
+    public readonly ulong Remaining(int index) => ((index == 0)
+        ? Segments[0].RemainingTicks.SubtractSaturating(right: FrontSpentTicks)
+        : Segments[index].RemainingTicks
+    );
+
+    /// <inheritdoc/>
+    public readonly bool Equals(BodyTapeSection other) => WireEquals(left: in this, right: in other);
+    /// <inheritdoc/>
+    public override readonly bool Equals(object? obj) => ((obj is BodyTapeSection other) && Equals(other: other));
+    /// <inheritdoc/>
+    public override readonly int GetHashCode() => HashCode.Combine(Count, FrontSpentTicks);
 }
-/// <summary>The motion program a body executes, by name, and the adjacency segment it has yet to resolve.</summary>
-/// <param name="BodyMotionProgramName">The live motion program's name.</param>
-/// <param name="PendingContinuum">The already-evaluated adjacency segment awaiting ownership resolution, or
-/// <see langword="null"/> when the body may advance normally.</param>
+/// <summary>The motion program a body executes, by name, and the adjacency segment it has yet to resolve. A body keeps
+/// it behind a <see cref="VersionedRecord{T}"/>.</summary>
 [WireRecord(Deltas = true)]
-public readonly partial record struct BodyProgramSection(
-    [WireSent(Cap = WireLimits.MaxStringBytes)] string BodyMotionProgramName,
-    [WireSent] WorldContinuumTrajectory? PendingContinuum
-) : IContinuationSection<BodyProgramSection> {
+public partial struct BodyProgramSection : IContinuationSection<BodyProgramSection>, IEquatable<BodyProgramSection> {
+    /// <summary>The live motion program's name.</summary>
+    [WireSent(Cap = WireLimits.MaxStringBytes)] public string BodyMotionProgramName;
+    /// <summary>The already-evaluated adjacency segment awaiting ownership resolution, or <see langword="null"/> when
+    /// the body may advance normally.</summary>
+    [WireSent] public WorldContinuumTrajectory? PendingContinuum;
+
+    /// <summary>Gets the program section of a body no program was selected for.</summary>
+    public static BodyProgramSection Initial => new() { BodyMotionProgramName = string.Empty };
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Program;
+
+    /// <inheritdoc/>
+    public readonly bool Equals(BodyProgramSection other) => WireEquals(left: in this, right: in other);
+    /// <inheritdoc/>
+    public override readonly bool Equals(object? obj) => ((obj is BodyProgramSection other) && Equals(other: other));
+    /// <inheritdoc/>
+    public override readonly int GetHashCode() => HashCode.Combine(BodyMotionProgramName, PendingContinuum);
 }
 /// <summary>The contacts a rigid body owns: every occupied manifold slot, in contact then slot order. They carry the
 /// warm-start impulses the next rigid step solves from and the edges a sleeping island wakes along.</summary>
 /// <param name="Slots">The occupied slots.</param>
 [WireRecord(Deltas = true)]
 public readonly partial record struct BodyContactsSection(
-    [WireSent(Cap = WorldPopulation.MaximumRigidContactSlotsPerBody)] ReadOnlyMemory<WorldRigidContactSlotImage> Slots
-) : IContinuationTableSection<BodyContactsSection, WorldRigidContactSlotImage> {
+    [WireSent(Cap = WorldPopulation.MaximumRigidContactSlotsPerBody)] ReadOnlyMemory<WorldRigidContactSlot> Slots
+) : IContinuationTableSection<BodyContactsSection, WorldRigidContactSlot> {
     /// <inheritdoc/>
     public static WorldContinuationSectionKind Section => WorldContinuationSectionKind.Contacts;
 }
@@ -447,7 +568,14 @@ public readonly partial record struct BodyContactsSection(
 /// (<see cref="WorldBody.CaptureSections"/>). Its fields, in order, are those sections' place in the continuation
 /// (<see cref="WorldPopulationEntryCheckpoint.Walk"/>).</summary>
 [WireRecord(Deltas = true)]
-public partial struct WorldBodySections {
+public partial struct WorldBodySections : IEquatable<WorldBodySections> {
+    /// <inheritdoc/>
+    public readonly bool Equals(WorldBodySections other) => WireEquals(left: in this, right: in other);
+    /// <inheritdoc/>
+    public override readonly bool Equals(object? obj) => ((obj is WorldBodySections other) && Equals(other: other));
+    /// <inheritdoc/>
+    public override readonly int GetHashCode() => HashCode.Combine(Pose, Clocks);
+
     /// <summary>Where the body is and how it stands.</summary>
     [WireSent] public BodyPoseSection Pose;
     /// <summary>How the body moves.</summary>

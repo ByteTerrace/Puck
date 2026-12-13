@@ -15,10 +15,13 @@ namespace Puck.World.Server;
 // and body.where carries the refusal while it holds.
 public sealed partial class WorldBody {
     // The refusal the body's most recent swept step met, or None when its last swept step was resolved.
+    [NotSection(NotSectionKind.Diagnostic)]
     private ContactRefusal m_sweepRefusal;
     // The refusal the population last narrated for this body, so each transition is reported once.
+    [NotSection(NotSectionKind.Diagnostic)]
     private ContactRefusal m_reportedSweepRefusal;
     // Whether any swept step this body took this tick was refused; the population clears it once the tick completes.
+    [NotSection(NotSectionKind.Diagnostic)]
     private bool m_sweepRefusedThisTick;
 
     /// <summary>Gets why this body's most recent swept step was refused, or <see cref="ContactRefusal.None"/> when it
@@ -53,12 +56,12 @@ public sealed partial class WorldBody {
     /// left, so steady state allocates nothing.</summary>
     internal sealed class StepScratch {
         internal WorldBodySections Sections;
+        internal FixedQ4816 Scale;
         internal ulong[] MotionRecency = [];
         internal ulong[] LaneRecency = [];
         internal WorldRegisterWriteImage[] RegisterWrites = [];
         internal long[] Registers = [];
         internal int RegisterCount;
-        internal WorldTapeSegmentImage[] Tape = [];
         internal ulong LastContactFieldVersion;
         internal int LastContactCount;
         internal FixedVector3 ObstructionWitness;
@@ -73,51 +76,34 @@ public sealed partial class WorldBody {
     // Captures this body into the scratch, overwriting whatever the last step left there. Every local is written before
     // it is read, so the frame skips the zero fill.
     //
-    // A step's own capture (restorePoint) copies only what is not behind a holder: the pose, motion, clocks, program,
-    // tape and registers. The sections behind holders (the input images and read-backs, the action track, the lane
-    // clocks, the register writes, the durable input and the script actors) are left to a restore point on the body's
-    // binding, so each is copied when the step first writes it and a section the step leaves alone is never copied.
-    // Any other capture (a carry attempt, another body's kit transaction) copies everything: it may run inside a step
-    // whose restore point is open, and its own restore writes through the same doors.
-    [System.Runtime.CompilerServices.SkipLocalsInit]
+    // A step's own capture (restorePoint) copies no section: every section lives behind a holder, so it is left to a
+    // restore point on the body's binding, which copies each when the step first writes it, and a section the step
+    // leaves alone is never copied. The capture keeps only the program's name, which a restore selects before the
+    // restore point puts the sections back, and the scale, whose collider volumes a restore rebuilds. Any other capture
+    // (a carry attempt, another body's kit transaction) copies everything: it may run inside a step whose restore
+    // point is open, and its own restore writes through the same doors.
     internal void CaptureMotion(StepScratch scratch, bool restorePoint = false) {
         ref var sections = ref scratch.Sections;
 
-        CaptureCoreSections(clocks: out sections.Clocks, motion: out sections.Motion, pose: out sections.Pose, program: out sections.Program);
-        var motionRecencyLength = m_motionRecency.Length;
-        var motionRecency = ArrayCapacity.EnsureScratch(ref scratch.MotionRecency, motionRecencyLength);
-        m_motionRecency.AsSpan().CopyTo(destination: motionRecency);
-        sections.MotionRecency = new(Clocks: motionRecency.AsMemory(length: motionRecencyLength, start: 0));
-
+        scratch.Scale = PoseSection.Scale;
         scratch.HeldByRestorePoint = restorePoint;
+        sections.Program = Program;
         if (restorePoint) {
             m_action.Binding.BeginRestore();
         } else {
+            sections.Pose = PoseSection;
+            sections.Motion = Motion;
+            sections.Clocks = Clocks;
+            sections.MotionRecency = new(Clocks: Copied(live: m_motionRecency.Read, scratch: ref scratch.MotionRecency));
             sections.InputImages = InputImages;
             sections.InputReadbacks = InputReadbacks;
             sections.Action = Action;
-
-            var laneRecencyLength = m_laneRecency.Count;
-            var laneRecency = ArrayCapacity.EnsureScratch(ref scratch.LaneRecency, laneRecencyLength);
-            m_laneRecency.Read.CopyTo(destination: laneRecency);
-            sections.LaneRecency = new(Clocks: laneRecency.AsMemory(length: laneRecencyLength, start: 0));
-
-            var registerWritesLength = m_registerWrites.Count;
-            var registerWrites = ArrayCapacity.EnsureScratch(ref scratch.RegisterWrites, registerWritesLength);
-            m_registerWrites.Read.CopyTo(destination: registerWrites);
-            sections.RegisterWrites = new(Rows: registerWrites.AsMemory(length: registerWritesLength, start: 0));
-
+            sections.LaneRecency = new(Clocks: Copied(live: m_laneRecency.Read, scratch: ref scratch.LaneRecency));
+            sections.RegisterWrites = new(Rows: Copied(live: m_registerWrites.Read, scratch: ref scratch.RegisterWrites));
             sections.DurableInput = DurableInput;
             sections.ScriptActors = ScriptActors;
+            sections.Tape = Tape;
         }
-
-        var tape = ArrayCapacity.EnsureScratch(ref scratch.Tape, m_tapeCount);
-        for (var offset = 0; (offset < m_tapeCount); offset++) {
-            ref readonly var segment = ref m_tape[((m_tapeHead + offset) % m_tape.Length)];
-
-            tape[offset] = new(Actor: segment.Actor, Intent: segment.Intent, RemainingTicks: segment.RemainingTicks);
-        }
-        sections.Tape = new(Segments: tape.AsMemory(length: m_tapeCount, start: 0));
         sections.Contacts = default;
 
         var registerCount = m_actionStateDefinitions.Length;
@@ -136,8 +122,8 @@ public sealed partial class WorldBody {
     // A step outside the kit transaction (StepIsLocal) wrote no register, so its restore leaves the arena's lanes alone:
     // they still hold what the capture read.
     internal void RestoreMotion(StepScratch scratch, bool registers = true) {
-        if (m_scale != scratch.Sections.Pose.Scale) {
-            SetScale(value: scratch.Sections.Pose.Scale);
+        if (PoseSection.Scale != scratch.Scale) {
+            SetScale(value: scratch.Scale);
         }
         RestoreSections(
             contactFieldObservationCurrent: true,
@@ -150,6 +136,13 @@ public sealed partial class WorldBody {
         m_obstructionWitness = scratch.ObstructionWitness;
         m_obstructionWitnessGraceTicks = scratch.ObstructionWitnessGraceTicks;
         m_obstructionWitnessPosition = scratch.ObstructionWitnessPosition;
+    }
+    // A live table copied into the scratch's array, grown only when this body's shape outgrows it.
+    private static ReadOnlyMemory<T> Copied<T>(ReadOnlySpan<T> live, ref T[] scratch) {
+        var copy = ArrayCapacity.EnsureScratch(ref scratch, live.Length);
+
+        live.CopyTo(destination: copy);
+        return copy.AsMemory(length: live.Length, start: 0);
     }
     /// <summary>Takes the transition this body's sweep refusal made since the population last reported it, marking it
     /// reported: the refusal it now holds, or <see cref="ContactRefusal.None"/> for a recovery.</summary>

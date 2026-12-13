@@ -50,6 +50,7 @@ public sealed partial class WorldBody {
 
     // Where this body reports to its population while a kit partition steps it: bound by the partition around the
     // body's step, so a wake or fact change lands in the partition's log and the population applies it at the join.
+    [NotSection(NotSectionKind.Scratch)]
     private WorldBodyStepLog? m_stepLog;
 
     internal void BindStepLog(WorldBodyStepLog? log) => m_stepLog = log;
@@ -57,8 +58,11 @@ public sealed partial class WorldBody {
     // The context button's probe for one tick (ArmEngageProbe) and the tick its rising edge last fired. Both are stamped
     // with the tick they belong to, so a body nothing armed this tick probes nothing without a reset pass, and neither is
     // part of the body's continuation: the tick that arms a probe reads its edge back.
+    [NotSection(NotSectionKind.Scratch)]
     private ulong m_engageProbeTick;
+    [NotSection(NotSectionKind.Scratch)]
     private int m_engageProbeOrdinal;
+    [NotSection(NotSectionKind.Scratch)]
     private ulong m_engagedTick;
 
     /// <summary>Arms the context-sensitive button (the RPG A-button) for this body's step on one tick: the step tests the
@@ -123,20 +127,20 @@ public sealed partial class WorldBody {
                 // hands the whole step to the population's rigid solve: it is prepared here and solved with every other
                 // rigid body once all of them have advanced (WorldPopulation.Rigid.cs). Its tick-stamped register input
                 // lands here as an ordinary step's does.
-                m_previousPosition = m_position;
+                PoseEdit.PreviousPosition = PoseSection.Position;
                 ApplyDurableInput(tick: tick);
-                if (m_carriedByIndex >= 0) { AdvanceActionState(stepTicks); }
+                if (Motion.CarriedBy >= 0) { AdvanceActionState(stepTicks); }
             }
             return false;
         }
 
         // Captured before ExecuteProgram can move m_position — the swept portal-crossing scan's segment start for this
         // step. A hard teleport between scans overwrites this separately (CommitTeleport).
-        m_previousPosition = m_position;
+        PoseEdit.PreviousPosition = PoseSection.Position;
         if (!m_inputPassSteps) {
             return false;
         }
-        start.PreviousOrientation = m_orientation;
+        start.PreviousOrientation = PoseSection.Orientation;
 
         // A refused sweep is a full block: everything this step writes from here on is undone when its contact phase
         // meets a refusal, and the outputs it emitted are withdrawn (WorldBody.SweepRefusal.cs).
@@ -175,15 +179,18 @@ public sealed partial class WorldBody {
 
     // Whether the body takes an ordinary step: it is not parked, not carried (its pose follows its carrier) and not
     // rigid (the population's solve steps it). The one test the input pass and the step both read.
-    private bool TakesOrdinaryStep => (!PopulationSleeping && (m_carriedByIndex < 0) && (m_rigid is null));
+    private bool TakesOrdinaryStep => (!PopulationSleeping && (Motion.CarriedBy < 0) && (m_rigid is null));
 
     // What the tick's input pass found (AdmitProducerObservation): the tick it ran on, and whether the body could take
     // an ordinary step then. A body resolves an intent only on a tick whose pass found it could, so it never moves on
     // an observation the input runtime did not admit; TryBeginStep is the one reader and throws when no pass ran. Both
     // are rewritten by every pass before any step reads them, so they are no part of the body's continuation.
+    [NotSection(NotSectionKind.Scratch)]
     private ulong m_inputPassTick;
+    [NotSection(NotSectionKind.Scratch)]
     private bool m_inputPassSteps;
     // The engine ticks of the authority tick the pass ran on, which a press's instant is a share of.
+    [NotSection(NotSectionKind.Scratch)]
     private ulong m_inputPassTickTicks;
 
     /// <summary>Runs the body's part of a tick's input pass: decides whether the body takes an ordinary step this tick,
@@ -278,11 +285,7 @@ public sealed partial class WorldBody {
             // A refused motion step still consumes its one-tick publications. They are sampled again by their producers
             // next tick; restoring the motion must not turn a missed impulse into a retained request.
             ClearPresses();
-            InputImagesEdit.Submitted = default;
-            InputImagesEdit.HasSubmitted = false;
-            InputImagesEdit.Held = default;
-            InputImagesEdit.Producer = default;
-            InputImagesEdit.HasProducer = false;
+            ConsumeOneTickImages(held: true);
             outputs.Effects.RemoveRange(index: start.EffectOutputCount, count: (outputs.Effects.Count - start.EffectOutputCount));
             outputs.Designations.RemoveRange(index: start.DesignationOutputCount, count: (outputs.Designations.Count - start.DesignationOutputCount));
             outputs.Generators.RemoveRange(index: start.GeneratorInvocationCount, count: (outputs.Generators.Count - start.GeneratorInvocationCount));
@@ -312,12 +315,12 @@ public sealed partial class WorldBody {
             // The held-channel image is a one-tick publish, like the submitted intent: the client republishes it every
             // submission, so a missed tick reads no channels rather than a stale hold.
             if (InputImages.Held != default) { InputImagesEdit.Held = default; }
-            m_affectingSubject = -1;
+            if (Motion.AffectingSubject != -1) { MotionEdit.AffectingSubject = -1; }
 
             UpdateSleepEligibility(
                 contactFieldVersion: contactFieldVersion,
                 hadIncomingIntent: start.HadIncomingIntent,
-                moved: ((m_position != m_previousPosition) || (m_orientation != start.PreviousOrientation)),
+                moved: ((PoseSection.Position != PoseSection.PreviousPosition) || (PoseSection.Orientation != start.PreviousOrientation)),
                 sleepAfterTicks: sleepAfterTicks,
                 stepTicks: stepTicks,
                 tick: tick
@@ -325,7 +328,7 @@ public sealed partial class WorldBody {
             inputRuntime?.CompleteKitStep(accepted: true);
         }
 
-        if ((m_position != m_previousPosition) || (m_orientation != start.PreviousOrientation)) { NotifyPopulationWake(); }
+        if ((PoseSection.Position != PoseSection.PreviousPosition) || (PoseSection.Orientation != start.PreviousOrientation)) { NotifyPopulationWake(); }
         return start.EngageEdge;
     }
 
@@ -342,8 +345,8 @@ public sealed partial class WorldBody {
     internal bool StepIsLocal {
         get {
             if (
-                !KitIsLocal || (m_tether is not null) || (m_carriedByIndex >= 0) || PopulationSleeping || (m_tapeCount != 0) ||
-                (m_pendingContinuum is not null) || InputImages.Engaged || (DurableInput.Tick != 0) ||
+                !KitIsLocal || (Motion.Tether is not null) || (Motion.CarriedBy >= 0) || PopulationSleeping || (TapeCount != 0) ||
+                (Program.PendingContinuum is not null) || InputImages.Engaged || (DurableInput.Tick != 0) ||
                 RequiresFullRateAutonomy || !RegistersRestThisStep() || HoldsScriptedPress
             ) {
                 return false;
@@ -357,7 +360,9 @@ public sealed partial class WorldBody {
         ((ReadOnlySpan<bool>)Action.PendingPress).Contains(value: true));
     // The part of StepIsLocal the compiled kit decides, kept until a write of what it reads marks it stale: SetTuning
     // (holds), CopyChannelBindings, CompileActionState, and the facet assignments in the constructor and RecompileKit.
+    [NotSection(NotSectionKind.Derived)]
     private bool m_kitLocal;
+    [NotSection(NotSectionKind.Derived)]
     private bool m_kitLocalStale = true;
 
     private void MarkKitLocalStale() => m_kitLocalStale = true;

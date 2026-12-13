@@ -5,6 +5,7 @@ using Puck.World.Protocol;
 namespace Puck.World.Server;
 
 public sealed partial class WorldBody {
+    [NotSection(NotSectionKind.Configuration)]
     private WorldChannelTable m_channels = WorldChannelTable.Empty;
     /// <summary>The body's current compiled input storage; addresses have meaning only in this mapping.</summary>
     public WorldChannelTable Channels => m_channels;

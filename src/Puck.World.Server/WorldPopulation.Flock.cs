@@ -115,7 +115,7 @@ public sealed partial class WorldPopulation {
     }
     private void RefreshFlockPerception(int index, Entry entry, CompiledBodyProducer producer, ulong stepTicks, ProducerWork work) {
         var flock = producer.Flock!;
-        ref var state = ref entry.ProducerState;
+        ref var state = ref entry.ProducerEdit;
 
         if (
             (state.FlockBinding?.Flock?.Source != flock.Source) ||
@@ -322,7 +322,7 @@ public sealed partial class WorldPopulation {
     }
     private BodySensorTarget ReadFlockTarget(Entry entry, in FixedVector3 self) {
         if (
-            (entry.ProducerState.FlockTarget is not { } observed) ||
+            (entry.Producer.FlockTarget is not { } observed) ||
             !m_entries[observed.Index].Active ||
             (m_entries[observed.Index].Admission.Generation != observed.Generation)
         ) { return BodySensorTarget.None; }
@@ -357,7 +357,7 @@ public sealed partial class WorldPopulation {
         );
 
         return FixedFlockSteering.BlendPreference(
-            entry.ProducerState.FlockDesired,
+            entry.Producer.FlockDesired,
             heading,
             direction,
             normal,
@@ -373,7 +373,7 @@ public sealed partial class WorldPopulation {
                 !entry.Active ||
                 (entry.Body is not { } body)
             ) { continue; }
-            ref var state = ref entry.ProducerState;
+            ref var state = ref entry.ProducerEdit;
 
             hash.Add(value: ((byte)(state.FlockSeeded
                 ? 1
@@ -390,7 +390,7 @@ public sealed partial class WorldPopulation {
                 hash.Add(value: observed.Generation);
                 observed.Position.AppendHash(hash: ref hash);
             }
-            ref var autonomy = ref entry.AutonomyState;
+            ref var autonomy = ref entry.AutonomyEdit;
 
             if (
                 (autonomy.MotionPeriodTicks != 0UL) ||

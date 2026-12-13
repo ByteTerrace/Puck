@@ -17,6 +17,8 @@ internal sealed class WorldContinuationFoldWork {
 
     /// <summary>The slots whose sections were encoded.</summary>
     internal long Slots;
+    /// <summary>The slots nothing noted since their digest was taken, folded from it with nothing read.</summary>
+    internal long CachedSlots;
     /// <summary>The profile projections encoded beside the slots.</summary>
     internal long Profiles;
     /// <summary>The bytes those projections encoded to.</summary>
@@ -48,11 +50,13 @@ internal sealed class WorldContinuationFoldWork {
             SectionEncodes[section] = 0L;
         }
         WorldTickWork.Process.Add(amount: Slots, kind: WorldTickWork.ContinuationEncodes);
+        WorldTickWork.Process.Add(amount: CachedSlots, kind: WorldTickWork.ContinuationCachedSlots);
         WorldTickWork.Process.Add(amount: bytes, kind: WorldTickWork.ContinuationBytes);
         WorldTickWork.Process.Add(amount: Profiles, kind: WorldTickWork.ContinuationProfiles);
         WorldTickWork.Process.Add(amount: ProfileBytes, kind: WorldTickWork.ContinuationProfileBytes);
         WorldTickWork.Process.Add(amount: TailBytes, kind: WorldTickWork.ContinuationTailBytes);
         Slots = 0L;
+        CachedSlots = 0L;
         Profiles = 0L;
         ProfileBytes = 0L;
         TailBytes = 0L;

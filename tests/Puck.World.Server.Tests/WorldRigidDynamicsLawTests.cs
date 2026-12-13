@@ -860,18 +860,18 @@ public sealed class WorldRigidDynamicsLawTests {
 
         fixture.Server.RestoreCheckpoint(checkpoint: decoded!);
         box = fixture.Server.Body(index: 0)!;
-        var restored = box.CaptureIntegrationResidue();
+        var restored = box.CaptureState();
 
-        Assert.True(condition: restored.RigidResting);
-        Assert.True(condition: (restored.RigidRestingHoldTicks > 0UL));
+        Assert.True(condition: restored.Motion.RigidResting);
+        Assert.True(condition: (restored.Clocks.RigidRestingHoldTicks > 0UL));
         Assert.False(condition: fixture.Server.Population.Capture().Entries.Single(predicate: static entry => (entry.Index == 0)).Body.Contacts.Slots.IsEmpty);
         Assert.Equal(
             expected: FixedVector3.Zero,
-            actual: restored.RigidVelocity
+            actual: restored.Motion.RigidVelocity
         );
         Assert.Equal(
             expected: FixedVector3.Zero,
-            actual: restored.RigidAngularVelocity
+            actual: restored.Motion.RigidAngularVelocity
         );
         Assert.Equal(
             expected: frozenPosition,
