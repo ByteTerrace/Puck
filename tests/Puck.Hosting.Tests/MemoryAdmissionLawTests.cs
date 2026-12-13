@@ -373,11 +373,16 @@ public sealed class MemoryAdmissionLawTests {
         Moves(change: "the measured limit rose with what the pool holds", act: Read);
         // A reclaim's collection finishing after the reclaim returned: here the reclaim is the host's, which shows
         // nothing, so its wait bounds it.
-        // The authoring pool's carving gives the process's garbage back before it reads the machine.
+        // The authoring pool's carving gives the process's garbage back before it reads the machine. Below the pool's
+        // room a job passes only beside its bake's answer window, which a bake reserves first and which never counts
+        // as a runnable job (MemoryAccount.TakeSlotLocked).
         free = Gibibyte;
         Read();
+        using var answers = account.CreateOwner(allowance: MemoryAllowance.Authoring, memoryClass: MemoryClass.Workspace, name: "answers");
+        Assert.True(condition: answers.TryReserveStanding(peak: Mebibyte));
         Assert.True(condition: bake.TryReserve(peak: Mebibyte));
         bake.ReleaseReservation();
+        answers.ReleaseReservation();
         Assert.Equal(expected: 1, actual: reclaims);
         Moves(change: "a reclaim's collection ended", act: () => now += MemoryAccount.ReclaimInterval);
 
