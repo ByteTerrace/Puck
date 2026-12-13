@@ -120,8 +120,14 @@ public sealed partial class WorldPersistence {
             var entry = next[index];
 
             if (index == toggled[0]) { prefix = candidate; }
-            if (entry.Undone) { continue; }
-            if (!entry.TryCompose(Host, candidate, out var composed, out var composeReason)) {
+            // An undone edit that set a state cell replays as the write putting back what the cell held as it applied, where
+            // the replay lost that value (a rule's runtime write): a cell the replay already holds is not written again at
+            // the undone edit's tick, which would rebase what moves with it (a dynamics reading it).
+            if (entry.Undone && ((entry.Restore is null) || Holds(document: candidate, restore: entry.Restore))) { continue; }
+
+            var replayed = (entry.Undone ? new WorldJournalEntry(Tick: entry.Tick, EngineTick: entry.EngineTick, Mutation: entry.Restore!) : entry);
+
+            if (!replayed.TryCompose(Host, candidate, out var composed, out var composeReason)) {
                 return RefuseUndo(
                     connectionId: connectionId,
                     correlationId: correlationId,
@@ -230,6 +236,17 @@ public sealed partial class WorldPersistence {
         return AcceptUndo(connectionId: connectionId, correlationId: correlationId, detail: (", full install" + changed), named: named, journal: next, principal: principal, stage: stage);
     }
 
+    // Whether `document` already holds the value `restore` writes into its state cell.
+    private static bool Holds(WorldDefinition document, WorldMutation restore) {
+        if ((restore is not WorldMutation.UpsertStateCell set) || (WorldDefinitionRows.FindStateRow(name: set.Row, rows: document.StateRaw?.World) is not { } row)) {
+            return false;
+        }
+        foreach (var cell in (row.Cells ?? [])) {
+            if (!string.Equals(a: cell.Key.Value, b: set.Key, comparisonType: StringComparison.Ordinal) || !cell.Value.HasValue) { continue; }
+            return ((cell.Value.Kind == CellKind.Text) ? string.Equals(a: cell.Value.AsText, b: set.Text, comparisonType: StringComparison.Ordinal) : (cell.Value.Raw == set.Value));
+        }
+        return false;
+    }
     // What a step's toggled entries changed, read from the replay's document at the first of them (`from` for an undo is
     // that document with the toggled entries composed over it, `to` the document without them; a redo swaps the two) and
     // named as the parts the two hold as different instances: the World's own entries are replayed on both sides of the

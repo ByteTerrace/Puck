@@ -17,6 +17,24 @@ public sealed partial class WorldDocument {
         private readonly DocumentStage? m_stage;
         private bool m_pending = true;
         private MutationDrawHistory? m_privateWords;
+        private WorldMutation? m_restore;
+
+        // The write that puts back what a state cell holds before `mutation` sets it: its value now, a rule's runtime write
+        // included, which a replay of the document's edits never holds. Null for any other mutation, a cell that does
+        // not yet exist, a vector cell, and a cell that moves with time (an advance or dynamics, whose epoch and rate a
+        // value alone loses), each of which an undo replays as the document's edits leave it.
+        private static WorldMutation? RestoreOf(WorldServer host, WorldMutation mutation) {
+            if ((mutation is not WorldMutation.UpsertStateCell { Kind: WorldDocumentWriteKind.Set } set) ||
+                !WorldStateReadView.Of(reader: Principal.World, server: host).TryReadValue(key: set.Key, row: out var row, rowName: set.Row, value: out var value) ||
+                !value.HasValue || (row.Advance is not null) || (row.Dynamics is not null)) {
+                return null;
+            }
+            return value.Kind switch {
+                CellKind.Vector => null,
+                CellKind.Text => new WorldMutation.UpsertStateCell(Key: set.Key, Kind: WorldDocumentWriteKind.Set, Principal: Principal.World, Row: set.Row, Text: value.AsText, Value: 0L),
+                _ => new WorldMutation.UpsertStateCell(Key: set.Key, Kind: WorldDocumentWriteKind.Set, Principal: Principal.World, Row: set.Row, Value: value.Raw),
+            };
+        }
         private Action? m_commitJournal;
 
         private WorldPreparedMutation(WorldDocument document, WorldMutation mutation, ulong tick, ulong engineTick,
@@ -51,6 +69,7 @@ public sealed partial class WorldDocument {
             DocumentStage? stage = null;
             try {
                 bool accepted;
+                var restore = RestoreOf(host: host, mutation: mutation);
                 if (document.IsStateCommand(mutation)) {
                     mark = host.BeginStateTransaction();
                     var time = ComposeTime(document.m_definition, engineTick: engineTick, tick: tick);
@@ -63,7 +82,7 @@ public sealed partial class WorldDocument {
                     if (!accepted) { return false; }
                     Action? commitJournal = null;
                     if (!derived && mutation.Principal != Principal.World && host.PrepareMutationJournal is { } prepareJournal) {
-                        (commitJournal, var refusal) = prepareJournal(new WorldJournalEntry(tick, engineTick, mutation) { DrawHistory = words });
+                        (commitJournal, var refusal) = prepareJournal(new WorldJournalEntry(tick, engineTick, mutation) { DrawHistory = words, Restore = restore });
                         if (refusal is not null) {
                             document.m_lastMutationFailureCode = "world.mutation.journal-unavailable";
                             reason = refusal;
@@ -72,6 +91,7 @@ public sealed partial class WorldDocument {
                     }
                     prepared = new WorldPreparedMutation(document, mutation, tick, engineTick, mark, evicted, stage) {
                         m_privateWords = words,
+                        m_restore = restore,
                         m_commitJournal = commitJournal,
                     };
                     return true;
@@ -100,7 +120,7 @@ public sealed partial class WorldDocument {
             } else {
                 m_document.CommitInstall(stage: m_stage!);
             }
-            m_document.RecordCommittedMutation(m_mutation, m_tick, m_engineTick, connectionId, correlationId, m_evicted, m_stage, derived, m_privateWords, m_commitJournal);
+            m_document.RecordCommittedMutation(m_mutation, m_tick, m_engineTick, connectionId, correlationId, m_evicted, m_stage, derived, m_privateWords, m_commitJournal, m_restore);
         }
 
         public void Dispose() {

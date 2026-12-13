@@ -1,3 +1,4 @@
+using Puck.Maths;
 using Puck.Commands;
 using Puck.World.Protocol;
 using Xunit;
@@ -60,6 +61,80 @@ public sealed class UndoRedoLawTests {
         fixture.Step();
         Assert.False(verdicts[^1].Rejected, verdicts[^1].Message);
         Assert.Equal(CellValue.Text(value: Original), Read(fixture, "menu", key));
+    }
+    // A row a rule wrote, which an operator then overwrote, reads the rule's value again after the overwrite's undo: the
+    // value it held before the edit, as any row's undo restores, not what the document authored nor what the rules would
+    // derive again at a load. The rule fires once, when `source` turns 1, and sets `source` past its gate.
+    [Fact]
+    public void AnUndoOfAnOverwriteOfARuleWrittenRowRestoresTheRulesValue() {
+        using var fixture = Fixtures.FreshServer(Fixtures.BuildDocument() with {
+            StateRaw = new WorldStateSection(World: [StateFixtures.IntSlot("source", 0), StateFixtures.IntSlot("derived", 0)]),
+            Rules = [
+                new WorldRule(
+                    Name: CellName.Parse(candidate: "derive"),
+                    Gate: new ActionPredicate.CompareState(State: "source", Comparison: ExpressionOp.Equal, Value: 1m),
+                    Effects: [new ActionEffect.SetState(State: "derived", Value: 7m), new ActionEffect.SetState(State: "source", Value: 2m)]
+                ),
+            ],
+        });
+        var verdicts = new List<WorldEditEcho>();
+
+        fixture.Server.EchoTap = echo => { if (echo.Kind == WorldEditEchoKind.Mutation) { verdicts.Add(echo); } };
+        fixture.Server.EnqueueMutation(Set(Principal.Console, "source", 1));
+        for (var step = 0; (step < 10); step++) { fixture.Step(); }
+        Assert.Equal(CellValue.Int(value: 7), Read(fixture, "derived"));
+        fixture.Server.EnqueueMutation(Set(Principal.Console, "derived", 3));
+        for (var step = 0; (step < 5); step++) { fixture.Step(); }
+        Assert.Equal(CellValue.Int(value: 3), Read(fixture, "derived"));
+        fixture.Server.EnqueueUndo(count: 1, principal: Principal.Console);
+        fixture.Step();
+        Assert.False(verdicts[^1].Rejected, verdicts[^1].Message);
+        Assert.True(Read(fixture, "derived") == CellValue.Int(value: 7), $"derived reads {Read(fixture, "derived")} after: {verdicts[^1].Message}");
+    }
+    // The same for a rule that fired on a moment no load brings back: a seat pressing forward. The replayed document never
+    // held the rule's value, and its gate no longer holds, so an undo must restore the value the row held, not re-derive.
+    [Fact]
+    public void AnUndoOfAnOverwriteOfARowARuleWroteOnAnInputRestoresTheRulesValue() {
+        var document = Fixtures.BuildDocument();
+        using var fixture = Fixtures.FreshServer(document with {
+            ChannelsRaw = [.. document.Channels, new WorldChannel(Name: "press", Shape: ChannelShape.Unipolar, Composition: true)],
+            StateRaw = new WorldStateSection(World: [StateFixtures.IntSlot("derived", 0)]),
+            Rules = [
+                new WorldRule(
+                    Name: CellName.Parse(candidate: "pressed"),
+                    Gate: new ActionPredicate.CompareState(State: $"{WorldRuleFacts.ChannelPrefix}1:press", Comparison: ExpressionOp.GreaterOrEqual, Value: 1m),
+                    Effects: [new ActionEffect.SetState(State: "derived", Value: 7m)]
+                ),
+            ],
+        });
+        var verdicts = new List<WorldEditEcho>();
+
+        fixture.Server.EchoTap = echo => { if (echo.Kind == WorldEditEchoKind.Mutation) { verdicts.Add(echo); } };
+        Assert.True(fixture.Server.ApplySession(request: new SessionRequest.Join(Principal: Seat, Slot: Seat.Index, IdentityName: null)).Accepted);
+
+        var body = fixture.Server.Body(index: Seat.Index)!;
+
+        Assert.True(body.Channels.TryGetOrdinal(name: "press", ordinal: out var press));
+        fixture.Step();
+        foreach (var value in (FixedQ4816[])[FixedQ4816.One, FixedQ4816.Zero]) {
+            fixture.Server.ApplyIntentSubmission(body: body, submission: Fixtures.Input(
+                server: fixture.Server,
+                tick: fixture.Server.Input.Interval.Tick,
+                body: Seat.Index,
+                image: default(PlayerIntent).WithChannel(ordinal: press, value: value),
+                actor: Seat
+            ));
+            for (var step = 0; (step < 3); step++) { fixture.Step(); }
+        }
+        Assert.Equal(CellValue.Int(value: 7), Read(fixture, "derived"));
+        fixture.Server.EnqueueMutation(Set(Principal.Console, "derived", 3));
+        for (var step = 0; (step < 3); step++) { fixture.Step(); }
+        Assert.Equal(CellValue.Int(value: 3), Read(fixture, "derived"));
+
+        fixture.Server.EnqueueUndo(count: 1, principal: Principal.Console);
+        fixture.Step();
+        Assert.False(verdicts[^1].Rejected, verdicts[^1].Message);
+        Assert.True(Read(fixture, "derived") == CellValue.Int(value: 7), $"derived reads {Read(fixture, "derived")} after: {verdicts[^1].Message}");
     }
     [Fact]
     public void AnUndoTakesBackOnlyItsPrincipalsEditAndARedoRestoresIt() {

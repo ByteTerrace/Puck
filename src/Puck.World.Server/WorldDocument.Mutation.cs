@@ -246,12 +246,12 @@ public sealed partial class WorldDocument {
     // Journals and echoes a mutation whose state transaction or staged install just committed, then finishes what the
     // install committed: nothing the hosts do at their finish can unwind the journal entry.
     private void RecordCommittedMutation(WorldMutation mutation, ulong tick, ulong engineTick, int connectionId, long correlationId,
-        CellName? evictedKey, DocumentStage? stage, bool derived, MutationDrawHistory? privateWords, Action? commitJournal) {
+        CellName? evictedKey, DocumentStage? stage, bool derived, MutationDrawHistory? privateWords, Action? commitJournal, WorldMutation? restore) {
         var entry = new WorldJournalEntry(
             EngineTick: engineTick,
             Mutation: mutation,
             Tick: tick
-        ) { DrawHistory = privateWords, Played = (derived || (connectionId == SubmissionEnvelope.ScopedReplayConnectionId)) };
+        ) { DrawHistory = privateWords, Played = (derived || (connectionId == SubmissionEnvelope.ScopedReplayConnectionId)), Restore = restore };
         AppendJournal(entry: entry);
         commitJournal?.Invoke();
         // Guest decisions belong to the checkpoint's tick, not the external-edit recovery tail.

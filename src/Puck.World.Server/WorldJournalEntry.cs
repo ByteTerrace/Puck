@@ -36,6 +36,10 @@ public readonly record struct WorldJournalEntry {
     private readonly Puck.Commands.Principal m_reloadAuthor;
 
     internal MutationDrawHistory? DrawHistory { get; init; }
+    // For an edit that set a state cell, the write that puts back what the cell held as it applied: an undone edit
+    // replays as it (WorldPersistence.ApplyUndo), so the cell returns to the value it held, a rule's runtime write
+    // included, which no replay of the document's edits holds. Null for any other edit, and for a vector cell.
+    internal WorldMutation? Restore { get; init; }
     internal byte[]? ReloadPatch { get; init; }
     internal WorldDrawPositions? ReloadDrawPositions { get; init; }
     /// <summary>Gets the mutation the entry carries, or <see langword="null"/> for a source edit.</summary>

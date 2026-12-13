@@ -38,19 +38,19 @@ public static partial class WorldAuthorityCheckpointCodec {
     private abstract partial record JournalWire {
         [WireRecord, WireTag(0)]
         public sealed partial record Edit([WireSent] ulong Tick, [WireSent] ulong EngineTick, [WireSent] bool Undone, [WireSent] WorldMutation Mutation, [WireSent] bool Played,
-            [WireSent] MutationDrawHistory? DrawHistory) : JournalWire;
+            [WireSent] MutationDrawHistory? DrawHistory, [WireSent] WorldMutation? Restore) : JournalWire;
         [WireRecord, WireTag(1)]
         public sealed partial record Reload([WireSent] ulong Tick, [WireSent] ulong EngineTick, [WireSent] bool Undone, [WireSent(Cap = MaxSectionBytes)] byte[] Patch,
             [WireSent] WorldDrawPositions? Positions, [WireSent] Principal Author) : JournalWire;
     }
     private static JournalWire ToWire(in WorldJournalEntry entry) => ((entry.ReloadPatch is { } patch)
         ? new JournalWire.Reload(Author: entry.Author, EngineTick: entry.EngineTick, Patch: patch, Positions: entry.ReloadDrawPositions, Tick: entry.Tick, Undone: entry.Undone)
-        : new JournalWire.Edit(DrawHistory: entry.DrawHistory, EngineTick: entry.EngineTick, Mutation: entry.Mutation, Played: entry.Played, Tick: entry.Tick, Undone: entry.Undone));
+        : new JournalWire.Edit(DrawHistory: entry.DrawHistory, EngineTick: entry.EngineTick, Mutation: entry.Mutation, Played: entry.Played, Restore: entry.Restore, Tick: entry.Tick, Undone: entry.Undone));
     internal static void WriteJournalEntry(WireWriter writer, WorldJournalEntry entry) => JournalWire.Write(writer: writer, value: ToWire(entry: in entry));
     internal static int JournalEntrySize(WorldJournalEntry entry) => JournalWire.Size(value: ToWire(entry: in entry));
     internal static WorldJournalEntry ReadJournalEntry(ref WireReader reader) => JournalWire.Read(reader: ref reader) switch {
         JournalWire.Reload reload => new WorldJournalEntry(tick: reload.Tick, engineTick: reload.EngineTick, reloadPatch: reload.Patch, positions: reload.Positions, author: reload.Author) { Undone = reload.Undone },
-        JournalWire.Edit edit => new WorldJournalEntry(Tick: edit.Tick, EngineTick: edit.EngineTick, Mutation: edit.Mutation) { DrawHistory = edit.DrawHistory, Played = edit.Played, Undone = edit.Undone },
+        JournalWire.Edit edit => new WorldJournalEntry(Tick: edit.Tick, EngineTick: edit.EngineTick, Mutation: edit.Mutation) { DrawHistory = edit.DrawHistory, Played = edit.Played, Restore = edit.Restore, Undone = edit.Undone },
         _ => default,
     };
     internal const int JournalEntryMinimumBytes = (1 + sizeof(ulong) + sizeof(ulong) + 1);
