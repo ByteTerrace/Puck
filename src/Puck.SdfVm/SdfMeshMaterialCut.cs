@@ -1,4 +1,5 @@
 using System.Numerics;
+using Puck.Abstractions.Jobs;
 using Puck.Abstractions.Memory;
 using Puck.Maths;
 using Puck.SignedDistance.Baking;
@@ -22,6 +23,10 @@ namespace Puck.SdfVm;
 /// The copies are one site: the site's material is sampled once, along the normal of the vertex the contour placed, and an
 /// edge between two sites is searched once, whichever copies its triangles name, so the faces either side of a crease cut
 /// a boundary at one point and leave no crack between them.</para>
+/// <para>The mesh's build has a resumable form (<see cref="BeginBuild"/>), work a bake stage on the job pool runs in bounded
+/// units (<see cref="IResumableWork"/>): it keeps its cursor and partial outputs between units and reads its budget between
+/// its phases and every stride of its loops' items, and its mesh is bit for bit that of the one-shot call
+/// (<see cref="Build"/>), which runs the same steps unbounded.</para>
 /// </summary>
 internal sealed class SdfMeshMaterialCut : IDisposable {
     /// <summary>The bisection rounds after the first: each halves the interval a boundary lies in along its edge.</summary>
@@ -38,6 +43,16 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
     // How far along an edge from a crease vertex, as a share of the edge, a boundary is taken to lie at the vertex
     // (Boundary): the two rounds next to it.
     private const float CreaseReach = 0.25f;
+    // The items a resumable operation runs between readings of its budget (WorkBudget.Spent): a mesh vertex or a
+    // triangle's split costs tens to hundreds of nanoseconds and a reading tens, so a stride stays a small share of a
+    // unit's bound and its reading a small share of the stride.
+    private const int ItemsPerCheck = 256;
+    // The quads the build meshes between readings of its budget: a cut quad costs microseconds, up to
+    // MaxTrianglesPerQuad triangles about the vertices it adds.
+    private const int QuadsPerCheck = 32;
+    // The elements the build copies into one of the mesh's planes between readings of its budget: tens of microseconds of
+    // memory traffic.
+    private const int CopyElements = (1 << 16);
 
     // The bilinear coordinates of a quad's quarter centres, in the order the quarter rule reads their materials: a quad's
     // corners (a, b, c, d) sit at (0, 0), (1, 0), (1, 1) and (0, 1).
@@ -221,240 +236,19 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
     /// <exception cref="InvalidOperationException">The mesh grows past <see cref="MaxTrianglesPerQuad"/> triangles or
     /// <see cref="MaxVerticesPerQuad"/> added vertices for each contour quad. The contour bounds the lists, so a cut that
     /// does not end fails its group by name instead of taking the process.</exception>
+    /// <exception cref="ArgumentException">The mesh is malformed (<see cref="SdfMesh"/>), as one of no triangle is.</exception>
     public SdfMesh? Build(RentedScope? products = null) {
-        var contour = m_contour;
+        using var building = BeginBuild(products: products);
 
-        if (contour.QuadCount == 0) { return null; }
+        while (!building.Advance(budget: WorkBudget.Unbounded)) { }
 
-        // The lists and tables are working storage the output arrays are copied from, native and released with the build.
-        using var scope = new RentedScope(allocator: m_scope.Allocator, owner: m_scope.Owner);
-        var positions = scope.RentList<Vector3>(capacity: (contour.VertexCount + m_edges.Length));
-        var sites = scope.RentList<int>(capacity: (contour.VertexCount + m_edges.Length));
-        using var addedSites = new SdfMeshWeld(capacity: m_edges.Length, allocator: m_scope.Allocator, owner: m_scope.Owner);
-        var normals = scope.RentList<Vector3>(capacity: (contour.VertexCount + m_edges.Length));
-        var indices = scope.RentList<uint>(capacity: (6 * contour.QuadCount));
-        var triangleMaterials = scope.RentList<uint>(capacity: (2 * contour.QuadCount));
-        var triangleLimit = (((long)MaxTrianglesPerQuad) * contour.QuadCount);
-        var vertexLimit = (contour.VertexCount + (((long)MaxVerticesPerQuad) * contour.QuadCount));
-
-        // Every growth of the lists passes here: the bound is the one door, so no stage can outgrow it.
-        void Within() {
-            if ((positions.Length > vertexLimit) || ((indices.Length / 3L) > triangleLimit)) {
-                throw new InvalidOperationException(message: $"the material cut of {contour.QuadCount} quads passed its bound of {triangleLimit} triangles and {vertexLimit} vertices (holding {(indices.Length / 3)} and {positions.Length})");
-            }
-        }
-        uint Add(Vector3 point, Vector3 normal) {
-            var length = normal.Length();
-
-            var vertex = positions.Length;
-            sites.Add(vertex < m_site.Length ? m_site[vertex] :
-                m_siteAt.TryFind(point, out var original) ? original : addedSites.Site(point, vertex));
-            positions.Add(item: point);
-            normals.Add(item: ((length > 0f) ? (normal / length) : normal));
-            Within();
-
-            return ((uint)(positions.Length - 1));
-        }
-        // A triangle, dropping one with no area, as a contour's triangle (its last two vertices one) has.
-        void Triangle(uint a, uint b, uint c, int material) {
-            if (Vector3.Cross(vector1: (positions[((int)b)] - positions[((int)a)]), vector2: (positions[((int)c)] - positions[((int)a)])).LengthSquared() <= 0f) { return; }
-            indices.Add(item: a); indices.Add(item: b); indices.Add(item: c);
-            triangleMaterials.Add(item: ((uint)Math.Max(val1: 0, val2: material)));
-            Within();
-        }
-        void Quad(uint a, uint b, uint c, uint d, int material) {
-            Triangle(a: a, b: b, c: c, material: material);
-            Triangle(a: a, b: c, c: d, material: material);
-        }
-        float Area(uint a, uint b, uint c) => Vector3.Cross(vector1: (positions[((int)b)] - positions[((int)a)]), vector2: (positions[((int)c)] - positions[((int)a)])).LengthSquared();
-        // A piece's quad, split along the diagonal whose thinner triangle is the fuller: a boundary point at a corner's own
-        // vertex puts the next boundary point on the other diagonal, where the first split's second triangle would be a
-        // line held twice over the same segment.
-        void Piece(uint a, uint b, uint c, uint d, int material) {
-            if (MathF.Min(x: Area(a: a, b: b, c: c), y: Area(a: a, b: c, c: d)) >= MathF.Min(x: Area(a: a, b: b, c: d), y: Area(a: b, b: c, c: d))) {
-                Quad(a: a, b: b, c: c, d: d, material: material);
-            } else {
-                Triangle(a: a, b: b, c: d, material: material);
-                Triangle(a: b, b: c, c: d, material: material);
-            }
-        }
-
-        for (var vertex = 0; (vertex < contour.VertexCount); vertex++) {
-            _ = Add(normal: Normal(vertex: vertex), point: Position(vertex: vertex));
-        }
-
-        // Each searched edge's boundary point, between the last interval's ends, as a vertex for the pieces it bounds, its
-        // normal blended between the vertices of the triangle that names it. Where those two normals turn apart past the
-        // turn the contour split its creases at (SdfContour.CreaseCosine) the boundary runs along a crease (a raised
-        // plate's foot, a bezel's rim), and each piece takes its own end's normal there: a normal blended across the
-        // crease shades the piece on the face as a spike of the face beyond it. Every vertex of one edge lies at its one point. An interval still touching an end after every round puts the
-        // boundary at that end's vertex: a piece a thirty-second of an edge wide is a sliver whose facing is rounding noise,
-        // and the triangle that would hold it has no area and is dropped on both sides of its edges.
-        // Keyed by the vertex pair (which fixes the searched edge) and the side a crease gives its own piece: none, the
-        // lower vertex's or the higher's, two bits below the pair.
-        var boundary = scope.LongMap<uint>();
-
-        // The boundary vertex of the edge between `a` and `b` for the piece on `a`'s side.
-        uint On(int a, int b) {
-            var edge = (m_edgeOf.TryGetValue(key: EdgeKey(key: Key(a: m_site[a], b: m_site[b])), value: out var found) ? found : throw new KeyNotFoundException());
-            var middle = Boundary(edge: edge);
-
-            var (aNormal, bNormal) = (Vector3.Normalize(value: Normal(vertex: a)), Vector3.Normalize(value: Normal(vertex: b)));
-            var creased = (Vector3.Dot(vector1: aNormal, vector2: bNormal) < SdfContour.CreaseCosine);
-            var (low, high) = Key(a: a, b: b);
-            var key = ((((long)low) << 33) | (((long)high) << 2) | (creased ? ((a == low) ? 1L : 2L) : 0L));
-
-            if (!boundary.TryGetValue(key: key, value: out var vertex)) {
-                var fromA = ((m_site[a] == m_edges[edge].Low) ? middle : (1f - middle));
-
-                vertex = Add(normal: (creased ? aNormal : Vector3.Lerp(value1: Normal(vertex: a), value2: Normal(vertex: b), amount: fromA)), point: Along(edge: edge, t: middle).Position);
-                boundary.Add(key: key, value: vertex);
-            }
-
-            return vertex;
-        }
-
-        // A quartered quad's edge middles, one vertex per pair of corner vertices, and the site pairs of the edges they
-        // split: the triangle across such an edge takes the middle too (the pass after the quads), so the quartering
-        // leaves no T-junction, which the audit and the preview would count as an open edge. The position is the midpoint
-        // of the sites in site order, so a copy made for a crease's other side lands at the same bits and welds to it; the
-        // normal is the pair's own, so the copy shades its own face. Two sites a rounding step apart have no point
-        // between them: their middle is one of them, the edge has nothing to split at, and it is not a quartered edge
-        // (the split of a triangle across it would hold that edge again, without end).
-        var middles = scope.LongMap<uint>();
-        var quartered = scope.LongMap<byte>();
-
-        uint Middle(uint a, uint b) {
-            var key = ((a < b) ? ((((long)a) << 32) | b) : ((((long)b) << 32) | a));
-
-            if (!middles.TryGetValue(key: key, value: out var vertex)) {
-                var endpoints = Key(sites[(int)a], sites[(int)b]);
-                var (low, high) = (Position(vertex: endpoints.Low), Position(vertex: endpoints.High));
-                var point = Vector3.Lerp(value1: low, value2: high, amount: 0.5f);
-
-                vertex = Add(normal: (normals[(int)a] + normals[(int)b]), point: point);
-                middles.Add(key: key, value: vertex);
-                if ((point != low) && (point != high)) { _ = quartered.TryAdd(key: EdgeKey(key: endpoints), value: 0); }
-            }
-
-            return vertex;
-        }
-
-        Span<int> triangle = stackalloc int[3];
-
-        for (var quad = 0; (quad < contour.QuadCount); quad++) {
-            var corners = contour.Quads.Span.Slice(length: 4, start: (4 * quad));
-
-            if (Mixed(quad: quad)) {
-                for (var half = 0; (half < Halves(quad: quad)); half++) {
-                    Half(half: half, quad: quad, triangle: triangle);
-
-                    var (v0, v1, v2) = (triangle[0], triangle[1], triangle[2]);
-                    var (m0, m1, m2) = (m_vertices[v0], m_vertices[v1], m_vertices[v2]);
-
-                    if ((m0 == m1) && (m1 == m2)) {
-                        Triangle(a: ((uint)v0), b: ((uint)v1), c: ((uint)v2), material: m0);
-                    } else if ((m0 != m1) && (m1 != m2) && (m2 != m0)) {
-                        // Three materials: a quad of each about the point between the three edges' boundary points.
-                        var (cut01, cut12, cut20) = (On(a: v0, b: v1), On(a: v1, b: v2), On(a: v2, b: v0));
-                        var (aSite, bSite, cSite) = (m_site[v0], m_site[v1], m_site[v2]);
-                        var (abSite, bcSite, caSite) = (sites[(int)cut01], sites[(int)cut12], sites[(int)cut20]);
-
-                        // If the two cuts from one corner snap to the other corners, that corner owns the whole
-                        // interior. Split only at the cut its opposite side shares with the next triangle.
-                        if ((bcSite == bSite) && (caSite == aSite)) {
-                            Quad(a: (uint)v2, b: (uint)v0, c: cut01, d: (uint)v1, material: m2);
-                            continue;
-                        }
-                        if ((caSite == cSite) && (abSite == bSite)) {
-                            Quad(a: (uint)v0, b: (uint)v1, c: cut12, d: (uint)v2, material: m0);
-                            continue;
-                        }
-                        if ((abSite == aSite) && (bcSite == cSite)) {
-                            Quad(a: (uint)v1, b: (uint)v2, c: cut20, d: (uint)v0, material: m1);
-                            continue;
-                        }
-                        var centre = Add(
-                            normal: ((normals[(int)cut01] + normals[(int)cut12]) + normals[(int)cut20]),
-                            point: (((positions[(int)cut01] + positions[(int)cut12]) + positions[(int)cut20]) / 3f)
-                        );
-
-                        Piece(a: ((uint)v0), b: cut01, c: centre, d: On(a: v0, b: v2), material: m0);
-                        Piece(a: ((uint)v1), b: cut12, c: centre, d: On(a: v1, b: v0), material: m1);
-                        Piece(a: ((uint)v2), b: cut20, c: centre, d: On(a: v2, b: v1), material: m2);
-                    } else {
-                        // Two materials: the corner on its own is cut off by the line between its edges' boundary points.
-                        var (odd, s1, s2) = ((m1 == m2) ? (v0, v1, v2) : ((m0 == m2) ? (v1, v2, v0) : (v2, v0, v1)));
-                        Triangle(a: ((uint)odd), b: On(a: odd, b: s1), c: On(a: odd, b: s2), material: m_vertices[odd]);
-                        Piece(a: On(a: s1, b: odd), b: ((uint)s1), c: ((uint)s2), d: On(a: s2, b: odd), material: m_vertices[s1]);
-                    }
-                }
-
-                continue;
-            }
-
-            var quarter = m_quarters.AsSpan(length: 4, start: (4 * quad));
-
-            if ((quarter[0] == quarter[1]) && (quarter[0] == quarter[2]) && (quarter[0] == quarter[3])) {
-                Quad(a: ((uint)corners[0]), b: ((uint)corners[1]), c: ((uint)corners[2]), d: ((uint)corners[3]), material: quarter[0]);
-                continue;
-            }
-
-            var (p0, p1, p2, p3) = (Position(vertex: corners[0]), Position(vertex: corners[1]), Position(vertex: corners[2]), Position(vertex: corners[3]));
-            var (n0, n1, n2, n3) = (Normal(vertex: corners[0]), Normal(vertex: corners[1]), Normal(vertex: corners[2]), Normal(vertex: corners[3]));
-
-            uint At(Vector2 at) => Add(normal: Bilinear(a: n0, at: at, b: n1, c: n2, d: n3), point: Bilinear(a: p0, at: at, b: p1, c: p2, d: p3));
-
-            var ab = Middle(a: (uint)corners[0], b: (uint)corners[1]);
-            var bc = Middle(a: (uint)corners[1], b: (uint)corners[2]);
-            var cd = Middle(a: (uint)corners[2], b: (uint)corners[3]);
-            var da = Middle(a: (uint)corners[3], b: (uint)corners[0]);
-            var center = At(at: new Vector2(x: 0.5f, y: 0.5f));
-
-            Quad(a: ((uint)corners[0]), b: ab, c: center, d: da, material: quarter[0]);
-            Quad(a: ab, b: ((uint)corners[1]), c: bc, d: center, material: quarter[1]);
-            Quad(a: center, b: bc, c: ((uint)corners[2]), d: cd, material: quarter[2]);
-            Quad(a: da, b: center, c: cd, d: ((uint)corners[3]), material: quarter[3]);
-        }
-
-        // Every triangle holding a quartered edge whole splits at the edge's middle, and its halves go back on the stack,
-        // since a triangle can hold two such edges. An end is found by its position, not its index: a boundary point that
-        // lands on an end of its edge is a vertex of its own at that site. A quarter's own triangles hold no such edge:
-        // each of their edges ends at a middle or the centre.
-        if (quartered.Count > 0) {
-            var pending = scope.RentList<int>(capacity: (indices.Length / 3));
-
-            for (var at = ((indices.Length / 3) - 1); (at >= 0); at--) { pending.Add(item: at); }
-            while (pending.Length > 0) {
-                var at = pending[(pending.Length - 1)];
-
-                pending.Resize(length: (pending.Length - 1), clear: false);
-                for (var side = 0; (side < 3); side++) {
-                    var (u, v) = (indices[((3 * at) + side)], indices[((3 * at) + ((side + 1) % 3))]);
-
-                    if (!quartered.TryGetValue(key: EdgeKey(key: Key(sites[(int)u], sites[(int)v])), value: out _)) {
-                        continue;
-                    }
-
-                    var w = indices[((3 * at) + ((side + 2) % 3))];
-                    var middle = Middle(a: u, b: v);
-
-                    indices[(3 * at)] = u;
-                    indices[((3 * at) + 1)] = middle;
-                    indices[((3 * at) + 2)] = w;
-                    indices.Add(item: middle); indices.Add(item: v); indices.Add(item: w);
-                    triangleMaterials.Add(item: triangleMaterials[at]);
-                    Within();
-                    pending.Add(item: at);
-                    pending.Add(item: ((indices.Length / 3) - 1));
-
-                    break;
-                }
-            }
-        }
-
-        return new SdfMesh(indices: RentedScope.Copy<uint>(products, indices.GetSpan()), normals: RentedScope.Copy<Vector3>(products, normals.GetSpan()), positions: RentedScope.Copy<Vector3>(products, positions.GetSpan()), triangleMaterials: RentedScope.Copy<uint>(products, triangleMaterials.GetSpan())) { Products = products, BakedSites = RentedScope.Copy<int>(products, sites.GetSpan()) };
+        return building.Take();
     }
+    /// <summary>Starts building the mesh once every round is answered (<see cref="Build"/>) as resumable work.</summary>
+    /// <param name="products">The transient planes' owner, or null for managed planes, as <see cref="Build"/> takes it.</param>
+    /// <returns>The build, which the caller advances until it ends, takes the mesh from (<see cref="Building.Take"/>) and
+    /// disposes.</returns>
+    public Building BeginBuild(RentedScope? products = null) => new(cut: this, products: products);
 
     // Where a searched edge's boundary lies, as a fraction of the way from its lower site: an interval still touching an
     // end after every round lies at that end, and so does one within CreaseReach of an end whose site lies on a crease
@@ -513,5 +307,466 @@ internal sealed class SdfMeshMaterialCut : IDisposable {
         var length = normal.Length();
 
         return new Vector4(value: (position + ((length > 0f) ? (normal * (Lift / length)) : Vector3.Zero)), w: 1f);
+    }
+
+    /// <summary>
+    /// The build of a cut's mesh (<see cref="BeginBuild"/>) as resumable work, in phases: the contour's vertices, each quad
+    /// by the quarter rule or cut along its boundary, the split of every triangle that holds a quartered edge whole, the
+    /// copy of the lists into the mesh's planes, and the mesh, whose constructor checks the planes whole in one step. Each
+    /// phase keeps a cursor over its items and reads its budget every stride of them, and the build reads it between
+    /// phases. The lists and tables are native working storage charged to the cut's owner, released once the mesh is made,
+    /// the build fails, or it is disposed; the mesh's planes are the products' (managed without products), which the build
+    /// never releases, so disposal after <see cref="Take"/> leaves the mesh whole, and a build dropped in its copy leaves
+    /// the planes it made to the products. The build reads the cut's answered rounds and changes nothing of the cut's, so
+    /// the cut must stay undisposed, and run no other operation, until the build ends.
+    /// </summary>
+    public sealed class Building : IResumableWork, IDisposable {
+        // The mesh's planes the copy makes, in the order the mesh names them: indices, normals, positions, triangle
+        // materials, sites.
+        private const int Planes = 5;
+
+        private readonly SdfMeshMaterialCut m_cut;
+        private readonly RentedScope? m_products;
+        // The lists and tables are working storage the mesh's planes are copied from, native and released with the build.
+        private readonly RentedScope m_scope;
+        private readonly OwnedBuffer<Vector3> m_positions;
+        private readonly OwnedBuffer<int> m_sites;
+        // The site of each vertex the cut adds at a place no contour vertex stands.
+        private readonly SdfMeshWeld m_addedSites;
+        private readonly OwnedBuffer<Vector3> m_normals;
+        private readonly OwnedBuffer<uint> m_indices;
+        private readonly OwnedBuffer<uint> m_triangleMaterials;
+        // Each searched edge's boundary point, between the last interval's ends, as a vertex for the pieces it bounds, its
+        // normal blended between the vertices of the triangle that names it. Where those two normals turn apart past the
+        // turn the contour split its creases at (SdfContour.CreaseCosine) the boundary runs along a crease (a raised
+        // plate's foot, a bezel's rim), and each piece takes its own end's normal there: a normal blended across the
+        // crease shades the piece on the face as a spike of the face beyond it. Every vertex of one edge lies at its one
+        // point. An interval still touching an end after every round puts the boundary at that end's vertex: a piece a
+        // thirty-second of an edge wide is a sliver whose facing is rounding noise, and the triangle that would hold it has
+        // no area and is dropped on both sides of its edges. Keyed by the vertex pair (which fixes the searched edge) and
+        // the side a crease gives its own piece: none, the lower vertex's or the higher's, two bits below the pair.
+        private readonly OwnedLongMap<uint> m_boundary;
+        // A quartered quad's edge middles, one vertex per pair of corner vertices, and the site pairs of the edges they
+        // split: the triangle across such an edge takes the middle too (Splits), so the quartering leaves no T-junction,
+        // which the audit and the preview would count as an open edge. The position is the midpoint of the sites in site
+        // order, so a copy made for a crease's other side lands at the same bits and welds to it; the normal is the pair's
+        // own, so the copy shades its own face. Two sites a rounding step apart have no point between them: their middle
+        // is one of them, the edge has nothing to split at, and it is not a quartered edge (the split of a triangle across
+        // it would hold that edge again, without end).
+        private readonly OwnedLongMap<uint> m_middles;
+        private readonly OwnedLongMap<byte> m_quartered;
+        // The triangles the split pass holds to look at, the last on top.
+        private readonly OwnedBuffer<int> m_pending;
+        private readonly long m_triangleLimit;
+        private readonly long m_vertexLimit;
+
+        private Phase m_phase;
+        // The next item of the phase's loop: a vertex, a quad, a triangle the quads meshed, or an element of the plane the
+        // copy stands in.
+        private int m_next;
+        // The triangles the quads meshed, which the split pass walks.
+        private int m_meshed;
+        // The plane the copy stands in, and the planes it has made.
+        private int m_plane;
+        private Memory<uint> m_indexPlane;
+        private Memory<Vector3> m_normalPlane;
+        private Memory<Vector3> m_positionPlane;
+        private Memory<uint> m_materialPlane;
+        private Memory<int> m_sitePlane;
+        private SdfMesh? m_mesh;
+
+        // The phases in order; a build past them has ended, its mesh taken or not, and one failed or disposed unfinished
+        // runs no more.
+        private enum Phase {
+            Vertices,
+            Quads,
+            Splits,
+            Copy,
+            Mesh,
+            Ended,
+            Taken,
+            Failed,
+        }
+
+        internal Building(SdfMeshMaterialCut cut, RentedScope? products) {
+            var contour = cut.m_contour;
+            var edges = cut.m_edges.Length;
+
+            m_cut = cut;
+            m_products = products;
+            m_triangleLimit = (((long)MaxTrianglesPerQuad) * contour.QuadCount);
+            m_vertexLimit = (contour.VertexCount + (((long)MaxVerticesPerQuad) * contour.QuadCount));
+            m_scope = new RentedScope(allocator: cut.m_scope.Allocator, owner: cut.m_scope.Owner);
+            try {
+                m_positions = m_scope.RentList<Vector3>(capacity: (contour.VertexCount + edges));
+                m_sites = m_scope.RentList<int>(capacity: (contour.VertexCount + edges));
+                m_addedSites = new SdfMeshWeld(capacity: edges, allocator: cut.m_scope.Allocator, owner: cut.m_scope.Owner);
+                m_normals = m_scope.RentList<Vector3>(capacity: (contour.VertexCount + edges));
+                m_indices = m_scope.RentList<uint>(capacity: (6 * contour.QuadCount));
+                m_triangleMaterials = m_scope.RentList<uint>(capacity: (2 * contour.QuadCount));
+                m_boundary = m_scope.LongMap<uint>();
+                m_middles = m_scope.LongMap<uint>();
+                m_quartered = m_scope.LongMap<byte>();
+                m_pending = m_scope.RentList<int>();
+            } catch {
+                Release();
+                throw;
+            }
+            // A contour with no quad meshes to no mesh.
+            if (contour.QuadCount == 0) { End(mesh: null); }
+        }
+
+        /// <inheritdoc/>
+        /// <exception cref="InvalidOperationException">The mesh grows past its bound (<see cref="Build"/>), or the build
+        /// failed or was disposed before it ended.</exception>
+        /// <exception cref="ArgumentException">The mesh is malformed (<see cref="SdfMesh"/>), as one of no triangle is.</exception>
+        public bool Advance(WorkBudget budget) {
+            if (m_phase == Phase.Failed) { throw new InvalidOperationException(message: "the material cut's build failed or was disposed before it ended"); }
+
+            var worked = false;
+
+            try {
+                while (m_phase < Phase.Ended) {
+                    // A resume point between phases, once the call has done some work.
+                    if ((worked && budget.Spent) || !Step(budget: budget, worked: ref worked)) { return false; }
+                }
+            } catch {
+                Fail();
+                throw;
+            }
+
+            return true;
+        }
+        /// <summary>Takes the mesh once <see cref="Advance"/> has answered that the build ended.</summary>
+        /// <returns>The mesh, in the frame the contour is in, its planes the products' (managed without products);
+        /// <see langword="null"/> for a contour with no quad.</returns>
+        /// <exception cref="InvalidOperationException">The build has not ended, or its mesh was taken.</exception>
+        public SdfMesh? Take() {
+            if (m_phase != Phase.Ended) { throw new InvalidOperationException(message: "the material cut's build holds no mesh to take: it has not ended, or its mesh was taken"); }
+
+            var mesh = m_mesh;
+
+            (m_mesh, m_phase) = (null, Phase.Taken);
+
+            return mesh;
+        }
+        /// <summary>Releases the build's working storage, ending a build that has not ended; the mesh's planes, taken or
+        /// not, and those a build dropped in its copy made, are the products', which it never releases.</summary>
+        public void Dispose() {
+            if (m_phase < Phase.Ended) { m_phase = Phase.Failed; }
+            Release();
+        }
+
+        // Runs the phase the build stands in until it ends, moving the build to the next, or until the budget is spent at
+        // one of its resume points; returns whether the phase ended.
+        private bool Step(WorkBudget budget, ref bool worked) {
+            switch (m_phase) {
+                case Phase.Vertices:
+                    if (!Vertices(budget: budget, worked: ref worked)) { return false; }
+                    (m_phase, m_next) = (Phase.Quads, 0);
+                    return true;
+                case Phase.Quads:
+                    if (!Quads(budget: budget, worked: ref worked)) { return false; }
+                    // Only a quartered edge leaves a triangle to split.
+                    (m_phase, m_next, m_meshed) = (((m_quartered.Count > 0) ? Phase.Splits : Phase.Copy), 0, (m_indices.Length / 3));
+                    return true;
+                case Phase.Splits:
+                    if (!Splits(budget: budget, worked: ref worked)) { return false; }
+                    (m_phase, m_next) = (Phase.Copy, 0);
+                    return true;
+                case Phase.Copy:
+                    if (!Copy(budget: budget, worked: ref worked)) { return false; }
+                    m_phase = Phase.Mesh;
+                    return true;
+                default:
+                    End(mesh: new SdfMesh(indices: m_indexPlane, normals: m_normalPlane, positions: m_positionPlane, triangleMaterials: m_materialPlane) { Products = m_products, BakedSites = m_sitePlane });
+                    worked = true;
+                    return true;
+            }
+        }
+        // Adds the contour's vertices, from the cursor on, as the mesh's first vertices.
+        private bool Vertices(WorkBudget budget, ref bool worked) {
+            var cut = m_cut;
+            var count = cut.m_contour.VertexCount;
+            var vertex = m_next;
+
+            while (vertex < count) {
+                var end = Math.Min(val1: count, val2: (vertex + ItemsPerCheck));
+
+                for (; (vertex < end); vertex++) {
+                    _ = Add(normal: cut.Normal(vertex: vertex), point: cut.Position(vertex: vertex));
+                }
+                m_next = vertex;
+                worked = true;
+                if ((vertex < count) && budget.Spent) { return false; }
+            }
+
+            return true;
+        }
+        // Meshes the quads, from the cursor on.
+        private bool Quads(WorkBudget budget, ref bool worked) {
+            var count = m_cut.m_contour.QuadCount;
+            var quad = m_next;
+
+            Span<int> triangle = stackalloc int[3];
+
+            while (quad < count) {
+                var end = Math.Min(val1: count, val2: (quad + QuadsPerCheck));
+
+                for (; (quad < end); quad++) { MeshQuad(quad: quad, triangle: triangle); }
+                m_next = quad;
+                worked = true;
+                if ((quad < count) && budget.Spent) { return false; }
+            }
+
+            return true;
+        }
+        // Meshes a quad: cut along its boundary where its vertices disagree, else by the quarter rule.
+        private void MeshQuad(int quad, Span<int> triangle) {
+            var cut = m_cut;
+            var corners = cut.m_contour.Quads.Span.Slice(length: 4, start: (4 * quad));
+
+            if (cut.Mixed(quad: quad)) {
+                for (var half = 0; (half < cut.Halves(quad: quad)); half++) {
+                    cut.Half(half: half, quad: quad, triangle: triangle);
+
+                    var (v0, v1, v2) = (triangle[0], triangle[1], triangle[2]);
+                    var (m0, m1, m2) = (cut.m_vertices[v0], cut.m_vertices[v1], cut.m_vertices[v2]);
+
+                    if ((m0 == m1) && (m1 == m2)) {
+                        Triangle(a: ((uint)v0), b: ((uint)v1), c: ((uint)v2), material: m0);
+                    } else if ((m0 != m1) && (m1 != m2) && (m2 != m0)) {
+                        // Three materials: a quad of each about the point between the three edges' boundary points.
+                        var (cut01, cut12, cut20) = (On(a: v0, b: v1), On(a: v1, b: v2), On(a: v2, b: v0));
+                        var (aSite, bSite, cSite) = (cut.m_site[v0], cut.m_site[v1], cut.m_site[v2]);
+                        var (abSite, bcSite, caSite) = (m_sites[(int)cut01], m_sites[(int)cut12], m_sites[(int)cut20]);
+
+                        // If the two cuts from one corner snap to the other corners, that corner owns the whole
+                        // interior. Split only at the cut its opposite side shares with the next triangle.
+                        if ((bcSite == bSite) && (caSite == aSite)) {
+                            Quad(a: (uint)v2, b: (uint)v0, c: cut01, d: (uint)v1, material: m2);
+                            continue;
+                        }
+                        if ((caSite == cSite) && (abSite == bSite)) {
+                            Quad(a: (uint)v0, b: (uint)v1, c: cut12, d: (uint)v2, material: m0);
+                            continue;
+                        }
+                        if ((abSite == aSite) && (bcSite == cSite)) {
+                            Quad(a: (uint)v1, b: (uint)v2, c: cut20, d: (uint)v0, material: m1);
+                            continue;
+                        }
+                        var centre = Add(
+                            normal: ((m_normals[(int)cut01] + m_normals[(int)cut12]) + m_normals[(int)cut20]),
+                            point: (((m_positions[(int)cut01] + m_positions[(int)cut12]) + m_positions[(int)cut20]) / 3f)
+                        );
+
+                        Piece(a: ((uint)v0), b: cut01, c: centre, d: On(a: v0, b: v2), material: m0);
+                        Piece(a: ((uint)v1), b: cut12, c: centre, d: On(a: v1, b: v0), material: m1);
+                        Piece(a: ((uint)v2), b: cut20, c: centre, d: On(a: v2, b: v1), material: m2);
+                    } else {
+                        // Two materials: the corner on its own is cut off by the line between its edges' boundary points.
+                        var (odd, s1, s2) = ((m1 == m2) ? (v0, v1, v2) : ((m0 == m2) ? (v1, v2, v0) : (v2, v0, v1)));
+                        Triangle(a: ((uint)odd), b: On(a: odd, b: s1), c: On(a: odd, b: s2), material: cut.m_vertices[odd]);
+                        Piece(a: On(a: s1, b: odd), b: ((uint)s1), c: ((uint)s2), d: On(a: s2, b: odd), material: cut.m_vertices[s1]);
+                    }
+                }
+
+                return;
+            }
+
+            var quarter = cut.m_quarters.AsSpan(length: 4, start: (4 * quad));
+
+            if ((quarter[0] == quarter[1]) && (quarter[0] == quarter[2]) && (quarter[0] == quarter[3])) {
+                Quad(a: ((uint)corners[0]), b: ((uint)corners[1]), c: ((uint)corners[2]), d: ((uint)corners[3]), material: quarter[0]);
+                return;
+            }
+
+            var (p0, p1, p2, p3) = (cut.Position(vertex: corners[0]), cut.Position(vertex: corners[1]), cut.Position(vertex: corners[2]), cut.Position(vertex: corners[3]));
+            var (n0, n1, n2, n3) = (cut.Normal(vertex: corners[0]), cut.Normal(vertex: corners[1]), cut.Normal(vertex: corners[2]), cut.Normal(vertex: corners[3]));
+            var at = new Vector2(x: 0.5f, y: 0.5f);
+
+            var ab = Middle(a: (uint)corners[0], b: (uint)corners[1]);
+            var bc = Middle(a: (uint)corners[1], b: (uint)corners[2]);
+            var cd = Middle(a: (uint)corners[2], b: (uint)corners[3]);
+            var da = Middle(a: (uint)corners[3], b: (uint)corners[0]);
+            var center = Add(normal: Bilinear(a: n0, at: at, b: n1, c: n2, d: n3), point: Bilinear(a: p0, at: at, b: p1, c: p2, d: p3));
+
+            Quad(a: ((uint)corners[0]), b: ab, c: center, d: da, material: quarter[0]);
+            Quad(a: ab, b: ((uint)corners[1]), c: bc, d: center, material: quarter[1]);
+            Quad(a: center, b: bc, c: ((uint)corners[2]), d: cd, material: quarter[2]);
+            Quad(a: da, b: center, c: cd, d: ((uint)corners[3]), material: quarter[3]);
+        }
+        // Splits every triangle holding a quartered edge whole at the edge's middle, and its halves go back on the stack,
+        // since a triangle can hold two such edges. An end is found by its position, not its index: a boundary point that
+        // lands on an end of its edge is a vertex of its own at that site. A quarter's own triangles hold no such edge:
+        // each of their edges ends at a middle or the centre. The triangles the quads meshed go on the stack one at a time
+        // from the cursor on, each once the halves of the one before are done: the order a stack of them all, the first on
+        // top, takes them in.
+        private bool Splits(WorkBudget budget, ref bool worked) {
+            var (indices, sites, pending) = (m_indices, m_sites, m_pending);
+            var steps = 0;
+
+            while (true) {
+                if (pending.Length == 0) {
+                    if (m_next >= m_meshed) { return true; }
+                    pending.Add(item: m_next++);
+                }
+
+                var at = pending[(pending.Length - 1)];
+
+                pending.Resize(length: (pending.Length - 1), clear: false);
+                for (var side = 0; (side < 3); side++) {
+                    var (u, v) = (indices[((3 * at) + side)], indices[((3 * at) + ((side + 1) % 3))]);
+
+                    if (!m_quartered.TryGetValue(key: EdgeKey(key: Key(a: sites[(int)u], b: sites[(int)v])), value: out _)) {
+                        continue;
+                    }
+
+                    var w = indices[((3 * at) + ((side + 2) % 3))];
+                    var middle = Middle(a: u, b: v);
+
+                    indices[(3 * at)] = u;
+                    indices[((3 * at) + 1)] = middle;
+                    indices[((3 * at) + 2)] = w;
+                    indices.Add(item: middle); indices.Add(item: v); indices.Add(item: w);
+                    m_triangleMaterials.Add(item: m_triangleMaterials[at]);
+                    Within();
+                    pending.Add(item: at);
+                    pending.Add(item: ((indices.Length / 3) - 1));
+
+                    break;
+                }
+                worked = true;
+                if (((++steps % ItemsPerCheck) == 0) && budget.Spent) { return false; }
+            }
+        }
+        // Copies the lists into the mesh's planes, from the cursor on, a run of elements at a time.
+        private bool Copy(WorkBudget budget, ref bool worked) {
+            while (m_plane < Planes) {
+                var whole = m_plane switch {
+                    0 => CopyRun(plane: ref m_indexPlane, source: m_indices),
+                    1 => CopyRun(plane: ref m_normalPlane, source: m_normals),
+                    2 => CopyRun(plane: ref m_positionPlane, source: m_positions),
+                    3 => CopyRun(plane: ref m_materialPlane, source: m_triangleMaterials),
+                    _ => CopyRun(plane: ref m_sitePlane, source: m_sites),
+                };
+
+                worked = true;
+                if (whole) { (m_plane, m_next) = ((m_plane + 1), 0); }
+                if ((m_plane < Planes) && budget.Spent) { return false; }
+            }
+
+            return true;
+        }
+        // Copies the next run of a list into its plane, which the plane's first run makes in the products (a managed array
+        // without them), its elements unspecified, since the runs write every one; returns whether the plane is whole.
+        private bool CopyRun<T>(OwnedBuffer<T> source, ref Memory<T> plane) where T : unmanaged {
+            if (m_next == 0) {
+                plane = ((source.Length == 0) ? Memory<T>.Empty : ((m_products is null) ? GC.AllocateUninitializedArray<T>(length: source.Length) : m_products.Buffer<T>(length: source.Length, clear: false).Memory));
+            }
+
+            var count = Math.Min(val1: CopyElements, val2: (source.Length - m_next));
+
+            source.AsSpan(start: m_next, length: count).CopyTo(destination: plane.Span[m_next..]);
+            m_next += count;
+
+            return (m_next == source.Length);
+        }
+        // Ends the build with its mesh, releasing the working storage its planes were copied from.
+        private void End(SdfMesh? mesh) {
+            (m_mesh, m_phase) = (mesh, Phase.Ended);
+            (m_indexPlane, m_normalPlane, m_positionPlane, m_materialPlane, m_sitePlane) = (default, default, default, default, default);
+            Release();
+        }
+        private void Fail() {
+            m_phase = Phase.Failed;
+            Release();
+        }
+        // Releases the working storage; the mesh's planes are the products'.
+        private void Release() {
+            m_addedSites?.Dispose();
+            m_scope.Dispose();
+        }
+
+        // Every growth of the lists passes here: the bound is the one door, so no stage can outgrow it.
+        private void Within() {
+            if ((m_positions.Length > m_vertexLimit) || ((m_indices.Length / 3L) > m_triangleLimit)) {
+                throw new InvalidOperationException(message: $"the material cut of {m_cut.m_contour.QuadCount} quads passed its bound of {m_triangleLimit} triangles and {m_vertexLimit} vertices (holding {(m_indices.Length / 3)} and {m_positions.Length})");
+            }
+        }
+        // A vertex, with its site: a contour vertex's own; for a vertex the cut adds, the site of the contour vertex at its
+        // place, else of the first vertex the cut added there.
+        private uint Add(Vector3 point, Vector3 normal) {
+            var length = normal.Length();
+            var cut = m_cut;
+
+            var vertex = m_positions.Length;
+            m_sites.Add(item: ((vertex < cut.m_site.Length) ? cut.m_site[vertex] :
+                (cut.m_siteAt.TryFind(position: point, vertex: out var original) ? original : m_addedSites.Site(position: point, vertex: vertex))));
+            m_positions.Add(item: point);
+            m_normals.Add(item: ((length > 0f) ? (normal / length) : normal));
+            Within();
+
+            return ((uint)(m_positions.Length - 1));
+        }
+        // A triangle, dropping one with no area, as a contour's triangle (its last two vertices one) has.
+        private void Triangle(uint a, uint b, uint c, int material) {
+            if (Area(a: a, b: b, c: c) <= 0f) { return; }
+            m_indices.Add(item: a); m_indices.Add(item: b); m_indices.Add(item: c);
+            m_triangleMaterials.Add(item: ((uint)Math.Max(val1: 0, val2: material)));
+            Within();
+        }
+        private void Quad(uint a, uint b, uint c, uint d, int material) {
+            Triangle(a: a, b: b, c: c, material: material);
+            Triangle(a: a, b: c, c: d, material: material);
+        }
+        private float Area(uint a, uint b, uint c) => Vector3.Cross(vector1: (m_positions[((int)b)] - m_positions[((int)a)]), vector2: (m_positions[((int)c)] - m_positions[((int)a)])).LengthSquared();
+        // A piece's quad, split along the diagonal whose thinner triangle is the fuller: a boundary point at a corner's own
+        // vertex puts the next boundary point on the other diagonal, where the first split's second triangle would be a
+        // line held twice over the same segment.
+        private void Piece(uint a, uint b, uint c, uint d, int material) {
+            if (MathF.Min(x: Area(a: a, b: b, c: c), y: Area(a: a, b: c, c: d)) >= MathF.Min(x: Area(a: a, b: b, c: d), y: Area(a: b, b: c, c: d))) {
+                Quad(a: a, b: b, c: c, d: d, material: material);
+            } else {
+                Triangle(a: a, b: b, c: d, material: material);
+                Triangle(a: b, b: c, c: d, material: material);
+            }
+        }
+        // The boundary vertex of the edge between `a` and `b` for the piece on `a`'s side (m_boundary).
+        private uint On(int a, int b) {
+            var cut = m_cut;
+            var edge = (cut.m_edgeOf.TryGetValue(key: EdgeKey(key: Key(a: cut.m_site[a], b: cut.m_site[b])), value: out var found) ? found : throw new KeyNotFoundException());
+            var middle = cut.Boundary(edge: edge);
+
+            var (aNormal, bNormal) = (Vector3.Normalize(value: cut.Normal(vertex: a)), Vector3.Normalize(value: cut.Normal(vertex: b)));
+            var creased = (Vector3.Dot(vector1: aNormal, vector2: bNormal) < SdfContour.CreaseCosine);
+            var (low, high) = Key(a: a, b: b);
+            var key = ((((long)low) << 33) | (((long)high) << 2) | (creased ? ((a == low) ? 1L : 2L) : 0L));
+
+            if (!m_boundary.TryGetValue(key: key, value: out var vertex)) {
+                var fromA = ((cut.m_site[a] == cut.m_edges[edge].Low) ? middle : (1f - middle));
+
+                vertex = Add(normal: (creased ? aNormal : Vector3.Lerp(value1: cut.Normal(vertex: a), value2: cut.Normal(vertex: b), amount: fromA)), point: cut.Along(edge: edge, t: middle).Position);
+                m_boundary.Add(key: key, value: vertex);
+            }
+
+            return vertex;
+        }
+        // The middle vertex of the edge between two vertices of a quartered quad (m_middles).
+        private uint Middle(uint a, uint b) {
+            var key = ((a < b) ? ((((long)a) << 32) | b) : ((((long)b) << 32) | a));
+
+            if (!m_middles.TryGetValue(key: key, value: out var vertex)) {
+                var endpoints = Key(a: m_sites[(int)a], b: m_sites[(int)b]);
+                var (low, high) = (m_cut.Position(vertex: endpoints.Low), m_cut.Position(vertex: endpoints.High));
+                var point = Vector3.Lerp(value1: low, value2: high, amount: 0.5f);
+
+                vertex = Add(normal: (m_normals[(int)a] + m_normals[(int)b]), point: point);
+                m_middles.Add(key: key, value: vertex);
+                if ((point != low) && (point != high)) { _ = m_quartered.TryAdd(key: EdgeKey(key: endpoints), value: 0); }
+            }
+
+            return vertex;
+        }
     }
 }
