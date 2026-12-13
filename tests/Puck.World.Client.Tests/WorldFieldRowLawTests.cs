@@ -514,6 +514,43 @@ public sealed class WorldFieldRowLawTests {
         );
         Assert.True(condition: colors.IsMirrored);
     }
+    /// <summary>A preparation of a document's responses (<see cref="WorldPlacementStamper.PrepareResponses"/>) reads
+    /// every row-and-creation pair's bound colors through one set of the document's own colors, so it installs one
+    /// mirror over the document, one arena of its state, however many pairs it emits.</summary>
+    [Fact]
+    public void APreparationOfResponsesReadsEveryPairsBoundColorsThroughOneMirror() {
+        static WorldPrototype Painted(string id) => CreationFixtures.Prototype(document: CreationFixtures.Document(
+            name: id,
+            palette: [new PaletteEntryDocument(Color: "state.colors.body", Emissive: null, Specular: null, Roughness: null)],
+            shapes: [CreationFixtures.UnitSphereShape]
+        ), id: id);
+        static WorldPlacement Responding(string id, float x) => new WorldPlacement(
+            Id: id,
+            Position: new DocumentVector3(value: new Vector3(x: x, y: 0f, z: 0f)),
+            PrototypeId: "lit",
+            Scale: 1f,
+            YawDegrees: 0f
+        ) with {
+            Respond = [new WorldPlacementResponse(
+                PrototypeId: "dark",
+                When: new WorldPlacementResponseCondition.StateCondition(Comparison: Puck.State.ExpressionOp.Equal, State: "lights", Value: 0f)
+            )],
+        };
+        var document = Document();
+        var definition = (document with {
+            CreationsRaw = [.. document.Creations, Painted(id: "lit"), Painted(id: "dark")],
+            PlacementRowsRaw = [.. document.Placements, Responding(id: "near", x: 0f), Responding(id: "far", x: 4f)],
+        });
+        var work = new WorldBootWork();
+        int pairs;
+
+        using (WorldBootWork.Attribute(work: work)) {
+            pairs = WorldPlacementStamper.PrepareResponses(definition: definition);
+        }
+
+        Assert.Equal(expected: 4, actual: pairs);
+        Assert.Equal(expected: 1L, actual: work.Read(kind: WorldBootWork.ArenaViewBuilds));
+    }
 
     // The emitter's one revision component.
     private static int Revision(WorldFieldEmitter emitter) {
