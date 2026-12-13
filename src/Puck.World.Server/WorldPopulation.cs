@@ -706,10 +706,21 @@ public sealed partial class WorldPopulation : IWorldCarriers {
         // and every re-authorization from successful grant-door outcomes only; an authored-but-rejected row
         // is not a revocation candidate. Read back only by WorldGrants' re-authorization (PeerAdmissionRemovals and
         // ReauthorizePeers) when an admission change or a reset re-decides the peer. Cleared alongside Admission.RemoteHuman on every teardown path.
+        // The held array is boxed once per array the holder holds, not once per read: a fold's view reads it on every
+        // fold of the slot.
         public IReadOnlyList<WorldAdmissionGrant> AdmissionInstalledGrantTemplates {
-            get => m_admission.Read.GrantTemplates;
+            get {
+                var templates = m_admission.Read.GrantTemplates;
+
+                if ((m_templatesView is not System.Collections.Immutable.ImmutableArray<WorldAdmissionGrant> held) || (held != templates)) {
+                    m_templatesView = templates;
+                }
+                return m_templatesView;
+            }
             set => m_admission.Write = (m_admission.Read with { GrantTemplates = [.. value] });
         }
+        [NotSection(NotSectionKind.Derived)]
+        private IReadOnlyList<WorldAdmissionGrant>? m_templatesView;
         // Explicit runtime revocations inferred at each rebuild from baseline templates absent in the live table.
         // Kept separately from the moving installed-row baseline so temporarily removing/re-adding a policy row does not
         // forget a revocation, and cleared when a later live snapshot shows the row was explicitly granted back. Held
