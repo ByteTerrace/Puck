@@ -18,12 +18,6 @@ This finite work list consolidates the remaining unbuilt work for job-system sch
 
 ## Stream 2: Field-algebra features
 
-### 7. Folds from evenly spaced union copies
-- **Delivers:** A canonicalizer pass lowers provably evenly spaced copies under a hard union to a single shape with a linear or polar fold (`RepeatLimited`, `RepeatPolar`).
-- **Done when:** Laws covering `CreationCanonicalizer` prove evenly spaced linear and polar copy unions lower to one folded shape with bit-identical `SdfFieldEvaluator` distances, while non-uniform or smooth-blended copies remain unlowered.
-- **Touches:** `CreationCanonicalizer`, `SdfDomainOp`, `SdfFieldEvaluator`.
-- **After:** none.
-
 ### 8. Vulkan bake-kernel statistics and mesh-audit device check
 - **Delivers:** Hardware verification confirms `sdf-mesh-bake` meets its Vulkan register and scratch limits with slope-carrying lane erosion and masked relief taps, and confirms clean baked meshes on glacier, relieved terrain, and stretched-shape exhibits.
 - **Done when:** On the RTX 4070 under Vulkan, `puck kernel-statistics --kernel sdf-mesh-bake` reports <= 96 registers, 0 B private/local memory, and 0 B shared memory; and `puck mesh audit` reports 0 open edges, 0 non-manifold edges, and 0 flipped triangles on `worlds/debug/water-arc.puck`, `worlds/debug/labs/highland.puck`, and the `stretchedRow` exhibits in `worlds/gallery/shapes.puck`.

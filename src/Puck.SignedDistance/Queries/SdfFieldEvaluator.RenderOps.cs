@@ -30,7 +30,7 @@ public sealed partial class SdfFieldEvaluator {
             case SdfOp.Repeat:
                 return FoldRepeat(point, first, Vector1(instruction), out key);
             case SdfOp.RepeatLimited: {
-                var cell = SdfRepeatLimitedCell(point, first, RepeatStart(instruction), RepeatStop(instruction));
+                var cell = ExactRepeatLimitedCell(point: point, spacing: first, start: RepeatStart(instruction), stop: RepeatStop(instruction));
                 key = IntegerCell(cell);
                 return SdfRepeatResidual(point, first, cell);
             }
@@ -56,6 +56,54 @@ public sealed partial class SdfFieldEvaluator {
     }
 
     private static (long X, long Y, long Z) IntegerCell(FixedVector3 cell) => (IntegerCell(cell.X), IntegerCell(cell.Y), IntegerCell(cell.Z));
+
+    // Exact nearest-multiple quotient in Q48.16 without an intermediate Q48.16 reciprocal/quotient rounding, so
+    // finite linear repeat cell selection agrees bit-for-bit with explicit copies even across cell walls at spacing > 1.
+    private static FixedVector3 ExactRepeatLimitedCell(FixedVector3 point, FixedVector3 spacing, FixedVector3 start, FixedVector3 stop) => new(
+        X: NearestCell(coordinate: point.X, spacing: spacing.X, start: start.X, stop: stop.X),
+        Y: NearestCell(coordinate: point.Y, spacing: spacing.Y, start: start.Y, stop: stop.Y),
+        Z: NearestCell(coordinate: point.Z, spacing: spacing.Z, start: start.Z, stop: stop.Z)
+    );
+
+    private static FixedQ4816 NearestCell(FixedQ4816 coordinate, FixedQ4816 spacing, FixedQ4816 start, FixedQ4816 stop) {
+        var minCell = (start.Value >> FixedQ4816.FractionBitCount);
+        var maxCell = (stop.Value >> FixedQ4816.FractionBitCount);
+
+        if (minCell >= maxCell) {
+            return start;
+        }
+
+        var denomRaw = spacing.Value;
+
+        if (denomRaw <= 0L) {
+            return FixedQ4816.Clamp(value: FixedQ4816.Zero, minimum: start, maximum: stop);
+        }
+
+        var numRaw = coordinate.Value;
+        var negative = (numRaw < 0L);
+        var absNum = (negative ? unchecked((ulong)(-numRaw)) : ((ulong)numRaw));
+        var absDenom = ((ulong)denomRaw);
+        var quotient = (absNum / absDenom);
+        var remainder = (absNum % absDenom);
+        var twiceRemainder = (((UInt128)remainder) << 1);
+        var denomWide = ((UInt128)absDenom);
+
+        if ((twiceRemainder > denomWide) || ((twiceRemainder == denomWide) && ((quotient & 1UL) != 0UL))) {
+            quotient++;
+        }
+
+        var signedCell = (negative ? -((Int128)quotient) : ((Int128)quotient));
+
+        if (signedCell <= minCell) {
+            return start;
+        }
+
+        if (signedCell >= maxCell) {
+            return stop;
+        }
+
+        return FixedQ4816.FromInteger(value: ((long)signedCell));
+    }
     // SDF_LOGSPHERE_MIN_RADIUS and SDF_LANE_ERODE_RAGGED_AMOUNT, which the formulas read by name, and the logarithms the log
     // sphere's box rule reads (LogSphereBounds), each converted once.
     private static readonly FixedQ4816 LogSphereMinRadius = FixedQ4816.FromDouble(value: 1.0e-4);

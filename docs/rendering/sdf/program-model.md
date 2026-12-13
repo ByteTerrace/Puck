@@ -201,6 +201,8 @@ Puck therefore enforces one strict admission rule on its instruction set archite
 | **Earned opcodes** | `Ellipse` (`SdfShapeType.Ellipse`) | Requires an exact analytic curve formula that no existing composition reproduces. |
 | **One fold** | `RegularPolygon` (slot `8`), `Star` (slot `9`), `RepeatPolar` | Share the dihedral reflection fold (`SdfFieldFormulas.DihedralFold`): conditional reflections alone, no `atan2`, so every reader (contact, both gradient readers, the wide and affine readers) reads them. |
 
+During creation canonicalization (`CreationCanonicalizer`), contiguous unreferenced runs of identical rigid hard-union copies lower automatically to a single folded shape—`RepeatLimited` (with exact integer nearest-cell quotients in `SdfFieldEvaluator`) for exact 1D/2D/3D Cartesian grids of convex axis-symmetric primitives inside their cells, and `RepeatPolar` for 180° opposite convex pairs—while smooth blends, non-uniform/non-exact steps, mixed templates, asymmetric/non-convex or overlapping copies, referenced shapes, and `N >= 3` polar rings stay unlowered so `SdfFieldEvaluator` distances remain bit-identical.
+
 Operations and shapes are numbered densely in declaration order in `SdfFieldOps` and `SdfFieldShapes` with no reserved tombstones. Removing or renumbering an entry updates both C# and generated HLSL declarations together, verified by `puck shaders generate --check`.
 
 ## Next steps

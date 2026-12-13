@@ -2561,6 +2561,11 @@ public static partial class CreationCanonicalizer {
 
         foreach (var shape in (document.Shapes ?? [])) {
             shapes.Add(item: NormalizeShape(shape: shape));
+        }
+
+        FoldCopies(document: document, shapes: shapes);
+
+        foreach (var shape in shapes) {
             _ = shapeIds.Add(item: shape.Id);
         }
 

@@ -446,6 +446,33 @@ on a symmetry plane's positive side, inside a repeat's centre cell, between a
 polar sector's walls. A prototype straddling a wall renders clipped and
 collides whole.
 
+### Canonical copy-to-fold lowering
+
+`CreationCanonicalizer` automatically lowers maximal contiguous runs (2 to
+`SdfDomainExpansion.DefaultCopyBudget` shapes) of unreferenced, identical rigid
+hard-union copies into a single folded shape (`CreationCanonicalizer.Folds`) whenever
+every sample's `SdfFieldEvaluator` fixed-point distance is bit-identical to the
+unlowered union:
+
+- **Linear grids (`ShapeDomainOp.Repeat` → `SdfOp.RepeatLimited`):** Complete 1D, 2D,
+  or 3D axis-aligned Cartesian grids whose steps and anchor round-trip exactly in
+  `FixedQ4816` (`>= 0.001 m`), sharing an identity or axis half-turn rotation on a
+  convex primitive reflection-symmetric across every repeated axis (`Sphere`, `Box`,
+  `Cylinder`, `Capsule`, `Ellipsoid`, `Superellipsoid`, `Cone` on X/Z, octahedral or
+  icosahedral `Polyhedron`, extruded `Ellipse`/`RoundedRectangle`/`ChamferedRectangle`
+  `Prism`), with each subject stamp box fitting inside its repeat cell.
+- **180° opposite pairs (`ShapeDomainOp.Polar` → `SdfOp.RepeatPolar`):** Two copies at
+  exact opposite offsets `±r` along the fold plane's primary axis `u` with identical
+  axial/secondary coordinates, exact `FixedQ4816` midpoint, a 180° axis-turn
+  relationship, a convex primitive symmetric across both plane axes `(u, v)`, and
+  positive-half-space subject bounds (`low[u] >= origin[u]`).
+
+Smooth blends, non-uniform or non-exact Q48.16 steps, mixed materials or templates,
+asymmetric/non-convex primitives (such as `Cone` along Y, `Tetrahedron`, or `Torus`
+in-plane), overlapping copies, referenced shapes, and higher-order polar rings
+(`count >= 3`, whose Q48.16 mirror normals round differently from explicit copies) stay
+unlowered as authored.
+
 ## Field ops: Dilate, Onion, and the blend radius
 
 `ShapeDocument.Dilate`/`Onion` (an inflation radius, a shell thickness) and
