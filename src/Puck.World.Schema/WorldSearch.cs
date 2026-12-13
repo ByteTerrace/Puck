@@ -897,13 +897,84 @@ public static class WorldSearchCompilation {
     /// reads.</param>
     /// <returns>The job's judge. A job whose score does not compile keeps every rule; its plan refuses it by
     /// name.</returns>
-    public static CompiledRule[] JudgeRules(CompiledRule[] judge, WorldSearchRow row, StateCatalog catalog, WorldFactsCompileContext context) {
+    public static CompiledRule[] JudgeRules(CompiledRule[] judge, WorldSearchRow row, StateCatalog catalog, WorldFactsCompileContext context) =>
+        JudgeRules(accesses: JudgeAccesses.Of(judge: judge), catalog: catalog, context: context, judge: judge, row: row);
+    /// <summary>What each rule a frame could evaluate reads and writes, by row and by the family member whose bindings
+    /// alone make the access (<see cref="CellAccess.Member"/>), each pair once: all a job's judge closure reads of a
+    /// rule (<see cref="JudgeRules(CompiledRule[], JudgeAccesses, WorldSearchRow, StateCatalog, WorldFactsCompileContext)"/>).
+    /// Every job of a world takes its judge from the same frame, so its rules' accesses are gathered once for all of
+    /// them rather than walked again for each.</summary>
+    public sealed class JudgeAccesses {
+        private readonly (int Row, int Member)[][] m_reads;
+        private readonly (int Row, int Member)[][] m_writes;
+
+        private JudgeAccesses((int Row, int Member)[][] reads, (int Row, int Member)[][] writes) {
+            m_reads = reads;
+            m_writes = writes;
+        }
+
+        /// <summary>Gets how many rules the accesses describe.</summary>
+        public int Count => m_reads.Length;
+
+        /// <summary>Gathers what each rule of a frame reads and writes.</summary>
+        /// <param name="judge">The rules a frame could evaluate (<see cref="JudgeRules(CompiledRule[])"/>).</param>
+        /// <returns>The accesses, aligned with <paramref name="judge"/>.</returns>
+        public static JudgeAccesses Of(CompiledRule[] judge) {
+            ArgumentNullException.ThrowIfNull(argument: judge);
+
+            var reads = new (int Row, int Member)[judge.Length][];
+            var writes = new (int Row, int Member)[judge.Length][];
+            var gathered = new List<CellAccess>();
+            var seen = new HashSet<(int Row, int Member)>();
+
+            for (var index = 0; (index < judge.Length); index++) {
+                judge[index].CollectReads(into: gathered);
+                reads[index] = Distinct(gathered: gathered, seen: seen);
+                judge[index].CollectWrites(into: gathered);
+                writes[index] = Distinct(gathered: gathered, seen: seen);
+            }
+
+            return new JudgeAccesses(reads: reads, writes: writes);
+
+            static (int Row, int Member)[] Distinct(List<CellAccess> gathered, HashSet<(int Row, int Member)> seen) {
+                var distinct = new List<(int Row, int Member)>();
+
+                foreach (var access in gathered) {
+                    if (seen.Add(item: (access.RowOrdinal, access.Member))) {
+                        distinct.Add(item: (access.RowOrdinal, access.Member));
+                    }
+                }
+                gathered.Clear();
+                seen.Clear();
+                return [.. distinct];
+            }
+        }
+
+        // The rows one rule reads or writes in a frame that binds `member` (RuleDataflow.InScope): every access but one
+        // only another member's bindings make.
+        internal ReadOnlySpan<(int Row, int Member)> Reads(int rule) => m_reads[rule];
+        internal ReadOnlySpan<(int Row, int Member)> Writes(int rule) => m_writes[rule];
+        internal static bool InScope((int Row, int Member) access, int? member) =>
+            RuleDataflow.InScope(access: new CellAccess(Key: default, Member: access.Member, RowOrdinal: access.Row), member: member);
+    }
+    /// <summary>Returns the rules one job's judge evaluates, from the accesses of the frame's rules gathered once
+    /// (<see cref="JudgeAccesses.Of"/>); see <see cref="JudgeRules(CompiledRule[], WorldSearchRow, StateCatalog, WorldFactsCompileContext)"/>.</summary>
+    /// <param name="judge">The rules a frame could evaluate (<see cref="JudgeRules(CompiledRule[])"/>).</param>
+    /// <param name="accesses">What each of them reads and writes, aligned with <paramref name="judge"/>.</param>
+    /// <param name="row">The job.</param>
+    /// <param name="catalog">The catalog the rules were compiled against.</param>
+    /// <param name="context">The rule compile context, for reading what <see cref="WorldSearchRow.Score"/>
+    /// reads.</param>
+    /// <returns>The job's judge.</returns>
+    public static CompiledRule[] JudgeRules(CompiledRule[] judge, JudgeAccesses accesses, WorldSearchRow row, StateCatalog catalog, WorldFactsCompileContext context) {
         ArgumentNullException.ThrowIfNull(argument: judge);
+        ArgumentNullException.ThrowIfNull(argument: accesses);
         ArgumentNullException.ThrowIfNull(argument: row);
         ArgumentNullException.ThrowIfNull(argument: catalog);
+        ArgumentOutOfRangeException.ThrowIfNotEqual(value: accesses.Count, other: judge.Length);
 
         var reached = new HashSet<int>();
-        var accesses = new List<CellAccess>();
+        var scoreReads = new List<CellAccess>();
 
         void ReachOrdinal(int ordinal) {
             if (!reached.Add(item: ordinal)) {
@@ -964,7 +1035,7 @@ public static class WorldSearchCompilation {
         if (row.Score is { } scoreProgram) {
             try {
                 RuleDataflow.CollectExpression(
-                    into: accesses,
+                    into: scoreReads,
                     tokens: RuleCompiler.CompileExpression(
                         context: context,
                         expression: scoreProgram,
@@ -977,23 +1048,12 @@ public static class WorldSearchCompilation {
                 return judge;
             }
 
-            foreach (var access in accesses) {
+            foreach (var access in scoreReads) {
                 ReachOrdinal(ordinal: access.RowOrdinal);
             }
         }
 
-        var reads = new List<CellAccess>[judge.Length];
-        var writes = new List<CellAccess>[judge.Length];
         var kept = new bool[judge.Length];
-
-        for (var index = 0; (index < judge.Length); index++) {
-            reads[index] = [];
-            writes[index] = [];
-            judge[index].CollectReads(into: reads[index]);
-            judge[index].CollectWrites(into: writes[index]);
-            _ = reads[index].RemoveAll(match: access => !RuleDataflow.InScope(access: access, member: row.Member));
-            _ = writes[index].RemoveAll(match: access => !RuleDataflow.InScope(access: access, member: row.Member));
-        }
 
         for (var grew = true; grew;) {
             grew = false;
@@ -1006,8 +1066,8 @@ public static class WorldSearchCompilation {
                 var reaches = false;
 
                 // A write with no resolved row could land anywhere, so its rule stays.
-                foreach (var write in writes[index]) {
-                    reaches |= ((write.RowOrdinal < 0) || reached.Contains(item: write.RowOrdinal));
+                foreach (var write in accesses.Writes(rule: index)) {
+                    reaches |= (JudgeAccesses.InScope(access: write, member: row.Member) && ((write.Row < 0) || reached.Contains(item: write.Row)));
                 }
                 if (!reaches) {
                     continue;
@@ -1019,8 +1079,10 @@ public static class WorldSearchCompilation {
                 if (judge[index].ForEachOrdinal >= 0) {
                     ReachOrdinal(ordinal: judge[index].ForEachOrdinal);
                 }
-                foreach (var read in reads[index]) {
-                    ReachOrdinal(ordinal: read.RowOrdinal);
+                foreach (var read in accesses.Reads(rule: index)) {
+                    if (JudgeAccesses.InScope(access: read, member: row.Member)) {
+                        ReachOrdinal(ordinal: read.Row);
+                    }
                 }
             }
         }
@@ -1597,6 +1659,8 @@ public static class WorldSearchCompilation {
 
         var context = WorldFactsCompiler.Context(definition: definition);
         var frame = JudgeRules(rules: rules);
+        // Every job's judge is a closure over the same frame's accesses, gathered once.
+        var frameAccesses = JudgeAccesses.Of(judge: frame);
 
         var resolvedPlans = new ArenaSearchPlan[rows.Count];
 
@@ -1604,6 +1668,7 @@ public static class WorldSearchCompilation {
         // whereas position keys are priced from the rows that particular job actually folds.
         for (var index = 0; (index < rows.Count); index++) {
             judges[index] = JudgeRules(
+                accesses: frameAccesses,
                 catalog: definition.StateCatalog,
                 context: context,
                 judge: frame,
