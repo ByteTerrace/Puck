@@ -33,8 +33,8 @@ public readonly record struct WorldMapBody(string Label, Vector3 Position, float
 /// <param name="Bottom">The height the ground probe gives up at, in metres.</param>
 /// <param name="Field">The field lattice row to tint by, or <see langword="null"/>.</param>
 /// <param name="Scatter">Whether the scatter copies are drawn.</param>
-/// <param name="Workers">How many threads draw it at most: every core for a tool, a few beside a running World, so its
-/// frame keeps its cores.</param>
+/// <param name="Workers">How many threads draw it at most off the job pool: every core for a tool, a few beside a
+/// running World, so its frame keeps its cores; a drawing on a pool's worker forks within the pool's cap.</param>
 /// <param name="Marks">Which of the placements, routes and spawn points are marked; every one by default, as a tool
 /// reads them.</param>
 /// <param name="Paint">How the ground is painted, or <see langword="null"/> for the neutral grey relief
@@ -167,7 +167,7 @@ public sealed class WorldMap {
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     /// <exception cref="ArgumentException">The request's rectangle is empty or its pixels lie outside 16 to 4096.</exception>
     public static WorldMap Draw(WorldDefinition definition, IReadOnlyList<IWorldQuery> ground, WorldMapRequest request, IReadOnlyList<WorldMapCamera> cameras, IReadOnlyList<WorldMapBody>? bodies = null) =>
-        Draw(cameras: cameras, definition: definition, ground: WorldGroundHeights.Derive(grid: GridOf(request: request), ground: ground, workers: Workers(request: request).MaxDegreeOfParallelism), request: request, bodies: bodies);
+        Draw(cameras: cameras, definition: definition, ground: WorldGroundHeights.Derive(grid: GridOf(request: request), ground: ground, workers: Workers(request: request)), request: request, bodies: bodies);
     /// <summary>Returns the ground queries of a presentation query field: its fixed part, then its responding part.</summary>
     /// <param name="field">The field.</param>
     /// <returns>The queries.</returns>
@@ -414,7 +414,8 @@ public sealed class WorldMap {
             foreach (var key in generator.CellsTouching(box: in box, placement: placement)) { keys.Add(item: key); }
             var cells = new WorldScatterCell[keys.Count];
 
-            Parallel.For(fromInclusive: 0, toExclusive: keys.Count, parallelOptions: Workers(request: request), body: index => cells[index] = generator.Generate(fields: fields, key: keys[index]));
+            // One cell a partition, on the job pool whose worker draws, or across the runtime's pool for a tool (PoolFork).
+            Puck.Abstractions.Jobs.PoolFork.Run(body: index => cells[index] = generator.Generate(fields: fields, key: keys[index]), helpers: (Workers(request: request) - 1), partitions: keys.Count);
             foreach (var cell in cells) {
                 foreach (var instance in cell.Instances) {
                     var prototype = ((instance.Variant < variants.Count) ? variants[instance.Variant].PrototypeId : definition.Placements[placement].PrototypeId);
@@ -474,7 +475,9 @@ public sealed class WorldMap {
             legend.Add(item: $"route {route.Name} drawn orange");
         }
     }
-    private static ParallelOptions Workers(WorldMapRequest request) => new() { MaxDegreeOfParallelism = Math.Clamp(value: request.Workers, min: 1, max: Environment.ProcessorCount) };
+    // The threads a drawing's forks run on at most off the job pool: the request's, at least one; on a pool's worker the
+    // pool's cap decides.
+    private static int Workers(WorldMapRequest request) => Math.Clamp(value: request.Workers, min: 1, max: Environment.ProcessorCount);
     // A colour as the canvas takes it, 0xFFRRGGBB: also the packed pixel of an image whose bytes run blue, green, red,
     // alpha.
     internal static uint Pack(Vector3 color) =>

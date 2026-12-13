@@ -1,11 +1,11 @@
 using System.Buffers.Binary;
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 
 using Puck.Abstractions;
 using Puck.Abstractions.Compilation;
+using Puck.Abstractions.Jobs;
 using Puck.Assets;
 using Puck.Maths;
 using Puck.SignedDistance.Queries;
@@ -121,6 +121,11 @@ public sealed class WorldGroundHeights {
     private long m_boxBounds;
     private long m_probes;
     private long m_samples;
+    // The tiles in the order they land (TileOrder), the next a batch takes, and the batch's partitions: one tile each,
+    // from the batch's first in that order.
+    private int[] m_order = [];
+    private int m_taken;
+    private TileBatch? m_batch;
 
     private WorldGroundHeights(IWorldQuery[] ground, WorldGroundGrid grid) {
         Grid = grid;
@@ -163,11 +168,13 @@ public sealed class WorldGroundHeights {
     /// probe.</summary>
     public long Samples => Interlocked.Read(location: ref m_samples);
 
-    /// <summary>Derives the ground's heights over a window, reading back every tile whose part of the field is one this
-    /// process, a prewarmed package or the derived cache already holds.</summary>
+    /// <summary>Derives the ground's heights over a window on the calling thread and its helpers, reading back every tile
+    /// whose part of the field is one this process, a prewarmed package or the derived cache already holds: a tool's door,
+    /// or a job's that derives a whole window in one go.</summary>
     /// <param name="ground">The ground queries; a column's height is the highest any answers.</param>
     /// <param name="grid">The window.</param>
-    /// <param name="workers">The most threads that derive tiles at once, at least one.</param>
+    /// <param name="workers">The most threads that derive tiles at once off the job pool, at least one; on a pool's worker
+    /// the pool's cap decides.</param>
     /// <param name="focus">The X–Z point whose tiles land first, or <see langword="null"/> for row order.</param>
     /// <param name="landed">Called after each tile lands, on the thread that landed it, with the heights so far.</param>
     /// <param name="cancel">Stops the derivation between tiles.</param>
@@ -179,8 +186,33 @@ public sealed class WorldGroundHeights {
     /// <exception cref="OperationCanceledException"><paramref name="cancel"/> was cancelled before the last tile
     /// landed.</exception>
     public static WorldGroundHeights Derive(IReadOnlyList<IWorldQuery> ground, WorldGroundGrid grid, int workers, Vector2? focus = null, Action<WorldGroundHeights>? landed = null, CancellationToken cancel = default) {
-        ArgumentNullException.ThrowIfNull(argument: ground);
         ArgumentOutOfRangeException.ThrowIfLessThan(value: workers, other: 1);
+
+        var heights = Start(focus: focus, grid: grid, ground: ground);
+        var order = heights.m_order;
+
+        // One tile a partition, the partitions taken in landing order, so the nearest tiles are the first taken: on the
+        // job pool whose worker asks, at that work's class, or across the runtime's pool for a tool's thread (PoolFork).
+        PoolFork.Run(body: new DelegatedPartitions(body: partition => {
+            if (cancel.IsCancellationRequested) { return; }
+            heights.LandOne(tile: order[partition]);
+            landed?.Invoke(obj: heights);
+        }), helpers: (workers - 1), partitions: order.Length);
+        if (!heights.Complete) { cancel.ThrowIfCancellationRequested(); }
+
+        return heights;
+    }
+    /// <summary>Starts the ground's heights over a window, landing no tile yet: a reader lands them a batch at a time in
+    /// landing order (<see cref="TakeTiles"/>), as a background job does.</summary>
+    /// <param name="ground">The ground queries; a column's height is the highest any answers.</param>
+    /// <param name="grid">The window.</param>
+    /// <param name="focus">The X–Z point whose tiles land first, or <see langword="null"/> for row order.</param>
+    /// <returns>The heights, every column NaN.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="ground"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentException">The window has no columns, a column edge that is not positive, edges that are
+    /// not whole columns from the origin, or a top at or below its bottom.</exception>
+    public static WorldGroundHeights Start(IReadOnlyList<IWorldQuery> ground, WorldGroundGrid grid, Vector2? focus = null) {
+        ArgumentNullException.ThrowIfNull(argument: ground);
         if ((grid.Width < 1) || (grid.Height < 1) || !(grid.Cell > 0f) || !(grid.Top > grid.Bottom) ||
             (MathF.Abs(x: (grid.MinX - ((float)(grid.FirstColumn * ((double)grid.Cell))))) > (grid.Cell * 1e-3f)) ||
             (MathF.Abs(x: (grid.MinZ - ((float)(grid.FirstRow * ((double)grid.Cell))))) > (grid.Cell * 1e-3f))) {
@@ -190,18 +222,22 @@ public sealed class WorldGroundHeights {
         // A field with no shape answers no ground, and no box over it can be proved empty.
         var heights = new WorldGroundHeights(grid: grid, ground: [.. ground.Where(predicate: static query => (query is not SdfFieldEvaluator { HasShape: false }))]);
 
-        // One tile at a time from an ordered list, so the nearest tiles are the first taken.
-        _ = Parallel.ForEach(
-            body: tile => {
-                heights.Land(tile: tile);
-                _ = Interlocked.Increment(location: ref heights.m_tilesDone);
-                landed?.Invoke(obj: heights);
-            },
-            parallelOptions: new ParallelOptions { CancellationToken = cancel, MaxDegreeOfParallelism = workers },
-            source: Partitioner.Create(source: heights.TileOrder(focus: focus), partitionerOptions: EnumerablePartitionerOptions.NoBuffering)
-        );
-
+        heights.m_order = heights.TileOrder(focus: focus);
         return heights;
+    }
+    /// <summary>Takes the next tiles in landing order, nearest the focus first, and answers the partitions that land them,
+    /// one tile a partition: a fork's work (<see cref="IJobPartitions"/>), run by one reader at a time before it takes the
+    /// next batch.</summary>
+    /// <param name="count">The most tiles to take.</param>
+    /// <param name="partitions">The tiles taken, the fork's partition count; zero once every tile has been taken.</param>
+    /// <returns>The partitions.</returns>
+    public IJobPartitions TakeTiles(int count, out int partitions) {
+        var batch = (m_batch ??= new TileBatch(heights: this));
+
+        partitions = Math.Clamp(value: (m_order.Length - m_taken), min: 0, max: Math.Max(val1: 0, val2: count));
+        batch.First = m_taken;
+        m_taken += partitions;
+        return batch;
     }
     /// <summary>Writes every keyed tile into a player package's shipping cache, where a player built from the same code
     /// reads it before deriving (<see cref="DerivedBytes.TryRead"/>), so its first boot derives no ground.</summary>
@@ -258,6 +294,18 @@ public sealed class WorldGroundHeights {
         }
 
         return order;
+    }
+    // Lands one tile and counts it landed.
+    private void LandOne(int tile) {
+        Land(tile: tile);
+        _ = Interlocked.Increment(location: ref m_tilesDone);
+    }
+    // One batch of tiles a reader took (TakeTiles): partition p lands the batch's p-th tile in landing order. Each tile
+    // writes only its own columns, so the batch lands the same heights however its partitions run.
+    private sealed class TileBatch(WorldGroundHeights heights) : IJobPartitions {
+        public int First;
+
+        public void Run(int partition) => heights.LandOne(tile: heights.m_order[(First + partition)]);
     }
     // Lands one tile: read back when its key is held, derived otherwise, then copied into the window.
     private void Land(int tile) {
