@@ -931,6 +931,12 @@ public sealed partial class WorldCreationInstances : IWorldBodyPoses {
         return false;
     }
 
+    /// <summary>Returns whether the next emission of the catalogue's static templates (<see cref="Rigid"/>) derives
+    /// nothing on the emitting thread, with this pool's isolation, otherwise starting their preparation on
+    /// <see cref="Jobs"/> (<see cref="WorldRigidAssets.TryPrepareStatic"/>).</summary>
+    /// <param name="textCatalog">The font catalog the emission letters creations from, as <see cref="Emit"/> takes it.</param>
+    /// <returns>Whether the next emission is prepared.</returns>
+    public bool TryPrepareStatic(PackedFontAtlasCatalog? textCatalog) => Rigid.TryPrepareStatic(isolation: Isolation, jobs: Jobs, text: textCatalog);
     /// <summary>Emits registered geometry: each live palette, ungrouped shapes as per-slot dynamic instances, and
     /// blend groups as bounded scoped instances. Rigid groups use a traveling member bound; other groups retain
     /// the creation-root envelope. Unused registrations and shape slots emit no instances;

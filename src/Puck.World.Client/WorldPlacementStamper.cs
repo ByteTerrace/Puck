@@ -504,7 +504,7 @@ public static partial class WorldPlacementStamper {
         );
     }
 
-    internal static void EmitPlacement(SdfProgramBuilder builder, CreationDocument creation, WorldDefinition definition, int[] paletteIds, WorldPlacement placement, PackedFontAtlasCatalog? textCatalog, ulong worldSeed, ICollection<SdfVolume>? volumes, SdfMesh? mesh, int meshMaterial, ICollection<SdfMeshDraw>? meshDraws, string? meshScope, int firstMesh, bool[]? hidden, CompiledPlacementFrame? frameOverride = null, Puck.Hosting.Jobs.JobPool? jobs = null) {
+    internal static void EmitPlacement(SdfProgramBuilder builder, CreationDocument creation, WorldDefinition definition, int[] paletteIds, WorldPlacement placement, PackedFontAtlasCatalog? textCatalog, ulong worldSeed, ICollection<SdfVolume>? volumes, SdfMesh? mesh, int meshMaterial, ICollection<SdfMeshDraw>? meshDraws, string? meshScope, int firstMesh, bool[]? hidden, CompiledPlacementFrame? frameOverride = null, Puck.Hosting.Jobs.JobPool? jobs = null, CancellationToken cancellation = default) {
         // An isolation that hides every shape leaves the placement nothing to draw.
         if ((hidden is not null) && (Array.IndexOf(array: hidden, value: false) < 0)) {
             return;
@@ -564,6 +564,7 @@ public static partial class WorldPlacementStamper {
 
         var visitor = new StaticInstanceVisitor(
             builder: builder,
+            cancellation: cancellation,
             creation: creation,
             firstMesh: firstMesh,
             glassHidden: glassHidden,
@@ -655,7 +656,7 @@ public static partial class WorldPlacementStamper {
     // One static placement's instances: its volumes and mesh draws, then either one tight instance per shape or one
     // instance holding the whole creation. A struct the lattice walk calls by reference, so a placement allocates no
     // closure and the walk advances its copy count.
-    private struct StaticInstanceVisitor(SdfProgramBuilder builder, CreationDocument creation, bool hasText, bool[]? hidden, bool[]? hiddenOpaque, bool[]? glassHidden, SdfMesh? mesh, ICollection<SdfMeshDraw>? meshDraws, string? meshScope, int firstMesh, int meshMaterial, int[] paletteIds, bool perShape, WorldPlacement placement, float reach, Quaternion rotation, float scale, bool scoped, PackedFontAtlasCatalog? textCatalog, TextLayoutResult[]? textLayouts, ICollection<SdfVolume>? volumes, Puck.Hosting.Jobs.JobPool? jobs) : ICreationStampVisitor {
+    private struct StaticInstanceVisitor(SdfProgramBuilder builder, CreationDocument creation, bool hasText, bool[]? hidden, bool[]? hiddenOpaque, bool[]? glassHidden, SdfMesh? mesh, ICollection<SdfMeshDraw>? meshDraws, string? meshScope, int firstMesh, int meshMaterial, int[] paletteIds, bool perShape, WorldPlacement placement, float reach, Quaternion rotation, float scale, bool scoped, PackedFontAtlasCatalog? textCatalog, TextLayoutResult[]? textLayouts, ICollection<SdfVolume>? volumes, Puck.Hosting.Jobs.JobPool? jobs, CancellationToken cancellation) : ICreationStampVisitor {
         // The copies of the placement visited so far, which names each copy's object (ObjectKey) by its place in the
         // placement's lattice rather than by where it stands, so a moved placement keeps its objects.
         private int m_copies;
@@ -880,7 +881,7 @@ public static partial class WorldPlacementStamper {
                 // A relieved creation larger than one tile, with no text among its shapes, bakes as source tiles
                 // (SourceTilesOf), each its own group with its own tiers.
                 if (scoped && !(hasText && !textApart) && (creation.Noise is { } relief) &&
-                    (SourceTilesOf(document: creation, hidden: hiddenOpaque, jobs: jobs, transform: stampTransform) is { } tiling)) {
+                    (SourceTilesOf(cancellation: cancellation, document: creation, hidden: hiddenOpaque, jobs: jobs, transform: stampTransform) is { } tiling)) {
                     for (var index = 0; (index < tiling.Tiles.Count); index++) {
                         EmitSourceTile(core: ((index == 0) ? tiling.Core : null), relief: relief, stampTransform: stampTransform, tile: tiling.Tiles[index]);
                     }

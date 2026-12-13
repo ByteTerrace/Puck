@@ -521,11 +521,9 @@ public sealed partial class WorldRigidAssets {
             if (!m_retained.TryReplay(builder: builder, held: out _, key: key, owner: asset, paletteBase: paletteBase)) {
                 var mark = builder.MarkEmission();
                 // The existing static visitor owns every shape bound, detail, union partition and warped split.
-                WorldPlacementStamper.EmitPlacement(builder, document, m_staticDefinition!, palette,
-                    new WorldPlacement(string.Empty, creation.Id, Vector3.Zero, 0f, 1f),
-                    textCatalog: text, worldSeed: m_staticSeed, volumes: null, mesh: null, meshMaterial: 0,
-                    meshDraws: null, meshScope: null, firstMesh: 0, hidden: hidden,
-                    frameOverride: new CompiledPlacementFrame(Vector3.Zero, 0f));
+                WorldPlacementStamper.EmitTemplate(builder: builder, creation: creation, definition: m_staticDefinition!, hidden: hidden, palette: palette, seed: m_staticSeed, text: text);
+                // What it derived is held now, whichever thread derived it (TryPrepareStatic).
+                NotePrepared(creation: creation, hidden: hidden, seed: m_staticSeed, text: text);
                 m_retained.Retain(owner: asset, emission: new WorldStaticPalettes.PlacedEmission(Draws: [], Key: key, Program: builder.RetainEmission(mark: mark, paletteBase: paletteBase), Volumes: []));
             }
             asset.Range = new SdfMeshTemplateRange(FirstInstance: first, InstanceCount: (builder.InstanceCount - first)) {
