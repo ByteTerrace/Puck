@@ -130,21 +130,25 @@ public sealed partial class SdfMeshPathBake {
     }
 
     // A resume point of a stage: runs `next` now, or, when the stage's unit has held its worker for the pool's bound
-    // (JobPool.UnitBound), in a later unit of the same job, queued again at its group's rank, so a frame's or a tick's
-    // fork waits for this worker at most until here. Called only where the rest of the stage is `next` alone: what its
-    // callers do after it (an answer's account of its own time) neither reads nor writes what `next` does. `dropped`
+    // (JobPool.UnitBound) or its job has been cancelled, in a later unit of the same job, queued again at its group's
+    // rank, so a frame's or a tick's fork waits for this worker at most until here and a cancelled stage's unit returns
+    // here, for the pool to settle it and discard the rest. Called only where the rest of the stage is `next` alone: what
+    // its callers do after it (an answer's account of its own time) neither reads nor writes what `next` does. `dropped`
     // releases what `next` holds should the pool discard the job before it runs.
     private static void Resume(Action next, Action? dropped = null) {
         if (!StageJob.Defer(dropped: dropped, next: next)) { next(); }
     }
-    // Runs resumable work (IResumableWork: a contour's extraction, a merge, a level's collapse, a decode) from a stage, as
-    // far as the stage's unit's bound allows (StageJob.Budget), and its rest from a resume point in later units of the
-    // same job, each queued again at its group's rank; then `then`, in the unit that finished it. The work's own resume
-    // points are where a frame's or a tick's fork waits for this worker at most. Called only where the rest of the stage
-    // is the work and `then` alone, as at Resume. `dropped` releases what the work holds should the pool discard the job
-    // before it ends. A thread that runs no stage runs the work to its end at once.
+    // Runs resumable work (IResumableWork: a contour's extraction, a merge, a level's collapse, a decode, a lattice's
+    // surface rows) from a stage, as far as the stage's unit's bound allows (StageJob.Budget), and its rest from a resume
+    // point in later units of the same job, each queued again at its group's rank; then `then`, in the unit that finished
+    // it. The work's own resume points are where a frame's or a tick's fork waits for this worker at most. A stage whose
+    // job has been cancelled runs none of the work: its rest is carried, which the pool discards as it settles the job
+    // (`dropped`), so a settlement waits for a cancelled stage at most until its unit's next such call or its bound.
+    // Called only where the rest of the stage is the work and `then` alone, as at Resume. `dropped` releases what the
+    // work holds should the pool discard the job before it ends. A thread that runs no stage runs the work to its end at
+    // once.
     private static void Advance(IResumableWork work, Action then, Action? dropped = null) {
-        if (!work.Advance(budget: StageJob.Budget)) {
+        if (StageJob.Cancelled || !work.Advance(budget: StageJob.Budget)) {
             if (StageJob.Carry(dropped: dropped, next: () => Advance(dropped: dropped, then: then, work: work))) { return; }
             while (!work.Advance(budget: WorkBudget.Unbounded)) { }
         }
@@ -380,10 +384,14 @@ public sealed partial class SdfMeshPathBake {
         // The bound of the unit the calling worker runs for its stage, which resumable work it calls reads
         // (IResumableWork); unbounded on a thread that runs no stage, where such work runs to its end.
         public static WorkBudget Budget => ((Running is { } stage) ? stage.m_budget : WorkBudget.Unbounded);
+        // Whether the stage the calling worker runs has been cancelled: its rest is carried rather than run, and the pool
+        // discards it as it settles the job (Advance, Defer).
+        public static bool Cancelled => (Running?.CancellationRequested ?? false);
 
         // Carries `next` to a later unit of the stage the calling worker runs, once that unit has held its worker for the
-        // pool's bound; false, carrying nothing, when the unit has time left or the calling thread runs no stage.
-        public static bool Defer(Action next, Action? dropped) => ((Running is { } stage) && stage.m_budget.Spent && Carry(dropped: dropped, next: next));
+        // pool's bound or its job has been cancelled; false, carrying nothing, when the unit has time left or the calling
+        // thread runs no stage.
+        public static bool Defer(Action next, Action? dropped) => ((Running is { } stage) && (stage.m_budget.Spent || stage.CancellationRequested) && Carry(dropped: dropped, next: next));
         // Carries `next` to a later unit of the stage the calling worker runs, whatever time its unit has left: the rest of
         // resumable work whose budget ran out (Advance); false, carrying nothing, on a thread that runs no stage.
         public static bool Carry(Action next, Action? dropped) {
