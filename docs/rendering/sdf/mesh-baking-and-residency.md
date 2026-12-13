@@ -35,7 +35,7 @@ Each background GPU batch runs two primary kernels: an instance-mask builder (`s
 
 Standard Marching Cubes places mesh vertices strictly on grid edges, which inevitably bevels sharp corners and hard mechanical creases. Puck instead uses **manifold dual contouring**: inside every cell whose eight corners straddle the zero surface, Puck solves the tangent planes of its edge crossings with a quadratic error function (QEF) to place one vertex per surface patch directly onto sharp edges and corners, then emits one quad per sign-changing grid edge linking the four surrounding cells.
 
-Each group goes through five stages on the CPU thread pool between GPU sampling rounds:
+Each group goes through five stages on the engine's job pool, as background `Bake` jobs ranked by the group's demand, between GPU sampling rounds:
 
 1. **Coarse-to-fine lattice:** A coarse bounding lattice tightens the group's surface box, then builds a final grid of up to **65 samples per axis** (no finer than **1.5 cm** before refinement). Creations can specify an authored `finestDetail` spacing (default **2 mm**, clamped to 1–50 mm) for thin plates, bevels, and relief; folded shapes emit per-copy bounds so thin rails cannot slip between coarse samples.
 2. **Adaptive refinement:** Coarse cells subdivide down to **5 mm** (up to 4× per axis, or 8× inside declared detail regions) wherever a cell holds multiple surface patches or an edge crosses a thin sheet or narrow gap measured relative to the field's local slope. Ordinary sharp box corners stay unrefined so they remain crisp, transition cells contour smoothly without T-junctions, and thin sub-cell sheets close before contouring so knife-edge rims never fray into holes.

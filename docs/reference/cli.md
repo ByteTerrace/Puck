@@ -1466,7 +1466,7 @@ the type, whether it went to the large object heap and the allocating stack, so
 the sums are bytes, which a speedscope conversion of the same trace (weighted
 by time) cannot give. The first line's `sampler=` names the event read, and a
 trace holding neither prints `unreadable` rather than a zero reading. The report lists every thread's bytes, named by
-its outermost engine frame (the host loop, a bake worker), every gen2
+its outermost engine frame (the host loop, a job pool worker), every gen2
 collection and every pause of 50 ms or more with its reason, then the bytes by
 type, by call site (the innermost engine frame, so a collection's growth is
 charged to the code that added to it) and beneath each engine frame.

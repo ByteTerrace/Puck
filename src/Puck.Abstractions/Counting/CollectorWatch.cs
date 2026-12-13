@@ -207,7 +207,7 @@ public static class CollectorWatch {
 
             foreach (var subscriber in subscribers) { subscriber(arg1: eventData.OSThreadId, arg2: sampled, arg3: bytes); }
         }
-        // A thread's name less a trailing worker index ("Puck mesh bake worker 3" reads "Puck mesh bake worker").
+        // A thread's name less a trailing worker index ("Puck job worker 3" reads "Puck job worker").
         private static string ThreadKind(string name) => name.TrimEnd(trimChars: "0123456789 ".ToCharArray());
         // A numeric payload field, zero where the event carries none.
         private static ulong Field(EventWrittenEventArgs eventData, string name) =>
