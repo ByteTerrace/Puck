@@ -155,8 +155,27 @@ internal sealed partial class HeadlessVulkanDevice : IVulkanDeviceContext, IGpuD
             if (messages.Count != 0) {
                 var identifier = MessageIdentifier().Match(input: messages[0]);
 
-                Assert.Fail(message: $"the Vulkan validation layer reported {messages.Count} message(s) for the device, the first {(identifier.Success ? identifier.Value : "unidentified")}: {messages[0]}");
+                Assert.Fail(message: $"the Vulkan validation layer reported {messages.Count} message(s) for the device, the first {(identifier.Success ? identifier.Value : "unidentified")}: {FirstInFull()}");
             }
+        }
+        // The first message with the lines the layer writes under it, which name the objects it concerns (a leak's
+        // "VkBuffer 0x...[name]."): every line after it up to the next bracketed line of output.
+        private string FirstInFull() {
+            string snapshot;
+
+            lock (Writer) {
+                snapshot = m_writer.ToString();
+            }
+
+            var lines = snapshot.Split(separator: '\n').Select(selector: static line => line.TrimEnd(trimChar: '\r')).ToArray();
+            var first = Array.FindIndex(array: lines, match: static line => line.StartsWith(comparisonType: StringComparison.Ordinal, value: ValidationPrefix));
+            List<string> message = [lines[first]];
+
+            for (var index = (first + 1); ((index < lines.Length) && (lines[index].Length != 0) && !lines[index].StartsWith(value: '[')); index++) {
+                message.Add(item: lines[index]);
+            }
+
+            return string.Join(separator: " ", values: message);
         }
     }
 }
